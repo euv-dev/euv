@@ -1079,6 +1079,7 @@ impl ReactiveRuntime {
         CallbackFn: FnMut() + 'static,
     {
         let depth: u32 = (self.get_observer_stack().len() as u32).saturating_add(1);
+        let owner_boundary: Option<Rc<ErrorBoundaryTripper>> = current_active_error_boundary();
         let callback_rc: Rc<RefCell<dyn FnMut()>> = Rc::new(RefCell::new(callback));
         let id: EffectId = if let Some(index) = self.get_mut_free_effects().pop() {
             let entry: &mut EffectEntry = &mut self.get_mut_effects()[index as usize];
@@ -1095,6 +1096,7 @@ impl ReactiveRuntime {
             entry.set_depth(depth);
             entry.set_frozen_depth(0);
             entry.set_pending_while_frozen(false);
+            entry.set_owner_boundary(owner_boundary);
             EffectId::from_slot(SlotId::new(index, next_gen))
         } else {
             let index: u32 = self.get_effects().len() as u32;
@@ -1111,6 +1113,7 @@ impl ReactiveRuntime {
                 depth,
                 frozen_depth: 0,
                 pending_while_frozen: false,
+                owner_boundary,
             });
             EffectId::from_slot(SlotId::new(index, 1))
         };
@@ -2484,6 +2487,7 @@ impl ReactiveRuntime {
             entry.set_frozen_depth(0);
             entry.set_pending_while_frozen(false);
             entry.set_callback(None);
+            entry.set_owner_boundary(None);
             let next_gen: u32 = entry.get_generation().wrapping_add(1);
             entry.set_generation(next_gen);
             self.get_mut_free_effects().push(slot.get_index());

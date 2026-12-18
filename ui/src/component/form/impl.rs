@@ -499,6 +499,7 @@ impl EuvInput {
             mount_ctx.append(root_node, slot_node);
         }
         let handle: SceneHandle = ctx.get_scene().clone();
+        let trailing_for_theme: Vec<NodeId> = trailing_nodes.clone();
         let prev_key: Cell<ThemeKey> = Cell::new(init_tok.key());
         let a11y_fallback: Rc<str> = Rc::from(a11y_label.as_str());
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
@@ -513,6 +514,7 @@ impl EuvInput {
                 } else {
                     next_val.clone()
                 };
+                let trailing_ids: Vec<NodeId> = trailing_for_theme.clone();
                 handle.mutate(move |tree: &mut SceneTree| {
                     let mut input_changed: bool = false;
                     let mut root_changed: bool = false;
@@ -560,6 +562,7 @@ impl EuvInput {
                                     .get_mut_style()
                                     .get_mut_paint()
                                     .set_background(Some(surf.get_bg()))
+                                    .set_radius(CornerRadius::all(live_g.get_radius_md()))
                                     .set_border(Border::new(
                                         live_g.get_border_width(),
                                         surf.get_border(),
@@ -570,6 +573,29 @@ impl EuvInput {
                         if let Some(a11y) = wrap_node.get_mut_a11y().as_mut() {
                             a11y.set_value(next_a11y_val);
                             a11y.set_disabled(disabled);
+                        }
+                    }
+                    if theme_changed && !trailing_ids.is_empty() {
+                        let live_slot_r: f32 =
+                            concentric_radius(live_g.get_radius_md().max(0.0), CONTROL_INSET);
+                        for action_id in trailing_ids.iter().copied() {
+                            if let Some(action_node) = tree.get_node_mut(action_id) {
+                                let paint: &mut PaintStyle =
+                                    action_node.get_mut_style().get_mut_paint();
+                                let cur_r: f32 = paint.get_radius().get_top_left();
+                                if (0.01..RADIUS_PILL * 0.5).contains(&cur_r) {
+                                    let _: &mut PaintStyle =
+                                        paint.set_radius(CornerRadius::all(live_slot_r));
+                                }
+                                if let Some(hov) = action_node.get_mut_hover_style().as_mut() {
+                                    let hov_r: f32 = hov.get_radius().get_top_left();
+                                    if (0.01..RADIUS_PILL * 0.5).contains(&hov_r) {
+                                        let _: &mut PaintStyle =
+                                            hov.set_radius(CornerRadius::all(live_slot_r));
+                                    }
+                                }
+                                tree.mark_dirty(action_id, DIRTY_PAINT);
+                            }
                         }
                     }
                     if let Some((toggle_btn, toggle_icon)) = password_controls {

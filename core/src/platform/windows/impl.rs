@@ -517,6 +517,10 @@ impl WindowController for WindowsPlatform {
                     *d3d11 = None;
                 }
                 win32_destroy(rec.get_hwnd());
+                if self.get_windows().is_empty() && self.get_wake_event() != 0 {
+                    win32_close_handle(self.get_wake_event());
+                    self.set_wake_event(0);
+                }
                 Ok(())
             }
             WindowCommand::SetRenderMode(id, mode) => {

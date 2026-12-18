@@ -97,46 +97,76 @@ impl ErrorBoundary {
     {
         match run_isolated(operation) {
             Ok(value) => {
-                let next_ok: u64 = self.get_successful_invocations().saturating_add(1);
-                self.set_successful_invocations(next_ok);
-                if self.get_state() != ErrorBoundaryState::Tripped {
-                    self.set_consecutive_faults(0);
-                    self.set_state(ErrorBoundaryState::Healthy);
-                }
+                self.record_success();
                 Ok(value)
             }
-            Err(message) => {
-                let sequence: u64 = self.get_next_sequence();
-                self.set_next_sequence(sequence.saturating_add(1));
-                let next_total: u64 = self.get_total_faults().saturating_add(1);
-                self.set_total_faults(next_total);
-                let next_consecutive: u32 = self.get_consecutive_faults().saturating_add(1);
-                self.set_consecutive_faults(next_consecutive);
-                let next_state: ErrorBoundaryState =
-                    if next_consecutive >= self.get_max_consecutive_faults() {
-                        ErrorBoundaryState::Tripped
-                    } else {
-                        ErrorBoundaryState::Degraded
-                    };
-                self.set_state(next_state);
-                let scope_label: String = if scope.is_empty() {
-                    self.get_name().clone()
-                } else {
-                    scope.to_string()
-                };
-                let record: FaultRecord =
-                    FaultRecord::new(sequence, origin, scope_label, message, timestamp_ms);
-                let limit: usize = self.get_history_limit();
-                if limit > 0 {
-                    let history: &mut VecDeque<FaultRecord> = self.get_mut_history();
-                    while history.len() >= limit {
-                        let _: Option<FaultRecord> = history.pop_front();
-                    }
-                    history.push_back(record.clone());
-                }
-                Err(record)
-            }
+            Err(message) => Err(self.record_fault(origin, scope, message, timestamp_ms)),
         }
+    }
+
+    /// Records a successful guarded execution, resetting consecutive faults when the boundary is not tripped.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable error boundary reference.
+    pub fn record_success(&mut self) {
+        let next_ok: u64 = self.get_successful_invocations().saturating_add(1);
+        self.set_successful_invocations(next_ok);
+        if self.get_state() != ErrorBoundaryState::Tripped {
+            self.set_consecutive_faults(0);
+            self.set_state(ErrorBoundaryState::Healthy);
+        }
+    }
+
+    /// Records an intercepted panic message directly into fault telemetry and ring history.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable error boundary reference.
+    /// - `FaultOrigin` - Runtime site category for fault attribution.
+    /// - `&str` - Component, effect, or task scope label.
+    /// - `String` - Extracted panic payload message.
+    /// - `u64` - Monotonic timestamp in milliseconds.
+    ///
+    /// # Returns
+    ///
+    /// - `FaultRecord` - Newly appended structured fault record.
+    pub fn record_fault(
+        &mut self,
+        origin: FaultOrigin,
+        scope: &str,
+        message: String,
+        timestamp_ms: u64,
+    ) -> FaultRecord {
+        let sequence: u64 = self.get_next_sequence();
+        self.set_next_sequence(sequence.saturating_add(1));
+        let next_total: u64 = self.get_total_faults().saturating_add(1);
+        self.set_total_faults(next_total);
+        let next_consecutive: u32 = self.get_consecutive_faults().saturating_add(1);
+        self.set_consecutive_faults(next_consecutive);
+        let next_state: ErrorBoundaryState =
+            if next_consecutive >= self.get_max_consecutive_faults() {
+                ErrorBoundaryState::Tripped
+            } else {
+                ErrorBoundaryState::Degraded
+            };
+        self.set_state(next_state);
+        let scope_label: String = if scope.is_empty() {
+            self.get_name().clone()
+        } else {
+            scope.to_string()
+        };
+        let record: FaultRecord =
+            FaultRecord::new(sequence, origin, scope_label, message, timestamp_ms);
+        let limit: usize = self.get_history_limit();
+        if limit > 0 {
+            let history: &mut VecDeque<FaultRecord> = self.get_mut_history();
+            while history.len() >= limit {
+                let _: Option<FaultRecord> = history.pop_front();
+            }
+            history.push_back(record.clone());
+        }
+        record
     }
 
     /// Executes `operation` under panic isolation, invoking `fallback` with the captured `FaultRecord` if it panics.
@@ -231,5 +261,412 @@ impl ErrorBoundary {
             self.get_successful_invocations(),
             self.get_history().len(),
         )
+    }
+}
+
+/// Default configuration for scene-tree error boundaries.
+impl Default for SceneErrorBoundaryConfig {
+    /// Creates a default `SceneErrorBoundaryConfig`.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Default scene error boundary configuration.
+    fn default() -> Self {
+        Self {
+            name: FAULT_DEFAULT_SCOPE.to_string(),
+            max_consecutive_faults: DEFAULT_MAX_CONSECUTIVE_FAULTS,
+            history_limit: DEFAULT_FAULT_HISTORY_LIMIT,
+            style: None,
+            reset_key: None,
+            on_error: None,
+        }
+    }
+}
+
+/// Fluent builder methods for `SceneErrorBoundaryConfig`.
+impl SceneErrorBoundaryConfig {
+    /// Creates a named `SceneErrorBoundaryConfig` with standard circuit-breaker and history defaults.
+    ///
+    /// # Arguments
+    ///
+    /// - `NameType` - Logical boundary identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Configured scene error boundary options.
+    #[must_use]
+    pub fn named<NameType>(name: NameType) -> Self
+    where
+        NameType: Into<String>,
+    {
+        let mut cfg: Self = Self::default();
+        cfg.set_name(name.into());
+        cfg
+    }
+
+    /// Sets the consecutive-fault threshold before the boundary trips its circuit breaker.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Configuration value.
+    /// - `u32` - Maximum consecutive faults (`>= 1`).
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated configuration.
+    #[must_use]
+    pub fn with_max_consecutive_faults(mut self, max_faults: u32) -> Self {
+        self.set_max_consecutive_faults(max_faults.max(1));
+        self
+    }
+
+    /// Sets the maximum number of recent `FaultRecord` items retained in ring history.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Configuration value.
+    /// - `usize` - Ring history capacity.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated configuration.
+    #[must_use]
+    pub fn with_history_limit(mut self, limit: usize) -> Self {
+        self.set_history_limit(limit);
+        self
+    }
+
+    /// Sets optional style overrides applied to the error boundary host container.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Configuration value.
+    /// - `Style` - Container style overrides.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated configuration.
+    #[must_use]
+    pub fn with_style(mut self, style: Style) -> Self {
+        self.set_style(Some(style));
+        self
+    }
+
+    /// Attaches an external reactive reset key that automatically clears faults when changed.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Configuration value.
+    /// - `Signal<u64>` - Reactive reset key signal.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated configuration.
+    #[must_use]
+    pub fn with_reset_key(mut self, reset_key: Signal<u64>) -> Self {
+        self.set_reset_key(Some(reset_key));
+        self
+    }
+
+    /// Attaches an isolated notification callback invoked whenever a fault is intercepted.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Configuration value.
+    /// - `ErrorBoundaryNoticeFn` - Fault notification callback.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated configuration.
+    #[must_use]
+    pub fn with_on_error(mut self, on_error: ErrorBoundaryNoticeFn) -> Self {
+        let Self { on_error: slot, .. } = &mut self;
+        *slot = Some(on_error);
+        self
+    }
+
+    /// Returns a cloned handle to the configured fault notification callback, if any.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Configuration reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<ErrorBoundaryNoticeFn>` - Configured notification callback.
+    #[must_use]
+    pub fn on_error_callback(&self) -> Option<ErrorBoundaryNoticeFn> {
+        let Self { on_error, .. } = self;
+        on_error.clone()
+    }
+}
+
+/// Recovery and telemetry operations exposed to scene error boundary fallbacks.
+impl ErrorBoundaryRetryHandle {
+    /// Creates a new `ErrorBoundaryRetryHandle`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Rc<RefCell<ErrorBoundary>>` - Shared boundary state machine.
+    /// - `Signal<Option<FaultRecord>>` - Reactive fault signal.
+    /// - `Signal<u64>` - Monotonic remount attempt counter signal.
+    /// - `Rc<Cell<bool>>` - Shared host disposal flag.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Recovery handle.
+    #[must_use]
+    pub(crate) fn new(
+        boundary: Rc<RefCell<ErrorBoundary>>,
+        fault_signal: Signal<Option<FaultRecord>>,
+        attempt_signal: Signal<u64>,
+        disposed: Rc<Cell<bool>>,
+    ) -> Self {
+        Self {
+            boundary,
+            fault_signal,
+            attempt_signal,
+            disposed,
+        }
+    }
+
+    /// Attempts to recover from a `Degraded` fault and remount the protected subtree.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Recovery handle reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when recovery was triggered; `false` if the boundary is disposed or `Tripped`.
+    pub fn retry(&self) -> bool {
+        let Self {
+            boundary,
+            fault_signal,
+            attempt_signal,
+            disposed,
+        } = self;
+        if disposed.get() {
+            return false;
+        }
+        let allowed: bool = boundary
+            .try_borrow()
+            .map(|guard: Ref<'_, ErrorBoundary>| !guard.is_tripped())
+            .unwrap_or(false);
+        if !allowed {
+            return false;
+        }
+        let next_attempt: u64 = attempt_signal.get_untracked().saturating_add(1);
+        batch(|| {
+            fault_signal.set(None);
+            attempt_signal.set(next_attempt);
+        });
+        true
+    }
+
+    /// Resets even a `Tripped` circuit breaker back to `Healthy` and remounts the protected subtree.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Recovery handle reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when reset was executed; `false` if the boundary is already disposed.
+    pub fn reset_all(&self) -> bool {
+        let Self {
+            boundary,
+            fault_signal,
+            attempt_signal,
+            disposed,
+        } = self;
+        if disposed.get() {
+            return false;
+        }
+        if let Ok(mut guard) = boundary.try_borrow_mut() {
+            let _: bool = guard.recover();
+        }
+        let next_attempt: u64 = attempt_signal.get_untracked().saturating_add(1);
+        batch(|| {
+            fault_signal.set(None);
+            attempt_signal.set(next_attempt);
+        });
+        true
+    }
+
+    /// Returns whether the boundary circuit breaker is currently `Tripped`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Recovery handle reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when `ErrorBoundaryState::Tripped`.
+    #[must_use]
+    pub fn is_tripped(&self) -> bool {
+        let Self { boundary, .. } = self;
+        boundary
+            .try_borrow()
+            .map(|guard: Ref<'_, ErrorBoundary>| guard.is_tripped())
+            .unwrap_or(false)
+    }
+
+    /// Returns the latest telemetry snapshot of the underlying `ErrorBoundary`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Recovery handle reference.
+    ///
+    /// # Returns
+    ///
+    /// - `ErrorBoundaryTelemetry` - Current fault and recovery counters.
+    #[must_use]
+    pub fn telemetry(&self) -> ErrorBoundaryTelemetry {
+        let Self { boundary, .. } = self;
+        boundary
+            .try_borrow()
+            .map(|guard: Ref<'_, ErrorBoundary>| guard.telemetry())
+            .unwrap_or_default()
+    }
+
+    /// Returns a snapshot of recent fault records retained by the boundary.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Recovery handle reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<FaultRecord>` - Ordered recent fault history.
+    #[must_use]
+    pub fn recent_faults(&self) -> Vec<FaultRecord> {
+        let Self { boundary, .. } = self;
+        boundary
+            .try_borrow()
+            .map(|guard: Ref<'_, ErrorBoundary>| guard.recent_faults())
+            .unwrap_or_default()
+    }
+}
+
+/// Internal boundary tripper operations.
+impl ErrorBoundaryTripper {
+    /// Creates a new `ErrorBoundaryTripper`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Rc<Cell<bool>>` - Shared host disposal flag.
+    /// - `ErrorBoundaryTripFn` - Fault-reporting callback.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Constructed tripper.
+    #[must_use]
+    pub(crate) fn new(disposed: Rc<Cell<bool>>, trip_fn: ErrorBoundaryTripFn) -> Self {
+        Self { disposed, trip_fn }
+    }
+
+    /// Marks this boundary tripper as disposed so stale effects or events become O(1) no-ops.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Tripper reference.
+    #[inline(always)]
+    pub(crate) fn mark_disposed(&self) {
+        let Self { disposed, .. } = self;
+        disposed.set(true);
+    }
+
+    /// Returns whether this boundary host has already been disposed.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Tripper reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when disposed.
+    #[must_use]
+    #[inline(always)]
+    pub(crate) fn is_disposed(&self) -> bool {
+        let Self { disposed, .. } = self;
+        disposed.get()
+    }
+
+    /// Trips the owning error boundary with `origin` and `message` unless already disposed.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Tripper reference.
+    /// - `FaultOrigin` - Runtime execution phase where the panic occurred.
+    /// - `String` - Extracted panic payload message.
+    pub(crate) fn trip(&self, origin: FaultOrigin, message: String) {
+        let Self {
+            disposed, trip_fn, ..
+        } = self;
+        if disposed.get() {
+            return;
+        }
+        trip_fn(origin, message);
+    }
+}
+
+/// Panic-safe RAII scope guard helpers for `ACTIVE_ERROR_BOUNDARY_STACK`.
+impl ErrorBoundaryScopeGuard {
+    /// Pushes `tripper` onto the thread-local active error boundary stack and arms the guard.
+    ///
+    /// # Arguments
+    ///
+    /// - `Rc<ErrorBoundaryTripper>` - Enclosing boundary tripper.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Armed unwind guard popping `tripper` on drop.
+    #[must_use]
+    pub(crate) fn enter(tripper: Rc<ErrorBoundaryTripper>) -> Self {
+        let pushed: bool = ACTIVE_ERROR_BOUNDARY_STACK
+            .try_with(|stack: &RefCell<Vec<Rc<ErrorBoundaryTripper>>>| {
+                if let Ok(mut entries) = stack.try_borrow_mut() {
+                    entries.push(tripper);
+                    true
+                } else {
+                    false
+                }
+            })
+            .unwrap_or(false);
+        if pushed {
+            let _: Result<(), _> = HAS_ACTIVE_ERROR_BOUNDARY.try_with(|flag: &Cell<bool>| {
+                flag.set(true);
+            });
+        }
+        Self { pushed }
+    }
+}
+
+/// Automatic stack pop restoring the previous enclosing error boundary on normal exit or unwind.
+impl Drop for ErrorBoundaryScopeGuard {
+    /// Pops the boundary frame pushed by `ErrorBoundaryScopeGuard::enter` and updates the fast-path flag.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable guard being dropped.
+    fn drop(&mut self) {
+        let Self { pushed } = self;
+        if !*pushed {
+            return;
+        }
+        let still_non_empty: bool = ACTIVE_ERROR_BOUNDARY_STACK
+            .try_with(|stack: &RefCell<Vec<Rc<ErrorBoundaryTripper>>>| {
+                if let Ok(mut entries) = stack.try_borrow_mut() {
+                    let _: Option<Rc<ErrorBoundaryTripper>> = entries.pop();
+                    !entries.is_empty()
+                } else {
+                    false
+                }
+            })
+            .unwrap_or(false);
+        let _: Result<(), _> = HAS_ACTIVE_ERROR_BOUNDARY.try_with(|flag: &Cell<bool>| {
+            flag.set(still_non_empty);
+        });
     }
 }

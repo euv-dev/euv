@@ -1537,7 +1537,13 @@ pub(crate) fn stress_game3d_240hz_stability(iterations: usize) -> StressMatrixEn
     let mut display_list: DisplayList = DisplayList::default();
     let dst_rect: Rect = Rect::new(0.0, 0.0, 800.0, 450.0);
     pool.preallocate(800, 450);
-    for warm_i in 1..=6u64 {
+    let warm_budget: Duration = Duration::from_millis(STRESS_GAME3D_WARMUP_MAX_MS);
+    let warm_start: Instant = Instant::now();
+    let mut fence_id: u64 = 0;
+    while fence_id < STRESS_GAME3D_WARMUP_MIN_FRAMES
+        || (fence_id < STRESS_GAME3D_WARMUP_MAX_FRAMES && warm_start.elapsed() < warm_budget)
+    {
+        fence_id += 1;
         display_list.reset(Size::new(800.0, 450.0), 1.0);
         if let Some(warm_lease) = renderer.render_world_interpolated_into_pool(
             &mut world,
@@ -1545,20 +1551,19 @@ pub(crate) fn stress_game3d_240hz_stability(iterations: usize) -> StressMatrixEn
             0.5,
             (800, 450),
             &config_spec,
-            (&pool, warm_i),
+            (&pool, fence_id),
         ) {
             let mut game_ctx: GameRenderContext<'_> =
                 GameRenderContext::new(dst_rect, &mut display_list);
             game_ctx.blit_pooled_frame(dst_rect, &warm_lease);
             warm_lease.submit_in_flight();
-            let _: usize = pool.retire_fence(warm_i);
+            let _: usize = pool.retire_fence(fence_id);
         }
     }
     let mut accum: FrameMeasureAccum = FrameMeasureAccum::with_capacity(count);
     let alloc_guard: AllocationScopeGuard = AllocationScopeGuard::enter();
     let mut total_rays: usize = 0;
     let mut sim_ticks: u64 = 1;
-    let mut fence_id: u64 = 6;
     for step in 0..count {
         if step.is_multiple_of(4) {
             sim_ticks += 1;

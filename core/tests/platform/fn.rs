@@ -2381,6 +2381,35 @@ fn macos_ime_hover_event_translation_and_lifecycle_full_coverage() {
         MOCK_EV_KEY_CODE.store(12, Ordering::Release);
         MOCK_EV_CHARS_PTR.store(q_ns as usize, Ordering::Release);
         MOCK_EV_UNMOD_PTR.store(q_ns as usize, Ordering::Release);
+        assert!(!macos_translate_single_event(
+            mock_ev,
+            mac_plat.get_mut_windows(),
+            &mut out_ev
+        ));
+        assert_eq!(out_ev.last(), Some(&WindowEvent::CloseRequested(wid)));
+        let w_ns: *mut c_void = macos_ns_string("w");
+        MOCK_EV_KEY_CODE.store(13, Ordering::Release);
+        MOCK_EV_CHARS_PTR.store(w_ns as usize, Ordering::Release);
+        MOCK_EV_UNMOD_PTR.store(w_ns as usize, Ordering::Release);
+        assert!(!macos_translate_single_event(
+            mock_ev,
+            mac_plat.get_mut_windows(),
+            &mut out_ev
+        ));
+        assert_eq!(out_ev.last(), Some(&WindowEvent::CloseRequested(wid)));
+        for extra_mod in [(1 << 20) | (1 << 18), (1 << 20) | (1 << 19), 1 << 18] {
+            MOCK_EV_MODS.store(extra_mod, Ordering::Release);
+            MOCK_EV_KEY_CODE.store(12, Ordering::Release);
+            MOCK_EV_CHARS_PTR.store(q_ns as usize, Ordering::Release);
+            MOCK_EV_UNMOD_PTR.store(q_ns as usize, Ordering::Release);
+            let _: bool =
+                macos_translate_single_event(mock_ev, mac_plat.get_mut_windows(), &mut out_ev);
+        }
+        MOCK_EV_MODS.store(1 << 20, Ordering::Release);
+        let h_ns: *mut c_void = macos_ns_string("h");
+        MOCK_EV_KEY_CODE.store(4, Ordering::Release);
+        MOCK_EV_CHARS_PTR.store(h_ns as usize, Ordering::Release);
+        MOCK_EV_UNMOD_PTR.store(h_ns as usize, Ordering::Release);
         assert!(macos_translate_single_event(
             mock_ev,
             mac_plat.get_mut_windows(),
@@ -3950,4 +3979,180 @@ fn macos_drain_pending_ime_events_delivers_async_emoji_commits() {
         &out[0],
         WindowEvent::Ime(_, ImeEvent::Commit(txt)) if txt == "🚀"
     ));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_close_teardown_clears_ime_and_color_space_safely() {
+    let _ime_test_guard: MutexGuard<'_, ()> = MACOS_IME_TEST_SERIAL
+        .lock()
+        .unwrap_or_else(|poison: PoisonError<MutexGuard<'_, ()>>| poison.into_inner());
+    let mut platform: MacOsPlatform = MacOsPlatform::default();
+    let wid: WindowId = WindowId::new(99);
+    let cfg: WindowConfig = WindowConfig::default();
+    let mut rec: MacOsWindowRecord = MacOsWindowRecord {
+        config: cfg.clone(),
+        state: WindowState::from_config(wid, &cfg, 2.0),
+        ns_window: 0,
+        ns_view: 0,
+        metal_layer: 0,
+        ns_delegate: 0,
+        revealed: false,
+        pointer_inside: false,
+        last_screen_ptr: 0,
+        saved_windowed_frame: None,
+        saved_style_mask: 0,
+        presentation_path: MacOsPresentationPath::SoftwareCgImage,
+        cpu_mirror_active: true,
+        last_telemetry: MacOsPresentTelemetry::default(),
+        metal_driver: None,
+        cached_glyph_atlas: (0, 0, 0),
+        cached_image_atlas: (0, 0, 0),
+    };
+    let cs: usize = macos_create_device_rgb_space();
+    assert_ne!(cs, 0);
+    platform.set_cached_color_space(cs);
+    macos_clear_ime_for_window(0);
+    macos_set_ime_state(0x1234, 0, true, Rect::new(0.0, 0.0, 10.0, 10.0));
+    macos_clear_ime_for_window(0x9999);
+    macos_clear_ime_for_window(0x1234);
+    rec.set_revealed(true);
+    let wid2: WindowId = WindowId::new(100);
+    let rec2: MacOsWindowRecord = MacOsWindowRecord {
+        config: cfg.clone(),
+        state: WindowState::from_config(wid2, &cfg, 2.0),
+        ns_window: 0,
+        ns_view: 0x5678,
+        metal_layer: 0,
+        ns_delegate: 0,
+        revealed: false,
+        pointer_inside: false,
+        last_screen_ptr: 0,
+        saved_windowed_frame: None,
+        saved_style_mask: 0,
+        presentation_path: MacOsPresentationPath::SoftwareCgImage,
+        cpu_mirror_active: true,
+        last_telemetry: MacOsPresentTelemetry::default(),
+        metal_driver: None,
+        cached_glyph_atlas: (0, 0, 0),
+        cached_image_atlas: (0, 0, 0),
+    };
+    let _: Option<MacOsWindowRecord> = platform.get_mut_windows().insert(wid, rec);
+    let _: Option<MacOsWindowRecord> = platform.get_mut_windows().insert(wid2, rec2);
+    assert!(platform.apply_command(WindowCommand::Close(wid2)).is_ok());
+    assert_eq!(platform.get_cached_color_space(), cs);
+    assert_eq!(
+        OBJC_SEL_SET_RELEASED_WHEN_CLOSED,
+        "setReleasedWhenClosed:\0"
+    );
+    assert!(platform.apply_command(WindowCommand::Close(wid)).is_ok());
+    assert!(platform.get_windows().is_empty());
+    assert_eq!(platform.get_cached_color_space(), 0);
+    assert_eq!(platform.get_display_link(), 0);
+    assert!(platform.apply_command(WindowCommand::Close(wid)).is_err());
+    macos_release_color_space(0);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_close_teardown_clears_surfaces_and_closes_wake_pipe_on_last_window() {
+    let mut linux: LinuxPlatform = LinuxPlatform::default();
+    let (wake_r, wake_w): (i32, i32) = (linux.get_wake_read_fd(), linux.get_wake_write_fd());
+    linux_close_wake_pipe(-1, -1);
+    let (single_r, single_w): (i32, i32) = linux_create_wake_pipe();
+    assert!(single_r >= 0 && single_w >= 0);
+    linux_close_wake_pipe(single_r, -1);
+    linux_close_wake_pipe(-1, single_w);
+    assert!(wake_r >= 0 && wake_w >= 0);
+    let cfg: WindowConfig = WindowConfig::default();
+    let wid_x11: WindowId = WindowId::new(201);
+    let wid_wl: WindowId = WindowId::new(202);
+    let rec_x11: LinuxWindowRecord = LinuxWindowRecord {
+        config: cfg.clone(),
+        state: WindowState::from_config(wid_x11, &cfg, 1.0),
+        is_wayland: false,
+        display: 0,
+        window: 0,
+        gc: 0,
+        visual: 0,
+        depth: 24,
+        wm_delete_atom: 0,
+        revealed: false,
+        mit_shm_available: false,
+        wayland_vulkan_wsi: false,
+        xlib_vulkan_wsi: false,
+        wl_compositor: 0,
+        wl_shm: 0,
+        wl_surface_version: 0,
+        wayland_output_refresh_milli_hz: 0,
+        wayland_presentation_time_ns: 0,
+        wayland_frame_callback_pending: false,
+        presentation_mode: LinuxPresentationMode::GpuDirect,
+        cpu_mirror_active: false,
+        last_telemetry: LinuxPresentTelemetry::default(),
+        wayland_shm: None,
+        egl_gles: None,
+        xdg_wm_base: 0,
+        xdg_surface: 0,
+        xdg_toplevel: 0,
+        xdg_state: None,
+    };
+    let mut rec_wl: LinuxWindowRecord = rec_x11.clone();
+    rec_wl.set_is_wayland(true);
+    let _: Option<LinuxWindowRecord> = linux.get_mut_windows().insert(wid_x11, rec_x11);
+    let _: Option<LinuxWindowRecord> = linux.get_mut_windows().insert(wid_wl, rec_wl);
+    assert!(linux.apply_command(WindowCommand::Close(wid_x11)).is_ok());
+    assert_eq!(linux.get_wake_read_fd(), wake_r);
+    assert_eq!(linux.get_wake_write_fd(), wake_w);
+    assert!(linux.apply_command(WindowCommand::Close(wid_wl)).is_ok());
+    assert!(linux.get_windows().is_empty());
+    assert_eq!(linux.get_wake_read_fd(), -1);
+    assert_eq!(linux.get_wake_write_fd(), -1);
+    assert!(linux.apply_command(WindowCommand::Close(wid_wl)).is_err());
+    let mut linux_no_pipe: LinuxPlatform = LinuxPlatform::default();
+    linux_close_wake_pipe(
+        linux_no_pipe.get_wake_read_fd(),
+        linux_no_pipe.get_wake_write_fd(),
+    );
+    linux_no_pipe.set_wake_read_fd(-1);
+    linux_no_pipe.set_wake_write_fd(-1);
+    let wid_only: WindowId = WindowId::new(203);
+    let rec_only: LinuxWindowRecord = LinuxWindowRecord {
+        config: cfg.clone(),
+        state: WindowState::from_config(wid_only, &cfg, 1.0),
+        is_wayland: false,
+        display: 0,
+        window: 0,
+        gc: 0,
+        visual: 0,
+        depth: 24,
+        wm_delete_atom: 0,
+        revealed: false,
+        mit_shm_available: false,
+        wayland_vulkan_wsi: false,
+        xlib_vulkan_wsi: false,
+        wl_compositor: 0,
+        wl_shm: 0,
+        wl_surface_version: 0,
+        wayland_output_refresh_milli_hz: 0,
+        wayland_presentation_time_ns: 0,
+        wayland_frame_callback_pending: false,
+        presentation_mode: LinuxPresentationMode::GpuDirect,
+        cpu_mirror_active: false,
+        last_telemetry: LinuxPresentTelemetry::default(),
+        wayland_shm: None,
+        egl_gles: None,
+        xdg_wm_base: 0,
+        xdg_surface: 0,
+        xdg_toplevel: 0,
+        xdg_state: None,
+    };
+    let _: Option<LinuxWindowRecord> = linux_no_pipe.get_mut_windows().insert(wid_only, rec_only);
+    assert!(
+        linux_no_pipe
+            .apply_command(WindowCommand::Close(wid_only))
+            .is_ok()
+    );
+    assert_eq!(linux_no_pipe.get_wake_read_fd(), -1);
+    assert_eq!(linux_no_pipe.get_wake_write_fd(), -1);
 }

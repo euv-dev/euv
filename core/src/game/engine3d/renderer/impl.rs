@@ -12,7 +12,13 @@ impl Engine3dWorkerPool {
     #[must_use]
     pub(crate) fn new() -> Self {
         let hw_cpus: usize = available_parallelism().map(usize::from).unwrap_or(4);
-        let target_threads: usize = if hw_cpus >= 12 { hw_cpus - 2 } else { hw_cpus };
+        let target_threads: usize = if hw_cpus >= 16 {
+            hw_cpus - 3
+        } else if hw_cpus >= 12 {
+            hw_cpus - 2
+        } else {
+            hw_cpus
+        };
         let total: usize = target_threads.clamp(1, ENGINE3D_WORKER_MAX_THREADS);
         Self::with_worker_count(total.saturating_sub(1))
     }
@@ -43,11 +49,11 @@ impl Engine3dWorkerPool {
         for idx in 0..capped_workers {
             let shared_clone: Arc<Engine3dPoolShared> = Arc::clone(&shared);
             let name: String = format!("{ENGINE3D_WORKER_PREFIX}-{idx}");
-            shared_clone.slots[idx].alive.store(1, Ordering::Release);
             let spawn_res: io::Result<JoinHandle<()>> =
                 Builder::new().name(name).spawn(move || {
                     elevate_engine3d_worker_qos();
                     let slot: &Engine3dWorkerSlot = &shared_clone.slots[idx];
+                    slot.alive.store(1, Ordering::Release);
                     loop {
                         let mut spins: u32 = 0;
                         let job_ptr: usize = loop {
@@ -102,6 +108,16 @@ impl Engine3dWorkerPool {
             }
         }
         let spawned_count: usize = handles.len();
+        let ready_deadline: Instant = Instant::now() + Duration::from_millis(50);
+        while Instant::now() < ready_deadline {
+            let all_ready: bool = (0..spawned_count).all(|idx: usize| {
+                shared.slots[idx].alive.load(Ordering::Acquire) != 0 || handles[idx].is_finished()
+            });
+            if all_ready {
+                break;
+            }
+            park_timeout(Duration::from_micros(25));
+        }
         Self {
             worker_count: spawned_count,
             dispatch_lock: RwLock::new(()),

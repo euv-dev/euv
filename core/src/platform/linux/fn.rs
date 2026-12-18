@@ -489,6 +489,24 @@ pub(crate) fn linux_create_wake_pipe() -> (i32, i32) {
     if rc == 0 { (fds[0], fds[1]) } else { (-1, -1) }
 }
 
+/// Closes both ends of the Linux wakeup pipe when all native windows have been closed.
+///
+/// # Arguments
+///
+/// - `i32` - Pipe read file descriptor (`< 0` is ignored).
+/// - `i32` - Pipe write file descriptor (`< 0` is ignored).
+pub(crate) fn linux_close_wake_pipe(read_fd: i32, write_fd: i32) {
+    // SAFETY: Closes owned pipe file descriptors created by `linux_create_wake_pipe`.
+    unsafe {
+        if read_fd >= 0 {
+            let _: i32 = close(read_fd);
+        }
+        if write_fd >= 0 {
+            let _: i32 = close(write_fd);
+        }
+    }
+}
+
 /// Writes a single wakeup byte into `write_fd` so a thread blocked in `poll(display_fd, wakeup_pipe)` resumes immediately.
 ///
 /// # Arguments

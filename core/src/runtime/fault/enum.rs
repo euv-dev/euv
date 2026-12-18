@@ -24,4 +24,6 @@ pub enum FaultOrigin {
     DispatcherTask,
     /// Asset decode or lifecycle callback.
     AssetLoader,
+    /// Declarative component or subtree mount closure.
+    ComponentMount,
 }

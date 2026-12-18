@@ -7,6 +7,7 @@ mod data_display;
 mod data_kit;
 mod display;
 mod doc_kit;
+mod error_boundary;
 mod form;
 mod form_extra;
 mod forms_kit;
@@ -31,10 +32,10 @@ mod vscode_explorer;
 
 pub use {
     ai_dev::*, ai_dynamic::*, button::*, card::*, chart::*, data_display::*, data_kit::*,
-    display::*, doc_kit::*, form::*, form_extra::*, forms_kit::*, fullscreen_btn::*, layout::*,
-    layout_kit::*, markdown::*, media::*, mermaid::*, nav_extra::*, navigation::*, overlay::*,
-    overlay_extra::*, scene_studio::*, shadcn_complete::*, shadcn_extra::*, streaming_md::*,
-    surface::*, viewport3d::*, vscode_explorer::*,
+    display::*, doc_kit::*, error_boundary::*, form::*, form_extra::*, forms_kit::*,
+    fullscreen_btn::*, layout::*, layout_kit::*, markdown::*, media::*, mermaid::*, nav_extra::*,
+    navigation::*, overlay::*, overlay_extra::*, scene_studio::*, shadcn_complete::*,
+    shadcn_extra::*, streaming_md::*, surface::*, viewport3d::*, vscode_explorer::*,
 };
 
 pub(crate) use {

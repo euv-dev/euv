@@ -20,7 +20,7 @@
 
 ## Overview
 
-The showcase has 26 routes. Try `/kit-gallery` for forms and data tables, `/ai-studio` for streaming Markdown and logs, `/game` for the 2D arena, `/game3d` for driving, and `/water` for the fluid simulation. The theme picker offers 17 design schemes, each in light and dark modes.
+The showcase has 27 routes. Try `/error-boundary` for zero-cost panic isolation across mount, effects, events, and canvas paint, `/kit-gallery` for forms and data tables, `/ai-studio` for streaming Markdown and logs, `/game` for the 2D arena, `/game3d` for driving, and `/water` for the fluid simulation. The theme picker offers 17 design schemes, each in light and dark modes.
 
 ## Installation
 

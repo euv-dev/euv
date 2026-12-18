@@ -6,6 +6,7 @@ mod chart_layout;
 mod chrome_policy;
 mod components;
 mod cross_component_consistency;
+mod error_boundary;
 mod file_explorer;
 mod forms_kit;
 mod fullscreen_btn;

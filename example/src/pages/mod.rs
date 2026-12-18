@@ -7,6 +7,7 @@ mod controls;
 mod data;
 mod display;
 mod dynamic;
+mod error_boundary;
 mod forms;
 mod game;
 mod game3d;
@@ -31,9 +32,9 @@ pub use {blender_studio::*, shell::*, stress::*};
 
 pub(crate) use {
     ai_studio::*, automation::*, charts::*, common::*, controls::*, data::*, display::*,
-    dynamic::*, forms::*, game::*, game3d::*, kit_gallery::*, lab::*, markdown::*, media::*,
-    mermaid::*, overlays::*, overview::*, reactive::*, render::*, settings::*, system::*,
-    themes::*, water::*, window::*,
+    dynamic::*, error_boundary::*, forms::*, game::*, game3d::*, kit_gallery::*, lab::*,
+    markdown::*, media::*, mermaid::*, overlays::*, overview::*, reactive::*, render::*,
+    settings::*, system::*, themes::*, water::*, window::*,
 };
 
 use super::*;

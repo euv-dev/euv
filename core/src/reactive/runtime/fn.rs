@@ -769,46 +769,85 @@ pub(crate) fn evaluate_memo(id: MemoId) -> bool {
 /// - `EffectId` - Effect identifier to execute.
 pub(crate) fn run_effect(id: EffectId) {
     let slot: SlotId = id.slot();
-    let callback_opt: Option<Rc<RefCell<dyn FnMut()>>> = with_runtime(
+    let staged_opt: Option<StagedEffect> = with_runtime(
         |runtime_ref: &mut ReactiveRuntime| {
-            let callback_fn: Rc<RefCell<dyn FnMut()>> = {
+            let (callback_fn, owner_boundary): StagedEffect = {
                 let entry: &mut EffectEntry =
                     runtime_ref.get_mut_effects().get_mut(slot.as_usize())?;
                 if entry.get_generation() != slot.get_generation() || !entry.get_alive() {
                     return None;
                 }
                 entry.set_scheduled(false);
-                entry.callback.clone()?
+                let cb: EffectCallback = entry.callback.clone()?;
+                let boundary: Option<Rc<ErrorBoundaryTripper>> = entry.owner_boundary.clone();
+                (cb, boundary)
             };
             runtime_ref.bump_clean_epoch();
             if !runtime_ref.begin_tracking(SubscriberId::Effect(id)) {
                 return None;
             }
-            Some(callback_fn)
+            Some((callback_fn, owner_boundary))
         },
         None,
     );
-    let Some(callback) = callback_opt else {
+    let Some((callback, owner_boundary)) = staged_opt else {
         return;
     };
     let mut guard: TrackingGuard = TrackingGuard::new();
-    let ran: bool = if let Ok(mut func) = callback.try_borrow_mut() {
-        func();
-        true
-    } else {
-        false
+    let Some(tripper) = owner_boundary else {
+        let ran: bool = if let Ok(mut func) = callback.try_borrow_mut() {
+            func();
+            true
+        } else {
+            false
+        };
+        guard.disarm();
+        with_runtime(
+            |render_target: &mut ReactiveRuntime| {
+                if ran {
+                    render_target.finish_tracking();
+                } else {
+                    render_target.abort_tracking();
+                }
+            },
+            (),
+        );
+        return;
     };
-    guard.disarm();
-    with_runtime(
-        |render_target: &mut ReactiveRuntime| {
-            if ran {
-                render_target.finish_tracking();
+    let exec_res: Result<bool, String> = with_active_error_boundary(tripper.clone(), || {
+        run_isolated(|| {
+            if let Ok(mut func) = callback.try_borrow_mut() {
+                func();
+                true
             } else {
-                render_target.abort_tracking();
+                false
             }
-        },
-        (),
-    );
+        })
+    });
+    guard.disarm();
+    match exec_res {
+        Ok(ran) => {
+            with_runtime(
+                |render_target: &mut ReactiveRuntime| {
+                    if ran {
+                        render_target.finish_tracking();
+                    } else {
+                        render_target.abort_tracking();
+                    }
+                },
+                (),
+            );
+        }
+        Err(err_msg) => {
+            with_runtime(
+                |render_target: &mut ReactiveRuntime| {
+                    render_target.abort_tracking();
+                },
+                (),
+            );
+            tripper.trip(FaultOrigin::ReactiveEffect, err_msg);
+        }
+    }
 }
 
 /// Flushes all pending reactive effects in topological depth order when not inside a batch.
@@ -980,6 +1019,7 @@ pub(crate) fn reset_reactive_runtime() {
     });
     reset_system_event_hub();
     reset_scene_borrow_state();
+    reset_error_boundary_tls();
     let _: bool = set_tracking_active(false);
     let _: Result<(), _> = REF_BORROW_DEPTH.try_with(|depth: &Cell<u32>| {
         depth.set(0);

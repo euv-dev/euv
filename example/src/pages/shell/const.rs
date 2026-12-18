@@ -80,7 +80,10 @@ pub(crate) const ROUTE_SUMMARY_AI_STUDIO: &str =
 pub(crate) const ROUTE_TAG_KIT_GALLERY: &str = "KG";
 pub(crate) const ROUTE_SUMMARY_KIT_GALLERY: &str =
     "25 enterprise forms, pickers, layout, DataGrid, Kanban & inspector widgets";
-pub(crate) const SHOWCASE_ROUTES: [ShowcaseRouteSpec; 26] = [
+pub(crate) const ROUTE_TAG_ERROR_BOUNDARY: &str = "EB";
+pub(crate) const ROUTE_SUMMARY_ERROR_BOUNDARY: &str =
+    "Zero-cost scene panic boundaries for mount, effect, event & canvas paint";
+pub(crate) const SHOWCASE_ROUTES: [ShowcaseRouteSpec; 27] = [
     ShowcaseRouteSpec {
         path: ROUTE_OVERVIEW,
         label: NAV_LABEL_OVERVIEW,
@@ -224,6 +227,15 @@ pub(crate) const SHOWCASE_ROUTES: [ShowcaseRouteSpec; 26] = [
         tag: ROUTE_TAG_REACTIVE,
         summary: ROUTE_SUMMARY_REACTIVE,
         mount: mount_reactive_page,
+    },
+    ShowcaseRouteSpec {
+        path: ROUTE_ERROR_BOUNDARY,
+        label: NAV_LABEL_ERROR_BOUNDARY,
+        title: NAV_TITLE_ERROR_BOUNDARY,
+        section: NAV_SEC_PLATFORM,
+        tag: ROUTE_TAG_ERROR_BOUNDARY,
+        summary: ROUTE_SUMMARY_ERROR_BOUNDARY,
+        mount: mount_error_boundary_page,
     },
     ShowcaseRouteSpec {
         path: ROUTE_RENDER,

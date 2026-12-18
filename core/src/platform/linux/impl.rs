@@ -1379,8 +1379,13 @@ impl WindowController for LinuxPlatform {
                     .remove(&id)
                     .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
                 {
-                    let LinuxWindowRecord { egl_gles, .. } = &mut rec;
+                    let LinuxWindowRecord {
+                        egl_gles,
+                        wayland_shm,
+                        ..
+                    } = &mut rec;
                     *egl_gles = None;
+                    *wayland_shm = None;
                 }
                 if rec.get_is_wayland() {
                     linux_wayland_destroy_xdg_proxies(
@@ -1390,6 +1395,13 @@ impl WindowController for LinuxPlatform {
                     linux_wayland_disconnect(rec.get_display());
                 } else {
                     linux_x11_destroy(rec.get_display(), rec.get_window());
+                }
+                if self.get_windows().is_empty()
+                    && (self.get_wake_read_fd() >= 0 || self.get_wake_write_fd() >= 0)
+                {
+                    linux_close_wake_pipe(self.get_wake_read_fd(), self.get_wake_write_fd());
+                    self.set_wake_read_fd(-1);
+                    self.set_wake_write_fd(-1);
                 }
                 Ok(())
             }

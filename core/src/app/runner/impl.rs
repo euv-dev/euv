@@ -1607,7 +1607,7 @@ impl App {
         let pending_teardown: Vec<(EventHandler, Event)> =
             self.get_scene().take_pending_interaction_events();
         if !pending_teardown.is_empty() {
-            Self::invoke_callbacks(pending_teardown);
+            self.invoke_callbacks(pending_teardown);
         }
         if fling_action == 1 {
             self.set_scroll_velocity(Point::default());
@@ -2580,7 +2580,7 @@ impl App {
         if let Some(removed) = cut_text {
             SystemCapabilities::cache_clipboard_text(removed.as_str());
             self.sync_ime_focus();
-            Self::invoke_callbacks(cut_cbs);
+            self.invoke_callbacks(cut_cbs);
             return Some(removed);
         }
         None
@@ -3707,7 +3707,7 @@ impl App {
                 self.get_scene().take_pending_interaction_events();
             let had_events: bool = !pending_events.is_empty();
             if had_events {
-                Self::invoke_callbacks(pending_events);
+                self.invoke_callbacks(pending_events);
             }
             if drained == 0 && !had_events && !self.get_scene().has_deferred_writes() {
                 break;
@@ -3986,7 +3986,7 @@ impl App {
     ) -> Result<FrameStats, PlatformError> {
         let telemetry_on: bool = self.get_telemetry_enabled();
         let input_us: u64 = Self::phase_lap_us(&mut phase_mark);
-        if self.get_background_frozen() {
+        if !self.get_running() || self.get_background_frozen() {
             return Ok(self.record_background_frozen_frame(input_us));
         }
         self.poll_hot_updates_if_connected();
@@ -4839,6 +4839,40 @@ impl App {
                 )),
             )?
         };
+        if has_pending_paint_faults() {
+            let paint_faults: usize = drain_pending_paint_faults();
+            if paint_faults > 0 {
+                flush_effects();
+                let _: usize = self.get_scene().flush_deferred_writes();
+                let recovery_layout: LayoutStats = {
+                    let Self {
+                        scene,
+                        layout_engine,
+                        ..
+                    } = self;
+                    scene.with_write(
+                        |tree: &mut SceneTree| layout_engine.compute(tree, viewport),
+                        LayoutStats::default(),
+                    )
+                };
+                let Self {
+                    scene, renderer, ..
+                } = self;
+                frame_stats = scene.with_read(
+                    |tree: &SceneTree| -> Result<FrameStats, PlatformError> {
+                        let recovery_params: FrameRenderParams = FrameRenderParams::new(viewport)
+                            .with_scale(scale)
+                            .with_physical_size(phys_w, phys_h)
+                            .with_clear(clear)
+                            .with_layout_stats(recovery_layout)
+                            .with_damage(DamageRegion::full());
+                        renderer.render_frame_composite_aware(tree, &recovery_params, false)
+                    },
+                    Ok(frame_stats),
+                )?;
+                let _: usize = drain_pending_paint_faults();
+            }
+        }
         self.set_last_dirty_rect_set(frame_dirty_set);
         self.set_last_dirty_strategy(frame_dirty_strategy);
         let raster_us: u64 = Self::phase_lap_us(&mut phase_mark);
@@ -5404,7 +5438,7 @@ impl App {
                 }
             }
         }
-        if idle_pump_paused && !self.get_background_frozen() {
+        if idle_pump_paused && self.get_running() && !self.get_background_frozen() {
             let Self { platform, .. } = self;
             platform.set_frame_pump_paused(false);
         }
@@ -5553,7 +5587,7 @@ impl App {
             },
             Vec::new(),
         );
-        Self::invoke_callbacks(callbacks);
+        self.invoke_callbacks(callbacks);
     }
 
     /// Clears the hovered ancestor chain, resets the OS cursor icon when idle, and invokes any `PointerLeave` callbacks outside the scene borrow.
@@ -5576,7 +5610,7 @@ impl App {
             let wid: WindowId = self.get_window_state().get_id();
             self.queue_window_command(WindowCommand::SetCursor(wid, CursorIcon::Default));
         }
-        Self::invoke_callbacks(callbacks);
+        self.invoke_callbacks(callbacks);
     }
 
     /// Clears hover from all descendant content inside a scrolling container while preserving a passive desktop `ScrollView` ancestor's scrollbar hover so composite-only scroll frames avoid spurious `DIRTY_PAINT` invalidations.
@@ -5634,7 +5668,7 @@ impl App {
             let wid: WindowId = self.get_window_state().get_id();
             self.queue_window_command(WindowCommand::SetCursor(wid, CursorIcon::Default));
         }
-        Self::invoke_callbacks(callbacks);
+        self.invoke_callbacks(callbacks);
     }
 
     /// Returns whether logical `point` lies strictly inside `[0, viewport.width) x [0, viewport.height)`.
@@ -8260,7 +8294,7 @@ impl App {
             if focused_changed {
                 self.sync_ime_focus();
             }
-            Self::invoke_callbacks(callbacks);
+            self.invoke_callbacks(callbacks);
             return;
         }
         if ptr.get_device() == PointerDevice::Touch {
@@ -8958,7 +8992,7 @@ impl App {
         if !plan.deferred_focus_active && !plan.arrested_fling {
             self.sync_ime_focus_forced(plan.tapped_enabled_input);
         }
-        Self::invoke_callbacks(plan.callbacks);
+        self.invoke_callbacks(plan.callbacks);
     }
 
     /// Handles pointer release via `GestureArena`, launching inertial fling, suppressing clicks after scroll/swipe/fling-arrest, and enforcing Tier 0 overlay barriers.
@@ -9331,7 +9365,7 @@ impl App {
         } else if !suppress_click {
             self.sync_ime_focus();
         }
-        Self::invoke_callbacks(callbacks);
+        self.invoke_callbacks(callbacks);
     }
 
     /// Handles wheel/pan scroll deltas with strict scroll isolation (cancelling pending clicks/swipes and suppressing hover churn).
@@ -10008,7 +10042,7 @@ impl App {
                 Vec::new(),
             );
             self.sync_ime_focus();
-            Self::invoke_callbacks(focus_callbacks);
+            self.invoke_callbacks(focus_callbacks);
             return;
         }
         let focused_is_input: bool = scene.with_read(
@@ -10098,7 +10132,7 @@ impl App {
             if let Some(removed) = cut_text {
                 let _: Result<(), PlatformError> = self.write_clipboard(removed.as_str());
                 self.sync_ime_focus();
-                Self::invoke_callbacks(cut_cbs);
+                self.invoke_callbacks(cut_cbs);
                 return;
             }
         }
@@ -10152,7 +10186,7 @@ impl App {
             );
             if changed {
                 self.sync_ime_focus();
-                Self::invoke_callbacks(hist_cbs);
+                self.invoke_callbacks(hist_cbs);
             }
             return;
         }
@@ -10208,7 +10242,7 @@ impl App {
             let blur_cbs: Vec<(EventHandler, Event)> =
                 scene.with_write(|tree: &mut SceneTree| tree.update_focus(None), Vec::new());
             self.sync_ime_focus();
-            Self::invoke_callbacks(blur_cbs);
+            self.invoke_callbacks(blur_cbs);
             return;
         }
         if key.get_code() == KeyCode::Escape {
@@ -10423,7 +10457,7 @@ impl App {
             Vec::new(),
         );
         self.sync_ime_focus();
-        Self::invoke_callbacks(callbacks);
+        self.invoke_callbacks(callbacks);
     }
 
     /// Updates active IME pre-edit (composition) text on the focused `NodeKind::Input`.
@@ -10523,19 +10557,58 @@ impl App {
             Vec::new(),
         );
         self.sync_ime_focus();
-        Self::invoke_callbacks(callbacks);
+        self.invoke_callbacks(callbacks);
     }
 
-    /// Invokes collected UI event callbacks outside any `SceneTree` borrow.
+    /// Invokes collected UI event callbacks outside any `SceneTree` borrow, isolating panics inside mounted error boundaries.
     ///
     /// # Arguments
     ///
+    /// - `&Self` - App runner reference.
     /// - `Vec<(EventHandler, Event)>` - Collected callback/event pairs.
-    fn invoke_callbacks(callbacks: Vec<(EventHandler, Event)>) {
+    fn invoke_callbacks(&self, callbacks: Vec<(EventHandler, Event)>) {
+        if !self.get_scene().has_error_boundaries() {
+            for (handler, event) in callbacks.into_iter() {
+                if let Ok(mut func) = handler.try_borrow_mut() {
+                    func(&event);
+                }
+            }
+            return;
+        }
         for (handler, event) in callbacks.into_iter() {
-            if let Ok(mut func) = handler.try_borrow_mut() {
+            let tripper_opt: Option<Rc<ErrorBoundaryTripper>> = self
+                .get_scene()
+                .find_enclosing_error_boundary(event.get_target());
+            if let Some(tripper) = tripper_opt {
+                let exec_res: Result<(), String> =
+                    with_active_error_boundary(tripper.clone(), || {
+                        run_isolated(|| {
+                            if let Ok(mut func) = handler.try_borrow_mut() {
+                                func(&event);
+                            }
+                        })
+                    });
+                if let Err(err_msg) = exec_res {
+                    tripper.trip(FaultOrigin::UserCallback, err_msg);
+                }
+            } else if let Ok(mut func) = handler.try_borrow_mut() {
                 func(&event);
             }
         }
+    }
+}
+
+/// Ensures every platform backend pauses its frame pump and executes deterministic `WindowCommand::Close` teardown when `App` drops.
+impl Drop for App {
+    /// Pauses any OS frame pump and closes the primary native window idempotently on application shutdown.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable application instance being dropped.
+    fn drop(&mut self) {
+        let wid: WindowId = self.get_window_state().get_id();
+        let Self { platform, .. } = self;
+        platform.set_frame_pump_paused(true);
+        let _: Result<(), PlatformError> = platform.apply_command(WindowCommand::Close(wid));
     }
 }

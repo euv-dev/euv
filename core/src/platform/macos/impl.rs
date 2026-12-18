@@ -730,38 +730,44 @@ impl WindowController for MacOsPlatform {
                     .get_mut_windows()
                     .remove(&id)
                     .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
-                {
-                    let MacOsWindowRecord { metal_driver, .. } = &mut record;
-                    *metal_driver = None;
-                }
-                if record.get_ns_view() != 0
-                    && MACOS_PRIMARY_CONTENT_VIEW.load(Ordering::Acquire) as usize
-                        == record.get_ns_view()
-                {
-                    let _: bool = macos_webview_destroy();
-                    MACOS_PRIMARY_CONTENT_VIEW.store(null_mut(), Ordering::Release);
-                }
-                if record.get_ns_window() != 0 {
-                    let _: *mut c_void = objc_send_ptr1(
-                        record.get_ns_window() as *mut c_void,
-                        objc_sel(OBJC_SEL_SET_DELEGATE),
-                        null_mut(),
-                    );
-                    let _: *mut c_void = objc_send_ptr0(
-                        record.get_ns_window() as *mut c_void,
-                        objc_sel(OBJC_SEL_CLOSE),
-                    );
-                }
-                if record.get_ns_delegate() != 0 {
-                    let _: *mut c_void = objc_send_ptr0(
-                        record.get_ns_delegate() as *mut c_void,
-                        objc_sel(OBJC_SEL_OBJC_RELEASE),
-                    );
-                }
-                if self.get_windows().is_empty() && self.get_display_link() != 0 {
-                    macos_destroy_display_link(self.get_display_link());
-                    self.set_display_link(0);
-                }
+                macos_with_autorelease_pool(|| {
+                    macos_clear_ime_for_window(record.get_ns_window());
+                    {
+                        let MacOsWindowRecord { metal_driver, .. } = &mut record;
+                        *metal_driver = None;
+                    }
+                    if record.get_ns_view() != 0
+                        && MACOS_PRIMARY_CONTENT_VIEW.load(Ordering::Acquire) as usize
+                            == record.get_ns_view()
+                    {
+                        let _: bool = macos_webview_destroy();
+                        MACOS_PRIMARY_CONTENT_VIEW.store(null_mut(), Ordering::Release);
+                    }
+                    if record.get_ns_window() != 0 {
+                        let win_ptr: *mut c_void = record.get_ns_window() as *mut c_void;
+                        let _: *mut c_void =
+                            objc_send_ptr1(win_ptr, objc_sel(OBJC_SEL_SET_DELEGATE), null_mut());
+                        let _: *mut c_void = objc_send_ptr0(win_ptr, objc_sel(OBJC_SEL_CLOSE));
+                        let _: *mut c_void =
+                            objc_send_ptr0(win_ptr, objc_sel(OBJC_SEL_OBJC_RELEASE));
+                    }
+                    if record.get_ns_delegate() != 0 {
+                        let _: *mut c_void = objc_send_ptr0(
+                            record.get_ns_delegate() as *mut c_void,
+                            objc_sel(OBJC_SEL_OBJC_RELEASE),
+                        );
+                    }
+                    if self.get_windows().is_empty() {
+                        if self.get_display_link() != 0 {
+                            macos_destroy_display_link(self.get_display_link());
+                            self.set_display_link(0);
+                        }
+                        if self.get_cached_color_space() != 0 {
+                            macos_release_color_space(self.get_cached_color_space());
+                            self.set_cached_color_space(0);
+                        }
+                    }
+                });
                 Ok(())
             }
             WindowCommand::SetDecorations(id, decorations) => {

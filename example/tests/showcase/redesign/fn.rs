@@ -861,7 +861,7 @@ fn all_26_pages_four_viewports_light_dark_ui_consistency_and_anomaly_audit() {
         .into_iter()
         .map(|item: EuvNavItem| item.get_path().clone())
         .collect();
-    assert_eq!(nav_routes.len(), 26);
+    assert_eq!(nav_routes.len(), 27);
     assert!(
         nav_routes
             .iter()
@@ -1080,7 +1080,7 @@ fn all_26_pages_and_mixed_cjk_english_symbols_hidpi_2x_painted_text_zero_overlap
         .into_iter()
         .map(|item: EuvNavItem| item.get_path().clone())
         .collect();
-    assert_eq!(nav_routes.len(), 26);
+    assert_eq!(nav_routes.len(), 27);
     let viewports: [(u32, u32); 3] = [(390, 844), (820, 900), (1280, 900)];
     let audit_cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default();
     let mut overlap_errors: Vec<String> = Vec::new();
