@@ -20,7 +20,7 @@
 
 ## Overview
 
-`euv-core` owns the retained scene graph, reactive state, layout, rendering, zero-cost scene error boundaries (`Context::mount_error_boundary`), and platform services. Use it directly to work with `App` and frame statistics. For `view!` and `style!`, use the [`euv` facade](../README.md).
+`euv-core` owns the retained scene graph (`SceneHandle` and `WeakSceneHandle` with deterministic `App::drop` teardown), reactive state, layout, rendering, zero-cost scene error boundaries (`Context::mount_error_boundary`), non-blocking release updates (`ReleaseUpdateController`), and platform services. Use it directly to work with `App` and frame statistics. For `view!` and `style!`, use the [`euv` facade](../README.md).
 
 ## Installation
 

@@ -20,7 +20,7 @@
 
 ## Overview
 
-`euv-ui` adds input controls, navigation, data tables, overlays, declarative panic isolation (`EuvErrorBoundary`), and Markdown to [`euv`](../README.md). Its 17 design schemes each have light and dark modes. The [component catalog](../docs/docs/en/components/README.md) lists documented parts and slots.
+`euv-ui` adds input controls (with unified inline right-side trailing action slots across `EuvInput`, `EuvTextarea`, `EuvSearchBar`, `EuvAutocomplete`, `EuvMentionInput`, and `EuvInputGroup`), navigation, data tables, overlays, declarative panic isolation (`EuvErrorBoundary`), and Markdown to [`euv`](../README.md). Its 17 design schemes each have light and dark modes. The [component catalog](../docs/docs/en/components/README.md) lists documented parts and slots.
 
 ## Installation
 
@@ -57,6 +57,8 @@ fn main() -> Result<(), PlatformError> {
     Ok(())
 }
 ```
+
+Pair text inputs with inline right-side actions using `.trailing(node)`, `.trailing_action(node)`, or `.trailing_actions(nodes)` (so buttons never wrap below the input or overlap typed text), and isolate dynamic subtrees or routes with `EuvErrorBoundary`.
 
 ## Verification
 
