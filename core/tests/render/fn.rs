@@ -13639,3 +13639,255 @@ fn golden_shader_and_host_surface_option_s_parity_structural_gate() {
     assert!(harmony_cpp.contains("blur_fbo_b"));
     assert!(harmony_cpp.contains("g_egl.blur_tex_b"));
 }
+
+#[test]
+fn direct_gpu_compiler_tiny_image_cache_glyph_sync_and_hybrid_partition_paths() {
+    let tiny_img: ImageBuffer = ImageBuffer::new(1, 1, vec![255_u8, 128, 64, 255]);
+    let mut dl: DisplayList = DisplayList::default();
+    dl.reset(Size::new(64.0, 64.0), 1.0);
+    dl.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(0.0, 0.0, 64.0, 64.0),
+        color: Color::rgb(20, 30, 40),
+        radius: CornerRadius::default(),
+        border: Border::default(),
+    });
+    dl.push(DrawCommand::Image {
+        rect: Rect::new(4.0, 4.0, 16.0, 16.0),
+        buffer: tiny_img,
+        radius: CornerRadius::default(),
+        opacity: 1.0,
+    });
+    dl.push(DrawCommand::BackdropBlur {
+        rect: Rect::new(8.0, 8.0, 24.0, 24.0),
+        radius: CornerRadius::all(4.0),
+        blur_radius: 6.0,
+    });
+    let part: HybridCommandPartition = HybridRenderer::partition_commands(&dl);
+    assert!(part.get_gpu_native_count() >= 2);
+    assert_eq!(part.get_cpu_effect_regions().len(), 1);
+    let mut empty_hybrid: HybridRenderer =
+        HybridRenderer::with_backend(GraphicsBackend::Metal, 64, 64, RenderConfig::hybrid());
+    let (empty_batches, empty_pixels): (usize, usize) = empty_hybrid
+        .render(&DisplayList::default(), DamageRegion::full())
+        .expect("empty hybrid render");
+    assert_eq!(empty_batches, 1);
+    assert_eq!(empty_pixels, 1);
+    let dl_for_t1: DisplayList = dl.clone();
+    let t1_ok: bool = thread::spawn(move || {
+        let mut empty_atlas: GlyphAtlas = GlyphAtlas::default();
+        let cold: DirectGpuFrameBatch =
+            compile_display_list_direct_gpu_batch(&dl_for_t1, Some(&mut empty_atlas), None, 0);
+        let warm: DirectGpuFrameBatch =
+            compile_display_list_direct_gpu_batch(&dl_for_t1, Some(&mut empty_atlas), None, 0);
+        cold.get_primitives().len() == warm.get_primitives().len()
+            && !cold.get_primitives().is_empty()
+            && warm.image_rgba8_atlas_ref().is_some()
+    })
+    .join()
+    .expect("t1 join");
+    assert!(t1_ok);
+    let dl_for_t2: DisplayList = dl;
+    let t2_ok: bool = thread::spawn(move || {
+        let mut populated_atlas: GlyphAtlas = GlyphAtlas::default();
+        let _: &RasterizedGlyph = populated_atlas.get_or_rasterize(GlyphKey::new('A', 160, false));
+        let rev: u64 = populated_atlas.get_revision();
+        let batch: DirectGpuFrameBatch =
+            compile_display_list_direct_gpu_batch(&dl_for_t2, Some(&mut populated_atlas), None, 0);
+        rev > 0 && batch.glyph_r8_atlas_ref().is_some()
+    })
+    .join()
+    .expect("t2 join");
+    assert!(t2_ok);
+}
+
+#[test]
+fn software_renderer_backdrop_blur_and_tab_text_alignment_paths() {
+    let mut dl: DisplayList = DisplayList::default();
+    dl.push(DrawCommand::Clear(Color::rgb(24, 36, 48)));
+    dl.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(0.0, 0.0, 120.0, 120.0),
+        color: Color::rgb(90, 140, 200),
+        radius: CornerRadius::default(),
+        border: Border::default(),
+    });
+    dl.push(DrawCommand::BackdropBlur {
+        rect: Rect::new(10.0, 10.0, 80.0, 80.0),
+        radius: CornerRadius::all(6.0),
+        blur_radius: 6.0,
+    });
+    let left_style: TextStyle = TextStyle::default();
+    let mut center_style: TextStyle = TextStyle::default();
+    let _: &mut TextStyle = center_style.set_align(TextAlign::Center);
+    dl.push(DrawCommand::TextRun {
+        rect: Rect::new(8.0, 16.0, 104.0, 24.0),
+        text: "a\tb".to_string(),
+        style: left_style,
+    });
+    dl.push(DrawCommand::TextRun {
+        rect: Rect::new(8.0, 52.0, 104.0, 24.0),
+        text: "x\ty".to_string(),
+        style: center_style,
+    });
+    let mut sw: SoftwareRenderer =
+        SoftwareRenderer::with_config(120, 120, RenderConfig::software());
+    let (tiles, pixels): (usize, usize) = sw.render(&dl, DamageRegion::full());
+    assert!(tiles >= 1 && pixels >= 1);
+}
+
+#[test]
+fn layout_hit_test_portal_ordering_z_sorted_children_and_scene_dispose_guards() {
+    let mut tree: SceneTree = SceneTree::default();
+    let root: NodeId = tree.get_root();
+    tree.set_style(
+        root,
+        Style::default()
+            .width(Length::Number(300.0))
+            .height(Length::Number(300.0)),
+    );
+    let mut z_children: Vec<NodeId> = Vec::new();
+    for z_val in [1_i32, 2, 3] {
+        let mut st: Style = Style::default()
+            .width(Length::Number(80.0))
+            .height(Length::Number(80.0))
+            .background(Color::rgb(50, 60, 70));
+        let _: &mut LayoutStyle = st
+            .get_mut_layout()
+            .set_position(Position::Absolute)
+            .set_left(Some(10.0))
+            .set_top(Some(10.0))
+            .set_z_index(z_val);
+        let child: NodeId = tree.create_view(st);
+        tree.append_child(root, child);
+        z_children.push(child);
+    }
+    let mut engine: LayoutEngine = LayoutEngine::default();
+    let vp: Size = Size::new(300.0, 300.0);
+    let _: LayoutStats = engine.compute(&mut tree, vp);
+    let mut visited: usize = 0;
+    let hit_z: Option<NodeId> =
+        hit_test_with_cache(&tree, Point::new(40.0, 40.0), None, &mut visited);
+    assert_eq!(hit_z, Some(z_children[2]));
+    let mut p_high_st: Style = Style::default()
+        .width(Length::Number(80.0))
+        .height(Length::Number(80.0))
+        .background(Color::rgb(10, 20, 30));
+    let _: &mut LayoutStyle = p_high_st
+        .get_mut_layout()
+        .set_position(Position::Fixed)
+        .set_left(Some(120.0))
+        .set_top(Some(20.0))
+        .set_z_index(20);
+    let p_high: NodeId = tree.create_node(NodeKind::Portal, p_high_st);
+    let mut p_low_st: Style = Style::default()
+        .width(Length::Number(80.0))
+        .height(Length::Number(80.0))
+        .background(Color::rgb(40, 50, 60));
+    let _: &mut LayoutStyle = p_low_st
+        .get_mut_layout()
+        .set_position(Position::Fixed)
+        .set_left(Some(120.0))
+        .set_top(Some(20.0))
+        .set_z_index(10);
+    let p_low: NodeId = tree.create_node(NodeKind::Portal, p_low_st);
+    tree.append_children(root, &[p_high, p_low]);
+    let _: LayoutStats = engine.compute(&mut tree, vp);
+    assert_eq!(
+        hit_test_with_cache(&tree, Point::new(150.0, 50.0), None, &mut visited),
+        Some(p_high)
+    );
+    let mut p_eq_st: Style = Style::default()
+        .width(Length::Number(80.0))
+        .height(Length::Number(80.0))
+        .background(Color::rgb(70, 80, 90));
+    let _: &mut LayoutStyle = p_eq_st
+        .get_mut_layout()
+        .set_position(Position::Fixed)
+        .set_left(Some(120.0))
+        .set_top(Some(20.0))
+        .set_z_index(20);
+    tree.set_style(p_low, p_eq_st);
+    let _: LayoutStats = engine.compute(&mut tree, vp);
+    assert_eq!(
+        hit_test_with_cache(&tree, Point::new(150.0, 50.0), None, &mut visited),
+        Some(p_low)
+    );
+    let mut p_mid_st: Style = Style::default()
+        .width(Length::Number(80.0))
+        .height(Length::Number(80.0))
+        .background(Color::rgb(100, 110, 120));
+    let _: &mut LayoutStyle = p_mid_st
+        .get_mut_layout()
+        .set_position(Position::Fixed)
+        .set_left(Some(120.0))
+        .set_top(Some(20.0))
+        .set_z_index(30);
+    let p_mid: NodeId = tree.create_node(NodeKind::Portal, p_mid_st);
+    tree.append_child(root, p_mid);
+    let _: LayoutStats = engine.compute(&mut tree, vp);
+    assert_eq!(
+        hit_test_with_cache(&tree, Point::new(150.0, 50.0), None, &mut visited),
+        Some(p_mid)
+    );
+    let mut scopes: Vec<Scope> = Vec::new();
+    let mut observers: Vec<(NodeId, Rc<dyn Lifecycle>)> = Vec::new();
+    tree.dispose_subtree_collect_into(root, &mut scopes, &mut observers);
+    assert!(scopes.is_empty());
+    assert!(observers.is_empty());
+    let mut big_children: Vec<NodeId> = Vec::with_capacity(40);
+    for _ in 0..40_usize {
+        big_children.push(tree.create_view(Style::default()));
+    }
+    let container: NodeId = tree.create_view(Style::default());
+    tree.append_child(root, container);
+    tree.replace_children(container, big_children.clone());
+    tree.replace_children(container, big_children[..20].to_vec());
+    assert_eq!(tree.children_vec(container).len(), 20);
+}
+
+#[test]
+fn reactive_large_effect_batch_sort_and_edge_index_tombstone_rehash_paths() {
+    let ok: bool = thread::spawn(|| {
+        reset_reactive_runtime();
+        let mut edge_map: ReactiveEdgeIndex = ReactiveEdgeIndex::default();
+        assert_eq!(edge_map.insert(7, 10), None);
+        assert_eq!(edge_map.insert(7, 20), Some(10));
+        assert_eq!(edge_map.remove(&999), None);
+        for round in 0..12_u64 {
+            let k: u64 = 100 + round;
+            assert_eq!(edge_map.insert(k, round as u32), None);
+            assert_eq!(edge_map.remove(&k), Some(round as u32));
+        }
+        assert_eq!(edge_map.get(&7).copied(), Some(20));
+        let sig_a: Signal<u32> = Signal::new(0);
+        let sig_b: Signal<u32> = Signal::new(0);
+        let memo_b: Memo<u32> = Memo::new(move || sig_b.get() + 1);
+        let hits: Rc<Cell<usize>> = Rc::new(Cell::new(0));
+        let mut effects: Vec<Effect> = Vec::with_capacity(30);
+        for idx in 0..30_usize {
+            let hits_cb: Rc<Cell<usize>> = Rc::clone(&hits);
+            let eff: Effect = Effect::new(move || {
+                let val: u32 = if idx.is_multiple_of(5) {
+                    memo_b.get() + sig_a.get()
+                } else {
+                    sig_a.get()
+                };
+                if val > 0 {
+                    hits_cb.set(hits_cb.get() + 1);
+                }
+            });
+            effects.push(eff);
+        }
+        hits.set(0);
+        batch(|| {
+            let _: bool = sig_a.set(5);
+            let _: bool = sig_b.set(3);
+        });
+        let count: usize = hits.get();
+        drop(effects);
+        reset_reactive_runtime();
+        count == 30
+    })
+    .join()
+    .expect("reactive thread join");
+    assert!(ok);
+}

@@ -9426,3 +9426,412 @@ fn software_render_world_is_bit_deterministic_across_repeated_runs() {
     }
     assert_ne!(fnv_a, 0);
 }
+
+#[test]
+fn object_bvh4_edge_cases_nonfinite_invisible_distance_and_math_lerp_nan() {
+    assert_eq!(srgb_oetf_unit(f64::NAN), 0.0);
+    assert_eq!(aces_filmic_unit(f32::NAN), 0.0);
+    let l2: Vec2 = Vec2::new(1.0, 2.0).lerp(Vec2::new(5.0, 10.0), 0.25);
+    assert!((l2.get_x() - 2.0).abs() < 1e-6);
+    assert!((l2.get_y() - 4.0).abs() < 1e-6);
+    let l4: Vec4 = Vec4::new(1.0, 2.0, 3.0, 4.0).lerp(Vec4::new(5.0, 6.0, 7.0, 8.0), 0.5);
+    assert!((l4.get_x() - 3.0).abs() < 1e-6);
+    assert!((l4.get_y() - 4.0).abs() < 1e-6);
+    assert!((l4.get_z() - 5.0).abs() < 1e-6);
+    assert!((l4.get_w() - 6.0).abs() < 1e-6);
+    let mut bvh: ObjectBvh4 = ObjectBvh4::new_const();
+    let cam: Camera3D = Camera3D {
+        position: Vec3::new(0.0, 2.0, 5.0),
+        yaw: -FRAC_PI_2,
+        pitch: 0.0,
+        fov_deg: 60.0,
+        near: 0.25,
+        far: 120.0,
+    };
+    let vp: Mat4 = cam.view_projection(16.0 / 9.0);
+    let frustum: Frustum3D = Frustum3D::from_view_proj(&vp);
+    let planes: [[f32; 4]; 6] = frustum.get_planes();
+    let mut vis_out: Vec<u32> = Vec::new();
+    assert_eq!(
+        bvh.cull_pbr_frustum_distance(
+            (&planes, cam.get_position(), 2500.0, (true, true)),
+            &[],
+            |_: usize| -> (bool, u32) { (true, 1) },
+            &mut vis_out,
+        ),
+        0
+    );
+    assert!(vis_out.is_empty());
+    bvh.cull_world3d_frustum_distance(
+        &frustum,
+        cam.get_position(),
+        2500.0,
+        true,
+        |_: usize| -> (AxisAlignedBox3D, bool) {
+            (AxisAlignedBox3D::new(Vec3::zero(), Vec3::splat(1.0)), true)
+        },
+        &mut vis_out,
+    );
+    assert!(vis_out.is_empty());
+    bvh.sync_from_bounds(16, |_: usize| -> (AxisAlignedBox3D, bool, u32) {
+        (
+            AxisAlignedBox3D::new(Vec3::zero(), Vec3::splat(1.0)),
+            true,
+            1,
+        )
+    });
+    assert!(bvh.nodes.is_empty());
+    let mut world: World3D = World3D::default();
+    let box_m: usize = world.register_mesh(MeshLodChain::from_mesh(Mesh3D::box_mesh(
+        "bvh_edge_box",
+        1.0,
+        1.0,
+        1.0,
+        false,
+        PbrMaterial::default(),
+    )));
+    let mut vis_flags: Vec<bool> = Vec::with_capacity(70);
+    for idx in 0..70usize {
+        let pos: Vec3 = if idx < 16 {
+            Vec3::new((idx as f32 - 7.5) * 0.2, 2.0, -6.0)
+        } else if idx < 32 {
+            Vec3::new(200.0 + (idx as f32) * 2.0, 2.0, -20.0)
+        } else if idx < 64 {
+            Vec3::new((idx as f32 - 48.0) * 2.0, 2.0, -500.0)
+        } else {
+            Vec3::new((idx as f32 - 66.0) * 2.0, 2.0, 40.0)
+        };
+        let obj_idx: usize = world.spawn_object(
+            &format!("bvh_obj_{idx}"),
+            box_m,
+            Transform3D::new(pos, 0.0, Vec3::splat(1.0)),
+            PbrMaterial::default(),
+            false,
+        );
+        if idx == 69 {
+            world.get_mut_objects()[obj_idx].set_world_bounds(AxisAlignedBox3D::new(
+                Vec3::new(f32::NAN, f32::NAN, f32::NAN),
+                Vec3::new(f32::INFINITY, f32::INFINITY, f32::INFINITY),
+            ));
+        }
+        vis_flags.push(!(16..32).contains(&idx));
+    }
+    let objs: &[SceneObject3D] = world.get_objects().as_slice();
+    bvh.sync_from_bounds(
+        objs.len(),
+        |obj_idx: usize| -> (AxisAlignedBox3D, bool, u32) {
+            (objs[obj_idx].get_world_bounds(), vis_flags[obj_idx], 2)
+        },
+    );
+    let culled_m: u32 = bvh.cull_pbr_frustum_distance(
+        (&planes, cam.get_position(), 2500.0, (true, true)),
+        objs,
+        |obj_idx: usize| -> (bool, u32) { (vis_flags[obj_idx], 2) },
+        &mut vis_out,
+    );
+    assert!(culled_m > 0);
+    assert!(vis_out.contains(&0));
+    assert!(!vis_out.contains(&20));
+    assert!(!vis_out.contains(&40));
+    let mut w3d_vis: Vec<u32> = Vec::new();
+    bvh.cull_world3d_frustum_distance(
+        &frustum,
+        cam.get_position(),
+        2500.0,
+        true,
+        |obj_idx: usize| -> (AxisAlignedBox3D, bool) {
+            (objs[obj_idx].get_world_bounds(), vis_flags[obj_idx])
+        },
+        &mut w3d_vis,
+    );
+    assert!(w3d_vis.contains(&0));
+    assert!(!w3d_vis.contains(&20));
+    assert!(!w3d_vis.contains(&40));
+    let mut w3d_no_frustum: Vec<u32> = Vec::new();
+    bvh.cull_world3d_frustum_distance(
+        &frustum,
+        cam.get_position(),
+        2500.0,
+        false,
+        |obj_idx: usize| -> (AxisAlignedBox3D, bool) {
+            (objs[obj_idx].get_world_bounds(), vis_flags[obj_idx])
+        },
+        &mut w3d_no_frustum,
+    );
+    assert!(w3d_no_frustum.len() >= w3d_vis.len());
+    bvh.sync_from_bounds(140, |obj_idx: usize| -> (AxisAlignedBox3D, bool, u32) {
+        let base: Vec3 = Vec3::new((obj_idx as f32) * 3.0, 0.0, -10.0);
+        (
+            AxisAlignedBox3D::new(base, base.add(Vec3::splat(1.0))),
+            true,
+            1,
+        )
+    });
+    assert!(!bvh.nodes.is_empty());
+}
+
+#[test]
+fn world3d_pbr_setters_light_caps_skin_dqs_morph_alpha_and_cockpit_override() {
+    let mut world: World3D = World3D::default();
+    let box_mesh: Mesh3D =
+        Mesh3D::box_mesh("pbr_cov_box", 1.5, 1.5, 1.5, false, PbrMaterial::default());
+    let mut morph_mesh: Mesh3D = Mesh3D::box_mesh(
+        "pbr_cov_morph",
+        1.5,
+        1.5,
+        1.5,
+        false,
+        PbrMaterial::default(),
+    );
+    let v_count: usize = morph_mesh.get_vertices().len();
+    let mut mt: MorphTarget3D = MorphTarget3D::default();
+    let _: &mut MorphTarget3D =
+        mt.set_name("Lift".to_string())
+            .set_delta_positions(vec![[0.0, 0.15, 0.0]; v_count]);
+    let _: &mut Mesh3D = morph_mesh.set_morph_targets(vec![mt]);
+    let box_id: usize = world.register_mesh(MeshLodChain::from_mesh(box_mesh));
+    let morph_id: usize = world.register_mesh(MeshLodChain::from_mesh(morph_mesh));
+    let empty_id: usize = world.register_mesh(MeshLodChain::from_mesh(Mesh3D::from_parts(
+        "empty_mesh".to_string(),
+        Vec::new(),
+        Vec::new(),
+        PbrMaterial::default(),
+    )));
+    let opaque_mat: PrincipledMaterial3D = PrincipledMaterial3D::default();
+    let mut alpha_mat: PrincipledMaterial3D = PrincipledMaterial3D::default();
+    let _: &mut PrincipledMaterial3D = alpha_mat
+        .set_alpha_mode(AlphaMode3D::Blend)
+        .set_base_color_factor([0.3, 0.7, 0.9, 0.45]);
+    let _: &mut World3D = world.set_principled_materials(vec![opaque_mat, alpha_mat]);
+    let pl: PointLight3D =
+        PointLight3D::new(Vec3::new(0.0, 4.0, -8.0), Color::hex(0x38BDF8), 3.0, 24.0);
+    let sl: SpotLight3D = SpotLight3D::new(
+        Vec3::new(2.0, 6.0, -6.0),
+        Vec3::new(0.0, -1.0, 0.0),
+        Color::hex(0xF59E0B),
+        4.0,
+        28.0,
+        (18.0, 32.0),
+    );
+    let al: AreaLight3D = AreaLight3D::new_rect(
+        Vec3::new(-2.0, 5.0, -7.0),
+        Vec3::new(0.0, -1.0, 0.0),
+        Vec3::new(1.0, 0.95, 0.9),
+        3.0,
+        (2.0, 1.5),
+        20.0,
+    );
+    let _: &mut World3D = world.set_point_lights(vec![pl; PBR_MAX_LOCAL_LIGHTS + 2]);
+    let _: &mut World3D = world.set_spot_lights(vec![sl; 2]);
+    let _: &mut World3D = world.set_area_lights(vec![al; 2]);
+    let joint_node: u32 = world
+        .get_mut_scene_graph()
+        .add_node(SceneNode3D::from_name("joint_root", None));
+    let morph_node: u32 = world
+        .get_mut_scene_graph()
+        .add_node(SceneNode3D::from_name("morph_host", None));
+    world
+        .get_mut_scene_graph()
+        .attach_morph_weights(morph_node, &[0.6, 0.25]);
+    let _: usize = world.get_mut_scene_graph().propagate_world_matrices();
+    let mut skin: Skin3D = Skin3D::default();
+    let _: &mut Skin3D = skin
+        .set_name("armature_dqs".to_string())
+        .set_joints(vec![joint_node])
+        .set_inverse_bind_matrices(vec![Mat4::identity()])
+        .set_skinning_mode(SkinningMode::DualQuaternion);
+    world.get_mut_skins().push(skin);
+    let skinned_idx: usize = world.spawn_object(
+        "skinned_dqs",
+        box_id,
+        Transform3D::new(Vec3::new(-3.0, 0.0, -8.0), 0.0, Vec3::splat(1.0)),
+        PbrMaterial::default(),
+        false,
+    );
+    let _: &mut SceneObject3D = world.get_mut_objects()[skinned_idx]
+        .set_skin_id(Some(0))
+        .set_principled_material_id(Some(0));
+    let morphed_idx: usize = world.spawn_object(
+        "morphed_obj",
+        morph_id,
+        Transform3D::new(Vec3::new(0.0, 0.0, -8.0), 0.0, Vec3::splat(1.0)),
+        PbrMaterial::default(),
+        false,
+    );
+    let _: &mut SceneObject3D = world.get_mut_objects()[morphed_idx]
+        .set_node_id(Some(morph_node))
+        .set_principled_material_id(Some(0));
+    let alpha_idx: usize = world.spawn_object(
+        "alpha_obj",
+        box_id,
+        Transform3D::new(Vec3::new(3.0, 0.0, -8.0), 0.0, Vec3::splat(1.0)),
+        PbrMaterial::default(),
+        false,
+    );
+    let _: &mut SceneObject3D =
+        world.get_mut_objects()[alpha_idx].set_principled_material_id(Some(1));
+    let fallback_idx: usize = world.spawn_object(
+        "fallback_mat_obj",
+        box_id,
+        Transform3D::new(Vec3::new(0.0, 2.5, -8.0), 0.0, Vec3::splat(1.0)),
+        PbrMaterial::pbr(Color::hex(0xEF4444), 0.1, 0.4, 0.2),
+        false,
+    );
+    let _: usize = world.spawn_object(
+        "empty_mesh_obj",
+        empty_id,
+        Transform3D::new(Vec3::new(1.0, 0.0, -8.0), 0.0, Vec3::splat(1.0)),
+        PbrMaterial::default(),
+        false,
+    );
+    let _: usize = world.spawn_object(
+        "far_culled_obj",
+        box_id,
+        Transform3D::new(Vec3::new(0.0, 0.0, -800.0), 0.0, Vec3::splat(1.0)),
+        PbrMaterial::default(),
+        false,
+    );
+    let _: usize = world.spawn_object(
+        "behind_culled_obj",
+        box_id,
+        Transform3D::new(Vec3::new(0.0, 0.0, 40.0), 0.0, Vec3::splat(1.0)),
+        PbrMaterial::default(),
+        false,
+    );
+    world.set_camera(Camera3D {
+        position: Vec3::new(0.0, 2.0, 2.0),
+        yaw: -FRAC_PI_2,
+        pitch: -0.05,
+        fov_deg: 60.0,
+        near: 0.25,
+        far: 120.0,
+    });
+    let mut quality: RenderQualityConfig = RenderQualityConfig::default();
+    quality.set_draw_distance(120.0);
+    quality.set_frustum_culling(true);
+    let mut belt: GpuUploadBelt = GpuUploadBelt::default();
+    let mut pass: GpuPbrScenePass = GpuPbrScenePass::default();
+    world.build_gpu_pbr_scene_pass_into((1280, 720), &quality, &mut belt, &mut pass);
+    assert_eq!(pass.get_local_lights().len(), PBR_MAX_LOCAL_LIGHTS);
+    assert!(!pass.get_bone_matrices().is_empty());
+    assert!(!pass.get_morph_weights().is_empty());
+    let mut all_flags: u32 = 0;
+    for inst in pass.get_instances().iter() {
+        all_flags |= inst.get_material_skin_morph_flags()[3];
+    }
+    assert_ne!(all_flags & PBR_INST_FLAG_SKINNED, 0);
+    assert_ne!(all_flags & PBR_INST_FLAG_DQS, 0);
+    assert_ne!(all_flags & PBR_INST_FLAG_MORPHED, 0);
+    assert_ne!(all_flags & PBR_INST_FLAG_ALPHA_BLEND, 0);
+    let rev_before: u64 = pass.get_materials_revision();
+    let _: &mut SceneObject3D = world.get_mut_objects()[fallback_idx]
+        .set_material(PbrMaterial::pbr(Color::hex(0x22C55E), 0.8, 0.2, 0.6));
+    world.build_gpu_pbr_scene_pass_into((1280, 720), &quality, &mut belt, &mut pass);
+    assert_ne!(pass.get_materials_revision(), rev_before);
+    let (mesh_buf, mesh_ranges): (Arc<GpuWorld3dMeshBuffer>, Vec<(u32, u32)>) =
+        world.build_gpu_mesh_buffer(1);
+    let snap_small: World3DSnapshot =
+        World3DSnapshot::capture(&world, 0, true, Vec::new(), Vec::new());
+    let snaps_small: DoubleBufferedSnapshot<World3DSnapshot> =
+        DoubleBufferedSnapshot::new(snap_small);
+    let w3d_small: GpuWorld3dScenePass = world.build_gpu_scene_pass(
+        &snaps_small,
+        0.5,
+        (1280, 720),
+        &quality,
+        (&mesh_buf, mesh_ranges.as_slice()),
+    );
+    assert!(!w3d_small.get_instances().is_empty());
+    let mut city: World3D = World3D::create_open_world_city();
+    let actions: ActionMap = ActionMap::default();
+    let idle_input: InputState = InputState::new();
+    city.set_camera_mode_enum(CameraMode3D::Cockpit);
+    city.step_simulation(1.0 / 60.0, &idle_input, &actions);
+    let mut city_pbr: GpuPbrScenePass = GpuPbrScenePass::default();
+    city.build_gpu_pbr_scene_pass_into((1280, 720), &quality, &mut belt, &mut city_pbr);
+    assert!(!city_pbr.get_draw_batches().is_empty());
+    let (city_buf, city_ranges): (Arc<GpuWorld3dMeshBuffer>, Vec<(u32, u32)>) =
+        city.build_gpu_mesh_buffer(2);
+    let city_snap: World3DSnapshot =
+        World3DSnapshot::capture(&city, 1, true, Vec::new(), Vec::new());
+    let city_snaps: DoubleBufferedSnapshot<World3DSnapshot> =
+        DoubleBufferedSnapshot::new(city_snap);
+    let city_w3d: GpuWorld3dScenePass = city.build_gpu_scene_pass(
+        &city_snaps,
+        0.5,
+        (1280, 720),
+        &quality,
+        (&city_buf, city_ranges.as_slice()),
+    );
+    assert!(!city_w3d.get_instances().is_empty());
+}
+
+#[test]
+fn renderer3d_wide_grid_denoise_agx_alpha_mask_and_city_bloom_road_parity() {
+    let mut world: World3D = World3D::default();
+    let ground_m: usize = world.register_mesh(MeshLodChain::from_mesh(Mesh3D::box_mesh(
+        "wide_ground",
+        40.0,
+        0.4,
+        40.0,
+        false,
+        PbrMaterial::dielectric(Color::hex(0x475569), 0.7),
+    )));
+    let box_m: usize = world.register_mesh(MeshLodChain::from_mesh(Mesh3D::box_mesh(
+        "wide_box",
+        3.0,
+        3.0,
+        3.0,
+        false,
+        PbrMaterial::pbr(Color::hex(0x38BDF8), 0.3, 0.25, 0.5),
+    )));
+    let _: usize = world.spawn_object(
+        "wide_ground_obj",
+        ground_m,
+        Transform3D::new(Vec3::new(0.0, -0.2, -6.0), 0.0, Vec3::splat(1.0)),
+        PbrMaterial::dielectric(Color::hex(0x475569), 0.7),
+        true,
+    );
+    let hero_idx: usize = world.spawn_object(
+        "wide_box_obj",
+        box_m,
+        Transform3D::new(Vec3::new(0.0, 1.5, -5.0), 0.25, Vec3::splat(1.0)),
+        PbrMaterial::pbr(Color::hex(0x38BDF8), 0.3, 0.25, 0.5),
+        true,
+    );
+    world.set_camera(Camera3D {
+        position: Vec3::new(0.0, 2.0, 1.5),
+        yaw: -FRAC_PI_2,
+        pitch: -0.1,
+        fov_deg: 60.0,
+        near: 0.25,
+        far: 120.0,
+    });
+    world.ensure_bvh();
+    let mut wide_cfg: RenderQualityConfig = RenderQualityConfig::from_preset(QualityPreset::High);
+    wide_cfg.set_anti_aliasing(AntiAliasingMode::Off);
+    wide_cfg.set_ray_tracing(RayTracingMode::ShadowsAndReflections);
+    let mut renderer: Renderer3D = Renderer3D::default();
+    let wide_frame: ImageBuffer = renderer.render_world(&mut world, 1040, 16, &wide_cfg);
+    assert_eq!(wide_frame.get_pixels().len(), 1040 * 16 * 4);
+    let mut mask_mat: PrincipledMaterial3D = PrincipledMaterial3D::default();
+    let _: &mut PrincipledMaterial3D = mask_mat
+        .set_alpha_mode(AlphaMode3D::Mask)
+        .set_alpha_cutoff(0.95)
+        .set_base_color_factor([0.9, 0.4, 0.2, 0.05]);
+    let _: &mut World3D = world.set_principled_materials(vec![mask_mat]);
+    let _: &mut SceneObject3D =
+        world.get_mut_objects()[hero_idx].set_principled_material_id(Some(0));
+    world.set_use_agx_tonemap(true);
+    let agx_frame: ImageBuffer = renderer.render_world(&mut world, 32, 24, &wide_cfg);
+    assert_eq!(agx_frame.get_pixels().len(), 32 * 24 * 4);
+    let mut city: World3D = World3D::create_open_world_city();
+    let actions: ActionMap = ActionMap::default();
+    let idle_input: InputState = InputState::new();
+    city.step_simulation(1.0 / 60.0, &idle_input, &actions);
+    city.ensure_bvh();
+    let mut city_cfg: RenderQualityConfig = RenderQualityConfig::from_preset(QualityPreset::High);
+    city_cfg.set_anti_aliasing(AntiAliasingMode::Off);
+    let city_frame: ImageBuffer = renderer.render_world(&mut city, 160, 96, &city_cfg);
+    assert_eq!(city_frame.get_pixels().len(), 160 * 96 * 4);
+}

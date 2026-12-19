@@ -653,3 +653,20 @@ fn cold_start_white_screen_ttff_verifies_non_blank_pixels_and_reports_details() 
     assert!(report.get_median().get_total_ttff_ms() < TTFF_WHITE_SCREEN_BUDGET_P50_MS * 100.0);
     assert!(report.get_p95_total_ttff_ms() < TTFF_WHITE_SCREEN_BUDGET_P95_MS * 100.0);
 }
+
+#[test]
+fn stress_bind_children_1k_diff_executes_and_filters_cleanly() {
+    let direct: StressMatrixEntry = stress_bind_children_1k_diff(8);
+    assert_eq!(direct.get_name(), "stress_bind_children_1000_diff");
+    assert!(direct.get_detail().contains("bind_children_diff"));
+    assert!(direct.get_detail().contains("rows=1000"));
+    assert!(direct.get_latency().get_mean_us() >= 0.0);
+    let filtered: StressMatrixReport =
+        run_filtered_stress_matrix(Some("stress_bind_children_1000_diff"));
+    assert_eq!(filtered.get_entries().len(), 1);
+    assert_eq!(
+        filtered.get_entries()[0].get_name(),
+        "stress_bind_children_1000_diff"
+    );
+    assert!(filtered.get_entries()[0].get_detail().contains("rows=1000"));
+}

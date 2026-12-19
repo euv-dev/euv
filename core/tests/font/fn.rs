@@ -3255,3 +3255,121 @@ fn wrap_text_spans_into_matches_measure_across_ascii_mono_cjk_emoji_and_bidi() {
         });
     }
 }
+
+#[test]
+fn measurer_wide_and_long_word_wrapping_shaping_fallback_atlas_fences_and_font_styles() {
+    let measurer: DeterministicTextMeasurer = DeterministicTextMeasurer;
+    let style: TextStyle = *TextStyle::default().set_font_size(14.0);
+    let samples: [&str; 4] = [
+        "hi supercalifragilisticexpialidocious alpha中文beta世界gamma测试 delta ",
+        "مرحبا hi supercalifragilisticexpialidocious alpha中文beta世界 ",
+        "a   b   superlongunbreakabletoken1234567890   中文测试   end",
+        "word1 word2 superlongunbreakableasciiword9876543210 tail",
+    ];
+    let widths: [f32; 3] = [36.0, 54.0, 78.0];
+    let mut spans: Vec<TextLineSpan> = Vec::new();
+    for sample in samples {
+        for max_w in widths {
+            let layout: TextLayoutResult = measurer.measure(sample, style, Some(max_w));
+            assert!(!layout.get_lines().is_empty());
+            assert!(layout.get_size().get_height() >= layout.get_line_height_px());
+            let sz: Size = measurer.measure_size(sample, style, Some(max_w));
+            assert!(sz.get_height() >= layout.get_line_height_px());
+            let span_h: f32 = measurer.wrap_text_spans_into(sample, style, Some(max_w), &mut spans);
+            assert_eq!(span_h, layout.get_line_height_px());
+            assert!(!spans.is_empty());
+            let mut visited: usize = 0;
+            let visit_h: f32 =
+                measurer.for_each_wrapped_line(sample, style, Some(max_w), |line: &str| {
+                    let _: usize = line.len();
+                    visited = visited.saturating_add(1);
+                });
+            assert_eq!(visit_h, layout.get_line_height_px());
+            assert!(visited >= 1);
+        }
+    }
+    let nested_width: f32 =
+        with_shaped_native_line("OuterRun", style, false, |outer: &ShapedGlyphRun| {
+            let inner_w: f32 = with_shaped_native_line(
+                "InnerReentrantRun",
+                style,
+                false,
+                |inner: &ShapedGlyphRun| inner.get_total_width(),
+            );
+            outer.get_total_width() + inner_w
+        });
+    assert!(nested_width > 0.0);
+    let mut fallback_visual: Vec<(usize, usize, usize, usize, bool, f32)> = Vec::new();
+    BIDI_LINE_SCRATCH.with(|cell: &RefCell<BidiLineScratch>| {
+        let _hold: RefMut<'_, BidiLineScratch> = cell.borrow_mut();
+        fill_visual_line_clusters("Hello مرحبا بالعالم World", style, &mut fallback_visual);
+    });
+    assert!(fallback_visual.len() >= 10);
+    let has_rtl: bool = fallback_visual
+        .iter()
+        .any(|&(_, _, _, _, rtl, _): &(usize, usize, usize, usize, bool, f32)| rtl);
+    let has_ltr: bool = fallback_visual
+        .iter()
+        .any(|&(_, _, _, _, rtl, _): &(usize, usize, usize, usize, bool, f32)| !rtl);
+    assert!(has_rtl);
+    assert!(has_ltr);
+    let font: NativeSystemFont = NativeSystemFont::system();
+    let style_variants: [TextStyle; 6] = [
+        *TextStyle::default().set_font_size(16.0),
+        *TextStyle::default()
+            .set_font_size(16.0)
+            .set_weight(FontWeight::Bold),
+        *TextStyle::default().set_font_size(16.0).set_italic(true),
+        *TextStyle::default()
+            .set_font_size(16.0)
+            .set_weight(FontWeight::Bold)
+            .set_italic(true),
+        *TextStyle::default()
+            .set_font_size(16.0)
+            .set_family(FontFamily::Monospace),
+        *TextStyle::default()
+            .set_font_size(16.0)
+            .set_family(FontFamily::Monospace)
+            .set_weight(FontWeight::Bold),
+    ];
+    for variant in style_variants {
+        let ltr_run: ShapedGlyphRun = shape_native_line("Hello 123 中文 😀", variant, false);
+        assert!(ltr_run.get_total_width() > 0.0);
+        let rtl_run: ShapedGlyphRun = shape_native_line("مرحبا 123", variant, true);
+        assert!(rtl_run.get_total_width() > 0.0);
+        for ch in ['A', 'g', '中', '😀'] {
+            let gk: GlyphKey = GlyphKey::from_text_style(ch, 16.0, variant);
+            let _: Option<RasterizedGlyph> = font.rasterize(gk);
+        }
+        for cluster in ["fi", "中文", "👨‍👩‍👧"] {
+            let _: Option<RasterizedGlyph> = font.rasterize_cluster(cluster, 16.0, variant);
+        }
+    }
+    let mut atlas: GlyphAtlas = GlyphAtlas::default();
+    atlas.begin_frame_fence(1);
+    let table_idx: usize = atlas.ascii_table_index(140, false, false, false);
+    let slot_a1: u32 =
+        atlas.get_or_rasterize_ascii_slot_with(table_idx, b'A', (140, false, false, false), &font);
+    let key_b: GlyphKey = GlyphKey::from_text_style('B', 14.0, style);
+    let key_cjk: GlyphKey = GlyphKey::from_text_style('中', 14.0, style);
+    let slot_b1: u32 = atlas.get_or_rasterize_slot(key_b);
+    let slot_cjk1: u32 = atlas.get_or_rasterize_slot(key_cjk);
+    atlas.begin_frame_fence(2);
+    let slot_a2: u32 =
+        atlas.get_or_rasterize_ascii_slot_with(table_idx, b'A', (140, false, false, false), &font);
+    let slot_b2: u32 = atlas.get_or_rasterize_slot(key_b);
+    let slot_cjk2: u32 = atlas.get_or_rasterize_slot(key_cjk);
+    assert_eq!(slot_a1, slot_a2);
+    assert_eq!(slot_b1, slot_b2);
+    assert_eq!(slot_cjk1, slot_cjk2);
+    let _: usize = atlas.complete_fence(1);
+    atlas.set_memory_budget(4096);
+    for idx in 0..48u32 {
+        let cluster_text: String = format!("cl_{idx:02}_😀");
+        let slot: u32 =
+            atlas.get_or_rasterize_cluster_slot_with(cluster_text.as_str(), 18.0, style, &font);
+        let glyph_ref: &RasterizedGlyph = atlas.glyph_by_slot(slot);
+        assert!(glyph_ref.get_advance() > 0);
+    }
+    let _: usize = atlas.complete_fence(2);
+}
