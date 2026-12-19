@@ -2376,13 +2376,22 @@ pub(crate) fn stress_echart_clipped_card_240hz(iterations: usize) -> StressMatri
     let mut overflow_violations: usize = 0;
     let mut clip_imbalances: usize = 0;
     let mut accum: FrameMeasureAccum = FrameMeasureAccum::with_capacity(count);
+    let mut dl: DisplayList = DisplayList::default();
+    let _: EuvChartRenderResult = EuvChartState::render_in_viewport(
+        &opt,
+        &chart_state,
+        Rect::new(0.0, 0.0, 480.0, 192.0),
+        Rect::new(0.0, 0.0, 220.0, 192.0),
+        tokens,
+        &mut dl,
+    );
     let layout_before: LayoutTelemetry = app.last_frame_telemetry().get_layout_telemetry();
     let alloc_guard: AllocationScopeGuard = AllocationScopeGuard::enter();
     for step in 0..count {
         let alloc_before: RawAllocCounters = snapshot_raw_alloc_counters();
         let started: Instant = Instant::now();
         let vis_w: f32 = 220.0 + ((step % 5) as f32) * 10.0;
-        let mut dl: DisplayList = DisplayList::default();
+        dl.reset(Size::new(480.0, 192.0), 1.0);
         let _: EuvChartRenderResult = EuvChartState::render_in_viewport(
             &opt,
             &chart_state,
@@ -2782,6 +2791,128 @@ pub(crate) fn stress_resource_pool_ui_isolation_240hz(iterations: usize) -> Stre
     StressMatrixEntry::new(STRESS_RESOURCE_POOL_240HZ_NAME.to_string(), latency, detail)
 }
 
+/// Stresses 1,000-row overlapping `replace_children_safe` diffs to verify zero-`HashSet` generation-stamped child reconciliation and steady-state allocation budgets.
+///
+/// # Arguments
+///
+/// - `usize` - Number of 1k-row diff frames to measure.
+///
+/// # Returns
+///
+/// - `StressMatrixEntry` - Tail-latency and allocation summary for 1,000-row child reconciliation.
+#[must_use]
+pub(crate) fn stress_bind_children_1k_diff(iterations: usize) -> StressMatrixEntry {
+    ReactiveRuntime::reset();
+    let count: usize = iterations.max(8);
+    let row_total: usize = 1_000;
+    let scenario_name: String = format!("stress_bind_children_{row_total}_diff");
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(720, 480).set_render(RenderConfig::hardware());
+    let mut config_spec: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = config_spec.set_window(win);
+    let backend: Box<dyn PlatformBackend> = Box::new(
+        HeadlessPlatform::emulating(PlatformKind::MacOs, 1.0, SafeAreaInsets::default())
+            .with_refresh_rate_hz(240.0),
+    );
+    let Ok(mut app) = App::with_platform(config_spec, backend) else {
+        return StressMatrixEntry::new(
+            scenario_name,
+            LatencyDistribution::default(),
+            String::from(STRESS_INIT_FAILED),
+        );
+    };
+    app.set_telemetry_enabled(true);
+    let list_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let list_mount: Rc<Cell<NodeId>> = Rc::clone(&list_slot);
+    let mount_fn = move || {
+        let mut ctx: Context = Context::current();
+        let root: NodeId = ctx.view(
+            Style::default()
+                .column()
+                .width(Length::Number(720.0))
+                .height(Length::Number(480.0))
+                .background(Color::hex(0x0F172A)),
+        );
+        let list_id: NodeId = ctx.scroll_view(
+            Style::default()
+                .column()
+                .width(Length::Number(720.0))
+                .height(Length::Number(480.0)),
+        );
+        ctx.append(root, list_id);
+        list_mount.set(list_id);
+        root
+    };
+    let _: NodeId = app.mount(mount_fn);
+    let list_id: NodeId = list_slot.get();
+    let row_style: Style = Style::default()
+        .width(Length::Number(720.0))
+        .height(Length::Number(24.0))
+        .flex_shrink(0.0)
+        .background(Color::hex(0x1E293B));
+    let mut active_rows: Vec<NodeId> = Vec::with_capacity(row_total);
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            for _ in 0..row_total {
+                active_rows.push(tree.create_view(row_style));
+            }
+        },
+        (),
+    );
+    app.get_scene()
+        .replace_children_safe(list_id, active_rows.clone());
+    let _: Result<FrameStats, PlatformError> = app.step_game_frame(1.0 / 240.0);
+    let mut accum: FrameMeasureAccum = FrameMeasureAccum::with_capacity(count);
+    let layout_before: LayoutTelemetry = app.last_frame_telemetry().get_layout_telemetry();
+    let alloc_guard: AllocationScopeGuard = AllocationScopeGuard::enter();
+    for step in 0..count {
+        let alloc_before: RawAllocCounters = snapshot_raw_alloc_counters();
+        let started: Instant = Instant::now();
+        let replace_pos: usize = (step * 4) % row_total;
+        let fresh_nodes: [NodeId; 4] = app.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                [
+                    tree.create_view(row_style),
+                    tree.create_view(row_style),
+                    tree.create_view(row_style),
+                    tree.create_view(row_style),
+                ]
+            },
+            [NodeId::default(); 4],
+        );
+        for (offset, fresh) in fresh_nodes.into_iter().enumerate() {
+            let slot_idx: usize = (replace_pos + offset) % row_total;
+            active_rows[slot_idx] = fresh;
+        }
+        let next_children: Vec<NodeId> = active_rows.clone();
+        app.get_scene()
+            .replace_children_safe(list_id, next_children);
+        let _: Result<FrameStats, PlatformError> = app.step_game_frame(1.0 / 240.0);
+        let elapsed_us: f64 = (started.elapsed().as_nanos() as f64) / 1_000.0;
+        let alloc_delta: AllocationSnapshot =
+            snapshot_raw_alloc_counters().delta_since(alloc_before);
+        let tel: FrameTelemetry = app.last_frame_telemetry();
+        accum.record_frame(elapsed_us, alloc_delta);
+        accum.record_frame_telemetry(&tel);
+    }
+    drop(alloc_guard);
+    accum.set_layout_delta(
+        layout_before,
+        app.last_frame_telemetry().get_layout_telemetry(),
+    );
+    let latency: LatencyDistribution = accum.finish();
+    let detail: String = format!(
+        "720x480 bind_children_diff rows={} churn=4/f jitter={:.1}us miss240={:.2}% fps={:.0} allocs={:.1}/f",
+        row_total,
+        latency.get_jitter_us(),
+        latency.get_missed_240hz_pct(),
+        latency.get_effective_fps(),
+        latency.get_mean_allocs_per_frame(),
+    );
+    ReactiveRuntime::reset();
+    StressMatrixEntry::new(scenario_name, latency, detail)
+}
+
 /// Runs all §03/§08 stress-test verification matrix scenarios with default production iteration counts.
 ///
 /// # Returns
@@ -2820,7 +2951,7 @@ fn matches_stress_filter(name: &str, filter: Option<&str>) -> bool {
 /// - `StressMatrixReport` - Filtered tail-latency, allocation, TTFF, and A/B parity verification report.
 #[must_use]
 pub(crate) fn run_filtered_stress_matrix(filter: Option<&str>) -> StressMatrixReport {
-    let mut entries: Vec<StressMatrixEntry> = Vec::with_capacity(13);
+    let mut entries: Vec<StressMatrixEntry> = Vec::with_capacity(20);
     let mut partial_damage_ab: Option<PartialDamageAbSummary> = None;
     let mut cold_start_ttff: Option<ColdStartTtffReport> = None;
     if matches_stress_filter(STRESS_PARTIAL_ROW_AB_NAME, filter) {
@@ -2915,6 +3046,10 @@ pub(crate) fn run_filtered_stress_matrix(filter: Option<&str>) -> StressMatrixRe
         entries.push(stress_resource_pool_ui_isolation_240hz(
             STRESS_RESOURCE_POOL_DEFAULT_ITERS,
         ));
+    }
+    let bind_children_name: String = format!("stress_bind_children_{}_diff", 1_000usize);
+    if matches_stress_filter(bind_children_name.as_str(), filter) {
+        entries.push(stress_bind_children_1k_diff(96));
     }
     let mut report: StressMatrixReport = StressMatrixReport::new(entries, partial_damage_ab);
     if let Some(ttff) = cold_start_ttff {

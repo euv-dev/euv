@@ -2381,3 +2381,511 @@ fn mobile_keyboard_dismiss_never_reopens_and_universal_dynamic_input_avoidance()
     );
     reset_reactive_runtime();
 }
+
+#[test]
+fn replace_children_and_safe_cover_small_large_empty_and_stale_handles() {
+    reset_reactive_runtime();
+    let mut tree: SceneTree = SceneTree::default();
+    let root: NodeId = tree.get_root();
+    let parent: NodeId = tree.create_view(Style::default());
+    tree.append_child(root, parent);
+    let mut small_nodes: Vec<NodeId> = Vec::with_capacity(12);
+    for _ in 0..12usize {
+        small_nodes.push(tree.create_view(Style::default()));
+    }
+    tree.replace_children(parent, small_nodes[..8].to_vec());
+    assert_eq!(tree.children_vec(parent), small_nodes[..8].to_vec());
+    let small_next: Vec<NodeId> = vec![
+        small_nodes[2],
+        small_nodes[5],
+        small_nodes[8],
+        small_nodes[9],
+        small_nodes[10],
+        small_nodes[11],
+    ];
+    tree.replace_children(parent, small_next.clone());
+    assert_eq!(tree.children_vec(parent), small_next);
+    assert!(tree.get_node(small_nodes[0]).is_none());
+    assert!(tree.get_node(small_nodes[1]).is_none());
+    assert!(tree.get_node(small_nodes[2]).is_some());
+    assert!(tree.get_node(small_nodes[5]).is_some());
+    let mut large_nodes: Vec<NodeId> = Vec::with_capacity(72);
+    for _ in 0..72usize {
+        large_nodes.push(tree.create_view(Style::default()));
+    }
+    tree.replace_children(parent, large_nodes[..64].to_vec());
+    assert_eq!(tree.children_vec(parent).len(), 64);
+    let stale_handle: NodeId = small_nodes[0];
+    let mut rotated: Vec<NodeId> = large_nodes[8..64].to_vec();
+    rotated.extend_from_slice(&large_nodes[64..72]);
+    let mut rotated_with_stale: Vec<NodeId> = rotated.clone();
+    rotated_with_stale.push(stale_handle);
+    tree.replace_children(parent, rotated_with_stale);
+    assert_eq!(tree.children_vec(parent), rotated);
+    for &gone in large_nodes[..8].iter() {
+        assert!(tree.get_node(gone).is_none());
+    }
+    for &kept in large_nodes[8..72].iter() {
+        assert!(tree.get_node(kept).is_some());
+    }
+    tree.replace_children(parent, Vec::new());
+    assert!(tree.children_vec(parent).is_empty());
+    let handle: SceneHandle = SceneHandle::new_tree();
+    let disposed_count: Rc<Cell<usize>> = Rc::new(Cell::new(0));
+    let safe_parent: NodeId = handle.with_write(
+        |sc: &mut SceneTree| {
+            let host: NodeId = sc.create_view(Style::default());
+            sc.append_child(sc.get_root(), host);
+            host
+        },
+        NodeId::default(),
+    );
+    let mut safe_rows: Vec<NodeId> = Vec::with_capacity(72);
+    for _ in 0..72usize {
+        let counter_ref: Rc<Cell<usize>> = Rc::clone(&disposed_count);
+        let (row_scope, ()): (Scope, ()) = Scope::run(|_: Scope| {
+            on_cleanup(move || {
+                counter_ref.set(counter_ref.get() + 1);
+            });
+        });
+        let row_id: NodeId = handle.with_write(
+            |sc: &mut SceneTree| {
+                let child: NodeId = sc.create_view(Style::default());
+                sc.attach_scope(child, row_scope);
+                child
+            },
+            NodeId::default(),
+        );
+        safe_rows.push(row_id);
+    }
+    handle.replace_children_safe(safe_parent, safe_rows[..64].to_vec());
+    assert_eq!(disposed_count.get(), 0);
+    let mut safe_rotated: Vec<NodeId> = safe_rows[8..64].to_vec();
+    safe_rotated.extend_from_slice(&safe_rows[64..72]);
+    handle.replace_children_safe(safe_parent, safe_rotated.clone());
+    assert_eq!(disposed_count.get(), 8);
+    let kept_children: Vec<NodeId> =
+        handle.with_read(|sc: &SceneTree| sc.children_vec(safe_parent), Vec::new());
+    assert_eq!(kept_children, safe_rotated);
+    handle.replace_children_safe(safe_parent, safe_rotated[..10].to_vec());
+    assert_eq!(disposed_count.get(), 62);
+    handle.replace_children_safe(safe_parent, Vec::new());
+    assert_eq!(disposed_count.get(), 72);
+    reset_reactive_runtime();
+}
+
+#[test]
+fn mark_dirty_paint_only_and_pending_interaction_fast_path_stay_exact() {
+    reset_reactive_runtime();
+    let handle: SceneHandle = SceneHandle::new_tree();
+    assert!(!handle.has_pending_interaction_events());
+    assert!(handle.take_pending_interaction_events().is_empty());
+    let leave_hits: Rc<Cell<usize>> = Rc::new(Cell::new(0));
+    let leave_hits_cb: Rc<Cell<usize>> = Rc::clone(&leave_hits);
+    let (container, child): (NodeId, NodeId) = handle.with_write(
+        |tree: &mut SceneTree| {
+            let root: NodeId = tree.get_root();
+            let box_id: NodeId = tree.create_scroll_view(Style::default());
+            let leaf_id: NodeId = tree.create_view(Style::default());
+            tree.append_child(box_id, leaf_id);
+            tree.append_child(root, box_id);
+            if let Some(node) = tree.get_node_mut(leaf_id) {
+                let leave_cb: EventHandler = Rc::new(RefCell::new(move |_: &Event| {
+                    leave_hits_cb.set(leave_hits_cb.get() + 1);
+                }));
+                node.get_mut_handlers().set_on_pointer_leave(Some(leave_cb));
+                node.get_mut_interaction().set_hovered(true);
+            }
+            tree.get_mut_focus().set_hovered(Some(leaf_id));
+            for clr_id in [root, box_id, leaf_id] {
+                if let Some(node) = tree.get_node_mut(clr_id) {
+                    node.get_mut_dirty().remove(DIRTY_ALL);
+                }
+                if let Some(meta) = tree.get_mut_meta().get_mut(clr_id.as_usize()) {
+                    let _: &mut NodeMeta = meta.set_dirty(DIRTY_NONE);
+                }
+            }
+            tree.mark_dirty_paint_only(leaf_id, DIRTY_PAINT);
+            let leaf_bits: u16 = tree.get_node(leaf_id).unwrap().get_dirty().get_bits();
+            assert_ne!(leaf_bits & DIRTY_PAINT, 0);
+            assert_eq!(leaf_bits & DIRTY_LAYOUT, 0);
+            let box_bits: u16 = tree.get_node(box_id).unwrap().get_dirty().get_bits();
+            assert_ne!(box_bits & DIRTY_SUBTREE_PAINT, 0);
+            assert_eq!(box_bits & DIRTY_SUBTREE_LAYOUT, 0);
+            for clr_id in [root, box_id, leaf_id] {
+                if let Some(node) = tree.get_node_mut(clr_id) {
+                    node.get_mut_dirty().remove(DIRTY_ALL);
+                }
+                if let Some(meta) = tree.get_mut_meta().get_mut(clr_id.as_usize()) {
+                    let _: &mut NodeMeta = meta.set_dirty(DIRTY_NONE);
+                }
+            }
+            let _: Vec<(EventHandler, Event)> = tree.update_focus(Some(leaf_id));
+            let focus_bits: u16 = tree.get_node(leaf_id).unwrap().get_dirty().get_bits();
+            assert_ne!(focus_bits & DIRTY_PAINT, 0);
+            assert_eq!(focus_bits & DIRTY_LAYOUT, 0);
+            tree.clear_subtree_hover(box_id);
+            (box_id, leaf_id)
+        },
+        (NodeId::default(), NodeId::default()),
+    );
+    assert!(handle.has_pending_interaction_events());
+    let pending: Vec<(EventHandler, Event)> = handle.take_pending_interaction_events();
+    assert_eq!(pending.len(), 1);
+    assert!(!handle.has_pending_interaction_events());
+    for (handler, ev) in pending.into_iter() {
+        (handler.borrow_mut())(&ev);
+    }
+    assert_eq!(leave_hits.get(), 1);
+    assert_ne!(container, child);
+    reset_reactive_runtime();
+}
+
+#[test]
+fn reactive_edge_index_high_fanout_rehash_tombstones_and_flush_sorting() {
+    reset_reactive_runtime();
+    let mut edge_map: ReactiveEdgeIndex = ReactiveEdgeIndex::default();
+    assert_eq!(edge_map.get(&42), None);
+    assert_eq!(edge_map.remove(&42), None);
+    for idx in 0..80u64 {
+        let key: u64 = (idx << 32) | (idx + 1);
+        let _: Option<u32> = edge_map.insert(key, idx as u32);
+    }
+    for idx in 0..80u64 {
+        let key: u64 = (idx << 32) | (idx + 1);
+        assert_eq!(edge_map.get(&key).copied(), Some(idx as u32));
+    }
+    for idx in 0..60u64 {
+        let key: u64 = (idx << 32) | (idx + 1);
+        assert_eq!(edge_map.remove(&key), Some(idx as u32));
+        assert_eq!(edge_map.get(&key), None);
+    }
+    for idx in 0..60u64 {
+        let key: u64 = (idx << 32) | (idx + 1);
+        let _: Option<u32> = edge_map.insert(key, (idx + 100) as u32);
+        assert_eq!(edge_map.get(&key).copied(), Some((idx + 100) as u32));
+    }
+    let toggle: Signal<bool> = Signal::new(true);
+    let mut signals: Vec<Signal<u32>> = Vec::with_capacity(80);
+    for idx in 0..80u32 {
+        signals.push(Signal::new(idx));
+    }
+    let observed_sum: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+    let observed_sum_cb: Rc<Cell<u32>> = Rc::clone(&observed_sum);
+    let signals_clone: Vec<Signal<u32>> = signals.clone();
+    let _fanout_effect: Effect = Effect::new(move || {
+        let limit: usize = if toggle.get() { 80 } else { 4 };
+        let mut total: u32 = 0;
+        for sig in signals_clone[..limit].iter() {
+            total = total.wrapping_add(sig.get());
+        }
+        observed_sum_cb.set(total);
+    });
+    assert_eq!(observed_sum.get(), 3160);
+    let _: bool = signals[75].set(175);
+    assert_eq!(observed_sum.get(), 3260);
+    let _: bool = toggle.set(false);
+    assert_eq!(observed_sum.get(), 6);
+    let _: bool = signals[75].set(275);
+    assert_eq!(observed_sum.get(), 6);
+    let _: bool = toggle.set(true);
+    assert_eq!(observed_sum.get(), 3360);
+    assert!(!has_pending_effects_fast());
+    flush_effects();
+    let root_sig: Signal<u32> = Signal::new(1);
+    let mid_memo: Memo<u32> = Memo::new(move || root_sig.get() * 2);
+    let deep_memo: Memo<u32> = Memo::new(move || mid_memo.get() + 1);
+    let small_order: Rc<RefCell<Vec<u32>>> = Rc::new(RefCell::new(Vec::new()));
+    let mut small_effects: Vec<Effect> = Vec::new();
+    for depth_tag in 0..12u32 {
+        let log: Rc<RefCell<Vec<u32>>> = Rc::clone(&small_order);
+        let eff: Effect = Effect::new(move || {
+            let val: u32 = if depth_tag.is_multiple_of(3) {
+                deep_memo.get()
+            } else if depth_tag % 3 == 1 {
+                mid_memo.get()
+            } else {
+                root_sig.get()
+            };
+            if val > 2 {
+                log.borrow_mut().push(depth_tag % 3);
+            }
+        });
+        small_effects.push(eff);
+    }
+    small_order.borrow_mut().clear();
+    batch(|| {
+        let _: bool = root_sig.set(5);
+        assert!(has_pending_effects_fast());
+    });
+    assert!(!has_pending_effects_fast());
+    assert_eq!(small_order.borrow().len(), 12);
+    drop(small_effects);
+    let large_sig: Signal<u32> = Signal::new(0);
+    let large_memo: Memo<u32> = Memo::new(move || large_sig.get() + 10);
+    let large_hits: Rc<Cell<usize>> = Rc::new(Cell::new(0));
+    let mut large_effects: Vec<Effect> = Vec::with_capacity(32);
+    for idx in 0..32usize {
+        let hits: Rc<Cell<usize>> = Rc::clone(&large_hits);
+        let eff: Effect = Effect::new(move || {
+            let value: u32 = if idx.is_multiple_of(2) {
+                large_memo.get()
+            } else {
+                large_sig.get()
+            };
+            if value > 0 {
+                hits.set(hits.get() + 1);
+            }
+        });
+        large_effects.push(eff);
+    }
+    large_hits.set(0);
+    batch(|| {
+        let _: bool = large_sig.set(7);
+        assert!(has_pending_effects_fast());
+    });
+    assert!(!has_pending_effects_fast());
+    assert_eq!(large_hits.get(), 32);
+    drop(large_effects);
+    reset_reactive_runtime();
+}
+
+#[test]
+fn small_pointer_map_inline_overflow_and_app_multitouch_scroll_paths() {
+    reset_reactive_runtime();
+    let mut map: SmallPointerMap<u32> = SmallPointerMap::default();
+    assert!(map.is_empty());
+    assert_eq!(map.len(), 0);
+    for key in 1..=6u64 {
+        assert_eq!(map.insert(key, (key as u32) * 10), None);
+    }
+    assert_eq!(map.len(), 6);
+    assert!(!map.is_empty());
+    assert!(map.contains_key(&1));
+    assert!(map.contains_key(&6));
+    assert_eq!(map.insert(2, 200), Some(20));
+    assert_eq!(map.insert(6, 600), Some(60));
+    assert_eq!(map.get(&2), Some(&200));
+    assert_eq!(map.get(&6), Some(&600));
+    for val in map.values_mut() {
+        *val += 1;
+    }
+    assert_eq!(map.get(&2), Some(&201));
+    assert_eq!(map.get(&6), Some(&601));
+    assert_eq!(map.remove(&2), Some(201));
+    assert_eq!(map.remove(&5), Some(51));
+    assert_eq!(map.remove(&99), None);
+    assert_eq!(map.len(), 4);
+    assert_eq!(map.keys().count(), 4);
+    assert_eq!(map.values().count(), 4);
+    assert_eq!(map.iter().count(), 4);
+    map.clear();
+    assert!(map.is_empty());
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(400, 320).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let _: NodeId = app.mount(|| {
+        let mut ctx: Context = current_context();
+        let scroller: NodeId = ctx.scroll_view(
+            Style::default()
+                .column()
+                .width(Length::Number(400.0))
+                .height(Length::Number(320.0)),
+        );
+        let body: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Number(400.0))
+                .height(Length::Number(900.0))
+                .background(Color::hex(0x1E293B)),
+        );
+        ctx.append(scroller, body);
+        scroller
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let touches_sig: Signal<Vec<(u64, Point)>> = app.get_context().get_active_touches();
+    let touch_count: Rc<Cell<usize>> = Rc::new(Cell::new(0));
+    let touch_count_cb: Rc<Cell<usize>> = Rc::clone(&touch_count);
+    let _touch_eff: Effect = Effect::new(move || {
+        touch_count_cb.set(touches_sig.get().len());
+    });
+    for pid in 1..=6u64 {
+        let x: f32 = 40.0 + (pid as f32) * 30.0;
+        app.dispatch_window_event(WindowEvent::PointerDown(
+            wid,
+            PointerEvent::touch(pid, x, 120.0),
+        ));
+    }
+    assert_eq!(touch_count.get(), 6);
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::touch(6, 230.0, 140.0),
+    ));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 40.0)));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::touch(2, 100.0, 120.0),
+    ));
+    assert_eq!(touch_count.get(), 5);
+    app.reconcile_active_touch_ids(&[1, 3, 6]);
+    assert_eq!(touch_count.get(), 3);
+    app.dispatch_window_event(WindowEvent::Focused(wid, false));
+    assert_eq!(touch_count.get(), 0);
+    reset_reactive_runtime();
+}
+
+#[test]
+fn hit_test_z_order_portal_fast_paths_and_effect_damage_scratch() {
+    reset_reactive_runtime();
+    let mut tree: SceneTree = SceneTree::default();
+    let root: NodeId = tree.get_root();
+    tree.set_style(
+        root,
+        Style::default()
+            .width(Length::Number(400.0))
+            .height(Length::Number(400.0)),
+    );
+    let mut mono_children: Vec<NodeId> = Vec::new();
+    for z_val in [0i32, 0, 1, 2, 2] {
+        let mut st: Style = Style::default()
+            .width(Length::Number(120.0))
+            .height(Length::Number(120.0))
+            .background(Color::hex(0x334155));
+        let _: &mut LayoutStyle = st
+            .get_mut_layout()
+            .set_position(Position::Absolute)
+            .set_left(Some(10.0))
+            .set_top(Some(10.0))
+            .set_z_index(z_val);
+        let child: NodeId = tree.create_view(st);
+        tree.append_child(root, child);
+        mono_children.push(child);
+    }
+    let mut engine: LayoutEngine = LayoutEngine::default();
+    let vp: Size = Size::new(400.0, 400.0);
+    let _: LayoutStats = engine.compute(&mut tree, vp);
+    assert_eq!(
+        engine.hit_test(&tree, Point::new(50.0, 50.0)),
+        Some(mono_children[4])
+    );
+    let mixed_box: NodeId = {
+        let mut st: Style = Style::default()
+            .width(Length::Number(120.0))
+            .height(Length::Number(120.0));
+        let _: &mut LayoutStyle = st
+            .get_mut_layout()
+            .set_position(Position::Absolute)
+            .set_left(Some(200.0))
+            .set_top(Some(10.0));
+        let container: NodeId = tree.create_view(st);
+        tree.append_child(root, container);
+        container
+    };
+    let mut mixed_ids: Vec<NodeId> = Vec::new();
+    for idx in 0..20usize {
+        let z_val: i32 = if idx == 3 { 50 } else { (20 - idx) as i32 };
+        let mut st: Style = Style::default()
+            .width(Length::Number(100.0))
+            .height(Length::Number(100.0))
+            .background(Color::hex(0x475569));
+        let _: &mut LayoutStyle = st
+            .get_mut_layout()
+            .set_position(Position::Absolute)
+            .set_left(Some(0.0))
+            .set_top(Some(0.0))
+            .set_z_index(z_val);
+        let child: NodeId = tree.create_view(st);
+        tree.append_child(mixed_box, child);
+        mixed_ids.push(child);
+    }
+    let _: LayoutStats = engine.compute(&mut tree, vp);
+    assert_eq!(
+        engine.hit_test(&tree, Point::new(250.0, 50.0)),
+        Some(mixed_ids[3])
+    );
+    let mut portal_a_st: Style = Style::default()
+        .width(Length::Number(100.0))
+        .height(Length::Number(100.0))
+        .background(Color::hex(0x0EA5E9));
+    let _: &mut LayoutStyle = portal_a_st
+        .get_mut_layout()
+        .set_position(Position::Fixed)
+        .set_left(Some(10.0))
+        .set_top(Some(220.0))
+        .set_z_index(5);
+    let portal_a: NodeId = tree.create_node(NodeKind::Portal, portal_a_st);
+    let mut portal_b_st: Style = Style::default()
+        .width(Length::Number(100.0))
+        .height(Length::Number(100.0))
+        .background(Color::hex(0x22C55E));
+    let _: &mut LayoutStyle = portal_b_st
+        .get_mut_layout()
+        .set_position(Position::Fixed)
+        .set_left(Some(10.0))
+        .set_top(Some(220.0))
+        .set_z_index(15);
+    let portal_b: NodeId = tree.create_node(NodeKind::Portal, portal_b_st);
+    tree.append_children(root, &[portal_a, portal_b]);
+    let _: LayoutStats = engine.compute(&mut tree, vp);
+    assert_eq!(
+        engine.hit_test(&tree, Point::new(50.0, 260.0)),
+        Some(portal_b)
+    );
+    let mut portal_c_st: Style = Style::default()
+        .width(Length::Number(100.0))
+        .height(Length::Number(100.0))
+        .background(Color::hex(0xF59E0B));
+    let _: &mut LayoutStyle = portal_c_st
+        .get_mut_layout()
+        .set_position(Position::Fixed)
+        .set_left(Some(10.0))
+        .set_top(Some(220.0))
+        .set_z_index(30);
+    let portal_c: NodeId = tree.create_node(NodeKind::Portal, portal_c_st);
+    tree.append_child(root, portal_c);
+    let _: LayoutStats = engine.compute(&mut tree, vp);
+    assert_eq!(
+        engine.hit_test(&tree, Point::new(50.0, 260.0)),
+        Some(portal_c)
+    );
+    let mut blur_tree: SceneTree = SceneTree::default();
+    let blur_root: NodeId = blur_tree.get_root();
+    blur_tree.set_style(
+        blur_root,
+        Style::default()
+            .width(Length::Number(400.0))
+            .height(Length::Number(400.0)),
+    );
+    for idx in 0..70usize {
+        let mut st: Style = Style::default()
+            .width(Length::Number(20.0))
+            .height(Length::Number(20.0))
+            .background(Color::rgba(255, 255, 255, 180));
+        let _: &mut LayoutStyle = st
+            .get_mut_layout()
+            .set_position(Position::Absolute)
+            .set_left(Some(((idx % 10) as f32) * 30.0))
+            .set_top(Some(((idx / 10) as f32) * 30.0));
+        let blur_node: NodeId = blur_tree.create_view(st);
+        blur_tree.set_backdrop_blur(blur_node, 4.0);
+        blur_tree.append_child(blur_root, blur_node);
+    }
+    let _: LayoutStats = engine.compute(&mut blur_tree, vp);
+    let mut dirty_set: DirtyRectSet = DirtyRectSet::default();
+    dirty_set.add_rect(Rect::new(0.0, 0.0, 25.0, 25.0));
+    let mut scratch: Vec<PortalBackdropRegion> = Vec::new();
+    let report: EffectDamageReport = blur_tree.effect_dependency_damage_with_scratch(
+        &mut dirty_set,
+        &[],
+        (400, 400),
+        1.0,
+        DIRTY_RECT_FULL_FRAME_THRESHOLD,
+        &mut scratch,
+    );
+    assert!(report.get_expanded_regions() >= 1);
+    assert!(scratch.capacity() >= 70);
+    reset_reactive_runtime();
+}

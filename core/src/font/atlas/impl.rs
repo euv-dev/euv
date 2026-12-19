@@ -119,39 +119,208 @@ impl GlyphAtlas {
         Self::entry_bytes(glyph).saturating_add(cluster.len())
     }
 
-    /// Removes `slot_idx` from the intrusive `(cluster_hash, style_sig)` collision chain.
+    /// Computes a mixed 64-bit avalanche hash for a `(cluster_hash, style_sig)` pair inside `cluster_index`.
     ///
     /// # Arguments
     ///
-    /// - `&mut HashMap<(u64, u32), u32>` - Cluster bucket head lookup table.
-    /// - `&mut [u32]` - Intrusive next-slot pointer table (`u32::MAX` terminates a chain).
-    /// - `(u64, u32)` - Bucket key `(cluster_hash, style_sig)`.
-    /// - `u32` - Slot index to unlink.
-    pub(crate) fn unlink_cluster_slot(
-        cluster_index: &mut HashMap<(u64, u32), u32>,
-        cluster_next: &mut [u32],
-        bucket_key: (u64, u32),
+    /// - `u64` - 64-bit FNV-1a hash of the cluster UTF-8 bytes.
+    /// - `u32` - Quantized packed style signature.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Mixed 64-bit hash value suitable for power-of-two probing and 31-bit tagging.
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+    #[must_use]
+    fn hash_cluster_bucket(cluster_hash: u64, style_sig: u32) -> u64 {
+        let mixed: u64 = (cluster_hash
+            ^ (u64::from(style_sig).wrapping_mul(GLYPH_INDEX_HASH_MULT)))
+        .wrapping_mul(GLYPH_INDEX_HASH_MULT);
+        mixed ^ (mixed >> 32)
+    }
+
+    /// Packs a 31-bit fingerprint tag (bit 63 always `0`) with a 32-bit `cluster_entries` slot index.
+    ///
+    /// # Arguments
+    ///
+    /// - `u64` - Mixed 64-bit bucket hash.
+    /// - `u32` - Target `cluster_entries` arena slot index.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Packed index entry guaranteed distinct from `CLUSTER_INDEX_EMPTY` and `CLUSTER_INDEX_TOMBSTONE`.
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+    #[must_use]
+    fn pack_cluster_index_slot(key_hash: u64, slot_idx: u32) -> u64 {
+        (((key_hash >> 33) & 0x7FFF_FFFF) << 32) | (slot_idx as u64)
+    }
+
+    /// Probes the flat open-addressed `cluster_index` table for `(cluster, style_sig)` with zero hashing allocations.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[u64]` - Power-of-two open-addressed cluster index table.
+    /// - `&[(String, u32, RasterizedGlyph)]` - Contiguous cluster arena.
+    /// - `&str` - Source UTF-8 grapheme cluster slice.
+    /// - `u32` - Quantized packed style signature.
+    /// - `u64` - Precomputed mixed bucket hash.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<u32>` - Matching `cluster_entries` slot index on hit.
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+    #[must_use]
+    fn lookup_cluster_index(
+        cluster_index: &[u64],
+        cluster_entries: &[(String, u32, RasterizedGlyph)],
+        cluster: &str,
+        style_sig: u32,
+        key_hash: u64,
+    ) -> Option<u32> {
+        let cap: usize = cluster_index.len();
+        if cap == 0 {
+            return None;
+        }
+        let mask: usize = cap - 1;
+        let tag_shifted: u64 = ((key_hash >> 33) & 0x7FFF_FFFF) << 32;
+        let mut idx: usize = (key_hash as usize) & mask;
+        for _ in 0..cap {
+            let slot_val: u64 = cluster_index[idx];
+            if slot_val == CLUSTER_INDEX_EMPTY {
+                return None;
+            }
+            if slot_val != CLUSTER_INDEX_TOMBSTONE
+                && (slot_val & CLUSTER_INDEX_TAG_MASK) == tag_shifted
+            {
+                let slot_idx: u32 = slot_val as u32;
+                let (cached_text, cached_sig, _): &(String, u32, RasterizedGlyph) =
+                    &cluster_entries[slot_idx as usize];
+                if *cached_sig == style_sig && cached_text.as_str() == cluster {
+                    return Some(slot_idx);
+                }
+            }
+            idx = (idx + 1) & mask;
+        }
+        None
+    }
+
+    /// Rebuilds the flat open-addressed `cluster_index` table with zero tombstones for all live cluster entries.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut Vec<u64>` - Target cluster index table storage.
+    /// - `&mut usize` - Occupied slot counter reset to the live entry count.
+    /// - `&[(String, u32, RasterizedGlyph)]` - Contiguous cluster arena.
+    /// - `usize` - Minimum live entry count to size the rebuilt table for `<= 50%` load.
+    fn rebuild_cluster_index(
+        cluster_index: &mut Vec<u64>,
+        cluster_index_occupied: &mut usize,
+        cluster_entries: &[(String, u32, RasterizedGlyph)],
+        min_live: usize,
+    ) {
+        let next_cap: usize = min_live
+            .saturating_mul(2)
+            .max(CLUSTER_INDEX_INIT_CAP)
+            .next_power_of_two();
+        cluster_index.clear();
+        cluster_index.resize(next_cap, CLUSTER_INDEX_EMPTY);
+        let mask: usize = next_cap - 1;
+        let mut live_inserted: usize = 0;
+        for (idx, (text, sig, _)) in cluster_entries.iter().enumerate() {
+            if *sig == CLUSTER_SLOT_FREE_SIG {
+                continue;
+            }
+            let chash: u64 = Self::hash_cluster_str(text.as_str());
+            let key_hash: u64 = Self::hash_cluster_bucket(chash, *sig);
+            let packed: u64 = Self::pack_cluster_index_slot(key_hash, idx as u32);
+            let mut bucket: usize = (key_hash as usize) & mask;
+            while cluster_index[bucket] != CLUSTER_INDEX_EMPTY {
+                bucket = (bucket + 1) & mask;
+            }
+            cluster_index[bucket] = packed;
+            live_inserted = live_inserted.saturating_add(1);
+        }
+        *cluster_index_occupied = live_inserted;
+    }
+
+    /// Inserts `slot_idx` into the flat open-addressed `cluster_index`, rebuilding cleanly when load or tombstones exceed 75%.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut Vec<u64>` - Open-addressed cluster index table.
+    /// - `&mut usize` - Occupied slot counter (live entries plus tombstones).
+    /// - `&[(String, u32, RasterizedGlyph)]` - Contiguous cluster arena already holding `slot_idx`.
+    /// - `usize` - Live cluster count including `slot_idx`.
+    /// - `u64` - Precomputed mixed bucket hash for `slot_idx`.
+    /// - `u32` - Newly inserted arena slot index.
+    fn insert_cluster_index(
+        cluster_index: &mut Vec<u64>,
+        cluster_index_occupied: &mut usize,
+        cluster_entries: &[(String, u32, RasterizedGlyph)],
+        live_count: usize,
+        key_hash: u64,
         slot_idx: u32,
     ) {
-        let mut prev: u32 = u32::MAX;
-        let mut cur: u32 = cluster_index.get(&bucket_key).copied().unwrap_or(u32::MAX);
-        while cur != u32::MAX {
-            let next: u32 = cluster_next[cur as usize];
-            if cur == slot_idx {
-                if prev == u32::MAX {
-                    if next == u32::MAX {
-                        let _: Option<u32> = cluster_index.remove(&bucket_key);
-                    } else {
-                        let _: Option<u32> = cluster_index.insert(bucket_key, next);
-                    }
-                } else {
-                    cluster_next[prev as usize] = next;
-                }
-                cluster_next[cur as usize] = u32::MAX;
+        let cap: usize = cluster_index.len();
+        if cap == 0
+            || cluster_index_occupied.saturating_add(1).saturating_mul(4) >= cap.saturating_mul(3)
+        {
+            Self::rebuild_cluster_index(
+                cluster_index,
+                cluster_index_occupied,
+                cluster_entries,
+                live_count,
+            );
+            return;
+        }
+        let mask: usize = cap - 1;
+        let packed: u64 = Self::pack_cluster_index_slot(key_hash, slot_idx);
+        let mut bucket: usize = (key_hash as usize) & mask;
+        for _ in 0..cap {
+            let cur: u64 = cluster_index[bucket];
+            if cur == CLUSTER_INDEX_EMPTY {
+                cluster_index[bucket] = packed;
+                *cluster_index_occupied = cluster_index_occupied.saturating_add(1);
                 return;
             }
-            prev = cur;
-            cur = next;
+            if cur == CLUSTER_INDEX_TOMBSTONE {
+                cluster_index[bucket] = packed;
+                return;
+            }
+            bucket = (bucket + 1) & mask;
+        }
+        Self::rebuild_cluster_index(
+            cluster_index,
+            cluster_index_occupied,
+            cluster_entries,
+            live_count,
+        );
+    }
+
+    /// Marks `slot_idx` as a tombstone inside the flat open-addressed `cluster_index`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut [u64]` - Open-addressed cluster index table slice.
+    /// - `u64` - Mixed bucket hash for the evicted entry.
+    /// - `u32` - Evicted arena slot index.
+    fn remove_cluster_index(cluster_index: &mut [u64], key_hash: u64, slot_idx: u32) {
+        let cap: usize = cluster_index.len();
+        if cap == 0 {
+            return;
+        }
+        let mask: usize = cap - 1;
+        let target: u64 = Self::pack_cluster_index_slot(key_hash, slot_idx);
+        let mut bucket: usize = (key_hash as usize) & mask;
+        for _ in 0..cap {
+            let cur: u64 = cluster_index[bucket];
+            if cur == CLUSTER_INDEX_EMPTY {
+                return;
+            }
+            if cur == target {
+                cluster_index[bucket] = CLUSTER_INDEX_TOMBSTONE;
+                return;
+            }
+            bucket = (bucket + 1) & mask;
         }
     }
 
@@ -177,7 +346,6 @@ impl GlyphAtlas {
             cluster_last_used,
             cluster_fence_ids,
             cluster_free_slots,
-            cluster_next,
             cluster_resident_bytes,
             cluster_live_count,
             evictions,
@@ -226,7 +394,8 @@ impl GlyphAtlas {
                 ),
             );
             let old_hash: u64 = Self::hash_cluster_str(old_text.as_str());
-            Self::unlink_cluster_slot(cluster_index, cluster_next, (old_hash, old_sig), slot_u32);
+            let old_bucket: u64 = Self::hash_cluster_bucket(old_hash, old_sig);
+            Self::remove_cluster_index(cluster_index.as_mut_slice(), old_bucket, slot_u32);
             let freed_bytes: usize = Self::cluster_entry_bytes(old_text.as_str(), &old_glyph);
             cluster_last_used[idx] = 0;
             cluster_fence_ids[idx] = 0;
@@ -530,10 +699,10 @@ impl GlyphAtlas {
             packed_rgba_cache,
             cluster_entries,
             cluster_index,
+            cluster_index_occupied,
             cluster_last_used,
             cluster_fence_ids,
             cluster_free_slots,
-            cluster_next,
             cluster_resident_bytes,
             cluster_live_count,
             ..
@@ -572,10 +741,10 @@ impl GlyphAtlas {
         ascii_tables.clear();
         cluster_entries.clear();
         cluster_index.clear();
+        *cluster_index_occupied = 0;
         cluster_last_used.clear();
         cluster_fence_ids.clear();
         cluster_free_slots.clear();
-        cluster_next.clear();
         *cluster_resident_bytes = 0;
         *cluster_live_count = 0;
         *last_ascii_style_sig = 0;
@@ -1114,8 +1283,12 @@ impl GlyphAtlas {
             if let Some(tick) = entry_last_used.get_mut(cached as usize) {
                 *tick = *lru_clock;
             }
-            if let Some(fence) = entry_fence_ids.get_mut(cached as usize) {
-                *fence = (*fence).max(*active_fence_id);
+            let active_fence: u64 = *active_fence_id;
+            if active_fence != 0
+                && let Some(fence) = entry_fence_ids.get_mut(cached as usize)
+                && *fence < active_fence
+            {
+                *fence = active_fence;
             }
             return cached;
         }
@@ -1306,8 +1479,12 @@ impl GlyphAtlas {
                             if let Some(tick) = entry_last_used.get_mut(cached as usize) {
                                 *tick = *lru_clock;
                             }
-                            if let Some(fence) = entry_fence_ids.get_mut(cached as usize) {
-                                *fence = (*fence).max(*active_fence_id);
+                            let active_fence: u64 = *active_fence_id;
+                            if active_fence != 0
+                                && let Some(fence) = entry_fence_ids.get_mut(cached as usize)
+                                && *fence < active_fence
+                            {
+                                *fence = active_fence;
                             }
                             return cached;
                         }
@@ -1321,8 +1498,12 @@ impl GlyphAtlas {
                 if let Some(tick) = entry_last_used.get_mut(slot as usize) {
                     *tick = *lru_clock;
                 }
-                if let Some(fence) = entry_fence_ids.get_mut(slot as usize) {
-                    *fence = (*fence).max(*active_fence_id);
+                let active_fence: u64 = *active_fence_id;
+                if active_fence != 0
+                    && let Some(fence) = entry_fence_ids.get_mut(slot as usize)
+                    && *fence < active_fence
+                {
+                    *fence = active_fence;
                 }
                 if code < 128 {
                     for table in ascii_tables.iter_mut() {
@@ -1477,9 +1658,9 @@ impl GlyphAtlas {
     /// # Returns
     ///
     /// - `u64` - 64-bit cluster hash.
-    #[inline(always)]
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
     #[must_use]
-    fn hash_cluster_str(cluster: &str) -> u64 {
+    pub(crate) fn hash_cluster_str(cluster: &str) -> u64 {
         let mut hash: u64 = 0xCBF2_9CE4_8422_2325;
         for &byte_val in cluster.as_bytes() {
             hash ^= byte_val as u64;
@@ -1522,34 +1703,34 @@ impl GlyphAtlas {
             style.get_italic(),
         );
         let cluster_hash: u64 = Self::hash_cluster_str(cluster);
+        let key_hash: u64 = Self::hash_cluster_bucket(cluster_hash, style_sig);
         {
             let Self {
                 cluster_entries,
                 cluster_index,
                 cluster_last_used,
                 cluster_fence_ids,
-                cluster_next,
                 lru_clock,
                 active_fence_id,
                 cache_hits,
                 ..
             } = self;
-            let mut cur: u32 = cluster_index
-                .get(&(cluster_hash, style_sig))
-                .copied()
-                .unwrap_or(u32::MAX);
-            while cur != u32::MAX {
-                let idx_usize: usize = cur as usize;
-                let (cached_text, cached_sig, _): &(String, u32, RasterizedGlyph) =
-                    &cluster_entries[idx_usize];
-                if *cached_sig == style_sig && cached_text.as_str() == cluster {
-                    *lru_clock = lru_clock.wrapping_add(1);
-                    cluster_last_used[idx_usize] = *lru_clock;
-                    cluster_fence_ids[idx_usize] = *active_fence_id;
-                    *cache_hits = cache_hits.wrapping_add(1);
-                    return CLUSTER_GLYPH_SLOT_BIT | cur;
+            if let Some(slot_idx) = Self::lookup_cluster_index(
+                cluster_index.as_slice(),
+                cluster_entries.as_slice(),
+                cluster,
+                style_sig,
+                key_hash,
+            ) {
+                let idx_usize: usize = slot_idx as usize;
+                *lru_clock = lru_clock.wrapping_add(1);
+                cluster_last_used[idx_usize] = *lru_clock;
+                let active_fence: u64 = *active_fence_id;
+                if active_fence != 0 && cluster_fence_ids[idx_usize] < active_fence {
+                    cluster_fence_ids[idx_usize] = active_fence;
                 }
-                cur = cluster_next[idx_usize];
+                *cache_hits = cache_hits.wrapping_add(1);
+                return CLUSTER_GLYPH_SLOT_BIT | slot_idx;
             }
         }
         let glyph: RasterizedGlyph = provider
@@ -1560,10 +1741,10 @@ impl GlyphAtlas {
             let Self {
                 cluster_entries,
                 cluster_index,
+                cluster_index_occupied,
                 cluster_last_used,
                 cluster_fence_ids,
                 cluster_free_slots,
-                cluster_next,
                 cluster_resident_bytes,
                 cluster_live_count,
                 lru_clock,
@@ -1575,28 +1756,29 @@ impl GlyphAtlas {
             *lru_clock = lru_clock.wrapping_add(1);
             let tick: u64 = *lru_clock;
             let fence: u64 = *active_fence_id;
-            let prev_head: u32 = cluster_index
-                .get(&(cluster_hash, style_sig))
-                .copied()
-                .unwrap_or(u32::MAX);
             let slot_idx: u32 = if let Some(free_idx) = cluster_free_slots.pop() {
                 let fi: usize = free_idx as usize;
                 cluster_entries[fi] = (cluster.to_string(), style_sig, glyph);
                 cluster_last_used[fi] = tick;
                 cluster_fence_ids[fi] = fence;
-                cluster_next[fi] = prev_head;
                 free_idx
             } else {
                 let next_idx: u32 = cluster_entries.len() as u32;
                 cluster_entries.push((cluster.to_string(), style_sig, glyph));
                 cluster_last_used.push(tick);
                 cluster_fence_ids.push(fence);
-                cluster_next.push(prev_head);
                 next_idx
             };
-            let _: Option<u32> = cluster_index.insert((cluster_hash, style_sig), slot_idx);
             *cluster_resident_bytes = cluster_resident_bytes.saturating_add(entry_sz);
             *cluster_live_count = cluster_live_count.saturating_add(1);
+            Self::insert_cluster_index(
+                cluster_index,
+                cluster_index_occupied,
+                cluster_entries.as_slice(),
+                *cluster_live_count,
+                key_hash,
+                slot_idx,
+            );
             *cache_misses = cache_misses.wrapping_add(1);
             *revision = revision.wrapping_add(1);
             slot_idx

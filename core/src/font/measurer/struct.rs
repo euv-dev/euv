@@ -10,6 +10,20 @@ pub struct TextLine {
     pub(crate) width: f32,
 }
 
+/// Zero-allocation wrapped line byte span referencing the source text slice directly.
+#[derive(Clone, Copy, Debug, Default, Getter, New, PartialEq)]
+pub struct TextLineSpan {
+    /// Inclusive UTF-8 byte offset where this line starts inside the source text.
+    #[get(type(copy))]
+    pub(crate) byte_start: u32,
+    /// Exclusive UTF-8 byte offset where this line ends inside the source text.
+    #[get(type(copy))]
+    pub(crate) byte_end: u32,
+    /// Measured logical width of this line in pixels.
+    #[get(type(copy))]
+    pub(crate) width: f32,
+}
+
 /// Complete text measurement result used identically by layout and rendering passes.
 #[derive(Clone, Debug, Default, Getter, New, PartialEq)]
 pub struct TextLayoutResult {

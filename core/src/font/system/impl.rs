@@ -430,7 +430,7 @@ impl FtLazyFace {
             probed: false,
             face: null_mut(),
             last_size_tenths: 0,
-            #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+            #[cfg(target_os = "linux")]
             hb_font: null_mut(),
         }
     }
@@ -659,7 +659,6 @@ impl NativeAdvanceCache {
             last_slot: 0,
             slots: Vec::new(),
             clusters: Vec::new(),
-            cluster_cursor: 0,
         }
     }
 
@@ -877,6 +876,29 @@ impl SystemFontInfo {
         size_px: f32,
         dst: &mut Vec<u8>,
     ) -> (u32, u32, u32, u32, i16) {
+        let (out_w, out_h, advance, advance_q4, bearing_x, _): (u32, u32, u32, u32, i16, u16) =
+            decode_and_scale_freetype_color_strike(src_slice, src_spec, size_px, dst);
+        (out_w, out_h, advance, advance_q4, bearing_x)
+    }
+
+    /// Decodes a FreeType `FT_PIXEL_MODE_BGRA` fixed bitmap strike and bilinearly scales it to `size_px`, returning full metrics including canonical `baseline_y`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[u8]` - Raw FreeType BGRA bitmap bytes (`bmp_h * abs_pitch`).
+    /// - `(u32, u32, i32)` - Source bitmap tuple `(bmp_w, bmp_h, pitch)`.
+    /// - `f32` - Desired logical-to-physical pixel height.
+    /// - `&mut Vec<u8>` - Reusable straight RGBA8 output buffer overwritten with padded glyph pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `(u32, u32, u32, u32, i16, u16)` - Scaled glyph metrics `(out_w, out_h, advance, advance_q4, bearing_x, baseline_y)`.
+    pub fn decode_and_scale_freetype_color_strike_metrics(
+        src_slice: &[u8],
+        src_spec: (u32, u32, i32),
+        size_px: f32,
+        dst: &mut Vec<u8>,
+    ) -> (u32, u32, u32, u32, i16, u16) {
         decode_and_scale_freetype_color_strike(src_slice, src_spec, size_px, dst)
     }
 

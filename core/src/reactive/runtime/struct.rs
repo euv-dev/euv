@@ -375,11 +375,11 @@ pub struct ReactiveRuntime {
     #[get_mut(pub(crate))]
     #[set(pub(crate))]
     pub(crate) free_edges: Vec<u32>,
-    /// Lazy O(1) edge lookup index populated only for subscribers exceeding `EDGE_INDEX_THRESHOLD` dependencies.
+    /// Lazy O(1) zero-SipHash open-addressed edge lookup index populated only for subscribers exceeding `EDGE_INDEX_THRESHOLD` dependencies.
     #[get(pub(crate))]
     #[get_mut(pub(crate))]
     #[set(pub(crate))]
-    pub(crate) edge_index: HashMap<u64, u32>,
+    pub(crate) edge_index: ReactiveEdgeIndex,
     /// Monotonic counter of total edges linked (diagnostic metric for verifying zero edge thrash).
     #[get(pub(crate), type(copy))]
     #[get_mut(pub(crate))]
@@ -555,4 +555,15 @@ pub(crate) struct BatchGuard {
 pub(crate) struct FlushGuard {
     /// Whether the guard still owns the active `flushing` flag.
     pub(crate) active: bool,
+}
+
+/// Zero-SipHash open-addressed Fibonacci-hashed integer table mapping packed `(source_tag, sub_tag)` keys to edge slab indices.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ReactiveEdgeIndex {
+    /// Power-of-two flat slot array storing `(key, edge_idx)` with `EDGE_INDEX_EMPTY`/`EDGE_INDEX_TOMBSTONE` sentinels.
+    pub(crate) slots: Vec<(u64, u32)>,
+    /// Number of currently live entries.
+    pub(crate) len: usize,
+    /// Number of live plus tombstone slots used to trigger load-factor rehashing.
+    pub(crate) occupied: usize,
 }

@@ -113,15 +113,11 @@ pub(crate) fn apply_tone_map(hdr: Vec3, operator: ToneMapOperator3D) -> Vec3 {
 #[must_use]
 pub(crate) fn linear_to_srgb_f32(linear_ch: f32) -> f32 {
     let c: f32 = if linear_ch.is_finite() {
-        linear_ch.clamp(0.0, 1.0)
+        linear_ch
     } else {
         0.0
     };
-    if c <= 0.003_130_8 {
-        c * 12.92
-    } else {
-        (1.055 * c.powf(1.0 / 2.4) - 0.055).clamp(0.0, 1.0)
-    }
+    srgb_oetf_unit(f64::from(c)) as f32
 }
 
 /// Converts an sRGB `[0.0, 1.0]` scalar to a quantized `u8` byte in `0..=255`.

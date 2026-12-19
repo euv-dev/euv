@@ -307,10 +307,20 @@ pub(crate) fn cull_aabb_batch4_simd(planes: &[[f32; 4]; 6], batch: &SimdAabbBatc
                 let px_arr: &[f32; 4] = if plane[0] >= 0.0 { &max_x } else { &min_x };
                 let py_arr: &[f32; 4] = if plane[1] >= 0.0 { &max_y } else { &min_y };
                 let pz_arr: &[f32; 4] = if plane[2] >= 0.0 { &max_z } else { &min_z };
-                let mut acc: float32x4_t = vdupq_n_f32(plane[3]);
-                acc = vmlaq_f32(acc, vdupq_n_f32(plane[0]), vld1q_f32(px_arr.as_ptr()));
-                acc = vmlaq_f32(acc, vdupq_n_f32(plane[1]), vld1q_f32(py_arr.as_ptr()));
-                acc = vmlaq_f32(acc, vdupq_n_f32(plane[2]), vld1q_f32(pz_arr.as_ptr()));
+                let ax: float32x4_t = core::arch::aarch64::vmulq_f32(
+                    vdupq_n_f32(plane[0]),
+                    vld1q_f32(px_arr.as_ptr()),
+                );
+                let ay: float32x4_t = core::arch::aarch64::vmulq_f32(
+                    vdupq_n_f32(plane[1]),
+                    vld1q_f32(py_arr.as_ptr()),
+                );
+                let az: float32x4_t = core::arch::aarch64::vmulq_f32(
+                    vdupq_n_f32(plane[2]),
+                    vld1q_f32(pz_arr.as_ptr()),
+                );
+                let acc: float32x4_t =
+                    vaddq_f32(vaddq_f32(ax, ay), vaddq_f32(az, vdupq_n_f32(plane[3])));
                 inside = vandq_u32(inside, vcgeq_f32(acc, zero));
             }
             let weights: [u32; 4] = [1, 2, 4, 8];
@@ -384,10 +394,8 @@ pub(crate) fn cull_aabb_batch4_simd(planes: &[[f32; 4]; 6], batch: &SimdAabbBatc
             let py_arr: &[f32; 4] = if plane[1] >= 0.0 { &max_y } else { &min_y };
             let pz_arr: &[f32; 4] = if plane[2] >= 0.0 { &max_z } else { &min_z };
             for lane in 0..4 {
-                let d: f32 = plane[0] * px_arr[lane]
-                    + plane[1] * py_arr[lane]
-                    + plane[2] * pz_arr[lane]
-                    + plane[3];
+                let d: f32 = (plane[0] * px_arr[lane] + plane[1] * py_arr[lane])
+                    + (plane[2] * pz_arr[lane] + plane[3]);
                 if d < 0.0 {
                     mask &= !(1u8 << lane);
                 }
@@ -888,7 +896,7 @@ pub(crate) fn coalesce_pbr_batches_into(
     batches_out.len() as u32
 }
 
-/// Builds a 320-byte `PbrSceneUniformBlock` from `pass` and active batch metadata for Metal and D3D11 constant buffer uploads.
+/// Builds a 320-byte `PbrSceneUniformBlock` from `pass` and active batch metadata for Metal and D3D11 constant buffer uploads, remapping OpenGL `[-1, 1]` clip depth onto the native `[0, 1]` depth range.
 ///
 /// # Arguments
 ///
@@ -900,7 +908,7 @@ pub(crate) fn coalesce_pbr_batches_into(
 /// # Returns
 ///
 /// - `PbrSceneUniformBlock` - Packed 320-byte constant buffer payload.
-#[cfg(any(target_os = "macos", target_os = "ios", target_os = "windows"))]
+#[cfg(any(test, target_os = "macos", target_os = "ios", target_os = "windows"))]
 #[must_use]
 pub(crate) fn build_pbr_scene_uniform_block(
     pass: &GpuPbrScenePass,
@@ -910,7 +918,7 @@ pub(crate) fn build_pbr_scene_uniform_block(
 ) -> PbrSceneUniformBlock {
     let light_count: u32 = pass.get_local_lights().len().min(PBR_MAX_LOCAL_LIGHTS) as u32;
     PbrSceneUniformBlock {
-        view_proj: pass.get_view_proj(),
+        view_proj: Mat4::gl_clip_to_zero_one_depth(pass.get_view_proj()),
         camera_pos_exposure: pass.get_camera_pos_exposure(),
         sun_dir_fog: pass.get_sun_dir_fog(),
         sun_color_ambient: pass.get_sun_color_ambient(),

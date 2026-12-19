@@ -20,8 +20,8 @@ pub(crate) static FREETYPE_LIB: OnceLock<Option<FreeTypeLib>> = OnceLock::new();
 #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
 pub(crate) static FONTCONFIG_LIB: OnceLock<Option<FontconfigLib>> = OnceLock::new();
 
-/// Process-wide persistent `OnceLock` HarfBuzz dynamic library handle initialized lazily on desktop Linux.
-#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+/// Process-wide persistent `OnceLock` HarfBuzz dynamic library handle initialized lazily on Linux and OpenHarmony.
+#[cfg(target_os = "linux")]
 pub(crate) static HARFBUZZ_LIB: OnceLock<Option<HarfBuzzLib>> = OnceLock::new();
 
 /// Process-wide single persistent `OnceLock` Android NDK `AFontMatcher` library handle initialized lazily on first glyph miss.

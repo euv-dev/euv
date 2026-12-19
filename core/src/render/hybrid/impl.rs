@@ -58,6 +58,12 @@ impl HybridRenderer {
             gpu_glyph_atlas: IncrementalGpuGlyphAtlas::default(),
             gpu_image_atlas: IncrementalGpuImageAtlas::default(),
             rgba_scratch: Vec::new(),
+            clip_stack_scratch: Vec::with_capacity(16),
+            partition_clip_scratch: Vec::with_capacity(16),
+            blur_jobs_scratch: Vec::new(),
+            line_glyphs_scratch: Vec::with_capacity(32),
+            visual_clusters_scratch: Vec::new(),
+            batch_pool_scratch: Vec::with_capacity(8),
             last_cpu_effect_regions: Vec::new(),
             last_gpu_native_commands: 0,
             last_cpu_tile_count: 0,
@@ -73,17 +79,22 @@ impl HybridRenderer {
         self.get_mut_gpu_image_atlas().mark_full_upload();
     }
 
-    /// Partitions `display_list` into GPU-native primitives versus sparse CPU-only effect regions without rasterizing the full frame.
+    /// Partitions `display_list` into GPU-native primitives versus sparse CPU-only effect regions reusing caller-owned scratch vectors.
     ///
     /// # Arguments
     ///
     /// - `&DisplayList` - Frame display list to inspect.
+    /// - `&mut Vec<Rect>` - Reusable physical clip stack scratch buffer.
+    /// - `&mut Vec<Rect>` - Destination vector populated with sparse CPU-only effect bounds.
     ///
     /// # Returns
     ///
-    /// - `HybridCommandPartition` - Partition counts and tight physical bounds of sparse CPU-only effect regions.
-    #[must_use]
-    pub fn partition_commands(display_list: &DisplayList) -> HybridCommandPartition {
+    /// - `(usize, usize)` - Tuple `(gpu_native_count, gpu_covered_pixels)`.
+    fn partition_commands_into(
+        display_list: &DisplayList,
+        clip_stack: &mut Vec<Rect>,
+        cpu_effect_regions: &mut Vec<Rect>,
+    ) -> (usize, usize) {
         let scale: f32 = display_list.get_scale_factor().max(0.5);
         let vp: Size = display_list.get_viewport();
         let full_clip: Rect = Rect::new(
@@ -92,11 +103,11 @@ impl HybridRenderer {
             (vp.get_width() * scale).round().max(1.0),
             (vp.get_height() * scale).round().max(1.0),
         );
-        let mut clip_stack: Vec<Rect> = Vec::with_capacity(16);
+        clip_stack.clear();
         clip_stack.push(full_clip);
+        cpu_effect_regions.clear();
         let mut gpu_native_count: usize = 0;
         let mut gpu_covered_pixels: usize = 0;
-        let mut cpu_effect_regions: Vec<Rect> = Vec::new();
         for cmd in display_list.get_commands().iter() {
             let active_clip: Rect = clip_stack.last().copied().unwrap_or(full_clip);
             match cmd {
@@ -176,6 +187,24 @@ impl HybridRenderer {
                 }
             }
         }
+        (gpu_native_count, gpu_covered_pixels)
+    }
+
+    /// Partitions `display_list` into GPU-native primitives versus sparse CPU-only effect regions without rasterizing the full frame.
+    ///
+    /// # Arguments
+    ///
+    /// - `&DisplayList` - Frame display list to inspect.
+    ///
+    /// # Returns
+    ///
+    /// - `HybridCommandPartition` - Partition counts and tight physical bounds of sparse CPU-only effect regions.
+    #[must_use]
+    pub fn partition_commands(display_list: &DisplayList) -> HybridCommandPartition {
+        let mut clip_stack: Vec<Rect> = Vec::with_capacity(16);
+        let mut cpu_effect_regions: Vec<Rect> = Vec::new();
+        let (gpu_native_count, gpu_covered_pixels): (usize, usize) =
+            Self::partition_commands_into(display_list, &mut clip_stack, &mut cpu_effect_regions);
         HybridCommandPartition {
             gpu_native_count,
             cpu_effect_regions,
@@ -284,14 +313,52 @@ impl HybridRenderer {
         let mut current_img_w: u32 = self.get_gpu_image_atlas().get_width();
         let mut current_img_h: u32 = self.get_gpu_image_atlas().get_height();
         let full_rect: Rect = Rect::new(0.0, 0.0, phys_w as f32, phys_h as f32);
-        let partition: HybridCommandPartition = Self::partition_commands(display_list);
-        let mut clip_stack: Vec<(Rect, u16)> = Vec::with_capacity(16);
+        let mut clip_stack: Vec<(Rect, u16)>;
+        let mut blur_jobs: Vec<(usize, Rect, u32, u32, u32, u32)>;
+        let mut line_glyphs: Vec<(LineGlyphSlot, f32, i16, u16)>;
+        let mut visual_clusters: Vec<(usize, usize, usize, usize, bool, f32)>;
+        let mut batch_pool: Vec<GpuBatch>;
+        let mut batches: Vec<GpuBatch>;
+        let gpu_native_count: usize;
+        let gpu_covered_pixels: usize;
+        {
+            let Self {
+                clip_stack_scratch,
+                partition_clip_scratch,
+                blur_jobs_scratch,
+                line_glyphs_scratch,
+                visual_clusters_scratch,
+                batch_pool_scratch,
+                last_cpu_effect_regions,
+                last_batches,
+                ..
+            } = self;
+            let (native_cnt, covered_px): (usize, usize) = Self::partition_commands_into(
+                display_list,
+                partition_clip_scratch,
+                last_cpu_effect_regions,
+            );
+            let mut recycled: Vec<GpuBatch> = take(batch_pool_scratch);
+            for mut old_batch in last_batches.drain(..) {
+                old_batch.get_mut_primitives().clear();
+                recycled.push(old_batch);
+            }
+            clip_stack = take(clip_stack_scratch);
+            blur_jobs = take(blur_jobs_scratch);
+            line_glyphs = take(line_glyphs_scratch);
+            visual_clusters = take(visual_clusters_scratch);
+            batch_pool = recycled;
+            batches = take(last_batches);
+            gpu_native_count = native_cnt;
+            gpu_covered_pixels = covered_px;
+        }
+        clip_stack.clear();
         clip_stack.push((full_rect, 0));
-        let mut batches: Vec<GpuBatch> = Vec::with_capacity(8);
+        batches.clear();
         let mut clear_color: Color = COLOR_TRANSPARENT;
         let max_blur_px: f32 = (64.0 * scale).clamp(64.0, 512.0);
         let mut active_layer_id: u8 = 0;
-        let mut blur_jobs: Vec<(usize, Rect, u32, u32, u32, u32)> = Vec::new();
+        blur_jobs.clear();
         for (cmd_idx, cmd) in display_list.get_commands().iter().enumerate() {
             let (active_clip, active_rounded_bits): (Rect, u16) =
                 clip_stack.last().copied().unwrap_or((full_rect, 0));
@@ -445,9 +512,6 @@ impl HybridRenderer {
                     );
                     let cpu_atlas: &mut GlyphAtlas = software.get_mut_glyph_atlas();
                     let base_x_phys: f32 = (rect.get_x() * scale).round();
-                    let mut line_glyphs: Vec<(LineGlyphSlot, f32, i16)> = Vec::with_capacity(32);
-                    let mut visual_clusters: Vec<(usize, usize, usize, usize, bool, f32)> =
-                        Vec::new();
                     for (line_idx, line) in layout_res.get_lines().iter().enumerate() {
                         let line_y: f32 =
                             (rect.get_y() * scale + (line_idx as f32) * line_h_phys).round();
@@ -495,7 +559,7 @@ impl HybridRenderer {
                                     }
                                 });
                                 actual_line_w += space_adv;
-                                line_glyphs.push((LineGlyphSlot::Space, space_adv, 0));
+                                line_glyphs.push((LineGlyphSlot::Space, space_adv, 0, 0));
                                 continue;
                             }
                             let Some(first_ch) = cluster.chars().next() else {
@@ -598,9 +662,14 @@ impl HybridRenderer {
                                     } else {
                                         LineGlyphSlot::TintedImage(img_slot)
                                     };
-                                    line_glyphs.push((slot_kind, adv_phys, bearing_x));
+                                    line_glyphs.push((
+                                        slot_kind,
+                                        adv_phys,
+                                        bearing_x,
+                                        raster.get_baseline_y(),
+                                    ));
                                 } else {
-                                    line_glyphs.push((LineGlyphSlot::Space, adv_phys, 0));
+                                    line_glyphs.push((LineGlyphSlot::Space, adv_phys, 0, 0));
                                 }
                             } else if let Some(key) = single_key_opt {
                                 let placement: GpuGlyphPlacement =
@@ -622,6 +691,7 @@ impl HybridRenderer {
                                     LineGlyphSlot::Alpha(placement),
                                     adv_phys,
                                     bearing_x,
+                                    raster.get_baseline_y(),
                                 ));
                             }
                         }
@@ -631,7 +701,7 @@ impl HybridRenderer {
                             TextAlign::Right => (run_w_phys - actual_line_w).max(0.0),
                         };
                         let mut pen_x: f32 = base_x_phys + align_x.round();
-                        for &(slot_kind, adv_phys, bearing_x) in line_glyphs.iter() {
+                        for &(slot_kind, adv_phys, bearing_x, baseline_y) in line_glyphs.iter() {
                             let draw_x: f32 = (pen_x + (bearing_x as f32)).round();
                             match slot_kind {
                                 LineGlyphSlot::Alpha(placement)
@@ -639,7 +709,13 @@ impl HybridRenderer {
                                 {
                                     let gw: f32 = placement.get_width() as f32;
                                     let gh: f32 = placement.get_height() as f32;
-                                    let glyph_y: f32 = line_y + ((line_h_phys - gh) * 0.5).round();
+                                    let glyph_y: f32 = line_y
+                                        + glyph_baseline_v_offset(
+                                            line_h_phys,
+                                            style.get_font_size() * scale,
+                                            gh,
+                                            baseline_y,
+                                        );
                                     let kind_flags: u32 = GpuPrimitiveInstance::pack_kind_flags(
                                         PrimKind::GlyphAlpha8,
                                         0,
@@ -669,7 +745,13 @@ impl HybridRenderer {
                                 {
                                     let gw: f32 = img_slot.get_width() as f32;
                                     let gh: f32 = img_slot.get_height() as f32;
-                                    let glyph_y: f32 = line_y + ((line_h_phys - gh) * 0.5).round();
+                                    let glyph_y: f32 = line_y
+                                        + glyph_baseline_v_offset(
+                                            line_h_phys,
+                                            style.get_font_size() * scale,
+                                            gh,
+                                            baseline_y,
+                                        );
                                     let prim_color: u32 = match slot_kind {
                                         LineGlyphSlot::ColorImage(_) => color_emoji_tint_u32,
                                         _ => text_color_u32,
@@ -961,7 +1043,8 @@ impl HybridRenderer {
                         ),
                         extra_param: 0,
                     };
-                    let mut blur_batch: GpuBatch = GpuBatch::default();
+                    let mut blur_batch: GpuBatch = batch_pool.pop().unwrap_or_default();
+                    blur_batch.get_mut_primitives().clear();
                     blur_batch.set_scissor(active_clip);
                     blur_batch.set_layer_id(active_layer_id);
                     blur_batch
@@ -979,7 +1062,7 @@ impl HybridRenderer {
             let full_cmds: &[DrawCommand] = display_list.get_commands();
             let dl_vp: Size = display_list.get_viewport();
             let dl_scale: f32 = display_list.get_scale_factor();
-            for (cmd_idx, tight_rect, tx, ty, tw, th) in blur_jobs {
+            for &(cmd_idx, tight_rect, tx, ty, tw, th) in blur_jobs.iter() {
                 let tile_bytes: usize = (tw as usize)
                     .saturating_mul(th as usize)
                     .saturating_mul(HYBRID_RGBA8_BYTES_PER_PIXEL);
@@ -1017,14 +1100,19 @@ impl HybridRenderer {
             }
         }
         if batches.is_empty() {
-            let mut empty_batch: GpuBatch = GpuBatch::default();
+            let mut empty_batch: GpuBatch = batch_pool.pop().unwrap_or_default();
+            empty_batch.get_mut_primitives().clear();
             empty_batch.set_scissor(full_rect);
             batches.push(empty_batch);
         }
         let Self {
             driver,
             gpu_glyph_atlas,
-            last_cpu_effect_regions,
+            clip_stack_scratch,
+            blur_jobs_scratch,
+            line_glyphs_scratch,
+            visual_clusters_scratch,
+            batch_pool_scratch,
             last_gpu_native_commands,
             last_cpu_tile_count,
             last_cpu_upload_bytes,
@@ -1032,9 +1120,13 @@ impl HybridRenderer {
             last_batches,
             ..
         } = self;
+        *clip_stack_scratch = clip_stack;
+        *blur_jobs_scratch = blur_jobs;
+        *line_glyphs_scratch = line_glyphs;
+        *visual_clusters_scratch = visual_clusters;
+        *batch_pool_scratch = batch_pool;
         let _: usize = gpu_glyph_atlas.flush_to_driver(driver);
-        *last_cpu_effect_regions = partition.get_cpu_effect_regions().clone();
-        *last_gpu_native_commands = partition.get_gpu_native_count();
+        *last_gpu_native_commands = gpu_native_count;
         *last_cpu_tile_count = cpu_tiles;
         *last_cpu_upload_bytes = cpu_upload_bytes;
         *last_cpu_rasterized_pixels = cpu_pixels;
@@ -1042,11 +1134,9 @@ impl HybridRenderer {
             driver.submit_batches(phys_w, phys_h, clear_color, batches.as_slice())?;
         *last_batches = batches;
         let total_pixels: usize = if cpu_pixels > 0 {
-            partition
-                .get_gpu_covered_pixels()
-                .saturating_add(cpu_pixels)
+            gpu_covered_pixels.saturating_add(cpu_pixels)
         } else {
-            partition.get_gpu_covered_pixels().max(1)
+            gpu_covered_pixels.max(1)
         };
         Ok((submitted.max(1), total_pixels))
     }

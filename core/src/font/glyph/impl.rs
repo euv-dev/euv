@@ -300,6 +300,162 @@ impl RasterizedGlyph {
         *bearing_slot = bearing_x;
         self
     }
+
+    /// Attaches the physical-pixel distance from the top of this glyph bitmap to its typographic baseline.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source rasterized glyph.
+    /// - `u16` - Distance in physical pixels from bitmap top to typographic baseline.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated glyph carrying baseline alignment metadata.
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+    #[must_use]
+    pub fn with_baseline_y(mut self, baseline_y: u16) -> Self {
+        let Self {
+            baseline_y: base_slot,
+            ..
+        } = &mut self;
+        *base_slot = baseline_y;
+        self
+    }
+
+    /// Attaches pre-encoded Q28.4 subpixel advance, horizontal `bearing_x`, and `baseline_y` in one call.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source rasterized glyph.
+    /// - `u32` - Horizontal advance encoded in `1/16 px` units.
+    /// - `i16` - Signed horizontal left-side bearing shift in physical pixels.
+    /// - `u16` - Distance in physical pixels from bitmap top to typographic baseline.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated glyph carrying full horizontal and vertical typographic placement metrics.
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+    #[must_use]
+    pub fn with_metrics(mut self, advance_q4: u32, bearing_x: i16, baseline_y: u16) -> Self {
+        let Self {
+            advance_q4: adv_slot,
+            bearing_x: bearing_slot,
+            baseline_y: base_slot,
+            ..
+        } = &mut self;
+        *adv_slot = advance_q4;
+        *bearing_slot = bearing_x;
+        *base_slot = baseline_y;
+        self
+    }
+
+    /// Computes the canonical physical-pixel distance from a line box's top edge to its shared typographic baseline.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Physical line box height in pixels.
+    /// - `f32` - Physical font size in pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Rounded physical-pixel offset from line top to the canonical typographic baseline.
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+    #[must_use]
+    pub fn canonical_line_baseline_offset(line_h_phys: f32, font_size_phys: f32) -> f32 {
+        canonical_line_baseline_offset(line_h_phys, font_size_phys)
+    }
+
+    /// Computes the physical-pixel vertical offset from a line box's top edge to the top of this glyph bitmap, aligning its baseline with `canonical_line_baseline_offset` when `baseline_y > 0`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Rasterized glyph bitmap reference.
+    /// - `f32` - Physical line box height in pixels.
+    /// - `f32` - Physical font size in pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Vertical pixel offset from the line top to place this glyph bitmap.
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+    #[must_use]
+    pub fn line_y_offset(&self, line_h_phys: f32, font_size_phys: f32) -> f32 {
+        let baseline: u16 = self.get_baseline_y();
+        if baseline > 0 {
+            canonical_line_baseline_offset(line_h_phys, font_size_phys) - (baseline as f32)
+        } else {
+            ((line_h_phys - (self.get_height() as f32)) * 0.5).round()
+        }
+    }
+
+    /// Decodes a binary glyph packet emitted by the Android JNI `EuvNativeBridge` (v3 20-byte header with `baseline_y`, v2 16-byte header, or legacy v1 12-byte header).
+    ///
+    /// # Arguments
+    ///
+    /// - `&[u8]` - Raw little-endian header and alpha8 or straight RGBA8 pixel payload bytes.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Self>` - Decoded rasterized glyph with subpixel advance, horizontal bearing, and baseline metrics when valid.
+    #[must_use]
+    pub fn decode_android_bridge_bytes(raw: &[u8]) -> Option<Self> {
+        if raw.len() < 12 {
+            return None;
+        }
+        let out_w: u32 = u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]);
+        let out_h: u32 = u32::from_le_bytes([raw[4], raw[5], raw[6], raw[7]]);
+        let metric: u32 = u32::from_le_bytes([raw[8], raw[9], raw[10], raw[11]]);
+        let needed: usize = (out_w as usize).saturating_mul(out_h as usize);
+        let rgba_needed: usize = needed.saturating_mul(4);
+        if out_w == 0 || out_h == 0 || needed == 0 {
+            return None;
+        }
+        if raw.len() >= 16 {
+            let bearing_x: i16 = i16::from_le_bytes([raw[12], raw[13]]);
+            let flags: u16 = u16::from_le_bytes([raw[14], raw[15]]);
+            let is_color: bool = (flags & 1) != 0;
+            let has_baseline_v3: bool = (flags & 2) != 0;
+            if has_baseline_v3 && raw.len() >= 20 {
+                let baseline_y: u16 = u16::from_le_bytes([raw[16], raw[17]]);
+                let expected_v3: usize = if is_color {
+                    20 + rgba_needed
+                } else {
+                    20 + needed
+                };
+                if raw.len() == expected_v3 {
+                    let adv_q4: u32 = metric.max(1);
+                    let advance: u32 = (adv_q4.saturating_add(8) >> 4).max(1);
+                    let payload: Vec<u8> = raw[20..expected_v3].to_vec();
+                    return Some(
+                        Self::new(out_w, out_h, advance, payload)
+                            .with_metrics(adv_q4, bearing_x, baseline_y),
+                    );
+                }
+            }
+            let expected_v2: usize = if is_color {
+                16 + rgba_needed
+            } else {
+                16 + needed
+            };
+            if raw.len() == expected_v2 {
+                let adv_q4: u32 = metric.max(1);
+                let advance: u32 = (adv_q4.saturating_add(8) >> 4).max(1);
+                let payload: Vec<u8> = raw[16..expected_v2].to_vec();
+                return Some(
+                    Self::new(out_w, out_h, advance, payload)
+                        .with_advance_q4_and_bearing(adv_q4, bearing_x),
+                );
+            }
+        }
+        if raw.len() == 12 + rgba_needed {
+            let rgba: Vec<u8> = raw[12..12 + rgba_needed].to_vec();
+            return Some(Self::new(out_w, out_h, metric.max(1), rgba));
+        }
+        if raw.len() < 12 + needed {
+            return None;
+        }
+        let coverage: Vec<u8> = raw[12..12 + needed].to_vec();
+        Some(Self::new(out_w, out_h, metric.max(1), coverage))
+    }
 }
 
 /// Static associated API wrappers on `GlyphKey`.

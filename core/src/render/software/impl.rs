@@ -2660,7 +2660,7 @@ impl SoftwareRenderer {
             dispatch_opts;
         let phys_rect: Rect = snap_physical_rect(rect, scale);
         let phys_radius: CornerRadius = Self::scale_radius(radius, scale);
-        let phys_blur: f32 = (blur_radius * scale).clamp(0.5, 48.0);
+        let phys_blur: f32 = (blur_radius * scale).clamp(0.5, BLUR_MAX_PHYS_RADIUS);
         let Some(vis) = phys_rect.intersect(clip) else {
             return 0;
         };
@@ -2673,7 +2673,7 @@ impl SoftwareRenderer {
         if x0 >= x1 || y0 >= y1 {
             return 0;
         }
-        let rad: u32 = (phys_blur * 0.5).round().clamp(1.0, 24.0) as u32;
+        let rad: u32 = kawase_matched_box_radius(phys_blur);
         let clip_x0: u32 = (clip.get_x().floor().max(0.0) as u32).min(fb_w);
         let clip_x1: u32 = (clip.right().ceil().max(0.0) as u32).clamp(clip_x0, fb_w);
         let clip_y0: u32 = (clip.get_y().floor().max(0.0) as u32).min(fb_h);
@@ -3068,6 +3068,19 @@ impl SoftwareRenderer {
         if corner_mask_cache.len() > CORNER_MASK_CACHE_LIMIT {
             corner_mask_cache.clear();
         }
+        let pre_culled: usize = if clamped_start == 0 {
+            Self::pre_setup_cull_occluded_commands(
+                &commands[clamped_start..clamped_end],
+                root_clip,
+                (phys_w, phys_h, scale),
+                cull_keep_scratch,
+            )
+        } else {
+            0
+        };
+        if pre_culled > 0 {
+            *culled_occluded_commands = culled_occluded_commands.saturating_add(pre_culled as u64);
+        }
         for (offset, cmd) in commands[clamped_start..clamped_end].iter().enumerate() {
             if empty_clip_depth > 0 {
                 match cmd {
@@ -3079,6 +3092,17 @@ impl SoftwareRenderer {
                     }
                     _ => {}
                 }
+                continue;
+            }
+            if pre_culled > 0
+                && !matches!(
+                    cmd,
+                    DrawCommand::PushClip(_)
+                        | DrawCommand::PushRoundedClip { .. }
+                        | DrawCommand::PopClip
+                )
+                && !cull_keep_scratch[offset]
+            {
                 continue;
             }
             let cmd_index: usize = clamped_start + offset;
@@ -3598,9 +3622,10 @@ impl SoftwareRenderer {
                                                         && gx0 < clip_x1_i
                                                     {
                                                         let gy0: i32 = by_i
-                                                            + (((line_h_phys - (gh_u32 as f32))
-                                                                * 0.5)
-                                                                .round()
+                                                            + (glyph.line_y_offset(
+                                                                line_h_phys,
+                                                                phys_font_size,
+                                                            )
                                                                 as i32);
                                                         if gy0 < clip_y1_i
                                                             && gy0 + (gh_u16 as i32) > clip_y0_i
@@ -3660,10 +3685,11 @@ impl SoftwareRenderer {
                                                         let gh_u16: u16 =
                                                             gh_u32.min(u16::MAX as u32) as u16;
                                                         let rx: i32 = draw_x_round as i32;
-                                                        let ry: i32 =
-                                                            ((line_h_phys - (gh_u32 as f32)) * 0.5)
-                                                                .round()
-                                                                as i32;
+                                                        let ry: i32 = glyph.line_y_offset(
+                                                            line_h_phys,
+                                                            phys_font_size,
+                                                        )
+                                                            as i32;
                                                         out_slab.push(PositionedGlyph::new(
                                                             slot, rx, ry, gw_u16, gh_u16,
                                                         ));
@@ -4228,6 +4254,161 @@ impl SoftwareRenderer {
         }
     }
 
+    /// Performs a zero-allocation backward `occlusion_tile_mask` pre-pass before command setup so fully occluded text, shadow, and rounded-clip commands skip layout and SDF preparation entirely.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[DrawCommand]` - Slice of draw commands scheduled for preparation.
+    /// - `Rect` - Root physical viewport clip rectangle.
+    /// - `(u32, u32, f32)` - Tuple `(phys_w, phys_h, scale)` describing target physical dimensions and DPI scale.
+    /// - `&mut Vec<bool>` - Reusable per-command visibility mask populated with `false` for occluded non-control commands.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Number of occluded commands eliminated prior to preparation.
+    fn pre_setup_cull_occluded_commands(
+        cmd_slice: &[DrawCommand],
+        root_clip: Rect,
+        dims: (u32, u32, f32),
+        keep: &mut Vec<bool>,
+    ) -> usize {
+        let len: usize = cmd_slice.len();
+        if len < 4 {
+            return 0;
+        }
+        let (phys_w, phys_h, scale): (u32, u32, f32) = dims;
+        keep.clear();
+        keep.resize(len, true);
+        let mut occluders: [Rect; OCCLUSION_MAX_OCCLUDERS] =
+            [Rect::default(); OCCLUSION_MAX_OCCLUDERS];
+        let mut occluder_count: usize = 0;
+        let mut combined_tile_mask: u64 = 0;
+        let mut nested_clip_depth: usize = 0;
+        let mut culled: usize = 0;
+        for idx in (0..len).rev() {
+            let cmd: &DrawCommand = &cmd_slice[idx];
+            match cmd {
+                DrawCommand::PopClip => {
+                    nested_clip_depth = nested_clip_depth.saturating_add(1);
+                    continue;
+                }
+                DrawCommand::PushClip(_) | DrawCommand::PushRoundedClip { .. } => {
+                    nested_clip_depth = nested_clip_depth.saturating_sub(1);
+                    continue;
+                }
+                DrawCommand::BackdropBlur { .. } => {
+                    occluder_count = 0;
+                    combined_tile_mask = 0;
+                    continue;
+                }
+                _ => {}
+            }
+            if (occluder_count > 0 || combined_tile_mask != 0)
+                && let Some(vis) = Self::command_cull_bounds(cmd, root_clip, scale)
+            {
+                let vis_mask: u64 = occlusion_tile_mask_overlapped(vis, phys_w, phys_h);
+                let mut covered: bool =
+                    vis_mask != 0 && (vis_mask & combined_tile_mask) == vis_mask;
+                if !covered {
+                    for occ in occluders.iter().take(occluder_count) {
+                        if vis.get_x() >= occ.get_x()
+                            && vis.get_y() >= occ.get_y()
+                            && vis.right() <= occ.right()
+                            && vis.bottom() <= occ.bottom()
+                        {
+                            covered = true;
+                            break;
+                        }
+                    }
+                }
+                if covered {
+                    keep[idx] = false;
+                    culled += 1;
+                    continue;
+                }
+            }
+            if nested_clip_depth == 0 {
+                let occ_opt: Option<Rect> = match cmd {
+                    DrawCommand::Clear(clear_c) if clear_c.get_alpha() == 255 => Some(root_clip),
+                    DrawCommand::FillRoundedRect {
+                        rect,
+                        color,
+                        radius,
+                        border,
+                    } if color.get_alpha() == 255
+                        && (border.get_width() <= 0.0 || border.get_color().get_alpha() == 255) =>
+                    {
+                        let phys: Rect = snap_physical_rect(*rect, scale);
+                        let phys_r: CornerRadius = Self::scale_radius(*radius, scale);
+                        let max_r: f32 = phys_r
+                            .max_radius()
+                            .min(phys.get_width() * 0.5)
+                            .min(phys.get_height() * 0.5);
+                        let inscribed: Rect = if max_r > 0.0 {
+                            phys.inset(Edges::all(max_r.ceil()))
+                        } else {
+                            phys
+                        };
+                        inscribed
+                            .intersect(root_clip)
+                            .filter(|r: &Rect| r.get_width() >= 1.0 && r.get_height() >= 1.0)
+                    }
+                    DrawCommand::LinearGradientRect {
+                        rect,
+                        gradient,
+                        radius,
+                    } if gradient.get_start_color().get_alpha() == 255
+                        && gradient.get_end_color().get_alpha() == 255 =>
+                    {
+                        let phys: Rect = snap_physical_rect(*rect, scale);
+                        let phys_r: CornerRadius = Self::scale_radius(*radius, scale);
+                        let max_r: f32 = phys_r
+                            .max_radius()
+                            .min(phys.get_width() * 0.5)
+                            .min(phys.get_height() * 0.5);
+                        let inscribed: Rect = if max_r > 0.0 {
+                            phys.inset(Edges::all(max_r.ceil()))
+                        } else {
+                            phys
+                        };
+                        inscribed
+                            .intersect(root_clip)
+                            .filter(|r: &Rect| r.get_width() >= 1.0 && r.get_height() >= 1.0)
+                    }
+                    _ => None,
+                };
+                if let Some(occ) = occ_opt {
+                    combined_tile_mask |= occlusion_tile_mask_contained(occ, phys_w, phys_h);
+                    if occluder_count < OCCLUSION_MAX_OCCLUDERS {
+                        occluders[occluder_count] = occ;
+                        occluder_count += 1;
+                    } else {
+                        let occ_area: f32 = occ.get_width() * occ.get_height();
+                        let mut min_i: usize = 0;
+                        let mut min_area: f32 =
+                            occluders[0].get_width() * occluders[0].get_height();
+                        for (slot, occ_ref) in occluders
+                            .iter()
+                            .enumerate()
+                            .take(OCCLUSION_MAX_OCCLUDERS)
+                            .skip(1)
+                        {
+                            let area: f32 = occ_ref.get_width() * occ_ref.get_height();
+                            if area < min_area {
+                                min_area = area;
+                                min_i = slot;
+                            }
+                        }
+                        if occ_area > min_area {
+                            occluders[min_i] = occ;
+                        }
+                    }
+                }
+            }
+        }
+        culled
+    }
+
     /// Removes strictly opaque-occluded earlier commands (including rounded cards via inner inscribed boxes and a 64-bit coarse tile mask) while preserving exact paint order and backdrop-blur sampling dependencies.
     ///
     /// # Arguments
@@ -4393,7 +4574,7 @@ impl SoftwareRenderer {
         if x0 >= x1 || y0 >= y1 {
             return 0;
         }
-        let rad: u32 = (blur_radius * 0.5).round().clamp(1.0, 24.0) as u32;
+        let rad: u32 = kawase_matched_box_radius(blur_radius);
         let clip_x0: u32 = (clip.get_x().floor().max(0.0) as u32).min(border_width);
         let clip_x1: u32 = (clip.right().ceil().max(0.0) as u32).clamp(clip_x0, border_width);
         let clip_y0: u32 = (clip.get_y().floor().max(0.0) as u32).clamp(band_y0, band_y1);
@@ -4499,7 +4680,7 @@ impl SoftwareRenderer {
     /// - `(f32, f32, f32, f32, f32, f32)` - Tuple `(line_h_phys, box_w_phys, scale, letter_sp, space_step, tab_step)`.
     /// - `(TextStyle, usize, (u16, bool, bool, bool))` - Tuple `(style, ascii_table_idx, key_meta)`.
     /// - `(&mut GlyphAtlas, &NativeSystemFont)` - Mutable glyph atlas and system font provider.
-    /// - `&mut Vec<(u32, f32, i16, u16, u16)>` - Reusable single-line scratch buffer for alignment and bearing offsets.
+    /// - `&mut Vec<(u32, f32, i16, u16, u16, u16)>` - Reusable single-line scratch buffer for alignment and bearing offsets.
     /// - `&mut Vec<PositionedGlyph>` - Destination flat glyph slab receiving relative glyphs.
     /// - `(&mut bool, &mut u32)` - Running `(has_fractional_x, max_glyph_slot)` accumulators.
     fn append_relative_line_glyphs(
@@ -4507,7 +4688,7 @@ impl SoftwareRenderer {
         metrics: (f32, f32, f32, f32, f32, f32),
         font_meta: (TextStyle, usize, (u16, bool, bool, bool)),
         atlas_and_font: (&mut GlyphAtlas, &NativeSystemFont),
-        line_scratch: &mut Vec<(u32, f32, i16, u16, u16)>,
+        line_scratch: &mut Vec<(u32, f32, i16, u16, u16, u16)>,
         out_glyphs: &mut Vec<PositionedGlyph>,
         state: (&mut bool, &mut u32),
     ) {
@@ -4531,10 +4712,10 @@ impl SoftwareRenderer {
             for &byte in line_str.as_bytes() {
                 if byte == b' ' {
                     line_w_phys += space_step;
-                    line_scratch.push((u32::MAX, space_step, 0, 0, 0));
+                    line_scratch.push((u32::MAX, space_step, 0, 0, 0, 0));
                 } else if byte == b'\t' {
                     line_w_phys += tab_step;
-                    line_scratch.push((u32::MAX, tab_step, 0, 0, 0));
+                    line_scratch.push((u32::MAX, tab_step, 0, 0, 0, 0));
                 } else {
                     let slot: u32 = glyph_atlas.get_or_rasterize_ascii_slot_with(
                         ascii_table_idx,
@@ -4552,6 +4733,7 @@ impl SoftwareRenderer {
                         glyph.get_bearing_x(),
                         glyph.get_width().min(u16::MAX as u32) as u16,
                         glyph.get_height().min(u16::MAX as u32) as u16,
+                        glyph.get_baseline_y(),
                     ));
                 }
             }
@@ -4572,7 +4754,7 @@ impl SoftwareRenderer {
             TextAlign::Right => (box_w_phys - line_w_phys).max(0.0),
         };
         let mut pen_x: f32 = align_x.round();
-        for &(slot, adv_phys, bearing_x, gw_u16, gh_u16) in line_scratch.iter() {
+        for &(slot, adv_phys, bearing_x, gw_u16, gh_u16, baseline_y) in line_scratch.iter() {
             if slot == u32::MAX {
                 pen_x += adv_phys;
                 continue;
@@ -4582,7 +4764,12 @@ impl SoftwareRenderer {
             if (draw_x - draw_x_round).abs() > 1e-4 {
                 *has_fractional_x = true;
             }
-            let glyph_v_off: f32 = ((line_h_phys - (gh_u16 as f32)) * 0.5).round();
+            let glyph_v_off: f32 = glyph_baseline_v_offset(
+                line_h_phys,
+                style.get_font_size() * scale,
+                gh_u16 as f32,
+                baseline_y,
+            );
             out_glyphs.push(PositionedGlyph::new(
                 slot,
                 draw_x_round as i32,
@@ -4603,7 +4790,7 @@ impl SoftwareRenderer {
     /// - `TextStyle` - Typography style.
     /// - `f32` - Active DPI scale factor.
     /// - `(&mut GlyphAtlas, &NativeSystemFont)` - Mutable glyph atlas and system font provider.
-    /// - `&mut Vec<(u32, f32, i16, u16, u16)>` - Reusable single-line scratch buffer.
+    /// - `&mut Vec<(u32, f32, i16, u16, u16, u16)>` - Reusable single-line scratch buffer.
     /// - `&mut Vec<PositionedGlyph>` - Destination flat glyph slab.
     ///
     /// # Returns
@@ -4615,7 +4802,7 @@ impl SoftwareRenderer {
         style: TextStyle,
         scale: f32,
         atlas_and_font: (&mut GlyphAtlas, &NativeSystemFont),
-        line_scratch: &mut Vec<(u32, f32, i16, u16, u16)>,
+        line_scratch: &mut Vec<(u32, f32, i16, u16, u16, u16)>,
         out_glyphs: &mut Vec<PositionedGlyph>,
     ) -> (bool, u32) {
         let (line_str, line_height_px): (&str, f32) = line_info;
@@ -4662,7 +4849,7 @@ impl SoftwareRenderer {
     /// - `(&str, Option<f32>)` - Tuple `(text, wrap_w)` of text slice and optional wrap width.
     /// - `(Rect, TextStyle, f32)` - Tuple `(rect, style, scale)` of logical box, typography style, and DPI scale.
     /// - `(&mut GlyphAtlas, &NativeSystemFont)` - Mutable glyph atlas and system font provider.
-    /// - `&mut Vec<(u32, f32, i16, u16, u16)>` - Reusable single-line scratch buffer.
+    /// - `&mut Vec<(u32, f32, i16, u16, u16, u16)>` - Reusable single-line scratch buffer.
     /// - `&mut Vec<PositionedGlyph>` - Destination flat glyph slab.
     ///
     /// # Returns
@@ -4673,7 +4860,7 @@ impl SoftwareRenderer {
         text_and_wrap: (&str, Option<f32>),
         layout_spec: (Rect, TextStyle, f32),
         atlas_and_font: (&mut GlyphAtlas, &NativeSystemFont),
-        line_scratch: &mut Vec<(u32, f32, i16, u16, u16)>,
+        line_scratch: &mut Vec<(u32, f32, i16, u16, u16, u16)>,
         out_glyphs: &mut Vec<PositionedGlyph>,
     ) -> (bool, u32) {
         let (text, wrap_w): (&str, Option<f32>) = text_and_wrap;
@@ -4777,7 +4964,7 @@ impl SoftwareRenderer {
     /// - `(Rect, u32, u32, f32)` - Tuple `(active_clip, phys_w, phys_h, scale)`.
     /// - `(&mut GlyphAtlas, &NativeSystemFont)` - Mutable glyph atlas and system font provider.
     /// - `&mut Vec<PositionedGlyph>` - Frame-wide flat output buffer.
-    /// - `&mut Vec<(u32, f32, i16, u16, u16)>` - Reusable single-line scratch buffer.
+    /// - `&mut Vec<(u32, f32, i16, u16, u16, u16)>` - Reusable single-line scratch buffer.
     ///
     /// # Returns
     ///
@@ -4789,7 +4976,7 @@ impl SoftwareRenderer {
         clip_dims: (Rect, u32, u32, f32),
         atlas_and_font: (&mut GlyphAtlas, &NativeSystemFont),
         out_glyphs: &mut Vec<PositionedGlyph>,
-        line_scratch: &mut Vec<(u32, f32, i16, u16, u16)>,
+        line_scratch: &mut Vec<(u32, f32, i16, u16, u16, u16)>,
     ) -> (u32, u32) {
         let (line_str, line_height_px): (&str, f32) = line_info;
         let (clip, phys_w, phys_h, scale): (Rect, u32, u32, f32) = clip_dims;
@@ -4828,10 +5015,10 @@ impl SoftwareRenderer {
             for &byte in line_str.as_bytes() {
                 if byte == b' ' {
                     acc_w += space_step;
-                    line_scratch.push((u32::MAX, space_step, 0, 0, 0));
+                    line_scratch.push((u32::MAX, space_step, 0, 0, 0, 0));
                 } else if byte == b'\t' {
                     acc_w += tab_step;
-                    line_scratch.push((u32::MAX, tab_step, 0, 0, 0));
+                    line_scratch.push((u32::MAX, tab_step, 0, 0, 0, 0));
                 } else {
                     let slot: u32 = glyph_atlas.get_or_rasterize_ascii_slot_with(
                         ascii_table_idx,
@@ -4848,6 +5035,7 @@ impl SoftwareRenderer {
                         glyph.get_bearing_x(),
                         glyph.get_width().min(u16::MAX as u32) as u16,
                         glyph.get_height().min(u16::MAX as u32) as u16,
+                        glyph.get_baseline_y(),
                     ));
                 }
             }
@@ -4868,7 +5056,7 @@ impl SoftwareRenderer {
             TextAlign::Right => (box_w_phys - line_w_phys).max(0.0),
         };
         let mut pen_x: f32 = base_x_phys + align_x.round();
-        for &(slot, adv_phys, bearing_x, gw_u16, gh_u16) in line_scratch.iter() {
+        for &(slot, adv_phys, bearing_x, gw_u16, gh_u16, baseline_y) in line_scratch.iter() {
             if pen_x > clip_x1_f + 16.0 {
                 break;
             }
@@ -4879,8 +5067,13 @@ impl SoftwareRenderer {
             let gx0: i32 = (pen_x + (bearing_x as f32)).round() as i32;
             let gw: i32 = gw_u16 as i32;
             if gx0 + gw > clip_x0 && gx0 < clip_x1 {
-                let gy0: i32 =
-                    (base_y_phys + ((line_h_phys - (gh_u16 as f32)) * 0.5).round()) as i32;
+                let gy0: i32 = (base_y_phys
+                    + glyph_baseline_v_offset(
+                        line_h_phys,
+                        style.get_font_size() * scale,
+                        gh_u16 as f32,
+                        baseline_y,
+                    )) as i32;
                 if gy0 < clip_y1 && gy0 + (gh_u16 as i32) > clip_y0 {
                     out_glyphs.push(PositionedGlyph::new(slot, gx0, gy0, gw_u16, gh_u16));
                 }
@@ -4901,7 +5094,7 @@ impl SoftwareRenderer {
     /// - `(Rect, u32, u32, f32)` - Tuple `(active_clip, phys_w, phys_h, scale)`.
     /// - `(&mut GlyphAtlas, &NativeSystemFont)` - Mutable glyph atlas and system font provider.
     /// - `&mut Vec<PositionedGlyph>` - Frame-wide flat output buffer for pre-positioned glyphs.
-    /// - `&mut Vec<(u32, f32, i16, u16, u16)>` - Reusable single-line scratch buffer for alignment and bearing offsets.
+    /// - `&mut Vec<(u32, f32, i16, u16, u16, u16)>` - Reusable single-line scratch buffer for alignment and bearing offsets.
     ///
     /// # Returns
     ///
@@ -4913,7 +5106,7 @@ impl SoftwareRenderer {
         clip_dims: (Rect, u32, u32, f32),
         atlas_and_font: (&mut GlyphAtlas, &NativeSystemFont),
         out_glyphs: &mut Vec<PositionedGlyph>,
-        line_scratch: &mut Vec<(u32, f32, i16, u16, u16)>,
+        line_scratch: &mut Vec<(u32, f32, i16, u16, u16, u16)>,
     ) -> (u32, u32) {
         let (text, wrap_w): (&str, Option<f32>) = text_and_wrap;
         let (rect, style): (Rect, TextStyle) = text_spec;
@@ -4960,10 +5153,10 @@ impl SoftwareRenderer {
                 for &byte in line_str.as_bytes() {
                     if byte == b' ' {
                         line_w_phys += space_step;
-                        line_scratch.push((u32::MAX, space_step, 0, 0, 0));
+                        line_scratch.push((u32::MAX, space_step, 0, 0, 0, 0));
                     } else if byte == b'\t' {
                         line_w_phys += tab_step;
-                        line_scratch.push((u32::MAX, tab_step, 0, 0, 0));
+                        line_scratch.push((u32::MAX, tab_step, 0, 0, 0, 0));
                     } else {
                         let slot: u32 = glyph_atlas.get_or_rasterize_ascii_slot_with(
                             ascii_table_idx,
@@ -4980,6 +5173,7 @@ impl SoftwareRenderer {
                             glyph.get_bearing_x(),
                             glyph.get_width().min(u16::MAX as u32) as u16,
                             glyph.get_height().min(u16::MAX as u32) as u16,
+                            glyph.get_baseline_y(),
                         ));
                     }
                 }
@@ -4999,7 +5193,7 @@ impl SoftwareRenderer {
                 TextAlign::Right => (box_w_phys - line_w_phys).max(0.0),
             };
             let mut pen_x: f32 = base_x_phys + align_x.round();
-            for &(slot, adv_phys, bearing_x, gw_u16, gh_u16) in line_scratch.iter() {
+            for &(slot, adv_phys, bearing_x, gw_u16, gh_u16, baseline_y) in line_scratch.iter() {
                 if slot == u32::MAX {
                     pen_x += adv_phys;
                     continue;
@@ -5011,7 +5205,12 @@ impl SoftwareRenderer {
                 let gw: i32 = gw_u16 as i32;
                 let gh: i32 = gh_u16 as i32;
                 if gx0 + gw > clip_x0 && gx0 < clip_x1 {
-                    let glyph_v_off: f32 = ((line_h_phys - (gh as f32)) * 0.5).round();
+                    let glyph_v_off: f32 = glyph_baseline_v_offset(
+                        line_h_phys,
+                        style.get_font_size() * scale,
+                        gh as f32,
+                        baseline_y,
+                    );
                     let gy0: i32 = (pen_y + glyph_v_off) as i32;
                     if gy0 < clip_y1 && gy0 + gh > clip_y0 {
                         out_glyphs.push(PositionedGlyph::new(slot, gx0, gy0, gw_u16, gh_u16));
@@ -5049,7 +5248,7 @@ impl SoftwareRenderer {
     /// - `(f32, f32, f32, f32)` - Tuple `(phys_font_size, letter_sp, space_step, tab_step)`.
     /// - `(usize, (u16, bool, bool, bool), TextStyle)` - Tuple `(ascii_table_idx, key_meta, style)`.
     /// - `(&mut GlyphAtlas, &NativeSystemFont)` - Mutable glyph atlas and system font provider.
-    /// - `&mut Vec<(u32, f32, i16, u16, u16)>` - Destination per-line scratch buffer.
+    /// - `&mut Vec<(u32, f32, i16, u16, u16, u16)>` - Destination per-line scratch buffer.
     /// - `Option<&mut u32>` - Optional running maximum non-cluster glyph slot tracker.
     ///
     /// # Returns
@@ -5060,7 +5259,7 @@ impl SoftwareRenderer {
         metrics: (f32, f32, f32, f32),
         style_meta: (usize, (u16, bool, bool, bool), TextStyle),
         atlas_and_font: (&mut GlyphAtlas, &NativeSystemFont),
-        line_scratch: &mut Vec<(u32, f32, i16, u16, u16)>,
+        line_scratch: &mut Vec<(u32, f32, i16, u16, u16, u16)>,
         max_glyph_slot: Option<&mut u32>,
     ) -> f32 {
         let (cluster, shaped_adv_phys, is_rtl): (&str, Option<f32>, bool) = cluster_info;
@@ -5071,12 +5270,12 @@ impl SoftwareRenderer {
         let (glyph_atlas, font_provider): (&mut GlyphAtlas, &NativeSystemFont) = atlas_and_font;
         if cluster == " " {
             let adv: f32 = shaped_adv_phys.unwrap_or(space_step).max(1.0);
-            line_scratch.push((u32::MAX, adv, 0, 0, 0));
+            line_scratch.push((u32::MAX, adv, 0, 0, 0, 0));
             return adv;
         }
         if cluster == "\t" {
             let adv: f32 = shaped_adv_phys.unwrap_or(tab_step).max(1.0);
-            line_scratch.push((u32::MAX, adv, 0, 0, 0));
+            line_scratch.push((u32::MAX, adv, 0, 0, 0, 0));
             return adv;
         }
         let Some(first_ch) = cluster.chars().next() else {
@@ -5139,6 +5338,7 @@ impl SoftwareRenderer {
             glyph.get_bearing_x(),
             glyph.get_width().min(u16::MAX as u32) as u16,
             glyph.get_height().min(u16::MAX as u32) as u16,
+            glyph.get_baseline_y(),
         ));
         adv_phys
     }
@@ -5151,7 +5351,7 @@ impl SoftwareRenderer {
     /// - `(f32, f32, f32, f32, f32)` - Tuple `(phys_font_size, scale, letter_sp, space_step, tab_step)`.
     /// - `(usize, (u16, bool, bool, bool), TextStyle)` - Tuple `(ascii_table_idx, key_meta, style)`.
     /// - `(&mut GlyphAtlas, &NativeSystemFont)` - Mutable glyph atlas and system font provider.
-    /// - `&mut Vec<(u32, f32, i16, u16, u16)>` - Destination per-line scratch buffer.
+    /// - `&mut Vec<(u32, f32, i16, u16, u16, u16)>` - Destination per-line scratch buffer.
     /// - `Option<&mut u32>` - Optional running maximum non-cluster glyph slot tracker.
     ///
     /// # Returns
@@ -5162,7 +5362,7 @@ impl SoftwareRenderer {
         metrics: (f32, f32, f32, f32, f32),
         style_meta: (usize, (u16, bool, bool, bool), TextStyle),
         atlas_and_font: (&mut GlyphAtlas, &NativeSystemFont),
-        line_scratch: &mut Vec<(u32, f32, i16, u16, u16)>,
+        line_scratch: &mut Vec<(u32, f32, i16, u16, u16, u16)>,
         mut max_glyph_slot: Option<&mut u32>,
     ) -> f32 {
         let (phys_font_size, scale, letter_sp, space_step, tab_step): (f32, f32, f32, f32, f32) =
@@ -5197,47 +5397,51 @@ impl SoftwareRenderer {
         for run in visual_runs.iter() {
             let run_str: &str = &line_str[run.get_byte_start()..run.get_byte_end()];
             let is_rtl: bool = run.get_is_rtl();
-            let shaped: ShapedGlyphRun = shape_native_line(run_str, style, is_rtl);
-            let shaped_advs: &[f32] = shaped.get_cluster_advances().as_slice();
-            if is_rtl {
-                rtl_bounds.clear();
-                let mut b_idx: usize = 0;
-                while b_idx < run_str.len() {
-                    let next_b: usize = next_grapheme_boundary(run_str, b_idx);
-                    rtl_bounds.push((b_idx, next_b));
-                    b_idx = next_b;
-                }
-                for (idx, &(c_start, c_end)) in rtl_bounds.iter().enumerate().rev() {
-                    let adv_opt: Option<f32> =
-                        shaped_advs.get(idx).copied().map(|adv: f32| adv * scale);
-                    line_w_phys += Self::push_non_ascii_cluster(
-                        (&run_str[c_start..c_end], adv_opt, true),
-                        cluster_metrics,
-                        style_meta,
-                        (glyph_atlas, font_provider),
-                        line_scratch,
-                        max_glyph_slot.as_deref_mut(),
-                    );
-                }
-            } else {
-                let mut b_idx: usize = 0;
-                let mut c_idx: usize = 0;
-                while b_idx < run_str.len() {
-                    let next_b: usize = next_grapheme_boundary(run_str, b_idx);
-                    let adv_opt: Option<f32> =
-                        shaped_advs.get(c_idx).copied().map(|adv: f32| adv * scale);
-                    line_w_phys += Self::push_non_ascii_cluster(
-                        (&run_str[b_idx..next_b], adv_opt, false),
-                        cluster_metrics,
-                        style_meta,
-                        (glyph_atlas, font_provider),
-                        line_scratch,
-                        max_glyph_slot.as_deref_mut(),
-                    );
-                    b_idx = next_b;
-                    c_idx += 1;
-                }
-            }
+            line_w_phys +=
+                with_shaped_native_line(run_str, style, is_rtl, |shaped: &ShapedGlyphRun| {
+                    let shaped_advs: &[f32] = shaped.get_cluster_advances().as_slice();
+                    let mut run_w_phys: f32 = 0.0;
+                    if is_rtl {
+                        rtl_bounds.clear();
+                        let mut b_idx: usize = 0;
+                        while b_idx < run_str.len() {
+                            let next_b: usize = next_grapheme_boundary(run_str, b_idx);
+                            rtl_bounds.push((b_idx, next_b));
+                            b_idx = next_b;
+                        }
+                        for (idx, &(c_start, c_end)) in rtl_bounds.iter().enumerate().rev() {
+                            let adv_opt: Option<f32> =
+                                shaped_advs.get(idx).copied().map(|adv: f32| adv * scale);
+                            run_w_phys += Self::push_non_ascii_cluster(
+                                (&run_str[c_start..c_end], adv_opt, true),
+                                cluster_metrics,
+                                style_meta,
+                                (glyph_atlas, font_provider),
+                                line_scratch,
+                                max_glyph_slot.as_deref_mut(),
+                            );
+                        }
+                    } else {
+                        let mut b_idx: usize = 0;
+                        let mut c_idx: usize = 0;
+                        while b_idx < run_str.len() {
+                            let next_b: usize = next_grapheme_boundary(run_str, b_idx);
+                            let adv_opt: Option<f32> =
+                                shaped_advs.get(c_idx).copied().map(|adv: f32| adv * scale);
+                            run_w_phys += Self::push_non_ascii_cluster(
+                                (&run_str[b_idx..next_b], adv_opt, false),
+                                cluster_metrics,
+                                style_meta,
+                                (glyph_atlas, font_provider),
+                                line_scratch,
+                                max_glyph_slot.as_deref_mut(),
+                            );
+                            b_idx = next_b;
+                            c_idx += 1;
+                        }
+                    }
+                    run_w_phys
+                });
         }
         line_w_phys
     }
@@ -5306,7 +5510,7 @@ impl SoftwareRenderer {
                     }
                     sum_w
                 } else {
-                    let mut scratch: Vec<(u32, f32, i16, u16, u16)> = Vec::new();
+                    let mut scratch: Vec<(u32, f32, i16, u16, u16, u16)> = Vec::new();
                     Self::collect_non_ascii_line_clusters(
                         line_str,
                         (phys_font_size, scale, letter_sp, space_step, tab_step),
@@ -6008,7 +6212,7 @@ impl SoftwareRenderer {
                 } => {
                     let phys_rect: Rect = snap_physical_rect(*rect, scale);
                     let phys_radius: CornerRadius = Self::scale_radius(*radius, scale);
-                    let phys_blur: f32 = (*blur_radius * scale).clamp(0.5, 48.0);
+                    let phys_blur: f32 = (*blur_radius * scale).clamp(0.5, BLUR_MAX_PHYS_RADIUS);
                     Self::raster_backdrop_blur(band, phys_rect, phys_radius, phys_blur, active_clip)
                 }
                 DrawCommand::TextRun { style, .. } => {
@@ -7176,7 +7380,7 @@ impl SoftwareRenderer {
         } else if alpha_f > 0.0002
             && let Some(row) = band.row_slice_mut(pos_y)
         {
-            let y_term: f32 = (pos_y as f32) * 0.005_837_15;
+            let y_term: f32 = ((pos_y as f32) + 0.5) * 0.005_837_15;
             for pos_x in sx0..sx1 {
                 blend_gradient_row_pixel(row, pos_x, y_term, sample, cov);
             }
@@ -7221,17 +7425,142 @@ impl SoftwareRenderer {
         let eg_f: f32 = end_c.get_green() as f32;
         let eb_f: f32 = end_c.get_blue() as f32;
         let both_opaque: bool = start_c.get_alpha() == 255 && end_c.get_alpha() == 255;
+        let dr_f: f32 = er_f - sr_f;
+        let dg_f: f32 = eg_f - sg_f;
+        let db_f: f32 = eb_f - sb_f;
         let mut t_cur: f32 = t_start;
         if both_opaque && cov >= 0.9995 {
             let chunks: &mut [[u8; 4]] = row[byte_start..byte_end].as_chunks_mut::<4>().0;
-            for px in chunks.iter_mut() {
+            let (blocks4, tail): (&mut [[[u8; 4]; 4]], &mut [[u8; 4]]) =
+                chunks.as_chunks_mut::<4>();
+            let mut x_cur: f32 = (sx0 as f32) + 0.5;
+            let dt4: f32 = dt_dx * 4.0;
+            for blk in blocks4.iter_mut() {
+                let t0: f32 = t_cur.clamp(0.0, 1.0);
+                let t1: f32 = (t_cur + dt_dx).clamp(0.0, 1.0);
+                let t2: f32 = (t_cur + dt_dx * 2.0).clamp(0.0, 1.0);
+                let t3: f32 = (t_cur + dt_dx * 3.0).clamp(0.0, 1.0);
+                let d0: f32 = (52.982_918 * (x_cur * 0.067_110_56 + y_term).fract()).fract();
+                let d1: f32 =
+                    (52.982_918 * ((x_cur + 1.0) * 0.067_110_56 + y_term).fract()).fract();
+                let d2: f32 =
+                    (52.982_918 * ((x_cur + 2.0) * 0.067_110_56 + y_term).fract()).fract();
+                let d3: f32 =
+                    (52.982_918 * ((x_cur + 3.0) * 0.067_110_56 + y_term).fract()).fract();
+                let t_arr: [f32; 4] = [t0, t1, t2, t3];
+                let d_arr: [f32; 4] = [d0, d1, d2, d3];
+                let mut r_out: [f32; 4] = [0.0; 4];
+                let mut g_out: [f32; 4] = [0.0; 4];
+                let mut b_out: [f32; 4] = [0.0; 4];
+                #[cfg(target_arch = "aarch64")]
+                {
+                    // SAFETY: NEON is baseline on `aarch64` and all local arrays span 4 `f32` lanes.
+                    unsafe {
+                        let vt: float32x4_t = vld1q_f32(t_arr.as_ptr());
+                        let vd: float32x4_t = vld1q_f32(d_arr.as_ptr());
+                        let vr: float32x4_t =
+                            vaddq_f32(vmlaq_f32(vdupq_n_f32(sr_f), vt, vdupq_n_f32(dr_f)), vd);
+                        let vg: float32x4_t =
+                            vaddq_f32(vmlaq_f32(vdupq_n_f32(sg_f), vt, vdupq_n_f32(dg_f)), vd);
+                        let vb: float32x4_t =
+                            vaddq_f32(vmlaq_f32(vdupq_n_f32(sb_f), vt, vdupq_n_f32(db_f)), vd);
+                        vst1q_f32(r_out.as_mut_ptr(), vr);
+                        vst1q_f32(g_out.as_mut_ptr(), vg);
+                        vst1q_f32(b_out.as_mut_ptr(), vb);
+                    }
+                }
+                #[cfg(target_arch = "x86_64")]
+                {
+                    // SAFETY: SSE2 is baseline on `x86_64` and all local arrays span 4 `f32` lanes.
+                    unsafe {
+                        let vt: __m128 = _mm_loadu_ps(t_arr.as_ptr());
+                        let vd: __m128 = _mm_loadu_ps(d_arr.as_ptr());
+                        let vr: __m128 = _mm_add_ps(
+                            _mm_add_ps(_mm_set1_ps(sr_f), _mm_mul_ps(vt, _mm_set1_ps(dr_f))),
+                            vd,
+                        );
+                        let vg: __m128 = _mm_add_ps(
+                            _mm_add_ps(_mm_set1_ps(sg_f), _mm_mul_ps(vt, _mm_set1_ps(dg_f))),
+                            vd,
+                        );
+                        let vb: __m128 = _mm_add_ps(
+                            _mm_add_ps(_mm_set1_ps(sb_f), _mm_mul_ps(vt, _mm_set1_ps(db_f))),
+                            vd,
+                        );
+                        _mm_storeu_ps(r_out.as_mut_ptr(), vr);
+                        _mm_storeu_ps(g_out.as_mut_ptr(), vg);
+                        _mm_storeu_ps(b_out.as_mut_ptr(), vb);
+                    }
+                }
+                #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+                {
+                    // SAFETY: SIMD128 is enabled under this cfg and all local arrays span 16 bytes.
+                    unsafe {
+                        let vt: v128 = v128_load(t_arr.as_ptr().cast::<v128>());
+                        let vd: v128 = v128_load(d_arr.as_ptr().cast::<v128>());
+                        let vr: v128 = f32x4_add(
+                            f32x4_add(f32x4_splat(sr_f), f32x4_mul(vt, f32x4_splat(dr_f))),
+                            vd,
+                        );
+                        let vg: v128 = f32x4_add(
+                            f32x4_add(f32x4_splat(sg_f), f32x4_mul(vt, f32x4_splat(dg_f))),
+                            vd,
+                        );
+                        let vb: v128 = f32x4_add(
+                            f32x4_add(f32x4_splat(sb_f), f32x4_mul(vt, f32x4_splat(db_f))),
+                            vd,
+                        );
+                        v128_store(r_out.as_mut_ptr().cast::<v128>(), vr);
+                        v128_store(g_out.as_mut_ptr().cast::<v128>(), vg);
+                        v128_store(b_out.as_mut_ptr().cast::<v128>(), vb);
+                    }
+                }
+                #[cfg(not(target_arch = "aarch64"))]
+                #[cfg(not(target_arch = "x86_64"))]
+                #[cfg(not(all(target_arch = "wasm32", target_feature = "simd128")))]
+                {
+                    for lane in 0..4usize {
+                        r_out[lane] = sr_f + dr_f * t_arr[lane] + d_arr[lane];
+                        g_out[lane] = sg_f + dg_f * t_arr[lane] + d_arr[lane];
+                        b_out[lane] = sb_f + db_f * t_arr[lane] + d_arr[lane];
+                    }
+                }
+                blk[0] = [
+                    r_out[0].clamp(0.0, 255.0) as u8,
+                    g_out[0].clamp(0.0, 255.0) as u8,
+                    b_out[0].clamp(0.0, 255.0) as u8,
+                    255,
+                ];
+                blk[1] = [
+                    r_out[1].clamp(0.0, 255.0) as u8,
+                    g_out[1].clamp(0.0, 255.0) as u8,
+                    b_out[1].clamp(0.0, 255.0) as u8,
+                    255,
+                ];
+                blk[2] = [
+                    r_out[2].clamp(0.0, 255.0) as u8,
+                    g_out[2].clamp(0.0, 255.0) as u8,
+                    b_out[2].clamp(0.0, 255.0) as u8,
+                    255,
+                ];
+                blk[3] = [
+                    r_out[3].clamp(0.0, 255.0) as u8,
+                    g_out[3].clamp(0.0, 255.0) as u8,
+                    b_out[3].clamp(0.0, 255.0) as u8,
+                    255,
+                ];
+                t_cur += dt4;
+                x_cur += 4.0;
+            }
+            for px in tail.iter_mut() {
                 let factor_val: f32 = t_cur.clamp(0.0, 1.0);
-                let inv: f32 = 1.0 - factor_val;
-                px[0] = (sr_f * inv + er_f * factor_val + 0.5) as u8;
-                px[1] = (sg_f * inv + eg_f * factor_val + 0.5) as u8;
-                px[2] = (sb_f * inv + eb_f * factor_val + 0.5) as u8;
+                let ign: f32 = (52.982_918 * (x_cur * 0.067_110_56 + y_term).fract()).fract();
+                px[0] = (sr_f + dr_f * factor_val + ign).clamp(0.0, 255.0) as u8;
+                px[1] = (sg_f + dg_f * factor_val + ign).clamp(0.0, 255.0) as u8;
+                px[2] = (sb_f + db_f * factor_val + ign).clamp(0.0, 255.0) as u8;
                 px[3] = 255;
                 t_cur += dt_dx;
+                x_cur += 1.0;
             }
             return (sx1 - sx0) as usize;
         }
@@ -7321,7 +7650,7 @@ impl SoftwareRenderer {
         if is_vertical {
             for pos_y in y0..iy0 {
                 let py: f32 = (pos_y as f32) + 0.5 - cy;
-                let ny: f32 = ((pos_y as f32) - rect_y) * inv_h;
+                let ny: f32 = ((pos_y as f32) + 0.5 - rect_y) * inv_h;
                 let blend_factor: f32 = ((ny - 0.5) * dir_y + 0.5).clamp(0.0, 1.0);
                 let sample: Color = start_c.lerp(end_c, blend_factor);
                 let dist_y: f32 = py.abs() - half_h;
@@ -7339,7 +7668,7 @@ impl SoftwareRenderer {
                 if (x0 < cx0 || cx1 < x1)
                     && let Some(row) = band.row_slice_mut(pos_y)
                 {
-                    let y_term: f32 = (pos_y as f32) * 0.005_837_15;
+                    let y_term: f32 = ((pos_y as f32) + 0.5) * 0.005_837_15;
                     for pos_x in x0..cx0 {
                         let px: f32 = (pos_x as f32) + 0.5 - cx;
                         let cov: f32 =
@@ -7361,7 +7690,7 @@ impl SoftwareRenderer {
                 }
             }
             for coord_y in iy0..iy1 {
-                let ny: f32 = ((coord_y as f32) - rect_y) * inv_h;
+                let ny: f32 = ((coord_y as f32) + 0.5 - rect_y) * inv_h;
                 let time_step: f32 = ((ny - 0.5) * dir_y + 0.5).clamp(0.0, 1.0);
                 let sample: Color = start_c.lerp(end_c, time_step);
                 if ix0 < ix1 {
@@ -7371,7 +7700,7 @@ impl SoftwareRenderer {
                 if (x0 < ix0 || ix1 < x1)
                     && let Some(row) = band.row_slice_mut(coord_y)
                 {
-                    let y_term: f32 = (coord_y as f32) * 0.005_837_15;
+                    let y_term: f32 = ((coord_y as f32) + 0.5) * 0.005_837_15;
                     for sample_x in x0..ix0 {
                         let dist: f32 = ((sample_x as f32) + 0.5 - cx).abs() - half_w;
                         if dist <= 0.85 {
@@ -7404,7 +7733,7 @@ impl SoftwareRenderer {
             }
             for sample_y in iy1..y1 {
                 let py: f32 = (sample_y as f32) + 0.5 - cy;
-                let ny: f32 = ((sample_y as f32) - rect_y) * inv_h;
+                let ny: f32 = ((sample_y as f32) + 0.5 - rect_y) * inv_h;
                 let token_val: f32 = ((ny - 0.5) * dir_y + 0.5).clamp(0.0, 1.0);
                 let sample: Color = start_c.lerp(end_c, token_val);
                 let dist_y: f32 = py.abs() - half_h;
@@ -7426,7 +7755,7 @@ impl SoftwareRenderer {
                 if (x0 < cx0 || cx1 < x1)
                     && let Some(row) = band.row_slice_mut(sample_y)
                 {
-                    let y_term: f32 = (sample_y as f32) * 0.005_837_15;
+                    let y_term: f32 = ((sample_y as f32) + 0.5) * 0.005_837_15;
                     for pos_x_primary in x0..cx0 {
                         let px: f32 = (pos_x_primary as f32) + 0.5 - cx;
                         let cov: f32 =
@@ -7454,9 +7783,9 @@ impl SoftwareRenderer {
                 continue;
             };
             let py: f32 = (value_y as f32) + 0.5 - cy;
-            let ny: f32 = ((value_y as f32) - rect_y) * inv_h;
+            let ny: f32 = ((value_y as f32) + 0.5 - rect_y) * inv_h;
             let y_bias: f32 = (ny - 0.5) * dir_y + 0.5;
-            let y_term: f32 = (value_y as f32) * 0.005_837_15;
+            let y_term: f32 = ((value_y as f32) + 0.5) * 0.005_837_15;
             let dist_y: f32 = py.abs() - half_h;
             let mid_cov: f32 = if dist_y > 0.85 {
                 0.0
@@ -7466,7 +7795,7 @@ impl SoftwareRenderer {
                 sdf_coverage(dist_y, aa)
             };
             if cx0 < cx1 && mid_cov > 0.0 {
-                let t_start: f32 = (((cx0 as f32) - rect_x) * inv_w - 0.5) * dir_x + y_bias;
+                let t_start: f32 = (((cx0 as f32) + 0.5 - rect_x) * inv_w - 0.5) * dir_x + y_bias;
                 shaded += Self::fill_angled_gradient_span(
                     row,
                     (cx0, cx1, y_term),
@@ -7479,7 +7808,7 @@ impl SoftwareRenderer {
                 let cov: f32 =
                     gradient_rounded_pixel_coverage((px, py, half_w, half_h), radius, aa);
                 if cov > 0.0 {
-                    let nx: f32 = ((pos_x_next as f32) - rect_x) * inv_w;
+                    let nx: f32 = ((pos_x_next as f32) + 0.5 - rect_x) * inv_w;
                     let target_val: f32 = ((nx - 0.5) * dir_x + y_bias).clamp(0.0, 1.0);
                     blend_gradient_row_pixel(
                         row,
@@ -7496,7 +7825,7 @@ impl SoftwareRenderer {
                 let cov: f32 =
                     gradient_rounded_pixel_coverage((px, py, half_w, half_h), radius, aa);
                 if cov > 0.0 {
-                    let nx: f32 = ((pos_x_alt as f32) - rect_x) * inv_w;
+                    let nx: f32 = ((pos_x_alt as f32) + 0.5 - rect_x) * inv_w;
                     let blend_factor_primary: f32 = ((nx - 0.5) * dir_x + y_bias).clamp(0.0, 1.0);
                     blend_gradient_row_pixel(
                         row,
@@ -7513,11 +7842,11 @@ impl SoftwareRenderer {
             let Some(row) = band.row_slice_mut(pos_y_primary) else {
                 continue;
             };
-            let ny: f32 = ((pos_y_primary as f32) - rect_y) * inv_h;
+            let ny: f32 = ((pos_y_primary as f32) + 0.5 - rect_y) * inv_h;
             let y_bias: f32 = (ny - 0.5) * dir_y + 0.5;
-            let y_term: f32 = (pos_y_primary as f32) * 0.005_837_15;
+            let y_term: f32 = ((pos_y_primary as f32) + 0.5) * 0.005_837_15;
             if ix0 < ix1 {
-                let t_start: f32 = (((ix0 as f32) - rect_x) * inv_w - 0.5) * dir_x + y_bias;
+                let t_start: f32 = (((ix0 as f32) + 0.5 - rect_x) * inv_w - 0.5) * dir_x + y_bias;
                 shaded += Self::fill_angled_gradient_span(
                     row,
                     (ix0, ix1, y_term),
@@ -7534,7 +7863,7 @@ impl SoftwareRenderer {
                         sdf_coverage(dist, aa)
                     };
                     if cov > 0.0 {
-                        let nx: f32 = ((pos_x_inner as f32) - rect_x) * inv_w;
+                        let nx: f32 = ((pos_x_inner as f32) + 0.5 - rect_x) * inv_w;
                         let blend_factor_secondary: f32 =
                             ((nx - 0.5) * dir_x + y_bias).clamp(0.0, 1.0);
                         blend_gradient_row_pixel(
@@ -7557,7 +7886,7 @@ impl SoftwareRenderer {
                         sdf_coverage(dist, aa)
                     };
                     if cov > 0.0 {
-                        let nx: f32 = ((pos_x_local as f32) - rect_x) * inv_w;
+                        let nx: f32 = ((pos_x_local as f32) + 0.5 - rect_x) * inv_w;
                         let blend_factor_next: f32 = ((nx - 0.5) * dir_x + y_bias).clamp(0.0, 1.0);
                         blend_gradient_row_pixel(
                             row,
@@ -7576,9 +7905,9 @@ impl SoftwareRenderer {
                 continue;
             };
             let py: f32 = (pos_y_secondary as f32) + 0.5 - cy;
-            let ny: f32 = ((pos_y_secondary as f32) - rect_y) * inv_h;
+            let ny: f32 = ((pos_y_secondary as f32) + 0.5 - rect_y) * inv_h;
             let y_bias: f32 = (ny - 0.5) * dir_y + 0.5;
-            let y_term: f32 = (pos_y_secondary as f32) * 0.005_837_15;
+            let y_term: f32 = ((pos_y_secondary as f32) + 0.5) * 0.005_837_15;
             let dist_y: f32 = py.abs() - half_h;
             let mid_cov: f32 = if dist_y > 0.85 {
                 0.0
@@ -7588,7 +7917,7 @@ impl SoftwareRenderer {
                 sdf_coverage(dist_y, aa)
             };
             if cx0 < cx1 && mid_cov > 0.0 {
-                let t_start: f32 = (((cx0 as f32) - rect_x) * inv_w - 0.5) * dir_x + y_bias;
+                let t_start: f32 = (((cx0 as f32) + 0.5 - rect_x) * inv_w - 0.5) * dir_x + y_bias;
                 shaded += Self::fill_angled_gradient_span(
                     row,
                     (cx0, cx1, y_term),
@@ -7601,7 +7930,7 @@ impl SoftwareRenderer {
                 let cov: f32 =
                     gradient_rounded_pixel_coverage((px, py, half_w, half_h), radius, aa);
                 if cov > 0.0 {
-                    let nx: f32 = ((pos_x_cur as f32) - rect_x) * inv_w;
+                    let nx: f32 = ((pos_x_cur as f32) + 0.5 - rect_x) * inv_w;
                     let blend_factor_alt: f32 = ((nx - 0.5) * dir_x + y_bias).clamp(0.0, 1.0);
                     blend_gradient_row_pixel(
                         row,
@@ -7618,7 +7947,7 @@ impl SoftwareRenderer {
                 let cov: f32 =
                     gradient_rounded_pixel_coverage((px, py, half_w, half_h), radius, aa);
                 if cov > 0.0 {
-                    let nx: f32 = ((pos_x_slot as f32) - rect_x) * inv_w;
+                    let nx: f32 = ((pos_x_slot as f32) + 0.5 - rect_x) * inv_w;
                     let blend_factor_inner: f32 = ((nx - 0.5) * dir_x + y_bias).clamp(0.0, 1.0);
                     blend_gradient_row_pixel(
                         row,
@@ -8260,7 +8589,7 @@ impl SoftwareRenderer {
                         let Some(row) = band.row_slice_mut(pos_y) else {
                             continue;
                         };
-                        let y_term: f32 = (pos_y as f32) * 0.005_837_15;
+                        let y_term: f32 = ((pos_y as f32) + 0.5) * 0.005_837_15;
                         let (cut0, cut1): (u32, u32) = const_cut.unwrap_or_else(|| {
                             Self::shadow_row_cutout(pos_y, cutouts, ctx.x0, ctx.x1)
                         });

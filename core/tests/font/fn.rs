@@ -2175,11 +2175,11 @@ fn direct_gpu_hardware_hybrid_and_selection_cover_cluster_dedup_growth_and_submi
     );
     let gp: GpuGlyphPlacement = GpuGlyphPlacement::new(0, 0, 10, 10, [1000, 2000, 3000, 4000]);
     let ip: GpuImagePlacement = GpuImagePlacement::new(0, 0, 10, 10, [1000, 2000, 3000, 4000]);
-    let mut line_slots: Vec<(LineGlyphSlot, f32, i16)> = vec![
-        (LineGlyphSlot::ColorImage(ip), 10.0, 0),
-        (LineGlyphSlot::TintedImage(ip), 10.0, 0),
-        (LineGlyphSlot::Alpha(gp), 10.0, 0),
-        (LineGlyphSlot::Space, 4.0, 0),
+    let mut line_slots: Vec<(LineGlyphSlot, f32, i16, u16)> = vec![
+        (LineGlyphSlot::ColorImage(ip), 10.0, 0, 12),
+        (LineGlyphSlot::TintedImage(ip), 10.0, 0, 12),
+        (LineGlyphSlot::Alpha(gp), 10.0, 0, 12),
+        (LineGlyphSlot::Space, 4.0, 0, 0),
     ];
     HardwareRenderer::rescale_line_image_uvs(line_slots.as_mut_slice(), (1024, 512), (2048, 1024));
     HardwareRenderer::rescale_line_image_uvs(line_slots.as_mut_slice(), (1024, 512), (1024, 512));
@@ -2455,41 +2455,52 @@ fn glyph_atlas_cluster_lru_eviction_fence_safety_collision_chain_and_clear() {
     let c1: u32 = col.get_or_rasterize_cluster_slot_with("b\u{0301}", 12.0, small, &det);
     let c2: u32 = col.get_or_rasterize_cluster_slot_with("c\u{0301}", 12.0, small, &det);
     let i0: u32 = c0 & !CLUSTER_GLYPH_SLOT_BIT;
-    let i1: u32 = c1 & !CLUSTER_GLYPH_SLOT_BIT;
     let i2: u32 = c2 & !CLUSTER_GLYPH_SLOT_BIT;
-    let bucket_key: (u64, u32) = {
-        let GlyphAtlas {
-            cluster_index,
-            cluster_next,
-            ..
-        } = &mut col;
-        let first_key: (u64, u32) = *cluster_index
-            .iter()
-            .find(|&(_, &slot): &(&(u64, u32), &u32)| slot == i0)
-            .unwrap()
-            .0;
-        cluster_index.clear();
-        let _: Option<u32> = cluster_index.insert(first_key, i2);
-        cluster_next[i2 as usize] = i1;
-        cluster_next[i1 as usize] = i0;
-        cluster_next[i0 as usize] = u32::MAX;
-        first_key
-    };
-    let walked_hit: u32 = col.get_or_rasterize_cluster_slot_with("a\u{0301}", 12.0, small, &det);
-    assert_eq!(walked_hit, c0);
+    assert_ne!(c1, c0);
     {
         let GlyphAtlas {
             cluster_index,
-            cluster_next,
+            cluster_index_occupied,
             ..
         } = &mut col;
-        GlyphAtlas::unlink_cluster_slot(cluster_index, cluster_next.as_mut_slice(), bucket_key, i1);
-        assert_eq!(cluster_next[i2 as usize], i0);
-        GlyphAtlas::unlink_cluster_slot(cluster_index, cluster_next.as_mut_slice(), bucket_key, i2);
-        assert_eq!(cluster_index.get(&bucket_key).copied(), Some(i0));
-        GlyphAtlas::unlink_cluster_slot(cluster_index, cluster_next.as_mut_slice(), bucket_key, i0);
-        assert!(cluster_index.get(&bucket_key).is_none());
+        let cap: usize = cluster_index.len();
+        let mask: usize = cap - 1;
+        let (home_pos, packed_i0): (usize, u64) = cluster_index
+            .iter()
+            .enumerate()
+            .find_map(|(pos, &val): (usize, &u64)| {
+                if val != CLUSTER_INDEX_EMPTY
+                    && val != CLUSTER_INDEX_TOMBSTONE
+                    && (val as u32) == i0
+                {
+                    Some((pos, val))
+                } else {
+                    None
+                }
+            })
+            .unwrap();
+        let tag_i0: u64 = packed_i0 & CLUSTER_INDEX_TAG_MASK;
+        cluster_index.fill(CLUSTER_INDEX_EMPTY);
+        cluster_index[home_pos] = tag_i0 | (i2 as u64);
+        cluster_index[(home_pos + 1) & mask] = CLUSTER_INDEX_TOMBSTONE;
+        cluster_index[(home_pos + 2) & mask] = packed_i0;
+        *cluster_index_occupied = 3;
     }
+    let walked_hit: u32 = col.get_or_rasterize_cluster_slot_with("a\u{0301}", 12.0, small, &det);
+    assert_eq!(walked_hit, c0);
+    let mut tomb: GlyphAtlas = GlyphAtlas::default();
+    let t0: u32 = tomb.get_or_rasterize_cluster_slot_with("a\u{0301}", 12.0, small, &det);
+    let _: u32 = tomb.get_or_rasterize_cluster_slot_with("b\u{0301}", 12.0, small, &det);
+    let _: u32 = tomb.get_or_rasterize_cluster_slot_with("c\u{0301}", 12.0, small, &det);
+    tomb.evict_clusters_with_limits(0, 1, Some(t0 & !CLUSTER_GLYPH_SLOT_BIT));
+    assert_eq!(tomb.get_cluster_live_count(), 1);
+    assert!(tomb.cluster_index.contains(&CLUSTER_INDEX_TOMBSTONE));
+    assert_eq!(
+        tomb.get_or_rasterize_cluster_slot_with("a\u{0301}", 12.0, small, &det),
+        t0
+    );
+    let _: u32 = tomb.get_or_rasterize_cluster_slot_with("b\u{0301}", 12.0, small, &det);
+    assert_eq!(tomb.get_cluster_live_count(), 2);
     let mut clr: GlyphAtlas = GlyphAtlas::default();
     let _: u32 = clr.get_or_rasterize_cluster_slot_with("e\u{0301}", f32::NAN, small, &det);
     let _: u32 = clr.get_or_rasterize_cluster_slot_with("i\u{0301}", 12.0, small, &det);
@@ -2958,4 +2969,407 @@ fn linux_harfbuzz_whole_run_shaping_and_fallback_coverage() {
     })
     .join()
     .unwrap();
+}
+
+#[test]
+fn canonical_line_baseline_offset_and_line_y_offset_align_mixed_height_glyphs_to_same_baseline() {
+    let line_h: f32 = 24.0;
+    let font_size: f32 = 16.0;
+    let expected_base: f32 = canonical_line_baseline_offset(line_h, font_size);
+    assert_eq!(
+        expected_base,
+        RasterizedGlyph::canonical_line_baseline_offset(line_h, font_size)
+    );
+    assert_eq!(expected_base, 17.0);
+    assert_eq!(canonical_line_baseline_offset(f32::NAN, -4.0), 0.0);
+    assert_eq!(quantize_physical_font_size(16.04), 16.0);
+    assert_eq!(quantize_physical_font_size(16.06), 16.1);
+    assert_eq!(quantize_physical_font_size(f32::NAN), GLYPH_MIN_PHYSICAL_PX);
+    assert_eq!(
+        quantize_physical_font_size(9999.0),
+        GLYPH_DIRECT_RASTER_MAX_PX
+    );
+    let latin: RasterizedGlyph =
+        RasterizedGlyph::new(8, 18, 9, vec![255u8; 8 * 18]).with_baseline_y(14);
+    let cjk: RasterizedGlyph =
+        RasterizedGlyph::new(16, 22, 16, vec![255u8; 16 * 22]).with_baseline_y(18);
+    let emoji: RasterizedGlyph =
+        RasterizedGlyph::new(18, 18, 18, vec![255u8; 18 * 18 * 4]).with_metrics(288, -1, 15);
+    assert_eq!(emoji.get_advance_q4(), 288);
+    assert_eq!(emoji.get_bearing_x(), -1);
+    assert_eq!(emoji.get_baseline_y(), 15);
+    assert!(emoji.is_color_rgba());
+    let latin_y: f32 = latin.line_y_offset(line_h, font_size);
+    let cjk_y: f32 = cjk.line_y_offset(line_h, font_size);
+    let emoji_y: f32 = emoji.line_y_offset(line_h, font_size);
+    assert_eq!(latin_y + (latin.get_baseline_y() as f32), expected_base);
+    assert_eq!(cjk_y + (cjk.get_baseline_y() as f32), expected_base);
+    assert_eq!(emoji_y + (emoji.get_baseline_y() as f32), expected_base);
+    let legacy: RasterizedGlyph = RasterizedGlyph::new(10, 14, 10, vec![255u8; 10 * 14]);
+    assert_eq!(legacy.get_baseline_y(), 0);
+    assert_eq!(legacy.line_y_offset(line_h, font_size), 5.0);
+}
+
+#[test]
+fn deterministic_and_sdf_glyphs_populate_nonzero_baseline_y() {
+    let style: TextStyle = *TextStyle::default().set_font_size(20.0);
+    for ch in ['A', 'g', '中', '😀'] {
+        let key: GlyphKey = GlyphKey::from_text_style(ch, 20.0, style);
+        let glyph: RasterizedGlyph = rasterize_glyph(key);
+        let base_y: u16 = glyph.get_baseline_y();
+        assert!(base_y > 0);
+        assert!((base_y as u32) <= glyph.get_height());
+    }
+    let canonical_key: GlyphKey = GlyphKey::from_text_style('A', GLYPH_SDF_CANONICAL_PX, style);
+    let canonical_glyph: RasterizedGlyph = rasterize_glyph(canonical_key);
+    let field: SdfGlyphField = build_glyph_sdf_field(
+        &canonical_glyph,
+        GLYPH_SDF_CANONICAL_PX,
+        GLYPH_SDF_DEFAULT_SPREAD_PX,
+    );
+    assert!(field.get_baseline_ratio() > 0.5 && field.get_baseline_ratio() <= 1.0);
+    let scaled: RasterizedGlyph = evaluate_glyph_sdf(&field, 640.0);
+    assert!(scaled.get_baseline_y() > 0);
+    assert!((scaled.get_baseline_y() as u32) <= scaled.get_height());
+}
+
+#[test]
+fn android_bridge_bytes_decoder_supports_v3_baseline_v2_and_v1_packets() {
+    assert!(RasterizedGlyph::decode_android_bridge_bytes(&[]).is_none());
+    assert!(RasterizedGlyph::decode_android_bridge_bytes(&[0u8; 11]).is_none());
+    let mut v3_alpha: Vec<u8> = Vec::with_capacity(20 + 6);
+    v3_alpha.extend_from_slice(&3u32.to_le_bytes());
+    v3_alpha.extend_from_slice(&2u32.to_le_bytes());
+    v3_alpha.extend_from_slice(&168u32.to_le_bytes());
+    v3_alpha.extend_from_slice(&(-2i16).to_le_bytes());
+    v3_alpha.extend_from_slice(&2u16.to_le_bytes());
+    v3_alpha.extend_from_slice(&13u16.to_le_bytes());
+    v3_alpha.extend_from_slice(&0u16.to_le_bytes());
+    v3_alpha.extend_from_slice(&[10, 40, 80, 120, 200, 255]);
+    let decoded_v3_a: RasterizedGlyph =
+        RasterizedGlyph::decode_android_bridge_bytes(&v3_alpha).expect("v3 alpha");
+    assert_eq!(decoded_v3_a.get_width(), 3);
+    assert_eq!(decoded_v3_a.get_height(), 2);
+    assert_eq!(decoded_v3_a.get_advance(), 11);
+    assert_eq!(decoded_v3_a.get_advance_q4(), 168);
+    assert_eq!(decoded_v3_a.get_bearing_x(), -2);
+    assert_eq!(decoded_v3_a.get_baseline_y(), 13);
+    assert!(!decoded_v3_a.is_color_rgba());
+    let mut v3_rgba: Vec<u8> = Vec::with_capacity(20 + 16);
+    v3_rgba.extend_from_slice(&2u32.to_le_bytes());
+    v3_rgba.extend_from_slice(&2u32.to_le_bytes());
+    v3_rgba.extend_from_slice(&320u32.to_le_bytes());
+    v3_rgba.extend_from_slice(&1i16.to_le_bytes());
+    v3_rgba.extend_from_slice(&3u16.to_le_bytes());
+    v3_rgba.extend_from_slice(&15u16.to_le_bytes());
+    v3_rgba.extend_from_slice(&0u16.to_le_bytes());
+    v3_rgba.extend_from_slice(&[255u8; 16]);
+    let decoded_v3_c: RasterizedGlyph =
+        RasterizedGlyph::decode_android_bridge_bytes(&v3_rgba).expect("v3 rgba");
+    assert!(decoded_v3_c.is_color_rgba());
+    assert_eq!(decoded_v3_c.get_advance(), 20);
+    assert_eq!(decoded_v3_c.get_advance_q4(), 320);
+    assert_eq!(decoded_v3_c.get_bearing_x(), 1);
+    assert_eq!(decoded_v3_c.get_baseline_y(), 15);
+    let mut v2_alpha: Vec<u8> = Vec::with_capacity(16 + 4);
+    v2_alpha.extend_from_slice(&2u32.to_le_bytes());
+    v2_alpha.extend_from_slice(&2u32.to_le_bytes());
+    v2_alpha.extend_from_slice(&160u32.to_le_bytes());
+    v2_alpha.extend_from_slice(&(-1i16).to_le_bytes());
+    v2_alpha.extend_from_slice(&0u16.to_le_bytes());
+    v2_alpha.extend_from_slice(&[1, 2, 3, 4]);
+    let decoded_v2: RasterizedGlyph =
+        RasterizedGlyph::decode_android_bridge_bytes(&v2_alpha).expect("v2 alpha");
+    assert_eq!(decoded_v2.get_advance(), 10);
+    assert_eq!(decoded_v2.get_advance_q4(), 160);
+    assert_eq!(decoded_v2.get_bearing_x(), -1);
+    assert_eq!(decoded_v2.get_baseline_y(), 0);
+    let mut v1_alpha: Vec<u8> = Vec::with_capacity(12 + 4);
+    v1_alpha.extend_from_slice(&2u32.to_le_bytes());
+    v1_alpha.extend_from_slice(&2u32.to_le_bytes());
+    v1_alpha.extend_from_slice(&9u32.to_le_bytes());
+    v1_alpha.extend_from_slice(&[5, 6, 7, 8]);
+    let decoded_v1: RasterizedGlyph =
+        RasterizedGlyph::decode_android_bridge_bytes(&v1_alpha).expect("v1 alpha");
+    assert_eq!(decoded_v1.get_advance(), 9);
+    assert_eq!(decoded_v1.get_baseline_y(), 0);
+    let mut v1_rgba: Vec<u8> = Vec::with_capacity(12 + 16);
+    v1_rgba.extend_from_slice(&2u32.to_le_bytes());
+    v1_rgba.extend_from_slice(&2u32.to_le_bytes());
+    v1_rgba.extend_from_slice(&12u32.to_le_bytes());
+    v1_rgba.extend_from_slice(&[200u8; 16]);
+    let decoded_v1_c: RasterizedGlyph =
+        RasterizedGlyph::decode_android_bridge_bytes(&v1_rgba).expect("v1 rgba");
+    assert!(decoded_v1_c.is_color_rgba());
+    assert_eq!(decoded_v1_c.get_advance(), 12);
+    let mut zero_dim: Vec<u8> = vec![0u8; 20];
+    zero_dim[4..8].copy_from_slice(&2u32.to_le_bytes());
+    assert!(RasterizedGlyph::decode_android_bridge_bytes(&zero_dim).is_none());
+    let mut truncated: Vec<u8> = Vec::with_capacity(14);
+    truncated.extend_from_slice(&4u32.to_le_bytes());
+    truncated.extend_from_slice(&4u32.to_le_bytes());
+    truncated.extend_from_slice(&8u32.to_le_bytes());
+    truncated.extend_from_slice(&[1, 2]);
+    assert!(RasterizedGlyph::decode_android_bridge_bytes(&truncated).is_none());
+}
+
+#[test]
+fn freetype_color_strike_metrics_scales_non_135x_strikes_and_preserves_fractional_advance_and_baseline()
+ {
+    let mut bgra_strike: Vec<u8> = vec![0u8; 18 * 18 * 4];
+    for px in bgra_strike.as_chunks_mut::<4>().0 {
+        px[0] = 20;
+        px[1] = 160;
+        px[2] = 245;
+        px[3] = 255;
+    }
+    let mut dst: Vec<u8> = Vec::new();
+    let (sw, sh, sadv, sadv_q4, sbx, sbase): (u32, u32, u32, u32, i16, u16) =
+        SystemFontInfo::decode_and_scale_freetype_color_strike_metrics(
+            &bgra_strike,
+            (18, 18, 18 * 4),
+            16.0,
+            &mut dst,
+        );
+    assert!(sw > 0 && sh > 0);
+    assert_eq!(sbx, 0);
+    assert!(sadv_q4 >= sadv);
+    assert!(sbase > 0 && (sbase as u32) <= sh);
+    assert_eq!(dst.len(), (sw as usize) * (sh as usize) * 4);
+    let mid_off: usize = ((sh as usize / 2) * (sw as usize) + (sw as usize / 2)) * 4;
+    assert!(dst[mid_off] >= 235 && dst[mid_off + 1] >= 150 && dst[mid_off + 2] <= 30);
+}
+
+#[test]
+fn glyph_atlas_flat_cluster_index_handles_insert_hit_evict_and_reinsert() {
+    let det: NativeSystemFont = NativeSystemFont::deterministic();
+    let style: TextStyle = *TextStyle::default().set_font_size(18.0);
+    let mut atlas: GlyphAtlas = GlyphAtlas::default();
+    atlas.begin_frame_fence(1);
+    let mut clusters: Vec<String> = Vec::with_capacity(96);
+    for idx in 0..96usize {
+        clusters.push(format!("c{idx}\u{0301}"));
+    }
+    let mut initial_slots: Vec<u32> = Vec::with_capacity(clusters.len());
+    for cluster in clusters.iter() {
+        let slot: u32 = atlas.get_or_rasterize_cluster_slot_with(cluster, 18.0, style, &det);
+        initial_slots.push(slot);
+    }
+    let hits_before: u64 = atlas.get_cache_hits();
+    for (idx, cluster) in clusters.iter().enumerate() {
+        let hit_slot: u32 = atlas.get_or_rasterize_cluster_slot_with(cluster, 18.0, style, &det);
+        assert_eq!(hit_slot, initial_slots[idx]);
+    }
+    assert!(atlas.get_cache_hits() >= hits_before + (clusters.len() as u64));
+    let first_dims: (u32, u32) = {
+        let g: &RasterizedGlyph =
+            atlas.get_or_rasterize_cluster_with(&clusters[0], 18.0, style, &det);
+        (g.get_width(), g.get_height())
+    };
+    atlas.set_memory_budget(4096);
+    atlas.begin_frame_fence(2);
+    let _: usize = atlas.complete_fence(1);
+    for idx in 96..180usize {
+        let extra: String = format!("e{idx}\u{0301}");
+        let _: u32 = atlas.get_or_rasterize_cluster_slot_with(&extra, 18.0, style, &det);
+    }
+    let _: usize = atlas.complete_fence(2);
+    let reinserted: &RasterizedGlyph =
+        atlas.get_or_rasterize_cluster_with(&clusters[0], 18.0, style, &det);
+    assert_eq!(
+        (reinserted.get_width(), reinserted.get_height()),
+        first_dims
+    );
+    let slot_after_a: u32 =
+        atlas.get_or_rasterize_cluster_slot_with(&clusters[0], 18.0, style, &det);
+    let slot_after_b: u32 =
+        atlas.get_or_rasterize_cluster_slot_with(&clusters[0], 18.0, style, &det);
+    assert_eq!(slot_after_a, slot_after_b);
+}
+
+#[test]
+fn wrap_text_spans_into_matches_measure_across_ascii_mono_cjk_emoji_and_bidi() {
+    let measurer: DeterministicTextMeasurer = DeterministicTextMeasurer;
+    let base_wrap: TextStyle = *TextStyle::default()
+        .set_font_size(16.0)
+        .set_overflow(TextOverflow::Wrap);
+    let mono_wrap: TextStyle = *base_wrap.clone().set_family(FontFamily::Monospace);
+    let bold_wrap: TextStyle = *base_wrap.clone().set_weight(FontWeight::Bold);
+    let clip_style: TextStyle = *base_wrap.clone().set_overflow(TextOverflow::Clip);
+    let ellipsis_style: TextStyle = *base_wrap.clone().set_overflow(TextOverflow::Ellipsis);
+    let samples: [&str; 6] = [
+        "",
+        "Short ASCII line",
+        "First wrapped line of proportional ASCII text\nSecond line with trailing\n",
+        "中文测试 👨‍👩‍👧‍👦 👍🏽 🇨🇳 wrapped across narrow container width",
+        "Hello مرحبا بالعالم שלום 123 mixed BiDi wrapping paragraph",
+        "SupercalifragilisticexpialidociousWordWithoutSpacesToForceCharBreak",
+    ];
+    let mut spans: Vec<TextLineSpan> = Vec::new();
+    for (native_enabled, scale) in [(false, 1.0_f32), (true, 2.0_f32)] {
+        with_native_text_metrics(native_enabled, scale, || {
+            for style in [base_wrap, mono_wrap, bold_wrap, clip_style] {
+                for sample in samples {
+                    let layout: TextLayoutResult = measurer.measure(sample, style, Some(96.0));
+                    let measured_sz: Size = measurer.measure_size(sample, style, Some(96.0));
+                    assert_eq!(layout.get_size(), measured_sz);
+                    let line_h: f32 =
+                        measurer.wrap_text_spans_into(sample, style, Some(96.0), &mut spans);
+                    assert_eq!(line_h, layout.get_line_height_px());
+                    assert_eq!(spans.len(), layout.get_lines().len());
+                    for (span, line) in spans.iter().zip(layout.get_lines().iter()) {
+                        let start: usize = span.get_byte_start() as usize;
+                        let end: usize = span.get_byte_end() as usize;
+                        assert_eq!(&sample[start..end], line.get_text().as_str());
+                        assert!((span.get_width() - line.get_width()).abs() < 1e-3);
+                    }
+                }
+            }
+            let ell_sample: &str = "Truncated ellipsis verification line";
+            let ell_layout: TextLayoutResult =
+                measurer.measure(ell_sample, ellipsis_style, Some(48.0));
+            let ell_h: f32 =
+                measurer.wrap_text_spans_into(ell_sample, ellipsis_style, Some(48.0), &mut spans);
+            assert_eq!(ell_h, ell_layout.get_line_height_px());
+            assert_eq!(spans.len(), 1);
+            assert!((spans[0].get_width() - ell_layout.get_lines()[0].get_width()).abs() < 1e-3);
+            let mut ltr_visual: Vec<(usize, usize, usize, usize, bool, f32)> = Vec::new();
+            fill_visual_line_clusters("Plain LTR 中文 😀", base_wrap, &mut ltr_visual);
+            assert!(ltr_visual.len() >= 10);
+            for &(_, _, _, _, rtl_flag, adv) in ltr_visual.iter() {
+                assert!(!rtl_flag);
+                assert!(adv >= 0.0);
+            }
+            for (run_text, rtl_flag) in [("", false), ("Hello", false), ("مرحبا بالعالم", true)]
+            {
+                let expected: ShapedGlyphRun = shape_native_line(run_text, base_wrap, rtl_flag);
+                let borrowed: (usize, f32) = with_shaped_native_line(
+                    run_text,
+                    base_wrap,
+                    rtl_flag,
+                    |run: &ShapedGlyphRun| (run.get_cluster_count(), run.get_total_width()),
+                );
+                assert_eq!(borrowed.0, expected.get_cluster_count());
+                assert_eq!(borrowed.1, expected.get_total_width());
+            }
+        });
+    }
+}
+
+#[test]
+fn measurer_wide_and_long_word_wrapping_shaping_fallback_atlas_fences_and_font_styles() {
+    let measurer: DeterministicTextMeasurer = DeterministicTextMeasurer;
+    let style: TextStyle = *TextStyle::default().set_font_size(14.0);
+    let samples: [&str; 4] = [
+        "hi supercalifragilisticexpialidocious alpha中文beta世界gamma测试 delta ",
+        "مرحبا hi supercalifragilisticexpialidocious alpha中文beta世界 ",
+        "a   b   superlongunbreakabletoken1234567890   中文测试   end",
+        "word1 word2 superlongunbreakableasciiword9876543210 tail",
+    ];
+    let widths: [f32; 3] = [36.0, 54.0, 78.0];
+    let mut spans: Vec<TextLineSpan> = Vec::new();
+    for sample in samples {
+        for max_w in widths {
+            let layout: TextLayoutResult = measurer.measure(sample, style, Some(max_w));
+            assert!(!layout.get_lines().is_empty());
+            assert!(layout.get_size().get_height() >= layout.get_line_height_px());
+            let sz: Size = measurer.measure_size(sample, style, Some(max_w));
+            assert!(sz.get_height() >= layout.get_line_height_px());
+            let span_h: f32 = measurer.wrap_text_spans_into(sample, style, Some(max_w), &mut spans);
+            assert_eq!(span_h, layout.get_line_height_px());
+            assert!(!spans.is_empty());
+            let mut visited: usize = 0;
+            let visit_h: f32 =
+                measurer.for_each_wrapped_line(sample, style, Some(max_w), |line: &str| {
+                    let _: usize = line.len();
+                    visited = visited.saturating_add(1);
+                });
+            assert_eq!(visit_h, layout.get_line_height_px());
+            assert!(visited >= 1);
+        }
+    }
+    let nested_width: f32 =
+        with_shaped_native_line("OuterRun", style, false, |outer: &ShapedGlyphRun| {
+            let inner_w: f32 = with_shaped_native_line(
+                "InnerReentrantRun",
+                style,
+                false,
+                |inner: &ShapedGlyphRun| inner.get_total_width(),
+            );
+            outer.get_total_width() + inner_w
+        });
+    assert!(nested_width > 0.0);
+    let mut fallback_visual: Vec<(usize, usize, usize, usize, bool, f32)> = Vec::new();
+    BIDI_LINE_SCRATCH.with(|cell: &RefCell<BidiLineScratch>| {
+        let _hold: RefMut<'_, BidiLineScratch> = cell.borrow_mut();
+        fill_visual_line_clusters("Hello مرحبا بالعالم World", style, &mut fallback_visual);
+    });
+    assert!(fallback_visual.len() >= 10);
+    let has_rtl: bool = fallback_visual
+        .iter()
+        .any(|&(_, _, _, _, rtl, _): &(usize, usize, usize, usize, bool, f32)| rtl);
+    let has_ltr: bool = fallback_visual
+        .iter()
+        .any(|&(_, _, _, _, rtl, _): &(usize, usize, usize, usize, bool, f32)| !rtl);
+    assert!(has_rtl);
+    assert!(has_ltr);
+    let font: NativeSystemFont = NativeSystemFont::system();
+    let style_variants: [TextStyle; 6] = [
+        *TextStyle::default().set_font_size(16.0),
+        *TextStyle::default()
+            .set_font_size(16.0)
+            .set_weight(FontWeight::Bold),
+        *TextStyle::default().set_font_size(16.0).set_italic(true),
+        *TextStyle::default()
+            .set_font_size(16.0)
+            .set_weight(FontWeight::Bold)
+            .set_italic(true),
+        *TextStyle::default()
+            .set_font_size(16.0)
+            .set_family(FontFamily::Monospace),
+        *TextStyle::default()
+            .set_font_size(16.0)
+            .set_family(FontFamily::Monospace)
+            .set_weight(FontWeight::Bold),
+    ];
+    for variant in style_variants {
+        let ltr_run: ShapedGlyphRun = shape_native_line("Hello 123 中文 😀", variant, false);
+        assert!(ltr_run.get_total_width() > 0.0);
+        let rtl_run: ShapedGlyphRun = shape_native_line("مرحبا 123", variant, true);
+        assert!(rtl_run.get_total_width() > 0.0);
+        for ch in ['A', 'g', '中', '😀'] {
+            let gk: GlyphKey = GlyphKey::from_text_style(ch, 16.0, variant);
+            let _: Option<RasterizedGlyph> = font.rasterize(gk);
+        }
+        for cluster in ["fi", "中文", "👨‍👩‍👧"] {
+            let _: Option<RasterizedGlyph> = font.rasterize_cluster(cluster, 16.0, variant);
+        }
+    }
+    let mut atlas: GlyphAtlas = GlyphAtlas::default();
+    atlas.begin_frame_fence(1);
+    let table_idx: usize = atlas.ascii_table_index(140, false, false, false);
+    let slot_a1: u32 =
+        atlas.get_or_rasterize_ascii_slot_with(table_idx, b'A', (140, false, false, false), &font);
+    let key_b: GlyphKey = GlyphKey::from_text_style('B', 14.0, style);
+    let key_cjk: GlyphKey = GlyphKey::from_text_style('中', 14.0, style);
+    let slot_b1: u32 = atlas.get_or_rasterize_slot(key_b);
+    let slot_cjk1: u32 = atlas.get_or_rasterize_slot(key_cjk);
+    atlas.begin_frame_fence(2);
+    let slot_a2: u32 =
+        atlas.get_or_rasterize_ascii_slot_with(table_idx, b'A', (140, false, false, false), &font);
+    let slot_b2: u32 = atlas.get_or_rasterize_slot(key_b);
+    let slot_cjk2: u32 = atlas.get_or_rasterize_slot(key_cjk);
+    assert_eq!(slot_a1, slot_a2);
+    assert_eq!(slot_b1, slot_b2);
+    assert_eq!(slot_cjk1, slot_cjk2);
+    let _: usize = atlas.complete_fence(1);
+    atlas.set_memory_budget(4096);
+    for idx in 0..48u32 {
+        let cluster_text: String = format!("cl_{idx:02}_😀");
+        let slot: u32 =
+            atlas.get_or_rasterize_cluster_slot_with(cluster_text.as_str(), 18.0, style, &font);
+        let glyph_ref: &RasterizedGlyph = atlas.glyph_by_slot(slot);
+        assert!(glyph_ref.get_advance() > 0);
+    }
+    let _: usize = atlas.complete_fence(2);
 }

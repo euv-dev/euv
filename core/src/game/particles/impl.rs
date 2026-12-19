@@ -254,13 +254,13 @@ impl ParticleSystem {
             let dr: &[f32] = &drag[..item_count];
             for item_index in 0..item_count {
                 ag[item_index] += dt_secs;
-                let damp: f32 = dr[item_index].mul_add(neg_dt, 1.0).clamp(0.0, 1.0);
+                let damp: f32 = (dr[item_index] * neg_dt + 1.0).clamp(0.0, 1.0);
                 let nvx: f32 = (vx[item_index] + gx_dt) * damp;
                 let nvy: f32 = (vy[item_index] + gy_dt) * damp;
                 vx[item_index] = nvx;
                 vy[item_index] = nvy;
-                px[item_index] = nvx.mul_add(dt_secs, px[item_index]);
-                py[item_index] = nvy.mul_add(dt_secs, py[item_index]);
+                px[item_index] += nvx * dt_secs;
+                py[item_index] += nvy * dt_secs;
             }
             *min_remaining_life = next_min_bound;
             return item_count;
@@ -287,14 +287,14 @@ impl ParticleSystem {
                 }
                 continue;
             }
-            let damp: f32 = drag[outer_index].mul_add(neg_dt, 1.0).clamp(0.0, 1.0);
+            let damp: f32 = (drag[outer_index] * neg_dt + 1.0).clamp(0.0, 1.0);
             let nvx: f32 = (vel_x[outer_index] + gx_dt) * damp;
             let nvy: f32 = (vel_y[outer_index] + gy_dt) * damp;
             age[outer_index] = next_age;
             vel_x[outer_index] = nvx;
             vel_y[outer_index] = nvy;
-            pos_x[outer_index] = nvx.mul_add(dt_secs, pos_x[outer_index]);
-            pos_y[outer_index] = nvy.mul_add(dt_secs, pos_y[outer_index]);
+            pos_x[outer_index] += nvx * dt_secs;
+            pos_y[outer_index] += nvy * dt_secs;
             recomputed_min_rem = recomputed_min_rem.min(life - next_age);
             outer_index += 1;
         }

@@ -329,7 +329,7 @@ pub struct HardwareRenderer {
     #[get(skip)]
     #[get_mut(skip)]
     #[set(skip)]
-    pub(crate) line_glyphs_scratch: Vec<(LineGlyphSlot, f32, i16)>,
+    pub(crate) line_glyphs_scratch: Vec<(LineGlyphSlot, f32, i16, u16)>,
     /// Reusable RGBA conversion scratch buffer eliminating per-frame heap allocations during color-glyph atlas uploads.
     #[get(skip)]
     #[get_mut(skip)]

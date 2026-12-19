@@ -594,12 +594,12 @@ float3 euv_aces(float3 hdr) {
         (isnan(hdr.z) || isinf(hdr.z)) ? 0.0 : hdr.z
     );
     float3 x = clamp(safe_hdr, float3(0.0, 0.0, 0.0), float3(64.0, 64.0, 64.0));
-    float luma = dot(x, float3(0.2126, 0.7152, 0.0722));
-    float sat_roll = 1.0 / (1.0 + luma * 0.14);
-    float3 agx_in = lerp(float3(luma, luma, luma), x, 0.78 + 0.22 * sat_roll);
-    float3 num = agx_in * (2.51 * agx_in + 0.03);
-    float3 den = agx_in * (2.43 * agx_in + 0.59) + 0.14;
-    return pow(clamp(num / max(den, float3(0.0001, 0.0001, 0.0001)), float3(0.0, 0.0, 0.0), float3(1.0, 1.0, 1.0)), float3(1.0 / 2.2, 1.0 / 2.2, 1.0 / 2.2));
+    float3 num = x * (2.51 * x + 0.03);
+    float3 den = x * (2.43 * x + 0.59) + 0.14;
+    float3 cl = saturate(num / max(den, float3(0.0001, 0.0001, 0.0001)));
+    float3 lo = cl * 12.92;
+    float3 hi = 1.055 * pow(cl, 1.0 / 2.4) - 0.055;
+    return (cl <= 0.0031308) ? lo : hi;
 }
 float euv_hash_i2(int2 cell) {
     uint n = asuint(cell.x) * 374761393u + asuint(cell.y) * 668265263u;
@@ -1286,12 +1286,12 @@ SkyOut SceneFsVS(uint vid : SV_VertexID) {
 }
 float3 euv_aces(float3 hdr) {
     float3 x = clamp(max(hdr, float3(0.0, 0.0, 0.0)), float3(0.0, 0.0, 0.0), float3(64.0, 64.0, 64.0));
-    float luma = dot(x, float3(0.2126, 0.7152, 0.0722));
-    float sat_roll = 1.0 / (1.0 + luma * 0.14);
-    float3 agx_in = lerp(float3(luma, luma, luma), x, 0.78 + 0.22 * sat_roll);
-    float3 num = agx_in * (2.51 * agx_in + 0.03);
-    float3 den = agx_in * (2.43 * agx_in + 0.59) + 0.14;
-    return pow(clamp(num / max(den, float3(0.0001, 0.0001, 0.0001)), float3(0.0, 0.0, 0.0), float3(1.0, 1.0, 1.0)), float3(1.0 / 2.2, 1.0 / 2.2, 1.0 / 2.2));
+    float3 num = x * (2.51 * x + 0.03);
+    float3 den = x * (2.43 * x + 0.59) + 0.14;
+    float3 cl = saturate(num / max(den, float3(0.0001, 0.0001, 0.0001)));
+    float3 lo = cl * 12.92;
+    float3 hi = 1.055 * pow(cl, 1.0 / 2.4) - 0.055;
+    return (cl <= 0.0031308) ? lo : hi;
 }
 float euv_hash(float2 cell) {
     float2 p = frac(cell * float2(0.1031, 0.1030));

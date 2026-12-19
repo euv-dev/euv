@@ -253,6 +253,29 @@ pub struct SceneTree {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) error_boundaries: HashMap<NodeId, Rc<ErrorBoundaryTripper>>,
+    /// Reusable generation-stamp array (`index -> epoch`) providing zero-alloc O(1) child keep-set lookups during `replace_children`.
+    #[debug(skip)]
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) replace_keep_stamps: Vec<u32>,
+    /// Monotonic epoch counter paired with `replace_keep_stamps`.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) replace_keep_epoch: u32,
+    /// Reusable old-children scratch buffer avoiding per-call `Vec<NodeId>` allocations in `replace_children` / `replace_children_safe`.
+    #[debug(skip)]
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) replace_old_scratch: Vec<NodeId>,
+    /// Reusable traversal scratch stack for `dispose_subtree_collect_into`.
+    #[debug(skip)]
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) dispose_stack_scratch: Vec<NodeId>,
 }
 
 /// Compact zero-allocation-on-query spatial child index for monotonic large containers (`child_count >= SPATIAL_INDEX_MIN_CHILDREN`).
@@ -298,6 +321,8 @@ pub(crate) struct SceneHandleInner {
     pub(crate) has_deferred: Cell<bool>,
     /// Fast-path flag mirroring `!tree.error_boundaries.is_empty()` (1-cycle zero-borrow check for event dispatch).
     pub(crate) has_error_boundaries: Cell<bool>,
+    /// Fast-path flag mirroring `!tree.pending_interaction_events.is_empty()` (zero-borrow check for `take_pending_interaction_events`).
+    pub(crate) has_pending_interactions: Cell<bool>,
     /// Lazily populated queue of re-entrant scene mutations deferred while `tree` is actively borrowed.
     #[debug(skip)]
     pub(crate) deferred_writes: RefCell<Vec<DeferredSceneWrite>>,

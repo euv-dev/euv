@@ -18,3 +18,6 @@ pub(crate) const GESTURE_STALE_POINTER_TIMEOUT_SECS: f32 = 2.0;
 
 /// Minimum pointer displacement in logical pixels before a pressed direct-drag control promotes from `Pending` to `DirectDrag`.
 pub(crate) const GESTURE_DIRECT_DRAG_PROMOTE_DP: f32 = 2.0;
+
+/// Maximum concurrent active pointer contacts stored inline inside `SmallPointerMap` before spilling to heap overflow.
+pub(crate) const SMALL_POINTER_MAP_INLINE_CAP: usize = 4;

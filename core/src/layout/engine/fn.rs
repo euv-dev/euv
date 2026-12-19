@@ -81,16 +81,45 @@ pub(crate) fn hit_test_with_cache(
             ) {
                 return Some(hit);
             }
-        } else if stack_len > 1 {
-            stack_portals[..stack_len].sort_unstable_by(
-                |alpha_val: &PortalZItem, blue_val: &PortalZItem| {
-                    blue_val.z_index.cmp(&alpha_val.z_index).then_with(|| {
-                        let (rb, ra): (usize, usize) =
-                            tree_order_pair(tree, blue_val.node_id, alpha_val.node_id);
-                        rb.cmp(&ra)
-                    })
-                },
-            );
+        } else if stack_len == 2 {
+            let need_swap: bool = if stack_portals[1].z_index > stack_portals[0].z_index {
+                true
+            } else if stack_portals[1].z_index < stack_portals[0].z_index {
+                false
+            } else {
+                let (rb, ra): (usize, usize) =
+                    tree_order_pair(tree, stack_portals[1].node_id, stack_portals[0].node_id);
+                rb > ra
+            };
+            if need_swap {
+                stack_portals.swap(0, 1);
+            }
+            for item in stack_portals[..2].iter().copied() {
+                if let Some(hit) = hit_test_subtree(
+                    portal_query,
+                    item.node_id,
+                    Point::new(0.0, 0.0),
+                    None,
+                    visited,
+                ) {
+                    return Some(hit);
+                }
+            }
+        } else if stack_len > 2 {
+            let strictly_desc: bool = stack_portals[..stack_len]
+                .windows(2)
+                .all(|pair: &[PortalZItem]| pair[0].z_index > pair[1].z_index);
+            if !strictly_desc {
+                stack_portals[..stack_len].sort_unstable_by(
+                    |alpha_val: &PortalZItem, blue_val: &PortalZItem| {
+                        blue_val.z_index.cmp(&alpha_val.z_index).then_with(|| {
+                            let (rb, ra): (usize, usize) =
+                                tree_order_pair(tree, blue_val.node_id, alpha_val.node_id);
+                            rb.cmp(&ra)
+                        })
+                    },
+                );
+            }
             for item in stack_portals[..stack_len].iter().copied() {
                 if let Some(hit) = hit_test_subtree(
                     portal_query,
@@ -785,15 +814,32 @@ fn hit_test_z_sorted_children(
         let mut stack_items: [ZItem; HIT_TEST_STACK_Z_CAP] =
             [ZItem::default(); HIT_TEST_STACK_Z_CAP];
         let mut stack_len: usize = 0;
+        let mut non_decreasing_z: bool = true;
+        let mut prev_z: i32 = i32::MIN;
         for (order, cid) in query.tree.children_iter(node_id).enumerate() {
             if let Some(child_node) = query.tree.get_node(cid) {
+                let z_idx: i32 = child_node.style_ref().get_layout().get_z_index();
+                if z_idx < prev_z {
+                    non_decreasing_z = false;
+                }
+                prev_z = z_idx;
                 stack_items[stack_len] = ZItem {
-                    z_index: child_node.style_ref().get_layout().get_z_index(),
+                    z_index: z_idx,
                     order,
                     node_id: cid,
                 };
                 stack_len += 1;
             }
+        }
+        if non_decreasing_z {
+            for item in stack_items[..stack_len].iter().rev().copied() {
+                if let Some(hit) =
+                    hit_test_subtree(query, item.node_id, child_scroll, effective_clip, visited)
+                {
+                    return Some(hit);
+                }
+            }
+            return None;
         }
         stack_items[..stack_len].sort_unstable_by(|alpha_val: &ZItem, blue_val: &ZItem| {
             blue_val
@@ -839,9 +885,15 @@ fn hit_test_z_sorted_scratch(
                 return None;
             };
             let base: usize = scratch.z_items.len();
+            let mut non_decreasing_z: bool = true;
+            let mut prev_z: i32 = i32::MIN;
             for (order, cid) in query.tree.children_iter(node_id).enumerate() {
                 if let Some(child_node) = query.tree.get_node(cid) {
                     let pos_z: i32 = child_node.style_ref().get_layout().get_z_index();
+                    if pos_z < prev_z {
+                        non_decreasing_z = false;
+                    }
+                    prev_z = pos_z;
                     scratch.z_items.push(ZItem {
                         z_index: pos_z,
                         order,
@@ -850,12 +902,18 @@ fn hit_test_z_sorted_scratch(
                 }
             }
             let end: usize = scratch.z_items.len();
-            scratch.z_items[base..end].sort_unstable_by(|alpha_val: &ZItem, blue_val: &ZItem| {
-                blue_val
-                    .z_index
-                    .cmp(&alpha_val.z_index)
-                    .then_with(|| blue_val.order.cmp(&alpha_val.order))
-            });
+            if non_decreasing_z {
+                scratch.z_items[base..end].reverse();
+            } else {
+                scratch.z_items[base..end].sort_unstable_by(
+                    |alpha_val: &ZItem, blue_val: &ZItem| {
+                        blue_val
+                            .z_index
+                            .cmp(&alpha_val.z_index)
+                            .then_with(|| blue_val.order.cmp(&alpha_val.order))
+                    },
+                );
+            }
             Some((base, end))
         })
         .ok()

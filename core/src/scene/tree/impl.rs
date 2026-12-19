@@ -163,6 +163,10 @@ impl Default for SceneTree {
             paint_only_revision: 0,
             pending_interaction_events: Vec::new(),
             error_boundaries: HashMap::new(),
+            replace_keep_stamps: Vec::new(),
+            replace_keep_epoch: 0,
+            replace_old_scratch: Vec::new(),
+            dispose_stack_scratch: Vec::new(),
         }
     }
 }
@@ -466,6 +470,41 @@ impl SceneTree {
         scale: f32,
         full_ratio_threshold: f32,
     ) -> EffectDamageReport {
+        let mut overflow_scratch: Vec<PortalBackdropRegion> = Vec::new();
+        self.effect_dependency_damage_with_scratch(
+            dirty_set,
+            extra_portals,
+            (viewport_w, viewport_h),
+            scale,
+            full_ratio_threshold,
+            &mut overflow_scratch,
+        )
+    }
+
+    /// Expands `dirty_set` for visible backdrop-blur nodes and `extra_portals`, reusing `overflow_scratch` when region counts exceed the stack fast-path.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut DirtyRectSet` - Accumulated physical dirty rectangles for the frame.
+    /// - `&[PortalBackdropRegion]` - Extra visible top-layer portal backdrop descriptors.
+    /// - `(u32, u32)` - Surface physical `(width, height)` in pixels.
+    /// - `f32` - Logical-to-physical scale factor.
+    /// - `f32` - Area coverage threshold in `(0.1..=1.0]` promoting to `FullFrame`.
+    /// - `&mut Vec<PortalBackdropRegion>` - Caller-owned reusable overflow buffer eliminating heap churn above `EFFECT_DAMAGE_INLINE_REGION_CAPACITY`.
+    ///
+    /// # Returns
+    ///
+    /// - `EffectDamageReport` - Counts of expanded/skipped regions and whether full-frame escalation occurred.
+    pub(crate) fn effect_dependency_damage_with_scratch(
+        &self,
+        dirty_set: &mut DirtyRectSet,
+        extra_portals: &[PortalBackdropRegion],
+        viewport: (u32, u32),
+        scale: f32,
+        full_ratio_threshold: f32,
+        overflow_scratch: &mut Vec<PortalBackdropRegion>,
+    ) -> EffectDamageReport {
+        let (viewport_w, viewport_h): (u32, u32) = viewport;
         if dirty_set.get_full_frame() {
             return EffectDamageReport::new(
                 0,
@@ -486,13 +525,13 @@ impl SceneTree {
         let region_capacity: usize = extra_portals.len().saturating_add(blur_nodes.len());
         let mut combined_inline: [PortalBackdropRegion; EFFECT_DAMAGE_INLINE_REGION_CAPACITY] =
             [PortalBackdropRegion::default(); EFFECT_DAMAGE_INLINE_REGION_CAPACITY];
-        let mut combined_heap: Vec<PortalBackdropRegion> = Vec::new();
         let combined: &mut [PortalBackdropRegion] =
             if region_capacity <= EFFECT_DAMAGE_INLINE_REGION_CAPACITY {
                 &mut combined_inline[..region_capacity]
             } else {
-                combined_heap.resize(region_capacity, PortalBackdropRegion::default());
-                combined_heap.as_mut_slice()
+                overflow_scratch.clear();
+                overflow_scratch.resize(region_capacity, PortalBackdropRegion::default());
+                overflow_scratch.as_mut_slice()
             };
         combined[..extra_portals.len()].copy_from_slice(extra_portals);
         let mut combined_len: usize = extra_portals.len();
@@ -1489,7 +1528,9 @@ impl SceneTree {
                 if let Some(sg) = subtree_bounds_gen.get_mut(slot_idx) {
                     *sg = 0;
                 }
-                let _: Option<SpatialChildIndex> = spatial_indices.remove(&index);
+                if !spatial_indices.is_empty() {
+                    let _: Option<SpatialChildIndex> = spatial_indices.remove(&index);
+                }
             }
             NodeId::new(index, next_gen)
         } else {
@@ -1852,11 +1893,85 @@ impl SceneTree {
         }
     }
 
+    /// Collects direct children of `parent` into reusable `out` without allocating when capacity suffices.
+    ///
+    /// # Arguments
+    ///
+    /// - `NodeId` - Parent container node.
+    /// - `&mut Vec<NodeId>` - Reusable output buffer cleared and populated in child order.
+    fn collect_children_into(&self, parent: NodeId, out: &mut Vec<NodeId>) {
+        out.clear();
+        out.extend(self.children_iter(parent));
+    }
+
+    /// Stamps live `new_children` into `replace_keep_stamps` under a fresh monotonic epoch for zero-alloc O(1) membership checks.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[NodeId]` - Replacement ordered child handles.
+    ///
+    /// # Returns
+    ///
+    /// - `u32` - Active generation epoch written into `replace_keep_stamps` for every live replacement child.
+    pub(crate) fn stamp_keep_nodes(&mut self, new_children: &[NodeId]) -> u32 {
+        let needed: usize = self.get_nodes().len();
+        let epoch: u32 = {
+            let Self {
+                replace_keep_stamps,
+                replace_keep_epoch,
+                ..
+            } = self;
+            if replace_keep_stamps.len() < needed {
+                replace_keep_stamps.resize(needed, 0);
+            }
+            let mut next_epoch: u32 = replace_keep_epoch.wrapping_add(1);
+            if next_epoch == 0 {
+                replace_keep_stamps.fill(0);
+                next_epoch = 1;
+            }
+            *replace_keep_epoch = next_epoch;
+            next_epoch
+        };
+        for &child in new_children.iter() {
+            if self.get_node(child).is_some() {
+                let idx: usize = child.as_usize();
+                let Self {
+                    replace_keep_stamps,
+                    ..
+                } = self;
+                if let Some(slot) = replace_keep_stamps.get_mut(idx) {
+                    *slot = epoch;
+                }
+            }
+        }
+        epoch
+    }
+
+    /// Returns `true` when `child`'s arena slot carries the active keep `epoch` in `replace_keep_stamps`.
+    ///
+    /// # Arguments
+    ///
+    /// - `NodeId` - Candidate previous child handle.
+    /// - `u32` - Active generation epoch returned by `stamp_keep_nodes`.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether `child` is retained in the replacement child list.
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+    pub(crate) fn is_node_keep_stamped(&self, child: NodeId, epoch: u32) -> bool {
+        let Self {
+            replace_keep_stamps,
+            ..
+        } = self;
+        replace_keep_stamps
+            .get(child.as_usize())
+            .is_some_and(|&stamp: &u32| stamp == epoch)
+    }
+
     /// Replaces all children of `parent` with `new_children`, disposing previous subtrees cleanly.
     ///
     /// # Arguments
     ///
-    /// - `&Self` - Mutable scene tree.
     /// - `NodeId` - Parent container node.
     /// - `Vec<NodeId>` - Replacement ordered children.
     pub fn replace_children(&mut self, parent: NodeId, new_children: Vec<NodeId>) {
@@ -1864,24 +1979,41 @@ impl SceneTree {
             return;
         }
         let parent_idx: usize = parent.as_usize();
-        let old_children: Vec<NodeId> = self.children_vec(parent);
+        let mut old_children: Vec<NodeId> = {
+            let Self {
+                replace_old_scratch,
+                ..
+            } = self;
+            take(replace_old_scratch)
+        };
+        self.collect_children_into(parent, &mut old_children);
         if new_children.is_empty() {
-            for old_child in old_children.into_iter() {
+            for &old_child in old_children.iter() {
                 self.dispose_subtree(old_child);
             }
-        } else if old_children.len() > 16 && new_children.len() > 16 {
-            let keep_set: HashSet<NodeId> = new_children.iter().copied().collect();
-            for old_child in old_children.into_iter() {
-                if !keep_set.contains(&old_child) {
+        } else if old_children.len() > REPLACE_CHILDREN_LINEAR_MAX
+            && new_children.len() > REPLACE_CHILDREN_LINEAR_MAX
+        {
+            let keep_epoch: u32 = self.stamp_keep_nodes(&new_children);
+            for &old_child in old_children.iter() {
+                if !self.is_node_keep_stamped(old_child, keep_epoch) {
                     self.dispose_subtree(old_child);
                 }
             }
         } else {
-            for old_child in old_children.into_iter() {
+            for &old_child in old_children.iter() {
                 if !new_children.contains(&old_child) {
                     self.dispose_subtree(old_child);
                 }
             }
+        }
+        old_children.clear();
+        {
+            let Self {
+                replace_old_scratch,
+                ..
+            } = self;
+            *replace_old_scratch = old_children;
         }
         self.unlink_all_children_at(parent_idx);
         for child in new_children.into_iter() {
@@ -3129,7 +3261,7 @@ impl SceneTree {
                 let next_rev: u64 = self.get_revision().wrapping_add(1);
                 self.set_revision(next_rev);
             } else {
-                self.mark_dirty(id, DIRTY_SCROLL | DIRTY_COMPOSITE);
+                self.mark_dirty_paint_only(id, DIRTY_SCROLL | DIRTY_COMPOSITE);
             }
         }
     }
@@ -4026,7 +4158,7 @@ impl SceneTree {
                         self.clear_dirty_paint_queue();
                     }
                 } else {
-                    self.mark_dirty(target, DIRTY_COMPOSITE);
+                    self.mark_dirty_paint_only(target, DIRTY_COMPOSITE);
                 }
                 any_updated = true;
             }
@@ -4081,12 +4213,12 @@ impl SceneTree {
                         .push((handler, Event::new(cur, EventKind::PointerLeave)));
                 }
                 if dirty_paint {
-                    self.mark_dirty(cur, DIRTY_PAINT);
+                    self.mark_dirty_paint_only(cur, DIRTY_PAINT);
                 }
                 walk = next_parent;
             }
             if let Some(tint_id) = prev_tint_target {
-                self.mark_dirty(tint_id, DIRTY_PAINT);
+                self.mark_dirty_paint_only(tint_id, DIRTY_PAINT);
             }
         }
         let pressed_opt: Option<NodeId> = self.get_focus().pressed_node();
@@ -4113,7 +4245,7 @@ impl SceneTree {
                 } = self;
                 pending_interaction_events.push(ev);
             }
-            self.mark_dirty(pressed_id, DIRTY_PAINT);
+            self.mark_dirty_paint_only(pressed_id, DIRTY_PAINT);
         }
         let focused_opt: Option<NodeId> = self.get_focus().focused_node();
         if let Some(focused_id) = focused_opt
@@ -4134,7 +4266,7 @@ impl SceneTree {
                 } = self;
                 pending_interaction_events.push(ev);
             }
-            self.mark_dirty(focused_id, DIRTY_PAINT);
+            self.mark_dirty_paint_only(focused_id, DIRTY_PAINT);
         }
     }
 
@@ -4622,6 +4754,17 @@ impl SceneTree {
         self.mark_dirty_inner(id, mask, true, true);
     }
 
+    /// Marks `id` with non-layout dirty bits `mask`, bypassing style-signature hashing and layout registry scans.
+    ///
+    /// # Arguments
+    ///
+    /// - `NodeId` - Mutated node handle.
+    /// - `u16` - Paint, scroll, or composite dirty flag bits.
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    pub(crate) fn mark_dirty_paint_only(&mut self, id: NodeId, mask: u16) {
+        self.mark_dirty_inner(id, mask, false, false);
+    }
+
     /// Internal dirty-flag propagator with opt-in style signature diffing and registry synchronization.
     ///
     /// # Arguments
@@ -5092,15 +5235,33 @@ impl SceneTree {
     ///
     /// # Arguments
     ///
-    /// - `&Self` - Mutable scene tree.
     /// - `NodeId` - Subtree root handle to dispose.
     ///
     /// # Returns
     ///
     /// - `DisposedSubtreePayload` - Collected scopes and lifecycle observers to finalize outside any borrow.
     pub fn dispose_subtree_collect(&mut self, id: NodeId) -> DisposedSubtreePayload {
+        let mut scopes: Vec<Scope> = Vec::new();
+        let mut observers: Vec<(NodeId, Rc<dyn Lifecycle>)> = Vec::new();
+        self.dispose_subtree_collect_into(id, &mut scopes, &mut observers);
+        (scopes, observers)
+    }
+
+    /// Recursively detaches and recycles `id`, appending owned `Scope`s and `Lifecycle` observers into caller buffers while reusing `dispose_stack_scratch`.
+    ///
+    /// # Arguments
+    ///
+    /// - `NodeId` - Subtree root handle to dispose.
+    /// - `&mut Vec<Scope>` - Destination buffer receiving owned reactive scopes.
+    /// - `&mut Vec<(NodeId, Rc<dyn Lifecycle>)>` - Destination buffer receiving lifecycle observers.
+    pub(crate) fn dispose_subtree_collect_into(
+        &mut self,
+        id: NodeId,
+        scopes: &mut Vec<Scope>,
+        observers: &mut Vec<(NodeId, Rc<dyn Lifecycle>)>,
+    ) {
         if id == self.get_root() || self.get_node(id).is_none() {
-            return (Vec::new(), Vec::new());
+            return;
         }
         self.record_subtree_logical_damage(id);
         self.cancel_subtree_transitions(id);
@@ -5109,9 +5270,15 @@ impl SceneTree {
         if root_parent != NODE_INDEX_NONE {
             self.unlink_child_at(root_parent as usize, id.as_usize());
         }
-        let mut stack: Vec<NodeId> = vec![id];
-        let mut scopes: Vec<Scope> = Vec::new();
-        let mut observers: Vec<(NodeId, Rc<dyn Lifecycle>)> = Vec::new();
+        let mut stack: Vec<NodeId> = {
+            let Self {
+                dispose_stack_scratch,
+                ..
+            } = self;
+            take(dispose_stack_scratch)
+        };
+        stack.clear();
+        stack.push(id);
         while let Some(current) = stack.pop() {
             let cur_idx: usize = current.as_usize();
             let mut next_child: u32 = self.get_topology()[cur_idx].get_first_child();
@@ -5180,7 +5347,9 @@ impl SceneTree {
                 let Self {
                     error_boundaries, ..
                 } = self;
-                if let Some(removed_tripper) = error_boundaries.remove(&current) {
+                if !error_boundaries.is_empty()
+                    && let Some(removed_tripper) = error_boundaries.remove(&current)
+                {
                     removed_tripper.mark_disposed();
                 }
             }
@@ -5234,18 +5403,29 @@ impl SceneTree {
                 if let Some(sg) = subtree_bounds_gen.get_mut(cur_idx) {
                     *sg = 0;
                 }
-                let _: Option<SpatialChildIndex> = spatial_indices.remove(&current.get_index());
+                if !spatial_indices.is_empty() {
+                    let _: Option<SpatialChildIndex> = spatial_indices.remove(&current.get_index());
+                }
             }
             self.get_mut_free_list().push(current.get_index());
+        }
+        stack.clear();
+        {
+            let Self {
+                dispose_stack_scratch,
+                ..
+            } = self;
+            *dispose_stack_scratch = stack;
         }
         if root_parent != NODE_INDEX_NONE {
             let Self {
                 spatial_indices, ..
             } = self;
-            let _: Option<SpatialChildIndex> = spatial_indices.remove(&root_parent);
+            if !spatial_indices.is_empty() {
+                let _: Option<SpatialChildIndex> = spatial_indices.remove(&root_parent);
+            }
         }
         self.set_dirty_layout_overflow(true);
-        (scopes, observers)
     }
 
     /// Resets the arena to an empty root node and detaches all owned payloads for borrow-safe `App::drop` teardown.
@@ -5299,6 +5479,10 @@ impl SceneTree {
             dirty_layout_overflow,
             pending_interaction_events,
             error_boundaries,
+            replace_keep_stamps,
+            replace_keep_epoch,
+            replace_old_scratch,
+            dispose_stack_scratch,
             ..
         } = self;
         let mut payload: SceneDropPayload = SceneDropPayload::default();
@@ -5384,6 +5568,10 @@ impl SceneTree {
         *dirty_layout_overflow = true;
         payload.interaction_events = take(pending_interaction_events);
         payload.error_boundaries = take(error_boundaries);
+        replace_keep_stamps.clear();
+        *replace_keep_epoch = 0;
+        replace_old_scratch.clear();
+        dispose_stack_scratch.clear();
         payload
     }
 
@@ -5517,7 +5705,7 @@ impl SceneTree {
             if let Some(slot) = subtree_bounds_gen.get_mut(idx) {
                 *slot = 0;
             }
-            if !first {
+            if !first && !spatial_indices.is_empty() {
                 let _: Option<SpatialChildIndex> = spatial_indices.remove(&cur.get_index());
             }
             first = false;
@@ -5535,7 +5723,9 @@ impl SceneTree {
         let Self {
             spatial_indices, ..
         } = self;
-        let _: Option<SpatialChildIndex> = spatial_indices.remove(&container_id.get_index());
+        if !spatial_indices.is_empty() {
+            let _: Option<SpatialChildIndex> = spatial_indices.remove(&container_id.get_index());
+        }
     }
 
     /// Builds or updates in-place an O(log N) monotonic `SpatialChildIndex` for large containers (`child_count >= SPATIAL_INDEX_MIN_CHILDREN`).
@@ -6024,7 +6214,7 @@ impl SceneTree {
                 let mask: u16 = DIRTY_LAYOUT | DIRTY_PAINT;
                 self.mark_dirty(old_id, mask | DIRTY_TEXT);
             } else {
-                self.mark_dirty(old_id, DIRTY_PAINT);
+                self.mark_dirty_paint_only(old_id, DIRTY_PAINT);
             }
         }
         self.get_mut_focus().set_focused(target);
@@ -6035,7 +6225,7 @@ impl SceneTree {
                     callbacks.push((handler, Event::new(new_id, EventKind::Focus)));
                 }
             }
-            self.mark_dirty(new_id, DIRTY_PAINT);
+            self.mark_dirty_paint_only(new_id, DIRTY_PAINT);
         }
         callbacks
     }
@@ -6478,7 +6668,7 @@ impl SceneTree {
             *touch_selection_dragging = false;
         }
         for nid in dirty_ids.into_iter() {
-            self.mark_dirty(nid, DIRTY_PAINT);
+            self.mark_dirty_paint_only(nid, DIRTY_PAINT);
         }
     }
 
@@ -6547,7 +6737,7 @@ impl SceneTree {
             *touch_selection_pressed = action;
             if self.get_touch_selection_active() {
                 let root: NodeId = self.get_root();
-                self.mark_dirty(root, DIRTY_PAINT);
+                self.mark_dirty_paint_only(root, DIRTY_PAINT);
             }
         }
     }
@@ -7316,6 +7506,7 @@ impl SceneHandle {
                 tree: RefCell::new(SceneTree::default()),
                 has_deferred: Cell::new(false),
                 has_error_boundaries: Cell::new(false),
+                has_pending_interactions: Cell::new(false),
                 deferred_writes: RefCell::new(Vec::new()),
             }),
         }
@@ -7441,6 +7632,9 @@ impl SceneHandle {
                 break;
             }
         }
+        inner
+            .has_pending_interactions
+            .set(!tree.pending_interaction_events.is_empty());
         executed
     }
 
@@ -7538,6 +7732,10 @@ impl SceneHandle {
                     operation(&mut guard);
                     if inner.has_deferred.get() {
                         let _: usize = Self::drain_deferred_locked(inner, &mut guard);
+                    } else {
+                        inner
+                            .has_pending_interactions
+                            .set(!guard.pending_interaction_events.is_empty());
                     }
                     true
                 }
@@ -7556,16 +7754,28 @@ impl SceneHandle {
         }
     }
 
+    /// Returns `true` when deferred interaction teardown callbacks are queued inside `SceneTree` (1-cycle zero-borrow check).
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether `take_pending_interaction_events` has callbacks to drain.
+    #[must_use]
+    #[inline(always)]
+    pub(crate) fn has_pending_interaction_events(&self) -> bool {
+        let Self { inner } = self;
+        inner.has_pending_interactions.get()
+    }
+
     /// Drains any deferred interaction teardown callbacks queued inside the retained `SceneTree`.
-    ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Scene handle reference.
     ///
     /// # Returns
     ///
     /// - `Vec<(EventHandler, Event)>` - Ordered callbacks ready to invoke outside any tree borrow.
     pub(crate) fn take_pending_interaction_events(&self) -> Vec<(EventHandler, Event)> {
+        let Self { inner } = self;
+        if !inner.has_pending_interactions.get() {
+            return Vec::new();
+        }
         self.with_write(SceneTree::take_pending_interaction_events, Vec::new())
     }
 
@@ -7627,7 +7837,6 @@ impl SceneHandle {
     ///
     /// # Arguments
     ///
-    /// - `&Self` - Scene handle reference.
     /// - `NodeId` - Parent container node.
     /// - `Vec<NodeId>` - Replacement ordered children.
     pub fn replace_children_safe(&self, parent: NodeId, new_children: Vec<NodeId>) {
@@ -7637,35 +7846,51 @@ impl SceneHandle {
                     return (Vec::new(), Vec::new());
                 }
                 let parent_idx: usize = parent.as_usize();
-                let old_children: Vec<NodeId> = tree.children_vec(parent);
+                let mut old_children: Vec<NodeId> = {
+                    let SceneTree {
+                        replace_old_scratch,
+                        ..
+                    } = tree;
+                    take(replace_old_scratch)
+                };
+                tree.collect_children_into(parent, &mut old_children);
                 let mut all_scopes: Vec<Scope> = Vec::new();
                 let mut all_obs: Vec<(NodeId, Rc<dyn Lifecycle>)> = Vec::new();
                 if new_children.is_empty() {
-                    for old_child in old_children.into_iter() {
-                        let (scale_factor, ob): DisposedSubtreePayload =
-                            tree.dispose_subtree_collect(old_child);
-                        all_scopes.extend(scale_factor);
-                        all_obs.extend(ob);
+                    for &old_child in old_children.iter() {
+                        tree.dispose_subtree_collect_into(old_child, &mut all_scopes, &mut all_obs);
                     }
-                } else if old_children.len() > 16 && new_children.len() > 16 {
-                    let keep_set: HashSet<NodeId> = new_children.iter().copied().collect();
-                    for old_child in old_children.into_iter() {
-                        if !keep_set.contains(&old_child) {
-                            let (dpi_scale, ob): DisposedSubtreePayload =
-                                tree.dispose_subtree_collect(old_child);
-                            all_scopes.extend(dpi_scale);
-                            all_obs.extend(ob);
+                } else if old_children.len() > REPLACE_CHILDREN_LINEAR_MAX
+                    && new_children.len() > REPLACE_CHILDREN_LINEAR_MAX
+                {
+                    let keep_epoch: u32 = tree.stamp_keep_nodes(&new_children);
+                    for &old_child in old_children.iter() {
+                        if !tree.is_node_keep_stamped(old_child, keep_epoch) {
+                            tree.dispose_subtree_collect_into(
+                                old_child,
+                                &mut all_scopes,
+                                &mut all_obs,
+                            );
                         }
                     }
                 } else {
-                    for old_child in old_children.into_iter() {
+                    for &old_child in old_children.iter() {
                         if !new_children.contains(&old_child) {
-                            let (scroll_val, ob): DisposedSubtreePayload =
-                                tree.dispose_subtree_collect(old_child);
-                            all_scopes.extend(scroll_val);
-                            all_obs.extend(ob);
+                            tree.dispose_subtree_collect_into(
+                                old_child,
+                                &mut all_scopes,
+                                &mut all_obs,
+                            );
                         }
                     }
+                }
+                old_children.clear();
+                {
+                    let SceneTree {
+                        replace_old_scratch,
+                        ..
+                    } = tree;
+                    *replace_old_scratch = old_children;
                 }
                 tree.unlink_all_children_at(parent_idx);
                 for child in new_children.into_iter() {
@@ -8099,6 +8324,10 @@ impl SceneHandle {
                     let out: ReturnValue = operation(&mut guard);
                     if inner.has_deferred.get() {
                         let _: usize = Self::drain_deferred_locked(inner, &mut guard);
+                    } else {
+                        inner
+                            .has_pending_interactions
+                            .set(!guard.pending_interaction_events.is_empty());
                     }
                     out
                 }

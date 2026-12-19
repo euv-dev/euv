@@ -8391,6 +8391,7 @@ pub(crate) fn step_city_ecosystem(world: &mut World3D, dt_secs: f32, time_secs: 
     if prop_changed {
         any_visual_updated = true;
         world.set_dynamic_bvh_dirty(true);
+        world.bump_lights_revision();
     }
     if player_shake_impulse > 0.0 || player_speed_drag < 1.0 {
         world.apply_player_prop_impact_feedback(player_speed_drag, player_shake_impulse);

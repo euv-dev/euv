@@ -401,8 +401,8 @@ impl App {
             touch_sel_fixed_char: 0,
             touch_sel_grab_offset_y: 0.0,
             touch_sel_toolbar_pressed: None,
-            active_pointers: HashMap::new(),
-            active_pointer_devices: HashMap::new(),
+            active_pointers: SmallPointerMap::new(),
+            active_pointer_devices: SmallPointerMap::new(),
             gesture_origin: None,
             pinch_base_dist: 0.0,
             gesture_hold_secs: 0.0,
@@ -3971,21 +3971,29 @@ impl App {
     }
 
     /// Flushes pending reactive effects and any re-entrant deferred scene writes atomically.
-    ///
-    /// # Arguments
-    ///
-    /// - `&Self` - App reference.
     fn flush_reactive_and_scene_updates(&self) {
+        let scene: &SceneHandle = self.get_scene();
+        if !has_pending_effects_fast()
+            && !scene.has_deferred_writes()
+            && !scene.has_pending_interaction_events()
+        {
+            return;
+        }
         for _ in 0..MAX_FLUSH_ITERATIONS {
             flush_effects();
-            let drained: usize = self.get_scene().flush_deferred_writes();
+            let drained: usize = scene.flush_deferred_writes();
             let pending_events: Vec<(EventHandler, Event)> =
-                self.get_scene().take_pending_interaction_events();
+                scene.take_pending_interaction_events();
             let had_events: bool = !pending_events.is_empty();
             if had_events {
                 self.invoke_callbacks(pending_events);
             }
-            if drained == 0 && !had_events && !self.get_scene().has_deferred_writes() {
+            if drained == 0
+                && !had_events
+                && !has_pending_effects_fast()
+                && !scene.has_deferred_writes()
+                && !scene.has_pending_interaction_events()
+            {
                 break;
             }
         }
@@ -4378,7 +4386,7 @@ impl App {
                         }
                         if tree.get_caret_visible() != next_caret_vis {
                             tree.set_caret_visible(next_caret_vis);
-                            tree.mark_dirty(fid, DIRTY_PAINT);
+                            tree.mark_dirty_paint_only(fid, DIRTY_PAINT);
                         }
                     }
                     let registered_portals: &[NodeId] = tree.portal_nodes();
@@ -4573,6 +4581,10 @@ impl App {
         let mut webview_sync_rect: Option<(Rect, f32)> = None;
         let mut webview_sync_close: bool = false;
         let mut programmatic_scroll_moved: bool = false;
+        let mut needs_ime_sync: bool = has_focused_input || self.get_last_ime_active() || {
+            let Self { last_ime_node, .. } = self;
+            last_ime_node.is_some()
+        };
         let use_native_text_metrics: bool = self.platform_kind() != PlatformKind::Headless;
         let (
             mut scene_rev,
@@ -4761,6 +4773,7 @@ impl App {
                             || (tree.get_keyboard_inset_height() > 0.0
                                 && tree.get_keyboard_avoidance_pending());
                     if damage_rect_opt.is_none() && !layout_needed && !has_pending_scroll_work {
+                        needs_ime_sync |= tree.get_focus().focused_node().is_some();
                         return (
                             s_rev,
                             trans_after,
@@ -4929,6 +4942,7 @@ impl App {
                             webview_sync_rect = Some((webview_bounds, webview_alpha));
                         }
                     }
+                    needs_ime_sync |= tree.get_focus().focused_node().is_some();
                     (
                         s_rev,
                         trans_after,
@@ -5024,6 +5038,7 @@ impl App {
                             }
                             layout_stats = sub_stats;
                         }
+                        needs_ime_sync |= tree.get_focus().focused_node().is_some();
                         tree.get_revision()
                     },
                     post_scroll_rev,
@@ -5033,7 +5048,9 @@ impl App {
                 }
             }
         }
-        self.sync_ime_focus();
+        if needs_ime_sync {
+            self.sync_ime_focus();
+        }
         if let Some((webview_bounds, webview_alpha)) = webview_sync_rect {
             let _: bool = sync_webview_sheet_frame(webview_bounds, webview_alpha);
         } else if webview_sync_close {
@@ -5208,13 +5225,13 @@ impl App {
                     let mut dirty_set: DirtyRectSet =
                         DirtyRectSet::from_damage_region(damage, phys_w, phys_h);
                     let effect_report: EffectDamageReport = if !dirty_set.get_full_frame() {
-                        tree.effect_dependency_damage(
+                        tree.effect_dependency_damage_with_scratch(
                             &mut dirty_set,
                             &frame_arena.visible_portals,
-                            phys_w,
-                            phys_h,
+                            (phys_w, phys_h),
                             scale,
                             opt_threshold,
+                            &mut frame_arena.effect_regions_scratch,
                         )
                     } else {
                         EffectDamageReport::new(0, frame_arena.visible_portals.len(), true)
@@ -5987,54 +6004,67 @@ impl App {
     }
 
     /// Clears the pressed scene node, marks it dirty, and emits `EventKind::PointerCancel` (or `PointerLeave` fallback when unhovered) outside the scene borrow.
-    ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Mutable app.
     fn cancel_pressed_node_with_event(&mut self) {
         self.get_mut_gesture_arena().set_pressed_target(None);
-        let scene: SceneHandle = self.get_scene().clone();
-        let callbacks: Vec<(EventHandler, Event)> = scene.with_write(
-            |tree: &mut SceneTree| {
-                let mut out: Vec<(EventHandler, Event)> = Vec::new();
-                if let Some(prev_id) = tree.get_focus().pressed_node() {
-                    let hovered_now: Option<NodeId> = tree.get_focus().hovered_node();
-                    let in_hover_chain: bool = Self::has_ancestor(tree, hovered_now, prev_id);
-                    tree.get_mut_focus().set_pressed(None);
-                    if let Some(node) = tree.get_node_mut(prev_id) {
-                        node.get_mut_interaction().set_pressed(false);
-                        if let Some(height_val) =
-                            node.get_handlers().handler_for(&EventKind::PointerCancel)
-                        {
-                            out.push((height_val, Event::new(prev_id, EventKind::PointerCancel)));
-                        } else if !in_hover_chain
-                            && let Some(leave_handler) =
-                                node.get_handlers().handler_for(&EventKind::PointerLeave)
-                        {
-                            out.push((leave_handler, Event::new(prev_id, EventKind::PointerLeave)));
+        {
+            let Self {
+                scene, frame_arena, ..
+            } = self;
+            frame_arena.callbacks.clear();
+            scene.with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(prev_id) = tree.get_focus().pressed_node() {
+                        let hovered_now: Option<NodeId> = tree.get_focus().hovered_node();
+                        let in_hover_chain: bool = Self::has_ancestor(tree, hovered_now, prev_id);
+                        tree.get_mut_focus().set_pressed(None);
+                        if let Some(node) = tree.get_node_mut(prev_id) {
+                            node.get_mut_interaction().set_pressed(false);
+                            if let Some(height_val) =
+                                node.get_handlers().handler_for(&EventKind::PointerCancel)
+                            {
+                                frame_arena.callbacks.push((
+                                    height_val,
+                                    Event::new(prev_id, EventKind::PointerCancel),
+                                ));
+                            } else if !in_hover_chain
+                                && let Some(leave_handler) =
+                                    node.get_handlers().handler_for(&EventKind::PointerLeave)
+                            {
+                                frame_arena.callbacks.push((
+                                    leave_handler,
+                                    Event::new(prev_id, EventKind::PointerLeave),
+                                ));
+                            }
                         }
+                        tree.mark_dirty_paint_only(prev_id, DIRTY_PAINT);
                     }
-                    tree.mark_dirty(prev_id, DIRTY_PAINT);
-                }
-                out
-            },
-            Vec::new(),
-        );
-        self.invoke_callbacks(callbacks);
+                },
+                (),
+            );
+        }
+        self.invoke_reused_callbacks();
     }
 
     /// Clears the hovered ancestor chain, resets the OS cursor icon when idle, and invokes any `PointerLeave` callbacks outside the scene borrow.
     fn clear_hover_chain(&mut self) {
         let show_desktop_scrollbar: bool = self.shows_desktop_scrollbars();
-        let scene: SceneHandle = self.get_scene().clone();
-        let callbacks: Vec<(EventHandler, Event)> = scene.with_write(
-            |tree: &mut SceneTree| {
-                let mut out: Vec<(EventHandler, Event)> = Vec::new();
-                Self::sync_hover_chain(tree, None, show_desktop_scrollbar, &mut out);
-                out
-            },
-            Vec::new(),
-        );
+        {
+            let Self {
+                scene, frame_arena, ..
+            } = self;
+            frame_arena.callbacks.clear();
+            scene.with_write(
+                |tree: &mut SceneTree| {
+                    Self::sync_hover_chain(
+                        tree,
+                        None,
+                        show_desktop_scrollbar,
+                        &mut frame_arena.callbacks,
+                    );
+                },
+                (),
+            );
+        }
         if self.get_last_cursor() != CursorIcon::Default
             && self.get_active_pointers().is_empty()
             && !self.get_scrollbar_dragging()
@@ -6043,14 +6073,10 @@ impl App {
             let wid: WindowId = self.get_window_state().get_id();
             self.queue_window_command(WindowCommand::SetCursor(wid, CursorIcon::Default));
         }
-        self.invoke_callbacks(callbacks);
+        self.invoke_reused_callbacks();
     }
 
     /// Clears hover from all descendant content inside a scrolling container while preserving a passive desktop `ScrollView` ancestor's scrollbar hover so composite-only scroll frames avoid spurious `DIRTY_PAINT` invalidations.
-    ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Mutable app.
     fn clear_hover_for_scroll(&mut self) {
         let show_desktop_scrollbar: bool = self.shows_desktop_scrollbars();
         let keep_scroll_ancestor: bool = show_desktop_scrollbar
@@ -6058,41 +6084,49 @@ impl App {
             && self.get_active_pointers().is_empty()
             && !self.get_scrollbar_dragging()
             && self.get_last_pointer_device() == PointerDevice::Mouse;
-        let scene: SceneHandle = self.get_scene().clone();
-        let callbacks: Vec<(EventHandler, Event)> = scene.with_write(
-            |tree: &mut SceneTree| {
-                let prev: Option<NodeId> = tree.get_focus().hovered_node();
-                if prev.is_none() {
-                    return Vec::new();
-                }
-                let next_hover: Option<NodeId> = if keep_scroll_ancestor {
-                    let mut walk: Option<NodeId> = prev;
-                    let mut anchor: Option<NodeId> = None;
-                    while let Some(nid) = walk {
-                        let Some(node) = tree.get_node(nid) else {
-                            break;
-                        };
-                        if node.style_ref().layout_ref().get_overflow() == Overflow::Scroll
-                            && node.hover_paint().is_none()
-                            && !node
-                                .get_handlers()
-                                .has_handler_for(&EventKind::PointerLeave)
-                        {
-                            anchor = Some(nid);
-                            break;
-                        }
-                        walk = node.parent_id();
+        {
+            let Self {
+                scene, frame_arena, ..
+            } = self;
+            frame_arena.callbacks.clear();
+            scene.with_write(
+                |tree: &mut SceneTree| {
+                    let prev: Option<NodeId> = tree.get_focus().hovered_node();
+                    if prev.is_none() {
+                        return;
                     }
-                    anchor
-                } else {
-                    None
-                };
-                let mut out: Vec<(EventHandler, Event)> = Vec::new();
-                Self::sync_hover_chain(tree, next_hover, show_desktop_scrollbar, &mut out);
-                out
-            },
-            Vec::new(),
-        );
+                    let next_hover: Option<NodeId> = if keep_scroll_ancestor {
+                        let mut walk: Option<NodeId> = prev;
+                        let mut anchor: Option<NodeId> = None;
+                        while let Some(nid) = walk {
+                            let Some(node) = tree.get_node(nid) else {
+                                break;
+                            };
+                            if node.style_ref().layout_ref().get_overflow() == Overflow::Scroll
+                                && node.hover_paint().is_none()
+                                && !node
+                                    .get_handlers()
+                                    .has_handler_for(&EventKind::PointerLeave)
+                            {
+                                anchor = Some(nid);
+                                break;
+                            }
+                            walk = node.parent_id();
+                        }
+                        anchor
+                    } else {
+                        None
+                    };
+                    Self::sync_hover_chain(
+                        tree,
+                        next_hover,
+                        show_desktop_scrollbar,
+                        &mut frame_arena.callbacks,
+                    );
+                },
+                (),
+            );
+        }
         if self.get_last_cursor() != CursorIcon::Default
             && self.get_active_pointers().is_empty()
             && !self.get_scrollbar_dragging()
@@ -6101,7 +6135,7 @@ impl App {
             let wid: WindowId = self.get_window_state().get_id();
             self.queue_window_command(WindowCommand::SetCursor(wid, CursorIcon::Default));
         }
-        self.invoke_callbacks(callbacks);
+        self.invoke_reused_callbacks();
     }
 
     /// Returns whether logical `point` lies strictly inside `[0, viewport.width) x [0, viewport.height)`.
@@ -7248,7 +7282,7 @@ impl App {
                 }
             }
             if visual_hover {
-                tree.mark_dirty(old_id, DIRTY_PAINT);
+                tree.mark_dirty_paint_only(old_id, DIRTY_PAINT);
             }
         }
         tree.get_mut_focus().set_hovered(next_hit);
@@ -7266,15 +7300,15 @@ impl App {
                 }
             }
             if visual_hover {
-                tree.mark_dirty(new_id, DIRTY_PAINT);
+                tree.mark_dirty_paint_only(new_id, DIRTY_PAINT);
             }
         }
         if prev_tint_target != next_tint_target {
             if let Some(old_tint_id) = prev_tint_target {
-                tree.mark_dirty(old_tint_id, DIRTY_PAINT);
+                tree.mark_dirty_paint_only(old_tint_id, DIRTY_PAINT);
             }
             if let Some(new_tint_id) = next_tint_target {
-                tree.mark_dirty(new_tint_id, DIRTY_PAINT);
+                tree.mark_dirty_paint_only(new_tint_id, DIRTY_PAINT);
             }
         }
     }
@@ -9297,7 +9331,7 @@ impl App {
                     if let Some(sb_node) = tree.get_node_mut(sb_id) {
                         sb_node.get_mut_interaction().set_pressed(true);
                     }
-                    tree.mark_dirty(sb_id, DIRTY_PAINT);
+                    tree.mark_dirty_paint_only(sb_id, DIRTY_PAINT);
                     return PointerDownPlan {
                         callbacks: sb_callbacks,
                         scrollbar_axis: sb_axis,
@@ -9546,7 +9580,7 @@ impl App {
                             out.push((span_height, Event::new(id, EventKind::PointerDown(pos))));
                         }
                     }
-                    tree.mark_dirty(id, DIRTY_PAINT);
+                    tree.mark_dirty_paint_only(id, DIRTY_PAINT);
                 }
                 let suppress_global: bool =
                     has_canvas || direct_drag_target.is_some() || stops_event_prop;
@@ -9916,7 +9950,7 @@ impl App {
                                 out.push((height_val, Event::new(prev_id, EventKind::PointerUp(pos))));
                             }
                         }
-                        tree.mark_dirty(prev_id, DIRTY_PAINT);
+                        tree.mark_dirty_paint_only(prev_id, DIRTY_PAINT);
                     }
                     let mut retapped_input: bool = false;
                     if !suppress_click

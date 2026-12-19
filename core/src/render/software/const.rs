@@ -111,3 +111,24 @@ pub(crate) const OCCLUSION_MAX_OCCLUDERS: usize = 16;
 
 /// Coarse 8x8 viewport tile grid dimension for 64-bit bitmask union occlusion tests.
 pub(crate) const OCCLUSION_TILE_GRID_DIM: u32 = 8;
+
+/// Maximum physical `BackdropBlur` radius shared with every GPU Dual-Kawase backend (`96 px`).
+pub(crate) const BLUR_MAX_PHYS_RADIUS: f32 = 96.0;
+
+/// Dual-Kawase tap offset per physical blur radius pixel used by every GPU backend (`offset = radius * 0.25`).
+pub(crate) const BLUR_KAWASE_OFFSET_SCALE: f32 = 0.25;
+
+/// Minimum Dual-Kawase tap offset in source texels used by every GPU backend.
+pub(crate) const BLUR_KAWASE_OFFSET_MIN: f32 = 0.5;
+
+/// Maximum Dual-Kawase tap offset in source texels used by every GPU backend.
+pub(crate) const BLUR_KAWASE_OFFSET_MAX: f32 = 8.0;
+
+/// Measured Gaussian sigma slope per Dual-Kawase tap offset for one downsample plus one upsample pass.
+pub(crate) const BLUR_KAWASE_SIGMA_SLOPE: f32 = 2.4;
+
+/// Measured Gaussian sigma bias of one Dual-Kawase downsample plus one upsample pass.
+pub(crate) const BLUR_KAWASE_SIGMA_BIAS: f32 = 0.2;
+
+/// Maximum variance-matched separable box-filter half-radius (`sigma = 19.4 px` at the `8.0` texel offset cap).
+pub(crate) const BLUR_MAX_BOX_RADIUS: u32 = 34;

@@ -42,12 +42,10 @@ const float EUV_OCEAN_TAIL_RMS[8] = float[8](0.0279432, 0.0260608, 0.0234468, 0.
 vec3 euv_aces(vec3 hdr) {
     vec3 safe_hdr = mix(hdr, vec3(0.0), bvec3(isnan(hdr.x) || isinf(hdr.x), isnan(hdr.y) || isinf(hdr.y), isnan(hdr.z) || isinf(hdr.z)));
     vec3 x = clamp(safe_hdr, vec3(0.0), vec3(64.0));
-    float luma = dot(x, vec3(0.2126, 0.7152, 0.0722));
-    float sat_roll = 1.0 / (1.0 + luma * 0.14);
-    vec3 agx_in = mix(vec3(luma), x, 0.78 + 0.22 * sat_roll);
-    vec3 num = agx_in * (2.51 * agx_in + 0.03);
-    vec3 den = agx_in * (2.43 * agx_in + 0.59) + 0.14;
-    return pow(clamp(num / max(den, vec3(0.0001)), vec3(0.0), vec3(1.0)), vec3(1.0 / 2.2));
+    vec3 num = x * (2.51 * x + 0.03);
+    vec3 den = x * (2.43 * x + 0.59) + 0.14;
+    vec3 cl = clamp(num / max(den, vec3(0.0001)), vec3(0.0), vec3(1.0));
+    return mix(1.055 * pow(cl, vec3(1.0 / 2.4)) - 0.055, cl * 12.92, step(cl, vec3(0.0031308)));
 }
 float euv_hash_i2(ivec2 cell) {
     uint n = uint(cell.x) * 374761393u + uint(cell.y) * 668265263u;
@@ -670,12 +668,10 @@ uniform highp vec4 u_sky_zenith_aspect;
 out vec4 out_color;
 vec3 euv_aces(vec3 hdr) {
     vec3 x = clamp(max(hdr, vec3(0.0)), vec3(0.0), vec3(64.0));
-    float luma = dot(x, vec3(0.2126, 0.7152, 0.0722));
-    float sat_roll = 1.0 / (1.0 + luma * 0.14);
-    vec3 agx_in = mix(vec3(luma), x, 0.78 + 0.22 * sat_roll);
-    vec3 num = agx_in * (2.51 * agx_in + 0.03);
-    vec3 den = agx_in * (2.43 * agx_in + 0.59) + 0.14;
-    return pow(clamp(num / max(den, vec3(0.0001)), vec3(0.0), vec3(1.0)), vec3(1.0 / 2.2));
+    vec3 num = x * (2.51 * x + 0.03);
+    vec3 den = x * (2.43 * x + 0.59) + 0.14;
+    vec3 cl = clamp(num / max(den, vec3(0.0001)), vec3(0.0), vec3(1.0));
+    return mix(1.055 * pow(cl, vec3(1.0 / 2.4)) - 0.055, cl * 12.92, step(cl, vec3(0.0031308)));
 }
 float euv_sky_hash(vec2 cell) {
     vec2 p = fract(cell * vec2(0.1031, 0.1030));
@@ -795,12 +791,10 @@ uniform highp vec4 u_sky_zenith_aspect;
 out vec4 out_color;
 vec3 euv_aces(vec3 hdr) {
     vec3 x = clamp(max(hdr, vec3(0.0)), vec3(0.0), vec3(64.0));
-    float luma = dot(x, vec3(0.2126, 0.7152, 0.0722));
-    float sat_roll = 1.0 / (1.0 + luma * 0.14);
-    vec3 agx_in = mix(vec3(luma), x, 0.78 + 0.22 * sat_roll);
-    vec3 num = agx_in * (2.51 * agx_in + 0.03);
-    vec3 den = agx_in * (2.43 * agx_in + 0.59) + 0.14;
-    return pow(clamp(num / max(den, vec3(0.0001)), vec3(0.0), vec3(1.0)), vec3(1.0 / 2.2));
+    vec3 num = x * (2.51 * x + 0.03);
+    vec3 den = x * (2.43 * x + 0.59) + 0.14;
+    vec3 cl = clamp(num / max(den, vec3(0.0001)), vec3(0.0), vec3(1.0));
+    return mix(1.055 * pow(cl, vec3(1.0 / 2.4)) - 0.055, cl * 12.92, step(cl, vec3(0.0031308)));
 }
 float euv_hash(vec2 cell) {
     vec2 p = fract(cell * vec2(0.1031, 0.1030));

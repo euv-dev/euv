@@ -195,9 +195,10 @@ fn gpu_shaders_enforce_crisp_glyph_pixel_snapping_and_exact_texel_sampling() {
     assert!(MSL_UI_SHADER.contains(
         "bool snap_origin = (kind == 3u || kind == 4u) || (kind == 5u && sub_kind == 1u);"
     ));
-    assert!(MSL_UI_SHADER.contains("constexpr sampler nearest_sampler(mag_filter::nearest, min_filter::nearest, address::clamp_to_edge);"));
-    assert!(MSL_UI_SHADER.contains("glyph_atlas_r8.sample(nearest_sampler, in.uv).r"));
-    assert!(MSL_UI_SHADER.contains("glyph_atlas_rgba8.sample(nearest_sampler, in.uv)"));
+    assert!(MSL_UI_SHADER.contains("static inline uint2 euv_texel_coord("));
+    assert!(MSL_UI_SHADER.contains("glyph_atlas_r8.read(euv_texel_coord("));
+    assert!(MSL_UI_SHADER.contains("glyph_atlas_rgba8.read(euv_texel_coord("));
+    assert!(MSL_UI_SHADER.contains("image_tex.read(euv_texel_coord("));
     assert!(!MSL_UI_SHADER.contains("glyph_atlas_r8.sample(linear_sampler"));
     assert!(GLSL_ES3_UI_VERTEX_SHADER.contains(
         "bool snap_origin = (kind == 3u || kind == 4u) || (kind == 5u && sub_kind == 1u);"

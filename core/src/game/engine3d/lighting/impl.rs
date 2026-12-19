@@ -823,12 +823,12 @@ impl LightClusterGrid3D {
             let dx: f32 = light.pos_inv_r2[0] - wx;
             let dy: f32 = light.pos_inv_r2[1] - wy;
             let dz: f32 = light.pos_inv_r2[2] - wz;
-            let dist_sq: f32 = dx.mul_add(dx, dy.mul_add(dy, dz * dz));
+            let dist_sq: f32 = dx * dx + (dy * dy + dz * dz);
             let ratio_sq: f32 = dist_sq * light.pos_inv_r2[3];
             if ratio_sq >= 1.0 {
                 continue;
             }
-            let ndotl_raw: f32 = dx.mul_add(nx, dy.mul_add(ny, dz * nz));
+            let ndotl_raw: f32 = dx * nx + (dy * ny + dz * nz);
             if ndotl_raw <= 0.0 {
                 continue;
             }
@@ -849,9 +849,9 @@ impl LightClusterGrid3D {
             let window: f32 = (1.0 - ratio_sq * ratio_sq).max(0.0);
             let scale: f32 =
                 (window * window * spot_factor * ndotl_raw * inv_dist) / (dist_sq + 1.0);
-            accum_r = light.radiance_radius[0].mul_add(scale, accum_r);
-            accum_g = light.radiance_radius[1].mul_add(scale, accum_g);
-            accum_b = light.radiance_radius[2].mul_add(scale, accum_b);
+            accum_r += light.radiance_radius[0] * scale;
+            accum_g += light.radiance_radius[1] * scale;
+            accum_b += light.radiance_radius[2] * scale;
         }
         Vec3::new(accum_r, accum_g, accum_b)
     }
@@ -1282,12 +1282,8 @@ impl VsmCascade {
         let cmp_depth: f32 = depth_norm - slope_bias;
         let base_tx: f32 = coord_u * res_f;
         let base_ty: f32 = coord_v * res_f;
-        let hash_seed: f32 = world_pos.get_x().mul_add(
-            12.9898,
-            world_pos
-                .get_z()
-                .mul_add(78.233, world_pos.get_y() * 37.719),
-        );
+        let hash_seed: f32 =
+            world_pos.get_x() * 12.9898 + (world_pos.get_z() * 78.233 + world_pos.get_y() * 37.719);
         let rot_angle: f32 = (hash_seed.sin() * 43_758.547).fract() * TAU;
         let cos_rot: f32 = rot_angle.cos() * VSM_VOGEL_FILTER_RADIUS_TEXELS;
         let sin_rot: f32 = rot_angle.sin() * VSM_VOGEL_FILTER_RADIUS_TEXELS;

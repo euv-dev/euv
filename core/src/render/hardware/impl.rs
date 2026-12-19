@@ -2311,6 +2311,7 @@ impl HardwareRenderer {
                                             LineGlyphSlot::Space,
                                             space_adv,
                                             0,
+                                            0,
                                         ));
                                         continue;
                                     }
@@ -2456,12 +2457,17 @@ impl HardwareRenderer {
                                                 } else {
                                                     LineGlyphSlot::TintedImage(img_slot)
                                                 };
-                                            line_glyphs_scratch
-                                                .push((entry_kind, adv_phys, bearing_x));
+                                            line_glyphs_scratch.push((
+                                                entry_kind,
+                                                adv_phys,
+                                                bearing_x,
+                                                raster.get_baseline_y(),
+                                            ));
                                         } else {
                                             line_glyphs_scratch.push((
                                                 LineGlyphSlot::Space,
                                                 adv_phys,
+                                                0,
                                                 0,
                                             ));
                                         }
@@ -2484,6 +2490,7 @@ impl HardwareRenderer {
                                             LineGlyphSlot::Alpha(placement),
                                             adv_phys,
                                             bearing_x,
+                                            raster.get_baseline_y(),
                                         ));
                                     }
                                 }
@@ -2498,7 +2505,8 @@ impl HardwareRenderer {
                                     TextAlign::Right => (box_w_phys - actual_line_w).max(0.0),
                                 };
                                 let mut pen_x: f32 = base_x_phys + align_x.round();
-                                for &(slot_kind, adv_phys, bearing_x) in line_glyphs_scratch.iter()
+                                for &(slot_kind, adv_phys, bearing_x, baseline_y) in
+                                    line_glyphs_scratch.iter()
                                 {
                                     let draw_x: f32 = (pen_x + (bearing_x as f32)).round();
                                     match slot_kind {
@@ -2509,8 +2517,12 @@ impl HardwareRenderer {
                                         {
                                             let gw: f32 = placement.get_width() as f32;
                                             let gh: f32 = placement.get_height() as f32;
-                                            let glyph_y_off: f32 =
-                                                ((line_h_phys - gh) * 0.5).round();
+                                            let glyph_y_off: f32 = glyph_baseline_v_offset(
+                                                line_h_phys,
+                                                style.get_font_size() * scale,
+                                                gh,
+                                                baseline_y,
+                                            );
                                             let glyph_y: f32 = line_y + glyph_y_off;
                                             let glyph_quad: [f32; 4] = [draw_x, glyph_y, gw, gh];
                                             let uv_rect: [u16; 4] = placement.get_uv_rect();
@@ -2568,8 +2580,12 @@ impl HardwareRenderer {
                                         {
                                             let gw: f32 = img_slot.get_width() as f32;
                                             let gh: f32 = img_slot.get_height() as f32;
-                                            let glyph_y_off: f32 =
-                                                ((line_h_phys - gh) * 0.5).round();
+                                            let glyph_y_off: f32 = glyph_baseline_v_offset(
+                                                line_h_phys,
+                                                style.get_font_size() * scale,
+                                                gh,
+                                                baseline_y,
+                                            );
                                             let glyph_y: f32 = line_y + glyph_y_off;
                                             let glyph_quad: [f32; 4] = [draw_x, glyph_y, gw, gh];
                                             let uv_rect: [u16; 4] = img_slot.get_uv_rect();
@@ -3410,13 +3426,13 @@ impl HardwareRenderer {
     ///
     /// - `&mut [GpuBatch]` - Active batch slice containing primitives already emitted in this frame.
     /// - `usize` - Number of active batches populated so far.
-    /// - `&mut [(LineGlyphSlot, f32, i16)]` - Pending placements collected for the current text line before growth.
+    /// - `&mut [(LineGlyphSlot, f32, i16, u16)]` - Pending placements collected for the current text line before growth.
     /// - `u32` - Atlas height before growth in texels.
     /// - `u32` - Atlas height after growth in texels.
     pub(crate) fn rescale_emitted_glyph_uvs(
         batches: &mut [GpuBatch],
         active_batches: usize,
-        line_glyphs: &mut [(LineGlyphSlot, f32, i16)],
+        line_glyphs: &mut [(LineGlyphSlot, f32, i16, u16)],
         old_height: u32,
         new_height: u32,
     ) {
@@ -3434,7 +3450,7 @@ impl HardwareRenderer {
                 }
             }
         }
-        for (slot_kind, _, _) in line_glyphs.iter_mut() {
+        for (slot_kind, _, _, _) in line_glyphs.iter_mut() {
             if let LineGlyphSlot::Alpha(placement) = slot_kind {
                 let mut uv: [u16; 4] = placement.get_uv_rect();
                 uv[1] = (f32::from(uv[1]) * v_scale).round().clamp(0.0, 65535.0) as u16;
@@ -3448,11 +3464,11 @@ impl HardwareRenderer {
     ///
     /// # Arguments
     ///
-    /// - `&mut [(LineGlyphSlot, f32, i16)]` - Pending line glyph placements before emission.
+    /// - `&mut [(LineGlyphSlot, f32, i16, u16)]` - Pending line glyph placements before emission.
     /// - `(u32, u32)` - Image atlas `(width, height)` before growth in texels.
     /// - `(u32, u32)` - Image atlas `(width, height)` after growth in texels.
     pub(crate) fn rescale_line_image_uvs(
-        line_glyphs: &mut [(LineGlyphSlot, f32, i16)],
+        line_glyphs: &mut [(LineGlyphSlot, f32, i16, u16)],
         old_dims: (u32, u32),
         new_dims: (u32, u32),
     ) {
@@ -3468,7 +3484,7 @@ impl HardwareRenderer {
         }
         let u_scale: f32 = (old_w as f32) / (new_w as f32);
         let v_scale: f32 = (old_h as f32) / (new_h as f32);
-        for (slot_kind, _, _) in line_glyphs.iter_mut() {
+        for (slot_kind, _, _, _) in line_glyphs.iter_mut() {
             match slot_kind {
                 LineGlyphSlot::ColorImage(placement) | LineGlyphSlot::TintedImage(placement) => {
                     let mut uv: [u16; 4] = placement.get_uv_rect();

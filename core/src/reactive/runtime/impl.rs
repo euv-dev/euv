@@ -280,7 +280,7 @@ impl Default for ReactiveRuntime {
             free_scopes: Vec::new(),
             edges: Vec::with_capacity(INITIAL_ARENA_CAPACITY),
             free_edges: Vec::new(),
-            edge_index: HashMap::new(),
+            edge_index: ReactiveEdgeIndex::default(),
             edge_alloc_count: 0,
             observer_stack: Vec::new(),
             scope_stack: Vec::new(),
@@ -1842,6 +1842,7 @@ impl ReactiveRuntime {
     ) -> FlushStep {
         let pending_len: usize = self.get_pending_effects().len();
         if pending_len == 0 {
+            set_has_pending_effects(false);
             if batch.capacity() > self.get_flush_batch_scratch().capacity() {
                 self.set_flush_batch_scratch(batch);
             }
@@ -1853,8 +1854,10 @@ impl ReactiveRuntime {
                 self.set_flush_batch_scratch(batch);
             }
             if let Some(eff_id) = self.get_mut_pending_effects().pop() {
+                set_has_pending_effects(false);
                 return FlushStep::Single(eff_id);
             }
+            set_has_pending_effects(false);
             self.set_flushing(false);
             return FlushStep::Done;
         }
@@ -1895,6 +1898,7 @@ impl ReactiveRuntime {
                 batch.push((depth, eff_id));
             }
         }
+        set_has_pending_effects(false);
         if !is_sorted && batch.len() > 24 && max_depth.saturating_sub(min_depth) <= 255 {
             let span: usize = (max_depth - min_depth) as usize + 1;
             let mut counts: [usize; 256] = [0; 256];
@@ -2068,6 +2072,7 @@ impl ReactiveRuntime {
                 let eff_id: EffectId =
                     EffectId::from_slot(SlotId::new(eff_idx as u32, entry.get_generation()));
                 pending_effects.push(eff_id);
+                set_has_pending_effects(true);
                 notify_frame_needed();
             }
         }
@@ -2174,6 +2179,7 @@ impl ReactiveRuntime {
                                 eff_entry.get_generation(),
                             ));
                             pending_effects.push(eff_id);
+                            set_has_pending_effects(true);
                             scheduled_any = true;
                         }
                     }
@@ -2233,6 +2239,7 @@ impl ReactiveRuntime {
                                     eff_entry.get_generation(),
                                 ));
                                 pending_effects.push(eff_id);
+                                set_has_pending_effects(true);
                                 scheduled_any = true;
                             }
                         }
@@ -2293,6 +2300,7 @@ impl ReactiveRuntime {
                             entry.get_generation(),
                         ));
                         pending_effects.push(eff_id);
+                        set_has_pending_effects(true);
                         scheduled_any = true;
                     }
                 }
@@ -2332,6 +2340,7 @@ impl ReactiveRuntime {
                                             eff_entry.get_generation(),
                                         ));
                                         pending_effects.push(eff_id);
+                                        set_has_pending_effects(true);
                                         scheduled_any = true;
                                     }
                                 }
@@ -2775,6 +2784,7 @@ impl ReactiveRuntime {
                         if !eff.get_scheduled() {
                             eff.set_scheduled(true);
                             pending_effects.push(eff_id);
+                            set_has_pending_effects(true);
                             any_resumed_dirty = true;
                         }
                     }
@@ -3068,5 +3078,167 @@ impl ReactiveRuntime {
     /// Resets the current thread's reactive runtime to an empty slim cold-start state.
     pub fn reset() {
         reset_reactive_runtime()
+    }
+}
+
+/// Zero-SipHash open-addressed linear-probing lookup table for high-fanout reactive edges.
+impl ReactiveEdgeIndex {
+    /// Looks up the edge slab index mapped to composite `key`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&u64` - Packed `(source_tag, sub_tag)` composite key.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&u32>` - Stored edge slab index when present.
+    #[must_use]
+    #[inline]
+    pub(crate) fn get(&self, key: &u64) -> Option<&u32> {
+        let Self { slots, .. } = self;
+        let cap: usize = slots.len();
+        if cap == 0 {
+            return None;
+        }
+        let target: u64 = *key;
+        let mask: usize = cap - 1;
+        let shift: u32 = 64u32.saturating_sub(cap.trailing_zeros());
+        let mut idx: usize = (target.wrapping_mul(EDGE_INDEX_HASH_MUL) >> shift) as usize & mask;
+        loop {
+            let slot_key: u64 = slots[idx].0;
+            if slot_key == target {
+                return Some(&slots[idx].1);
+            }
+            if slot_key == EDGE_INDEX_EMPTY {
+                return None;
+            }
+            idx = (idx + 1) & mask;
+        }
+    }
+
+    /// Inserts or overwrites `key -> value`, rehashing in-place when load reaches 70%.
+    ///
+    /// # Arguments
+    ///
+    /// - `u64` - Packed `(source_tag, sub_tag)` composite key.
+    /// - `u32` - Edge slab index to store.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<u32>` - Previous edge slab index if `key` already existed.
+    #[inline]
+    pub(crate) fn insert(&mut self, key: u64, value: u32) -> Option<u32> {
+        let needs_grow: bool = {
+            let Self {
+                slots, occupied, ..
+            } = self;
+            slots.is_empty() || (*occupied + 1) * 10 >= slots.len() * 7
+        };
+        if needs_grow {
+            self.rehash();
+        }
+        let Self {
+            slots,
+            len,
+            occupied,
+        } = self;
+        let cap: usize = slots.len();
+        let mask: usize = cap - 1;
+        let shift: u32 = 64u32.saturating_sub(cap.trailing_zeros());
+        let mut idx: usize = (key.wrapping_mul(EDGE_INDEX_HASH_MUL) >> shift) as usize & mask;
+        let mut first_tombstone: Option<usize> = None;
+        loop {
+            let slot_key: u64 = slots[idx].0;
+            if slot_key == key {
+                return Some(replace(&mut slots[idx].1, value));
+            }
+            if slot_key == EDGE_INDEX_EMPTY {
+                let dst: usize = match first_tombstone {
+                    Some(tomb) => tomb,
+                    None => {
+                        *occupied += 1;
+                        idx
+                    }
+                };
+                slots[dst] = (key, value);
+                *len += 1;
+                return None;
+            }
+            if slot_key == EDGE_INDEX_TOMBSTONE && first_tombstone.is_none() {
+                first_tombstone = Some(idx);
+            }
+            idx = (idx + 1) & mask;
+        }
+    }
+
+    /// Removes `key` from the index by marking its slot with a tombstone sentinel.
+    ///
+    /// # Arguments
+    ///
+    /// - `&u64` - Packed `(source_tag, sub_tag)` composite key to remove.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<u32>` - Removed edge slab index when present.
+    #[inline]
+    pub(crate) fn remove(&mut self, key: &u64) -> Option<u32> {
+        let Self { slots, len, .. } = self;
+        let cap: usize = slots.len();
+        if cap == 0 {
+            return None;
+        }
+        let target: u64 = *key;
+        let mask: usize = cap - 1;
+        let shift: u32 = 64u32.saturating_sub(cap.trailing_zeros());
+        let mut idx: usize = (target.wrapping_mul(EDGE_INDEX_HASH_MUL) >> shift) as usize & mask;
+        loop {
+            let slot_key: u64 = slots[idx].0;
+            if slot_key == target {
+                let prev: u32 = slots[idx].1;
+                slots[idx] = (EDGE_INDEX_TOMBSTONE, EDGE_NONE);
+                *len = len.saturating_sub(1);
+                return Some(prev);
+            }
+            if slot_key == EDGE_INDEX_EMPTY {
+                return None;
+            }
+            idx = (idx + 1) & mask;
+        }
+    }
+
+    /// Rebuilds the open-addressed table while purging tombstones and growing capacity when live occupancy exceeds 50%.
+    fn rehash(&mut self) {
+        let Self {
+            slots,
+            len,
+            occupied,
+        } = self;
+        let cur_cap: usize = slots.len();
+        let next_cap: usize = if cur_cap == 0 {
+            EDGE_INDEX_INITIAL_CAP
+        } else if (*len + 1) * 2 >= cur_cap {
+            cur_cap.saturating_mul(2)
+        } else {
+            cur_cap
+        };
+        let mut next_slots: Vec<(u64, u32)> = vec![(EDGE_INDEX_EMPTY, EDGE_NONE); next_cap];
+        let mask: usize = next_cap - 1;
+        let shift: u32 = 64u32.saturating_sub(next_cap.trailing_zeros());
+        let mut live_count: usize = 0;
+        for &(slot_key, val) in slots.iter() {
+            if slot_key == EDGE_INDEX_EMPTY || slot_key == EDGE_INDEX_TOMBSTONE {
+                continue;
+            }
+            let mut idx: usize =
+                (slot_key.wrapping_mul(EDGE_INDEX_HASH_MUL) >> shift) as usize & mask;
+            while next_slots[idx].0 != EDGE_INDEX_EMPTY {
+                idx = (idx + 1) & mask;
+            }
+            next_slots[idx] = (slot_key, val);
+            live_count += 1;
+        }
+        *slots = next_slots;
+        *len = live_count;
+        *occupied = live_count;
     }
 }

@@ -44,6 +44,10 @@ pub struct RasterizedGlyph {
     #[new(skip)]
     #[get(type(copy))]
     pub(crate) bearing_x: i16,
+    /// Distance in physical pixels from the top of the bitmap to the typographic baseline (`0` triggers legacy vertical centering fallback when unset).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) baseline_y: u16,
 }
 
 /// Resolution-independent Euclidean signed-distance field for crisp gigantic-scale glyph reconstruction (`> 512px`).
@@ -66,4 +70,8 @@ pub struct SdfGlyphField {
     pub(crate) advance_ratio: f32,
     /// Signed Euclidean distances in canonical pixel units (negative inside glyph, positive outside).
     pub(crate) distances: Vec<f32>,
+    /// Canonical typographic baseline position as a fraction of SDF bitmap height (`0.0` defaults to `CANONICAL_ASCENT_RATIO`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) baseline_ratio: f32,
 }

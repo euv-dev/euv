@@ -246,3 +246,10 @@ pub struct BidiVisualRun {
     #[get(type(copy))]
     pub(crate) is_rtl: bool,
 }
+
+/// Thread-local reusable scratch vectors avoiding per-line heap allocations during BiDi and visual-cluster shaping.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct BidiLineScratch {
+    /// Reusable per-run grapheme boundary ranges `(byte_start, byte_end, char_start, char_len)`.
+    pub(crate) run_clusters: Vec<(usize, usize, usize, usize)>,
+}

@@ -11,12 +11,7 @@ pub(crate) fn rt_srgb_lut() -> &'static [u8; 4096] {
         let mut table: [u8; 4096] = [0; 4096];
         for (idx, slot) in table.iter_mut().enumerate() {
             let lin: f32 = (idx as f32) / 4095.0;
-            let encoded: f32 = if lin <= 0.003_130_8 {
-                lin * 12.92
-            } else {
-                1.055 * lin.powf(1.0 / 2.4) - 0.055
-            };
-            *slot = (encoded.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+            *slot = srgb_oetf_u8(lin);
         }
         table
     })

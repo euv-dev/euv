@@ -239,9 +239,9 @@ pub struct App {
     #[get(skip)]
     pub(crate) touch_sel_toolbar_pressed: Option<TouchSelectionToolbarAction>,
     /// Active multi-touch / pointer contact map keyed by `pointer_id` for pinch & swipe recognition.
-    pub(crate) active_pointers: HashMap<u64, Point>,
+    pub(crate) active_pointers: SmallPointerMap<Point>,
     /// Device kind recorded per active `pointer_id` for deterministic touch vs mouse separation.
-    pub(crate) active_pointer_devices: HashMap<u64, PointerDevice>,
+    pub(crate) active_pointer_devices: SmallPointerMap<PointerDevice>,
     /// Initial contact point of the active single-pointer gesture stroke.
     #[get(skip)]
     pub(crate) gesture_origin: Option<Point>,
@@ -481,6 +481,8 @@ pub struct App {
 pub(crate) struct AppFrameArena {
     /// Reusable visible portal and backdrop-blur descriptor scratch list.
     pub(crate) visible_portals: Vec<PortalBackdropRegion>,
+    /// Reusable overflow backdrop-region scratch buffer for `SceneTree::effect_dependency_damage_with_scratch`.
+    pub(crate) effect_regions_scratch: Vec<PortalBackdropRegion>,
     /// Reusable active game viewport dirty rect scratch list.
     pub(crate) game_damage_rects: Vec<Rect>,
     /// Reusable active `GameEngineHost` index scratch list.

@@ -1067,3 +1067,259 @@ fn gpu_ocean_and_racing_shaders_enforce_nyquist_toksvig_and_realistic_palette_pa
         assert!(racing_src.contains("1.0 / (1.0 + fw_xz * 0.42)"));
     }
 }
+
+#[test]
+fn pbr_scene_view_proj_is_zero_one_on_zo_backends() {
+    let mut world: World3D = World3D::default();
+    let box_m: usize = world.register_mesh(MeshLodChain::from_mesh(Mesh3D::box_mesh(
+        "zo_box",
+        1.0,
+        1.0,
+        1.0,
+        false,
+        PbrMaterial::default(),
+    )));
+    let _: usize = world.spawn_object(
+        "zo_obj",
+        box_m,
+        Transform3D::new(Vec3::new(0.0, 0.0, -2.0), 0.0, Vec3::splat(1.0)),
+        PbrMaterial::default(),
+        true,
+    );
+    let near: f32 = 0.25;
+    let far: f32 = 100.0;
+    world.set_camera(Camera3D {
+        position: Vec3::zero(),
+        yaw: -FRAC_PI_2,
+        pitch: 0.0,
+        fov_deg: 60.0,
+        near,
+        far,
+    });
+    let quality: RenderQualityConfig = RenderQualityConfig::default();
+    let mut belt: GpuUploadBelt = GpuUploadBelt::default();
+    let mut pass: GpuPbrScenePass = GpuPbrScenePass::default();
+    world.build_gpu_pbr_scene_pass_into((1280, 720), &quality, &mut belt, &mut pass);
+    let uniform: PbrSceneUniformBlock = build_pbr_scene_uniform_block(&pass, 0, 0, [0, 0, 0, 0]);
+    let mut gl_mat: Mat4 = Mat4::identity();
+    gl_mat.set_elements(pass.get_view_proj());
+    let mut zo_mat: Mat4 = Mat4::identity();
+    zo_mat.set_elements(uniform.get_view_proj());
+    let close_pt: Vec3 = Vec3::new(0.0, 0.0, -(1.2 * near));
+    let gl_clip: [f32; 4] = gl_mat.mul_point4(close_pt);
+    let zo_clip: [f32; 4] = zo_mat.mul_point4(close_pt);
+    let gl_ndc_z: f32 = gl_clip[2] / gl_clip[3];
+    let zo_ndc_z: f32 = zo_clip[2] / zo_clip[3];
+    assert!(gl_ndc_z < 0.0 && gl_ndc_z > -1.0);
+    assert!(zo_ndc_z > 0.0 && zo_ndc_z < 1.0);
+    assert!((zo_ndc_z - (gl_ndc_z * 0.5 + 0.5)).abs() < 1.0e-5);
+    let near_clip: [f32; 4] = zo_mat.mul_point4(Vec3::new(0.0, 0.0, -near));
+    let far_clip: [f32; 4] = zo_mat.mul_point4(Vec3::new(0.0, 0.0, -far));
+    assert!((near_clip[2] / near_clip[3]).abs() < 1.0e-4);
+    assert!(((far_clip[2] / far_clip[3]) - 1.0).abs() < 1.0e-4);
+}
+
+#[test]
+fn object_bvh4_culling_matches_flat_across_32_city_camera_poses() {
+    let mut world: World3D = World3D::create_open_world_city();
+    assert!(world.get_objects().len() >= OBJECT_BVH4_MIN_OBJECTS);
+    let mut belt_bvh: GpuUploadBelt = GpuUploadBelt::default();
+    let mut belt_flat: GpuUploadBelt = GpuUploadBelt::default();
+    let mut pass_bvh: GpuPbrScenePass = GpuPbrScenePass::default();
+    let mut pass_flat: GpuPbrScenePass = GpuPbrScenePass::default();
+    for pose_idx in 0..36usize {
+        let angle: f32 = (pose_idx as f32) * (6.283_185_5 / 36.0);
+        let radius: f32 = if pose_idx % 3 == 0 {
+            18.0
+        } else if pose_idx % 3 == 1 {
+            72.0
+        } else {
+            145.0
+        };
+        let cam_y: f32 = if pose_idx % 4 == 0 {
+            2.2
+        } else if pose_idx % 4 == 1 {
+            14.0
+        } else if pose_idx % 4 == 2 {
+            42.0
+        } else {
+            5.5
+        };
+        let pitch: f32 = match pose_idx % 5 {
+            0 => -0.05,
+            1 => -0.35,
+            2 => 0.18,
+            3 => -0.65,
+            _ => 0.0,
+        };
+        let mut quality: RenderQualityConfig = RenderQualityConfig::default();
+        quality.set_draw_distance(if pose_idx % 2 == 0 { 160.0 } else { 320.0 });
+        quality.set_frustum_culling(pose_idx != 35);
+        quality.set_chunk_streaming(pose_idx != 34);
+        world.set_camera(Camera3D {
+            position: Vec3::new(64.0 + angle.cos() * radius, cam_y, angle.sin() * radius),
+            yaw: angle + 1.1,
+            pitch,
+            fov_deg: 60.0,
+            near: 0.25,
+            far: 420.0,
+        });
+        pass_bvh.clear_frame_payloads();
+        pass_flat.clear_frame_payloads();
+        world.build_gpu_pbr_scene_pass_into((1280, 720), &quality, &mut belt_bvh, &mut pass_bvh);
+        world.build_gpu_pbr_scene_pass_flat_into(
+            (1280, 720),
+            &quality,
+            &mut belt_flat,
+            &mut pass_flat,
+        );
+        assert_eq!(pass_bvh.get_instances(), pass_flat.get_instances());
+        assert_eq!(pass_bvh.get_draw_batches(), pass_flat.get_draw_batches());
+        assert_eq!(pass_bvh.get_materials(), pass_flat.get_materials());
+        assert_eq!(
+            pass_bvh.get_stats().get_meshlets_tested(),
+            pass_flat.get_stats().get_meshlets_tested()
+        );
+        assert_eq!(
+            pass_bvh.get_stats().get_meshlets_culled(),
+            pass_flat.get_stats().get_meshlets_culled()
+        );
+        assert_eq!(
+            pass_bvh.get_stats().get_lod_instance_counts(),
+            pass_flat.get_stats().get_lod_instance_counts()
+        );
+        assert_eq!(
+            pass_bvh.get_stats().get_draw_call_count(),
+            pass_flat.get_stats().get_draw_call_count()
+        );
+    }
+}
+
+#[test]
+fn pbr_revision_gating_skips_steady_state_repacks_and_preserves_byte_identity() {
+    let mut world: World3D = World3D::default();
+    let mesh_id: usize = world.register_mesh(MeshLodChain::from_mesh(Mesh3D::box_mesh(
+        "rev_box",
+        1.2,
+        1.2,
+        1.2,
+        false,
+        PbrMaterial::default(),
+    )));
+    let mut mat_a: PrincipledMaterial3D = PrincipledMaterial3D::default();
+    mat_a.set_base_color_factor([0.85, 0.22, 0.14, 1.0]);
+    mat_a.set_roughness_factor(0.32);
+    let mut mat_b: PrincipledMaterial3D = PrincipledMaterial3D::default();
+    mat_b.set_base_color_factor([0.12, 0.65, 0.92, 1.0]);
+    mat_b.set_metallic_factor(0.8);
+    world.get_mut_principled_materials().push(mat_a);
+    world.get_mut_principled_materials().push(mat_b);
+    for idx in 0..8usize {
+        let obj_idx: usize = world.spawn_object(
+            &format!("rev_obj_{idx}"),
+            mesh_id,
+            Transform3D::new(
+                Vec3::new((idx as f32 - 3.5) * 2.4, 0.0, -8.0),
+                0.0,
+                Vec3::splat(1.0),
+            ),
+            PbrMaterial::default(),
+            true,
+        );
+        world.get_mut_objects()[obj_idx].set_principled_material_id(Some((idx % 2) as u32));
+    }
+    let _: usize = world.add_point_light(PointLight3D::new(
+        Vec3::new(0.0, 4.0, -8.0),
+        Color::hex(0x38BDF8),
+        4.0,
+        24.0,
+    ));
+    let _: usize = world.add_spot_light(SpotLight3D::new(
+        Vec3::new(3.0, 6.0, -4.0),
+        Vec3::new(0.0, -1.0, -0.5),
+        Color::hex(0xF59E0B),
+        6.0,
+        30.0,
+        (18.0, 32.0),
+    ));
+    world.get_mut_area_lights().push(AreaLight3D::new_rect(
+        Vec3::new(-3.0, 5.0, -7.0),
+        Vec3::new(0.0, -1.0, 0.0),
+        Vec3::new(1.0, 0.95, 0.9),
+        3.5,
+        (2.0, 1.5),
+        20.0,
+    ));
+    world.set_camera(Camera3D {
+        position: Vec3::new(0.0, 2.0, 2.0),
+        yaw: -FRAC_PI_2,
+        pitch: -0.1,
+        fov_deg: 60.0,
+        near: 0.25,
+        far: 120.0,
+    });
+    let quality: RenderQualityConfig = RenderQualityConfig::default();
+    let mut belt: GpuUploadBelt = GpuUploadBelt::default();
+    let mut pass_cached: GpuPbrScenePass = GpuPbrScenePass::default();
+    world.build_gpu_pbr_scene_pass_into((1280, 720), &quality, &mut belt, &mut pass_cached);
+    assert!(pass_cached.get_tables_revision_valid());
+    assert_eq!(world.pbr_table_repack_counts(), (1, 1));
+    let rev_mat_1: u64 = pass_cached.get_materials_revision();
+    let rev_light_1: u64 = pass_cached.get_lights_revision();
+    assert_ne!(rev_mat_1, 0);
+    assert_ne!(rev_light_1, 0);
+    for _ in 0..5usize {
+        world.build_gpu_pbr_scene_pass_into((1280, 720), &quality, &mut belt, &mut pass_cached);
+        assert_eq!(world.pbr_table_repack_counts(), (1, 1));
+        assert_eq!(pass_cached.get_materials_revision(), rev_mat_1);
+        assert_eq!(pass_cached.get_lights_revision(), rev_light_1);
+    }
+    let mut fresh_world: World3D = world.clone();
+    let mut pass_fresh: GpuPbrScenePass = GpuPbrScenePass::default();
+    fresh_world.build_gpu_pbr_scene_pass_into((1280, 720), &quality, &mut belt, &mut pass_fresh);
+    assert_eq!(pass_cached.get_materials(), pass_fresh.get_materials());
+    assert_eq!(
+        pass_cached.get_local_lights(),
+        pass_fresh.get_local_lights()
+    );
+    world.get_mut_principled_materials()[0].set_roughness_factor(0.75);
+    world.build_gpu_pbr_scene_pass_into((1280, 720), &quality, &mut belt, &mut pass_cached);
+    assert_eq!(world.pbr_table_repack_counts(), (2, 1));
+    assert_ne!(pass_cached.get_materials_revision(), rev_mat_1);
+    assert_eq!(pass_cached.get_lights_revision(), rev_light_1);
+    let rev_mat_2: u64 = pass_cached.get_materials_revision();
+    world.get_mut_point_lights()[0].set_intensity(9.5);
+    world.build_gpu_pbr_scene_pass_into((1280, 720), &quality, &mut belt, &mut pass_cached);
+    assert_eq!(world.pbr_table_repack_counts(), (2, 2));
+    assert_eq!(pass_cached.get_materials_revision(), rev_mat_2);
+    assert_ne!(pass_cached.get_lights_revision(), rev_light_1);
+    let mut fresh_world_after: World3D = world.clone();
+    let mut pass_fresh_after: GpuPbrScenePass = GpuPbrScenePass::default();
+    fresh_world_after.build_gpu_pbr_scene_pass_into(
+        (1280, 720),
+        &quality,
+        &mut belt,
+        &mut pass_fresh_after,
+    );
+    assert_eq!(
+        pass_cached.get_materials(),
+        pass_fresh_after.get_materials()
+    );
+    assert_eq!(
+        pass_cached.get_local_lights(),
+        pass_fresh_after.get_local_lights()
+    );
+    pass_cached.clear_frame_payloads();
+    assert!(!pass_cached.get_tables_revision_valid());
+    world.build_gpu_pbr_scene_pass_into((1280, 720), &quality, &mut belt, &mut pass_cached);
+    assert!(pass_cached.get_tables_revision_valid());
+    assert_eq!(world.pbr_table_repack_counts(), (3, 3));
+    assert_eq!(
+        pass_cached.get_materials(),
+        pass_fresh_after.get_materials()
+    );
+    assert_eq!(
+        pass_cached.get_local_lights(),
+        pass_fresh_after.get_local_lights()
+    );
+}

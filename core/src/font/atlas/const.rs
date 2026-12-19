@@ -60,3 +60,15 @@ pub(crate) const GLYPH_ATLAS_CLUSTER_DEFAULT_BUDGET_BYTES: usize = 16 * 1024 * 1
 
 /// Sentinel `style_sig` marking an evicted, reusable slot inside `GlyphAtlas::cluster_entries`.
 pub(crate) const CLUSTER_SLOT_FREE_SIG: u32 = u32::MAX;
+
+/// Empty-slot sentinel inside the flat open-addressed `GlyphAtlas::cluster_index` table.
+pub(crate) const CLUSTER_INDEX_EMPTY: u64 = u64::MAX;
+
+/// Tombstone sentinel inside the flat open-addressed `GlyphAtlas::cluster_index` table.
+pub(crate) const CLUSTER_INDEX_TOMBSTONE: u64 = u64::MAX - 1;
+
+/// Upper 32-bit mask extracting the 31-bit hash fingerprint from a packed `cluster_index` entry.
+pub(crate) const CLUSTER_INDEX_TAG_MASK: u64 = 0xFFFF_FFFF_0000_0000;
+
+/// Initial power-of-two capacity of the flat open-addressed `GlyphAtlas::cluster_index` table.
+pub(crate) const CLUSTER_INDEX_INIT_CAP: usize = 64;

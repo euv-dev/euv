@@ -27,6 +27,19 @@ pub const PROPORTIONAL_ADVANCE_RATIO: f32 = 0.58;
 /// Horizontal advance ratio relative to font size for monospace text.
 pub const MONOSPACE_ADVANCE_RATIO: f32 = 0.60;
 
+/// Canonical typographic ascent ratio relative to font size used for unified cross-platform line baseline placement.
+pub const CANONICAL_ASCENT_RATIO: f32 = 0.80;
+
+/// Canonical typographic descent ratio relative to font size used for unified cross-platform line baseline placement.
+pub const CANONICAL_DESCENT_RATIO: f32 = 0.20;
+
+/// Canonical baseline shift ratio (`CANONICAL_ASCENT_RATIO - CANONICAL_DESCENT_RATIO`) centering the em-box inside a line box.
+pub(crate) const CANONICAL_BASELINE_SHIFT_RATIO: f32 =
+    CANONICAL_ASCENT_RATIO - CANONICAL_DESCENT_RATIO;
+
+/// Typographic baseline fraction from bitmap top for deterministic 5x7 fallback glyphs (`0.88 * out_h ~= 0.76 * size_px`).
+pub(crate) const DETERMINISTIC_BASELINE_RATIO: f32 = 0.88;
+
 /// Horizontal advance ratio relative to font size for bold proportional UI text.
 pub(crate) const BOLD_PROPORTIONAL_FACTOR: f32 = 1.08;
 

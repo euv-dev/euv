@@ -1491,10 +1491,31 @@ fn web_gl2_context_options() -> Object {
         &JsValue::from_str(WEB_GL_OPT_PRESERVE_DRAWING),
         &JsValue::from_bool(false),
     );
+    let _: Result<bool, JsValue> = Reflect::set(
+        opts.as_ref(),
+        &JsValue::from_str(WEB_OPT_COLOR_SPACE),
+        &JsValue::from_str(WEB_COLOR_SPACE_SRGB),
+    );
     opts
 }
 
-/// Applies canonical RGBA8 WebGL2 pixel unpack state (`UNPACK_ALIGNMENT = 4`, no flip-Y, no premultiply, no colorspace conversion).
+/// Builds the browser `CanvasRenderingContext2D` options object pinning the surface to calibrated `srgb`.
+///
+/// # Returns
+///
+/// - `Object` - Populated JS options object for `getContext("2d", opts)`.
+#[must_use]
+fn web_2d_context_options() -> Object {
+    let opts: Object = Object::new();
+    let _: Result<bool, JsValue> = Reflect::set(
+        opts.as_ref(),
+        &JsValue::from_str(WEB_OPT_COLOR_SPACE),
+        &JsValue::from_str(WEB_COLOR_SPACE_SRGB),
+    );
+    opts
+}
+
+/// Applies canonical RGBA8 WebGL2 pixel unpack state (`UNPACK_ALIGNMENT = 4`, no flip-Y, no premultiply, no colorspace conversion) and pins calibrated sRGB drawing/unpack color spaces.
 ///
 /// # Arguments
 ///
@@ -1506,6 +1527,17 @@ fn web_configure_gl2_unpack_state(gl: &WebGl2RenderingContext) {
     gl.pixel_storei(
         WebGl2RenderingContext::UNPACK_COLORSPACE_CONVERSION_WEBGL,
         WebGl2RenderingContext::NONE as i32,
+    );
+    let srgb_val: JsValue = JsValue::from_str(WEB_COLOR_SPACE_SRGB);
+    let _: Result<bool, JsValue> = Reflect::set(
+        gl.as_ref(),
+        &JsValue::from_str(WEB_GL_PROP_DRAWING_BUFFER_COLOR_SPACE),
+        &srgb_val,
+    );
+    let _: Result<bool, JsValue> = Reflect::set(
+        gl.as_ref(),
+        &JsValue::from_str(WEB_GL_PROP_UNPACK_COLOR_SPACE),
+        &srgb_val,
     );
 }
 
@@ -2283,9 +2315,12 @@ pub(crate) fn web_create_canvas(
             });
         }
     }
+    let opts_2d: Object = web_2d_context_options();
     let raw_ctx: Object = canvas
-        .get_context(WEB_CONTEXT_2D)
-        .map_err(|_: JsValue| PlatformError::SurfaceError(ERR_WEB_CONTEXT_2D_MISSING.to_string()))?
+        .get_context_with_context_options(WEB_CONTEXT_2D, opts_2d.as_ref())
+        .ok()
+        .flatten()
+        .or_else(|| canvas.get_context(WEB_CONTEXT_2D).ok().flatten())
         .ok_or_else(|| PlatformError::SurfaceError(ERR_WEB_CONTEXT_2D_MISSING.to_string()))?;
     let ctx2d: CanvasRenderingContext2d = raw_ctx
         .dyn_into::<CanvasRenderingContext2d>()
@@ -2451,12 +2486,12 @@ pub(crate) fn web_create_independent_standby_canvas(
             })
         }
         WebPresentationMode::Software => {
+            let opts_2d: Object = web_2d_context_options();
             let raw_ctx: Object = canvas
-                .get_context(WEB_CONTEXT_2D)
-                .map_err(|_: JsValue| {
-                    canvas.remove();
-                    PlatformError::SurfaceError(ERR_WEB_CONTEXT_2D_MISSING.to_string())
-                })?
+                .get_context_with_context_options(WEB_CONTEXT_2D, opts_2d.as_ref())
+                .ok()
+                .flatten()
+                .or_else(|| canvas.get_context(WEB_CONTEXT_2D).ok().flatten())
                 .ok_or_else(|| {
                     canvas.remove();
                     PlatformError::SurfaceError(ERR_WEB_CONTEXT_2D_MISSING.to_string())
@@ -2893,24 +2928,18 @@ fn web_init_gl2_scene_pipeline(gl: &WebGl2RenderingContext) -> Option<WebGl2Scen
     } else {
         0
     };
-    let (
-        scene_msaa_fbo,
-        scene_msaa_color_rbo,
-        scene_msaa_depth_rbo,
-        scene_msaa_samples,
-        scene_msaa_dims,
-    ): (
-        Option<WebGlFramebuffer>,
-        Option<WebGlRenderbuffer>,
-        Option<WebGlRenderbuffer>,
-        i32,
-        (u32, u32),
-    ) = if target_samples > 0
+    let mut scene_msaa_fbo: Option<WebGlFramebuffer> = None;
+    let mut scene_msaa_color_rbo: Option<WebGlRenderbuffer> = None;
+    let mut scene_msaa_depth_rbo: Option<WebGlRenderbuffer> = None;
+    let mut scene_msaa_samples: i32 = 0;
+    let mut scene_msaa_dims: (u32, u32) = (0, 0);
+    if target_samples > 0
         && let (Some(mfbo), Some(mcol), Some(mdep)) = (
             gl.create_framebuffer(),
             gl.create_renderbuffer(),
             gl.create_renderbuffer(),
-        ) {
+        )
+    {
         gl.bind_renderbuffer(WebGl2RenderingContext::RENDERBUFFER, Some(&mcol));
         gl.renderbuffer_storage_multisample(
             WebGl2RenderingContext::RENDERBUFFER,
@@ -2943,16 +2972,17 @@ fn web_init_gl2_scene_pipeline(gl: &WebGl2RenderingContext) -> Option<WebGl2Scen
         let status: u32 = gl.check_framebuffer_status(WebGl2RenderingContext::FRAMEBUFFER);
         gl.bind_framebuffer(WebGl2RenderingContext::FRAMEBUFFER, None);
         if status == WebGl2RenderingContext::FRAMEBUFFER_COMPLETE {
-            (Some(mfbo), Some(mcol), Some(mdep), target_samples, (64, 64))
+            scene_msaa_fbo = Some(mfbo);
+            scene_msaa_color_rbo = Some(mcol);
+            scene_msaa_depth_rbo = Some(mdep);
+            scene_msaa_samples = target_samples;
+            scene_msaa_dims = (64, 64);
         } else {
             gl.delete_framebuffer(Some(&mfbo));
             gl.delete_renderbuffer(Some(&mcol));
             gl.delete_renderbuffer(Some(&mdep));
-            (None, None, None, 0, (0, 0))
         }
-    } else {
-        (None, None, None, 0, (0, 0))
-    };
+    }
     let wake_tex: WebGlTexture = gl.create_texture()?;
     gl.bind_texture(WebGl2RenderingContext::TEXTURE_2D, Some(&wake_tex));
     gl.tex_parameteri(

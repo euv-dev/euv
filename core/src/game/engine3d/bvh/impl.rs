@@ -199,29 +199,24 @@ impl BvhGeomTri {
                 let e2x: core::arch::aarch64::float32x4_t = core::arch::aarch64::vdupq_n_f32(e2[0]);
                 let e2y: core::arch::aarch64::float32x4_t = core::arch::aarch64::vdupq_n_f32(e2[1]);
                 let e2z: core::arch::aarch64::float32x4_t = core::arch::aarch64::vdupq_n_f32(e2[2]);
-                let hx: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmsq_f32(
+                let hx: core::arch::aarch64::float32x4_t = core::arch::aarch64::vsubq_f32(
                     core::arch::aarch64::vmulq_f32(dy, e2z),
-                    dz,
-                    e2y,
+                    core::arch::aarch64::vmulq_f32(dz, e2y),
                 );
-                let hy: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmsq_f32(
+                let hy: core::arch::aarch64::float32x4_t = core::arch::aarch64::vsubq_f32(
                     core::arch::aarch64::vmulq_f32(dz, e2x),
-                    dx,
-                    e2z,
+                    core::arch::aarch64::vmulq_f32(dx, e2z),
                 );
-                let hz: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmsq_f32(
+                let hz: core::arch::aarch64::float32x4_t = core::arch::aarch64::vsubq_f32(
                     core::arch::aarch64::vmulq_f32(dx, e2y),
-                    dy,
-                    e2x,
+                    core::arch::aarch64::vmulq_f32(dy, e2x),
                 );
-                let det: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmaq_f32(
-                    core::arch::aarch64::vfmaq_f32(
-                        core::arch::aarch64::vmulq_f32(e1z, hz),
-                        e1y,
-                        hy,
+                let det: core::arch::aarch64::float32x4_t = core::arch::aarch64::vaddq_f32(
+                    core::arch::aarch64::vaddq_f32(
+                        core::arch::aarch64::vmulq_f32(e1x, hx),
+                        core::arch::aarch64::vmulq_f32(e1y, hy),
                     ),
-                    e1x,
-                    hx,
+                    core::arch::aarch64::vmulq_f32(e1z, hz),
                 );
                 let sign_bits: core::arch::aarch64::uint32x4_t = core::arch::aarch64::vandq_u32(
                     core::arch::aarch64::vreinterpretq_u32_f32(det),
@@ -234,49 +229,48 @@ impl BvhGeomTri {
                     core::arch::aarch64::vsubq_f32(oy, core::arch::aarch64::vdupq_n_f32(v0[1]));
                 let sz: core::arch::aarch64::float32x4_t =
                     core::arch::aarch64::vsubq_f32(oz, core::arch::aarch64::vdupq_n_f32(v0[2]));
-                let u_raw: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmaq_f32(
-                    core::arch::aarch64::vfmaq_f32(core::arch::aarch64::vmulq_f32(sz, hz), sy, hy),
-                    sx,
-                    hx,
+                let u_raw: core::arch::aarch64::float32x4_t = core::arch::aarch64::vaddq_f32(
+                    core::arch::aarch64::vaddq_f32(
+                        core::arch::aarch64::vmulq_f32(sx, hx),
+                        core::arch::aarch64::vmulq_f32(sy, hy),
+                    ),
+                    core::arch::aarch64::vmulq_f32(sz, hz),
                 );
                 let su: core::arch::aarch64::float32x4_t =
                     core::arch::aarch64::vreinterpretq_f32_u32(core::arch::aarch64::veorq_u32(
                         core::arch::aarch64::vreinterpretq_u32_f32(u_raw),
                         sign_bits,
                     ));
-                let qx: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmsq_f32(
+                let qx: core::arch::aarch64::float32x4_t = core::arch::aarch64::vsubq_f32(
                     core::arch::aarch64::vmulq_f32(sy, e1z),
-                    sz,
-                    e1y,
+                    core::arch::aarch64::vmulq_f32(sz, e1y),
                 );
-                let qy: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmsq_f32(
+                let qy: core::arch::aarch64::float32x4_t = core::arch::aarch64::vsubq_f32(
                     core::arch::aarch64::vmulq_f32(sz, e1x),
-                    sx,
-                    e1z,
+                    core::arch::aarch64::vmulq_f32(sx, e1z),
                 );
-                let qz: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmsq_f32(
+                let qz: core::arch::aarch64::float32x4_t = core::arch::aarch64::vsubq_f32(
                     core::arch::aarch64::vmulq_f32(sx, e1y),
-                    sy,
-                    e1x,
+                    core::arch::aarch64::vmulq_f32(sy, e1x),
                 );
-                let v_raw: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmaq_f32(
-                    core::arch::aarch64::vfmaq_f32(core::arch::aarch64::vmulq_f32(dz, qz), dy, qy),
-                    dx,
-                    qx,
+                let v_raw: core::arch::aarch64::float32x4_t = core::arch::aarch64::vaddq_f32(
+                    core::arch::aarch64::vaddq_f32(
+                        core::arch::aarch64::vmulq_f32(dx, qx),
+                        core::arch::aarch64::vmulq_f32(dy, qy),
+                    ),
+                    core::arch::aarch64::vmulq_f32(dz, qz),
                 );
                 let sv: core::arch::aarch64::float32x4_t =
                     core::arch::aarch64::vreinterpretq_f32_u32(core::arch::aarch64::veorq_u32(
                         core::arch::aarch64::vreinterpretq_u32_f32(v_raw),
                         sign_bits,
                     ));
-                let t_raw: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmaq_f32(
-                    core::arch::aarch64::vfmaq_f32(
-                        core::arch::aarch64::vmulq_f32(e2z, qz),
-                        e2y,
-                        qy,
+                let t_raw: core::arch::aarch64::float32x4_t = core::arch::aarch64::vaddq_f32(
+                    core::arch::aarch64::vaddq_f32(
+                        core::arch::aarch64::vmulq_f32(e2x, qx),
+                        core::arch::aarch64::vmulq_f32(e2y, qy),
                     ),
-                    e2x,
-                    qx,
+                    core::arch::aarch64::vmulq_f32(e2z, qz),
                 );
                 let node_style: core::arch::aarch64::float32x4_t =
                     core::arch::aarch64::vreinterpretq_f32_u32(core::arch::aarch64::veorq_u32(
@@ -666,20 +660,17 @@ impl BvhTri4 {
                     core::arch::aarch64::vld1q_f32(e2y.as_ptr());
                 let ve2z: core::arch::aarch64::float32x4_t =
                     core::arch::aarch64::vld1q_f32(e2z.as_ptr());
-                let hx: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmsq_f32(
+                let hx: core::arch::aarch64::float32x4_t = core::arch::aarch64::vsubq_f32(
                     core::arch::aarch64::vmulq_f32(dy, ve2z),
-                    dz,
-                    ve2y,
+                    core::arch::aarch64::vmulq_f32(dz, ve2y),
                 );
-                let hy: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmsq_f32(
+                let hy: core::arch::aarch64::float32x4_t = core::arch::aarch64::vsubq_f32(
                     core::arch::aarch64::vmulq_f32(dz, ve2x),
-                    dx,
-                    ve2z,
+                    core::arch::aarch64::vmulq_f32(dx, ve2z),
                 );
-                let hz: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmsq_f32(
+                let hz: core::arch::aarch64::float32x4_t = core::arch::aarch64::vsubq_f32(
                     core::arch::aarch64::vmulq_f32(dx, ve2y),
-                    dy,
-                    ve2x,
+                    core::arch::aarch64::vmulq_f32(dy, ve2x),
                 );
                 let ve1x: core::arch::aarch64::float32x4_t =
                     core::arch::aarch64::vld1q_f32(e1x.as_ptr());
@@ -687,14 +678,12 @@ impl BvhTri4 {
                     core::arch::aarch64::vld1q_f32(e1y.as_ptr());
                 let ve1z: core::arch::aarch64::float32x4_t =
                     core::arch::aarch64::vld1q_f32(e1z.as_ptr());
-                let det: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmaq_f32(
-                    core::arch::aarch64::vfmaq_f32(
-                        core::arch::aarch64::vmulq_f32(ve1z, hz),
-                        ve1y,
-                        hy,
+                let det: core::arch::aarch64::float32x4_t = core::arch::aarch64::vaddq_f32(
+                    core::arch::aarch64::vaddq_f32(
+                        core::arch::aarch64::vmulq_f32(ve1x, hx),
+                        core::arch::aarch64::vmulq_f32(ve1y, hy),
                     ),
-                    ve1x,
-                    hx,
+                    core::arch::aarch64::vmulq_f32(ve1z, hz),
                 );
                 let sign_bits: core::arch::aarch64::uint32x4_t = core::arch::aarch64::vandq_u32(
                     core::arch::aarch64::vreinterpretq_u32_f32(det),
@@ -713,49 +702,48 @@ impl BvhTri4 {
                     oz,
                     core::arch::aarch64::vld1q_f32(v0z.as_ptr()),
                 );
-                let u_raw: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmaq_f32(
-                    core::arch::aarch64::vfmaq_f32(core::arch::aarch64::vmulq_f32(sz, hz), sy, hy),
-                    sx,
-                    hx,
+                let u_raw: core::arch::aarch64::float32x4_t = core::arch::aarch64::vaddq_f32(
+                    core::arch::aarch64::vaddq_f32(
+                        core::arch::aarch64::vmulq_f32(sx, hx),
+                        core::arch::aarch64::vmulq_f32(sy, hy),
+                    ),
+                    core::arch::aarch64::vmulq_f32(sz, hz),
                 );
                 let su: core::arch::aarch64::float32x4_t =
                     core::arch::aarch64::vreinterpretq_f32_u32(core::arch::aarch64::veorq_u32(
                         core::arch::aarch64::vreinterpretq_u32_f32(u_raw),
                         sign_bits,
                     ));
-                let qx: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmsq_f32(
+                let qx: core::arch::aarch64::float32x4_t = core::arch::aarch64::vsubq_f32(
                     core::arch::aarch64::vmulq_f32(sy, ve1z),
-                    sz,
-                    ve1y,
+                    core::arch::aarch64::vmulq_f32(sz, ve1y),
                 );
-                let qy: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmsq_f32(
+                let qy: core::arch::aarch64::float32x4_t = core::arch::aarch64::vsubq_f32(
                     core::arch::aarch64::vmulq_f32(sz, ve1x),
-                    sx,
-                    ve1z,
+                    core::arch::aarch64::vmulq_f32(sx, ve1z),
                 );
-                let qz: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmsq_f32(
+                let qz: core::arch::aarch64::float32x4_t = core::arch::aarch64::vsubq_f32(
                     core::arch::aarch64::vmulq_f32(sx, ve1y),
-                    sy,
-                    ve1x,
+                    core::arch::aarch64::vmulq_f32(sy, ve1x),
                 );
-                let v_raw: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmaq_f32(
-                    core::arch::aarch64::vfmaq_f32(core::arch::aarch64::vmulq_f32(dz, qz), dy, qy),
-                    dx,
-                    qx,
+                let v_raw: core::arch::aarch64::float32x4_t = core::arch::aarch64::vaddq_f32(
+                    core::arch::aarch64::vaddq_f32(
+                        core::arch::aarch64::vmulq_f32(dx, qx),
+                        core::arch::aarch64::vmulq_f32(dy, qy),
+                    ),
+                    core::arch::aarch64::vmulq_f32(dz, qz),
                 );
                 let sv: core::arch::aarch64::float32x4_t =
                     core::arch::aarch64::vreinterpretq_f32_u32(core::arch::aarch64::veorq_u32(
                         core::arch::aarch64::vreinterpretq_u32_f32(v_raw),
                         sign_bits,
                     ));
-                let t_raw: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmaq_f32(
-                    core::arch::aarch64::vfmaq_f32(
-                        core::arch::aarch64::vmulq_f32(ve2z, qz),
-                        ve2y,
-                        qy,
+                let t_raw: core::arch::aarch64::float32x4_t = core::arch::aarch64::vaddq_f32(
+                    core::arch::aarch64::vaddq_f32(
+                        core::arch::aarch64::vmulq_f32(ve2x, qx),
+                        core::arch::aarch64::vmulq_f32(ve2y, qy),
                     ),
-                    ve2x,
-                    qx,
+                    core::arch::aarch64::vmulq_f32(ve2z, qz),
                 );
                 let node_style: core::arch::aarch64::float32x4_t =
                     core::arch::aarch64::vreinterpretq_f32_u32(core::arch::aarch64::veorq_u32(
@@ -1057,24 +1045,22 @@ impl BvhTri4 {
             let dy: f32 = dir[1];
             let dz: f32 = dir[2];
             for item_index in 0..4 {
-                let hx: f32 = dy.mul_add(e2z[item_index], -(dz * e2y[item_index]));
-                let hy: f32 = dz.mul_add(e2x[item_index], -(dx * e2z[item_index]));
-                let hz: f32 = dx.mul_add(e2y[item_index], -(dy * e2x[item_index]));
-                let det: f32 =
-                    e1x[item_index].mul_add(hx, e1y[item_index].mul_add(hy, e1z[item_index] * hz));
+                let hx: f32 = dy * e2z[item_index] - dz * e2y[item_index];
+                let hy: f32 = dz * e2x[item_index] - dx * e2z[item_index];
+                let hz: f32 = dx * e2y[item_index] - dy * e2x[item_index];
+                let det: f32 = (e1x[item_index] * hx + e1y[item_index] * hy) + e1z[item_index] * hz;
                 let sign: f32 = 1.0_f32.copysign(det);
                 let ad: f32 = det.abs();
                 let sx: f32 = ox - v0x[item_index];
                 let sy: f32 = oy - v0y[item_index];
                 let sz: f32 = oz - v0z[item_index];
-                let su: f32 = sx.mul_add(hx, sy.mul_add(hy, sz * hz)) * sign;
-                let qx: f32 = sy.mul_add(e1z[item_index], -(sz * e1y[item_index]));
-                let qy: f32 = sz.mul_add(e1x[item_index], -(sx * e1z[item_index]));
-                let qz: f32 = sx.mul_add(e1y[item_index], -(sy * e1x[item_index]));
-                let sv: f32 = dx.mul_add(qx, dy.mul_add(qy, dz * qz)) * sign;
-                let node_style_primary: f32 = e2x[item_index]
-                    .mul_add(qx, e2y[item_index].mul_add(qy, e2z[item_index] * qz))
-                    * sign;
+                let su: f32 = ((sx * hx + sy * hy) + sz * hz) * sign;
+                let qx: f32 = sy * e1z[item_index] - sz * e1y[item_index];
+                let qy: f32 = sz * e1x[item_index] - sx * e1z[item_index];
+                let qz: f32 = sx * e1y[item_index] - sy * e1x[item_index];
+                let sv: f32 = ((dx * qx + dy * qy) + dz * qz) * sign;
+                let node_style_primary: f32 =
+                    ((e2x[item_index] * qx + e2y[item_index] * qy) + e2z[item_index] * qz) * sign;
                 let uv_ok: bool = su >= 0.0 && sv >= 0.0 && (su + sv) <= ad;
                 let t_ok: bool = node_style_primary > t_min * ad && node_style_primary < t_max * ad;
                 if ad > 1e-6 && uv_ok && t_ok {
@@ -1138,20 +1124,17 @@ impl BvhTri4 {
                     core::arch::aarch64::vld1q_f32(e2y.as_ptr());
                 let ve2z: core::arch::aarch64::float32x4_t =
                     core::arch::aarch64::vld1q_f32(e2z.as_ptr());
-                let hx: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmsq_f32(
+                let hx: core::arch::aarch64::float32x4_t = core::arch::aarch64::vsubq_f32(
                     core::arch::aarch64::vmulq_f32(dy, ve2z),
-                    dz,
-                    ve2y,
+                    core::arch::aarch64::vmulq_f32(dz, ve2y),
                 );
-                let hy: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmsq_f32(
+                let hy: core::arch::aarch64::float32x4_t = core::arch::aarch64::vsubq_f32(
                     core::arch::aarch64::vmulq_f32(dz, ve2x),
-                    dx,
-                    ve2z,
+                    core::arch::aarch64::vmulq_f32(dx, ve2z),
                 );
-                let hz: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmsq_f32(
+                let hz: core::arch::aarch64::float32x4_t = core::arch::aarch64::vsubq_f32(
                     core::arch::aarch64::vmulq_f32(dx, ve2y),
-                    dy,
-                    ve2x,
+                    core::arch::aarch64::vmulq_f32(dy, ve2x),
                 );
                 let ve1x: core::arch::aarch64::float32x4_t =
                     core::arch::aarch64::vld1q_f32(e1x.as_ptr());
@@ -1159,14 +1142,12 @@ impl BvhTri4 {
                     core::arch::aarch64::vld1q_f32(e1y.as_ptr());
                 let ve1z: core::arch::aarch64::float32x4_t =
                     core::arch::aarch64::vld1q_f32(e1z.as_ptr());
-                let det: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmaq_f32(
-                    core::arch::aarch64::vfmaq_f32(
-                        core::arch::aarch64::vmulq_f32(ve1z, hz),
-                        ve1y,
-                        hy,
+                let det: core::arch::aarch64::float32x4_t = core::arch::aarch64::vaddq_f32(
+                    core::arch::aarch64::vaddq_f32(
+                        core::arch::aarch64::vmulq_f32(ve1x, hx),
+                        core::arch::aarch64::vmulq_f32(ve1y, hy),
                     ),
-                    ve1x,
-                    hx,
+                    core::arch::aarch64::vmulq_f32(ve1z, hz),
                 );
                 let sign_bits: core::arch::aarch64::uint32x4_t = core::arch::aarch64::vandq_u32(
                     core::arch::aarch64::vreinterpretq_u32_f32(det),
@@ -1185,49 +1166,48 @@ impl BvhTri4 {
                     oz,
                     core::arch::aarch64::vld1q_f32(v0z.as_ptr()),
                 );
-                let u_raw: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmaq_f32(
-                    core::arch::aarch64::vfmaq_f32(core::arch::aarch64::vmulq_f32(sz, hz), sy, hy),
-                    sx,
-                    hx,
+                let u_raw: core::arch::aarch64::float32x4_t = core::arch::aarch64::vaddq_f32(
+                    core::arch::aarch64::vaddq_f32(
+                        core::arch::aarch64::vmulq_f32(sx, hx),
+                        core::arch::aarch64::vmulq_f32(sy, hy),
+                    ),
+                    core::arch::aarch64::vmulq_f32(sz, hz),
                 );
                 let su: core::arch::aarch64::float32x4_t =
                     core::arch::aarch64::vreinterpretq_f32_u32(core::arch::aarch64::veorq_u32(
                         core::arch::aarch64::vreinterpretq_u32_f32(u_raw),
                         sign_bits,
                     ));
-                let qx: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmsq_f32(
+                let qx: core::arch::aarch64::float32x4_t = core::arch::aarch64::vsubq_f32(
                     core::arch::aarch64::vmulq_f32(sy, ve1z),
-                    sz,
-                    ve1y,
+                    core::arch::aarch64::vmulq_f32(sz, ve1y),
                 );
-                let qy: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmsq_f32(
+                let qy: core::arch::aarch64::float32x4_t = core::arch::aarch64::vsubq_f32(
                     core::arch::aarch64::vmulq_f32(sz, ve1x),
-                    sx,
-                    ve1z,
+                    core::arch::aarch64::vmulq_f32(sx, ve1z),
                 );
-                let qz: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmsq_f32(
+                let qz: core::arch::aarch64::float32x4_t = core::arch::aarch64::vsubq_f32(
                     core::arch::aarch64::vmulq_f32(sx, ve1y),
-                    sy,
-                    ve1x,
+                    core::arch::aarch64::vmulq_f32(sy, ve1x),
                 );
-                let v_raw: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmaq_f32(
-                    core::arch::aarch64::vfmaq_f32(core::arch::aarch64::vmulq_f32(dz, qz), dy, qy),
-                    dx,
-                    qx,
+                let v_raw: core::arch::aarch64::float32x4_t = core::arch::aarch64::vaddq_f32(
+                    core::arch::aarch64::vaddq_f32(
+                        core::arch::aarch64::vmulq_f32(dx, qx),
+                        core::arch::aarch64::vmulq_f32(dy, qy),
+                    ),
+                    core::arch::aarch64::vmulq_f32(dz, qz),
                 );
                 let sv: core::arch::aarch64::float32x4_t =
                     core::arch::aarch64::vreinterpretq_f32_u32(core::arch::aarch64::veorq_u32(
                         core::arch::aarch64::vreinterpretq_u32_f32(v_raw),
                         sign_bits,
                     ));
-                let t_raw: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmaq_f32(
-                    core::arch::aarch64::vfmaq_f32(
-                        core::arch::aarch64::vmulq_f32(ve2z, qz),
-                        ve2y,
-                        qy,
+                let t_raw: core::arch::aarch64::float32x4_t = core::arch::aarch64::vaddq_f32(
+                    core::arch::aarch64::vaddq_f32(
+                        core::arch::aarch64::vmulq_f32(ve2x, qx),
+                        core::arch::aarch64::vmulq_f32(ve2y, qy),
                     ),
-                    ve2x,
-                    qx,
+                    core::arch::aarch64::vmulq_f32(ve2z, qz),
                 );
                 let node_style: core::arch::aarch64::float32x4_t =
                     core::arch::aarch64::vreinterpretq_f32_u32(core::arch::aarch64::veorq_u32(
@@ -1566,23 +1546,23 @@ impl BvhTri4 {
             let mut st_arr: [f32; 4] = [0.0; 4];
             let mut hits: [bool; 4] = [false; 4];
             for cursor_index in 0..4 {
-                let hx: f32 = dy.mul_add(e2z[cursor_index], -(dz * e2y[cursor_index]));
-                let hy: f32 = dz.mul_add(e2x[cursor_index], -(dx * e2z[cursor_index]));
-                let hz: f32 = dx.mul_add(e2y[cursor_index], -(dy * e2x[cursor_index]));
-                let det: f32 = e1x[cursor_index]
-                    .mul_add(hx, e1y[cursor_index].mul_add(hy, e1z[cursor_index] * hz));
+                let hx: f32 = dy * e2z[cursor_index] - dz * e2y[cursor_index];
+                let hy: f32 = dz * e2x[cursor_index] - dx * e2z[cursor_index];
+                let hz: f32 = dx * e2y[cursor_index] - dy * e2x[cursor_index];
+                let det: f32 =
+                    (e1x[cursor_index] * hx + e1y[cursor_index] * hy) + e1z[cursor_index] * hz;
                 let sign: f32 = 1.0_f32.copysign(det);
                 let ad: f32 = det.abs();
                 let sx: f32 = ox - v0x[cursor_index];
                 let sy: f32 = oy - v0y[cursor_index];
                 let sz: f32 = oz - v0z[cursor_index];
-                let su: f32 = sx.mul_add(hx, sy.mul_add(hy, sz * hz)) * sign;
-                let qx: f32 = sy.mul_add(e1z[cursor_index], -(sz * e1y[cursor_index]));
-                let qy: f32 = sz.mul_add(e1x[cursor_index], -(sx * e1z[cursor_index]));
-                let qz: f32 = sx.mul_add(e1y[cursor_index], -(sy * e1x[cursor_index]));
-                let sv: f32 = dx.mul_add(qx, dy.mul_add(qy, dz * qz)) * sign;
-                let node_style_primary: f32 = e2x[cursor_index]
-                    .mul_add(qx, e2y[cursor_index].mul_add(qy, e2z[cursor_index] * qz))
+                let su: f32 = ((sx * hx + sy * hy) + sz * hz) * sign;
+                let qx: f32 = sy * e1z[cursor_index] - sz * e1y[cursor_index];
+                let qy: f32 = sz * e1x[cursor_index] - sx * e1z[cursor_index];
+                let qz: f32 = sx * e1y[cursor_index] - sy * e1x[cursor_index];
+                let sv: f32 = ((dx * qx + dy * qy) + dz * qz) * sign;
+                let node_style_primary: f32 = ((e2x[cursor_index] * qx + e2y[cursor_index] * qy)
+                    + e2z[cursor_index] * qz)
                     * sign;
                 ad_arr[cursor_index] = ad;
                 st_arr[cursor_index] = node_style_primary;
@@ -1646,16 +1626,16 @@ impl BvhFlatNode {
         t_min: f32,
         t_max: f32,
     ) -> f32 {
-        let tx1: f32 = min[0].mul_add(inv[0], neg_orig_inv[0]);
-        let tx2: f32 = max[0].mul_add(inv[0], neg_orig_inv[0]);
+        let tx1: f32 = min[0] * inv[0] + neg_orig_inv[0];
+        let tx2: f32 = max[0] * inv[0] + neg_orig_inv[0];
         let mut tmin: f32 = t_min.max(tx1.min(tx2));
         let mut tmax: f32 = t_max.min(tx1.max(tx2));
-        let ty1: f32 = min[1].mul_add(inv[1], neg_orig_inv[1]);
-        let ty2: f32 = max[1].mul_add(inv[1], neg_orig_inv[1]);
+        let ty1: f32 = min[1] * inv[1] + neg_orig_inv[1];
+        let ty2: f32 = max[1] * inv[1] + neg_orig_inv[1];
         tmin = tmin.max(ty1.min(ty2));
         tmax = tmax.min(ty1.max(ty2));
-        let tz1: f32 = min[2].mul_add(inv[2], neg_orig_inv[2]);
-        let tz2: f32 = max[2].mul_add(inv[2], neg_orig_inv[2]);
+        let tz1: f32 = min[2] * inv[2] + neg_orig_inv[2];
+        let tz2: f32 = max[2] * inv[2] + neg_orig_inv[2];
         tmin = tmin.max(tz1.min(tz2));
         tmax = tmax.min(tz1.max(tz2));
         if tmax >= tmin && tmax >= 0.0 {
@@ -1737,15 +1717,19 @@ impl Bvh4Node {
                     core::arch::aarch64::vdupq_n_f32(neg_orig_inv[1]);
                 let nz: core::arch::aarch64::float32x4_t =
                     core::arch::aarch64::vdupq_n_f32(neg_orig_inv[2]);
-                let tx1: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmaq_f32(
+                let tx1: core::arch::aarch64::float32x4_t = core::arch::aarch64::vaddq_f32(
+                    core::arch::aarch64::vmulq_f32(
+                        core::arch::aarch64::vld1q_f32(min_x.as_ptr()),
+                        ix,
+                    ),
                     nx,
-                    core::arch::aarch64::vld1q_f32(min_x.as_ptr()),
-                    ix,
                 );
-                let tx2: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmaq_f32(
+                let tx2: core::arch::aarch64::float32x4_t = core::arch::aarch64::vaddq_f32(
+                    core::arch::aarch64::vmulq_f32(
+                        core::arch::aarch64::vld1q_f32(max_x.as_ptr()),
+                        ix,
+                    ),
                     nx,
-                    core::arch::aarch64::vld1q_f32(max_x.as_ptr()),
-                    ix,
                 );
                 let mut vmin: core::arch::aarch64::float32x4_t = core::arch::aarch64::vmaxq_f32(
                     core::arch::aarch64::vdupq_n_f32(t_min),
@@ -1755,29 +1739,37 @@ impl Bvh4Node {
                     core::arch::aarch64::vdupq_n_f32(t_max),
                     core::arch::aarch64::vmaxq_f32(tx1, tx2),
                 );
-                let ty1: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmaq_f32(
+                let ty1: core::arch::aarch64::float32x4_t = core::arch::aarch64::vaddq_f32(
+                    core::arch::aarch64::vmulq_f32(
+                        core::arch::aarch64::vld1q_f32(min_y.as_ptr()),
+                        iy,
+                    ),
                     ny,
-                    core::arch::aarch64::vld1q_f32(min_y.as_ptr()),
-                    iy,
                 );
-                let ty2: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmaq_f32(
+                let ty2: core::arch::aarch64::float32x4_t = core::arch::aarch64::vaddq_f32(
+                    core::arch::aarch64::vmulq_f32(
+                        core::arch::aarch64::vld1q_f32(max_y.as_ptr()),
+                        iy,
+                    ),
                     ny,
-                    core::arch::aarch64::vld1q_f32(max_y.as_ptr()),
-                    iy,
                 );
                 vmin =
                     core::arch::aarch64::vmaxq_f32(vmin, core::arch::aarch64::vminq_f32(ty1, ty2));
                 vmax =
                     core::arch::aarch64::vminq_f32(vmax, core::arch::aarch64::vmaxq_f32(ty1, ty2));
-                let tz1: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmaq_f32(
+                let tz1: core::arch::aarch64::float32x4_t = core::arch::aarch64::vaddq_f32(
+                    core::arch::aarch64::vmulq_f32(
+                        core::arch::aarch64::vld1q_f32(min_z.as_ptr()),
+                        iz,
+                    ),
                     nz,
-                    core::arch::aarch64::vld1q_f32(min_z.as_ptr()),
-                    iz,
                 );
-                let tz2: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmaq_f32(
+                let tz2: core::arch::aarch64::float32x4_t = core::arch::aarch64::vaddq_f32(
+                    core::arch::aarch64::vmulq_f32(
+                        core::arch::aarch64::vld1q_f32(max_z.as_ptr()),
+                        iz,
+                    ),
                     nz,
-                    core::arch::aarch64::vld1q_f32(max_z.as_ptr()),
-                    iz,
                 );
                 vmin =
                     core::arch::aarch64::vmaxq_f32(vmin, core::arch::aarch64::vminq_f32(tz1, tz2));
@@ -2029,10 +2021,14 @@ impl Bvh4Node {
                     core::arch::aarch64::vld1q_f32(neg_oi[1].as_ptr());
                 let nz: core::arch::aarch64::float32x4_t =
                     core::arch::aarch64::vld1q_f32(neg_oi[2].as_ptr());
-                let tx1: core::arch::aarch64::float32x4_t =
-                    core::arch::aarch64::vfmaq_f32(nx, core::arch::aarch64::vdupq_n_f32(bx0), ix);
-                let tx2: core::arch::aarch64::float32x4_t =
-                    core::arch::aarch64::vfmaq_f32(nx, core::arch::aarch64::vdupq_n_f32(bx1), ix);
+                let tx1: core::arch::aarch64::float32x4_t = core::arch::aarch64::vaddq_f32(
+                    core::arch::aarch64::vmulq_f32(core::arch::aarch64::vdupq_n_f32(bx0), ix),
+                    nx,
+                );
+                let tx2: core::arch::aarch64::float32x4_t = core::arch::aarch64::vaddq_f32(
+                    core::arch::aarch64::vmulq_f32(core::arch::aarch64::vdupq_n_f32(bx1), ix),
+                    nx,
+                );
                 let mut vmin: core::arch::aarch64::float32x4_t = core::arch::aarch64::vmaxq_f32(
                     core::arch::aarch64::vdupq_n_f32(t_min),
                     core::arch::aarch64::vminq_f32(tx1, tx2),
@@ -2041,18 +2037,26 @@ impl Bvh4Node {
                     core::arch::aarch64::vld1q_f32(t_max_4.as_ptr()),
                     core::arch::aarch64::vmaxq_f32(tx1, tx2),
                 );
-                let ty1: core::arch::aarch64::float32x4_t =
-                    core::arch::aarch64::vfmaq_f32(ny, core::arch::aarch64::vdupq_n_f32(by0), iy);
-                let ty2: core::arch::aarch64::float32x4_t =
-                    core::arch::aarch64::vfmaq_f32(ny, core::arch::aarch64::vdupq_n_f32(by1), iy);
+                let ty1: core::arch::aarch64::float32x4_t = core::arch::aarch64::vaddq_f32(
+                    core::arch::aarch64::vmulq_f32(core::arch::aarch64::vdupq_n_f32(by0), iy),
+                    ny,
+                );
+                let ty2: core::arch::aarch64::float32x4_t = core::arch::aarch64::vaddq_f32(
+                    core::arch::aarch64::vmulq_f32(core::arch::aarch64::vdupq_n_f32(by1), iy),
+                    ny,
+                );
                 vmin =
                     core::arch::aarch64::vmaxq_f32(vmin, core::arch::aarch64::vminq_f32(ty1, ty2));
                 vmax =
                     core::arch::aarch64::vminq_f32(vmax, core::arch::aarch64::vmaxq_f32(ty1, ty2));
-                let tz1: core::arch::aarch64::float32x4_t =
-                    core::arch::aarch64::vfmaq_f32(nz, core::arch::aarch64::vdupq_n_f32(bz0), iz);
-                let tz2: core::arch::aarch64::float32x4_t =
-                    core::arch::aarch64::vfmaq_f32(nz, core::arch::aarch64::vdupq_n_f32(bz1), iz);
+                let tz1: core::arch::aarch64::float32x4_t = core::arch::aarch64::vaddq_f32(
+                    core::arch::aarch64::vmulq_f32(core::arch::aarch64::vdupq_n_f32(bz0), iz),
+                    nz,
+                );
+                let tz2: core::arch::aarch64::float32x4_t = core::arch::aarch64::vaddq_f32(
+                    core::arch::aarch64::vmulq_f32(core::arch::aarch64::vdupq_n_f32(bz1), iz),
+                    nz,
+                );
                 vmin =
                     core::arch::aarch64::vmaxq_f32(vmin, core::arch::aarch64::vminq_f32(tz1, tz2));
                 vmax =
@@ -2314,10 +2318,14 @@ impl Bvh4Node {
                     core::arch::aarch64::vld1q_f32(neg_oi[1].as_ptr());
                 let nz: core::arch::aarch64::float32x4_t =
                     core::arch::aarch64::vld1q_f32(neg_oi[2].as_ptr());
-                let tx1: core::arch::aarch64::float32x4_t =
-                    core::arch::aarch64::vfmaq_f32(nx, core::arch::aarch64::vdupq_n_f32(bx0), ix);
-                let tx2: core::arch::aarch64::float32x4_t =
-                    core::arch::aarch64::vfmaq_f32(nx, core::arch::aarch64::vdupq_n_f32(bx1), ix);
+                let tx1: core::arch::aarch64::float32x4_t = core::arch::aarch64::vaddq_f32(
+                    core::arch::aarch64::vmulq_f32(core::arch::aarch64::vdupq_n_f32(bx0), ix),
+                    nx,
+                );
+                let tx2: core::arch::aarch64::float32x4_t = core::arch::aarch64::vaddq_f32(
+                    core::arch::aarch64::vmulq_f32(core::arch::aarch64::vdupq_n_f32(bx1), ix),
+                    nx,
+                );
                 let mut vmin: core::arch::aarch64::float32x4_t = core::arch::aarch64::vmaxq_f32(
                     core::arch::aarch64::vdupq_n_f32(t_min),
                     core::arch::aarch64::vminq_f32(tx1, tx2),
@@ -2326,18 +2334,26 @@ impl Bvh4Node {
                     core::arch::aarch64::vld1q_f32(t_max_4.as_ptr()),
                     core::arch::aarch64::vmaxq_f32(tx1, tx2),
                 );
-                let ty1: core::arch::aarch64::float32x4_t =
-                    core::arch::aarch64::vfmaq_f32(ny, core::arch::aarch64::vdupq_n_f32(by0), iy);
-                let ty2: core::arch::aarch64::float32x4_t =
-                    core::arch::aarch64::vfmaq_f32(ny, core::arch::aarch64::vdupq_n_f32(by1), iy);
+                let ty1: core::arch::aarch64::float32x4_t = core::arch::aarch64::vaddq_f32(
+                    core::arch::aarch64::vmulq_f32(core::arch::aarch64::vdupq_n_f32(by0), iy),
+                    ny,
+                );
+                let ty2: core::arch::aarch64::float32x4_t = core::arch::aarch64::vaddq_f32(
+                    core::arch::aarch64::vmulq_f32(core::arch::aarch64::vdupq_n_f32(by1), iy),
+                    ny,
+                );
                 vmin =
                     core::arch::aarch64::vmaxq_f32(vmin, core::arch::aarch64::vminq_f32(ty1, ty2));
                 vmax =
                     core::arch::aarch64::vminq_f32(vmax, core::arch::aarch64::vmaxq_f32(ty1, ty2));
-                let tz1: core::arch::aarch64::float32x4_t =
-                    core::arch::aarch64::vfmaq_f32(nz, core::arch::aarch64::vdupq_n_f32(bz0), iz);
-                let tz2: core::arch::aarch64::float32x4_t =
-                    core::arch::aarch64::vfmaq_f32(nz, core::arch::aarch64::vdupq_n_f32(bz1), iz);
+                let tz1: core::arch::aarch64::float32x4_t = core::arch::aarch64::vaddq_f32(
+                    core::arch::aarch64::vmulq_f32(core::arch::aarch64::vdupq_n_f32(bz0), iz),
+                    nz,
+                );
+                let tz2: core::arch::aarch64::float32x4_t = core::arch::aarch64::vaddq_f32(
+                    core::arch::aarch64::vmulq_f32(core::arch::aarch64::vdupq_n_f32(bz1), iz),
+                    nz,
+                );
                 vmin =
                     core::arch::aarch64::vmaxq_f32(vmin, core::arch::aarch64::vminq_f32(tz1, tz2));
                 vmax =
@@ -2572,7 +2588,7 @@ impl Bvh8Node {
                 return false;
             }
             let leaf1: core::arch::x86_64::CpuidResult = core::arch::x86_64::__cpuid(1);
-            let req_ecx: u32 = (1_u32 << 27) | (1_u32 << 28) | (1_u32 << 12);
+            let req_ecx: u32 = (1_u32 << 27) | (1_u32 << 28);
             if (leaf1.ecx & req_ecx) != req_ecx {
                 return false;
             }
@@ -2621,7 +2637,7 @@ impl Bvh8Node {
     /// # Returns
     ///
     /// - `([f32; 8], u32)` - Entry distances for all 8 children and an 8-bit hit mask masked by `valid_count`.
-    #[target_feature(enable = "avx2", enable = "fma")]
+    #[target_feature(enable = "avx2")]
     #[must_use]
     pub(crate) unsafe fn intersect_8_avx2(
         &self,
@@ -2643,7 +2659,7 @@ impl Bvh8Node {
         let valid_mask: u32 = (1_u32 << (*valid_count as u32)) - 1;
         let mut t_out: [f32; 8] = [f32::INFINITY; 8];
         // SAFETY: `Bvh8Node` is `#[repr(C, align(64))]` so every 8-lane array is 32-byte aligned,
-        // and caller guarantees AVX2 + FMA support via `#[target_feature]`.
+        // and caller guarantees AVX2 support via `#[target_feature]`.
         let mask: u32 = unsafe {
             let ix: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_set1_ps(inv[0]);
             let iy: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_set1_ps(inv[1]);
@@ -2654,14 +2670,18 @@ impl Bvh8Node {
                 core::arch::x86_64::_mm256_set1_ps(neg_orig_inv[1]);
             let nz: core::arch::x86_64::__m256 =
                 core::arch::x86_64::_mm256_set1_ps(neg_orig_inv[2]);
-            let tx1: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_fmadd_ps(
-                core::arch::x86_64::_mm256_load_ps(min_x.as_ptr()),
-                ix,
+            let tx1: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_add_ps(
+                core::arch::x86_64::_mm256_mul_ps(
+                    core::arch::x86_64::_mm256_load_ps(min_x.as_ptr()),
+                    ix,
+                ),
                 nx,
             );
-            let tx2: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_fmadd_ps(
-                core::arch::x86_64::_mm256_load_ps(max_x.as_ptr()),
-                ix,
+            let tx2: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_add_ps(
+                core::arch::x86_64::_mm256_mul_ps(
+                    core::arch::x86_64::_mm256_load_ps(max_x.as_ptr()),
+                    ix,
+                ),
                 nx,
             );
             let mut vmin: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_max_ps(
@@ -2672,14 +2692,18 @@ impl Bvh8Node {
                 core::arch::x86_64::_mm256_set1_ps(t_max),
                 core::arch::x86_64::_mm256_max_ps(tx1, tx2),
             );
-            let ty1: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_fmadd_ps(
-                core::arch::x86_64::_mm256_load_ps(min_y.as_ptr()),
-                iy,
+            let ty1: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_add_ps(
+                core::arch::x86_64::_mm256_mul_ps(
+                    core::arch::x86_64::_mm256_load_ps(min_y.as_ptr()),
+                    iy,
+                ),
                 ny,
             );
-            let ty2: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_fmadd_ps(
-                core::arch::x86_64::_mm256_load_ps(max_y.as_ptr()),
-                iy,
+            let ty2: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_add_ps(
+                core::arch::x86_64::_mm256_mul_ps(
+                    core::arch::x86_64::_mm256_load_ps(max_y.as_ptr()),
+                    iy,
+                ),
                 ny,
             );
             vmin = core::arch::x86_64::_mm256_max_ps(
@@ -2690,14 +2714,18 @@ impl Bvh8Node {
                 vmax,
                 core::arch::x86_64::_mm256_max_ps(ty1, ty2),
             );
-            let tz1: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_fmadd_ps(
-                core::arch::x86_64::_mm256_load_ps(min_z.as_ptr()),
-                iz,
+            let tz1: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_add_ps(
+                core::arch::x86_64::_mm256_mul_ps(
+                    core::arch::x86_64::_mm256_load_ps(min_z.as_ptr()),
+                    iz,
+                ),
                 nz,
             );
-            let tz2: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_fmadd_ps(
-                core::arch::x86_64::_mm256_load_ps(max_z.as_ptr()),
-                iz,
+            let tz2: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_add_ps(
+                core::arch::x86_64::_mm256_mul_ps(
+                    core::arch::x86_64::_mm256_load_ps(max_z.as_ptr()),
+                    iz,
+                ),
                 nz,
             );
             vmin = core::arch::x86_64::_mm256_max_ps(
@@ -3885,7 +3913,7 @@ impl Bvh3D {
     ///
     /// - `bool` - `true` when occluded.
     #[cfg(target_arch = "x86_64")]
-    #[target_feature(enable = "avx2", enable = "fma")]
+    #[target_feature(enable = "avx2")]
     #[must_use]
     unsafe fn trace_any_shadow_bvh8_avx2(
         &self,
@@ -4595,7 +4623,7 @@ impl Bvh3D {
     ///
     /// - `Option<(f32, usize)>` - Closest hit distance and triangle index.
     #[cfg(target_arch = "x86_64")]
-    #[target_feature(enable = "avx2", enable = "fma")]
+    #[target_feature(enable = "avx2")]
     #[must_use]
     unsafe fn trace_closest_bvh8_avx2(
         &self,
@@ -4729,5 +4757,725 @@ impl Bvh3D {
             normal: tri.get_normal(),
             material: tri.get_material(),
         })
+    }
+}
+
+/// Construction helpers for `ObjectBvh4Node`.
+impl ObjectBvh4Node {
+    /// Creates an empty placeholder `ObjectBvh4Node` with no visible lanes.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Empty 4-wide object BVH node.
+    #[must_use]
+    pub(crate) const fn empty() -> Self {
+        Self {
+            min_x: [f32::INFINITY; 4],
+            min_y: [f32::INFINITY; 4],
+            min_z: [f32::INFINITY; 4],
+            max_x: [f32::NEG_INFINITY; 4],
+            max_y: [f32::NEG_INFINITY; 4],
+            max_z: [f32::NEG_INFINITY; 4],
+            child_or_start: [0; 4],
+            culled_meshlets: [0; 4],
+            leaf_count: [0; 4],
+            valid_count: 0,
+            visible_lane_mask: 0,
+            finite_lane_mask: 0,
+        }
+    }
+}
+
+/// Build, O(N) live refit, and bit-exact hierarchical frustum culling kernels for `ObjectBvh4`.
+impl ObjectBvh4 {
+    /// Creates an empty `ObjectBvh4` suitable for `const` thread-local scratch initialization.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Empty `ObjectBvh4` with zero allocated capacity.
+    #[must_use]
+    pub(crate) const fn new_const() -> Self {
+        Self {
+            nodes: Vec::new(),
+            leaf_objects: Vec::new(),
+            object_count: 0,
+            build_centroids: Vec::new(),
+            build_queue: Vec::new(),
+        }
+    }
+
+    /// Partitions `leaf_objects[start..end]` into two halves along the longest centroid axis using median selection.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut [u32]` - Mutable object-index permutation slice.
+    /// - `&[[f32; 3]]` - Precomputed per-object centroids indexed by object id.
+    /// - `usize` - Inclusive range start.
+    /// - `usize` - Exclusive range end.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Split midpoint index strictly inside `(start, end)`.
+    #[must_use]
+    fn split_range_median(
+        leaf_objects: &mut [u32],
+        centroids: &[[f32; 3]],
+        start: usize,
+        end: usize,
+    ) -> usize {
+        let mut cmin: [f32; 3] = [f32::INFINITY; 3];
+        let mut cmax: [f32; 3] = [f32::NEG_INFINITY; 3];
+        for &obj_id in leaf_objects[start..end].iter() {
+            let c: [f32; 3] = centroids[obj_id as usize];
+            cmin[0] = cmin[0].min(c[0]);
+            cmin[1] = cmin[1].min(c[1]);
+            cmin[2] = cmin[2].min(c[2]);
+            cmax[0] = cmax[0].max(c[0]);
+            cmax[1] = cmax[1].max(c[1]);
+            cmax[2] = cmax[2].max(c[2]);
+        }
+        let ex: f32 = cmax[0] - cmin[0];
+        let ey: f32 = cmax[1] - cmin[1];
+        let ez: f32 = cmax[2] - cmin[2];
+        let axis: usize = if ex >= ey && ex >= ez {
+            0
+        } else if ey >= ez {
+            1
+        } else {
+            2
+        };
+        let count: usize = end - start;
+        let half: usize = count / 2;
+        let slice: &mut [u32] = &mut leaf_objects[start..end];
+        let _: (&mut [u32], &mut u32, &mut [u32]) =
+            slice.select_nth_unstable_by(half, |lhs: &u32, rhs: &u32| {
+                let lv: f32 = centroids[*lhs as usize][axis];
+                let rv: f32 = centroids[*rhs as usize][axis];
+                lv.total_cmp(&rv).then_with(|| lhs.cmp(rhs))
+            });
+        start + half
+    }
+
+    /// Rebuilds topology when `object_count` changes and performs a zero-allocation O(N) bottom-up live refit from `bounds_and_weight`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Object BVH4 to synchronize.
+    /// - `usize` - Total number of scene objects in `World3D::objects`.
+    /// - `F` - Callback returning `(world_bounds, is_visible, rejected_meshlets)` for each `obj_idx`.
+    pub(crate) fn sync_from_bounds<F>(&mut self, object_count: usize, bounds_and_weight: F)
+    where
+        F: Fn(usize) -> (AxisAlignedBox3D, bool, u32),
+    {
+        if object_count < OBJECT_BVH4_MIN_OBJECTS {
+            return;
+        }
+        let Self {
+            nodes,
+            leaf_objects,
+            object_count: cached_count,
+            build_centroids,
+            build_queue,
+        } = self;
+        if *cached_count != object_count || nodes.is_empty() {
+            leaf_objects.clear();
+            if leaf_objects.capacity() < object_count {
+                leaf_objects.reserve(object_count - leaf_objects.len());
+            }
+            build_centroids.clear();
+            if build_centroids.capacity() < object_count {
+                build_centroids.reserve(object_count - build_centroids.len());
+            }
+            for obj_idx in 0..object_count {
+                leaf_objects.push(obj_idx as u32);
+                let (wb, _, _): (AxisAlignedBox3D, bool, u32) = bounds_and_weight(obj_idx);
+                let ctr: Vec3 = wb.center();
+                let cx: f32 = if ctr.get_x().is_finite() {
+                    ctr.get_x()
+                } else {
+                    0.0
+                };
+                let cy: f32 = if ctr.get_y().is_finite() {
+                    ctr.get_y()
+                } else {
+                    0.0
+                };
+                let cz: f32 = if ctr.get_z().is_finite() {
+                    ctr.get_z()
+                } else {
+                    0.0
+                };
+                build_centroids.push([cx, cy, cz]);
+            }
+            nodes.clear();
+            build_queue.clear();
+            nodes.push(ObjectBvh4Node::empty());
+            build_queue.push((0, 0, object_count));
+            let mut q_head: usize = 0;
+            while q_head < build_queue.len() {
+                let (node_idx, start, end): (usize, usize, usize) = build_queue[q_head];
+                q_head += 1;
+                let total: usize = end - start;
+                let mut child_ranges: [(usize, usize); 4] = [(0, 0); 4];
+                let mut lane_count: usize = 0;
+                if total <= 16 {
+                    let mut cursor: usize = start;
+                    while cursor < end && lane_count < 4 {
+                        let next: usize = (cursor + 4).min(end);
+                        child_ranges[lane_count] = (cursor, next);
+                        lane_count += 1;
+                        cursor = next;
+                    }
+                } else {
+                    let mid: usize =
+                        Self::split_range_median(leaf_objects, build_centroids, start, end);
+                    if mid - start > 4 {
+                        let left_mid: usize =
+                            Self::split_range_median(leaf_objects, build_centroids, start, mid);
+                        child_ranges[lane_count] = (start, left_mid);
+                        lane_count += 1;
+                        child_ranges[lane_count] = (left_mid, mid);
+                        lane_count += 1;
+                    } else {
+                        child_ranges[lane_count] = (start, mid);
+                        lane_count += 1;
+                    }
+                    if end - mid > 4 {
+                        let right_mid: usize =
+                            Self::split_range_median(leaf_objects, build_centroids, mid, end);
+                        child_ranges[lane_count] = (mid, right_mid);
+                        lane_count += 1;
+                        child_ranges[lane_count] = (right_mid, end);
+                        lane_count += 1;
+                    } else {
+                        child_ranges[lane_count] = (mid, end);
+                        lane_count += 1;
+                    }
+                }
+                let mut child_or_start: [u32; 4] = [0; 4];
+                let mut leaf_count: [u16; 4] = [0; 4];
+                for (lane, &(c_start, c_end)) in child_ranges.iter().take(lane_count).enumerate() {
+                    let c_len: usize = c_end - c_start;
+                    if c_len <= 4 {
+                        child_or_start[lane] = c_start as u32;
+                        leaf_count[lane] = c_len as u16;
+                    } else {
+                        let child_idx: usize = nodes.len();
+                        nodes.push(ObjectBvh4Node::empty());
+                        build_queue.push((child_idx, c_start, c_end));
+                        child_or_start[lane] = child_idx as u32;
+                        leaf_count[lane] = 0;
+                    }
+                }
+                let node_mut: &mut ObjectBvh4Node = &mut nodes[node_idx];
+                node_mut.child_or_start = child_or_start;
+                node_mut.leaf_count = leaf_count;
+                node_mut.valid_count = lane_count as u8;
+            }
+            *cached_count = object_count;
+        }
+        let node_len: usize = nodes.len();
+        for node_idx in (0..node_len).rev() {
+            let valid_count: usize = nodes[node_idx].valid_count as usize;
+            let child_or_start: [u32; 4] = nodes[node_idx].child_or_start;
+            let leaf_count: [u16; 4] = nodes[node_idx].leaf_count;
+            let mut min_x: [f32; 4] = [f32::INFINITY; 4];
+            let mut min_y: [f32; 4] = [f32::INFINITY; 4];
+            let mut min_z: [f32; 4] = [f32::INFINITY; 4];
+            let mut max_x: [f32; 4] = [f32::NEG_INFINITY; 4];
+            let mut max_y: [f32; 4] = [f32::NEG_INFINITY; 4];
+            let mut max_z: [f32; 4] = [f32::NEG_INFINITY; 4];
+            let mut culled_meshlets: [u32; 4] = [0; 4];
+            let mut visible_lane_mask: u8 = 0;
+            let mut finite_lane_mask: u8 = 0;
+            for lane in 0..valid_count {
+                let lcount: usize = leaf_count[lane] as usize;
+                let mut mnx: f32 = f32::INFINITY;
+                let mut mny: f32 = f32::INFINITY;
+                let mut mnz: f32 = f32::INFINITY;
+                let mut mxx: f32 = f32::NEG_INFINITY;
+                let mut mxy: f32 = f32::NEG_INFINITY;
+                let mut mxz: f32 = f32::NEG_INFINITY;
+                let mut has_vis: bool = false;
+                let mut all_finite: bool = true;
+                let mut m_sum: u32 = 0;
+                if lcount > 0 {
+                    let start: usize = child_or_start[lane] as usize;
+                    let end: usize = start + lcount;
+                    for &obj_id in leaf_objects[start..end].iter() {
+                        let (wb, is_vis, m_weight): (AxisAlignedBox3D, bool, u32) =
+                            bounds_and_weight(obj_id as usize);
+                        if !is_vis {
+                            continue;
+                        }
+                        has_vis = true;
+                        m_sum = m_sum.saturating_add(m_weight);
+                        let bmin: Vec3 = wb.get_min();
+                        let bmax: Vec3 = wb.get_max();
+                        let x0: f32 = bmin.get_x();
+                        let y0: f32 = bmin.get_y();
+                        let z0: f32 = bmin.get_z();
+                        let x1: f32 = bmax.get_x();
+                        let y1: f32 = bmax.get_y();
+                        let z1: f32 = bmax.get_z();
+                        if x0.is_finite()
+                            && y0.is_finite()
+                            && z0.is_finite()
+                            && x1.is_finite()
+                            && y1.is_finite()
+                            && z1.is_finite()
+                        {
+                            mnx = mnx.min(x0);
+                            mny = mny.min(y0);
+                            mnz = mnz.min(z0);
+                            mxx = mxx.max(x1);
+                            mxy = mxy.max(y1);
+                            mxz = mxz.max(z1);
+                        } else {
+                            all_finite = false;
+                        }
+                    }
+                } else {
+                    let child: ObjectBvh4Node = nodes[child_or_start[lane] as usize];
+                    let c_vis_mask: u8 = child.visible_lane_mask;
+                    if c_vis_mask != 0 {
+                        has_vis = true;
+                        if (c_vis_mask & !child.finite_lane_mask) != 0 {
+                            all_finite = false;
+                        }
+                        for c_lane in 0..(child.valid_count as usize) {
+                            if ((c_vis_mask >> c_lane) & 1) == 0 {
+                                continue;
+                            }
+                            m_sum = m_sum.saturating_add(child.culled_meshlets[c_lane]);
+                            if all_finite {
+                                mnx = mnx.min(child.min_x[c_lane]);
+                                mny = mny.min(child.min_y[c_lane]);
+                                mnz = mnz.min(child.min_z[c_lane]);
+                                mxx = mxx.max(child.max_x[c_lane]);
+                                mxy = mxy.max(child.max_y[c_lane]);
+                                mxz = mxz.max(child.max_z[c_lane]);
+                            }
+                        }
+                    }
+                }
+                if has_vis {
+                    visible_lane_mask |= 1u8 << lane;
+                    culled_meshlets[lane] = m_sum;
+                    if all_finite {
+                        finite_lane_mask |= 1u8 << lane;
+                        min_x[lane] = mnx;
+                        min_y[lane] = mny;
+                        min_z[lane] = mnz;
+                        max_x[lane] = mxx;
+                        max_y[lane] = mxy;
+                        max_z[lane] = mxz;
+                    } else {
+                        min_x[lane] = -f32::MAX;
+                        min_y[lane] = -f32::MAX;
+                        min_z[lane] = -f32::MAX;
+                        max_x[lane] = f32::MAX;
+                        max_y[lane] = f32::MAX;
+                        max_z[lane] = f32::MAX;
+                    }
+                }
+            }
+            let node_mut: &mut ObjectBvh4Node = &mut nodes[node_idx];
+            node_mut.min_x = min_x;
+            node_mut.min_y = min_y;
+            node_mut.min_z = min_z;
+            node_mut.max_x = max_x;
+            node_mut.max_y = max_y;
+            node_mut.max_z = max_z;
+            node_mut.culled_meshlets = culled_meshlets;
+            node_mut.visible_lane_mask = visible_lane_mask;
+            node_mut.finite_lane_mask = finite_lane_mask;
+        }
+    }
+
+    /// Computes squared distance from `cam_pos` to the closest and farthest points on an axis-aligned box.
+    ///
+    /// # Arguments
+    ///
+    /// - `Vec3` - Camera world position.
+    /// - `[f32; 3]` - Box minimum corner `(min_x, min_y, min_z)`.
+    /// - `[f32; 3]` - Box maximum corner `(max_x, max_y, max_z)`.
+    ///
+    /// # Returns
+    ///
+    /// - `(f32, f32)` - `(min_dist_sq, max_dist_sq)` squared distances from `cam_pos` to the box.
+    #[must_use]
+    fn box_distance_sq_range(cam_pos: Vec3, bmin: [f32; 3], bmax: [f32; 3]) -> (f32, f32) {
+        let cx: f32 = cam_pos.get_x();
+        let cy: f32 = cam_pos.get_y();
+        let cz: f32 = cam_pos.get_z();
+        let dx_min: f32 = if cx < bmin[0] {
+            bmin[0] - cx
+        } else if cx > bmax[0] {
+            cx - bmax[0]
+        } else {
+            0.0
+        };
+        let dy_min: f32 = if cy < bmin[1] {
+            bmin[1] - cy
+        } else if cy > bmax[1] {
+            cy - bmax[1]
+        } else {
+            0.0
+        };
+        let dz_min: f32 = if cz < bmin[2] {
+            bmin[2] - cz
+        } else if cz > bmax[2] {
+            cz - bmax[2]
+        } else {
+            0.0
+        };
+        let dx_max: f32 = (cx - bmin[0]).abs().max((cx - bmax[0]).abs());
+        let dy_max: f32 = (cy - bmin[1]).abs().max((cy - bmax[1]).abs());
+        let dz_max: f32 = (cz - bmin[2]).abs().max((cz - bmax[2]).abs());
+        let min_sq: f32 = dx_min * dx_min + (dy_min * dy_min + dz_min * dz_min);
+        let max_sq: f32 = dx_max * dx_max + (dy_max * dy_max + dz_max * dz_max);
+        (min_sq, max_sq)
+    }
+
+    /// Traverses `ObjectBvh4` for `PbrScene`, writing ascending visible object indices into `visible_out` and returning exact rejected meshlet totals.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Synchronized object BVH4.
+    /// - `(&[[f32; 4]; 6], Vec3, f32, (bool, bool))` - `(frustum_planes, cam_pos, draw_dist_sq, (frustum_on, chunk_on))` culling parameters.
+    /// - `&[SceneObject3D]` - Live world object slice.
+    /// - `F` - Callback returning `(is_visible, rejected_meshlets)` for each `obj_idx`.
+    /// - `&mut Vec<u32>` - Reusable sorted output buffer for surviving visible object indices.
+    ///
+    /// # Returns
+    ///
+    /// - `u32` - Exact total base meshlet count contributed by visible objects rejected by frustum or distance culling.
+    #[must_use]
+    pub(crate) fn cull_pbr_frustum_distance<F>(
+        &self,
+        view: (&[[f32; 4]; 6], Vec3, f32, (bool, bool)),
+        objects: &[SceneObject3D],
+        vis_and_weight: F,
+        visible_out: &mut Vec<u32>,
+    ) -> u32
+    where
+        F: Fn(usize) -> (bool, u32),
+    {
+        let (frustum_planes, cam_pos, draw_dist_sq, cull_flags): (
+            &[[f32; 4]; 6],
+            Vec3,
+            f32,
+            (bool, bool),
+        ) = view;
+        visible_out.clear();
+        let Self {
+            nodes,
+            leaf_objects,
+            ..
+        } = self;
+        if nodes.is_empty() {
+            return 0;
+        }
+        let (frustum_on, chunk_on): (bool, bool) = cull_flags;
+        let reject_dist_sq: f32 = draw_dist_sq * 1.000_1 + 1.0e-3;
+        let accept_dist_sq: f32 = draw_dist_sq * 0.999_9 - 1.0e-3;
+        let mut rejected_meshlets: u32 = 0;
+        let mut stack: [(u32, bool); 128] = [(0, false); 128];
+        let mut sp: usize = 1;
+        while sp > 0 {
+            sp -= 1;
+            let (node_idx, parent_inside): (u32, bool) = stack[sp];
+            let node: &ObjectBvh4Node = &nodes[node_idx as usize];
+            let vis_mask: u8 = node.visible_lane_mask;
+            if vis_mask == 0 {
+                continue;
+            }
+            if parent_inside {
+                for lane in 0..(node.valid_count as usize) {
+                    if ((vis_mask >> lane) & 1) == 0 {
+                        continue;
+                    }
+                    let lcount: usize = node.leaf_count[lane] as usize;
+                    if lcount > 0 {
+                        let start: usize = node.child_or_start[lane] as usize;
+                        let end: usize = start + lcount;
+                        for &obj_id in leaf_objects[start..end].iter() {
+                            let (is_vis, _): (bool, u32) = vis_and_weight(obj_id as usize);
+                            if is_vis {
+                                visible_out.push(obj_id);
+                            }
+                        }
+                    } else if sp < stack.len() {
+                        stack[sp] = (node.child_or_start[lane], true);
+                        sp += 1;
+                    }
+                }
+                continue;
+            }
+            let frustum_pass: u8 = if frustum_on {
+                let batch_p: SimdAabbBatch4 = SimdAabbBatch4::new(
+                    node.min_x, node.min_y, node.min_z, node.max_x, node.max_y, node.max_z,
+                );
+                cull_aabb_batch4_simd(frustum_planes, &batch_p) | !node.finite_lane_mask
+            } else {
+                0x0F
+            };
+            let surviving_frustum: u8 = vis_mask & frustum_pass;
+            let frustum_full: u8 = if !frustum_on {
+                node.finite_lane_mask
+            } else if (surviving_frustum & node.finite_lane_mask) != 0 {
+                let batch_n: SimdAabbBatch4 = SimdAabbBatch4::new(
+                    node.max_x, node.max_y, node.max_z, node.min_x, node.min_y, node.min_z,
+                );
+                cull_aabb_batch4_simd(frustum_planes, &batch_n) & node.finite_lane_mask
+            } else {
+                0
+            };
+            for lane in 0..(node.valid_count as usize) {
+                if ((vis_mask >> lane) & 1) == 0 {
+                    continue;
+                }
+                let lane_bit: u8 = 1u8 << lane;
+                if (surviving_frustum & lane_bit) == 0 {
+                    rejected_meshlets =
+                        rejected_meshlets.saturating_add(node.culled_meshlets[lane]);
+                    continue;
+                }
+                let lane_finite: bool = (node.finite_lane_mask & lane_bit) != 0;
+                let mut dist_full: bool = !chunk_on;
+                if chunk_on && lane_finite {
+                    let (min_sq, max_sq): (f32, f32) = Self::box_distance_sq_range(
+                        cam_pos,
+                        [node.min_x[lane], node.min_y[lane], node.min_z[lane]],
+                        [node.max_x[lane], node.max_y[lane], node.max_z[lane]],
+                    );
+                    if min_sq > reject_dist_sq {
+                        rejected_meshlets =
+                            rejected_meshlets.saturating_add(node.culled_meshlets[lane]);
+                        continue;
+                    }
+                    dist_full = max_sq < accept_dist_sq;
+                }
+                let fully_inside: bool = dist_full && ((frustum_full & lane_bit) != 0);
+                let lcount: usize = node.leaf_count[lane] as usize;
+                if lcount > 0 {
+                    let start: usize = node.child_or_start[lane] as usize;
+                    let end: usize = start + lcount;
+                    if fully_inside {
+                        for &obj_id in leaf_objects[start..end].iter() {
+                            let (is_vis, _): (bool, u32) = vis_and_weight(obj_id as usize);
+                            if is_vis {
+                                visible_out.push(obj_id);
+                            }
+                        }
+                    } else {
+                        let mut min_x: [f32; 4] = [0.0; 4];
+                        let mut min_y: [f32; 4] = [0.0; 4];
+                        let mut min_z: [f32; 4] = [0.0; 4];
+                        let mut max_x: [f32; 4] = [0.0; 4];
+                        let mut max_y: [f32; 4] = [0.0; 4];
+                        let mut max_z: [f32; 4] = [0.0; 4];
+                        let mut obj_ids: [u32; 4] = [0; 4];
+                        let mut weights: [u32; 4] = [0; 4];
+                        let mut vis_flags: u8 = 0;
+                        let mut dist_pass: u8 = 0;
+                        for sub in 0..lcount {
+                            let obj_id: u32 = leaf_objects[start + sub];
+                            obj_ids[sub] = obj_id;
+                            let (is_vis, m_weight): (bool, u32) = vis_and_weight(obj_id as usize);
+                            if !is_vis {
+                                continue;
+                            }
+                            weights[sub] = m_weight;
+                            vis_flags |= 1u8 << sub;
+                            let wb: AxisAlignedBox3D = objects[obj_id as usize].get_world_bounds();
+                            let dist_sq: f32 = wb.center().sub(cam_pos).length_sq();
+                            if chunk_on && dist_sq > draw_dist_sq {
+                                continue;
+                            }
+                            let bmin: Vec3 = wb.get_min();
+                            let bmax: Vec3 = wb.get_max();
+                            min_x[sub] = bmin.get_x();
+                            min_y[sub] = bmin.get_y();
+                            min_z[sub] = bmin.get_z();
+                            max_x[sub] = bmax.get_x();
+                            max_y[sub] = bmax.get_y();
+                            max_z[sub] = bmax.get_z();
+                            dist_pass |= 1u8 << sub;
+                        }
+                        let leaf_frustum: u8 = if frustum_on && dist_pass != 0 {
+                            let aabb4: SimdAabbBatch4 =
+                                SimdAabbBatch4::new(min_x, min_y, min_z, max_x, max_y, max_z);
+                            cull_aabb_batch4_simd(frustum_planes, &aabb4)
+                        } else {
+                            0x0F
+                        };
+                        let active_mask: u8 = dist_pass & leaf_frustum;
+                        for sub in 0..lcount {
+                            if ((active_mask >> sub) & 1) != 0 {
+                                visible_out.push(obj_ids[sub]);
+                            } else if ((vis_flags >> sub) & 1) != 0 {
+                                rejected_meshlets = rejected_meshlets.saturating_add(weights[sub]);
+                            }
+                        }
+                    }
+                } else if sp < stack.len() {
+                    stack[sp] = (node.child_or_start[lane], fully_inside);
+                    sp += 1;
+                }
+            }
+        }
+        visible_out.sort_unstable();
+        rejected_meshlets
+    }
+
+    /// Traverses `ObjectBvh4` for `World3d` instanced passes, writing ascending visible object indices into `visible_out`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Synchronized object BVH4 built over live or interpolated `World3d` bounds.
+    /// - `&Frustum3D` - Active view frustum.
+    /// - `Vec3` - Interpolated camera world position.
+    /// - `f32` - Squared draw-distance threshold.
+    /// - `bool` - Whether frustum culling is enabled.
+    /// - `F` - Callback returning `(world_bounds, is_visible)` for each `obj_idx`.
+    /// - `&mut Vec<u32>` - Reusable sorted output buffer for surviving visible object indices.
+    pub(crate) fn cull_world3d_frustum_distance<F>(
+        &self,
+        frustum: &Frustum3D,
+        cam_pos: Vec3,
+        draw_dist_sq: f32,
+        frustum_on: bool,
+        bounds_and_vis: F,
+        visible_out: &mut Vec<u32>,
+    ) where
+        F: Fn(usize) -> (AxisAlignedBox3D, bool),
+    {
+        visible_out.clear();
+        let Self {
+            nodes,
+            leaf_objects,
+            ..
+        } = self;
+        if nodes.is_empty() {
+            return;
+        }
+        let frustum_planes: [[f32; 4]; 6] = frustum.get_planes();
+        let mut stack: [(u32, bool); 128] = [(0, false); 128];
+        let mut sp: usize = 1;
+        while sp > 0 {
+            sp -= 1;
+            let (node_idx, parent_inside): (u32, bool) = stack[sp];
+            let node: &ObjectBvh4Node = &nodes[node_idx as usize];
+            let vis_mask: u8 = node.visible_lane_mask;
+            if vis_mask == 0 {
+                continue;
+            }
+            if parent_inside {
+                for lane in 0..(node.valid_count as usize) {
+                    if ((vis_mask >> lane) & 1) == 0 {
+                        continue;
+                    }
+                    let lcount: usize = node.leaf_count[lane] as usize;
+                    if lcount > 0 {
+                        let start: usize = node.child_or_start[lane] as usize;
+                        let end: usize = start + lcount;
+                        for &obj_id in leaf_objects[start..end].iter() {
+                            let (_, is_vis): (AxisAlignedBox3D, bool) =
+                                bounds_and_vis(obj_id as usize);
+                            if is_vis {
+                                visible_out.push(obj_id);
+                            }
+                        }
+                    } else if sp < stack.len() {
+                        stack[sp] = (node.child_or_start[lane], true);
+                        sp += 1;
+                    }
+                }
+                continue;
+            }
+            let frustum_pass: u8 = if frustum_on {
+                let batch_p: SimdAabbBatch4 = SimdAabbBatch4::new(
+                    node.min_x, node.min_y, node.min_z, node.max_x, node.max_y, node.max_z,
+                );
+                cull_aabb_batch4_simd(&frustum_planes, &batch_p) | !node.finite_lane_mask
+            } else {
+                0x0F
+            };
+            let surviving_frustum: u8 = vis_mask & frustum_pass;
+            let frustum_full: u8 = if !frustum_on {
+                node.finite_lane_mask
+            } else if (surviving_frustum & node.finite_lane_mask) != 0 {
+                let batch_n: SimdAabbBatch4 = SimdAabbBatch4::new(
+                    node.max_x, node.max_y, node.max_z, node.min_x, node.min_y, node.min_z,
+                );
+                cull_aabb_batch4_simd(&frustum_planes, &batch_n) & node.finite_lane_mask
+            } else {
+                0
+            };
+            for lane in 0..(node.valid_count as usize) {
+                if ((vis_mask >> lane) & 1) == 0 {
+                    continue;
+                }
+                let lane_bit: u8 = 1u8 << lane;
+                if (surviving_frustum & lane_bit) == 0 {
+                    continue;
+                }
+                let lane_finite: bool = (node.finite_lane_mask & lane_bit) != 0;
+                let mut dist_full: bool = false;
+                if lane_finite {
+                    let bmin: [f32; 3] = [node.min_x[lane], node.min_y[lane], node.min_z[lane]];
+                    let bmax: [f32; 3] = [node.max_x[lane], node.max_y[lane], node.max_z[lane]];
+                    let (min_sq, max_sq): (f32, f32) =
+                        Self::box_distance_sq_range(cam_pos, bmin, bmax);
+                    let ex: f32 = bmax[0] - bmin[0];
+                    let ey: f32 = bmax[1] - bmin[1];
+                    let ez: f32 = bmax[2] - bmin[2];
+                    let node_rad_sq: f32 = (ex * ex + (ey * ey + ez * ez)) * 0.25;
+                    if min_sq > (draw_dist_sq + node_rad_sq * 4.0) * 1.000_1 + 1.0e-3 {
+                        continue;
+                    }
+                    dist_full = max_sq < draw_dist_sq * 0.999_9 - 1.0e-3;
+                }
+                let fully_inside: bool = dist_full && ((frustum_full & lane_bit) != 0);
+                let lcount: usize = node.leaf_count[lane] as usize;
+                if lcount > 0 {
+                    let start: usize = node.child_or_start[lane] as usize;
+                    let end: usize = start + lcount;
+                    if fully_inside {
+                        for &obj_id in leaf_objects[start..end].iter() {
+                            let (_, is_vis): (AxisAlignedBox3D, bool) =
+                                bounds_and_vis(obj_id as usize);
+                            if is_vis {
+                                visible_out.push(obj_id);
+                            }
+                        }
+                    } else {
+                        for &obj_id in leaf_objects[start..end].iter() {
+                            let (world_bounds, is_vis): (AxisAlignedBox3D, bool) =
+                                bounds_and_vis(obj_id as usize);
+                            if !is_vis {
+                                continue;
+                            }
+                            let dist_sq: f32 = world_bounds.center().sub(cam_pos).length_sq();
+                            let radius: f32 =
+                                world_bounds.get_max().sub(world_bounds.get_min()).length() * 0.5;
+                            if dist_sq > draw_dist_sq + radius * radius * 4.0 {
+                                continue;
+                            }
+                            if frustum_on && !frustum.intersects_bounds(&world_bounds) {
+                                continue;
+                            }
+                            visible_out.push(obj_id);
+                        }
+                    }
+                } else if sp < stack.len() {
+                    stack[sp] = (node.child_or_start[lane], fully_inside);
+                    sp += 1;
+                }
+            }
+        }
+        visible_out.sort_unstable();
     }
 }
