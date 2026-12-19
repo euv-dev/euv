@@ -758,12 +758,12 @@ fn build_settings_update_body(
     snap: &ReleaseUpdateSnapshot,
 ) -> NodeId {
     let palette: ThemePalette = tokens.get_palette();
-    let cur_label: String = format!("v{}", snap.get_current_version());
+    let cur_label: String = format!("v{}", snap.get_current_version().trim_start_matches('v'));
     let target_label: String = ReleaseTarget::current().label();
     let latest_label: String = if snap.get_latest_version().is_empty() {
         SETTINGS_UPD_NOT_CHECKED.to_string()
     } else {
-        format!("v{}", snap.get_latest_version())
+        format!("v{}", snap.get_latest_version().trim_start_matches('v'))
     };
     let wasm_label: String = if snap.get_wasm_version() == 0 {
         SETTINGS_UPD_BUILTIN.to_string()
@@ -855,6 +855,10 @@ fn build_settings_update_body(
     }
     let mut action_buttons: Vec<NodeId> = Vec::new();
     let busy: bool = snap.is_busy();
+    let install_ready: bool = matches!(
+        phase,
+        ReleaseUpdatePhase::ReadyToInstall | ReleaseUpdatePhase::Installing
+    ) && !snap.get_local_path().is_empty();
     if !busy {
         let st_check: ShowcaseState = state.clone();
         let on_check = move |_: &Event| {
@@ -865,10 +869,6 @@ fn build_settings_update_body(
         } else {
             SETTINGS_UPD_BTN_CHECK
         };
-        let install_ready: bool = matches!(
-            phase,
-            ReleaseUpdatePhase::ReadyToInstall | ReleaseUpdatePhase::Installing
-        ) && !snap.get_local_path().is_empty();
         let check_btn: NodeId = if install_ready {
             view! {
                 EuvButton {
@@ -888,7 +888,12 @@ fn build_settings_update_body(
             }
         };
         action_buttons.push(check_btn);
-        if snap.get_selection().wasm().is_some() {
+        let can_download: bool = snap.has_update()
+            && !matches!(
+                phase,
+                ReleaseUpdatePhase::Idle | ReleaseUpdatePhase::UpToDate
+            );
+        if can_download && snap.get_selection().wasm().is_some() {
             let st_wasm: ShowcaseState = state.clone();
             let on_wasm = move |_: &Event| {
                 st_wasm.start_release_download(ReleaseUpdateKind::WasmDynamic);
@@ -902,12 +907,15 @@ fn build_settings_update_body(
                 }
             });
         }
-        if let Some(inst) = snap.get_selection().installer() {
+        if can_download
+            && !install_ready
+            && let Some(inst) = snap.get_selection().installer()
+        {
             let st_inst: ShowcaseState = state.clone();
             let on_inst = move |_: &Event| {
                 st_inst.start_release_download(ReleaseUpdateKind::Installer);
             };
-            let inst_label: String = format!("{SETTINGS_UPD_BTN_INSTALLER} ({})", inst.get_name(),);
+            let inst_label: String = format!("{SETTINGS_UPD_BTN_INSTALLER} ({})", inst.get_name());
             action_buttons.push(view! {
                 EuvButton {
                     label: inst_label
@@ -931,11 +939,7 @@ fn build_settings_update_body(
             }
         });
     }
-    if matches!(
-        phase,
-        ReleaseUpdatePhase::ReadyToInstall | ReleaseUpdatePhase::Installing
-    ) && !snap.get_local_path().is_empty()
-    {
+    if install_ready {
         let st_run: ShowcaseState = state.clone();
         let on_run = move |_: &Event| {
             st_run.install_ready_release();

@@ -242,7 +242,8 @@ impl ReleaseUpdateSnapshot {
     /// - `bool` - Whether a newer release was discovered.
     #[must_use]
     pub fn has_update(&self) -> bool {
-        is_semver_newer(self.get_current_version(), self.get_latest_version())
+        let is_pre: bool = self.release().is_some_and(ReleaseInfo::get_prerelease);
+        !is_pre && is_semver_newer(self.get_current_version(), self.get_latest_version())
     }
 }
 
@@ -514,65 +515,92 @@ impl ReleaseUpdateController {
             drop(spawn(move || {
                 let safe_file: String = sanitize_path_segment(&asset_name);
                 let dest_file: PathBuf = base_dir.join(&safe_file);
-                let tx_prog: Sender<ReleaseUpdateEvent> = tx.clone();
-                let name_prog: String = asset_name.clone();
-                let on_progress = move |done: u64, total: u64| {
-                    let effective_total: u64 = if total > 0 { total } else { declared_size };
-                    let _: Result<(), SendError<ReleaseUpdateEvent>> =
-                        tx_prog.send(ReleaseUpdateEvent::Progress {
-                            kind,
-                            asset_name: name_prog.clone(),
-                            downloaded_bytes: done,
-                            total_bytes: effective_total,
-                        });
-                    notify_frame_needed();
-                };
-                if let Err(err) = fetch_url_native(
-                    &asset_url,
-                    Some(&dest_file),
-                    false,
-                    &on_progress,
-                    &next_cancel,
-                ) {
-                    let ev: ReleaseUpdateEvent = if err == UPDATER_ERR_CANCELLED {
-                        ReleaseUpdateEvent::Cancelled
-                    } else {
-                        ReleaseUpdateEvent::Failed(err)
-                    };
-                    let _: Result<(), SendError<ReleaseUpdateEvent>> = tx.send(ev);
-                    notify_frame_needed();
-                    return;
-                }
-                let _: Result<(), SendError<ReleaseUpdateEvent>> =
-                    tx.send(ReleaseUpdateEvent::Verifying {
-                        kind,
-                        asset_name: asset_name.clone(),
-                    });
-                notify_frame_needed();
-                let raw_bytes: Vec<u8> = match fs::read(&dest_file) {
-                    Ok(bytes) => bytes,
-                    Err(err) => {
-                        let _: Result<(), SendError<ReleaseUpdateEvent>> =
-                            tx.send(ReleaseUpdateEvent::Failed(format!(
-                                "failed to read downloaded artifact: {err}"
-                            )));
-                        notify_frame_needed();
-                        return;
-                    }
-                };
-                let verified: bool = match verify_optional_sha256_native(
+                let (raw_bytes, verified): (Vec<u8>, bool) = match try_load_cached_artifact_native(
+                    &dest_file,
                     &asset_name,
-                    &raw_bytes,
+                    declared_size,
                     checksums_url.as_deref(),
                     &next_cancel,
                 ) {
-                    Ok(ok) => ok,
-                    Err(err) => {
-                        let _: io::Result<()> = fs::remove_file(&dest_file);
+                    Some(cached_bytes) => {
+                        let cached_len: u64 = cached_bytes.len() as u64;
                         let _: Result<(), SendError<ReleaseUpdateEvent>> =
-                            tx.send(ReleaseUpdateEvent::Failed(err));
+                            tx.send(ReleaseUpdateEvent::Progress {
+                                kind,
+                                asset_name: asset_name.clone(),
+                                downloaded_bytes: cached_len,
+                                total_bytes: cached_len,
+                            });
+                        (cached_bytes, true)
+                    }
+                    None => {
+                        let tx_prog: Sender<ReleaseUpdateEvent> = tx.clone();
+                        let name_prog: String = asset_name.clone();
+                        let on_progress = move |done: u64, total: u64| {
+                            let effective_total: u64 =
+                                if total > 0 { total } else { declared_size };
+                            let _: Result<(), SendError<ReleaseUpdateEvent>> =
+                                tx_prog.send(ReleaseUpdateEvent::Progress {
+                                    kind,
+                                    asset_name: name_prog.clone(),
+                                    downloaded_bytes: done,
+                                    total_bytes: effective_total,
+                                });
+                            notify_frame_needed();
+                        };
+                        if let Err(err) = fetch_url_native(
+                            &asset_url,
+                            Some(&dest_file),
+                            false,
+                            &on_progress,
+                            &next_cancel,
+                        ) {
+                            let ev: ReleaseUpdateEvent = if err == UPDATER_ERR_CANCELLED {
+                                ReleaseUpdateEvent::Cancelled
+                            } else {
+                                ReleaseUpdateEvent::Failed(err)
+                            };
+                            let _: Result<(), SendError<ReleaseUpdateEvent>> = tx.send(ev);
+                            notify_frame_needed();
+                            return;
+                        }
+                        let _: Result<(), SendError<ReleaseUpdateEvent>> =
+                            tx.send(ReleaseUpdateEvent::Verifying {
+                                kind,
+                                asset_name: asset_name.clone(),
+                            });
                         notify_frame_needed();
-                        return;
+                        let bytes: Vec<u8> = match fs::read(&dest_file) {
+                            Ok(bytes) => bytes,
+                            Err(err) => {
+                                let _: Result<(), SendError<ReleaseUpdateEvent>> =
+                                    tx.send(ReleaseUpdateEvent::Failed(format!(
+                                        "failed to read downloaded artifact: {err}"
+                                    )));
+                                notify_frame_needed();
+                                return;
+                            }
+                        };
+                        let is_verified: bool = match verify_optional_sha256_native(
+                            &asset_name,
+                            &bytes,
+                            checksums_url.as_deref(),
+                            &next_cancel,
+                        ) {
+                            Ok(Some(digest)) => {
+                                write_sha256_sidecar(&dest_file, &digest);
+                                true
+                            }
+                            Ok(None) => false,
+                            Err(err) => {
+                                remove_cached_artifact(&dest_file);
+                                let _: Result<(), SendError<ReleaseUpdateEvent>> =
+                                    tx.send(ReleaseUpdateEvent::Failed(err));
+                                notify_frame_needed();
+                                return;
+                            }
+                        };
+                        (bytes, is_verified)
                     }
                 };
                 let final_event: ReleaseUpdateEvent = match kind {
@@ -728,6 +756,7 @@ impl ReleaseUpdateController {
                 let Self { snapshot, .. } = self;
                 snapshot.set_phase(ReleaseUpdatePhase::Installing);
                 snapshot.set_detail(UPDATER_NOTIF_BODY_INSTALLING.to_string());
+                snapshot.set_error(String::new());
                 snapshot.get_asset_name().clone()
             };
             self.emit_notification(
@@ -821,7 +850,8 @@ impl ReleaseUpdateController {
                 } = self;
                 let selection: ReleaseAssetSelection =
                     select_release_assets(info.get_assets(), target);
-                let newer: bool = is_semver_newer(current_version, info.get_version());
+                let newer: bool =
+                    !info.get_prerelease() && is_semver_newer(current_version, info.get_version());
                 let latest_ver: String = info.get_version().clone();
                 snapshot.set_latest_version(latest_ver);
                 snapshot.set_selection(selection);
@@ -896,6 +926,7 @@ impl ReleaseUpdateController {
                     snapshot.set_local_path(local_path);
                     snapshot.set_sha256_verified(sha256_verified);
                     snapshot.set_detail(format!("Downloaded {asset_name} (v{version})"));
+                    snapshot.set_error(String::new());
                     *auto_install
                 };
                 if should_auto {
@@ -937,6 +968,7 @@ impl ReleaseUpdateController {
                     snapshot.set_sha256_verified(sha256_verified);
                     snapshot.set_wasm_version(ver_u64);
                     snapshot.set_detail(detail.clone());
+                    snapshot.set_error(String::new());
                 }
                 self.emit_notification(UPDATER_NOTIF_TITLE_READY, &detail, Some(100), false, true);
             }

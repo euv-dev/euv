@@ -28,6 +28,14 @@ pub(crate) const RELEASE_HDR_EXT: &str = ".headers";
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const RELEASE_UPDATES_DIR_NAME: &str = "euv-updates";
 
+/// File extension appended to a verified cached release artifact to store its lowercase SHA-256 digest.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const RELEASE_SHA256_EXT: &str = ".sha256";
+
+/// Environment variable overriding the default root directory storing cached release packages.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ENV_EUV_UPDATES_DIR: &str = "EUV_UPDATES_DIR";
+
 /// Fallback sanitized path segment when a repo slug or asset name is empty.
 pub(crate) const RELEASE_FALLBACK_SEGMENT: &str = "release";
 

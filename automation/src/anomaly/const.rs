@@ -29,9 +29,9 @@ pub const ANOMALY_DEFAULT_IDLE_JITTER_TOLERANCE: f32 = 0.5;
 /// Default per-channel RGBA8 tolerance used when comparing live and fresh-reference framebuffers for ghost pixels.
 pub const ANOMALY_DEFAULT_GHOST_CHANNEL_TOLERANCE: u8 = 1;
 /// Default maximum empty vertical interior void in logical pixels allowed inside a styled card.
-pub const ANOMALY_DEFAULT_MAX_INTERIOR_BLANK_VOID: f32 = 180.0;
+pub const ANOMALY_DEFAULT_MAX_INTERIOR_BLANK_VOID: f32 = 200.0;
 /// Default minimum fraction of card inner height a blank vertical span must occupy before flagging `InteriorBlankVoid`.
-pub const ANOMALY_DEFAULT_MIN_INTERIOR_VOID_RATIO: f32 = 0.45;
+pub const ANOMALY_DEFAULT_MIN_INTERIOR_VOID_RATIO: f32 = 0.55;
 /// Default maximum vertical gap in logical pixels between a single-line input and a stacked orphan action button directly beneath it.
 pub const ANOMALY_DEFAULT_MAX_ORPHAN_INPUT_BTN_GAP: f32 = 20.0;
 
@@ -92,4 +92,17 @@ pub(crate) const ANOMALY_ORPHAN_MAX_INPUT_H: f32 = 64.0;
 pub(crate) const ANOMALY_ORPHAN_MAX_BUTTON_H: f32 = 52.0;
 pub(crate) const ANOMALY_INTERIOR_VOID_MIN_CARD_W: f32 = 160.0;
 pub(crate) const ANOMALY_INTERIOR_VOID_MIN_BG_ALPHA: u8 = 120;
-pub(crate) const ANOMALY_INTERIOR_VOID_EXTRA_H: f32 = 48.0;
+pub(crate) const ANOMALY_INTERIOR_VOID_EXTRA_H: f32 = 60.0;
+pub(crate) const ANOMALY_INTERIOR_VOID_MEDIA_MIN_SIDE: f32 = 64.0;
+pub(crate) const ANOMALY_INTERIOR_VOID_MEDIA_MAJOR_SIDE: f32 = 96.0;
+pub(crate) const ANOMALY_INTERIOR_VOID_EDITOR_MIN_H: f32 = 96.0;
+pub(crate) const ANOMALY_INTERIOR_VOID_ROW_ALIGN_TOL: f32 = 4.0;
+pub(crate) const ANOMALY_INTERIOR_VOID_EXEMPT_ROLES: [A11yRole; 7] = [
+    A11yRole::Window,
+    A11yRole::Navigation,
+    A11yRole::Dialog,
+    A11yRole::ScrollView,
+    A11yRole::Canvas,
+    A11yRole::Menu,
+    A11yRole::List,
+];

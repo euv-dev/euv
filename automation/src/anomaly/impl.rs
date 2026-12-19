@@ -243,7 +243,7 @@ impl Default for UiAnomalyAuditConfig {
             check_excessive_blank_void: false,
             check_stale_ghost_pixels: false,
             check_orphan_input_action_button: true,
-            check_interior_blank_void: false,
+            check_interior_blank_void: true,
             fail_on_warnings: false,
         }
     }
@@ -4977,12 +4977,14 @@ impl UiAnomalyAuditor {
     /// - `NodeId` - Current descendant node handle.
     /// - `Point` - Accumulated ancestor scroll offset.
     /// - `(f32, f32)` - Card inner vertical clamp `(inner_top, inner_bottom)`.
+    /// - `Color` - Card effective background color used to ignore invisible same-color spacers.
     /// - `&mut Vec<(f32, f32)>` - Output interval buffer.
     fn collect_card_content_y_spans(
         tree: &SceneTree,
         node_id: NodeId,
         scroll_offset: Point,
         inner_y: (f32, f32),
+        card_bg: Color,
         spans: &mut Vec<(f32, f32)>,
     ) {
         let Some(node) = tree.get_node(node_id) else {
@@ -5006,11 +5008,19 @@ impl UiAnomalyAuditor {
             NodeKind::Text(txt) => !txt.trim().is_empty(),
             NodeKind::Input(_) | NodeKind::Image(_) | NodeKind::Canvas(_) => true,
             NodeKind::View => {
+                let border: Border = paint.get_border();
                 child_count == 0
-                    && (paint.get_border().get_width() > 0.0
+                    && ((border.get_width() > 0.0 && border.get_color().get_alpha() > 0)
                         || paint
                             .background_color()
-                            .map(|col: Color| col.get_alpha() >= ANOMALY_INTERIOR_VOID_MIN_BG_ALPHA)
+                            .map(|col: Color| {
+                                col.get_alpha() >= ANOMALY_INTERIOR_VOID_MIN_BG_ALPHA
+                                    && Self::composite_node_background(
+                                        &paint,
+                                        paint.get_opacity(),
+                                        card_bg,
+                                    ) != card_bg
+                            })
                             .unwrap_or(false))
             }
             _ => false,
@@ -5030,11 +5040,55 @@ impl UiAnomalyAuditor {
             scroll_offset.get_y() + layout_box.get_scroll_offset().get_y(),
         );
         for cid in tree.children_iter(node_id) {
-            Self::collect_card_content_y_spans(tree, cid, child_scroll, inner_y, spans);
+            Self::collect_card_content_y_spans(tree, cid, child_scroll, inner_y, card_bg, spans);
         }
     }
 
-    /// Returns `true` when `root` contains any visible `ScrollView`, `Image`, or `Canvas` descendant.
+    /// Returns `true` when `node` carries an accessibility role for a structural shell, overlay, list, or viewport container exempt from `InteriorBlankVoid`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneNode` - Candidate container node.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether the node role is exempt from card interior blank-void checks.
+    #[must_use]
+    fn is_exempt_interior_void_role(node: &SceneNode) -> bool {
+        let Some(a11y) = node.a11y_props_ref() else {
+            return false;
+        };
+        ANOMALY_INTERIOR_VOID_EXEMPT_ROLES.contains(&a11y.get_role())
+    }
+
+    /// Returns `true` when `node` itself is a scroll viewport, a large media `Image`/`Canvas` surface (excluding small icons), or a tall multiline `Input` editor.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneNode` - Visible candidate node.
+    /// - `Overflow` - Node overflow clipping policy.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether the node itself is an exempt media, editor, or scroll surface.
+    #[must_use]
+    fn is_exempt_media_or_scroll_node(node: &SceneNode, overflow: Overflow) -> bool {
+        let bounds: Rect = node.get_layout_box().get_bounds();
+        let width: f32 = bounds.get_width();
+        let height: f32 = bounds.get_height();
+        let is_large_media: bool = width.min(height) >= ANOMALY_INTERIOR_VOID_MEDIA_MIN_SIDE
+            && width.max(height) >= ANOMALY_INTERIOR_VOID_MEDIA_MAJOR_SIDE;
+        match node.get_kind() {
+            NodeKind::ScrollView => true,
+            NodeKind::Canvas(_) | NodeKind::Image(_) => is_large_media,
+            NodeKind::Input(input_state) => {
+                input_state.get_multiline() && height >= ANOMALY_INTERIOR_VOID_EDITOR_MIN_H
+            }
+            _ => overflow == Overflow::Scroll,
+        }
+    }
+
+    /// Returns `true` when `root` contains a visible scroll viewport, a large media `Image`/`Canvas` surface (excluding small icons), or a tall multiline `Input` editor.
     ///
     /// # Arguments
     ///
@@ -5043,7 +5097,7 @@ impl UiAnomalyAuditor {
     ///
     /// # Returns
     ///
-    /// - `bool` - Whether a dynamic media/scroll surface fills or manages this subtree.
+    /// - `bool` - Whether a dynamic media, editor, or scroll surface fills or manages this subtree.
     #[must_use]
     fn subtree_has_media_or_scroll(tree: &SceneTree, root: NodeId) -> bool {
         let mut stack: Vec<NodeId> = tree.children_iter(root).collect();
@@ -5057,14 +5111,101 @@ impl UiAnomalyAuditor {
             {
                 continue;
             }
-            if matches!(
-                node.get_kind(),
-                NodeKind::ScrollView | NodeKind::Canvas(_) | NodeKind::Image(_)
-            ) || layout.get_overflow() == Overflow::Scroll
-            {
+            if Self::is_exempt_media_or_scroll_node(node, layout.get_overflow()) {
                 return true;
             }
             stack.extend(tree.children_iter(cid));
+        }
+        false
+    }
+
+    /// Returns `true` when `row_pair.1` shares an auto-height horizontal flex row (`row_pair.0`) with at least one other same-height sibling whose own content or media fills the row height.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Retained scene tree.
+    /// - `(NodeId, NodeId)` - Enclosing auto-height row container and the card's direct row item `(row_id, item_id)`.
+    /// - `f32` - Candidate card laid-out outer height in logical pixels.
+    /// - `Color` - Effective background color of the enclosing row container.
+    /// - `(f32, f32)` - Thresholds `(max_void_px, min_ratio)`.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether a filled horizontal sibling explains the card's stretched trailing height.
+    #[must_use]
+    fn is_stretched_by_filled_row_sibling(
+        tree: &SceneTree,
+        row_pair: (NodeId, NodeId),
+        card_h: f32,
+        row_bg: Color,
+        thresholds: (f32, f32),
+    ) -> bool {
+        let (row_id, item_id): (NodeId, NodeId) = row_pair;
+        let (max_void_px, min_ratio): (f32, f32) = thresholds;
+        let Some(item_node) = tree.get_node(item_id) else {
+            return false;
+        };
+        let item_raw: Rect = item_node.get_layout_box().get_bounds();
+        if (item_raw.get_height() - card_h).abs() > ANOMALY_INTERIOR_VOID_ROW_ALIGN_TOL {
+            return false;
+        }
+        for sib_id in tree.children_iter(row_id) {
+            if sib_id == item_id {
+                continue;
+            }
+            let Some(sib_node) = tree.get_node(sib_id) else {
+                continue;
+            };
+            let sib_layout: LayoutStyle = sib_node.style_ref().get_layout();
+            let sib_paint: PaintStyle = sib_node.style_ref().get_paint();
+            let sib_pos: Position = sib_layout.get_position();
+            if sib_layout.get_display() == Display::None
+                || sib_paint.get_opacity() <= 0.0
+                || matches!(sib_node.get_kind(), NodeKind::Portal)
+                || sib_pos == Position::Fixed
+                || sib_pos == Position::Absolute
+            {
+                continue;
+            }
+            let sib_raw: Rect = sib_node.get_layout_box().get_bounds();
+            let sib_h: f32 = sib_raw.get_height();
+            if sib_raw.get_width() <= 0.0
+                || sib_h < item_raw.get_height() - ANOMALY_INTERIOR_VOID_ROW_ALIGN_TOL
+                || (sib_raw.get_y() - item_raw.get_y()).abs() > ANOMALY_INTERIOR_VOID_ROW_ALIGN_TOL
+            {
+                continue;
+            }
+            if Self::is_exempt_media_or_scroll_node(sib_node, sib_layout.get_overflow())
+                || Self::subtree_has_media_or_scroll(tree, sib_id)
+            {
+                return true;
+            }
+            let sib_bg: Color =
+                Self::composite_node_background(&sib_paint, sib_paint.get_opacity(), row_bg);
+            let sib_top: f32 = sib_raw.get_y();
+            let sib_bottom: f32 = sib_top + sib_h;
+            let mut sib_spans: Vec<(f32, f32)> = Vec::new();
+            for cid in tree.children_iter(sib_id) {
+                Self::collect_card_content_y_spans(
+                    tree,
+                    cid,
+                    Point::new(0.0, 0.0),
+                    (sib_top, sib_bottom),
+                    sib_bg,
+                    &mut sib_spans,
+                );
+            }
+            if sib_spans.is_empty() {
+                continue;
+            }
+            let sib_max_y: f32 = sib_spans
+                .iter()
+                .map(|span: &(f32, f32)| span.1)
+                .fold(sib_top, f32::max);
+            let sib_trail: f32 = (sib_bottom - sib_max_y).max(0.0);
+            if sib_trail <= max_void_px || sib_trail < sib_h * min_ratio {
+                return true;
+            }
         }
         false
     }
@@ -5104,6 +5245,7 @@ impl UiAnomalyAuditor {
             tree.get_root(),
             Point::new(0.0, 0.0),
             base_bg,
+            None,
             (void_limit, ratio_limit),
             &mut findings,
         );
@@ -5118,6 +5260,7 @@ impl UiAnomalyAuditor {
     /// - `NodeId` - Current scene node handle.
     /// - `Point` - Accumulated ancestor scroll offset.
     /// - `Color` - Effective inherited background color.
+    /// - `Option<(NodeId, NodeId, Color)>` - Enclosing auto-height horizontal row context `(row_id, item_id, row_bg)`.
     /// - `(f32, f32)` - Thresholds `(max_void_px, min_ratio)`.
     /// - `&mut Vec<UiAnomalyFinding>` - Output findings buffer.
     fn scan_interior_blank_voids(
@@ -5125,6 +5268,7 @@ impl UiAnomalyAuditor {
         node_id: NodeId,
         scroll_offset: Point,
         parent_bg: Color,
+        row_ctx: Option<(NodeId, NodeId, Color)>,
         thresholds: (f32, f32),
         findings: &mut Vec<UiAnomalyFinding>,
     ) {
@@ -5163,12 +5307,36 @@ impl UiAnomalyAuditor {
                 col.get_alpha() >= ANOMALY_INTERIOR_VOID_MIN_BG_ALPHA && eff_bg != parent_bg
             })
             .unwrap_or(false);
+        let border: Border = paint.get_border();
+        let has_visible_border: bool =
+            border.get_width() > 0.0 && border.get_color().get_alpha() > 0;
+        let rad: CornerRadius = paint.get_radius();
+        let has_radius: bool = rad
+            .get_top_left()
+            .max(rad.get_top_right())
+            .max(rad.get_bottom_right())
+            .max(rad.get_bottom_left())
+            > 0.0;
+        let is_view: bool = matches!(node.get_kind(), NodeKind::View);
+        let is_auto_height: bool = matches!(layout.get_height(), Length::Auto);
+        let dir: FlexDirection = layout.get_flex_direction();
+        let eff_row_ctx: Option<(NodeId, NodeId, Color)> =
+            if is_top || layout.get_position() == Position::Absolute {
+                None
+            } else {
+                row_ctx
+            };
+        let is_row_container: bool = is_view
+            && layout.get_overflow() != Overflow::Scroll
+            && is_auto_height
+            && (dir == FlexDirection::Row || dir == FlexDirection::RowReverse);
         let is_card: bool = node_id != tree.get_root()
-            && matches!(node.get_kind(), NodeKind::View)
+            && is_view
             && layout.get_overflow() != Overflow::Scroll
             && screen.get_width() >= ANOMALY_INTERIOR_VOID_MIN_CARD_W
             && screen.get_height() >= max_void_px + ANOMALY_INTERIOR_VOID_EXTRA_H
-            && (paint.get_border().get_width() > 0.0 || has_distinct_bg)
+            && (has_visible_border || (has_distinct_bg && has_radius))
+            && !Self::is_exempt_interior_void_role(node)
             && tree.child_count(node_id) > 0
             && !Self::subtree_has_media_or_scroll(tree, node_id);
         let mut flagged_here: bool = false;
@@ -5196,6 +5364,7 @@ impl UiAnomalyAuditor {
                         cid,
                         child_scroll,
                         (inner_top, inner_bottom),
+                        eff_bg,
                         &mut spans,
                     );
                 }
@@ -5229,7 +5398,20 @@ impl UiAnomalyAuditor {
                         best = (trail_h, last_end, ANOMALY_VOID_LABEL_TRAILING);
                     }
                     let ratio: f32 = best.0 / inner_h;
-                    if best.0 > max_void_px && ratio >= min_ratio {
+                    let stretched_by_sibling: bool = best.2 == ANOMALY_VOID_LABEL_TRAILING
+                        && is_auto_height
+                        && eff_row_ctx
+                            .map(|row_info: (NodeId, NodeId, Color)| {
+                                Self::is_stretched_by_filled_row_sibling(
+                                    tree,
+                                    (row_info.0, row_info.1),
+                                    screen.get_height(),
+                                    row_info.2,
+                                    thresholds,
+                                )
+                            })
+                            .unwrap_or(false);
+                    if best.0 > max_void_px && ratio >= min_ratio && !stretched_by_sibling {
                         flagged_here = true;
                         findings.push(UiAnomalyFinding::new(
                             UiAnomalyRule::InteriorBlankVoid,
@@ -5253,12 +5435,29 @@ impl UiAnomalyAuditor {
             }
         }
         if !flagged_here {
+            let pass_through_row: Option<(NodeId, NodeId, Color)> = if !is_row_container
+                && is_view
+                && is_auto_height
+                && layout.get_overflow() != Overflow::Scroll
+                && tree.child_count(node_id) == 1
+                && (dir == FlexDirection::Column || dir == FlexDirection::ColumnReverse)
+            {
+                eff_row_ctx
+            } else {
+                None
+            };
             for cid in tree.children_iter(node_id) {
+                let child_row_ctx: Option<(NodeId, NodeId, Color)> = if is_row_container {
+                    Some((node_id, cid, eff_bg))
+                } else {
+                    pass_through_row
+                };
                 Self::scan_interior_blank_voids(
                     tree,
                     cid,
                     child_scroll,
                     eff_bg,
+                    child_row_ctx,
                     thresholds,
                     findings,
                 );

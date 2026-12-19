@@ -1236,7 +1236,13 @@ pub(crate) fn prepare_flex_item_meta(
     }
     let explicit_min_main: Option<f32> = min_main_len.resolve(main_avail, viewport);
     let explicit_max_main: Option<f32> = max_main_len.resolve(main_avail, viewport);
-    let explicit_basis_main: Option<f32> = basis_len.resolve(main_avail, viewport);
+    let ignore_pct_basis: bool =
+        !is_row && !has_definite_main && matches!(basis_len, Length::Percent(_));
+    let explicit_basis_main: Option<f32> = if ignore_pct_basis {
+        None
+    } else {
+        basis_len.resolve(main_avail, viewport)
+    };
     let is_unwrapped_clip_text: bool =
         is_text_node && child_text.get_overflow() == TextOverflow::Clip;
     let grow: f32 = child_layout.get_flex_grow();

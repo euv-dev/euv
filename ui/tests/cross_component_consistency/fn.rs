@@ -2477,3 +2477,150 @@ fn scroll_area_and_app_drop_release_scene_handle_without_rc_cycle() {
     EuvOverlayStack::clear();
     clear_provided_theme();
 }
+
+#[test]
+fn mobile_portrait_cards_and_grids_auto_fit_without_viewport_stretch() {
+    for &(vw, vh) in &[(390_u32, 844_u32), (412_u32, 915_u32)] {
+        ReactiveRuntime::reset();
+        let theme: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
+        let mounted_theme: UiThemeState = theme.clone();
+        let tokens: ThemeTokens = theme.current_tokens();
+        let solo_card_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+        let solo_grid_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+        let solo_card_cap: Rc<Cell<NodeId>> = Rc::clone(&solo_card_ref);
+        let solo_grid_cap: Rc<Cell<NodeId>> = Rc::clone(&solo_grid_ref);
+        let mut solo_app: App = headless_app(vw, vh);
+        let _: NodeId = solo_app.mount(move || {
+            provide_theme(mounted_theme);
+            let card: NodeId = EuvCard::new("Explore Diff".to_string(), tokens)
+                .subtitle("Inspect workspace Git changes".to_string())
+                .mount();
+            let grid: NodeId = EuvResponsiveGrid::new(tokens)
+                .cols_compact(1)
+                .cols_medium(2)
+                .cols_expanded(2)
+                .gap(SPACE_SM)
+                .child(card)
+                .mount();
+            solo_card_cap.set(card);
+            solo_grid_cap.set(grid);
+            let host_st: Style = style! {
+                Flex::Direction(FlexDirection::Column)
+                Width::Size(Length::Percent(100.0))
+                Height::Size(Length::Percent(100.0))
+                Space::Padding(Edges::all(SPACE_MD))
+            };
+            view! {
+                column {
+                    style: host_st
+                    { grid }
+                }
+            }
+        });
+        let _: FrameStats = solo_app.step_frame().unwrap();
+        let solo_card_b: Rect = node_bounds(&solo_app, solo_card_ref.get());
+        let solo_grid_b: Rect = node_bounds(&solo_app, solo_grid_ref.get());
+        assert!(
+            solo_card_b.get_width() > 200.0
+                && solo_card_b.get_height() > 40.0
+                && solo_card_b.get_height() <= 180.0,
+            "solo EuvCard stretched at {vw}x{vh}: {solo_card_b:?}"
+        );
+        assert!(
+            solo_grid_b.get_height() > 40.0 && solo_grid_b.get_height() <= 180.0,
+            "solo EuvResponsiveGrid stretched at {vw}x{vh}: {solo_grid_b:?}"
+        );
+        clear_provided_theme();
+        ReactiveRuntime::reset();
+        let scroll_theme: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
+        let scroll_theme_mount: UiThemeState = scroll_theme.clone();
+        let scroll_tokens: ThemeTokens = scroll_theme.current_tokens();
+        let tracked_cards: Rc<RefCell<Vec<NodeId>>> = Rc::new(RefCell::new(Vec::new()));
+        let tracked_cap: Rc<RefCell<Vec<NodeId>>> = Rc::clone(&tracked_cards);
+        let mut scroll_app: App = headless_app(vw, vh);
+        let _: NodeId = scroll_app.mount(move || {
+            provide_theme(scroll_theme_mount);
+            let standalone: NodeId = EuvCard::new("Standalone".to_string(), scroll_tokens)
+                .subtitle("Compact two-line summary".to_string())
+                .mount();
+            let mut grid_cards: Vec<NodeId> = Vec::with_capacity(4);
+            for idx in 0..4usize {
+                let item: NodeId = EuvCard::new(format!("Starter {idx}"), scroll_tokens)
+                    .subtitle("Quick action card description".to_string())
+                    .mount();
+                grid_cards.push(item);
+            }
+            let grid: NodeId = EuvResponsiveGrid::new(scroll_tokens)
+                .cols_compact(1)
+                .cols_medium(2)
+                .cols_expanded(3)
+                .gap(SPACE_SM)
+                .children(grid_cards.clone())
+                .mount();
+            let stat_a: NodeId = EuvStatCard::new(
+                "Active".to_string(),
+                "42".to_string(),
+                "Nominal".to_string(),
+                scroll_tokens,
+            )
+            .mount();
+            let stat_b: NodeId = EuvStatCard::new(
+                "Latency".to_string(),
+                "12 ms".to_string(),
+                "Steady".to_string(),
+                scroll_tokens,
+            )
+            .mount();
+            let stat_grid: NodeId = EuvStatGrid::new().card(stat_a).card(stat_b).mount();
+            let inner_card: NodeId = EuvCard::new("Scroll Child".to_string(), scroll_tokens)
+                .subtitle("Inside EuvScrollArea".to_string())
+                .mount();
+            let area_st: Style = style! {
+                Width::Size(Length::Percent(100.0))
+                Height::Size(Length::Number(400.0))
+            };
+            let mut area_desc: EuvScrollArea = EuvScrollArea::new(scroll_tokens).child(inner_card);
+            let _: &mut EuvScrollArea = area_desc.set_style(Some(area_st));
+            let area_node: NodeId = area_desc.mount();
+            if let Ok(mut list) = tracked_cap.try_borrow_mut() {
+                list.push(standalone);
+                list.extend(grid_cards);
+                list.push(stat_a);
+                list.push(stat_b);
+                list.push(inner_card);
+            }
+            let scroll_st: Style = style! {
+                Flex::Direction(FlexDirection::Column)
+                Width::Size(Length::Percent(100.0))
+                Height::Size(Length::Percent(100.0))
+                Space::Padding(Edges::all(SPACE_MD))
+                Space::Gap(Length::Number(SPACE_SM))
+            };
+            view! {
+                scroll {
+                    style: scroll_st
+                    { standalone }
+                    { grid }
+                    { stat_grid }
+                    { area_node }
+                }
+            }
+        });
+        let _: FrameStats = scroll_app.step_frame().unwrap();
+        let ids: Vec<NodeId> = tracked_cards
+            .try_borrow()
+            .map(|list: Ref<'_, Vec<NodeId>>| list.clone())
+            .unwrap_or_default();
+        assert_eq!(ids.len(), 8);
+        for (idx, card_id) in ids.into_iter().enumerate() {
+            let bounds: Rect = node_bounds(&scroll_app, card_id);
+            assert!(
+                bounds.get_width() > 200.0
+                    && bounds.get_height() > 40.0
+                    && bounds.get_height() <= 180.0,
+                "card[{idx}] stretched at {vw}x{vh}: {bounds:?}"
+            );
+        }
+        clear_provided_theme();
+    }
+}
