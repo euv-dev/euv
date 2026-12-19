@@ -1555,7 +1555,9 @@ impl EuvChatComposer {
         .with_overrides(*style);
         let input_st: Style = style! {
             Width::Size(Length::Percent(100.0))
-            Height::Size(Length::Number(initial_h))
+            Height::Size(Length::Auto)
+            Height::Min(Length::Number(initial_h))
+            Height::Max(Length::Number(CHAT_COMPOSER_MAX_HEIGHT))
             Space::Padding(Edges::new(2.0, 2.0, 2.0, 2.0))
             Paint::Background(COLOR_TRANSPARENT)
             Paint::Border(Border::new(0.0, COLOR_TRANSPARENT))
@@ -1766,20 +1768,32 @@ impl EuvChatComposer {
                         let mut next_val: String = value_sig.get_untracked();
                         let next_from_tree: Option<String> = handle_key.with_write(
                             |tree: &mut SceneTree| {
-                                if let Some(node) = tree.get_node_mut(input_node)
-                                    && let NodeKind::Input(inp) = node.get_mut_kind()
-                                {
-                                    inp.insert_str("\n");
-                                    let updated: String = inp.get_value().clone();
-                                    let next_h: f32 = compute_composer_height(updated.as_str());
-                                    let _: &mut LayoutStyle = node
-                                        .get_mut_style()
-                                        .get_mut_layout()
-                                        .set_height(Length::Number(next_h));
-                                    let dirty_mask: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                                    let dirty_all: u16 = dirty_mask | DIRTY_PAINT;
-                                    tree.mark_dirty(input_node, dirty_all | DIRTY_TEXT);
-                                    return Some(updated);
+                                if let Some(node) = tree.get_node_mut(input_node) {
+                                    let content_w: f32 =
+                                        node.get_layout_box().get_content_bounds().get_width();
+                                    let next_info: Option<(String, usize)> =
+                                        if let NodeKind::Input(inp) = node.get_mut_kind() {
+                                            inp.insert_str("\n");
+                                            Some((inp.get_value().clone(), inp.get_caret()))
+                                        } else {
+                                            None
+                                        };
+                                    if let Some((updated, caret_b)) = next_info {
+                                        let next_h: f32 = compute_composer_height_with_layout(
+                                            updated.as_str(),
+                                            "",
+                                            caret_b,
+                                            content_w,
+                                        );
+                                        let _: &mut LayoutStyle = node
+                                            .get_mut_style()
+                                            .get_mut_layout()
+                                            .set_min_height(Length::Number(next_h));
+                                        let dirty_mask: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                                        let dirty_all: u16 = dirty_mask | DIRTY_PAINT;
+                                        tree.mark_dirty(input_node, dirty_all | DIRTY_TEXT);
+                                        return Some(updated);
+                                    }
                                 }
                                 None
                             },
@@ -1816,7 +1830,7 @@ impl EuvChatComposer {
                                         let _: &mut LayoutStyle = node
                                             .get_mut_style()
                                             .get_mut_layout()
-                                            .set_height(Length::Number(empty_h));
+                                            .set_min_height(Length::Number(empty_h));
                                         if let NodeKind::Input(inp) = node.get_mut_kind() {
                                             let _: &mut InputNodeState = inp.set_value(String::new());
                                         }
@@ -1847,20 +1861,33 @@ impl EuvChatComposer {
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             let _: Effect = Effect::new(move || {
                 let next_val: String = value_sig.get();
-                let next_h: f32 = compute_composer_height(next_val.as_str());
                 handle_val.with_write(
                     |tree: &mut SceneTree| {
                         if let Some(node) = tree.get_node_mut(input_node) {
+                            let content_w: f32 =
+                                node.get_layout_box().get_content_bounds().get_width();
+                            let (live_preedit, live_caret): (String, usize) =
+                                if let NodeKind::Input(inp) = node.get_mut_kind() {
+                                    let clear_pe: bool =
+                                        next_val.is_empty() && !inp.get_preedit().is_empty();
+                                    if inp.get_value() != &next_val || clear_pe {
+                                        let _: &mut InputNodeState =
+                                            inp.set_value(next_val.clone());
+                                    }
+                                    (inp.get_preedit().clone(), inp.get_caret())
+                                } else {
+                                    (String::new(), next_val.len())
+                                };
+                            let next_h: f32 = compute_composer_height_with_layout(
+                                next_val.as_str(),
+                                live_preedit.as_str(),
+                                live_caret,
+                                content_w,
+                            );
                             let _: &mut LayoutStyle = node
                                 .get_mut_style()
                                 .get_mut_layout()
-                                .set_height(Length::Number(next_h));
-                            if let NodeKind::Input(inp) = node.get_mut_kind()
-                                && (inp.get_value() != &next_val
-                                    || (next_val.is_empty() && !inp.get_preedit().is_empty()))
-                            {
-                                let _: &mut InputNodeState = inp.set_value(next_val.clone());
-                            }
+                                .set_min_height(Length::Number(next_h));
                             if let Some(a11y) = node.get_mut_a11y().as_mut() {
                                 let _: &mut A11yProps = a11y.set_value(next_val);
                             }
@@ -1972,7 +1999,7 @@ impl EuvChatComposer {
                                                     let _: &mut LayoutStyle = node
                                                     .get_mut_style()
                                                     .get_mut_layout()
-                                                    .set_height(Length::Number(empty_h));
+                                                    .set_min_height(Length::Number(empty_h));
                                                     if let NodeKind::Input(inp) =
                                                     node.get_mut_kind()
                                                     {

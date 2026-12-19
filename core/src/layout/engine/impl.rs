@@ -1267,11 +1267,8 @@ impl LayoutEngine {
                 if skip_leaf_measure && !is_scroll_input {
                     Some(Size::new(inner_avail_w, inner_avail_h))
                 } else {
-                    let sample: &str = if input_state.get_value().is_empty() {
-                        input_state.get_placeholder().as_str()
-                    } else {
-                        input_state.get_value().as_str()
-                    };
+                    let sample_cow: Cow<'_, str> = input_state.layout_sample();
+                    let sample: &str = sample_cow.as_ref();
                     let mut measure_style: TextStyle = *text_ref;
                     let wrap_bound: Option<f32> = if input_state.get_multiline() {
                         Some(inner_avail_w.max(1.0))

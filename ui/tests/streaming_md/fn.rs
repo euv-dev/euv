@@ -2953,3 +2953,96 @@ fn ai_chat_composer_allows_sending_via_enter_and_button_while_streaming() {
     assert_eq!(stopped.get(), 1);
     ReactiveRuntime::reset();
 }
+
+#[test]
+fn chat_composer_height_accounts_for_soft_wrap_graphemes_and_preedit() {
+    ReactiveRuntime::reset();
+    let base_h: f32 = compute_composer_height_with_layout("hi", "", 2, 160.0);
+    assert_eq!(base_h, CHAT_COMPOSER_MIN_HEIGHT);
+    let long_ascii: String = "a".repeat(80);
+    let narrow_h: f32 = compute_composer_height_with_layout(long_ascii.as_str(), "", 80, 160.0);
+    let wide_h: f32 = compute_composer_height_with_layout(long_ascii.as_str(), "", 80, 800.0);
+    assert!(narrow_h > base_h);
+    assert!(narrow_h > wide_h);
+    assert!(compute_composer_height(long_ascii.as_str()) > base_h);
+    assert_eq!(
+        compute_composer_height_with_layout(long_ascii.as_str(), "", 80, f32::NAN),
+        compute_composer_height(long_ascii.as_str())
+    );
+    let two_families: &str = "👨\u{200D}👩\u{200D}👧\u{200D}👦👨\u{200D}👩\u{200D}👧\u{200D}👦";
+    let three_families: &str = "👨\u{200D}👩\u{200D}👧\u{200D}👦👨\u{200D}👩\u{200D}👧\u{200D}👦👨\u{200D}👩\u{200D}👧\u{200D}👦";
+    assert_eq!(
+        compute_composer_height_with_layout(two_families, "", two_families.len(), 32.0),
+        CHAT_COMPOSER_MIN_HEIGHT
+    );
+    assert!(
+        compute_composer_height_with_layout(three_families, "", three_families.len(), 32.0)
+            > CHAT_COMPOSER_MIN_HEIGHT
+    );
+    assert_eq!(
+        compute_composer_height_with_layout("e\u{0301}e\u{0301}", "", 6, 16.0),
+        CHAT_COMPOSER_MIN_HEIGHT
+    );
+    assert!(compute_composer_height_with_layout("你你你", "", 9, 32.0) > CHAT_COMPOSER_MIN_HEIGHT);
+    let pe_h: f32 = compute_composer_height_with_layout("你", "世界你好", 1, 32.0);
+    assert!(pe_h > CHAT_COMPOSER_MIN_HEIGHT);
+    let huge_pe: String = "a\n".repeat(20);
+    assert_eq!(
+        compute_composer_height_with_layout("x", huge_pe.as_str(), 1, 400.0),
+        CHAT_COMPOSER_MAX_HEIGHT
+    );
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(400, 480).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let mut app: App = App::headless(cfg).expect("composer wrap app");
+    let wid: WindowId = app.get_window_state().get_id();
+    let draft_sig: Signal<String> = Signal::new(String::new());
+    let streaming_sig: Signal<bool> = Signal::new(false);
+    let root_id: NodeId =
+        app.mount(move || EuvChatComposer::new(draft_sig, streaming_sig, tokens).mount());
+    let _: FrameStats = app.step_frame().expect("composer init");
+    let input_node: NodeId = app
+        .get_scene()
+        .with_read(
+            |tree: &SceneTree| find_node_by_role(tree, root_id, A11yRole::TextInput),
+            None,
+        )
+        .expect("composer input");
+    fn read_input_h(a: &App, nid: NodeId) -> f32 {
+        a.get_scene().with_read(
+            |tree: &SceneTree| tree.node_screen_bounds(nid).unwrap().get_height(),
+            0.0,
+        )
+    }
+    let h0: f32 = read_input_h(&app, input_node);
+    assert!((h0 - CHAT_COMPOSER_MIN_HEIGHT).abs() <= 0.5);
+    let _: bool = draft_sig.set("word ".repeat(30));
+    let _: FrameStats = app.step_frame().expect("composer wrapped");
+    let h_wrap: f32 = read_input_h(&app, input_node);
+    assert!(h_wrap > h0);
+    assert!(h_wrap <= CHAT_COMPOSER_MAX_HEIGHT + 0.5);
+    let _: bool = draft_sig.set(String::new());
+    let _: FrameStats = app.step_frame().expect("composer cleared");
+    assert!((read_input_h(&app, input_node) - CHAT_COMPOSER_MIN_HEIGHT).abs() <= 0.5);
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            let _: Vec<(EventHandler, Event)> = tree.update_focus(Some(input_node));
+        },
+        (),
+    );
+    app.dispatch_window_event(WindowEvent::Ime(
+        wid,
+        ImeEvent::Preedit("l1\nl2\nl3\nl4\nl5\nl6".to_string(), None),
+    ));
+    let _: FrameStats = app.step_frame().expect("composer preedit");
+    assert!(read_input_h(&app, input_node) > h0);
+    app.dispatch_window_event(WindowEvent::Ime(
+        wid,
+        ImeEvent::Preedit(String::new(), None),
+    ));
+    let _: FrameStats = app.step_frame().expect("composer preedit cleared");
+    assert!((read_input_h(&app, input_node) - CHAT_COMPOSER_MIN_HEIGHT).abs() <= 0.5);
+    ReactiveRuntime::reset();
+}

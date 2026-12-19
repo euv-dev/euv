@@ -14,6 +14,16 @@ pub(crate) use r#type::{
     AFontCloseFn, AFontGetCollectionIndexFn, AFontGetFilePathFn, AFontMatcherCreateFn,
     AFontMatcherDestroyFn, AFontMatcherMatchFn, AFontMatcherSetStyleFn,
 };
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+pub(crate) use r#type::{
+    FcCharSetAddCharFn, FcCharSetCreateFn, FcCharSetDestroyFn, FcConfigDestroyFn,
+    FcConfigSubstituteFn, FcDefaultSubstituteFn, FcFontMatchFn, FcInitLoadConfigAndFontsFn,
+    FcPatternAddBoolFn, FcPatternAddCharSetFn, FcPatternAddIntegerFn, FcPatternAddStringFn,
+    FcPatternCreateFn, FcPatternDestroyFn, FcPatternGetBoolFn, FcPatternGetIntegerFn,
+    FcPatternGetStringFn, HbBufferAddUtf8Fn, HbBufferCreateFn, HbBufferDestroyFn,
+    HbBufferGetInfosFn, HbBufferGetPosFn, HbBufferGuessPropsFn, HbFontDestroyFn, HbFtFontChangedFn,
+    HbFtFontCreateRefFn, HbShapeFn, ShapedClusterBitmap,
+};
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub(crate) use r#type::{
     FtDoneFaceFn, FtDoneFreeTypeFn, FtGetCharIndexFn, FtInitFreeTypeFn, FtLoadGlyphFn, FtNewFaceFn,

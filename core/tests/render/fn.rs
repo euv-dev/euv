@@ -11451,3 +11451,662 @@ fn ime_caret_rect_deferred_modal_flush_and_software_caret_edge_coverage() {
     let (_, shaded): (usize, usize) = sw.render(&dl, DamageRegion::full());
     assert!(shaded > 0);
 }
+
+#[test]
+fn input_ensure_caret_visible_auto_scrolls_on_nav_typing_preedit_and_paste() {
+    let mut s_pwd_empty: InputNodeState =
+        InputNodeState::new(String::new(), "Pass".to_string(), 0, true, false, false);
+    assert_eq!(s_pwd_empty.layout_sample().as_ref(), "Pass");
+    let _: &mut InputNodeState = s_pwd_empty.set_value("👨‍👩‍👧‍👦a".to_string());
+    let _: &mut InputNodeState = s_pwd_empty.set_caret("👨‍👩‍👧‍👦a".len());
+    assert_eq!(s_pwd_empty.layout_sample().as_ref(), "**");
+    assert_eq!(s_pwd_empty.caret_prefix_with_preedit(true), "**");
+    let mut s_plain: InputNodeState =
+        InputNodeState::new(String::new(), "Hint".to_string(), 0, false, true, false);
+    assert_eq!(s_plain.layout_sample().as_ref(), "Hint");
+    let _: &mut InputNodeState = s_plain.set_preedit("ab".to_string());
+    assert_eq!(s_plain.layout_sample().as_ref(), "ab");
+    let _: &mut InputNodeState = s_plain.set_value("xy".to_string());
+    let _: &mut InputNodeState = s_plain.set_caret(1);
+    let _: &mut InputNodeState = s_plain
+        .set_preedit("你好".to_string())
+        .set_preedit_cursor(Some((0, 2)));
+    assert_eq!(s_plain.layout_sample().as_ref(), "x你好y");
+    assert_eq!(s_plain.caret_prefix_with_preedit(true), "x");
+    assert_eq!(s_plain.caret_prefix_with_preedit(false), "x");
+    let _: &mut InputNodeState = s_plain.set_preedit(String::new()).set_preedit_cursor(None);
+    assert_eq!(s_plain.layout_sample().as_ref(), "xy");
+    reset_reactive_runtime();
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(320, 260).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win).set_clear_color(COLOR_WHITE);
+    let mut app: App = App::headless(cfg).unwrap();
+    let root_slot: Rc<Cell<Option<NodeId>>> = Rc::new(Cell::new(None));
+    let root_m: Rc<Cell<Option<NodeId>>> = Rc::clone(&root_slot);
+    let single_slot: Rc<Cell<Option<NodeId>>> = Rc::new(Cell::new(None));
+    let single_m: Rc<Cell<Option<NodeId>>> = Rc::clone(&single_slot);
+    let noscroll_slot: Rc<Cell<Option<NodeId>>> = Rc::new(Cell::new(None));
+    let noscroll_m: Rc<Cell<Option<NodeId>>> = Rc::clone(&noscroll_slot);
+    let zero_slot: Rc<Cell<Option<NodeId>>> = Rc::new(Cell::new(None));
+    let zero_m: Rc<Cell<Option<NodeId>>> = Rc::clone(&zero_slot);
+    let multi_slot: Rc<Cell<Option<NodeId>>> = Rc::new(Cell::new(None));
+    let multi_m: Rc<Cell<Option<NodeId>>> = Rc::clone(&multi_slot);
+    let auto_slot: Rc<Cell<Option<NodeId>>> = Rc::new(Cell::new(None));
+    let auto_m: Rc<Cell<Option<NodeId>>> = Rc::clone(&auto_slot);
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = current_context();
+        let root: NodeId = ctx.view(
+            Style::default()
+                .column()
+                .width(Length::Number(320.0))
+                .height(Length::Number(260.0))
+                .background(COLOR_WHITE),
+        );
+        let single: NodeId = ctx.input(
+            InputNodeState::new("one".to_string(), String::new(), 3, false, false, false),
+            Style::default()
+                .width(Length::Number(160.0))
+                .height(Length::Number(28.0))
+                .overflow(Overflow::Scroll),
+        );
+        let noscroll: NodeId = ctx.input(
+            InputNodeState::new("a\nb\nc".to_string(), String::new(), 5, false, true, false),
+            Style::default()
+                .width(Length::Number(160.0))
+                .height(Length::Number(28.0)),
+        );
+        let zero: NodeId = ctx.input(
+            InputNodeState::new("a\nb".to_string(), String::new(), 3, false, true, false),
+            Style::default()
+                .width(Length::Number(0.0))
+                .height(Length::Number(0.0))
+                .overflow(Overflow::Scroll),
+        );
+        let multi: NodeId = ctx.input(
+            InputNodeState::new(
+                "l1\nl2\nl3\nl4\nl5".to_string(),
+                String::new(),
+                0,
+                false,
+                true,
+                false,
+            ),
+            Style::default()
+                .width(Length::Number(180.0))
+                .height(Length::Number(42.0))
+                .font_size(14.0)
+                .overflow(Overflow::Scroll),
+        );
+        let auto_inp: NodeId = ctx.input(
+            InputNodeState::new("a".to_string(), String::new(), 1, false, true, false),
+            Style::default()
+                .width(Length::Number(180.0))
+                .font_size(14.0),
+        );
+        ctx.append(root, single);
+        ctx.append(root, noscroll);
+        ctx.append(root, zero);
+        ctx.append(root, multi);
+        ctx.append(root, auto_inp);
+        root_m.set(Some(root));
+        single_m.set(Some(single));
+        noscroll_m.set(Some(noscroll));
+        zero_m.set(Some(zero));
+        multi_m.set(Some(multi));
+        auto_m.set(Some(auto_inp));
+        root
+    });
+    let root_id: NodeId = root_slot.get().unwrap();
+    let single_id: NodeId = single_slot.get().unwrap();
+    let noscroll_id: NodeId = noscroll_slot.get().unwrap();
+    let zero_id: NodeId = zero_slot.get().unwrap();
+    let multi_id: NodeId = multi_slot.get().unwrap();
+    let auto_id: NodeId = auto_slot.get().unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let _: FrameStats = app.step_frame().unwrap();
+    let auto_h_before: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(auto_id)
+                .map(|n: &SceneNode| n.layout_box_ref().get_bounds().get_height())
+                .unwrap_or(0.0)
+        },
+        0.0,
+    );
+    let _: () = app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            assert!(!tree.ensure_input_caret_visible(root_id));
+            assert!(!tree.ensure_input_caret_visible(single_id));
+            assert!(!tree.ensure_input_caret_visible(noscroll_id));
+            assert!(!tree.ensure_input_caret_visible(zero_id));
+            assert!(!tree.ensure_input_caret_visible(multi_id));
+            let _: Vec<(EventHandler, Event)> = tree.update_focus(Some(auto_id));
+        },
+        (),
+    );
+    app.dispatch_window_event(WindowEvent::Ime(
+        wid,
+        ImeEvent::Preedit("\np2\np3\np4".to_string(), Some((9, 9))),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    let auto_h_after: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(auto_id)
+                .map(|n: &SceneNode| n.layout_box_ref().get_bounds().get_height())
+                .unwrap_or(0.0)
+        },
+        0.0,
+    );
+    assert!(auto_h_after > auto_h_before + 20.0);
+    let _: Vec<(EventHandler, Event)> = app.get_scene().with_write(
+        |tree: &mut SceneTree| tree.update_focus(Some(multi_id)),
+        Vec::new(),
+    );
+    let read_sy: fn(&App, NodeId) -> f32 = |app_ref: &App, nid: NodeId| -> f32 {
+        app_ref.get_scene().with_read(
+            |tree: &SceneTree| {
+                tree.get_node(nid)
+                    .map(|n: &SceneNode| n.layout_box_ref().get_scroll_offset().get_y())
+                    .unwrap_or(0.0)
+            },
+            0.0,
+        )
+    };
+    let no_mods: Modifiers = Modifiers::default();
+    let mut ctrl_mod: Modifiers = Modifiers::default();
+    let _: &mut Modifiers = ctrl_mod.set_ctrl(true);
+    for _ in 0..4 {
+        app.dispatch_window_event(WindowEvent::KeyDown(
+            wid,
+            KeyEvent::new(KeyCode::ArrowDown, no_mods, false),
+        ));
+    }
+    let sy_after_down: f32 = read_sy(&app, multi_id);
+    assert!(sy_after_down > 0.0, "sy_after_down={sy_after_down}");
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::End, no_mods, false),
+    ));
+    let _: Result<(), PlatformError> = app.write_clipboard("\nl6\nl7\nl8");
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Character('v'), ctrl_mod, false),
+    ));
+    let sy_after_paste: f32 = read_sy(&app, multi_id);
+    assert!(sy_after_paste > sy_after_down);
+    app.dispatch_window_event(WindowEvent::Ime(
+        wid,
+        ImeEvent::Preedit("\np9\np10".to_string(), Some((7, 7))),
+    ));
+    let sy_after_preedit: f32 = read_sy(&app, multi_id);
+    assert!(sy_after_preedit > sy_after_paste);
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(read_sy(&app, multi_id) > sy_after_paste);
+    app.dispatch_window_event(WindowEvent::Ime(wid, ImeEvent::Commit(String::new())));
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Character('a'), ctrl_mod, false),
+    ));
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Character('x'), ctrl_mod, false),
+    ));
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Character('z'), ctrl_mod, false),
+    ));
+    for _ in 0..8 {
+        app.dispatch_window_event(WindowEvent::KeyDown(
+            wid,
+            KeyEvent::new(KeyCode::ArrowUp, no_mods, false),
+        ));
+    }
+    assert!(read_sy(&app, multi_id) < sy_after_down);
+}
+
+#[test]
+fn input_move_vertical_wrapped_steps_soft_lines_and_preserves_goal_x() {
+    let mut st: TextStyle = TextStyle::default();
+    let _: &mut TextStyle = st.set_font_size(14.0);
+    let mut single: InputNodeState =
+        InputNodeState::new("hello".to_string(), String::new(), 2, false, false, false);
+    assert_eq!(
+        single.move_vertical_wrapped(true, false, st, 50.0, None),
+        None
+    );
+    assert_eq!(single.get_caret(), 5);
+    assert_eq!(
+        single.move_vertical_wrapped(false, false, st, 50.0, None),
+        None
+    );
+    assert_eq!(single.get_caret(), 0);
+    let mut empty: InputNodeState =
+        InputNodeState::new(String::new(), String::new(), 0, false, true, false);
+    assert_eq!(
+        empty.move_vertical_wrapped(true, false, st, 50.0, None),
+        None
+    );
+    let mut wrapped: InputNodeState = InputNodeState::new(
+        "hello world again".to_string(),
+        String::new(),
+        3,
+        false,
+        true,
+        false,
+    );
+    let g1: Option<f32> = wrapped.move_vertical_wrapped(true, false, st, 50.0, None);
+    assert!(g1.is_some());
+    assert!(
+        (6..=11).contains(&wrapped.get_caret()),
+        "c={}",
+        wrapped.get_caret()
+    );
+    let g2: Option<f32> = wrapped.move_vertical_wrapped(true, true, st, 50.0, g1);
+    assert!(
+        (12..=17).contains(&wrapped.get_caret()),
+        "c={}",
+        wrapped.get_caret()
+    );
+    assert!(wrapped.selection_byte_range().is_some());
+    let _: Option<f32> = wrapped.move_vertical_wrapped(true, false, st, 50.0, g2);
+    assert_eq!(wrapped.get_caret(), 17);
+    let _: Option<f32> = wrapped.move_vertical_wrapped(false, false, st, 50.0, g2);
+    assert!((6..=11).contains(&wrapped.get_caret()));
+    let _: Option<f32> = wrapped.move_vertical_wrapped(false, false, st, 50.0, g2);
+    assert!(wrapped.get_caret() <= 5);
+    let _: Option<f32> = wrapped.move_vertical_wrapped(false, false, st, 50.0, g2);
+    assert_eq!(wrapped.get_caret(), 0);
+    assert_eq!(
+        wrapped.move_vertical_wrapped(true, false, st, 0.0, None),
+        None
+    );
+    assert_eq!(
+        wrapped.move_vertical_wrapped(false, false, st, f32::NAN, None),
+        None
+    );
+    reset_reactive_runtime();
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(280, 140).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win).set_clear_color(COLOR_WHITE);
+    let mut app: App = App::headless(cfg).unwrap();
+    let inp_slot: Rc<Cell<Option<NodeId>>> = Rc::new(Cell::new(None));
+    let inp_m: Rc<Cell<Option<NodeId>>> = Rc::clone(&inp_slot);
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = current_context();
+        let root: NodeId = ctx.view(
+            Style::default()
+                .column()
+                .width(Length::Number(280.0))
+                .height(Length::Number(140.0))
+                .background(COLOR_WHITE),
+        );
+        let inp: NodeId = ctx.input(
+            InputNodeState::new(
+                "abcdef\n\nabcdef".to_string(),
+                String::new(),
+                5,
+                false,
+                true,
+                false,
+            ),
+            Style::default()
+                .width(Length::Number(220.0))
+                .height(Length::Number(90.0))
+                .font_size(14.0),
+        );
+        ctx.append(root, inp);
+        inp_m.set(Some(inp));
+        root
+    });
+    let inp_id: NodeId = inp_slot.get().unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: Vec<(EventHandler, Event)> = app.get_scene().with_write(
+        |tree: &mut SceneTree| tree.update_focus(Some(inp_id)),
+        Vec::new(),
+    );
+    let read_caret: fn(&App, NodeId) -> usize = |app_ref: &App, nid: NodeId| -> usize {
+        app_ref.get_scene().with_read(
+            |tree: &SceneTree| {
+                tree.get_node(nid)
+                    .and_then(|n: &SceneNode| match n.get_kind() {
+                        NodeKind::Input(s) => Some(s.get_caret()),
+                        _ => None,
+                    })
+                    .unwrap_or(0)
+            },
+            0,
+        )
+    };
+    let no_mods: Modifiers = Modifiers::default();
+    let mut meta_mod: Modifiers = Modifiers::default();
+    let _: &mut Modifiers = meta_mod.set_meta(true);
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::ArrowDown, no_mods, false),
+    ));
+    assert_eq!(read_caret(&app, inp_id), 7);
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::ArrowDown, no_mods, false),
+    ));
+    assert_eq!(read_caret(&app, inp_id), 13);
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::ArrowLeft, no_mods, false),
+    ));
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::ArrowUp, no_mods, false),
+    ));
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::ArrowUp, no_mods, false),
+    ));
+    assert_eq!(read_caret(&app, inp_id), 4);
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::ArrowUp, meta_mod, false),
+    ));
+    assert_eq!(read_caret(&app, inp_id), 0);
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::ArrowDown, meta_mod, false),
+    ));
+    assert_eq!(read_caret(&app, inp_id), 14);
+}
+
+#[test]
+fn input_escape_enter_order_and_modal_dialog_escape_bubbling() {
+    reset_reactive_runtime();
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(320, 220).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win).set_clear_color(COLOR_WHITE);
+    let mut app: App = App::headless(cfg).unwrap();
+    let handled_esc: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+    let handled_esc_cb: Rc<Cell<u32>> = Rc::clone(&handled_esc);
+    let handled_enter: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+    let handled_enter_cb: Rc<Cell<u32>> = Rc::clone(&handled_enter);
+    let dialog_esc: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+    let dialog_esc_cb: Rc<Cell<u32>> = Rc::clone(&dialog_esc);
+    let portal_esc: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+    let portal_esc_cb: Rc<Cell<u32>> = Rc::clone(&portal_esc);
+    let root_esc: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+    let root_esc_cb: Rc<Cell<u32>> = Rc::clone(&root_esc);
+    let handled_slot: Rc<Cell<Option<NodeId>>> = Rc::new(Cell::new(None));
+    let handled_m: Rc<Cell<Option<NodeId>>> = Rc::clone(&handled_slot);
+    let plain_slot: Rc<Cell<Option<NodeId>>> = Rc::new(Cell::new(None));
+    let plain_m: Rc<Cell<Option<NodeId>>> = Rc::clone(&plain_slot);
+    let dlg_child_slot: Rc<Cell<Option<NodeId>>> = Rc::new(Cell::new(None));
+    let dlg_child_m: Rc<Cell<Option<NodeId>>> = Rc::clone(&dlg_child_slot);
+    let bare_child_slot: Rc<Cell<Option<NodeId>>> = Rc::new(Cell::new(None));
+    let bare_child_m: Rc<Cell<Option<NodeId>>> = Rc::clone(&bare_child_slot);
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = current_context();
+        let root: NodeId = ctx.view(
+            Style::default()
+                .column()
+                .width(Length::Number(320.0))
+                .height(Length::Number(220.0))
+                .background(COLOR_WHITE),
+        );
+        ctx.on_key(root, move |ev: &Event| {
+            if matches!(ev.get_kind(), EventKind::KeyDown(KeyCode::Escape, _)) {
+                root_esc_cb.set(root_esc_cb.get() + 1);
+            }
+        });
+        let handled_inp: NodeId = ctx.input(
+            InputNodeState::new("abc".to_string(), String::new(), 3, false, false, false),
+            Style::default()
+                .width(Length::Number(160.0))
+                .height(Length::Number(28.0)),
+        );
+        ctx.on_key(handled_inp, move |ev: &Event| {
+            if matches!(ev.get_kind(), EventKind::KeyDown(KeyCode::Escape, _)) {
+                handled_esc_cb.set(handled_esc_cb.get() + 1);
+            } else if matches!(ev.get_kind(), EventKind::KeyDown(KeyCode::Enter, _)) {
+                handled_enter_cb.set(handled_enter_cb.get() + 1);
+            }
+        });
+        let plain_inp: NodeId = ctx.input(
+            InputNodeState::new("xyz".to_string(), String::new(), 3, false, false, false),
+            Style::default()
+                .width(Length::Number(160.0))
+                .height(Length::Number(28.0)),
+        );
+        let portal: NodeId = ctx.portal(
+            Style::default()
+                .width(Length::Number(320.0))
+                .height(Length::Number(220.0)),
+        );
+        ctx.on_key(portal, move |ev: &Event| {
+            if matches!(ev.get_kind(), EventKind::KeyDown(KeyCode::Escape, _)) {
+                portal_esc_cb.set(portal_esc_cb.get() + 1);
+            }
+        });
+        let dialog: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Number(200.0))
+                .height(Length::Number(120.0)),
+        );
+        ctx.on_key(dialog, move |ev: &Event| {
+            if matches!(ev.get_kind(), EventKind::KeyDown(KeyCode::Escape, _)) {
+                dialog_esc_cb.set(dialog_esc_cb.get() + 1);
+            }
+        });
+        let dlg_child: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Number(40.0))
+                .height(Length::Number(24.0)),
+        );
+        let bare_portal: NodeId = ctx.portal(
+            Style::default()
+                .width(Length::Number(100.0))
+                .height(Length::Number(60.0)),
+        );
+        let bare_child: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Number(40.0))
+                .height(Length::Number(24.0)),
+        );
+        ctx.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                if let Some(n) = tree.get_node_mut(dialog) {
+                    let _: &mut SceneNode =
+                        n.set_a11y(Some(A11yProps::new(A11yRole::Dialog, "Modal".to_string())));
+                }
+                for cid in [dlg_child, bare_child] {
+                    if let Some(n) = tree.get_node_mut(cid) {
+                        n.get_mut_interaction().set_focusable(true);
+                    }
+                }
+            },
+            (),
+        );
+        ctx.append(dialog, dlg_child);
+        ctx.append(portal, dialog);
+        ctx.append(bare_portal, bare_child);
+        ctx.append(root, handled_inp);
+        ctx.append(root, plain_inp);
+        ctx.append(root, portal);
+        ctx.append(root, bare_portal);
+        handled_m.set(Some(handled_inp));
+        plain_m.set(Some(plain_inp));
+        dlg_child_m.set(Some(dlg_child));
+        bare_child_m.set(Some(bare_child));
+        root
+    });
+    let handled_id: NodeId = handled_slot.get().unwrap();
+    let plain_id: NodeId = plain_slot.get().unwrap();
+    let dlg_child_id: NodeId = dlg_child_slot.get().unwrap();
+    let bare_child_id: NodeId = bare_child_slot.get().unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let _: FrameStats = app.step_frame().unwrap();
+    let no_mods: Modifiers = Modifiers::default();
+    let _: () = app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            let _: Vec<(EventHandler, Event)> = tree.update_focus(Some(handled_id));
+            if let Some(n) = tree.get_node_mut(handled_id)
+                && let NodeKind::Input(s) = n.get_mut_kind()
+            {
+                let _: &mut InputNodeState = s
+                    .set_selection_anchor(Some(0))
+                    .set_preedit("ni".to_string())
+                    .set_preedit_cursor(Some((0, 2)));
+            }
+        },
+        (),
+    );
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Escape, no_mods, false),
+    ));
+    assert_eq!(handled_esc.get(), 0);
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Escape, no_mods, false),
+    ));
+    assert_eq!(handled_esc.get(), 0);
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Escape, no_mods, false),
+    ));
+    assert_eq!(handled_esc.get(), 1);
+    assert_eq!(
+        app.get_scene()
+            .with_read(|tree: &SceneTree| tree.get_focus().focused_node(), None),
+        Some(handled_id)
+    );
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Enter, no_mods, false),
+    ));
+    assert_eq!(handled_enter.get(), 1);
+    assert_eq!(
+        app.get_scene()
+            .with_read(|tree: &SceneTree| tree.get_focus().focused_node(), None),
+        Some(handled_id)
+    );
+    let _: Vec<(EventHandler, Event)> = app.get_scene().with_write(
+        |tree: &mut SceneTree| tree.update_focus(Some(plain_id)),
+        Vec::new(),
+    );
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Escape, no_mods, false),
+    ));
+    assert!(app.get_scene().with_read(
+        |tree: &SceneTree| tree.get_focus().focused_node().is_none(),
+        false
+    ));
+    let _: Vec<(EventHandler, Event)> = app.get_scene().with_write(
+        |tree: &mut SceneTree| tree.update_focus(Some(plain_id)),
+        Vec::new(),
+    );
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Enter, no_mods, false),
+    ));
+    assert!(app.get_scene().with_read(
+        |tree: &SceneTree| tree.get_focus().focused_node().is_none(),
+        false
+    ));
+    let _: Vec<(EventHandler, Event)> = app.get_scene().with_write(
+        |tree: &mut SceneTree| tree.update_focus(Some(dlg_child_id)),
+        Vec::new(),
+    );
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Escape, no_mods, false),
+    ));
+    assert_eq!(dialog_esc.get(), 1);
+    assert_eq!(portal_esc.get(), 0);
+    assert_eq!(root_esc.get(), 0);
+    let _: Vec<(EventHandler, Event)> = app.get_scene().with_write(
+        |tree: &mut SceneTree| tree.update_focus(Some(bare_child_id)),
+        Vec::new(),
+    );
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Escape, no_mods, false),
+    ));
+    assert_eq!(root_esc.get(), 0);
+    assert_eq!(portal_esc.get(), 0);
+}
+
+#[test]
+fn context_current_works_inside_event_and_timeout_callbacks() {
+    reset_reactive_runtime();
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(120, 80).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win).set_clear_color(COLOR_WHITE);
+    let mut app: App = App::headless(cfg).unwrap();
+    let move_timer: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+    let move_timer_cb: Rc<Cell<u32>> = Rc::clone(&move_timer);
+    let move_scheduled: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+    let click_timer: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+    let click_timer_cb: Rc<Cell<u32>> = Rc::clone(&click_timer);
+    let chained_timer: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+    let chained_timer_cb: Rc<Cell<u32>> = Rc::clone(&chained_timer);
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = current_context();
+        let root: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Number(120.0))
+                .height(Length::Number(80.0))
+                .background(COLOR_WHITE),
+        );
+        ctx.on_pointer_move(root, move |_: &Event| {
+            if !move_scheduled.replace(true) {
+                assert!(Context::has());
+                let mt: Rc<Cell<u32>> = Rc::clone(&move_timer_cb);
+                let _: u64 = Context::current().schedule_timeout(60_000, move || {
+                    assert!(Context::has());
+                    mt.set(mt.get() + 1);
+                });
+            }
+        });
+        ctx.on_click(root, move |_: &Event| {
+            assert!(Context::has());
+            let ct: Rc<Cell<u32>> = Rc::clone(&click_timer_cb);
+            let ch: Rc<Cell<u32>> = Rc::clone(&chained_timer_cb);
+            let _: u64 = Context::current().schedule_timeout(60_000, move || {
+                assert!(Context::has());
+                ct.set(ct.get() + 1);
+                let _: u64 = Context::current().schedule_timeout(60_000, move || {
+                    assert!(Context::has());
+                    ch.set(ch.get() + 1);
+                });
+            });
+        });
+        root
+    });
+    assert!(!Context::has());
+    let wid: WindowId = app.get_window_state().get_id();
+    let _: FrameStats = app.step_frame().unwrap();
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(20.0, 20.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::mouse(20.0, 20.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(wid, PointerEvent::mouse(20.0, 20.0)));
+    assert!(!Context::has());
+    assert_eq!(app.get_context().drain_due_timeouts(), 0);
+    app.get_context().advance_clock_ms(60_000);
+    assert_eq!(app.get_context().drain_due_timeouts(), 2);
+    assert!(!Context::has());
+    assert_eq!(move_timer.get(), 1);
+    assert_eq!(click_timer.get(), 1);
+    assert_eq!(chained_timer.get(), 0);
+    assert_eq!(app.get_context().drain_due_timeouts(), 0);
+    app.get_context().advance_clock_ms(60_000);
+    assert_eq!(app.get_context().drain_due_timeouts(), 1);
+    assert!(!Context::has());
+    assert_eq!(chained_timer.get(), 1);
+}

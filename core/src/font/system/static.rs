@@ -16,6 +16,14 @@ pub(crate) static NATIVE_TEXT_METRICS_SCALE_BITS: AtomicU32 = AtomicU32::new(1.0
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub(crate) static FREETYPE_LIB: OnceLock<Option<FreeTypeLib>> = OnceLock::new();
 
+/// Process-wide persistent `OnceLock` Fontconfig dynamic library handle initialized lazily on desktop Linux.
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+pub(crate) static FONTCONFIG_LIB: OnceLock<Option<FontconfigLib>> = OnceLock::new();
+
+/// Process-wide persistent `OnceLock` HarfBuzz dynamic library handle initialized lazily on desktop Linux.
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+pub(crate) static HARFBUZZ_LIB: OnceLock<Option<HarfBuzzLib>> = OnceLock::new();
+
 /// Process-wide single persistent `OnceLock` Android NDK `AFontMatcher` library handle initialized lazily on first glyph miss.
 #[cfg(target_os = "android")]
 pub(crate) static ANDROID_FONT_MATCHER_LIB: OnceLock<Option<AndroidFontMatcherLib>> =

@@ -322,6 +322,9 @@ pub struct App {
     /// Whether an explicit native live-resize bracket (`Begin..End` or deferred modal command) is currently active.
     #[get(type(copy))]
     pub(crate) live_resize_active: bool,
+    /// Preserved horizontal goal coordinate `(node_id, x_px)` across consecutive soft-wrapped vertical caret moves.
+    #[get(skip)]
+    pub(crate) input_caret_goal_x: Option<(NodeId, f32)>,
     /// Damage region rasterized during the most recent rendered frame for partial native surface presentation.
     #[get(type(copy))]
     pub(crate) last_frame_damage: DamageRegion,

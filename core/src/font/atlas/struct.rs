@@ -279,9 +279,39 @@ pub struct GlyphAtlas {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) cluster_entries: Vec<(String, u32, RasterizedGlyph)>,
-    /// Fast lookup map indexing `(cluster_hash, style_sig)` to the first matching index in `cluster_entries`.
+    /// Fast lookup map indexing `(cluster_hash, style_sig)` to the head slot of its intrusive collision chain in `cluster_entries`.
     #[get(skip)]
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) cluster_index: HashMap<(u64, u32), u32>,
+    /// Per-cluster monotonic access ticks aligned 1:1 with `cluster_entries` for bounded LRU eviction.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) cluster_last_used: Vec<u64>,
+    /// Per-cluster last-referenced GPU fence identifiers aligned 1:1 with `cluster_entries` for fence-safe eviction.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) cluster_fence_ids: Vec<u64>,
+    /// Stack of freed `cluster_entries` slot indices reused before growing the cluster arena.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) cluster_free_slots: Vec<u32>,
+    /// Intrusive singly-linked next-slot pointers aligned 1:1 with `cluster_entries` (`u32::MAX` terminates a hash-collision chain).
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) cluster_next: Vec<u32>,
+    /// Current resident memory usage in bytes across all live multi-codepoint cluster bitmaps and metadata.
+    #[get(type(copy))]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) cluster_resident_bytes: usize,
+    /// Current number of occupied (non-freed) slots inside `cluster_entries`.
+    #[get(type(copy))]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) cluster_live_count: usize,
 }

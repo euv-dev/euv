@@ -7,13 +7,13 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use euv::{
     AdaptiveUploadPlan, App, Color, Context, DamageRegion, DeviceMotionSample, DirectGpuScenePass,
-    Framebuffer, GpuAtlasPixelFormat, GpuBatch, GpuDriver, GpuFrameSubmission, GraphicsBackend,
-    ImeEvent, IosPlatform, IosPresentTelemetry, KeyCode, KeyEvent, MIN_REFRESH_RATE_HZ, MemoryPressure,
-    MobileFailoverAction, MobileFailoverController, MobilePresentPath, MobileSurfaceFault,
-    MobileUploadStrategy, Modifiers, NativeGpuDriver, NetworkStatus, PixelDirtyRect, PlatformKind,
-    PointerEvent, PresentOutcome, ReactiveRuntime, ReleaseUpdateController, RenderMode,
-    SafeAreaInsets, SystemCapabilities,
-    SystemEvent, ThemeMode, WindowEvent, WindowId,
+    Framebuffer, GlyphKey, GpuAtlasPixelFormat, GpuBatch, GpuDriver, GpuFrameSubmission,
+    GraphicsBackend, ImeEvent, InputNodeState, IosPlatform, IosPresentTelemetry, KeyCode, KeyEvent,
+    MIN_REFRESH_RATE_HZ, MemoryPressure, MobileFailoverAction, MobileFailoverController,
+    MobilePresentPath, MobileSurfaceFault, MobileUploadStrategy, Modifiers, NativeGpuDriver,
+    NetworkStatus, NodeKind, PixelDirtyRect, PlatformKind, PointerEvent, PresentOutcome,
+    ReactiveRuntime, Rect, ReleaseUpdateController, RenderMode, SafeAreaInsets, SceneTree,
+    SystemCapabilities, SystemEvent, ThemeMode, WindowEvent, WindowId,
 };
 use euv_example::ShowcaseState;
 
@@ -626,6 +626,295 @@ pub unsafe extern "C" fn euv_ios_touch_sync(
         slice.iter().map(|id: &u64| (*id).max(1)).collect()
     };
     h.app.reconcile_active_touch_ids(&live);
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn euv_ios_ime_preedit(
+    handle: *mut EuvIosHandle,
+    text: *const c_char,
+    cursor_start_utf16: i32,
+    cursor_end_utf16: i32,
+) {
+    guard_ios((), || unsafe {
+        euv_ios_ime_preedit_inner(handle, text, cursor_start_utf16, cursor_end_utf16)
+    });
+}
+
+unsafe fn euv_ios_ime_preedit_inner(
+    handle: *mut EuvIosHandle,
+    text: *const c_char,
+    cursor_start_utf16: i32,
+    cursor_end_utf16: i32,
+) {
+    if handle.is_null() {
+        return;
+    }
+    let h: &mut EuvIosHandle = unsafe { &mut *handle };
+    let preedit: String = if text.is_null() {
+        String::new()
+    } else {
+        unsafe { CStr::from_ptr(text) }
+            .to_str()
+            .unwrap_or_default()
+            .to_string()
+    };
+    let cursor_opt: Option<(usize, usize)> = if preedit.is_empty() {
+        None
+    } else if cursor_start_utf16 >= 0 && cursor_end_utf16 >= 0 {
+        let start_b: usize =
+            GlyphKey::utf16_offset_to_utf8_byte(&preedit, cursor_start_utf16 as usize);
+        let end_b: usize = GlyphKey::utf16_offset_to_utf8_byte(&preedit, cursor_end_utf16 as usize);
+        Some((start_b.min(end_b), start_b.max(end_b)))
+    } else {
+        None
+    };
+    h.app
+        .dispatch_window_event(WindowEvent::Ime(h.wid, ImeEvent::Preedit(preedit, cursor_opt)));
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn euv_ios_ime_commit(handle: *mut EuvIosHandle, text: *const c_char) {
+    guard_ios((), || unsafe { euv_ios_ime_commit_inner(handle, text) });
+}
+
+unsafe fn euv_ios_ime_commit_inner(handle: *mut EuvIosHandle, text: *const c_char) {
+    if handle.is_null() {
+        return;
+    }
+    let h: &mut EuvIosHandle = unsafe { &mut *handle };
+    let committed: String = if text.is_null() {
+        String::new()
+    } else {
+        unsafe { CStr::from_ptr(text) }
+            .to_str()
+            .unwrap_or_default()
+            .to_string()
+    };
+    if committed.is_empty() {
+        h.app
+            .dispatch_window_event(WindowEvent::Ime(h.wid, ImeEvent::Preedit(String::new(), None)));
+    } else {
+        h.app
+            .dispatch_window_event(WindowEvent::Ime(h.wid, ImeEvent::Commit(committed)));
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn euv_ios_ime_context(
+    handle: *mut EuvIosHandle,
+    out_buf: *mut c_char,
+    out_cap: usize,
+    out_sel_start_utf16: *mut i32,
+    out_sel_len_utf16: *mut i32,
+) -> i32 {
+    guard_ios(-1, || unsafe {
+        euv_ios_ime_context_inner(handle, out_buf, out_cap, out_sel_start_utf16, out_sel_len_utf16)
+    })
+}
+
+unsafe fn euv_ios_ime_context_inner(
+    handle: *mut EuvIosHandle,
+    out_buf: *mut c_char,
+    out_cap: usize,
+    out_sel_start_utf16: *mut i32,
+    out_sel_len_utf16: *mut i32,
+) -> i32 {
+    if handle.is_null() {
+        return -1;
+    }
+    let h: &EuvIosHandle = unsafe { &*handle };
+    let snapshot: Option<(String, usize, usize)> = h.app.get_scene().with_read(
+        |tree: &SceneTree| -> Option<(String, usize, usize)> {
+            let fid = tree.get_focus().focused_node()?;
+            let node = tree.get_node(fid)?;
+            let NodeKind::Input(state) = node.get_kind() else {
+                return None;
+            };
+            if state.get_disabled() {
+                return None;
+            }
+            if state.get_password() {
+                return Some((String::new(), 0, 0));
+            }
+            let value: &str = state.get_value().as_str();
+            let mut caret_b: usize = state.get_caret().min(value.len());
+            while caret_b > 0 && !value.is_char_boundary(caret_b) {
+                caret_b -= 1;
+            }
+            let mut anchor_b: usize = state
+                .get_selection_anchor()
+                .unwrap_or(caret_b)
+                .min(value.len());
+            while anchor_b > 0 && !value.is_char_boundary(anchor_b) {
+                anchor_b -= 1;
+            }
+            let start_b: usize = caret_b.min(anchor_b);
+            let end_b: usize = caret_b.max(anchor_b);
+            let start_u16: usize = value[..start_b].chars().map(char::len_utf16).sum();
+            let len_u16: usize = value[start_b..end_b].chars().map(char::len_utf16).sum();
+            Some((value.to_string(), start_u16, len_u16))
+        },
+        None,
+    );
+    let Some((value, start_u16, len_u16)) = snapshot else {
+        if !out_buf.is_null() && out_cap > 0 {
+            unsafe { *out_buf = 0 };
+        }
+        if !out_sel_start_utf16.is_null() {
+            unsafe { *out_sel_start_utf16 = 0 };
+        }
+        if !out_sel_len_utf16.is_null() {
+            unsafe { *out_sel_len_utf16 = 0 };
+        }
+        return -1;
+    };
+    if !out_sel_start_utf16.is_null() {
+        unsafe { *out_sel_start_utf16 = start_u16.min(i32::MAX as usize) as i32 };
+    }
+    if !out_sel_len_utf16.is_null() {
+        unsafe { *out_sel_len_utf16 = len_u16.min(i32::MAX as usize) as i32 };
+    }
+    if !out_buf.is_null() && out_cap > 0 {
+        let mut copy_len: usize = value.len().min(out_cap - 1);
+        while copy_len > 0 && !value.is_char_boundary(copy_len) {
+            copy_len -= 1;
+        }
+        unsafe {
+            std::ptr::copy_nonoverlapping(value.as_ptr(), out_buf.cast::<u8>(), copy_len);
+            *out_buf.add(copy_len) = 0;
+        }
+    }
+    value.len().min(i32::MAX as usize) as i32
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn euv_ios_get_ime_rect(
+    handle: *mut EuvIosHandle,
+    out_x: *mut f32,
+    out_y: *mut f32,
+    out_w: *mut f32,
+    out_h: *mut f32,
+) -> i32 {
+    guard_ios(0, || unsafe { euv_ios_get_ime_rect_inner(handle, out_x, out_y, out_w, out_h) })
+}
+
+unsafe fn euv_ios_get_ime_rect_inner(
+    handle: *mut EuvIosHandle,
+    out_x: *mut f32,
+    out_y: *mut f32,
+    out_w: *mut f32,
+    out_h: *mut f32,
+) -> i32 {
+    if handle.is_null() {
+        return 0;
+    }
+    let h: &EuvIosHandle = unsafe { &*handle };
+    let rect_opt: Option<Rect> = h.app.get_scene().with_read(
+        |tree: &SceneTree| -> Option<Rect> {
+            let fid = tree.get_focus().focused_node()?;
+            let node = tree.get_node(fid)?;
+            let NodeKind::Input(state) = node.get_kind() else {
+                return None;
+            };
+            if state.get_disabled() {
+                return None;
+            }
+            tree.input_caret_screen_rect(fid)
+        },
+        None,
+    );
+    let Some(rect) = rect_opt else {
+        return 0;
+    };
+    if !out_x.is_null() {
+        unsafe { *out_x = rect.get_x() };
+    }
+    if !out_y.is_null() {
+        unsafe { *out_y = rect.get_y() };
+    }
+    if !out_w.is_null() {
+        unsafe { *out_w = rect.get_width().max(1.0) };
+    }
+    if !out_h.is_null() {
+        unsafe { *out_h = rect.get_height().max(1.0) };
+    }
+    1
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn euv_ios_ime_replace_utf16(
+    handle: *mut EuvIosHandle,
+    start_utf16: i32,
+    len_utf16: i32,
+    text: *const c_char,
+) {
+    guard_ios((), || unsafe {
+        euv_ios_ime_replace_utf16_inner(handle, start_utf16, len_utf16, text)
+    });
+}
+
+unsafe fn euv_ios_ime_replace_utf16_inner(
+    handle: *mut EuvIosHandle,
+    start_utf16: i32,
+    len_utf16: i32,
+    text: *const c_char,
+) {
+    if handle.is_null() {
+        return;
+    }
+    let h: &mut EuvIosHandle = unsafe { &mut *handle };
+    let start_u16: usize = start_utf16.max(0) as usize;
+    let end_u16: usize = start_u16.saturating_add(len_utf16.max(0) as usize);
+    let (applied, has_sel): (bool, bool) = h.app.get_scene().with_write(
+        |tree: &mut SceneTree| -> (bool, bool) {
+            let Some(fid) = tree.get_focus().focused_node() else {
+                return (false, false);
+            };
+            let Some(node) = tree.get_node_mut(fid) else {
+                return (false, false);
+            };
+            let NodeKind::Input(state) = node.get_mut_kind() else {
+                return (false, false);
+            };
+            if state.get_disabled() || state.get_password() {
+                return (false, false);
+            }
+            let (start_b, end_b): (usize, usize) = {
+                let value: &str = state.get_value().as_str();
+                (
+                    GlyphKey::utf16_offset_to_utf8_byte(value, start_u16),
+                    GlyphKey::utf16_offset_to_utf8_byte(value, end_u16),
+                )
+            };
+            let _: &mut InputNodeState = state.set_selection_anchor(if start_b != end_b {
+                Some(start_b)
+            } else {
+                None
+            });
+            let _: &mut InputNodeState = state.set_caret(end_b);
+            state.clamp_caret();
+            (true, start_b != end_b)
+        },
+        (false, false),
+    );
+    if !applied || text.is_null() {
+        return;
+    }
+    let replacement: String = unsafe { CStr::from_ptr(text) }
+        .to_str()
+        .unwrap_or_default()
+        .to_string();
+    if replacement.is_empty() {
+        if has_sel {
+            h.app.dispatch_window_event(WindowEvent::KeyDown(
+                h.wid,
+                KeyEvent::new(KeyCode::Backspace, Modifiers::default(), false),
+            ));
+        }
+    } else {
+        h.app
+            .dispatch_window_event(WindowEvent::Ime(h.wid, ImeEvent::Commit(replacement)));
+    }
 }
 
 #[unsafe(no_mangle)]

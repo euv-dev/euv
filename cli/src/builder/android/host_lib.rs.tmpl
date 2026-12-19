@@ -381,27 +381,64 @@ fn android_native_action_bridge(kind: &str, arg1: &str, arg2: &str) -> bool {
     }
 }
 
+fn encode_modified_utf8(text: &str) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::with_capacity(text.len().saturating_add(4));
+    let mut u16_buf: [u16; 2] = [0; 2];
+    for ch in text.chars() {
+        let cp: u32 = ch as u32;
+        if cp == 0 {
+            out.extend_from_slice(&[0xC0, 0x80]);
+        } else if cp <= 0xFFFF {
+            let mut utf8_buf: [u8; 4] = [0; 4];
+            out.extend_from_slice(ch.encode_utf8(&mut utf8_buf).as_bytes());
+        } else {
+            for &unit in ch.encode_utf16(&mut u16_buf).iter() {
+                out.push(0xE0 | ((unit >> 12) as u8 & 0x0F));
+                out.push(0x80 | ((unit >> 6) as u8 & 0x3F));
+                out.push(0x80 | ((unit as u8) & 0x3F));
+            }
+        }
+    }
+    out.push(0);
+    out
+}
+
 fn decode_android_jni_glyph_bytes(raw: &[u8]) -> Option<RasterizedGlyph> {
     if raw.len() < 12 {
         return None;
     }
     let out_w: u32 = u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]);
     let out_h: u32 = u32::from_le_bytes([raw[4], raw[5], raw[6], raw[7]]);
-    let advance: u32 = u32::from_le_bytes([raw[8], raw[9], raw[10], raw[11]]);
+    let metric: u32 = u32::from_le_bytes([raw[8], raw[9], raw[10], raw[11]]);
     let needed: usize = (out_w as usize).saturating_mul(out_h as usize);
     let rgba_needed: usize = needed.saturating_mul(4);
     if out_w == 0 || out_h == 0 || needed == 0 {
         return None;
     }
+    if raw.len() >= 16 {
+        let bearing_x: i16 = i16::from_le_bytes([raw[12], raw[13]]);
+        let flags: u16 = u16::from_le_bytes([raw[14], raw[15]]);
+        let is_color: bool = (flags & 1) != 0;
+        let expected_v2: usize = if is_color { 16 + rgba_needed } else { 16 + needed };
+        if raw.len() == expected_v2 {
+            let adv_q4: u32 = metric.max(1);
+            let advance: u32 = (adv_q4.saturating_add(8) >> 4).max(1);
+            let payload: Vec<u8> = raw[16..expected_v2].to_vec();
+            return Some(
+                RasterizedGlyph::new(out_w, out_h, advance, payload)
+                    .with_advance_q4_and_bearing(adv_q4, bearing_x),
+            );
+        }
+    }
     if raw.len() == 12 + rgba_needed {
         let rgba: Vec<u8> = raw[12..12 + rgba_needed].to_vec();
-        return Some(RasterizedGlyph::new(out_w, out_h, advance.max(1), rgba));
+        return Some(RasterizedGlyph::new(out_w, out_h, metric.max(1), rgba));
     }
     if raw.len() < 12 + needed {
         return None;
     }
     let coverage: Vec<u8> = raw[12..12 + needed].to_vec();
-    Some(RasterizedGlyph::new(out_w, out_h, advance.max(1), coverage))
+    Some(RasterizedGlyph::new(out_w, out_h, metric.max(1), coverage))
 }
 
 fn android_jni_rasterize_glyph(key: GlyphKey) -> Option<RasterizedGlyph> {
@@ -458,7 +495,7 @@ fn android_jni_rasterize_cluster(
     if env_ptr.is_null() || cls_ptr.is_null() || mid_ptr.is_null() || cluster.is_empty() {
         return None;
     }
-    let c_cluster: CString = CString::new(cluster).ok()?;
+    let mutf8_cluster: Vec<u8> = encode_modified_utf8(cluster);
     let size_px: f32 = physical_size.clamp(6.0, 512.0);
     let style_key: GlyphKey = GlyphKey::from_text_style('A', size_px, style);
     let style_flags: i32 = (if style_key.get_bold() { 1 } else { 0 })
@@ -467,7 +504,7 @@ fn android_jni_rasterize_cluster(
     let env: JniEnv = env_ptr.cast();
     unsafe {
         let table: &JniNativeInterface = &*(*env);
-        let j_text: JObject = (table.new_string_utf)(env, c_cluster.as_ptr());
+        let j_text: JObject = (table.new_string_utf)(env, mutf8_cluster.as_ptr().cast::<c_char>());
         if jni_clear_pending_exception(env) || j_text.is_null() {
             if !j_text.is_null() {
                 (table.delete_local_ref)(env, j_text);

@@ -51,3 +51,12 @@ pub(crate) const ASCII_DIGIT_NINE: u8 = b'9';
 
 /// Tag bit distinguishing multi-codepoint grapheme cluster arena slots from single-scalar `entries` slots.
 pub(crate) const CLUSTER_GLYPH_SLOT_BIT: u32 = 0x4000_0000;
+
+/// Maximum number of concurrently resident multi-codepoint grapheme cluster slots before retired-LRU eviction activates.
+pub(crate) const GLYPH_ATLAS_MAX_CLUSTERS: usize = 4096;
+
+/// Default resident memory budget for `GlyphAtlas::cluster_entries` (`16 MiB`) when `budget_bytes` is unset.
+pub(crate) const GLYPH_ATLAS_CLUSTER_DEFAULT_BUDGET_BYTES: usize = 16 * 1024 * 1024;
+
+/// Sentinel `style_sig` marking an evicted, reusable slot inside `GlyphAtlas::cluster_entries`.
+pub(crate) const CLUSTER_SLOT_FREE_SIG: u32 = u32::MAX;

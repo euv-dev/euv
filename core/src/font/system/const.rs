@@ -163,6 +163,95 @@ pub(crate) const WIN_FONT_CJK_UTF16: [u16; 16] = [
 
 #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
 pub(crate) const LIB_FREETYPE_CANDIDATES: [&str; 2] = ["libfreetype.so.6", "libfreetype.so"];
+/// Candidate shared-library names for dynamic Fontconfig loading on desktop Linux.
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+pub(crate) const LIB_FONTCONFIG_CANDIDATES: [&str; 2] = ["libfontconfig.so.1", "libfontconfig.so"];
+/// Candidate shared-library names for dynamic HarfBuzz loading on desktop Linux.
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+pub(crate) const LIB_HARFBUZZ_CANDIDATES: [&str; 2] = ["libharfbuzz.so.0", "libharfbuzz.so"];
+/// Number of Clock-LRU Fontconfig-resolved fallback FreeType face slots on desktop Linux.
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+pub(crate) const LINUX_FALLBACK_CACHE_SLOTS: usize = 16;
+/// Ordered Fontconfig C ABI symbol names resolved via `dlsym`.
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+pub(crate) const FC_SYMBOL_NAMES: [&[u8]; 17] = [
+    b"FcInitLoadConfigAndFonts\0",
+    b"FcConfigDestroy\0",
+    b"FcPatternCreate\0",
+    b"FcPatternDestroy\0",
+    b"FcPatternAddString\0",
+    b"FcPatternAddInteger\0",
+    b"FcPatternAddBool\0",
+    b"FcPatternAddCharSet\0",
+    b"FcPatternGetString\0",
+    b"FcPatternGetInteger\0",
+    b"FcPatternGetBool\0",
+    b"FcCharSetCreate\0",
+    b"FcCharSetDestroy\0",
+    b"FcCharSetAddChar\0",
+    b"FcConfigSubstitute\0",
+    b"FcDefaultSubstitute\0",
+    b"FcFontMatch\0",
+];
+/// Ordered HarfBuzz C ABI symbol names resolved via `dlsym`.
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+pub(crate) const HB_SYMBOL_NAMES: [&[u8]; 10] = [
+    b"hb_ft_font_create_referenced\0",
+    b"hb_ft_font_changed\0",
+    b"hb_font_destroy\0",
+    b"hb_buffer_create\0",
+    b"hb_buffer_destroy\0",
+    b"hb_buffer_add_utf8\0",
+    b"hb_buffer_guess_segment_properties\0",
+    b"hb_shape\0",
+    b"hb_buffer_get_glyph_infos\0",
+    b"hb_buffer_get_glyph_positions\0",
+];
+/// Null-terminated Fontconfig `FC_FAMILY` property key.
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+pub(crate) const FC_PROP_FAMILY: &[u8] = b"family\0";
+/// Null-terminated Fontconfig `FC_WEIGHT` property key.
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+pub(crate) const FC_PROP_WEIGHT: &[u8] = b"weight\0";
+/// Null-terminated Fontconfig `FC_SLANT` property key.
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+pub(crate) const FC_PROP_SLANT: &[u8] = b"slant\0";
+/// Null-terminated Fontconfig `FC_CHARSET` property key.
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+pub(crate) const FC_PROP_CHARSET: &[u8] = b"charset\0";
+/// Null-terminated Fontconfig `FC_COLOR` property key.
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+pub(crate) const FC_PROP_COLOR: &[u8] = b"color\0";
+/// Null-terminated Fontconfig `FC_FILE` property key.
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+pub(crate) const FC_PROP_FILE: &[u8] = b"file\0";
+/// Null-terminated Fontconfig `FC_INDEX` property key.
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+pub(crate) const FC_PROP_INDEX: &[u8] = b"index\0";
+/// Null-terminated Fontconfig generic sans-serif family name.
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+pub(crate) const FC_FAMILY_SANS: &[u8] = b"sans-serif\0";
+/// Null-terminated Fontconfig generic monospace family name.
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+pub(crate) const FC_FAMILY_MONO: &[u8] = b"monospace\0";
+/// Fontconfig regular weight constant (`FC_WEIGHT_REGULAR`).
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+pub(crate) const FC_WEIGHT_REGULAR: i32 = 80;
+/// Fontconfig bold weight constant (`FC_WEIGHT_BOLD`).
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+pub(crate) const FC_WEIGHT_BOLD: i32 = 200;
+/// Fontconfig roman slant constant (`FC_SLANT_ROMAN`).
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+pub(crate) const FC_SLANT_ROMAN: i32 = 0;
+/// Fontconfig italic slant constant (`FC_SLANT_ITALIC`).
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+pub(crate) const FC_SLANT_ITALIC: i32 = 100;
+/// Fontconfig pattern substitution target (`FcMatchPattern`).
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+pub(crate) const FC_MATCH_PATTERN: i32 = 0;
+/// Fontconfig successful property lookup status (`FcResultMatch`).
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+pub(crate) const FC_RESULT_MATCH: i32 = 0;
 #[cfg(all(target_os = "linux", target_env = "ohos"))]
 pub(crate) const LIB_FREETYPE_CANDIDATES: [&str; 3] =
     ["libfreetype.so", "libfreetype.so.6", "libft2.so"];

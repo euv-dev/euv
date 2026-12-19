@@ -2397,3 +2397,203 @@ fn apple_coretext_color_emoji_fallback_cluster_bounds_and_eviction() {
         assert!(evicted.get_advance() > 0);
     }
 }
+
+#[test]
+fn glyph_atlas_cluster_lru_eviction_fence_safety_collision_chain_and_clear() {
+    let mut atlas: GlyphAtlas = GlyphAtlas::default();
+    assert_eq!(
+        atlas.effective_cluster_budget_bytes(),
+        GLYPH_ATLAS_CLUSTER_DEFAULT_BUDGET_BYTES
+    );
+    atlas.set_memory_budget(4096);
+    assert_eq!(atlas.effective_cluster_budget_bytes(), 2048);
+    atlas.set_memory_budget(GLYPH_ATLAS_MIN_BUDGET_BYTES);
+    assert_eq!(atlas.effective_cluster_budget_bytes(), 512);
+    atlas.set_memory_budget(32 * 1024);
+    let det: NativeSystemFont = NativeSystemFont::deterministic();
+    let style: TextStyle = *TextStyle::default().set_font_size(24.0);
+    atlas.begin_frame_fence(1);
+    let s0: u32 = atlas.get_or_rasterize_cluster_slot_with("👨‍👩‍👧‍👦", 24.0, style, &det);
+    let s1: u32 = atlas.get_or_rasterize_cluster_slot_with("🇨🇳", 24.0, style, &det);
+    let s2: u32 = atlas.get_or_rasterize_cluster_slot_with("👍🏽", 24.0, style, &det);
+    assert_ne!(s0 & CLUSTER_GLYPH_SLOT_BIT, 0);
+    assert_ne!(s0, s1);
+    assert_ne!(s1, s2);
+    assert_eq!(atlas.get_cluster_live_count(), 3);
+    assert!(atlas.get_cluster_resident_bytes() > 512);
+    assert!(atlas.get_glyph_by_slot(s0).is_some());
+    atlas.begin_frame_fence(2);
+    let hits_before: u64 = atlas.get_cache_hits();
+    let s0_hit: u32 = atlas.get_or_rasterize_cluster_slot_with("👨‍👩‍👧‍👦", 24.0, style, &det);
+    assert_eq!(s0_hit, s0);
+    assert_eq!(atlas.get_cache_hits(), hits_before + 1);
+    atlas.evict_clusters_with_limits(64, 1, None);
+    assert_eq!(atlas.get_cluster_live_count(), 3);
+    let _: usize = atlas.complete_fence(1);
+    let _: &mut GlyphAtlas = atlas.set_slots_pinned(true);
+    atlas.evict_clusters_with_limits(64, 1, None);
+    assert_eq!(atlas.get_cluster_live_count(), 3);
+    let _: &mut GlyphAtlas = atlas.set_slots_pinned(false);
+    let epoch_before: u64 = atlas.get_slot_epoch();
+    atlas.evict_clusters_with_limits(usize::MAX, 2, Some(s1 & !CLUSTER_GLYPH_SLOT_BIT));
+    assert_eq!(atlas.get_cluster_live_count(), 2);
+    assert!(atlas.get_glyph_by_slot(s1).is_some());
+    assert!(atlas.get_glyph_by_slot(s2).is_none());
+    assert_eq!(atlas.get_evictions(), 1);
+    assert_eq!(atlas.get_slot_epoch(), epoch_before.wrapping_add(1));
+    let s3: u32 = atlas.get_or_rasterize_cluster_slot_with("🇯🇵", 24.0, style, &det);
+    assert_eq!(s3, s2);
+    assert_eq!(atlas.get_cluster_live_count(), 3);
+    let _: usize = atlas.complete_fence(2);
+    atlas.set_memory_budget(GLYPH_ATLAS_MIN_BUDGET_BYTES);
+    assert!(atlas.get_cluster_live_count() < 3);
+    assert!(atlas.get_cluster_resident_bytes() <= 512);
+    atlas.set_memory_budget(32 * 1024);
+    let mut col: GlyphAtlas = GlyphAtlas::default();
+    let small: TextStyle = *TextStyle::default().set_font_size(12.0);
+    let c0: u32 = col.get_or_rasterize_cluster_slot_with("a\u{0301}", 12.0, small, &det);
+    let c1: u32 = col.get_or_rasterize_cluster_slot_with("b\u{0301}", 12.0, small, &det);
+    let c2: u32 = col.get_or_rasterize_cluster_slot_with("c\u{0301}", 12.0, small, &det);
+    let i0: u32 = c0 & !CLUSTER_GLYPH_SLOT_BIT;
+    let i1: u32 = c1 & !CLUSTER_GLYPH_SLOT_BIT;
+    let i2: u32 = c2 & !CLUSTER_GLYPH_SLOT_BIT;
+    let bucket_key: (u64, u32) = {
+        let GlyphAtlas {
+            cluster_index,
+            cluster_next,
+            ..
+        } = &mut col;
+        let first_key: (u64, u32) = *cluster_index
+            .iter()
+            .find(|&(_, &slot): &(&(u64, u32), &u32)| slot == i0)
+            .unwrap()
+            .0;
+        cluster_index.clear();
+        let _: Option<u32> = cluster_index.insert(first_key, i2);
+        cluster_next[i2 as usize] = i1;
+        cluster_next[i1 as usize] = i0;
+        cluster_next[i0 as usize] = u32::MAX;
+        first_key
+    };
+    let walked_hit: u32 = col.get_or_rasterize_cluster_slot_with("a\u{0301}", 12.0, small, &det);
+    assert_eq!(walked_hit, c0);
+    {
+        let GlyphAtlas {
+            cluster_index,
+            cluster_next,
+            ..
+        } = &mut col;
+        GlyphAtlas::unlink_cluster_slot(cluster_index, cluster_next.as_mut_slice(), bucket_key, i1);
+        assert_eq!(cluster_next[i2 as usize], i0);
+        GlyphAtlas::unlink_cluster_slot(cluster_index, cluster_next.as_mut_slice(), bucket_key, i2);
+        assert_eq!(cluster_index.get(&bucket_key).copied(), Some(i0));
+        GlyphAtlas::unlink_cluster_slot(cluster_index, cluster_next.as_mut_slice(), bucket_key, i0);
+        assert!(cluster_index.get(&bucket_key).is_none());
+    }
+    let mut clr: GlyphAtlas = GlyphAtlas::default();
+    let _: u32 = clr.get_or_rasterize_cluster_slot_with("e\u{0301}", f32::NAN, small, &det);
+    let _: u32 = clr.get_or_rasterize_cluster_slot_with("i\u{0301}", 12.0, small, &det);
+    let _: u32 = clr.get_or_rasterize_cluster_slot_with("u\u{0301}", 12.0, small, &det);
+    clr.evict_clusters_with_limits(usize::MAX, 1, None);
+    clr.begin_frame_fence(10);
+    let _: u32 = clr.get_or_rasterize_cluster_slot_with("o\u{0301}", 12.0, small, &det);
+    clr.clear();
+    assert_eq!(clr.get_cluster_live_count(), 0);
+    assert_eq!(clr.get_cluster_resident_bytes(), 0);
+    assert!(clr.get_pending_reclaim_bytes() > 0);
+    assert!(clr.complete_fence(10) >= 1);
+    assert_eq!(clr.get_pending_reclaim_bytes(), 0);
+}
+
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+#[test]
+fn linux_fontconfig_harfbuzz_fallback_and_cluster_compositor_coverage() {
+    assert!(
+        load_fontconfig_lib_from(&["libeuv_missing_fc_0.so", "libeuv_bad\0fc.so", "libc.so.6"])
+            .is_none()
+    );
+    assert!(
+        load_harfbuzz_lib_from(&["libeuv_missing_hb_0.so", "libeuv_bad\0hb.so", "libc.so.6"])
+            .is_none()
+    );
+    let alpha_bits: Vec<ShapedClusterBitmap> = vec![
+        (-2, -1, 2, 2, false, vec![100, 200, 50, 250]),
+        (0, 0, 1, 1, false, vec![180]),
+        (0, 0, 0, 0, false, Vec::new()),
+    ];
+    let alpha_glyph: RasterizedGlyph =
+        composite_freetype_shaped_glyphs(alpha_bits.as_slice(), (12, 4, 8 << 6));
+    assert!(!alpha_glyph.is_color_rgba());
+    assert_eq!(alpha_glyph.get_bearing_x(), -2);
+    assert_eq!(alpha_glyph.get_advance(), 8);
+    assert!(alpha_glyph.get_width() >= 8);
+    assert!(alpha_glyph.get_height() >= 18);
+    let mixed_bits: Vec<ShapedClusterBitmap> = vec![
+        (0, 0, 2, 1, true, vec![200, 100, 50, 128, 0, 0, 0, 0]),
+        (0, 0, 1, 1, false, vec![128]),
+        (-1, 0, 1, 1, true, vec![10, 20, 30, 255]),
+    ];
+    let mixed_glyph: RasterizedGlyph =
+        composite_freetype_shaped_glyphs(mixed_bits.as_slice(), (10, 2, 6 << 6));
+    assert!(mixed_glyph.is_color_rgba());
+    assert_eq!(mixed_glyph.get_bearing_x(), -1);
+    assert_eq!(
+        mixed_glyph.get_coverage().len(),
+        (mixed_glyph.get_width() as usize) * (mixed_glyph.get_height() as usize) * 4
+    );
+    let style: TextStyle = *TextStyle::default().set_font_size(16.0);
+    assert!(rasterize_freetype_cluster("", 16.0, style).is_none());
+    thread::spawn(move || {
+        let mut bold_mono: TextStyle = style;
+        let _: &mut TextStyle = bold_mono
+            .set_weight(FontWeight::Bold)
+            .set_italic(true)
+            .set_family(FontFamily::Monospace);
+        let _: Option<RasterizedGlyph> = rasterize_freetype_cluster("e\u{0301}", 16.0, style);
+        let _: Option<RasterizedGlyph> = rasterize_freetype_cluster("e\u{0301}", 28.0, style);
+        let _: Option<RasterizedGlyph> = rasterize_freetype_cluster("a\u{0300}", 20.0, bold_mono);
+        for cluster in [
+            "😀",
+            "👨‍👩‍👧‍👦",
+            "🇨🇳",
+            "\u{0915}\u{094D}\u{0937}",
+            "\u{0644}\u{0627}",
+            "\u{0E19}\u{0E49}\u{0E33}",
+            "\u{1780}\u{17D2}\u{1781}",
+            "\u{0F40}\u{0FB1}",
+        ] {
+            let _: Option<RasterizedGlyph> = rasterize_native_cluster(cluster, 24.0, style);
+        }
+        for ch in ['\u{4E2D}', '\u{0644}', '\u{0915}', '😀', '\u{10FFFF}'] {
+            let _: Option<RasterizedGlyph> =
+                rasterize_native_glyph(GlyphKey::from_text_style(ch, 20.0, style));
+        }
+        if let Some(mut rt) = init_freetype_runtime() {
+            for (idx, slot) in rt.linux_fallbacks.iter_mut().enumerate() {
+                *slot = FtLinuxFallbackFace {
+                    path_hash: (idx as u64) + 1,
+                    collection_index: 0,
+                    referenced: true,
+                    slot: FtLazyFace::unprobed(),
+                };
+            }
+            if let Some(evicted_idx) =
+                linux_resolve_fontconfig_slot(&mut rt, '\u{00E9}', (false, false, false), false)
+            {
+                assert!(evicted_idx < LINUX_FALLBACK_CACHE_SLOTS);
+                let hit_idx: Option<usize> = linux_resolve_fontconfig_slot(
+                    &mut rt,
+                    '\u{00E9}',
+                    (false, false, false),
+                    false,
+                );
+                assert_eq!(hit_idx, Some(evicted_idx));
+            }
+            let _: Option<usize> =
+                linux_resolve_fontconfig_slot(&mut rt, '\u{1F600}', (true, true, true), true);
+            drop(rt);
+        }
+    })
+    .join()
+    .unwrap();
+}

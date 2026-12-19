@@ -430,6 +430,27 @@ impl FtLazyFace {
             probed: false,
             face: null_mut(),
             last_size_tenths: 0,
+            #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+            hb_font: null_mut(),
+        }
+    }
+}
+
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+/// Construction helpers for desktop Linux Fontconfig fallback face slots.
+impl FtLinuxFallbackFace {
+    /// Creates an empty Linux Fontconfig fallback cache slot.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Empty Linux fallback slot.
+    #[must_use]
+    pub(crate) const fn empty() -> Self {
+        Self {
+            path_hash: 0,
+            collection_index: 0,
+            referenced: false,
+            slot: FtLazyFace::unprobed(),
         }
     }
 }

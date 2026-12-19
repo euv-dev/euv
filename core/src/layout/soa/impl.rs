@@ -674,11 +674,8 @@ impl SceneLayoutSoa {
                     wrapping_text = text_style.get_overflow() != TextOverflow::Clip;
                 }
                 NodeKind::Input(input_state) => {
-                    let sample: &str = if input_state.get_value().is_empty() {
-                        input_state.get_placeholder().as_str()
-                    } else {
-                        input_state.get_value().as_str()
-                    };
+                    let sample_cow: Cow<'_, str> = input_state.layout_sample();
+                    let sample: &str = sample_cow.as_ref();
                     let raw_bytes: &[u8] = sample.as_bytes();
                     let prev_slice: SoaTextSlice = text_slices[arena_idx];
                     let prev_start: usize = prev_slice.get_byte_start() as usize;
