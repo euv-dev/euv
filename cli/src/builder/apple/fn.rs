@@ -118,7 +118,7 @@ pub(crate) fn render_ios_info_plist(version: &str, build_number: &str, bundle_id
         </dict>\n\
     </dict>\n\
     <key>UIApplicationSupportsIndirectInputEvents</key><true/>\n\
-    <key>NSMotionUsageDescription</key><string>Motion sensors drive physically accurate liquid water gravity and sloshing simulation.</string>\n\
+{APPLE_IOS_PERMISSIONS_PLIST_XML}\
     <key>UIDeviceFamily</key>\n\
     <array>\n\
         <integer>1</integer>\n\
@@ -180,6 +180,7 @@ pub(crate) fn render_watchos_info_plist(
   <true/>\n\
   <key>WKRunsIndependentlyOfCompanionApp</key>\n\
   <true/>\n\
+{APPLE_WATCHOS_PERMISSIONS_PLIST_XML}\
 </dict>\n\
 </plist>\n"
     )
@@ -279,9 +280,23 @@ pub(crate) fn build_apple_bundle(
     let app_bundle: &Path = generated.get_app_bundle_path();
     let exec_path: PathBuf = app_bundle.join(target_kind.default_executable_name());
     if target_kind.is_watchos() {
-        compile_and_link_watchos(config, &sdk_path, build_dir, app_bundle, &exec_path)?;
+        compile_and_link_watchos(
+            config,
+            &sdk_path,
+            build_dir,
+            app_bundle,
+            &exec_path,
+            generated.get_version(),
+        )?;
     } else {
-        compile_and_link_ios(config, &sdk_path, build_dir, app_bundle, &exec_path)?;
+        compile_and_link_ios(
+            config,
+            &sdk_path,
+            build_dir,
+            app_bundle,
+            &exec_path,
+            generated.get_version(),
+        )?;
     }
     if config.get_release() {
         assert_release_binary_ai_schema_clean(&exec_path)?;
@@ -486,6 +501,7 @@ panic = \"unwind\"\n"
 /// - `&Path` - iOS host build directory.
 /// - `&Path` - Destination `.app` bundle directory.
 /// - `&Path` - Destination executable path inside `app_bundle`.
+/// - `&str` - Semantic build version forwarded via `EUV_BUILD_VERSION`.
 ///
 /// # Returns
 ///
@@ -496,6 +512,7 @@ fn compile_and_link_ios(
     build_dir: &Path,
     app_bundle: &Path,
     exec_path: &Path,
+    version: &str,
 ) -> io::Result<()> {
     let target_kind: AppleTargetKind = config.get_target_kind();
     let triple: &str = target_kind.rust_triple();
@@ -505,11 +522,12 @@ fn compile_and_link_ios(
     }
     cargo_args.push(OsStr::new(MOBILE_ARG_TARGET));
     cargo_args.push(OsStr::new(triple));
+    let cargo_envs: [(&str, &OsStr); 1] = [(ENV_APPLE_BUILD_VERSION, OsStr::new(version))];
     run_checked_command(
         Path::new(MOBILE_CMD_CARGO),
         &cargo_args,
         Some(build_dir),
-        &[],
+        &cargo_envs,
     )?;
     let profile_dir: &str = if config.get_release() {
         MOBILE_DIR_RELEASE
@@ -586,6 +604,7 @@ fn compile_and_link_ios(
 /// - `&Path` - watchOS host build directory.
 /// - `&Path` - Destination `EuvWatch.app` bundle directory.
 /// - `&Path` - Destination `EuvWatch` executable path.
+/// - `&str` - Semantic build version forwarded via `EUV_BUILD_VERSION`.
 ///
 /// # Returns
 ///
@@ -596,6 +615,7 @@ fn compile_and_link_watchos(
     build_dir: &Path,
     app_bundle: &Path,
     exec_path: &Path,
+    version: &str,
 ) -> io::Result<()> {
     let target_kind: AppleTargetKind = config.get_target_kind();
     let triple: &str = target_kind.rust_triple();
@@ -605,7 +625,10 @@ fn compile_and_link_watchos(
     }
     cargo_args.push(OsStr::new(MOBILE_ARG_TARGET));
     cargo_args.push(OsStr::new(triple));
-    let envs: [(&str, &OsStr); 1] = [(ENV_SDKROOT, OsStr::new(sdk_path))];
+    let envs: [(&str, &OsStr); 2] = [
+        (ENV_SDKROOT, OsStr::new(sdk_path)),
+        (ENV_APPLE_BUILD_VERSION, OsStr::new(version)),
+    ];
     run_checked_command(
         Path::new(MOBILE_CMD_CARGO),
         &cargo_args,

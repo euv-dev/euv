@@ -82,6 +82,54 @@ impl EuvInput {
         self
     }
 
+    /// Attaches an inline leading node (such as a search icon or prefix indicator) inside the input row before the editable text area.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source input.
+    /// - `NodeId` - Mounted leading slot node placed to the left of the editable text area.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated input.
+    #[must_use]
+    pub fn leading(mut self, node: NodeId) -> Self {
+        let _: &mut Self = self.set_leading(Some(node));
+        self
+    }
+
+    /// Appends one inline leading node to the input's left-side slot.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source input.
+    /// - `NodeId` - Mounted leading slot node placed to the left of the editable text area.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated input.
+    #[must_use]
+    pub fn leading_action(mut self, node: NodeId) -> Self {
+        self.get_mut_leading_actions().push(node);
+        self
+    }
+
+    /// Replaces the input's left-side inline slot with an ordered list of mounted nodes.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source input.
+    /// - `Vec<NodeId>` - Ordered leading slot nodes rendered on the same row before the editable text area.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated input.
+    #[must_use]
+    pub fn leading_actions(mut self, nodes: Vec<NodeId>) -> Self {
+        let _: &mut Self = self.set_leading_actions(nodes);
+        self
+    }
+
     /// Attaches an inline trailing action node (such as a submit or clear button) inside the input row.
     ///
     /// # Arguments
@@ -165,6 +213,11 @@ impl EuvInput {
         let disabled: bool = self.get_disabled();
         let borderless: bool = self.get_borderless();
         let input_size: EuvInputSize = self.get_size();
+        let leading_nodes: Vec<NodeId> = collect_trailing_action_nodes(
+            self.get_leading(),
+            self.get_leading_actions().as_slice(),
+        );
+        let has_leading: bool = !leading_nodes.is_empty();
         let trailing_nodes: Vec<NodeId> = collect_trailing_action_nodes(
             self.get_trailing(),
             self.get_trailing_actions().as_slice(),
@@ -235,7 +288,7 @@ impl EuvInput {
                 let _: bool = sig.set_if_changed(val.clone());
             }
         };
-        if !password && !has_trailing {
+        if !password && !has_trailing && !has_leading {
             let node: NodeId = view! {
                 input {
                     style: style
@@ -359,7 +412,14 @@ impl EuvInput {
             .set_padding(Edges::all(0.0))
             .set_overflow(Overflow::Hidden);
         wrapper_style.get_mut_paint().set_focus_ring(None);
-        let right_text_gap: f32 = if has_trailing { SPACE_SM } else { SPACE_XS };
+        let left_text_gap: f32 = if has_leading { SPACE_SM } else { pad_x };
+        let right_text_gap: f32 = if has_trailing {
+            SPACE_SM
+        } else if password {
+            SPACE_XS
+        } else {
+            pad_x
+        };
         let mut inner_style: Style = Style::default();
         inner_style
             .get_mut_layout()
@@ -368,7 +428,7 @@ impl EuvInput {
             .set_flex_basis(Length::Number(0.0))
             .set_min_width(Length::Number(0.0))
             .set_height(Length::Percent(100.0))
-            .set_padding(Edges::new(0.0, right_text_gap, 0.0, pad_x))
+            .set_padding(Edges::new(0.0, right_text_gap, 0.0, left_text_gap))
             .set_overflow(Overflow::Hidden);
         inner_style.set_text(style.get_text());
         inner_style
@@ -462,6 +522,20 @@ impl EuvInput {
         } else {
             None
         };
+        let leading_slot: Option<NodeId> = if has_leading {
+            let slot_pad: Edges = Edges::new(0.0, 0.0, 0.0, pad_x);
+            Some(mount_input_leading_slot(
+                &ctx,
+                leading_nodes.as_slice(),
+                inner_btn_h,
+                outer_radius,
+                slot_pad,
+                input_node,
+                disabled,
+            ))
+        } else {
+            None
+        };
         let trailing_slot: Option<NodeId> = if has_trailing {
             let slot_pad: Edges = Edges::new(
                 0.0,
@@ -487,15 +561,17 @@ impl EuvInput {
                 a11y_label: a11y_label.clone()
                 a11y_value: initial_a11y
                 a11y_disabled: disabled
-                { input_node }
             }
         };
+        let mut mount_ctx: Context = ctx.clone();
+        if let Some(slot_node) = leading_slot {
+            mount_ctx.append(root_node, slot_node);
+        }
+        mount_ctx.append(root_node, input_node);
         if let Some((toggle_btn, _)) = password_controls {
-            let mut mount_ctx: Context = ctx.clone();
             mount_ctx.append(root_node, toggle_btn);
         }
         if let Some(slot_node) = trailing_slot {
-            let mut mount_ctx: Context = ctx.clone();
             mount_ctx.append(root_node, slot_node);
         }
         if !borderless && !disabled {
@@ -507,7 +583,10 @@ impl EuvInput {
             });
         }
         let handle: SceneHandle = ctx.get_scene().clone();
-        let trailing_for_theme: Vec<NodeId> = trailing_nodes.clone();
+        let mut slot_nodes_for_theme: Vec<NodeId> =
+            Vec::with_capacity(leading_nodes.len() + trailing_nodes.len());
+        slot_nodes_for_theme.extend_from_slice(leading_nodes.as_slice());
+        slot_nodes_for_theme.extend_from_slice(trailing_nodes.as_slice());
         let prev_key: Cell<ThemeKey> = Cell::new(init_tok.key());
         let prev_focused: Cell<bool> = Cell::new(false);
         let a11y_fallback: Rc<str> = Rc::from(a11y_label.as_str());
@@ -525,7 +604,7 @@ impl EuvInput {
                 } else {
                     next_val.clone()
                 };
-                let trailing_ids: Vec<NodeId> = trailing_for_theme.clone();
+                let slot_ids: Vec<NodeId> = slot_nodes_for_theme.clone();
                 handle.mutate(move |tree: &mut SceneTree| {
                     let mut input_changed: bool = false;
                     let mut input_text_changed: bool = false;
@@ -591,8 +670,8 @@ impl EuvInput {
                             a11y.set_disabled(disabled);
                         }
                     }
-                    if theme_changed && !trailing_ids.is_empty() {
-                        update_trailing_action_radii(tree, trailing_ids.as_slice(), live_outer_r);
+                    if theme_changed && !slot_ids.is_empty() {
+                        update_trailing_action_radii(tree, slot_ids.as_slice(), live_outer_r);
                     }
                     if let Some((toggle_btn, toggle_icon)) = password_controls {
                         if let Some(btn_node) = tree.get_node_mut(toggle_btn) {

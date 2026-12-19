@@ -1073,7 +1073,293 @@ impl InputNodeState {
         self.move_caret_to(target, extend_selection);
     }
 
-    /// Moves the caret left by one char, one word (`word`), or to line start (`to_line_start`).
+    /// Builds the bijective list of logical grapheme-boundary byte offsets in `line_str` ordered visually left-to-right per UAX #9 L2.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Single logical line slice (without embedded newlines).
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<usize>` - Unique UTF-8 byte offsets in `0..=line_str.len()` ordered from visual left to visual right.
+    #[must_use]
+    pub(crate) fn bidi_line_visual_stops(line_str: &str) -> Vec<usize> {
+        let (_, _, visual_runs): (bool, Vec<u8>, Vec<BidiVisualRun>) =
+            compute_bidi_levels(line_str, None);
+        let line_len: usize = line_str.len();
+        let mut stops: Vec<usize> = Vec::with_capacity(line_str.chars().count() + 1);
+        for run in visual_runs.iter() {
+            let r_start: usize = run.get_byte_start();
+            let r_end: usize = run.get_byte_end();
+            let run_str: &str = &line_str[r_start..r_end];
+            let is_end_run: bool = r_end == line_len;
+            if run.get_is_rtl() {
+                let mut bounds: Vec<usize> = Vec::new();
+                let mut b_idx: usize = 0;
+                while b_idx < run_str.len() {
+                    bounds.push(r_start + b_idx);
+                    b_idx = next_grapheme_boundary(run_str, b_idx);
+                }
+                if is_end_run {
+                    stops.push(line_len);
+                }
+                for &b_off in bounds.iter().rev() {
+                    stops.push(b_off);
+                }
+            } else {
+                let mut b_idx: usize = 0;
+                while b_idx < run_str.len() {
+                    stops.push(r_start + b_idx);
+                    b_idx = next_grapheme_boundary(run_str, b_idx);
+                }
+                if is_end_run {
+                    stops.push(line_len);
+                }
+            }
+        }
+        stops
+    }
+
+    /// Computes the logical visual caret X offset and total line width for a BiDi/complex line at logical byte offset `caret_byte`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Single logical line slice (without embedded newlines).
+    /// - `usize` - Logical UTF-8 byte offset of the caret within `line_str`.
+    /// - `TextStyle` - Active typography style.
+    ///
+    /// # Returns
+    ///
+    /// - `(f32, f32)` - Tuple `(caret_x_logical, line_width_logical)` relative to the line's aligned origin.
+    #[must_use]
+    pub(crate) fn bidi_line_caret_x(
+        line_str: &str,
+        caret_byte: usize,
+        style: TextStyle,
+    ) -> (f32, f32) {
+        let clamped: usize = Self::snap_utf8_boundary(line_str, caret_byte);
+        let (_, _, visual_runs): (bool, Vec<u8>, Vec<BidiVisualRun>) =
+            compute_bidi_levels(line_str, None);
+        if visual_runs.is_empty() {
+            return (0.0, 0.0);
+        }
+        let line_len: usize = line_str.len();
+        let mut pen_x: f32 = 0.0;
+        let mut caret_x: f32 = 0.0;
+        for run in visual_runs.iter() {
+            let r_start: usize = run.get_byte_start();
+            let r_end: usize = run.get_byte_end();
+            let run_str: &str = &line_str[r_start..r_end];
+            let is_rtl: bool = run.get_is_rtl();
+            let shaped: ShapedGlyphRun = shape_native_line(run_str, style, is_rtl);
+            let advs: &[f32] = shaped.get_cluster_advances().as_slice();
+            let run_w: f32 = shaped.get_total_width();
+            let in_run: bool = clamped >= r_start && clamped < r_end;
+            let at_end: bool = clamped == line_len && r_end == line_len;
+            if in_run {
+                let target_rel: usize = clamped - r_start;
+                let mut prefix_w: f32 = 0.0;
+                let mut b_idx: usize = 0;
+                let mut c_idx: usize = 0;
+                while b_idx < target_rel {
+                    prefix_w += advs.get(c_idx).copied().unwrap_or(0.0);
+                    b_idx = next_grapheme_boundary(run_str, b_idx);
+                    c_idx += 1;
+                }
+                caret_x = if is_rtl {
+                    pen_x + (run_w - prefix_w).max(0.0)
+                } else {
+                    pen_x + prefix_w
+                };
+            } else if at_end {
+                caret_x = if is_rtl { pen_x } else { pen_x + run_w };
+            }
+            pen_x += run_w;
+        }
+        (caret_x, pen_x)
+    }
+
+    /// Computes logical BiDi caret offset, active line width, and vertical offset inside an input text box (single-line or multiline wrapped).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Full displayed input text (including active inline preedit if any).
+    /// - `usize` - Logical UTF-8 byte offset of the caret within `full_text`.
+    /// - `TextStyle` - Active typography style.
+    /// - `(f32, f32, bool)` - Tuple `(text_avail_w, caret_h, multiline)`.
+    ///
+    /// # Returns
+    ///
+    /// - `(f32, f32, f32)` - Tuple `(caret_x_in_line, line_width, vertical_offset)` in logical pixels.
+    #[must_use]
+    pub(crate) fn bidi_caret_offset_in_box(
+        full_text: &str,
+        caret_byte: usize,
+        style: TextStyle,
+        opts: (f32, f32, bool),
+    ) -> (f32, f32, f32) {
+        let (text_avail_w, caret_h, multiline): (f32, f32, bool) = opts;
+        let clamped_byte: usize = Self::snap_utf8_boundary(full_text, caret_byte);
+        if !multiline {
+            let mut clip_style: TextStyle = style;
+            let _: &mut TextStyle = clip_style.set_overflow(TextOverflow::Clip);
+            let (caret_x, line_w): (f32, f32) =
+                Self::bidi_line_caret_x(full_text, clamped_byte, clip_style);
+            return (caret_x, line_w, 0.0);
+        }
+        let layout: TextLayoutResult =
+            DeterministicTextMeasurer.measure(full_text, style, Some(text_avail_w.max(1.0)));
+        let ranges: Vec<(usize, usize, f32)> = map_text_lines_to_char_ranges(full_text, &layout);
+        let line_h: f32 = layout.get_line_height_px().max(1.0);
+        let caret_char: usize = full_text[..clamped_byte].chars().count();
+        let mut cur_line: usize = ranges.len().saturating_sub(1);
+        for (idx, &(start, _, _)) in ranges.iter().enumerate() {
+            if caret_char < start {
+                cur_line = idx.saturating_sub(1);
+                break;
+            }
+        }
+        let (l_start, _, _): (usize, usize, f32) = ranges[cur_line];
+        let line_str: &str = layout.get_lines()[cur_line].get_text().as_str();
+        let rel_chars: usize = caret_char.saturating_sub(l_start);
+        let rel_byte: usize = Self::byte_offset_for_char_index(line_str, rel_chars);
+        let (caret_x, line_w): (f32, f32) = Self::bidi_line_caret_x(line_str, rel_byte, style);
+        let y_off: f32 = (cur_line as f32) * line_h + ((line_h - caret_h) * 0.5).max(0.0);
+        (caret_x, line_w, y_off)
+    }
+
+    /// Computes the next logical byte offset when moving visually left or right on a BiDi line (crossing into adjacent lines at visual edges).
+    ///
+    /// # Arguments
+    ///
+    /// - `(usize, usize, usize)` - Tuple `(cur_byte, line_start, line_end)` within `value`.
+    /// - `(bool, bool)` - Tuple `(right, to_edge)`.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Destination UTF-8 byte offset within `value`.
+    #[must_use]
+    fn step_visual_horizontal(&self, span: (usize, usize, usize), flags: (bool, bool)) -> usize {
+        let (cur, line_start, line_end): (usize, usize, usize) = span;
+        let (right, to_edge): (bool, bool) = flags;
+        let text: &str = self.get_value().as_str();
+        let line_str: &str = &text[line_start..line_end];
+        let stops: Vec<usize> = Self::bidi_line_visual_stops(line_str);
+        if to_edge {
+            let edge_rel: usize = if right {
+                stops.last().copied().unwrap_or(0)
+            } else {
+                stops.first().copied().unwrap_or(0)
+            };
+            return line_start + edge_rel;
+        }
+        let cur_rel: usize = snap_grapheme_boundary(line_str, cur - line_start);
+        let idx: usize = stops
+            .iter()
+            .position(|&byte_off: &usize| byte_off == cur_rel)
+            .unwrap_or(0);
+        if right {
+            if idx + 1 < stops.len() {
+                return line_start + stops[idx + 1];
+            }
+            if line_end < text.len() {
+                let next_start: usize = line_end + 1;
+                let next_end: usize = Self::line_end_offset(text, next_start);
+                let next_line: &str = &text[next_start..next_end];
+                if text_has_bidi_or_complex(next_line) {
+                    let next_stops: Vec<usize> = Self::bidi_line_visual_stops(next_line);
+                    return next_start + next_stops.first().copied().unwrap_or(0);
+                }
+                return next_start;
+            }
+            return cur;
+        }
+        if idx > 0 {
+            return line_start + stops[idx - 1];
+        }
+        if line_start > 0 {
+            let prev_end: usize = line_start - 1;
+            let prev_start: usize = Self::line_start_offset(text, prev_end);
+            let prev_line: &str = &text[prev_start..prev_end];
+            if text_has_bidi_or_complex(prev_line) {
+                let prev_stops: Vec<usize> = Self::bidi_line_visual_stops(prev_line);
+                return prev_start + prev_stops.last().copied().unwrap_or(0);
+            }
+            return prev_end;
+        }
+        cur
+    }
+
+    /// Moves the caret horizontally left (`right == false`) or right (`right == true`), using UAX #9 visual stepping on BiDi lines and logical stepping for pure LTR or word boundaries.
+    ///
+    /// # Arguments
+    ///
+    /// - `bool` - `true` to move right, `false` to move left.
+    /// - `bool` - When `true`, jumps to the adjacent logical word boundary.
+    /// - `bool` - When `true`, jumps to the line edge.
+    /// - `bool` - When `true`, extends the active selection.
+    fn move_horizontal(&mut self, right: bool, word: bool, to_edge: bool, extend_selection: bool) {
+        if !extend_selection
+            && !word
+            && !to_edge
+            && let Some((start_b, end_b)) = self.selection_byte_range()
+        {
+            let mut target: usize = if right { end_b } else { start_b };
+            if !self.get_password() {
+                let text: &str = self.get_value().as_str();
+                let line_start: usize = Self::line_start_offset(text, start_b);
+                let line_end: usize = Self::line_end_offset(text, start_b);
+                if end_b <= line_end {
+                    let line_str: &str = &text[line_start..line_end];
+                    if text_has_bidi_or_complex(line_str) {
+                        let stops: Vec<usize> = Self::bidi_line_visual_stops(line_str);
+                        let pos_s: Option<usize> = stops
+                            .iter()
+                            .position(|&byte_off: &usize| byte_off == start_b - line_start);
+                        let pos_e: Option<usize> = stops
+                            .iter()
+                            .position(|&byte_off: &usize| byte_off == end_b - line_start);
+                        if let (Some(ps), Some(pe)) = (pos_s, pos_e) {
+                            let start_is_right: bool = ps > pe;
+                            target = if right == start_is_right {
+                                start_b
+                            } else {
+                                end_b
+                            };
+                        }
+                    }
+                }
+            }
+            self.set_caret(target);
+            self.set_selection_anchor(None);
+            return;
+        }
+        let cur: usize = self.clamped_caret_byte();
+        let text: &str = self.get_value().as_str();
+        let target: usize = if word {
+            if right {
+                Self::next_word_boundary(text, cur)
+            } else {
+                Self::prev_word_boundary(text, cur)
+            }
+        } else {
+            let line_start: usize = Self::line_start_offset(text, cur);
+            let line_end: usize = Self::line_end_offset(text, cur);
+            let line_str: &str = &text[line_start..line_end];
+            if !self.get_password() && text_has_bidi_or_complex(line_str) {
+                self.step_visual_horizontal((cur, line_start, line_end), (right, to_edge))
+            } else if to_edge {
+                if right { line_end } else { line_start }
+            } else if right {
+                Self::next_char_boundary(text, cur)
+            } else {
+                Self::prev_char_boundary(text, cur)
+            }
+        };
+        self.move_caret_to(target, extend_selection);
+    }
+
+    /// Moves the caret left by one visual cluster, one logical word (`word`), or to line start (`to_line_start`).
     ///
     /// # Arguments
     ///
@@ -1082,27 +1368,10 @@ impl InputNodeState {
     /// - `bool` - When `true`, jumps to the start of the current line.
     /// - `bool` - When `true`, extends the active selection.
     pub fn move_left(&mut self, word: bool, to_line_start: bool, extend_selection: bool) {
-        if !extend_selection
-            && !word
-            && !to_line_start
-            && let Some((start_b, _)) = self.selection_byte_range()
-        {
-            self.set_caret(start_b);
-            self.set_selection_anchor(None);
-            return;
-        }
-        let cur: usize = self.clamped_caret_byte();
-        let target: usize = if to_line_start {
-            Self::line_start_offset(self.get_value(), cur)
-        } else if word {
-            Self::prev_word_boundary(self.get_value(), cur)
-        } else {
-            Self::prev_char_boundary(self.get_value(), cur)
-        };
-        self.move_caret_to(target, extend_selection);
+        self.move_horizontal(false, word, to_line_start, extend_selection);
     }
 
-    /// Moves the caret right by one char, one word (`word`), or to line end (`to_line_end`).
+    /// Moves the caret right by one visual cluster, one logical word (`word`), or to line end (`to_line_end`).
     ///
     /// # Arguments
     ///
@@ -1111,24 +1380,7 @@ impl InputNodeState {
     /// - `bool` - When `true`, jumps to the end of the current line.
     /// - `bool` - When `true`, extends the active selection.
     pub fn move_right(&mut self, word: bool, to_line_end: bool, extend_selection: bool) {
-        if !extend_selection
-            && !word
-            && !to_line_end
-            && let Some((_, end_b)) = self.selection_byte_range()
-        {
-            self.set_caret(end_b);
-            self.set_selection_anchor(None);
-            return;
-        }
-        let cur: usize = self.clamped_caret_byte();
-        let target: usize = if to_line_end {
-            Self::line_end_offset(self.get_value(), cur)
-        } else if word {
-            Self::next_word_boundary(self.get_value(), cur)
-        } else {
-            Self::next_char_boundary(self.get_value(), cur)
-        };
-        self.move_caret_to(target, extend_selection);
+        self.move_horizontal(true, word, to_line_end, extend_selection);
     }
 
     /// Moves the caret to the start of the current line, or to the start of the full text when `full_start` is `true`.
@@ -1271,15 +1523,22 @@ impl InputNodeState {
         let target_x: f32 = match goal_x {
             Some(gx) if gx.is_finite() => gx,
             _ => {
-                let (l_start, _, l_w): (usize, usize, f32) = ranges[cur_line];
+                let (l_start, l_end, l_w): (usize, usize, f32) = ranges[cur_line];
                 let origin_x: f32 = line_aligned_origin_x(box_rect, l_w, style.get_align());
-                let prefix: &str = extract_char_range(text, l_start, cur_char);
-                let prefix_w: f32 = if prefix.is_empty() {
-                    0.0
+                let line_slice: &str = extract_char_range(text, l_start, l_end);
+                let prefix_w: f32 = if text_has_bidi_or_complex(line_slice) {
+                    let rel_chars: usize = cur_char.saturating_sub(l_start);
+                    let rel_byte: usize = Self::byte_offset_for_char_index(line_slice, rel_chars);
+                    Self::bidi_line_caret_x(line_slice, rel_byte, style).0
                 } else {
-                    DeterministicTextMeasurer
-                        .measure_size(prefix, style, None)
-                        .get_width()
+                    let prefix: &str = extract_char_range(text, l_start, cur_char);
+                    if prefix.is_empty() {
+                        0.0
+                    } else {
+                        DeterministicTextMeasurer
+                            .measure_size(prefix, style, None)
+                            .get_width()
+                    }
                 };
                 origin_x + prefix_w
             }

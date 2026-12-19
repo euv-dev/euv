@@ -2241,6 +2241,8 @@ impl HardwareRenderer {
                             let run_start_img_dims: (u32, u32) = (current_img_w, current_img_h);
                             let run_cache_start: usize = text_run_cache.begin_record();
                             let mut run_cache_ok: bool = line_count <= (u16::MAX as usize);
+                            let mut visual_clusters: Vec<(usize, usize, usize, usize, bool, f32)> =
+                                Vec::new();
                             for line_idx in 0..line_count {
                                 let line_str: &str = if let Some((s_line, _)) = single_line_opt {
                                     s_line
@@ -2257,18 +2259,53 @@ impl HardwareRenderer {
                                 let mut actual_line_w: f32 = 0.0;
                                 let mut byte_idx: usize = 0;
                                 let line_total_len: usize = line_str.len();
+                                let use_visual: bool = text_has_bidi_or_complex(line_str);
+                                if use_visual {
+                                    with_native_text_metrics(use_native_metrics, scale, || {
+                                        fill_visual_line_clusters(
+                                            line_str,
+                                            *style,
+                                            &mut visual_clusters,
+                                        );
+                                    });
+                                }
+                                let mut visual_idx: usize = 0;
                                 let mut repack_line_aborted: bool = false;
-                                while byte_idx < line_total_len {
-                                    let next_idx: usize =
-                                        next_grapheme_boundary(line_str, byte_idx);
-                                    let cluster: &str = &line_str[byte_idx..next_idx];
-                                    byte_idx = next_idx;
+                                while if use_visual {
+                                    visual_idx < visual_clusters.len()
+                                } else {
+                                    byte_idx < line_total_len
+                                } {
+                                    let (cluster, is_rtl, shaped_adv_phys): (
+                                        &str,
+                                        bool,
+                                        Option<f32>,
+                                    ) = if use_visual {
+                                        let (bs, be, _, _, rtl_flag, log_adv): (
+                                            usize,
+                                            usize,
+                                            usize,
+                                            usize,
+                                            bool,
+                                            f32,
+                                        ) = visual_clusters[visual_idx];
+                                        visual_idx += 1;
+                                        (&line_str[bs..be], rtl_flag, Some(log_adv * scale))
+                                    } else {
+                                        let next_idx: usize =
+                                            next_grapheme_boundary(line_str, byte_idx);
+                                        let slice: &str = &line_str[byte_idx..next_idx];
+                                        byte_idx = next_idx;
+                                        (slice, false, None)
+                                    };
                                     if cluster == " " || cluster == "\t" {
-                                        let space_adv: f32 = if cluster == "\t" {
-                                            tab_adv_phys
-                                        } else {
-                                            space_adv_phys
-                                        };
+                                        let space_adv: f32 = shaped_adv_phys.unwrap_or_else(|| {
+                                            if cluster == "\t" {
+                                                tab_adv_phys
+                                            } else {
+                                                space_adv_phys
+                                            }
+                                        });
                                         actual_line_w += space_adv;
                                         line_glyphs_scratch.push((
                                             LineGlyphSlot::Space,
@@ -2288,19 +2325,24 @@ impl HardwareRenderer {
                                     {
                                         continue;
                                     }
+                                    let draw_ch: char = if is_single_scalar && is_rtl {
+                                        bidi_mirror_char(first_ch)
+                                    } else {
+                                        first_ch
+                                    };
                                     let (slot, single_key_opt): (u32, Option<GlyphKey>) =
                                         if is_single_scalar {
                                             let key: GlyphKey = GlyphKey {
-                                                codepoint: first_ch,
+                                                codepoint: draw_ch,
                                                 size_tenths,
                                                 bold,
                                                 monospace,
                                                 italic,
                                             };
-                                            let scalar_slot: u32 = if first_ch.is_ascii() {
+                                            let scalar_slot: u32 = if draw_ch.is_ascii() {
                                                 cpu_atlas.get_or_rasterize_ascii_slot_with(
                                                     ascii_table_idx,
-                                                    first_ch as u8,
+                                                    draw_ch as u8,
                                                     key_meta,
                                                     font_provider,
                                                 )
@@ -2323,7 +2365,11 @@ impl HardwareRenderer {
                                     if raster.advance_px() <= 0.0 && raster.get_width() == 0 {
                                         continue;
                                     }
-                                    let adv_phys: f32 = raster.advance_px().max(1.0) + letter_sp;
+                                    let adv_phys: f32 = shaped_adv_phys
+                                        .filter(|&val: &f32| val > 0.0)
+                                        .unwrap_or_else(|| {
+                                            raster.advance_px().max(1.0) + letter_sp
+                                        });
                                     let bearing_x: i16 = raster.get_bearing_x();
                                     if raster.is_color_rgba() || single_key_opt.is_none() {
                                         let is_color: bool = raster.is_color_rgba();

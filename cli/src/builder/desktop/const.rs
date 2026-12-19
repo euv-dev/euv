@@ -32,7 +32,10 @@ pub const DESKTOP_INSTALLER_EXT_LINUX: &str = "deb";
 pub(crate) const DESKTOP_LINUX_ENTRY_FILE: &str = "euv.desktop";
 
 /// Linux FreeDesktop `.desktop` entry referencing the hicolor `euv` application icon theme.
-pub(crate) const DESKTOP_LINUX_ENTRY_BODY: &str = "[Desktop Entry]\nType=Application\nName=Euv Studio\nComment=Cross-platform native Rust UI showcase\nExec=euv-example\nIcon=euv\nTerminal=false\nCategories=Development;Graphics;\n";
+pub(crate) const DESKTOP_LINUX_ENTRY_BODY: &str = "[Desktop Entry]\nType=Application\nName=Euv Studio\nComment=Cross-platform native Rust UI showcase\nExec=euv-example\nIcon=euv\nTerminal=false\nCategories=Development;Graphics;\nMimeType=x-scheme-handler/euv;\nStartupWMClass=euv-example\n";
+
+/// Environment variable forwarding the explicit build version into compiled Rust binaries.
+pub(crate) const ENV_DESKTOP_BUILD_VERSION: &str = "EUV_BUILD_VERSION";
 
 /// Platform label for macOS desktop bundles.
 pub(crate) const DESKTOP_LABEL_MACOS: &str = "macos";
@@ -200,7 +203,191 @@ pub(crate) const MACOS_HDIUTIL_BACKOFF_SECS: u64 = 1;
 
 /// XML property list template used to generate macOS `.app/Contents/Info.plist`.
 #[cfg(any(test, target_os = "macos"))]
-pub(crate) const MACOS_INFO_PLIST_TEMPLATE: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n  <key>CFBundleDevelopmentRegion</key>\n  <string>en</string>\n  <key>CFBundleDisplayName</key>\n  <string>{{APP_NAME}}</string>\n  <key>CFBundleExecutable</key>\n  <string>{{BIN_NAME}}</string>\n  <key>CFBundleIconFile</key>\n  <string>{{ICON_FILE}}</string>\n  <key>CFBundleIdentifier</key>\n  <string>{{BUNDLE_ID}}</string>\n  <key>CFBundleInfoDictionaryVersion</key>\n  <string>6.0</string>\n  <key>CFBundleName</key>\n  <string>{{APP_NAME}}</string>\n  <key>CFBundlePackageType</key>\n  <string>APPL</string>\n  <key>CFBundleShortVersionString</key>\n  <string>{{VERSION}}</string>\n  <key>CFBundleVersion</key>\n  <string>{{VERSION}}</string>\n  <key>LSMinimumSystemVersion</key>\n  <string>{{MIN_OS}}</string>\n  <key>NSCameraUsageDescription</key>\n  <string>{{APP_NAME}} accesses the camera when you enable live camera capture or scanning.</string>\n  <key>NSHighResolutionCapable</key>\n  <true/>\n  <key>NSMicrophoneUsageDescription</key>\n  <string>{{APP_NAME}} accesses the microphone when you enable voice input or calls.</string>\n</dict>\n</plist>\n";
+pub(crate) const MACOS_INFO_PLIST_TEMPLATE: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
+<plist version=\"1.0\">\n\
+<dict>\n\
+  <key>CFBundleDevelopmentRegion</key>\n\
+  <string>en</string>\n\
+  <key>CFBundleDisplayName</key>\n\
+  <string>{{APP_NAME}}</string>\n\
+  <key>CFBundleExecutable</key>\n\
+  <string>{{BIN_NAME}}</string>\n\
+  <key>CFBundleIconFile</key>\n\
+  <string>{{ICON_FILE}}</string>\n\
+  <key>CFBundleIdentifier</key>\n\
+  <string>{{BUNDLE_ID}}</string>\n\
+  <key>CFBundleInfoDictionaryVersion</key>\n\
+  <string>6.0</string>\n\
+  <key>CFBundleName</key>\n\
+  <string>{{APP_NAME}}</string>\n\
+  <key>CFBundlePackageType</key>\n\
+  <string>APPL</string>\n\
+  <key>CFBundleShortVersionString</key>\n\
+  <string>{{VERSION}}</string>\n\
+  <key>CFBundleVersion</key>\n\
+  <string>{{VERSION}}</string>\n\
+  <key>LSMinimumSystemVersion</key>\n\
+  <string>{{MIN_OS}}</string>\n\
+  <key>NSAppTransportSecurity</key>\n\
+  <dict>\n\
+    <key>NSAllowsArbitraryLoads</key>\n\
+    <true/>\n\
+    <key>NSAllowsLocalNetworking</key>\n\
+    <true/>\n\
+  </dict>\n\
+  <key>NSBonjourServices</key>\n\
+  <array>\n\
+    <string>_http._tcp</string>\n\
+    <string>_https._tcp</string>\n\
+    <string>_euv._tcp</string>\n\
+  </array>\n\
+  <key>NSCameraUsageDescription</key>\n\
+  <string>{{APP_NAME}} accesses the camera when you enable live camera capture or scanning.</string>\n\
+  <key>NSHighResolutionCapable</key>\n\
+  <true/>\n\
+  <key>NSMicrophoneUsageDescription</key>\n\
+  <string>{{APP_NAME}} accesses the microphone when you enable voice input or calls.</string>\n\
+  <key>NSAppleEventsUsageDescription</key>\n\
+  <string>{{APP_NAME}} sends Apple events when you trigger desktop automation workflows.</string>\n\
+  <key>NSDesktopFolderUsageDescription</key>\n\
+  <string>{{APP_NAME}} accesses your Desktop folder when you open or save workspace files.</string>\n\
+  <key>NSDocumentsFolderUsageDescription</key>\n\
+  <string>{{APP_NAME}} accesses your Documents folder when you open or save workspace files.</string>\n\
+  <key>NSDownloadsFolderUsageDescription</key>\n\
+  <string>{{APP_NAME}} accesses your Downloads folder when you import or export files.</string>\n\
+  <key>NSNetworkVolumesUsageDescription</key>\n\
+  <string>{{APP_NAME}} accesses network volumes when you open projects stored on remote shares.</string>\n\
+  <key>NSRemovableVolumesUsageDescription</key>\n\
+  <string>{{APP_NAME}} accesses removable volumes when you open projects stored on external drives.</string>\n\
+  <key>NSLocalNetworkUsageDescription</key>\n\
+  <string>{{APP_NAME}} accesses the local network to discover companion devices and servers.</string>\n\
+  <key>NSBluetoothAlwaysUsageDescription</key>\n\
+  <string>{{APP_NAME}} uses Bluetooth to communicate with nearby peripherals.</string>\n\
+  <key>NSLocationUsageDescription</key>\n\
+  <string>{{APP_NAME}} uses your location when you enable location-aware features.</string>\n\
+  <key>NSContactsUsageDescription</key>\n\
+  <string>{{APP_NAME}} accesses contacts when you pick recipients or share items.</string>\n\
+  <key>NSCalendarsUsageDescription</key>\n\
+  <string>{{APP_NAME}} accesses calendars when you view or schedule events.</string>\n\
+  <key>NSRemindersUsageDescription</key>\n\
+  <string>{{APP_NAME}} accesses reminders when you manage tasks.</string>\n\
+  <key>NSPhotoLibraryUsageDescription</key>\n\
+  <string>{{APP_NAME}} accesses the photo library when you attach or save media.</string>\n\
+  <key>NSSpeechRecognitionUsageDescription</key>\n\
+  <string>{{APP_NAME}} uses speech recognition to transcribe spoken voice input.</string>\n\
+  <key>NSSystemAdministrationUsageDescription</key>\n\
+  <string>{{APP_NAME}} requests administrative access only for user-approved system operations.</string>\n\
+</dict>\n\
+</plist>\n";
+
+/// Temporary entitlements filename passed to `codesign --entitlements` during macOS `.dmg` staging.
+#[cfg(target_os = "macos")]
+pub(crate) const MACOS_ENTITLEMENTS_FILE: &str = "entitlements.plist";
+
+/// Safe ad-hoc-compatible non-sandboxed macOS entitlements XML property list.
+#[cfg(any(test, target_os = "macos"))]
+pub(crate) const MACOS_ENTITLEMENTS_PLIST_TEMPLATE: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
+<plist version=\"1.0\">\n\
+<dict>\n\
+  <key>com.apple.security.app-sandbox</key>\n\
+  <false/>\n\
+  <key>com.apple.security.cs.allow-jit</key>\n\
+  <true/>\n\
+  <key>com.apple.security.cs.allow-unsigned-executable-memory</key>\n\
+  <true/>\n\
+  <key>com.apple.security.cs.disable-library-validation</key>\n\
+  <true/>\n\
+  <key>com.apple.security.network.client</key>\n\
+  <true/>\n\
+  <key>com.apple.security.network.server</key>\n\
+  <true/>\n\
+  <key>com.apple.security.device.audio-input</key>\n\
+  <true/>\n\
+  <key>com.apple.security.device.camera</key>\n\
+  <true/>\n\
+  <key>com.apple.security.device.bluetooth</key>\n\
+  <true/>\n\
+  <key>com.apple.security.device.usb</key>\n\
+  <true/>\n\
+  <key>com.apple.security.device.print</key>\n\
+  <true/>\n\
+  <key>com.apple.security.personal-information.addressbook</key>\n\
+  <true/>\n\
+  <key>com.apple.security.personal-information.calendars</key>\n\
+  <true/>\n\
+  <key>com.apple.security.personal-information.location</key>\n\
+  <true/>\n\
+  <key>com.apple.security.personal-information.photos-library</key>\n\
+  <true/>\n\
+  <key>com.apple.security.automation.apple-events</key>\n\
+  <true/>\n\
+  <key>com.apple.security.files.user-selected.read-write</key>\n\
+  <true/>\n\
+  <key>com.apple.security.files.downloads.read-write</key>\n\
+  <true/>\n\
+</dict>\n\
+</plist>\n";
+
+/// Side-by-side Windows application manifest filename suffix (`<bin>.exe.manifest`).
+pub(crate) const WINDOWS_MANIFEST_SUFFIX: &str = ".manifest";
+
+/// Default Windows 4-part assembly identity version fallback.
+pub(crate) const WINDOWS_DEFAULT_ASSEMBLY_VERSION: &str = "1.0.0.0";
+
+/// Template placeholder token for the desktop application display name.
+pub(crate) const DESKTOP_PLACEHOLDER_APP_NAME: &str = "{{APP_NAME}}";
+
+/// Template placeholder token for the desktop primary executable name.
+#[cfg(any(test, target_os = "macos"))]
+pub(crate) const DESKTOP_PLACEHOLDER_BIN_NAME: &str = "{{BIN_NAME}}";
+
+/// Template placeholder token for the macOS bundle icon filename.
+#[cfg(any(test, target_os = "macos"))]
+pub(crate) const DESKTOP_PLACEHOLDER_ICON_FILE: &str = "{{ICON_FILE}}";
+
+/// Template placeholder token for the reverse-DNS bundle identifier.
+pub(crate) const DESKTOP_PLACEHOLDER_BUNDLE_ID: &str = "{{BUNDLE_ID}}";
+
+/// Template placeholder token for the semantic application version.
+#[cfg(any(test, target_os = "macos"))]
+pub(crate) const DESKTOP_PLACEHOLDER_VERSION: &str = "{{VERSION}}";
+
+/// Template placeholder token for the minimum supported macOS version.
+#[cfg(any(test, target_os = "macos"))]
+pub(crate) const DESKTOP_PLACEHOLDER_MIN_OS: &str = "{{MIN_OS}}";
+
+/// Template placeholder token for the 4-part Windows assembly version.
+pub(crate) const DESKTOP_PLACEHOLDER_ASSEMBLY_VER: &str = "{{ASSEMBLY_VER}}";
+
+/// Side-by-side Windows application manifest XML declaring `asInvoker`, Win10/11 compatibility, PerMonitorV2 DPI, long paths, and UTF-8 code page.
+pub(crate) const WINDOWS_APP_MANIFEST_TEMPLATE: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n\
+<assembly xmlns=\"urn:schemas-microsoft-com:asm.v1\" manifestVersion=\"1.0\">\n\
+  <assemblyIdentity version=\"{{ASSEMBLY_VER}}\" processorArchitecture=\"*\" name=\"{{BUNDLE_ID}}\" type=\"win32\"/>\n\
+  <description>{{APP_NAME}}</description>\n\
+  <trustInfo xmlns=\"urn:schemas-microsoft-com:asm.v3\">\n\
+    <security>\n\
+      <requestedPrivileges>\n\
+        <requestedExecutionLevel level=\"asInvoker\" uiAccess=\"false\"/>\n\
+      </requestedPrivileges>\n\
+    </security>\n\
+  </trustInfo>\n\
+  <compatibility xmlns=\"urn:schemas-microsoft-com:compatibility.v1\">\n\
+    <application>\n\
+      <supportedOS Id=\"{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}\"/>\n\
+      <supportedOS Id=\"{1f676c76-80e1-4239-95bb-83d0f6d0da78}\"/>\n\
+    </application>\n\
+  </compatibility>\n\
+  <application xmlns=\"urn:schemas-microsoft-com:asm.v3\">\n\
+    <windowsSettings>\n\
+      <dpiAware xmlns=\"http://schemas.microsoft.com/SMI/2005/WindowsSettings\">true/pm</dpiAware>\n\
+      <dpiAwareness xmlns=\"http://schemas.microsoft.com/SMI/2016/WindowsSettings\">PerMonitorV2, PerMonitor</dpiAwareness>\n\
+      <longPathAware xmlns=\"http://schemas.microsoft.com/SMI/2016/WindowsSettings\">true</longPathAware>\n\
+      <activeCodePage xmlns=\"http://schemas.microsoft.com/SMI/2019/WindowsSettings\">UTF-8</activeCodePage>\n\
+    </windowsSettings>\n\
+  </application>\n\
+</assembly>\n";
 
 /// Inno Setup architecture selector for x86_64 Windows installers.
 pub(crate) const WINDOWS_INNO_ARCH_X64: &str = "x64compatible";

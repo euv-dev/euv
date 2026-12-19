@@ -24,6 +24,7 @@ Unified environment provisioning, cross-platform build, theme packaging, benchma
 ```text
 scripts/
 ├── bench/
+│   ├── ci-perf-ratchet.py         # CI performance ratchet comparing benchmark JSON against committed baselines
 │   ├── run-stress-report.py       # Release benchmarks, stress matrix, observability, automation gates, and reports
 │   └── stress-bench.sh            # Compatibility wrapper forwarding arguments to run-stress-report.py
 ├── build/
@@ -37,6 +38,8 @@ scripts/
 │   ├── build-quickapp.sh          # QuickApp host bundles
 │   ├── wasm-host-common.sh        # Shared zero-DOM WebAssembly host builder
 │   └── write-release-manifest.py  # Deterministic native update inventory
+├── ci/
+│   └── upload_page_artifact.py    # Authenticated digest-bound chunked static-site uploader with retries
 ├── env/
 │   ├── common.sh                  # Shared logging, platform detection, and local environment loading
 │   ├── doctor.sh                  # Host toolchain, emulator, SDK, and connected-device diagnostics
@@ -51,6 +54,7 @@ scripts/
 ├── package_version.py             # Resolve the workspace package version through Cargo
 └── test/
     ├── UI-AUTOMATION.md           # UI verification suites, scheduling, and evidence contract
+    ├── check-android-generated-java.py # Compile-checks generated Android bridge Java against the Android SDK
     ├── ci-parity-guard.py         # Local/CI parity checks
     ├── coverage_runner.py         # Coverage prefix runner for bounded UI test batches
     ├── e2e-all.sh                 # Formatting, lint, tests, target checks, markers, observability, and performance gates

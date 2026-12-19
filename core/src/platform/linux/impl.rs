@@ -843,6 +843,7 @@ impl Default for LinuxPlatform {
             active_present_mode: PresentMode::Immediate,
             last_theme: detect_linux_system_theme(),
             last_system_poll: Instant::now(),
+            ime_windows: HashMap::new(),
         }
     }
 }
@@ -853,6 +854,7 @@ impl LinuxPlatform {
     ///
     /// # Arguments
     ///
+    /// - `&Self` - Mutable Linux platform.
     /// - `SystemEvent` - System event to enqueue.
     pub fn push_system_event(&mut self, event: SystemEvent) {
         self.get_mut_pending_events()
@@ -1390,6 +1392,7 @@ impl WindowController for LinuxPlatform {
                     .get_mut_windows()
                     .remove(&id)
                     .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+                let ime_opt: Option<LinuxImeWindowState> = self.get_mut_ime_windows().remove(&id);
                 {
                     let LinuxWindowRecord {
                         egl_gles,
@@ -1400,12 +1403,19 @@ impl WindowController for LinuxPlatform {
                     *wayland_shm = None;
                 }
                 if rec.get_is_wayland() {
+                    if let Some(mut ime) = ime_opt {
+                        WaylandImeWire::from_wayland_syms(linux_wayland_syms())
+                            .destroy_ime(&mut ime);
+                    }
                     linux_wayland_destroy_xdg_proxies(
                         rec.get_xdg_toplevel(),
                         rec.get_xdg_surface(),
                     );
                     linux_wayland_disconnect(rec.get_display());
                 } else {
+                    if let Some(ime) = ime_opt {
+                        LinuxImeWindowState::x11_destroy_ime(linux_x11_syms(), ime.xim, ime.xic);
+                    }
                     linux_x11_destroy(rec.get_display(), rec.get_window());
                 }
                 if self.get_windows().is_empty()
@@ -1452,13 +1462,45 @@ impl WindowController for LinuxPlatform {
                 }
                 Ok(())
             }
+            WindowCommand::SetIme(id, enabled, rect) => {
+                let rec: &LinuxWindowRecord = self
+                    .get_windows()
+                    .get(&id)
+                    .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+                let (is_wl, dpy, sc): (bool, usize, f32) = (
+                    rec.get_is_wayland(),
+                    rec.get_display(),
+                    rec.get_state().get_scale_factor(),
+                );
+                if let Some(ime) = self.get_mut_ime_windows().get_mut(&id) {
+                    if is_wl {
+                        if let Some(st) = ime.wl_ime_state.as_ref() {
+                            WaylandImeWire::from_wayland_syms(linux_wayland_syms()).set_ime(
+                                (dpy, ime.wl_text_input),
+                                st,
+                                enabled,
+                                rect,
+                            );
+                        }
+                    } else {
+                        let was: bool = replace(&mut ime.x11_ime_enabled, enabled);
+                        LinuxImeWindowState::x11_set_ime(
+                            linux_x11_syms(),
+                            (dpy, ime.xic),
+                            (was, enabled),
+                            rect,
+                            sc,
+                        );
+                    }
+                }
+                Ok(())
+            }
             WindowCommand::SetPosition(id, _, _)
             | WindowCommand::ToggleMaximize(id)
             | WindowCommand::SetResizable(id, _)
             | WindowCommand::SetDecorations(id, _)
             | WindowCommand::SetAlwaysOnTop(id, _)
             | WindowCommand::SetVisible(id, _)
-            | WindowCommand::SetIme(id, _, _)
             | WindowCommand::SetStatusBarStyle(id, _) => {
                 if !self.get_windows().contains_key(&id) {
                     return Err(PlatformError::WindowNotFound(id.get_value()));
@@ -1600,6 +1642,9 @@ impl PlatformBackend for LinuxPlatform {
                 },
             },
         );
+        if let Some(ime) = LinuxImeWindowState::from_native(&native) {
+            let _: Option<LinuxImeWindowState> = self.get_mut_ime_windows().insert(id, ime);
+        }
         Ok(state)
     }
 
@@ -1662,13 +1707,18 @@ impl PlatformBackend for LinuxPlatform {
         let Self {
             windows,
             pending_events,
+            ime_windows,
             ..
         } = self;
-        linux_x11_pump_events(windows, pending_events);
+        linux_x11_pump_events(windows, ime_windows, pending_events);
         drain_events_preserving_capacity(pending_events)
     }
 
     /// Blocks via POSIX `poll(display_fd, wakeup_pipe)` with zero CPU usage until a Wayland/X11 event or wakeup signal arrives.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable Linux platform.
     ///
     /// # Returns
     ///
@@ -1678,10 +1728,11 @@ impl PlatformBackend for LinuxPlatform {
         let Self {
             windows,
             pending_events,
+            ime_windows,
             ..
         } = self;
         if pending_events.is_empty() && !windows.is_empty() {
-            linux_x11_wait_events(windows, pending_events, wake_fd);
+            linux_x11_wait_events(windows, ime_windows, pending_events, wake_fd);
         }
         self.sync_system_theme_if_due();
         let Self { pending_events, .. } = self;
@@ -1703,11 +1754,18 @@ impl PlatformBackend for LinuxPlatform {
         let Self {
             windows,
             pending_events,
+            ime_windows,
             ..
         } = self;
         if pending_events.is_empty() && !windows.is_empty() {
             let clamped_ms: i32 = timeout_ms.min(i32::MAX as u32) as i32;
-            linux_x11_wait_events_timeout(windows, pending_events, wake_fd, clamped_ms);
+            linux_x11_wait_events_timeout(
+                windows,
+                ime_windows,
+                pending_events,
+                wake_fd,
+                clamped_ms,
+            );
         }
         self.sync_system_theme_if_due();
         let Self { pending_events, .. } = self;
@@ -1933,6 +1991,32 @@ impl PlatformBackend for LinuxPlatform {
     fn present_mode(&self) -> PresentMode {
         self.get_active_present_mode()
     }
+
+    /// Synchronizes focused input text and UTF-16 selection range into Wayland `zwp_text_input_v3.set_surrounding_text`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable Linux platform.
+    /// - `WindowId` - Target window handle.
+    /// - `&str` - Active focused input UTF-8 text.
+    /// - `usize` - Selection start offset in UTF-16 code units.
+    /// - `usize` - Selection length in UTF-16 code units.
+    fn sync_ime_context(&mut self, id: WindowId, text: &str, s0: usize, slen: usize) {
+        if let Some(rec) = self
+            .get_windows()
+            .get(&id)
+            .filter(|r: &&LinuxWindowRecord| r.get_is_wayland())
+            && let Some(ime) = self.get_ime_windows().get(&id)
+            && let Some(st) = ime.wl_ime_state.as_ref()
+        {
+            WaylandImeWire::from_wayland_syms(linux_wayland_syms()).sync_surrounding(
+                (rec.get_display(), ime.wl_text_input),
+                st,
+                text,
+                (s0, slen),
+            );
+        }
+    }
 }
 
 /// `PlatformStorage` implementation backed by Linux atomic JSON preference storage.
@@ -2006,6 +2090,1053 @@ impl Drop for LinuxPlatform {
             linux_close_wake_pipe(self.get_wake_read_fd(), self.get_wake_write_fd());
             self.set_wake_read_fd(-1);
             self.set_wake_write_fd(-1);
+        }
+    }
+}
+
+/// Wire helpers driving Wayland `wl_seat`, `wl_keyboard`, and `zwp_text_input_v3` marshaling.
+impl WaylandImeWire {
+    /// Extracts the six Wayland IME wire pointers from the cached `LinuxWaylandSyms` table.
+    ///
+    /// # Arguments
+    ///
+    /// - `&LinuxWaylandSyms` - Process-wide resolved Wayland symbol table.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Compact Wayland IME wire table.
+    #[must_use]
+    pub(crate) fn from_wayland_syms(wl: &LinuxWaylandSyms) -> Self {
+        Self {
+            proxy_marshal_flags: wl.proxy_marshal_flags,
+            proxy_add_listener: wl.proxy_add_listener,
+            proxy_destroy: wl.proxy_destroy,
+            display_flush: wl.display_flush,
+            seat_interface: wl.seat_interface,
+            keyboard_interface: wl.keyboard_interface,
+        }
+    }
+
+    /// Returns the preferred `wl_seat_interface` pointer, falling back to the static descriptor.
+    ///
+    /// # Returns
+    ///
+    /// - `*const c_void` - Non-null `wl_seat` interface descriptor pointer.
+    #[must_use]
+    pub(crate) fn seat_interface_ptr(&self) -> *const c_void {
+        let Self { seat_interface, .. } = self;
+        if *seat_interface != 0 {
+            *seat_interface as *const c_void
+        } else {
+            (&raw const WL_SEAT_INTERFACE).cast()
+        }
+    }
+
+    /// Returns the preferred `wl_keyboard_interface` pointer, falling back to the static descriptor.
+    ///
+    /// # Returns
+    ///
+    /// - `*const c_void` - Non-null `wl_keyboard` interface descriptor pointer.
+    #[must_use]
+    pub(crate) fn keyboard_interface_ptr(&self) -> *const c_void {
+        let Self {
+            keyboard_interface, ..
+        } = self;
+        if *keyboard_interface != 0 {
+            *keyboard_interface as *const c_void
+        } else {
+            (&raw const WL_KEYBOARD_INTERFACE).cast()
+        }
+    }
+
+    /// Marshals a zero-argument Wayland request (`enable`, `disable`, `commit`, `destroy`, `release`).
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Target Wayland proxy pointer (`0` ignored).
+    /// - `u32` - Request opcode.
+    /// - `u32` - Interface version.
+    /// - `u32` - Marshal flags (`0` or `WL_MARSHAL_FLAG_DESTROY`).
+    unsafe fn m0(&self, p: usize, op: u32, ver: u32, fl: u32) {
+        let Self {
+            proxy_marshal_flags,
+            ..
+        } = self;
+        if p != 0 && *proxy_marshal_flags != 0 {
+            // SAFETY: Caller passes a valid Wayland proxy and zero-argument protocol opcode.
+            unsafe {
+                let f: WlMarshal0Fn = transmute(*proxy_marshal_flags as *const c_void);
+                let _: WlPtr = f(p as WlPtr, op, null(), ver, fl);
+            }
+        }
+    }
+
+    /// Marshals `zwp_text_input_v3.set_surrounding_text(text, cursor, anchor)` onto `ti`.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Live `zwp_text_input_v3*` proxy handle.
+    /// - `&str` - Windowed UTF-8 surrounding text.
+    /// - `usize` - Cursor UTF-8 byte offset.
+    /// - `usize` - Selection anchor UTF-8 byte offset.
+    unsafe fn surr(&self, ti: usize, s: &str, cur: usize, anc: usize) {
+        let Self {
+            proxy_marshal_flags,
+            ..
+        } = self;
+        if let Ok(cs) = CString::new(s) {
+            let op: u32 = ZWP_TEXT_INPUT_V3_OPCODE_SET_SURROUNDING_TEXT;
+            // SAFETY: Caller guarantees live `zwp_text_input_v3` proxy and non-zero `proxy_marshal_flags`.
+            unsafe {
+                let f: WlMarshalSurrFn = transmute(*proxy_marshal_flags as *const c_void);
+                let _: WlPtr = f(
+                    ti as WlPtr,
+                    op,
+                    null(),
+                    1,
+                    0,
+                    cs.as_ptr(),
+                    cur as i32,
+                    anc as i32,
+                );
+            }
+        }
+    }
+
+    /// Attaches a static Wayland listener table to `proxy` when available.
+    ///
+    /// # Arguments
+    ///
+    /// - `WlPtr` - Target Wayland proxy.
+    /// - `*const c_void` - Static listener function-pointer struct.
+    /// - `WlPtr` - Pinned listener userdata.
+    unsafe fn listen(&self, p: WlPtr, l: *const c_void, d: WlPtr) {
+        let Self {
+            proxy_add_listener, ..
+        } = self;
+        if !p.is_null() && *proxy_add_listener != 0 {
+            // SAFETY: Caller guarantees valid live `p`, static `l`, and pinned `d`.
+            unsafe {
+                let f: WlAddListenerFn = transmute(*proxy_add_listener as *const c_void);
+                let _: i32 = f(p, l, d);
+            }
+        }
+    }
+
+    /// Flushes buffered outgoing Wayland requests on `dpy` when available.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Active `wl_display*` handle (`0` skips flush).
+    unsafe fn flush(&self, dpy: usize) {
+        let Self { display_flush, .. } = self;
+        if dpy != 0 && *display_flush != 0 {
+            // SAFETY: Caller guarantees `dpy` is a live `wl_display*`.
+            unsafe {
+                let f: IntPtrFn = transmute(*display_flush as *const c_void);
+                let _: i32 = f(dpy as WlPtr);
+            }
+        }
+    }
+
+    /// Releases a version-gated Wayland proxy (`wl_keyboard` / `wl_seat`).
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Bound proxy pointer (`0` ignored).
+    /// - `u32` - Protocol `release` opcode.
+    /// - `u32` - Negotiated interface version.
+    /// - `u32` - Minimum version supporting `release`.
+    unsafe fn rel(&self, p: usize, op: u32, ver: u32, min_v: u32) {
+        let Self {
+            proxy_marshal_flags,
+            proxy_destroy,
+            ..
+        } = self;
+        if p == 0 {
+            return;
+        }
+        // SAFETY: Releases `p` using protocol-valid destructor for `ver`.
+        unsafe {
+            if ver >= min_v && *proxy_marshal_flags != 0 {
+                self.m0(p, op, ver, WL_MARSHAL_FLAG_DESTROY);
+            } else if *proxy_destroy != 0 {
+                let f: VoidPtrFn = transmute(*proxy_destroy as *const c_void);
+                f(p as WlPtr);
+            }
+        }
+    }
+
+    /// Handles `wl_seat.capabilities`, binding or releasing `wl_keyboard`.
+    ///
+    /// # Arguments
+    ///
+    /// - `WlPtr` - Pointer to pinned `RwLock<WaylandImeState>`.
+    /// - `WlPtr` - Active `wl_seat*` proxy.
+    /// - `u32` - Bitmask of advertised seat capabilities.
+    pub(crate) unsafe fn seat_caps(&self, d: WlPtr, s: WlPtr, c: u32) {
+        let Self {
+            proxy_marshal_flags,
+            ..
+        } = self;
+        if s.is_null() {
+            return;
+        }
+        // SAFETY: `d` points to pinned `RwLock<WaylandImeState>` and `s` is non-null.
+        unsafe {
+            wl_ime_with_state(d, |g: &mut WaylandImeState| {
+                let has: bool = (c & WL_SEAT_CAPABILITY_KEYBOARD) != 0;
+                if has && g.wl_keyboard == 0 && *proxy_marshal_flags != 0 {
+                    let f: WlMarshalNewObjFn = transmute(*proxy_marshal_flags as *const c_void);
+                    let ifc: *const c_void = self.keyboard_interface_ptr();
+                    let v: u32 = g.wl_seat_version.max(1);
+                    let k: WlPtr = f(s, WL_SEAT_OPCODE_GET_KEYBOARD, ifc, v, 0, null_mut());
+                    if !k.is_null() {
+                        g.wl_keyboard = k as usize;
+                        self.listen(k, (&raw const WL_KEYBOARD_LISTENER).cast(), d);
+                    }
+                } else if !has && g.wl_keyboard != 0 {
+                    let old: usize = take(&mut g.wl_keyboard);
+                    g.keyboard_focused = false;
+                    let (op, mv): (u32, u32) =
+                        (WL_KEYBOARD_OPCODE_RELEASE, WL_KEYBOARD_RELEASE_MIN_VERSION);
+                    self.rel(old, op, g.wl_seat_version, mv);
+                }
+            });
+        }
+    }
+
+    /// Attaches `WL_SEAT_LISTENER` and optional `zwp_text_input_v3` proxy/listener.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Bound `wl_seat*` proxy handle (`0` skips setup).
+    /// - `u32` - Negotiated `wl_seat` protocol version.
+    /// - `usize` - Optional bound `zwp_text_input_manager_v3*` proxy handle.
+    ///
+    /// # Returns
+    ///
+    /// - `(usize, usize)` - `(zwp_text_input_v3*, wl_ime_state_raw)` handles.
+    pub(crate) fn setup_ime_raw(&self, seat: usize, ver: u32, mgr: usize) -> (usize, usize) {
+        let Self {
+            proxy_marshal_flags,
+            ..
+        } = self;
+        if seat == 0 {
+            return (0, 0);
+        }
+        let st: WaylandImeState = WaylandImeState::new_for_seat(seat, ver);
+        let ptr: WlPtr = Arc::into_raw(Arc::new(RwLock::new(st))).cast_mut().cast();
+        let mut ti_addr: usize = 0;
+        // SAFETY: Attaches static `wl_seat` and optional `zwp_text_input_v3` listeners backed by `ptr`.
+        unsafe {
+            self.listen(seat as WlPtr, (&raw const WL_SEAT_LISTENER).cast(), ptr);
+            if mgr != 0 && *proxy_marshal_flags != 0 {
+                let f: WlMarshalNewObj1Fn = transmute(*proxy_marshal_flags as *const c_void);
+                let op: u32 = ZWP_TEXT_INPUT_MANAGER_V3_OPCODE_GET_TEXT_INPUT;
+                let ifc: *const c_void = (&raw const ZWP_TEXT_INPUT_V3_INTERFACE).cast();
+                let ti: WlPtr = f(mgr as WlPtr, op, ifc, 1, 0, null_mut(), seat as WlPtr);
+                if !ti.is_null() {
+                    ti_addr = ti as usize;
+                    self.listen(ti, (&raw const ZWP_TEXT_INPUT_V3_LISTENER).cast(), ptr);
+                }
+            }
+        }
+        (ti_addr, ptr as usize)
+    }
+
+    /// Destroys Wayland IME proxies in strict child-before-parent order.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut LinuxImeWindowState` - Window IME handle bundle cleared in place.
+    pub(crate) fn destroy_ime(&self, ime: &mut LinuxImeWindowState) {
+        let mut kbd: usize = 0;
+        if let Some(a) = ime.wl_ime_state.as_ref()
+            && let Some(mut g) = safe_rwlock_write(a)
+        {
+            kbd = take(&mut g.wl_keyboard);
+        }
+        let (v, df): (u32, u32) = (ime.wl_seat_version, WL_MARSHAL_FLAG_DESTROY);
+        let (op_ti, op_mgr): (u32, u32) = (
+            ZWP_TEXT_INPUT_V3_OPCODE_DESTROY,
+            ZWP_TEXT_INPUT_MANAGER_V3_OPCODE_DESTROY,
+        );
+        let (k_op, k_mv): (u32, u32) =
+            (WL_KEYBOARD_OPCODE_RELEASE, WL_KEYBOARD_RELEASE_MIN_VERSION);
+        let (s_op, s_mv): (u32, u32) = (WL_SEAT_OPCODE_RELEASE, WL_SEAT_RELEASE_MIN_VERSION);
+        // SAFETY: Destroys valid child IME proxies before parent seat proxy and listener drop.
+        unsafe {
+            self.m0(ime.wl_text_input, op_ti, 1, df);
+            self.m0(ime.wl_text_input_mgr, op_mgr, 1, df);
+            self.rel(kbd, k_op, v, k_mv);
+            self.rel(ime.wl_seat, s_op, v, s_mv);
+        }
+        (
+            ime.wl_text_input,
+            ime.wl_text_input_mgr,
+            ime.wl_seat,
+            ime.wl_ime_state,
+        ) = (0, 0, 0, None);
+    }
+
+    /// Sends Wayland `zwp_text_input_v3` `enable`/`disable`, `set_cursor_rectangle`, and `commit`.
+    ///
+    /// # Arguments
+    ///
+    /// - `(usize, usize)` - `(wl_display*, zwp_text_input_v3*)` handles.
+    /// - `&RwLock<WaylandImeState>` - Shared Wayland IME state machine.
+    /// - `bool` - Whether IME is enabled (`true`) or disabled (`false`).
+    /// - `Rect` - Logical compositor anchor rectangle.
+    pub(crate) fn set_ime(
+        &self,
+        h: (usize, usize),
+        st: &RwLock<WaylandImeState>,
+        en: bool,
+        r: Rect,
+    ) {
+        let Self {
+            proxy_marshal_flags,
+            ..
+        } = self;
+        let Some(mut g) = safe_rwlock_write(st) else {
+            return;
+        };
+        (g.enabled, g.last_cursor_rect, g.needs_recommit) = (en, r, false);
+        if h.1 == 0 || *proxy_marshal_flags == 0 {
+            return;
+        }
+        // SAFETY: Marshals standard `zwp_text_input_v3` v1 requests on live proxy.
+        unsafe {
+            if en {
+                self.m0(h.1, ZWP_TEXT_INPUT_V3_OPCODE_ENABLE, 1, 0);
+                let (rx, ry, rw, rh): (i32, i32, i32, i32) =
+                    WaylandImeState::logical_cursor_rect(r);
+                let f: WlMarshalRectFn = transmute(*proxy_marshal_flags as *const c_void);
+                let op: u32 = ZWP_TEXT_INPUT_V3_OPCODE_SET_CURSOR_RECTANGLE;
+                let _: WlPtr = f(h.1 as WlPtr, op, null(), 1, 0, rx, ry, rw, rh);
+                if !g.surrounding_text.is_empty() {
+                    let (cb, ab): (usize, usize) =
+                        (g.surrounding_cursor_byte, g.surrounding_anchor_byte);
+                    self.surr(h.1, &g.surrounding_text, cb, ab);
+                }
+            } else {
+                self.m0(h.1, ZWP_TEXT_INPUT_V3_OPCODE_DISABLE, 1, 0);
+            }
+            self.m0(h.1, ZWP_TEXT_INPUT_V3_OPCODE_COMMIT, 1, 0);
+            g.commit_serial = g.commit_serial.wrapping_add(1);
+            self.flush(h.0);
+        }
+    }
+
+    /// Synchronizes UTF-16 surrounding text and marshals `set_surrounding_text` + `commit`.
+    ///
+    /// # Arguments
+    ///
+    /// - `(usize, usize)` - `(wl_display*, zwp_text_input_v3*)` handles.
+    /// - `&RwLock<WaylandImeState>` - Shared Wayland IME state machine.
+    /// - `&str` - Focused input UTF-8 text.
+    /// - `(usize, usize)` - `(sel_utf16_start, sel_utf16_len)`.
+    pub(crate) fn sync_surrounding(
+        &self,
+        h: (usize, usize),
+        st: &RwLock<WaylandImeState>,
+        t: &str,
+        sel: (usize, usize),
+    ) {
+        let Self {
+            proxy_marshal_flags,
+            ..
+        } = self;
+        let (s, c, a): (String, usize, usize) =
+            WaylandImeState::encode_surrounding_utf16(t, sel.0, sel.1);
+        let Some(mut g) = safe_rwlock_write(st) else {
+            return;
+        };
+        (
+            g.surrounding_text,
+            g.surrounding_cursor_byte,
+            g.surrounding_anchor_byte,
+        ) = (s, c, a);
+        if !g.enabled || h.1 == 0 || *proxy_marshal_flags == 0 {
+            return;
+        }
+        // SAFETY: Marshals `set_surrounding_text`, `set_text_change_cause`, and `commit` on live proxy.
+        unsafe {
+            self.surr(h.1, &g.surrounding_text, c, a);
+            let f: WlMarshalU32Fn = transmute(*proxy_marshal_flags as *const c_void);
+            let op: u32 = ZWP_TEXT_INPUT_V3_OPCODE_SET_TEXT_CHANGE_CAUSE;
+            let _: WlPtr = f(h.1 as WlPtr, op, null(), 1, 0, WL_IME_CHANGE_CAUSE_OTHER);
+            self.m0(h.1, ZWP_TEXT_INPUT_V3_OPCODE_COMMIT, 1, 0);
+            g.commit_serial = g.commit_serial.wrapping_add(1);
+            self.flush(h.0);
+        }
+    }
+
+    /// Drains committed Wayland `zwp_text_input_v3` events into `out` and re-commits on deferred enter.
+    ///
+    /// # Arguments
+    ///
+    /// - `&HashMap<WindowId, LinuxWindowRecord>` - Active Linux windows map.
+    /// - `&mut HashMap<WindowId, LinuxImeWindowState>` - Per-window IME state map.
+    /// - `&mut Vec<WindowEvent>` - Sink receiving `WindowEvent::Ime` and synthetic `WindowEvent::KeyDown`.
+    pub(crate) fn drain_events(
+        &self,
+        wins: &HashMap<WindowId, LinuxWindowRecord>,
+        imes: &mut HashMap<WindowId, LinuxImeWindowState>,
+        out: &mut Vec<WindowEvent>,
+    ) {
+        for (&wid, ime) in imes.iter_mut() {
+            let Some(rec) = wins
+                .get(&wid)
+                .filter(|r: &&LinuxWindowRecord| r.get_is_wayland())
+            else {
+                continue;
+            };
+            let Some(st) = ime.wl_ime_state.as_ref().cloned() else {
+                continue;
+            };
+            let (mut evs, mut rc): (Vec<WaylandImeEmittedEvent>, Option<Rect>) = (Vec::new(), None);
+            if let Some(mut g) = safe_rwlock_write(&st) {
+                evs = g.drain_events();
+                if g.needs_recommit && g.enabled {
+                    (g.needs_recommit, rc) = (false, Some(g.last_cursor_rect));
+                }
+            }
+            for ev in evs.into_iter() {
+                let wev: WindowEvent = match ev {
+                    WaylandImeEmittedEvent::Ime(ie) => WindowEvent::Ime(wid, ie),
+                    WaylandImeEmittedEvent::KeyDown(c) => {
+                        WindowEvent::KeyDown(wid, KeyEvent::new(c, Modifiers::default(), false))
+                    }
+                };
+                out.push(wev);
+            }
+            if let Some(r) = rc {
+                self.set_ime((rec.get_display(), ime.wl_text_input), &st, true, r);
+            }
+        }
+    }
+}
+
+/// Double-buffered `zwp_text_input_v3` protocol state machine and logical coordinate helpers.
+impl WaylandImeState {
+    /// Creates a fresh `WaylandImeState` bound to `wl_seat` at `wl_seat_version`.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Bound `wl_seat*` proxy handle.
+    /// - `u32` - Negotiated `wl_seat` protocol version.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Initialized Wayland IME state.
+    #[must_use]
+    pub fn new_for_seat(wl_seat: usize, wl_seat_version: u32) -> Self {
+        Self {
+            wl_seat,
+            wl_seat_version,
+            ..Self::default()
+        }
+    }
+
+    /// Converts a logical anchor `Rect` into Wayland compositor logical integers `(x, y, w.max(1), h.max(1))`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Rect` - Logical anchor rectangle from `WindowCommand::SetIme`.
+    ///
+    /// # Returns
+    ///
+    /// - `(i32, i32, i32, i32)` - Logical `(x, y, width, height)` for `set_cursor_rectangle`.
+    #[must_use]
+    pub fn logical_cursor_rect(r: Rect) -> (i32, i32, i32, i32) {
+        let lim: f32 = WL_IME_COORD_LIMIT;
+        let f: fn(f32, f32, f32) -> i32 = |v: f32, lo: f32, d: f32| -> i32 {
+            (if v.is_finite() { v } else { d })
+                .round()
+                .clamp(lo, WL_IME_COORD_LIMIT) as i32
+        };
+        (
+            f(r.get_x(), -lim, 0.0),
+            f(r.get_y(), -lim, 0.0),
+            f(r.get_width(), 1.0, 1.0).max(1),
+            f(r.get_height(), 1.0, 1.0).max(1),
+        )
+    }
+
+    /// Converts UTF-16 selection offsets into a Wayland-safe (`<= 4000` bytes, NUL-free) UTF-8 surrounding window.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Focused input UTF-8 text.
+    /// - `usize` - Selection start in UTF-16 code units.
+    /// - `usize` - Selection length in UTF-16 code units.
+    ///
+    /// # Returns
+    ///
+    /// - `(String, usize, usize)` - `(windowed_utf8, cursor_byte, anchor_byte)`.
+    #[must_use]
+    pub fn encode_surrounding_utf16(text: &str, s0: usize, slen: usize) -> (String, usize, usize) {
+        let cleaned: Cow<'_, str> = if text.as_bytes().contains(&0) {
+            Cow::Owned(text.replace('\0', ""))
+        } else {
+            Cow::Borrowed(text)
+        };
+        let src: &str = cleaned.as_ref();
+        let (end_u16, mut u16_i, mut b0, mut b1): (usize, usize, usize, usize) =
+            (s0.saturating_add(slen), 0, src.len(), src.len());
+        let (mut got0, mut got1): (bool, bool) = (false, false);
+        for (bi, ch) in src.char_indices() {
+            if !got0 && u16_i >= s0 {
+                (b0, got0) = (bi, true);
+            }
+            if !got1 && u16_i >= end_u16 {
+                (b1, got1) = (bi, true);
+            }
+            u16_i = u16_i.saturating_add(ch.len_utf16());
+        }
+        let max_b: usize = WL_IME_MAX_SURROUNDING_BYTES;
+        if src.len() <= max_b {
+            return (src.to_string(), b1, b0);
+        }
+        let mut ws: usize = b0.saturating_sub(max_b / 2);
+        while ws < src.len() && !src.is_char_boundary(ws) {
+            ws += 1;
+        }
+        let mut we: usize = ws.saturating_add(max_b).min(src.len());
+        while we > ws && !src.is_char_boundary(we) {
+            we -= 1;
+        }
+        let sl: &str = &src[ws..we];
+        (
+            sl.to_string(),
+            b1.saturating_sub(ws).min(sl.len()),
+            b0.saturating_sub(ws).min(sl.len()),
+        )
+    }
+
+    /// Handles `zwp_text_input_v3.enter`, marking surface active and flagging re-commit when enabled.
+    pub fn on_enter(&mut self) {
+        let Self {
+            entered,
+            enabled,
+            needs_recommit,
+            queued_events,
+            ..
+        } = self;
+        *entered = true;
+        if *enabled {
+            *needs_recommit = true;
+            queued_events.push(WaylandImeEmittedEvent::Ime(ImeEvent::Enabled));
+        }
+    }
+
+    /// Handles `zwp_text_input_v3.leave`, clearing pending state and dismissing any active pre-edit.
+    pub fn on_leave(&mut self) {
+        let Self {
+            entered,
+            enabled,
+            preedit_active,
+            needs_recommit,
+            pending,
+            queued_events,
+            ..
+        } = self;
+        (*entered, *needs_recommit, *pending) = (false, false, WaylandImePendingState::default());
+        if replace(preedit_active, false) {
+            queued_events.push(WaylandImeEmittedEvent::Ime(ImeEvent::Preedit(
+                String::new(),
+                None,
+            )));
+        }
+        if *enabled {
+            queued_events.push(WaylandImeEmittedEvent::Ime(ImeEvent::Disabled));
+        }
+    }
+
+    /// Buffers an incoming `zwp_text_input_v3.preedit_string` payload until `done(serial)`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<String>` - Nullable UTF-8 pre-edit string.
+    /// - `i32` - Cursor start UTF-8 byte offset (`-1` hides cursor).
+    /// - `i32` - Cursor end UTF-8 byte offset (`-1` hides cursor).
+    pub fn on_preedit_string(&mut self, text: Option<String>, cb: i32, ce: i32) {
+        let Self { pending, .. } = self;
+        (
+            pending.preedit_text,
+            pending.preedit_cursor_begin,
+            pending.preedit_cursor_end,
+            pending.has_preedit,
+        ) = (text, cb, ce, true);
+    }
+
+    /// Buffers an incoming `zwp_text_input_v3.commit_string` payload until `done(serial)`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<String>` - Nullable UTF-8 committed string.
+    pub fn on_commit_string(&mut self, text: Option<String>) {
+        let Self { pending, .. } = self;
+        pending.commit_text = text;
+    }
+
+    /// Buffers an incoming `zwp_text_input_v3.delete_surrounding_text` byte range until `done(serial)`.
+    ///
+    /// # Arguments
+    ///
+    /// - `u32` - UTF-8 bytes before cursor to delete.
+    /// - `u32` - UTF-8 bytes after cursor to delete.
+    pub fn on_delete_surrounding_text(&mut self, before: u32, after: u32) {
+        let Self { pending, .. } = self;
+        (pending.delete_before_bytes, pending.delete_after_bytes) = (before, after);
+    }
+
+    /// Atomically applies buffered IME events on `zwp_text_input_v3.done(serial)`.
+    ///
+    /// # Arguments
+    ///
+    /// - `u32` - Compositor serial echoed in `done`.
+    pub fn on_done(&mut self, serial: u32) {
+        let Self {
+            preedit_active,
+            commit_serial,
+            surrounding_text,
+            surrounding_cursor_byte,
+            surrounding_anchor_byte,
+            pending,
+            queued_events,
+            ..
+        } = self;
+        let b: WaylandImePendingState = take(pending);
+        if serial != *commit_serial {
+            return;
+        }
+        let fl: fn(&str, usize) -> usize = |s: &str, i: usize| -> usize {
+            let mut p: usize = i.min(s.len());
+            while p > 0 && !s.is_char_boundary(p) {
+                p -= 1;
+            }
+            p
+        };
+        let has_del: bool = b.delete_before_bytes > 0 || b.delete_after_bytes > 0;
+        let cm: Option<String> = b.commit_text.filter(|t: &String| !t.is_empty());
+        let clear_ev: fn() -> WaylandImeEmittedEvent = || -> WaylandImeEmittedEvent {
+            WaylandImeEmittedEvent::Ime(ImeEvent::Preedit(String::new(), None))
+        };
+        if (has_del || cm.is_some()) && replace(preedit_active, false) {
+            queued_events.push(clear_ev());
+        }
+        if has_del {
+            let lim: usize = WL_IME_MAX_DELETE_STEPS;
+            let (db, da): (usize, usize) = if !surrounding_text.is_empty()
+                && *surrounding_cursor_byte <= surrounding_text.len()
+            {
+                let c: usize = fl(surrounding_text, *surrounding_cursor_byte);
+                let s0: usize = fl(
+                    surrounding_text,
+                    c.saturating_sub(b.delete_before_bytes as usize),
+                );
+                let mut e0: usize = c
+                    .saturating_add(b.delete_after_bytes as usize)
+                    .min(surrounding_text.len());
+                while e0 < surrounding_text.len() && !surrounding_text.is_char_boundary(e0) {
+                    e0 += 1;
+                }
+                let (n0, n1): (usize, usize) = (
+                    surrounding_text[s0..c].chars().count().min(lim),
+                    surrounding_text[c..e0].chars().count().min(lim),
+                );
+                surrounding_text.replace_range(s0..e0, "");
+                (*surrounding_cursor_byte, *surrounding_anchor_byte) = (s0, s0);
+                (n0, n1)
+            } else {
+                (
+                    (b.delete_before_bytes as usize).min(lim),
+                    (b.delete_after_bytes as usize).min(lim),
+                )
+            };
+            for _ in 0..db {
+                queued_events.push(WaylandImeEmittedEvent::KeyDown(KeyCode::Backspace));
+            }
+            for _ in 0..da {
+                queued_events.push(WaylandImeEmittedEvent::KeyDown(KeyCode::Delete));
+            }
+        }
+        if let Some(txt) = cm {
+            queued_events.push(WaylandImeEmittedEvent::Ime(ImeEvent::Commit(txt)));
+        }
+        if let Some(pe) = b
+            .has_preedit
+            .then_some(b.preedit_text)
+            .flatten()
+            .filter(|t: &String| !t.is_empty())
+        {
+            let cur: Option<(usize, usize)> =
+                (b.preedit_cursor_begin >= 0 && b.preedit_cursor_end >= 0).then(|| {
+                    let (c0, c1): (usize, usize) = (
+                        fl(&pe, b.preedit_cursor_begin as usize),
+                        fl(&pe, b.preedit_cursor_end as usize),
+                    );
+                    (c0.min(c1), c0.max(c1))
+                });
+            queued_events.push(WaylandImeEmittedEvent::Ime(ImeEvent::Preedit(pe, cur)));
+            *preedit_active = true;
+        } else if replace(preedit_active, false) {
+            queued_events.push(clear_ev());
+        }
+    }
+
+    /// Drains all committed `WaylandImeEmittedEvent` items queued by prior callbacks.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<WaylandImeEmittedEvent>` - Drained IME and synthetic editing key events.
+    pub fn drain_events(&mut self) -> Vec<WaylandImeEmittedEvent> {
+        let Self { queued_events, .. } = self;
+        take(queued_events)
+    }
+
+    /// Returns static Wayland seat, keyboard, and text-input C listener vtables for headless unit verification.
+    ///
+    /// # Returns
+    ///
+    /// - `WlImeListeners` - Static listener vtable triple.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn listeners() -> WlImeListeners {
+        (
+            &WL_SEAT_LISTENER,
+            &WL_KEYBOARD_LISTENER,
+            &ZWP_TEXT_INPUT_V3_LISTENER,
+        )
+    }
+
+    /// Dispatches a mock `wl_registry.global` announcement through `linux_wl_registry_global_with_syms`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&WaylandImeWire` - Wayland wire function-pointer table.
+    /// - `&str` - Global interface name (`""` exercises null guards).
+    /// - `u32` - Global numeric name.
+    /// - `u32` - Advertised interface version.
+    ///
+    /// # Returns
+    ///
+    /// - `(usize, u32, usize)` - `(bound_seat, bound_seat_version, bound_text_input_mgr)`.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn dispatch_registry_global(
+        w: &WaylandImeWire,
+        iface: &str,
+        name: u32,
+        ver: u32,
+    ) -> (usize, u32, usize) {
+        let wl: LinuxWaylandSyms = LinuxWaylandSyms {
+            proxy_marshal_flags: w.proxy_marshal_flags,
+            seat_interface: w.seat_interface,
+            keyboard_interface: w.keyboard_interface,
+            ..LinuxWaylandSyms::default()
+        };
+        let (mut st, mut reg): (WlRegistryBindState, usize) =
+            (WlRegistryBindState::default(), 0x1234);
+        // SAFETY: Stack pointers and C string remain valid across this synchronous mock call.
+        unsafe {
+            if iface.is_empty() {
+                linux_wl_registry_global_with_syms(null_mut(), null_mut(), 0, null(), 0, &wl);
+            } else if let Ok(cs) = CString::new(iface) {
+                let (dp, rp): (WlPtr, WlPtr) = ((&raw mut st).cast(), (&raw mut reg).cast());
+                linux_wl_registry_global_with_syms(dp, rp, name, cs.as_ptr(), ver, &wl);
+                linux_wl_registry_global_remove(null_mut(), null_mut(), name);
+            }
+        }
+        (st.seat, st.seat_version, st.text_input_manager)
+    }
+}
+
+/// Construction and X11 XIM lifecycle helpers for per-window Linux IME state.
+impl LinuxImeWindowState {
+    /// Builds a per-window IME record from a newly created `LinuxNativeWindowHandle` when IME handles exist.
+    ///
+    /// # Arguments
+    ///
+    /// - `&LinuxNativeWindowHandle` - Newly created X11 or Wayland window handle.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Self>` - Populated IME state, or `None` when no IME handles were acquired.
+    pub(crate) fn from_native(n: &LinuxNativeWindowHandle) -> Option<Self> {
+        if n.get_is_wayland() {
+            let raw: usize = n.get_wl_ime_state_raw();
+            // SAFETY: `raw` was created once via `Arc::into_raw` inside `setup_ime_raw`.
+            let st: Option<Arc<RwLock<WaylandImeState>>> =
+                (raw != 0).then(|| unsafe { Arc::from_raw(raw as *const RwLock<WaylandImeState>) });
+            let (s, v, m, ti): (usize, u32, usize, usize) = (
+                n.get_wl_seat(),
+                n.get_wl_seat_version(),
+                n.get_wl_text_input_mgr(),
+                n.get_wl_text_input(),
+            );
+            (s != 0 || m != 0 || ti != 0 || st.is_some())
+                .then(|| Self::new_wayland(s, v, m, ti, st))
+        } else {
+            (n.get_xim() != 0 || n.get_xic() != 0).then(|| Self::new_x11(n.get_xim(), n.get_xic()))
+        }
+    }
+
+    /// Creates an X11 XIM window IME record holding opened `(XIM, XIC)` handles.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Opened `XIM` handle.
+    /// - `usize` - Created `XIC` handle.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Initialized X11 IME state.
+    #[must_use]
+    pub fn new_x11(xim: usize, xic: usize) -> Self {
+        Self {
+            xim,
+            xic,
+            ..Self::default()
+        }
+    }
+
+    /// Creates a Wayland IME window record holding seat/text-input proxies and shared state.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Bound `wl_seat*` proxy handle.
+    /// - `u32` - Negotiated `wl_seat` protocol version.
+    /// - `usize` - Bound `zwp_text_input_manager_v3*` proxy handle.
+    /// - `usize` - Created `zwp_text_input_v3*` proxy handle.
+    /// - `Option<Arc<RwLock<WaylandImeState>>>` - Shared Wayland IME state machine.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Initialized Wayland IME state.
+    #[must_use]
+    pub fn new_wayland(
+        s: usize,
+        v: u32,
+        m: usize,
+        ti: usize,
+        st: Option<Arc<RwLock<WaylandImeState>>>,
+    ) -> Self {
+        Self {
+            wl_seat: s,
+            wl_seat_version: v,
+            wl_text_input_mgr: m,
+            wl_text_input: ti,
+            wl_ime_state: st,
+            ..Self::default()
+        }
+    }
+
+    /// Scales a logical caret `Rect` into an X11 `XPoint` for `XNSpotLocation`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Rect` - Logical caret anchor rectangle.
+    /// - `f32` - Active window DPI scale factor.
+    ///
+    /// # Returns
+    ///
+    /// - `X11Point` - Clamped physical X11 spot location.
+    #[must_use]
+    pub fn x11_scale_spot_location(rect: Rect, scale: f32) -> X11Point {
+        let sc: f32 = clamp_viewport_scale(scale);
+        let c: fn(f32, f32) -> i16 = |v: f32, s: f32| -> i16 {
+            (if v.is_finite() { v } else { 0.0 } * s)
+                .round()
+                .clamp(f32::from(i16::MIN), f32::from(i16::MAX)) as i16
+        };
+        let h: f32 = if rect.get_height().is_finite() {
+            rect.get_height().max(0.0)
+        } else {
+            0.0
+        };
+        X11Point {
+            x: c(rect.get_x(), sc),
+            y: c(rect.get_y() + h, sc),
+        }
+    }
+
+    /// Opens an X11 `XIM` and creates an `XIC` preferring OverTheSpot with Root fallback.
+    ///
+    /// # Arguments
+    ///
+    /// - `&LinuxX11Syms` - Dynamic or mock `libX11.so.6` table.
+    /// - `usize` - Active X11 `Display*`.
+    /// - `u64` - Target X11 `Window`.
+    /// - `bool` - Whether to call `setlocale(LC_CTYPE, "")`.
+    ///
+    /// # Returns
+    ///
+    /// - `(usize, usize)` - Opened `(XIM, XIC)` handles.
+    #[must_use]
+    pub(crate) fn x11_open_im_ic(
+        s: &LinuxX11Syms,
+        dpy: usize,
+        win: u64,
+        loc: bool,
+    ) -> (usize, usize) {
+        if dpy == 0 || win == 0 || s.open_im == 0 || s.create_ic == 0 {
+            return (0, 0);
+        }
+        if loc {
+            linux_x11_init_locale();
+        }
+        // SAFETY: Invokes resolved Xlib XIM functions with null-terminated attribute names.
+        unsafe {
+            if s.set_locale_modifiers != 0 {
+                let f: X11SetModsFn = transmute(s.set_locale_modifiers as *const c_void);
+                let _: *mut c_char = f(LINUX_C_EMPTY.as_ptr().cast());
+            }
+            let open_im: X11OpenImFn = transmute(s.open_im as *const c_void);
+            let xim: WlPtr = open_im(dpy as WlPtr, null_mut(), null_mut(), null_mut());
+            if xim.is_null() {
+                return (0, 0);
+            }
+            let cic: X11CreateIcFn = transmute(s.create_ic as *const c_void);
+            let mut spot: X11Point = X11Point { x: 0, y: 0 };
+            let nest: WlPtr = x11_va_spot(s, &mut spot);
+            let ks: WlStr = XIM_XN_INPUT_STYLE.as_ptr().cast();
+            let kc: WlStr = XIM_XN_CLIENT_WINDOW.as_ptr().cast();
+            let kf: WlStr = XIM_XN_FOCUS_WINDOW.as_ptr().cast();
+            let end: *const c_void = null();
+            let mut xic: WlPtr = if !nest.is_null() {
+                let kp: WlStr = XIM_XN_PREEDIT_ATTRIBUTES.as_ptr().cast();
+                let ic: WlPtr = cic(
+                    xim,
+                    ks,
+                    XIM_STYLE_OVER_THE_SPOT,
+                    kc,
+                    win,
+                    kf,
+                    win,
+                    kp,
+                    nest,
+                    end,
+                );
+                x11_free_ptr(s, nest);
+                ic
+            } else {
+                null_mut()
+            };
+            for st in [XIM_STYLE_OVER_THE_SPOT, XIM_STYLE_ROOT] {
+                if xic.is_null() {
+                    xic = cic(xim, ks, st, kc, win, kf, win, end);
+                }
+            }
+            if xic.is_null() {
+                Self::x11_destroy_ime(s, xim as usize, 0);
+                return (0, 0);
+            }
+            (xim as usize, xic as usize)
+        }
+    }
+
+    /// Updates X11 `XIC` focus and `XNSpotLocation` using `syms`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&LinuxX11Syms` - Dynamic or mock `libX11.so.6` table.
+    /// - `(usize, usize)` - `(display, xic)`.
+    /// - `(bool, bool)` - `(was_enabled, enabled)`.
+    /// - `Rect` - Logical caret anchor rectangle.
+    /// - `f32` - Active window DPI scale factor.
+    pub(crate) fn x11_set_ime(
+        s: &LinuxX11Syms,
+        h: (usize, usize),
+        fl: (bool, bool),
+        r: Rect,
+        sc: f32,
+    ) {
+        if h.1 == 0 {
+            return;
+        }
+        let ic: WlPtr = h.1 as WlPtr;
+        // SAFETY: Invokes Xlib XIC focus, pre-edit spot update, reset, and flush with verified ABI.
+        unsafe {
+            if fl.1 {
+                if s.set_ic_focus != 0 {
+                    let f: VoidPtrFn = transmute(s.set_ic_focus as *const c_void);
+                    f(ic);
+                }
+                if s.set_ic_values != 0 {
+                    let mut spot: X11Point = Self::x11_scale_spot_location(r, sc);
+                    let nest: WlPtr = x11_va_spot(s, &mut spot);
+                    if !nest.is_null() {
+                        let f: X11SetIcValsFn = transmute(s.set_ic_values as *const c_void);
+                        let kp: WlStr = XIM_XN_PREEDIT_ATTRIBUTES.as_ptr().cast();
+                        let _: *mut c_char = f(ic, kp, nest, null::<c_void>());
+                        x11_free_ptr(s, nest);
+                    }
+                }
+            } else {
+                if fl.0 && s.utf8_reset_ic != 0 {
+                    let f: X11ResetIcFn = transmute(s.utf8_reset_ic as *const c_void);
+                    x11_free_ptr(s, f(ic).cast());
+                }
+                if s.unset_ic_focus != 0 {
+                    let f: VoidPtrFn = transmute(s.unset_ic_focus as *const c_void);
+                    f(ic);
+                }
+            }
+            if h.0 != 0 && s.flush != 0 {
+                let f: IntPtrFn = transmute(s.flush as *const c_void);
+                let _: i32 = f(h.0 as WlPtr);
+            }
+        }
+    }
+
+    /// Destroys an X11 `XIC` and closes its parent `XIM` in strict teardown order.
+    ///
+    /// # Arguments
+    ///
+    /// - `&LinuxX11Syms` - Dynamic or mock `libX11.so.6` table.
+    /// - `usize` - Opened `XIM` handle.
+    /// - `usize` - Created `XIC` handle.
+    pub(crate) fn x11_destroy_ime(s: &LinuxX11Syms, xim: usize, xic: usize) {
+        // SAFETY: Destroys `XIC` before closing its parent `XIM`.
+        unsafe {
+            if xic != 0 && s.destroy_ic != 0 {
+                let f: VoidPtrFn = transmute(s.destroy_ic as *const c_void);
+                f(xic as WlPtr);
+            }
+            if xim != 0 && s.close_im != 0 {
+                let f: IntPtrFn = transmute(s.close_im as *const c_void);
+                let _: i32 = f(xim as WlPtr);
+            }
+        }
+    }
+
+    /// Synthesizes a raw X11 event (`KeyPress`/`KeyRelease`/`FocusIn`/`FocusOut`) and dispatches it.
+    ///
+    /// # Arguments
+    ///
+    /// - `&LinuxX11Syms` - Dynamic or mock `libX11.so.6` table.
+    /// - `(i32, u64, u32, u32)` - `(event_type, x11_window, modifier_state, keycode_detail)`.
+    /// - `&mut HashMap<WindowId, LinuxWindowRecord>` - Active Linux windows map.
+    /// - `&mut HashMap<WindowId, Self>` - Per-window Linux IME map.
+    /// - `&mut Vec<WindowEvent>` - Event sink receiving translated events.
+    #[cfg(test)]
+    pub(crate) fn x11_dispatch_raw(
+        s: &LinuxX11Syms,
+        ev: (i32, u64, u32, u32),
+        wins: &mut HashMap<WindowId, LinuxWindowRecord>,
+        imes: &mut HashMap<WindowId, Self>,
+        out: &mut Vec<WindowEvent>,
+    ) {
+        let mut raw: X11EventRaw = X11EventRaw { pad: [0; 24] };
+        // SAFETY: `X11KeyOrButtonEvent` fits within `X11EventRaw` union padding with matching alignment.
+        unsafe {
+            let slot: &mut X11KeyOrButtonEvent = &mut *(&raw mut raw).cast();
+            (slot.event_type, slot.window, slot.state, slot.detail) = ev;
+            linux_x11_process_raw_event_with_syms(s, &mut raw, wins, imes, out);
         }
     }
 }

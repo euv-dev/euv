@@ -12110,3 +12110,572 @@ fn context_current_works_inside_event_and_timeout_callbacks() {
     assert!(!Context::has());
     assert_eq!(chained_timer.get(), 1);
 }
+
+#[test]
+fn software_renderer_bidi_l2_visual_order_l4_mirroring_and_controls() {
+    fn render_sample(
+        text: &str,
+        rect: Rect,
+        style: TextStyle,
+        scale: f32,
+        deterministic: bool,
+    ) -> Vec<u8> {
+        let provider: NativeSystemFont = if deterministic {
+            NativeSystemFont::deterministic()
+        } else {
+            NativeSystemFont::system()
+        };
+        let mut renderer: SoftwareRenderer =
+            SoftwareRenderer::with_font_provider(200, 72, RenderConfig::software(), provider);
+        let mut dl: DisplayList = DisplayList::default();
+        dl.reset(Size::new(200.0 / scale, 72.0 / scale), scale);
+        dl.push(DrawCommand::Clear(COLOR_WHITE));
+        dl.push(DrawCommand::TextRun {
+            rect,
+            text: text.to_string(),
+            style,
+        });
+        let (_, _): (usize, usize) = renderer.render(&dl, DamageRegion::full());
+        renderer.get_framebuffer().get_pixels().clone()
+    }
+    fn slice_region(buf: &[u8], x0: usize, x1: usize, y0: usize, y1: usize) -> Vec<u8> {
+        let mut out: Vec<u8> = Vec::new();
+        for py in y0..y1 {
+            let row_start: usize = (py * 200 + x0) * 4;
+            let row_end: usize = (py * 200 + x1) * 4;
+            out.extend_from_slice(&buf[row_start..row_end]);
+        }
+        out
+    }
+    let mut style: TextStyle = TextStyle::default();
+    let _: &mut TextStyle = style.set_font_size(16.0).set_color(COLOR_BLACK);
+    let box_rect: Rect = Rect::new(4.0, 4.0, 180.0, 28.0);
+    let rtl_open_paren: Vec<u8> = render_sample("\u{05D0}   (", box_rect, style, 1.0, true);
+    let lit_close_paren: Vec<u8> = render_sample(")", box_rect, style, 1.0, true);
+    let lit_open_paren: Vec<u8> = render_sample("(", box_rect, style, 1.0, true);
+    let rtl_open_left: Vec<u8> = slice_region(rtl_open_paren.as_slice(), 4, 16, 4, 30);
+    let close_left: Vec<u8> = slice_region(lit_close_paren.as_slice(), 4, 16, 4, 30);
+    let open_left: Vec<u8> = slice_region(lit_open_paren.as_slice(), 4, 16, 4, 30);
+    assert_eq!(rtl_open_left, close_left);
+    assert_ne!(rtl_open_left, open_left);
+    let rtl_then_w: Vec<u8> = render_sample("\u{05D0}   W", box_rect, style, 1.0, true);
+    let lit_w: Vec<u8> = render_sample("W", box_rect, style, 1.0, true);
+    let lit_alef: Vec<u8> = render_sample("\u{05D0}", box_rect, style, 1.0, true);
+    let rtl_w_left: Vec<u8> = slice_region(rtl_then_w.as_slice(), 4, 16, 4, 30);
+    let lit_w_left: Vec<u8> = slice_region(lit_w.as_slice(), 4, 16, 4, 30);
+    let lit_alef_left: Vec<u8> = slice_region(lit_alef.as_slice(), 4, 16, 4, 30);
+    assert_eq!(rtl_w_left, lit_w_left);
+    assert_ne!(rtl_w_left, lit_alef_left);
+    let with_controls: Vec<u8> = render_sample(
+        "\u{061C}\u{200F}\u{202B}\u{2067}\u{05D0}\u{2069}\u{202C}",
+        box_rect,
+        style,
+        1.0,
+        true,
+    );
+    assert_eq!(with_controls, lit_alef);
+    let mut wrap_style: TextStyle = style;
+    let _: &mut TextStyle = wrap_style
+        .set_overflow(TextOverflow::Wrap)
+        .set_align(TextAlign::Right);
+    let mut renderer: SoftwareRenderer =
+        SoftwareRenderer::with_config(240, 120, RenderConfig::software());
+    let mut dl: DisplayList = DisplayList::default();
+    dl.reset(Size::new(120.0, 60.0), 2.0);
+    dl.push(DrawCommand::Clear(COLOR_WHITE));
+    dl.push(DrawCommand::TextRun {
+        rect: Rect::new(4.0, 4.0, 100.0, 40.0),
+        text: "caf\u{00E9}\te\u{0301} \u{4E2D}\u{6587}".to_string(),
+        style: wrap_style,
+    });
+    dl.push(DrawCommand::TextRun {
+        rect: Rect::new(-2.0, 20.0, 110.0, 20.0),
+        text: "ab\t\u{05E9}\u{05DC}\u{05D5}\u{05DD} (12) e\u{0301}".to_string(),
+        style,
+    });
+    let long_bidi: String = "\u{05E9}\u{05DC}\u{05D5}\u{05DD} ab ".repeat(24);
+    dl.push(DrawCommand::TextRun {
+        rect: Rect::new(4.0, 32.0, 90.0, 26.0),
+        text: long_bidi,
+        style: wrap_style,
+    });
+    dl.push(DrawCommand::TextCaret {
+        text_rect: Rect::new(4.0, 4.0, 100.0, 20.0),
+        content_rect: Rect::new(4.0, 4.0, 100.0, 20.0),
+        text: "\u{05E9}\u{05DC}\u{05D5}\u{05DD} ab".to_string(),
+        style,
+        caret_height: 16.0,
+        color: COLOR_BLACK,
+        multiline: false,
+    });
+    let (cmds, shaded): (usize, usize) = renderer.render(&dl, DamageRegion::full());
+    assert!(cmds > 0 && shaded > 0);
+    let native_bidi: Vec<u8> = render_sample(
+        "ab \u{05E9}\u{05DC}\u{05D5}\u{05DD} (123) \u{0645}\u{0631}\u{062D}\u{0628}\u{0627}",
+        box_rect,
+        style,
+        1.0,
+        false,
+    );
+    let has_ink: bool = native_bidi
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .any(|px: &[u8; 4]| px[0].min(px[1]).min(px[2]) < 250);
+    assert!(has_ink);
+}
+
+#[test]
+fn input_caret_screen_rect_and_paint_handle_rtl_and_mixed_bidi() {
+    reset_reactive_runtime();
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(260, 180).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win).set_clear_color(COLOR_WHITE);
+    let mut app: App = App::headless(cfg).unwrap();
+    let rtl_slot: Rc<Cell<Option<NodeId>>> = Rc::new(Cell::new(None));
+    let rtl_m: Rc<Cell<Option<NodeId>>> = Rc::clone(&rtl_slot);
+    let narrow_slot: Rc<Cell<Option<NodeId>>> = Rc::new(Cell::new(None));
+    let narrow_m: Rc<Cell<Option<NodeId>>> = Rc::clone(&narrow_slot);
+    let multi_slot: Rc<Cell<Option<NodeId>>> = Rc::new(Cell::new(None));
+    let multi_m: Rc<Cell<Option<NodeId>>> = Rc::clone(&multi_slot);
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = current_context();
+        let root: NodeId = ctx.view(
+            Style::default()
+                .column()
+                .width(Length::Number(260.0))
+                .height(Length::Number(180.0))
+                .background(COLOR_WHITE),
+        );
+        let rtl_inp: NodeId = ctx.input(
+            InputNodeState::new(
+                "\u{05E9}\u{05DC}\u{05D5}\u{05DD}".to_string(),
+                String::new(),
+                0,
+                false,
+                false,
+                false,
+            ),
+            Style::default()
+                .width(Length::Number(200.0))
+                .height(Length::Number(32.0))
+                .font_size(14.0)
+                .color(COLOR_BLACK),
+        );
+        let narrow_inp: NodeId = ctx.input(
+            InputNodeState::new(
+                "\u{05E9}\u{05DC}\u{05D5}\u{05DD} \u{05E2}\u{05D5}\u{05DC}\u{05DD} \u{05E9}\u{05DC}\u{05D5}\u{05DD} \u{05E2}\u{05D5}\u{05DC}\u{05DD}"
+                    .to_string(),
+                String::new(),
+                0,
+                false,
+                false,
+                false,
+            ),
+            Style::default()
+                .width(Length::Number(48.0))
+                .height(Length::Number(32.0))
+                .font_size(14.0)
+                .color(COLOR_BLACK),
+        );
+        let multi_inp: NodeId = ctx.input(
+            InputNodeState::new(
+                "\u{05E9}\u{05DC}\u{05D5}\u{05DD}\nab \u{05E9}\u{05DC}\u{05D5}\u{05DD}\n"
+                    .to_string(),
+                String::new(),
+                0,
+                false,
+                true,
+                false,
+            ),
+            Style::default()
+                .width(Length::Number(200.0))
+                .height(Length::Number(96.0))
+                .font_size(14.0)
+                .color(COLOR_BLACK),
+        );
+        ctx.append(root, rtl_inp);
+        ctx.append(root, narrow_inp);
+        ctx.append(root, multi_inp);
+        rtl_m.set(Some(rtl_inp));
+        narrow_m.set(Some(narrow_inp));
+        multi_m.set(Some(multi_inp));
+        root
+    });
+    let rtl_id: NodeId = rtl_slot.get().unwrap();
+    let narrow_id: NodeId = narrow_slot.get().unwrap();
+    let multi_id: NodeId = multi_slot.get().unwrap();
+    let _: FrameStats = app.step_frame().unwrap();
+    let unfocused_rect: Rect = app
+        .get_scene()
+        .with_read(
+            |tree: &SceneTree| tree.input_caret_screen_rect(rtl_id),
+            None,
+        )
+        .unwrap();
+    assert!(unfocused_rect.get_x() > 4.0);
+    let _: Vec<(EventHandler, Event)> = app.get_scene().with_write(
+        |tree: &mut SceneTree| tree.update_focus(Some(rtl_id)),
+        Vec::new(),
+    );
+    let mut xs: Vec<f32> = Vec::new();
+    for caret_b in [0usize, 2, 4, 6, 8] {
+        let rect: Rect = app
+            .get_scene()
+            .with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(node) = tree.get_node_mut(rtl_id)
+                        && let NodeKind::Input(st) = node.get_mut_kind()
+                    {
+                        let _: &mut InputNodeState = st.set_caret(caret_b);
+                    }
+                    tree.input_caret_screen_rect(rtl_id)
+                },
+                None,
+            )
+            .unwrap();
+        xs.push(rect.get_x());
+    }
+    assert!(xs[0] > xs[1]);
+    assert!(xs[1] > xs[2]);
+    assert!(xs[2] > xs[3]);
+    assert!(xs[3] > xs[4]);
+    let mut dl_start: DisplayList = DisplayList::default();
+    let _: () = app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.set_caret_visible(true);
+            if let Some(node) = tree.get_node_mut(rtl_id)
+                && let NodeKind::Input(st) = node.get_mut_kind()
+            {
+                let _: &mut InputNodeState = st.set_caret(0);
+            }
+            PaintPass::build(
+                tree,
+                Size::new(260.0, 180.0),
+                1.0,
+                COLOR_WHITE,
+                &mut dl_start,
+            );
+        },
+        (),
+    );
+    let has_text_caret: bool = dl_start
+        .get_commands()
+        .iter()
+        .any(|cmd: &DrawCommand| matches!(cmd, DrawCommand::TextCaret { .. }));
+    assert!(!has_text_caret);
+    let bidi_caret_x: Option<f32> = dl_start
+        .get_commands()
+        .iter()
+        .find_map(|cmd: &DrawCommand| {
+            if let DrawCommand::FillRoundedRect { rect, .. } = cmd
+                && rect.get_width() <= 3.0
+                && rect.get_height() >= 10.0
+            {
+                Some(rect.get_x())
+            } else {
+                None
+            }
+        });
+    assert!(bidi_caret_x.unwrap() > xs[4] + 8.0);
+    let _: () = app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            if let Some(node) = tree.get_node_mut(rtl_id)
+                && let NodeKind::Input(st) = node.get_mut_kind()
+            {
+                let _: &mut InputNodeState = st
+                    .set_caret(4)
+                    .set_preedit("\u{05D0}\u{05D1}".to_string())
+                    .set_preedit_cursor(Some((0, 4)));
+            }
+        },
+        (),
+    );
+    let pe_rect: Rect = app
+        .get_scene()
+        .with_read(
+            |tree: &SceneTree| tree.input_caret_screen_rect(rtl_id),
+            None,
+        )
+        .unwrap();
+    assert!(pe_rect.get_x() >= 0.0 && pe_rect.get_x() <= 200.0);
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: Vec<(EventHandler, Event)> = app.get_scene().with_write(
+        |tree: &mut SceneTree| tree.update_focus(Some(narrow_id)),
+        Vec::new(),
+    );
+    let narrow_rect: Rect = app
+        .get_scene()
+        .with_read(
+            |tree: &SceneTree| tree.input_caret_screen_rect(narrow_id),
+            None,
+        )
+        .unwrap();
+    assert!(narrow_rect.get_x() <= 48.0);
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: Vec<(EventHandler, Event)> = app.get_scene().with_write(
+        |tree: &mut SceneTree| tree.update_focus(Some(multi_id)),
+        Vec::new(),
+    );
+    let mut multi_rects: Vec<Rect> = Vec::new();
+    for caret_b in [0usize, 8, 9, 11, 12, 20, 21] {
+        let rect: Rect = app
+            .get_scene()
+            .with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(node) = tree.get_node_mut(multi_id)
+                        && let NodeKind::Input(st) = node.get_mut_kind()
+                    {
+                        let _: &mut InputNodeState = st.set_caret(caret_b);
+                    }
+                    tree.input_caret_screen_rect(multi_id)
+                },
+                None,
+            )
+            .unwrap();
+        multi_rects.push(rect);
+    }
+    assert!(multi_rects[0].get_x() > multi_rects[1].get_x());
+    assert!((multi_rects[0].get_y() - multi_rects[1].get_y()).abs() < 1.0);
+    assert!(multi_rects[2].get_y() > multi_rects[0].get_y() + 8.0);
+    assert!(multi_rects[3].get_x() > multi_rects[2].get_x());
+    assert!(multi_rects[4].get_x() > multi_rects[3].get_x());
+    assert!(multi_rects[5].get_x() < multi_rects[4].get_x());
+    assert!(multi_rects[6].get_y() > multi_rects[2].get_y() + 8.0);
+    let _: FrameStats = app.step_frame().unwrap();
+}
+
+#[test]
+fn input_bidi_visual_arrow_navigation_and_vertical_goal_x() {
+    let mut style: TextStyle = TextStyle::default();
+    let _: &mut TextStyle = style.set_font_size(14.0);
+    assert_eq!(InputNodeState::bidi_line_caret_x("", 0, style), (0.0, 0.0));
+    let mut mixed_ltr: InputNodeState = InputNodeState::new(
+        "ab \u{05E9}\u{05DC}\u{05D5}\u{05DD} cd".to_string(),
+        String::new(),
+        0,
+        false,
+        false,
+        false,
+    );
+    let mut fwd: Vec<usize> = vec![mixed_ltr.get_caret()];
+    for _ in 0..12 {
+        let prev: usize = mixed_ltr.get_caret();
+        mixed_ltr.move_right(false, false, false);
+        if mixed_ltr.get_caret() == prev {
+            break;
+        }
+        fwd.push(mixed_ltr.get_caret());
+    }
+    assert_eq!(fwd, vec![0, 1, 2, 9, 7, 5, 3, 11, 12, 13, 14]);
+    let mut rev: Vec<usize> = vec![mixed_ltr.get_caret()];
+    for _ in 0..12 {
+        let prev: usize = mixed_ltr.get_caret();
+        mixed_ltr.move_left(false, false, false);
+        if mixed_ltr.get_caret() == prev {
+            break;
+        }
+        rev.push(mixed_ltr.get_caret());
+    }
+    assert_eq!(rev, vec![14, 13, 12, 11, 3, 5, 7, 9, 2, 1, 0]);
+    let _: &mut InputNodeState = mixed_ltr.set_selection_anchor(Some(0)).set_caret(2);
+    mixed_ltr.move_left(false, false, false);
+    assert_eq!(mixed_ltr.get_caret(), 0);
+    let _: &mut InputNodeState = mixed_ltr.set_selection_anchor(Some(0)).set_caret(2);
+    mixed_ltr.move_right(false, false, false);
+    assert_eq!(mixed_ltr.get_caret(), 2);
+    let mut mixed_rtl: InputNodeState = InputNodeState::new(
+        "\u{05E9}\u{05DC}\u{05D5}\u{05DD} ab".to_string(),
+        String::new(),
+        9,
+        false,
+        false,
+        false,
+    );
+    let mut rtl_fwd: Vec<usize> = vec![mixed_rtl.get_caret()];
+    for _ in 0..10 {
+        let prev: usize = mixed_rtl.get_caret();
+        mixed_rtl.move_right(false, false, false);
+        if mixed_rtl.get_caret() == prev {
+            break;
+        }
+        rtl_fwd.push(mixed_rtl.get_caret());
+    }
+    assert_eq!(rtl_fwd, vec![9, 10, 11, 8, 6, 4, 2, 0]);
+    mixed_rtl.move_left(false, true, false);
+    assert_eq!(mixed_rtl.get_caret(), 9);
+    mixed_rtl.move_right(false, true, false);
+    assert_eq!(mixed_rtl.get_caret(), 0);
+    let mut cross_ltr: InputNodeState = InputNodeState::new(
+        "ab\n\u{05E9}\u{05DC}\u{05D5}\u{05DD}\ncd".to_string(),
+        String::new(),
+        11,
+        false,
+        true,
+        false,
+    );
+    cross_ltr.move_left(false, false, false);
+    assert_eq!(cross_ltr.get_caret(), 2);
+    let _: &mut InputNodeState = cross_ltr.set_caret(3);
+    cross_ltr.move_right(false, false, false);
+    assert_eq!(cross_ltr.get_caret(), 12);
+    let mut cross_rtl: InputNodeState = InputNodeState::new(
+        "\u{05E9}\u{05DC}\u{05D5}\u{05DD}\n\u{0645}\u{0631}\u{062D}\u{0628}\u{0627}".to_string(),
+        String::new(),
+        0,
+        false,
+        true,
+        false,
+    );
+    cross_rtl.move_right(false, false, false);
+    assert_eq!(cross_rtl.get_caret(), 19);
+    cross_rtl.move_left(false, false, false);
+    assert_eq!(cross_rtl.get_caret(), 0);
+    let gx_opt: Option<f32> = cross_rtl.move_vertical_wrapped(true, false, style, 200.0, None);
+    assert!(gx_opt.unwrap() > 0.0);
+    assert!(cross_rtl.get_caret() >= 9);
+    let _: Option<f32> = cross_rtl.move_vertical_wrapped(false, false, style, 200.0, gx_opt);
+    assert!(cross_rtl.get_caret() <= 8);
+    let mut pwd_rtl: InputNodeState = InputNodeState::new(
+        "\u{05E9}\u{05DC}\u{05D5}\u{05DD}".to_string(),
+        String::new(),
+        0,
+        true,
+        false,
+        false,
+    );
+    pwd_rtl.move_right(false, false, false);
+    assert_eq!(pwd_rtl.get_caret(), 2);
+    let _: &mut InputNodeState = pwd_rtl.set_selection_anchor(Some(0)).set_caret(4);
+    pwd_rtl.move_left(false, false, false);
+    assert_eq!(pwd_rtl.get_caret(), 0);
+    let mut ltr_words: InputNodeState = InputNodeState::new(
+        "hello world".to_string(),
+        String::new(),
+        0,
+        false,
+        false,
+        false,
+    );
+    ltr_words.move_right(true, false, false);
+    assert!(ltr_words.get_caret() >= 5);
+    ltr_words.move_left(true, false, false);
+    assert_eq!(ltr_words.get_caret(), 0);
+    ltr_words.move_right(false, true, false);
+    assert_eq!(ltr_words.get_caret(), 11);
+    ltr_words.move_left(false, true, false);
+    assert_eq!(ltr_words.get_caret(), 0);
+    reset_reactive_runtime();
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(200, 80).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win).set_clear_color(COLOR_WHITE);
+    let mut app: App = App::headless(cfg).unwrap();
+    let inp_slot: Rc<Cell<Option<NodeId>>> = Rc::new(Cell::new(None));
+    let inp_m: Rc<Cell<Option<NodeId>>> = Rc::clone(&inp_slot);
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = current_context();
+        let root: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Number(200.0))
+                .height(Length::Number(80.0))
+                .background(COLOR_WHITE),
+        );
+        let inp: NodeId = ctx.input(
+            InputNodeState::new(
+                "\u{05E9}\u{05DC}\u{05D5}\u{05DD}".to_string(),
+                String::new(),
+                0,
+                false,
+                false,
+                false,
+            ),
+            Style::default()
+                .width(Length::Number(160.0))
+                .height(Length::Number(32.0)),
+        );
+        ctx.append(root, inp);
+        inp_m.set(Some(inp));
+        root
+    });
+    let inp_id: NodeId = inp_slot.get().unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: Vec<(EventHandler, Event)> = app.get_scene().with_write(
+        |tree: &mut SceneTree| tree.update_focus(Some(inp_id)),
+        Vec::new(),
+    );
+    let no_mods: Modifiers = Modifiers::default();
+    let shift_mods: Modifiers = Modifiers::new(true, false, false, false);
+    for expected in [2usize, 4, 6, 8, 8] {
+        app.dispatch_window_event(WindowEvent::KeyDown(
+            wid,
+            KeyEvent::new(KeyCode::ArrowLeft, no_mods, false),
+        ));
+        let cur: usize = app.get_scene().with_read(
+            |tree: &SceneTree| match tree.get_node(inp_id).map(SceneNode::get_kind) {
+                Some(NodeKind::Input(st)) => st.get_caret(),
+                _ => usize::MAX,
+            },
+            usize::MAX,
+        );
+        assert_eq!(cur, expected);
+    }
+    for expected in [6usize, 4, 2, 0, 0] {
+        app.dispatch_window_event(WindowEvent::KeyDown(
+            wid,
+            KeyEvent::new(KeyCode::ArrowRight, no_mods, false),
+        ));
+        let cur: usize = app.get_scene().with_read(
+            |tree: &SceneTree| match tree.get_node(inp_id).map(SceneNode::get_kind) {
+                Some(NodeKind::Input(st)) => st.get_caret(),
+                _ => usize::MAX,
+            },
+            usize::MAX,
+        );
+        assert_eq!(cur, expected);
+    }
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::ArrowLeft, shift_mods, false),
+    ));
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::ArrowLeft, shift_mods, false),
+    ));
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::ArrowLeft, no_mods, false),
+    ));
+    let collapsed_left: usize = app.get_scene().with_read(
+        |tree: &SceneTree| match tree.get_node(inp_id).map(SceneNode::get_kind) {
+            Some(NodeKind::Input(st)) => st.get_caret(),
+            _ => usize::MAX,
+        },
+        usize::MAX,
+    );
+    assert_eq!(collapsed_left, 4);
+    let _: () = app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            if let Some(node) = tree.get_node_mut(inp_id)
+                && let NodeKind::Input(st) = node.get_mut_kind()
+            {
+                let _: &mut InputNodeState = st.set_selection_anchor(Some(0)).set_caret(4);
+            }
+        },
+        (),
+    );
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::ArrowRight, no_mods, false),
+    ));
+    let collapsed_right: usize = app.get_scene().with_read(
+        |tree: &SceneTree| match tree.get_node(inp_id).map(SceneNode::get_kind) {
+            Some(NodeKind::Input(st)) => st.get_caret(),
+            _ => usize::MAX,
+        },
+        usize::MAX,
+    );
+    assert_eq!(collapsed_right, 0);
+}

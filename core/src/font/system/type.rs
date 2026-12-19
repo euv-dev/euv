@@ -8,9 +8,156 @@ pub type ExternalClusterRasterizerFn = fn(&str, f32, TextStyle) -> Option<Raster
 pub(crate) type WinDWriteCreateFactoryFn =
     unsafe extern "system" fn(u32, *const WinGuid, *mut *mut c_void) -> i32;
 
+/// Short mutable opaque Windows COM pointer alias for multi-argument DirectWrite ABI signatures.
+#[cfg(target_os = "windows")]
+type Wp = *mut c_void;
+
+/// Short mutable out-pointer alias (`*mut *mut c_void`) for DirectWrite COM factory signatures.
+#[cfg(target_os = "windows")]
+type Wpp = *mut *mut c_void;
+
+/// Short immutable opaque Windows COM pointer alias for DirectWrite ABI signatures.
+#[cfg(target_os = "windows")]
+type Wcp = *const c_void;
+
+/// Short null-terminated UTF-16 Windows string pointer alias for DirectWrite ABI signatures.
+#[cfg(target_os = "windows")]
+type Ws = *const u16;
+
+/// Short immutable `DWriteGlyphRun` pointer alias for DirectWrite ABI signatures.
+#[cfg(target_os = "windows")]
+type Wgr = *const DWriteGlyphRun;
+
+/// Short immutable `DWriteMatrix` pointer alias for DirectWrite ABI signatures.
+#[cfg(target_os = "windows")]
+type Wmx = *const DWriteMatrix;
+
+/// Mutable opaque Windows COM interface pointer alias.
+#[cfg(target_os = "windows")]
+type WinPtr = *mut c_void;
+
+/// Immutable opaque Windows COM pointer alias.
+#[cfg(target_os = "windows")]
+type WinCPtr = *const c_void;
+
+/// Null-terminated UTF-16 Windows string pointer alias.
+#[cfg(target_os = "windows")]
+type WinWStr = *const u16;
+
 /// Windows COM `IUnknown::Release` ABI function pointer type.
 #[cfg(target_os = "windows")]
-pub(crate) type WinComReleaseFn = unsafe extern "system" fn(*mut c_void) -> u32;
+pub(crate) type WinComReleaseFn =
+    unsafe extern "system" fn(interface_object_pointer: WinPtr) -> u32;
+
+/// Windows COM `IUnknown::QueryInterface` ABI function pointer type.
+#[cfg(target_os = "windows")]
+pub(crate) type WinComQueryInterfaceFn =
+    unsafe extern "system" fn(WinPtr, *const WinGuid, *mut WinPtr) -> i32;
+
+/// Windows COM `IUnknown::AddRef` ABI function pointer type.
+#[cfg(target_os = "windows")]
+pub(crate) type WinComAddRefMethodFn =
+    unsafe extern "system" fn(interface_object_pointer: WinPtr) -> u32;
+
+/// Windows COM `IUnknown::Release` vtable method ABI function pointer type.
+#[cfg(target_os = "windows")]
+pub(crate) type WinComReleaseMethodFn =
+    unsafe extern "system" fn(interface_object_pointer: WinPtr) -> u32;
+
+/// DirectWrite `IDWriteFactory::CreateTextFormat` ABI function pointer type.
+#[cfg(target_os = "windows")]
+pub(crate) type WinDWriteCreateTextFormatFn =
+    unsafe extern "system" fn(Wp, Ws, Wp, u32, u32, u32, f32, Ws, Wpp) -> i32;
+
+/// DirectWrite `IDWriteFactory::CreateTextLayout` ABI function pointer type.
+#[cfg(target_os = "windows")]
+pub(crate) type WinDWriteCreateTextLayoutFn =
+    unsafe extern "system" fn(WinPtr, WinWStr, u32, WinPtr, f32, f32, *mut WinPtr) -> i32;
+
+/// DirectWrite `IDWriteFactory::CreateGlyphRunAnalysis` ABI function pointer type.
+#[cfg(target_os = "windows")]
+pub(crate) type WinDWriteCreateGlyphRunAnalysisFn =
+    unsafe extern "system" fn(Wp, Wgr, f32, Wmx, u32, u32, f32, f32, Wpp) -> i32;
+
+/// DirectWrite `IDWriteFactory2::CreateGlyphRunAnalysis` ABI function pointer type.
+#[cfg(target_os = "windows")]
+pub(crate) type WinDWriteCreateGlyphRunAnalysis2Fn =
+    unsafe extern "system" fn(Wp, Wgr, Wmx, u32, u32, u32, u32, f32, f32, Wpp) -> i32;
+
+/// DirectWrite `IDWriteFactory2::TranslateColorGlyphRun` ABI function pointer type.
+#[cfg(target_os = "windows")]
+pub(crate) type WinDWriteTranslateColorGlyphRunFn =
+    unsafe extern "system" fn(Wp, f32, f32, Wgr, Wcp, u32, Wmx, u32, Wpp) -> i32;
+
+/// DirectWrite single-`u32` setter method (`SetWordWrapping` / `SetReadingDirection`) ABI function pointer type.
+#[cfg(target_os = "windows")]
+pub(crate) type WinDWriteSetU32PropertyFn =
+    unsafe extern "system" fn(interface_ptr: WinPtr, property_value: u32) -> i32;
+
+/// DirectWrite `IDWriteTextLayout::Draw` ABI function pointer type.
+#[cfg(target_os = "windows")]
+pub(crate) type WinDWriteLayoutDrawFn =
+    unsafe extern "system" fn(WinPtr, WinPtr, WinPtr, f32, f32) -> i32;
+
+/// DirectWrite `IDWriteTextLayout::GetMetrics` ABI function pointer type.
+#[cfg(target_os = "windows")]
+pub(crate) type WinDWriteLayoutGetMetricsFn =
+    unsafe extern "system" fn(layout: WinPtr, out_metrics: *mut DWriteTextMetrics) -> i32;
+
+/// DirectWrite `IDWriteTextLayout::GetClusterMetrics` ABI function pointer type.
+#[cfg(target_os = "windows")]
+pub(crate) type WinDWriteLayoutGetClusterMetricsFn =
+    unsafe extern "system" fn(WinPtr, *mut DWriteClusterMetrics, u32, *mut u32) -> i32;
+
+/// DirectWrite `IDWriteColorGlyphRunEnumerator::MoveNext` ABI function pointer type.
+#[cfg(target_os = "windows")]
+pub(crate) type WinDWriteColorEnumMoveNextFn =
+    unsafe extern "system" fn(enumerator: WinPtr, out_has_run: *mut i32) -> i32;
+
+/// DirectWrite `IDWriteColorGlyphRunEnumerator::GetCurrentRun` ABI function pointer type.
+#[cfg(target_os = "windows")]
+pub(crate) type WinDWriteColorEnumGetCurrentRunFn =
+    unsafe extern "system" fn(WinPtr, *mut *const DWriteColorGlyphRun) -> i32;
+
+/// DirectWrite `IDWriteGlyphRunAnalysis::GetAlphaTextureBounds` ABI function pointer type.
+#[cfg(target_os = "windows")]
+pub(crate) type WinDWriteAnalysisGetBoundsFn =
+    unsafe extern "system" fn(WinPtr, u32, *mut WinRect) -> i32;
+
+/// DirectWrite `IDWriteGlyphRunAnalysis::CreateAlphaTexture` ABI function pointer type.
+#[cfg(target_os = "windows")]
+pub(crate) type WinDWriteAnalysisCreateTextureFn =
+    unsafe extern "system" fn(WinPtr, u32, *const WinRect, *mut u8, u32) -> i32;
+
+/// DirectWrite `IDWritePixelSnapping::IsPixelSnappingDisabled` callback ABI function pointer type.
+#[cfg(target_os = "windows")]
+pub(crate) type WinDWriteRendererSnapFn =
+    unsafe extern "system" fn(WinPtr, WinPtr, *mut i32) -> i32;
+
+/// DirectWrite `IDWritePixelSnapping::GetCurrentTransform` callback ABI function pointer type.
+#[cfg(target_os = "windows")]
+pub(crate) type WinDWriteRendererTransformFn =
+    unsafe extern "system" fn(WinPtr, WinPtr, *mut DWriteMatrix) -> i32;
+
+/// DirectWrite `IDWritePixelSnapping::GetPixelsPerDip` callback ABI function pointer type.
+#[cfg(target_os = "windows")]
+pub(crate) type WinDWriteRendererPpdFn =
+    unsafe extern "system" fn(renderer: Wp, context: Wp, out_ppd: *mut f32) -> i32;
+
+/// DirectWrite `IDWriteTextRenderer::DrawGlyphRun` callback ABI function pointer type.
+#[cfg(target_os = "windows")]
+pub(crate) type WinDWriteRendererDrawGlyphRunFn =
+    unsafe extern "system" fn(Wp, Wp, f32, f32, u32, Wgr, Wcp, Wp) -> i32;
+
+/// DirectWrite `IDWriteTextRenderer::DrawUnderline` / `DrawStrikethrough` callback ABI function pointer type.
+#[cfg(target_os = "windows")]
+pub(crate) type WinDWriteRendererDrawLineFn =
+    unsafe extern "system" fn(WinPtr, WinPtr, f32, f32, WinCPtr, WinPtr) -> i32;
+
+/// DirectWrite `IDWriteTextRenderer::DrawInlineObject` callback ABI function pointer type.
+#[cfg(target_os = "windows")]
+pub(crate) type WinDWriteRendererDrawInlineFn =
+    unsafe extern "system" fn(WinPtr, WinPtr, f32, f32, WinPtr, i32, i32, WinPtr) -> i32;
 
 /// FreeType `FT_Init_FreeType` C ABI function pointer type.
 #[cfg(any(target_os = "linux", target_os = "android"))]

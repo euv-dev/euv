@@ -6200,21 +6200,52 @@ pub(crate) fn compile_display_list_direct_gpu_batch(
                         None => &det_fallback,
                     };
                     let mut line_glyphs: Vec<DirectGpuLineGlyphEntry> = Vec::new();
+                    let mut visual_clusters: Vec<(usize, usize, usize, usize, bool, f32)> =
+                        Vec::new();
                     for (line_idx, line) in meas.get_lines().iter().enumerate() {
                         line_glyphs.clear();
                         let mut line_w_px: f32 = 0.0;
                         let line_str: &str = line.get_text().as_str();
                         let mut byte_idx: usize = 0;
-                        while byte_idx < line_str.len() {
-                            let next_idx: usize = next_grapheme_boundary(line_str, byte_idx);
-                            let cluster: &str = &line_str[byte_idx..next_idx];
-                            byte_idx = next_idx;
-                            if cluster == " " || cluster == "\t" {
-                                let sp_adv: f32 = if cluster == "\t" {
-                                    tab_adv_phys
+                        let use_visual: bool = text_has_bidi_or_complex(line_str);
+                        if use_visual {
+                            with_native_text_metrics(use_native_metrics, scale, || {
+                                fill_visual_line_clusters(line_str, *style, &mut visual_clusters);
+                            });
+                        }
+                        let mut visual_idx: usize = 0;
+                        while if use_visual {
+                            visual_idx < visual_clusters.len()
+                        } else {
+                            byte_idx < line_str.len()
+                        } {
+                            let (cluster, is_rtl, shaped_adv_phys): (&str, bool, Option<f32>) =
+                                if use_visual {
+                                    let (bs, be, _, _, rtl_flag, log_adv): (
+                                        usize,
+                                        usize,
+                                        usize,
+                                        usize,
+                                        bool,
+                                        f32,
+                                    ) = visual_clusters[visual_idx];
+                                    visual_idx += 1;
+                                    (&line_str[bs..be], rtl_flag, Some(log_adv * scale))
                                 } else {
-                                    space_adv_phys
+                                    let next_idx: usize =
+                                        next_grapheme_boundary(line_str, byte_idx);
+                                    let slice: &str = &line_str[byte_idx..next_idx];
+                                    byte_idx = next_idx;
+                                    (slice, false, None)
                                 };
+                            if cluster == " " || cluster == "\t" {
+                                let sp_adv: f32 = shaped_adv_phys.unwrap_or_else(|| {
+                                    if cluster == "\t" {
+                                        tab_adv_phys
+                                    } else {
+                                        space_adv_phys
+                                    }
+                                });
                                 line_glyphs.push((None, None, 0, 0, sp_adv, 0));
                                 line_w_px += sp_adv;
                                 continue;
@@ -6229,10 +6260,15 @@ pub(crate) fn compile_display_list_direct_gpu_batch(
                             {
                                 continue;
                             }
+                            let draw_ch: char = if is_single_scalar && is_rtl {
+                                bidi_mirror_char(first_ch)
+                            } else {
+                                first_ch
+                            };
                             let (slot, single_key_opt): (u32, Option<GlyphKey>) =
                                 if is_single_scalar {
                                     let key: GlyphKey =
-                                        GlyphKey::from_text_style(first_ch, phys_font_px, *style);
+                                        GlyphKey::from_text_style(draw_ch, phys_font_px, *style);
                                     let scalar_slot: u32 =
                                         atlas.get_or_rasterize_slot_with(key, active_provider);
                                     (scalar_slot, Some(key))
@@ -6252,7 +6288,9 @@ pub(crate) fn compile_display_list_direct_gpu_batch(
                             }
                             let gw: u32 = raster.get_width();
                             let gh: u32 = raster.get_height();
-                            let adv: f32 = raster.advance_px().max(1.0) + letter_sp;
+                            let adv: f32 = shaped_adv_phys
+                                .filter(|&val: &f32| val > 0.0)
+                                .unwrap_or_else(|| raster.advance_px().max(1.0) + letter_sp);
                             let bearing_x: i16 = raster.get_bearing_x();
                             if (raster.is_color_rgba() || single_key_opt.is_none())
                                 && gw > 0

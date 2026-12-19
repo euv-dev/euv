@@ -1337,7 +1337,7 @@ fn write_http_response(
         ""
     };
     let header: String = format!(
-        "{HTTP_200_PREFIX}{mime}{HTTP_CORS_HEADERS}{}{isolation_hdrs}{HTTP_CONN_CLOSE_SEP}",
+        "{HTTP_200_PREFIX}{mime}{HTTP_CORS_HEADERS}{}{HTTP_PERMISSIONS_POLICY_HEADER}{isolation_hdrs}{HTTP_CONN_CLOSE_SEP}",
         body.len()
     );
     drop(stream.write_all(header.as_bytes()));

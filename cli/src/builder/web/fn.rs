@@ -515,7 +515,8 @@ pub(crate) fn build_web_bundle(config: &WebBuildConfig) -> io::Result<WebBuildRe
     let _: &mut Command = cargo_cmd
         .current_dir(repo_root)
         .args(&cargo_args)
-        .env(ENV_RUSTFLAGS, &rustflags);
+        .env(ENV_RUSTFLAGS, &rustflags)
+        .env(ENV_WEB_BUILD_VERSION, &version);
     if config.get_release() {
         let _: &mut Command = cargo_cmd.env(ENV_CARGO_RELEASE_PANIC, PANIC_ABORT_VALUE);
     }

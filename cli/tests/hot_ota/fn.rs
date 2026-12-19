@@ -713,6 +713,11 @@ fn hot_ota_dev_hmr_overlay_spa_fallback_mime_table_coop_coep_and_ecosystem_hook(
     assert!(spa_resp.contains("SPA_ROOT_INDEX"));
     assert!(spa_resp.contains("Cross-Origin-Opener-Policy: same-origin"));
     assert!(spa_resp.contains("Cross-Origin-Embedder-Policy: require-corp"));
+    assert!(spa_resp.contains("Permissions-Policy: "));
+    assert!(spa_resp.contains("camera=*"));
+    assert!(spa_resp.contains("microphone=*"));
+    assert!(spa_resp.contains("clipboard-write=*"));
+    assert!(spa_resp.contains("geolocation=*"));
     let missing_asset: String = raw_http_exchange(addr, "GET", "/does-not-exist.wasm", &[]);
     assert!(missing_asset.contains("404 Not Found"));
     thread::sleep(Duration::from_millis(60));

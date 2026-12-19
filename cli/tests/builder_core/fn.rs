@@ -1166,3 +1166,140 @@ fn desktop_installers_build_deb_macos_app_dmg_and_windows_scripts() {
 
     let _: io::Result<()> = fs::remove_dir_all(&temp_dir);
 }
+
+#[test]
+fn desktop_permissions_entitlements_windows_manifest_and_linux_entry() {
+    let spec: DesktopInstallerSpec = DesktopInstallerSpec {
+        app_name: "Euv & \"Demo\" <1>".to_string(),
+        bundle_id: "dev.euv.demo".to_string(),
+        bin_name: "euv-demo".to_string(),
+        version: "0.73.31".to_string(),
+        arch_label: "x86_64".to_string(),
+        deb_arch: "amd64".to_string(),
+        include_cli: true,
+    };
+    let mac_plist: String = render_macos_info_plist(&spec);
+    for key in [
+        "NSAppTransportSecurity",
+        "NSBonjourServices",
+        "NSLocalNetworkUsageDescription",
+        "NSBluetoothAlwaysUsageDescription",
+        "NSLocationUsageDescription",
+        "NSPhotoLibraryUsageDescription",
+        "NSContactsUsageDescription",
+        "NSCalendarsUsageDescription",
+        "NSRemindersUsageDescription",
+        "NSSpeechRecognitionUsageDescription",
+        "NSAppleEventsUsageDescription",
+        "NSDesktopFolderUsageDescription",
+        "NSDocumentsFolderUsageDescription",
+        "NSDownloadsFolderUsageDescription",
+    ] {
+        assert!(mac_plist.contains(key), "missing macOS plist key {key}");
+    }
+    let entitlements: String = render_macos_entitlements_plist();
+    assert!(entitlements.contains("<key>com.apple.security.app-sandbox</key>\n<false/>"));
+    for ent in [
+        "com.apple.security.cs.allow-jit",
+        "com.apple.security.cs.allow-unsigned-executable-memory",
+        "com.apple.security.cs.disable-library-validation",
+        "com.apple.security.network.client",
+        "com.apple.security.network.server",
+        "com.apple.security.device.audio-input",
+        "com.apple.security.device.camera",
+        "com.apple.security.device.bluetooth",
+        "com.apple.security.device.usb",
+        "com.apple.security.personal-information.location",
+        "com.apple.security.personal-information.addressbook",
+        "com.apple.security.personal-information.calendars",
+        "com.apple.security.personal-information.photos-library",
+        "com.apple.security.automation.apple-events",
+        "com.apple.security.files.user-selected.read-write",
+        "com.apple.security.files.downloads.read-write",
+    ] {
+        assert!(
+            entitlements.contains(ent),
+            "missing macOS entitlement {ent}"
+        );
+    }
+    let win_manifest: String = render_windows_app_manifest(&spec);
+    assert!(win_manifest.contains("version=\"0.73.31.0\""));
+    assert!(win_manifest.contains("name=\"dev.euv.demo\""));
+    assert!(
+        win_manifest.contains("<description>Euv &amp; &quot;Demo&quot; &lt;1&gt;</description>")
+    );
+    assert!(win_manifest.contains("level=\"asInvoker\" uiAccess=\"false\""));
+    assert!(win_manifest.contains("{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}"));
+    assert!(win_manifest.contains("PerMonitorV2"));
+    assert!(win_manifest.contains(
+        "<longPathAware xmlns=\"http://schemas.microsoft.com/SMI/2016/WindowsSettings\">true</longPathAware>"
+    ));
+    assert!(win_manifest.contains(
+        "<activeCodePage xmlns=\"http://schemas.microsoft.com/SMI/2019/WindowsSettings\">UTF-8</activeCodePage>"
+    ));
+    let mut pre_spec: DesktopInstallerSpec = spec.clone();
+    let _: &mut DesktopInstallerSpec = pre_spec.set_version("2.5.0-rc.1+build.9".to_string());
+    assert!(render_windows_app_manifest(&pre_spec).contains("version=\"2.5.0.0\""));
+    let mut quad_spec: DesktopInstallerSpec = spec.clone();
+    let _: &mut DesktopInstallerSpec = quad_spec.set_version("1.2.3.4".to_string());
+    assert!(render_windows_app_manifest(&quad_spec).contains("version=\"1.2.3.4\""));
+    let mut bad_spec: DesktopInstallerSpec = spec.clone();
+    let _: &mut DesktopInstallerSpec = bad_spec.set_version("dev".to_string());
+    assert!(render_windows_app_manifest(&bad_spec).contains("version=\"1.0.0.0\""));
+    let temp_dir: PathBuf = make_temp_test_dir("win-manifest-stage");
+    let exe_lower: PathBuf = temp_dir.join("euv-agent.exe");
+    let exe_upper: PathBuf = temp_dir.join("HELPER.EXE");
+    let non_exe: PathBuf = temp_dir.join("README.txt");
+    fs::write(&exe_lower, b"MZ-app").unwrap();
+    fs::write(&exe_upper, b"MZ-helper").unwrap();
+    fs::write(&non_exe, b"notes").unwrap();
+    let win_out: PathBuf = temp_dir.join("win-stage");
+    let (staged, _, _): (Vec<PathBuf>, Option<PathBuf>, Option<PathBuf>) = stage_desktop_artifacts(
+        DesktopTargetKind::Windows,
+        &[exe_lower, exe_upper, non_exe],
+        &win_out,
+        None,
+        None,
+    )
+    .unwrap();
+    let app_manifest: PathBuf = win_out.join("euv-agent.exe.manifest");
+    let helper_manifest: PathBuf = win_out.join("HELPER.EXE.manifest");
+    assert!(app_manifest.is_file());
+    assert!(helper_manifest.is_file());
+    assert!(!win_out.join("README.txt.manifest").exists());
+    assert!(staged.contains(&app_manifest));
+    assert!(staged.contains(&helper_manifest));
+    let staged_xml: String = fs::read_to_string(&app_manifest).unwrap();
+    assert!(staged_xml.contains("level=\"asInvoker\""));
+    assert!(staged_xml.contains("dev.euv.euv-agent"));
+    let verbatim_bins: [PathBuf; 2] = [
+        PathBuf::from(r"\\?\D:\a\euv\dist\euv-demo.exe"),
+        PathBuf::from(r"\\?\D:\a\euv\dist\README.txt"),
+    ];
+    let ico_path: PathBuf = PathBuf::from(r"\\?\D:\a\euv\dist\euv.ico");
+    let iss_script: String = Cli::render_windows_inno_script(
+        &spec,
+        &verbatim_bins,
+        &ico_path,
+        Path::new(r"\\?\D:\a\euv\dist\out"),
+        "setup",
+    );
+    assert!(iss_script.contains(r#"Source: "D:\a\euv\dist\euv-demo.exe.manifest""#));
+    assert!(!iss_script.contains("README.txt.manifest"));
+    assert!(!iss_script.contains(r"\\?\"));
+    let nsi_script: String = Cli::render_windows_nsis_script(
+        &spec,
+        &verbatim_bins,
+        &ico_path,
+        Path::new(r"\\?\D:\a\euv\dist\setup.exe"),
+    );
+    assert!(nsi_script.contains(r#"File "D:\a\euv\dist\euv-demo.exe.manifest""#));
+    assert!(!nsi_script.contains("README.txt.manifest"));
+    assert!(!nsi_script.contains(r"\\?\"));
+    let linux_entry: String = render_linux_desktop_entry(&spec);
+    assert!(linux_entry.contains("MimeType=x-scheme-handler/euv;"));
+    assert!(linux_entry.contains("StartupWMClass=euv-demo"));
+    assert!(DESKTOP_LINUX_ENTRY_BODY.contains("MimeType=x-scheme-handler/euv;"));
+    assert!(DESKTOP_LINUX_ENTRY_BODY.contains("StartupWMClass=euv"));
+    let _: io::Result<()> = fs::remove_dir_all(&temp_dir);
+}

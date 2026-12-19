@@ -232,7 +232,19 @@ pub(crate) struct Win32FontCacheEntry {
     pub(crate) descent: i32,
 }
 
-/// Thread-local fixed O(1) Clock-LRU cache of Windows Win32 memory `HDC`, `HFONT` handles, lazy `IDWriteFactory`, and outline scratch storage.
+/// Cached DirectWrite `IDWriteTextFormat` COM slot keyed by quantized `style_sig`.
+#[cfg(target_os = "windows")]
+#[derive(Clone, Copy)]
+pub(crate) struct WinDWriteFormatSlot {
+    /// Packed `(size_tenths | bold<<16 | monospace<<17 | italic<<18)` style signature (`0` when empty).
+    pub(crate) style_sig: u32,
+    /// Second-chance Clock-LRU reference bit stamped on hit.
+    pub(crate) referenced: bool,
+    /// Retained COM `IDWriteTextFormat` pointer released via `IUnknown::Release`.
+    pub(crate) format: *mut c_void,
+}
+
+/// Thread-local fixed O(1) Clock-LRU cache of Windows Win32 memory `HDC`, `HFONT` handles, lazy `IDWriteFactory`/`IDWriteFactory2`/`IDWriteFactory4`, cached `IDWriteTextFormat` handles, and outline scratch storage.
 #[cfg(target_os = "windows")]
 pub(crate) struct Win32FontCache {
     /// Persistent compatible memory device context reused across glyph misses.
@@ -241,6 +253,14 @@ pub(crate) struct Win32FontCache {
     pub(crate) dwrite_attempted: bool,
     /// Lazily initialized COM `IDWriteFactory` interface pointer released via `IUnknown::Release` on `Drop`.
     pub(crate) dwrite_factory: *mut c_void,
+    /// Lazily queried COM `IDWriteFactory2` interface pointer supporting `TranslateColorGlyphRun` and `CreateGlyphRunAnalysis`.
+    pub(crate) dwrite_factory2: *mut c_void,
+    /// Optional lazily queried COM `IDWriteFactory4` interface pointer on Windows 10+.
+    pub(crate) dwrite_factory4: *mut c_void,
+    /// Bounded 16-slot Clock-LRU table of cached `IDWriteTextFormat` COM pointers keyed by `style_sig`.
+    pub(crate) dwrite_formats: [WinDWriteFormatSlot; WIN_DWRITE_FORMAT_CACHE_SLOTS],
+    /// Clock eviction cursor for `dwrite_formats`.
+    pub(crate) dwrite_format_hand: usize,
     /// Number of occupied slots in `slots` (`0..=WIN32_FONT_CACHE_SLOTS`).
     pub(crate) count: usize,
     /// Clock-LRU hand sweeping `slots` for O(1) amortized eviction without `Vec::remove(0)` shifts.
@@ -251,6 +271,195 @@ pub(crate) struct Win32FontCache {
     pub(crate) slots: [Win32FontCacheEntry; WIN32_FONT_CACHE_SLOTS],
     /// Reusable `GetGlyphOutlineW` byte scratch buffer eliminating per-glyph allocations.
     pub(crate) raw_buf: Vec<u8>,
+}
+
+/// Win32 `RECT` C ABI layout returned by `IDWriteGlyphRunAnalysis::GetAlphaTextureBounds`.
+#[cfg(target_os = "windows")]
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub(crate) struct WinRect {
+    /// Inclusive left edge in pixels.
+    pub(crate) left: i32,
+    /// Inclusive top edge in pixels.
+    pub(crate) top: i32,
+    /// Exclusive right edge in pixels.
+    pub(crate) right: i32,
+    /// Exclusive bottom edge in pixels.
+    pub(crate) bottom: i32,
+}
+
+/// DirectWrite `DWRITE_MATRIX` 2D affine transform C ABI layout.
+#[cfg(target_os = "windows")]
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct DWriteMatrix {
+    /// Horizontal scale component.
+    pub(crate) m11: f32,
+    /// Vertical shear component.
+    pub(crate) m12: f32,
+    /// Horizontal shear component.
+    pub(crate) m21: f32,
+    /// Vertical scale component.
+    pub(crate) m22: f32,
+    /// Horizontal translation component.
+    pub(crate) dx: f32,
+    /// Vertical translation component.
+    pub(crate) dy: f32,
+}
+
+/// DirectWrite `DWRITE_COLOR_F` linear RGBA color C ABI layout for `COLRv0/CPAL` layers.
+#[cfg(target_os = "windows")]
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub(crate) struct DWriteColorF {
+    /// Red channel in `[0.0, 1.0]`.
+    pub(crate) r: f32,
+    /// Green channel in `[0.0, 1.0]`.
+    pub(crate) g: f32,
+    /// Blue channel in `[0.0, 1.0]`.
+    pub(crate) b: f32,
+    /// Alpha channel in `[0.0, 1.0]`.
+    pub(crate) a: f32,
+}
+
+/// DirectWrite `DWRITE_GLYPH_RUN` C ABI layout supplied to `IDWriteTextRenderer::DrawGlyphRun`.
+#[cfg(target_os = "windows")]
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct DWriteGlyphRun {
+    /// Target `IDWriteFontFace` COM pointer.
+    pub(crate) font_face: *mut c_void,
+    /// Font em size in DIPs.
+    pub(crate) font_em_size: f32,
+    /// Number of glyphs in this run.
+    pub(crate) glyph_count: u32,
+    /// Pointer to `glyph_count` glyph indices.
+    pub(crate) glyph_indices: *const u16,
+    /// Optional pointer to `glyph_count` glyph advances.
+    pub(crate) glyph_advances: *const f32,
+    /// Optional pointer to `glyph_count` glyph offsets.
+    pub(crate) glyph_offsets: *const c_void,
+    /// Non-zero when glyphs are rotated sideways.
+    pub(crate) is_sideways: i32,
+    /// Resolved UAX #9 BiDi level of this run.
+    pub(crate) bidi_level: u32,
+}
+
+/// DirectWrite `DWRITE_COLOR_GLYPH_RUN` C ABI layout returned by `IDWriteColorGlyphRunEnumerator::GetCurrentRun`.
+#[cfg(target_os = "windows")]
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct DWriteColorGlyphRun {
+    /// Underlying glyph run for this color layer.
+    pub(crate) glyph_run: DWriteGlyphRun,
+    /// Optional glyph run description pointer.
+    pub(crate) glyph_run_description: *const c_void,
+    /// Layer baseline X origin.
+    pub(crate) baseline_origin_x: f32,
+    /// Layer baseline Y origin.
+    pub(crate) baseline_origin_y: f32,
+    /// Layer RGBA color from the font `CPAL` palette.
+    pub(crate) run_color: DWriteColorF,
+    /// Palette entry index (`0xFFFF` indicates foreground text color).
+    pub(crate) palette_index: u16,
+}
+
+/// DirectWrite `DWRITE_TEXT_METRICS` C ABI layout returned by `IDWriteTextLayout::GetMetrics`.
+#[cfg(target_os = "windows")]
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub(crate) struct DWriteTextMetrics {
+    /// Leftmost ink origin relative to layout box.
+    pub(crate) left: f32,
+    /// Topmost ink origin relative to layout box.
+    pub(crate) top: f32,
+    /// Formatted text width excluding trailing whitespace.
+    pub(crate) width: f32,
+    /// Formatted text width including trailing whitespace.
+    pub(crate) width_including_trailing_whitespace: f32,
+    /// Formatted total text height.
+    pub(crate) height: f32,
+    /// Initial layout width constraint.
+    pub(crate) layout_width: f32,
+    /// Initial layout height constraint.
+    pub(crate) layout_height: f32,
+    /// Maximum BiDi reordering depth.
+    pub(crate) max_bidi_reordering_depth: u32,
+    /// Total formatted line count.
+    pub(crate) line_count: u32,
+}
+
+/// DirectWrite `DWRITE_CLUSTER_METRICS` C ABI layout returned by `IDWriteTextLayout::GetClusterMetrics`.
+#[cfg(target_os = "windows")]
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub(crate) struct DWriteClusterMetrics {
+    /// Total horizontal advance width of this cluster in DIPs.
+    pub(crate) width: f32,
+    /// Number of UTF-16 code units belonging to this cluster.
+    pub(crate) length: u16,
+    /// Packed DirectWrite cluster bitflags.
+    pub(crate) flags: u16,
+}
+
+/// Single rasterized DirectWrite glyph layer captured by the stack `IDWriteTextRenderer`.
+#[cfg(target_os = "windows")]
+pub(crate) struct DWriteLayerBitmap {
+    /// Pixel bounding rectangle in layout coordinates.
+    pub(crate) bounds: WinRect,
+    /// 8-bit antialiased alpha mask aligned to `(bounds.right - bounds.left) * (bounds.bottom - bounds.top)`.
+    pub(crate) alpha: Vec<u8>,
+    /// Straight RGBA8 tint color for this layer (`[255, 255, 255, 255]` for monochrome text).
+    pub(crate) color_rgba: [u8; 4],
+}
+
+/// Mutable capture buffer referenced by the stack-allocated `IDWriteTextRenderer` COM object.
+#[cfg(target_os = "windows")]
+pub(crate) struct DWriteRendererState {
+    /// Borrowed `IDWriteFactory` pointer.
+    pub(crate) factory: *mut c_void,
+    /// Optional borrowed `IDWriteFactory2` pointer for `COLRv0/CPAL` layer translation.
+    pub(crate) factory2: *mut c_void,
+    /// Whether any glyph run produced color layers via `TranslateColorGlyphRun`.
+    pub(crate) has_color: bool,
+    /// Captured alpha masks and palette colors in back-to-front draw order.
+    pub(crate) layers: Vec<DWriteLayerBitmap>,
+}
+
+/// COM vtable layout implementing `IDWriteTextRenderer` (`IUnknown` + `IDWritePixelSnapping` + `IDWriteTextRenderer`).
+#[cfg(target_os = "windows")]
+#[repr(C)]
+pub(crate) struct DWriteTextRendererVtbl {
+    /// `IUnknown::QueryInterface`.
+    pub(crate) query_interface: WinComQueryInterfaceFn,
+    /// `IUnknown::AddRef`.
+    pub(crate) add_ref: WinComAddRefMethodFn,
+    /// `IUnknown::Release`.
+    pub(crate) release: WinComReleaseMethodFn,
+    /// `IDWritePixelSnapping::IsPixelSnappingDisabled`.
+    pub(crate) is_pixel_snapping_disabled: WinDWriteRendererSnapFn,
+    /// `IDWritePixelSnapping::GetCurrentTransform`.
+    pub(crate) get_current_transform: WinDWriteRendererTransformFn,
+    /// `IDWritePixelSnapping::GetPixelsPerDip`.
+    pub(crate) get_pixels_per_dip: WinDWriteRendererPpdFn,
+    /// `IDWriteTextRenderer::DrawGlyphRun`.
+    pub(crate) draw_glyph_run: WinDWriteRendererDrawGlyphRunFn,
+    /// `IDWriteTextRenderer::DrawUnderline`.
+    pub(crate) draw_underline: WinDWriteRendererDrawLineFn,
+    /// `IDWriteTextRenderer::DrawStrikethrough`.
+    pub(crate) draw_strikethrough: WinDWriteRendererDrawLineFn,
+    /// `IDWriteTextRenderer::DrawInlineObject`.
+    pub(crate) draw_inline_object: WinDWriteRendererDrawInlineFn,
+}
+
+/// Stack-allocated COM object implementing `IDWriteTextRenderer` without heap allocation.
+#[cfg(target_os = "windows")]
+#[repr(C)]
+pub(crate) struct DWriteTextRendererObj {
+    /// Pointer to the `IDWriteTextRenderer` COM vtable.
+    pub(crate) vtbl: *const DWriteTextRendererVtbl,
+    /// Pointer to caller-owned stack `DWriteRendererState`.
+    pub(crate) state: *mut DWriteRendererState,
 }
 
 #[cfg(target_os = "windows")]

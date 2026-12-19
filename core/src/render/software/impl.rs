@@ -4496,7 +4496,7 @@ impl SoftwareRenderer {
     /// # Arguments
     ///
     /// - `(&str, f32)` - Tuple `(line_str, line_off_y)` of single line slice and physical vertical offset.
-    /// - `(f32, f32, f32, f32, f32)` - Tuple `(line_h_phys, box_w_phys, letter_sp, space_step, tab_step)`.
+    /// - `(f32, f32, f32, f32, f32, f32)` - Tuple `(line_h_phys, box_w_phys, scale, letter_sp, space_step, tab_step)`.
     /// - `(TextStyle, usize, (u16, bool, bool, bool))` - Tuple `(style, ascii_table_idx, key_meta)`.
     /// - `(&mut GlyphAtlas, &NativeSystemFont)` - Mutable glyph atlas and system font provider.
     /// - `&mut Vec<(u32, f32, i16, u16, u16)>` - Reusable single-line scratch buffer for alignment and bearing offsets.
@@ -4504,7 +4504,7 @@ impl SoftwareRenderer {
     /// - `(&mut bool, &mut u32)` - Running `(has_fractional_x, max_glyph_slot)` accumulators.
     fn append_relative_line_glyphs(
         line_info: (&str, f32),
-        metrics: (f32, f32, f32, f32, f32),
+        metrics: (f32, f32, f32, f32, f32, f32),
         font_meta: (TextStyle, usize, (u16, bool, bool, bool)),
         atlas_and_font: (&mut GlyphAtlas, &NativeSystemFont),
         line_scratch: &mut Vec<(u32, f32, i16, u16, u16)>,
@@ -4512,12 +4512,17 @@ impl SoftwareRenderer {
         state: (&mut bool, &mut u32),
     ) {
         let (line_str, line_off_y): (&str, f32) = line_info;
-        let (line_h_phys, box_w_phys, letter_sp, space_step, tab_step): (f32, f32, f32, f32, f32) =
-            metrics;
+        let (line_h_phys, box_w_phys, scale, letter_sp, space_step, tab_step): (
+            f32,
+            f32,
+            f32,
+            f32,
+            f32,
+            f32,
+        ) = metrics;
         let (style, ascii_table_idx, key_meta): (TextStyle, usize, (u16, bool, bool, bool)) =
             font_meta;
         let align: TextAlign = style.get_align();
-        let (size_tenths, _, _, _): (u16, bool, bool, bool) = key_meta;
         let (glyph_atlas, font_provider): (&mut GlyphAtlas, &NativeSystemFont) = atlas_and_font;
         let (has_fractional_x, max_glyph_slot): (&mut bool, &mut u32) = state;
         line_scratch.clear();
@@ -4551,13 +4556,11 @@ impl SoftwareRenderer {
                 }
             }
         } else {
-            let phys_font_size: f32 = (size_tenths as f32) * 0.1;
-            let mut cluster_style: TextStyle = style;
-            let _: &mut TextStyle = cluster_style.set_font_size(phys_font_size);
+            let phys_font_size: f32 = style.get_font_size() * scale;
             line_w_phys = Self::collect_non_ascii_line_clusters(
                 line_str,
-                (phys_font_size, letter_sp, space_step, tab_step),
-                (ascii_table_idx, key_meta, cluster_style),
+                (phys_font_size, scale, letter_sp, space_step, tab_step),
+                (ascii_table_idx, key_meta, style),
                 (glyph_atlas, font_provider),
                 line_scratch,
                 Some(max_glyph_slot),
@@ -4634,7 +4637,14 @@ impl SoftwareRenderer {
         let mut max_glyph_slot: u32 = 0;
         Self::append_relative_line_glyphs(
             (line_str, 0.0),
-            (line_h_phys, box_w_phys, letter_sp, space_step, tab_step),
+            (
+                line_h_phys,
+                box_w_phys,
+                scale,
+                letter_sp,
+                space_step,
+                tab_step,
+            ),
             (style, ascii_table_idx, key_meta),
             (glyph_atlas, font_provider),
             line_scratch,
@@ -4689,7 +4699,14 @@ impl SoftwareRenderer {
             let line_off_y: f32 = ((line_idx as f32) * line_h_phys).round();
             Self::append_relative_line_glyphs(
                 (line_str, line_off_y),
-                (line_h_phys, box_w_phys, letter_sp, space_step, tab_step),
+                (
+                    line_h_phys,
+                    box_w_phys,
+                    scale,
+                    letter_sp,
+                    space_step,
+                    tab_step,
+                ),
                 (style, ascii_table_idx, key_meta),
                 (glyph_atlas, font_provider),
                 line_scratch,
@@ -4838,7 +4855,7 @@ impl SoftwareRenderer {
         } else {
             Self::collect_non_ascii_line_clusters(
                 line_str,
-                (phys_font_size, letter_sp, space_step, tab_step),
+                (phys_font_size, scale, letter_sp, space_step, tab_step),
                 (ascii_table_idx, key_meta, style),
                 (glyph_atlas, font_provider),
                 line_scratch,
@@ -4969,7 +4986,7 @@ impl SoftwareRenderer {
             } else {
                 line_w_phys = Self::collect_non_ascii_line_clusters(
                     line_str,
-                    (phys_font_size, letter_sp, space_step, tab_step),
+                    (phys_font_size, scale, letter_sp, space_step, tab_step),
                     (ascii_table_idx, key_meta, style),
                     (glyph_atlas, font_provider),
                     line_scratch,
@@ -5007,12 +5024,131 @@ impl SoftwareRenderer {
         (run_start, run_len)
     }
 
-    /// Resolves every extended grapheme cluster on a non-ASCII line into `line_scratch` and returns total physical advance width, sharing exact shaping between `TextRun` and `TextCaret`.
+    /// Returns `true` when `ch` is an invisible Unicode BiDi formatting or isolate control character.
+    ///
+    /// # Arguments
+    ///
+    /// - `char` - Candidate Unicode scalar value.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` for Arabic/LTR/RTL marks, embeddings, overrides, and isolates.
+    #[must_use]
+    fn is_bidi_format_control(ch: char) -> bool {
+        let cp: u32 = ch as u32;
+        let is_mark: bool = cp == 0x061C || (0x200E..=0x200F).contains(&cp);
+        let is_ctrl: bool = (0x202A..=0x202E).contains(&cp) || (0x2066..=0x2069).contains(&cp);
+        is_mark || is_ctrl
+    }
+
+    /// Rasterizes one extended grapheme cluster (with optional BiDi L4 mirroring and shaped physical advance) into `line_scratch`.
+    ///
+    /// # Arguments
+    ///
+    /// - `(&str, Option<f32>, bool)` - Tuple `(cluster, shaped_adv_phys, is_rtl)`.
+    /// - `(f32, f32, f32, f32)` - Tuple `(phys_font_size, letter_sp, space_step, tab_step)`.
+    /// - `(usize, (u16, bool, bool, bool), TextStyle)` - Tuple `(ascii_table_idx, key_meta, style)`.
+    /// - `(&mut GlyphAtlas, &NativeSystemFont)` - Mutable glyph atlas and system font provider.
+    /// - `&mut Vec<(u32, f32, i16, u16, u16)>` - Destination per-line scratch buffer.
+    /// - `Option<&mut u32>` - Optional running maximum non-cluster glyph slot tracker.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Physical advance width contributed by this cluster.
+    fn push_non_ascii_cluster(
+        cluster_info: (&str, Option<f32>, bool),
+        metrics: (f32, f32, f32, f32),
+        style_meta: (usize, (u16, bool, bool, bool), TextStyle),
+        atlas_and_font: (&mut GlyphAtlas, &NativeSystemFont),
+        line_scratch: &mut Vec<(u32, f32, i16, u16, u16)>,
+        max_glyph_slot: Option<&mut u32>,
+    ) -> f32 {
+        let (cluster, shaped_adv_phys, is_rtl): (&str, Option<f32>, bool) = cluster_info;
+        let (phys_font_size, letter_sp, space_step, tab_step): (f32, f32, f32, f32) = metrics;
+        let (ascii_table_idx, key_meta, style): (usize, (u16, bool, bool, bool), TextStyle) =
+            style_meta;
+        let (size_tenths, bold, monospace, italic): (u16, bool, bool, bool) = key_meta;
+        let (glyph_atlas, font_provider): (&mut GlyphAtlas, &NativeSystemFont) = atlas_and_font;
+        if cluster == " " {
+            let adv: f32 = shaped_adv_phys.unwrap_or(space_step).max(1.0);
+            line_scratch.push((u32::MAX, adv, 0, 0, 0));
+            return adv;
+        }
+        if cluster == "\t" {
+            let adv: f32 = shaped_adv_phys.unwrap_or(tab_step).max(1.0);
+            line_scratch.push((u32::MAX, adv, 0, 0, 0));
+            return adv;
+        }
+        let Some(first_ch) = cluster.chars().next() else {
+            return 0.0;
+        };
+        let is_single_scalar: bool = cluster.len() == first_ch.len_utf8();
+        if is_single_scalar
+            && (is_zero_width_or_combining(first_ch) || Self::is_bidi_format_control(first_ch))
+        {
+            return 0.0;
+        }
+        let render_ch: char = if is_single_scalar && is_rtl {
+            bidi_mirror_char(first_ch)
+        } else {
+            first_ch
+        };
+        let slot: u32 = if is_single_scalar && render_ch.is_ascii() {
+            let ascii_slot: u32 = glyph_atlas.get_or_rasterize_ascii_slot_with(
+                ascii_table_idx,
+                render_ch as u8,
+                key_meta,
+                font_provider,
+            );
+            if let Some(max_slot_ref) = max_glyph_slot {
+                *max_slot_ref = (*max_slot_ref).max(ascii_slot);
+            }
+            ascii_slot
+        } else if is_single_scalar {
+            let key: GlyphKey = GlyphKey {
+                codepoint: render_ch,
+                size_tenths,
+                bold,
+                monospace,
+                italic,
+            };
+            let scalar_slot: u32 = glyph_atlas.get_or_rasterize_slot_with(key, font_provider);
+            if let Some(max_slot_ref) = max_glyph_slot {
+                *max_slot_ref = (*max_slot_ref).max(scalar_slot);
+            }
+            scalar_slot
+        } else {
+            glyph_atlas.get_or_rasterize_cluster_slot_with(
+                cluster,
+                phys_font_size,
+                style,
+                font_provider,
+            )
+        };
+        let glyph: &RasterizedGlyph = glyph_atlas.glyph_by_slot(slot);
+        if glyph.advance_px() <= 0.0 && glyph.get_width() == 0 {
+            return 0.0;
+        }
+        let adv_phys: f32 = match shaped_adv_phys {
+            Some(shaped) => shaped.max(1.0),
+            None => glyph.advance_px().max(1.0) + letter_sp,
+        };
+        line_scratch.push((
+            slot,
+            adv_phys,
+            glyph.get_bearing_x(),
+            glyph.get_width().min(u16::MAX as u32) as u16,
+            glyph.get_height().min(u16::MAX as u32) as u16,
+        ));
+        adv_phys
+    }
+
+    /// Resolves every extended grapheme cluster on a non-ASCII line into `line_scratch` (applying UAX #9 L2 visual ordering, L4 mirroring, and shaped advances when BiDi/complex) and returns total physical advance width.
     ///
     /// # Arguments
     ///
     /// - `&str` - Non-ASCII line text slice.
-    /// - `(f32, f32, f32, f32)` - Tuple `(phys_font_size, letter_sp, space_step, tab_step)`.
+    /// - `(f32, f32, f32, f32, f32)` - Tuple `(phys_font_size, scale, letter_sp, space_step, tab_step)`.
     /// - `(usize, (u16, bool, bool, bool), TextStyle)` - Tuple `(ascii_table_idx, key_meta, style)`.
     /// - `(&mut GlyphAtlas, &NativeSystemFont)` - Mutable glyph atlas and system font provider.
     /// - `&mut Vec<(u32, f32, i16, u16, u16)>` - Destination per-line scratch buffer.
@@ -5023,99 +5159,85 @@ impl SoftwareRenderer {
     /// - `f32` - Total horizontal physical pixel advance width of `line_str`.
     fn collect_non_ascii_line_clusters(
         line_str: &str,
-        metrics: (f32, f32, f32, f32),
+        metrics: (f32, f32, f32, f32, f32),
         style_meta: (usize, (u16, bool, bool, bool), TextStyle),
         atlas_and_font: (&mut GlyphAtlas, &NativeSystemFont),
         line_scratch: &mut Vec<(u32, f32, i16, u16, u16)>,
         mut max_glyph_slot: Option<&mut u32>,
     ) -> f32 {
-        let (phys_font_size, letter_sp, space_step, tab_step): (f32, f32, f32, f32) = metrics;
-        let (ascii_table_idx, key_meta, style): (usize, (u16, bool, bool, bool), TextStyle) =
-            style_meta;
-        let (size_tenths, bold, monospace, italic): (u16, bool, bool, bool) = key_meta;
+        let (phys_font_size, scale, letter_sp, space_step, tab_step): (f32, f32, f32, f32, f32) =
+            metrics;
+        let cluster_metrics: (f32, f32, f32, f32) =
+            (phys_font_size, letter_sp, space_step, tab_step);
+        let (_, _, style): (usize, (u16, bool, bool, bool), TextStyle) = style_meta;
         let (glyph_atlas, font_provider): (&mut GlyphAtlas, &NativeSystemFont) = atlas_and_font;
-        let mut line_w_phys: f32 = 0.0;
-        let mut byte_idx: usize = 0;
-        let total_len: usize = line_str.len();
-        while byte_idx < total_len {
-            let next_idx: usize = next_grapheme_boundary(line_str, byte_idx);
-            let cluster: &str = &line_str[byte_idx..next_idx];
-            byte_idx = next_idx;
-            if cluster == " " {
-                line_w_phys += space_step;
-                line_scratch.push((u32::MAX, space_step, 0, 0, 0));
-                continue;
-            }
-            if cluster == "\t" {
-                line_w_phys += tab_step;
-                line_scratch.push((u32::MAX, tab_step, 0, 0, 0));
-                continue;
-            }
-            if cluster.len() == 1 {
-                let ascii_b: u8 = cluster.as_bytes()[0];
-                let slot: u32 = glyph_atlas.get_or_rasterize_ascii_slot_with(
-                    ascii_table_idx,
-                    ascii_b,
-                    key_meta,
-                    font_provider,
+        if !text_has_bidi_or_complex(line_str) {
+            let mut line_w_phys: f32 = 0.0;
+            let mut byte_idx: usize = 0;
+            let total_len: usize = line_str.len();
+            while byte_idx < total_len {
+                let next_idx: usize = next_grapheme_boundary(line_str, byte_idx);
+                let cluster: &str = &line_str[byte_idx..next_idx];
+                byte_idx = next_idx;
+                line_w_phys += Self::push_non_ascii_cluster(
+                    (cluster, None, false),
+                    cluster_metrics,
+                    style_meta,
+                    (glyph_atlas, font_provider),
+                    line_scratch,
+                    max_glyph_slot.as_deref_mut(),
                 );
-                if let Some(max_slot_ref) = max_glyph_slot.as_deref_mut() {
-                    *max_slot_ref = (*max_slot_ref).max(slot);
-                }
-                let glyph: &RasterizedGlyph = glyph_atlas.glyph_by_slot(slot);
-                let adv_phys: f32 = glyph.advance_px().max(1.0) + letter_sp;
-                line_w_phys += adv_phys;
-                line_scratch.push((
-                    slot,
-                    adv_phys,
-                    glyph.get_bearing_x(),
-                    glyph.get_width().min(u16::MAX as u32) as u16,
-                    glyph.get_height().min(u16::MAX as u32) as u16,
-                ));
-                continue;
             }
-            let first_ch: char = match cluster.chars().next() {
-                Some(ch) => ch,
-                None => continue,
-            };
-            let is_single_scalar: bool = cluster.len() == first_ch.len_utf8();
-            if is_single_scalar && is_zero_width_or_combining(first_ch) {
-                continue;
-            }
-            let slot: u32 = if is_single_scalar {
-                let key: GlyphKey = GlyphKey {
-                    codepoint: first_ch,
-                    size_tenths,
-                    bold,
-                    monospace,
-                    italic,
-                };
-                let scalar_slot: u32 = glyph_atlas.get_or_rasterize_slot_with(key, font_provider);
-                if let Some(max_slot_ref) = max_glyph_slot.as_deref_mut() {
-                    *max_slot_ref = (*max_slot_ref).max(scalar_slot);
+            return line_w_phys;
+        }
+        let (_, _, visual_runs): (bool, Vec<u8>, Vec<BidiVisualRun>) =
+            compute_bidi_levels(line_str, None);
+        let mut line_w_phys: f32 = 0.0;
+        let mut rtl_bounds: Vec<(usize, usize)> = Vec::new();
+        for run in visual_runs.iter() {
+            let run_str: &str = &line_str[run.get_byte_start()..run.get_byte_end()];
+            let is_rtl: bool = run.get_is_rtl();
+            let shaped: ShapedGlyphRun = shape_native_line(run_str, style, is_rtl);
+            let shaped_advs: &[f32] = shaped.get_cluster_advances().as_slice();
+            if is_rtl {
+                rtl_bounds.clear();
+                let mut b_idx: usize = 0;
+                while b_idx < run_str.len() {
+                    let next_b: usize = next_grapheme_boundary(run_str, b_idx);
+                    rtl_bounds.push((b_idx, next_b));
+                    b_idx = next_b;
                 }
-                scalar_slot
+                for (idx, &(c_start, c_end)) in rtl_bounds.iter().enumerate().rev() {
+                    let adv_opt: Option<f32> =
+                        shaped_advs.get(idx).copied().map(|adv: f32| adv * scale);
+                    line_w_phys += Self::push_non_ascii_cluster(
+                        (&run_str[c_start..c_end], adv_opt, true),
+                        cluster_metrics,
+                        style_meta,
+                        (glyph_atlas, font_provider),
+                        line_scratch,
+                        max_glyph_slot.as_deref_mut(),
+                    );
+                }
             } else {
-                glyph_atlas.get_or_rasterize_cluster_slot_with(
-                    cluster,
-                    phys_font_size,
-                    style,
-                    font_provider,
-                )
-            };
-            let glyph: &RasterizedGlyph = glyph_atlas.glyph_by_slot(slot);
-            if glyph.advance_px() <= 0.0 && glyph.get_width() == 0 {
-                continue;
+                let mut b_idx: usize = 0;
+                let mut c_idx: usize = 0;
+                while b_idx < run_str.len() {
+                    let next_b: usize = next_grapheme_boundary(run_str, b_idx);
+                    let adv_opt: Option<f32> =
+                        shaped_advs.get(c_idx).copied().map(|adv: f32| adv * scale);
+                    line_w_phys += Self::push_non_ascii_cluster(
+                        (&run_str[b_idx..next_b], adv_opt, false),
+                        cluster_metrics,
+                        style_meta,
+                        (glyph_atlas, font_provider),
+                        line_scratch,
+                        max_glyph_slot.as_deref_mut(),
+                    );
+                    b_idx = next_b;
+                    c_idx += 1;
+                }
             }
-            let adv_phys: f32 = glyph.advance_px().max(1.0) + letter_sp;
-            line_w_phys += adv_phys;
-            line_scratch.push((
-                slot,
-                adv_phys,
-                glyph.get_bearing_x(),
-                glyph.get_width().min(u16::MAX as u32) as u16,
-                glyph.get_height().min(u16::MAX as u32) as u16,
-            ));
         }
         line_w_phys
     }
@@ -5187,7 +5309,7 @@ impl SoftwareRenderer {
                     let mut scratch: Vec<(u32, f32, i16, u16, u16)> = Vec::new();
                     Self::collect_non_ascii_line_clusters(
                         line_str,
-                        (phys_font_size, letter_sp, space_step, tab_step),
+                        (phys_font_size, scale, letter_sp, space_step, tab_step),
                         (ascii_table_idx, key_meta, style),
                         (glyph_atlas, font_provider),
                         &mut scratch,

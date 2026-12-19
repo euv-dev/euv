@@ -109,10 +109,12 @@ int32_t euv_ios_invoke_native_action(const char *kind, const char *arg1, const c
             EuvCanvasView *v = gEuvActiveCanvasView;
             if (v) {
                 if ([a1 isEqualToString:@"show"]) {
-                    if ([v isFirstResponder] && !v.keyboardVisible) {
-                        [v resignFirstResponder];
+                    if (!([v isFirstResponder] && v.keyboardVisible)) {
+                        if ([v isFirstResponder]) {
+                            [v resignFirstResponder];
+                        }
+                        [v becomeFirstResponder];
                     }
-                    [v becomeFirstResponder];
                 } else {
                     [v resignFirstResponder];
                 }

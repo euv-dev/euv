@@ -25,6 +25,9 @@ pub(crate) const PANIC_ABORT_VALUE: &str = "abort";
 /// Environment variable carrying compiler flags for Cargo invocations.
 pub(crate) const ENV_RUSTFLAGS: &str = "RUSTFLAGS";
 
+/// Environment variable forwarding the explicit build version into compiled Rust binaries.
+pub(crate) const ENV_WEB_BUILD_VERSION: &str = "EUV_BUILD_VERSION";
+
 /// Environment variable overriding Cargo target output directory.
 pub(crate) const ENV_CARGO_TARGET_DIR: &str = "CARGO_TARGET_DIR";
 

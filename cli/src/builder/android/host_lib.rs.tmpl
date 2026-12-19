@@ -77,7 +77,9 @@ pub struct JniNativeInterface {
     get_byte_array_region: unsafe extern "C" fn(JniEnv, JByteArray, i32, i32, *mut i8),
     _pad6: [*const c_void; 10],
     set_int_array_region: unsafe extern "C" fn(JniEnv, JIntArray, i32, i32, *const i32),
-    _pad7a: [*const c_void; 16],
+    _pad7a: [*const c_void; 7],
+    get_java_vm: unsafe extern "C" fn(JniEnv, *mut *mut c_void) -> i32,
+    _pad7a2: [*const c_void; 8],
     exception_check: unsafe extern "C" fn(JniEnv) -> u8,
     _pad7b: *const c_void,
     get_direct_buffer_address: unsafe extern "C" fn(JniEnv, JObject) -> *mut c_void,
@@ -109,21 +111,28 @@ static GLYPH_METHOD: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 static CLUSTER_METHOD: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 static WAKE_METHOD: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 static HTTP_DOWNLOAD_METHOD: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
+static HTTP_DOWNLOAD_RESULT_METHOD: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 static HTTP_TMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
 fn guard_jni<R, F: FnOnce() -> R>(default: R, f: F) -> R {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or(default)
 }
 
-fn android_call_http_download(url: &str, dest_path: &str) -> bool {
+fn android_call_http_download(url: &str, dest_path: &str) -> Result<Vec<u8>, String> {
     let cls_ptr: JClass = BRIDGE_CLASS_REF.load(Ordering::Acquire);
-    let mid_ptr: JMethodId = HTTP_DOWNLOAD_METHOD.load(Ordering::Acquire);
+    let result_mid: JMethodId = HTTP_DOWNLOAD_RESULT_METHOD.load(Ordering::Acquire);
+    let legacy_mid: JMethodId = HTTP_DOWNLOAD_METHOD.load(Ordering::Acquire);
     let vm_raw: *mut c_void = JAVA_VM_REF.load(Ordering::Acquire);
-    if cls_ptr.is_null() || mid_ptr.is_null() || vm_raw.is_null() {
-        return false;
+    if cls_ptr.is_null() || vm_raw.is_null() || (result_mid.is_null() && legacy_mid.is_null()) {
+        return Err(format!(
+            "Android JNI HTTP bridge unavailable (cls={}, vm={}, mid={})",
+            !cls_ptr.is_null(),
+            !vm_raw.is_null(),
+            !result_mid.is_null() || !legacy_mid.is_null(),
+        ));
     }
     let (Ok(c_url), Ok(c_dest)) = (CString::new(url), CString::new(dest_path)) else {
-        return false;
+        return Err("invalid NUL byte in URL or destination path".to_string());
     };
     let vm: *mut *const JniInvokeInterface = vm_raw.cast();
     unsafe {
@@ -138,12 +147,12 @@ fn android_call_http_download(url: &str, dest_path: &str) -> bool {
             if (invoke.attach_current_thread)(vm, &mut a_env, std::ptr::null_mut()) != JNI_OK
                 || a_env.is_null()
             {
-                return false;
+                return Err("Android JNI AttachCurrentThread failed for HTTPS download".to_string());
             }
             attached = true;
             a_env
         } else {
-            return false;
+            return Err(format!("Android JNI GetEnv failed with status {status}"));
         };
         let table: &JniNativeInterface = &*(*env);
         let j_url: JObject = (table.new_string_utf)(env, c_url.as_ptr());
@@ -152,13 +161,67 @@ fn android_call_http_download(url: &str, dest_path: &str) -> bool {
         } else {
             std::ptr::null_mut()
         };
-        let mut ok: bool = false;
-        if !jni_clear_pending_exception(env) && !j_url.is_null() && !j_dest.is_null() {
+        let outcome: Result<Vec<u8>, String> = if jni_clear_pending_exception(env)
+            || j_url.is_null()
+            || j_dest.is_null()
+        {
+            Err("Android JNI failed to allocate UTF-8 strings for HTTPS request".to_string())
+        } else {
             let args: [JValue; 2] = [JValue { l: j_url }, JValue { l: j_dest }];
-            let ret: u8 = (table.call_static_boolean_method_a)(env, cls_ptr, mid_ptr, args.as_ptr());
-            let threw: bool = jni_clear_pending_exception(env);
-            ok = !threw && ret != 0;
-        }
+            if !result_mid.is_null() {
+                let arr_obj: JObject =
+                    (table.call_static_object_method_a)(env, cls_ptr, result_mid, args.as_ptr());
+                if jni_clear_pending_exception(env) {
+                    if !arr_obj.is_null() {
+                        (table.delete_local_ref)(env, arr_obj);
+                    }
+                    Err(format!("Android JNI httpDownloadResult threw exception for {url}"))
+                } else if arr_obj.is_null() {
+                    Err(format!("Android httpDownloadResult returned null for {url}"))
+                } else {
+                    let arr_len: i32 = (table.get_array_length)(env, arr_obj);
+                    let mut raw_buf: Vec<u8> = if arr_len > 0 {
+                        let mut tmp: Vec<u8> = vec![0u8; arr_len as usize];
+                        (table.get_byte_array_region)(
+                            env,
+                            arr_obj,
+                            0,
+                            arr_len,
+                            tmp.as_mut_ptr().cast::<i8>(),
+                        );
+                        tmp
+                    } else {
+                        Vec::new()
+                    };
+                    let threw_copy: bool = jni_clear_pending_exception(env);
+                    (table.delete_local_ref)(env, arr_obj);
+                    if threw_copy {
+                        Err(format!("Android JNI GetByteArrayRegion failed for {url}"))
+                    } else if raw_buf.is_empty() {
+                        Err(format!("Android httpDownloadResult returned empty response for {url}"))
+                    } else if raw_buf[0] == 0 {
+                        raw_buf.remove(0);
+                        Ok(raw_buf)
+                    } else {
+                        let detail: String = String::from_utf8_lossy(&raw_buf[1..]).into_owned();
+                        if detail.is_empty() {
+                            Err(format!("Android HTTPS download failed for {url}"))
+                        } else {
+                            Err(detail)
+                        }
+                    }
+                }
+            } else {
+                let ret: u8 =
+                    (table.call_static_boolean_method_a)(env, cls_ptr, legacy_mid, args.as_ptr());
+                let threw: bool = jni_clear_pending_exception(env);
+                if !threw && ret != 0 {
+                    Ok(Vec::new())
+                } else {
+                    Err(format!("Android HTTPS download failed for {url}"))
+                }
+            }
+        };
         if !j_url.is_null() {
             (table.delete_local_ref)(env, j_url);
         }
@@ -168,7 +231,7 @@ fn android_call_http_download(url: &str, dest_path: &str) -> bool {
         if attached {
             let _: i32 = (invoke.detach_current_thread)(vm);
         }
-        ok
+        outcome
     }
 }
 
@@ -180,6 +243,36 @@ fn android_http_download_handler(
 ) -> Result<Vec<u8>, String> {
     if cancel.load(Ordering::Acquire) {
         return Err("download cancelled".to_string());
+    }
+    let has_result_bridge: bool = !HTTP_DOWNLOAD_RESULT_METHOD.load(Ordering::Acquire).is_null();
+    if dest_path.is_none() && has_result_bridge {
+        let url_owned: String = url.to_string();
+        let done_flag: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+        let res_slot: Arc<Mutex<Option<Result<Vec<u8>, String>>>> = Arc::new(Mutex::new(None));
+        let d_clone: Arc<AtomicBool> = Arc::clone(&done_flag);
+        let r_clone: Arc<Mutex<Option<Result<Vec<u8>, String>>>> = Arc::clone(&res_slot);
+        std::thread::spawn(move || {
+            let res: Result<Vec<u8>, String> = android_call_http_download(&url_owned, "");
+            if let Ok(mut guard) = r_clone.lock() {
+                *guard = Some(res);
+            }
+            d_clone.store(true, Ordering::Release);
+        });
+        while !done_flag.load(Ordering::Acquire) {
+            if cancel.load(Ordering::Acquire) {
+                return Err("download cancelled".to_string());
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        if cancel.load(Ordering::Acquire) {
+            return Err("download cancelled".to_string());
+        }
+        let outcome: Result<Vec<u8>, String> = res_slot
+            .lock()
+            .ok()
+            .and_then(|mut g| g.take())
+            .unwrap_or_else(|| Err(format!("Android HTTPS download worker exited without result for {url}")));
+        return outcome;
     }
     let (out_path, is_temp): (PathBuf, bool) = match dest_path {
         Some(p) => (p.to_path_buf(), false),
@@ -193,12 +286,14 @@ fn android_http_download_handler(
     let url_owned: String = url.to_string();
     let part_str: String = part_path.to_string_lossy().into_owned();
     let done_flag: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
-    let ok_flag: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+    let res_slot: Arc<Mutex<Option<Result<Vec<u8>, String>>>> = Arc::new(Mutex::new(None));
     let d_clone: Arc<AtomicBool> = Arc::clone(&done_flag);
-    let o_clone: Arc<AtomicBool> = Arc::clone(&ok_flag);
+    let r_clone: Arc<Mutex<Option<Result<Vec<u8>, String>>>> = Arc::clone(&res_slot);
     std::thread::spawn(move || {
-        let ok: bool = android_call_http_download(&url_owned, &part_str);
-        o_clone.store(ok, Ordering::Release);
+        let res: Result<Vec<u8>, String> = android_call_http_download(&url_owned, &part_str);
+        if let Ok(mut guard) = r_clone.lock() {
+            *guard = Some(res);
+        }
         d_clone.store(true, Ordering::Release);
     });
     let mut last_len: u64 = 0;
@@ -217,9 +312,14 @@ fn android_http_download_handler(
         let _ = std::fs::remove_file(&part_path);
         return Err("download cancelled".to_string());
     }
-    if !ok_flag.load(Ordering::Acquire) {
+    let outcome: Result<Vec<u8>, String> = res_slot
+        .lock()
+        .ok()
+        .and_then(|mut g| g.take())
+        .unwrap_or_else(|| Err(format!("Android HTTPS download worker exited without result for {url}")));
+    if let Err(err) = outcome {
         let _ = std::fs::remove_file(&part_path);
-        return Err(format!("Android HTTPS download failed for {url}"));
+        return Err(err);
     }
     if is_temp {
         let bytes: Vec<u8> = std::fs::read(&part_path).map_err(|e| e.to_string())?;
@@ -3886,6 +3986,13 @@ fn native_create_inner(
         let _init_guard = BRIDGE_INIT_LOCK.lock().ok();
         unsafe {
             let table: &JniNativeInterface = &*(*env);
+            if JAVA_VM_REF.load(Ordering::Acquire).is_null() {
+                let mut vm_ptr: *mut c_void = std::ptr::null_mut();
+                if (table.get_java_vm)(env, &mut vm_ptr) == JNI_OK && !vm_ptr.is_null() {
+                    JAVA_VM_REF.store(vm_ptr, Ordering::Release);
+                }
+                let _: bool = jni_clear_pending_exception(env);
+            }
             if BRIDGE_CLASS_REF.load(Ordering::Acquire).is_null() {
                 let global_cls: JClass = (table.new_global_ref)(env, cls);
                 let _: bool = jni_clear_pending_exception(env);
@@ -3917,6 +4024,13 @@ fn native_create_inner(
                     c"()Z".as_ptr(),
                 );
                 let _: bool = jni_clear_pending_exception(env);
+                let http_result_mid: JMethodId = (table.get_static_method_id)(
+                    env,
+                    global_cls,
+                    c"httpDownloadResult".as_ptr(),
+                    c"(Ljava/lang/String;Ljava/lang/String;)[B".as_ptr(),
+                );
+                let _: bool = jni_clear_pending_exception(env);
                 let http_mid: JMethodId = (table.get_static_method_id)(
                     env,
                     global_cls,
@@ -3942,8 +4056,13 @@ fn native_create_inner(
                         WAKE_METHOD.store(wake_mid, Ordering::Release);
                         Context::register_frame_wakeup(android_request_frame_wakeup);
                     }
+                    if !http_result_mid.is_null() {
+                        HTTP_DOWNLOAD_RESULT_METHOD.store(http_result_mid, Ordering::Release);
+                    }
                     if !http_mid.is_null() {
                         HTTP_DOWNLOAD_METHOD.store(http_mid, Ordering::Release);
+                    }
+                    if !http_result_mid.is_null() || !http_mid.is_null() {
                         ReleaseUpdateController::register_http_handler(Some(Arc::new(
                             android_http_download_handler,
                         )));

@@ -71,6 +71,8 @@ pub(crate) const HTTP_CORS_HEADERS: &str =
     "\r\nCache-Control: no-cache\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: ";
 pub(crate) const HTTP_COOP_COEP_HEADERS: &str =
     "\r\nCross-Origin-Opener-Policy: same-origin\r\nCross-Origin-Embedder-Policy: require-corp";
+/// Permissive browser `Permissions-Policy` header emitted by the local dev server.
+pub(crate) const HTTP_PERMISSIONS_POLICY_HEADER: &str = "\r\nPermissions-Policy: camera=*, microphone=*, geolocation=*, clipboard-read=*, clipboard-write=*, fullscreen=*, display-capture=*, accelerometer=*, gyroscope=*, magnetometer=*, usb=*, serial=*, hid=*, midi=*, bluetooth=*";
 pub(crate) const HTTP_EMBEDDED_CORS_BLOCK: &str = "Access-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, HEAD, OPTIONS\r\nAccess-Control-Allow-Headers: Range, Last-Event-ID, If-None-Match, Authorization\r\nAccess-Control-Expose-Headers: ETag, Content-Range, Accept-Ranges\r\n";
 pub(crate) const HTTP_CONN_CLOSE_SEP: &str = "\r\nConnection: close\r\n\r\n";
 pub(crate) const HTTP_HDR_IF_NONE_MATCH: &str = "if-none-match";

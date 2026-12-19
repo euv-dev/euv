@@ -338,6 +338,7 @@ fn scan_code_line_ranges_stateful<CallbackFn>(
             let quote: u8 = ch;
             let start: usize = item_index;
             let mut end_scan: usize = item_index + 1;
+            let mut found_closing_quote: bool = false;
             while end_scan < len {
                 if bytes[end_scan] == CODE_BYTE_BACKSLASH && end_scan + 1 < len {
                     let esc_len: usize = line[end_scan + 1..]
@@ -350,6 +351,7 @@ fn scan_code_line_ranges_stateful<CallbackFn>(
                 }
                 if bytes[end_scan] == quote {
                     end_scan += 1;
+                    found_closing_quote = true;
                     break;
                 }
                 let step: usize = line[end_scan..]
@@ -375,7 +377,14 @@ fn scan_code_line_ranges_stateful<CallbackFn>(
             if kind == CodeTokenKind::String {
                 let mut seg_start: usize = start;
                 let mut scan_i: usize = start + 1;
-                let body_end: usize = end_scan.saturating_sub(1).max(start + 1);
+                let body_end: usize = if found_closing_quote
+                    && end_scan > start + 1
+                    && bytes[end_scan - 1] == quote
+                {
+                    end_scan - 1
+                } else {
+                    end_scan
+                };
                 while scan_i < body_end {
                     if bytes[scan_i] == CODE_BYTE_BACKSLASH && scan_i + 1 < body_end {
                         if scan_i > seg_start {
@@ -845,6 +854,10 @@ pub(crate) fn build_code_split_nodes_in_tree(
             let mut sp_style: Style = base_span_style;
             sp_style.get_mut_text().set_color(plain_fg);
             span_nodes.push(tree.create_node(NodeKind::Text(" ".to_string()), sp_style));
+        } else if trimmed_line.len() > 2_048 {
+            let mut sp_style: Style = base_span_style;
+            sp_style.get_mut_text().set_color(plain_fg);
+            span_nodes.push(tree.create_node(NodeKind::Text(trimmed_line.to_string()), sp_style));
         } else {
             let mut pending: Option<(usize, usize, Color, FontWeight, bool)> = None;
             scan_code_line_ranges_stateful(
@@ -966,7 +979,7 @@ pub(crate) fn mount_code_split_body_in_tree(
         .set_flex_shrink(1.0)
         .set_min_width(Length::Number(0.0))
         .set_align_items(AlignItems::Start)
-        .set_padding(Edges::new(CODE_BODY_PAD_Y, 0.0, CODE_BODY_PAD_Y + 4.0, 0.0));
+        .set_padding(Edges::new(CODE_BODY_PAD_Y, 0.0, CODE_BODY_PAD_Y, 0.0));
     if fill_height {
         code_h_st
             .get_mut_layout()
@@ -5080,24 +5093,27 @@ where
             });
             let _: Effect = EuvOverlayStack::bind_signal(fs_open, overlay_name, Z_INDEX_FULLSCREEN);
             let vp_sig: Signal<Size> = ctx_build.get_viewport_size();
+            let vp_first_run: Cell<bool> = Cell::new(true);
             let _: Effect = Effect::new(move || {
                 let box_size: Size = vp_sig.get();
-                if !fs_open.get() {
+                let is_open: bool = fs_open.get();
+                if vp_first_run.replace(false) || !is_open {
                     return;
                 }
-                let vw: f32 = box_size.get_width().max(1.0);
-                let vh: f32 = box_size.get_height().max(1.0);
+                let next_w: Length = Length::Number(box_size.get_width().max(1.0));
+                let next_h: Length = Length::Number(box_size.get_height().max(1.0));
                 handle_vp.with_write(
                     |tree_ref: &mut SceneTree| {
                         if let Some(node_entry) = tree_ref.get_node_mut(fs_portal) {
-                            let _: &mut LayoutStyle = node_entry
-                                .get_mut_style()
-                                .get_mut_layout()
-                                .set_width(Length::Number(vw))
-                                .set_height(Length::Number(vh));
-                            let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                            tree_ref.mark_dirty(fs_portal, dirty_l | DIRTY_PAINT);
-                            Context::notify_frame_needed();
+                            let layout: &mut LayoutStyle =
+                                node_entry.get_mut_style().get_mut_layout();
+                            if layout.get_width() != next_w || layout.get_height() != next_h {
+                                let _: &mut LayoutStyle =
+                                    layout.set_width(next_w).set_height(next_h);
+                                let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                                tree_ref.mark_dirty(fs_portal, dirty_l | DIRTY_PAINT);
+                                Context::notify_frame_needed();
+                            }
                         }
                     },
                     (),

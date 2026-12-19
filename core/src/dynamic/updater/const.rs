@@ -13,6 +13,12 @@ pub const RELEASE_DYNAMIC_WASM_SUFFIX: &str = "-dynamic.wasm";
 /// Suffix identifying a WebAssembly release tarball.
 pub(crate) const RELEASE_WEB_WASM_TAR_SUFFIX: &str = "-web-wasm.tar.gz";
 
+/// GitHub REST API query path returning published releases with attached assets.
+pub(crate) const RELEASE_GITHUB_RELEASES_QUERY: &str = "releases?per_page=20";
+
+/// Fallback semantic version string formatted when a packed version code is zero.
+pub(crate) const RELEASE_ZERO_VERSION: &str = "0.0.0";
+
 /// File extension identifying raw WebAssembly binaries.
 pub(crate) const RELEASE_WASM_EXT: &str = ".wasm";
 
@@ -63,6 +69,9 @@ pub(crate) const GH_KEY_HTML_URL: &str = "html_url";
 
 /// JSON field name for a GitHub release publication timestamp.
 pub(crate) const GH_KEY_PUBLISHED_AT: &str = "published_at";
+
+/// JSON field name for a GitHub release draft flag.
+pub(crate) const GH_KEY_DRAFT: &str = "draft";
 
 /// JSON field name for a GitHub release prerelease flag.
 pub(crate) const GH_KEY_PRERELEASE: &str = "prerelease";
@@ -198,6 +207,9 @@ pub(crate) const UPDATER_ERR_INSTALL_FAILED: &str =
 
 /// Error message returned when GitHub release JSON is missing `tag_name`.
 pub(crate) const UPDATER_ERR_MISSING_TAG: &str = "release metadata missing tag_name";
+
+/// Error message returned when GitHub releases JSON is neither an array nor an object.
+pub(crate) const UPDATER_ERR_INVALID_RELEASES: &str = "expected GitHub release object or array";
 
 /// Error message returned when a tarball payload contains no `.wasm` entry.
 pub(crate) const UPDATER_ERR_NO_WASM_IN_TAR: &str = "release archive contains no .wasm binary";

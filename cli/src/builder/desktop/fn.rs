@@ -51,6 +51,36 @@ pub(crate) fn stage_desktop_artifacts(
             let icon_dest: PathBuf = out_dir.join(DESKTOP_ICON_WINDOWS);
             write_icon_ico(&icon_dest, custom_icon)?;
             staged_files.push(icon_dest.clone());
+            let mut manifests_written: Vec<PathBuf> = Vec::new();
+            for bin_path in binary_paths.iter() {
+                if let Some(name) = bin_path.file_name().and_then(OsStr::to_str)
+                    && name
+                        .to_ascii_lowercase()
+                        .ends_with(DESKTOP_EXE_SUFFIX_WINDOWS)
+                {
+                    let stem: &str = name
+                        .strip_suffix(DESKTOP_EXE_SUFFIX_WINDOWS)
+                        .or_else(|| name.strip_suffix(".EXE"))
+                        .unwrap_or(name);
+                    let manifest_spec: DesktopInstallerSpec = DesktopInstallerSpec {
+                        app_name: default_display_app_name(stem),
+                        bundle_id: format!(
+                            "{DESKTOP_DEFAULT_BUNDLE_PREFIX}{}",
+                            sanitize_deb_package_name(stem)
+                        ),
+                        bin_name: stem.to_string(),
+                        version: WINDOWS_DEFAULT_ASSEMBLY_VERSION.to_string(),
+                        arch_label: DESKTOP_ARCH_X86_64.to_string(),
+                        deb_arch: DESKTOP_DEB_ARCH_AMD64.to_string(),
+                        include_cli: false,
+                    };
+                    let manifest_path: PathBuf =
+                        out_dir.join(format!("{name}{WINDOWS_MANIFEST_SUFFIX}"));
+                    fs::write(&manifest_path, render_windows_app_manifest(&manifest_spec))?;
+                    manifests_written.push(manifest_path);
+                }
+            }
+            staged_files.extend(manifests_written);
             Some(icon_dest)
         }
         DesktopTargetKind::Linux => {
@@ -108,7 +138,10 @@ pub(crate) fn build_desktop_client(config: &DesktopBuildConfig) -> io::Result<De
         app_cargo_args.push(config.get_features().join(","));
     }
     let mut app_build_cmd: Command = Command::new(DESKTOP_BIN_CARGO);
-    let _: &mut Command = app_build_cmd.current_dir(repo_root).args(&app_cargo_args);
+    let _: &mut Command = app_build_cmd
+        .current_dir(repo_root)
+        .args(&app_cargo_args)
+        .env(ENV_DESKTOP_BUILD_VERSION, &version);
     run_desktop_command(&mut app_build_cmd)?;
     if bundle_cli {
         let mut cli_cargo_args: Vec<String> = vec![DESKTOP_ARG_BUILD.to_string()];
@@ -122,7 +155,10 @@ pub(crate) fn build_desktop_client(config: &DesktopBuildConfig) -> io::Result<De
         cli_cargo_args.push(DESKTOP_ARG_PACKAGE.to_string());
         cli_cargo_args.push(DESKTOP_CLI_PACKAGE.to_string());
         let mut cli_build_cmd: Command = Command::new(DESKTOP_BIN_CARGO);
-        let _: &mut Command = cli_build_cmd.current_dir(repo_root).args(&cli_cargo_args);
+        let _: &mut Command = cli_build_cmd
+            .current_dir(repo_root)
+            .args(&cli_cargo_args)
+            .env(ENV_DESKTOP_BUILD_VERSION, &version);
         run_desktop_command(&mut cli_build_cmd)?;
     }
     let profile_dir: &str = if config.get_release() {
@@ -330,12 +366,85 @@ pub(crate) fn resolve_desktop_installer_filename(
 #[must_use]
 pub(crate) fn render_macos_info_plist(spec: &DesktopInstallerSpec) -> String {
     MACOS_INFO_PLIST_TEMPLATE
-        .replace("{{APP_NAME}}", &xml_escape_attr(spec.get_app_name()))
-        .replace("{{BIN_NAME}}", &xml_escape_attr(spec.get_bin_name()))
-        .replace("{{ICON_FILE}}", DESKTOP_ICON_MACOS)
-        .replace("{{BUNDLE_ID}}", &xml_escape_attr(spec.get_bundle_id()))
-        .replace("{{VERSION}}", &xml_escape_attr(spec.get_version()))
-        .replace("{{MIN_OS}}", MACOS_MIN_SYSTEM_VERSION)
+        .replace(
+            DESKTOP_PLACEHOLDER_APP_NAME,
+            &xml_escape_attr(spec.get_app_name()),
+        )
+        .replace(
+            DESKTOP_PLACEHOLDER_BIN_NAME,
+            &xml_escape_attr(spec.get_bin_name()),
+        )
+        .replace(DESKTOP_PLACEHOLDER_ICON_FILE, DESKTOP_ICON_MACOS)
+        .replace(
+            DESKTOP_PLACEHOLDER_BUNDLE_ID,
+            &xml_escape_attr(spec.get_bundle_id()),
+        )
+        .replace(
+            DESKTOP_PLACEHOLDER_VERSION,
+            &xml_escape_attr(spec.get_version()),
+        )
+        .replace(DESKTOP_PLACEHOLDER_MIN_OS, MACOS_MIN_SYSTEM_VERSION)
+}
+
+/// Returns the safe ad-hoc-compatible non-sandboxed macOS entitlements XML property list.
+///
+/// # Returns
+///
+/// - `String` - Complete Apple XML entitlements property list string.
+#[cfg(any(test, target_os = "macos"))]
+#[must_use]
+pub(crate) fn render_macos_entitlements_plist() -> String {
+    MACOS_ENTITLEMENTS_PLIST_TEMPLATE.to_string()
+}
+
+/// Formats a SemVer string into a 4-part numeric Windows assembly version (`major.minor.patch.0`).
+///
+/// # Arguments
+///
+/// - `&str` - Semantic version string (for example `"0.73.31"` or `"1.2.3-rc.1"`).
+///
+/// # Returns
+///
+/// - `String` - Four-component numeric Windows assembly version string.
+#[must_use]
+fn normalize_windows_assembly_version(version: &str) -> String {
+    let core_ver: &str = version.split(['-', '+']).next().unwrap_or("");
+    let mut parts: Vec<u16> = core_ver
+        .split('.')
+        .filter_map(|seg: &str| seg.trim().parse::<u16>().ok())
+        .take(4)
+        .collect();
+    if parts.is_empty() {
+        return WINDOWS_DEFAULT_ASSEMBLY_VERSION.to_string();
+    }
+    while parts.len() < 4 {
+        parts.push(0);
+    }
+    format!("{}.{}.{}.{}", parts[0], parts[1], parts[2], parts[3])
+}
+
+/// Renders a side-by-side Windows `<bin>.exe.manifest` declaring `asInvoker`, Win10/11 compatibility, PerMonitorV2 DPI, long paths, and UTF-8 code page.
+///
+/// # Arguments
+///
+/// - `&DesktopInstallerSpec` - Resolved desktop installer metadata.
+///
+/// # Returns
+///
+/// - `String` - Complete Windows side-by-side XML application manifest.
+#[must_use]
+pub(crate) fn render_windows_app_manifest(spec: &DesktopInstallerSpec) -> String {
+    let assembly_ver: String = normalize_windows_assembly_version(spec.get_version());
+    WINDOWS_APP_MANIFEST_TEMPLATE
+        .replace(DESKTOP_PLACEHOLDER_ASSEMBLY_VER, &assembly_ver)
+        .replace(
+            DESKTOP_PLACEHOLDER_BUNDLE_ID,
+            &xml_escape_attr(spec.get_bundle_id()),
+        )
+        .replace(
+            DESKTOP_PLACEHOLDER_APP_NAME,
+            &xml_escape_attr(spec.get_app_name()),
+        )
 }
 
 /// Stages a complete macOS `<AppName>.app` bundle directory containing `Info.plist`, executables, and `euv.icns`.
@@ -406,7 +515,9 @@ pub(crate) fn render_linux_desktop_entry(spec: &DesktopInstallerSpec) -> String 
             "Exec=/usr/bin/{bin}\n",
             "Icon={icon}\n",
             "Terminal=false\n",
-            "Categories=Development;Utility;\n"
+            "Categories=Development;Utility;\n",
+            "MimeType=x-scheme-handler/euv;\n",
+            "StartupWMClass={bin}\n"
         ),
         app = spec.get_app_name(),
         bin = spec.get_bin_name(),
@@ -597,10 +708,19 @@ pub(crate) fn render_windows_inno_script(
     };
     let mut files_section: String = String::new();
     for bin_path in binaries.iter() {
+        let clean_bin: String = strip_windows_verbatim_prefix(bin_path);
         files_section.push_str(&format!(
             "Source: \"{}\"; DestDir: \"{{app}}\"; Flags: ignoreversion\n",
-            strip_windows_verbatim_prefix(bin_path)
+            clean_bin
         ));
+        if clean_bin
+            .to_ascii_lowercase()
+            .ends_with(DESKTOP_EXE_SUFFIX_WINDOWS)
+        {
+            files_section.push_str(&format!(
+                "Source: \"{clean_bin}{WINDOWS_MANIFEST_SUFFIX}\"; DestDir: \"{{app}}\"; Flags: ignoreversion\n"
+            ));
+        }
     }
     let clean_icon: String = strip_windows_verbatim_prefix(icon_ico);
     let clean_out_dir: String = strip_windows_verbatim_prefix(out_dir);
@@ -674,10 +794,16 @@ pub(crate) fn render_windows_nsis_script(
 ) -> String {
     let mut file_lines: String = String::new();
     for bin_path in binaries.iter() {
-        file_lines.push_str(&format!(
-            "  File \"{}\"\n",
-            strip_windows_verbatim_prefix(bin_path)
-        ));
+        let clean_bin: String = strip_windows_verbatim_prefix(bin_path);
+        file_lines.push_str(&format!("  File \"{}\"\n", clean_bin));
+        if clean_bin
+            .to_ascii_lowercase()
+            .ends_with(DESKTOP_EXE_SUFFIX_WINDOWS)
+        {
+            file_lines.push_str(&format!(
+                "  File \"{clean_bin}{WINDOWS_MANIFEST_SUFFIX}\"\n"
+            ));
+        }
     }
     let clean_icon: String = strip_windows_verbatim_prefix(icon_ico);
     let clean_dest: String = strip_windows_verbatim_prefix(dest_exe);
@@ -1147,7 +1273,6 @@ fn sanitize_deb_package_name(raw: &str) -> String {
 /// # Returns
 ///
 /// - `String` - XML-escaped text.
-#[cfg(any(test, target_os = "macos"))]
 fn xml_escape_attr(raw: &str) -> String {
     raw.replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -1210,12 +1335,17 @@ fn build_macos_dmg_installer(
         }
         fs::create_dir_all(&stage_dir)?;
         let app_bundle: PathBuf = stage_macos_app_bundle(spec, binaries, icon_icns, &stage_dir)?;
+        let entitlements_path: PathBuf = stage_dir.join(MACOS_ENTITLEMENTS_FILE);
+        fs::write(&entitlements_path, render_macos_entitlements_plist())?;
         let _: io::Result<ExitStatus> = Command::new("codesign")
-            .args(["--force", "--deep", "--sign", "-"])
+            .args(["--force", "--deep", "--entitlements"])
+            .arg(&entitlements_path)
+            .args(["--sign", "-"])
             .arg(&app_bundle)
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status();
+        let _: io::Result<()> = fs::remove_file(&entitlements_path);
         symlink(Path::new("/Applications"), stage_dir.join("Applications"))?;
         if dest_dmg.exists() {
             fs::remove_file(dest_dmg)?;
@@ -1293,6 +1423,18 @@ fn build_windows_setup_installer(
                 PathBuf::from(strip_windows_verbatim_prefix(&resolved))
             })
             .collect();
+        let manifest_xml: String = render_windows_app_manifest(spec);
+        for abs_bin in abs_bins.iter() {
+            let bin_str: String = abs_bin.to_string_lossy().into_owned();
+            if bin_str
+                .to_ascii_lowercase()
+                .ends_with(DESKTOP_EXE_SUFFIX_WINDOWS)
+            {
+                let manifest_file: PathBuf =
+                    PathBuf::from(format!("{bin_str}{WINDOWS_MANIFEST_SUFFIX}"));
+                fs::write(&manifest_file, &manifest_xml)?;
+            }
+        }
         let out_stem: String = dest_exe
             .file_stem()
             .and_then(OsStr::to_str)

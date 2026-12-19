@@ -1228,3 +1228,229 @@ fn android_signing_base64_decoder_and_env_parser_support_persistent_release_keys
 
     let _: io::Result<()> = fs::remove_dir_all(&temp_root);
 }
+
+#[test]
+fn android_bridge_http_download_persistence_and_permissions_superset() {
+    let root: PathBuf = create_temp_workspace("android-perms-bridge", "0.73.31");
+    assert_eq!(ENV_EUV_BUILD_VERSION, "EUV_BUILD_VERSION");
+    assert_eq!(ENV_APPLE_BUILD_VERSION, "EUV_BUILD_VERSION");
+    assert_eq!(ENV_DESKTOP_BUILD_VERSION, "EUV_BUILD_VERSION");
+    assert_eq!(ENV_WEB_BUILD_VERSION, "EUV_BUILD_VERSION");
+    let mut cfg_no_backup: AndroidBuildConfig = AndroidBuildConfig::default();
+    let _: &mut AndroidBuildConfig = cfg_no_backup
+        .set_workspace_root(root.clone())
+        .set_retain_data_on_uninstall(false)
+        .set_shell_only(true);
+    let report_no_backup: AndroidBuildReport = build_android_apk(&cfg_no_backup, None).unwrap();
+    let staging: &Path = report_no_backup.get_build_dir();
+    let nsc_xml: String =
+        fs::read_to_string(staging.join("res/xml/network_security_config.xml")).unwrap();
+    assert!(nsc_xml.contains("cleartextTrafficPermitted=\"true\""));
+    assert!(nsc_xml.contains("<certificates src=\"system\" />"));
+    assert!(nsc_xml.contains("<certificates src=\"user\" />"));
+    let manifest: String = fs::read_to_string(staging.join("AndroidManifest.xml")).unwrap();
+    assert!(manifest.contains("android:usesCleartextTraffic=\"true\""));
+    assert!(manifest.contains("android:networkSecurityConfig=\"@xml/network_security_config\""));
+    assert!(manifest.contains("android:requestLegacyExternalStorage=\"true\""));
+    assert!(manifest.contains("android:preserveLegacyExternalStorage=\"true\""));
+    assert!(!manifest.contains("FileProvider"));
+    for perm in [
+        "android.permission.INTERNET",
+        "android.permission.ACCESS_NETWORK_STATE",
+        "android.permission.ACCESS_WIFI_STATE",
+        "android.permission.CHANGE_WIFI_STATE",
+        "android.permission.CAMERA",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.MODIFY_AUDIO_SETTINGS",
+        "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.READ_MEDIA_IMAGES",
+        "android.permission.READ_MEDIA_VIDEO",
+        "android.permission.READ_MEDIA_AUDIO",
+        "android.permission.MANAGE_EXTERNAL_STORAGE",
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.REQUEST_INSTALL_PACKAGES",
+        "android.permission.BLUETOOTH_CONNECT",
+        "android.permission.BLUETOOTH_SCAN",
+        "android.permission.NFC",
+        "android.permission.USE_BIOMETRIC",
+        "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
+        "android.permission.WAKE_LOCK",
+    ] {
+        assert!(manifest.contains(perm), "missing Android permission {perm}");
+    }
+    for feat in [
+        "android.hardware.camera",
+        "android.hardware.microphone",
+        "android.hardware.location.gps",
+        "android.hardware.bluetooth",
+        "android.hardware.nfc",
+    ] {
+        assert!(
+            manifest.contains(&format!(
+                "<uses-feature android:name=\"{feat}\" android:required=\"false\" />"
+            )),
+            "missing optional Android feature {feat}"
+        );
+    }
+    let bridge_java: String =
+        fs::read_to_string(staging.join("java/dev/euv/showcase/EuvNativeBridge.java")).unwrap();
+    for needle in [
+        "private static void setEnvIfMissing(String key, String value)",
+        "Os.getenv(key)",
+        "Os.setenv(key, value, false)",
+        "private static void ensureStorageEnvironment(Activity activity)",
+        "\"HOME\"",
+        "\"XDG_CONFIG_HOME\"",
+        "\"XDG_DATA_HOME\"",
+        "\"XDG_CACHE_HOME\"",
+        "\"EUV_PREFS_PATH\"",
+        "\"TMPDIR\"",
+        "\"EUV_UPDATES_DIR\"",
+        "public static byte[] httpDownloadResult(String urlStr, String destPath)",
+        "public static boolean httpDownload(String urlStr, String destPath)",
+        "resolveEnvProxy",
+        "EUV_PROXY_URL",
+        "X-GitHub-Api-Version",
+        "2022-11-28",
+        "currentUrl.contains(\"/releases\")",
+        "\"/releases/download/\"",
+        "\"/releases/assets/\"",
+        "getFD().sync()",
+    ] {
+        assert!(
+            bridge_java.contains(needle),
+            "missing bridge token: {needle}"
+        );
+    }
+    let activity_java: String =
+        fs::read_to_string(staging.join("java/dev/euv/showcase/EuvActivity.java")).unwrap();
+    assert!(activity_java.contains("latch.await(750L, TimeUnit.MILLISECONDS);"));
+    assert!(activity_java.contains("latch.await(500L, TimeUnit.MILLISECONDS);"));
+    assert!(activity_java.contains("EuvNativeBridge.nativeSystemLifecycle(handle, 4);"));
+    assert!(activity_java.contains("private volatile Runnable pendingImeShowRunnable = null;"));
+    assert!(activity_java.contains("private void cancelPendingImeShow()"));
+    assert!(activity_java.contains("imeShrinking = rawImeHeight < cachedImeHeight;"));
+    assert!(activity_java.contains("if (imeHiddenNow || imeShrinking) {"));
+    assert!(activity_java.contains("if (alreadyVisible && hasFocus()) {"));
+    assert!(activity_java.contains("pendingImeShowRunnable = retryShow;"));
+    let host_rs: String = fs::read_to_string(staging.join("rust/src/lib.rs")).unwrap();
+    assert!(host_rs.contains("get_java_vm:"));
+    assert!(host_rs.contains("HTTP_DOWNLOAD_RESULT_METHOD"));
+    assert!(host_rs.contains("httpDownloadResult"));
+    assert!(host_rs.contains("dest_path.is_none()"));
+    let mut cfg_backup: AndroidBuildConfig = AndroidBuildConfig::default();
+    let _: &mut AndroidBuildConfig = cfg_backup
+        .set_workspace_root(root.clone())
+        .set_retain_data_on_uninstall(true)
+        .set_shell_only(true);
+    let report_backup: AndroidBuildReport = build_android_apk(&cfg_backup, None).unwrap();
+    assert!(
+        report_backup
+            .get_build_dir()
+            .join("res/xml/network_security_config.xml")
+            .is_file()
+    );
+    assert!(
+        report_backup
+            .get_build_dir()
+            .join("res/xml/backup_rules.xml")
+            .is_file()
+    );
+    let _: io::Result<()> = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn apple_harmony_and_oppo_watch_permissions_superset_and_resources() {
+    let ios_plist: String = render_ios_info_plist("0.73.31", "7331", "dev.euv.test");
+    for key in [
+        "NSCameraUsageDescription",
+        "NSMicrophoneUsageDescription",
+        "NSPhotoLibraryUsageDescription",
+        "NSPhotoLibraryAddUsageDescription",
+        "NSLocationWhenInUseUsageDescription",
+        "NSBluetoothAlwaysUsageDescription",
+        "NSLocalNetworkUsageDescription",
+        "NSFaceIDUsageDescription",
+        "NSSpeechRecognitionUsageDescription",
+        "NSContactsUsageDescription",
+        "NSCalendarsUsageDescription",
+        "NSRemindersUsageDescription",
+        "NSMotionUsageDescription",
+        "UIFileSharingEnabled",
+        "LSSupportsOpeningDocumentsInPlace",
+        "UIBackgroundModes",
+        "NSBonjourServices",
+        "NSAppTransportSecurity",
+    ] {
+        assert!(ios_plist.contains(key), "missing iOS plist key {key}");
+    }
+    assert!(
+        APPLE_IOS_MAIN_M_TEMPLATE.contains("if (!([v isFirstResponder] && v.keyboardVisible))")
+    );
+    let watch_plist: String = render_watchos_info_plist("0.73.31", "7331", "dev.euv.test.watch");
+    for key in [
+        "NSAppTransportSecurity",
+        "UIBackgroundModes",
+        "NSMicrophoneUsageDescription",
+        "NSLocationWhenInUseUsageDescription",
+        "NSBluetoothAlwaysUsageDescription",
+        "NSMotionUsageDescription",
+    ] {
+        assert!(watch_plist.contains(key), "missing watchOS plist key {key}");
+    }
+    let root: PathBuf = create_temp_workspace("ohos-oppo-perms", "0.73.31");
+    let mut ohos_cfg: HarmonyBuildConfig = HarmonyBuildConfig::default();
+    let _: &mut HarmonyBuildConfig = ohos_cfg
+        .set_workspace_root(root.clone())
+        .set_device_kind(HarmonyDeviceKind::Phone)
+        .set_shell_only(true);
+    let ohos_report: HarmonyBuildReport = build_harmony_app(&ohos_cfg, None).unwrap();
+    let ohos_module: String = fs::read_to_string(
+        ohos_report
+            .get_out_dir()
+            .join("entry/src/main/module.json5"),
+    )
+    .unwrap();
+    for perm in [
+        "ohos.permission.INTERNET",
+        "ohos.permission.CAMERA",
+        "ohos.permission.MICROPHONE",
+        "ohos.permission.READ_MEDIA",
+        "ohos.permission.APPROXIMATELY_LOCATION",
+        "ohos.permission.ACCESS_BLUETOOTH",
+        "ohos.permission.KEEP_BACKGROUND_RUNNING",
+        "$string:permission_reason",
+        "usedScene",
+    ] {
+        assert!(ohos_module.contains(perm), "missing OHOS token {perm}");
+    }
+    for rel_str in [
+        "AppScope/resources/base/element/string.json",
+        "entry/src/main/resources/base/element/string.json",
+    ] {
+        let string_json: String =
+            fs::read_to_string(ohos_report.get_out_dir().join(rel_str)).unwrap();
+        assert!(string_json.contains("\"name\": \"permission_reason\""));
+    }
+    let mut oppo_cfg: WearableBuildConfig = WearableBuildConfig::default();
+    let _: &mut WearableBuildConfig = oppo_cfg
+        .set_workspace_root(root.clone())
+        .set_vendors(vec![WearableVendor::OppoWatch])
+        .set_shell_only(true);
+    let _: WearableBuildReport = build_wearable_targets(&oppo_cfg, None).unwrap();
+    let oppo_dir: PathBuf = root.join("dist/wearable/oppo-watch");
+    let oppo_manifest: String = fs::read_to_string(oppo_dir.join("AndroidManifest.xml")).unwrap();
+    assert!(oppo_manifest.contains("android:usesCleartextTraffic=\"true\""));
+    assert!(
+        oppo_manifest.contains("android:networkSecurityConfig=\"@xml/network_security_config\"")
+    );
+    assert!(oppo_manifest.contains("android:requestLegacyExternalStorage=\"true\""));
+    assert!(oppo_manifest.contains("android:preserveLegacyExternalStorage=\"true\""));
+    assert!(oppo_manifest.contains("android.permission.INTERNET"));
+    assert!(oppo_manifest.contains("android.permission.BLUETOOTH_CONNECT"));
+    let oppo_nsc: String =
+        fs::read_to_string(oppo_dir.join("res/xml/network_security_config.xml")).unwrap();
+    assert!(oppo_nsc.contains("<certificates src=\"user\" />"));
+    let _: io::Result<()> = fs::remove_dir_all(&root);
+}

@@ -84,6 +84,8 @@ pub(crate) const ANDROID_NDK_HOST_TAG_MACOS: &str = "darwin-x86_64";
 pub(crate) const ANDROID_NDK_HOST_TAG_LINUX: &str = "linux-x86_64";
 /// NDK prebuilt LLVM host tag on Windows x86_64.
 pub(crate) const ANDROID_NDK_HOST_TAG_WINDOWS: &str = "windows-x86_64";
+/// Environment variable forwarding the explicit build version into compiled Rust binaries.
+pub(crate) const ENV_EUV_BUILD_VERSION: &str = "EUV_BUILD_VERSION";
 /// Environment variable naming the Android NDK root directory.
 pub(crate) const ENV_ANDROID_NDK_HOME: &str = "ANDROID_NDK_HOME";
 /// GitHub Actions environment variable naming the latest preinstalled Android NDK directory.
@@ -165,6 +167,82 @@ pub(crate) const DIR_XML: &str = "xml";
 pub(crate) const FILE_BACKUP_RULES_XML: &str = "backup_rules.xml";
 /// Android 12+ data extraction rules XML resource filename (`res/xml/data_extraction_rules.xml`).
 pub(crate) const FILE_DATA_EXTRACTION_RULES_XML: &str = "data_extraction_rules.xml";
+/// Android network security configuration XML resource filename (`res/xml/network_security_config.xml`).
+pub(crate) const FILE_NETWORK_SECURITY_CONFIG_XML: &str = "network_security_config.xml";
+/// Android network security XML trusting both system and user-installed CAs with cleartext permitted.
+pub(crate) const ANDROID_NETWORK_SECURITY_CONFIG_XML: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="user" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>
+"#;
+/// Comprehensive Android API-35 `<uses-permission>` and optional `<uses-feature android:required="false" />` superset.
+pub(crate) const ANDROID_PERMISSIONS_XML: &str = "\
+    <uses-permission android:name=\"android.permission.INTERNET\" />\n\
+    <uses-permission android:name=\"android.permission.ACCESS_NETWORK_STATE\" />\n\
+    <uses-permission android:name=\"android.permission.ACCESS_WIFI_STATE\" />\n\
+    <uses-permission android:name=\"android.permission.CHANGE_WIFI_STATE\" />\n\
+    <uses-permission android:name=\"android.permission.CHANGE_NETWORK_STATE\" />\n\
+    <uses-permission android:name=\"android.permission.NEARBY_WIFI_DEVICES\" />\n\
+    <uses-permission android:name=\"android.permission.NFC\" />\n\
+    <uses-permission android:name=\"android.permission.VIBRATE\" />\n\
+    <uses-permission android:name=\"android.permission.WAKE_LOCK\" />\n\
+    <uses-permission android:name=\"android.permission.POST_NOTIFICATIONS\" />\n\
+    <uses-permission android:name=\"android.permission.RECEIVE_BOOT_COMPLETED\" />\n\
+    <uses-permission android:name=\"android.permission.FOREGROUND_SERVICE\" />\n\
+    <uses-permission android:name=\"android.permission.FOREGROUND_SERVICE_DATA_SYNC\" />\n\
+    <uses-permission android:name=\"android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK\" />\n\
+    <uses-permission android:name=\"android.permission.FOREGROUND_SERVICE_MICROPHONE\" />\n\
+    <uses-permission android:name=\"android.permission.FOREGROUND_SERVICE_CAMERA\" />\n\
+    <uses-permission android:name=\"android.permission.FOREGROUND_SERVICE_LOCATION\" />\n\
+    <uses-permission android:name=\"android.permission.REQUEST_INSTALL_PACKAGES\" />\n\
+    <uses-permission android:name=\"android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS\" />\n\
+    <uses-permission android:name=\"android.permission.SYSTEM_ALERT_WINDOW\" />\n\
+    <uses-permission android:name=\"android.permission.SCHEDULE_EXACT_ALARM\" />\n\
+    <uses-permission android:name=\"android.permission.QUERY_ALL_PACKAGES\" />\n\
+    <uses-permission android:name=\"android.permission.CAMERA\" />\n\
+    <uses-permission android:name=\"android.permission.RECORD_AUDIO\" />\n\
+    <uses-permission android:name=\"android.permission.MODIFY_AUDIO_SETTINGS\" />\n\
+    <uses-permission android:name=\"android.permission.ACCESS_FINE_LOCATION\" />\n\
+    <uses-permission android:name=\"android.permission.ACCESS_COARSE_LOCATION\" />\n\
+    <uses-permission android:name=\"android.permission.ACCESS_BACKGROUND_LOCATION\" />\n\
+    <uses-permission android:name=\"android.permission.READ_CONTACTS\" />\n\
+    <uses-permission android:name=\"android.permission.WRITE_CONTACTS\" />\n\
+    <uses-permission android:name=\"android.permission.READ_CALENDAR\" />\n\
+    <uses-permission android:name=\"android.permission.WRITE_CALENDAR\" />\n\
+    <uses-permission android:name=\"android.permission.READ_MEDIA_IMAGES\" />\n\
+    <uses-permission android:name=\"android.permission.READ_MEDIA_VIDEO\" />\n\
+    <uses-permission android:name=\"android.permission.READ_MEDIA_AUDIO\" />\n\
+    <uses-permission android:name=\"android.permission.READ_MEDIA_VISUAL_USER_SELECTED\" />\n\
+    <uses-permission android:name=\"android.permission.READ_EXTERNAL_STORAGE\" />\n\
+    <uses-permission android:name=\"android.permission.WRITE_EXTERNAL_STORAGE\" android:maxSdkVersion=\"32\" />\n\
+    <uses-permission android:name=\"android.permission.MANAGE_EXTERNAL_STORAGE\" />\n\
+    <uses-permission android:name=\"android.permission.BLUETOOTH\" />\n\
+    <uses-permission android:name=\"android.permission.BLUETOOTH_ADMIN\" />\n\
+    <uses-permission android:name=\"android.permission.BLUETOOTH_SCAN\" />\n\
+    <uses-permission android:name=\"android.permission.BLUETOOTH_CONNECT\" />\n\
+    <uses-permission android:name=\"android.permission.BLUETOOTH_ADVERTISE\" />\n\
+    <uses-permission android:name=\"android.permission.USE_BIOMETRIC\" />\n\
+    <uses-permission android:name=\"android.permission.BODY_SENSORS\" />\n\
+    <uses-permission android:name=\"android.permission.BODY_SENSORS_BACKGROUND\" />\n\
+    <uses-permission android:name=\"android.permission.ACTIVITY_RECOGNITION\" />\n\
+    <uses-permission android:name=\"android.permission.HIGH_SAMPLING_RATE_SENSORS\" />\n\
+    <uses-feature android:name=\"android.hardware.camera\" android:required=\"false\" />\n\
+    <uses-feature android:name=\"android.hardware.camera.autofocus\" android:required=\"false\" />\n\
+    <uses-feature android:name=\"android.hardware.microphone\" android:required=\"false\" />\n\
+    <uses-feature android:name=\"android.hardware.location\" android:required=\"false\" />\n\
+    <uses-feature android:name=\"android.hardware.location.gps\" android:required=\"false\" />\n\
+    <uses-feature android:name=\"android.hardware.bluetooth\" android:required=\"false\" />\n\
+    <uses-feature android:name=\"android.hardware.bluetooth_le\" android:required=\"false\" />\n\
+    <uses-feature android:name=\"android.hardware.nfc\" android:required=\"false\" />\n\
+    <uses-feature android:name=\"android.hardware.wifi\" android:required=\"false\" />\n\
+    <uses-feature android:name=\"android.hardware.sensor.accelerometer\" android:required=\"false\" />\n\
+    <uses-feature android:name=\"android.hardware.sensor.gyroscope\" android:required=\"false\" />\n\
+    <uses-feature android:name=\"android.hardware.touchscreen\" android:required=\"false\" />\n";
 /// Android `<application>` attributes enabling native uninstall data retention and Auto Backup.
 pub(crate) const ANDROID_RETENTION_ENABLED_ATTRS: &str = "\
         android:allowBackup=\"true\"\n\

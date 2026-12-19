@@ -602,6 +602,12 @@ pub(crate) fn rasterize_native_cluster(
         target_arch = "wasm32"
     )))]
     {
+        #[cfg(target_os = "windows")]
+        if let Some(shaped) = rasterize_win32_dwrite_cluster(cluster, physical_size, style)
+            && (!is_emoji_presentation_cluster(cluster) || shaped.is_color_rgba())
+        {
+            return Some(shaped);
+        }
         #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
         if let Some(shaped) = rasterize_freetype_cluster(cluster, physical_size, style)
             && (!is_emoji_presentation_cluster(cluster) || shaped.is_color_rgba())
@@ -1202,6 +1208,42 @@ unsafe extern "C" {
     /// - `*const c_void` - Source `CTLineRef`.
     /// - `*mut c_void` - Target `CGContextRef`.
     fn CTLineDraw(line: *const c_void, context: *mut c_void);
+    /// Returns the non-retained `CFArrayRef` of `CTRunRef` glyph runs contained in `line`.
+    ///
+    /// # Arguments
+    ///
+    /// - `*const c_void` - Source `CTLineRef`.
+    ///
+    /// # Returns
+    ///
+    /// - `*const c_void` - Non-retained `CFArrayRef` of `CTRunRef` handles.
+    fn CTLineGetGlyphRuns(line: *const c_void) -> *const c_void;
+    /// Returns the number of shaped glyphs inside a `CTRunRef`.
+    ///
+    /// # Arguments
+    ///
+    /// - `*const c_void` - Source `CTRunRef`.
+    ///
+    /// # Returns
+    ///
+    /// - `isize` - Shaped glyph count.
+    fn CTRunGetGlyphCount(run: *const c_void) -> isize;
+    /// Copies shaped horizontal/vertical advances for glyphs in `range` of a `CTRunRef`.
+    ///
+    /// # Arguments
+    ///
+    /// - `*const c_void` - Source `CTRunRef`.
+    /// - `CtRange` - Glyph range (`length == 0` selects the entire run).
+    /// - `*mut CtSize` - Destination buffer of `CtSize` advances.
+    fn CTRunGetAdvances(run: *const c_void, range: CtRange, buffer: *mut CtSize);
+    /// Copies source UTF-16 string indices for glyphs in `range` of a `CTRunRef`.
+    ///
+    /// # Arguments
+    ///
+    /// - `*const c_void` - Source `CTRunRef`.
+    /// - `CtRange` - Glyph range (`length == 0` selects the entire run).
+    /// - `*mut isize` - Destination buffer of UTF-16 string indices.
+    fn CTRunGetStringIndices(run: *const c_void, range: CtRange, buffer: *mut isize);
     /// Attribute key binding a `CTFontRef` inside a `CFAttributedString` attribute dictionary.
     static kCTFontAttributeName: *const c_void;
     /// Attribute key directing CoreText to paint monochrome glyphs using the destination `CGContext` fill color.
@@ -1211,6 +1253,27 @@ unsafe extern "C" {
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
+    /// Returns the element count of a `CFArrayRef`.
+    ///
+    /// # Arguments
+    ///
+    /// - `*const c_void` - Source `CFArrayRef`.
+    ///
+    /// # Returns
+    ///
+    /// - `isize` - Number of array elements.
+    fn CFArrayGetCount(the_array: *const c_void) -> isize;
+    /// Returns the non-retained element pointer at `idx` inside a `CFArrayRef`.
+    ///
+    /// # Arguments
+    ///
+    /// - `*const c_void` - Source `CFArrayRef`.
+    /// - `isize` - Zero-based element index.
+    ///
+    /// # Returns
+    ///
+    /// - `*const c_void` - Non-retained element pointer.
+    fn CFArrayGetValueAtIndex(the_array: *const c_void, idx: isize) -> *const c_void;
     /// Allocates a `CFStringRef` from a UTF-16 code unit buffer.
     ///
     /// # Arguments
@@ -2362,6 +2425,137 @@ fn rasterize_coretext_glyph(key: GlyphKey) -> Option<RasterizedGlyph> {
     })
 }
 
+/// Shapes a directional text run via Apple CoreText `CTLineGetGlyphRuns` and returns logical per-grapheme advances.
+///
+/// # Arguments
+///
+/// - `&str` - Source UTF-8 directional run slice.
+/// - `TextStyle` - Logical typography style.
+/// - `bool` - Whether this run is right-to-left.
+///
+/// # Returns
+///
+/// - `Option<Vec<f32>>` - Logical advances aligned 1:1 with `next_grapheme_boundary`, or `None` if unavailable.
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
+pub(crate) fn shape_coretext_run(text: &str, style: TextStyle, _rtl: bool) -> Option<Vec<f32>> {
+    if text.is_empty() {
+        return Some(Vec::new());
+    }
+    let raw_fs: f32 = style.get_font_size();
+    if !raw_fs.is_finite() || raw_fs <= 0.0 {
+        return None;
+    }
+    let scale: f32 = native_text_metrics_scale();
+    let inv_scale: f32 = 1.0 / scale;
+    let raw_ls: f32 = style.get_letter_spacing();
+    let letter_spacing: f32 = if raw_ls.is_finite() { raw_ls } else { 0.0 };
+    let phys_size: f32 = (raw_fs * scale).clamp(GLYPH_MIN_PHYSICAL_PX, GLYPH_DIRECT_RASTER_MAX_PX);
+    let mut u16_starts: Vec<usize> = Vec::new();
+    let mut is_zw: Vec<bool> = Vec::new();
+    let mut utf16: Vec<u16> = Vec::with_capacity(text.len());
+    let mut byte_idx: usize = 0;
+    while byte_idx < text.len() {
+        let next_idx: usize = next_grapheme_boundary(text, byte_idx);
+        let cluster: &str = &text[byte_idx..next_idx];
+        byte_idx = next_idx;
+        u16_starts.push(utf16.len());
+        let zw: bool = cluster
+            .chars()
+            .all(|ch: char| is_zero_width_or_combining(ch) && !is_emoji_modifier(ch));
+        is_zw.push(zw);
+        utf16.extend(cluster.encode_utf16());
+    }
+    let style_key: GlyphKey = GlyphKey::from_text_style('A', phys_size, style);
+    CORETEXT_FONT_CACHE
+        .try_with(|cell: &RefCell<CoreTextFontCache>| {
+            let mut cache: RefMut<'_, CoreTextFontCache> = cell.try_borrow_mut().ok()?;
+            let entry_idx: usize = lookup_or_create_coretext_entry(&mut cache, style_key)?;
+            let base_font: *mut c_void = cache.slots[entry_idx].font;
+            // SAFETY: Every CoreFoundation and CoreText object created below is released before returning.
+            unsafe {
+                let cf_str: *mut c_void =
+                    CFStringCreateWithCharacters(null(), utf16.as_ptr(), utf16.len() as isize);
+                if cf_str.is_null() {
+                    return None;
+                }
+                let keys: [*const c_void; 1] = [kCTFontAttributeName];
+                let values: [*const c_void; 1] = [base_font as *const c_void];
+                let attrs: *mut c_void = CFDictionaryCreate(
+                    null(),
+                    keys.as_ptr(),
+                    values.as_ptr(),
+                    1,
+                    &raw const kCFTypeDictionaryKeyCallBacks,
+                    &raw const kCFTypeDictionaryValueCallBacks,
+                );
+                if attrs.is_null() {
+                    CFRelease(cf_str);
+                    return None;
+                }
+                let attr_str: *mut c_void = CFAttributedStringCreate(null(), cf_str, attrs);
+                CFRelease(attrs);
+                CFRelease(cf_str);
+                if attr_str.is_null() {
+                    return None;
+                }
+                let line: *mut c_void = CTLineCreateWithAttributedString(attr_str);
+                CFRelease(attr_str);
+                if line.is_null() {
+                    return None;
+                }
+                let mut out: Vec<f32> = vec![0.0; u16_starts.len()];
+                let runs_arr: *const c_void = CTLineGetGlyphRuns(line);
+                if !runs_arr.is_null() {
+                    let run_count: isize = CFArrayGetCount(runs_arr);
+                    for r_idx in 0..run_count {
+                        let run_ref: *const c_void = CFArrayGetValueAtIndex(runs_arr, r_idx);
+                        if run_ref.is_null() {
+                            continue;
+                        }
+                        let g_count: isize = CTRunGetGlyphCount(run_ref);
+                        if g_count <= 0 {
+                            continue;
+                        }
+                        let gn: usize = g_count as usize;
+                        let mut advs: Vec<CtSize> = vec![
+                            CtSize {
+                                width: 0.0,
+                                height: 0.0,
+                            };
+                            gn
+                        ];
+                        let mut indices: Vec<isize> = vec![0; gn];
+                        let full: CtRange = CtRange {
+                            location: 0,
+                            length: 0,
+                        };
+                        CTRunGetAdvances(run_ref, full, advs.as_mut_ptr());
+                        CTRunGetStringIndices(run_ref, full, indices.as_mut_ptr());
+                        for (adv, &str_idx) in advs.iter().zip(indices.iter()) {
+                            if str_idx >= 0 {
+                                let bucket: usize = u16_starts
+                                    .partition_point(|&s: &usize| s <= (str_idx as usize))
+                                    .saturating_sub(1);
+                                if bucket < out.len() && adv.width.is_finite() && adv.width > 0.0 {
+                                    out[bucket] += (adv.width as f32) * inv_scale;
+                                }
+                            }
+                        }
+                    }
+                }
+                CFRelease(line);
+                for (adv_slot, &zw) in out.iter_mut().zip(is_zw.iter()) {
+                    if !zw {
+                        *adv_slot = (*adv_slot + letter_spacing).max(0.0);
+                    }
+                }
+                Some(out)
+            }
+        })
+        .ok()
+        .flatten()
+}
+
 /// Rasterizes a multi-codepoint extended grapheme cluster (ZWJ emoji, flags, skin-tone sequences, VS16 emoji, or combining marks) using Apple CoreText `CTLine`.
 ///
 /// # Arguments
@@ -2764,7 +2958,67 @@ fn load_dwrite_lib() -> Option<DirectWriteLib> {
     })
 }
 
-/// Lazily initializes the thread-local COM `IDWriteFactory` on first glyph miss (never during startup).
+/// Releases a COM interface pointer via `IUnknown::Release` when non-null.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - COM interface pointer to release (may be null).
+#[cfg(target_os = "windows")]
+unsafe fn com_release(ptr: *mut c_void) {
+    if !ptr.is_null() {
+        // SAFETY: `ptr` points to a live Windows COM interface whose vtable slot 2 is `IUnknown::Release`.
+        unsafe {
+            let vtable: *const *const c_void = *(ptr as *const *const *const c_void);
+            if !vtable.is_null() {
+                let release_fn: WinComReleaseFn = transmute(*vtable.add(2));
+                let _: u32 = release_fn(ptr);
+            }
+        }
+    }
+}
+
+/// Queries a secondary COM interface from `ptr` via `IUnknown::QueryInterface`.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Source COM interface pointer (may be null).
+/// - `(u32, u16, u16, [u8; 8])` - Target COM interface GUID components.
+///
+/// # Returns
+///
+/// - `*mut c_void` - Retained target interface pointer, or null when unsupported.
+#[cfg(target_os = "windows")]
+unsafe fn com_query_interface(
+    ptr: *mut c_void,
+    iid_tuple: (u32, u16, u16, [u8; 8]),
+) -> *mut c_void {
+    if ptr.is_null() {
+        return null_mut();
+    }
+    // SAFETY: `ptr` points to a live Windows COM interface whose vtable slot 0 is `IUnknown::QueryInterface`.
+    unsafe {
+        let vtable: *const *const c_void = *(ptr as *const *const *const c_void);
+        if vtable.is_null() {
+            return null_mut();
+        }
+        let qi_fn: WinComQueryInterfaceFn = transmute(*vtable);
+        let iid: WinGuid = WinGuid {
+            data1: iid_tuple.0,
+            data2: iid_tuple.1,
+            data3: iid_tuple.2,
+            data4: iid_tuple.3,
+        };
+        let mut out: *mut c_void = null_mut();
+        let hr: i32 = qi_fn(ptr, &iid, &mut out);
+        if hr >= 0 && !out.is_null() {
+            out
+        } else {
+            null_mut()
+        }
+    }
+}
+
+/// Lazily initializes the thread-local COM `IDWriteFactory`, `IDWriteFactory2`, and optional `IDWriteFactory4` on first glyph miss (never during startup).
 ///
 /// # Arguments
 ///
@@ -2790,6 +3044,11 @@ fn ensure_dwrite_factory(cache: &mut Win32FontCache) {
         unsafe { (lib.create_factory)(WIN_DWRITE_FACTORY_TYPE_SHARED, &iid, &mut factory) };
     if hr >= 0 && !factory.is_null() {
         cache.dwrite_factory = factory;
+        // SAFETY: Queries optional `IDWriteFactory2` and `IDWriteFactory4` interfaces from the live factory.
+        unsafe {
+            cache.dwrite_factory2 = com_query_interface(factory, WIN_IID_IDWRITE_FACTORY2);
+            cache.dwrite_factory4 = com_query_interface(factory, WIN_IID_IDWRITE_FACTORY4);
+        }
     }
 }
 
@@ -2828,19 +3087,26 @@ fn win32_rebuild_index(cache: &mut Win32FontCache) {
     }
 }
 
-/// Releases cached Windows Win32 `HFONT` handles, lazy COM `IDWriteFactory`, and persistent memory `HDC`.
+/// Releases cached Windows Win32 `HFONT` handles, DirectWrite COM factories/formats, and persistent memory `HDC`.
 ///
 /// # Arguments
 ///
 /// - `*mut c_void` - Cached memory `HDC` handle (may be null).
-/// - `*mut c_void` - Lazily created COM `IDWriteFactory` pointer (may be null).
+/// - `(*mut c_void, *mut c_void, *mut c_void)` - DirectWrite `(factory, factory2, factory4)` COM pointers.
+/// - `&mut [WinDWriteFormatSlot]` - Cached `IDWriteTextFormat` COM slots to release.
 /// - `&mut [Win32FontCacheEntry]` - Active cached `HFONT` entries to delete.
 #[cfg(target_os = "windows")]
 pub(crate) fn release_win32_cache(
     hdc: *mut c_void,
-    dwrite_factory: *mut c_void,
+    dwrite_factories: (*mut c_void, *mut c_void, *mut c_void),
+    dwrite_formats: &mut [WinDWriteFormatSlot],
     slots: &mut [Win32FontCacheEntry],
 ) {
+    let (dwrite_factory, dwrite_factory2, dwrite_factory4): (
+        *mut c_void,
+        *mut c_void,
+        *mut c_void,
+    ) = dwrite_factories;
     // SAFETY: Every cached handle was created by Win32 GDI/DirectWrite and owned exclusively by this thread-local cache.
     unsafe {
         for entry in slots.iter_mut() {
@@ -2849,17 +3115,988 @@ pub(crate) fn release_win32_cache(
                 entry.hfont = null_mut();
             }
         }
-        if !dwrite_factory.is_null() {
-            let vtable: *const *const c_void = *(dwrite_factory as *const *const *const c_void);
-            if !vtable.is_null() {
-                let release_fn: WinComReleaseFn = transmute(*vtable.add(2));
-                let _: u32 = release_fn(dwrite_factory);
+        for fmt_slot in dwrite_formats.iter_mut() {
+            if !fmt_slot.format.is_null() {
+                com_release(fmt_slot.format);
+                fmt_slot.format = null_mut();
+                fmt_slot.style_sig = 0;
             }
         }
+        com_release(dwrite_factory4);
+        com_release(dwrite_factory2);
+        com_release(dwrite_factory);
         if !hdc.is_null() {
             let _: i32 = DeleteDC(hdc);
         }
     }
+}
+
+/// Tests whether a Windows COM `WinGuid` matches the given `(data1, data2, data3, data4)` tuple.
+///
+/// # Arguments
+///
+/// - `&WinGuid` - Incoming interface GUID reference.
+/// - `(u32, u16, u16, [u8; 8])` - Target constant GUID tuple.
+///
+/// # Returns
+///
+/// - `bool` - `true` when all 16 bytes match.
+#[cfg(target_os = "windows")]
+#[must_use]
+fn dwrite_guid_eq(guid: &WinGuid, expected: (u32, u16, u16, [u8; 8])) -> bool {
+    guid.data1 == expected.0
+        && guid.data2 == expected.1
+        && guid.data3 == expected.2
+        && guid.data4 == expected.3
+}
+
+/// Resolves or creates a cached DirectWrite `IDWriteTextFormat` keyed by quantized `style_sig` inside `cache`.
+///
+/// # Arguments
+///
+/// - `&mut Win32FontCache` - Thread-local Windows font cache holding `dwrite_factory`.
+/// - `TextStyle` - Active typography style.
+/// - `f32` - Effective physical font size in pixels.
+///
+/// # Returns
+///
+/// - `*mut c_void` - Borrowed `IDWriteTextFormat` pointer, or null if unavailable.
+#[cfg(target_os = "windows")]
+fn lookup_or_create_dwrite_format(
+    cache: &mut Win32FontCache,
+    style: TextStyle,
+    physical_size: f32,
+) -> *mut c_void {
+    if cache.dwrite_factory.is_null() {
+        return null_mut();
+    }
+    let size_px: f32 = physical_size.clamp(GLYPH_MIN_PHYSICAL_PX, GLYPH_DIRECT_RASTER_MAX_PX);
+    let size_tenths: u16 = (size_px * 10.0 + 0.5) as u16;
+    let bold: bool = style.get_weight().is_bold();
+    let mono: bool = style.get_family() == FontFamily::Monospace;
+    let italic: bool = style.get_italic();
+    let style_sig: u32 = GlyphAtlas::pack_style_sig(size_tenths, bold, mono, italic);
+    for slot in cache.dwrite_formats.iter_mut() {
+        if slot.style_sig == style_sig && !slot.format.is_null() {
+            slot.referenced = true;
+            return slot.format;
+        }
+    }
+    let family_ptr: *const u16 = if mono {
+        WIN_FONT_MONO_UTF16.as_ptr()
+    } else {
+        WIN_FONT_NAME_UTF16.as_ptr()
+    };
+    let weight: u32 = if bold {
+        WIN_FW_BOLD as u32
+    } else {
+        WIN_FW_NORMAL as u32
+    };
+    let font_style: u32 = if italic {
+        WIN_DWRITE_STYLE_ITALIC
+    } else {
+        WIN_DWRITE_STYLE_NORMAL
+    };
+    // SAFETY: Invokes `IDWriteFactory::CreateTextFormat` (slot 15) and `IDWriteTextFormat::SetWordWrapping` (slot 5).
+    unsafe {
+        let vtable: *const *const c_void = *(cache.dwrite_factory as *const *const *const c_void);
+        if vtable.is_null() {
+            return null_mut();
+        }
+        let create_fmt: WinDWriteCreateTextFormatFn = transmute(*vtable.add(15));
+        let mut fmt_ptr: *mut c_void = null_mut();
+        let hr: i32 = create_fmt(
+            cache.dwrite_factory,
+            family_ptr,
+            null_mut(),
+            weight,
+            font_style,
+            WIN_DWRITE_STRETCH_NORMAL,
+            size_px,
+            WIN_DWRITE_LOCALE_EN_US_UTF16.as_ptr(),
+            &mut fmt_ptr,
+        );
+        if hr < 0 || fmt_ptr.is_null() {
+            return null_mut();
+        }
+        let fmt_vtbl: *const *const c_void = *(fmt_ptr as *const *const *const c_void);
+        if !fmt_vtbl.is_null() {
+            let set_wrap: WinDWriteSetU32PropertyFn = transmute(*fmt_vtbl.add(5));
+            let _: i32 = set_wrap(fmt_ptr, WIN_DWRITE_WORD_WRAPPING_NO_WRAP);
+        }
+        record_primary_font_bind();
+        let free_opt: Option<usize> = cache
+            .dwrite_formats
+            .iter()
+            .position(|slot: &WinDWriteFormatSlot| slot.format.is_null());
+        let target_idx: usize = match free_opt {
+            Some(idx) => idx,
+            None => {
+                let mask: usize = WIN_DWRITE_FORMAT_CACHE_SLOTS - 1;
+                let victim: usize = loop {
+                    let hand: usize = cache.dwrite_format_hand & mask;
+                    cache.dwrite_format_hand = hand.wrapping_add(1) & mask;
+                    if !cache.dwrite_formats[hand].referenced {
+                        break hand;
+                    }
+                    cache.dwrite_formats[hand].referenced = false;
+                };
+                com_release(cache.dwrite_formats[victim].format);
+                victim
+            }
+        };
+        cache.dwrite_formats[target_idx] = WinDWriteFormatSlot {
+            style_sig,
+            referenced: true,
+            format: fmt_ptr,
+        };
+        fmt_ptr
+    }
+}
+
+/// Rasterizes one DirectWrite glyph run into an antialiased alpha8 mask and tight `WinRect` bounds.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Live `IDWriteFactory` COM pointer.
+/// - `*mut c_void` - Optional live `IDWriteFactory2` COM pointer.
+/// - `*const DWriteGlyphRun` - Target glyph run descriptor.
+/// - `(f32, f32)` - Baseline origin `(origin_x, origin_y)` in pixels.
+///
+/// # Returns
+///
+/// - `Option<(WinRect, Vec<u8>)>` - Pixel bounds and antialiased alpha8 mask when non-empty.
+#[cfg(target_os = "windows")]
+unsafe fn dwrite_rasterize_analysis(
+    factory: *mut c_void,
+    factory2: *mut c_void,
+    glyph_run: *const DWriteGlyphRun,
+    origin: (f32, f32),
+) -> Option<(WinRect, Vec<u8>)> {
+    let (origin_x, origin_y): (f32, f32) = origin;
+    let mut analysis: *mut c_void = null_mut();
+    // SAFETY: Uses `IDWriteFactory2::CreateGlyphRunAnalysis` (slot 30) when available, otherwise `IDWriteFactory` slot 23.
+    unsafe {
+        let hr: i32 = if !factory2.is_null() {
+            let vt2: *const *const c_void = *(factory2 as *const *const *const c_void);
+            if vt2.is_null() {
+                return None;
+            }
+            let create_ana2: WinDWriteCreateGlyphRunAnalysis2Fn = transmute(*vt2.add(30));
+            create_ana2(
+                factory2,
+                glyph_run,
+                null(),
+                WIN_DWRITE_RENDERING_NATURAL_SYMMETRIC,
+                WIN_DWRITE_MEASURING_NATURAL,
+                WIN_DWRITE_GRID_FIT_DEFAULT,
+                WIN_DWRITE_AA_CLEARTYPE,
+                origin_x,
+                origin_y,
+                &mut analysis,
+            )
+        } else {
+            let vt: *const *const c_void = *(factory as *const *const *const c_void);
+            if vt.is_null() {
+                return None;
+            }
+            let create_ana: WinDWriteCreateGlyphRunAnalysisFn = transmute(*vt.add(23));
+            create_ana(
+                factory,
+                glyph_run,
+                1.0,
+                null(),
+                WIN_DWRITE_RENDERING_NATURAL_SYMMETRIC,
+                WIN_DWRITE_MEASURING_NATURAL,
+                origin_x,
+                origin_y,
+                &mut analysis,
+            )
+        };
+        if hr < 0 || analysis.is_null() {
+            return None;
+        }
+        let ana_vtbl: *const *const c_void = *(analysis as *const *const *const c_void);
+        if ana_vtbl.is_null() {
+            com_release(analysis);
+            return None;
+        }
+        let get_bounds: WinDWriteAnalysisGetBoundsFn = transmute(*ana_vtbl.add(3));
+        let create_tex: WinDWriteAnalysisCreateTextureFn = transmute(*ana_vtbl.add(4));
+        let mut tex_type: u32 = WIN_DWRITE_TEXTURE_CLEARTYPE_3X1;
+        let mut bounds: WinRect = WinRect::default();
+        let hr_b: i32 = get_bounds(analysis, tex_type, &mut bounds);
+        if hr_b < 0 || bounds.right <= bounds.left || bounds.bottom <= bounds.top {
+            tex_type = WIN_DWRITE_TEXTURE_ALIASED_1X1;
+            bounds = WinRect::default();
+            let hr_a: i32 = get_bounds(analysis, tex_type, &mut bounds);
+            if hr_a < 0 || bounds.right <= bounds.left || bounds.bottom <= bounds.top {
+                com_release(analysis);
+                return None;
+            }
+        }
+        let w: usize = (bounds.right - bounds.left) as usize;
+        let h: usize = (bounds.bottom - bounds.top) as usize;
+        let px_count: usize = w.saturating_mul(h);
+        let bpp: usize = if tex_type == WIN_DWRITE_TEXTURE_CLEARTYPE_3X1 {
+            3
+        } else {
+            1
+        };
+        let buf_len: usize = px_count.saturating_mul(bpp);
+        if buf_len == 0 || buf_len > (512 * 512 * 3) {
+            com_release(analysis);
+            return None;
+        }
+        let mut raw: Vec<u8> = vec![0_u8; buf_len];
+        let hr_t: i32 = create_tex(
+            analysis,
+            tex_type,
+            &bounds,
+            raw.as_mut_ptr(),
+            buf_len as u32,
+        );
+        com_release(analysis);
+        if hr_t < 0 {
+            return None;
+        }
+        let alpha: Vec<u8> = if bpp == 3 {
+            let mut mono: Vec<u8> = Vec::with_capacity(px_count);
+            for rgb in raw.as_chunks::<3>().0.iter() {
+                let avg: u16 = (u16::from(rgb[0]) + u16::from(rgb[1]) + u16::from(rgb[2]) + 1) / 3;
+                mono.push(avg as u8);
+            }
+            mono
+        } else {
+            raw
+        };
+        Some((bounds, alpha))
+    }
+}
+
+/// COM `IUnknown::QueryInterface` implementation for the stack-allocated DirectWrite text renderer.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Stack `DWriteTextRendererObj` pointer.
+/// - `*const WinGuid` - Requested interface IID.
+/// - `*mut *mut c_void` - Output interface pointer slot.
+///
+/// # Returns
+///
+/// - `i32` - `0` (`S_OK`) when matched, otherwise `WIN_E_NOINTERFACE`.
+#[cfg(target_os = "windows")]
+unsafe extern "system" fn dwrite_renderer_qi(
+    this: *mut c_void,
+    riid: *const WinGuid,
+    ppv: *mut *mut c_void,
+) -> i32 {
+    if ppv.is_null() {
+        return WIN_E_NOINTERFACE;
+    }
+    // SAFETY: Caller supplies valid COM `riid` and `ppv` pointers.
+    unsafe {
+        if !riid.is_null() {
+            let g: &WinGuid = &*riid;
+            if dwrite_guid_eq(g, WIN_IID_IUNKNOWN)
+                || dwrite_guid_eq(g, WIN_IID_IDWRITE_PIXEL_SNAPPING)
+                || dwrite_guid_eq(g, WIN_IID_IDWRITE_TEXT_RENDERER)
+            {
+                *ppv = this;
+                return 0;
+            }
+        }
+        *ppv = null_mut();
+        WIN_E_NOINTERFACE
+    }
+}
+
+/// COM `IUnknown::AddRef` stub for the stack-allocated DirectWrite text renderer.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Stack `DWriteTextRendererObj` pointer.
+///
+/// # Returns
+///
+/// - `u32` - Constant reference count `1`.
+#[cfg(target_os = "windows")]
+unsafe extern "system" fn dwrite_renderer_add_ref(_this: *mut c_void) -> u32 {
+    1
+}
+
+/// COM `IUnknown::Release` stub for the stack-allocated DirectWrite text renderer.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Stack `DWriteTextRendererObj` pointer.
+///
+/// # Returns
+///
+/// - `u32` - Constant reference count `1`.
+#[cfg(target_os = "windows")]
+unsafe extern "system" fn dwrite_renderer_release(_this: *mut c_void) -> u32 {
+    1
+}
+
+/// COM `IDWritePixelSnapping::IsPixelSnappingDisabled` callback returning pixel snapping enabled.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Stack renderer pointer.
+/// - `*mut c_void` - Client drawing context.
+/// - `*mut i32` - Output boolean flag (`0` = enabled).
+///
+/// # Returns
+///
+/// - `i32` - `0` (`S_OK`).
+#[cfg(target_os = "windows")]
+unsafe extern "system" fn dwrite_renderer_snap(
+    _this: *mut c_void,
+    _ctx: *mut c_void,
+    is_disabled: *mut i32,
+) -> i32 {
+    if !is_disabled.is_null() {
+        // SAFETY: Caller supplies writable `BOOL` out-pointer.
+        unsafe {
+            *is_disabled = 0;
+        }
+    }
+    0
+}
+
+/// COM `IDWritePixelSnapping::GetCurrentTransform` callback returning the identity matrix.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Stack renderer pointer.
+/// - `*mut c_void` - Client drawing context.
+/// - `*mut DWriteMatrix` - Output transform matrix pointer.
+///
+/// # Returns
+///
+/// - `i32` - `0` (`S_OK`).
+#[cfg(target_os = "windows")]
+unsafe extern "system" fn dwrite_renderer_transform(
+    _this: *mut c_void,
+    _ctx: *mut c_void,
+    transform: *mut DWriteMatrix,
+) -> i32 {
+    if !transform.is_null() {
+        // SAFETY: Caller supplies writable `DWriteMatrix` out-pointer.
+        unsafe {
+            *transform = DWriteMatrix {
+                m11: 1.0,
+                m12: 0.0,
+                m21: 0.0,
+                m22: 1.0,
+                dx: 0.0,
+                dy: 0.0,
+            };
+        }
+    }
+    0
+}
+
+/// COM `IDWritePixelSnapping::GetPixelsPerDip` callback returning `1.0` (physical pixels already baked into em size).
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Stack renderer pointer.
+/// - `*mut c_void` - Client drawing context.
+/// - `*mut f32` - Output DIP scale factor.
+///
+/// # Returns
+///
+/// - `i32` - `0` (`S_OK`).
+#[cfg(target_os = "windows")]
+unsafe extern "system" fn dwrite_renderer_ppd(
+    _this: *mut c_void,
+    _ctx: *mut c_void,
+    ppd: *mut f32,
+) -> i32 {
+    if !ppd.is_null() {
+        // SAFETY: Caller supplies writable `f32` out-pointer.
+        unsafe {
+            *ppd = 1.0;
+        }
+    }
+    0
+}
+
+/// COM `IDWriteTextRenderer::DrawGlyphRun` callback translating `COLRv0/CPAL` color layers via `IDWriteFactory2` and falling back to alpha8 on `DWRITE_E_NOCOLOR`.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Stack `DWriteTextRendererObj` pointer.
+/// - `*mut c_void` - Client drawing context.
+/// - `f32` - Baseline X origin in pixels.
+/// - `f32` - Baseline Y origin in pixels.
+/// - `u32` - DirectWrite measuring mode.
+/// - `*const DWriteGlyphRun` - Shaped glyph run descriptor.
+/// - `*const c_void` - Optional glyph run description.
+/// - `*mut c_void` - Optional client drawing effect.
+///
+/// # Returns
+///
+/// - `i32` - `0` (`S_OK`).
+#[cfg(target_os = "windows")]
+unsafe extern "system" fn dwrite_renderer_draw_glyph_run(
+    this: *mut c_void,
+    _ctx: *mut c_void,
+    origin_x: f32,
+    origin_y: f32,
+    measuring_mode: u32,
+    glyph_run: *const DWriteGlyphRun,
+    glyph_run_desc: *const c_void,
+    _effect: *mut c_void,
+) -> i32 {
+    if this.is_null() || glyph_run.is_null() {
+        return 0;
+    }
+    // SAFETY: `this` is a valid stack `DWriteTextRendererObj` whose `state` outlives `IDWriteTextLayout::Draw`.
+    unsafe {
+        let obj: &DWriteTextRendererObj = &*(this as *const DWriteTextRendererObj);
+        if obj.state.is_null() {
+            return 0;
+        }
+        let state: &mut DWriteRendererState = &mut *obj.state;
+        let mut translated_color: bool = false;
+        let mut fallback_nocolor: bool = false;
+        if !state.factory2.is_null() {
+            let vt2: *const *const c_void = *(state.factory2 as *const *const *const c_void);
+            if !vt2.is_null() {
+                let translate_fn: WinDWriteTranslateColorGlyphRunFn = transmute(*vt2.add(28));
+                let mut enumerator: *mut c_void = null_mut();
+                let hr: i32 = translate_fn(
+                    state.factory2,
+                    origin_x,
+                    origin_y,
+                    glyph_run,
+                    glyph_run_desc,
+                    measuring_mode,
+                    null(),
+                    0,
+                    &mut enumerator,
+                );
+                if hr == WIN_DWRITE_E_NOCOLOR {
+                    fallback_nocolor = true;
+                } else if hr >= 0 && !enumerator.is_null() {
+                    let enum_vt: *const *const c_void =
+                        *(enumerator as *const *const *const c_void);
+                    if !enum_vt.is_null() {
+                        let move_next: WinDWriteColorEnumMoveNextFn = transmute(*enum_vt.add(3));
+                        let get_cur: WinDWriteColorEnumGetCurrentRunFn = transmute(*enum_vt.add(4));
+                        loop {
+                            let mut has_run: i32 = 0;
+                            if move_next(enumerator, &mut has_run) < 0 || has_run == 0 {
+                                break;
+                            }
+                            let mut color_run_ptr: *const DWriteColorGlyphRun = null();
+                            if get_cur(enumerator, &mut color_run_ptr) < 0
+                                || color_run_ptr.is_null()
+                            {
+                                continue;
+                            }
+                            let cr: &DWriteColorGlyphRun = &*color_run_ptr;
+                            let rgba: [u8; 4] = if cr.palette_index == u16::MAX {
+                                [255, 255, 255, 255]
+                            } else {
+                                [
+                                    (cr.run_color.r.clamp(0.0, 1.0) * 255.0).round() as u8,
+                                    (cr.run_color.g.clamp(0.0, 1.0) * 255.0).round() as u8,
+                                    (cr.run_color.b.clamp(0.0, 1.0) * 255.0).round() as u8,
+                                    (cr.run_color.a.clamp(0.0, 1.0) * 255.0).round() as u8,
+                                ]
+                            };
+                            if let Some((bounds, alpha)) = dwrite_rasterize_analysis(
+                                state.factory,
+                                state.factory2,
+                                &cr.glyph_run,
+                                (cr.baseline_origin_x, cr.baseline_origin_y),
+                            ) {
+                                state.layers.push(DWriteLayerBitmap {
+                                    bounds,
+                                    alpha,
+                                    color_rgba: rgba,
+                                });
+                                translated_color = true;
+                            }
+                        }
+                    }
+                    com_release(enumerator);
+                    if translated_color {
+                        state.has_color = true;
+                        return 0;
+                    }
+                }
+            }
+        }
+        if (fallback_nocolor || !translated_color)
+            && let Some((bounds, alpha)) = dwrite_rasterize_analysis(
+                state.factory,
+                state.factory2,
+                glyph_run,
+                (origin_x, origin_y),
+            )
+        {
+            state.layers.push(DWriteLayerBitmap {
+                bounds,
+                alpha,
+                color_rgba: [255, 255, 255, 255],
+            });
+        }
+    }
+    0
+}
+
+/// COM `IDWriteTextRenderer::DrawUnderline` / `DrawStrikethrough` no-op callback.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Stack renderer pointer.
+/// - `*mut c_void` - Client drawing context.
+/// - `f32` - Baseline X origin.
+/// - `f32` - Baseline Y origin.
+/// - `*const c_void` - Decoration descriptor.
+/// - `*mut c_void` - Optional client effect.
+///
+/// # Returns
+///
+/// - `i32` - `0` (`S_OK`).
+#[cfg(target_os = "windows")]
+unsafe extern "system" fn dwrite_renderer_draw_line(
+    _this: *mut c_void,
+    _ctx: *mut c_void,
+    _origin_x: f32,
+    _origin_y: f32,
+    _desc: *const c_void,
+    _effect: *mut c_void,
+) -> i32 {
+    0
+}
+
+/// COM `IDWriteTextRenderer::DrawInlineObject` no-op callback.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Stack renderer pointer.
+/// - `*mut c_void` - Client drawing context.
+/// - `f32` - Origin X.
+/// - `f32` - Origin Y.
+/// - `*mut c_void` - Inline object interface.
+/// - `i32` - Sideways flag.
+/// - `i32` - Right-to-left flag.
+/// - `*mut c_void` - Optional client effect.
+///
+/// # Returns
+///
+/// - `i32` - `0` (`S_OK`).
+#[cfg(target_os = "windows")]
+unsafe extern "system" fn dwrite_renderer_draw_inline(
+    _this: *mut c_void,
+    _ctx: *mut c_void,
+    _origin_x: f32,
+    _origin_y: f32,
+    _inline_obj: *mut c_void,
+    _is_sideways: i32,
+    _is_rtl: i32,
+    _effect: *mut c_void,
+) -> i32 {
+    0
+}
+
+/// Composites captured DirectWrite layers into one straight RGBA8 (when `has_color`) or alpha8 `RasterizedGlyph`.
+///
+/// # Arguments
+///
+/// - `&[DWriteLayerBitmap]` - Captured layers in back-to-front draw order.
+/// - `bool` - Whether color layers were emitted via `TranslateColorGlyphRun`.
+/// - `(f32, f32)` - DirectWrite layout metrics `(advance_width, layout_height)`.
+///
+/// # Returns
+///
+/// - `Option<RasterizedGlyph>` - Tight rasterized bitmap with `advance_q4` and negative `bearing_x`.
+#[cfg(target_os = "windows")]
+#[must_use]
+fn dwrite_composite_layers(
+    layers: &[DWriteLayerBitmap],
+    has_color: bool,
+    metrics: (f32, f32),
+) -> Option<RasterizedGlyph> {
+    let (adv_f, layout_h): (f32, f32) = metrics;
+    let adv_px: u32 = adv_f.round().max(1.0) as u32;
+    let adv_q4: u32 = (adv_f * 16.0).round().max(1.0) as u32;
+    let mut min_x: i32 = 0;
+    let mut max_x: i32 = adv_f.ceil().max(1.0) as i32;
+    let mut min_y: i32 = 0;
+    let mut max_y: i32 = layout_h.ceil().max(8.0) as i32;
+    for layer in layers.iter() {
+        min_x = min_x.min(layer.bounds.left);
+        max_x = max_x.max(layer.bounds.right);
+        min_y = min_y.min(layer.bounds.top);
+        max_y = max_y.max(layer.bounds.bottom);
+    }
+    let bearing_x: i16 = min_x.min(0).clamp(i16::MIN as i32, 0) as i16;
+    let shift_x: i32 = 1_i32.saturating_sub(bearing_x as i32);
+    let shift_y: i32 = 1_i32.saturating_sub(min_y.min(0));
+    let out_w: u32 = max_x
+        .saturating_add(shift_x)
+        .saturating_add(2)
+        .clamp(4, 512) as u32;
+    let out_h: u32 = max_y
+        .saturating_add(shift_y)
+        .saturating_add(2)
+        .clamp(8, 512) as u32;
+    let ow: usize = out_w as usize;
+    let oh: usize = out_h as usize;
+    let px_count: usize = ow.saturating_mul(oh);
+    if has_color {
+        let mut premult: Vec<[f32; 4]> = vec![[0.0; 4]; px_count];
+        for layer in layers.iter() {
+            let lw: usize = (layer.bounds.right - layer.bounds.left).max(0) as usize;
+            let lh: usize = (layer.bounds.bottom - layer.bounds.top).max(0) as usize;
+            let lr: f32 = f32::from(layer.color_rgba[0]) / 255.0;
+            let lg: f32 = f32::from(layer.color_rgba[1]) / 255.0;
+            let lb: f32 = f32::from(layer.color_rgba[2]) / 255.0;
+            let la: f32 = f32::from(layer.color_rgba[3]) / 255.0;
+            for py in 0..lh {
+                let dy: i32 = layer
+                    .bounds
+                    .top
+                    .saturating_add(py as i32)
+                    .saturating_add(shift_y);
+                if dy < 0 || (dy as usize) >= oh {
+                    continue;
+                }
+                for px in 0..lw {
+                    let dx: i32 = layer
+                        .bounds
+                        .left
+                        .saturating_add(px as i32)
+                        .saturating_add(shift_x);
+                    if dx < 0 || (dx as usize) >= ow {
+                        continue;
+                    }
+                    let mask: u8 = layer.alpha[py * lw + px];
+                    if mask == 0 {
+                        continue;
+                    }
+                    let sa: f32 = (f32::from(mask) / 255.0) * la;
+                    let inv: f32 = 1.0 - sa;
+                    let dst: &mut [f32; 4] = &mut premult[(dy as usize) * ow + (dx as usize)];
+                    dst[0] = lr * sa + dst[0] * inv;
+                    dst[1] = lg * sa + dst[1] * inv;
+                    dst[2] = lb * sa + dst[2] * inv;
+                    dst[3] = sa + dst[3] * inv;
+                }
+            }
+        }
+        let mut straight: Vec<u8> = vec![0_u8; px_count.saturating_mul(4)];
+        for (i, pm) in premult.iter().enumerate() {
+            let a: f32 = pm[3].clamp(0.0, 1.0);
+            if a > 0.0 {
+                let o: usize = i * 4;
+                straight[o] = ((pm[0] / a).clamp(0.0, 1.0) * 255.0).round() as u8;
+                straight[o + 1] = ((pm[1] / a).clamp(0.0, 1.0) * 255.0).round() as u8;
+                straight[o + 2] = ((pm[2] / a).clamp(0.0, 1.0) * 255.0).round() as u8;
+                straight[o + 3] = (a * 255.0).round() as u8;
+            }
+        }
+        Some(
+            RasterizedGlyph::new(out_w, out_h, adv_px, straight)
+                .with_advance_q4_and_bearing(adv_q4, bearing_x),
+        )
+    } else {
+        let mut out: Vec<u8> = vec![0_u8; px_count];
+        for layer in layers.iter() {
+            let lw: usize = (layer.bounds.right - layer.bounds.left).max(0) as usize;
+            let lh: usize = (layer.bounds.bottom - layer.bounds.top).max(0) as usize;
+            for py in 0..lh {
+                let dy: i32 = layer
+                    .bounds
+                    .top
+                    .saturating_add(py as i32)
+                    .saturating_add(shift_y);
+                if dy < 0 || (dy as usize) >= oh {
+                    continue;
+                }
+                for px in 0..lw {
+                    let dx: i32 = layer
+                        .bounds
+                        .left
+                        .saturating_add(px as i32)
+                        .saturating_add(shift_x);
+                    if dx < 0 || (dx as usize) >= ow {
+                        continue;
+                    }
+                    let di: usize = (dy as usize) * ow + (dx as usize);
+                    out[di] = out[di].max(layer.alpha[py * lw + px]);
+                }
+            }
+        }
+        Some(
+            RasterizedGlyph::new(out_w, out_h, adv_px, out)
+                .with_advance_q4_and_bearing(adv_q4, bearing_x),
+        )
+    }
+}
+
+/// Rasterizes a Unicode scalar or grapheme cluster via DirectWrite `IDWriteTextLayout` and stack `IDWriteTextRenderer`.
+///
+/// # Arguments
+///
+/// - `&mut Win32FontCache` - Thread-local Windows font cache holding `dwrite_factory`.
+/// - `&str` - UTF-8 text slice to rasterize.
+/// - `f32` - Effective physical font size in pixels.
+/// - `TextStyle` - Typography style.
+///
+/// # Returns
+///
+/// - `Option<RasterizedGlyph>` - Straight RGBA8 color emoji or antialiased alpha8 glyph bitmap.
+#[cfg(target_os = "windows")]
+fn rasterize_win32_dwrite_text(
+    cache: &mut Win32FontCache,
+    text: &str,
+    physical_size: f32,
+    style: TextStyle,
+) -> Option<RasterizedGlyph> {
+    ensure_dwrite_factory(cache);
+    if cache.dwrite_factory.is_null() || text.is_empty() {
+        return None;
+    }
+    let fmt_ptr: *mut c_void = lookup_or_create_dwrite_format(cache, style, physical_size);
+    if fmt_ptr.is_null() {
+        return None;
+    }
+    let utf16: Vec<u16> = text.encode_utf16().collect();
+    if utf16.is_empty() {
+        return None;
+    }
+    let factory: *mut c_void = cache.dwrite_factory;
+    let factory2: *mut c_void = cache.dwrite_factory2;
+    // SAFETY: Uses live `IDWriteFactory::CreateTextLayout` (slot 18), `GetMetrics` (slot 60), and `Draw` (slot 58).
+    unsafe {
+        let vt: *const *const c_void = *(factory as *const *const *const c_void);
+        if vt.is_null() {
+            return None;
+        }
+        let create_layout: WinDWriteCreateTextLayoutFn = transmute(*vt.add(18));
+        let mut layout: *mut c_void = null_mut();
+        let hr: i32 = create_layout(
+            factory,
+            utf16.as_ptr(),
+            utf16.len() as u32,
+            fmt_ptr,
+            4096.0,
+            4096.0,
+            &mut layout,
+        );
+        if hr < 0 || layout.is_null() {
+            return None;
+        }
+        let layout_vt: *const *const c_void = *(layout as *const *const *const c_void);
+        if layout_vt.is_null() {
+            com_release(layout);
+            return None;
+        }
+        let get_metrics: WinDWriteLayoutGetMetricsFn = transmute(*layout_vt.add(60));
+        let draw_fn: WinDWriteLayoutDrawFn = transmute(*layout_vt.add(58));
+        let mut metrics: DWriteTextMetrics = DWriteTextMetrics::default();
+        let _: i32 = get_metrics(layout, &mut metrics);
+        let mut state: DWriteRendererState = DWriteRendererState {
+            factory,
+            factory2,
+            has_color: false,
+            layers: Vec::new(),
+        };
+        let vtbl: DWriteTextRendererVtbl = DWriteTextRendererVtbl {
+            query_interface: dwrite_renderer_qi,
+            add_ref: dwrite_renderer_add_ref,
+            release: dwrite_renderer_release,
+            is_pixel_snapping_disabled: dwrite_renderer_snap,
+            get_current_transform: dwrite_renderer_transform,
+            get_pixels_per_dip: dwrite_renderer_ppd,
+            draw_glyph_run: dwrite_renderer_draw_glyph_run,
+            draw_underline: dwrite_renderer_draw_line,
+            draw_strikethrough: dwrite_renderer_draw_line,
+            draw_inline_object: dwrite_renderer_draw_inline,
+        };
+        let mut renderer_obj: DWriteTextRendererObj = DWriteTextRendererObj {
+            vtbl: &vtbl,
+            state: &mut state,
+        };
+        let hr_d: i32 = draw_fn(
+            layout,
+            null_mut(),
+            (&raw mut renderer_obj).cast::<c_void>(),
+            0.0,
+            0.0,
+        );
+        com_release(layout);
+        if hr_d < 0 {
+            return None;
+        }
+        if state.layers.is_empty() && !text.chars().all(char::is_whitespace) {
+            return None;
+        }
+        dwrite_composite_layers(
+            state.layers.as_slice(),
+            state.has_color,
+            (metrics.width_including_trailing_whitespace, metrics.height),
+        )
+    }
+}
+
+/// Rasterizes a multi-codepoint grapheme cluster on Windows via DirectWrite `IDWriteTextLayout` and `COLRv0/CPAL` color layers.
+///
+/// # Arguments
+///
+/// - `&str` - Extended grapheme cluster UTF-8 slice.
+/// - `f32` - Effective physical font size in pixels.
+/// - `TextStyle` - Active typography style.
+///
+/// # Returns
+///
+/// - `Option<RasterizedGlyph>` - Straight RGBA8 or alpha8 bitmap when DirectWrite is available.
+#[cfg(target_os = "windows")]
+fn rasterize_win32_dwrite_cluster(
+    cluster: &str,
+    physical_size: f32,
+    style: TextStyle,
+) -> Option<RasterizedGlyph> {
+    WIN32_FONT_CACHE
+        .try_with(|cell: &RefCell<Win32FontCache>| {
+            let mut cache: RefMut<'_, Win32FontCache> = cell.try_borrow_mut().ok()?;
+            rasterize_win32_dwrite_text(&mut cache, cluster, physical_size, style)
+        })
+        .ok()
+        .flatten()
+}
+
+/// Shapes a directional text run via Windows DirectWrite `IDWriteTextLayout::GetClusterMetrics` and returns logical per-grapheme advances.
+///
+/// # Arguments
+///
+/// - `&str` - Source UTF-8 directional run slice.
+/// - `TextStyle` - Logical typography style.
+/// - `bool` - Whether this run is right-to-left.
+///
+/// # Returns
+///
+/// - `Option<Vec<f32>>` - Logical advances aligned 1:1 with `next_grapheme_boundary`, or `None` if unavailable.
+#[cfg(target_os = "windows")]
+pub(crate) fn shape_win32_dwrite_run(text: &str, style: TextStyle, rtl: bool) -> Option<Vec<f32>> {
+    if text.is_empty() {
+        return Some(Vec::new());
+    }
+    let raw_fs: f32 = style.get_font_size();
+    if !raw_fs.is_finite() || raw_fs <= 0.0 {
+        return None;
+    }
+    let scale: f32 = native_text_metrics_scale();
+    let inv_scale: f32 = 1.0 / scale;
+    let raw_ls: f32 = style.get_letter_spacing();
+    let letter_spacing: f32 = if raw_ls.is_finite() { raw_ls } else { 0.0 };
+    let phys_size: f32 = (raw_fs * scale).clamp(GLYPH_MIN_PHYSICAL_PX, GLYPH_DIRECT_RASTER_MAX_PX);
+    let mut u16_starts: Vec<usize> = Vec::new();
+    let mut is_zw: Vec<bool> = Vec::new();
+    let mut utf16: Vec<u16> = Vec::with_capacity(text.len());
+    let mut byte_idx: usize = 0;
+    while byte_idx < text.len() {
+        let next_idx: usize = next_grapheme_boundary(text, byte_idx);
+        let cluster: &str = &text[byte_idx..next_idx];
+        byte_idx = next_idx;
+        u16_starts.push(utf16.len());
+        let zw: bool = cluster
+            .chars()
+            .all(|ch: char| is_zero_width_or_combining(ch) && !is_emoji_modifier(ch));
+        is_zw.push(zw);
+        utf16.extend(cluster.encode_utf16());
+    }
+    WIN32_FONT_CACHE
+        .try_with(|cell: &RefCell<Win32FontCache>| {
+            let mut cache: RefMut<'_, Win32FontCache> = cell.try_borrow_mut().ok()?;
+            ensure_dwrite_factory(&mut cache);
+            if cache.dwrite_factory.is_null() {
+                return None;
+            }
+            let fmt_ptr: *mut c_void = lookup_or_create_dwrite_format(&mut cache, style, phys_size);
+            if fmt_ptr.is_null() {
+                return None;
+            }
+            let factory: *mut c_void = cache.dwrite_factory;
+            // SAFETY: Uses live `IDWriteFactory::CreateTextLayout` (slot 18), `SetReadingDirection` (slot 6), and `GetClusterMetrics` (slot 62).
+            unsafe {
+                let vt: *const *const c_void = *(factory as *const *const *const c_void);
+                if vt.is_null() {
+                    return None;
+                }
+                let create_layout: WinDWriteCreateTextLayoutFn = transmute(*vt.add(18));
+                let mut layout: *mut c_void = null_mut();
+                let hr: i32 = create_layout(
+                    factory,
+                    utf16.as_ptr(),
+                    utf16.len() as u32,
+                    fmt_ptr,
+                    65536.0,
+                    4096.0,
+                    &mut layout,
+                );
+                if hr < 0 || layout.is_null() {
+                    return None;
+                }
+                let layout_vt: *const *const c_void = *(layout as *const *const *const c_void);
+                if layout_vt.is_null() {
+                    com_release(layout);
+                    return None;
+                }
+                let set_dir: WinDWriteSetU32PropertyFn = transmute(*layout_vt.add(6));
+                let _: i32 = set_dir(
+                    layout,
+                    if rtl {
+                        WIN_DWRITE_READING_RTL
+                    } else {
+                        WIN_DWRITE_READING_LTR
+                    },
+                );
+                let get_clusters: WinDWriteLayoutGetClusterMetricsFn =
+                    transmute(*layout_vt.add(62));
+                let mut count: u32 = 0;
+                let _: i32 = get_clusters(layout, null_mut(), 0, &mut count);
+                if count == 0 {
+                    com_release(layout);
+                    return None;
+                }
+                let mut metrics: Vec<DWriteClusterMetrics> =
+                    vec![DWriteClusterMetrics::default(); count as usize];
+                let mut actual: u32 = 0;
+                let hr_c: i32 = get_clusters(layout, metrics.as_mut_ptr(), count, &mut actual);
+                com_release(layout);
+                if hr_c < 0 || actual == 0 {
+                    return None;
+                }
+                let mut out: Vec<f32> = vec![0.0; u16_starts.len()];
+                let mut u16_pos: usize = 0;
+                for cm in metrics.iter().take(actual as usize) {
+                    let bucket: usize = u16_starts
+                        .partition_point(|&s: &usize| s <= u16_pos)
+                        .saturating_sub(1);
+                    if bucket < out.len() && cm.width.is_finite() && cm.width > 0.0 {
+                        out[bucket] += cm.width * inv_scale;
+                    }
+                    u16_pos = u16_pos.saturating_add(cm.length as usize);
+                }
+                for (adv_slot, &zw) in out.iter_mut().zip(is_zw.iter()) {
+                    if !zw {
+                        *adv_slot = (*adv_slot + letter_spacing).max(0.0);
+                    }
+                }
+                Some(out)
+            }
+        })
+        .ok()
+        .flatten()
 }
 
 /// Resolves or creates a cached Win32 `HFONT` and metrics inside `cache` using O(1) lookup and Clock-LRU eviction.
@@ -3088,6 +4325,36 @@ fn rasterize_win32_entry_metrics_into(
     dst: &mut Vec<u8>,
 ) -> Option<(u32, u32, u32, u32, i16)> {
     ensure_dwrite_factory(cache);
+    if !cache.dwrite_factory.is_null() {
+        let mut utf8_buf: [u8; 4] = [0; 4];
+        let text: &str = key.get_codepoint().encode_utf8(&mut utf8_buf);
+        let size_px: f32 = ((key.get_size_tenths() as f32) * 0.1).max(GLYPH_MIN_PHYSICAL_PX);
+        let mut style: TextStyle = TextStyle::default();
+        let _: &mut TextStyle = style
+            .set_font_size(size_px)
+            .set_weight(if key.get_bold() {
+                FontWeight::Bold
+            } else {
+                FontWeight::Normal
+            })
+            .set_family(if key.get_monospace() {
+                FontFamily::Monospace
+            } else {
+                FontFamily::Sans
+            })
+            .set_italic(key.get_italic());
+        if let Some(dw_glyph) = rasterize_win32_dwrite_text(cache, text, size_px, style) {
+            dst.clear();
+            dst.extend_from_slice(dw_glyph.get_coverage().as_slice());
+            return Some((
+                dw_glyph.get_width(),
+                dw_glyph.get_height(),
+                dw_glyph.get_advance(),
+                dw_glyph.get_advance_q4(),
+                dw_glyph.get_bearing_x(),
+            ));
+        }
+    }
     // SAFETY: Persistent memory DC is created lazily once per thread and deleted on `Drop`.
     unsafe {
         if cache.hdc.is_null() {
@@ -3708,9 +4975,9 @@ pub(crate) fn linux_resolve_fontconfig_slot(
     }
 }
 
-#[cfg(any(
-    target_os = "android",
-    all(target_os = "linux", not(target_env = "ohos"))
+#[cfg(all(
+    any(target_os = "android", target_os = "linux"),
+    not(target_env = "ohos")
 ))]
 /// Computes a 64-bit FNV-1a hash over raw font file path bytes for fallback face deduplication.
 ///
@@ -5188,6 +6455,236 @@ pub(crate) fn rasterize_freetype_cluster(
         })
         .ok()
         .flatten()
+}
+
+/// Shapes a directional text run on desktop Linux via HarfBuzz `hb_shape`, returning logical per-grapheme advances.
+///
+/// # Arguments
+///
+/// - `&str` - Source UTF-8 directional run slice.
+/// - `TextStyle` - Logical typography style.
+/// - `bool` - Whether this run is right-to-left.
+///
+/// # Returns
+///
+/// - `Option<Vec<f32>>` - Logical advances aligned 1:1 with `next_grapheme_boundary`, or `None` when HarfBuzz or single-face coverage is unavailable.
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+pub(crate) fn shape_freetype_harfbuzz_run(
+    text: &str,
+    style: TextStyle,
+    _rtl: bool,
+) -> Option<Vec<f32>> {
+    if text.is_empty() {
+        return Some(Vec::new());
+    }
+    let raw_fs: f32 = style.get_font_size();
+    if !raw_fs.is_finite() || raw_fs <= 0.0 || is_emoji_presentation_cluster(text) {
+        return None;
+    }
+    let hb: HarfBuzzLib = load_harfbuzz_lib()?;
+    let scale: f32 = native_text_metrics_scale();
+    let inv_scale: f32 = 1.0 / scale;
+    let raw_ls: f32 = style.get_letter_spacing();
+    let letter_spacing: f32 = if raw_ls.is_finite() { raw_ls } else { 0.0 };
+    let phys_size: f32 = (raw_fs * scale).clamp(GLYPH_MIN_PHYSICAL_PX, GLYPH_DIRECT_RASTER_MAX_PX);
+    let size_tenths: u32 = (phys_size * 10.0).round() as u32;
+    let mut byte_starts: Vec<usize> = Vec::new();
+    let mut is_zw: Vec<bool> = Vec::new();
+    let mut byte_idx: usize = 0;
+    while byte_idx < text.len() {
+        let next_idx: usize = next_grapheme_boundary(text, byte_idx);
+        let cluster: &str = &text[byte_idx..next_idx];
+        byte_starts.push(byte_idx);
+        let zw: bool = cluster
+            .chars()
+            .all(|ch: char| is_zero_width_or_combining(ch) && !is_emoji_modifier(ch));
+        is_zw.push(zw);
+        byte_idx = next_idx;
+    }
+    let base_ch: char = text
+        .chars()
+        .find(|&ch: &char| !is_zero_width_or_combining(ch) || is_emoji_modifier(ch))
+        .or_else(|| text.chars().next())?;
+    let fc_style: (bool, bool, bool) = (
+        style.get_weight().is_bold(),
+        style.get_italic(),
+        style.get_family() == FontFamily::Monospace,
+    );
+    FREETYPE_RUNTIME_CACHE
+        .try_with(|cell: &RefCell<Option<Option<FreeTypeRuntime>>>| {
+            let mut guard: RefMut<'_, Option<Option<FreeTypeRuntime>>> =
+                cell.try_borrow_mut().ok()?;
+            if guard.is_none() {
+                *guard = Some(init_freetype_runtime());
+            }
+            let rt: &mut FreeTypeRuntime = guard.as_mut()?.as_mut()?;
+            let get_char_index: FtGetCharIndexFn = rt.get_char_index;
+            let set_pixel_sizes: FtSetPixelSizesFn = rt.set_pixel_sizes;
+            let set_char_size: Option<FtSetCharSizeFn> = rt.set_char_size;
+            let select_size: Option<FtSelectSizeFn> = rt.select_size;
+            let cp: usize = base_ch as usize;
+            let mut active_slot: u8 = u8::MAX;
+            let mut fb_idx_opt: Option<usize> = None;
+            // SAFETY: Face handles and HarfBuzz pointers belong to this thread's initialized `FreeTypeRuntime`.
+            unsafe {
+                let reg: *mut FtFaceRec = freetype_ensure_regular_face(rt);
+                if !reg.is_null() && get_char_index(reg, cp) != 0 {
+                    active_slot = 0;
+                } else if let Some(fb) = linux_resolve_fontconfig_slot(rt, base_ch, fc_style, false)
+                    && get_char_index(rt.linux_fallbacks[fb].slot.face, cp) != 0
+                {
+                    active_slot = 7;
+                    fb_idx_opt = Some(fb);
+                }
+                let slot_ref: &mut FtLazyFace = match active_slot {
+                    0 => &mut rt.regular,
+                    7 => &mut rt.linux_fallbacks[fb_idx_opt?].slot,
+                    _ => return None,
+                };
+                if !freetype_ensure_pixel_size(
+                    set_char_size,
+                    set_pixel_sizes,
+                    select_size,
+                    slot_ref,
+                    size_tenths,
+                ) {
+                    return None;
+                }
+                if slot_ref.hb_font.is_null() {
+                    slot_ref.hb_font = (hb.ft_font_create_ref)(slot_ref.face);
+                    if slot_ref.hb_font.is_null() {
+                        return None;
+                    }
+                }
+                let hb_buf: *mut c_void = (hb.buffer_create)();
+                if hb_buf.is_null() {
+                    return None;
+                }
+                let len_i32: i32 = text.len().min(i32::MAX as usize) as i32;
+                (hb.buffer_add_utf8)(hb_buf, text.as_ptr().cast::<c_char>(), len_i32, 0, len_i32);
+                (hb.buffer_guess_props)(hb_buf);
+                (hb.shape)(slot_ref.hb_font, hb_buf, null(), 0);
+                let mut info_len: u32 = 0;
+                let mut pos_len: u32 = 0;
+                let infos_ptr: *const HbGlyphInfo = (hb.buffer_get_infos)(hb_buf, &mut info_len);
+                let pos_ptr: *const HbGlyphPosition = (hb.buffer_get_pos)(hb_buf, &mut pos_len);
+                let count: usize = info_len.min(pos_len) as usize;
+                let mut out: Vec<f32> = vec![0.0; byte_starts.len()];
+                let mut valid: bool = count > 0 && !infos_ptr.is_null() && !pos_ptr.is_null();
+                if valid {
+                    let infos: &[HbGlyphInfo] = from_raw_parts(infos_ptr, count);
+                    let positions: &[HbGlyphPosition] = from_raw_parts(pos_ptr, count);
+                    for (info, pos) in infos.iter().zip(positions.iter()) {
+                        if info.codepoint == 0 {
+                            valid = false;
+                            break;
+                        }
+                        let bucket: usize = byte_starts
+                            .partition_point(|&s: &usize| s <= (info.cluster as usize))
+                            .saturating_sub(1);
+                        if bucket < out.len() && pos.x_advance > 0 {
+                            out[bucket] += ((pos.x_advance as f32) / 64.0) * inv_scale;
+                        }
+                    }
+                }
+                (hb.buffer_destroy)(hb_buf);
+                if !valid {
+                    return None;
+                }
+                for (adv_slot, &zw) in out.iter_mut().zip(is_zw.iter()) {
+                    if !zw {
+                        *adv_slot = (*adv_slot + letter_spacing).max(0.0);
+                    }
+                }
+                Some(out)
+            }
+        })
+        .ok()
+        .flatten()
+}
+
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
+/// Dispatches whole-run OS native shaping to Apple CoreText `CTLineGetGlyphRuns`.
+///
+/// # Arguments
+///
+/// - `&str` - Source UTF-8 directional run slice.
+/// - `TextStyle` - Logical typography style.
+/// - `bool` - Whether this run is right-to-left.
+///
+/// # Returns
+///
+/// - `Option<Vec<f32>>` - Logical per-grapheme advances aligned 1:1 with `next_grapheme_boundary`, or `None` for fallback.
+#[must_use]
+pub(crate) fn shape_native_run_advances(
+    text: &str,
+    style: TextStyle,
+    rtl: bool,
+) -> Option<Vec<f32>> {
+    shape_coretext_run(text, style, rtl)
+}
+
+#[cfg(target_os = "windows")]
+/// Dispatches whole-run OS native shaping to Windows DirectWrite `IDWriteTextLayout`.
+///
+/// # Arguments
+///
+/// - `&str` - Source UTF-8 directional run slice.
+/// - `TextStyle` - Logical typography style.
+/// - `bool` - Whether this run is right-to-left.
+///
+/// # Returns
+///
+/// - `Option<Vec<f32>>` - Logical per-grapheme advances aligned 1:1 with `next_grapheme_boundary`, or `None` for fallback.
+#[must_use]
+pub(crate) fn shape_native_run_advances(
+    text: &str,
+    style: TextStyle,
+    rtl: bool,
+) -> Option<Vec<f32>> {
+    shape_win32_dwrite_run(text, style, rtl)
+}
+
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+/// Dispatches whole-run OS native shaping to desktop Linux HarfBuzz `hb_shape`.
+///
+/// # Arguments
+///
+/// - `&str` - Source UTF-8 directional run slice.
+/// - `TextStyle` - Logical typography style.
+/// - `bool` - Whether this run is right-to-left.
+///
+/// # Returns
+///
+/// - `Option<Vec<f32>>` - Logical per-grapheme advances aligned 1:1 with `next_grapheme_boundary`, or `None` for fallback.
+#[must_use]
+pub(crate) fn shape_native_run_advances(
+    text: &str,
+    style: TextStyle,
+    rtl: bool,
+) -> Option<Vec<f32>> {
+    shape_freetype_harfbuzz_run(text, style, rtl)
+}
+
+#[cfg(any(target_os = "android", target_env = "ohos", target_arch = "wasm32"))]
+/// Returns `None` on mobile/Web targets so whole-run shaping falls back cleanly to per-cluster metrics.
+///
+/// # Arguments
+///
+/// - `&str` - Source UTF-8 directional run slice.
+/// - `TextStyle` - Logical typography style.
+/// - `bool` - Whether this run is right-to-left.
+///
+/// # Returns
+///
+/// - `Option<Vec<f32>>` - Always `None` on targets without whole-run OS shaper hooks.
+#[must_use]
+pub(crate) fn shape_native_run_advances(
+    _text: &str,
+    _style: TextStyle,
+    _rtl: bool,
+) -> Option<Vec<f32>> {
+    None
 }
 
 /// Rasterizes a Unicode or ASCII glyph on Linux / Android using dynamically loaded FreeType 2 with lazy style and CJK/Android fallback faces.

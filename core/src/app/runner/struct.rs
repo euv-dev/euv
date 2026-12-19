@@ -492,6 +492,8 @@ pub(crate) struct AppFrameArena {
     /// Reusable UI event callback queue avoiding per-pointer-move and per-scroll `Vec` allocations.
     #[debug(skip)]
     pub(crate) callbacks: Vec<(EventHandler, Event)>,
+    /// One-frame oscillation breaker suppressing clamp-emitted `EventKind::Scroll` callbacks immediately after a clamp callback mutated layout.
+    pub(crate) suppress_clamp_scroll_events: bool,
 }
 
 /// Per-node scroll-chain evaluation step separating standard scroll, virtual scroll, parent traversal, and chaining blocks.

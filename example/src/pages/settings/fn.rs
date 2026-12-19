@@ -744,7 +744,10 @@ fn build_settings_update_body(
     let wasm_label: String = if snap.get_wasm_version() == 0 {
         SETTINGS_UPD_BUILTIN.to_string()
     } else {
-        format!("v{}", snap.get_wasm_version())
+        format!(
+            "v{}",
+            ReleaseInfo::format_version_code(snap.get_wasm_version())
+        )
     };
     let meta_desc: NodeId = EuvDescriptions::new(
         vec![
@@ -880,7 +883,9 @@ fn build_settings_update_body(
         let can_download: bool = snap.has_update()
             && !matches!(
                 phase,
-                ReleaseUpdatePhase::Idle | ReleaseUpdatePhase::UpToDate
+                ReleaseUpdatePhase::Idle
+                    | ReleaseUpdatePhase::UpToDate
+                    | ReleaseUpdatePhase::AppliedWasm
             );
         if can_download && snap.get_selection().wasm().is_some() {
             let st_wasm: ShowcaseState = state.clone();
