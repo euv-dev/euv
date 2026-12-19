@@ -3021,3 +3021,61 @@ fn interior_blank_void_exempts_equal_height_filled_row_siblings_only() {
         1
     );
 }
+
+#[test]
+fn arabic_cursive_shaped_text_passes_native_box_fit_and_flags_narrow_overflow() {
+    let style: TextStyle = *TextStyle::default()
+        .set_font_size(14.0)
+        .set_color(Color::rgb(15, 23, 42));
+    assert!(
+        SystemFontInfo::measure_complex_shaped_line_width("Settings", style, 2.0, true).is_none()
+    );
+    let region: Rect = Rect::new(0.0, 0.0, 400.0, 200.0);
+    for (use_native, scale) in [(true, 2.0f32), (false, 1.0f32)] {
+        for sample in ["العربية", "Lang: العربية (ar)"] {
+            let shaped_w: f32 =
+                SystemFontInfo::measure_complex_shaped_line_width(sample, style, scale, use_native)
+                    .expect("expected complex shaped width");
+            let measured: TextLayoutResult =
+                SystemFontInfo::with_native_text_metrics(use_native, scale, || {
+                    DeterministicTextMeasurer.measure(sample, style, None)
+                });
+            let box_w: f32 = measured.get_size().get_width();
+            assert!((shaped_w - box_w).abs() < 0.05);
+            let mut fit_dl: DisplayList = DisplayList::default();
+            fit_dl.push(DrawCommand::TextRun {
+                rect: Rect::new(12.0, 12.0, box_w, measured.get_line_height_px()),
+                text: sample.to_string(),
+                style,
+            });
+            fit_dl.push(DrawCommand::TextRun {
+                rect: Rect::new(12.0, 48.0, 120.0, measured.get_line_height_px()),
+                text: "Settings".to_string(),
+                style,
+            });
+            let fit_findings: Vec<UiAnomalyFinding> =
+                UiAnomalyAuditor::audit_text_native_box_fit_with_mode(
+                    &fit_dl, region, scale, 1.0, use_native,
+                );
+            assert!(
+                fit_findings.is_empty(),
+                "expected 0 overflow findings for `{sample}` (use_native={use_native}), got {fit_findings:?}"
+            );
+        }
+        let mut narrow_dl: DisplayList = DisplayList::default();
+        narrow_dl.push(DrawCommand::TextRun {
+            rect: Rect::new(12.0, 12.0, 2.0, 20.0),
+            text: "العربية".to_string(),
+            style,
+        });
+        let narrow_findings: Vec<UiAnomalyFinding> =
+            UiAnomalyAuditor::audit_text_native_box_fit_with_mode(
+                &narrow_dl, region, scale, 1.0, use_native,
+            );
+        assert_eq!(narrow_findings.len(), 1);
+        assert_eq!(
+            narrow_findings[0].get_rule(),
+            UiAnomalyRule::TextNativeBoxOverflow
+        );
+    }
+}
