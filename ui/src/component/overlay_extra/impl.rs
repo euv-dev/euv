@@ -2140,17 +2140,20 @@ impl EuvWebViewSheet {
                                 let skip_scrim_fade: bool =
                                     was_visible && (1.0 - start_scrim_op).abs() < 0.01;
                                 if skip_scrim_fade {
+                                    tree.cancel_node_transitions(scrim_node);
                                     tree.cancel_subtree_transitions(sheet_panel_node);
                                 } else {
                                     tree.cancel_subtree_transitions(scrim_node);
                                 }
+                                let target_scrim_op: f32 =
+                                    if skip_scrim_fade { 1.0 } else { start_scrim_op };
                                 if let Some(scrim_mut) = tree.get_node_mut(scrim_node) {
                                     let scrim_style: &mut Style = scrim_mut.get_mut_style();
                                     let _: &mut LayoutStyle =
                                         scrim_style.get_mut_layout().set_display(Display::Flex);
                                     let _: &mut PaintStyle = scrim_style
                                         .get_mut_paint()
-                                        .set_opacity(start_scrim_op)
+                                        .set_opacity(target_scrim_op)
                                         .set_pointer_events(PointerEvents::Auto)
                                         .set_transform(Transform2D::default());
                                 }

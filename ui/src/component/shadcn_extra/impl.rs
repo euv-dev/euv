@@ -714,6 +714,76 @@ impl EuvToggleGroup {
 
 /// Component rendering implementation for [`EuvInputOtp`].
 impl EuvInputOtp {
+    /// Extracts up to `max_len` ASCII digits from `raw` in order.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw input or pasted passcode string.
+    /// - `usize` - Maximum number of OTP digit slots.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Sanitized digit-only passcode truncated to `max_len`.
+    #[must_use]
+    fn sanitize_digits(raw: &str, max_len: usize) -> String {
+        raw.chars()
+            .filter(|ch: &char| ch.is_ascii_digit())
+            .take(max_len)
+            .collect()
+    }
+
+    /// Moves `input_node`'s caret to the end of its value and clears any selection.
+    ///
+    /// # Arguments
+    ///
+    /// - `&WeakSceneHandle` - Weak handle to the owning scene tree.
+    /// - `NodeId` - Backing `NodeKind::Input` scene node handle.
+    fn move_caret_to_end(handle: &WeakSceneHandle, input_node: NodeId) {
+        handle.with_write(
+            |tree: &mut SceneTree| {
+                if let Some(node) = tree.get_node_mut(input_node)
+                    && let NodeKind::Input(inp) = node.get_mut_kind()
+                {
+                    let end_len: usize = inp.get_value().len();
+                    let _: bool = inp.clear_selection();
+                    let _: &mut InputNodeState = inp.set_caret(end_len);
+                }
+            },
+            (),
+        );
+    }
+
+    /// Writes `text` into `input_node`'s `InputNodeState` and accessibility value when it differs.
+    ///
+    /// # Arguments
+    ///
+    /// - `&WeakSceneHandle` - Weak handle to the owning scene tree.
+    /// - `NodeId` - Backing `NodeKind::Input` scene node handle.
+    /// - `String` - Sanitized passcode value to synchronize.
+    fn sync_input_value(handle: &WeakSceneHandle, input_node: NodeId, text: String) {
+        handle.with_write(
+            |tree: &mut SceneTree| {
+                if let Some(node) = tree.get_node_mut(input_node) {
+                    let mut changed: bool = false;
+                    if let NodeKind::Input(inp) = node.get_mut_kind()
+                        && inp.get_value() != &text
+                    {
+                        let _: &mut InputNodeState = inp.set_value(text.clone());
+                        changed = true;
+                    }
+                    if let Some(a11y) = node.get_mut_a11y().as_mut() {
+                        let _: &mut A11yProps = a11y.set_value(text);
+                    }
+                    if changed {
+                        let dirty_mask: u16 = DIRTY_LAYOUT | DIRTY_PAINT;
+                        tree.mark_dirty(input_node, dirty_mask | DIRTY_TEXT);
+                    }
+                }
+            },
+            (),
+        );
+    }
+
     /// Renders `EuvInputOtp` into the ambient framework-managed `Context`.
     ///
     /// # Arguments
@@ -725,79 +795,120 @@ impl EuvInputOtp {
     /// - `NodeId` - Mounted root scene node handle.
     pub fn render(&self) -> NodeId {
         let mut ctx: Context = Context::current();
-        let init_tok: ThemeTokens = live_tokens_untracked(self.get_tokens());
+        let base_tokens: ThemeTokens = self.get_tokens();
+        let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
         let theme_palette: ThemePalette = init_tok.get_palette();
         let geometry: ThemeGeometry = init_tok.get_geometry();
         let value: Signal<String> = self.get_value();
         let slots: usize = self.get_length().clamp(4, 8);
         let slot_size: f32 = geometry.get_control_md();
-        let slot_nodes: Vec<NodeId> = (0..slots)
-            .map(|slot_idx: usize| {
-                let on_slot_click = move |_: &Event| {
-                    let _: bool = {
-                        if let Some(mut updated_value) = value.try_get_untracked() {
-                            {
-                                let text_value: &mut String = &mut updated_value;
-                                let mut chars: Vec<char> = text_value.chars().collect();
-                                while chars.len() <= slot_idx {
-                                    chars.push('0');
-                                }
-                                let next_digit: u32 = chars[slot_idx]
-                                    .to_digit(10)
-                                    .map(|delta_val: u32| (delta_val + 1) % 10)
-                                    .unwrap_or(1);
-                                chars[slot_idx] = char::from_digit(next_digit, 10).unwrap_or('0');
-                                chars.truncate(slots);
-                                *text_value = chars.into_iter().collect();
-                            }
-                            value.set(updated_value)
-                        } else {
-                            false
-                        }
-                    };
-                };
-                let slot_text = move || -> String {
-                    let cur: String = value.get();
-                    cur.chars()
-                        .nth(slot_idx)
-                        .map(|char_value: char| char_value.to_string())
-                        .unwrap_or_else(|| OTP_EMPTY_SLOT.to_string())
-                };
-                let slot_style: Style = style! {
-                    Flex::Direction(FlexDirection::Row)
-                    Width::Size(Length::Number(slot_size))
-                    Height::Size(Length::Number(slot_size))
-                    Flex::JustifyContent(JustifyContent::Center)
-                    Flex::AlignItems(AlignItems::Center)
-                    Layout::Overflow(Overflow::Hidden)
-                    Paint::Background(theme_palette.get_card())
-                    Paint::Border(Border::new(
-                        geometry.get_border_width(),
-                        theme_palette.get_border(),
-                    ))
-                    Paint::Radius(Length::Number(geometry.get_radius_md()))
-                    Interact::Cursor(CursorIcon::Pointer)
-                };
-                let text_eleventh_style: Style = style! {
-                    Text::Family(FontFamily::Monospace)
-                    Text::Size(Length::Number(15.0))
-                    Text::Weight(FontWeight::SemiBold)
-                    Text::Color(theme_palette.get_card_foreground())
-                    Text::Align(TextAlign::Center)
-                };
-                view! {
-                    row {
-                        style: slot_style
-                        on_click: on_slot_click
-                        text {
-                            style: text_eleventh_style
-                            { slot_text }
-                        }
+        let initial_clean: String = Self::sanitize_digits(value.get_untracked().as_str(), slots);
+        let init_chars: Vec<char> = initial_clean.chars().collect();
+        let mut slot_nodes: Vec<NodeId> = Vec::with_capacity(slots);
+        let mut slot_text_nodes: Vec<NodeId> = Vec::with_capacity(slots);
+        for slot_idx in 0..slots {
+            let init_ch: String = init_chars
+                .get(slot_idx)
+                .map(|ch: &char| ch.to_string())
+                .unwrap_or_else(|| OTP_EMPTY_SLOT.to_string());
+            let slot_style: Style = style! {
+                Flex::Direction(FlexDirection::Row)
+                Width::Size(Length::Number(slot_size))
+                Height::Size(Length::Number(slot_size))
+                Flex::JustifyContent(JustifyContent::Center)
+                Flex::AlignItems(AlignItems::Center)
+                Layout::Overflow(Overflow::Hidden)
+                Paint::Background(theme_palette.get_card())
+                Paint::Border(Border::new(
+                    geometry.get_border_width(),
+                    theme_palette.get_border(),
+                ))
+                Paint::Radius(Length::Number(geometry.get_radius_md()))
+                Interact::PointerEvents(PointerEvents::None)
+            };
+            let text_eleventh_style: Style = style! {
+                Text::Family(FontFamily::Monospace)
+                Text::Size(Length::Number(15.0))
+                Text::Weight(FontWeight::SemiBold)
+                Text::Color(theme_palette.get_card_foreground())
+                Text::Align(TextAlign::Center)
+                Interact::PointerEvents(PointerEvents::None)
+            };
+            let mut txt_id: NodeId = NodeId::default();
+            let slot_id: NodeId = view! {
+                row {
+                    style: slot_style
+                    text {
+                        node_ref: txt_id
+                        style: text_eleventh_style
+                        { init_ch }
                     }
                 }
-            })
-            .collect();
+            };
+            slot_nodes.push(slot_id);
+            slot_text_nodes.push(txt_id);
+        }
+        let total_w: f32 = (slots as f32) * slot_size + ((slots - 1) as f32) * SPACE_XS;
+        let input_style: Style = style! {
+            Layout::Position(Position::Absolute)
+            Space::Inset(Inset::new(Some(0.0), None, None, Some(0.0)))
+            Width::Size(Length::Number(total_w))
+            Width::Max(Length::Percent(100.0))
+            Height::Size(Length::Number(slot_size))
+            Layout::Overflow(Overflow::Hidden)
+            Paint::Background(COLOR_TRANSPARENT)
+            Paint::Border(Border::new(0.0, COLOR_TRANSPARENT))
+            Paint::Opacity(Opacity::Number(OTP_INPUT_OPACITY))
+            Text::Family(FontFamily::Monospace)
+            Text::Size(Length::Number(15.0))
+            Text::Color(COLOR_TRANSPARENT)
+            Interact::Cursor(CursorIcon::Text)
+        };
+        let input_node: NodeId = view! {
+            input {
+                style: input_style
+                value: initial_clean.clone()
+                placeholder: String::new()
+                caret: initial_clean.len()
+                password: false
+                multiline: false
+                disabled: false
+                focusable: true
+                role: A11yRole::TextInput
+                a11y_label: OTP_A11Y_LABEL.to_string()
+                a11y_value: initial_clean
+            }
+        };
+        attach_input_context_menu(input_node, base_tokens);
+        let focused_sig: Signal<bool> = Signal::new(false);
+        let handle_change: WeakSceneHandle = ctx.get_scene().downgrade();
+        ctx.on_change(input_node, move |ui_event: &Event| {
+            if let EventKind::Change(next_text) = ui_event.get_kind() {
+                let clean: String = Self::sanitize_digits(next_text.as_str(), slots);
+                let _: bool = value.set_if_changed(clean.clone());
+                if clean != *next_text {
+                    Self::sync_input_value(&handle_change, input_node, clean);
+                }
+            }
+        });
+        let handle_focus: WeakSceneHandle = ctx.get_scene().downgrade();
+        ctx.on_focus(input_node, move |_: &Event| {
+            let _: bool = focused_sig.set_if_changed(true);
+            Self::move_caret_to_end(&handle_focus, input_node);
+        });
+        let handle_down: WeakSceneHandle = ctx.get_scene().downgrade();
+        ctx.on_pointer_down(input_node, move |_: &Event| {
+            Self::move_caret_to_end(&handle_down, input_node);
+        });
+        let handle_click: WeakSceneHandle = ctx.get_scene().downgrade();
+        ctx.on_click(input_node, move |_: &Event| {
+            Self::move_caret_to_end(&handle_click, input_node);
+        });
+        ctx.on_blur(input_node, move |_: &Event| {
+            let _: bool = focused_sig.set_if_changed(false);
+        });
         let row_eighth_style: Style = style! {
+            Layout::Position(Position::Relative)
             Flex::Wrap(FlexWrap::Wrap)
             Flex::AlignItems(AlignItems::Center)
             Space::Gap(Length::Number(SPACE_XS))
@@ -807,9 +918,56 @@ impl EuvInputOtp {
                 style: row_eighth_style
             }
         };
-        if !slot_nodes.is_empty() {
-            ctx.append_many(root, slot_nodes.as_slice());
-        }
+        ctx.append_many(root, slot_nodes.as_slice());
+        ctx.append(root, input_node);
+        let handle_fx: WeakSceneHandle = ctx.get_scene().downgrade();
+        let slot_nodes_fx: Rc<Vec<NodeId>> = Rc::new(slot_nodes);
+        let slot_texts_fx: Rc<Vec<NodeId>> = Rc::new(slot_text_nodes);
+        let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+            Effect::new(move || {
+                let raw: String = value.get();
+                let is_focused: bool = focused_sig.get();
+                let live_tok: ThemeTokens = use_live_tokens(base_tokens);
+                let clean: String = Self::sanitize_digits(raw.as_str(), slots);
+                let chars: Vec<char> = clean.chars().collect();
+                let active_idx: usize = chars.len().min(slots - 1);
+                Self::sync_input_value(&handle_fx, input_node, clean);
+                let live_p: ThemePalette = live_tok.get_palette();
+                let border_w: f32 = live_tok.get_geometry().get_border_width();
+                handle_fx.with_write(
+                    |tree: &mut SceneTree| {
+                        for (idx, (&slot_id, &txt_id)) in
+                            slot_nodes_fx.iter().zip(slot_texts_fx.iter()).enumerate()
+                        {
+                            let ch_str: String = chars
+                                .get(idx)
+                                .map(|ch: &char| ch.to_string())
+                                .unwrap_or_else(|| OTP_EMPTY_SLOT.to_string());
+                            tree.set_text(txt_id, ch_str);
+                            let border_col: Color = if is_focused && idx == active_idx {
+                                live_p.get_ring()
+                            } else {
+                                live_p.get_border()
+                            };
+                            if let Some(slot_node) = tree.get_node_mut(slot_id) {
+                                let _: &mut PaintStyle = slot_node
+                                    .get_mut_style()
+                                    .get_mut_paint()
+                                    .set_border(Border::new(border_w, border_col));
+                                tree.mark_dirty(slot_id, DIRTY_PAINT);
+                            }
+                        }
+                    },
+                    (),
+                );
+            })
+        });
+        ctx.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                tree.attach_scope(root, scope);
+            },
+            (),
+        );
         root
     }
 }

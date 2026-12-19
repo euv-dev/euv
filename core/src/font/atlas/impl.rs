@@ -83,6 +83,166 @@ impl GlyphAtlas {
         }
     }
 
+    /// Resolves the active resident memory budget for multi-codepoint grapheme clusters (`16 MiB` when `budget_bytes` is unset, otherwise `budget_bytes / 2`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Glyph atlas reference.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Effective cluster byte budget threshold.
+    #[inline(always)]
+    #[must_use]
+    pub fn effective_cluster_budget_bytes(&self) -> usize {
+        let raw: usize = self.get_budget_bytes();
+        if raw == 0 {
+            GLYPH_ATLAS_CLUSTER_DEFAULT_BUDGET_BYTES
+        } else {
+            (raw / 2).max(GLYPH_ENTRY_OVERHEAD_BYTES)
+        }
+    }
+
+    /// Computes tracked resident memory usage for a single cached grapheme cluster entry.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Source UTF-8 cluster string.
+    /// - `&RasterizedGlyph` - Cached cluster bitmap.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Tracked byte size including glyph bitmap, metadata overhead, and string bytes.
+    #[inline(always)]
+    #[must_use]
+    fn cluster_entry_bytes(cluster: &str, glyph: &RasterizedGlyph) -> usize {
+        Self::entry_bytes(glyph).saturating_add(cluster.len())
+    }
+
+    /// Removes `slot_idx` from the intrusive `(cluster_hash, style_sig)` collision chain.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut HashMap<(u64, u32), u32>` - Cluster bucket head lookup table.
+    /// - `&mut [u32]` - Intrusive next-slot pointer table (`u32::MAX` terminates a chain).
+    /// - `(u64, u32)` - Bucket key `(cluster_hash, style_sig)`.
+    /// - `u32` - Slot index to unlink.
+    pub(crate) fn unlink_cluster_slot(
+        cluster_index: &mut HashMap<(u64, u32), u32>,
+        cluster_next: &mut [u32],
+        bucket_key: (u64, u32),
+        slot_idx: u32,
+    ) {
+        let mut prev: u32 = u32::MAX;
+        let mut cur: u32 = cluster_index.get(&bucket_key).copied().unwrap_or(u32::MAX);
+        while cur != u32::MAX {
+            let next: u32 = cluster_next[cur as usize];
+            if cur == slot_idx {
+                if prev == u32::MAX {
+                    if next == u32::MAX {
+                        let _: Option<u32> = cluster_index.remove(&bucket_key);
+                    } else {
+                        let _: Option<u32> = cluster_index.insert(bucket_key, next);
+                    }
+                } else {
+                    cluster_next[prev as usize] = next;
+                }
+                cluster_next[cur as usize] = u32::MAX;
+                return;
+            }
+            prev = cur;
+            cur = next;
+        }
+    }
+
+    /// Evicts oldest retired (`fence <= completed_fence_id`) cluster slots under explicit byte and count caps when `!slots_pinned`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable glyph atlas reference.
+    /// - `usize` - Maximum resident cluster byte ceiling.
+    /// - `usize` - Maximum resident cluster slot count ceiling.
+    /// - `Option<u32>` - Optional newly inserted slot index excluded from eviction.
+    pub(crate) fn evict_clusters_with_limits(
+        &mut self,
+        max_bytes: usize,
+        max_clusters: usize,
+        protected_slot: Option<u32>,
+    ) {
+        let Self {
+            slots_pinned,
+            completed_fence_id,
+            cluster_entries,
+            cluster_index,
+            cluster_last_used,
+            cluster_fence_ids,
+            cluster_free_slots,
+            cluster_next,
+            cluster_resident_bytes,
+            cluster_live_count,
+            evictions,
+            reclaimed_entries,
+            slot_epoch,
+            revision,
+            ..
+        } = self;
+        if *slots_pinned
+            || (*cluster_resident_bytes <= max_bytes && *cluster_live_count <= max_clusters)
+        {
+            return;
+        }
+        let target_bytes: usize = if *cluster_resident_bytes > max_bytes {
+            (max_bytes.saturating_mul(3) / 4).max(GLYPH_ENTRY_OVERHEAD_BYTES)
+        } else {
+            max_bytes
+        };
+        let completed: u64 = *completed_fence_id;
+        let mut candidates: Vec<(u64, u32)> = Vec::new();
+        for (idx, (_, sig, _)) in cluster_entries.iter().enumerate() {
+            let slot_u32: u32 = idx as u32;
+            if *sig == CLUSTER_SLOT_FREE_SIG || protected_slot == Some(slot_u32) {
+                continue;
+            }
+            if cluster_fence_ids[idx] <= completed {
+                candidates.push((cluster_last_used[idx], slot_u32));
+            }
+        }
+        if candidates.is_empty() {
+            return;
+        }
+        candidates.sort_unstable();
+        let mut evicted_count: u64 = 0;
+        for (_, slot_u32) in candidates.into_iter() {
+            if *cluster_resident_bytes <= target_bytes && *cluster_live_count <= max_clusters {
+                break;
+            }
+            let idx: usize = slot_u32 as usize;
+            let (old_text, old_sig, old_glyph): (String, u32, RasterizedGlyph) = replace(
+                &mut cluster_entries[idx],
+                (
+                    String::new(),
+                    CLUSTER_SLOT_FREE_SIG,
+                    RasterizedGlyph::new(0, 0, 0, Vec::new()),
+                ),
+            );
+            let old_hash: u64 = Self::hash_cluster_str(old_text.as_str());
+            Self::unlink_cluster_slot(cluster_index, cluster_next, (old_hash, old_sig), slot_u32);
+            let freed_bytes: usize = Self::cluster_entry_bytes(old_text.as_str(), &old_glyph);
+            cluster_last_used[idx] = 0;
+            cluster_fence_ids[idx] = 0;
+            cluster_free_slots.push(slot_u32);
+            *cluster_resident_bytes = cluster_resident_bytes.saturating_sub(freed_bytes);
+            *cluster_live_count = cluster_live_count.saturating_sub(1);
+            *reclaimed_entries = reclaimed_entries.saturating_add(1);
+            evicted_count = evicted_count.saturating_add(1);
+        }
+        if evicted_count > 0 {
+            *evictions = evictions.saturating_add(evicted_count);
+            *slot_epoch = slot_epoch.wrapping_add(1);
+            *revision = revision.wrapping_add(1);
+        }
+    }
+
     /// Configures a bounded resident memory budget in bytes and immediately evicts cold glyphs if currently over budget.
     ///
     /// # Arguments
@@ -121,6 +281,8 @@ impl GlyphAtlas {
     ///
     /// - `&Self` - Mutable glyph atlas reference.
     pub fn evict_if_over_budget(&mut self) {
+        let cluster_budget: usize = self.effective_cluster_budget_bytes();
+        self.evict_clusters_with_limits(cluster_budget, GLYPH_ATLAS_MAX_CLUSTERS, None);
         let budget: usize = self.effective_budget_bytes();
         let Self {
             resident_bytes,
@@ -368,6 +530,12 @@ impl GlyphAtlas {
             packed_rgba_cache,
             cluster_entries,
             cluster_index,
+            cluster_last_used,
+            cluster_fence_ids,
+            cluster_free_slots,
+            cluster_next,
+            cluster_resident_bytes,
+            cluster_live_count,
             ..
         } = self;
         if let Ok(mut guard) = packed_rgba_cache.inner.try_write() {
@@ -384,6 +552,19 @@ impl GlyphAtlas {
                 *reclaimed_entries = reclaimed_entries.saturating_add(1);
             }
         }
+        for (idx, (text, sig, glyph)) in cluster_entries.iter().enumerate() {
+            if *sig == CLUSTER_SLOT_FREE_SIG {
+                continue;
+            }
+            let bytes: usize = Self::cluster_entry_bytes(text.as_str(), glyph);
+            let fence: u64 = cluster_fence_ids.get(idx).copied().unwrap_or(0);
+            if fence > completed {
+                pending_reclaim.push((fence, bytes));
+                *pending_reclaim_bytes = pending_reclaim_bytes.saturating_add(bytes);
+            } else {
+                *reclaimed_entries = reclaimed_entries.saturating_add(1);
+            }
+        }
         glyph_index.fill(GLYPH_INDEX_EMPTY);
         entries.clear();
         entry_last_used.clear();
@@ -391,6 +572,12 @@ impl GlyphAtlas {
         ascii_tables.clear();
         cluster_entries.clear();
         cluster_index.clear();
+        cluster_last_used.clear();
+        cluster_fence_ids.clear();
+        cluster_free_slots.clear();
+        cluster_next.clear();
+        *cluster_resident_bytes = 0;
+        *cluster_live_count = 0;
         *last_ascii_style_sig = 0;
         *last_ascii_table_idx = 0;
         *resident_bytes = 0;
@@ -746,6 +933,7 @@ impl GlyphAtlas {
             let idx: usize = (slot & !CLUSTER_GLYPH_SLOT_BIT) as usize;
             return cluster_entries
                 .get(idx)
+                .filter(|entry: &&(String, u32, RasterizedGlyph)| entry.1 != CLUSTER_SLOT_FREE_SIG)
                 .map(|entry: &(String, u32, RasterizedGlyph)| &entry.2);
         }
         entries
@@ -1338,41 +1526,83 @@ impl GlyphAtlas {
             let Self {
                 cluster_entries,
                 cluster_index,
+                cluster_last_used,
+                cluster_fence_ids,
+                cluster_next,
+                lru_clock,
+                active_fence_id,
                 cache_hits,
                 ..
             } = self;
-            if let Some(&idx) = cluster_index.get(&(cluster_hash, style_sig))
-                && let Some((cached_text, cached_sig, _)) = cluster_entries.get(idx as usize)
-                && *cached_sig == style_sig
-                && cached_text.as_str() == cluster
-            {
-                *cache_hits = cache_hits.wrapping_add(1);
-                return CLUSTER_GLYPH_SLOT_BIT | idx;
-            }
-            for (idx, (cached_text, cached_sig, _)) in cluster_entries.iter().enumerate() {
+            let mut cur: u32 = cluster_index
+                .get(&(cluster_hash, style_sig))
+                .copied()
+                .unwrap_or(u32::MAX);
+            while cur != u32::MAX {
+                let idx_usize: usize = cur as usize;
+                let (cached_text, cached_sig, _): &(String, u32, RasterizedGlyph) =
+                    &cluster_entries[idx_usize];
                 if *cached_sig == style_sig && cached_text.as_str() == cluster {
+                    *lru_clock = lru_clock.wrapping_add(1);
+                    cluster_last_used[idx_usize] = *lru_clock;
+                    cluster_fence_ids[idx_usize] = *active_fence_id;
                     *cache_hits = cache_hits.wrapping_add(1);
-                    return CLUSTER_GLYPH_SLOT_BIT | (idx as u32);
+                    return CLUSTER_GLYPH_SLOT_BIT | cur;
                 }
+                cur = cluster_next[idx_usize];
             }
         }
         let glyph: RasterizedGlyph = provider
             .rasterize_cluster(cluster, clamped, style)
             .unwrap_or_else(|| rasterize_cluster_deterministic(cluster, clamped, style));
-        let Self {
-            cluster_entries,
-            cluster_index,
-            cache_misses,
-            revision,
-            ..
-        } = self;
-        let idx: u32 = cluster_entries.len() as u32;
-        cluster_entries.push((cluster.to_string(), style_sig, glyph));
-        let _: &mut u32 = cluster_index
-            .entry((cluster_hash, style_sig))
-            .or_insert(idx);
-        *cache_misses = cache_misses.wrapping_add(1);
-        *revision = revision.wrapping_add(1);
+        let entry_sz: usize = Self::cluster_entry_bytes(cluster, &glyph);
+        let idx: u32 = {
+            let Self {
+                cluster_entries,
+                cluster_index,
+                cluster_last_used,
+                cluster_fence_ids,
+                cluster_free_slots,
+                cluster_next,
+                cluster_resident_bytes,
+                cluster_live_count,
+                lru_clock,
+                active_fence_id,
+                cache_misses,
+                revision,
+                ..
+            } = self;
+            *lru_clock = lru_clock.wrapping_add(1);
+            let tick: u64 = *lru_clock;
+            let fence: u64 = *active_fence_id;
+            let prev_head: u32 = cluster_index
+                .get(&(cluster_hash, style_sig))
+                .copied()
+                .unwrap_or(u32::MAX);
+            let slot_idx: u32 = if let Some(free_idx) = cluster_free_slots.pop() {
+                let fi: usize = free_idx as usize;
+                cluster_entries[fi] = (cluster.to_string(), style_sig, glyph);
+                cluster_last_used[fi] = tick;
+                cluster_fence_ids[fi] = fence;
+                cluster_next[fi] = prev_head;
+                free_idx
+            } else {
+                let next_idx: u32 = cluster_entries.len() as u32;
+                cluster_entries.push((cluster.to_string(), style_sig, glyph));
+                cluster_last_used.push(tick);
+                cluster_fence_ids.push(fence);
+                cluster_next.push(prev_head);
+                next_idx
+            };
+            let _: Option<u32> = cluster_index.insert((cluster_hash, style_sig), slot_idx);
+            *cluster_resident_bytes = cluster_resident_bytes.saturating_add(entry_sz);
+            *cluster_live_count = cluster_live_count.saturating_add(1);
+            *cache_misses = cache_misses.wrapping_add(1);
+            *revision = revision.wrapping_add(1);
+            slot_idx
+        };
+        let cluster_budget: usize = self.effective_cluster_budget_bytes();
+        self.evict_clusters_with_limits(cluster_budget, GLYPH_ATLAS_MAX_CLUSTERS, Some(idx));
         CLUSTER_GLYPH_SLOT_BIT | idx
     }
 

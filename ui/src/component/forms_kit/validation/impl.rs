@@ -71,7 +71,7 @@ impl EuvValidationRule {
                 }
             }
             Self::MinLen(min_len) => {
-                let count: usize = value.chars().count();
+                let count: usize = count_graphemes(value);
                 if count < *min_len {
                     Err(format!("Must be at least {min_len} characters."))
                 } else {
@@ -79,7 +79,7 @@ impl EuvValidationRule {
                 }
             }
             Self::MaxLen(max_len) => {
-                let count: usize = value.chars().count();
+                let count: usize = count_graphemes(value);
                 if count > *max_len {
                     Err(format!("Must be at most {max_len} characters."))
                 } else {

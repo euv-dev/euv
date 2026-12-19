@@ -4842,6 +4842,26 @@ fn webview_sheet_reopen_at_full_opacity_skips_scrim_fade_and_url_update_reattach
     assert_eq!(reopen_pe, PointerEvents::Auto);
     assert_eq!(reopen_wv, Some(body_id));
     assert!(reopen_trans);
+    for _ in 0..40usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let (after_disp, after_op, after_pe, after_trans): (Display, f32, PointerEvents, bool) =
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let scrim_ref: &SceneNode = tree.get_node(scrim_id).unwrap();
+                (
+                    scrim_ref.style_ref().get_layout().get_display(),
+                    scrim_ref.style_ref().get_paint().get_opacity(),
+                    scrim_ref.style_ref().get_paint().get_pointer_events(),
+                    tree.has_active_transitions(),
+                )
+            },
+            (Display::None, 0.0, PointerEvents::None, true),
+        );
+    assert_eq!(after_disp, Display::Flex);
+    assert!(after_op >= 0.99);
+    assert_eq!(after_pe, PointerEvents::Auto);
+    assert!(!after_trans);
     set_reduced_motion(false);
     ReactiveRuntime::reset();
     EuvOverlayStack::clear();

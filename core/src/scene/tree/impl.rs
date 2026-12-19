@@ -3394,6 +3394,79 @@ impl SceneTree {
         ))
     }
 
+    /// Scrolls a multiline `Overflow::Scroll` `NodeKind::Input` vertically so its active caret (including inline `preedit`) stays inside the visible content viewport.
+    ///
+    /// # Arguments
+    ///
+    /// - `NodeId` - Target `NodeKind::Input` node handle.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the input's vertical scroll offset changed.
+    pub fn ensure_input_caret_visible(&mut self, node_id: NodeId) -> bool {
+        let next_scroll: Option<Point> = (|| -> Option<Point> {
+            let node: &SceneNode = self.get_node(node_id)?;
+            if !node.get_alive() || node.layout_ref().get_overflow() != Overflow::Scroll {
+                return None;
+            }
+            let NodeKind::Input(input_state) = node.get_kind() else {
+                return None;
+            };
+            if !input_state.get_multiline() {
+                return None;
+            }
+            let layout_box: &LayoutBox = node.layout_box_ref();
+            let content_rect: Rect = layout_box.get_content_bounds();
+            let view_w: f32 = content_rect.get_width();
+            let view_h: f32 = content_rect.get_height();
+            if view_w <= 0.0 || view_h <= 0.0 {
+                return None;
+            }
+            let clearance: f32 = if view_w > INPUT_LEADING_CARET_CLEARANCE_PX * 2.0 {
+                INPUT_LEADING_CARET_CLEARANCE_PX
+            } else {
+                0.0
+            };
+            let wrap_w: f32 = (view_w - clearance).max(1.0);
+            let style: TextStyle = node.style_ref().get_text();
+            let line_h: f32 = (style.get_font_size() * style.get_line_height()).max(1.0);
+            let caret_h: f32 = (style.get_font_size() * 1.18).min(line_h).max(1.0);
+            let include_preedit: bool = self.get_focus().focused_node() == Some(node_id);
+            let prefix: String = input_state.caret_prefix_with_preedit(include_preedit);
+            let measured: TextLayoutResult =
+                DeterministicTextMeasurer.measure(prefix.as_str(), style, Some(wrap_w));
+            let line_idx: usize = measured.get_lines().len().saturating_sub(1);
+            let caret_top: f32 = (line_idx as f32) * line_h + ((line_h - caret_h) * 0.5).max(0.0);
+            let caret_bottom: f32 = caret_top + caret_h;
+            let cur_scroll: Point = layout_box.get_scroll_offset();
+            let scroll_x: f32 = cur_scroll.get_x().max(0.0);
+            let scroll_y: f32 = cur_scroll.get_y().max(0.0);
+            let max_y: f32 =
+                (layout_box.get_content_size().get_height().max(caret_bottom) - view_h).max(0.0);
+            let target_y: f32 = if caret_top < scroll_y {
+                caret_top.max(0.0)
+            } else if caret_bottom > scroll_y + view_h {
+                (caret_bottom - view_h).max(0.0)
+            } else {
+                scroll_y
+            }
+            .clamp(0.0, max_y);
+            if (target_y - scroll_y).abs() <= SCROLL_DELTA_EPS {
+                return None;
+            }
+            Some(Point::new(scroll_x, target_y))
+        })();
+        let Some(offset) = next_scroll else {
+            return false;
+        };
+        if let Some(node) = self.get_node_mut(node_id) {
+            node.get_mut_layout_box().set_scroll_offset(offset);
+        }
+        let base_bits: u16 = DIRTY_SCROLL | DIRTY_COMPOSITE;
+        self.mark_dirty_inner(node_id, base_bits | DIRTY_PAINT, false, false);
+        true
+    }
+
     /// Computes accumulated ancestor scroll offset and combined 2D transform for `node` in a single ancestor walk.
     ///
     /// # Arguments
@@ -8768,10 +8841,12 @@ impl Context {
             *timers = remaining;
         }
         let fired_count: usize = due_callbacks.len();
-        for callback in due_callbacks.into_iter() {
-            callback();
-        }
         if fired_count > 0 {
+            with_context(self.clone(), || {
+                for callback in due_callbacks.into_iter() {
+                    callback();
+                }
+            });
             notify_frame_needed();
         }
         fired_count

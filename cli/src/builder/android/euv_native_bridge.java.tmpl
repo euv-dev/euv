@@ -22,6 +22,10 @@ import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.provider.Settings;
 import android.system.Os;
+import android.text.Layout;
+import android.text.StaticLayout;
+import android.text.TextDirectionHeuristics;
+import android.text.TextPaint;
 import android.util.Log;
 import android.view.Surface;
 import android.view.WindowInsets;
@@ -43,7 +47,7 @@ public final class EuvNativeBridge {
     private static final Object HOST_LOCK = new Object();
     private static final Object NATIVE_LOAD_LOCK = new Object();
     private static final Object GLYPH_LOCK = new Object();
-    private static final Paint GLYPH_PAINT = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG | Paint.LINEAR_TEXT_FLAG);
+    private static final TextPaint GLYPH_PAINT = new TextPaint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG | Paint.LINEAR_TEXT_FLAG);
     private static final Rect GLYPH_BOUNDS = new Rect();
     private static Bitmap glyphBitmap = null;
     private static Canvas glyphCanvas = null;
@@ -82,16 +86,40 @@ public final class EuvNativeBridge {
                 GLYPH_PAINT.setAntiAlias(true);
                 GLYPH_PAINT.setSubpixelText(true);
                 GLYPH_PAINT.setLinearText(true);
-                Paint.FontMetricsInt fm = GLYPH_PAINT.getFontMetricsInt();
-                int ascent = Math.max(-fm.ascent, (int) Math.ceil(clampedSize * 0.80f));
-                int descent = Math.max(fm.descent, (int) Math.ceil(clampedSize * 0.24f));
-                int outH = Math.min(512, Math.max(8, ascent + descent) + 2);
-                float rawAdv = GLYPH_PAINT.measureText(text);
-                int advPx = Math.max(2, Math.round(rawAdv));
+                float rawAdv = Math.max(0.0f, Layout.getDesiredWidth(text, GLYPH_PAINT));
+                if (!Float.isFinite(rawAdv)) {
+                    rawAdv = Math.max(0.0f, GLYPH_PAINT.measureText(text));
+                }
+                int advPx = Math.max(1, Math.round(rawAdv));
+                int advQ4 = Math.max(1, Math.round(rawAdv * 16.0f));
+                int layoutW = Math.min(512, Math.max(1, (int) Math.ceil(rawAdv) + (int) Math.ceil(clampedSize * 2.0f)));
+                StaticLayout layout = StaticLayout.Builder.obtain(text, 0, text.length(), GLYPH_PAINT, layoutW)
+                    .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+                    .setTextDirection(TextDirectionHeuristics.FIRSTSTRONG_LTR)
+                    .setIncludePad(true)
+                    .setUseLineSpacingFromFallbacks(true)
+                    .setMaxLines(1)
+                    .build();
+                boolean isRtl = layout.getLineCount() > 0 && layout.getParagraphDirection(0) == Layout.DIR_RIGHT_TO_LEFT;
+                float lineLeft = layout.getLineCount() > 0 ? layout.getLineLeft(0) : 0.0f;
+                float lineRight = layout.getLineCount() > 0 ? layout.getLineRight(0) : rawAdv;
+                float baseOrigin = isRtl ? lineLeft : 0.0f;
+                int relLeft = (int) Math.floor(lineLeft - baseOrigin);
+                int relRight = (int) Math.ceil(lineRight - baseOrigin);
                 GLYPH_PAINT.getTextBounds(text, 0, text.length(), GLYPH_BOUNDS);
-                int padLeft = GLYPH_BOUNDS.left < 0 ? -GLYPH_BOUNDS.left : 0;
-                int contentRight = Math.max(advPx, padLeft + Math.max(0, GLYPH_BOUNDS.right));
-                int outW = Math.min(512, Math.max(4, contentRight + 3));
+                if (!isRtl) {
+                    if (GLYPH_BOUNDS.left < relLeft) relLeft = GLYPH_BOUNDS.left;
+                    if (GLYPH_BOUNDS.right > relRight) relRight = GLYPH_BOUNDS.right;
+                }
+                int padLeft = relLeft < 0 ? Math.min(64, -relLeft) : 0;
+                int bearingX = Math.max(Short.MIN_VALUE, -padLeft);
+                int contentRight = Math.max(advPx, Math.max(0, relRight));
+                int outW = Math.min(512, Math.max(4, padLeft + contentRight + 3));
+                int layoutH = Math.max(1, layout.getHeight());
+                int baseline = layout.getLineCount() > 0 ? layout.getLineBaseline(0) : Math.round(clampedSize * 0.80f);
+                int topPad = Math.min(64, Math.max(0, (-GLYPH_BOUNDS.top) - baseline));
+                int bottomPad = Math.min(64, Math.max(0, (baseline + GLYPH_BOUNDS.bottom) - layoutH));
+                int outH = Math.min(512, Math.max(8, layoutH + topPad + bottomPad) + 2);
                 if (glyphBitmap == null || glyphBitmap.getWidth() < outW || glyphBitmap.getHeight() < outH) {
                     int bw = Math.max(outW, glyphBitmap != null ? glyphBitmap.getWidth() : 128);
                     int bh = Math.max(outH, glyphBitmap != null ? glyphBitmap.getHeight() : 128);
@@ -99,7 +127,10 @@ public final class EuvNativeBridge {
                     glyphCanvas = new Canvas(glyphBitmap);
                 }
                 glyphBitmap.eraseColor(0);
-                glyphCanvas.drawText(text, padLeft + 1.0f, ascent + 1.0f, GLYPH_PAINT);
+                glyphCanvas.save();
+                glyphCanvas.translate((padLeft + 1.0f) - baseOrigin, topPad + 1.0f);
+                layout.draw(glyphCanvas);
+                glyphCanvas.restore();
                 int count = outW * outH;
                 if (glyphPixels.length < count) {
                     glyphPixels = new int[count];
@@ -113,13 +144,14 @@ public final class EuvNativeBridge {
                         int r = (px >>> 16) & 0xFF;
                         int g = (px >>> 8) & 0xFF;
                         int b = px & 0xFF;
-                        if (r != g || g != b) {
+                        if (r != g || g != b || r < 240) {
                             isChromatic = true;
                             break;
                         }
                     }
                 }
-                byte[] out = new byte[12 + (isChromatic ? count * 4 : count)];
+                int flags = isChromatic ? 1 : 0;
+                byte[] out = new byte[16 + (isChromatic ? count * 4 : count)];
                 out[0] = (byte) (outW & 0xFF);
                 out[1] = (byte) ((outW >>> 8) & 0xFF);
                 out[2] = (byte) ((outW >>> 16) & 0xFF);
@@ -128,14 +160,18 @@ public final class EuvNativeBridge {
                 out[5] = (byte) ((outH >>> 8) & 0xFF);
                 out[6] = (byte) ((outH >>> 16) & 0xFF);
                 out[7] = (byte) ((outH >>> 24) & 0xFF);
-                out[8] = (byte) (advPx & 0xFF);
-                out[9] = (byte) ((advPx >>> 8) & 0xFF);
-                out[10] = (byte) ((advPx >>> 16) & 0xFF);
-                out[11] = (byte) ((advPx >>> 24) & 0xFF);
+                out[8] = (byte) (advQ4 & 0xFF);
+                out[9] = (byte) ((advQ4 >>> 8) & 0xFF);
+                out[10] = (byte) ((advQ4 >>> 16) & 0xFF);
+                out[11] = (byte) ((advQ4 >>> 24) & 0xFF);
+                out[12] = (byte) (bearingX & 0xFF);
+                out[13] = (byte) ((bearingX >>> 8) & 0xFF);
+                out[14] = (byte) (flags & 0xFF);
+                out[15] = (byte) ((flags >>> 8) & 0xFF);
                 if (isChromatic) {
                     for (int i = 0; i < count; i++) {
                         int px = glyphPixels[i];
-                        int off = 12 + (i * 4);
+                        int off = 16 + (i * 4);
                         out[off] = (byte) ((px >>> 16) & 0xFF);
                         out[off + 1] = (byte) ((px >>> 8) & 0xFF);
                         out[off + 2] = (byte) (px & 0xFF);
@@ -143,7 +179,7 @@ public final class EuvNativeBridge {
                     }
                 } else {
                     for (int i = 0; i < count; i++) {
-                        out[12 + i] = (byte) ((glyphPixels[i] >>> 24) & 0xFF);
+                        out[16 + i] = (byte) ((glyphPixels[i] >>> 24) & 0xFF);
                     }
                 }
                 return out;

@@ -602,6 +602,12 @@ pub(crate) fn rasterize_native_cluster(
         target_arch = "wasm32"
     )))]
     {
+        #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+        if let Some(shaped) = rasterize_freetype_cluster(cluster, physical_size, style)
+            && (!is_emoji_presentation_cluster(cluster) || shaped.is_color_rgba())
+        {
+            return Some(shaped);
+        }
         if is_emoji_presentation_cluster(cluster) {
             for ch in cluster.chars() {
                 if !is_zero_width_or_combining(ch) {
@@ -685,6 +691,49 @@ pub(crate) fn should_accept_native_glyph_bitmap(
     px_count > 0 && buf_len == px_count.saturating_mul(4)
 }
 
+/// Routes Android glyph fallback to `try_external_cluster_rasterizer` for `COLRv1`-only single-scalar default color emoji before falling back to `try_external_glyph_rasterizer`.
+///
+/// # Arguments
+///
+/// - `GlyphKey` - Quantized glyph descriptor.
+///
+/// # Returns
+///
+/// - `Option<RasterizedGlyph>` - Accepted external glyph or cluster bitmap when available.
+#[cfg(target_os = "android")]
+fn resolve_android_external_glyph(key: GlyphKey) -> Option<RasterizedGlyph> {
+    if is_default_color_emoji_scalar(key.codepoint) {
+        let mut utf8_buf: [u8; 4] = [0; 4];
+        let cluster: &str = key.codepoint.encode_utf8(&mut utf8_buf);
+        let size_px: f32 = ((key.get_size_tenths() as f32) * 0.1).max(GLYPH_MIN_PHYSICAL_PX);
+        let mut style: TextStyle = TextStyle::default();
+        let _: &mut TextStyle = style
+            .set_font_size(size_px)
+            .set_weight(if key.get_bold() {
+                FontWeight::Bold
+            } else {
+                FontWeight::Normal
+            })
+            .set_family(if key.get_monospace() {
+                FontFamily::Monospace
+            } else {
+                FontFamily::Sans
+            })
+            .set_italic(key.get_italic());
+        if let Some(ext_cluster) = try_external_cluster_rasterizer(cluster, size_px, style)
+            && should_accept_native_glyph_bitmap(
+                key,
+                ext_cluster.get_width(),
+                ext_cluster.get_height(),
+                ext_cluster.get_coverage().len(),
+            )
+        {
+            return Some(ext_cluster);
+        }
+    }
+    try_external_glyph_rasterizer(key)
+}
+
 /// Rasterizes a glyph through the active OS native font API, falling back to `None` if unavailable.
 ///
 /// # Arguments
@@ -702,10 +751,17 @@ pub(crate) fn rasterize_native_glyph(key: GlyphKey) -> Option<RasterizedGlyph> {
     let raw_opt: Option<RasterizedGlyph> = {
         #[cfg(target_os = "android")]
         {
-            if let Some(ft_glyph) = rasterize_freetype_glyph(key) {
+            if let Some(ft_glyph) = rasterize_freetype_glyph(key)
+                && should_accept_native_glyph_bitmap(
+                    key,
+                    ft_glyph.get_width(),
+                    ft_glyph.get_height(),
+                    ft_glyph.get_coverage().len(),
+                )
+            {
                 Some(ft_glyph)
             } else {
-                try_external_glyph_rasterizer(key)
+                resolve_android_external_glyph(key)
             }
         }
         #[cfg(not(target_os = "android"))]
@@ -769,13 +825,16 @@ pub(crate) fn rasterize_native_glyph_into(
     let raw_metrics: Option<(u32, u32, u32)> = {
         #[cfg(target_os = "android")]
         {
-            if let Some(metrics) = rasterize_freetype_glyph_into(key, dst) {
-                Some(metrics)
-            } else if let Some(ext) = try_external_glyph_rasterizer(key) {
+            if let Some((w, h, adv)) = rasterize_freetype_glyph_into(key, dst)
+                && should_accept_native_glyph_bitmap(key, w, h, dst.len())
+            {
+                Some((w, h, adv))
+            } else if let Some(ext) = resolve_android_external_glyph(key) {
                 dst.clear();
                 dst.extend_from_slice(ext.get_coverage().as_slice());
                 Some((ext.get_width(), ext.get_height(), ext.get_advance()))
             } else {
+                dst.clear();
                 None
             }
         }
@@ -848,9 +907,17 @@ pub(crate) fn rasterize_native_glyph_batch(keys: &[GlyphKey]) -> Vec<Option<Rast
         {
             let mut batch: Vec<Option<RasterizedGlyph>> = rasterize_freetype_batch(keys);
             for (idx, &key) in keys.iter().enumerate() {
-                if batch.get(idx).is_none_or(Option::is_none)
-                    && let Some(ext) = try_external_glyph_rasterizer(key)
-                {
+                let accepted: bool = batch.get(idx).and_then(Option::as_ref).is_some_and(
+                    |glyph: &RasterizedGlyph| {
+                        should_accept_native_glyph_bitmap(
+                            key,
+                            glyph.get_width(),
+                            glyph.get_height(),
+                            glyph.get_coverage().len(),
+                        )
+                    },
+                );
+                if !accepted && let Some(ext) = resolve_android_external_glyph(key) {
                     if idx < batch.len() {
                         batch[idx] = Some(ext);
                     } else {
@@ -3325,7 +3392,327 @@ fn load_android_font_matcher_lib() -> Option<AndroidFontMatcherLib> {
     })
 }
 
-/// Computes a 64-bit FNV-1a hash over raw font file path bytes for Android fallback face deduplication.
+/// Opens the first loadable shared library in `candidates` and resolves all null-terminated symbol names in `syms`.
+///
+/// # Arguments
+///
+/// - `&[&str]` - Ordered shared-library soname candidates.
+/// - `&[&[u8]]` - Null-terminated C ABI symbol names that must all resolve non-null.
+///
+/// # Returns
+///
+/// - `Option<Vec<*mut c_void>>` - Resolved non-null symbol pointers aligned 1:1 with `syms`.
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+fn linux_dlopen_symbols(candidates: &[&str], syms: &[&[u8]]) -> Option<Vec<*mut c_void>> {
+    for &soname in candidates.iter() {
+        let Ok(lib_name) = CString::new(soname) else {
+            continue;
+        };
+        // SAFETY: Dynamically resolves required C ABI symbols and retains the first complete handle for process lifetime.
+        unsafe {
+            let handle: *mut c_void = dlopen(lib_name.as_ptr(), RTLD_LAZY_FONT);
+            if handle.is_null() {
+                continue;
+            }
+            let mut ptrs: Vec<*mut c_void> = Vec::with_capacity(syms.len());
+            let mut all_ok: bool = true;
+            for &sym in syms.iter() {
+                let ptr: *mut c_void = dlsym(handle, sym.as_ptr().cast::<c_char>());
+                if ptr.is_null() {
+                    all_ok = false;
+                    break;
+                }
+                ptrs.push(ptr);
+            }
+            if all_ok {
+                return Some(ptrs);
+            }
+            let _: i32 = dlclose(handle);
+        }
+    }
+    None
+}
+
+/// Loads a Fontconfig symbol table from explicit shared-library soname candidates.
+///
+/// # Arguments
+///
+/// - `&[&str]` - Ordered Fontconfig soname candidates.
+///
+/// # Returns
+///
+/// - `Option<FontconfigLib>` - Resolved Fontconfig symbol table, or `None` when absent.
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+pub(crate) fn load_fontconfig_lib_from(candidates: &[&str]) -> Option<FontconfigLib> {
+    let p: Vec<*mut c_void> = linux_dlopen_symbols(candidates, &FC_SYMBOL_NAMES)?;
+    // SAFETY: Every pointer in `p` was resolved non-null from `FC_SYMBOL_NAMES` matching standard `fontconfig.h` C ABI signatures.
+    unsafe {
+        Some(FontconfigLib {
+            init_load: transmute::<*mut c_void, FcInitLoadConfigAndFontsFn>(p[0]),
+            config_destroy: transmute::<*mut c_void, FcConfigDestroyFn>(p[1]),
+            pattern_create: transmute::<*mut c_void, FcPatternCreateFn>(p[2]),
+            pattern_destroy: transmute::<*mut c_void, FcPatternDestroyFn>(p[3]),
+            pattern_add_string: transmute::<*mut c_void, FcPatternAddStringFn>(p[4]),
+            pattern_add_integer: transmute::<*mut c_void, FcPatternAddIntegerFn>(p[5]),
+            pattern_add_bool: transmute::<*mut c_void, FcPatternAddBoolFn>(p[6]),
+            pattern_add_charset: transmute::<*mut c_void, FcPatternAddCharSetFn>(p[7]),
+            pattern_get_string: transmute::<*mut c_void, FcPatternGetStringFn>(p[8]),
+            pattern_get_integer: transmute::<*mut c_void, FcPatternGetIntegerFn>(p[9]),
+            pattern_get_bool: transmute::<*mut c_void, FcPatternGetBoolFn>(p[10]),
+            charset_create: transmute::<*mut c_void, FcCharSetCreateFn>(p[11]),
+            charset_destroy: transmute::<*mut c_void, FcCharSetDestroyFn>(p[12]),
+            charset_add_char: transmute::<*mut c_void, FcCharSetAddCharFn>(p[13]),
+            config_substitute: transmute::<*mut c_void, FcConfigSubstituteFn>(p[14]),
+            default_substitute: transmute::<*mut c_void, FcDefaultSubstituteFn>(p[15]),
+            font_match: transmute::<*mut c_void, FcFontMatchFn>(p[16]),
+        })
+    }
+}
+
+/// Lazily loads the process-wide Fontconfig symbol table once on desktop Linux.
+///
+/// # Returns
+///
+/// - `Option<FontconfigLib>` - Persistent Fontconfig symbol table when installed.
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+fn load_fontconfig_lib() -> Option<FontconfigLib> {
+    *FONTCONFIG_LIB.get_or_init(|| load_fontconfig_lib_from(&LIB_FONTCONFIG_CANDIDATES))
+}
+
+/// Loads a HarfBuzz symbol table from explicit shared-library soname candidates.
+///
+/// # Arguments
+///
+/// - `&[&str]` - Ordered HarfBuzz soname candidates.
+///
+/// # Returns
+///
+/// - `Option<HarfBuzzLib>` - Resolved HarfBuzz symbol table, or `None` when absent.
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+pub(crate) fn load_harfbuzz_lib_from(candidates: &[&str]) -> Option<HarfBuzzLib> {
+    let p: Vec<*mut c_void> = linux_dlopen_symbols(candidates, &HB_SYMBOL_NAMES)?;
+    // SAFETY: Every pointer in `p` was resolved non-null from `HB_SYMBOL_NAMES` matching standard `hb.h`/`hb-ft.h` C ABI signatures.
+    unsafe {
+        Some(HarfBuzzLib {
+            ft_font_create_ref: transmute::<*mut c_void, HbFtFontCreateRefFn>(p[0]),
+            ft_font_changed: transmute::<*mut c_void, HbFtFontChangedFn>(p[1]),
+            font_destroy: transmute::<*mut c_void, HbFontDestroyFn>(p[2]),
+            buffer_create: transmute::<*mut c_void, HbBufferCreateFn>(p[3]),
+            buffer_destroy: transmute::<*mut c_void, HbBufferDestroyFn>(p[4]),
+            buffer_add_utf8: transmute::<*mut c_void, HbBufferAddUtf8Fn>(p[5]),
+            buffer_guess_props: transmute::<*mut c_void, HbBufferGuessPropsFn>(p[6]),
+            shape: transmute::<*mut c_void, HbShapeFn>(p[7]),
+            buffer_get_infos: transmute::<*mut c_void, HbBufferGetInfosFn>(p[8]),
+            buffer_get_pos: transmute::<*mut c_void, HbBufferGetPosFn>(p[9]),
+        })
+    }
+}
+
+/// Lazily loads the process-wide HarfBuzz symbol table once on desktop Linux.
+///
+/// # Returns
+///
+/// - `Option<HarfBuzzLib>` - Persistent HarfBuzz symbol table when installed.
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+fn load_harfbuzz_lib() -> Option<HarfBuzzLib> {
+    *HARFBUZZ_LIB.get_or_init(|| load_harfbuzz_lib_from(&LIB_HARFBUZZ_CANDIDATES))
+}
+
+/// Destroys a cached HarfBuzz font handle before calling `FT_Done_Face` on `slot`.
+///
+/// # Arguments
+///
+/// - `Option<FtDoneFaceFn>` - Optional resolved `FT_Done_Face` function pointer.
+/// - `&mut FtLazyFace` - Target lazy FreeType face slot to release.
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+fn linux_release_lazy_face(done_face: Option<FtDoneFaceFn>, slot: &mut FtLazyFace) {
+    // SAFETY: `slot.hb_font` and `slot.face` belong exclusively to this thread's `FreeTypeRuntime`; `hb_font` is always destroyed before `face`.
+    unsafe {
+        if !slot.hb_font.is_null() {
+            if let Some(hb) = load_harfbuzz_lib() {
+                (hb.font_destroy)(slot.hb_font);
+            }
+            slot.hb_font = null_mut();
+        }
+        if let Some(done_fn) = done_face
+            && !slot.face.is_null()
+        {
+            let _: i32 = done_fn(slot.face);
+            slot.face = null_mut();
+        }
+    }
+}
+
+/// Resolves and caches a Fontconfig fallback FreeType face slot for `ch` into the 16-slot Clock-LRU table on desktop Linux.
+///
+/// # Arguments
+///
+/// - `&mut FreeTypeRuntime` - Per-thread FreeType runtime.
+/// - `char` - Target Unicode scalar value requiring a font face.
+/// - `(bool, bool, bool)` - Style flags `(bold, italic, monospace)`.
+/// - `bool` - When `true`, requests `FC_COLOR` and rejects non-color matches.
+///
+/// # Returns
+///
+/// - `Option<usize>` - Index inside `runtime_ref.linux_fallbacks`, or `None` when Fontconfig is unavailable or omits a match.
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+pub(crate) fn linux_resolve_fontconfig_slot(
+    runtime_ref: &mut FreeTypeRuntime,
+    ch: char,
+    style_flags: (bool, bool, bool),
+    prefer_color: bool,
+) -> Option<usize> {
+    let fc: FontconfigLib = load_fontconfig_lib()?;
+    if !runtime_ref.fc_probed {
+        runtime_ref.fc_probed = true;
+        // SAFETY: `FcInitLoadConfigAndFonts` returns a thread-owned `FcConfig` released via `FcConfigDestroy` on `Drop`.
+        runtime_ref.fc_config = unsafe { (fc.init_load)() };
+    }
+    if runtime_ref.fc_config.is_null() {
+        return None;
+    }
+    let (bold, italic, monospace): (bool, bool, bool) = style_flags;
+    // SAFETY: Every `FcPattern` and `FcCharSet` allocated below is explicitly destroyed before returning.
+    unsafe {
+        let pat: *mut c_void = (fc.pattern_create)();
+        if pat.is_null() {
+            return None;
+        }
+        let family: &[u8] = if monospace {
+            FC_FAMILY_MONO
+        } else {
+            FC_FAMILY_SANS
+        };
+        let weight: i32 = if bold {
+            FC_WEIGHT_BOLD
+        } else {
+            FC_WEIGHT_REGULAR
+        };
+        let slant: i32 = if italic {
+            FC_SLANT_ITALIC
+        } else {
+            FC_SLANT_ROMAN
+        };
+        let _: i32 = (fc.pattern_add_string)(
+            pat,
+            FC_PROP_FAMILY.as_ptr().cast::<c_char>(),
+            family.as_ptr(),
+        );
+        let _: i32 =
+            (fc.pattern_add_integer)(pat, FC_PROP_WEIGHT.as_ptr().cast::<c_char>(), weight);
+        let _: i32 = (fc.pattern_add_integer)(pat, FC_PROP_SLANT.as_ptr().cast::<c_char>(), slant);
+        if prefer_color {
+            let _: i32 = (fc.pattern_add_bool)(pat, FC_PROP_COLOR.as_ptr().cast::<c_char>(), 1);
+        }
+        let charset: *mut c_void = (fc.charset_create)();
+        if charset.is_null() {
+            (fc.pattern_destroy)(pat);
+            return None;
+        }
+        let _: i32 = (fc.charset_add_char)(charset, ch as u32);
+        let _: i32 =
+            (fc.pattern_add_charset)(pat, FC_PROP_CHARSET.as_ptr().cast::<c_char>(), charset);
+        let _: i32 = (fc.config_substitute)(runtime_ref.fc_config, pat, FC_MATCH_PATTERN);
+        (fc.default_substitute)(pat);
+        let mut result: i32 = -1;
+        let matched: *mut c_void = (fc.font_match)(runtime_ref.fc_config, pat, &mut result);
+        (fc.charset_destroy)(charset);
+        (fc.pattern_destroy)(pat);
+        if matched.is_null() {
+            return None;
+        }
+        let mut file_ptr: *mut u8 = null_mut();
+        let file_ok: bool = (fc.pattern_get_string)(
+            matched,
+            FC_PROP_FILE.as_ptr().cast::<c_char>(),
+            0,
+            &mut file_ptr,
+        ) == FC_RESULT_MATCH
+            && !file_ptr.is_null();
+        if !file_ok {
+            (fc.pattern_destroy)(matched);
+            return None;
+        }
+        if prefer_color {
+            let mut is_color: i32 = 0;
+            let color_res: i32 = (fc.pattern_get_bool)(
+                matched,
+                FC_PROP_COLOR.as_ptr().cast::<c_char>(),
+                0,
+                &mut is_color,
+            );
+            if color_res == FC_RESULT_MATCH && is_color == 0 {
+                (fc.pattern_destroy)(matched);
+                return None;
+            }
+        }
+        let mut coll_idx: i32 = 0;
+        let _: i32 = (fc.pattern_get_integer)(
+            matched,
+            FC_PROP_INDEX.as_ptr().cast::<c_char>(),
+            0,
+            &mut coll_idx,
+        );
+        let path_cstr: *const c_char = file_ptr.cast::<c_char>();
+        let path_hash: u64 = hash_font_path_bytes(CStr::from_ptr(path_cstr).to_bytes());
+        for (idx, cached) in runtime_ref.linux_fallbacks.iter_mut().enumerate() {
+            if cached.path_hash == path_hash && cached.collection_index == coll_idx {
+                cached.referenced = true;
+                (fc.pattern_destroy)(matched);
+                return Some(idx);
+            }
+        }
+        let mut face: *mut FtFaceRec = null_mut();
+        let err: i32 =
+            (runtime_ref.new_face)(runtime_ref.library, path_cstr, coll_idx as isize, &mut face);
+        (fc.pattern_destroy)(matched);
+        if err != 0 || face.is_null() {
+            return None;
+        }
+        record_fallback_font_load();
+        let free_opt: Option<usize> = runtime_ref
+            .linux_fallbacks
+            .iter()
+            .position(|cached: &FtLinuxFallbackFace| cached.path_hash == 0);
+        let slot_idx: usize = match free_opt {
+            Some(free_idx) => free_idx,
+            None => {
+                let slot_mask: usize = LINUX_FALLBACK_CACHE_SLOTS - 1;
+                let victim: usize = loop {
+                    let hand: usize = runtime_ref.linux_fallback_hand & slot_mask;
+                    runtime_ref.linux_fallback_hand = hand.wrapping_add(1) & slot_mask;
+                    if !runtime_ref.linux_fallbacks[hand].referenced {
+                        break hand;
+                    }
+                    runtime_ref.linux_fallbacks[hand].referenced = false;
+                };
+                linux_release_lazy_face(
+                    runtime_ref.done_face,
+                    &mut runtime_ref.linux_fallbacks[victim].slot,
+                );
+                victim
+            }
+        };
+        runtime_ref.linux_fallbacks[slot_idx] = FtLinuxFallbackFace {
+            path_hash,
+            collection_index: coll_idx,
+            referenced: true,
+            slot: FtLazyFace {
+                probed: true,
+                face,
+                last_size_tenths: 0,
+                hb_font: null_mut(),
+            },
+        };
+        Some(slot_idx)
+    }
+}
+
+#[cfg(any(
+    target_os = "android",
+    all(target_os = "linux", not(target_env = "ohos"))
+))]
+/// Computes a 64-bit FNV-1a hash over raw font file path bytes for fallback face deduplication.
 ///
 /// # Arguments
 ///
@@ -3334,10 +3721,9 @@ fn load_android_font_matcher_lib() -> Option<AndroidFontMatcherLib> {
 /// # Returns
 ///
 /// - `u64` - Non-zero 64-bit hash digest.
-#[cfg(target_os = "android")]
 #[inline]
 #[must_use]
-fn hash_android_font_path(bytes: &[u8]) -> u64 {
+fn hash_font_path_bytes(bytes: &[u8]) -> u64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for &blue_val in bytes.iter() {
         hash ^= blue_val as u64;
@@ -3466,7 +3852,7 @@ fn android_resolve_fallback_slot(
             (api.font_close)(afont);
             return None;
         }
-        let path_hash: u64 = hash_android_font_path(CStr::from_ptr(path_ptr).to_bytes());
+        let path_hash: u64 = hash_font_path_bytes(CStr::from_ptr(path_ptr).to_bytes());
         for (idx, cached) in runtime_ref.android_fallbacks.iter_mut().enumerate() {
             if cached.path_hash == path_hash
                 && cached.collection_index == coll_idx
@@ -3535,6 +3921,26 @@ fn android_resolve_fallback_slot(
 pub(crate) fn release_freetype_runtime(runtime_ref: &mut FreeTypeRuntime) {
     // SAFETY: Every face and library handle was created by this thread's `FreeTypeRuntime`.
     unsafe {
+        #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+        {
+            linux_release_lazy_face(runtime_ref.done_face, &mut runtime_ref.regular);
+            linux_release_lazy_face(runtime_ref.done_face, &mut runtime_ref.bold);
+            linux_release_lazy_face(runtime_ref.done_face, &mut runtime_ref.mono);
+            linux_release_lazy_face(runtime_ref.done_face, &mut runtime_ref.mono_bold);
+            linux_release_lazy_face(runtime_ref.done_face, &mut runtime_ref.cjk);
+            linux_release_lazy_face(runtime_ref.done_face, &mut runtime_ref.emoji);
+            for fallback in runtime_ref.linux_fallbacks.iter_mut() {
+                linux_release_lazy_face(runtime_ref.done_face, &mut fallback.slot);
+                fallback.path_hash = 0;
+            }
+            if !runtime_ref.fc_config.is_null() {
+                if let Some(fc) = load_fontconfig_lib() {
+                    (fc.config_destroy)(runtime_ref.fc_config);
+                }
+                runtime_ref.fc_config = null_mut();
+            }
+        }
+        #[cfg(not(all(target_os = "linux", not(target_env = "ohos"))))]
         if let Some(done_face) = runtime_ref.done_face {
             let faces: [&mut *mut FtFaceRec; 6] = [
                 &mut runtime_ref.regular.face,
@@ -3685,6 +4091,15 @@ fn freetype_ensure_pixel_size(
         }
     }
     slot.last_size_tenths = size_tenths;
+    #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+    if !slot.hb_font.is_null()
+        && let Some(hb) = load_harfbuzz_lib()
+    {
+        // SAFETY: `slot.hb_font` is a live HarfBuzz font wrapping `slot.face` whose pixel size just changed.
+        unsafe {
+            (hb.ft_font_changed)(slot.hb_font);
+        }
+    }
     true
 }
 
@@ -3694,7 +4109,7 @@ fn freetype_ensure_pixel_size(
 ///
 /// - `Option<FreeTypeRuntime>` - Initialized FreeType runtime with all face slots deferred until first glyph miss.
 #[cfg(any(target_os = "linux", target_os = "android"))]
-fn init_freetype_runtime() -> Option<FreeTypeRuntime> {
+pub(crate) fn init_freetype_runtime() -> Option<FreeTypeRuntime> {
     let lib: FreeTypeLib = load_freetype_lib()?;
     if lib.handle_addr == 0 {
         return None;
@@ -3734,6 +4149,14 @@ fn init_freetype_runtime() -> Option<FreeTypeRuntime> {
         android_fallbacks: [FtAndroidFallbackFace::empty(); ANDROID_FALLBACK_CACHE_SLOTS],
         #[cfg(target_os = "android")]
         android_fallback_hand: 0,
+        #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+        fc_probed: false,
+        #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+        fc_config: null_mut(),
+        #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+        linux_fallbacks: [FtLinuxFallbackFace::empty(); LINUX_FALLBACK_CACHE_SLOTS],
+        #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+        linux_fallback_hand: 0,
     })
 }
 
@@ -3945,6 +4368,10 @@ fn rasterize_freetype_entry_metrics_into(
         let mut active_slot: u8 = primary_slot;
         #[cfg(target_os = "android")]
         let mut android_fb_idx: Option<usize> = None;
+        #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+        let mut linux_fb_idx: Option<usize> = None;
+        #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+        let fc_style: (bool, bool, bool) = (key.get_bold(), key.get_italic(), key.get_monospace());
         let mut glyph_idx: u32 = 0;
         if prefer_emoji_face {
             let emoji_face: *mut FtFaceRec =
@@ -3956,11 +4383,36 @@ fn rasterize_freetype_entry_metrics_into(
                     glyph_idx = emoji_idx;
                 }
             }
+            #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+            if glyph_idx == 0
+                && let Some(fb_idx) =
+                    linux_resolve_fontconfig_slot(runtime_ref, key.get_codepoint(), fc_style, true)
+            {
+                let fb_glyph_idx: u32 =
+                    get_char_index(runtime_ref.linux_fallbacks[fb_idx].slot.face, codepoint);
+                if fb_glyph_idx != 0 {
+                    active_slot = 7;
+                    linux_fb_idx = Some(fb_idx);
+                    glyph_idx = fb_glyph_idx;
+                }
+            }
         }
         if glyph_idx == 0 {
             glyph_idx = get_char_index(primary_face, codepoint);
         }
         if glyph_idx == 0 {
+            #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+            if let Some(fb_idx) =
+                linux_resolve_fontconfig_slot(runtime_ref, key.get_codepoint(), fc_style, false)
+            {
+                let fb_glyph_idx: u32 =
+                    get_char_index(runtime_ref.linux_fallbacks[fb_idx].slot.face, codepoint);
+                if fb_glyph_idx != 0 {
+                    active_slot = 7;
+                    linux_fb_idx = Some(fb_idx);
+                    glyph_idx = fb_glyph_idx;
+                }
+            }
             #[cfg(target_os = "android")]
             if let Some(fb_idx) = android_resolve_fallback_slot(runtime_ref, key) {
                 let fb_face: *mut FtFaceRec = runtime_ref.android_fallbacks[fb_idx].slot.face;
@@ -4020,6 +4472,11 @@ fn rasterize_freetype_entry_metrics_into(
                 &mut runtime_ref.android_fallbacks[fb_idx].slot
             }
             6 => &mut runtime_ref.emoji,
+            #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+            7 => {
+                let fb_idx: usize = linux_fb_idx?;
+                &mut runtime_ref.linux_fallbacks[fb_idx].slot
+            }
             _ => &mut runtime_ref.regular,
         };
         if !freetype_ensure_pixel_size(
@@ -4406,6 +4863,328 @@ fn rasterize_freetype_glyph_into(key: GlyphKey, dst: &mut Vec<u8>) -> Option<(u3
             }
             let runtime_ref: &mut FreeTypeRuntime = guard.as_mut()?.as_mut()?;
             rasterize_freetype_entry_into(runtime_ref, key, dst)
+        })
+        .ok()
+        .flatten()
+}
+
+/// Composites positioned HarfBuzz-shaped FreeType glyph bitmaps into one tight alpha8 or straight RGBA8 `RasterizedGlyph`.
+///
+/// # Arguments
+///
+/// - `&[ShapedClusterBitmap]` - Positioned decoded glyph bitmaps `(x, y, w, h, is_rgba, pixels)`.
+/// - `(i32, i32, i32)` - Line metrics tuple `(ascent, descent, total_adv_26_6)`.
+///
+/// # Returns
+///
+/// - `RasterizedGlyph` - Composited cluster bitmap with `advance_q4` and negative `bearing_x`.
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+pub(crate) fn composite_freetype_shaped_glyphs(
+    bitmaps: &[ShapedClusterBitmap],
+    metrics: (i32, i32, i32),
+) -> RasterizedGlyph {
+    let (ascent, descent, total_adv_26_6): (i32, i32, i32) = metrics;
+    let mut any_rgba: bool = false;
+    let mut min_x: i32 = 0;
+    let mut max_x: i32 = 0;
+    let mut min_y: i32 = 0;
+    let mut max_y: i32 = ascent.saturating_add(descent);
+    for (gx, gy, gw, gh, is_rgba, _) in bitmaps.iter() {
+        any_rgba = any_rgba || *is_rgba;
+        if *gw > 0 && *gh > 0 {
+            min_x = min_x.min(*gx);
+            max_x = max_x.max(gx.saturating_add(*gw as i32));
+            min_y = min_y.min(*gy);
+            max_y = max_y.max(gy.saturating_add(*gh as i32));
+        }
+    }
+    let bearing_x: i16 = min_x.min(0).clamp(i16::MIN as i32, 0) as i16;
+    let shift_x: i32 = 1_i32.saturating_sub(bearing_x as i32);
+    let shift_y: i32 = 1_i32.saturating_sub(min_y.min(0));
+    let adv_px: u32 = ((total_adv_26_6.saturating_add(32)) >> 6).max(1) as u32;
+    let adv_q4: u32 = ((total_adv_26_6.max(0).saturating_add(2)) >> 2).max(1) as u32;
+    let out_w: u32 = (adv_px as i32)
+        .max(max_x.saturating_add(shift_x))
+        .saturating_add(3)
+        .clamp(4, 512) as u32;
+    let out_h: u32 = max_y
+        .saturating_add(shift_y)
+        .saturating_add(2)
+        .clamp(8, 512) as u32;
+    let ow: usize = out_w as usize;
+    let oh: usize = out_h as usize;
+    let mut out: Vec<u8> = vec![0_u8; ow * oh * if any_rgba { 4 } else { 1 }];
+    for (gx, gy, gw, gh, is_rgba, pixels) in bitmaps.iter() {
+        let w: usize = *gw as usize;
+        let h: usize = *gh as usize;
+        let dx0: i32 = gx.saturating_add(shift_x);
+        let dy0: i32 = gy.saturating_add(shift_y);
+        for row in 0..h {
+            let dy: i32 = dy0.saturating_add(row as i32);
+            if dy < 0 || (dy as usize) >= oh {
+                continue;
+            }
+            for col in 0..w {
+                let dx: i32 = dx0.saturating_add(col as i32);
+                if dx < 0 || (dx as usize) >= ow {
+                    continue;
+                }
+                let src_i: usize = row * w + col;
+                let dst_i: usize = (dy as usize) * ow + (dx as usize);
+                if any_rgba {
+                    let (sr, sg, sb, sa): (u32, u32, u32, u32) = if *is_rgba {
+                        let o: usize = src_i * 4;
+                        (
+                            u32::from(pixels[o]),
+                            u32::from(pixels[o + 1]),
+                            u32::from(pixels[o + 2]),
+                            u32::from(pixels[o + 3]),
+                        )
+                    } else {
+                        (255, 255, 255, u32::from(pixels[src_i]))
+                    };
+                    if sa == 0 {
+                        continue;
+                    }
+                    let d: usize = dst_i * 4;
+                    let inv: u32 = 255 - sa;
+                    let da: u32 = u32::from(out[d + 3]);
+                    let oa: u32 = sa + (da * inv + 127) / 255;
+                    out[d] = ((sr * sa + u32::from(out[d]) * da * inv / 255) / oa) as u8;
+                    out[d + 1] = ((sg * sa + u32::from(out[d + 1]) * da * inv / 255) / oa) as u8;
+                    out[d + 2] = ((sb * sa + u32::from(out[d + 2]) * da * inv / 255) / oa) as u8;
+                    out[d + 3] = oa as u8;
+                } else {
+                    out[dst_i] = out[dst_i].max(pixels[src_i]);
+                }
+            }
+        }
+    }
+    RasterizedGlyph::new(out_w, out_h, adv_px, out).with_advance_q4_and_bearing(adv_q4, bearing_x)
+}
+
+/// Shapes and rasterizes a grapheme cluster on desktop Linux using dynamically loaded HarfBuzz, Fontconfig, and FreeType.
+///
+/// # Arguments
+///
+/// - `&str` - Extended grapheme cluster UTF-8 slice.
+/// - `f32` - Effective physical font size in pixels.
+/// - `TextStyle` - Active typography style.
+///
+/// # Returns
+///
+/// - `Option<RasterizedGlyph>` - Shaped alpha8 or straight RGBA8 bitmap, or `None` when HarfBuzz/fonts are unavailable.
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+pub(crate) fn rasterize_freetype_cluster(
+    cluster: &str,
+    physical_size: f32,
+    style: TextStyle,
+) -> Option<RasterizedGlyph> {
+    if cluster.is_empty() {
+        return None;
+    }
+    let hb: HarfBuzzLib = load_harfbuzz_lib()?;
+    let base_ch: char = cluster
+        .chars()
+        .find(|&ch: &char| !is_zero_width_or_combining(ch) || is_emoji_modifier(ch))
+        .or_else(|| cluster.chars().next())?;
+    let expect_color: bool = is_emoji_presentation_cluster(cluster);
+    let size_px: f32 = physical_size.clamp(GLYPH_MIN_PHYSICAL_PX, GLYPH_DIRECT_RASTER_MAX_PX);
+    let size_tenths: u32 = (size_px * 10.0).round() as u32;
+    let fc_style: (bool, bool, bool) = (
+        style.get_weight().is_bold(),
+        style.get_italic(),
+        style.get_family() == FontFamily::Monospace,
+    );
+    FREETYPE_RUNTIME_CACHE
+        .try_with(|cell: &RefCell<Option<Option<FreeTypeRuntime>>>| {
+            let mut guard: RefMut<'_, Option<Option<FreeTypeRuntime>>> =
+                cell.try_borrow_mut().ok()?;
+            if guard.is_none() {
+                *guard = Some(init_freetype_runtime());
+            }
+            let rt: &mut FreeTypeRuntime = guard.as_mut()?.as_mut()?;
+            let lib: *mut c_void = rt.library;
+            let new_face: FtNewFaceFn = rt.new_face;
+            let get_char_index: FtGetCharIndexFn = rt.get_char_index;
+            let set_pixel_sizes: FtSetPixelSizesFn = rt.set_pixel_sizes;
+            let set_char_size: Option<FtSetCharSizeFn> = rt.set_char_size;
+            let select_size: Option<FtSelectSizeFn> = rt.select_size;
+            let load_glyph: FtLoadGlyphFn = rt.load_glyph;
+            let cp: usize = base_ch as usize;
+            let mut active_slot: u8 = u8::MAX;
+            let mut fb_idx_opt: Option<usize> = None;
+            // SAFETY: Face handles and FreeType/HarfBuzz pointers belong to this thread's initialized `FreeTypeRuntime`.
+            unsafe {
+                if expect_color {
+                    let ef: *mut FtFaceRec = freetype_resolve_lazy_face(
+                        lib,
+                        new_face,
+                        &mut rt.emoji,
+                        &LINUX_EMOJI_FONT_CANDIDATES,
+                        true,
+                    );
+                    if !ef.is_null() {
+                        active_slot = 6;
+                    } else if let Some(fb) =
+                        linux_resolve_fontconfig_slot(rt, base_ch, fc_style, true)
+                    {
+                        active_slot = 7;
+                        fb_idx_opt = Some(fb);
+                    }
+                } else {
+                    let reg: *mut FtFaceRec = freetype_ensure_regular_face(rt);
+                    if !reg.is_null() && get_char_index(reg, cp) != 0 {
+                        active_slot = 0;
+                    } else if let Some(fb) =
+                        linux_resolve_fontconfig_slot(rt, base_ch, fc_style, false)
+                        && get_char_index(rt.linux_fallbacks[fb].slot.face, cp) != 0
+                    {
+                        active_slot = 7;
+                        fb_idx_opt = Some(fb);
+                    } else {
+                        let cf: *mut FtFaceRec = freetype_resolve_lazy_face(
+                            lib,
+                            new_face,
+                            &mut rt.cjk,
+                            &LINUX_CJK_FONT_CANDIDATES,
+                            true,
+                        );
+                        if !cf.is_null() && get_char_index(cf, cp) != 0 {
+                            active_slot = 4;
+                        }
+                    }
+                }
+                let slot_ref: &mut FtLazyFace = match active_slot {
+                    0 => &mut rt.regular,
+                    4 => &mut rt.cjk,
+                    6 => &mut rt.emoji,
+                    7 => &mut rt.linux_fallbacks[fb_idx_opt?].slot,
+                    _ => return None,
+                };
+                if !freetype_ensure_pixel_size(
+                    set_char_size,
+                    set_pixel_sizes,
+                    select_size,
+                    slot_ref,
+                    size_tenths,
+                ) {
+                    return None;
+                }
+                if slot_ref.hb_font.is_null() {
+                    slot_ref.hb_font = (hb.ft_font_create_ref)(slot_ref.face);
+                    if slot_ref.hb_font.is_null() {
+                        return None;
+                    }
+                }
+                let hb_buf: *mut c_void = (hb.buffer_create)();
+                if hb_buf.is_null() {
+                    return None;
+                }
+                let len_i32: i32 = cluster.len().min(i32::MAX as usize) as i32;
+                (hb.buffer_add_utf8)(
+                    hb_buf,
+                    cluster.as_ptr().cast::<c_char>(),
+                    len_i32,
+                    0,
+                    len_i32,
+                );
+                (hb.buffer_guess_props)(hb_buf);
+                (hb.shape)(slot_ref.hb_font, hb_buf, null(), 0);
+                let mut info_len: u32 = 0;
+                let mut pos_len: u32 = 0;
+                let infos_ptr: *const HbGlyphInfo = (hb.buffer_get_infos)(hb_buf, &mut info_len);
+                let pos_ptr: *const HbGlyphPosition = (hb.buffer_get_pos)(hb_buf, &mut pos_len);
+                let count: usize = info_len.min(pos_len) as usize;
+                let mut shaped: Vec<(u32, i32, i32, i32)> = Vec::with_capacity(count);
+                if count > 0 && !infos_ptr.is_null() && !pos_ptr.is_null() {
+                    let infos: &[HbGlyphInfo] = from_raw_parts(infos_ptr, count);
+                    let positions: &[HbGlyphPosition] = from_raw_parts(pos_ptr, count);
+                    for (info, pos) in infos.iter().zip(positions.iter()) {
+                        shaped.push((info.codepoint, pos.x_advance, pos.x_offset, pos.y_offset));
+                    }
+                }
+                (hb.buffer_destroy)(hb_buf);
+                if shaped.is_empty()
+                    || shaped
+                        .iter()
+                        .any(|&(gid, _, _, _): &(u32, i32, i32, i32)| gid == 0)
+                {
+                    return None;
+                }
+                let face: *mut FtFaceRec = slot_ref.face;
+                let face_ref: &FtFaceRec = &*face;
+                if face_ref.glyph.is_null() || face_ref.size.is_null() {
+                    return None;
+                }
+                let size_rec: &FtSizeRec = &*face_ref.size;
+                let ascent: i32 = ((size_rec.metrics.ascender + 63) >> 6)
+                    .max((size_px * 0.80).ceil() as isize) as i32;
+                let descent: i32 = (((-size_rec.metrics.descender) + 63) >> 6)
+                    .max((size_px * 0.24).ceil() as isize)
+                    as i32;
+                let mut bitmaps: Vec<ShapedClusterBitmap> = Vec::with_capacity(shaped.len());
+                let mut pen_x: i32 = 0;
+                for &(gid, x_adv, x_off, y_off) in shaped.iter() {
+                    if load_glyph(face, gid, FT_LOAD_RENDER | FT_LOAD_COLOR) != 0
+                        && load_glyph(face, gid, FT_LOAD_RENDER) != 0
+                    {
+                        return None;
+                    }
+                    let gs: &FtGlyphSlotRec = &*(*face).glyph;
+                    let bw: i32 = gs.bitmap.width as i32;
+                    let bh: i32 = gs.bitmap.rows as i32;
+                    let pitch: i32 = gs.bitmap.pitch;
+                    let abs_p: usize = pitch.unsigned_abs() as usize;
+                    let src: &[u8] = if bw > 0 && bh > 0 && abs_p > 0 && !gs.bitmap.buffer.is_null()
+                    {
+                        from_raw_parts(gs.bitmap.buffer, (bh as usize).saturating_mul(abs_p))
+                    } else {
+                        &[]
+                    };
+                    let is_bgra: bool = gs.bitmap.pixel_mode == FT_PIXEL_MODE_BGRA;
+                    if is_bgra && bw > 0 && bh > 0 && (bh as f32) > size_px * 1.35 {
+                        let mut scaled: Vec<u8> = Vec::new();
+                        let (ow, oh, adv, adv_q4, bx): (u32, u32, u32, u32, i16) =
+                            decode_and_scale_freetype_color_strike(
+                                src,
+                                (bw as u32, bh as u32, pitch),
+                                size_px,
+                                &mut scaled,
+                            );
+                        if shaped.len() == 1 {
+                            return Some(
+                                RasterizedGlyph::new(ow, oh, adv, scaled)
+                                    .with_advance_q4_and_bearing(adv_q4, bx),
+                            );
+                        }
+                        let gx: i32 = (pen_x.saturating_add(x_off) + 32) >> 6;
+                        bitmaps.push((gx, 0, ow, oh, true, scaled));
+                        pen_x = pen_x.saturating_add((adv as i32) << 6);
+                        continue;
+                    }
+                    let mut decoded: Vec<u8> = Vec::new();
+                    if bw > 0 && bh > 0 {
+                        decode_freetype_bitmap_into(
+                            src,
+                            (bw as u32, bh as u32, pitch, gs.bitmap.pixel_mode),
+                            (bw as u32, bh as u32, 0, 0),
+                            &mut decoded,
+                        );
+                    }
+                    let gx: i32 =
+                        ((pen_x.saturating_add(x_off) + 32) >> 6).saturating_add(gs.bitmap_left);
+                    let gy: i32 = ascent
+                        .saturating_sub(gs.bitmap_top)
+                        .saturating_sub((y_off + 32) >> 6);
+                    bitmaps.push((gx, gy, bw.max(0) as u32, bh.max(0) as u32, is_bgra, decoded));
+                    pen_x = pen_x.saturating_add(x_adv);
+                }
+                Some(composite_freetype_shaped_glyphs(
+                    bitmaps.as_slice(),
+                    (ascent, descent, pen_x),
+                ))
+            }
         })
         .ok()
         .flatten()

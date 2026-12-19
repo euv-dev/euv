@@ -84,6 +84,29 @@ pub(crate) fn is_valid_url_str(input: &str) -> bool {
         .all(|ch: char| ch.is_ascii_alphanumeric() || ch == '.' || ch == '-')
 }
 
+/// Counts extended grapheme clusters in `text` using `GlyphKey::next_grapheme_boundary`.
+///
+/// # Arguments
+///
+/// - `&str` - Source UTF-8 text slice.
+///
+/// # Returns
+///
+/// - `usize` - Number of extended grapheme clusters in `text`.
+#[must_use]
+pub(crate) fn count_graphemes(text: &str) -> usize {
+    let mut count: usize = 0;
+    let mut pos: usize = 0;
+    let len: usize = text.len();
+    while pos < len {
+        pos = GlyphKey::next_grapheme_boundary(text, pos)
+            .max(pos + 1)
+            .min(len);
+        count += 1;
+    }
+    count
+}
+
 /// Evaluates an ordered rule list against `value`, stopping at the first validation error.
 ///
 /// # Arguments

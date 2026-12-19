@@ -1,5 +1,7 @@
 pub(crate) const STEP_MINUS: &str = "-";
 pub(crate) const STEP_PLUS: &str = "+";
+/// Accessible label for `EuvNumberInput`'s editable numeric field.
+pub(crate) const NUMBER_INPUT_A11Y_LABEL: &str = "Number input";
 pub(crate) const STAR_FILLED: &str = "*";
 pub(crate) const TAG_ADD_LABEL: &str = "Add";
 pub(crate) const TAG_DEFAULT_PLACEHOLDER: &str = "Add tag...";

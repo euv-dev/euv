@@ -499,6 +499,58 @@ impl EuvNumberInput {
 
 /// Component rendering implementation for [`EuvNumberInput`].
 impl EuvNumberInput {
+    /// Retains ASCII digits and an optional leading minus sign when `allow_negative` is `true`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw numeric text typed or pasted by the user.
+    /// - `bool` - Whether a leading `'-'` sign is permitted.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Sanitized integer draft string.
+    #[must_use]
+    fn sanitize_numeric(raw: &str, allow_negative: bool) -> String {
+        let mut out: String = String::with_capacity(raw.len());
+        for ch in raw.chars() {
+            if ch.is_ascii_digit() || (allow_negative && ch == '-' && out.is_empty()) {
+                out.push(ch);
+            }
+        }
+        out
+    }
+
+    /// Writes `text` into `input_node`'s `InputNodeState` and accessibility value when it differs.
+    ///
+    /// # Arguments
+    ///
+    /// - `&WeakSceneHandle` - Weak handle to the owning scene tree.
+    /// - `NodeId` - Backing `NodeKind::Input` scene node handle.
+    /// - `String` - Formatted numeric string to display.
+    fn sync_input_value(handle: &WeakSceneHandle, input_node: NodeId, text: String) {
+        handle.with_write(
+            |tree: &mut SceneTree| {
+                if let Some(node) = tree.get_node_mut(input_node) {
+                    let mut changed: bool = false;
+                    if let NodeKind::Input(inp) = node.get_mut_kind()
+                        && inp.get_value() != &text
+                    {
+                        let _: &mut InputNodeState = inp.set_value(text.clone());
+                        changed = true;
+                    }
+                    if let Some(a11y) = node.get_mut_a11y().as_mut() {
+                        let _: &mut A11yProps = a11y.set_value(text);
+                    }
+                    if changed {
+                        let dirty_mask: u16 = DIRTY_LAYOUT | DIRTY_PAINT;
+                        tree.mark_dirty(input_node, dirty_mask | DIRTY_TEXT);
+                    }
+                }
+            },
+            (),
+        );
+    }
+
     /// Renders `EuvNumberInput` into the ambient framework-managed `Context`.
     ///
     /// # Arguments
@@ -509,7 +561,9 @@ impl EuvNumberInput {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     pub fn render(&self) -> NodeId {
-        let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
+        let mut ctx: Context = Context::current();
+        let base_tokens: ThemeTokens = self.get_tokens();
+        let tokens: ThemeTokens = live_tokens_untracked(base_tokens);
         let theme_palette: ThemePalette = tokens.get_palette();
         let geometry: ThemeGeometry = tokens.get_geometry();
         let card_surface: SurfaceColors = theme_palette.surface(SurfaceRole::Card);
@@ -527,56 +581,117 @@ impl EuvNumberInput {
         } else {
             (raw_max, raw_min)
         };
-        let on_dec = move |_: &Event| {
-            let _: bool = {
-                if let Some(mut updated_value) = sig.try_get_untracked() {
-                    {
-                        let item_val: &mut i64 = &mut updated_value;
-                        *item_val = item_val.saturating_sub(step_v).clamp(min_v, max_v)
-                    }
-                    sig.set(updated_value)
-                } else {
-                    false
-                }
-            };
-        };
-        let on_inc = move |_: &Event| {
-            let _: bool = {
-                if let Some(mut updated_value) = sig.try_get_untracked() {
-                    {
-                        let tex_v: &mut i64 = &mut updated_value;
-                        *tex_v = tex_v.saturating_add(step_v).clamp(min_v, max_v);
-                    }
-                    sig.set(updated_value)
-                } else {
-                    false
-                }
-            };
-        };
-        let value_text = move || -> String { sig.get().to_string() };
-        let row_seventeenth_style: Style = style! {
-            Flex::Wrap(FlexWrap::NoWrap)
-            Flex::AlignItems(AlignItems::Center)
-            Space::Gap(Length::Number(SPACE_SM))
-        };
-        let row_eighteenth_style: Style = style! {
+        let allow_negative: bool = min_v < 0;
+        let initial_text: String = sig.get_untracked().to_string();
+        let mut input_style: Style = style! {
             Width::Size(Length::Number(72.0))
             Height::Size(Length::Number(geometry.get_control_sm()))
             Flex::Shrink(FlexFactor::None)
-            Flex::JustifyContent(JustifyContent::Center)
-            Flex::AlignItems(AlignItems::Center)
+            Space::Padding(Edges::symmetric(0.0, SPACE_XS))
             Paint::Background(card_surface.get_bg())
             Paint::Border(Border::new(geometry.get_border_width(), card_surface.get_border()))
             Paint::Radius(Length::Number(geometry.get_radius_md()))
             Layout::Overflow(Overflow::Hidden)
-        };
-        let text_ninth_style: Style = style! {
             Text::Size(Length::Number(14.0))
             Text::Weight(FontWeight::Medium)
             Text::Color(card_surface.get_fg())
             Text::Align(TextAlign::Center)
         };
-        view! {
+        let _: &mut PaintStyle = input_style.get_mut_paint().set_focus_ring(Some(Border::new(
+            geometry.get_ring_width(),
+            theme_palette.get_ring(),
+        )));
+        let input_node: NodeId = view! {
+            input {
+                style: input_style
+                value: initial_text.clone()
+                placeholder: String::new()
+                caret: initial_text.len()
+                password: false
+                multiline: false
+                disabled: false
+                focusable: true
+                role: A11yRole::TextInput
+                a11y_label: NUMBER_INPUT_A11Y_LABEL.to_string()
+                a11y_value: initial_text
+            }
+        };
+        attach_input_context_menu(input_node, base_tokens);
+        let skip_effect: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+        let skip_change: Rc<Cell<bool>> = Rc::clone(&skip_effect);
+        let handle_change: WeakSceneHandle = ctx.get_scene().downgrade();
+        ctx.on_change(input_node, move |ui_event: &Event| {
+            if let EventKind::Change(next_text) = ui_event.get_kind() {
+                let clean: String = Self::sanitize_numeric(next_text.as_str(), allow_negative);
+                if let Ok(parsed) = clean.parse::<i64>() {
+                    let clamped: i64 = parsed.clamp(min_v, max_v);
+                    skip_change.set(true);
+                    let _: bool = sig.set_if_changed(clamped);
+                    skip_change.set(false);
+                }
+                if clean != *next_text {
+                    Self::sync_input_value(&handle_change, input_node, clean);
+                }
+            }
+        });
+        let handle_blur: WeakSceneHandle = ctx.get_scene().downgrade();
+        ctx.on_blur(input_node, move |_: &Event| {
+            Self::sync_input_value(&handle_blur, input_node, sig.get_untracked().to_string());
+        });
+        let handle_key: WeakSceneHandle = ctx.get_scene().downgrade();
+        ctx.on_key(input_node, move |ui_event: &Event| {
+            let EventKind::KeyDown(code, _) = ui_event.get_kind() else {
+                return;
+            };
+            match code {
+                KeyCode::ArrowUp => {
+                    let next: i64 = sig
+                        .get_untracked()
+                        .saturating_add(step_v)
+                        .clamp(min_v, max_v);
+                    let _: bool = sig.set(next);
+                    Self::sync_input_value(&handle_key, input_node, next.to_string());
+                }
+                KeyCode::ArrowDown => {
+                    let next: i64 = sig
+                        .get_untracked()
+                        .saturating_sub(step_v)
+                        .clamp(min_v, max_v);
+                    let _: bool = sig.set(next);
+                    Self::sync_input_value(&handle_key, input_node, next.to_string());
+                }
+                KeyCode::Enter => {
+                    Self::sync_input_value(
+                        &handle_key,
+                        input_node,
+                        sig.get_untracked().to_string(),
+                    );
+                }
+                _ => {}
+            }
+        });
+        let handle_dec: WeakSceneHandle = ctx.get_scene().downgrade();
+        let on_dec = move |_: &Event| {
+            if let Some(cur) = sig.try_get_untracked() {
+                let next: i64 = cur.saturating_sub(step_v).clamp(min_v, max_v);
+                let _: bool = sig.set(next);
+                Self::sync_input_value(&handle_dec, input_node, next.to_string());
+            }
+        };
+        let handle_inc: WeakSceneHandle = ctx.get_scene().downgrade();
+        let on_inc = move |_: &Event| {
+            if let Some(cur) = sig.try_get_untracked() {
+                let next: i64 = cur.saturating_add(step_v).clamp(min_v, max_v);
+                let _: bool = sig.set(next);
+                Self::sync_input_value(&handle_inc, input_node, next.to_string());
+            }
+        };
+        let row_seventeenth_style: Style = style! {
+            Flex::Wrap(FlexWrap::NoWrap)
+            Flex::AlignItems(AlignItems::Center)
+            Space::Gap(Length::Number(SPACE_SM))
+        };
+        let root: NodeId = view! {
             row {
                 style: row_seventeenth_style
                 EuvButton {
@@ -586,13 +701,7 @@ impl EuvNumberInput {
                     small()
                     on_click: on_dec
                 }
-                row {
-                    style: row_eighteenth_style
-                    text {
-                        style: text_ninth_style
-                        { value_text }
-                    }
-                }
+                { input_node }
                 EuvButton {
                     label: STEP_PLUS.to_string()
                     tokens: tokens
@@ -601,7 +710,23 @@ impl EuvNumberInput {
                     on_click: on_inc
                 }
             }
-        }
+        };
+        let handle_fx: WeakSceneHandle = ctx.get_scene().downgrade();
+        let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+            Effect::new(move || {
+                let cur: i64 = sig.get();
+                if !skip_effect.get() {
+                    Self::sync_input_value(&handle_fx, input_node, cur.to_string());
+                }
+            })
+        });
+        ctx.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                tree.attach_scope(root, scope);
+            },
+            (),
+        );
+        root
     }
 }
 

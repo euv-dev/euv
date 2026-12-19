@@ -507,6 +507,123 @@ pub(crate) struct FtLazyFace {
     pub(crate) face: *mut FtFaceRec,
     /// Most recently applied quantized pixel size in tenths (`px * 10`) on `face` to skip redundant FreeType size updates.
     pub(crate) last_size_tenths: u32,
+    /// Lazily created HarfBuzz `hb_font_t` bound to `face`, always destroyed before `FT_Done_Face`.
+    #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+    pub(crate) hb_font: *mut c_void,
+}
+
+/// HarfBuzz `hb_glyph_info_t` C ABI layout returned by `hb_buffer_get_glyph_infos`.
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct HbGlyphInfo {
+    /// Shaped glyph index inside the active font face.
+    pub(crate) codepoint: u32,
+    /// Internal HarfBuzz feature mask.
+    pub(crate) mask: u32,
+    /// UTF-8 byte cluster offset inside the shaped input string.
+    pub(crate) cluster: u32,
+    /// Private HarfBuzz storage word 1.
+    pub(crate) var1: u32,
+    /// Private HarfBuzz storage word 2.
+    pub(crate) var2: u32,
+}
+
+/// HarfBuzz `hb_glyph_position_t` C ABI layout returned by `hb_buffer_get_glyph_positions`.
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct HbGlyphPosition {
+    /// Horizontal advance in 26.6 fixed-point pixels.
+    pub(crate) x_advance: i32,
+    /// Vertical advance in 26.6 fixed-point pixels.
+    pub(crate) y_advance: i32,
+    /// Horizontal offset relative to the current pen position in 26.6 fixed-point pixels.
+    pub(crate) x_offset: i32,
+    /// Vertical offset relative to the current pen position in 26.6 fixed-point pixels (Y-up).
+    pub(crate) y_offset: i32,
+    /// Private HarfBuzz storage word.
+    pub(crate) var: u32,
+}
+
+/// Process-wide persistent `OnceLock` Fontconfig symbol table resolved dynamically via `dlopen`.
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+#[derive(Clone, Copy)]
+pub(crate) struct FontconfigLib {
+    /// Resolved `FcInitLoadConfigAndFonts` function pointer.
+    pub(crate) init_load: FcInitLoadConfigAndFontsFn,
+    /// Resolved `FcConfigDestroy` function pointer.
+    pub(crate) config_destroy: FcConfigDestroyFn,
+    /// Resolved `FcPatternCreate` function pointer.
+    pub(crate) pattern_create: FcPatternCreateFn,
+    /// Resolved `FcPatternDestroy` function pointer.
+    pub(crate) pattern_destroy: FcPatternDestroyFn,
+    /// Resolved `FcPatternAddString` function pointer.
+    pub(crate) pattern_add_string: FcPatternAddStringFn,
+    /// Resolved `FcPatternAddInteger` function pointer.
+    pub(crate) pattern_add_integer: FcPatternAddIntegerFn,
+    /// Resolved `FcPatternAddBool` function pointer.
+    pub(crate) pattern_add_bool: FcPatternAddBoolFn,
+    /// Resolved `FcPatternAddCharSet` function pointer.
+    pub(crate) pattern_add_charset: FcPatternAddCharSetFn,
+    /// Resolved `FcPatternGetString` function pointer.
+    pub(crate) pattern_get_string: FcPatternGetStringFn,
+    /// Resolved `FcPatternGetInteger` function pointer.
+    pub(crate) pattern_get_integer: FcPatternGetIntegerFn,
+    /// Resolved `FcPatternGetBool` function pointer.
+    pub(crate) pattern_get_bool: FcPatternGetBoolFn,
+    /// Resolved `FcCharSetCreate` function pointer.
+    pub(crate) charset_create: FcCharSetCreateFn,
+    /// Resolved `FcCharSetDestroy` function pointer.
+    pub(crate) charset_destroy: FcCharSetDestroyFn,
+    /// Resolved `FcCharSetAddChar` function pointer.
+    pub(crate) charset_add_char: FcCharSetAddCharFn,
+    /// Resolved `FcConfigSubstitute` function pointer.
+    pub(crate) config_substitute: FcConfigSubstituteFn,
+    /// Resolved `FcDefaultSubstitute` function pointer.
+    pub(crate) default_substitute: FcDefaultSubstituteFn,
+    /// Resolved `FcFontMatch` function pointer.
+    pub(crate) font_match: FcFontMatchFn,
+}
+
+/// Process-wide persistent `OnceLock` HarfBuzz symbol table resolved dynamically via `dlopen`.
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+#[derive(Clone, Copy)]
+pub(crate) struct HarfBuzzLib {
+    /// Resolved `hb_ft_font_create_referenced` function pointer.
+    pub(crate) ft_font_create_ref: HbFtFontCreateRefFn,
+    /// Resolved `hb_ft_font_changed` function pointer.
+    pub(crate) ft_font_changed: HbFtFontChangedFn,
+    /// Resolved `hb_font_destroy` function pointer.
+    pub(crate) font_destroy: HbFontDestroyFn,
+    /// Resolved `hb_buffer_create` function pointer.
+    pub(crate) buffer_create: HbBufferCreateFn,
+    /// Resolved `hb_buffer_destroy` function pointer.
+    pub(crate) buffer_destroy: HbBufferDestroyFn,
+    /// Resolved `hb_buffer_add_utf8` function pointer.
+    pub(crate) buffer_add_utf8: HbBufferAddUtf8Fn,
+    /// Resolved `hb_buffer_guess_segment_properties` function pointer.
+    pub(crate) buffer_guess_props: HbBufferGuessPropsFn,
+    /// Resolved `hb_shape` function pointer.
+    pub(crate) shape: HbShapeFn,
+    /// Resolved `hb_buffer_get_glyph_infos` function pointer.
+    pub(crate) buffer_get_infos: HbBufferGetInfosFn,
+    /// Resolved `hb_buffer_get_glyph_positions` function pointer.
+    pub(crate) buffer_get_pos: HbBufferGetPosFn,
+}
+
+/// Cached desktop Linux Fontconfig-resolved FreeType fallback face slot keyed by `(path_hash, collection_index)`.
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+#[derive(Clone, Copy)]
+pub(crate) struct FtLinuxFallbackFace {
+    /// 64-bit FNV-1a hash of the matched font file path (`0` when empty).
+    pub(crate) path_hash: u64,
+    /// Font collection face index returned by `FcPatternGetInteger(FC_INDEX)`.
+    pub(crate) collection_index: i32,
+    /// Second-chance Clock-LRU reference bit.
+    pub(crate) referenced: bool,
+    /// Opened FreeType face, last applied pixel size, and optional cached HarfBuzz font.
+    pub(crate) slot: FtLazyFace,
 }
 
 /// Per-thread FreeType 2 runtime borrowing the persistent `OnceLock` library and lazily opening faces on demand.
@@ -551,6 +668,18 @@ pub(crate) struct FreeTypeRuntime {
     /// Clock eviction cursor for `android_fallbacks`.
     #[cfg(target_os = "android")]
     pub(crate) android_fallback_hand: usize,
+    /// Whether Fontconfig configuration initialization has already been attempted for this thread.
+    #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+    pub(crate) fc_probed: bool,
+    /// Lazily initialized Fontconfig `FcConfig` handle released via `FcConfigDestroy` on `Drop`.
+    #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+    pub(crate) fc_config: *mut c_void,
+    /// Bounded 16-slot Clock-LRU table of Fontconfig-resolved fallback FreeType faces.
+    #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+    pub(crate) linux_fallbacks: [FtLinuxFallbackFace; LINUX_FALLBACK_CACHE_SLOTS],
+    /// Clock eviction cursor for `linux_fallbacks`.
+    #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+    pub(crate) linux_fallback_hand: usize,
 }
 
 /// Thread-local reusable offscreen `<canvas>` surfaces and pre-cached CSS font strings for zero-churn Web glyph rasterization.

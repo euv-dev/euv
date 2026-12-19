@@ -8,11 +8,51 @@
 #import <WebKit/WebKit.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 @class EuvViewController;
 
-@interface EuvCanvasView : UIView <UIKeyInput, WKNavigationDelegate, WKUIDelegate>
+@interface EuvTextPosition : UITextPosition
+@property (nonatomic, assign) NSUInteger offset;
++ (instancetype)positionWithOffset:(NSUInteger)offset;
+@end
+
+@implementation EuvTextPosition
++ (instancetype)positionWithOffset:(NSUInteger)offset {
+    EuvTextPosition *pos = [[EuvTextPosition alloc] init];
+    pos.offset = offset;
+    return pos;
+}
+@end
+
+@interface EuvTextRange : UITextRange
+@property (nonatomic, assign) NSUInteger location;
+@property (nonatomic, assign) NSUInteger length;
++ (instancetype)rangeWithLocation:(NSUInteger)location length:(NSUInteger)length;
+@end
+
+@implementation EuvTextRange
++ (instancetype)rangeWithLocation:(NSUInteger)location length:(NSUInteger)length {
+    EuvTextRange *r = [[EuvTextRange alloc] init];
+    r.location = location;
+    r.length = length;
+    return r;
+}
+- (UITextPosition *)start {
+    return [EuvTextPosition positionWithOffset:self.location];
+}
+- (UITextPosition *)end {
+    return [EuvTextPosition positionWithOffset:(self.location + self.length)];
+}
+- (BOOL)isEmpty {
+    return self.length == 0;
+}
+@end
+
+@interface EuvCanvasView : UIView <UITextInput, WKNavigationDelegate, WKUIDelegate>
+@property (nonatomic, weak) id<UITextInputDelegate> inputDelegate;
+@property (nonatomic, copy) NSDictionary<NSAttributedStringKey, id> *markedTextStyle;
 @property (nonatomic, assign) BOOL keyboardVisible;
 @property (nonatomic, assign) BOOL immersiveFullscreen;
 - (void)setDisplayLinkPaused:(BOOL)paused;
@@ -250,6 +290,11 @@ extern void euv_ios_touch_cancel(EuvIosHandle *handle, uint64_t pointer_id);
 extern void euv_ios_touch_sync(EuvIosHandle *handle, const uint64_t *ids, size_t count);
 extern void euv_ios_text_input(EuvIosHandle *handle, const char *text);
 extern void euv_ios_key_down(EuvIosHandle *handle, int32_t key_tag);
+extern void euv_ios_ime_preedit(EuvIosHandle *handle, const char *text, int32_t cursor_start_utf16, int32_t cursor_end_utf16);
+extern void euv_ios_ime_commit(EuvIosHandle *handle, const char *text);
+extern int32_t euv_ios_ime_context(EuvIosHandle *handle, char *out_buf, size_t out_cap, int32_t *out_sel_start_utf16, int32_t *out_sel_len_utf16);
+extern int32_t euv_ios_get_ime_rect(EuvIosHandle *handle, float *out_x, float *out_y, float *out_w, float *out_h);
+extern void euv_ios_ime_replace_utf16(EuvIosHandle *handle, int32_t start_utf16, int32_t len_utf16, const char *text);
 extern int32_t euv_ios_step(EuvIosHandle *handle, float dt, const uint8_t **out_ptr, uint32_t *out_w, uint32_t *out_h, uint32_t *out_dx, uint32_t *out_dy, uint32_t *out_dw, uint32_t *out_dh);
 extern int32_t euv_ios_configure_metal_capabilities(EuvIosHandle *handle, int32_t direct_gpu_ready, int32_t upload_ready);
 extern void euv_ios_record_display_link(EuvIosHandle *handle, double timestamp_secs, double target_timestamp_secs);
@@ -307,6 +352,10 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
 @property (nonatomic, assign) BOOL hasDispatchedKeyboard;
 @property (nonatomic, assign) BOOL lastDispatchedKeyboardVisible;
 @property (nonatomic, assign) CGFloat lastDispatchedKeyboardHeight;
+@property (nonatomic, strong) UITextInputStringTokenizer *euvTokenizer;
+@property (nonatomic, copy) NSString *markedTextStorage;
+@property (nonatomic, assign) NSRange markedRangeUtf16;
+@property (nonatomic, assign) NSRange selectedRangeUtf16;
 @end
 
 @implementation EuvCanvasView
@@ -609,6 +658,8 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
     (void)note;
     [self dispatchKeyboardStateIfChanged:NO height:0.0];
     if (_handle) {
+        _markedTextStorage = @"";
+        _markedRangeUtf16 = NSMakeRange(NSNotFound, 0);
         euv_ios_ime_disabled(_handle);
         [self wakeDisplayLink];
     }
@@ -745,6 +796,10 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
         _hasDispatchedKeyboard = NO;
         _lastDispatchedKeyboardVisible = NO;
         _lastDispatchedKeyboardHeight = -1.0;
+        _euvTokenizer = [[UITextInputStringTokenizer alloc] initWithTextInput:self];
+        _markedTextStorage = @"";
+        _markedRangeUtf16 = NSMakeRange(NSNotFound, 0);
+        _selectedRangeUtf16 = NSMakeRange(0, 0);
         _immersiveFullscreen = NO;
         _lastDispatchedSafeArea = UIEdgeInsetsMake(-1, -1, -1, -1);
         _cachedHardwareSafeArea = UIEdgeInsetsZero;
@@ -1359,28 +1414,337 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
     return YES;
 }
 
+- (BOOL)resignFirstResponder {
+    _markedTextStorage = @"";
+    _markedRangeUtf16 = NSMakeRange(NSNotFound, 0);
+    return [super resignFirstResponder];
+}
+
+- (NSString *)euvFetchDocumentTextWithSelection:(NSRange *)outSel {
+    if (!_handle) {
+        if (outSel) *outSel = NSMakeRange(0, 0);
+        return @"";
+    }
+    char stackBuf[4096];
+    int32_t selStart = 0;
+    int32_t selLen = 0;
+    int32_t totalLen = euv_ios_ime_context(_handle, stackBuf, sizeof(stackBuf), &selStart, &selLen);
+    NSString *baseText = @"";
+    if (totalLen > 0) {
+        if ((size_t)totalLen < sizeof(stackBuf)) {
+            NSString *decoded = [NSString stringWithUTF8String:stackBuf];
+            baseText = decoded ? decoded : @"";
+        } else {
+            size_t cap = (size_t)totalLen + 1;
+            char *heapBuf = (char *)malloc(cap);
+            if (heapBuf) {
+                euv_ios_ime_context(_handle, heapBuf, cap, &selStart, &selLen);
+                NSString *decoded = [NSString stringWithUTF8String:heapBuf];
+                baseText = decoded ? decoded : @"";
+                free(heapBuf);
+            }
+        }
+    }
+    NSUInteger baseLen = baseText.length;
+    NSUInteger clampedStart = selStart > 0 ? MIN((NSUInteger)selStart, baseLen) : 0;
+    NSUInteger clampedLen = selLen > 0 ? MIN((NSUInteger)selLen, baseLen - clampedStart) : 0;
+    if (_markedRangeUtf16.location != NSNotFound && _markedTextStorage.length > 0) {
+        NSUInteger markLoc = MIN(_markedRangeUtf16.location, baseLen);
+        NSString *combined = [baseText stringByReplacingCharactersInRange:NSMakeRange(markLoc, 0) withString:_markedTextStorage];
+        NSUInteger combLen = combined.length;
+        NSUInteger curLoc = MIN(_selectedRangeUtf16.location, combLen);
+        NSUInteger curLen = MIN(_selectedRangeUtf16.length, combLen - curLoc);
+        if (outSel) *outSel = NSMakeRange(curLoc, curLen);
+        return combined;
+    }
+    _selectedRangeUtf16 = NSMakeRange(clampedStart, clampedLen);
+    if (outSel) *outSel = _selectedRangeUtf16;
+    return baseText;
+}
+
+- (CGRect)euvCurrentCaretRect {
+    if (!_handle) {
+        return CGRectMake(0.0, 0.0, 2.0, 20.0);
+    }
+    float rx = 0.0f, ry = 0.0f, rw = 2.0f, rh = 20.0f;
+    if (euv_ios_get_ime_rect(_handle, &rx, &ry, &rw, &rh) != 0) {
+        return CGRectMake((CGFloat)rx, (CGFloat)ry, fmax(2.0, (CGFloat)rw), fmax(1.0, (CGFloat)rh));
+    }
+    return CGRectMake(0.0, 0.0, 2.0, 20.0);
+}
+
 - (BOOL)hasText {
-    return YES;
+    NSRange sel = NSMakeRange(0, 0);
+    return [self euvFetchDocumentTextWithSelection:&sel].length > 0 || _markedTextStorage.length > 0;
 }
 
 - (void)insertText:(NSString *)text {
     if (!_handle || text.length == 0) return;
+    [self.inputDelegate textWillChange:self];
+    BOOL hadMarked = (_markedRangeUtf16.location != NSNotFound);
+    _markedTextStorage = @"";
+    _markedRangeUtf16 = NSMakeRange(NSNotFound, 0);
     if ([text isEqualToString:@"\n"]) {
+        if (hadMarked) {
+            euv_ios_ime_preedit(_handle, "", 0, 0);
+        }
         euv_ios_key_down(_handle, 2);
-        [self wakeDisplayLink];
-        return;
+    } else {
+        const char *utf8 = [text UTF8String];
+        if (utf8) {
+            if (hadMarked) {
+                euv_ios_ime_commit(_handle, utf8);
+            } else {
+                euv_ios_text_input(_handle, utf8);
+            }
+        }
     }
-    const char *utf8 = [text UTF8String];
-    if (utf8) {
-        euv_ios_text_input(_handle, utf8);
-        [self wakeDisplayLink];
-    }
+    [self.inputDelegate textDidChange:self];
+    [self wakeDisplayLink];
 }
 
 - (void)deleteBackward {
     if (!_handle) return;
-    euv_ios_key_down(_handle, 1);
+    [self.inputDelegate textWillChange:self];
+    if (_markedRangeUtf16.location != NSNotFound && _markedTextStorage.length > 0) {
+        NSRange lastCluster = [_markedTextStorage rangeOfComposedCharacterSequenceAtIndex:(_markedTextStorage.length - 1)];
+        NSString *nextMarked = [_markedTextStorage substringToIndex:lastCluster.location];
+        if (nextMarked.length == 0) {
+            _markedTextStorage = @"";
+            _markedRangeUtf16 = NSMakeRange(NSNotFound, 0);
+            euv_ios_ime_preedit(_handle, "", 0, 0);
+        } else {
+            _markedTextStorage = nextMarked;
+            _markedRangeUtf16 = NSMakeRange(_markedRangeUtf16.location, nextMarked.length);
+            _selectedRangeUtf16 = NSMakeRange(_markedRangeUtf16.location + nextMarked.length, 0);
+            const char *utf8 = [nextMarked UTF8String];
+            int32_t endU16 = (int32_t)nextMarked.length;
+            euv_ios_ime_preedit(_handle, utf8 ? utf8 : "", endU16, endU16);
+        }
+    } else {
+        euv_ios_key_down(_handle, 1);
+    }
+    [self.inputDelegate textDidChange:self];
     [self wakeDisplayLink];
+}
+
+- (id<UITextInputTokenizer>)tokenizer {
+    return _euvTokenizer;
+}
+
+- (UITextPosition *)beginningOfDocument {
+    return [EuvTextPosition positionWithOffset:0];
+}
+
+- (UITextPosition *)endOfDocument {
+    NSRange sel = NSMakeRange(0, 0);
+    return [EuvTextPosition positionWithOffset:[self euvFetchDocumentTextWithSelection:&sel].length];
+}
+
+- (UITextRange *)selectedTextRange {
+    NSRange sel = NSMakeRange(0, 0);
+    [self euvFetchDocumentTextWithSelection:&sel];
+    return [EuvTextRange rangeWithLocation:sel.location length:sel.length];
+}
+
+- (void)setSelectedTextRange:(UITextRange *)selectedTextRange {
+    if (!_handle || ![selectedTextRange isKindOfClass:[EuvTextRange class]]) return;
+    EuvTextRange *r = (EuvTextRange *)selectedTextRange;
+    [self.inputDelegate selectionWillChange:self];
+    _selectedRangeUtf16 = NSMakeRange(r.location, r.length);
+    if (_markedRangeUtf16.location == NSNotFound) {
+        euv_ios_ime_replace_utf16(_handle, (int32_t)r.location, (int32_t)r.length, NULL);
+    }
+    [self.inputDelegate selectionDidChange:self];
+    [self wakeDisplayLink];
+}
+
+- (UITextRange *)markedTextRange {
+    if (_markedRangeUtf16.location == NSNotFound || _markedRangeUtf16.length == 0) {
+        return nil;
+    }
+    return [EuvTextRange rangeWithLocation:_markedRangeUtf16.location length:_markedRangeUtf16.length];
+}
+
+- (NSString *)textInRange:(UITextRange *)range {
+    if (![range isKindOfClass:[EuvTextRange class]]) return nil;
+    EuvTextRange *r = (EuvTextRange *)range;
+    NSRange sel = NSMakeRange(0, 0);
+    NSString *doc = [self euvFetchDocumentTextWithSelection:&sel];
+    NSUInteger loc = MIN(r.location, doc.length);
+    NSUInteger len = MIN(r.length, doc.length - loc);
+    return [doc substringWithRange:NSMakeRange(loc, len)];
+}
+
+- (void)replaceRange:(UITextRange *)range withText:(NSString *)text {
+    if (!_handle || ![range isKindOfClass:[EuvTextRange class]]) return;
+    EuvTextRange *r = (EuvTextRange *)range;
+    NSString *rep = text ? text : @"";
+    [self.inputDelegate textWillChange:self];
+    NSUInteger baseLoc = r.location;
+    NSUInteger baseLen = r.length;
+    if (_markedRangeUtf16.location != NSNotFound) {
+        NSUInteger markEnd = _markedRangeUtf16.location + _markedRangeUtf16.length;
+        if (baseLoc >= _markedRangeUtf16.location && baseLoc + baseLen <= markEnd) {
+            baseLoc = _markedRangeUtf16.location;
+            baseLen = 0;
+        } else if (baseLoc >= markEnd) {
+            baseLoc -= _markedRangeUtf16.length;
+        }
+        _markedTextStorage = @"";
+        _markedRangeUtf16 = NSMakeRange(NSNotFound, 0);
+        euv_ios_ime_preedit(_handle, "", 0, 0);
+    }
+    const char *utf8 = [rep UTF8String];
+    euv_ios_ime_replace_utf16(_handle, (int32_t)baseLoc, (int32_t)baseLen, utf8 ? utf8 : "");
+    [self.inputDelegate textDidChange:self];
+    [self wakeDisplayLink];
+}
+
+- (void)setMarkedText:(NSString *)markedText selectedRange:(NSRange)selectedRange {
+    if (!_handle) return;
+    NSString *next = markedText ? markedText : @"";
+    [self.inputDelegate textWillChange:self];
+    NSUInteger anchorLoc = _markedRangeUtf16.location;
+    if (anchorLoc == NSNotFound) {
+        NSRange sel = NSMakeRange(0, 0);
+        [self euvFetchDocumentTextWithSelection:&sel];
+        anchorLoc = sel.location;
+    }
+    if (next.length == 0) {
+        _markedTextStorage = @"";
+        _markedRangeUtf16 = NSMakeRange(NSNotFound, 0);
+        _selectedRangeUtf16 = NSMakeRange(anchorLoc, 0);
+        euv_ios_ime_preedit(_handle, "", 0, 0);
+    } else {
+        NSUInteger cs = MIN(selectedRange.location, next.length);
+        NSUInteger ce = MIN(cs + selectedRange.length, next.length);
+        _markedTextStorage = [next copy];
+        _markedRangeUtf16 = NSMakeRange(anchorLoc, next.length);
+        _selectedRangeUtf16 = NSMakeRange(anchorLoc + cs, ce - cs);
+        const char *utf8 = [next UTF8String];
+        euv_ios_ime_preedit(_handle, utf8 ? utf8 : "", (int32_t)cs, (int32_t)ce);
+    }
+    [self.inputDelegate textDidChange:self];
+    [self wakeDisplayLink];
+}
+
+- (void)unmarkText {
+    if (!_handle || _markedRangeUtf16.location == NSNotFound) return;
+    NSString *committed = _markedTextStorage ? [_markedTextStorage copy] : @"";
+    [self.inputDelegate textWillChange:self];
+    _markedTextStorage = @"";
+    _markedRangeUtf16 = NSMakeRange(NSNotFound, 0);
+    const char *utf8 = [committed UTF8String];
+    euv_ios_ime_commit(_handle, utf8 ? utf8 : "");
+    [self.inputDelegate textDidChange:self];
+    [self wakeDisplayLink];
+}
+
+- (UITextRange *)textRangeFromPosition:(UITextPosition *)fromPosition toPosition:(UITextPosition *)toPosition {
+    if (![fromPosition isKindOfClass:[EuvTextPosition class]] || ![toPosition isKindOfClass:[EuvTextPosition class]]) {
+        return nil;
+    }
+    NSUInteger a = ((EuvTextPosition *)fromPosition).offset;
+    NSUInteger b = ((EuvTextPosition *)toPosition).offset;
+    NSUInteger lo = MIN(a, b);
+    NSUInteger hi = MAX(a, b);
+    return [EuvTextRange rangeWithLocation:lo length:(hi - lo)];
+}
+
+- (UITextPosition *)positionFromPosition:(UITextPosition *)position offset:(NSInteger)offset {
+    if (![position isKindOfClass:[EuvTextPosition class]]) return nil;
+    NSRange sel = NSMakeRange(0, 0);
+    NSInteger docLen = (NSInteger)[self euvFetchDocumentTextWithSelection:&sel].length;
+    NSInteger next = (NSInteger)((EuvTextPosition *)position).offset + offset;
+    if (next < 0 || next > docLen) return nil;
+    return [EuvTextPosition positionWithOffset:(NSUInteger)next];
+}
+
+- (UITextPosition *)positionFromPosition:(UITextPosition *)position inDirection:(UITextLayoutDirection)direction offset:(NSInteger)offset {
+    NSInteger delta = (direction == UITextLayoutDirectionLeft || direction == UITextLayoutDirectionUp) ? -offset : offset;
+    return [self positionFromPosition:position offset:delta];
+}
+
+- (NSComparisonResult)comparePosition:(UITextPosition *)position toPosition:(UITextPosition *)other {
+    NSUInteger a = [position isKindOfClass:[EuvTextPosition class]] ? ((EuvTextPosition *)position).offset : 0;
+    NSUInteger b = [other isKindOfClass:[EuvTextPosition class]] ? ((EuvTextPosition *)other).offset : 0;
+    if (a < b) return NSOrderedAscending;
+    if (a > b) return NSOrderedDescending;
+    return NSOrderedSame;
+}
+
+- (NSInteger)offsetFromPosition:(UITextPosition *)from toPosition:(UITextPosition *)toPosition {
+    NSInteger a = [from isKindOfClass:[EuvTextPosition class]] ? (NSInteger)((EuvTextPosition *)from).offset : 0;
+    NSInteger b = [toPosition isKindOfClass:[EuvTextPosition class]] ? (NSInteger)((EuvTextPosition *)toPosition).offset : 0;
+    return b - a;
+}
+
+- (UITextPosition *)positionWithinRange:(UITextRange *)range farthestInDirection:(UITextLayoutDirection)direction {
+    if (![range isKindOfClass:[EuvTextRange class]]) return nil;
+    EuvTextRange *r = (EuvTextRange *)range;
+    BOOL toStart = (direction == UITextLayoutDirectionLeft || direction == UITextLayoutDirectionUp);
+    return toStart ? r.start : r.end;
+}
+
+- (UITextRange *)characterRangeByExtendingPosition:(UITextPosition *)position inDirection:(UITextLayoutDirection)direction {
+    if (![position isKindOfClass:[EuvTextPosition class]]) return nil;
+    NSUInteger pos = ((EuvTextPosition *)position).offset;
+    NSRange sel = NSMakeRange(0, 0);
+    NSUInteger docLen = [self euvFetchDocumentTextWithSelection:&sel].length;
+    NSUInteger clamped = MIN(pos, docLen);
+    BOOL toStart = (direction == UITextLayoutDirectionLeft || direction == UITextLayoutDirectionUp);
+    return toStart ? [EuvTextRange rangeWithLocation:0 length:clamped]
+                   : [EuvTextRange rangeWithLocation:clamped length:(docLen - clamped)];
+}
+
+- (NSWritingDirection)baseWritingDirectionForPosition:(UITextPosition *)position inDirection:(UITextStorageDirection)direction {
+    (void)position;
+    (void)direction;
+    return NSWritingDirectionNatural;
+}
+
+- (void)setBaseWritingDirection:(NSWritingDirection)writingDirection forRange:(UITextRange *)range {
+    (void)writingDirection;
+    (void)range;
+}
+
+- (CGRect)firstRectForRange:(UITextRange *)range {
+    (void)range;
+    return [self euvCurrentCaretRect];
+}
+
+- (CGRect)caretRectForPosition:(UITextPosition *)position {
+    (void)position;
+    return [self euvCurrentCaretRect];
+}
+
+- (NSArray<UITextSelectionRect *> *)selectionRectsForRange:(UITextRange *)range {
+    (void)range;
+    return @[];
+}
+
+- (UITextPosition *)closestPositionToPoint:(CGPoint)point {
+    (void)point;
+    NSRange sel = NSMakeRange(0, 0);
+    [self euvFetchDocumentTextWithSelection:&sel];
+    return [EuvTextPosition positionWithOffset:(sel.location + sel.length)];
+}
+
+- (UITextPosition *)closestPositionToPoint:(CGPoint)point withinRange:(UITextRange *)range {
+    (void)point;
+    if (![range isKindOfClass:[EuvTextRange class]]) return nil;
+    EuvTextRange *r = (EuvTextRange *)range;
+    NSRange sel = NSMakeRange(0, 0);
+    [self euvFetchDocumentTextWithSelection:&sel];
+    NSUInteger caret = sel.location + sel.length;
+    NSUInteger clamped = MIN(MAX(caret, r.location), r.location + r.length);
+    return [EuvTextPosition positionWithOffset:clamped];
+}
+
+- (UITextRange *)characterRangeAtPoint:(CGPoint)point {
+    UITextPosition *pos = [self closestPositionToPoint:point];
+    return pos ? [self textRangeFromPosition:pos toPosition:pos] : nil;
 }
 
 - (void)ensureEmbeddedWebView {

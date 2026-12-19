@@ -199,6 +199,37 @@ fn validation_rules_and_multi_field_validator_registry_work_end_to_end() {
     assert!(EuvValidationRule::MinLen(4).validate("abcd").is_ok());
     assert!(EuvValidationRule::MaxLen(3).validate("abcd").is_err());
     assert!(EuvValidationRule::MaxLen(3).validate("abc").is_ok());
+    assert!(EuvValidationRule::MinLen(1).validate("").is_err());
+    assert!(
+        EuvValidationRule::MinLen(1)
+            .validate("👨\u{200D}👩\u{200D}👧\u{200D}👦")
+            .is_ok()
+    );
+    assert!(
+        EuvValidationRule::MinLen(2)
+            .validate("👨\u{200D}👩\u{200D}👧\u{200D}👦")
+            .is_err()
+    );
+    assert!(
+        EuvValidationRule::MaxLen(1)
+            .validate("👨\u{200D}👩\u{200D}👧\u{200D}👦")
+            .is_ok()
+    );
+    assert!(
+        EuvValidationRule::MaxLen(1)
+            .validate("👨\u{200D}👩\u{200D}👧\u{200D}👦a")
+            .is_err()
+    );
+    assert!(
+        EuvValidationRule::MinLen(2)
+            .validate("👨\u{200D}👩\u{200D}👧\u{200D}👦a")
+            .is_ok()
+    );
+    assert!(EuvValidationRule::MaxLen(1).validate("e\u{0301}").is_ok());
+    assert!(EuvValidationRule::MinLen(2).validate("e\u{0301}").is_err());
+    assert!(EuvValidationRule::MaxLen(1).validate("🇨🇳").is_ok());
+    assert!(EuvValidationRule::MaxLen(3).validate("a\r\nb").is_ok());
+    assert!(EuvValidationRule::MinLen(4).validate("a\r\nb").is_err());
     assert!(EuvValidationRule::MinVal(10.0).validate("9.5").is_err());
     assert!(EuvValidationRule::MinVal(10.0).validate("nan").is_err());
     assert!(EuvValidationRule::MinVal(10.0).validate("10.0").is_ok());
@@ -1766,5 +1797,353 @@ fn floating_portal_dropdowns_never_displace_siblings_or_leave_collapse_blanks() 
     }
     assert!((read_y(&app, sib_after_nav.get()) - y0[3]).abs() <= 0.5);
     let _: usize = EuvOverlayStack::dismiss_all();
+    ReactiveRuntime::reset();
+}
+
+#[test]
+fn input_otp_uses_real_input_for_typing_paste_backspace_arrows_and_ime() {
+    ReactiveRuntime::reset();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let otp_sig: Signal<String> = Signal::new("12".to_string());
+    let otp_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let sib_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let otp_cap: Rc<Cell<NodeId>> = Rc::clone(&otp_ref);
+    let sib_cap: Rc<Cell<NodeId>> = Rc::clone(&sib_ref);
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(400, 300).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let mut app: App = App::headless(cfg).expect("otp app");
+    let wid: WindowId = app.get_window_state().get_id();
+    let _: NodeId = app.mount(move || {
+        let otp_node: NodeId = EuvInputOtp::new(otp_sig, 6, tokens).mount();
+        let sib_st: Style = style! {
+            Width::Size(Length::Number(120.0))
+            Height::Size(Length::Number(32.0))
+        };
+        let sib_node: NodeId = view! {
+            row {
+                style: sib_st
+                text { "After OTP" }
+            }
+        };
+        otp_cap.set(otp_node);
+        sib_cap.set(sib_node);
+        let col_st: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Space::Padding(Edges::all(12.0))
+            Space::Gap(Length::Number(SPACE_MD))
+        };
+        view! {
+            column {
+                style: col_st
+                { otp_node }
+                { sib_node }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().expect("otp frame 1");
+    let otp_root: NodeId = otp_ref.get();
+    let (otp_input, slot_nodes, otp_bounds, sib_bounds, inp_bounds): (
+        NodeId,
+        Vec<NodeId>,
+        Rect,
+        Rect,
+        Rect,
+    ) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let kids: Vec<NodeId> = tree.children_vec(otp_root);
+            let input_id: NodeId = *kids.last().unwrap();
+            let slots: Vec<NodeId> = kids[..kids.len() - 1].to_vec();
+            assert!(matches!(
+                tree.get_node(input_id).unwrap().get_kind(),
+                NodeKind::Input(_)
+            ));
+            assert!(tree.is_node_visible(input_id));
+            (
+                input_id,
+                slots,
+                tree.node_screen_bounds(otp_root).unwrap(),
+                tree.node_screen_bounds(sib_ref.get()).unwrap(),
+                tree.node_screen_bounds(input_id).unwrap(),
+            )
+        },
+        (
+            NodeId::default(),
+            Vec::new(),
+            Rect::default(),
+            Rect::default(),
+            Rect::default(),
+        ),
+    );
+    assert_eq!(slot_nodes.len(), 6);
+    assert!(inp_bounds.bottom() <= sib_bounds.get_y() + 0.5);
+    assert_eq!(
+        tokens
+            .get_palette()
+            .get_ring()
+            .multiply_alpha(OTP_INPUT_OPACITY)
+            .get_alpha(),
+        0
+    );
+    let click_pt: Point = Point::new(
+        otp_bounds.get_x() + 16.0,
+        otp_bounds.get_y() + otp_bounds.get_height() * 0.5,
+    );
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::mouse(click_pt.get_x(), click_pt.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::mouse(click_pt.get_x(), click_pt.get_y()),
+    ));
+    let _: FrameStats = app.step_frame().expect("otp focus");
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            assert_eq!(tree.get_focus().focused_node(), Some(otp_input));
+            let active_border: Color = tree
+                .get_node(slot_nodes[2])
+                .unwrap()
+                .style_ref()
+                .get_paint()
+                .get_border()
+                .get_color();
+            assert_eq!(active_border, tokens.get_palette().get_ring());
+            let caret_now: usize = match tree.get_node(otp_input).unwrap().get_kind() {
+                NodeKind::Input(inp) => inp.get_caret(),
+                _ => 0,
+            };
+            assert_eq!(caret_now, 2);
+        },
+        (),
+    );
+    app.dispatch_window_event(WindowEvent::TextInput(wid, "a3".to_string()));
+    let _: FrameStats = app.step_frame().expect("otp type");
+    assert_eq!(otp_sig.get_untracked(), "123");
+    app.dispatch_window_event(WindowEvent::TextInput(wid, "x".to_string()));
+    let _: FrameStats = app.step_frame().expect("otp invalid char");
+    assert_eq!(otp_sig.get_untracked(), "123");
+    let raw_after_invalid: String = app.get_scene().with_read(
+        |tree: &SceneTree| match tree.get_node(otp_input).unwrap().get_kind() {
+            NodeKind::Input(inp) => inp.get_value().clone(),
+            _ => String::new(),
+        },
+        String::new(),
+    );
+    assert_eq!(raw_after_invalid, "123");
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::ArrowLeft, Modifiers::default(), false),
+    ));
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Backspace, Modifiers::default(), false),
+    ));
+    let _: FrameStats = app.step_frame().expect("otp arrow backspace");
+    assert_eq!(otp_sig.get_untracked(), "13");
+    let reclick_pt: Point = Point::new(
+        otp_bounds.get_x() + 56.0,
+        otp_bounds.get_y() + otp_bounds.get_height() * 0.5,
+    );
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::mouse(reclick_pt.get_x(), reclick_pt.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::mouse(reclick_pt.get_x(), reclick_pt.get_y()),
+    ));
+    let _: FrameStats = app.step_frame().expect("otp reclick");
+    let caret_reclick: usize = app.get_scene().with_read(
+        |tree: &SceneTree| match tree.get_node(otp_input).unwrap().get_kind() {
+            NodeKind::Input(inp) => inp.get_caret(),
+            _ => 0,
+        },
+        0,
+    );
+    assert_eq!(caret_reclick, 2);
+    let ctrl_mod: Modifiers = Modifiers::new(false, true, false, false);
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Character('a'), ctrl_mod, false),
+    ));
+    app.dispatch_window_event(WindowEvent::TextInput(wid, "98-76 54 32".to_string()));
+    let _: FrameStats = app.step_frame().expect("otp paste");
+    assert_eq!(otp_sig.get_untracked(), "987654");
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Backspace, Modifiers::default(), false),
+    ));
+    app.dispatch_window_event(WindowEvent::Ime(
+        wid,
+        ImeEvent::Preedit("0".to_string(), Some((1, 1))),
+    ));
+    app.dispatch_window_event(WindowEvent::Ime(wid, ImeEvent::Commit("0".to_string())));
+    let _: FrameStats = app.step_frame().expect("otp ime commit");
+    assert_eq!(otp_sig.get_untracked(), "987650");
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::mouse(380.0, 280.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::mouse(380.0, 280.0),
+    ));
+    let _: FrameStats = app.step_frame().expect("otp blur");
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let blurred_border: Color = tree
+                .get_node(slot_nodes[5])
+                .unwrap()
+                .style_ref()
+                .get_paint()
+                .get_border()
+                .get_color();
+            assert_eq!(blurred_border, tokens.get_palette().get_border());
+        },
+        (),
+    );
+    ReactiveRuntime::reset();
+}
+
+#[test]
+fn number_input_uses_real_input_for_typing_validation_keys_blur_and_steppers() {
+    ReactiveRuntime::reset();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let pos_sig: Signal<i64> = Signal::new(5);
+    let neg_sig: Signal<i64> = Signal::new(0);
+    let pos_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let neg_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let pos_cap: Rc<Cell<NodeId>> = Rc::clone(&pos_ref);
+    let neg_cap: Rc<Cell<NodeId>> = Rc::clone(&neg_ref);
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(400, 300).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let mut app: App = App::headless(cfg).expect("number app");
+    let wid: WindowId = app.get_window_state().get_id();
+    let _: NodeId = app.mount(move || {
+        let pos_node: NodeId = EuvNumberInput::new(pos_sig, tokens)
+            .range(0, 20)
+            .step(2)
+            .mount();
+        let neg_node: NodeId = EuvNumberInput::new(neg_sig, tokens)
+            .range(-10, 10)
+            .step(1)
+            .mount();
+        pos_cap.set(pos_node);
+        neg_cap.set(neg_node);
+        let col_st: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Space::Padding(Edges::all(12.0))
+            Space::Gap(Length::Number(SPACE_MD))
+        };
+        view! {
+            column {
+                style: col_st
+                { pos_node }
+                { neg_node }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().expect("num frame 1");
+    fn read_input_str(app: &App, nid: NodeId) -> String {
+        app.get_scene().with_read(
+            |tree: &SceneTree| match tree.get_node(nid).unwrap().get_kind() {
+                NodeKind::Input(inp) => inp.get_value().clone(),
+                _ => String::new(),
+            },
+            String::new(),
+        )
+    }
+    fn click_center(app: &mut App, wid: WindowId, nid: NodeId) {
+        let b: Rect = app.get_scene().with_read(
+            |tree: &SceneTree| tree.node_screen_bounds(nid).unwrap(),
+            Rect::default(),
+        );
+        let cx: f32 = b.get_x() + b.get_width() * 0.5;
+        let cy: f32 = b.get_y() + b.get_height() * 0.5;
+        app.dispatch_window_event(WindowEvent::PointerDown(wid, PointerEvent::mouse(cx, cy)));
+        app.dispatch_window_event(WindowEvent::PointerUp(wid, PointerEvent::mouse(cx, cy)));
+        let _: FrameStats = app.step_frame().expect("click frame");
+    }
+    let (pos_kids, neg_input): (Vec<NodeId>, NodeId) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let pk: Vec<NodeId> = tree.children_vec(pos_ref.get());
+            let nk: Vec<NodeId> = tree.children_vec(neg_ref.get());
+            assert!(matches!(
+                tree.get_node(pk[1]).unwrap().get_kind(),
+                NodeKind::Input(_)
+            ));
+            (pk, nk[1])
+        },
+        (Vec::new(), NodeId::default()),
+    );
+    let ctrl_mod: Modifiers = Modifiers::new(false, true, false, false);
+    click_center(&mut app, wid, pos_kids[1]);
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Character('a'), ctrl_mod, false),
+    ));
+    app.dispatch_window_event(WindowEvent::TextInput(wid, "-1a4".to_string()));
+    let _: FrameStats = app.step_frame().expect("num type");
+    assert_eq!(pos_sig.get_untracked(), 14);
+    assert_eq!(read_input_str(&app, pos_kids[1]), "14");
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::ArrowUp, Modifiers::default(), false),
+    ));
+    let _: FrameStats = app.step_frame().expect("num up");
+    assert_eq!(pos_sig.get_untracked(), 16);
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::ArrowDown, Modifiers::default(), false),
+    ));
+    let _: FrameStats = app.step_frame().expect("num down");
+    assert_eq!(pos_sig.get_untracked(), 14);
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Character('a'), ctrl_mod, false),
+    ));
+    app.dispatch_window_event(WindowEvent::TextInput(wid, "99".to_string()));
+    let _: FrameStats = app.step_frame().expect("num clamp");
+    assert_eq!(pos_sig.get_untracked(), 20);
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Enter, Modifiers::default(), false),
+    ));
+    let _: FrameStats = app.step_frame().expect("num enter");
+    assert_eq!(read_input_str(&app, pos_kids[1]), "20");
+    click_center(&mut app, wid, pos_kids[0]);
+    assert_eq!(pos_sig.get_untracked(), 18);
+    assert_eq!(read_input_str(&app, pos_kids[1]), "18");
+    click_center(&mut app, wid, pos_kids[2]);
+    assert_eq!(pos_sig.get_untracked(), 20);
+    click_center(&mut app, wid, pos_kids[1]);
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Character('a'), ctrl_mod, false),
+    ));
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Backspace, Modifiers::default(), false),
+    ));
+    let _: FrameStats = app.step_frame().expect("num clear");
+    assert_eq!(pos_sig.get_untracked(), 20);
+    click_center(&mut app, wid, neg_input);
+    assert_eq!(read_input_str(&app, pos_kids[1]), "20");
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Character('a'), ctrl_mod, false),
+    ));
+    app.dispatch_window_event(WindowEvent::TextInput(wid, "-".to_string()));
+    let _: FrameStats = app.step_frame().expect("num minus draft");
+    assert_eq!(neg_sig.get_untracked(), 0);
+    assert_eq!(read_input_str(&app, neg_input), "-");
+    app.dispatch_window_event(WindowEvent::TextInput(wid, "7".to_string()));
+    let _: FrameStats = app.step_frame().expect("num negative");
+    assert_eq!(neg_sig.get_untracked(), -7);
+    assert_eq!(read_input_str(&app, neg_input), "-7");
     ReactiveRuntime::reset();
 }

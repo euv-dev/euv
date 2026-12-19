@@ -18,3 +18,13 @@ pub(crate) type TouchSelectionDownOutcome = (
     bool,
     NodeId,
 );
+
+/// Focused input escape/back dispatch outcome `(consumed, key_callback, blur_callbacks)`.
+pub(crate) type InputEscapeOutcome = (
+    bool,
+    Option<(EventHandler, Event)>,
+    Vec<(EventHandler, Event)>,
+);
+
+/// Key-down scene mutation outcome `(callbacks, next_caret_goal_x)`.
+pub(crate) type KeyDownInputOutcome = (Vec<(EventHandler, Event)>, Option<Option<(NodeId, f32)>>);

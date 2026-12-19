@@ -10,6 +10,12 @@ pub(crate) const COLLAPSIBLE_SHOW_LABEL: &str = "Show";
 /// Placeholder displayed inside an empty OTP digit slot.
 pub(crate) const OTP_EMPTY_SLOT: &str = "-";
 
+/// Accessible label for `EuvInputOtp`'s underlying text input.
+pub(crate) const OTP_A11Y_LABEL: &str = "One-time passcode";
+
+/// Near-zero opacity keeping `EuvInputOtp`'s backing input visible to IME and focus while rendering transparent pixels.
+pub(crate) const OTP_INPUT_OPACITY: f32 = 0.0015;
+
 /// Label shown in `EuvCommand` when no command matches the active search query.
 pub(crate) const COMMAND_EMPTY_LABEL: &str = "No results found.";
 

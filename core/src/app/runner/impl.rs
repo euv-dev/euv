@@ -429,6 +429,7 @@ impl App {
             last_ime_context_sig: (0, 0, 0),
             last_synced_window_bg: Some(initial_clear_color),
             live_resize_active: false,
+            input_caret_goal_x: None,
             last_frame_damage: DamageRegion::default(),
             display_refresh_rate_hz: native_hz,
             active_present_mode: initial_present_mode,
@@ -6598,9 +6599,14 @@ impl App {
             let Self { frame_arena, .. } = self;
             take(&mut frame_arena.callbacks)
         };
-        let has_boundaries: bool = self.get_scene().has_error_boundaries();
-        for (handler, event) in callbacks.drain(..) {
-            self.invoke_single_callback(has_boundaries, handler, event);
+        if !callbacks.is_empty() {
+            let has_boundaries: bool = self.get_scene().has_error_boundaries();
+            let ctx: Context = self.get_context().clone();
+            with_context(ctx, || {
+                for (handler, event) in callbacks.drain(..) {
+                    self.invoke_single_callback(has_boundaries, handler, event);
+                }
+            });
         }
         let Self { frame_arena, .. } = self;
         if frame_arena.callbacks.capacity() < callbacks.capacity() {
@@ -8858,6 +8864,12 @@ impl App {
         let is_headless: bool = self.platform_kind() == PlatformKind::Headless;
         let native_metrics: (bool, f32) =
             (!is_headless, self.get_window_state().get_scale_factor());
+        {
+            let Self {
+                input_caret_goal_x, ..
+            } = self;
+            *input_caret_goal_x = None;
+        }
         let viewport_size: Size = self.get_window_state().logical_size();
         let in_viewport: bool = Self::point_in_viewport(pos, viewport_size);
         self.set_pointer_inside_window(in_viewport);
@@ -10501,10 +10513,20 @@ impl App {
                 },
                 Vec::new(),
             );
+            {
+                let Self {
+                    input_caret_goal_x, ..
+                } = self;
+                *input_caret_goal_x = None;
+            }
             self.sync_ime_focus();
             self.invoke_callbacks(focus_callbacks);
             return;
         }
+        let native_metrics: (bool, f32) = (
+            self.platform_kind() != PlatformKind::Headless,
+            self.get_window_state().get_scale_factor(),
+        );
         let focused_is_input: bool = scene.with_read(
             |tree: &SceneTree| {
                 tree.get_focus()
@@ -10541,6 +10563,11 @@ impl App {
                         if changed {
                             tree.clear_text_selection();
                             tree.mark_dirty(focused_id, DIRTY_PAINT | DIRTY_TEXT);
+                            let _: bool = with_native_text_metrics(
+                                native_metrics.0,
+                                native_metrics.1,
+                                || tree.ensure_input_caret_visible(focused_id),
+                            );
                         }
                         return true;
                     }
@@ -10549,6 +10576,10 @@ impl App {
                 false,
             );
             if selected_input {
+                let Self {
+                    input_caret_goal_x, ..
+                } = self;
+                *input_caret_goal_x = None;
                 return;
             }
         }
@@ -10584,12 +10615,23 @@ impl App {
                         if cut.is_some() {
                             let mask: u16 = DIRTY_LAYOUT | DIRTY_PAINT;
                             tree.mark_dirty(focused_id, mask | DIRTY_TEXT);
+                            let _: bool = with_native_text_metrics(
+                                native_metrics.0,
+                                native_metrics.1,
+                                || tree.ensure_input_caret_visible(focused_id),
+                            );
                         }
                         (cut, out)
                     },
                     (None, Vec::new()),
                 );
             if let Some(removed) = cut_text {
+                {
+                    let Self {
+                        input_caret_goal_x, ..
+                    } = self;
+                    *input_caret_goal_x = None;
+                }
                 let _: Result<(), PlatformError> = self.write_clipboard(removed.as_str());
                 self.sync_ime_focus();
                 self.invoke_callbacks(cut_cbs);
@@ -10639,12 +10681,22 @@ impl App {
                     if did_change {
                         let mask: u16 = DIRTY_LAYOUT | DIRTY_PAINT;
                         tree.mark_dirty(focused_id, mask | DIRTY_TEXT);
+                        let _: bool =
+                            with_native_text_metrics(native_metrics.0, native_metrics.1, || {
+                                tree.ensure_input_caret_visible(focused_id)
+                            });
                     }
                     (did_change, out)
                 },
                 (false, Vec::new()),
             );
             if changed {
+                {
+                    let Self {
+                        input_caret_goal_x, ..
+                    } = self;
+                    *input_caret_goal_x = None;
+                }
                 self.sync_ime_focus();
                 self.invoke_callbacks(hist_cbs);
             }
@@ -10680,29 +10732,60 @@ impl App {
             }
         }
         if focused_is_input && matches!(key.get_code(), KeyCode::Back | KeyCode::Escape) {
-            let cleared_input_sel: bool = scene.with_write(
+            {
+                let Self {
+                    input_caret_goal_x, ..
+                } = self;
+                *input_caret_goal_x = None;
+            }
+            let mods: Modifiers = key.get_modifiers();
+            let esc_code: KeyCode = key.get_code();
+            let (consumed, key_cb, blur_cbs): InputEscapeOutcome = scene.with_write(
                 |tree: &mut SceneTree| {
                     let Some(focused_id) = tree.get_focus().focused_node() else {
-                        return false;
+                        return (false, None, Vec::new());
                     };
                     if let Some(node) = tree.get_node_mut(focused_id)
                         && let NodeKind::Input(state) = node.get_mut_kind()
-                        && state.clear_selection()
                     {
-                        tree.mark_dirty(focused_id, DIRTY_PAINT | DIRTY_TEXT);
-                        return true;
+                        let has_preedit: bool =
+                            !state.get_preedit().is_empty() || state.get_preedit_cursor().is_some();
+                        if has_preedit {
+                            let _: &mut InputNodeState =
+                                state.set_preedit(String::new()).set_preedit_cursor(None);
+                            let mask: u16 = DIRTY_LAYOUT | DIRTY_PAINT;
+                            tree.mark_dirty(focused_id, mask | DIRTY_TEXT);
+                            return (true, None, Vec::new());
+                        }
+                        if state.clear_selection() {
+                            tree.mark_dirty(focused_id, DIRTY_PAINT | DIRTY_TEXT);
+                            return (true, None, Vec::new());
+                        }
                     }
-                    false
+                    if let Some(node) = tree.get_node(focused_id)
+                        && let Some(handler) = node
+                            .get_handlers()
+                            .handler_for(&EventKind::KeyDown(esc_code, mods))
+                    {
+                        return (
+                            true,
+                            Some((
+                                handler,
+                                Event::new(focused_id, EventKind::KeyDown(esc_code, mods)),
+                            )),
+                            Vec::new(),
+                        );
+                    }
+                    (false, None, tree.update_focus(None))
                 },
-                false,
+                (false, None, Vec::new()),
             );
-            if cleared_input_sel {
-                return;
-            }
-            let blur_cbs: Vec<(EventHandler, Event)> =
-                scene.with_write(|tree: &mut SceneTree| tree.update_focus(None), Vec::new());
             self.sync_ime_focus();
-            self.invoke_callbacks(blur_cbs);
+            if let Some(cb) = key_cb {
+                self.invoke_callbacks(vec![cb]);
+            } else if !consumed {
+                self.invoke_callbacks(blur_cbs);
+            }
             return;
         }
         if key.get_code() == KeyCode::Escape {
@@ -10755,16 +10838,24 @@ impl App {
                 self.dispatch_keyboard_scroll(Point::new(0.0, key_scroll_y), allow_large_extent);
             }
         }
-        let callbacks: Vec<(EventHandler, Event)> = scene.with_write(
+        let saved_goal_x: Option<(NodeId, f32)> = {
+            let Self {
+                input_caret_goal_x, ..
+            } = self;
+            *input_caret_goal_x
+        };
+        let (callbacks, goal_update): KeyDownInputOutcome = scene.with_write(
             |tree: &mut SceneTree| {
                 tree.set_caret_visible(true);
                 let Some(focused_id) = tree.get_focus().focused_node() else {
-                    return Vec::new();
+                    return (Vec::new(), None);
                 };
                 let mut out: Vec<(EventHandler, Event)> = Vec::new();
                 let mut dirty_input_layout: bool = false;
                 let mut dirty_input_caret: bool = false;
                 let mut blur_single_line: bool = false;
+                let mut next_goal_x: Option<(NodeId, f32)> = None;
+                let mut escape_parent: Option<NodeId> = None;
                 let mods: Modifiers = key.get_modifiers();
                 let word_mod: bool = mods.get_alt() || mods.get_ctrl();
                 let shift_mod: bool = mods.get_shift();
@@ -10789,7 +10880,22 @@ impl App {
                     } else {
                         false
                     };
+                    if !has_key_handler && matches!(key.get_code(), KeyCode::Escape | KeyCode::Back)
+                    {
+                        escape_parent = node.parent_id();
+                    }
                     let is_input: bool = matches!(node.get_kind(), NodeKind::Input(_));
+                    let node_text_style: TextStyle = node.style_ref().get_text();
+                    let content_w: f32 = node.layout_box_ref().get_content_bounds().get_width();
+                    let clearance: f32 = if content_w > INPUT_LEADING_CARET_CLEARANCE_PX * 2.0 {
+                        INPUT_LEADING_CARET_CLEARANCE_PX
+                    } else {
+                        0.0
+                    };
+                    let wrap_w: f32 = (content_w - clearance).max(0.0);
+                    let prev_goal: Option<f32> = saved_goal_x
+                        .filter(|(nid, _): &(NodeId, f32)| *nid == focused_id)
+                        .map(|(_, gx): (NodeId, f32)| gx);
                     if let NodeKind::Input(state) = node.get_mut_kind() {
                         if state.get_preedit().is_empty() {
                             match key.get_code() {
@@ -10853,7 +10959,20 @@ impl App {
                                     if meta_mod {
                                         state.move_home(true, shift_mod);
                                     } else {
-                                        state.move_up(shift_mod);
+                                        next_goal_x = with_native_text_metrics(
+                                            native_metrics.0,
+                                            native_metrics.1,
+                                            || {
+                                                state.move_vertical_wrapped(
+                                                    false,
+                                                    shift_mod,
+                                                    node_text_style,
+                                                    wrap_w,
+                                                    prev_goal,
+                                                )
+                                            },
+                                        )
+                                        .map(|gx: f32| (focused_id, gx));
                                     }
                                     dirty_input_caret = true;
                                 }
@@ -10861,7 +10980,20 @@ impl App {
                                     if meta_mod {
                                         state.move_end(true, shift_mod);
                                     } else {
-                                        state.move_down(shift_mod);
+                                        next_goal_x = with_native_text_metrics(
+                                            native_metrics.0,
+                                            native_metrics.1,
+                                            || {
+                                                state.move_vertical_wrapped(
+                                                    true,
+                                                    shift_mod,
+                                                    node_text_style,
+                                                    wrap_w,
+                                                    prev_goal,
+                                                )
+                                            },
+                                        )
+                                        .map(|gx: f32| (focused_id, gx));
                                     }
                                     dirty_input_caret = true;
                                 }
@@ -10892,7 +11024,7 @@ impl App {
                                                 ));
                                             }
                                         }
-                                    } else {
+                                    } else if !has_key_handler {
                                         blur_single_line = true;
                                     }
                                 }
@@ -10916,18 +11048,59 @@ impl App {
                         ));
                     }
                 }
+                let mut walk: Option<NodeId> = escape_parent;
+                let esc_kind: EventKind = EventKind::KeyDown(key.get_code(), mods);
+                while let Some(aid) = walk {
+                    let Some(anc) = tree.get_node(aid) else {
+                        break;
+                    };
+                    let is_portal: bool = matches!(anc.get_kind(), NodeKind::Portal);
+                    let is_barrier: bool = is_portal || PaintPass::is_dialog_barrier(anc);
+                    if is_barrier && let Some(handler) = anc.get_handlers().handler_for(&esc_kind) {
+                        out.push((
+                            handler,
+                            Event::new(aid, EventKind::KeyDown(key.get_code(), mods)),
+                        ));
+                        break;
+                    }
+                    if is_portal {
+                        break;
+                    }
+                    walk = anc.parent_id();
+                }
                 if blur_single_line {
                     out.extend(tree.update_focus(None));
                 } else if dirty_input_layout {
                     let mask: u16 = DIRTY_LAYOUT | DIRTY_PAINT;
                     tree.mark_dirty(focused_id, mask | DIRTY_TEXT);
+                    let _: bool =
+                        with_native_text_metrics(native_metrics.0, native_metrics.1, || {
+                            tree.ensure_input_caret_visible(focused_id)
+                        });
                 } else if dirty_input_caret {
                     tree.mark_dirty(focused_id, DIRTY_PAINT | DIRTY_TEXT);
+                    let _: bool =
+                        with_native_text_metrics(native_metrics.0, native_metrics.1, || {
+                            tree.ensure_input_caret_visible(focused_id)
+                        });
                 }
-                out
+                let mutated_input: bool = dirty_input_layout || dirty_input_caret;
+                let next_update: Option<Option<(NodeId, f32)>> =
+                    if mutated_input || blur_single_line {
+                        Some(next_goal_x)
+                    } else {
+                        None
+                    };
+                (out, next_update)
             },
-            Vec::new(),
+            (Vec::new(), None),
         );
+        if let Some(updated_goal) = goal_update {
+            let Self {
+                input_caret_goal_x, ..
+            } = self;
+            *input_caret_goal_x = updated_goal;
+        }
         self.sync_ime_focus();
         self.invoke_callbacks(callbacks);
     }
@@ -10955,6 +11128,16 @@ impl App {
                 (sb, eb)
             })
         };
+        let native_metrics: (bool, f32) = (
+            self.platform_kind() != PlatformKind::Headless,
+            self.get_window_state().get_scale_factor(),
+        );
+        {
+            let Self {
+                input_caret_goal_x, ..
+            } = self;
+            *input_caret_goal_x = None;
+        }
         let scene: SceneHandle = self.get_scene().clone();
         let _: () = scene.with_write(
             |tree: &mut SceneTree| {
@@ -10977,6 +11160,10 @@ impl App {
                 if changed {
                     let mask: u16 = DIRTY_LAYOUT | DIRTY_PAINT;
                     tree.mark_dirty(focused_id, mask | DIRTY_TEXT);
+                    let _: bool =
+                        with_native_text_metrics(native_metrics.0, native_metrics.1, || {
+                            tree.ensure_input_caret_visible(focused_id)
+                        });
                 }
             },
             (),
@@ -11015,6 +11202,16 @@ impl App {
             return;
         }
         self.set_caret_blink_secs(0.0);
+        let native_metrics: (bool, f32) = (
+            self.platform_kind() != PlatformKind::Headless,
+            self.get_window_state().get_scale_factor(),
+        );
+        {
+            let Self {
+                input_caret_goal_x, ..
+            } = self;
+            *input_caret_goal_x = None;
+        }
         let scene: SceneHandle = self.get_scene().clone();
         let callbacks: Vec<(EventHandler, Event)> = scene.with_write(
             |tree: &mut SceneTree| {
@@ -11069,6 +11266,10 @@ impl App {
                 if changed {
                     let mask: u16 = DIRTY_LAYOUT | DIRTY_PAINT;
                     tree.mark_dirty(focused_id, mask | DIRTY_TEXT);
+                    let _: bool =
+                        with_native_text_metrics(native_metrics.0, native_metrics.1, || {
+                            tree.ensure_input_caret_visible(focused_id)
+                        });
                 }
                 out
             },
@@ -11117,10 +11318,16 @@ impl App {
     ///
     /// - `Vec<(EventHandler, Event)>` - Collected callback/event pairs.
     fn invoke_callbacks(&self, callbacks: Vec<(EventHandler, Event)>) {
-        let has_boundaries: bool = self.get_scene().has_error_boundaries();
-        for (handler, event) in callbacks.into_iter() {
-            self.invoke_single_callback(has_boundaries, handler, event);
+        if callbacks.is_empty() {
+            return;
         }
+        let has_boundaries: bool = self.get_scene().has_error_boundaries();
+        let ctx: Context = self.get_context().clone();
+        with_context(ctx, || {
+            for (handler, event) in callbacks.into_iter() {
+                self.invoke_single_callback(has_boundaries, handler, event);
+            }
+        });
     }
 }
 

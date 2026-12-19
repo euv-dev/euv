@@ -288,6 +288,68 @@ impl InputNodeState {
         slice[..pos].chars().count()
     }
 
+    /// Returns the displayed sample text (`placeholder`, password-masked `*` clusters, or `value` with inline `preedit` spliced at the caret) for layout sizing.
+    ///
+    /// # Returns
+    ///
+    /// - `Cow<'_, str>` - Borrowed slice when neither masked nor composing, or an owned string when masked or splicing active `preedit`.
+    #[must_use]
+    pub(crate) fn layout_sample(&self) -> Cow<'_, str> {
+        let raw_val: &str = self.get_value().as_str();
+        if self.get_password() {
+            if raw_val.is_empty() {
+                Cow::Borrowed(self.get_placeholder().as_str())
+            } else {
+                Cow::Owned("*".repeat(Self::grapheme_count(raw_val)))
+            }
+        } else if !self.get_preedit().is_empty() {
+            let split_at: usize = self.clamped_caret_byte();
+            let preedit: &str = self.get_preedit().as_str();
+            let mut merged: String = String::with_capacity(raw_val.len() + preedit.len());
+            merged.push_str(&raw_val[..split_at]);
+            merged.push_str(preedit);
+            merged.push_str(&raw_val[split_at..]);
+            Cow::Owned(merged)
+        } else if raw_val.is_empty() {
+            Cow::Borrowed(self.get_placeholder().as_str())
+        } else {
+            Cow::Borrowed(raw_val)
+        }
+    }
+
+    /// Returns the displayed prefix preceding the caret, optionally appending active unmasked `preedit` up to `preedit_cursor`.
+    ///
+    /// # Arguments
+    ///
+    /// - `bool` - When `true`, includes active unmasked `preedit` text up to its cursor end byte.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Effective prefix text preceding the visible caret.
+    #[must_use]
+    pub(crate) fn caret_prefix_with_preedit(&self, include_preedit: bool) -> String {
+        let raw_val: &str = self.get_value().as_str();
+        let split_at: usize = self.clamped_caret_byte();
+        let preedit: &str = self.get_preedit().as_str();
+        if self.get_password() {
+            "*".repeat(Self::grapheme_count(&raw_val[..split_at]))
+        } else if include_preedit && !preedit.is_empty() {
+            let mut pe_end: usize = self
+                .get_preedit_cursor()
+                .map(|(_, end_b): (usize, usize)| end_b.min(preedit.len()))
+                .unwrap_or(preedit.len());
+            while pe_end > 0 && !preedit.is_char_boundary(pe_end) {
+                pe_end -= 1;
+            }
+            let mut combined: String = String::with_capacity(split_at + pe_end);
+            combined.push_str(&raw_val[..split_at]);
+            combined.push_str(&preedit[..pe_end]);
+            combined
+        } else {
+            raw_val[..split_at].to_string()
+        }
+    }
+
     /// Converts a 0-based extended grapheme cluster index inside `slice` into its UTF-8 byte offset.
     ///
     /// # Arguments
@@ -1155,6 +1217,87 @@ impl InputNodeState {
         let next_line: &str = &text_value[next_line_start..next_line_end];
         let rel: usize = Self::byte_offset_for_grapheme_index(next_line, col_graphemes);
         self.move_caret_to(next_line_start + rel, extend_selection);
+    }
+
+    /// Moves the caret up or down by one soft-wrapped visual line using `style` and `wrap_width`, preserving horizontal `goal_x` across consecutive vertical steps.
+    ///
+    /// # Arguments
+    ///
+    /// - `bool` - `true` to move down one visual line, `false` to move up.
+    /// - `bool` - When `true`, extends the active selection.
+    /// - `TextStyle` - Active typography style matching layout measurement.
+    /// - `f32` - Available logical wrap width in pixels.
+    /// - `Option<f32>` - Previously captured horizontal goal coordinate in logical pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<f32>` - Horizontal goal coordinate to preserve for the next vertical step, or `None` when delegated to single-line or empty fallback movement.
+    pub fn move_vertical_wrapped(
+        &mut self,
+        down: bool,
+        extend_selection: bool,
+        style: TextStyle,
+        wrap_width: f32,
+        goal_x: Option<f32>,
+    ) -> Option<f32> {
+        let valid_w: bool = wrap_width.is_finite() && wrap_width > 0.0;
+        let needs_fallback: bool = !self.get_multiline() || self.get_value().is_empty();
+        if needs_fallback || !valid_w {
+            if down {
+                self.move_down(extend_selection);
+            } else {
+                self.move_up(extend_selection);
+            }
+            return None;
+        }
+        let text: &str = self.get_value().as_str();
+        let cur_byte: usize = self.clamped_caret_byte();
+        let cur_char: usize = text[..cur_byte].chars().count();
+        let eff_w: f32 = wrap_width.max(1.0);
+        let layout: TextLayoutResult = DeterministicTextMeasurer.measure(text, style, Some(eff_w));
+        let ranges: Vec<(usize, usize, f32)> = map_text_lines_to_char_ranges(text, &layout);
+        if ranges.is_empty() {
+            return None;
+        }
+        let line_h: f32 = layout.get_line_height_px().max(1.0);
+        let box_rect: Rect = Rect::new(0.0, 0.0, eff_w, line_h * (ranges.len() as f32));
+        let mut cur_line: usize = ranges.len().saturating_sub(1);
+        for (idx, &(start, _, _)) in ranges.iter().enumerate() {
+            if cur_char < start {
+                cur_line = idx.saturating_sub(1);
+                break;
+            }
+        }
+        let target_x: f32 = match goal_x {
+            Some(gx) if gx.is_finite() => gx,
+            _ => {
+                let (l_start, _, l_w): (usize, usize, f32) = ranges[cur_line];
+                let origin_x: f32 = line_aligned_origin_x(box_rect, l_w, style.get_align());
+                let prefix: &str = extract_char_range(text, l_start, cur_char);
+                let prefix_w: f32 = if prefix.is_empty() {
+                    0.0
+                } else {
+                    DeterministicTextMeasurer
+                        .measure_size(prefix, style, None)
+                        .get_width()
+                };
+                origin_x + prefix_w
+            }
+        };
+        if down && cur_line + 1 >= ranges.len() {
+            let end_b: usize = text.len();
+            self.move_caret_to(end_b, extend_selection);
+            return Some(target_x);
+        }
+        if !down && cur_line == 0 {
+            self.move_caret_to(0, extend_selection);
+            return Some(target_x);
+        }
+        let next_line: usize = if down { cur_line + 1 } else { cur_line - 1 };
+        let probe: Point = Point::new(target_x, (next_line as f32 + 0.5) * line_h);
+        let next_char: usize = hit_test_text_char(text, style, box_rect, probe);
+        self.set_caret_char_index(next_char, extend_selection);
+        Some(target_x)
     }
 
     /// Inserts `text` at the current caret position (replacing any active selection) and advances the caret.

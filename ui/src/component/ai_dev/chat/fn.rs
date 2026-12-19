@@ -1,6 +1,103 @@
 use super::*;
 
-/// Computes the auto-growing logical height for the multi-line chat composer textarea based on line count.
+/// Counts visual lines in `text` under grapheme-safe soft wrapping at `max_cols` narrow cell units.
+///
+/// # Arguments
+///
+/// - `&str` - Source UTF-8 text containing optional hard `'\n'` line breaks.
+/// - `f32` - Positive column budget per visual line in narrow-character cell units.
+///
+/// # Returns
+///
+/// - `usize` - Total number of wrapped visual lines (`>= 1`).
+#[must_use]
+fn count_wrapped_visual_lines(text: &str, max_cols: f32) -> usize {
+    let mut total_lines: usize = 0;
+    for line in text.split('\n') {
+        let mut line_cols: f32 = 0.0;
+        let mut wrapped: usize = 1;
+        let mut pos: usize = 0;
+        let len: usize = line.len();
+        while pos < len {
+            let next: usize = GlyphKey::next_grapheme_boundary(line, pos)
+                .max(pos + 1)
+                .min(len);
+            let cluster: &str = &line[pos..next];
+            let starts_wide: bool = cluster
+                .chars()
+                .next()
+                .is_some_and(SystemFontInfo::is_wide_unicode);
+            let cell_w: f32 = if starts_wide || cluster.contains('\u{200D}') {
+                2.0
+            } else {
+                1.0
+            };
+            if line_cols > 0.0 && line_cols + cell_w > max_cols {
+                wrapped += 1;
+                line_cols = cell_w;
+            } else {
+                line_cols += cell_w;
+            }
+            pos = next;
+        }
+        total_lines += wrapped;
+    }
+    total_lines.max(1)
+}
+
+/// Computes the auto-growing logical height for the multi-line chat composer textarea accounting for `preedit` and grapheme-safe soft wrapping.
+///
+/// # Arguments
+///
+/// - `&str` - Committed composer draft text.
+/// - `&str` - Active IME composition pre-edit text inserted at `caret_byte`.
+/// - `usize` - Caret byte offset inside `draft` where `preedit` is displayed.
+/// - `f32` - Available inner content width in logical pixels (falls back to `420.0` when `<= 0.0` or non-finite).
+///
+/// # Returns
+///
+/// - `f32` - Clamped height in `[CHAT_COMPOSER_MIN_HEIGHT, CHAT_COMPOSER_MAX_HEIGHT]`.
+#[must_use]
+pub(crate) fn compute_composer_height_with_layout(
+    draft: &str,
+    preedit: &str,
+    caret_byte: usize,
+    content_width_px: f32,
+) -> f32 {
+    let default_wrap_w: f32 = 420.0;
+    let char_width: f32 = 8.0;
+    let vertical_pad: f32 = 30.0;
+    let avail_w: f32 = if content_width_px.is_finite() && content_width_px > 0.0 {
+        content_width_px
+    } else {
+        default_wrap_w
+    };
+    let max_cols: f32 = (avail_w / char_width).max(1.0);
+    let lines: usize = if preedit.is_empty() {
+        count_wrapped_visual_lines(draft, max_cols)
+    } else {
+        let clamped: usize = caret_byte.min(draft.len());
+        let mut split: usize = 0;
+        while split < clamped {
+            let next: usize = GlyphKey::next_grapheme_boundary(draft, split)
+                .max(split + 1)
+                .min(draft.len());
+            if next > clamped {
+                break;
+            }
+            split = next;
+        }
+        let mut combined: String = String::with_capacity(draft.len() + preedit.len());
+        combined.push_str(&draft[..split]);
+        combined.push_str(preedit);
+        combined.push_str(&draft[split..]);
+        count_wrapped_visual_lines(combined.as_str(), max_cols)
+    };
+    let raw: f32 = vertical_pad + (lines as f32) * CHAT_COMPOSER_LINE_HEIGHT;
+    raw.clamp(CHAT_COMPOSER_MIN_HEIGHT, CHAT_COMPOSER_MAX_HEIGHT)
+}
+
+/// Computes the auto-growing logical height for the multi-line chat composer textarea based on line count and default soft-wrap width.
 ///
 /// # Arguments
 ///
@@ -11,9 +108,7 @@ use super::*;
 /// - `f32` - Clamped height in `[CHAT_COMPOSER_MIN_HEIGHT, CHAT_COMPOSER_MAX_HEIGHT]`.
 #[must_use]
 pub(crate) fn compute_composer_height(draft: &str) -> f32 {
-    let lines: usize = draft.split('\n').count().max(1);
-    let raw: f32 = 30.0 + (lines as f32) * CHAT_COMPOSER_LINE_HEIGHT;
-    raw.clamp(CHAT_COMPOSER_MIN_HEIGHT, CHAT_COMPOSER_MAX_HEIGHT)
+    compute_composer_height_with_layout(draft, "", draft.len(), 0.0)
 }
 
 /// Draws a crisp upward send arrow vector glyph inside `bounds`.
