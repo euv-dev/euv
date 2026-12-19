@@ -4954,3 +4954,232 @@ fn docs_mobile_directory_button_opens_scoped_sidebar_drawer_and_omits_bottom_nav
     EuvFullscreenContext::reset();
     ReactiveRuntime::reset();
 }
+
+#[test]
+fn docs_home_balanced_card_rows_equal_widths_tree_directory_and_no_post_contact_search() {
+    assert_eq!(DocSite::balanced_row_sizes(0, 4), Vec::<usize>::new());
+    assert_eq!(DocSite::balanced_row_sizes(1, 4), vec![1]);
+    assert_eq!(DocSite::balanced_row_sizes(2, 4), vec![2]);
+    assert_eq!(DocSite::balanced_row_sizes(3, 4), vec![3]);
+    assert_eq!(DocSite::balanced_row_sizes(4, 4), vec![4]);
+    assert_eq!(DocSite::balanced_row_sizes(4, 3), vec![2, 2]);
+    assert_eq!(DocSite::balanced_row_sizes(4, 2), vec![2, 2]);
+    assert_eq!(DocSite::balanced_row_sizes(5, 4), vec![3, 2]);
+    assert_eq!(DocSite::balanced_row_sizes(5, 3), vec![3, 2]);
+    assert_eq!(DocSite::balanced_row_sizes(6, 4), vec![3, 3]);
+    assert_eq!(DocSite::balanced_row_sizes(6, 3), vec![3, 3]);
+    assert_eq!(DocSite::balanced_row_sizes(7, 4), vec![4, 3]);
+    assert_eq!(DocSite::balanced_row_sizes(8, 4), vec![4, 4]);
+    assert_eq!(DocSite::balanced_row_sizes(9, 4), vec![3, 3, 3]);
+    assert_eq!(DocSite::balanced_row_sizes(10, 4), vec![2, 2, 2, 2, 2]);
+    assert_eq!(DocSite::balanced_row_sizes(11, 4), vec![4, 4, 3]);
+    assert_eq!(DocSite::balanced_row_sizes(12, 4), vec![4, 4, 4]);
+    assert_eq!(DocSite::balanced_row_sizes(4, 1), vec![1, 1, 1, 1]);
+    fn group_rects_into_rows(rects: &[Rect]) -> Vec<Vec<Rect>> {
+        let mut sorted: Vec<Rect> = rects.to_vec();
+        sorted.sort_by(|a: &Rect, b: &Rect| {
+            a.get_y()
+                .total_cmp(&b.get_y())
+                .then_with(|| a.get_x().total_cmp(&b.get_x()))
+        });
+        let mut rows: Vec<Vec<Rect>> = Vec::new();
+        for rect in sorted.into_iter() {
+            if let Some(last_row) = rows.last_mut()
+                && (last_row[0].get_y() - rect.get_y()).abs() <= 2.0
+            {
+                last_row.push(rect);
+            } else {
+                rows.push(vec![rect]);
+            }
+        }
+        rows
+    }
+    fn find_link_rect(app_ref: &App, label: &str) -> Rect {
+        app_ref.get_scene().with_read(
+            |tree: &SceneTree| {
+                for (idx, node) in tree.get_nodes().iter().enumerate() {
+                    if !node.get_alive() {
+                        continue;
+                    }
+                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    if !tree.is_node_visible(nid) {
+                        continue;
+                    }
+                    if node.a11y_props_ref().is_some_and(|a: &A11yProps| {
+                        a.get_role() == A11yRole::Link && a.get_label() == label
+                    }) && let Some(rect) = tree.node_screen_bounds(nid)
+                    {
+                        return rect;
+                    }
+                }
+                panic!("missing visible link card for {label}");
+            },
+            Rect::default(),
+        )
+    }
+    for feature_count in [2_usize, 3, 4, 5, 6] {
+        ReactiveRuntime::reset();
+        EuvOverlayStack::clear();
+        EuvFullscreenContext::reset();
+        UiThemeState::clear_provided();
+        let mut md: String = String::from(
+            "---\nhome: true\ntitle: 首页\nheroText: vshengbro\ntagline: Docs Hub\nactions:\n  - text: 快速开始\n    link: /alpha/guide\n    type: primary\n  - text: 联系我们\n    link: https://example.invalid/contact\n    type: secondary\nstats:\n  - value: WASM\n    label: Engine\n  - value: 100%\n    label: Rust\n  - value: Zero\n    label: JS\n  - value: 38\n    label: Projects\nfeatures:\n",
+        );
+        let mut labels: Vec<String> = Vec::with_capacity(feature_count);
+        for idx in 0..feature_count {
+            let title: String = format!("Feature Card {idx}");
+            let detail: &str = if idx % 2 == 0 {
+                "Short."
+            } else {
+                "Longer descriptive copy verifying strictly equal flex-basis zero widths across every sibling card in the row."
+            };
+            md.push_str(&format!(
+                "  - title: \"{title}\"\n    details: \"{detail}\"\n    link: \"/alpha/guide\"\n"
+            ));
+            labels.push(title);
+        }
+        md.push_str("---\nWelcome.\n");
+        let mut home_page: DocPage = DocPage::parse_markdown("/", "home", &md);
+        home_page.set_source_meta("README.md".to_string(), true);
+        let mut alpha_idx: DocPage =
+            DocPage::parse_markdown("/alpha", "alpha", "---\ntitle: Alpha Dir\n---\n# Alpha\n");
+        alpha_idx.set_source_meta("alpha/README.md".to_string(), true);
+        let mut alpha_child: DocPage = DocPage::parse_markdown(
+            "/alpha/guide",
+            "alpha",
+            "---\ntitle: Alpha Nested Guide\n---\n# Guide\n",
+        );
+        alpha_child.set_source_meta("alpha/guide.md".to_string(), false);
+        let mut site: DocSite = DocSite::new(
+            "vshengbro".to_string(),
+            "Docs Hub".to_string(),
+            vec![home_page, alpha_idx, alpha_child],
+        );
+        site.lang = "zh-CN".to_string();
+        let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+        let state: DocsViewerState = DocsViewerState::new(
+            site,
+            Signal::new("/".to_string()),
+            Signal::new(String::new()),
+            tokens,
+        );
+        let mut cfg: AppConfig = AppConfig::default();
+        cfg.set_window(WindowConfig::default().set_size(1280, 1400).clone());
+        let mut app: App = App::headless(cfg).expect("balanced home app");
+        let st_mount: DocsViewerState = state.clone();
+        let root_id: NodeId = app.mount(move || mount_docs_viewer_with_state(&st_mount));
+        let _: FrameStats = app.step_frame().expect("desktop home frame");
+        let all_texts: Vec<String> = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let mut txts: Vec<String> = Vec::new();
+                collect_texts_ordered(tree, root_id, &mut txts);
+                txts
+            },
+            Vec::new(),
+        );
+        assert!(
+            all_texts.iter().any(|t: &String| t == "联系我们"),
+            "contact action button should remain visible"
+        );
+        assert!(
+            !all_texts
+                .iter()
+                .any(|t: &String| t == "搜索 ⌘K" || t == "Search ⌘K"),
+            "redundant post-contact hero search button must be removed: {all_texts:?}"
+        );
+        assert!(
+            find_visible_a11y_point(&app, BTN_SEARCH_A11Y).is_some(),
+            "topbar search control must remain present"
+        );
+        assert!(
+            find_visible_a11y_point(&app, "Alpha Dir").is_some(),
+            "level-1 home directory tree entry must be visible"
+        );
+        assert!(
+            find_visible_a11y_point(&app, "Alpha Nested Guide").is_none(),
+            "level-2 home directory tree entry must be collapsed by default"
+        );
+        let viewports: [(u32, u32, usize); 3] = [(1280, 1400, 4), (768, 1600, 2), (360, 2200, 1)];
+        let wid: WindowId = app.get_window_state().get_id();
+        for (vp_w, vp_h, max_cols) in viewports {
+            app.dispatch_window_event(WindowEvent::Resized(wid, vp_w, vp_h, 1.0));
+            let _: FrameStats = app.step_frame().expect("viewport frame 1");
+            let _: FrameStats = app.step_frame().expect("viewport frame 2");
+            let rects: Vec<Rect> = labels
+                .iter()
+                .map(|lbl: &String| find_link_rect(&app, lbl))
+                .collect();
+            let rows: Vec<Vec<Rect>> = group_rects_into_rows(&rects);
+            let actual_counts: Vec<usize> = rows.iter().map(Vec::len).collect();
+            let expected_counts: Vec<usize> = DocSite::balanced_row_sizes(feature_count, max_cols);
+            assert_eq!(
+                actual_counts, expected_counts,
+                "feature_count={feature_count} at {vp_w}x{vp_h} expected balanced rows {expected_counts:?}, got {actual_counts:?}"
+            );
+            let first_row_right: f32 = rows[0]
+                .last()
+                .map(|r: &Rect| r.get_x() + r.get_width())
+                .unwrap_or(0.0);
+            for row in rows.iter() {
+                let w0: f32 = row[0].get_width();
+                let h0: f32 = row[0].get_height();
+                let row_right: f32 = row
+                    .last()
+                    .map(|r: &Rect| r.get_x() + r.get_width())
+                    .unwrap_or(0.0);
+                assert!(
+                    (row_right - first_row_right).abs() <= 1.5,
+                    "row right edge must align across rows at {vp_w}x{vp_h}: {row_right} vs {first_row_right}"
+                );
+                for (i, rect) in row.iter().enumerate() {
+                    assert!(
+                        (rect.get_width() - w0).abs() <= 1.0,
+                        "sibling cards must share equal width at {vp_w}x{vp_h}: {w0} vs {}",
+                        rect.get_width()
+                    );
+                    assert!(
+                        (rect.get_height() - h0).abs() <= 1.0,
+                        "sibling cards must share equal height at {vp_w}x{vp_h}: {h0} vs {}",
+                        rect.get_height()
+                    );
+                    if i > 0 {
+                        let prev: Rect = row[i - 1];
+                        assert!(
+                            prev.get_x() + prev.get_width() <= rect.get_x() + 0.5,
+                            "cards in same row must never overlap at {vp_w}x{vp_h}: {prev:?} vs {rect:?}"
+                        );
+                    }
+                }
+            }
+        }
+        if feature_count == 4 {
+            app.dispatch_window_event(WindowEvent::Resized(wid, 1280, 1400, 1.0));
+            let _: FrameStats = app.step_frame().expect("restore desktop");
+            let sha: String = "b".repeat(64);
+            let mut arts: Vec<DocsCatalogArtifact> = Vec::new();
+            for idx in 0..4_usize {
+                arts.push(DocsCatalogArtifact::new(
+                    format!("art-{idx}"),
+                    (idx + 1) as u64,
+                    4096,
+                    sha.clone(),
+                    1_735_689_600,
+                ));
+            }
+            let _: bool = state.get_catalog_items().set_if_changed(arts);
+            let _: FrameStats = app.step_frame().expect("catalog balanced frame");
+            let art_rects: Vec<Rect> = (0..4_usize)
+                .map(|idx: usize| find_link_rect(&app, &format!("art-{idx}")))
+                .collect();
+            let art_rows: Vec<Vec<Rect>> = group_rects_into_rows(&art_rects);
+            let art_counts: Vec<usize> = art_rows.iter().map(Vec::len).collect();
+            assert_eq!(art_counts, vec![2, 2]);
+            for row in art_rows.iter() {
+                assert!((row[0].get_width() - row[1].get_width()).abs() <= 1.0);
+            }
+        }
+    }
+    EuvOverlayStack::clear();
+    EuvFullscreenContext::reset();
+    ReactiveRuntime::reset();
+}

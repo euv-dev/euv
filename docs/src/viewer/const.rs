@@ -80,6 +80,8 @@ pub(crate) const DOCS_FONT_BASE: f32 = 14.0;
 pub(crate) const DOCS_ICON_BASE: f32 = 14.0;
 /// Height in logical pixels shared by directory filter pills and compact disclosure toggle buttons.
 pub(crate) const DOCS_DIR_PILL_HEIGHT: f32 = 28.0;
+/// Accessibility label assigned to balanced multi-column documentation card grids.
+pub(crate) const DOCS_BALANCED_GRID_A11Y: &str = "Balanced card grid";
 /// Error boundary scope name isolating the docs viewer sidebar navigation tree.
 pub(crate) const DOCS_BOUNDARY_SIDEBAR: &str = "docs:sidebar";
 /// Error boundary scope prefix isolating mounted documentation route pages.

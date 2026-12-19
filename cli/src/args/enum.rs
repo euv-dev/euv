@@ -597,6 +597,24 @@ pub enum UpdateAction {
         #[arg(long, default_value_t = false)]
         json: bool,
     },
+    /// Emits and self-verifies a standalone `euv_render`-ABI dynamic `.wasm` hot-update artifact for GitHub Releases or OTA distribution.
+    DynamicWasm {
+        /// Destination `.wasm` file path (e.g. `dist/euv-agent-0.6.26-dynamic.wasm`).
+        #[arg(long)]
+        out: PathBuf,
+        /// Human-readable release title embedded in the dynamic `.wasm` widget.
+        #[arg(long)]
+        title: String,
+        /// Semantic release version string (e.g. `0.6.26` or `v0.6.26`) encoded into the module.
+        #[arg(long)]
+        version: String,
+        /// Optional RGB hex accent color (e.g. `0x2563EB`, `#2563EB`, or `2563EB`).
+        #[arg(long)]
+        accent_hex: Option<String>,
+        /// Emit machine-readable JSON output.
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
 }
 
 /// Subcommands under `euv blender` for Blender 4.x/5.x inspection, export, baking, Live-Link sync, and add-on installation.
@@ -911,7 +929,7 @@ pub enum Commands {
         #[arg(long, default_value_t = false)]
         json: bool,
     },
-    /// Manages the Hyperlane HTTP + SSE dynamic update server and atomic local release store (`serve`, `stage`, `publish`, `rollback`, `status`, `push`, `watch`, `init`, `keygen`, `build`, `dev`, `verify`, `diff`, `gc`).
+    /// Manages the Hyperlane HTTP + SSE dynamic update server, atomic local release store, and standalone dynamic `.wasm` artifact generation (`serve`, `stage`, `publish`, `rollback`, `status`, `push`, `watch`, `init`, `keygen`, `build`, `dev`, `verify`, `diff`, `gc`, `dynamic-wasm`).
     Update {
         /// Dynamic update server or store management subcommand.
         #[command(subcommand)]

@@ -10,6 +10,9 @@ pub const COMPACT_PAINT_STOP_SCROLL: u32 = 1 << 1;
 /// Bitflag on `CompactPaintStyle` indicating pointer/click event bubbling stops at this node.
 pub const COMPACT_PAINT_STOP_EVENT: u32 = 1 << 2;
 
+/// Bitflag on `CompactPaintStyle` indicating automatic hover/press background tinting is disabled.
+pub const COMPACT_PAINT_DISABLE_AUTO_INTERACTIVE_TINT: u32 = 1 << 3;
+
 /// Bit shift of the packed `CursorIcon` discriminant inside `CompactPaintStyle::flags`.
 pub(crate) const COMPACT_PAINT_CURSOR_SHIFT: u32 = 8;
 

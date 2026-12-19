@@ -415,6 +415,9 @@ impl CompactPaintStyle {
         if paint.get_stop_event_propagation() {
             flags |= COMPACT_PAINT_STOP_EVENT;
         }
+        if paint.get_disable_auto_interactive_tint() {
+            flags |= COMPACT_PAINT_DISABLE_AUTO_INTERACTIVE_TINT;
+        }
         flags |= Self::encode_cursor(paint.get_cursor()) << COMPACT_PAINT_CURSOR_SHIFT;
         flags |=
             Self::encode_pointer_events(paint.get_pointer_events()) << COMPACT_PAINT_POINTER_SHIFT;
@@ -551,5 +554,19 @@ impl CompactPaintStyle {
     #[inline(always)]
     pub fn stop_event_propagation(&self) -> bool {
         (self.get_flags() & COMPACT_PAINT_STOP_EVENT) != 0
+    }
+
+    /// Returns whether automatic hover and press background tinting is disabled on this node.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Compact paint style reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - True when automatic hover/press background tinting is disabled.
+    #[must_use]
+    pub fn disable_auto_interactive_tint(&self) -> bool {
+        (self.get_flags() & COMPACT_PAINT_DISABLE_AUTO_INTERACTIVE_TINT) != 0
     }
 }

@@ -2047,74 +2047,89 @@ fn pc_docs_right_toc_stays_sticky_below_persistent_navbar_on_scroll() {
 
 #[test]
 fn brand_target_hover_and_press_apply_symmetric_padding_across_logo_and_text_in_all_postures() {
-    ReactiveRuntime::reset();
     set_reduced_motion(true);
-    let theme_state: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
-    let tokens: ThemeTokens = theme_state.get_tokens().get();
-    let geometry: ThemeGeometry = tokens.get_geometry();
-    let route_sig: Signal<String> = Signal::new("/home".to_string());
-    let drawer_sig: Signal<bool> = Signal::new(false);
-    let mut win: WindowConfig = WindowConfig::default();
-    let _: &mut WindowConfig = win.set_size(390, 844).set_render(RenderConfig::software());
-    let mut cfg: AppConfig = AppConfig::default();
-    let _: &mut AppConfig = cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
-    let wid: WindowId = app.get_window_state().get_id();
-    let theme_for_shell: UiThemeState = theme_state.clone();
-    let _: NodeId = app.mount(move || {
-        let items: Vec<EuvNavItem> = vec![
-            EuvNavItem::new("/home".to_string(), "Home".to_string()),
-            EuvNavItem::new("/charts".to_string(), "Charts".to_string()),
-        ];
-        let sb: NodeId = EuvSidebarNav::new(items, route_sig, tokens).mount();
-        let body_st: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Height::Size(Length::Number(1200.0))
-        };
-        let body: NodeId = view! {
-            column {
-                style: body_st
-                text { "Brand Hover Body" }
-            }
-        };
-        let on_brand = move |_: &Event| {
-            let _: bool = route_sig.set_if_changed("/home".to_string());
-        };
-        EuvAppShell::new("Euv Studio".to_string(), sb, body, tokens)
-            .theme(theme_for_shell)
-            .route(route_sig)
-            .drawer_open(drawer_sig)
-            .on_brand_click(on_brand)
-            .mount()
-    });
-    let postures: [(&str, u32, u32, SafeAreaInsets); 4] = [
-        ("mobile-plain", 390, 844, SafeAreaInsets::default()),
+    let postures: [(&str, PlatformKind, u32, u32, SafeAreaInsets); 4] = [
+        (
+            "mobile-plain",
+            PlatformKind::Ios,
+            390,
+            844,
+            SafeAreaInsets::default(),
+        ),
         (
             "mobile-island",
+            PlatformKind::Ios,
             390,
             844,
             SafeAreaInsets::new(59.0, 0.0, 34.0, 0.0),
         ),
         (
             "landscape-corner",
+            PlatformKind::Ios,
             844,
             390,
             SafeAreaInsets::new(0.0, 44.0, 21.0, 44.0),
         ),
-        ("desktop", 1440, 900, SafeAreaInsets::default()),
+        (
+            "desktop",
+            PlatformKind::MacOs,
+            1440,
+            900,
+            SafeAreaInsets::default(),
+        ),
     ];
-    for (label, vw, vh, safe) in postures.into_iter() {
-        app.dispatch_window_event(WindowEvent::Resized(wid, vw, vh, 2.0));
-        app.dispatch_window_event(WindowEvent::SafeAreaChanged(wid, safe));
+    for (label, platform_kind, vw, vh, safe) in postures.into_iter() {
+        ReactiveRuntime::reset();
+        let theme_state: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
+        let tokens: ThemeTokens = theme_state.get_tokens().get();
+        let geometry: ThemeGeometry = tokens.get_geometry();
+        let route_sig: Signal<String> = Signal::new("/home".to_string());
+        let drawer_sig: Signal<bool> = Signal::new(false);
+        let mut win: WindowConfig = WindowConfig::default();
+        let _: &mut WindowConfig = win.set_size(vw, vh).set_render(RenderConfig::software());
+        let mut cfg: AppConfig = AppConfig::default();
+        let _: &mut AppConfig = cfg.set_window(win);
+        let backend: Box<dyn PlatformBackend> =
+            Box::new(HeadlessPlatform::emulating(platform_kind, 2.0, safe));
+        let mut app: App = App::with_platform(cfg, backend).unwrap();
+        let wid: WindowId = app.get_window_state().get_id();
+        let theme_for_shell: UiThemeState = theme_state.clone();
+        let _: NodeId = app.mount(move || {
+            let items: Vec<EuvNavItem> = vec![
+                EuvNavItem::new("/home".to_string(), "Home".to_string()),
+                EuvNavItem::new("/charts".to_string(), "Charts".to_string()),
+            ];
+            let sb: NodeId = EuvSidebarNav::new(items, route_sig, tokens).mount();
+            let body_st: Style = style! {
+                Width::Size(Length::Percent(100.0))
+                Height::Size(Length::Number(1200.0))
+            };
+            let body: NodeId = view! {
+                column {
+                    style: body_st
+                    text { "Brand Hover Body" }
+                }
+            };
+            let on_brand = move |_: &Event| {
+                let _: bool = route_sig.set_if_changed("/home".to_string());
+            };
+            EuvAppShell::new("Euv Studio".to_string(), sb, body, tokens)
+                .theme(theme_for_shell)
+                .route(route_sig)
+                .drawer_open(drawer_sig)
+                .on_brand_click(on_brand)
+                .mount()
+        });
         let _: FrameStats = app.step_frame().unwrap();
         let _: FrameStats = app.step_frame().unwrap();
-        let (row_id, badge_rect, row_rect, row_pad, row_rad, badge_cursor): (
+        let (row_id, badge_rect, row_rect, row_pad, row_rad, badge_cursor, auto_tint_off): (
             NodeId,
             Rect,
             Rect,
             Edges,
             f32,
             CursorIcon,
+            bool,
         ) = app.get_scene().with_read(
             |tree: &SceneTree| {
                 for (idx, node) in tree.get_nodes().iter().enumerate() {
@@ -2137,6 +2152,10 @@ fn brand_target_hover_and_press_apply_symmetric_padding_across_logo_and_text_in_
                             pnode.style_ref().get_layout().get_padding(),
                             pnode.style_ref().get_paint().get_radius().get_top_left(),
                             node.style_ref().get_paint().get_cursor(),
+                            pnode
+                                .style_ref()
+                                .get_paint()
+                                .get_disable_auto_interactive_tint(),
                         );
                     }
                 }
@@ -2147,6 +2166,7 @@ fn brand_target_hover_and_press_apply_symmetric_padding_across_logo_and_text_in_
                     Edges::all(0.0),
                     0.0,
                     CursorIcon::Default,
+                    false,
                 )
             },
             (
@@ -2156,9 +2176,15 @@ fn brand_target_hover_and_press_apply_symmetric_padding_across_logo_and_text_in_
                 Edges::all(0.0),
                 0.0,
                 CursorIcon::Default,
+                false,
             ),
         );
         assert_ne!(row_id, NodeId::default(), "{label}: brand row missing");
+        assert_eq!(
+            auto_tint_off,
+            label == "desktop",
+            "{label}: auto-tint opt-out mismatch"
+        );
         assert_eq!(
             badge_cursor,
             CursorIcon::Default,
@@ -2246,10 +2272,17 @@ fn brand_target_hover_and_press_apply_symmetric_padding_across_logo_and_text_in_
                 },
                 None,
             );
-            assert!(
-                prs_bg.is_some_and(|c: Color| c.get_alpha() > 0),
-                "{label}/{probe_name}: pressing brand must fill enclosing padded row, got {prs_bg:?}"
-            );
+            if label == "desktop" {
+                assert!(
+                    prs_bg.is_none_or(|c: Color| c.get_alpha() == 0),
+                    "{label}/{probe_name}: pressing desktop brand must keep transparent resting background, got {prs_bg:?}"
+                );
+            } else {
+                assert!(
+                    prs_bg.is_some_and(|c: Color| c.get_alpha() > 0),
+                    "{label}/{probe_name}: pressing brand must fill enclosing padded row, got {prs_bg:?}"
+                );
+            }
             app.dispatch_window_event(WindowEvent::PointerUp(
                 wid,
                 PointerEvent::mouse(pt.get_x(), pt.get_y()),
@@ -2278,10 +2311,17 @@ fn brand_target_hover_and_press_apply_symmetric_padding_across_logo_and_text_in_
                 (None, None),
             );
         assert_eq!(pressed_node_opt, Some(row_id));
-        assert!(
-            pressed_bg.is_some_and(|c: Color| c.get_alpha() > 0),
-            "{label}: pressing brand before cancel must fill enclosing padded row, got {pressed_bg:?}"
-        );
+        if label == "desktop" {
+            assert!(
+                pressed_bg.is_none_or(|c: Color| c.get_alpha() == 0),
+                "{label}: pressing desktop brand before cancel must keep transparent resting background, got {pressed_bg:?}"
+            );
+        } else {
+            assert!(
+                pressed_bg.is_some_and(|c: Color| c.get_alpha() > 0),
+                "{label}: pressing brand before cancel must fill enclosing padded row, got {pressed_bg:?}"
+            );
+        }
         app.dispatch_window_event(WindowEvent::PointerCancel(wid, 0));
         let _: FrameStats = app.step_frame().unwrap();
         let (after_pressed_opt, after_bg, after_is_pressed): (Option<NodeId>, Option<Color>, bool) =

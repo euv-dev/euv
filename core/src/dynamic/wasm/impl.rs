@@ -1269,6 +1269,151 @@ impl WasmDynamicManager {
         )
     }
 
+    /// Validates, executes, and atomically mounts pre-verified `.wasm` bytes directly into `scope` without transport I/O.
+    ///
+    /// # Arguments
+    ///
+    /// - `WasmDynamicScope` - Target partial slot or global shell scope.
+    /// - `u64` - Monotonic release version number (`>= 1`).
+    /// - `Vec<u8>` - Raw WebAssembly binary bytes.
+    /// - `&str` - Diagnostic source label (local path, release asset name, or URL).
+    ///
+    /// # Returns
+    ///
+    /// - `Result<u64, WasmDynamicError>` - Mounted version number on success, or typed validation or sandbox error.
+    pub fn mount_verified_bytes(
+        &self,
+        scope: WasmDynamicScope,
+        version: u64,
+        wasm_bytes: Vec<u8>,
+        source_label: &str,
+    ) -> Result<u64, WasmDynamicError> {
+        let scope_key: String = scope.key();
+        let (config, state_sig): (WasmSandboxConfig, Signal<WasmLoadState>) = {
+            let Self { inner } = self;
+            let mut guard: RefMut<'_, WasmDynamicManagerState> =
+                inner.try_borrow_mut().map_err(|_| {
+                    WasmDynamicError::ExecutionTrap(WASM_ERR_MANAGER_BORROW.to_string())
+                })?;
+            let sig: Signal<WasmLoadState> = *guard
+                .state_signals
+                .entry(scope_key.clone())
+                .or_insert_with(|| Signal::new_detached(WasmLoadState::Idle));
+            guard.next_request_id = guard.next_request_id.saturating_add(1);
+            let id: u64 = guard.next_request_id;
+            let _: Option<u64> = guard.active_request_ids.insert(scope_key, id);
+            let _: bool = {
+                if let Some(mut updated_value) = (guard.telemetry_signal).try_get_untracked() {
+                    {
+                        let telemetry: &mut WasmDynamicTelemetry = &mut updated_value;
+                        telemetry.downloads_started = telemetry.downloads_started.saturating_add(1);
+                    }
+                    (guard.telemetry_signal).set(updated_value)
+                } else {
+                    false
+                }
+            };
+            (guard.config, sig)
+        };
+        if state_sig.has_subscribers() {
+            let _: bool = state_sig.set(WasmLoadState::Verifying);
+        }
+        if wasm_bytes.len() > config.get_max_binary_bytes() {
+            let err: WasmDynamicError = WasmDynamicError::BinaryTooLarge {
+                actual: wasm_bytes.len(),
+                limit: config.get_max_binary_bytes(),
+            };
+            self.record_failure(&scope, &err);
+            return Err(err);
+        }
+        let computed_checksum: u64 = compute_wasm_checksum(&wasm_bytes);
+        let trimmed_label: &str = source_label.trim();
+        let label: String = if trimmed_label.is_empty() {
+            "mem".to_string()
+        } else {
+            trimmed_label.to_string()
+        };
+        let request: WasmDownloadRequest =
+            WasmDownloadRequest::new(label, scope.clone(), version.max(1))
+                .with_checksum(computed_checksum)
+                .with_allow_downgrade(true);
+        if state_sig.has_subscribers() {
+            let _: bool = state_sig.set(WasmLoadState::Compiling);
+        }
+        let cached_module: Option<Rc<WasmParsedModule>> = self.lookup_cached_parsed_module(
+            request.resolved_cache_key(),
+            request.get_url().as_str(),
+            computed_checksum,
+        );
+        let parsed: Rc<WasmParsedModule> = match cached_module {
+            Some(hit) => hit,
+            None => match parse_wasm_binary(&wasm_bytes, &config) {
+                Ok(module) => Rc::new(module),
+                Err(err) => {
+                    self.record_failure(&scope, &err);
+                    return Err(err);
+                }
+            },
+        };
+        if parsed.get_exports().contains_key(WASM_EXPORT_ABI) {
+            let abi_res: Result<WasmExecutionOutput, WasmDynamicError> =
+                execute_wasm_export(parsed.as_ref(), WASM_EXPORT_ABI, &[], &config);
+            match abi_res {
+                Ok(abi_out) => {
+                    let mod_abi: u32 = abi_out.get_return_value().max(0) as u32;
+                    if mod_abi != WASM_ABI_VERSION {
+                        let err: WasmDynamicError = WasmDynamicError::AbiMismatch {
+                            expected: WASM_ABI_VERSION,
+                            actual: mod_abi,
+                        };
+                        self.record_failure(&scope, &err);
+                        return Err(err);
+                    }
+                }
+                Err(err) => {
+                    self.record_failure(&scope, &err);
+                    return Err(err);
+                }
+            }
+        }
+        if !parsed.get_exports().contains_key(WASM_EXPORT_RENDER) {
+            let err: WasmDynamicError =
+                WasmDynamicError::MissingExport(WASM_EXPORT_RENDER.to_string());
+            self.record_failure(&scope, &err);
+            return Err(err);
+        }
+        if state_sig.has_subscribers() {
+            let _: bool = state_sig.set(WasmLoadState::Executing);
+        }
+        let exec_out: WasmExecutionOutput =
+            match execute_wasm_export(parsed.as_ref(), WASM_EXPORT_RENDER, &[0], &config) {
+                Ok(out) => out,
+                Err(err) => {
+                    self.record_failure(&scope, &err);
+                    return Err(err);
+                }
+            };
+        let fetched: WasmFetchedShare = WasmFetchedShare {
+            bytes: Rc::new(wasm_bytes),
+            etag: String::new(),
+            from_cache: false,
+        };
+        match self.commit_mounted_output(
+            &request,
+            fetched,
+            computed_checksum,
+            parsed,
+            exec_out,
+            state_sig,
+        ) {
+            Ok(mounted_ver) => Ok(mounted_ver),
+            Err(err) => {
+                self.record_failure(&scope, &err);
+                Err(err)
+            }
+        }
+    }
+
     /// Executes an interactive click/event inside a mounted WASM module (`euv_on_event`), re-rendering native UI live.
     ///
     /// # Arguments

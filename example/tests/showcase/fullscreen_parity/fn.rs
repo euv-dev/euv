@@ -568,3 +568,162 @@ fn inline_game_routes_anchor_fullscreen_button_inside_viewport_and_clear_stale_i
     }
     ReactiveRuntime::reset();
 }
+
+fn find_overview_grid_card_bounds(app: &App, needle: &str, by_a11y: bool) -> Rect {
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                if !tree.is_node_visible(nid) {
+                    continue;
+                }
+                let matched: bool = if by_a11y {
+                    node.a11y_props_ref()
+                        .is_some_and(|p: &A11yProps| p.get_label() == needle)
+                } else {
+                    matches!(node.get_kind(), NodeKind::Text(t) if t.as_str() == needle)
+                };
+                if !matched {
+                    continue;
+                }
+                let mut cur: NodeId = nid;
+                let mut hops: usize = 0;
+                while hops < 12 {
+                    let parent_opt: Option<NodeId> =
+                        tree.get_node(cur).and_then(|n: &SceneNode| n.parent_id());
+                    let Some(cell_id) = parent_opt else {
+                        break;
+                    };
+                    let row_opt: Option<NodeId> = tree
+                        .get_node(cell_id)
+                        .and_then(|n: &SceneNode| n.parent_id());
+                    let grid_opt: Option<NodeId> = row_opt.and_then(|rid: NodeId| {
+                        tree.get_node(rid).and_then(|n: &SceneNode| n.parent_id())
+                    });
+                    if grid_opt.is_some_and(|gid: NodeId| {
+                        tree.get_node(gid).is_some_and(|gn: &SceneNode| {
+                            gn.a11y_props_ref().is_some_and(|p: &A11yProps| {
+                                p.get_label() == OVERVIEW_UNIFORM_GRID_A11Y
+                            })
+                        })
+                    }) {
+                        return tree.node_screen_bounds(cur).unwrap_or_default();
+                    }
+                    cur = cell_id;
+                    hops += 1;
+                }
+            }
+            Rect::default()
+        },
+        Rect::default(),
+    )
+}
+
+fn assert_overview_card_rects_uniform(rects: &[Rect], label: &str) {
+    assert!(!rects.is_empty(), "{label}: expected non-empty card rects");
+    let ref_w: f32 = rects[0].get_width();
+    assert!(ref_w > 80.0, "{label}: invalid card width {ref_w}");
+    for (idx, rect) in rects.iter().enumerate() {
+        assert!(
+            (rect.get_width() - ref_w).abs() <= 1.0,
+            "{label}: card #{idx} width {:.2} differs from reference {:.2}",
+            rect.get_width(),
+            ref_w
+        );
+        assert!(
+            rect.get_height() > 24.0,
+            "{label}: card #{idx} collapsed height {:.2}",
+            rect.get_height()
+        );
+    }
+    for (i, a) in rects.iter().enumerate() {
+        for (j, b) in rects.iter().enumerate().skip(i + 1) {
+            if (a.get_y() - b.get_y()).abs() <= 2.0 {
+                assert!(
+                    (a.get_height() - b.get_height()).abs() <= 1.0,
+                    "{label}: same-row cards #{i} ({:.2}) and #{j} ({:.2}) height mismatch",
+                    a.get_height(),
+                    b.get_height()
+                );
+            }
+            let overlap_x: bool = a.get_x() < b.get_x() + b.get_width() - 0.5
+                && b.get_x() < a.get_x() + a.get_width() - 0.5;
+            let overlap_y: bool = a.get_y() < b.get_y() + b.get_height() - 0.5
+                && b.get_y() < a.get_y() + a.get_height() - 0.5;
+            assert!(
+                !(overlap_x && overlap_y),
+                "{label}: cards #{i} ({a:?}) and #{j} ({b:?}) overlap"
+            );
+        }
+    }
+}
+
+#[test]
+fn overview_pc_home_card_grids_enforce_equal_widths_uniform_row_heights_and_zero_overlap() {
+    ReactiveRuntime::reset();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app_with_viewport(true, RenderMode::Software, 1280, 800, 1.0)
+            .expect("showcase app");
+    let wid: WindowId = app.get_window_state().get_id();
+    let _: bool = state.get_route().set_if_changed(ROUTE_OVERVIEW.to_string());
+    let kpi_labels: [&str; 4] = [
+        KPI_THEME_LABEL,
+        KPI_RENDER_LABEL,
+        KPI_MODULES_LABEL,
+        KPI_TARGETS_LABEL,
+    ];
+    let tile_labels: Vec<String> = SHOWCASE_ROUTES
+        .iter()
+        .filter(|spec: &&ShowcaseRouteSpec| spec.get_path() != ROUTE_OVERVIEW)
+        .map(|spec: &ShowcaseRouteSpec| format!("{} — {}", spec.get_label(), spec.get_summary()))
+        .collect();
+    let audit_cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default();
+    for (vw, vh) in [(1280u32, 800u32), (1440u32, 900u32)] {
+        app.queue_window_command(WindowCommand::SetSize(wid, vw, vh));
+        app.dispatch_window_event(WindowEvent::Resized(wid, vw, vh, 1.0));
+        let _: FrameStats = step_parity_frames(&mut app, 4);
+        let kpi_rects: Vec<Rect> = kpi_labels
+            .iter()
+            .map(|lbl: &&str| find_overview_grid_card_bounds(&app, lbl, false))
+            .collect();
+        assert_overview_card_rects_uniform(&kpi_rects, &format!("kpi-{vw}x{vh}"));
+        for rect in kpi_rects.iter().skip(1) {
+            assert!((rect.get_y() - kpi_rects[0].get_y()).abs() <= 1.0);
+        }
+        let tile_rects: Vec<Rect> = tile_labels
+            .iter()
+            .map(|lbl: &String| find_overview_grid_card_bounds(&app, lbl, true))
+            .collect();
+        assert_eq!(tile_rects.len(), 26);
+        assert_overview_card_rects_uniform(&tile_rects, &format!("directory-{vw}x{vh}"));
+        let highlight_rects: Vec<Rect> = HIGHLIGHT_TITLES
+            .iter()
+            .map(|lbl: &&str| find_overview_grid_card_bounds(&app, lbl, false))
+            .collect();
+        assert_overview_card_rects_uniform(&highlight_rects, &format!("highlights-{vw}x{vh}"));
+        for rect in highlight_rects.iter().skip(1) {
+            assert!((rect.get_y() - highlight_rects[0].get_y()).abs() <= 1.0);
+        }
+        let report: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &audit_cfg);
+        assert_eq!(
+            report.get_error_count(),
+            0,
+            "overview {vw}x{vh} reported anomalies: {:?}",
+            report.get_findings()
+        );
+    }
+    for (vw, vh) in [(800u32, 600u32), (390u32, 844u32)] {
+        app.queue_window_command(WindowCommand::SetSize(wid, vw, vh));
+        app.dispatch_window_event(WindowEvent::Resized(wid, vw, vh, 1.0));
+        let _: FrameStats = step_parity_frames(&mut app, 4);
+        let tile_rects: Vec<Rect> = tile_labels
+            .iter()
+            .map(|lbl: &String| find_overview_grid_card_bounds(&app, lbl, true))
+            .collect();
+        assert_overview_card_rects_uniform(&tile_rects, &format!("directory-{vw}x{vh}"));
+    }
+    ReactiveRuntime::reset();
+}

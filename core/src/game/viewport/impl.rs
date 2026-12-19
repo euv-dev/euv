@@ -1188,6 +1188,10 @@ impl GameEngineHost {
         } else if paused {
             self.get_pending_resume_defer().set(0);
             self.get_last_step_deferred().set(false);
+            if let Ok(mut input) = self.get_input().try_borrow_mut() {
+                input.get_mut_buttons_down().clear();
+                input.clear_virtual_stick();
+            }
         }
     }
 
@@ -1566,15 +1570,18 @@ impl GameEngineHost {
             });
             nodes.push((ctx.get_scene().clone(), node));
         }
-        let drag_origin: Rc<RefCell<Option<Point>>> = Rc::new(RefCell::new(None));
-        let origin_down: Rc<RefCell<Option<Point>>> = drag_origin.clone();
-        let origin_move: Rc<RefCell<Option<Point>>> = drag_origin.clone();
-        let origin_up: Rc<RefCell<Option<Point>>> = drag_origin.clone();
-        let origin_cancel: Rc<RefCell<Option<Point>>> = drag_origin;
+        let drag_origin: Rc<RefCell<Option<(Point, bool)>>> = Rc::new(RefCell::new(None));
+        let origin_down: Rc<RefCell<Option<(Point, bool)>>> = drag_origin.clone();
+        let origin_move: Rc<RefCell<Option<(Point, bool)>>> = drag_origin.clone();
+        let origin_up: Rc<RefCell<Option<(Point, bool)>>> = drag_origin.clone();
+        let origin_cancel: Rc<RefCell<Option<(Point, bool)>>> = drag_origin.clone();
+        let origin_leave: Rc<RefCell<Option<(Point, bool)>>> = drag_origin;
         let scene_down: SceneHandle = ctx.get_scene().clone();
+        let host_down: Self = self.clone();
         let host_move: Self = self.clone();
         let host_up: Self = self.clone();
         let host_cancel: Self = self.clone();
+        let host_leave: Self = self.clone();
         ctx.on_pointer_down(node, move |ui_event: &Event| {
             if is_interactive {
                 let focus_cbs: Vec<(EventHandler, Event)> = scene_down.with_write(
@@ -1590,14 +1597,34 @@ impl GameEngineHost {
             if let EventKind::PointerDown(sample_point) = ui_event.get_kind()
                 && let Ok(mut guard) = origin_down.try_borrow_mut()
             {
-                *guard = Some(*sample_point);
+                let track_button_release: bool = host_down
+                    .get_input()
+                    .try_borrow()
+                    .is_ok_and(|inp: Ref<'_, InputState>| !inp.get_buttons_down().is_empty());
+                *guard = Some((*sample_point, track_button_release));
             }
         });
         ctx.on_pointer_move(node, move |interaction_event: &Event| {
-            if let EventKind::PointerMove(target_point) = interaction_event.get_kind()
-                && let Ok(guard) = origin_move.try_borrow()
-                && let Some(orig) = *guard
-            {
+            if let EventKind::PointerMove(target_point) = interaction_event.get_kind() {
+                let active_drag: Option<(Point, bool)> = origin_move
+                    .try_borrow()
+                    .ok()
+                    .and_then(|guard: Ref<'_, Option<(Point, bool)>>| *guard);
+                let Some((orig, track_button_release)) = active_drag else {
+                    return;
+                };
+                let buttons_released: bool = host_move.is_paused()
+                    || (track_button_release
+                        && host_move.get_input().try_borrow().is_ok_and(
+                            |inp: Ref<'_, InputState>| inp.get_buttons_down().is_empty(),
+                        ));
+                if buttons_released {
+                    if let Ok(mut guard) = origin_move.try_borrow_mut() {
+                        *guard = None;
+                    }
+                    host_move.set_virtual_stick(0.0, 0.0);
+                    return;
+                }
                 let dx: f32 = ((target_point.get_x() - orig.get_x()) / 48.0).clamp(-1.0, 1.0);
                 let dy: f32 = ((target_point.get_y() - orig.get_y()) / 48.0).clamp(-1.0, 1.0);
                 host_move.set_virtual_stick(dx, dy);
@@ -1614,6 +1641,12 @@ impl GameEngineHost {
                 *guard = None;
             }
             host_cancel.set_virtual_stick(0.0, 0.0);
+        });
+        ctx.on_pointer_leave(node, move |_: &Event| {
+            if let Ok(mut guard) = origin_leave.try_borrow_mut() {
+                *guard = None;
+            }
+            host_leave.set_virtual_stick(0.0, 0.0);
         });
         node
     }

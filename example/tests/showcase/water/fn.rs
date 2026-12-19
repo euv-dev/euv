@@ -1122,3 +1122,235 @@ fn frozen_game_routes_do_not_silence_active_game_audio_on_switch() {
     );
     ReactiveRuntime::reset();
 }
+
+fn find_visible_node_and_bounds_by_a11y(app: &App, label: &str) -> (NodeId, Option<NodeId>, Rect) {
+    app.get_scene()
+        .with_read(
+            |tree: &SceneTree| {
+                for (idx, node) in tree.get_nodes().iter().enumerate() {
+                    if !node.get_alive() {
+                        continue;
+                    }
+                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    if !tree.is_node_visible(nid) {
+                        continue;
+                    }
+                    if node
+                        .a11y_props_ref()
+                        .is_some_and(|a: &A11yProps| a.get_label() == label)
+                        && let Some(bounds) = tree.node_screen_bounds(nid)
+                        && bounds.get_width() > 0.0
+                        && bounds.get_height() > 0.0
+                    {
+                        return Some((nid, node.parent_id(), bounds));
+                    }
+                }
+                None
+            },
+            None,
+        )
+        .unwrap_or_else(|| panic!("missing visible control `{label}`"))
+}
+
+fn find_visible_bounds_by_a11y(app: &App, label: &str) -> Rect {
+    find_visible_node_and_bounds_by_a11y(app, label).2
+}
+
+fn find_visible_sibling_bounds_by_a11y(app: &App, parent: NodeId, label: &str) -> Rect {
+    app.get_scene()
+        .with_read(
+            |tree: &SceneTree| {
+                for (idx, node) in tree.get_nodes().iter().enumerate() {
+                    if !node.get_alive() || node.parent_id() != Some(parent) {
+                        continue;
+                    }
+                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    if !tree.is_node_visible(nid) {
+                        continue;
+                    }
+                    if node
+                        .a11y_props_ref()
+                        .is_some_and(|a: &A11yProps| a.get_label() == label)
+                        && let Some(bounds) = tree.node_screen_bounds(nid)
+                        && bounds.get_width() > 0.0
+                        && bounds.get_height() > 0.0
+                    {
+                        return Some(bounds);
+                    }
+                }
+                None
+            },
+            None,
+        )
+        .unwrap_or_else(|| panic!("missing visible sibling control `{label}`"))
+}
+
+fn find_visible_text_container_and_overflow(
+    app: &App,
+    needle: &str,
+) -> (Option<NodeId>, Rect, Rect, TextOverflow) {
+    app.get_scene()
+        .with_read(
+            |tree: &SceneTree| {
+                for (idx, node) in tree.get_nodes().iter().enumerate() {
+                    if !node.get_alive() {
+                        continue;
+                    }
+                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    if !tree.is_node_visible(nid) {
+                        continue;
+                    }
+                    if let NodeKind::Text(text) = node.get_kind()
+                        && text.contains(needle)
+                        && let Some(text_bounds) = tree.node_screen_bounds(nid)
+                        && let Some(parent_id) = node.parent_id()
+                        && let Some(parent_node) = tree.get_node(parent_id)
+                        && let Some(parent_bounds) = tree.node_screen_bounds(parent_id)
+                        && parent_bounds.get_width() > 0.0
+                        && parent_bounds.get_height() > 0.0
+                    {
+                        return Some((
+                            parent_node.parent_id(),
+                            parent_bounds,
+                            text_bounds,
+                            node.style_ref().text_ref().get_overflow(),
+                        ));
+                    }
+                }
+                None
+            },
+            None,
+        )
+        .unwrap_or_else(|| panic!("missing visible text containing `{needle}`"))
+}
+
+fn find_node_parent_id(app: &App, nid: NodeId) -> Option<NodeId> {
+    app.get_scene().with_read(
+        |tree: &SceneTree| tree.get_node(nid).and_then(SceneNode::parent_id),
+        None,
+    )
+}
+
+fn rects_overlap_strict(a: Rect, b: Rect) -> bool {
+    a.get_x() < b.get_x() + b.get_width() - 0.5
+        && b.get_x() < a.get_x() + a.get_width() - 0.5
+        && a.get_y() < b.get_y() + b.get_height() - 0.5
+        && b.get_y() < a.get_y() + a.get_height() - 0.5
+}
+
+#[test]
+fn water_and_game_top_bars_never_overlap_and_ellipsis_overflow_across_viewports() {
+    ReactiveRuntime::reset();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let _: bool = state.get_route().set_if_changed(ROUTE_WATER.to_string());
+    let _: FrameStats = step_water_frames(&mut app, 8);
+    let viewports: [(u32, u32, SafeAreaInsets); 5] = [
+        (320, 568, SafeAreaInsets::default()),
+        (360, 740, SafeAreaInsets::default()),
+        (390, 844, SafeAreaInsets::new(47.0, 0.0, 34.0, 0.0)),
+        (768, 1024, SafeAreaInsets::default()),
+        (1280, 800, SafeAreaInsets::default()),
+    ];
+    for &(vw, vh, safe) in viewports.iter() {
+        app.queue_window_command(WindowCommand::SetSize(wid, vw, vh));
+        app.dispatch_window_event(WindowEvent::Resized(wid, vw, vh, 1.0));
+        app.dispatch_window_event(WindowEvent::SafeAreaChanged(wid, safe));
+        let _: bool = state.get_water_fullscreen_open().set_if_changed(false);
+        let _: FrameStats = step_water_frames(&mut app, 4);
+        let inline_labels: [&str; 4] = ["Tilt L", "Tilt R", "Splash", "Sound: On"];
+        let inline_rects: Vec<Rect> = inline_labels
+            .iter()
+            .map(|lbl: &&str| find_visible_bounds_by_a11y(&app, lbl))
+            .collect();
+        for i in 0..inline_rects.len() {
+            for j in (i + 1)..inline_rects.len() {
+                assert!(
+                    !rects_overlap_strict(inline_rects[i], inline_rects[j]),
+                    "water inline toolbar buttons {i} and {j} overlapped at {vw}x{vh}: {:?} vs {:?}",
+                    inline_rects[i],
+                    inline_rects[j]
+                );
+            }
+        }
+        let _: bool = state.get_water_fullscreen_open().set_if_changed(true);
+        for muted in [false, true] {
+            let _: bool = state.get_game_audio_muted().set_if_changed(muted);
+            let _: FrameStats = step_water_frames(&mut app, 4);
+            let (chip_bar_parent, chip_bounds, text_bounds, chip_overflow): (
+                Option<NodeId>,
+                Rect,
+                Rect,
+                TextOverflow,
+            ) = find_visible_text_container_and_overflow(&app, "Gyroscope Liquid Water ·");
+            let (_, exit_parent, exit_bounds): (NodeId, Option<NodeId>, Rect) =
+                find_visible_node_and_bounds_by_a11y(&app, "Exit Fullscreen");
+            let cluster_id: NodeId = exit_parent.expect("water exit button must live in cluster");
+            let cluster_bar_parent: Option<NodeId> = find_node_parent_id(&app, cluster_id);
+            assert_eq!(chip_bar_parent, cluster_bar_parent);
+            let audio_bounds: Rect =
+                find_visible_sibling_bounds_by_a11y(&app, cluster_id, "Sound: On");
+            assert_eq!(chip_overflow, TextOverflow::Ellipsis);
+            assert!(
+                text_bounds.get_width() <= chip_bounds.get_width() + 0.5,
+                "water hud text exceeded chip at {vw}x{vh} (muted={muted})"
+            );
+            assert!(
+                !rects_overlap_strict(chip_bounds, audio_bounds),
+                "water hud chip overlapped audio button at {vw}x{vh} (muted={muted}): {chip_bounds:?} vs {audio_bounds:?}"
+            );
+            assert!(
+                !rects_overlap_strict(audio_bounds, exit_bounds),
+                "water audio button overlapped exit button at {vw}x{vh} (muted={muted}): {audio_bounds:?} vs {exit_bounds:?}"
+            );
+            assert!(
+                chip_bounds.get_x() + chip_bounds.get_width() + SPACE_SM
+                    <= audio_bounds.get_x() + 0.5,
+                "water hud chip gap < SPACE_SM at {vw}x{vh} (muted={muted}): chip={chip_bounds:?}, audio={audio_bounds:?}"
+            );
+            assert!(
+                audio_bounds.get_x() + audio_bounds.get_width() + SPACE_XS
+                    <= exit_bounds.get_x() + 0.5,
+                "water corner cluster gap < SPACE_XS at {vw}x{vh} (muted={muted}): audio={audio_bounds:?}, exit={exit_bounds:?}"
+            );
+            assert!(chip_bounds.get_x() >= -0.5);
+            assert!(exit_bounds.get_x() + exit_bounds.get_width() <= (vw as f32) + 0.5);
+        }
+        let _: bool = state.get_water_fullscreen_open().set_if_changed(false);
+        let _: FrameStats = step_water_frames(&mut app, 2);
+    }
+    let _: bool = state.get_game_audio_muted().set_if_changed(false);
+    for (route_path, is_3d) in [(ROUTE_GAME, false), (ROUTE_GAME_3D, true)] {
+        let _: bool = state.get_route().set_if_changed(route_path.to_string());
+        app.queue_window_command(WindowCommand::SetSize(wid, 320, 568));
+        app.dispatch_window_event(WindowEvent::Resized(wid, 320, 568, 1.0));
+        app.dispatch_window_event(WindowEvent::SafeAreaChanged(wid, SafeAreaInsets::default()));
+        if is_3d {
+            let _: bool = state.get_engine3d_fullscreen_open().set_if_changed(true);
+        } else {
+            let _: bool = state.get_game_fullscreen_open().set_if_changed(true);
+        }
+        let _: FrameStats = step_water_frames(&mut app, 6);
+        let (_, exit_parent, exit_bounds): (NodeId, Option<NodeId>, Rect) =
+            find_visible_node_and_bounds_by_a11y(&app, "Exit Fullscreen");
+        let cluster_id: NodeId = exit_parent.expect("game exit button must live in cluster");
+        let audio_bounds: Rect = find_visible_sibling_bounds_by_a11y(&app, cluster_id, "Sound: On");
+        assert!(
+            !rects_overlap_strict(audio_bounds, exit_bounds),
+            "{route_path} fullscreen audio overlapped exit at 320x568: {audio_bounds:?} vs {exit_bounds:?}"
+        );
+        assert!(
+            audio_bounds.get_x() + audio_bounds.get_width() + SPACE_XS <= exit_bounds.get_x() + 0.5
+        );
+        assert!(audio_bounds.get_x() >= -0.5);
+        assert!(exit_bounds.get_x() + exit_bounds.get_width() <= 320.5);
+        if is_3d {
+            let _: bool = state.get_engine3d_fullscreen_open().set_if_changed(false);
+        } else {
+            let _: bool = state.get_game_fullscreen_open().set_if_changed(false);
+        }
+        let _: FrameStats = step_water_frames(&mut app, 2);
+    }
+    ReactiveRuntime::reset();
+}

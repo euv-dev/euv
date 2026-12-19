@@ -453,3 +453,95 @@ fn round2_static_overflow_regions_are_keyboard_focusable() {
     assert!(css_property(focus, "outline").is_some_and(|value: &str| value.contains("2px")));
     assert!(css_property(focus, "outline-offset").is_some());
 }
+
+#[test]
+fn static_home_uses_collapsible_directory_tree_and_balanced_card_rows() {
+    let css: &str = HTML_STYLES_AND_HEAD_END;
+    let stat_rule: &str = css_block(css, ".home-stat").expect("home-stat rule");
+    assert_eq!(css_property(stat_rule, "flex"), Some("1 1 0"));
+    assert_eq!(css_property(stat_rule, "min-width"), Some("0"));
+    let feat_rule: &str = css_block(css, ".home-feature").expect("home-feature rule");
+    assert_eq!(css_property(feat_rule, "flex"), Some("1 1 0"));
+    assert_eq!(css_property(feat_rule, "min-width"), Some("0"));
+    let row_rule: &str = css_block(css, ".home-card-row").expect("home-card-row rule");
+    assert_eq!(css_property(row_rule, "display"), Some("flex"));
+    assert_eq!(css_property(row_rule, "align-items"), Some("stretch"));
+    assert!(css_block(css, ".dir-tree").is_some());
+    assert!(css_block(css, ".dir-tree-branch").is_some());
+    let mobile: &str = css_media_block_containing(css, "(max-width:599px)", ".home-card-row")
+        .expect("mobile card row stack rule");
+    let mobile_row: &str = css_block(mobile, ".home-card-row").expect("mobile row rule");
+    assert_eq!(css_property(mobile_row, "flex-direction"), Some("column"));
+    for (feat_count, expected_row_counts) in [
+        (4_usize, vec![4_usize]),
+        (5_usize, vec![3_usize, 2]),
+        (6_usize, vec![3_usize, 3]),
+    ] {
+        let mut home_md: String = String::from(
+            "---\nhome: true\ntitle: Static Home\nstats:\n  - value: 4\n    label: Targets\n  - value: 100%\n    label: Rust\n  - value: Zero\n    label: JS\n  - value: Fast\n    label: Build\nfeatures:\n",
+        );
+        for idx in 0..feat_count {
+            let link_line: &str = if idx == 0 {
+                ""
+            } else if idx == 1 {
+                "    link: https://example.invalid/ext\n"
+            } else {
+                "    link: /alpha/guide\n"
+            };
+            home_md.push_str(&format!(
+                "  - title: Feature {idx}\n    details: Detail {idx}\n{link_line}"
+            ));
+        }
+        home_md.push_str("---\nHome prose.\n");
+        let mut home_page: DocPage = DocPage::parse_markdown("/", "home", &home_md);
+        home_page.set_source_meta("README.md".to_string(), true);
+        let mut alpha_idx: DocPage =
+            DocPage::parse_markdown("/alpha", "alpha", "---\ntitle: Alpha\n---\n# Alpha\n");
+        alpha_idx.set_source_meta("alpha/README.md".to_string(), true);
+        let mut alpha_guide: DocPage = DocPage::parse_markdown(
+            "/alpha/guide",
+            "alpha",
+            "---\ntitle: Alpha Guide\n---\n# Guide\n",
+        );
+        alpha_guide.set_source_meta("alpha/guide.md".to_string(), false);
+        let mut solo_page: DocPage =
+            DocPage::parse_markdown("/solo", "solo", "---\ntitle: Solo Page\n---\n# Solo\n");
+        solo_page.set_source_meta("solo.md".to_string(), false);
+        let site: DocSite = DocSite::new(
+            "Static Docs".to_string(),
+            "Docs".to_string(),
+            vec![home_page.clone(), alpha_idx, alpha_guide, solo_page],
+        );
+        let html: String =
+            DocsBuildOptions::render_page_html(&site, &home_page, "2026-12-19T00:00:00Z");
+        assert!(html.contains("<nav class=\"dir-tree\" aria-label=\"Documentation directory\">"));
+        assert!(html.contains("<details class=\"dir-tree-branch\">"));
+        assert!(!html.contains("<details class=\"dir-tree-branch\" open>"));
+        assert!(!html.contains("<div class=\"dir-grid\">"));
+        assert!(!html.contains("<details class=\"dir-card\""));
+        assert!(html.contains("class=\"dir-tree-leaf\""));
+        let stats_start: usize = html
+            .find("<div class=\"home-card-rows home-stats\">")
+            .expect("balanced stats block");
+        let feats_start: usize = html
+            .find("<div class=\"home-card-rows home-features\">")
+            .expect("balanced features block");
+        let tree_start: usize = html.find("<nav class=\"dir-tree\"").expect("home dir tree");
+        let stats_slice: &str = &html[stats_start..feats_start];
+        assert_eq!(
+            stats_slice.matches("<div class=\"home-card-row\">").count(),
+            1
+        );
+        assert_eq!(stats_slice.matches("class=\"home-stat\"").count(), 4);
+        let feats_slice: &str = &html[feats_start..tree_start];
+        let row_chunks: Vec<&str> = feats_slice
+            .split("<div class=\"home-card-row\">")
+            .skip(1)
+            .collect();
+        let actual_row_counts: Vec<usize> = row_chunks
+            .iter()
+            .map(|chunk: &&str| chunk.matches("class=\"home-feature\"").count())
+            .collect();
+        assert_eq!(actual_row_counts, expected_row_counts);
+    }
+}

@@ -422,7 +422,7 @@ fn mount_water_viewport_card(
             Layout::Overflow(Overflow::Hidden)
             Text::Size(Length::Number(12.0))
             Text::Weight(FontWeight::SemiBold)
-            Text::Overflow(TextOverflow::Clip)
+            Text::Overflow(TextOverflow::Ellipsis)
             Text::Color(live.get_palette().get_foreground())
         }
     };
@@ -533,19 +533,39 @@ fn mount_water_fullscreen_portal(
             source_val.get_tilt_angle_deg()
         )
     };
+    let top_bar_style = move || -> Style {
+        let vp: Size = vp_sig.get();
+        let safe: SafeAreaInsets = safe_sig.get();
+        let fs_lay: FullscreenSafeLayout =
+            EuvChromeLayoutPolicy::resolve_fullscreen_safe_layout(vp, safe);
+        let hp: Edges = fs_lay.get_header_padding();
+        let (top_inset, right_inset): (f32, f32) =
+            EuvFullscreenButton::resolve_corner_insets(vp, safe);
+        let left_inset: f32 = hp.get_left().max(SPACE_SM);
+        let bar_w: f32 = (vp.get_width() - left_inset - right_inset).max(0.0);
+        style! {
+            Layout::Position(Position::Absolute)
+            Space::Inset(Inset::new(Some(top_inset), Some(right_inset), None, Some(left_inset)))
+            Width::Size(Length::Number(bar_w))
+            Width::Max(Length::Number(bar_w))
+            Flex::Direction(FlexDirection::Row)
+            Flex::AlignItems(AlignItems::Center)
+            Flex::JustifyContent(JustifyContent::SpaceBetween)
+            Space::Gap(Length::Number(SPACE_SM))
+            Layout::Overflow(Overflow::Hidden)
+            Layout::ZIndex(ZIndex::Layer(2))
+        }
+    };
     let hud_chip_style = move || -> Style {
         let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let live_palette: ThemePalette = live_tok.get_palette();
         let live_geometry: ThemeGeometry = live_tok.get_geometry();
         let chip_surface: SurfaceColors =
             EuvFullscreenButton::resolve_toolbar_action_surface(live_palette, false, false);
-        let fs_lay: FullscreenSafeLayout =
-            EuvChromeLayoutPolicy::resolve_fullscreen_safe_layout(vp_sig.get(), safe_sig.get());
-        let hp: Edges = fs_lay.get_header_padding();
         style! {
-            Layout::Position(Position::Absolute)
-            Space::Inset(Inset::new(Some(hp.get_top()), None, None, Some(hp.get_left())))
             Flex::Direction(FlexDirection::Row)
+            Flex::Shrink(FlexFactor::One)
+            Width::Min(Length::Number(0.0))
             Height::Size(Length::Number(live_geometry.get_control_sm()))
             Space::Padding(Edges::symmetric(0.0, SPACE_MD))
             Paint::Radius(Length::Number(live_geometry.get_radius_sm()))
@@ -553,6 +573,7 @@ fn mount_water_fullscreen_portal(
             Paint::Border(Border::new(live_geometry.get_border_width(), chip_surface.get_border()))
             Paint::Shadow(live_geometry.get_shadow_xs())
             Flex::AlignItems(AlignItems::Center)
+            Layout::Overflow(Overflow::Hidden)
             Interact::PointerEvents(PointerEvents::None)
         }
     };
@@ -561,10 +582,13 @@ fn mount_water_fullscreen_portal(
         let chip_surface: SurfaceColors =
             EuvFullscreenButton::resolve_toolbar_action_surface(live_palette, false, false);
         style! {
+            Flex::Shrink(FlexFactor::One)
+            Width::Min(Length::Number(0.0))
+            Layout::Overflow(Overflow::Hidden)
             Text::Size(Length::Number(12.5))
             Text::Weight(FontWeight::SemiBold)
             Text::Color(chip_surface.get_fg())
-            Text::Overflow(TextOverflow::Clip)
+            Text::Overflow(TextOverflow::Ellipsis)
         }
     };
     let hud_permission = move || -> String { permission_sig.get() };
@@ -601,15 +625,21 @@ fn mount_water_fullscreen_portal(
         .fullscreen_sig(open)
         .mount();
     let corner_cluster_style = move || -> Style {
-        let (top_inset, right_inset): (f32, f32) =
-            EuvFullscreenButton::resolve_corner_insets(vp_sig.get(), safe_sig.get());
+        let vp: Size = vp_sig.get();
+        let safe: SafeAreaInsets = safe_sig.get();
+        let fs_lay: FullscreenSafeLayout =
+            EuvChromeLayoutPolicy::resolve_fullscreen_safe_layout(vp, safe);
+        let left_inset: f32 = fs_lay.get_header_padding().get_left().max(SPACE_SM);
+        let (_, right_inset): (f32, f32) = EuvFullscreenButton::resolve_corner_insets(vp, safe);
+        let max_w: f32 = (vp.get_width() - left_inset - right_inset).max(0.0);
         style! {
-            Layout::Position(Position::Absolute)
-            Space::Inset(Inset::new(Some(top_inset), Some(right_inset), None, None))
             Flex::Direction(FlexDirection::Row)
             Flex::AlignItems(AlignItems::Center)
+            Flex::Shrink(FlexFactor::None)
+            Width::Max(Length::Number(max_w))
             Space::Gap(Length::Number(SPACE_XS))
-            Layout::ZIndex(ZIndex::Layer(2))
+            Layout::Overflow(Overflow::Hidden)
+            Interact::PointerEvents(PointerEvents::Auto)
         }
     };
     let init_dark_p: ThemePalette = ThemeTokens::resolve(
@@ -640,20 +670,23 @@ fn mount_water_fullscreen_portal(
             style: portal_style
             { fs_viewport }
             row {
-                bind_style: hud_chip_style
-                text {
-                    bind_style: hud_chip_text_style
-                    { hud_telemetry }
+                bind_style: top_bar_style
+                row {
+                    bind_style: hud_chip_style
+                    text {
+                        bind_style: hud_chip_text_style
+                        { hud_telemetry }
+                    }
+                }
+                row {
+                    bind_style: corner_cluster_style
+                    { audio_btn }
+                    { exit_btn }
                 }
             }
             text {
                 bind_style: hud_permission_style
                 { hud_permission }
-            }
-            row {
-                bind_style: corner_cluster_style
-                { audio_btn }
-                { exit_btn }
             }
         }
     };

@@ -12679,3 +12679,272 @@ fn input_bidi_visual_arrow_navigation_and_vertical_goal_x() {
     );
     assert_eq!(collapsed_right, 0);
 }
+
+fn find_display_list_fill_for_rect(dl: &DisplayList, target: Rect) -> Option<Color> {
+    let mut found: Option<Color> = None;
+    for cmd in dl.get_commands().iter() {
+        if let DrawCommand::FillRoundedRect { rect, color, .. } = cmd
+            && (rect.get_x() - target.get_x()).abs() <= 1.0
+            && (rect.get_y() - target.get_y()).abs() <= 1.0
+            && (rect.get_width() - target.get_width()).abs() <= 1.0
+            && (rect.get_height() - target.get_height()).abs() <= 1.0
+        {
+            found = Some(*color);
+        }
+    }
+    found
+}
+
+#[test]
+fn disable_auto_interactive_tint_preserves_display_list_fill_across_hover_and_press() {
+    reset_reactive_runtime();
+    let opted_out_style: Style = Style::default().disable_auto_interactive_tint(true);
+    assert!(
+        opted_out_style
+            .get_paint()
+            .get_disable_auto_interactive_tint()
+    );
+    assert!(
+        Style::default()
+            .merge_overrides(&opted_out_style)
+            .get_paint()
+            .get_disable_auto_interactive_tint()
+    );
+    assert!(
+        CompactPaintStyle::from_paint(&opted_out_style.get_paint(), EFFECT_ID_NONE)
+            .disable_auto_interactive_tint()
+    );
+    assert!(
+        !CompactPaintStyle::from_paint(&PaintStyle::default(), EFFECT_ID_NONE)
+            .disable_auto_interactive_tint()
+    );
+    let backend: HeadlessPlatform =
+        HeadlessPlatform::emulating(PlatformKind::MacOs, 1.0, SafeAreaInsets::default());
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(400, 200).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let mut app: App = App::with_platform(cfg, Box::new(backend)).expect("macos headless app");
+    let wid: WindowId = app.get_window_state().get_id();
+    let bar_bg: Color = Color::rgb(248, 250, 252);
+    let btn_bg: Color = Color::rgb(255, 255, 255);
+    let bar_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let opt_btn_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let norm_btn_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let bar_clicks: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+    let opt_clicks: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+    let norm_clicks: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+    let bar_out: Rc<Cell<NodeId>> = Rc::clone(&bar_cell);
+    let opt_out: Rc<Cell<NodeId>> = Rc::clone(&opt_btn_cell);
+    let norm_out: Rc<Cell<NodeId>> = Rc::clone(&norm_btn_cell);
+    let bar_cb: Rc<Cell<u32>> = Rc::clone(&bar_clicks);
+    let opt_cb: Rc<Cell<u32>> = Rc::clone(&opt_clicks);
+    let norm_cb: Rc<Cell<u32>> = Rc::clone(&norm_clicks);
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = current_context();
+        let root: NodeId = ctx.view(
+            Style::default()
+                .column()
+                .width(Length::Number(400.0))
+                .height(Length::Number(200.0))
+                .background(Color::rgb(240, 240, 240)),
+        );
+        let bar_id: NodeId = ctx.view(
+            Style::default()
+                .row()
+                .width(Length::Number(400.0))
+                .height(Length::Number(52.0))
+                .background(bar_bg)
+                .disable_auto_interactive_tint(true),
+        );
+        ctx.on_click(bar_id, move |_: &Event| {
+            bar_cb.set(bar_cb.get().saturating_add(1));
+        });
+        let mut opt_btn_st: Style = Style::default()
+            .width(Length::Number(64.0))
+            .height(Length::Number(32.0))
+            .background(btn_bg)
+            .disable_auto_interactive_tint(true);
+        let _: &mut PaintStyle = opt_btn_st.get_mut_paint().set_cursor(CursorIcon::Pointer);
+        let opt_btn_id: NodeId = ctx.view(opt_btn_st);
+        ctx.on_click(opt_btn_id, move |_: &Event| {
+            opt_cb.set(opt_cb.get().saturating_add(1));
+        });
+        ctx.append(bar_id, opt_btn_id);
+        let mut norm_btn_st: Style = Style::default()
+            .width(Length::Number(64.0))
+            .height(Length::Number(32.0))
+            .background(btn_bg);
+        let _: &mut PaintStyle = norm_btn_st.get_mut_paint().set_cursor(CursorIcon::Pointer);
+        let norm_btn_id: NodeId = ctx.view(norm_btn_st);
+        ctx.on_click(norm_btn_id, move |_: &Event| {
+            norm_cb.set(norm_cb.get().saturating_add(1));
+        });
+        ctx.append_many(root, &[bar_id, norm_btn_id]);
+        bar_out.set(bar_id);
+        opt_out.set(opt_btn_id);
+        norm_out.set(norm_btn_id);
+        root
+    });
+    let _: FrameStats = app.step_frame().expect("initial frame");
+    let _: FrameStats = app.step_frame().expect("settle frame");
+    let bar_id: NodeId = bar_cell.get();
+    let opt_btn_id: NodeId = opt_btn_cell.get();
+    let norm_btn_id: NodeId = norm_btn_cell.get();
+    let (bar_rect, opt_rect, norm_rect): (Rect, Rect, Rect) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            (
+                tree.node_screen_bounds(bar_id).unwrap(),
+                tree.node_screen_bounds(opt_btn_id).unwrap(),
+                tree.node_screen_bounds(norm_btn_id).unwrap(),
+            )
+        },
+        (Rect::default(), Rect::default(), Rect::default()),
+    );
+    let mut dl: DisplayList = DisplayList::default();
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            PaintPass::build(tree, Size::new(400.0, 200.0), 1.0, COLOR_WHITE, &mut dl);
+        },
+        (),
+    );
+    assert_eq!(find_display_list_fill_for_rect(&dl, bar_rect), Some(bar_bg));
+    assert_eq!(find_display_list_fill_for_rect(&dl, opt_rect), Some(btn_bg));
+    assert_eq!(
+        find_display_list_fill_for_rect(&dl, norm_rect),
+        Some(btn_bg)
+    );
+    let bar_empty_pt: Point = Point::new(bar_rect.get_x() + 260.0, bar_rect.get_y() + 24.0);
+    let rev_before_bar_hover: u64 = app.get_scene().with_read(SceneTree::get_revision, 0);
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(bar_empty_pt.get_x(), bar_empty_pt.get_y()),
+    ));
+    assert!(app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_dirty_paint_nodes().is_empty() && tree.get_revision() == rev_before_bar_hover
+        },
+        false,
+    ));
+    let bar_hover_stats: FrameStats = app.step_frame().expect("bar hover");
+    assert_eq!(
+        bar_hover_stats.get_submit_outcome(),
+        FrameSubmitOutcome::SkippedNoDamage
+    );
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            PaintPass::build(tree, Size::new(400.0, 200.0), 1.0, COLOR_WHITE, &mut dl);
+        },
+        (),
+    );
+    assert_eq!(find_display_list_fill_for_rect(&dl, bar_rect), Some(bar_bg));
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::mouse(bar_empty_pt.get_x(), bar_empty_pt.get_y()),
+    ));
+    let _: FrameStats = app.step_frame().expect("bar press");
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            PaintPass::build(tree, Size::new(400.0, 200.0), 1.0, COLOR_WHITE, &mut dl);
+        },
+        (),
+    );
+    assert_eq!(find_display_list_fill_for_rect(&dl, bar_rect), Some(bar_bg));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::mouse(bar_empty_pt.get_x(), bar_empty_pt.get_y()),
+    ));
+    let _: FrameStats = app.step_frame().expect("bar release");
+    assert_eq!(bar_clicks.get(), 1);
+    let opt_pt: Point = Point::new(
+        opt_rect.get_x() + opt_rect.get_width() * 0.5,
+        opt_rect.get_y() + opt_rect.get_height() * 0.5,
+    );
+    let rev_before_opt_hover: u64 = app.get_scene().with_read(SceneTree::get_revision, 0);
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(opt_pt.get_x(), opt_pt.get_y()),
+    ));
+    assert!(app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_dirty_paint_nodes().is_empty() && tree.get_revision() == rev_before_opt_hover
+        },
+        false,
+    ));
+    let opt_hover_stats: FrameStats = app.step_frame().expect("opt btn hover");
+    assert_eq!(
+        opt_hover_stats.get_submit_outcome(),
+        FrameSubmitOutcome::SkippedNoDamage
+    );
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            PaintPass::build(tree, Size::new(400.0, 200.0), 1.0, COLOR_WHITE, &mut dl);
+        },
+        (),
+    );
+    assert_eq!(find_display_list_fill_for_rect(&dl, opt_rect), Some(btn_bg));
+    assert_eq!(find_display_list_fill_for_rect(&dl, bar_rect), Some(bar_bg));
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::mouse(opt_pt.get_x(), opt_pt.get_y()),
+    ));
+    let _: FrameStats = app.step_frame().expect("opt btn press");
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            PaintPass::build(tree, Size::new(400.0, 200.0), 1.0, COLOR_WHITE, &mut dl);
+        },
+        (),
+    );
+    assert_eq!(find_display_list_fill_for_rect(&dl, opt_rect), Some(btn_bg));
+    assert_eq!(find_display_list_fill_for_rect(&dl, bar_rect), Some(bar_bg));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::mouse(opt_pt.get_x(), opt_pt.get_y()),
+    ));
+    let _: FrameStats = app.step_frame().expect("opt btn release");
+    assert_eq!(opt_clicks.get(), 1);
+    let norm_pt: Point = Point::new(
+        norm_rect.get_x() + norm_rect.get_width() * 0.5,
+        norm_rect.get_y() + norm_rect.get_height() * 0.5,
+    );
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(norm_pt.get_x(), norm_pt.get_y()),
+    ));
+    let norm_hover_stats: FrameStats = app.step_frame().expect("norm btn hover");
+    assert_eq!(
+        norm_hover_stats.get_submit_outcome(),
+        FrameSubmitOutcome::Submitted
+    );
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            PaintPass::build(tree, Size::new(400.0, 200.0), 1.0, COLOR_WHITE, &mut dl);
+        },
+        (),
+    );
+    let norm_hover_fill: Color =
+        find_display_list_fill_for_rect(&dl, norm_rect).expect("norm hover fill");
+    assert_ne!(norm_hover_fill, btn_bg);
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::mouse(norm_pt.get_x(), norm_pt.get_y()),
+    ));
+    let _: FrameStats = app.step_frame().expect("norm btn press");
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            PaintPass::build(tree, Size::new(400.0, 200.0), 1.0, COLOR_WHITE, &mut dl);
+        },
+        (),
+    );
+    let norm_press_fill: Color =
+        find_display_list_fill_for_rect(&dl, norm_rect).expect("norm press fill");
+    assert_ne!(norm_press_fill, btn_bg);
+    assert_ne!(norm_press_fill, norm_hover_fill);
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::mouse(norm_pt.get_x(), norm_pt.get_y()),
+    ));
+    let _: FrameStats = app.step_frame().expect("norm btn release");
+    assert_eq!(norm_clicks.get(), 1);
+    reset_reactive_runtime();
+}

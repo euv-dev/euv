@@ -1510,6 +1510,7 @@ fn release_updater_covers_parsing_selection_verification_lifecycle_and_local_cur
     assert!(!s_utd.has_update());
     assert_updater_cache_reuse_and_semver_rules();
     assert_updater_published_artifact_rules();
+    assert_updater_wasm_live_mount_persistence_and_abi_rejection();
     ReleaseUpdateController::register_http_handler(None);
     if let Ok(listener) = TcpListener::bind("127.0.0.1:0")
         && let Ok(addr) = listener.local_addr()
@@ -2168,15 +2169,25 @@ fn assert_updater_cache_reuse_and_semver_rules() {
     assert!(ctrl.start_check());
     let _: ReleaseUpdateSnapshot =
         poll_controller_until(&mut ctrl, None, |s: &ReleaseUpdateSnapshot| !s.is_busy());
+    let wasm_hub: DynamicUpdateHub = DynamicUpdateHub::default();
+    let wasm_mgr: WasmDynamicManager = WasmDynamicManager::new(
+        wasm_hub,
+        Rc::new(RegistryWasmFetcher::default()),
+        WasmSandboxConfig::default(),
+    );
     assert!(ctrl.start_download(ReleaseUpdateKind::WasmDynamic));
     let wasm_one: ReleaseUpdateSnapshot =
-        poll_controller_until(&mut ctrl, None, |s: &ReleaseUpdateSnapshot| !s.is_busy());
+        poll_controller_until(&mut ctrl, Some(&wasm_mgr), |s: &ReleaseUpdateSnapshot| {
+            !s.is_busy()
+        });
     assert_eq!(wasm_one.get_phase(), ReleaseUpdatePhase::AppliedWasm);
     assert!(wasm_one.get_sha256_verified());
     assert_eq!(wasm_hits.load(Ordering::Acquire), 1);
     assert!(ctrl.start_download(ReleaseUpdateKind::WasmDynamic));
     let wasm_two: ReleaseUpdateSnapshot =
-        poll_controller_until(&mut ctrl, None, |s: &ReleaseUpdateSnapshot| !s.is_busy());
+        poll_controller_until(&mut ctrl, Some(&wasm_mgr), |s: &ReleaseUpdateSnapshot| {
+            !s.is_busy()
+        });
     assert_eq!(wasm_two.get_phase(), ReleaseUpdatePhase::AppliedWasm);
     assert!(wasm_two.get_sha256_verified());
     assert_eq!(wasm_hits.load(Ordering::Acquire), 1);
@@ -2449,15 +2460,25 @@ fn assert_updater_published_artifact_rules() {
     assert_eq!(snap_avail.get_phase(), ReleaseUpdatePhase::Available);
     assert_eq!(snap_avail.get_latest_version(), "0.74.0");
     assert!(snap_avail.has_update());
+    let pub_hub: DynamicUpdateHub = DynamicUpdateHub::default();
+    let pub_mgr: WasmDynamicManager = WasmDynamicManager::new(
+        pub_hub,
+        Rc::new(RegistryWasmFetcher::default()),
+        WasmSandboxConfig::default(),
+    );
     assert!(ctrl.start_download(ReleaseUpdateKind::WasmDynamic));
     let snap_applied: ReleaseUpdateSnapshot =
-        poll_controller_until(&mut ctrl, None, |s: &ReleaseUpdateSnapshot| !s.is_busy());
+        poll_controller_until(&mut ctrl, Some(&pub_mgr), |s: &ReleaseUpdateSnapshot| {
+            !s.is_busy()
+        });
     assert_eq!(snap_applied.get_phase(), ReleaseUpdatePhase::AppliedWasm);
     assert_eq!(snap_applied.get_wasm_version(), 74_000);
     assert!(!snap_applied.has_update());
     assert!(ctrl.start_check());
     let snap_recheck: ReleaseUpdateSnapshot =
-        poll_controller_until(&mut ctrl, None, |s: &ReleaseUpdateSnapshot| !s.is_busy());
+        poll_controller_until(&mut ctrl, Some(&pub_mgr), |s: &ReleaseUpdateSnapshot| {
+            !s.is_busy()
+        });
     assert_eq!(snap_recheck.get_phase(), ReleaseUpdatePhase::UpToDate);
     assert!(!snap_recheck.has_update());
     assert!(snap_recheck.get_detail().is_empty());
@@ -2470,12 +2491,246 @@ fn assert_updater_published_artifact_rules() {
     mode.store(2, Ordering::Release);
     assert!(ctrl.start_check());
     let snap_v75: ReleaseUpdateSnapshot =
-        poll_controller_until(&mut ctrl, None, |s: &ReleaseUpdateSnapshot| !s.is_busy());
+        poll_controller_until(&mut ctrl, Some(&pub_mgr), |s: &ReleaseUpdateSnapshot| {
+            !s.is_busy()
+        });
     assert_eq!(snap_v75.get_phase(), ReleaseUpdatePhase::Available);
     assert_eq!(snap_v75.get_latest_version(), "0.75.0");
     assert!(snap_v75.get_local_path().is_empty());
     assert!(!snap_v75.get_sha256_verified());
     assert!(snap_v75.active_kind().is_none());
+    let _: io::Result<()> = fs::remove_dir_all(&stage_dir);
+}
+
+fn assert_updater_wasm_live_mount_persistence_and_abi_rejection() {
+    let default_ctrl: ReleaseUpdateController =
+        ReleaseUpdateController::new("euv-dev/euv".to_string(), "0.73.33".to_string());
+    let default_dir: PathBuf = default_updates_dir("euv-dev/euv");
+    assert!(default_dir.to_string_lossy().ends_with("euv-dev_euv"));
+    assert_eq!(default_ctrl.snapshot().get_wasm_version(), 0);
+    let direct_hub: DynamicUpdateHub = DynamicUpdateHub::default();
+    let direct_mgr: WasmDynamicManager = WasmDynamicManager::new(
+        direct_hub,
+        Rc::new(RegistryWasmFetcher::default()),
+        WasmSandboxConfig::default(),
+    );
+    let slot_scope: WasmDynamicScope = WasmDynamicScope::Partial {
+        slot_id: RELEASE_HOT_UPDATE_SLOT.to_string(),
+    };
+    let valid_wasm: Vec<u8> =
+        WasmSandboxConfig::build_partial_widget_wasm("euv hotfix v0.74.2", 74_002, 0x059669);
+    let mounted_ver: u64 = direct_mgr
+        .mount_verified_bytes(slot_scope.clone(), 74_002, valid_wasm.clone(), "")
+        .expect("mount_verified_bytes should mount valid dynamic wasm directly");
+    assert_eq!(mounted_ver, 74_002);
+    assert_eq!(direct_mgr.dispatch_wasm_event(&slot_scope, 1), Ok(1));
+    assert_eq!(direct_mgr.dispatch_wasm_event(&slot_scope, 1), Ok(0));
+    let missing_export_wasm: Vec<u8> =
+        WasmSandboxConfig::build_faulty_wasm(WasmFaultKind::MissingExport);
+    let missing_err: WasmDynamicError = direct_mgr
+        .mount_verified_bytes(
+            slot_scope.clone(),
+            74_003,
+            missing_export_wasm.clone(),
+            "bindgen.wasm",
+        )
+        .unwrap_err();
+    assert!(matches!(missing_err, WasmDynamicError::MissingExport(_)));
+    let bad_abi_wasm: Vec<u8> = WasmSandboxConfig::build_faulty_wasm(WasmFaultKind::AbiMismatch);
+    let abi_err: WasmDynamicError = direct_mgr
+        .mount_verified_bytes(slot_scope.clone(), 74_004, bad_abi_wasm, "abi.wasm")
+        .unwrap_err();
+    assert!(matches!(abi_err, WasmDynamicError::AbiMismatch { .. }));
+    let oversized_wasm: Vec<u8> =
+        WasmSandboxConfig::build_faulty_wasm(WasmFaultKind::OversizedBinary);
+    let size_err: WasmDynamicError = direct_mgr
+        .mount_verified_bytes(slot_scope.clone(), 74_005, oversized_wasm, "big.wasm")
+        .unwrap_err();
+    assert!(matches!(size_err, WasmDynamicError::BinaryTooLarge { .. }));
+    let valid_sha: String = DynamicCrypto::sha256_hex(&valid_wasm);
+    let invalid_sha: String = DynamicCrypto::sha256_hex(&missing_export_wasm);
+    let sums_valid: Vec<u8> = format!("{valid_sha}  euv-0.74.2-dynamic.wasm\n").into_bytes();
+    let sums_invalid: Vec<u8> = format!("{invalid_sha}  euv-0.74.2-dynamic.wasm\n").into_bytes();
+    let feed_valid: Vec<u8> = json!([
+        {
+            "tag_name": "v0.74.2",
+            "draft": false,
+            "prerelease": false,
+            "assets": [
+                {"name": "euv-0.74.2-dynamic.wasm", "browser_download_url": "https://example.invalid/live-0742-dynamic.wasm", "size": valid_wasm.len()},
+                {"name": "SHA256SUMS.txt", "browser_download_url": "https://example.invalid/live-SHA256SUMS.txt", "size": sums_valid.len()}
+            ]
+        }
+    ])
+    .to_string()
+    .into_bytes();
+    let feed_invalid: Vec<u8> = json!([
+        {
+            "tag_name": "v0.74.2",
+            "draft": false,
+            "prerelease": false,
+            "assets": [
+                {"name": "euv-0.74.2-dynamic.wasm", "browser_download_url": "https://example.invalid/bad-0742-dynamic.wasm", "size": missing_export_wasm.len()},
+                {"name": "SHA256SUMS.txt", "browser_download_url": "https://example.invalid/bad-SHA256SUMS.txt", "size": sums_invalid.len()}
+            ]
+        }
+    ])
+    .to_string()
+    .into_bytes();
+    let mode: Arc<AtomicU8> = Arc::new(AtomicU8::new(0));
+    let mode_cb: Arc<AtomicU8> = Arc::clone(&mode);
+    let valid_cb: Vec<u8> = valid_wasm.clone();
+    let invalid_cb: Vec<u8> = missing_export_wasm;
+    let sums_valid_cb: Vec<u8> = sums_valid;
+    let sums_invalid_cb: Vec<u8> = sums_invalid;
+    ReleaseUpdateController::register_http_handler(Some(Arc::new(
+        move |url: &str, dest: Option<&Path>, on_prog: &dyn Fn(u64, u64), _: &AtomicBool| {
+            let cur_mode: u8 = mode_cb.load(Ordering::Acquire);
+            let data: &[u8] = if url.ends_with("/releases?per_page=20") {
+                if cur_mode == 1 {
+                    &feed_invalid
+                } else {
+                    &feed_valid
+                }
+            } else if url.ends_with("live-0742-dynamic.wasm") {
+                &valid_cb
+            } else if url.ends_with("bad-0742-dynamic.wasm") {
+                &invalid_cb
+            } else if url.ends_with("live-SHA256SUMS.txt") {
+                &sums_valid_cb
+            } else if url.ends_with("bad-SHA256SUMS.txt") {
+                &sums_invalid_cb
+            } else {
+                return Err(format!("unexpected url {url}"));
+            };
+            if let Some(path) = dest {
+                if let Some(parent) = path.parent() {
+                    let _: io::Result<()> = fs::create_dir_all(parent);
+                }
+                fs::write(path, data).map_err(|err: io::Error| err.to_string())?;
+                on_prog(data.len() as u64, data.len() as u64);
+                Ok(Vec::new())
+            } else {
+                Ok(data.to_vec())
+            }
+        },
+    )));
+    let stage_dir: PathBuf = env::temp_dir().join("euv-updater-persist-abi-test");
+    let _: io::Result<()> = fs::remove_dir_all(&stage_dir);
+    let mac_target: ReleaseTarget =
+        ReleaseTarget::new(PlatformKind::MacOs, "aarch64".to_string(), false);
+    let mut ctrl: ReleaseUpdateController =
+        ReleaseUpdateController::new("euv-dev/euv".to_string(), "0.73.33".to_string());
+    ctrl.set_api_base_url("https://example.invalid".to_string());
+    ctrl.set_download_dir(stage_dir.clone());
+    ctrl.set_target(mac_target.clone());
+    mode.store(1, Ordering::Release);
+    assert!(ctrl.start_check());
+    let bad_avail: ReleaseUpdateSnapshot =
+        poll_controller_until(&mut ctrl, Some(&direct_mgr), |s: &ReleaseUpdateSnapshot| {
+            !s.is_busy()
+        });
+    assert_eq!(bad_avail.get_phase(), ReleaseUpdatePhase::Available);
+    assert!(ctrl.start_download(ReleaseUpdateKind::WasmDynamic));
+    let bad_fail: ReleaseUpdateSnapshot =
+        poll_controller_until(&mut ctrl, Some(&direct_mgr), |s: &ReleaseUpdateSnapshot| {
+            !s.is_busy()
+        });
+    assert_eq!(bad_fail.get_phase(), ReleaseUpdatePhase::Failed);
+    assert_eq!(bad_fail.get_wasm_version(), 0);
+    assert!(bad_fail.get_error().contains(WASM_EXPORT_RENDER));
+    assert!(!active_wasm_manifest_path(&stage_dir).exists());
+    mode.store(0, Ordering::Release);
+    let _: io::Result<()> = fs::remove_dir_all(&stage_dir);
+    assert!(ctrl.start_check());
+    let ok_avail: ReleaseUpdateSnapshot =
+        poll_controller_until(&mut ctrl, None, |s: &ReleaseUpdateSnapshot| !s.is_busy());
+    assert_eq!(ok_avail.get_phase(), ReleaseUpdatePhase::Available);
+    assert!(ctrl.start_download(ReleaseUpdateKind::WasmDynamic));
+    let no_mgr_fail: ReleaseUpdateSnapshot =
+        poll_controller_until(&mut ctrl, None, |s: &ReleaseUpdateSnapshot| !s.is_busy());
+    assert_eq!(no_mgr_fail.get_phase(), ReleaseUpdatePhase::Failed);
+    assert_eq!(no_mgr_fail.get_wasm_version(), 0);
+    assert!(!no_mgr_fail.get_error().is_empty());
+    assert!(!active_wasm_manifest_path(&stage_dir).exists());
+    let live_hub: DynamicUpdateHub = DynamicUpdateHub::default();
+    let live_mgr: WasmDynamicManager = WasmDynamicManager::new(
+        live_hub,
+        Rc::new(RegistryWasmFetcher::default()),
+        WasmSandboxConfig::default(),
+    );
+    assert!(ctrl.start_download(ReleaseUpdateKind::WasmDynamic));
+    let ok_applied: ReleaseUpdateSnapshot =
+        poll_controller_until(&mut ctrl, Some(&live_mgr), |s: &ReleaseUpdateSnapshot| {
+            !s.is_busy()
+        });
+    assert_eq!(ok_applied.get_phase(), ReleaseUpdatePhase::AppliedWasm);
+    assert_eq!(ok_applied.get_wasm_version(), 74_002);
+    assert!(ok_applied.get_sha256_verified());
+    assert!(
+        ok_applied
+            .get_detail()
+            .contains("Hot-applied dynamic .wasm")
+    );
+    assert_eq!(live_mgr.dispatch_wasm_event(&slot_scope, 1), Ok(1));
+    assert!(active_wasm_manifest_path(&stage_dir).is_file());
+    let restart_hub: DynamicUpdateHub = DynamicUpdateHub::default();
+    let restart_mgr: WasmDynamicManager = WasmDynamicManager::new(
+        restart_hub,
+        Rc::new(RegistryWasmFetcher::default()),
+        WasmSandboxConfig::default(),
+    );
+    let mut restart_ctrl: ReleaseUpdateController =
+        ReleaseUpdateController::new("euv-dev/euv".to_string(), "0.73.33".to_string());
+    restart_ctrl.set_download_dir(stage_dir.clone());
+    restart_ctrl.set_target(mac_target.clone());
+    let restored: ReleaseUpdateSnapshot = restart_ctrl
+        .restore_persisted_wasm(Some(&restart_mgr), RELEASE_HOT_UPDATE_SLOT)
+        .expect("cold restart should restore persisted dynamic wasm");
+    assert_eq!(restored.get_phase(), ReleaseUpdatePhase::AppliedWasm);
+    assert_eq!(restored.get_wasm_version(), 74_002);
+    assert_eq!(restored.get_latest_version(), "0.74.2");
+    assert!(restored.get_sha256_verified());
+    assert_eq!(restart_mgr.dispatch_wasm_event(&slot_scope, 1), Ok(1));
+    let mut upgraded_ctrl: ReleaseUpdateController =
+        ReleaseUpdateController::new("euv-dev/euv".to_string(), "0.74.2".to_string());
+    upgraded_ctrl.set_download_dir(stage_dir.clone());
+    assert!(
+        upgraded_ctrl
+            .restore_persisted_wasm(Some(&restart_mgr), RELEASE_HOT_UPDATE_SLOT)
+            .is_none()
+    );
+    assert!(!active_wasm_manifest_path(&stage_dir).exists());
+    let record: PersistedWasmRecord = PersistedWasmRecord::new(
+        "0.74.2".to_string(),
+        74_002,
+        "euv-0.74.2-dynamic.wasm".to_string(),
+        ok_applied.get_local_path().clone(),
+        DynamicCrypto::sha256_hex(&valid_wasm),
+        true,
+    );
+    save_active_wasm_manifest(&stage_dir, &record).unwrap();
+    let _: io::Result<()> = fs::write(ok_applied.get_local_path(), b"tampered-wasm-bytes");
+    let mut tamper_ctrl: ReleaseUpdateController =
+        ReleaseUpdateController::new("euv-dev/euv".to_string(), "0.73.33".to_string());
+    tamper_ctrl.set_download_dir(stage_dir.clone());
+    assert!(
+        tamper_ctrl
+            .restore_persisted_wasm(Some(&restart_mgr), RELEASE_HOT_UPDATE_SLOT)
+            .is_none()
+    );
+    assert!(!active_wasm_manifest_path(&stage_dir).exists());
+    let _: io::Result<()> = fs::write(ok_applied.get_local_path(), &valid_wasm);
+    save_active_wasm_manifest(&stage_dir, &record).unwrap();
+    let mut clear_ctrl: ReleaseUpdateController =
+        ReleaseUpdateController::new("euv-dev/euv".to_string(), "0.73.33".to_string());
+    clear_ctrl.set_download_dir(stage_dir.clone());
+    let _: Option<ReleaseUpdateSnapshot> =
+        clear_ctrl.restore_persisted_wasm(Some(&restart_mgr), RELEASE_HOT_UPDATE_SLOT);
+    assert!(active_wasm_manifest_path(&stage_dir).is_file());
+    clear_ctrl.clear_wasm_update();
+    assert!(!active_wasm_manifest_path(&stage_dir).exists());
+    assert_eq!(clear_ctrl.snapshot().get_wasm_version(), 0);
     let _: io::Result<()> = fs::remove_dir_all(&stage_dir);
 }
 

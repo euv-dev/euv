@@ -206,10 +206,30 @@ footer{margin-top:40px;padding-top:16px;border-top:1px solid var(--border);font-
 .home-btn.primary{background:var(--accent);color:var(--accent-fg);border-color:var(--accent)}
 .home-btn:hover{background:var(--muted)}
 .home-btn.primary:hover{background:color-mix(in srgb,var(--accent) 92%,var(--bg))}
-.home-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin:20px 0}
-.home-stat{padding:16px;border:1px solid var(--border);border-radius:var(--radius);background:var(--card)}
+.home-card-rows{display:flex;flex-direction:column;gap:12px;margin:20px 0}
+.home-card-row{display:flex;align-items:stretch;gap:12px;width:100%}
+.home-stats{margin:20px 0}
+.home-stat{flex:1 1 0;min-width:0;padding:16px;border:1px solid var(--border);border-radius:var(--radius);background:var(--card)}
 .home-stat-val{font-size:22px;font-weight:700;letter-spacing:-.02em}
 .home-stat-lbl{font-size:12.5px;color:var(--muted-fg);margin-top:4px}
+.home-features{margin:20px 0}
+.home-feature{flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:6px;padding:16px;border:1px solid var(--border);border-radius:var(--radius);background:var(--card);color:var(--fg);text-decoration:none}
+a.home-feature:hover{background:var(--muted)}
+.home-feature-title{font-size:15px;font-weight:600;color:var(--fg)}
+.home-feature-desc{font-size:13.5px;color:var(--muted-fg);line-height:1.45}
+.dir-tree{margin-top:20px;padding:12px 14px;border:1px solid var(--border);border-radius:var(--radius);background:var(--card)}
+.dir-tree-list,.dir-tree-children{list-style:none;margin:0;padding:0}
+.dir-tree-children{margin-top:2px;margin-left:14px;padding-left:10px;border-left:1px solid var(--border)}
+.dir-tree-item{margin:2px 0}
+.dir-tree-branch{margin:0;padding:0;border:0;background:transparent}
+.dir-tree-row{display:flex;align-items:center;gap:8px;min-height:34px;padding:4px 8px;border-radius:7px;cursor:pointer;list-style:none;font-size:14px;font-weight:600;color:var(--fg)}
+.dir-tree-row::-webkit-details-marker{display:none}
+.dir-tree-row:hover,.dir-tree-leaf:hover{background:var(--muted)}
+.dir-tree-chevron{width:14px;height:14px;flex:0 0 14px;display:inline-flex;align-items:center;justify-content:center;color:var(--muted-fg);transition:transform .15s}
+.dir-tree-chevron::before{content:"";width:6px;height:6px;border-right:1.8px solid currentColor;border-bottom:1.8px solid currentColor;transform:rotate(-45deg)}
+.dir-tree-branch[open]>.dir-tree-row>.dir-tree-chevron{transform:rotate(90deg)}
+.dir-tree-link,.dir-tree-label{flex:1 1 auto;min-width:0;color:var(--fg);text-decoration:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dir-tree-leaf{display:flex;align-items:center;min-height:32px;padding:4px 8px 4px 28px;border-radius:7px;font-size:13.5px;color:var(--muted-fg);text-decoration:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dir-filter{width:100%;height:40px;padding:0 14px;border-radius:9px;border:1px solid var(--border);background:var(--card);color:var(--fg);font-size:14px;margin:14px 0 8px;outline:none}
 .dir-filter:focus{border-color:var(--accent)}
 .dir-badge{font-size:11.5px;font-weight:600;color:var(--muted-fg);padding:2px 8px;border-radius:999px;background:var(--muted);border:1px solid var(--border);flex-shrink:0}
@@ -221,7 +241,7 @@ footer{margin-top:40px;padding-top:16px;border-top:1px solid var(--border);font-
 @media(max-width:899px),(max-height:539px){html,body,*{scrollbar-width:none;-ms-overflow-style:none}html::-webkit-scrollbar,body::-webkit-scrollbar,*::-webkit-scrollbar{width:0;height:0;display:none}}
 @media(max-width:767px){.content{padding-inline:12px}}
 @media(max-width:479px){.content{padding-inline:8px}}
-@media(max-width:599px){.pager,.home-stats,.dir-list{grid-template-columns:minmax(0,1fr)}footer{display:flex;flex-direction:column;gap:6px}}
+@media(max-width:599px){.pager,.dir-list{grid-template-columns:minmax(0,1fr)}.home-card-row{flex-direction:column}footer{display:flex;flex-direction:column;gap:6px}}
 @media(max-width:767px){.topbar{padding:0 8px;gap:4px}.brand{gap:6px;padding:4px}.brand-name{max-width:40px}.top-actions{gap:4px}.btn{width:34px;padding:0;justify-content:center}.btn-label{display:none}.search-wrap{width:124px;max-width:38vw}.search-kbd{display:none}.search-input{padding-left:34px;padding-right:8px}}
 @media(max-width:559px){.search-kbd{display:none}}
 @media(max-width:239px){.search-wrap{width:42px;max-width:none}.search-input{padding:0;padding-left:34px;color:transparent}.search-input::placeholder{color:transparent}.search-icon{left:11px}.brand-name{display:none}.theme-btn{display:none}}
@@ -253,6 +273,55 @@ pub(crate) const HTML_DIR_CARD_COLLAPSED_OPEN: &str =
     "<details class=\"dir-card\"><summary class=\"dir-card-head\">";
 pub(crate) const HTML_DIR_CARD_LIST_OPEN: &str = "</summary><ul class=\"dir-list\">";
 pub(crate) const HTML_DIR_CARD_CLOSE: &str = "</ul></details>";
+/// Opening markup for balanced static HTML home stat card rows.
+pub(crate) const HTML_HOME_STATS_OPEN: &str = "<div class=\"home-card-rows home-stats\">";
+/// Opening markup for balanced static HTML home feature card rows.
+pub(crate) const HTML_HOME_FEATURES_OPEN: &str = "<div class=\"home-card-rows home-features\">";
+/// Opening markup for one equal-width static HTML home card row.
+pub(crate) const HTML_HOME_CARD_ROW_OPEN: &str = "<div class=\"home-card-row\">";
+/// Opening markup for a static HTML home stat card value container.
+pub(crate) const HTML_HOME_STAT_OPEN: &str =
+    "<div class=\"home-stat\"><div class=\"home-stat-val\">";
+/// Transition markup between static HTML home stat value and label containers.
+pub(crate) const HTML_HOME_STAT_MID: &str = "</div><div class=\"home-stat-lbl\">";
+/// Closing markup for a static HTML home stat card.
+pub(crate) const HTML_HOME_STAT_CLOSE: &str = "</div></div>";
+/// Opening markup for a linked static HTML home feature card.
+pub(crate) const HTML_HOME_FEAT_LINK_OPEN: &str = "<a class=\"home-feature\" href=\"";
+/// Opening markup for a non-linked static HTML home feature card.
+pub(crate) const HTML_HOME_FEAT_DIV_OPEN: &str =
+    "<div class=\"home-feature\"><div class=\"home-feature-title\">";
+/// Opening markup for a linked static HTML home feature title.
+pub(crate) const HTML_HOME_FEAT_TITLE_OPEN: &str = "<div class=\"home-feature-title\">";
+/// Transition markup between static HTML home feature title and description containers.
+pub(crate) const HTML_HOME_FEAT_TITLE_MID: &str = "</div><div class=\"home-feature-desc\">";
+/// Closing markup for a non-linked static HTML home feature card.
+pub(crate) const HTML_HOME_FEAT_CLOSE_DIV: &str = "</div></div>";
+/// Closing markup for a linked static HTML home feature card.
+pub(crate) const HTML_HOME_FEAT_CLOSE_LINK: &str = "</div></a>";
+/// External anchor target attributes appended for cross-origin links.
+pub(crate) const HTML_EXT_LINK_ATTRS: &str = "\" target=\"_blank\" rel=\"noopener noreferrer\">";
+/// Opening markup for the static HTML home collapsible directory tree container.
+pub(crate) const HTML_DIR_TREE_OPEN: &str =
+    "<nav class=\"dir-tree\" aria-label=\"Documentation directory\"><ul class=\"dir-tree-list\">";
+/// Closing markup for the static HTML home collapsible directory tree container.
+pub(crate) const HTML_DIR_TREE_CLOSE: &str = "</ul></nav>";
+/// Opening markup for one static HTML directory tree list item.
+pub(crate) const HTML_DIR_TREE_ITEM_OPEN: &str = "<li class=\"dir-tree-item\">";
+/// Opening markup for a collapsed collapsible static HTML directory tree branch.
+pub(crate) const HTML_DIR_TREE_BRANCH_OPEN: &str = "<details class=\"dir-tree-branch\"><summary class=\"dir-tree-row\"><span class=\"dir-tree-chevron\" aria-hidden=\"true\"></span>";
+/// Opening markup for a navigable branch label link in the static HTML directory tree.
+pub(crate) const HTML_DIR_TREE_LINK_OPEN: &str = "<a class=\"dir-tree-link\" href=\"";
+/// Opening markup for a non-link branch label in the static HTML directory tree.
+pub(crate) const HTML_DIR_TREE_LABEL_OPEN: &str = "<span class=\"dir-tree-label\">";
+/// Opening markup for a directory count badge in the static HTML directory tree.
+pub(crate) const HTML_DIR_TREE_BADGE_OPEN: &str = "<span class=\"dir-badge\">";
+/// Transition markup from branch summary to nested child list in the static HTML directory tree.
+pub(crate) const HTML_DIR_TREE_CHILDREN_OPEN: &str = "</summary><ul class=\"dir-tree-children\">";
+/// Closing markup for a collapsible branch in the static HTML directory tree.
+pub(crate) const HTML_DIR_TREE_BRANCH_CLOSE: &str = "</ul></details></li>";
+/// Opening markup for a leaf entry link in the static HTML directory tree.
+pub(crate) const HTML_DIR_TREE_LEAF_OPEN: &str = "<a class=\"dir-tree-leaf\" href=\"";
 pub(crate) const HTML_DIR_TITLE: &str = "Full Documentation Directory";
 pub(crate) const HTML_DIR_SUBTITLE: &str =
     "Browse every project and page in this documentation site.";

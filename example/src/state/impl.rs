@@ -1073,10 +1073,12 @@ impl ShowcaseState {
             Rc::new(wasm_registry.clone()),
             WasmSandboxConfig::default(),
         );
-        let release_ctrl: ReleaseUpdateController = ReleaseUpdateController::new(
+        let mut release_ctrl: ReleaseUpdateController = ReleaseUpdateController::new(
             SHOWCASE_RELEASE_REPO.to_string(),
             SHOWCASE_RELEASE_VERSION.to_string(),
         );
+        let _: Option<ReleaseUpdateSnapshot> =
+            release_ctrl.restore_persisted_wasm(Some(&wasm_manager), RELEASE_HOT_UPDATE_SLOT);
         let release_update_snapshot: Signal<ReleaseUpdateSnapshot> =
             Signal::new(release_ctrl.snapshot());
         let release_updater: Rc<RefCell<ReleaseUpdateController>> =
@@ -4383,8 +4385,13 @@ impl ShowcaseState {
                 } else if ui_event.get_action().as_str() == "return_dynamic" {
                     let _: bool = route_sig.set_if_changed(ROUTE_DYNAMIC.to_string());
                 } else if ui_event.get_action().as_str() == "wasm_interact" {
+                    let target_slot: String = if ui_event.get_source_id().trim().is_empty() {
+                        SLOT_WASM_WIDGET.to_string()
+                    } else {
+                        ui_event.get_source_id().clone()
+                    };
                     let scope: WasmDynamicScope = WasmDynamicScope::Partial {
-                        slot_id: SLOT_WASM_WIDGET.to_string(),
+                        slot_id: target_slot,
                     };
                     match mgr_act.dispatch_wasm_event(&scope, 1) {
                         Ok(next_st) => {

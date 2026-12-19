@@ -926,3 +926,98 @@ fn showcase_updater_hides_downloads_when_up_to_date_and_reuses_ready_installer()
     );
     assert!(!no_asset_texts.iter().any(|t: &String| t == &inst_label));
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn showcase_wasm_hot_update_restores_persisted_module_and_routes_slot_interact() {
+    ReactiveRuntime::reset();
+    let state: ShowcaseState = ShowcaseState::new_with_hub(DynamicUpdateHub::default(), false);
+    let hot_wasm: Vec<u8> = WasmSandboxConfig::build_partial_widget_wasm(
+        "Showcase Hot Update v0.99.1",
+        99_001,
+        0x2563EB,
+    );
+    let hot_scope: WasmDynamicScope = WasmDynamicScope::Partial {
+        slot_id: RELEASE_HOT_UPDATE_SLOT.to_string(),
+    };
+    let widget_scope: WasmDynamicScope = WasmDynamicScope::Partial {
+        slot_id: SLOT_WASM_WIDGET.to_string(),
+    };
+    let hot_ver: u64 = state
+        .get_wasm_manager()
+        .mount_verified_bytes(
+            hot_scope,
+            99_001,
+            hot_wasm.clone(),
+            "showcase-0.99.1-dynamic.wasm",
+        )
+        .expect("hot update slot should mount verified wasm bytes");
+    assert_eq!(hot_ver, 99_001);
+    let widget_wasm: Vec<u8> =
+        WasmSandboxConfig::build_partial_widget_wasm("Playground Widget v2", 2, 0x16A34A);
+    let widget_ver: u64 = state
+        .get_wasm_manager()
+        .mount_verified_bytes(widget_scope, 2, widget_wasm, "playground.wasm")
+        .expect("playground slot should mount verified wasm bytes");
+    assert_eq!(widget_ver, 2);
+    state
+        .get_dynamic_hub()
+        .dispatch_action(DynamicActionEvent::new(
+            RELEASE_HOT_UPDATE_SLOT.to_string(),
+            "wasm_interact".to_string(),
+            "wasm-partial-v99001".to_string(),
+        ));
+    let hot_status: String = ReactiveRuntime::untracked(|| state.get_wasm_fault_status().get());
+    assert!(
+        hot_status.contains("next_state=1"),
+        "expected hot-update slot wasm_interact to advance state to 1, got: {hot_status}"
+    );
+    state
+        .get_dynamic_hub()
+        .dispatch_action(DynamicActionEvent::new(
+            SLOT_WASM_WIDGET.to_string(),
+            "wasm_interact".to_string(),
+            "wasm-partial-v2".to_string(),
+        ));
+    let widget_status: String = ReactiveRuntime::untracked(|| state.get_wasm_fault_status().get());
+    assert!(
+        widget_status.contains("next_state=1"),
+        "expected playground slot wasm_interact to advance its own state to 1, got: {widget_status}"
+    );
+    let temp_dir: PathBuf = env::temp_dir().join("euv-showcase-persist-restore-test");
+    drop(fs::remove_dir_all(&temp_dir));
+    let staged_dir: PathBuf = temp_dir.join("0.99.1").join("wasm");
+    fs::create_dir_all(&staged_dir).unwrap();
+    let staged_file: PathBuf = staged_dir.join("app.wasm");
+    fs::write(&staged_file, &hot_wasm).unwrap();
+    let sha: String = DynamicCrypto::sha256_hex(&hot_wasm);
+    let manifest_json: String = format!(
+        "{{\n  \"version\": \"0.99.1\",\n  \"ver_u64\": 99001,\n  \"asset_name\": \"euv-0.99.1-dynamic.wasm\",\n  \"wasm_path\": \"{}\",\n  \"sha256\": \"{sha}\",\n  \"sha256_verified\": true\n}}",
+        staged_file.to_string_lossy().replace('\\', "\\\\")
+    );
+    fs::write(temp_dir.join("active_wasm.json"), manifest_json).unwrap();
+    let cold_state: ShowcaseState = ShowcaseState::new_with_hub(DynamicUpdateHub::default(), false);
+    let restored: ReleaseUpdateSnapshot = {
+        let mut ctrl: RefMut<'_, ReleaseUpdateController> =
+            cold_state.get_release_updater().borrow_mut();
+        ctrl.set_download_dir(temp_dir.clone());
+        ctrl.restore_persisted_wasm(Some(cold_state.get_wasm_manager()), RELEASE_HOT_UPDATE_SLOT)
+            .expect("showcase cold start should restore persisted dynamic wasm")
+    };
+    assert_eq!(restored.get_phase(), ReleaseUpdatePhase::AppliedWasm);
+    assert_eq!(restored.get_wasm_version(), 99_001);
+    cold_state
+        .get_dynamic_hub()
+        .dispatch_action(DynamicActionEvent::new(
+            RELEASE_HOT_UPDATE_SLOT.to_string(),
+            "wasm_interact".to_string(),
+            "wasm-partial-v99001".to_string(),
+        ));
+    let cold_status: String =
+        ReactiveRuntime::untracked(|| cold_state.get_wasm_fault_status().get());
+    assert!(
+        cold_status.contains("next_state=1"),
+        "expected restored cold-start slot to respond to wasm_interact, got: {cold_status}"
+    );
+    drop(fs::remove_dir_all(&temp_dir));
+}

@@ -699,16 +699,18 @@ impl ReleaseUpdateController {
                     ReleaseUpdateKind::WasmDynamic => match extract_wasm_from_payload(&raw_bytes) {
                         Ok(wasm_bytes) => {
                             let stage_dir: PathBuf = base_dir.join(RELEASE_WASM_STAGE_DIR);
-                            let _: io::Result<()> = fs::create_dir_all(&stage_dir);
-                            let staged_file: PathBuf =
-                                stage_dir.join(format!("app{RELEASE_WASM_EXT}"));
-                            let _: io::Result<()> = fs::write(&staged_file, &wasm_bytes);
-                            ReleaseUpdateEvent::WasmReady {
-                                version,
-                                asset_name,
-                                local_path: staged_file.to_string_lossy().into_owned(),
-                                wasm_bytes,
-                                sha256_verified: verified,
+                            let staged_file: PathBuf = stage_dir.join(RELEASE_WASM_STAGED_FILENAME);
+                            match write_atomic_bytes(&staged_file, &wasm_bytes) {
+                                Ok(()) => ReleaseUpdateEvent::WasmReady {
+                                    version,
+                                    asset_name,
+                                    local_path: staged_file.to_string_lossy().into_owned(),
+                                    wasm_bytes,
+                                    sha256_verified: verified,
+                                },
+                                Err(err) => ReleaseUpdateEvent::Failed(format!(
+                                    "{UPDATER_ERR_WASM_STAGE_FAILED}: {err}"
+                                )),
                             }
                         }
                         Err(err) => ReleaseUpdateEvent::Failed(err),
@@ -801,8 +803,92 @@ impl ReleaseUpdateController {
         true
     }
 
+    /// Restores and live-mounts a previously persisted dynamic `.wasm` hot update on startup when newer than the running binary.
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<&WasmDynamicManager>` - Dynamic WASM manager receiving the verified module.
+    /// - `&str` - Target dynamic slot identifier (defaults to `RELEASE_HOT_UPDATE_SLOT`).
+    ///
+    /// # Returns
+    ///
+    /// - `Option<ReleaseUpdateSnapshot>` - Updated `AppliedWasm` snapshot when restored, or `None` when no newer verified update is persisted.
+    pub fn restore_persisted_wasm(
+        &mut self,
+        wasm_mgr: Option<&WasmDynamicManager>,
+        slot_id: &str,
+    ) -> Option<ReleaseUpdateSnapshot> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _: (Option<&WasmDynamicManager>, &str) = (wasm_mgr, slot_id);
+            None
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let (download_dir, current_ver): (PathBuf, String) = {
+                let Self {
+                    download_dir,
+                    current_version,
+                    ..
+                } = self;
+                (download_dir.clone(), current_version.clone())
+            };
+            let record: PersistedWasmRecord = load_active_wasm_manifest(&download_dir)?;
+            if !is_semver_newer(&current_ver, record.get_version()) {
+                remove_active_wasm_manifest(&download_dir);
+                return None;
+            }
+            let wasm_bytes: Vec<u8> = match fs::read(record.get_wasm_path()) {
+                Ok(bytes) => bytes,
+                Err(_) => {
+                    remove_active_wasm_manifest(&download_dir);
+                    return None;
+                }
+            };
+            let actual_sha: String = DynamicCrypto::sha256_hex(&wasm_bytes);
+            if actual_sha != *record.get_sha256() {
+                remove_active_wasm_manifest(&download_dir);
+                return None;
+            }
+            let byte_label: String = format_byte_size(wasm_bytes.len() as u64);
+            let detail: String = match apply_wasm_bytes(
+                wasm_mgr,
+                slot_id,
+                record.get_wasm_path(),
+                &wasm_bytes,
+                record.get_version(),
+                record.get_ver_u64(),
+                &byte_label,
+            ) {
+                Ok(msg) => msg,
+                Err(_) => {
+                    remove_active_wasm_manifest(&download_dir);
+                    return None;
+                }
+            };
+            {
+                let Self { snapshot, .. } = self;
+                snapshot.set_phase(ReleaseUpdatePhase::AppliedWasm);
+                snapshot.set_latest_version(record.get_version().clone());
+                snapshot.set_active_kind(Some(ReleaseUpdateKind::WasmDynamic));
+                snapshot.set_asset_name(record.get_asset_name().clone());
+                snapshot.set_local_path(record.get_wasm_path().clone());
+                snapshot.set_sha256_verified(record.get_sha256_verified());
+                snapshot.set_wasm_version(record.get_ver_u64());
+                snapshot.set_detail(detail);
+                snapshot.set_error(String::new());
+            }
+            Some(self.snapshot())
+        }
+    }
+
     /// Clears any recorded applied dynamic WASM patch version after restoring the built-in slot.
     pub fn clear_wasm_update(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let Self { download_dir, .. } = self;
+            remove_active_wasm_manifest(download_dir);
+        }
         let Self { snapshot, .. } = self;
         snapshot.set_wasm_version(0);
         if matches!(
@@ -1064,7 +1150,7 @@ impl ReleaseUpdateController {
             } => {
                 let ver_u64: u64 = semver_to_u64(&version);
                 let byte_label: String = format_byte_size(wasm_bytes.len() as u64);
-                let detail: String = apply_wasm_bytes(
+                match apply_wasm_bytes(
                     wasm_mgr,
                     slot_id,
                     &local_path,
@@ -1072,19 +1158,56 @@ impl ReleaseUpdateController {
                     &version,
                     ver_u64,
                     &byte_label,
-                );
-                {
-                    let Self { snapshot, .. } = self;
-                    snapshot.set_phase(ReleaseUpdatePhase::AppliedWasm);
-                    snapshot.set_latest_version(version.clone());
-                    snapshot.set_asset_name(asset_name);
-                    snapshot.set_local_path(local_path);
-                    snapshot.set_sha256_verified(sha256_verified);
-                    snapshot.set_wasm_version(ver_u64);
-                    snapshot.set_detail(detail.clone());
-                    snapshot.set_error(String::new());
+                ) {
+                    Ok(detail) => {
+                        #[cfg(not(target_arch = "wasm32"))]
+                        {
+                            let Self { download_dir, .. } = self;
+                            let record: PersistedWasmRecord = PersistedWasmRecord::new(
+                                version.clone(),
+                                ver_u64,
+                                asset_name.clone(),
+                                local_path.clone(),
+                                DynamicCrypto::sha256_hex(&wasm_bytes),
+                                sha256_verified,
+                            );
+                            let _: io::Result<()> =
+                                save_active_wasm_manifest(download_dir, &record);
+                        }
+                        {
+                            let Self { snapshot, .. } = self;
+                            snapshot.set_phase(ReleaseUpdatePhase::AppliedWasm);
+                            snapshot.set_latest_version(version);
+                            snapshot.set_asset_name(asset_name);
+                            snapshot.set_local_path(local_path);
+                            snapshot.set_sha256_verified(sha256_verified);
+                            snapshot.set_wasm_version(ver_u64);
+                            snapshot.set_detail(detail.clone());
+                            snapshot.set_error(String::new());
+                        }
+                        self.emit_notification(
+                            UPDATER_NOTIF_TITLE_READY,
+                            &detail,
+                            Some(100),
+                            false,
+                            true,
+                        );
+                    }
+                    Err(message) => {
+                        {
+                            let Self { snapshot, .. } = self;
+                            snapshot.set_phase(ReleaseUpdatePhase::Failed);
+                            snapshot.set_error(message.clone());
+                        }
+                        self.emit_notification(
+                            UPDATER_NOTIF_TITLE_FAILED,
+                            &message,
+                            None,
+                            false,
+                            true,
+                        );
+                    }
                 }
-                self.emit_notification(UPDATER_NOTIF_TITLE_READY, &detail, Some(100), false, true);
             }
             #[cfg(not(target_arch = "wasm32"))]
             ReleaseUpdateEvent::Cancelled => {

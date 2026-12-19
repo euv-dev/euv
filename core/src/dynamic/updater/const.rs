@@ -30,7 +30,7 @@ pub(crate) const RELEASE_PART_EXT: &str = ".part";
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub(crate) const RELEASE_HDR_EXT: &str = ".headers";
 
-/// Subdirectory under the OS temp folder used for default downloaded release packages.
+/// Subdirectory under the persistent app data folder (or temp fallback) storing downloaded release packages.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const RELEASE_UPDATES_DIR_NAME: &str = "euv-updates";
 
@@ -38,9 +38,41 @@ pub(crate) const RELEASE_UPDATES_DIR_NAME: &str = "euv-updates";
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const RELEASE_SHA256_EXT: &str = ".sha256";
 
+/// Manifest filename recording the active persisted dynamic `.wasm` hot-update under `download_dir`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const RELEASE_ACTIVE_WASM_MANIFEST: &str = "active_wasm.json";
+
+/// Temporary file suffix used during atomic write-and-rename staging operations.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const RELEASE_TMP_EXT: &str = ".tmp";
+
+/// Staged dynamic `.wasm` filename written inside `RELEASE_WASM_STAGE_DIR`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const RELEASE_WASM_STAGED_FILENAME: &str = "app.wasm";
+
 /// Environment variable overriding the default root directory storing cached release packages.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const ENV_EUV_UPDATES_DIR: &str = "EUV_UPDATES_DIR";
+
+/// XDG base data directory environment variable respected on native targets.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ENV_XDG_DATA_HOME: &str = "XDG_DATA_HOME";
+
+/// POSIX user home directory environment variable used to build persistent app data paths.
+#[cfg(all(not(target_arch = "wasm32"), not(windows)))]
+pub(crate) const ENV_HOME: &str = "HOME";
+
+/// Windows local application data environment variable used for persistent update storage.
+#[cfg(windows)]
+pub(crate) const ENV_LOCALAPPDATA: &str = "LOCALAPPDATA";
+
+/// macOS persistent application support directory relative to `$HOME`.
+#[cfg(target_os = "macos")]
+pub(crate) const MACOS_APP_SUPPORT_REL: &str = "Library/Application Support";
+
+/// Unix persistent local data directory relative to `$HOME`.
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "macos"), not(windows)))]
+pub(crate) const LINUX_LOCAL_SHARE_REL: &str = ".local/share";
 
 /// Fallback sanitized path segment when a repo slug or asset name is empty.
 pub(crate) const RELEASE_FALLBACK_SEGMENT: &str = "release";
@@ -217,6 +249,22 @@ pub(crate) const UPDATER_ERR_NO_WASM_IN_TAR: &str = "release archive contains no
 /// Error message returned when a release URL is neither `http://` nor `https://`.
 pub(crate) const UPDATER_ERR_INVALID_URL: &str = "invalid release URL scheme";
 
+/// Error message returned when no `WasmDynamicManager` is bound to mount a downloaded `.wasm` update.
+pub(crate) const UPDATER_ERR_NO_WASM_MANAGER: &str =
+    "dynamic WASM manager unavailable; unable to hot-apply .wasm update";
+
+/// Error message returned when a downloaded `.wasm` binary does not export the `euv_render` dynamic ABI.
+pub(crate) const UPDATER_ERR_INVALID_DYNAMIC_WASM: &str =
+    "downloaded .wasm does not export euv_render dynamic ABI";
+
+/// Error message returned when mounting a verified `.wasm` update into `WasmDynamicManager` fails.
+pub(crate) const UPDATER_ERR_WASM_APPLY_FAILED: &str = "failed to apply dynamic .wasm update";
+
+/// Error message returned when staging a verified `.wasm` binary onto local disk fails.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const UPDATER_ERR_WASM_STAGE_FAILED: &str =
+    "failed to stage verified .wasm update to disk";
+
 /// `curl` executable name used for streaming HTTPS transfers on desktop hosts.
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub(crate) const UPDATER_CMD_CURL: &str = "curl";
@@ -271,8 +319,3 @@ pub(crate) const UPDATER_NOTIF_BODY_INSTALLING: &str = "Launching installer...";
 /// `Promise.then` method name invoked when attaching one-shot fetch callbacks on Web.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const UPDATER_JS_METHOD_THEN: &str = "then";
-
-/// Prefix applied to Web notification bodies when checking or downloading releases.
-#[cfg(target_arch = "wasm32")]
-pub(crate) const UPDATER_WEB_RELOAD_DETAIL: &str =
-    "Verified .wasm update in browser; reload the page to activate the latest bundle.";

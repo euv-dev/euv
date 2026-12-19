@@ -145,14 +145,18 @@ pub(crate) fn mount_game_fullscreen_portal(
         .fullscreen_sig(open)
         .mount();
     let corner_cluster_style = move || -> Style {
+        let vp: Size = vp_sig.get();
         let (top_inset, right_inset): (f32, f32) =
-            EuvFullscreenButton::resolve_corner_insets(vp_sig.get(), safe_sig.get());
+            EuvFullscreenButton::resolve_corner_insets(vp, safe_sig.get());
+        let max_w: f32 = (vp.get_width() - right_inset * 2.0).max(0.0);
         style! {
             Layout::Position(Position::Absolute)
             Space::Inset(Inset::new(Some(top_inset), Some(right_inset), None, None))
+            Width::Max(Length::Number(max_w))
             Flex::Direction(FlexDirection::Row)
             Flex::AlignItems(AlignItems::Center)
             Space::Gap(Length::Number(SPACE_XS))
+            Layout::Overflow(Overflow::Hidden)
             Layout::ZIndex(ZIndex::Layer(2))
         }
     };
@@ -332,11 +336,13 @@ pub(crate) fn mount_game_audio_toggle_button(
         style! {
             Flex::Direction(FlexDirection::Row)
             Width::Size(width_len)
+            Width::Min(Length::Number(0.0))
             Height::Size(Length::Number(geo.get_control_sm()))
-            Flex::Shrink(FlexFactor::None)
+            Flex::Shrink(FlexFactor::One)
             Flex::AlignItems(AlignItems::Center)
             Flex::JustifyContent(JustifyContent::Center)
             Space::Padding(Edges::symmetric(0.0, SPACE_SM))
+            Layout::Overflow(Overflow::Hidden)
             Paint::Background(surf.get_bg())
             Paint::Border(Border::new(geo.get_border_width(), surf.get_border()))
             Paint::Radius(Length::Number(geo.get_radius_md()))
@@ -353,8 +359,12 @@ pub(crate) fn mount_game_audio_toggle_button(
             mute_pressed.get(),
         );
         style! {
+            Flex::Shrink(FlexFactor::One)
+            Width::Min(Length::Number(0.0))
+            Layout::Overflow(Overflow::Hidden)
             Text::Size(Length::Number(12.0))
             Text::Weight(FontWeight::SemiBold)
+            Text::Overflow(TextOverflow::Ellipsis)
             Text::Color(surf.get_fg())
         }
     };
@@ -802,11 +812,13 @@ fn mount_game_quick_action_buttons(
                 style! {
                     Flex::Direction(FlexDirection::Row)
                     Width::Size(Length::Percent(100.0))
+                    Width::Min(Length::Number(0.0))
                     Height::Size(Length::Number(geometry.get_control_sm()))
-                    Flex::Shrink(FlexFactor::None)
+                    Flex::Shrink(FlexFactor::One)
                     Flex::AlignItems(AlignItems::Center)
                     Flex::JustifyContent(JustifyContent::Center)
                     Space::Padding(Edges::symmetric(0.0, SPACE_SM))
+                    Layout::Overflow(Overflow::Hidden)
                     Paint::Background(surface.get_bg())
                     Paint::Border(Border::new(geometry.get_border_width(), surface.get_border()))
                     Paint::Radius(Length::Number(geometry.get_radius_md()))
@@ -825,8 +837,12 @@ fn mount_game_quick_action_buttons(
                     pressed,
                 );
                 style! {
+                    Flex::Shrink(FlexFactor::One)
+                    Width::Min(Length::Number(0.0))
+                    Layout::Overflow(Overflow::Hidden)
                     Text::Size(Length::Number(12.0))
                     Text::Weight(FontWeight::SemiBold)
+                    Text::Overflow(TextOverflow::Ellipsis)
                     Text::Color(surface.get_fg())
                 }
             };
