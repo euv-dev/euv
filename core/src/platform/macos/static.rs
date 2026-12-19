@@ -29,6 +29,7 @@ pub(crate) static MACOS_IME_VIEW_CLASS: OnceLock<usize> = OnceLock::new();
 pub(crate) static MACOS_IME_STATE: RwLock<MacOsImeState> = RwLock::const_new(MacOsImeState {
     active: false,
     active_window_ptr: 0,
+    active_view_ptr: 0,
     cursor_rect: Rect {
         x: 0.0,
         y: 0.0,
@@ -36,6 +37,10 @@ pub(crate) static MACOS_IME_STATE: RwLock<MacOsImeState> = RwLock::const_new(Mac
         height: 18.0,
     },
     marked_text: String::new(),
+    context_text: String::new(),
+    selected_utf16_loc: 0,
+    selected_utf16_len: 0,
+    pending_delete_before: 0,
     pending_events: Vec::new(),
     consumed_keydown: false,
 });

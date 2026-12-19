@@ -26,6 +26,8 @@ pub(crate) fn is_wide_unicode(ch: char) -> bool {
         || (0x2900..=0x2BFF).contains(&cp)
         || (CJK_RADICALS_START..=CJK_RADICALS_END).contains(&cp)
         || (0x1F000..=0x1FAFF).contains(&cp)
+        || (0x20000..=0x2FFFD).contains(&cp)
+        || (0x30000..=0x3FFFD).contains(&cp)
     {
         return true;
     }
@@ -59,21 +61,7 @@ pub(crate) fn is_wide_unicode(ch: char) -> bool {
 #[inline(always)]
 #[must_use]
 pub(crate) fn is_emoji_unicode(ch: char) -> bool {
-    let cp: u32 = ch as u32;
-    cp == 0x203C
-        || cp == 0x2049
-        || cp == 0x2122
-        || cp == 0x2139
-        || (0x2194..=0x2199).contains(&cp)
-        || cp == 0x21A9
-        || cp == 0x21AA
-        || (0x2300..=0x27BF).contains(&cp)
-        || (0x2900..=0x2BFF).contains(&cp)
-        || cp == 0x3030
-        || cp == 0x303D
-        || cp == 0x3297
-        || cp == 0x3299
-        || (0x1F000..=0x1FAFF).contains(&cp)
+    grapheme_category(ch) == GRAPHEME_CAT_EXTENDED_PICTOGRAPHIC
 }
 
 /// Formats the canonical CSS `font` shorthand declaration for a quantized `GlyphKey`.
@@ -332,11 +320,11 @@ pub(crate) fn rasterize_cluster_deterministic(
 /// - `RasterizedGlyph` - Bit-identical cross-platform coverage bitmap for `key`.
 #[must_use]
 pub(crate) fn rasterize_unicode_deterministic(key: GlyphKey) -> RasterizedGlyph {
-    if is_zero_width_or_combining(key.get_codepoint()) {
+    if is_zero_width_or_combining(key.get_codepoint()) && !is_emoji_modifier(key.get_codepoint()) {
         return RasterizedGlyph::new(0, 0, 0, Vec::new());
     }
     let size_px: f32 = (key.get_size_tenths() as f32) * 0.1;
-    if is_emoji_unicode(key.get_codepoint()) {
+    if is_default_color_emoji_scalar(key.get_codepoint()) {
         let mut utf8_buf: [u8; 4] = [0; 4];
         let text_slice: &str = key.get_codepoint().encode_utf8(&mut utf8_buf);
         return rasterize_emoji_deterministic(text_slice, size_px);
@@ -344,7 +332,7 @@ pub(crate) fn rasterize_unicode_deterministic(key: GlyphKey) -> RasterizedGlyph 
     let out_h: u32 = (size_px * 0.88).round().max(8.0) as u32;
     let wide: bool = is_wide_unicode(key.get_codepoint());
     let target_adv: f32 = if wide {
-        let wide_ratio: f32 = if is_emoji_unicode(key.get_codepoint()) {
+        let wide_ratio: f32 = if is_default_color_emoji_scalar(key.get_codepoint()) {
             WIDE_EMOJI_ADVANCE_RATIO
         } else {
             WIDE_CJK_ADVANCE_RATIO
@@ -638,7 +626,7 @@ pub(crate) fn rasterize_native_cluster(
     }
 }
 
-/// Returns `true` when `ch` is a Unicode emoji pictograph with default color emoji presentation (`U+1F300..=U+1FAFF`).
+/// Returns `true` when `ch` has Unicode 18.0.0 `Emoji_Presentation=Yes`.
 ///
 /// # Arguments
 ///
@@ -646,12 +634,28 @@ pub(crate) fn rasterize_native_cluster(
 ///
 /// # Returns
 ///
-/// - `bool` - `true` when the scalar must render as color RGBA8 rather than a monochrome outline fallback.
-#[inline(always)]
+/// - `bool` - `true` when the scalar defaults to color emoji RGBA8 presentation.
+#[inline]
 #[must_use]
 pub(crate) fn is_default_color_emoji_scalar(ch: char) -> bool {
     let cp: u32 = ch as u32;
-    (0x1F300..=0x1FAFF).contains(&cp)
+    if cp < 0x231A {
+        return false;
+    }
+    let mut lo: usize = 0;
+    let mut hi: usize = EMOJI_PRESENTATION_RANGES.len();
+    while lo < hi {
+        let mid: usize = lo + ((hi - lo) >> 1);
+        let (start, end): (u32, u32) = EMOJI_PRESENTATION_RANGES[mid];
+        if cp < start {
+            hi = mid;
+        } else if cp > end {
+            lo = mid + 1;
+        } else {
+            return true;
+        }
+    }
+    false
 }
 
 /// Validates whether a native OS rasterizer bitmap satisfies color-emoji presentation requirements for `key`.
@@ -692,7 +696,7 @@ pub(crate) fn should_accept_native_glyph_bitmap(
 /// - `Option<RasterizedGlyph>` - Anti-aliased native OS glyph bitmap when available.
 #[must_use]
 pub(crate) fn rasterize_native_glyph(key: GlyphKey) -> Option<RasterizedGlyph> {
-    if is_zero_width_or_combining(key.codepoint) {
+    if is_zero_width_or_combining(key.codepoint) && !is_emoji_modifier(key.codepoint) {
         return Some(RasterizedGlyph::new(0, 0, 0, Vec::new()));
     }
     let raw_opt: Option<RasterizedGlyph> = {
@@ -758,7 +762,7 @@ pub(crate) fn rasterize_native_glyph_into(
     key: GlyphKey,
     dst: &mut Vec<u8>,
 ) -> Option<(u32, u32, u32)> {
-    if is_zero_width_or_combining(key.codepoint) {
+    if is_zero_width_or_combining(key.codepoint) && !is_emoji_modifier(key.codepoint) {
         dst.clear();
         return Some((0, 0, 0));
     }
@@ -888,7 +892,7 @@ pub(crate) fn rasterize_native_glyph_batch(keys: &[GlyphKey]) -> Vec<Option<Rast
         }
     };
     for (idx, &key) in keys.iter().enumerate() {
-        if is_zero_width_or_combining(key.codepoint) {
+        if is_zero_width_or_combining(key.codepoint) && !is_emoji_modifier(key.codepoint) {
             if idx < results.len() {
                 results[idx] = Some(RasterizedGlyph::new(0, 0, 0, Vec::new()));
             }
@@ -1113,6 +1117,17 @@ unsafe extern "C" {
         descent: *mut f64,
         leading: *mut f64,
     ) -> f64;
+    /// Queries tight ink image bounds for a shaped `CTLineRef` relative to `context`'s current text position.
+    ///
+    /// # Arguments
+    ///
+    /// - `*const c_void` - Target `CTLineRef`.
+    /// - `*mut c_void` - Non-null target `CGContextRef`.
+    ///
+    /// # Returns
+    ///
+    /// - `CtRect` - Ink bounding rectangle (or `CGRectNull` when empty).
+    fn CTLineGetImageBounds(line: *const c_void, context: *mut c_void) -> CtRect;
     /// Draws a shaped `CTLineRef` (including full-color `sbix` emoji runs) into a CoreGraphics context at its current text position.
     ///
     /// # Arguments
@@ -1122,6 +1137,8 @@ unsafe extern "C" {
     fn CTLineDraw(line: *const c_void, context: *mut c_void);
     /// Attribute key binding a `CTFontRef` inside a `CFAttributedString` attribute dictionary.
     static kCTFontAttributeName: *const c_void;
+    /// Attribute key directing CoreText to paint monochrome glyphs using the destination `CGContext` fill color.
+    static kCTForegroundColorFromContextAttributeName: *const c_void;
 }
 
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
@@ -1181,12 +1198,25 @@ unsafe extern "C" {
         string: *const c_void,
         attributes: *const c_void,
     ) -> *mut c_void;
+    /// Tests whether two non-null CoreFoundation objects are equal.
+    ///
+    /// # Arguments
+    ///
+    /// - `*const c_void` - First non-null `CFTypeRef`.
+    /// - `*const c_void` - Second non-null `CFTypeRef`.
+    ///
+    /// # Returns
+    ///
+    /// - `u8` - Non-zero when equal.
+    fn CFEqual(cf1: *const c_void, cf2: *const c_void) -> u8;
     /// Decrements the reference count of a CoreFoundation object.
     ///
     /// # Arguments
     ///
     /// - `*const c_void` - CoreFoundation handle to release.
     fn CFRelease(cf: *const c_void);
+    /// Singleton CoreFoundation boolean true value (`kCFBooleanTrue`).
+    static kCFBooleanTrue: *const c_void;
     /// Standard CoreFoundation dictionary key callbacks for CFType keys.
     static kCFTypeDictionaryKeyCallBacks: c_void;
     /// Standard CoreFoundation dictionary value callbacks for CFType values.
@@ -1375,6 +1405,10 @@ fn release_coretext_entry(entry: &mut CoreTextFontCacheEntry) {
                 CFRelease(*framebuffer);
                 *framebuffer = null_mut();
             }
+        }
+        if !entry.color_font.is_null() {
+            CFRelease(entry.color_font);
+            entry.color_font = null_mut();
         }
         if !entry.font.is_null() {
             CFRelease(entry.font);
@@ -1699,6 +1733,7 @@ fn lookup_or_create_coretext_entry(cache: &mut CoreTextFontCache, key: GlyphKey)
             style_sig,
             referenced: true,
             font: base_font,
+            color_font: null_mut(),
             ascent: base_ascent,
             descent: base_descent,
             fallback_fonts: [null_mut(); CORETEXT_FALLBACK_SLOTS],
@@ -1726,6 +1761,46 @@ fn lookup_or_create_coretext_entry(cache: &mut CoreTextFontCache, key: GlyphKey)
     }
 }
 
+/// Returns an unscaled true-`size_px` CoreText `CTFontRef` for `entry_idx` so color emoji select native `sbix` strikes instead of upscaling the 14pt optical base font.
+///
+/// # Arguments
+///
+/// - `&mut CoreTextFontCache` - Borrowed thread-local CoreText cache.
+/// - `usize` - Cached entry slot index.
+/// - `GlyphKey` - Quantized glyph descriptor carrying physical size and style flags.
+///
+/// # Returns
+///
+/// - `*mut c_void` - Retained `CTFontRef` owned by `cache.slots[entry_idx]`.
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
+fn coretext_true_size_font(
+    cache: &mut CoreTextFontCache,
+    entry_idx: usize,
+    key: GlyphKey,
+) -> *mut c_void {
+    let size_px: f64 = ((key.get_size_tenths() as f64) * 0.1).max(6.0);
+    if key.get_monospace() || size_px <= CT_FONT_OPTICAL_BASE_PT {
+        return cache.slots[entry_idx].font;
+    }
+    let existing: *mut c_void = cache.slots[entry_idx].color_font;
+    if !existing.is_null() {
+        return existing;
+    }
+    let ui_font_kind: u32 = if key.get_bold() {
+        CT_FONT_UI_EMPHASIZED_SYSTEM
+    } else {
+        CT_FONT_UI_SYSTEM
+    };
+    // SAFETY: Retained handle is stored on `cache.slots[entry_idx].color_font` and released in `release_coretext_entry`.
+    let unscaled: *mut c_void =
+        unsafe { CTFontCreateUIFontForLanguage(ui_font_kind, size_px, null()) };
+    if !unscaled.is_null() {
+        cache.slots[entry_idx].color_font = unscaled;
+        return unscaled;
+    }
+    cache.slots[entry_idx].font
+}
+
 /// Resolves the active CoreText `CTFontRef` (primary or cached/cascaded fallback) and glyph index for `key`.
 ///
 /// # Arguments
@@ -1744,30 +1819,44 @@ fn resolve_coretext_active_font_and_glyph(
     let mut utf16_buf: [u16; 2] = [0; 2];
     let encoded: &[u16] = key.get_codepoint().encode_utf16(&mut utf16_buf);
     let count: isize = encoded.len() as isize;
+    let prefer_color: bool = is_default_color_emoji_scalar(key.get_codepoint());
     let entry_idx: usize = lookup_or_create_coretext_entry(cache, key)?;
     let (base_font, base_ascent, base_descent): (*mut c_void, f64, f64) = {
         let entry: &CoreTextFontCacheEntry = &cache.slots[entry_idx];
         (entry.font, entry.ascent, entry.descent)
     };
-    // SAFETY: `base_font` and cached fallback fonts are owned by this thread-local cache.
+    let lookup_base: *mut c_void = if prefer_color {
+        coretext_true_size_font(cache, entry_idx, key)
+    } else {
+        base_font
+    };
+    // SAFETY: `base_font`, `lookup_base`, and cached fallback fonts are owned by this thread-local cache.
     unsafe {
         let mut glyphs: [u16; 2] = [0; 2];
-        let found_primary: bool =
-            CTFontGetGlyphsForCharacters(base_font, encoded.as_ptr(), glyphs.as_mut_ptr(), count);
-        if found_primary && glyphs[0] != 0 {
-            return Some((base_font, glyphs[0], base_ascent, base_descent, false));
-        }
-        for framebuffer in cache.slots[entry_idx].fallback_fonts.into_iter() {
-            if !framebuffer.is_null()
-                && CTFontGetGlyphsForCharacters(
-                    framebuffer,
-                    encoded.as_ptr(),
-                    glyphs.as_mut_ptr(),
-                    count,
-                )
-                && glyphs[0] != 0
-            {
-                return Some((framebuffer, glyphs[0], base_ascent, base_descent, true));
+        if !prefer_color {
+            let found_primary: bool = CTFontGetGlyphsForCharacters(
+                base_font,
+                encoded.as_ptr(),
+                glyphs.as_mut_ptr(),
+                count,
+            );
+            if found_primary && glyphs[0] != 0 {
+                return Some((base_font, glyphs[0], base_ascent, base_descent, false));
+            }
+        } else {
+            for fb_font in cache.slots[entry_idx].fallback_fonts.into_iter() {
+                if !fb_font.is_null()
+                    && (CTFontGetSymbolicTraits(fb_font) & CT_FONT_TRAIT_COLOR_GLYPHS) != 0
+                    && CTFontGetGlyphsForCharacters(
+                        fb_font,
+                        encoded.as_ptr(),
+                        glyphs.as_mut_ptr(),
+                        count,
+                    )
+                    && glyphs[0] != 0
+                {
+                    return Some((fb_font, glyphs[0], base_ascent, base_descent, true));
+                }
             }
         }
         let cf_str: *mut c_void = CFStringCreateWithCharacters(null(), encoded.as_ptr(), count);
@@ -1778,9 +1867,46 @@ fn resolve_coretext_active_font_and_glyph(
             location: 0,
             length: count,
         };
-        let cascaded: *mut c_void = CTFontCreateForString(base_font, cf_str, range);
+        let mut cascaded: *mut c_void = CTFontCreateForString(lookup_base, cf_str, range);
         CFRelease(cf_str);
         if cascaded.is_null() {
+            return None;
+        }
+        if prefer_color && (CTFontGetSymbolicTraits(cascaded) & CT_FONT_TRAIT_COLOR_GLYPHS) == 0 {
+            let mut vs16_buf: [u16; 3] = [0; 3];
+            vs16_buf[..encoded.len()].copy_from_slice(encoded);
+            vs16_buf[encoded.len()] = 0xFE0F;
+            let vs16_len: isize = (encoded.len() + 1) as isize;
+            let vs16_str: *mut c_void =
+                CFStringCreateWithCharacters(null(), vs16_buf.as_ptr(), vs16_len);
+            if !vs16_str.is_null() {
+                let vs16_range: CtRange = CtRange {
+                    location: 0,
+                    length: vs16_len,
+                };
+                let vs16_font: *mut c_void =
+                    CTFontCreateForString(lookup_base, vs16_str, vs16_range);
+                CFRelease(vs16_str);
+                if !vs16_font.is_null() {
+                    if (CTFontGetSymbolicTraits(vs16_font) & CT_FONT_TRAIT_COLOR_GLYPHS) != 0
+                        && CTFontGetGlyphsForCharacters(
+                            vs16_font,
+                            encoded.as_ptr(),
+                            glyphs.as_mut_ptr(),
+                            count,
+                        )
+                        && glyphs[0] != 0
+                    {
+                        CFRelease(cascaded);
+                        cascaded = vs16_font;
+                    } else {
+                        CFRelease(vs16_font);
+                    }
+                }
+            }
+        }
+        if prefer_color && (CTFontGetSymbolicTraits(cascaded) & CT_FONT_TRAIT_COLOR_GLYPHS) == 0 {
+            CFRelease(cascaded);
             return None;
         }
         let found_fallback: bool =
@@ -1789,9 +1915,17 @@ fn resolve_coretext_active_font_and_glyph(
             CFRelease(cascaded);
             return None;
         }
-        record_fallback_font_load();
         let fb_slots: &mut [*mut c_void; CORETEXT_FALLBACK_SLOTS] =
             &mut cache.slots[entry_idx].fallback_fonts;
+        for &existing_fb in fb_slots.iter() {
+            if !existing_fb.is_null()
+                && (existing_fb == cascaded || CFEqual(existing_fb, cascaded) != 0)
+            {
+                CFRelease(cascaded);
+                return Some((existing_fb, glyphs[0], base_ascent, base_descent, true));
+            }
+        }
+        record_fallback_font_load();
         let mut stored: bool = false;
         for slot in fb_slots.iter_mut() {
             if slot.is_null() {
@@ -1822,7 +1956,7 @@ fn resolve_coretext_active_font_and_glyph(
 /// - `Option<f32>` - Exact horizontal advance in physical pixels matching `RasterizedGlyph::advance_px()`.
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
 fn measure_coretext_glyph_advance_px(key: GlyphKey) -> Option<f32> {
-    if is_zero_width_or_combining(key.get_codepoint()) {
+    if is_zero_width_or_combining(key.get_codepoint()) && !is_emoji_modifier(key.get_codepoint()) {
         return Some(0.0);
     }
     CORETEXT_FONT_CACHE
@@ -1875,11 +2009,16 @@ fn measure_coretext_cluster_advance_px(
         return Some(0.0);
     }
     let style_key: GlyphKey = GlyphKey::from_text_style('A', physical_size, style);
+    let expect_color: bool = is_emoji_presentation_cluster(cluster);
     CORETEXT_FONT_CACHE
         .try_with(|cell: &RefCell<CoreTextFontCache>| {
             let mut cache: RefMut<'_, CoreTextFontCache> = cell.try_borrow_mut().ok()?;
             let entry_idx: usize = lookup_or_create_coretext_entry(&mut cache, style_key)?;
-            let base_font: *mut c_void = cache.slots[entry_idx].font;
+            let base_font: *mut c_void = if expect_color {
+                coretext_true_size_font(&mut cache, entry_idx, style_key)
+            } else {
+                cache.slots[entry_idx].font
+            };
             // SAFETY: All temporary CoreFoundation and CoreText objects are explicitly released before returning.
             unsafe {
                 let cf_str: *mut c_void =
@@ -1949,7 +2088,7 @@ fn rasterize_coretext_entry_metrics_into(
     key: GlyphKey,
     dst: &mut Vec<u8>,
 ) -> Option<(u32, u32, u32, u32, i16)> {
-    if is_zero_width_or_combining(key.get_codepoint()) {
+    if is_zero_width_or_combining(key.get_codepoint()) && !is_emoji_modifier(key.get_codepoint()) {
         dst.clear();
         return Some((0, 0, 0, 0, 0));
     }
@@ -2186,6 +2325,11 @@ fn rasterize_coretext_cluster(
             let entry: &CoreTextFontCacheEntry = &cache.slots[entry_idx];
             (entry.font, entry.ascent, entry.descent)
         };
+        let cluster_font: *mut c_void = if expect_color {
+            coretext_true_size_font(&mut cache, entry_idx, style_key)
+        } else {
+            base_font
+        };
         // SAFETY: All created CoreFoundation and CoreText objects are explicitly released before returning.
         unsafe {
             let cf_str: *mut c_void =
@@ -2193,13 +2337,16 @@ fn rasterize_coretext_cluster(
             if cf_str.is_null() {
                 return None;
             }
-            let keys: [*const c_void; 1] = [kCTFontAttributeName];
-            let values: [*const c_void; 1] = [base_font as *const c_void];
+            let keys: [*const c_void; 2] = [
+                kCTFontAttributeName,
+                kCTForegroundColorFromContextAttributeName,
+            ];
+            let values: [*const c_void; 2] = [cluster_font as *const c_void, kCFBooleanTrue];
             let attrs: *mut c_void = CFDictionaryCreate(
                 null(),
                 keys.as_ptr(),
                 values.as_ptr(),
-                1,
+                2,
                 &raw const kCFTypeDictionaryKeyCallBacks,
                 &raw const kCFTypeDictionaryValueCallBacks,
             );
@@ -2227,14 +2374,46 @@ fn rasterize_coretext_cluster(
                 &mut line_descent,
                 &mut line_leading,
             );
-            let eff_ascent: f64 = base_ascent.max(line_ascent);
-            let eff_descent: f64 = base_descent.max(line_descent);
+            let identity: CtAffineTransform = CtAffineTransform {
+                a: 1.0,
+                b: 0.0,
+                c: 0.0,
+                d: 1.0,
+                tx: 0.0,
+                ty: 0.0,
+            };
+            let Some(probe_ctx) = ensure_coretext_rgba_scratch_context(&mut cache, 8, 8) else {
+                CFRelease(line);
+                return None;
+            };
+            CGContextSetTextMatrix(probe_ctx, identity);
+            CGContextSetTextPosition(probe_ctx, 0.0, 0.0);
+            let ink: CtRect = CTLineGetImageBounds(line, probe_ctx);
+            let mut eff_ascent: f64 = base_ascent.max(line_ascent);
+            let mut eff_descent: f64 = base_descent.max(line_descent);
+            if ink.origin.y.is_finite() && ink.size.height.is_finite() && ink.size.height > 0.0 {
+                eff_descent = eff_descent.max(-ink.origin.y);
+                eff_ascent = eff_ascent.max(ink.origin.y + ink.size.height);
+            }
+            let bearing_x: i16 = if ink.origin.x.is_finite() && ink.origin.x < 0.0 {
+                (ink.origin.x.floor() as i32).clamp(i16::MIN as i32, 0) as i16
+            } else {
+                0
+            };
+            let draw_x: f64 = 1.0 - (bearing_x as f64);
+            let ink_right: f64 = if ink.origin.x.is_finite() && ink.size.width.is_finite() {
+                (draw_x + ink.origin.x + ink.size.width).ceil() + 1.0
+            } else {
+                0.0
+            };
             let advance: u32 = adv_f64.round().max(1.0) as u32;
             let advance_q4: u32 = (adv_f64.max(0.0) * (GLYPH_ADVANCE_Q4_SCALE as f64))
                 .round()
                 .max(1.0) as u32;
-            let out_h: u32 = (eff_ascent + eff_descent).ceil().max(8.0) as u32 + 2;
-            let out_w: u32 = (adv_f64.ceil() + 4.0).max(4.0) as u32;
+            let out_h: u32 = ((eff_ascent + eff_descent).ceil().clamp(8.0, 4094.0) as u32) + 2;
+            let out_w: u32 = (draw_x + adv_f64.ceil() + 2.0)
+                .max(ink_right)
+                .clamp(4.0, 4096.0) as u32;
             let out_w_usize: usize = out_w as usize;
             let out_h_usize: usize = out_h as usize;
             let Some(rgba_ctx) =
@@ -2255,41 +2434,32 @@ fn rasterize_coretext_cluster(
                     height: out_h_usize as f64,
                 },
             };
-            let identity: CtAffineTransform = CtAffineTransform {
-                a: 1.0,
-                b: 0.0,
-                c: 0.0,
-                d: 1.0,
-                tx: 0.0,
-                ty: 0.0,
-            };
             CGContextSaveGState(rgba_ctx);
             CGContextClipToRect(rgba_ctx, clip_rect);
             CGContextSetTextMatrix(rgba_ctx, identity);
             CGContextSetRGBFillColor(rgba_ctx, 1.0, 1.0, 1.0, 1.0);
             CGContextSetTextPosition(
                 rgba_ctx,
-                1.0,
+                draw_x,
                 ((rgba_h - out_h_usize) as f64) + eff_descent.ceil() + 1.0,
             );
             CTLineDraw(line, rgba_ctx);
             CGContextRestoreGState(rgba_ctx);
             CFRelease(line);
             let row_bytes: usize = out_w_usize * 4;
-            let mut is_chromatic: bool = expect_color;
-            if !is_chromatic {
-                for row in 0..out_h_usize {
-                    let src_off: usize = row * rgba_w * 4;
-                    let row_slice: &[u8] = &cache.rgba_scratch_buf[src_off..src_off + row_bytes];
-                    for px in row_slice.as_chunks::<4>().0.iter() {
-                        if px[3] > 8 && (px[0] != px[1] || px[1] != px[2]) {
-                            is_chromatic = true;
-                            break;
-                        }
-                    }
-                    if is_chromatic {
+            let mut is_chromatic: bool = false;
+            for row in 0..out_h_usize {
+                let src_off: usize = row * rgba_w * 4;
+                let row_slice: &[u8] = &cache.rgba_scratch_buf[src_off..src_off + row_bytes];
+                for px in row_slice.as_chunks::<4>().0.iter() {
+                    if px[3] > 8 && (px[0] != px[1] || px[1] != px[2] || px[3].abs_diff(px[0]) > 12)
+                    {
+                        is_chromatic = true;
                         break;
                     }
+                }
+                if is_chromatic {
+                    break;
                 }
             }
             if is_chromatic {
@@ -2302,7 +2472,7 @@ fn rasterize_coretext_cluster(
                 }
                 return Some(
                     RasterizedGlyph::new(out_w, out_h, advance, rgba_out)
-                        .with_advance_q4_and_bearing(advance_q4, 0),
+                        .with_advance_q4_and_bearing(advance_q4, bearing_x),
                 );
             }
             let mut alpha_out: Vec<u8> = Vec::with_capacity(out_w_usize * out_h_usize);
@@ -2317,7 +2487,7 @@ fn rasterize_coretext_cluster(
             }
             Some(
                 RasterizedGlyph::new(out_w, out_h, advance, alpha_out)
-                    .with_advance_q4_and_bearing(advance_q4, 0),
+                    .with_advance_q4_and_bearing(advance_q4, bearing_x),
             )
         }
     })
@@ -4708,23 +4878,20 @@ fn rasterize_web_canvas_batch(keys: &[GlyphKey]) -> Vec<Option<RasterizedGlyph>>
                 }
                 let px_x: usize = placement.get_x() as usize;
                 let px_y: usize = placement.get_y() as usize;
-                let expect_color: bool = is_emoji_unicode(placement.get_key().get_codepoint());
-                let mut has_color_px: bool = expect_color;
-                if !has_color_px {
-                    for row in 0..gh {
-                        let row_start: usize = ((px_y + row) * strip_w_usize + px_x) * 4;
-                        let row_end: usize = row_start + gw * 4;
-                        if row_end <= rgba.0.len() {
-                            for px in rgba.0[row_start..row_end].as_chunks::<4>().0.iter() {
-                                if px[3] > 8 && (px[0] != px[1] || px[1] != px[2]) {
-                                    has_color_px = true;
-                                    break;
-                                }
+                let mut has_color_px: bool = false;
+                for row in 0..gh {
+                    let row_start: usize = ((px_y + row) * strip_w_usize + px_x) * 4;
+                    let row_end: usize = row_start + gw * 4;
+                    if row_end <= rgba.0.len() {
+                        for px in rgba.0[row_start..row_end].as_chunks::<4>().0.iter() {
+                            if px[3] > 8 && (px[0] != px[1] || px[1] != px[2] || px[0] < 240) {
+                                has_color_px = true;
+                                break;
                             }
                         }
-                        if has_color_px {
-                            break;
-                        }
+                    }
+                    if has_color_px {
+                        break;
                     }
                 }
                 let mut coverage: Vec<u8> = if has_color_px {
@@ -4780,7 +4947,6 @@ fn rasterize_web_canvas_cluster(
 ) -> Option<RasterizedGlyph> {
     let style_key: GlyphKey = GlyphKey::from_text_style('A', physical_size, style);
     let size_px: f32 = ((style_key.get_size_tenths() as f32) * 0.1).max(8.0);
-    let expect_color: bool = is_emoji_presentation_cluster(cluster);
     WEB_FONT_SCRATCH
         .try_with(|cell: &RefCell<WebFontScratch>| {
             let mut scratch: RefMut<'_, WebFontScratch> = cell.try_borrow_mut().ok()?;
@@ -4822,13 +4988,11 @@ fn rasterize_web_canvas_cluster(
                 .ok()?;
             *total_readbacks = total_readbacks.saturating_add(1);
             let rgba: Clamped<Vec<u8>> = img.data();
-            let mut is_color: bool = expect_color;
-            if !is_color {
-                for px in rgba.0.as_chunks::<4>().0.iter() {
-                    if px[3] > 8 && (px[0] != px[1] || px[1] != px[2]) {
-                        is_color = true;
-                        break;
-                    }
+            let mut is_color: bool = false;
+            for px in rgba.0.as_chunks::<4>().0.iter() {
+                if px[3] > 8 && (px[0] != px[1] || px[1] != px[2] || px[0] < 240) {
+                    is_color = true;
+                    break;
                 }
             }
             if is_color {
@@ -5013,7 +5177,7 @@ fn pack_native_metric_style_sig(
 /// - `Option<f32>` - Exact horizontal advance in physical pixels matching `RasterizedGlyph::advance_px()`.
 #[must_use]
 fn measure_native_glyph_advance_px(key: GlyphKey) -> Option<f32> {
-    if is_zero_width_or_combining(key.get_codepoint()) {
+    if is_zero_width_or_combining(key.get_codepoint()) && !is_emoji_modifier(key.get_codepoint()) {
         return Some(0.0);
     }
     #[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
@@ -5227,7 +5391,7 @@ pub(crate) fn measure_effective_char_advance(ch: char, style: TextStyle) -> f32 
     if !native_text_metrics_enabled() {
         return measure_char_advance(ch, style);
     }
-    if is_zero_width_or_combining(ch) {
+    if is_zero_width_or_combining(ch) && !is_emoji_modifier(ch) {
         return 0.0;
     }
     let raw_fs: f32 = style.get_font_size();

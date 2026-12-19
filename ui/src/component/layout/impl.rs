@@ -1072,6 +1072,7 @@ impl EuvAppShell {
     /// - `bool` - Whether the brand row accepts pointer interaction.
     /// - `bool` - Whether the pointer currently hovers the brand row.
     /// - `bool` - Whether the pointer currently presses the brand row.
+    /// - `bool` - Whether hover changes the brand row background fill.
     fn sync_brand_row_interaction_paint(
         tree: &mut SceneTree,
         node_id: NodeId,
@@ -1079,19 +1080,19 @@ impl EuvAppShell {
         interactive: bool,
         hovered: bool,
         pressed: bool,
+        allow_hover_bg: bool,
     ) {
         let palette: ThemePalette = tokens.get_palette();
         let radius: CornerRadius = CornerRadius::all(tokens.get_geometry().get_radius_md());
         if let Some(brand_node) = tree.get_node_mut(node_id) {
-            let hover_colors: SurfaceColors =
-                palette.interaction_colors(InteractionRole::GhostSurface, false, true, false);
+            let show_hover_bg: bool = hovered && interactive && allow_hover_bg;
             let active_colors: SurfaceColors = palette.interaction_colors(
                 InteractionRole::GhostSurface,
                 false,
-                hovered && interactive,
+                show_hover_bg,
                 pressed && interactive,
             );
-            let bg_opt: Option<Color> = if interactive && (hovered || pressed) {
+            let bg_opt: Option<Color> = if interactive && (show_hover_bg || pressed) {
                 Some(active_colors.get_bg())
             } else {
                 None
@@ -1101,7 +1102,9 @@ impl EuvAppShell {
                 .get_mut_paint()
                 .set_radius(radius)
                 .set_background(bg_opt);
-            if interactive {
+            if interactive && allow_hover_bg {
+                let hover_colors: SurfaceColors =
+                    palette.interaction_colors(InteractionRole::GhostSurface, false, true, false);
                 let mut hover_paint: PaintStyle = brand_node.style_ref().get_paint();
                 hover_paint.set_background(Some(hover_colors.get_bg()));
                 let _: &mut SceneNode = brand_node.set_hover_style(Some(hover_paint));
@@ -1119,13 +1122,27 @@ impl EuvAppShell {
     /// - `&mut Context` - Live component mount context.
     /// - `NodeId` - Brand row node handle.
     /// - `ThemeTokens` - Fallback base design tokens.
-    fn bind_brand_row_interaction(ctx: &mut Context, node_id: NodeId, base_tokens: ThemeTokens) {
+    /// - `bool` - Whether hover changes the brand row background fill.
+    fn bind_brand_row_interaction(
+        ctx: &mut Context,
+        node_id: NodeId,
+        base_tokens: ThemeTokens,
+        allow_hover_bg: bool,
+    ) {
         let hovered_state: Rc<Cell<bool>> = Rc::new(Cell::new(false));
         let pressed_state: Rc<Cell<bool>> = Rc::new(Cell::new(false));
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
-                Self::sync_brand_row_interaction_paint(tree, node_id, init_tok, true, false, false);
+                Self::sync_brand_row_interaction_paint(
+                    tree,
+                    node_id,
+                    init_tok,
+                    true,
+                    false,
+                    false,
+                    allow_hover_bg,
+                );
             },
             (),
         );
@@ -1147,7 +1164,13 @@ impl EuvAppShell {
             scene_hover.with_write(
                 |tree: &mut SceneTree| {
                     Self::sync_brand_row_interaction_paint(
-                        tree, node_id, live_tok, true, next_hov, cur_prs,
+                        tree,
+                        node_id,
+                        live_tok,
+                        true,
+                        next_hov,
+                        cur_prs,
+                        allow_hover_bg,
                     );
                 },
                 (),
@@ -1163,7 +1186,13 @@ impl EuvAppShell {
             scene_down.with_write(
                 |tree: &mut SceneTree| {
                     Self::sync_brand_row_interaction_paint(
-                        tree, node_id, live_tok, true, cur_hov, true,
+                        tree,
+                        node_id,
+                        live_tok,
+                        true,
+                        cur_hov,
+                        true,
+                        allow_hover_bg,
                     );
                 },
                 (),
@@ -1179,7 +1208,13 @@ impl EuvAppShell {
             scene_up.with_write(
                 |tree: &mut SceneTree| {
                     Self::sync_brand_row_interaction_paint(
-                        tree, node_id, live_tok, true, cur_hov, false,
+                        tree,
+                        node_id,
+                        live_tok,
+                        true,
+                        cur_hov,
+                        false,
+                        allow_hover_bg,
                     );
                 },
                 (),
@@ -1195,7 +1230,13 @@ impl EuvAppShell {
             scene_cancel.with_write(
                 |tree: &mut SceneTree| {
                     Self::sync_brand_row_interaction_paint(
-                        tree, node_id, live_tok, true, false, false,
+                        tree,
+                        node_id,
+                        live_tok,
+                        true,
+                        false,
+                        false,
+                        allow_hover_bg,
                     );
                 },
                 (),
@@ -2427,8 +2468,8 @@ impl EuvAppShell {
                 }
             }
         };
-        Self::bind_brand_row_interaction(&mut ctx, top_brand_row, tokens);
-        Self::bind_brand_row_interaction(&mut ctx, drawer_brand_row, tokens);
+        Self::bind_brand_row_interaction(&mut ctx, top_brand_row, tokens, true);
+        Self::bind_brand_row_interaction(&mut ctx, drawer_brand_row, tokens, true);
         let last_header_click: Rc<Cell<Option<(u64, Point)>>> = Rc::new(Cell::new(None));
         let header_dbl_ctx: Context = ctx.clone();
         let header_bar_node: NodeId = desktop_top_bar;
@@ -2467,7 +2508,7 @@ impl EuvAppShell {
             }
         });
         if has_custom_brand_action {
-            Self::bind_brand_row_interaction(&mut ctx, desktop_brand_row, tokens);
+            Self::bind_brand_row_interaction(&mut ctx, desktop_brand_row, tokens, false);
             let brand_a11y: String = brand.clone();
             ctx.get_scene().with_write(
                 |tree: &mut SceneTree| {
@@ -3039,9 +3080,6 @@ impl EuvAppShell {
                         let last_idx: usize = segments.len().saturating_sub(1);
                         let muted_fg: Color = live_p.get_muted_foreground();
                         let active_fg: Color = live_p.get_foreground();
-                        let hover_bg: Color = live_p
-                            .interaction_colors(InteractionRole::GhostSurface, false, true, false)
-                            .get_bg();
                         let seg_radius: f32 = live_g.get_radius_sm();
                         for (idx, (label, target_route)) in segments.into_iter().enumerate() {
                             if idx > 0 {
@@ -3108,21 +3146,6 @@ impl EuvAppShell {
                                     }
                                 }
                             });
-                            if clickable {
-                                trail_scene.with_write(
-                                    |tree: &mut SceneTree| {
-                                        if let Some(node) = tree.get_node_mut(seg_row) {
-                                            let mut hov_paint: PaintStyle =
-                                                node.style_ref().get_paint();
-                                            let _: &mut PaintStyle =
-                                                hov_paint.set_background(Some(hover_bg));
-                                            let _: &mut SceneNode =
-                                                node.set_hover_style(Some(hov_paint));
-                                        }
-                                    },
-                                    (),
-                                );
-                            }
                             new_kids.push(seg_row);
                         }
                     }
@@ -4359,10 +4382,10 @@ impl EuvAppShell {
                             let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                             tree.mark_dirty(drawer_scroll, dirty_l | DIRTY_PAINT);
                         }
-                        for (brand_row_id, brand_row_interactive) in [
-                            (top_brand_row, true),
-                            (desktop_brand_row, has_custom_brand_action),
-                            (drawer_brand_row, true),
+                        for (brand_row_id, brand_row_interactive, allow_hover_bg) in [
+                            (top_brand_row, true, true),
+                            (desktop_brand_row, has_custom_brand_action, false),
+                            (drawer_brand_row, true, true),
                         ]
                         .into_iter()
                         {
@@ -4380,6 +4403,7 @@ impl EuvAppShell {
                                 brand_row_interactive,
                                 is_hov,
                                 is_prs,
+                                allow_hover_bg,
                             );
                         }
                         if let Some(item_count_55) = tree.get_node_mut(drawer_brand_txt) {

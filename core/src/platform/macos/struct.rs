@@ -27,10 +27,20 @@ pub(crate) struct MacOsImeState {
     pub(crate) active: bool,
     /// Raw `NSWindow*` address owning the active IME input.
     pub(crate) active_window_ptr: usize,
+    /// Raw `EuvImeView*` address currently holding IME focus.
+    pub(crate) active_view_ptr: usize,
     /// Focused text input bounding rectangle in logical top-left content view coordinates.
     pub(crate) cursor_rect: Rect,
     /// Active marked (pre-edit) UTF-8 string during CJK / dead-key composition.
     pub(crate) marked_text: String,
+    /// Snapshot of the focused input's committed UTF-8 text used for `attributedSubstringForProposedRange:` and `replacementRange`.
+    pub(crate) context_text: String,
+    /// Focused input selection start offset in UTF-16 code units.
+    pub(crate) selected_utf16_loc: usize,
+    /// Focused input selection length in UTF-16 code units.
+    pub(crate) selected_utf16_len: usize,
+    /// Number of grapheme clusters to delete before emitting the next buffered commit (e.g. macOS Press-and-Hold replacement).
+    pub(crate) pending_delete_before: usize,
     /// Buffered IME events emitted by `NSTextInputClient` callbacks during `interpretKeyEvents:`.
     pub(crate) pending_events: Vec<ImeEvent>,
     /// Whether `insertText:`, `setMarkedText:`, or `unmarkText` consumed the current keydown event.

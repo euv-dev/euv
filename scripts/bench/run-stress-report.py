@@ -14,6 +14,7 @@ writes the single canonical report at `performance/BENCHMARK_REPORT.md`.
 from __future__ import annotations
 
 import argparse
+import copy
 import datetime as dt
 import json
 import math
@@ -32,6 +33,19 @@ CANONICAL_REPORT_PATH: Path = REPO_ROOT / "performance" / "BENCHMARK_REPORT.md"
 VALIDATOR_SCRIPT_PATH: Path = (
     REPO_ROOT / "performance" / "observability" / "scripts" / "validate_report.py"
 )
+CPU_3D_RT_SCENARIOS: frozenset[str] = frozenset(
+    {
+        "stress_game3d_240hz_stability",
+        "stress_game3d_480hz_city_hud_pacing",
+    }
+)
+SMALL_HOST_STRESS_RUNS: int = 3
+
+
+def is_small_host() -> bool:
+    """Return True on hosts with 1..=7 logical CPUs; unknown/zero capacity stays strict."""
+    cpu_count = os.cpu_count()
+    return cpu_count is not None and 0 < cpu_count < 8
 
 # Hard performance budgets (maximum median milliseconds per operation in release mode).
 BENCH_BUDGETS_MS: dict[str, float] = {
@@ -158,6 +172,57 @@ def aggregate_bench_runs(run_metrics: list[list[dict[str, Any]]]) -> list[dict[s
     return aggregated
 
 
+def aggregate_small_host_cpu_rt_stress_runs(
+    payloads: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Take element-wise medians across passes for CPU-RT 3D stress scenarios while preserving max allocations and any parity failure."""
+    if not payloads:
+        raise ValueError("stress payloads list must not be empty")
+    if len(payloads) == 1:
+        return payloads[0]
+    merged = copy.deepcopy(payloads[0])
+    by_run = [
+        {str(entry["name"]): entry for entry in payload.get("entries", []) if isinstance(entry, dict) and "name" in entry}
+        for payload in payloads
+    ]
+    float_keys = ("p50_us", "p95_us", "p99_us", "p99_9_us")
+    int_keys = (
+        "over_2_08ms_count",
+        "over_2_78ms_count",
+        "over_4_17ms_count",
+        "over_6_94ms_count",
+        "over_16_67ms_count",
+    )
+    for entry in merged.get("entries", []):
+        name = str(entry.get("name", ""))
+        if name not in CPU_3D_RT_SCENARIOS:
+            continue
+        samples = [run[name] for run in by_run if name in run]
+        if len(samples) < 2:
+            continue
+        lat = entry["latency"]
+        for key in float_keys:
+            if all(key in s["latency"] for s in samples):
+                lat[key] = float(statistics.median(float(s["latency"][key]) for s in samples))
+        for key in int_keys:
+            if all(key in s["latency"] for s in samples):
+                lat[key] = int(round(statistics.median(int(s["latency"][key]) for s in samples)))
+        lat["mean_allocs_per_frame"] = max(
+            float(s["latency"].get("mean_allocs_per_frame", 0.0)) for s in samples
+        )
+        med_p95 = float(lat["p95_us"])
+        parity_fail = (
+            next((s for s in samples if "parity=true" not in str(s.get("detail", ""))), None)
+            if name == "stress_game3d_240hz_stability"
+            else None
+        )
+        rep = parity_fail if parity_fail is not None else min(
+            samples, key=lambda s: abs(float(s["latency"]["p95_us"]) - med_p95)
+        )
+        entry["detail"] = str(rep.get("detail", ""))
+    return merged
+
+
 def compute_geomean_speedup(
     baseline_map: dict[str, dict[str, Any]],
     current_map: dict[str, dict[str, Any]],
@@ -282,13 +347,10 @@ def verify_all_gates(
 
     # Apply the same hardware policy in the hook and the hosted job. Unknown capacity is strict.
     cpu_count = os.cpu_count()
-    small_host = cpu_count is not None and 0 < cpu_count < 8
+    small_host = is_small_host()
     print(f"CPU ray tracing: logical CPUs={cpu_count}, budget={'small-host' if small_host else 'standard'}")
     cpu_3d_rt_bench = "game3d_cinematic_max_rt_125pct"
-    cpu_3d_rt_scenarios = {
-        "stress_game3d_240hz_stability",
-        "stress_game3d_480hz_city_hud_pacing",
-    }
+    cpu_3d_rt_scenarios = CPU_3D_RT_SCENARIOS
 
     print("\n=== Performance Budget Verification ===")
     for name, base_limit_ms in BENCH_BUDGETS_MS.items():
@@ -437,7 +499,7 @@ def verify_all_gates(
         if scenario not in non_frame_budget_scenarios:
             if small_host_rt_fail:
                 failures.append(
-                    f"{scenario}: p99={p99_us:.1f}us allocs={float(lat.get('mean_allocs_per_frame', 0.0)):.1f}/f (exceeded small-host CPU-RT ceiling)"
+                    f"{scenario}: p95={p95_us:.1f}us p99={p99_us:.1f}us allocs={float(lat.get('mean_allocs_per_frame', 0.0)):.1f}/f (exceeded small-host CPU-RT ceiling)"
                 )
             elif not relaxed_cpu_rt:
                 if miss_480_fail:
@@ -1106,14 +1168,19 @@ def main() -> int:
     median_wall_s = float(statistics.median(wall_times))
 
     print("\n=== Running Stress Verification Matrix (--stress-matrix --json) ===", flush=True)
-    stress_started = time.perf_counter()
-    stress_proc = run_cmd([str(bench_bin), "--stress-matrix", "--json"])
-    stress_elapsed = time.perf_counter() - stress_started
-    stress_payload = extract_json_object(stress_proc.stdout)
-    print(
-        f"[stress-matrix] {len(stress_payload.get('entries', []))} scenarios completed in {stress_elapsed:.3f}s",
-        flush=True,
-    )
+    stress_runs = SMALL_HOST_STRESS_RUNS if is_small_host() else 1
+    stress_payloads: list[dict[str, Any]] = []
+    for s_idx in range(1, stress_runs + 1):
+        stress_started = time.perf_counter()
+        stress_proc = run_cmd([str(bench_bin), "--stress-matrix", "--json"])
+        stress_elapsed = time.perf_counter() - stress_started
+        parsed_stress = extract_json_object(stress_proc.stdout)
+        stress_payloads.append(parsed_stress)
+        print(
+            f"[stress-matrix {s_idx}/{stress_runs}] {len(parsed_stress.get('entries', []))} scenarios completed in {stress_elapsed:.3f}s",
+            flush=True,
+        )
+    stress_payload = aggregate_small_host_cpu_rt_stress_runs(stress_payloads)
 
     observability_passed: bool | None = None
     observability_summary = "Skipped (`--skip-observability`)"

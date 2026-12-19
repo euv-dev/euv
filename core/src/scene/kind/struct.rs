@@ -33,6 +33,9 @@ pub struct InputNodeState {
     pub(crate) selection_anchor: Option<usize>,
     /// Active IME pre-edit (composition) UTF-8 text displayed inline at the caret before commit.
     pub(crate) preedit: String,
+    /// Optional UTF-8 byte selection range `(start, end)` inside `preedit` (`None` places the caret at the end).
+    #[get(type(copy))]
+    pub(crate) preedit_cursor: Option<(usize, usize)>,
     /// Bounded undo history snapshots storing `(value, caret)` prior to user edits.
     #[get(skip)]
     #[set(skip)]

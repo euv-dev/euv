@@ -2310,7 +2310,7 @@ fn multi_word_and_cjk_hyperlink_hover_highlights_entire_link_uniformly_with_seam
         },
         (Vec::new(), Vec::new()),
     );
-    assert_eq!(en_segs.len(), 2);
+    assert_eq!(en_segs.len(), 3);
     assert!(zh_segs.len() >= 4);
     app.get_scene().with_read(
         |tree: &SceneTree| {
@@ -2340,6 +2340,26 @@ fn multi_word_and_cjk_hyperlink_hover_highlights_entire_link_uniformly_with_seam
                     );
                 }
             }
+            let mid_node: &SceneNode = tree.get_node(en_segs[1]).unwrap();
+            let mid_pad: Edges = mid_node.style_ref().get_layout().get_padding();
+            assert_eq!(mid_pad.get_left(), 0.0);
+            assert_eq!(mid_pad.get_right(), 0.0);
+            assert_eq!(
+                mid_node.style_ref().get_paint().get_radius(),
+                CornerRadius::all(0.0)
+            );
+            let mid_bounds: Rect = tree.node_screen_bounds(en_segs[1]).unwrap();
+            assert!(
+                mid_bounds.get_width() > 0.0,
+                "split inter-word space link segment must preserve positive width: {mid_bounds:?}"
+            );
+            let mid_kids: Vec<NodeId> = tree.children_vec(en_segs[1]);
+            assert_eq!(mid_kids.len(), 1);
+            let mid_txt_node: &SceneNode = tree.get_node(mid_kids[0]).unwrap();
+            assert!(matches!(mid_txt_node.get_kind(), NodeKind::Text(txt) if txt == " "));
+            let mid_txt_style: TextStyle = mid_txt_node.style_ref().get_text();
+            assert_eq!(mid_txt_style.get_overflow(), TextOverflow::Clip);
+            assert!(mid_txt_style.get_underline());
         },
         (),
     );
@@ -2413,6 +2433,83 @@ fn multi_word_and_cjk_hyperlink_hover_highlights_entire_link_uniformly_with_seam
                         .background_color()
                         .is_none(),
                     "leaving hyperlink must clear hover background from all segments"
+                );
+            }
+        },
+        (),
+    );
+    let mid_en_pt: Point = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let b: Rect = tree.node_screen_bounds(en_segs[1]).unwrap();
+            Point::new(
+                b.get_x() + b.get_width() * 0.5,
+                b.get_y() + b.get_height() * 0.5,
+            )
+        },
+        Point::default(),
+    );
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(mid_en_pt.get_x(), mid_en_pt.get_y()),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let expected_en_bg: Option<Color> = tree
+                .get_node(en_segs[0])
+                .unwrap()
+                .style_ref()
+                .get_paint()
+                .background_color();
+            assert!(
+                expected_en_bg.is_some(),
+                "hovering split space segment must highlight the entire hyperlink"
+            );
+            for &seg_id in en_segs.iter() {
+                let seg_node: &SceneNode = tree.get_node(seg_id).unwrap();
+                assert_eq!(
+                    seg_node.style_ref().get_paint().background_color(),
+                    expected_en_bg,
+                    "every segment of the hovered split English link must share identical background color"
+                );
+                assert_eq!(
+                    seg_node
+                        .hover_paint()
+                        .and_then(|p: PaintStyle| p.background_color()),
+                    expected_en_bg,
+                    "hovered split English segment hover_paint must match sibling background"
+                );
+            }
+            for &zh_id in zh_segs.iter() {
+                assert!(
+                    tree.get_node(zh_id)
+                        .unwrap()
+                        .style_ref()
+                        .get_paint()
+                        .background_color()
+                        .is_none(),
+                    "unhovered CJK sibling link must remain clear"
+                );
+            }
+        },
+        (),
+    );
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(1180.0, 580.0),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            for &seg_id in en_segs.iter() {
+                assert!(
+                    tree.get_node(seg_id)
+                        .unwrap()
+                        .style_ref()
+                        .get_paint()
+                        .background_color()
+                        .is_none(),
+                    "leaving split English hyperlink must clear hover background from all segments"
                 );
             }
         },
@@ -5454,6 +5551,128 @@ fn round4_markdown_heading_code_highlight_and_kbd_chips_use_symmetric_margins() 
     );
     for (left, right) in chip_margins {
         assert!((left - 3.0).abs() < 0.01 && (right - 3.0).abs() < 0.01);
+    }
+    ReactiveRuntime::reset();
+}
+
+#[test]
+fn markdown_and_streaming_md_preserve_trailing_spaces_on_long_and_cjk_tokens() {
+    ReactiveRuntime::reset();
+    let samples: [&str; 4] = [
+        "Switched permission posture to ",
+        "YOLO (Auto-Approve All).",
+        "切换权限 到 中文 Test ",
+        "            longword            end",
+    ];
+    for sample in samples {
+        let pieces: Vec<String> = split_inline_wrap_pieces(sample);
+        assert_eq!(pieces.concat(), sample, "concat mismatch for {sample:?}");
+        for piece in pieces.iter() {
+            if piece.ends_with(' ') || piece.starts_with(' ') {
+                assert_eq!(
+                    inline_word_overflow(piece.as_str()),
+                    TextOverflow::Clip,
+                    "space-bearing piece {piece:?} from {sample:?} must use TextOverflow::Clip"
+                );
+            }
+        }
+    }
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut WindowConfig = cfg
+        .get_mut_window()
+        .set_size(960, 480)
+        .set_render(RenderConfig::software());
+    let mut app: App = App::headless(cfg).expect("markdown trailing space app");
+    let _: NodeId = app.mount(move || {
+        let md_src: String =
+            "Switched permission posture to **YOLO (Auto-Approve All)**.\n\n切换权限 到 **YOLO (Auto-Approve All)**。".to_string();
+        let stream_sig: Signal<String> = Signal::new(
+            "# Switched permission **YOLO (Auto-Approve All)**\n\nSwitched permission posture to **YOLO (Auto-Approve All)**.".to_string(),
+        );
+        let done_sig: Signal<bool> = Signal::new(true);
+        let col_st: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Column)
+            Space::Gap(Length::Number(SPACE_MD))
+        };
+        view! {
+            column {
+                style: col_st
+                { EuvMarkdown::new(md_src, tokens).mount() }
+                { EuvStreamingMarkdown::new(stream_sig, done_sig, tokens).mount() }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().expect("markdown trailing space frame");
+    let (bad_wrap_spaces, nodes): (Vec<String>, Vec<(String, Rect)>) = app.get_scene().with_read(
+        |tree: &SceneTree| -> (Vec<String>, Vec<(String, Rect)>) {
+            let mut bad: Vec<String> = Vec::new();
+            let mut collected: Vec<(String, Rect)> = Vec::new();
+            let mut stack: Vec<NodeId> = vec![tree.get_root()];
+            while let Some(nid) = stack.pop() {
+                if let Some(node) = tree.get_node(nid) {
+                    if let NodeKind::Text(txt) = node.get_kind() {
+                        let ov: TextOverflow = node.style_ref().get_text().get_overflow();
+                        if txt.ends_with(' ') && ov == TextOverflow::Wrap {
+                            bad.push(txt.clone());
+                        }
+                        if let Some(rect) = tree.node_screen_bounds(nid) {
+                            collected.push((txt.clone(), rect));
+                        }
+                    }
+                    stack.extend(tree.children_iter(nid));
+                }
+            }
+            (bad, collected)
+        },
+        (Vec::new(), Vec::new()),
+    );
+    assert!(
+        bad_wrap_spaces.is_empty(),
+        "no wrapped inline text node may end with a space: {bad_wrap_spaces:?}"
+    );
+    let perm_rects: Vec<Rect> = nodes
+        .iter()
+        .filter(|(t, _): &&(String, Rect)| t == "permission")
+        .map(|(_, r): &(String, Rect)| *r)
+        .collect();
+    let posture_rects: Vec<Rect> = nodes
+        .iter()
+        .filter(|(t, _): &&(String, Rect)| t.starts_with("posture"))
+        .map(|(_, r): &(String, Rect)| *r)
+        .collect();
+    let auto_rects: Vec<Rect> = nodes
+        .iter()
+        .filter(|(t, _): &&(String, Rect)| t == "(Auto-Approve")
+        .map(|(_, r): &(String, Rect)| *r)
+        .collect();
+    let all_rects: Vec<Rect> = nodes
+        .iter()
+        .filter(|(t, _): &&(String, Rect)| t.starts_with("All)"))
+        .map(|(_, r): &(String, Rect)| *r)
+        .collect();
+    assert!(!perm_rects.is_empty() && !posture_rects.is_empty());
+    assert!(!auto_rects.is_empty() && !all_rects.is_empty());
+    for pr in posture_rects.iter() {
+        let same_row_perm: Option<&Rect> = perm_rects
+            .iter()
+            .find(|r: &&Rect| (r.get_y() - pr.get_y()).abs() <= 4.0);
+        let perm_r: &Rect = same_row_perm.expect("matching permission span on same row");
+        assert!(
+            pr.get_x() - perm_r.right() >= 1.5,
+            "missing visual space between permission and posture: perm={perm_r:?} posture={pr:?}"
+        );
+    }
+    for ar in all_rects.iter() {
+        let same_row_auto: Option<&Rect> = auto_rects
+            .iter()
+            .find(|r: &&Rect| (r.get_y() - ar.get_y()).abs() <= 4.0);
+        let auto_r: &Rect = same_row_auto.expect("matching (Auto-Approve span on same row");
+        assert!(
+            ar.get_x() - auto_r.right() >= 1.5,
+            "missing visual space between (Auto-Approve and All): auto={auto_r:?} all={ar:?}"
+        );
     }
     ReactiveRuntime::reset();
 }

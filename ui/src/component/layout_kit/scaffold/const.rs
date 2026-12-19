@@ -7,6 +7,9 @@ pub(crate) const SCAFFOLD_HEADING_BAR_MIN_HEIGHT: f32 = 24.0;
 /// Minimum height of the section heading accent bar in logical pixels.
 pub(crate) const SECTION_HEADING_BAR_MIN_HEIGHT: f32 = 18.0;
 
+/// Minimum logical width of the leading title column in `EuvSection` before trailing actions wrap onto a second line.
+pub(crate) const SECTION_HEADING_LEAD_MIN_WIDTH: f32 = 140.0;
+
 /// Default aspect ratio for `EuvGameViewportFrame` (`16:9`).
 pub(crate) const GAME_VIEWPORT_DEFAULT_ASPECT: f32 = 16.0 / 9.0;
 

@@ -674,6 +674,16 @@ pub struct WebWindowRecord {
     #[set(pub(crate))]
     #[get_mut(skip)]
     pub(crate) active_cursor: &'static str,
+    /// Whether IME composition is currently enabled for this browser canvas window.
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    #[get_mut(skip)]
+    pub(crate) ime_enabled: bool,
+    /// Logical-pixel IME anchor rectangle supplied by the most recent `WindowCommand::SetIme`.
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    #[get_mut(skip)]
+    pub(crate) ime_rect: Rect,
 }
 
 /// Direct Browser WebAssembly (`web-sys` WebGPU / WebGL2 / Canvas2D / DOM Events) platform backend.

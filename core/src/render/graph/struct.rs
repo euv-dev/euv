@@ -135,6 +135,11 @@ pub struct IncrementalGpuImageAtlas {
     pub(crate) shelf_height: u32,
     /// Per-image atlas placements indexed by fast content hash.
     pub(crate) placements: HashMap<u64, GpuImagePlacement>,
+    /// Explicitly keyed atlas placements (e.g. glyph/cluster `(h0, h1)` keys) bypassing pointer-based identity caching.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) keyed_placements: HashMap<(u64, u64), GpuImagePlacement>,
     /// Pending dirty sub-rectangles waiting for direct-GPU platform swapchain upload.
     pub(crate) submission_dirty_rects: Vec<PixelDirtyRect>,
     /// True when the backing RGBA8 atlas texture requires a full upload on next submission.

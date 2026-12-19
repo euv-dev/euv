@@ -1430,7 +1430,11 @@ fn docs_static_html_generator_pc_layout_sticky_toc_logo_and_unified_link_hover()
     let _: io::Result<()> = fs::remove_dir_all(&out_dir);
     assert!(html.contains(".topbar{position:sticky;top:0;"));
     assert!(html.contains(".brand{display:inline-flex;align-items:center;justify-content:center;gap:10px;min-height:40px;padding:6px 10px;"));
-    assert!(html.contains(".brand:hover{background:var(--muted);"));
+    assert!(!html.contains("\n.brand:hover{"));
+    assert!(!html.contains("\n.btn:hover{"));
+    assert!(
+        html.contains("@media(max-width:959px){.brand:hover,.btn:hover{background:var(--muted)}}")
+    );
     assert!(html.contains(".brand:active{background:"));
     assert!(html.contains("function revealChrome()"));
     assert!(html.contains("window.addEventListener('hashchange'"));

@@ -52,6 +52,7 @@ impl EuvModal {
             Paint::Radius(Length::Number(geometry.get_radius_xl()))
             Layout::Overflow(Overflow::Hidden)
             Paint::Shadow(geometry.get_shadow_lg())
+            Interact::StopEvent(Toggle::On)
         };
         let text_secondary_style: Style = style! {
             Width::Size(Length::Percent(100.0))
@@ -92,7 +93,9 @@ impl EuvModal {
                 let next_pad: Edges = safe_area_edges(safe_sig.get());
                 handle_safe.with_write(
                     |tree: &mut SceneTree| {
-                        if let Some(node) = tree.get_node_mut(backdrop) {
+                        if let Some(node) = tree.get_node_mut(backdrop)
+                            && node.style_ref().get_layout().get_padding() != next_pad
+                        {
                             let _: &mut LayoutStyle =
                                 node.get_mut_style().get_mut_layout().set_padding(next_pad);
                             tree.mark_dirty(backdrop, DIRTY_LAYOUT | DIRTY_PAINT);

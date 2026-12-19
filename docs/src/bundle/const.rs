@@ -143,6 +143,16 @@ pub fn euv_docs_text_input(text: &str) -> u64 {
 }
 
 #[wasm_bindgen]
+pub fn euv_docs_ime_preedit(text: &str) -> u64 {
+    euv_docs::DocsViewerState::wasm_ime_preedit(text)
+}
+
+#[wasm_bindgen]
+pub fn euv_docs_ime_rect() -> String {
+    euv_docs::DocsViewerState::wasm_ime_rect()
+}
+
+#[wasm_bindgen]
 pub fn euv_docs_has_focused_input() -> bool {
     euv_docs::DocsViewerState::wasm_has_focused_input()
 }
@@ -299,13 +309,17 @@ imeEl.id='euv-docs-ime-proxy';imeEl.type='text';imeEl.autocomplete='off';imeEl.a
 imeEl.style.cssText='position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none;border:0;padding:0;margin:0;z-index:-1;font-size:16px;outline:none;-webkit-tap-highlight-color:transparent;';
 if(document.body)document.body.appendChild(imeEl);
 let imeActive=false,imeComposing=false;
+const applyImeRect=(csv)=>{if(typeof csv!=='string'||!csv)return;const p=csv.split(',');if(p.length<4)return;const x=Number(p[0]),y=Number(p[1]),w=Number(p[2]),h=Number(p[3]);if(!Number.isFinite(x)||!Number.isFinite(y))return;const rw=Number.isFinite(w)?Math.max(2,w):2,rh=Number.isFinite(h)?Math.max(16,h):16;imeEl.style.left=Math.max(0,cvsLeft+x)+'px';imeEl.style.top=Math.max(0,cvsTop+y)+'px';imeEl.style.width=rw+'px';imeEl.style.height=rh+'px';};
+const focusIme=()=>{if(document.activeElement!==imeEl){try{imeEl.focus({preventScroll:true});}catch(_){try{imeEl.focus();}catch(__){}}}};
+const setImePreedit=(t)=>{if(typeof euv_docs_ime_preedit==='function'){euv_docs_ime_preedit(typeof t==='string'?t:'');wakeRaf();}};
 const flushIme=(fallback)=>{const t=imeEl.value||fallback||'';imeEl.value='';if(t&&typeof euv_docs_text_input==='function'){euv_docs_text_input(t);wakeRaf();}};
-function syncImeFocus(){const has=typeof euv_docs_has_focused_input==='function'&&!!euv_docs_has_focused_input();if(has){imeActive=true;if(document.activeElement!==imeEl){try{imeEl.focus({preventScroll:true});}catch(_){try{imeEl.focus();}catch(__){}}}}else if(imeActive){imeActive=false;imeComposing=false;imeEl.value='';if(document.activeElement===imeEl){try{imeEl.blur();}catch(_){}}}}
+function syncImeFocus(){const has=typeof euv_docs_has_focused_input==='function'&&!!euv_docs_has_focused_input();if(has){imeActive=true;if(typeof euv_docs_ime_rect==='function'){applyImeRect(euv_docs_ime_rect());}focusIme();}else if(imeActive){imeActive=false;imeComposing=false;imeEl.value='';if(document.activeElement===imeEl){try{imeEl.blur();}catch(_){}}}}
+window.__euvDocsIme=(act,rectCsv)=>{if(act==='show'){imeActive=true;applyImeRect(rectCsv);focusIme();}else if(act==='hide'){imeActive=false;imeComposing=false;imeEl.value='';if(document.activeElement===imeEl){try{imeEl.blur();}catch(_){}}}};
 imeEl.addEventListener('focus',()=>{imeActive=true;});
-imeEl.addEventListener('blur',()=>{imeActive=false;imeComposing=false;imeEl.value='';});
+imeEl.addEventListener('blur',()=>{const wasComp=imeComposing;imeActive=false;imeComposing=false;imeEl.value='';if(wasComp)setImePreedit('');});
 imeEl.addEventListener('compositionstart',()=>{imeComposing=true;});
-imeEl.addEventListener('compositionupdate',()=>{imeComposing=true;});
-imeEl.addEventListener('compositionend',(ev)=>{imeComposing=false;flushIme(ev&&typeof ev.data==='string'?ev.data:'');});
+imeEl.addEventListener('compositionupdate',(ev)=>{imeComposing=true;const d=ev&&typeof ev.data==='string'?ev.data:'';setImePreedit(d||imeEl.value||'');});
+imeEl.addEventListener('compositionend',(ev)=>{imeComposing=false;const d=ev&&typeof ev.data==='string'?ev.data:'';if(!(imeEl.value||d)){setImePreedit('');}flushIme(d);});
 imeEl.addEventListener('input',(ev)=>{if(imeComposing||(ev&&ev.isComposing))return;flushIme('');});
 if(cvs){
 const isTouch=(ev)=>ev.pointerType==='touch';

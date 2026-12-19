@@ -241,6 +241,27 @@ pub(crate) const WEB_PROP_DATA: &str = "data";
 /// DOM JS property name for `InputEvent.isComposing`.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_PROP_IS_COMPOSING: &str = "isComposing";
+/// DOM JS method name invoking element focus with an options object.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_PROP_FOCUS: &str = "focus";
+/// DOM JS option key preventing viewport scrolling when focusing the hidden IME proxy.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_PROP_PREVENT_SCROLL: &str = "preventScroll";
+/// DOM JS property name accessing an element's inline style object.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_PROP_STYLE: &str = "style";
+/// Inline CSS property name setting the IME proxy's left viewport coordinate.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_CSS_PROP_LEFT: &str = "left";
+/// Inline CSS property name setting the IME proxy's top viewport coordinate.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_CSS_PROP_TOP: &str = "top";
+/// Inline CSS property name setting the IME proxy's width.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_CSS_PROP_WIDTH: &str = "width";
+/// Inline CSS property name setting the IME proxy's height.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_CSS_PROP_HEIGHT: &str = "height";
 /// DOM `KeyboardEvent.key` value emitted by browsers while an IME is processing a keystroke.
 pub(crate) const WEB_KEY_PROCESS: &str = "Process";
 /// Legacy DOM `KeyboardEvent.keyCode` value (`229`) emitted while an IME is processing a keystroke.

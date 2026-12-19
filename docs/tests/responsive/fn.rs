@@ -928,6 +928,17 @@ fn docs_static_html_hover_rules_mutate_background_only() {
             "hover rule must provide background-only feedback: {rule}"
         );
     }
+    assert!(!css.contains("\n.brand:hover{"));
+    assert!(!css.contains("\n.btn:hover{"));
+    assert!(
+        css.contains("@media(max-width:959px){.brand:hover,.btn:hover{background:var(--muted)}}")
+    );
+    assert!(BUNDLE_WRAPPER_LIB_RS.contains("pub fn euv_docs_ime_preedit"));
+    assert!(BUNDLE_WRAPPER_LIB_RS.contains("pub fn euv_docs_ime_rect"));
+    assert!(BUNDLE_HTML_BOOT_SUFFIX.contains("applyImeRect"));
+    assert!(BUNDLE_HTML_BOOT_SUFFIX.contains("preventScroll:true"));
+    assert!(BUNDLE_HTML_BOOT_SUFFIX.contains("window.__euvDocsIme="));
+    assert!(BUNDLE_HTML_BOOT_SUFFIX.contains("setImePreedit("));
 }
 
 #[test]

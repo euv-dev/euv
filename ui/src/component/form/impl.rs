@@ -265,14 +265,14 @@ impl EuvInput {
                     let fallback_label: Rc<str> = a11y_fallback.clone();
                     handle.mutate(move |tree: &mut SceneTree| {
                         let mut changed: bool = false;
+                        let mut text_changed: bool = false;
                         if let Some(item_count) = tree.get_node_mut(node) {
                             if let NodeKind::Input(input_state) = item_count.get_mut_kind()
                                 && input_state.get_value() != &next_val
                             {
-                                let len: usize = next_val.len();
                                 input_state.set_value(next_val.clone());
-                                input_state.set_caret(len);
                                 changed = true;
+                                text_changed = true;
                             }
                             if theme_changed {
                                 let live_p: ThemePalette = live_tok.get_palette();
@@ -312,7 +312,12 @@ impl EuvInput {
                             }
                         }
                         if changed {
-                            tree.mark_dirty(node, DIRTY_PAINT);
+                            let dirty_mask: u16 = if text_changed {
+                                (DIRTY_LAYOUT | DIRTY_TEXT) | DIRTY_PAINT
+                            } else {
+                                DIRTY_PAINT
+                            };
+                            tree.mark_dirty(node, dirty_mask);
                         }
                     });
                 })
@@ -523,6 +528,7 @@ impl EuvInput {
                 let trailing_ids: Vec<NodeId> = trailing_for_theme.clone();
                 handle.mutate(move |tree: &mut SceneTree| {
                     let mut input_changed: bool = false;
+                    let mut input_text_changed: bool = false;
                     let mut root_changed: bool = false;
                     let live_p: ThemePalette = live_tok.get_palette();
                     let live_g: ThemeGeometry = live_tok.get_geometry();
@@ -530,16 +536,16 @@ impl EuvInput {
                     if let Some(in_node) = tree.get_node_mut(input_node) {
                         if let NodeKind::Input(input_state) = in_node.get_mut_kind() {
                             if input_state.get_value() != &next_val {
-                                let len: usize = next_val.len();
                                 input_state.set_value(next_val.clone());
-                                input_state.set_caret(len);
                                 input_changed = true;
+                                input_text_changed = true;
                             }
                             if password {
                                 let want_masked: bool = !is_revealed;
                                 if input_state.get_password() != want_masked {
                                     input_state.set_password(want_masked);
                                     input_changed = true;
+                                    input_text_changed = true;
                                 }
                             }
                         }
@@ -614,7 +620,12 @@ impl EuvInput {
                         tree.mark_dirty(toggle_icon, DIRTY_PAINT);
                     }
                     if input_changed {
-                        tree.mark_dirty(input_node, DIRTY_PAINT);
+                        let dirty_mask: u16 = if input_text_changed {
+                            (DIRTY_LAYOUT | DIRTY_TEXT) | DIRTY_PAINT
+                        } else {
+                            DIRTY_PAINT
+                        };
+                        tree.mark_dirty(input_node, dirty_mask);
                     }
                     if root_changed {
                         tree.mark_dirty(root_node, DIRTY_PAINT);

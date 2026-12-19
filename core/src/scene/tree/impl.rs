@@ -3199,6 +3199,201 @@ impl SceneTree {
         ))
     }
 
+    /// Computes the logical screen-space caret rectangle `(x, y, width, height)` for a `NodeKind::Input` node, accounting for content bounds, leading clearance, alignment, pre-edit cursor, single-line pan, inner scroll, and ancestor scroll/transforms.
+    ///
+    /// # Arguments
+    ///
+    /// - `NodeId` - Target `NodeKind::Input` node handle.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Rect>` - Logical screen-space caret anchor rectangle, or `None` when the node is missing, hidden, or not an input.
+    #[must_use]
+    pub fn input_caret_screen_rect(&self, node_id: NodeId) -> Option<Rect> {
+        let node: &SceneNode = self.get_node(node_id)?;
+        let NodeKind::Input(input_state) = node.get_kind() else {
+            return None;
+        };
+        let layout_box: LayoutBox = node.get_layout_box();
+        let outer: Rect = layout_box.get_bounds();
+        let content_rect: Rect = layout_box.get_content_bounds();
+        let screen_outer: Rect = self.node_screen_bounds(node_id)?;
+        let (_, _, _, sx_scale, sy_scale): (Point, f32, f32, f32, f32) =
+            self.node_scroll_and_transform(node)?;
+        let scale_x: f32 = if sx_scale.is_finite() && sx_scale > 0.0 {
+            sx_scale
+        } else {
+            1.0
+        };
+        let scale_y: f32 = if sy_scale.is_finite() && sy_scale > 0.0 {
+            sy_scale
+        } else {
+            1.0
+        };
+        let content_x: f32 =
+            screen_outer.get_x() + (content_rect.get_x() - outer.get_x()) * scale_x;
+        let content_y: f32 =
+            screen_outer.get_y() + (content_rect.get_y() - outer.get_y()) * scale_y;
+        let mut text_style: TextStyle = node.style_ref().get_text();
+        let line_h: f32 = (text_style.get_font_size() * text_style.get_line_height()).max(1.0);
+        let content_h_unscaled: f32 = content_rect.get_height().max(0.0);
+        let content_w_unscaled: f32 = content_rect.get_width().max(0.0);
+        let max_caret_h: f32 = if content_h_unscaled > 4.0 {
+            content_h_unscaled - 2.0
+        } else {
+            content_h_unscaled.max(12.0)
+        };
+        let min_caret_h: f32 = text_style
+            .get_font_size()
+            .min(max_caret_h)
+            .max(8.0_f32.min(max_caret_h));
+        let caret_h: f32 = (text_style.get_font_size() * 1.18)
+            .min(max_caret_h)
+            .max(min_caret_h);
+        let is_focused: bool = self.get_focus().focused_node() == Some(node_id);
+        let raw_val: &str = input_state.get_value().as_str();
+        let mut split_at: usize =
+            snap_grapheme_boundary(raw_val, input_state.get_caret()).min(raw_val.len());
+        while split_at > 0 && !raw_val.is_char_boundary(split_at) {
+            split_at -= 1;
+        }
+        let preedit_str: &str = input_state.get_preedit().as_str();
+        let has_preedit: bool =
+            is_focused && !input_state.get_password() && !preedit_str.is_empty();
+        let caret_prefix: String = if input_state.get_password() {
+            "*".repeat(InputNodeState::grapheme_count(&raw_val[..split_at]))
+        } else if has_preedit {
+            let mut pe_end: usize = input_state
+                .get_preedit_cursor()
+                .map(|(_, end_b): (usize, usize)| end_b.min(preedit_str.len()))
+                .unwrap_or(preedit_str.len());
+            while pe_end > 0 && !preedit_str.is_char_boundary(pe_end) {
+                pe_end -= 1;
+            }
+            let mut combined: String = String::with_capacity(split_at + pe_end);
+            combined.push_str(&raw_val[..split_at]);
+            combined.push_str(&preedit_str[..pe_end]);
+            combined
+        } else {
+            raw_val[..split_at].to_string()
+        };
+        let clearance: f32 = if content_w_unscaled > INPUT_LEADING_CARET_CLEARANCE_PX * 2.0 {
+            INPUT_LEADING_CARET_CLEARANCE_PX
+        } else {
+            0.0
+        };
+        let text_avail_w: f32 = (content_w_unscaled - clearance).max(0.0);
+        let input_scroll: Point = node.layout_box_ref().get_scroll_offset();
+        let input_scroll_x: f32 = if input_scroll.get_x().is_finite() {
+            input_scroll.get_x().max(0.0)
+        } else {
+            0.0
+        };
+        let input_scroll_y: f32 = if input_scroll.get_y().is_finite() {
+            input_scroll.get_y().max(0.0)
+        } else {
+            0.0
+        };
+        let (local_x, local_y): (f32, f32) = if input_state.get_multiline() {
+            let layout: TextLayoutResult = DeterministicTextMeasurer.measure(
+                caret_prefix.as_str(),
+                text_style,
+                Some(text_avail_w.max(1.0)),
+            );
+            let line_idx: usize = layout.get_lines().len().saturating_sub(1);
+            let mut last_line_empty: bool = true;
+            let mut last_w: f32 = if let Some(last_line) = layout.get_lines().last() {
+                last_line_empty = last_line.get_text().is_empty();
+                let mut acc: f32 = last_line.get_width();
+                let raw_tail: &str = caret_prefix
+                    .rsplit('\n')
+                    .next()
+                    .unwrap_or(caret_prefix.as_str());
+                let is_trailing_ws: fn(&char) -> bool =
+                    |ch: &char| matches!(*ch, ' ' | '\t' | '\u{3000}' | '\u{00A0}');
+                let raw_ws: usize = raw_tail.chars().rev().take_while(is_trailing_ws).count();
+                let line_ws: usize = last_line
+                    .get_text()
+                    .chars()
+                    .rev()
+                    .take_while(is_trailing_ws)
+                    .count();
+                let missing_ws: usize = raw_ws.saturating_sub(line_ws);
+                for ws_ch in raw_tail.chars().rev().take(missing_ws) {
+                    acc += measure_effective_glyph_advance_phys(ws_ch, text_style, 1.0);
+                    if ws_ch != ' ' && ws_ch != '\t' {
+                        acc += text_style.get_letter_spacing();
+                    }
+                }
+                acc
+            } else {
+                0.0
+            };
+            if caret_prefix.ends_with('\n') {
+                last_w = 0.0;
+            }
+            let align_x: f32 = match text_style.get_align() {
+                TextAlign::Left => 0.0,
+                TextAlign::Center => ((text_avail_w - last_w) * 0.5).max(0.0),
+                TextAlign::Right => (text_avail_w - last_w).max(0.0),
+            };
+            let origin_x: f32 = if caret_prefix.is_empty() || caret_prefix.ends_with('\n') {
+                0.0
+            } else {
+                clearance - input_scroll_x
+            };
+            let eff_line_idx: usize = if caret_prefix.ends_with('\n') && !last_line_empty {
+                line_idx + 1
+            } else {
+                line_idx
+            };
+            let raw_y: f32 = -input_scroll_y
+                + (eff_line_idx as f32) * line_h
+                + ((line_h - caret_h) * 0.5).max(0.0);
+            (
+                (origin_x + align_x + last_w).clamp(0.0, content_w_unscaled),
+                raw_y.clamp(0.0, (content_h_unscaled - caret_h).max(0.0)),
+            )
+        } else {
+            text_style.set_overflow(TextOverflow::Clip);
+            let caret_w: f32 = DeterministicTextMeasurer
+                .measure_size(caret_prefix.as_str(), text_style, None)
+                .get_width();
+            let pan_offset: f32 = if is_focused && !caret_prefix.is_empty() && text_avail_w > 8.0 {
+                let visible_limit: f32 = (text_avail_w - 6.0).max(1.0);
+                if caret_w > visible_limit {
+                    caret_w - visible_limit
+                } else {
+                    0.0
+                }
+            } else {
+                0.0
+            };
+            let eff_pan_x: f32 = pan_offset.max(input_scroll_x);
+            let align_x: f32 = match text_style.get_align() {
+                TextAlign::Left => 0.0,
+                TextAlign::Center => ((text_avail_w - caret_w) * 0.5).max(0.0),
+                TextAlign::Right => (text_avail_w - caret_w).max(0.0),
+            };
+            let origin_x: f32 = if caret_prefix.is_empty() {
+                0.0
+            } else {
+                clearance - eff_pan_x
+            };
+            let raw_y: f32 = ((content_h_unscaled - caret_h) * 0.5).max(0.0);
+            (
+                (origin_x + align_x + caret_w).clamp(0.0, content_w_unscaled),
+                raw_y,
+            )
+        };
+        Some(Rect::new(
+            content_x + local_x * scale_x,
+            content_y + local_y * scale_y,
+            2.0,
+            (caret_h * scale_y).max(8.0),
+        ))
+    }
+
     /// Computes accumulated ancestor scroll offset and combined 2D transform for `node` in a single ancestor walk.
     ///
     /// # Arguments
@@ -3218,8 +3413,8 @@ impl SceneTree {
         let transform_val: Transform2D = style.paint_ref().get_transform();
         let mut tx: f32 = transform_val.get_translate_x();
         let mut ty: f32 = transform_val.get_translate_y();
-        let sx_scale: f32 = transform_val.get_scale_x();
-        let sy_scale: f32 = transform_val.get_scale_y();
+        let mut sx_scale: f32 = transform_val.get_scale_x();
+        let mut sy_scale: f32 = transform_val.get_scale_y();
         let start_top_layer: bool = matches!(node.get_kind(), NodeKind::Portal)
             || style.layout_ref().get_position() == Position::Fixed;
         let mut stop_transform: bool = false;
@@ -3236,6 +3431,8 @@ impl SceneTree {
                     let ptr: Transform2D = pstyle.paint_ref().get_transform();
                     tx += ptr.get_translate_x();
                     ty += ptr.get_translate_y();
+                    sx_scale *= ptr.get_scale_x();
+                    sy_scale *= ptr.get_scale_y();
                     if !start_top_layer {
                         let off: Point = pnode.get_layout_box().get_scroll_offset();
                         scroll_x += off.get_x();
@@ -5666,16 +5863,26 @@ impl SceneTree {
         }
         let mut callbacks: Vec<(EventHandler, Event)> = Vec::new();
         if let Some(old_id) = prev {
+            let mut had_preedit: bool = false;
             if let Some(old_node) = self.get_node_mut(old_id) {
                 old_node.get_mut_interaction().set_focused(false);
                 if let NodeKind::Input(input_state) = old_node.get_mut_kind() {
-                    let _: &mut InputNodeState = input_state.set_preedit(String::new());
+                    had_preedit = !input_state.get_preedit().is_empty()
+                        || input_state.get_preedit_cursor().is_some();
+                    let _: &mut InputNodeState = input_state
+                        .set_preedit(String::new())
+                        .set_preedit_cursor(None);
                 }
                 if let Some(handler) = old_node.get_handlers().handler_for(&EventKind::Blur) {
                     callbacks.push((handler, Event::new(old_id, EventKind::Blur)));
                 }
             }
-            self.mark_dirty(old_id, DIRTY_PAINT);
+            if had_preedit {
+                let mask: u16 = DIRTY_LAYOUT | DIRTY_PAINT;
+                self.mark_dirty(old_id, mask | DIRTY_TEXT);
+            } else {
+                self.mark_dirty(old_id, DIRTY_PAINT);
+            }
         }
         self.get_mut_focus().set_focused(target);
         if let Some(new_id) = target {
@@ -6332,7 +6539,9 @@ impl SceneTree {
         let mut text_style: TextStyle = node.style_ref().get_text();
         let line_h: f32 = (text_style.get_font_size() * text_style.get_line_height()).max(1.0);
         let rendered_text: String = if input_state.get_password() {
-            "*".repeat(input_state.get_value().chars().count())
+            "*".repeat(InputNodeState::grapheme_count(
+                input_state.get_value().as_str(),
+            ))
         } else {
             input_state.get_value().to_string()
         };

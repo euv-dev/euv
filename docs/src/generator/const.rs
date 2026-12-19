@@ -73,7 +73,6 @@ a{color:var(--link);text-decoration:none}
 .content a:not(.anchor):not(.pager-card):hover{background:color-mix(in srgb,var(--link) 12%,transparent)}
 .topbar{position:sticky;top:0;z-index:40;height:56px;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:0 20px;background:color-mix(in srgb,var(--bg) 90%,transparent);backdrop-filter:blur(10px);border-bottom:1px solid var(--border)}
 .brand{display:inline-flex;align-items:center;justify-content:center;gap:10px;min-height:40px;padding:6px 10px;border-radius:8px;font-weight:700;font-size:15px;color:var(--fg);text-decoration:none;min-width:0;transition:background .15s}
-.brand:hover{background:var(--muted);}
 .brand:active{background:color-mix(in srgb,var(--fg) 10%,var(--muted))}
 .brand-mark{width:28px;height:28px;flex:0 0 28px;border-radius:7px;background:var(--accent);color:var(--accent-fg);display:inline-flex;align-items:center;justify-content:center;font-weight:800;font-size:13px}
 .brand-logo{width:28px;height:28px;flex:0 0 28px;border-radius:7px;object-fit:contain;display:block}
@@ -93,7 +92,7 @@ a{color:var(--link);text-decoration:none}
 .btn{height:32px;padding:0 11px;border-radius:8px;border:1px solid var(--border);background:var(--card);color:var(--fg);font-size:13px;font-weight:500;cursor:pointer;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
 .btn-icon{width:17px;height:17px;flex:0 0 17px;display:inline-flex;align-items:center;justify-content:center}
 .btn-icon svg{width:17px;height:17px;display:block}
-.btn:hover{background:var(--muted)}.menu-btn{display:none}
+@media(max-width:959px){.brand:hover,.btn:hover{background:var(--muted)}}.menu-btn{display:none}
 .backdrop{display:none;position:fixed;inset:56px 0 0 0;background:rgba(0,0,0,.42);z-index:45;backdrop-filter:blur(2px)}
 .backdrop.open{display:block}
 .mobile-nav{display:none}

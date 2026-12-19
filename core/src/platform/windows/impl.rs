@@ -576,10 +576,22 @@ impl WindowController for WindowsPlatform {
                 win32_apply_cursor(cursor);
                 Ok(())
             }
+            WindowCommand::SetIme(id, enabled, rect) => {
+                let rec: &WindowsWindowRecord = self
+                    .get_windows()
+                    .get(&id)
+                    .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+                win32_set_ime(
+                    rec.get_hwnd(),
+                    enabled,
+                    rect,
+                    rec.get_state().get_scale_factor(),
+                );
+                Ok(())
+            }
             WindowCommand::SetPosition(id, _, _)
             | WindowCommand::SetResizable(id, _)
             | WindowCommand::SetDecorations(id, _)
-            | WindowCommand::SetIme(id, _, _)
             | WindowCommand::SetStatusBarStyle(id, _) => {
                 if !self.get_windows().contains_key(&id) {
                     return Err(PlatformError::WindowNotFound(id.get_value()));
@@ -964,10 +976,12 @@ impl PlatformBackend for WindowsPlatform {
     ///
     /// - `Option<String>` - Clipboard contents.
     fn read_clipboard(&self) -> Option<String> {
-        let Self {
-            clipboard_cache, ..
-        } = self;
-        clipboard_cache.clone()
+        read_system_clipboard().or_else(|| {
+            let Self {
+                clipboard_cache, ..
+            } = self;
+            clipboard_cache.clone()
+        })
     }
 
     /// Writes `text` into clipboard cache.

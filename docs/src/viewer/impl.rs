@@ -1411,6 +1411,30 @@ impl DocsViewerState {
         wasm_docs_text_input(text)
     }
 
+    /// Dispatches active IME pre-edit composition text into the WebAssembly documentation viewer.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Current pre-edit UTF-8 composition string (`""` clears pre-edit).
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Deterministic frame hash.
+    #[cfg(target_arch = "wasm32")]
+    pub fn wasm_ime_preedit(text: &str) -> u64 {
+        wasm_docs_ime_preedit(text)
+    }
+
+    /// Returns the latest `"x,y,w,h"` logical IME caret rectangle CSV for positioning the hidden browser IME proxy.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Latest logical caret rectangle CSV, or `""` when unset.
+    #[cfg(target_arch = "wasm32")]
+    pub fn wasm_ime_rect() -> String {
+        wasm_docs_ime_rect()
+    }
+
     /// Reports whether the WebAssembly documentation viewer currently has a focused text input.
     ///
     /// # Returns

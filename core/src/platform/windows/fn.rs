@@ -970,6 +970,7 @@ pub(crate) unsafe extern "system" fn win32_wnd_proc(
     w_param: usize,
     l_param: isize,
 ) -> isize {
+    let mut def_l_param: isize = l_param;
     match msg {
         WM_CLOSE => {
             win32_push_event(hwnd, Win32EventPayload::Close);
@@ -1184,10 +1185,20 @@ pub(crate) unsafe extern "system" fn win32_wnd_proc(
                 win32_push_event(hwnd, Win32EventPayload::Text(ch));
             }
         }
+        WM_IME_STARTCOMPOSITION => {
+            WIN32_PENDING_HIGH_SURROGATE.with(|cell: &Cell<Option<u16>>| cell.set(None));
+            win32_push_event(hwnd, Win32EventPayload::ImeEnabled);
+        }
+        WM_IME_COMPOSITION => {
+            def_l_param = win32_handle_ime_composition(hwnd, l_param);
+        }
+        WM_IME_ENDCOMPOSITION => {
+            win32_push_event(hwnd, Win32EventPayload::ImePreedit(String::new(), None));
+        }
         _ => {}
     }
     // SAFETY: Direct delegation to standard Win32 default window procedure.
-    unsafe { DefWindowProcW(hwnd, msg, w_param, l_param) }
+    unsafe { DefWindowProcW(hwnd, msg, w_param, def_l_param) }
 }
 
 /// Creates a native Win32 window with exact client-area dimensions via `AdjustWindowRectEx` and returns `(hwnd, hinstance, scale_factor)`.
@@ -1522,6 +1533,243 @@ pub(crate) fn win32_d3d11_syms() -> &'static Win32D3d11Syms {
             }
         }
     })
+}
+
+/// Dynamically loads `imm32.dll` via `LoadLibraryA` and resolves IME entry points once per process.
+///
+/// # Returns
+///
+/// - `&'static Win32Imm32Syms` - Cached dynamic IMM32 procedure table.
+pub(crate) fn win32_imm32_syms() -> &'static Win32Imm32Syms {
+    WIN32_IMM32_SYMS.get_or_init(|| -> Win32Imm32Syms {
+        // SAFETY: Loads system `imm32.dll` via static null-terminated ASCII name and resolves exported symbols.
+        unsafe {
+            let imm_mod: *mut c_void = LoadLibraryA(WIN32_DLL_IMM32_ASCII.as_ptr());
+            if imm_mod.is_null() {
+                return Win32Imm32Syms::default();
+            }
+            Win32Imm32Syms {
+                imm_get_context: GetProcAddress(imm_mod, WIN32_SYM_IMM_GET_CONTEXT.as_ptr())
+                    as usize,
+                imm_release_context: GetProcAddress(imm_mod, WIN32_SYM_IMM_RELEASE_CONTEXT.as_ptr())
+                    as usize,
+                imm_set_composition_window: GetProcAddress(
+                    imm_mod,
+                    WIN32_SYM_IMM_SET_COMPOSITION_WINDOW.as_ptr(),
+                ) as usize,
+                imm_set_candidate_window: GetProcAddress(
+                    imm_mod,
+                    WIN32_SYM_IMM_SET_CANDIDATE_WINDOW.as_ptr(),
+                ) as usize,
+                imm_set_composition_font_w: GetProcAddress(
+                    imm_mod,
+                    WIN32_SYM_IMM_SET_COMPOSITION_FONT_W.as_ptr(),
+                ) as usize,
+                imm_get_composition_string_w: GetProcAddress(
+                    imm_mod,
+                    WIN32_SYM_IMM_GET_COMPOSITION_STRING_W.as_ptr(),
+                ) as usize,
+                imm_notify_ime: GetProcAddress(imm_mod, WIN32_SYM_IMM_NOTIFY_IME.as_ptr()) as usize,
+            }
+        }
+    })
+}
+
+/// Applies or cancels the Win32 IMM32 composition window, candidate exclusion rect, and composition font for `hwnd`.
+///
+/// # Arguments
+///
+/// - `usize` - Target Win32 `HWND` (`0` is a no-op).
+/// - `bool` - Whether IME input is enabled on the focused control.
+/// - `Rect` - Logical-pixel caret/anchor rectangle inside the client area.
+/// - `f32` - Fallback DPI scale factor when `GetDpiForWindow` returns `0`.
+pub(crate) fn win32_set_ime(hwnd: usize, enabled: bool, rect: Rect, scale_factor: f32) {
+    if hwnd == 0 {
+        return;
+    }
+    let syms: &'static Win32Imm32Syms = win32_imm32_syms();
+    let get_addr: usize = syms.get_imm_get_context();
+    let rel_addr: usize = syms.get_imm_release_context();
+    if get_addr == 0 || rel_addr == 0 {
+        return;
+    }
+    let hwnd_raw: isize = hwnd as isize;
+    // SAFETY: Function pointers originate from `imm32.dll` and match Win32 `<imm.h>` ABI signatures.
+    unsafe {
+        let get_ctx: Win32Imm32GetContextEntryPointFn = transmute(get_addr);
+        let rel_ctx: Win32Imm32ReleaseContextEntryPointFn = transmute(rel_addr);
+        let himc: isize = get_ctx(hwnd_raw);
+        if himc == 0 {
+            return;
+        }
+        if !enabled {
+            let notify_addr: usize = syms.get_imm_notify_ime();
+            if notify_addr != 0 {
+                let notify_fn: Win32Imm32NotifyImeEntryPointFn = transmute(notify_addr);
+                let _: i32 = notify_fn(himc, NI_COMPOSITIONSTR, CPS_CANCEL, 0);
+            }
+            let _: i32 = rel_ctx(hwnd_raw, himc);
+            return;
+        }
+        let dpi: u32 = GetDpiForWindow(hwnd_raw);
+        let scale: f32 = clamp_viewport_scale(if dpi > 0 {
+            (dpi as f32) / WIN32_DEFAULT_DPI
+        } else {
+            scale_factor
+        });
+        let px: i32 = (rect.get_x() * scale).round() as i32;
+        let py: i32 = (rect.get_y() * scale).round() as i32;
+        let pw: i32 = (rect.get_width().max(1.0) * scale).round().max(1.0) as i32;
+        let ph: i32 = (rect.get_height().max(12.0) * scale).round().max(1.0) as i32;
+        let area: Win32Rect = Win32Rect {
+            left: px,
+            top: py,
+            right: px.saturating_add(pw),
+            bottom: py.saturating_add(ph),
+        };
+        let comp_addr: usize = syms.get_imm_set_composition_window();
+        if comp_addr != 0 {
+            let set_comp: Win32ImmSetCompositionWindowFn = transmute(comp_addr);
+            let comp_form: Win32CompositionForm = Win32CompositionForm {
+                dw_style: CFS_POINT | CFS_FORCE_POSITION,
+                pt_current_pos: Win32Point { x: px, y: py },
+                rc_area: area,
+            };
+            let _: i32 = set_comp(himc, &comp_form);
+        }
+        let cand_addr: usize = syms.get_imm_set_candidate_window();
+        if cand_addr != 0 {
+            let set_cand: Win32ImmSetCandidateWindowFn = transmute(cand_addr);
+            for idx in 0_u32..4_u32 {
+                let cand_form: Win32CandidateForm = Win32CandidateForm {
+                    dw_index: idx,
+                    dw_style: CFS_EXCLUDE,
+                    pt_current_pos: Win32Point { x: px, y: py },
+                    rc_area: area,
+                };
+                let _: i32 = set_cand(himc, &cand_form);
+            }
+        }
+        let font_addr: usize = syms.get_imm_set_composition_font_w();
+        if font_addr != 0 {
+            let set_font: Win32ImmSetCompositionFontWFn = transmute(font_addr);
+            let mut log_font: Win32LogFontW = Win32LogFontW {
+                lf_height: -ph.max(8),
+                lf_weight: 400,
+                lf_char_set: 1,
+                ..Win32LogFontW::default()
+            };
+            for (slot, unit) in log_font
+                .lf_face_name
+                .iter_mut()
+                .take(WIN32_LF_FACESIZE - 1)
+                .zip(WIN32_IME_FONT_FACE.encode_utf16())
+            {
+                *slot = unit;
+            }
+            let _: i32 = set_font(himc, &log_font);
+        }
+        let _: i32 = rel_ctx(hwnd_raw, himc);
+    }
+}
+
+/// Reads a UTF-16 composition or result string from an active Win32 `HIMC` via `ImmGetCompositionStringW`.
+///
+/// # Arguments
+///
+/// - `isize` - Active Win32 `HIMC` handle.
+/// - `u32` - IMM32 retrieval flag (`GCS_COMPSTR` or `GCS_RESULTSTR`).
+/// - `Win32ImmGetCompositionStringWFn` - Resolved `ImmGetCompositionStringW` procedure pointer.
+///
+/// # Returns
+///
+/// - `Option<String>` - Decoded UTF-8 string, or `None` when IMM32 reports no data or an error.
+fn win32_read_imm_string(
+    himc: isize,
+    index: u32,
+    get_str: Win32ImmGetCompositionStringWFn,
+) -> Option<String> {
+    // SAFETY: Queries required byte count with null buffer, then writes into a freshly sized `Vec<u16>`.
+    let byte_len: i32 = unsafe { get_str(himc, index, null_mut(), 0) };
+    if byte_len < 0 {
+        return None;
+    }
+    if byte_len == 0 {
+        return Some(String::new());
+    }
+    let u16_len: usize = (byte_len as usize).saturating_add(1) / 2;
+    let mut buf: Vec<u16> = vec![0_u16; u16_len];
+    let buf_bytes: u32 = u16_len.saturating_mul(2) as u32;
+    // SAFETY: `buf` holds at least `buf_bytes` writable bytes.
+    let written: i32 =
+        unsafe { get_str(himc, index, buf.as_mut_ptr().cast::<c_void>(), buf_bytes) };
+    if written < 0 {
+        return None;
+    }
+    let actual_u16: usize = ((written as usize) / 2).min(u16_len);
+    Some(String::from_utf16_lossy(&buf[..actual_u16]))
+}
+
+/// Handles `WM_IME_COMPOSITION`, queuing `ImeCommit` / `ImePreedit` and stripping `GCS_RESULTSTR` from `l_param` to avoid duplicate `WM_CHAR` messages.
+///
+/// # Arguments
+///
+/// - `isize` - Originating Win32 `HWND`.
+/// - `isize` - Incoming `WM_IME_COMPOSITION` `LPARAM` bitmask.
+///
+/// # Returns
+///
+/// - `isize` - Updated `LPARAM` forwarded to `DefWindowProcW`.
+fn win32_handle_ime_composition(hwnd: isize, l_param: isize) -> isize {
+    if l_param == 0 {
+        win32_push_event(hwnd, Win32EventPayload::ImePreedit(String::new(), None));
+        return 0;
+    }
+    let syms: &'static Win32Imm32Syms = win32_imm32_syms();
+    let get_addr: usize = syms.get_imm_get_context();
+    let rel_addr: usize = syms.get_imm_release_context();
+    let str_addr: usize = syms.get_imm_get_composition_string_w();
+    if get_addr == 0 || rel_addr == 0 || str_addr == 0 {
+        return l_param;
+    }
+    let flags: u32 = l_param as u32;
+    let mut next_l_param: isize = l_param;
+    // SAFETY: Function pointers originate from `imm32.dll` and `hwnd` is a live Win32 window.
+    unsafe {
+        let get_ctx: Win32Imm32GetContextEntryPointFn = transmute(get_addr);
+        let rel_ctx: Win32Imm32ReleaseContextEntryPointFn = transmute(rel_addr);
+        let get_str: Win32ImmGetCompositionStringWFn = transmute(str_addr);
+        let himc: isize = get_ctx(hwnd);
+        if himc == 0 {
+            return l_param;
+        }
+        if (flags & GCS_RESULTSTR) != 0
+            && let Some(committed) = win32_read_imm_string(himc, GCS_RESULTSTR, get_str)
+            && !committed.is_empty()
+        {
+            win32_push_event(hwnd, Win32EventPayload::ImeCommit(committed));
+            next_l_param &= !(GCS_RESULTSTR as isize);
+        }
+        if (flags & GCS_COMPSTR) != 0
+            && let Some(comp) = win32_read_imm_string(himc, GCS_COMPSTR, get_str)
+        {
+            let cursor_opt: Option<(usize, usize)> = if (flags & GCS_CURSORPOS) != 0 {
+                let raw_pos: i32 = get_str(himc, GCS_CURSORPOS, null_mut(), 0);
+                if raw_pos >= 0 {
+                    let utf16_pos: usize = (raw_pos as usize) & 0xFFFF;
+                    let byte_pos: usize = utf16_offset_to_utf8_byte(&comp, utf16_pos);
+                    Some((byte_pos, byte_pos))
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            win32_push_event(hwnd, Win32EventPayload::ImePreedit(comp, cursor_opt));
+        }
+        let _: i32 = rel_ctx(hwnd, himc);
+    }
+    next_l_param
 }
 
 /// Reads the COM vtable entry at `slot` from an active COM interface pointer.
@@ -5488,6 +5736,15 @@ pub(crate) fn win32_drain_queued_events(
             }
             Win32EventPayload::Text(ch) => {
                 events.push(WindowEvent::TextInput(wid, ch.to_string()));
+            }
+            Win32EventPayload::ImeEnabled => {
+                events.push(WindowEvent::Ime(wid, ImeEvent::Enabled));
+            }
+            Win32EventPayload::ImePreedit(text, cursor) => {
+                events.push(WindowEvent::Ime(wid, ImeEvent::Preedit(text, cursor)));
+            }
+            Win32EventPayload::ImeCommit(text) => {
+                events.push(WindowEvent::Ime(wid, ImeEvent::Commit(text)));
             }
             Win32EventPayload::Activated(active) => {
                 if !active {

@@ -359,6 +359,15 @@ pub(crate) const WEB_PROP_GET_DATA: &str = "getData";
 pub(crate) const WEB_MIME_TEXT_PLAIN: &str = "text/plain";
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_PROP_DOCS_WAKE: &str = "__euvDocsWake";
+/// Window callback invoked by `web_docs_native_action_bridge` to show, reposition, or hide the hidden browser IME proxy `<input>`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_PROP_DOCS_IME: &str = "__euvDocsIme";
+/// Native action subcommand showing or repositioning the browser IME proxy input.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_IME_ACTION_SHOW: &str = "show";
+/// Native action subcommand hiding the browser IME proxy input.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const WEB_IME_ACTION_HIDE: &str = "hide";
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WEB_DOCS_IDLE_SETTLE_MS: f64 = 350.0;
 /// Maximum number of buffered re-entrant browser DOM events kept in the docs viewer queue.

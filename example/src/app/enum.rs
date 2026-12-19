@@ -56,6 +56,8 @@ pub enum WebDeferredEvent {
     },
     /// Deferred committed text input from IME or clipboard paste.
     TextInput(String),
+    /// Deferred active IME pre-edit composition string (`""` clears pre-edit).
+    ImePreedit(String),
     /// Deferred cross-platform system or lifecycle event.
     System(SystemEvent),
     /// Deferred OS/browser appearance mode change.

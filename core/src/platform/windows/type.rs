@@ -1,6 +1,41 @@
 #[cfg(target_os = "windows")]
 use super::*;
 
+/// Dynamic `ImmGetContext` entry-point ABI signature.
+#[cfg(target_os = "windows")]
+pub(crate) type Win32Imm32GetContextEntryPointFn =
+    unsafe extern "system" fn(window_hwnd: isize) -> isize;
+
+/// Dynamic `ImmReleaseContext` entry-point ABI signature.
+#[cfg(target_os = "windows")]
+pub(crate) type Win32Imm32ReleaseContextEntryPointFn =
+    unsafe extern "system" fn(window_hwnd: isize, himc: isize) -> i32;
+
+/// Dynamic `ImmSetCompositionWindow` entry-point ABI signature.
+#[cfg(target_os = "windows")]
+pub(crate) type Win32ImmSetCompositionWindowFn =
+    unsafe extern "system" fn(isize, *const Win32CompositionForm) -> i32;
+
+/// Dynamic `ImmSetCandidateWindow` entry-point ABI signature.
+#[cfg(target_os = "windows")]
+pub(crate) type Win32ImmSetCandidateWindowFn =
+    unsafe extern "system" fn(isize, *const Win32CandidateForm) -> i32;
+
+/// Dynamic `ImmSetCompositionFontW` entry-point ABI signature.
+#[cfg(target_os = "windows")]
+pub(crate) type Win32ImmSetCompositionFontWFn =
+    unsafe extern "system" fn(isize, *const Win32LogFontW) -> i32;
+
+/// Dynamic `ImmGetCompositionStringW` entry-point ABI signature.
+#[cfg(target_os = "windows")]
+pub(crate) type Win32ImmGetCompositionStringWFn =
+    unsafe extern "system" fn(isize, u32, *mut c_void, u32) -> i32;
+
+/// Dynamic `ImmNotifyIME` entry-point ABI signature.
+#[cfg(target_os = "windows")]
+pub(crate) type Win32Imm32NotifyImeEntryPointFn =
+    unsafe extern "system" fn(himc: isize, action: u32, index: u32, value: u32) -> i32;
+
 /// COM `IUnknown::Release` vtable method ABI signature.
 #[cfg(target_os = "windows")]
 pub(crate) type Win32ComUnknownReleaseVtableFn = unsafe extern "C" fn(*mut c_void) -> u32;

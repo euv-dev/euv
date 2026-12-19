@@ -437,6 +437,205 @@ impl MacOsPlatform {
             Ok(tel)
         })
     }
+
+    /// Applies a `FullscreenMode` transition to `id`, optionally returning a retained `NSWindow*` address instead of invoking `toggleFullScreen:` inline.
+    ///
+    /// # Arguments
+    ///
+    /// - `WindowId` - Target window handle.
+    /// - `FullscreenMode` - Requested fullscreen mode.
+    /// - `bool` - When `true`, defers `toggleFullScreen:` so the caller can invoke it outside `&mut self` with the live-resize trampoline installed.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Option<usize>, PlatformError>` - Retained `NSWindow*` pointer address when `toggleFullScreen:` was deferred, or `Ok(None)` when handled inline.
+    fn apply_fullscreen_command(
+        &mut self,
+        id: WindowId,
+        mode: FullscreenMode,
+        defer_toggle: bool,
+    ) -> Result<Option<usize>, PlatformError> {
+        let mut pending_resize: Option<(u32, u32, f32)> = None;
+        let mut pending_safe: Option<SafeAreaInsets> = None;
+        let mut deferred_toggle: Option<usize> = None;
+        {
+            let record: &mut MacOsWindowRecord = self
+                .get_mut_windows()
+                .get_mut(&id)
+                .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+            let win_ptr: *mut c_void = record.get_ns_window() as *mut c_void;
+            let view_ptr: *mut c_void = record.get_ns_view() as *mut c_void;
+            let layer_ptr: *mut c_void = record.get_metal_layer() as *mut c_void;
+            if !win_ptr.is_null() {
+                let cur_mask: usize = objc_send_usize0(win_ptr, objc_sel(OBJC_SEL_STYLE_MASK));
+                let in_space_fs: bool = (cur_mask & NS_WINDOW_STYLE_FULLSCREEN) != 0;
+                match mode {
+                    FullscreenMode::Borderless => {
+                        if !in_space_fs {
+                            if record.get_saved_windowed_frame().is_none() {
+                                let cur_frame: Option<CgRect> =
+                                    macos_objc_rect(win_ptr, objc_sel(OBJC_SEL_FRAME));
+                                record.set_saved_windowed_frame(cur_frame);
+                                record.set_saved_style_mask(cur_mask);
+                            }
+                            if let Some(screen_frame) = macos_screen_frame_for_window(win_ptr) {
+                                macos_set_immersive_presentation(true);
+                                objc_send_void_isize(
+                                    win_ptr,
+                                    objc_sel(OBJC_SEL_SET_STYLE_MASK),
+                                    NS_WINDOW_STYLE_BORDERLESS as isize,
+                                );
+                                macos_set_window_frame(win_ptr, screen_frame);
+                            }
+                        }
+                        let next_safe: SafeAreaInsets = SafeAreaInsets::default();
+                        if record.get_state().get_safe_area() != next_safe {
+                            record.get_mut_state().set_safe_area(next_safe);
+                            pending_safe = Some(next_safe);
+                        }
+                    }
+                    FullscreenMode::Exclusive => {
+                        if let Some(saved_frame) = record.get_saved_windowed_frame() {
+                            macos_set_immersive_presentation(false);
+                            let saved_mask: usize = record.get_saved_style_mask();
+                            objc_send_void_isize(
+                                win_ptr,
+                                objc_sel(OBJC_SEL_SET_STYLE_MASK),
+                                saved_mask as isize,
+                            );
+                            macos_set_window_frame(win_ptr, saved_frame);
+                            record.set_saved_windowed_frame(None);
+                        }
+                        if !in_space_fs {
+                            if defer_toggle {
+                                let retained: *mut c_void =
+                                    objc_send_ptr0(win_ptr, objc_sel(OBJC_SEL_RETAIN));
+                                if !retained.is_null() {
+                                    deferred_toggle = Some(retained as usize);
+                                }
+                            } else {
+                                let _: *mut c_void = objc_send_ptr1(
+                                    win_ptr,
+                                    objc_sel(OBJC_SEL_TOGGLE_FULLSCREEN),
+                                    null_mut(),
+                                );
+                            }
+                        }
+                        let next_safe: SafeAreaInsets = SafeAreaInsets::default();
+                        if record.get_state().get_safe_area() != next_safe {
+                            record.get_mut_state().set_safe_area(next_safe);
+                            pending_safe = Some(next_safe);
+                        }
+                    }
+                    FullscreenMode::Windowed => {
+                        macos_set_immersive_presentation(false);
+                        if let Some(saved_frame) = record.get_saved_windowed_frame() {
+                            let saved_mask: usize = record.get_saved_style_mask();
+                            record.set_saved_windowed_frame(None);
+                            objc_send_void_isize(
+                                win_ptr,
+                                objc_sel(OBJC_SEL_SET_STYLE_MASK),
+                                saved_mask as isize,
+                            );
+                            if (saved_mask & NS_WINDOW_STYLE_TITLED) != 0 {
+                                objc_send_void_bool(
+                                    win_ptr,
+                                    objc_sel(OBJC_SEL_SET_TITLEBAR_TRANSPARENT),
+                                    true,
+                                );
+                                objc_send_void_isize(
+                                    win_ptr,
+                                    objc_sel(OBJC_SEL_SET_TITLE_VISIBILITY),
+                                    1,
+                                );
+                                let ns_title: *mut c_void =
+                                    macos_ns_string(record.get_config().get_title());
+                                if !ns_title.is_null() {
+                                    let _: *mut c_void = objc_send_ptr1(
+                                        win_ptr,
+                                        objc_sel(OBJC_SEL_SET_TITLE),
+                                        ns_title,
+                                    );
+                                }
+                            }
+                            macos_set_window_frame(win_ptr, saved_frame);
+                        } else if in_space_fs
+                            && record.get_state().get_fullscreen() == FullscreenMode::Exclusive
+                        {
+                            if defer_toggle {
+                                let retained: *mut c_void =
+                                    objc_send_ptr0(win_ptr, objc_sel(OBJC_SEL_RETAIN));
+                                if !retained.is_null() {
+                                    deferred_toggle = Some(retained as usize);
+                                }
+                            } else {
+                                let _: *mut c_void = objc_send_ptr1(
+                                    win_ptr,
+                                    objc_sel(OBJC_SEL_TOGGLE_FULLSCREEN),
+                                    null_mut(),
+                                );
+                            }
+                        }
+                        let next_safe: SafeAreaInsets =
+                            if record.get_config().get_decorations() && !in_space_fs {
+                                SafeAreaInsets::new(28.0, 0.0, 0.0, 0.0)
+                            } else {
+                                SafeAreaInsets::default()
+                            };
+                        if record.get_state().get_safe_area() != next_safe {
+                            record.get_mut_state().set_safe_area(next_safe);
+                            pending_safe = Some(next_safe);
+                        }
+                    }
+                }
+                if let Some((span_width, span_height)) = macos_view_logical_size(view_ptr) {
+                    let scale: f32 = macos_window_backing_scale(win_ptr);
+                    let prev_w: u32 = record.get_state().get_logical_width().round() as u32;
+                    let prev_h: u32 = record.get_state().get_logical_height().round() as u32;
+                    let prev_scale: f32 = record.get_state().get_scale_factor();
+                    if span_width != prev_w
+                        || span_height != prev_h
+                        || (scale - prev_scale).abs() > 0.01
+                    {
+                        let clamped_scale: f32 = clamp_viewport_scale(scale);
+                        let phys_w: u32 =
+                            compute_lossless_physical_dim(f64::from(span_width), clamped_scale);
+                        let phys_h: u32 =
+                            compute_lossless_physical_dim(f64::from(span_height), clamped_scale);
+                        macos_sync_metal_layer_metrics(
+                            layer_ptr as usize,
+                            phys_w,
+                            phys_h,
+                            clamped_scale,
+                        );
+                        record.get_mut_state().set_logical_width(span_width as f32);
+                        record
+                            .get_mut_state()
+                            .set_logical_height(span_height as f32);
+                        record.get_mut_state().set_scale_factor(clamped_scale);
+                        record.get_mut_state().set_physical_width(phys_w);
+                        record.get_mut_state().set_physical_height(phys_h);
+                        pending_resize = Some((span_width, span_height, clamped_scale));
+                    }
+                }
+            }
+            record.get_mut_config().set_fullscreen(mode);
+            record.get_mut_state().set_fullscreen(mode);
+        }
+        if let Some(safe) = pending_safe {
+            self.get_mut_pending_events()
+                .push(WindowEvent::SafeAreaChanged(id, safe));
+        }
+        if let Some((weight_val, half_extent, scale)) = pending_resize {
+            self.get_mut_pending_events().push(WindowEvent::Resized(
+                id,
+                weight_val,
+                half_extent,
+                scale,
+            ));
+        }
+        Ok(deferred_toggle)
+    }
 }
 
 /// `WindowController` implementation translating commands directly to AppKit calls.
@@ -559,177 +758,7 @@ impl WindowController for MacOsPlatform {
                 Ok(())
             }
             WindowCommand::SetFullscreen(id, mode) => {
-                let mut pending_resize: Option<(u32, u32, f32)> = None;
-                let mut pending_safe: Option<SafeAreaInsets> = None;
-                {
-                    let record: &mut MacOsWindowRecord = self
-                        .get_mut_windows()
-                        .get_mut(&id)
-                        .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
-                    let win_ptr: *mut c_void = record.get_ns_window() as *mut c_void;
-                    let view_ptr: *mut c_void = record.get_ns_view() as *mut c_void;
-                    let layer_ptr: *mut c_void = record.get_metal_layer() as *mut c_void;
-                    if !win_ptr.is_null() {
-                        let cur_mask: usize =
-                            objc_send_usize0(win_ptr, objc_sel(OBJC_SEL_STYLE_MASK));
-                        let in_space_fs: bool = (cur_mask & NS_WINDOW_STYLE_FULLSCREEN) != 0;
-                        match mode {
-                            FullscreenMode::Borderless => {
-                                if !in_space_fs {
-                                    if record.get_saved_windowed_frame().is_none() {
-                                        let cur_frame: Option<CgRect> =
-                                            macos_objc_rect(win_ptr, objc_sel(OBJC_SEL_FRAME));
-                                        record.set_saved_windowed_frame(cur_frame);
-                                        record.set_saved_style_mask(cur_mask);
-                                    }
-                                    if let Some(screen_frame) =
-                                        macos_screen_frame_for_window(win_ptr)
-                                    {
-                                        macos_set_immersive_presentation(true);
-                                        objc_send_void_isize(
-                                            win_ptr,
-                                            objc_sel(OBJC_SEL_SET_STYLE_MASK),
-                                            NS_WINDOW_STYLE_BORDERLESS as isize,
-                                        );
-                                        macos_set_window_frame(win_ptr, screen_frame);
-                                    }
-                                }
-                                let next_safe: SafeAreaInsets = SafeAreaInsets::default();
-                                if record.get_state().get_safe_area() != next_safe {
-                                    record.get_mut_state().set_safe_area(next_safe);
-                                    pending_safe = Some(next_safe);
-                                }
-                            }
-                            FullscreenMode::Exclusive => {
-                                if let Some(saved_frame) = record.get_saved_windowed_frame() {
-                                    macos_set_immersive_presentation(false);
-                                    let saved_mask: usize = record.get_saved_style_mask();
-                                    objc_send_void_isize(
-                                        win_ptr,
-                                        objc_sel(OBJC_SEL_SET_STYLE_MASK),
-                                        saved_mask as isize,
-                                    );
-                                    macos_set_window_frame(win_ptr, saved_frame);
-                                    record.set_saved_windowed_frame(None);
-                                }
-                                if !in_space_fs {
-                                    let _: *mut c_void = objc_send_ptr1(
-                                        win_ptr,
-                                        objc_sel(OBJC_SEL_TOGGLE_FULLSCREEN),
-                                        null_mut(),
-                                    );
-                                }
-                                let next_safe: SafeAreaInsets = SafeAreaInsets::default();
-                                if record.get_state().get_safe_area() != next_safe {
-                                    record.get_mut_state().set_safe_area(next_safe);
-                                    pending_safe = Some(next_safe);
-                                }
-                            }
-                            FullscreenMode::Windowed => {
-                                macos_set_immersive_presentation(false);
-                                if let Some(saved_frame) = record.get_saved_windowed_frame() {
-                                    let saved_mask: usize = record.get_saved_style_mask();
-                                    record.set_saved_windowed_frame(None);
-                                    objc_send_void_isize(
-                                        win_ptr,
-                                        objc_sel(OBJC_SEL_SET_STYLE_MASK),
-                                        saved_mask as isize,
-                                    );
-                                    if (saved_mask & NS_WINDOW_STYLE_TITLED) != 0 {
-                                        objc_send_void_bool(
-                                            win_ptr,
-                                            objc_sel(OBJC_SEL_SET_TITLEBAR_TRANSPARENT),
-                                            true,
-                                        );
-                                        objc_send_void_isize(
-                                            win_ptr,
-                                            objc_sel(OBJC_SEL_SET_TITLE_VISIBILITY),
-                                            1,
-                                        );
-                                        let ns_title: *mut c_void =
-                                            macos_ns_string(record.get_config().get_title());
-                                        if !ns_title.is_null() {
-                                            let _: *mut c_void = objc_send_ptr1(
-                                                win_ptr,
-                                                objc_sel(OBJC_SEL_SET_TITLE),
-                                                ns_title,
-                                            );
-                                        }
-                                    }
-                                    macos_set_window_frame(win_ptr, saved_frame);
-                                } else if in_space_fs
-                                    && record.get_state().get_fullscreen()
-                                        == FullscreenMode::Exclusive
-                                {
-                                    let _: *mut c_void = objc_send_ptr1(
-                                        win_ptr,
-                                        objc_sel(OBJC_SEL_TOGGLE_FULLSCREEN),
-                                        null_mut(),
-                                    );
-                                }
-                                let next_safe: SafeAreaInsets =
-                                    if record.get_config().get_decorations() && !in_space_fs {
-                                        SafeAreaInsets::new(28.0, 0.0, 0.0, 0.0)
-                                    } else {
-                                        SafeAreaInsets::default()
-                                    };
-                                if record.get_state().get_safe_area() != next_safe {
-                                    record.get_mut_state().set_safe_area(next_safe);
-                                    pending_safe = Some(next_safe);
-                                }
-                            }
-                        }
-                        if let Some((span_width, span_height)) = macos_view_logical_size(view_ptr) {
-                            let scale: f32 = macos_window_backing_scale(win_ptr);
-                            let prev_w: u32 = record.get_state().get_logical_width().round() as u32;
-                            let prev_h: u32 =
-                                record.get_state().get_logical_height().round() as u32;
-                            let prev_scale: f32 = record.get_state().get_scale_factor();
-                            if span_width != prev_w
-                                || span_height != prev_h
-                                || (scale - prev_scale).abs() > 0.01
-                            {
-                                let clamped_scale: f32 = clamp_viewport_scale(scale);
-                                let phys_w: u32 = compute_lossless_physical_dim(
-                                    f64::from(span_width),
-                                    clamped_scale,
-                                );
-                                let phys_h: u32 = compute_lossless_physical_dim(
-                                    f64::from(span_height),
-                                    clamped_scale,
-                                );
-                                macos_sync_metal_layer_metrics(
-                                    layer_ptr as usize,
-                                    phys_w,
-                                    phys_h,
-                                    clamped_scale,
-                                );
-                                record.get_mut_state().set_logical_width(span_width as f32);
-                                record
-                                    .get_mut_state()
-                                    .set_logical_height(span_height as f32);
-                                record.get_mut_state().set_scale_factor(clamped_scale);
-                                record.get_mut_state().set_physical_width(phys_w);
-                                record.get_mut_state().set_physical_height(phys_h);
-                                pending_resize = Some((span_width, span_height, clamped_scale));
-                            }
-                        }
-                    }
-                    record.get_mut_config().set_fullscreen(mode);
-                    record.get_mut_state().set_fullscreen(mode);
-                }
-                if let Some(safe) = pending_safe {
-                    self.get_mut_pending_events()
-                        .push(WindowEvent::SafeAreaChanged(id, safe));
-                }
-                if let Some((weight_val, half_extent, scale)) = pending_resize {
-                    self.get_mut_pending_events().push(WindowEvent::Resized(
-                        id,
-                        weight_val,
-                        half_extent,
-                        scale,
-                    ));
-                }
+                let _: Option<usize> = self.apply_fullscreen_command(id, mode, false)?;
                 Ok(())
             }
             WindowCommand::Close(id) => {
@@ -1743,6 +1772,91 @@ impl PlatformBackend for MacOsPlatform {
             && let Ok(mut drv) = driver_arc.try_write()
         {
             drv.set_present_with_transaction(active);
+        }
+    }
+
+    /// Updates both `NSWindow.backgroundColor` and `CAMetalLayer.backgroundColor` (plus `opaque = YES`) for `id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `WindowId` - Target window handle.
+    /// - `Color` - Effective opaque sRGB background color.
+    fn set_window_background_color(&mut self, id: WindowId, color: Color) {
+        let Some((ns_window, metal_layer)) = self
+            .get_windows()
+            .get(&id)
+            .map(|rec: &MacOsWindowRecord| (rec.get_ns_window(), rec.get_metal_layer()))
+        else {
+            return;
+        };
+        macos_with_autorelease_pool(|| {
+            macos_apply_window_background_color(ns_window, metal_layer, color);
+        });
+    }
+
+    /// Updates the cached UTF-8 text and UTF-16 selection range queried by AppKit `NSTextInputClient` callbacks for `id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `WindowId` - Target window handle.
+    /// - `&str` - Active focused input text (empty when masked or unfocused).
+    /// - `usize` - Selection start offset in UTF-16 code units.
+    /// - `usize` - Selection length in UTF-16 code units.
+    fn sync_ime_context(
+        &mut self,
+        id: WindowId,
+        text: &str,
+        sel_utf16_start: usize,
+        sel_utf16_len: usize,
+    ) {
+        let Some(ns_window) = self
+            .get_windows()
+            .get(&id)
+            .map(MacOsWindowRecord::get_ns_window)
+        else {
+            return;
+        };
+        macos_sync_ime_context(ns_window, text, sel_utf16_start, sel_utf16_len);
+    }
+
+    /// Executes `cmd` immediately unless it triggers a synchronous macOS resize transition (`ToggleMaximize` or space fullscreen `SetFullscreen`), in which case a retained `NativeModalToken` is returned for out-of-borrow dispatch.
+    ///
+    /// # Arguments
+    ///
+    /// - `WindowCommand` - Pending window command to apply.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Option<(WindowId, NativeModalToken)>, PlatformError>` - Optional deferred modal token and window handle, or `Ok(None)` when already applied.
+    fn apply_command_or_defer_modal(
+        &mut self,
+        cmd: WindowCommand,
+    ) -> Result<Option<(WindowId, NativeModalToken)>, PlatformError> {
+        match cmd {
+            WindowCommand::ToggleMaximize(id) => {
+                let record: &MacOsWindowRecord = self
+                    .get_windows()
+                    .get(&id)
+                    .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+                let win_ptr: *mut c_void = record.get_ns_window() as *mut c_void;
+                if win_ptr.is_null() {
+                    return Ok(None);
+                }
+                let retained: *mut c_void = objc_send_ptr0(win_ptr, objc_sel(OBJC_SEL_RETAIN));
+                if retained.is_null() {
+                    Ok(None)
+                } else {
+                    Ok(Some((id, NativeModalToken::MacOsZoom(retained as usize))))
+                }
+            }
+            WindowCommand::SetFullscreen(id, mode) => {
+                let deferred: Option<usize> = self.apply_fullscreen_command(id, mode, true)?;
+                Ok(deferred.map(|addr: usize| (id, NativeModalToken::MacOsToggleFullscreen(addr))))
+            }
+            other => {
+                self.apply_command(other)?;
+                Ok(None)
+            }
         }
     }
 

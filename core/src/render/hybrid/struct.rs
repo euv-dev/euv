@@ -42,6 +42,13 @@ pub struct HybridRenderer {
     pub(crate) driver: NativeGpuDriver,
     /// Persistent incremental R8 glyph atlas synchronized via dirty sub-rect uploads to GPU texture slot 0.
     pub(crate) gpu_glyph_atlas: IncrementalGpuGlyphAtlas,
+    /// Persistent incremental RGBA8 image atlas storing color emoji and shaped grapheme cluster bitmaps.
+    pub(crate) gpu_image_atlas: IncrementalGpuImageAtlas,
+    /// Reusable RGBA8 staging buffer for expanding monochrome alpha8 grapheme clusters into white-RGB pixels.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) rgba_scratch: Vec<u8>,
     /// Sparse CPU-only effect regions isolated during the most recent frame.
     pub(crate) last_cpu_effect_regions: Vec<Rect>,
     /// Number of GPU-native draw commands compiled directly without CPU rasterization on the most recent frame.

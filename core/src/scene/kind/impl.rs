@@ -153,6 +153,7 @@ impl InputNodeState {
             caret: clamped_caret,
             selection_anchor: None,
             preedit: String::new(),
+            preedit_cursor: None,
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             password,
@@ -181,6 +182,7 @@ impl InputNodeState {
         }
         self.selection_anchor = None;
         self.set_preedit(String::new());
+        self.set_preedit_cursor(None);
         self
     }
 
@@ -247,7 +249,7 @@ impl InputNodeState {
     ///
     /// - `usize` - Total extended grapheme cluster count.
     #[must_use]
-    fn grapheme_count(slice: &str) -> usize {
+    pub(crate) fn grapheme_count(slice: &str) -> usize {
         let mut count: usize = 0;
         let mut pos: usize = 0;
         while pos < slice.len() {
@@ -259,6 +261,31 @@ impl InputNodeState {
             pos = next;
         }
         count
+    }
+
+    /// Returns the Unicode scalar `char` count preceding the `grapheme_idx`-th extended grapheme cluster in `slice`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Source UTF-8 slice.
+    /// - `usize` - Zero-based extended grapheme cluster index.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Equivalent Unicode scalar index in `0..=slice.chars().count()`.
+    #[must_use]
+    pub(crate) fn char_index_for_grapheme_index(slice: &str, grapheme_idx: usize) -> usize {
+        let mut seen: usize = 0;
+        let mut pos: usize = 0;
+        while seen < grapheme_idx && pos < slice.len() {
+            let next: usize = next_grapheme_boundary(slice, pos);
+            if next <= pos {
+                break;
+            }
+            pos = next;
+            seen += 1;
+        }
+        slice[..pos].chars().count()
     }
 
     /// Converts a 0-based extended grapheme cluster index inside `slice` into its UTF-8 byte offset.
@@ -614,7 +641,7 @@ impl InputNodeState {
         }
     }
 
-    /// Returns the sorted `(start_char, end_char)` Unicode scalar range of the active selection, or `None` when collapsed.
+    /// Returns the sorted `(start_char, end_char)` Unicode scalar range (or grapheme cluster range when password-masked) of the active selection, or `None` when collapsed.
     ///
     /// # Arguments
     ///
@@ -627,8 +654,17 @@ impl InputNodeState {
     pub fn selection_char_range(&self) -> Option<(usize, usize)> {
         let (start_b, end_b): (usize, usize) = self.selection_byte_range()?;
         let text_value: &str = self.get_value().as_str();
-        let start_c: usize = text_value[..start_b].chars().count();
-        let end_c: usize = text_value[..end_b].chars().count();
+        let (start_c, end_c): (usize, usize) = if self.get_password() {
+            (
+                Self::grapheme_count(&text_value[..start_b]),
+                Self::grapheme_count(&text_value[..end_b]),
+            )
+        } else {
+            (
+                text_value[..start_b].chars().count(),
+                text_value[..end_b].chars().count(),
+            )
+        };
         if start_c < end_c {
             Some((start_c, end_c))
         } else {

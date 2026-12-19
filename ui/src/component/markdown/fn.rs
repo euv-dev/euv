@@ -2655,6 +2655,25 @@ fn is_closing_inline_punct(cluster: &str) -> bool {
     )
 }
 
+/// Pushes an ASCII space slice in chunks that stay within the `TextOverflow::Clip` inline limit so trailing spaces are never trimmed.
+///
+/// # Arguments
+///
+/// - `&str` - Contiguous ASCII space slice.
+/// - `u8` - Variant tag passed to `make_inline_text_variant`.
+/// - `&mut Vec<EuvMarkdownInline>` - Output inline token vector.
+fn push_inline_space_runs(spaces: &str, tag: u8, out: &mut Vec<EuvMarkdownInline>) {
+    let mut offset: usize = 0;
+    while offset < spaces.len() {
+        let end: usize = (offset + 10).min(spaces.len());
+        out.push(make_inline_text_variant(
+            tag,
+            spaces[offset..end].to_string(),
+        ));
+        offset = end;
+    }
+}
+
 /// Splits a text slice into grapheme-safe word/CJK/emoji segments while preserving spaces and preventing mid-cluster splits.
 ///
 /// # Arguments
@@ -2673,7 +2692,7 @@ fn push_word_split_inline(text_value: &str, tag: u8, out: &mut Vec<EuvMarkdownIn
         pos += 1;
     }
     if pos > 0 {
-        out.push(make_inline_text_variant(tag, text_value[..pos].to_string()));
+        push_inline_space_runs(&text_value[..pos], tag, out);
     }
     while pos < len {
         let start: usize = pos;
@@ -2688,7 +2707,7 @@ fn push_word_split_inline(text_value: &str, tag: u8, out: &mut Vec<EuvMarkdownIn
                     .max(pos + 1)
                     .min(len);
                 let next_cluster: &str = &text_value[pos..next_end];
-                if is_closing_inline_punct(next_cluster) || next_cluster == " " {
+                if is_closing_inline_punct(next_cluster) {
                     pos = next_end;
                 } else {
                     break;
@@ -2705,14 +2724,21 @@ fn push_word_split_inline(text_value: &str, tag: u8, out: &mut Vec<EuvMarkdownIn
                 }
                 pos = next_end;
             }
-            while pos < len && bytes[pos] == CODE_BYTE_SPACE {
-                pos += 1;
-            }
         }
-        out.push(make_inline_text_variant(
-            tag,
-            text_value[start..pos].to_string(),
-        ));
+        let body_end: usize = pos;
+        while pos < len && bytes[pos] == CODE_BYTE_SPACE {
+            pos += 1;
+        }
+        let combined: &str = &text_value[start..pos];
+        if pos > body_end && inline_word_overflow(combined) == TextOverflow::Wrap {
+            out.push(make_inline_text_variant(
+                tag,
+                text_value[start..body_end].to_string(),
+            ));
+            push_inline_space_runs(&text_value[body_end..pos], tag, out);
+        } else {
+            out.push(make_inline_text_variant(tag, combined.to_string()));
+        }
     }
 }
 
@@ -2794,7 +2820,7 @@ pub(crate) fn expand_inline_words_for_wrap(
     out
 }
 
-/// Selects `TextOverflow::Clip` for word-granularity inline spans so space advances stay exact while falling back to `TextOverflow::Wrap` on unbroken tokens over 24 characters.
+/// Selects `TextOverflow::Clip` for short ASCII inline spans (`<= 10` characters) so space advances stay exact while falling back to `TextOverflow::Wrap` otherwise.
 ///
 /// # Arguments
 ///

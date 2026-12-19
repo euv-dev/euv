@@ -41,6 +41,10 @@ pub enum NativeEventWait {
 pub enum NativeModalToken {
     /// Retained macOS `NSEvent*` address forwarded to `-[NSApplication sendEvent:]` and released afterward.
     MacOsEvent(usize),
+    /// Retained macOS `NSWindow*` address invoking `-[NSWindow zoom:nil]` outside `&mut PlatformBackend` borrows and released afterward.
+    MacOsZoom(usize),
+    /// Retained macOS `NSWindow*` address invoking `-[NSWindow toggleFullScreen:nil]` outside `&mut PlatformBackend` borrows and released afterward.
+    MacOsToggleFullscreen(usize),
     /// Dequeued Win32 `MSG` forwarded to `TranslateMessage` and `DispatchMessageW`.
     Win32Message {
         /// Target `HWND` handle.

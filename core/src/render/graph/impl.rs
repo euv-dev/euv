@@ -406,6 +406,7 @@ impl Default for IncrementalGpuImageAtlas {
             cursor_y: GPU_IMAGE_ATLAS_PAD_PX,
             shelf_height: 0,
             placements: HashMap::new(),
+            keyed_placements: HashMap::new(),
             submission_dirty_rects: Vec::new(),
             submission_needs_full_upload: true,
             revision: 0,
@@ -458,6 +459,105 @@ impl IncrementalGpuImageAtlas {
         )
     }
 
+    /// Verifies that the packed atlas rectangle of `placement` exactly matches the tightly packed RGBA8 bytes in `slice`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Atlas reference.
+    /// - `GpuImagePlacement` - Candidate cached placement.
+    /// - `u32` - Source width in pixels.
+    /// - `u32` - Source height in pixels.
+    /// - `&[u8]` - Tightly packed RGBA8 pixel slice (`src_w * src_h * 4`).
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when dimensions and every RGBA8 byte match identically.
+    #[must_use]
+    fn placement_matches_pixels(
+        &self,
+        placement: GpuImagePlacement,
+        src_w: u32,
+        src_h: u32,
+        slice: &[u8],
+    ) -> bool {
+        if placement.get_width() != src_w || placement.get_height() != src_h {
+            return false;
+        }
+        let atlas_stride: usize = (self.get_width() as usize).saturating_mul(4);
+        let row_bytes: usize = (src_w as usize).saturating_mul(4);
+        let px_x: usize = (placement.get_x() as usize).saturating_mul(4);
+        let px_y: usize = placement.get_y() as usize;
+        let atlas_pixels: &[u8] = self.get_pixels().as_slice();
+        for row in 0..(src_h as usize) {
+            let dst_off: usize = px_y
+                .saturating_add(row)
+                .saturating_mul(atlas_stride)
+                .saturating_add(px_x);
+            let src_off: usize = row.saturating_mul(row_bytes);
+            if dst_off.saturating_add(row_bytes) > atlas_pixels.len()
+                || src_off.saturating_add(row_bytes) > slice.len()
+                || atlas_pixels[dst_off..dst_off + row_bytes] != slice[src_off..src_off + row_bytes]
+            {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Packs an RGBA8 bitmap addressed by an explicit 128-bit cache key, bypassing pointer-based identity caching for transient staging buffers.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable atlas reference.
+    /// - `(u64, u64)` - Explicit 128-bit cache key identifying the logical bitmap.
+    /// - `u32` - Source image width in pixels.
+    /// - `u32` - Source image height in pixels.
+    /// - `&[u8]` - Tightly packed RGBA8 pixel slice (`src_w * src_h * 4`).
+    /// - `u32` - Maximum packed width and height in texels for this insertion pass.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<GpuImagePlacement>` - Resolved atlas placement and normalized UV rectangle, or `None` for empty buffers.
+    pub(crate) fn insert_or_get_with_key(
+        &mut self,
+        cache_key: (u64, u64),
+        src_w: u32,
+        src_h: u32,
+        rgba_pixels: &[u8],
+        max_slot_cap: u32,
+    ) -> Option<GpuImagePlacement> {
+        let required: usize = (src_w as usize)
+            .saturating_mul(src_h as usize)
+            .saturating_mul(4);
+        if src_w == 0 || src_h == 0 || rgba_pixels.len() < required {
+            return None;
+        }
+        {
+            let Self {
+                keyed_placements, ..
+            } = self;
+            if let Some(&existing) = keyed_placements.get(&cache_key) {
+                return Some(existing);
+            }
+        }
+        let mut slot_key: u64 = cache_key.0 ^ 0x517c_c1b7_2722_0a95_u64;
+        while self.get_placements().contains_key(&slot_key) {
+            slot_key = slot_key.wrapping_add(1);
+        }
+        let placement: GpuImagePlacement = self.pack_rgba_with_key(
+            slot_key,
+            src_w,
+            src_h,
+            &rgba_pixels[..required],
+            max_slot_cap,
+        );
+        let Self {
+            keyed_placements, ..
+        } = self;
+        let _: Option<GpuImagePlacement> = keyed_placements.insert(cache_key, placement);
+        Some(placement)
+    }
+
     /// Packs an RGBA8 image into the persistent shelf atlas capped to `max_slot_cap` pixels per axis using bilinear downsampling when scaled.
     ///
     /// # Arguments
@@ -484,6 +584,23 @@ impl IncrementalGpuImageAtlas {
             return None;
         }
         let slice: &[u8] = &rgba_pixels[..required];
+        if required <= GPU_IMAGE_ATLAS_FULL_HASH_MAX_BYTES {
+            let (h0, h1): (u64, u64) = hash_rgba8_image_content_pair(src_w, src_h, slice);
+            let max_slot_dim: u32 = max_slot_cap.max(64).min(
+                GPU_IMAGE_ATLAS_MAX_DIM.saturating_sub(GPU_IMAGE_ATLAS_PAD_PX.saturating_mul(2)),
+            );
+            if src_w > max_slot_dim || src_h > max_slot_dim {
+                return self.insert_or_get_with_key((h0, h1), src_w, src_h, slice, max_slot_cap);
+            }
+            let mut probe_key: u64 = h0;
+            while let Some(existing) = self.get_placements().get(&probe_key).copied() {
+                if self.placement_matches_pixels(existing, src_w, src_h, slice) {
+                    return Some(existing);
+                }
+                probe_key = probe_key.wrapping_add(1);
+            }
+            return Some(self.pack_rgba_with_key(probe_key, src_w, src_h, slice, max_slot_cap));
+        }
         let ptr_addr: usize = RawAddr::from_ptr(slice.as_ptr()).as_usize();
         let last_off: usize = required.saturating_sub(4);
         let mid_off: usize = (required / 2) & !3usize;
@@ -558,6 +675,31 @@ impl IncrementalGpuImageAtlas {
         if let Some(existing) = self.get_placements().get(&key).copied() {
             return Some(existing);
         }
+        Some(self.pack_rgba_with_key(key, src_w, src_h, slice, max_slot_cap))
+    }
+
+    /// Allocates shelf space, blits `slice` with optional bilinear downsampling and edge-clamped gutters, and records `key` in `placements`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable atlas reference.
+    /// - `u64` - Unique placement map key.
+    /// - `u32` - Source image width in pixels.
+    /// - `u32` - Source image height in pixels.
+    /// - `&[u8]` - Tightly packed RGBA8 pixel slice (`src_w * src_h * 4`).
+    /// - `u32` - Maximum packed width and height in texels.
+    ///
+    /// # Returns
+    ///
+    /// - `GpuImagePlacement` - Newly recorded atlas placement and normalized UV rectangle.
+    fn pack_rgba_with_key(
+        &mut self,
+        key: u64,
+        src_w: u32,
+        src_h: u32,
+        rgba_pixels: &[u8],
+        max_slot_cap: u32,
+    ) -> GpuImagePlacement {
         let pad: u32 = GPU_IMAGE_ATLAS_PAD_PX;
         let max_slot_dim: u32 = max_slot_cap
             .max(64)
@@ -780,7 +922,7 @@ impl IncrementalGpuImageAtlas {
         self.get_mut_submission_dirty_rects()
             .push(PixelDirtyRect::new(dirty_x, dirty_y, dirty_w, dirty_h));
         self.set_revision(self.get_revision().wrapping_add(1));
-        Some(placement)
+        placement
     }
 
     /// Computes normalized sub-rectangle UV coordinates inside `placement` for a cropped `SpriteRegion`.
@@ -886,6 +1028,20 @@ impl IncrementalGpuImageAtlas {
             );
             placement.set_uv_rect(uv);
         }
+        let Self {
+            keyed_placements, ..
+        } = self;
+        for placement in keyed_placements.values_mut() {
+            let uv: [u16; 4] = encode_glyph_atlas_uv(
+                placement.get_x(),
+                placement.get_y(),
+                placement.get_width(),
+                placement.get_height(),
+                next_width,
+                next_height,
+            );
+            placement.set_uv_rect(uv);
+        }
     }
 
     /// Forces the next direct-GPU submission to re-upload the entire RGBA8 image atlas after surface or context recreation.
@@ -906,10 +1062,12 @@ impl IncrementalGpuImageAtlas {
         self.set_revision(self.get_revision().wrapping_add(1));
         self.set_shelf_reset_epoch(self.get_shelf_reset_epoch().wrapping_add(1));
         let Self {
+            keyed_placements,
             identity_cache,
             identity_cursor,
             ..
         } = self;
+        keyed_placements.clear();
         *identity_cache = [ImageIdentityCacheEntry::default(); 16];
         *identity_cursor = 0;
     }

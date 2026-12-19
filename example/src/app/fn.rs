@@ -2703,6 +2703,9 @@ fn web_flush_pending_inputs(app: &mut App) -> bool {
                 WebDeferredEvent::TextInput(text) => {
                     app.dispatch_window_event(WindowEvent::TextInput(wid, text));
                 }
+                WebDeferredEvent::ImePreedit(text) => {
+                    app.dispatch_window_event(WindowEvent::Ime(wid, ImeEvent::Preedit(text, None)));
+                }
                 WebDeferredEvent::System(sys_ev) => {
                     app.dispatch_system_event(sys_ev);
                 }
@@ -2988,6 +2991,138 @@ fn web_queue_text_input(text: String) {
     }
 }
 
+/// Dispatches active browser IME pre-edit composition text into the active WebAssembly runtime.
+///
+/// # Arguments
+///
+/// - `String` - Current pre-edit UTF-8 composition string (`""` clears pre-edit).
+#[cfg(target_arch = "wasm32")]
+fn web_queue_ime_preedit(text: String) {
+    let mut queued: bool = false;
+    let mut pending_text: Option<String> = Some(text);
+    WEB_SHOWCASE_RUNTIME.with(|slot: &RefCell<Option<(App, ShowcaseState)>>| {
+        if let Ok(mut borrow) = slot.try_borrow_mut()
+            && let Some((app, _)) = borrow.as_mut()
+            && let Some(payload) = pending_text.take()
+        {
+            let wid: WindowId = app.get_window_state().get_id();
+            app.dispatch_window_event(WindowEvent::Ime(wid, ImeEvent::Preedit(payload, None)));
+            queued = true;
+        }
+    });
+    if queued {
+        web_mark_needs_frame();
+    } else if let Some(payload) = pending_text {
+        web_push_deferred_event(WebDeferredEvent::ImePreedit(payload));
+    }
+}
+
+/// Reads the current non-empty UTF-8 value of the hidden browser IME proxy `<input>`.
+///
+/// # Arguments
+///
+/// - `&HtmlElement` - Hidden browser IME proxy element.
+///
+/// # Returns
+///
+/// - `Option<String>` - Current non-empty element value, if available.
+#[cfg(target_arch = "wasm32")]
+fn web_read_ime_element_value(el: &HtmlElement) -> Option<String> {
+    Reflect::get(el.as_ref(), &JsValue::from_str(WEB_PROP_VALUE))
+        .ok()
+        .and_then(|val: JsValue| val.as_string())
+        .filter(|text_value: &String| !text_value.is_empty())
+}
+
+/// Repositions the hidden browser IME proxy `<input>` from an `"x,y,w,h"` logical caret rectangle CSV relative to the canvas origin.
+///
+/// # Arguments
+///
+/// - `&HtmlElement` - Hidden browser IME proxy element.
+/// - `&str` - Logical `"x,y,w,h"` caret rectangle CSV emitted by `NATIVE_ACTION_IME`.
+#[cfg(target_arch = "wasm32")]
+fn web_apply_ime_proxy_rect(el: &HtmlElement, rect_csv: &str) {
+    let parts: Vec<&str> = rect_csv.split(',').collect();
+    if parts.len() < 4 {
+        return;
+    }
+    let Ok(raw_x) = parts[0].trim().parse::<f64>() else {
+        return;
+    };
+    let Ok(raw_y) = parts[1].trim().parse::<f64>() else {
+        return;
+    };
+    let Ok(raw_w) = parts[2].trim().parse::<f64>() else {
+        return;
+    };
+    let Ok(raw_h) = parts[3].trim().parse::<f64>() else {
+        return;
+    };
+    if !raw_x.is_finite() || !raw_y.is_finite() {
+        return;
+    }
+    let (cvs_left, cvs_top, _, _, _): (f64, f64, f64, f64, f32) =
+        WEB_CACHED_VIEWPORT.with(Cell::get);
+    let left_px: f64 = (cvs_left + raw_x).max(0.0);
+    let top_px: f64 = (cvs_top + raw_y).max(0.0);
+    let width_px: f64 = if raw_w.is_finite() {
+        raw_w.max(2.0)
+    } else {
+        2.0
+    };
+    let height_px: f64 = if raw_h.is_finite() {
+        raw_h.max(16.0)
+    } else {
+        16.0
+    };
+    let Ok(style_val) = Reflect::get(el.as_ref(), &JsValue::from_str(WEB_PROP_STYLE)) else {
+        return;
+    };
+    let _: Result<bool, JsValue> = Reflect::set(
+        &style_val,
+        &JsValue::from_str(WEB_CSS_PROP_LEFT),
+        &JsValue::from_str(&format!("{left_px:.1}px")),
+    );
+    let _: Result<bool, JsValue> = Reflect::set(
+        &style_val,
+        &JsValue::from_str(WEB_CSS_PROP_TOP),
+        &JsValue::from_str(&format!("{top_px:.1}px")),
+    );
+    let _: Result<bool, JsValue> = Reflect::set(
+        &style_val,
+        &JsValue::from_str(WEB_CSS_PROP_WIDTH),
+        &JsValue::from_str(&format!("{width_px:.1}px")),
+    );
+    let _: Result<bool, JsValue> = Reflect::set(
+        &style_val,
+        &JsValue::from_str(WEB_CSS_PROP_HEIGHT),
+        &JsValue::from_str(&format!("{height_px:.1}px")),
+    );
+}
+
+/// Focuses the hidden browser IME proxy `<input>` with `{ preventScroll: true }`, falling back to plain `focus()`.
+///
+/// # Arguments
+///
+/// - `&HtmlElement` - Hidden browser IME proxy element.
+#[cfg(target_arch = "wasm32")]
+fn web_focus_without_scroll(el: &HtmlElement) {
+    if let Ok(focus_val) = Reflect::get(el.as_ref(), &JsValue::from_str(WEB_PROP_FOCUS))
+        && let Ok(focus_fn) = focus_val.dyn_into::<Function>()
+    {
+        let opts: Object = Object::new();
+        let _: Result<bool, JsValue> = Reflect::set(
+            opts.as_ref(),
+            &JsValue::from_str(WEB_PROP_PREVENT_SCROLL),
+            &JsValue::TRUE,
+        );
+        if focus_fn.call1(el.as_ref(), opts.as_ref()).is_ok() {
+            return;
+        }
+    }
+    drop(el.focus());
+}
+
 /// Reads and clears the hidden browser IME proxy `<input>` value, falling back to `fallback` when empty, and dispatches any committed text into `euv`.
 ///
 /// # Arguments
@@ -2997,10 +3132,7 @@ fn web_queue_text_input(text: String) {
 #[cfg(target_arch = "wasm32")]
 fn web_flush_ime_element(el: &HtmlElement, fallback: Option<String>) {
     let key: JsValue = JsValue::from_str(WEB_PROP_VALUE);
-    let el_text: Option<String> = Reflect::get(el.as_ref(), &key)
-        .ok()
-        .and_then(|val: JsValue| val.as_string())
-        .filter(|text_value: &String| !text_value.is_empty());
+    let el_text: Option<String> = web_read_ime_element_value(el);
     let _: Result<bool, JsValue> = Reflect::set(el.as_ref(), &key, &JsValue::from_str(""));
     let committed: Option<String> =
         el_text.or_else(|| fallback.filter(|label_str: &String| !label_str.is_empty()));
@@ -3087,9 +3219,15 @@ fn web_attach_ime_proxy(doc: &Document) {
         comp_start.as_ref().unchecked_ref(),
     ));
     comp_start.forget();
-    let comp_update: Closure<dyn FnMut(JsValue)> = Closure::wrap(Box::new(move |_: JsValue| {
-        WEB_IME_COMPOSING.with(|color_item: &Cell<bool>| color_item.set(true));
-    }) as Box<dyn FnMut(JsValue)>);
+    let comp_upd_el: HtmlElement = html_el.clone();
+    let comp_update: Closure<dyn FnMut(JsValue)> =
+        Closure::wrap(Box::new(move |ui_event: JsValue| {
+            WEB_IME_COMPOSING.with(|color_item: &Cell<bool>| color_item.set(true));
+            let preedit: String = web_event_data_string(&ui_event)
+                .or_else(|| web_read_ime_element_value(&comp_upd_el))
+                .unwrap_or_default();
+            web_queue_ime_preedit(preedit);
+        }) as Box<dyn FnMut(JsValue)>);
     drop(html_el.add_event_listener_with_callback(
         WEB_EVENT_COMPOSITION_UPDATE,
         comp_update.as_ref().unchecked_ref(),
@@ -3099,6 +3237,9 @@ fn web_attach_ime_proxy(doc: &Document) {
     let comp_end: Closure<dyn FnMut(JsValue)> = Closure::wrap(Box::new(move |ui_event: JsValue| {
         WEB_IME_COMPOSING.with(|cell_item: &Cell<bool>| cell_item.set(false));
         let fallback: Option<String> = web_event_data_string(&ui_event);
+        if web_read_ime_element_value(&comp_el).is_none() && fallback.is_none() {
+            web_queue_ime_preedit(String::new());
+        }
         web_flush_ime_element(&comp_el, fallback);
     }) as Box<dyn FnMut(JsValue)>);
     drop(html_el.add_event_listener_with_callback(
@@ -3154,7 +3295,7 @@ fn web_attach_ime_proxy(doc: &Document) {
 ///
 /// - `bool` - `true` when handled by the browser bridge.
 #[cfg(target_arch = "wasm32")]
-fn web_native_action_bridge(kind: &str, arg1: &str, _arg2: &str) -> bool {
+fn web_native_action_bridge(kind: &str, arg1: &str, arg2: &str) -> bool {
     if kind == NATIVE_ACTION_FULLSCREEN {
         if arg1 == WEB_FS_ACTION_ON {
             WebPlatform::set_fullscreen(true);
@@ -3193,13 +3334,14 @@ fn web_native_action_bridge(kind: &str, arg1: &str, _arg2: &str) -> bool {
         };
         if arg1 == WEB_IME_ACTION_SHOW {
             WEB_IME_ACTIVE.with(|alpha_val: &Cell<bool>| alpha_val.set(true));
+            web_apply_ime_proxy_rect(el, arg2);
             let already_focused: bool = window()
                 .and_then(|win: Window| win.document())
                 .and_then(|doc: Document| doc.active_element())
                 .map(|active_el: Element| active_el.id() == WEB_IME_INPUT_ID)
                 .unwrap_or(false);
             if !already_focused {
-                drop(el.focus());
+                web_focus_without_scroll(el);
             }
             true
         } else if arg1 == WEB_IME_ACTION_HIDE {

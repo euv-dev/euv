@@ -6,6 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
+  actions: read
   contents: read
   pages: write
   id-token: write
@@ -23,7 +24,7 @@ jobs:
     timeout-minutes: 30
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: ${{ steps.deployment.outputs.page_url || steps.deployment_retry.outputs.page_url }}
     steps:
       - name: checkout
         uses: actions/checkout@v4
@@ -31,7 +32,7 @@ jobs:
       - name: setup python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.13'
+          python-version: '3.14'
 
       - name: install rust webassembly toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -43,7 +44,7 @@ jobs:
         id: versions
         run: |
           set -euo pipefail
-          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          python3 -B - <<'PY' >> "$GITHUB_OUTPUT"
           import json
           from pathlib import Path
           import subprocess
@@ -96,7 +97,7 @@ jobs:
           if ! command -v wasm-bindgen >/dev/null 2>&1 || [ "$(wasm-bindgen --version)" != "wasm-bindgen ${WASM_BINDGEN_VERSION}" ]; then
             TMP_DIR="$(mktemp -d)"
             TARBALL_URL="https://github.com/wasm-bindgen/wasm-bindgen/releases/download/${WASM_BINDGEN_VERSION}/wasm-bindgen-${WASM_BINDGEN_VERSION}-x86_64-unknown-linux-musl.tar.gz"
-            if curl -fsSL "${TARBALL_URL}" -o "${TMP_DIR}/wasm-bindgen.tar.gz"; then
+            if curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors "${TARBALL_URL}" -o "${TMP_DIR}/wasm-bindgen.tar.gz"; then
               tar -xzf "${TMP_DIR}/wasm-bindgen.tar.gz" -C "${TMP_DIR}"
               WB_BIN="$(find "${TMP_DIR}" -type f -name wasm-bindgen | head -n 1)"
               if [ -n "${WB_BIN}" ]; then
@@ -111,6 +112,9 @@ jobs:
                 break
               fi
               echo "Retrying wasm-bindgen-cli install (attempt ${attempt})..."
+              if [ "$attempt" -lt 4 ]; then
+                sleep $((attempt * 5))
+              fi
             done
           fi
           [ "$(wasm-bindgen --version)" = "wasm-bindgen ${WASM_BINDGEN_VERSION}" ]
@@ -123,6 +127,14 @@ jobs:
           else
             echo "wasm-opt unavailable; euv build will skip optional binaryen pass"
           fi
+
+      - name: cache rust dependencies
+        uses: ./.github/actions/cache-cargo
+        env:
+          RUSTFLAGS: '-C target-feature=+bulk-memory --cfg getrandom_backend="wasm_js" -C target-feature=+simd128'
+          CARGO_PROFILE_RELEASE_PANIC: abort
+        with:
+          lane: pages-web-wasm32-unknown-unknown-release
 
       - name: build release webassembly showcase bundle
         run: |
@@ -140,13 +152,39 @@ jobs:
         with:
           path: dist/web
 
+      - name: wait for github pages artifact index visibility
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3 4 5 6; do
+            if gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?name=github-pages&per_page=10" \
+              --jq '.artifacts | map(select(.expired | not)) | length' 2>/dev/null | grep -Eq '^[1-9][0-9]*$'; then
+              echo "github-pages artifact indexed (attempt ${attempt}/6)"
+              exit 0
+            fi
+            echo "Waiting for github-pages artifact index visibility (attempt ${attempt}/6)..."
+            sleep 5
+          done
+          echo "Proceeding to deploy-pages after poll window elapsed"
+
       - name: deploy to github pages
         id: deployment
+        continue-on-error: true
+        uses: actions/deploy-pages@v4
+
+      - name: wait before retrying github pages deploy
+        if: steps.deployment.outcome == 'failure'
+        run: sleep 15
+
+      - name: retry deploy to github pages
+        id: deployment_retry
+        if: steps.deployment.outcome == 'failure'
         uses: actions/deploy-pages@v4
 
       - name: verify live github pages deployment
         env:
-          PAGE_URL: ${{ steps.deployment.outputs.page_url }}
+          PAGE_URL: ${{ steps.deployment.outputs.page_url || steps.deployment_retry.outputs.page_url }}
           EXPECTED_VERSION: ${{ steps.versions.outputs.workspace }}
         run: |
           set -euo pipefail

@@ -13,8 +13,7 @@ pub const FONT_FAMILY_ANDROID_SYSTEM: &str = "Roboto / Noto Sans CJK";
 /// Display family name for Web browser Canvas system font.
 pub const FONT_FAMILY_WEB_SYSTEM: &str = "Inter, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, \"Apple Color Emoji\", \"Segoe UI Emoji\", \"Noto Color Emoji\", sans-serif";
 /// Display family name for Web browser Canvas monospace code font.
-pub const FONT_FAMILY_WEB_MONO: &str =
-    "\"JetBrains Mono\", \"SF Mono\", Menlo, Monaco, Consolas, ui-monospace, monospace";
+pub const FONT_FAMILY_WEB_MONO: &str = "\"JetBrains Mono\", \"SF Mono\", Menlo, Monaco, Consolas, \"Apple Color Emoji\", \"Segoe UI Emoji\", \"Noto Color Emoji\", ui-monospace, monospace";
 /// Maximum default strip width in pixels when packing batched missing Web glyphs.
 pub const WEB_GLYPH_STRIP_MAX_WIDTH: u32 = 2048;
 /// FreeType 1-bit monochrome bitmap pixel mode (`FT_PIXEL_MODE_MONO`).
@@ -87,7 +86,7 @@ pub(crate) const CORETEXT_FONT_INDEX_CAP: usize = 64;
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
 pub(crate) const CORETEXT_INDEX_EMPTY: u8 = u8::MAX;
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
-pub(crate) const CORETEXT_FALLBACK_SLOTS: usize = 4;
+pub(crate) const CORETEXT_FALLBACK_SLOTS: usize = 16;
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
 pub(crate) const CORETEXT_SCRATCH_INIT_DIM: usize = 128;
 

@@ -717,30 +717,6 @@ pub(crate) fn mount_settings_adaptive_render_card(
     card_node
 }
 
-/// Maps a `ReleaseUpdatePhase` to its concise badge label and semantic tone.
-///
-/// # Arguments
-///
-/// - `ReleaseUpdatePhase` - Current updater phase.
-///
-/// # Returns
-///
-/// - `(&'static str, EuvTone)` - Badge text and semantic color tone.
-fn release_phase_badge(phase: ReleaseUpdatePhase) -> (&'static str, EuvTone) {
-    match phase {
-        ReleaseUpdatePhase::Idle => (SETTINGS_UPD_PHASE_IDLE, EuvTone::Primary),
-        ReleaseUpdatePhase::Checking => (SETTINGS_UPD_PHASE_CHECKING, EuvTone::Primary),
-        ReleaseUpdatePhase::UpToDate => (SETTINGS_UPD_PHASE_UP_TO_DATE, EuvTone::Success),
-        ReleaseUpdatePhase::Available => (SETTINGS_UPD_PHASE_AVAILABLE, EuvTone::Warning),
-        ReleaseUpdatePhase::Downloading => (SETTINGS_UPD_PHASE_DOWNLOADING, EuvTone::Primary),
-        ReleaseUpdatePhase::Verifying => (SETTINGS_UPD_PHASE_VERIFYING, EuvTone::Primary),
-        ReleaseUpdatePhase::ReadyToInstall => (SETTINGS_UPD_PHASE_READY, EuvTone::Success),
-        ReleaseUpdatePhase::AppliedWasm => (SETTINGS_UPD_PHASE_APPLIED, EuvTone::Success),
-        ReleaseUpdatePhase::Installing => (SETTINGS_UPD_PHASE_INSTALLING, EuvTone::Success),
-        ReleaseUpdatePhase::Failed => (SETTINGS_UPD_PHASE_FAILED, EuvTone::Destructive),
-    }
-}
-
 /// Builds the reactive child nodes inside the Settings App Updates body for one snapshot.
 ///
 /// # Arguments
@@ -783,32 +759,43 @@ fn build_settings_update_body(
     .bordered(true)
     .mount();
     let phase: ReleaseUpdatePhase = snap.get_phase();
-    let (badge_label, badge_tone): (&'static str, EuvTone) = release_phase_badge(phase);
-    let mut status_nodes: Vec<NodeId> =
-        vec![EuvBadge::new(badge_label.to_string(), badge_tone, tokens).mount()];
-    if snap.get_sha256_verified() {
-        status_nodes.push(
-            EuvBadge::new(SETTINGS_UPD_SHA256_OK.to_string(), EuvTone::Success, tokens).mount(),
-        );
-    }
-    let summary_text: String = if !snap.get_error().is_empty() {
-        snap.get_error().clone()
+    let base_summary: &str = if !snap.get_error().is_empty() {
+        snap.get_error().as_str()
     } else {
-        snap.get_detail().clone()
+        snap.get_detail().as_str()
     };
-    let summary_style: Style = style! {
-        Text::Size(Length::Number(13.0))
-        Text::Color(if phase == ReleaseUpdatePhase::Failed {
-            palette.readable_foreground_with(palette.get_destructive(), palette.get_card())
-            } else {
-                palette.readable_foreground_with(palette.get_muted_foreground(), palette.get_card())
-        })
+    let summary_text: String = if snap.get_sha256_verified() {
+        if base_summary.is_empty() {
+            SETTINGS_UPD_SHA256_OK.to_string()
+        } else {
+            format!("{base_summary} · {SETTINGS_UPD_SHA256_OK}")
+        }
+    } else {
+        base_summary.to_string()
     };
+    let mut status_nodes: Vec<NodeId> = Vec::new();
     if !summary_text.is_empty() {
+        let summary_style: Style = style! {
+            Text::Size(Length::Number(13.0))
+            Text::Color(if phase == ReleaseUpdatePhase::Failed {
+                palette.readable_foreground_with(palette.get_destructive(), palette.get_card())
+                } else {
+                    palette.readable_foreground_with(palette.get_muted_foreground(), palette.get_card())
+            })
+        };
+        let status_row_style: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Flex::AlignItems(AlignItems::Center)
+            Flex::Wrap(FlexWrap::Wrap)
+            Space::Gap(Length::Number(SPACE_XS))
+        };
         status_nodes.push(view! {
-            text {
-                style: summary_style
-                { summary_text }
+            row {
+                style: status_row_style
+                text {
+                    style: summary_style
+                    { summary_text }
+                }
             }
         });
     }
@@ -866,10 +853,12 @@ fn build_settings_update_body(
         };
         let check_label: &str = if phase == ReleaseUpdatePhase::Failed && snap.release().is_none() {
             SETTINGS_UPD_BTN_RETRY
+        } else if phase == ReleaseUpdatePhase::UpToDate {
+            SETTINGS_UPD_PHASE_UP_TO_DATE
         } else {
             SETTINGS_UPD_BTN_CHECK
         };
-        let check_btn: NodeId = if install_ready {
+        let check_btn: NodeId = if install_ready || phase == ReleaseUpdatePhase::UpToDate {
             view! {
                 EuvButton {
                     label: check_label.to_string()
@@ -926,6 +915,21 @@ fn build_settings_update_body(
             });
         }
     } else {
+        let busy_label: String = if phase == ReleaseUpdatePhase::Checking {
+            SETTINGS_UPD_PHASE_CHECKING.to_string()
+        } else if phase == ReleaseUpdatePhase::Verifying {
+            SETTINGS_UPD_PHASE_VERIFYING.to_string()
+        } else if let Some(pct) = snap.progress_percent() {
+            format!("{SETTINGS_UPD_PHASE_DOWNLOADING} {pct}%")
+        } else {
+            SETTINGS_UPD_PHASE_DOWNLOADING.to_string()
+        };
+        action_buttons.push(
+            EuvButton::new(busy_label, tokens)
+                .secondary()
+                .disabled(true)
+                .mount(),
+        );
         let st_cancel: ShowcaseState = state.clone();
         let on_cancel = move |_: &Event| {
             st_cancel.cancel_release_download();
@@ -986,24 +990,16 @@ fn build_settings_update_body(
         Width::Size(Length::Percent(100.0))
         Space::Gap(Length::Number(SPACE_SM))
     };
-    let status_row_style: Style = style! {
-        Width::Size(Length::Percent(100.0))
-        Flex::AlignItems(AlignItems::Center)
-        Flex::Wrap(FlexWrap::Wrap)
-        Space::Gap(Length::Number(SPACE_XS))
-    };
     let mut actions_row: EuvActionRow = EuvActionRow::new();
     let _: &mut EuvActionRow = actions_row.set_children(action_buttons);
     let actions_node: NodeId = actions_row.mount();
+    let mut detail_nodes: Vec<NodeId> = status_nodes;
+    detail_nodes.extend(progress_nodes);
     view! {
         column {
             style: body_style
             { meta_desc }
-            row {
-                style: status_row_style
-                ..status_nodes
-            }
-            ..progress_nodes
+            ..detail_nodes
             { actions_node }
         }
     }

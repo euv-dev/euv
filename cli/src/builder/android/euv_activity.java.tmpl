@@ -1418,19 +1418,44 @@ public final class EuvActivity extends Activity {
             outAttrs.inputType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
             outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_ACTION_DONE;
             return new BaseInputConnection(this, false) {
+                private String activeComposingText = "";
+
                 @Override
                 public boolean commitText(CharSequence text, int newCursorPosition) {
+                    activeComposingText = "";
                     if (text != null && text.length() > 0) {
                         dispatchTextInput(text.toString());
+                    } else {
+                        dispatchImePreedit("", 0, 0);
                     }
                     return true;
                 }
 
                 @Override
+                public boolean setComposingText(CharSequence text, int newCursorPosition) {
+                    String next = text != null ? text.toString() : "";
+                    activeComposingText = next;
+                    int caretUtf16 = newCursorPosition > 0 ? next.length() : 0;
+                    dispatchImePreedit(next, caretUtf16, caretUtf16);
+                    return true;
+                }
+
+                @Override
+                public boolean finishComposingText() {
+                    if (!activeComposingText.isEmpty()) {
+                        String committed = activeComposingText;
+                        activeComposingText = "";
+                        dispatchTextInput(committed);
+                    }
+                    return super.finishComposingText();
+                }
+
+                @Override
                 public boolean deleteSurroundingText(int beforeLength, int afterLength) {
-                    int count = Math.max(1, Math.min(32, beforeLength));
-                    for (int i = 0; i < count; i++) {
-                        dispatchKeyTag(1);
+                    int beforeClamped = Math.max(0, Math.min(256, beforeLength));
+                    int afterClamped = Math.max(0, Math.min(256, afterLength));
+                    if (beforeClamped > 0 || afterClamped > 0) {
+                        dispatchDeleteSurroundingUtf16(beforeClamped, afterClamped);
                     }
                     return true;
                 }
@@ -1542,6 +1567,27 @@ public final class EuvActivity extends Activity {
             renderHandler.post(() -> {
                 if (!destroyed && handle != 0) {
                     EuvNativeBridge.nativeTextInput(handle, utf8);
+                    scheduleNextFrameOnRenderThread(false);
+                }
+            });
+        }
+
+        private void dispatchImePreedit(String text, int cursorStartUtf16, int cursorEndUtf16) {
+            if (destroyed) return;
+            byte[] utf8 = text.getBytes(StandardCharsets.UTF_8);
+            renderHandler.post(() -> {
+                if (!destroyed && handle != 0) {
+                    EuvNativeBridge.nativeImePreedit(handle, utf8, cursorStartUtf16, cursorEndUtf16);
+                    scheduleNextFrameOnRenderThread(false);
+                }
+            });
+        }
+
+        private void dispatchDeleteSurroundingUtf16(int beforeUtf16, int afterUtf16) {
+            if (destroyed) return;
+            renderHandler.post(() -> {
+                if (!destroyed && handle != 0) {
+                    EuvNativeBridge.nativeDeleteSurroundingUtf16(handle, beforeUtf16, afterUtf16);
                     scheduleNextFrameOnRenderThread(false);
                 }
             });

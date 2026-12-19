@@ -23,7 +23,7 @@ pub enum WindowsPresentTimingSource {
 }
 
 /// Decoded Win32 `WndProc` callback event queued for `WindowsPlatform::poll_events`.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(crate) enum Win32EventPayload {
     /// OS requested window close (`WM_CLOSE`).
     Close,
@@ -49,6 +49,12 @@ pub(crate) enum Win32EventPayload {
     KeyUp(KeyCode, Modifiers),
     /// Decoded UTF-16 character input (`WM_CHAR`).
     Text(char),
+    /// Native IME composition started (`WM_IME_STARTCOMPOSITION`).
+    ImeEnabled,
+    /// Native IME pre-edit string and optional UTF-8 byte cursor range (`WM_IME_COMPOSITION` / `WM_IME_ENDCOMPOSITION`).
+    ImePreedit(String, Option<(usize, usize)>),
+    /// Native IME committed string (`WM_IME_COMPOSITION` `GCS_RESULTSTR`).
+    ImeCommit(String),
     /// Application activation state changed (`WM_ACTIVATEAPP`).
     Activated(bool),
     /// Window minimized or restored (`WM_SIZE` `SIZE_MINIMIZED`).

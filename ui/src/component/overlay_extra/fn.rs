@@ -664,21 +664,39 @@ pub(crate) fn bind_modal_open_effect(
                     } else {
                         (0.0, 0.0, 18.0, 0.93)
                     };
-                    tree.cancel_subtree_transitions(backdrop);
+                    let skip_bg_fade: bool = was_visible && (1.0 - start_bg_op).abs() < 0.01;
+                    if skip_bg_fade {
+                        tree.cancel_subtree_transitions(card);
+                    } else {
+                        tree.cancel_subtree_transitions(backdrop);
+                    }
+                    let mut backdrop_changed: bool = !skip_bg_fade;
                     if let Some(bd_node) = tree.get_node_mut(backdrop) {
                         let style: &mut Style = bd_node.get_mut_style();
-                        let _: &mut LayoutStyle = style.get_mut_layout().set_display(Display::Flex);
-                        let _: &mut PaintStyle = style
-                            .get_mut_paint()
-                            .set_pointer_events(PointerEvents::Auto)
-                            .set_transform(Transform2D::default());
+                        if style.get_layout().get_display() != Display::Flex {
+                            let _: &mut LayoutStyle =
+                                style.get_mut_layout().set_display(Display::Flex);
+                            backdrop_changed = true;
+                        }
+                        if style.get_paint().get_pointer_events() != PointerEvents::Auto {
+                            let _: &mut PaintStyle = style
+                                .get_mut_paint()
+                                .set_pointer_events(PointerEvents::Auto);
+                            backdrop_changed = true;
+                        }
+                        let _: &mut PaintStyle =
+                            style.get_mut_paint().set_transform(Transform2D::default());
                     }
-                    let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                    tree.mark_dirty(backdrop, dirty_l | DIRTY_PAINT);
-                    tree.start_transition(
-                        NodeTransition::fade(backdrop, start_bg_op, 1.0, dur, false)
-                            .with_easing(MOTION_EASE_ENTER),
-                    );
+                    if backdrop_changed {
+                        let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                        tree.mark_dirty(backdrop, dirty_l | DIRTY_PAINT);
+                    }
+                    if !skip_bg_fade {
+                        tree.start_transition(
+                            NodeTransition::fade(backdrop, start_bg_op, 1.0, dur, false)
+                                .with_easing(MOTION_EASE_ENTER),
+                        );
+                    }
                     tree.start_transition(
                         NodeTransition::modal_enter(card)
                             .with_duration(dur)
@@ -1096,6 +1114,7 @@ pub(crate) fn render_sliding_overlay(
         Paint::Border(Border::new(geometry.get_border_width(), card_s.get_border()))
         Paint::Shadow(geometry.get_shadow_lg())
         Layout::Overflow(Overflow::Hidden)
+        Interact::StopEvent(Toggle::On)
     };
     if spec.is_horizontal {
         let _: &mut LayoutStyle = panel_style

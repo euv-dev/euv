@@ -579,6 +579,23 @@ pub(crate) fn apply_scroll_anchors(tree: &mut SceneTree, anchors: &[ScrollAnchor
 ///
 /// - `bool` - `true` when at least one scroll container's offset was clamped.
 pub(crate) fn clamp_tree_scroll_offsets(tree: &mut SceneTree) -> bool {
+    clamp_tree_scroll_offsets_with_events(tree, None)
+}
+
+/// Clamps every active `Overflow::Scroll` container inside `tree` to its valid range, optionally queueing `EventKind::Scroll(clamped - prev)` callbacks for changed containers.
+///
+/// # Arguments
+///
+/// - `&mut SceneTree` - Mutable retained scene tree after layout.
+/// - `Option<&mut Vec<(EventHandler, Event)>>` - Optional callback sink receiving `EventKind::Scroll` deltas.
+///
+/// # Returns
+///
+/// - `bool` - `true` when at least one scroll container's offset was clamped.
+pub(crate) fn clamp_tree_scroll_offsets_with_events(
+    tree: &mut SceneTree,
+    mut out: Option<&mut Vec<(EventHandler, Event)>>,
+) -> bool {
     let mut clamped_any: bool = false;
     let scroll_count: usize = tree.scroll_nodes().len();
     for idx in 0..scroll_count {
@@ -586,62 +603,76 @@ pub(crate) fn clamp_tree_scroll_offsets(tree: &mut SceneTree) -> bool {
         if !tree.is_node_visible(candidate) {
             continue;
         }
-        let has_children: bool = tree.has_children(candidate);
-        let kb_allowance: f32 = tree.scroll_keyboard_bottom_allowance(candidate);
-        let clamp_target: Option<Point> = tree.get_node(candidate).and_then(|node: &SceneNode| {
-            if !node.get_alive()
-                || node.layout_ref().get_overflow() != Overflow::Scroll
-                || node.virtual_scroll_metrics().is_some()
-            {
-                return None;
-            }
-            let layout_box: &LayoutBox = node.layout_box_ref();
-            let view_w: f32 = layout_box.get_content_bounds().get_width();
-            let view_h: f32 = layout_box.get_content_bounds().get_height();
-            let content_w: f32 = layout_box.get_content_size().get_width();
-            let content_h: f32 = layout_box.get_content_size().get_height();
-            if (view_w <= 0.0 && view_h <= 0.0)
-                || (has_children && content_w <= 0.0 && content_h <= 0.0)
-            {
-                return None;
-            }
-            let max_x: f32 = if content_w.is_finite() && view_w.is_finite() {
-                (content_w - view_w).max(0.0)
-            } else {
-                0.0
-            };
-            let safe_kb: f32 = if kb_allowance.is_finite() {
-                kb_allowance.max(0.0)
-            } else {
-                0.0
-            };
-            let max_y: f32 = if content_h.is_finite() && view_h.is_finite() {
-                (content_h - view_h).max(0.0) + safe_kb
-            } else {
-                safe_kb
-            };
-            let cur: Point = layout_box.get_scroll_offset();
-            let clamped_x: f32 = if cur.get_x().is_finite() {
-                cur.get_x().clamp(0.0, max_x)
-            } else {
-                0.0
-            };
-            let clamped_y: f32 = if cur.get_y().is_finite() {
-                cur.get_y().clamp(0.0, max_y)
-            } else {
-                0.0
-            };
-            let clamped: Point = Point::new(clamped_x, clamped_y);
-            if (clamped.get_x() - cur.get_x()).abs() > SCROLL_DELTA_EPS
-                || (clamped.get_y() - cur.get_y()).abs() > SCROLL_DELTA_EPS
-            {
-                Some(clamped)
-            } else {
-                None
-            }
+        let has_visible_child: bool = tree.children_iter(candidate).any(|cid: NodeId| {
+            tree.get_node(cid).is_some_and(|child: &SceneNode| {
+                child.get_alive() && child.style_ref().layout_ref().get_display() != Display::None
+            })
         });
-        if let Some(clamped) = clamp_target {
+        let kb_allowance: f32 = tree.scroll_keyboard_bottom_allowance(candidate);
+        let clamp_target: Option<(Point, Point)> =
+            tree.get_node(candidate).and_then(|node: &SceneNode| {
+                if !node.get_alive()
+                    || node.layout_ref().get_overflow() != Overflow::Scroll
+                    || node.virtual_scroll_metrics().is_some()
+                {
+                    return None;
+                }
+                let layout_box: &LayoutBox = node.layout_box_ref();
+                let view_w: f32 = layout_box.get_content_bounds().get_width();
+                let view_h: f32 = layout_box.get_content_bounds().get_height();
+                let content_w: f32 = layout_box.get_content_size().get_width();
+                let content_h: f32 = layout_box.get_content_size().get_height();
+                if (view_w <= 0.0 && view_h <= 0.0)
+                    || (has_visible_child && content_w <= 0.0 && content_h <= 0.0)
+                {
+                    return None;
+                }
+                let max_x: f32 = if content_w.is_finite() && view_w.is_finite() {
+                    (content_w - view_w).max(0.0)
+                } else {
+                    0.0
+                };
+                let safe_kb: f32 = if kb_allowance.is_finite() {
+                    kb_allowance.max(0.0)
+                } else {
+                    0.0
+                };
+                let max_y: f32 = if content_h.is_finite() && view_h.is_finite() {
+                    (content_h - view_h).max(0.0) + safe_kb
+                } else {
+                    safe_kb
+                };
+                let cur: Point = layout_box.get_scroll_offset();
+                let clamped_x: f32 = if cur.get_x().is_finite() {
+                    cur.get_x().clamp(0.0, max_x)
+                } else {
+                    0.0
+                };
+                let clamped_y: f32 = if cur.get_y().is_finite() {
+                    cur.get_y().clamp(0.0, max_y)
+                } else {
+                    0.0
+                };
+                let clamped: Point = Point::new(clamped_x, clamped_y);
+                if (clamped.get_x() - cur.get_x()).abs() > SCROLL_DELTA_EPS
+                    || (clamped.get_y() - cur.get_y()).abs() > SCROLL_DELTA_EPS
+                {
+                    Some((cur, clamped))
+                } else {
+                    None
+                }
+            });
+        if let Some((cur, clamped)) = clamp_target {
             tree.set_scroll_offset(candidate, clamped);
+            if let Some(sink) = out.as_deref_mut()
+                && let Some(node) = tree.get_node(candidate)
+            {
+                let delta: Point =
+                    Point::new(clamped.get_x() - cur.get_x(), clamped.get_y() - cur.get_y());
+                if let Some(handler) = node.get_handlers().handler_for(&EventKind::Scroll(delta)) {
+                    sink.push((handler, Event::new(candidate, EventKind::Scroll(delta))));
+                }
+            }
             clamped_any = true;
         }
     }

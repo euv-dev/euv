@@ -1454,3 +1454,946 @@ fn with_effective_ascii_advances_zero_copy_matches_copy_across_native_and_determ
         assert!(visited_wrap_single >= 2);
     });
 }
+
+#[test]
+fn uax29_grapheme_clusters_emoji_presentation_wide_ext_and_utf16_offsets() {
+    let flags: &str = "🇨🇳🇺🇸🇯";
+    let f1: usize = next_grapheme_boundary(flags, 0);
+    let f2: usize = next_grapheme_boundary(flags, f1);
+    let f3: usize = next_grapheme_boundary(flags, f2);
+    assert_eq!(&flags[..f1], "🇨🇳");
+    assert_eq!(&flags[f1..f2], "🇺🇸");
+    assert_eq!(&flags[f2..f3], "🇯");
+    assert_eq!(next_grapheme_boundary(flags, "🇨".len()), f1);
+    assert_eq!(next_grapheme_boundary(flags, f1 + "🇺".len()), f2);
+    let flag_vs16: &str = "🇨🇳\u{FE0F}x";
+    assert_eq!(next_grapheme_boundary(flag_vs16, 0), "🇨🇳\u{FE0F}".len());
+    let england: &str = "🏴\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}";
+    assert_eq!(next_grapheme_boundary(england, 0), england.len());
+    assert!(is_emoji_presentation_cluster(england));
+    let heart_fire: &str = "\u{2764}\u{FE0F}\u{200D}\u{1F525}";
+    assert_eq!(next_grapheme_boundary(heart_fire, 0), heart_fire.len());
+    assert!(is_emoji_presentation_cluster(heart_fire));
+    let rainbow_flag: &str = "\u{1F3F3}\u{FE0F}\u{200D}\u{1F308}";
+    assert_eq!(next_grapheme_boundary(rainbow_flag, 0), rainbow_flag.len());
+    assert!(is_emoji_presentation_cluster(rainbow_flag));
+    let latin_zwj: &str = "a\u{200D}b";
+    let latin_zwj_end: usize = next_grapheme_boundary(latin_zwj, 0);
+    assert_eq!(&latin_zwj[..latin_zwj_end], "a\u{200D}");
+    assert!(!is_emoji_presentation_cluster(&latin_zwj[..latin_zwj_end]));
+    let arabic_zwnj: &str = "ا\u{200C}ب";
+    assert_eq!(next_grapheme_boundary(arabic_zwnj, 0), "ا\u{200C}".len());
+    let arabic_zwj: &str = "ا\u{200D}ب";
+    let ar_end: usize = next_grapheme_boundary(arabic_zwj, 0);
+    assert_eq!(&arabic_zwj[..ar_end], "ا\u{200D}");
+    assert!(!is_emoji_presentation_cluster(&arabic_zwj[..ar_end]));
+    let hangul_lvt: &str = "\u{1100}\u{1161}\u{11A8}";
+    assert_eq!(next_grapheme_boundary(hangul_lvt, 0), hangul_lvt.len());
+    let hangul_lv_t: &str = "\u{AC00}\u{11A8}";
+    assert_eq!(next_grapheme_boundary(hangul_lv_t, 0), hangul_lv_t.len());
+    let indic_conjunct: &str = "\u{0915}\u{094D}\u{0937}";
+    assert_eq!(
+        next_grapheme_boundary(indic_conjunct, 0),
+        indic_conjunct.len()
+    );
+    let indic_nukta: &str = "\u{0915}\u{094D}\u{093C}\u{0937}";
+    assert_eq!(next_grapheme_boundary(indic_nukta, 0), indic_nukta.len());
+    let indic_zwj: &str = "\u{0915}\u{094D}\u{200D}\u{0937}";
+    assert_eq!(next_grapheme_boundary(indic_zwj, 0), indic_zwj.len());
+    assert!(!is_emoji_presentation_cluster(indic_zwj));
+    let indic_zwnj: &str = "\u{0915}\u{094D}\u{200C}\u{0937}";
+    assert_eq!(
+        next_grapheme_boundary(indic_zwnj, 0),
+        "\u{0915}\u{094D}\u{200C}".len()
+    );
+    let spacing_mark: &str = "\u{0915}\u{093E}";
+    assert_eq!(next_grapheme_boundary(spacing_mark, 0), spacing_mark.len());
+    let prepend_seq: &str = "\u{0600}a";
+    assert_eq!(next_grapheme_boundary(prepend_seq, 0), prepend_seq.len());
+    let crlf: &str = "\r\na";
+    assert_eq!(prev_grapheme_boundary(crlf, 2), 0);
+    assert_eq!(prev_grapheme_boundary(crlf, 3), 2);
+    assert_eq!(next_grapheme_boundary("\x07\u{0301}", 0), 1);
+    assert!(is_default_color_emoji_scalar('\u{231A}'));
+    assert!(is_default_color_emoji_scalar('\u{26A1}'));
+    assert!(is_default_color_emoji_scalar('\u{2705}'));
+    assert!(is_default_color_emoji_scalar('\u{2728}'));
+    assert!(is_default_color_emoji_scalar('\u{274C}'));
+    assert!(is_default_color_emoji_scalar('\u{2B50}'));
+    assert!(is_default_color_emoji_scalar('\u{1F600}'));
+    assert!(is_default_color_emoji_scalar('\u{1F3FD}'));
+    assert!(!is_default_color_emoji_scalar('\u{2764}'));
+    assert!(!is_default_color_emoji_scalar('\u{2600}'));
+    assert!(!is_default_color_emoji_scalar('\u{1F321}'));
+    assert!(!is_default_color_emoji_scalar('\u{1F3F3}'));
+    assert!(!is_default_color_emoji_scalar('\u{00A9}'));
+    assert!(!is_default_color_emoji_scalar('\u{2122}'));
+    assert!(!is_default_color_emoji_scalar('\u{2192}'));
+    assert!(!is_emoji_unicode('\u{2192}'));
+    assert!(!is_emoji_unicode('\u{2605}'));
+    assert!(!is_emoji_unicode('\u{2713}'));
+    assert!(!is_emoji_unicode('\u{2500}'));
+    assert!(!is_emoji_presentation_cluster("\u{2764}"));
+    assert!(!is_emoji_presentation_cluster("\u{2600}"));
+    assert!(is_emoji_presentation_cluster("\u{2764}\u{FE0F}"));
+    assert!(is_emoji_presentation_cluster("\u{2600}\u{FE0F}"));
+    assert!(!is_emoji_presentation_cluster("A\u{FE0F}"));
+    assert!(!is_emoji_presentation_cluster("\u{1F600}\u{FE0E}"));
+    assert!(is_wide_unicode('\u{20000}'));
+    assert!(is_wide_unicode('\u{20BB7}'));
+    assert!(is_wide_unicode('\u{30000}'));
+    assert!(is_wide_unicode('\u{323AF}'));
+    let style: TextStyle = *TextStyle::default().set_font_size(16.0);
+    assert!(measure_char_advance('\u{1F3FD}', style) > 0.0);
+    assert!(measure_grapheme_advance("\u{1F3FD}", style) > 0.0);
+    let skin_glyph: RasterizedGlyph =
+        rasterize_glyph(GlyphKey::from_text_style('\u{1F3FD}', 20.0, style));
+    assert!(skin_glyph.is_color_rgba());
+    assert!(skin_glyph.get_advance() > 0);
+    let sample: &str = "a\u{1F600}\u{4E2D}";
+    assert_eq!(utf16_offset_to_utf8_byte(sample, 0), 0);
+    assert_eq!(utf16_offset_to_utf8_byte(sample, 1), 1);
+    assert_eq!(utf16_offset_to_utf8_byte(sample, 2), 1);
+    assert_eq!(utf16_offset_to_utf8_byte(sample, 3), 5);
+    assert_eq!(utf16_offset_to_utf8_byte(sample, 4), sample.len());
+    assert_eq!(
+        GlyphKey::utf16_offset_to_utf8_byte(sample, 99),
+        sample.len()
+    );
+}
+
+#[test]
+fn image_atlas_reused_scratch_buffer_and_sampling_do_not_collide() {
+    let mut atlas: IncrementalGpuImageAtlas = IncrementalGpuImageAtlas::default();
+    let w: u32 = 32;
+    let h: u32 = 32;
+    let total: usize = (w as usize) * (h as usize) * 4;
+    let mut scratch: Vec<u8> = vec![0_u8; total];
+    for px in scratch.as_chunks_mut::<4>().0.iter_mut() {
+        *px = [255, 255, 255, 0];
+    }
+    let p_a: GpuImagePlacement = atlas.insert_or_get(w, h, &scratch).unwrap();
+    let mut placements: Vec<GpuImagePlacement> = vec![p_a];
+    for offset in [4_usize, 12, 68, 260, 1028, 2052, 3076] {
+        scratch.fill(0);
+        for px in scratch.as_chunks_mut::<4>().0.iter_mut() {
+            *px = [255, 255, 255, 0];
+        }
+        scratch[offset] = 255;
+        scratch[offset + 1] = 255;
+        scratch[offset + 2] = 255;
+        scratch[offset + 3] = 200;
+        let next_p: GpuImagePlacement = atlas.insert_or_get(w, h, &scratch).unwrap();
+        assert!(
+            placements
+                .iter()
+                .all(|prev: &GpuImagePlacement| prev.get_x() != next_p.get_x()
+                    || prev.get_y() != next_p.get_y()),
+            "distinct scratch bitmap at offset {offset} aliased an existing placement"
+        );
+        placements.push(next_p);
+    }
+    let repeat_p: GpuImagePlacement = atlas.insert_or_get(w, h, &scratch).unwrap();
+    assert_eq!(repeat_p, *placements.last().unwrap());
+    let mut large_a: Vec<u8> = vec![10_u8; 64 * 64 * 4];
+    let mut large_b: Vec<u8> = large_a.clone();
+    large_b[17 * 4 + 3] = 240;
+    assert_ne!(
+        hash_rgba8_image_content_pair(64, 64, &large_a),
+        hash_rgba8_image_content_pair(64, 64, &large_b)
+    );
+    let key_a: (u64, u64) = glyph_image_atlas_cache_key(1, 0x00A0, false, (w, h), "e\u{0301}");
+    let key_b: (u64, u64) = glyph_image_atlas_cache_key(1, 0x00A0, false, (w, h), "a\u{0300}");
+    let key_c: (u64, u64) = glyph_image_atlas_cache_key(1, 0x00A0, true, (w, h), "e\u{0301}");
+    assert_ne!(key_a, key_b);
+    assert_ne!(key_a, key_c);
+    large_a.truncate(total);
+    let kp_a: GpuImagePlacement = atlas
+        .insert_or_get_with_key(key_a, w, h, &large_a, GPU_IMAGE_ATLAS_DEFAULT_SLOT_MAX_DIM)
+        .unwrap();
+    let kp_b: GpuImagePlacement = atlas
+        .insert_or_get_with_key(key_b, w, h, &large_a, GPU_IMAGE_ATLAS_DEFAULT_SLOT_MAX_DIM)
+        .unwrap();
+    let kp_a_hit: GpuImagePlacement = atlas
+        .insert_or_get_with_key(key_a, w, h, &large_a, GPU_IMAGE_ATLAS_DEFAULT_SLOT_MAX_DIM)
+        .unwrap();
+    assert_eq!(kp_a, kp_a_hit);
+    assert!(kp_a.get_x() != kp_b.get_x() || kp_a.get_y() != kp_b.get_y());
+    assert!(
+        atlas
+            .insert_or_get_with_key(key_a, 0, h, &large_a, 256)
+            .is_none()
+    );
+}
+
+#[test]
+fn selection_hit_test_caret_and_gpu_hybrid_text_handle_clusters_and_align() {
+    let style: TextStyle = *TextStyle::default()
+        .set_font_size(16.0)
+        .set_letter_spacing(2.0);
+    let text: &str = "a👨‍👩‍👧‍👦b";
+    let rect: Rect = Rect::new(0.0, 0.0, 400.0, 40.0);
+    let rects_a: Vec<Rect> = compute_text_selection_rects(text, style, rect, (0, 1));
+    let rects_emoji: Vec<Rect> = compute_text_selection_rects(text, style, rect, (1, 8));
+    let rects_ab: Vec<Rect> = compute_text_selection_rects(text, style, rect, (0, 8));
+    assert_eq!(rects_a.len(), 1);
+    assert_eq!(rects_emoji.len(), 1);
+    let expected_a: f32 = measure_grapheme_advance("a", style);
+    let expected_emoji: f32 = measure_grapheme_advance("👨‍👩‍👧‍👦", style);
+    assert!((rects_a[0].get_width() - expected_a).abs() <= 0.05);
+    assert!((rects_emoji[0].get_width() - expected_emoji).abs() <= 0.05);
+    assert!((rects_ab[0].get_width() - (expected_a + expected_emoji)).abs() <= 0.05);
+    let mid_left: usize = hit_test_text_char(text, style, rect, Point::new(expected_a + 1.0, 10.0));
+    let mid_right: usize = hit_test_text_char(
+        text,
+        style,
+        rect,
+        Point::new(expected_a + expected_emoji - 1.0, 10.0),
+    );
+    assert_eq!(mid_left, 1);
+    assert_eq!(mid_right, 8);
+    let mut glyph_atlas: GlyphAtlas = GlyphAtlas::default();
+    let det: NativeSystemFont = NativeSystemFont::deterministic();
+    let scrolled_text_rect: Rect = Rect::new(10.0, -20.0, 200.0, 120.0);
+    let content_rect: Rect = Rect::new(10.0, 10.0, 200.0, 60.0);
+    let caret_scrolled: [f32; 4] = GpuPrimitiveInstance::compute_text_caret_quad(
+        "l1\nl2\nl3",
+        Some(("l3", 3, 20.0)),
+        (scrolled_text_rect, content_rect),
+        style,
+        (16.0, 1.0, true),
+        Some(&mut glyph_atlas),
+        Some(&det),
+    );
+    assert!((caret_scrolled[1] - 22.0).abs() <= 1.0);
+    let box_rect: Rect = Rect::new(0.0, 0.0, 200.0, 30.0);
+    let right_style: TextStyle = *style.clone().set_align(TextAlign::Right);
+    let center_style: TextStyle = *style.clone().set_align(TextAlign::Center);
+    let q_left: [f32; 4] = GpuPrimitiveInstance::compute_text_caret_quad(
+        "hi",
+        Some(("hi", 1, 20.0)),
+        (box_rect, box_rect),
+        style,
+        (16.0, 1.0, false),
+        Some(&mut glyph_atlas),
+        Some(&det),
+    );
+    let q_center: [f32; 4] = GpuPrimitiveInstance::compute_text_caret_quad(
+        "hi",
+        Some(("hi", 1, 20.0)),
+        (box_rect, box_rect),
+        center_style,
+        (16.0, 1.0, false),
+        Some(&mut glyph_atlas),
+        Some(&det),
+    );
+    let q_right: [f32; 4] = GpuPrimitiveInstance::compute_text_caret_quad(
+        "hi",
+        Some(("hi", 1, 20.0)),
+        (box_rect, box_rect),
+        right_style,
+        (16.0, 1.0, false),
+        Some(&mut glyph_atlas),
+        Some(&det),
+    );
+    assert!(q_left[0] < q_center[0] && q_center[0] < q_right[0]);
+    let q_ws_base: [f32; 4] = GpuPrimitiveInstance::compute_text_caret_quad(
+        "hi",
+        Some(("hi", 1, 20.0)),
+        (box_rect, box_rect),
+        style,
+        (16.0, 1.0, false),
+        Some(&mut glyph_atlas),
+        Some(&det),
+    );
+    let q_ws_ext: [f32; 4] = GpuPrimitiveInstance::compute_text_caret_quad(
+        "hi\t\u{00A0}\u{3000}",
+        Some(("hi", 1, 20.0)),
+        (box_rect, box_rect),
+        style,
+        (16.0, 1.0, false),
+        Some(&mut glyph_atlas),
+        Some(&det),
+    );
+    assert!(q_ws_ext[0] > q_ws_base[0]);
+    let mut dl: DisplayList = DisplayList::default();
+    dl.reset(Size::new(320.0, 120.0), 1.0);
+    dl.push(DrawCommand::TextRun {
+        rect: Rect::new(8.0, 8.0, 300.0, 40.0),
+        text: "A e\u{0301} 👨‍👩‍👧‍👦 😀".to_string(),
+        style: *TextStyle::default()
+            .set_font_size(18.0)
+            .set_color(COLOR_BLACK),
+    });
+    let mut direct_atlas: GlyphAtlas = GlyphAtlas::default();
+    let batch: DirectGpuFrameBatch =
+        compile_display_list_direct_gpu_batch(&dl, Some(&mut direct_atlas), Some(&det), 0);
+    assert!(batch.image_rgba8_atlas_ref().is_some());
+    let direct_img_count: usize = batch
+        .get_primitives()
+        .iter()
+        .filter(|prim: &&GpuPrimitiveInstance| prim.prim_kind() == PrimKind::ImageTexture)
+        .count();
+    assert_eq!(direct_img_count, 3);
+    let mut hy: HybridRenderer = HybridRenderer::with_backend_and_font(
+        GraphicsBackend::Headless,
+        320,
+        120,
+        RenderConfig::hybrid(),
+        det,
+    );
+    assert!(hy.render(&dl, DamageRegion::full()).is_ok());
+    assert!(!hy.get_gpu_image_atlas().get_placements().is_empty());
+    let hy_img_count: usize = hy
+        .get_last_batches()
+        .iter()
+        .flat_map(|gpu_batch: &GpuBatch| gpu_batch.get_primitives().iter())
+        .filter(|prim: &&GpuPrimitiveInstance| prim.prim_kind() == PrimKind::ImageTexture)
+        .count();
+    assert_eq!(hy_img_count, 3);
+}
+
+#[test]
+fn uax29_grapheme_categories_breaks_emoji_presentation_and_deterministic_edge_cases() {
+    assert_eq!(grapheme_category('\n'), GRAPHEME_CAT_LF);
+    assert_eq!(grapheme_category('\r'), GRAPHEME_CAT_CR);
+    assert_eq!(grapheme_category('\x07'), GRAPHEME_CAT_CONTROL);
+    assert_eq!(grapheme_category('\x7F'), GRAPHEME_CAT_CONTROL);
+    assert_eq!(grapheme_category('A'), GRAPHEME_CAT_ANY);
+    assert_eq!(grapheme_category('\u{AC00}'), GRAPHEME_CAT_LV);
+    assert_eq!(grapheme_category('\u{AC01}'), GRAPHEME_CAT_LVT);
+    assert_eq!(grapheme_category('\u{1100}'), GRAPHEME_CAT_L);
+    assert_eq!(grapheme_category('\u{1161}'), GRAPHEME_CAT_V);
+    assert_eq!(grapheme_category('\u{11A8}'), GRAPHEME_CAT_T);
+    assert_eq!(grapheme_category('\u{4E2D}'), GRAPHEME_CAT_ANY);
+    assert!(is_zero_width_or_combining('\u{200B}'));
+    assert!(is_zero_width_or_combining('\u{0301}'));
+    assert!(is_zero_width_or_combining('\u{1F3FB}'));
+    assert!(!is_zero_width_or_combining('A'));
+    assert!(!is_zero_width_or_combining('\u{0915}'));
+    assert_eq!(next_grapheme_boundary("\u{0085}a", 0), 2);
+    assert_eq!(next_grapheme_boundary("\u{00E9}\n", 0), 2);
+    assert_eq!(next_grapheme_boundary("\u{00E9}\r", 0), 2);
+    assert_eq!(next_grapheme_boundary("\u{00E9}\u{0085}", 0), 2);
+    assert_eq!(next_grapheme_boundary("\x7F\u{0301}", 0), 1);
+    assert_eq!(next_grapheme_boundary("\r\n", 0), 2);
+    assert_eq!(next_grapheme_boundary("\n\u{0301}", 0), 1);
+    assert_eq!(next_grapheme_boundary("\u{1100}\u{1100}", 0), 6);
+    assert_eq!(next_grapheme_boundary("\u{1100}\u{AC00}", 0), 6);
+    assert_eq!(next_grapheme_boundary("\u{1100}\u{AC01}", 0), 6);
+    assert_eq!(next_grapheme_boundary("\u{1161}\u{1161}", 0), 6);
+    assert_eq!(next_grapheme_boundary("\u{AC00}\u{1161}", 0), 6);
+    assert_eq!(next_grapheme_boundary("\u{AC01}\u{11A8}", 0), 6);
+    assert_eq!(next_grapheme_boundary("\u{11A8}\u{11A8}", 0), 6);
+    assert_eq!(next_grapheme_boundary("\u{0915}\u{0916}", 0), 3);
+    assert_eq!(
+        next_grapheme_boundary("\u{0915}\u{093C}\u{094D}\u{0937}", 0),
+        12
+    );
+    assert_eq!(next_grapheme_boundary("\u{0915}\u{093C}\u{0916}", 0), 6);
+    assert_eq!(next_grapheme_boundary("\u{093C}\u{0915}", 0), 3);
+    assert_eq!(next_grapheme_boundary("\u{0995}\u{09CD}\u{09B7}", 0), 9);
+    assert_eq!(next_grapheme_boundary("\u{200D}\u{1F600}", 0), 3);
+    assert_eq!(next_grapheme_boundary("a\u{200D}\u{1F600}", 0), 4);
+    assert_eq!(
+        next_grapheme_boundary("\u{1F469}\u{1F3FB}\u{200D}\u{1F52C}", 0),
+        15
+    );
+    assert_eq!(next_grapheme_boundary("a🇨🇳🇺🇸", 1), 9);
+    assert_eq!(next_grapheme_boundary("a🇨🇳🇺🇸", 9), 17);
+    assert_eq!(prev_grapheme_boundary("a\nb", 2), 1);
+    assert_eq!(prev_grapheme_boundary("a\r\nb", 3), 1);
+    assert_eq!(prev_grapheme_boundary("\n", 1), 0);
+    assert_eq!(prev_grapheme_boundary("a\r\nb", 4), 3);
+    assert_eq!(utf16_offset_to_utf8_byte("", 0), 0);
+    assert!(!is_emoji_presentation_cluster(""));
+    assert!(!is_emoji_presentation_cluster("abc"));
+    assert!(is_emoji_presentation_cluster("1\u{FE0F}\u{20E3}"));
+    assert!(is_emoji_presentation_cluster("#\u{20E3}"));
+    assert!(is_emoji_presentation_cluster("*\u{FE0F}\u{20E3}"));
+    assert!(!is_emoji_presentation_cluster("A\u{20E3}"));
+    assert!(is_emoji_presentation_cluster("\u{1F3FD}"));
+    assert!(is_emoji_presentation_cluster("🇨🇳"));
+    assert!(!is_emoji_presentation_cluster("🇨"));
+    assert!(!is_emoji_presentation_cluster("\u{2764}\u{FE0E}"));
+    assert!(is_emoji_presentation_cluster("1\u{FE0E}\u{20E3}"));
+    assert!(is_emoji_presentation_cluster("\u{2764}\u{FE0E}\u{FE0F}"));
+    assert!(!is_default_color_emoji_scalar('A'));
+    assert!(is_default_color_emoji_scalar('\u{2705}'));
+    assert!(!is_wide_unicode('\u{10FFFF}'));
+    let style: TextStyle = *TextStyle::default().set_font_size(16.0);
+    assert_eq!(measure_char_advance('\u{0301}', style), 0.0);
+    assert_eq!(measure_char_advance('\u{200B}', style), 0.0);
+    assert!(measure_char_advance('\u{20BB7}', style) > 0.0);
+    assert!(measure_char_advance('\u{2705}', style) > 0.0);
+    let zw_det: RasterizedGlyph =
+        rasterize_unicode_deterministic(GlyphKey::from_text_style('\u{0301}', 18.0, style));
+    assert_eq!(zw_det.get_width(), 0);
+    assert_eq!(zw_det.get_advance(), 0);
+    let skin_det: RasterizedGlyph =
+        rasterize_unicode_deterministic(GlyphKey::from_text_style('\u{1F3FD}', 18.0, style));
+    assert!(skin_det.is_color_rgba());
+    let ext_b_det: RasterizedGlyph =
+        rasterize_unicode_deterministic(GlyphKey::from_text_style('\u{20BB7}', 18.0, style));
+    assert!(!ext_b_det.is_color_rgba());
+    assert!(ext_b_det.get_advance() > 0);
+    let heart_det: RasterizedGlyph =
+        rasterize_unicode_deterministic(GlyphKey::from_text_style('\u{2764}', 18.0, style));
+    assert!(!heart_det.is_color_rgba());
+    with_native_text_metrics(false, 1.0, || {
+        assert_eq!(measure_effective_char_advance('\u{0301}', style), 0.0);
+        assert!(measure_effective_char_advance('\u{1F3FD}', style) > 0.0);
+        assert!(measure_effective_grapheme_advance("e\u{0301}", style) > 0.0);
+        assert!(measure_effective_grapheme_advance("👨‍👩‍👧‍👦", style) > 0.0);
+    });
+}
+
+#[test]
+fn image_atlas_probe_collisions_downscale_large_growth_and_repack_reset() {
+    let mut atlas: IncrementalGpuImageAtlas = IncrementalGpuImageAtlas::default();
+    let px_1: [u8; 4] = [10, 20, 30, 255];
+    let h_1_pair: (u64, u64) = hash_rgba8_image_content_pair(1, 1, &px_1);
+    assert_eq!(hash_rgba8_image_content(1, 1, &px_1), h_1_pair.0);
+    let p_1: GpuImagePlacement = atlas.insert_or_get(1, 1, &px_1).unwrap();
+    let px_a: [u8; 16] = [1, 2, 3, 255, 4, 5, 6, 255, 7, 8, 9, 255, 10, 11, 12, 255];
+    let mut px_b: [u8; 16] = px_a;
+    px_b[15] = 200;
+    let p_b: GpuImagePlacement = atlas.insert_or_get(2, 2, &px_b).unwrap();
+    let h_a: u64 = hash_rgba8_image_content(2, 2, &px_a);
+    let _: Option<GpuImagePlacement> = atlas.get_mut_placements().insert(h_a, p_b);
+    let _: Option<GpuImagePlacement> = atlas.get_mut_placements().insert(h_a.wrapping_add(1), p_1);
+    let p_a: GpuImagePlacement = atlas.insert_or_get(2, 2, &px_a).unwrap();
+    assert_eq!(atlas.insert_or_get(2, 2, &px_a).unwrap(), p_a);
+    assert_eq!(
+        atlas.get_placements().get(&h_a.wrapping_add(2)).copied(),
+        Some(p_a)
+    );
+    let key_c: (u64, u64) = glyph_image_atlas_cache_key(7, 0x0100, true, (2, 2), "🇨🇳");
+    let colliding_slot: u64 = key_c.0 ^ 0x517c_c1b7_2722_0a95_u64;
+    let _: Option<GpuImagePlacement> = atlas.get_mut_placements().insert(colliding_slot, p_1);
+    let p_c: GpuImagePlacement = atlas
+        .insert_or_get_with_key(key_c, 2, 2, &px_a, 64)
+        .unwrap();
+    assert_eq!(
+        atlas.get_placements().get(&colliding_slot).copied(),
+        Some(p_1)
+    );
+    assert_eq!(
+        atlas
+            .insert_or_get_with_key(key_c, 2, 2, &px_a, 64)
+            .unwrap(),
+        p_c
+    );
+    assert!(
+        atlas
+            .insert_or_get_with_key(key_c, 2, 0, &px_a, 64)
+            .is_none()
+    );
+    assert!(
+        atlas
+            .insert_or_get_with_key(key_c, 2, 2, &px_a[..4], 64)
+            .is_none()
+    );
+    let wide_px: Vec<u8> = vec![0x7F_u8; 128 * 16 * 4];
+    let p_wide: GpuImagePlacement = atlas
+        .insert_or_get_with_max_dim(128, 16, &wide_px, 64)
+        .unwrap();
+    assert_eq!(p_wide.get_width(), 64);
+    assert_eq!(p_wide.get_height(), 8);
+    assert_eq!(
+        atlas
+            .insert_or_get_with_max_dim(128, 16, &wide_px, 64)
+            .unwrap(),
+        p_wide
+    );
+    let large_px: Vec<u8> = vec![0x33_u8; 257 * 257 * 4];
+    let p_large: GpuImagePlacement = atlas.insert_or_get(257, 257, &large_px).unwrap();
+    assert_eq!(atlas.insert_or_get(257, 257, &large_px).unwrap(), p_large);
+    let mut grow_atlas: IncrementalGpuImageAtlas = IncrementalGpuImageAtlas::default();
+    let small_px: Vec<u8> = vec![0xAA_u8; 32 * 32 * 4];
+    let gk: (u64, u64) = (42, 99);
+    let small_before: GpuImagePlacement = grow_atlas
+        .insert_or_get_with_key(gk, 32, 32, &small_px, 64)
+        .unwrap();
+    let slab: Vec<u8> = vec![0x55_u8; 500 * 500 * 4];
+    let _: GpuImagePlacement = grow_atlas
+        .insert_or_get_with_key((101, 0), 500, 500, &slab, 1024)
+        .unwrap();
+    let _: GpuImagePlacement = grow_atlas
+        .insert_or_get_with_key((102, 0), 500, 500, &slab, 1024)
+        .unwrap();
+    assert_eq!(grow_atlas.get_height(), 1024);
+    let small_after: GpuImagePlacement = grow_atlas
+        .insert_or_get_with_key(gk, 32, 32, &small_px, 64)
+        .unwrap();
+    assert!(small_after.get_uv_rect()[3] < small_before.get_uv_rect()[3]);
+    assert_eq!(small_after.get_x(), small_before.get_x());
+    assert_eq!(small_after.get_y(), small_before.get_y());
+    let epoch_before: u64 = grow_atlas.get_shelf_reset_epoch();
+    grow_atlas.reset_for_frame_repack();
+    assert_eq!(grow_atlas.get_shelf_reset_epoch(), epoch_before + 1);
+    assert!(grow_atlas.get_placements().is_empty());
+    let repacked: GpuImagePlacement = grow_atlas
+        .insert_or_get_with_key((101, 0), 32, 32, &small_px, 64)
+        .unwrap();
+    assert_eq!(repacked.get_x(), GPU_IMAGE_ATLAS_PAD_PX);
+    assert_eq!(repacked.get_y(), GPU_IMAGE_ATLAS_PAD_PX);
+}
+
+#[test]
+fn direct_gpu_hardware_hybrid_and_selection_cover_cluster_dedup_growth_and_submission() {
+    let style: TextStyle = *TextStyle::default()
+        .set_font_size(18.0)
+        .set_color(COLOR_BLACK);
+    let mut clip_style: TextStyle = style;
+    let _: &mut TextStyle = clip_style.set_overflow(TextOverflow::Clip);
+    let mut center_wrap: TextStyle = style;
+    let _: &mut TextStyle = center_wrap
+        .set_align(TextAlign::Center)
+        .set_overflow(TextOverflow::Wrap);
+    let mut right_style: TextStyle = style;
+    let _: &mut TextStyle = right_style.set_align(TextAlign::Right);
+    let mut dl: DisplayList = DisplayList::default();
+    dl.reset(Size::new(360.0, 160.0), 1.0);
+    dl.push(DrawCommand::TextRun {
+        rect: Rect::new(4.0, 4.0, 340.0, 30.0),
+        text: "A e\u{0301} e\u{0301} 😀 😀 \t\u{200B}\u{0301}\t\u{0301}\u{0302}\t\u{1F3FD}"
+            .to_string(),
+        style: clip_style,
+    });
+    dl.push(DrawCommand::TextCaret {
+        text_rect: Rect::new(4.0, 40.0, 200.0, 24.0),
+        content_rect: Rect::new(4.0, 40.0, 200.0, 24.0),
+        text: "hi".to_string(),
+        style,
+        caret_height: 16.0,
+        color: COLOR_BLACK,
+        multiline: false,
+    });
+    dl.push(DrawCommand::TextCaret {
+        text_rect: Rect::new(4.0, 70.0, 200.0, 48.0),
+        content_rect: Rect::new(4.0, 70.0, 200.0, 48.0),
+        text: "a\nb".to_string(),
+        style,
+        caret_height: 16.0,
+        color: COLOR_BLACK,
+        multiline: true,
+    });
+    dl.push(DrawCommand::PushClip(Rect::default()));
+    dl.push(DrawCommand::TextCaret {
+        text_rect: Rect::new(4.0, 40.0, 200.0, 24.0),
+        content_rect: Rect::new(4.0, 40.0, 200.0, 24.0),
+        text: "x".to_string(),
+        style,
+        caret_height: 16.0,
+        color: COLOR_BLACK,
+        multiline: false,
+    });
+    dl.push(DrawCommand::PopClip);
+    let det: NativeSystemFont = NativeSystemFont::deterministic();
+    let mut direct_atlas: GlyphAtlas = GlyphAtlas::default();
+    let batch: DirectGpuFrameBatch =
+        compile_display_list_direct_gpu_batch(&dl, Some(&mut direct_atlas), Some(&det), 0);
+    assert!(batch.image_rgba8_atlas_ref().is_some());
+    let img_count: usize = batch
+        .get_primitives()
+        .iter()
+        .filter(|prim: &&GpuPrimitiveInstance| prim.prim_kind() == PrimKind::ImageTexture)
+        .count();
+    let alpha_count: usize = batch
+        .get_primitives()
+        .iter()
+        .filter(|prim: &&GpuPrimitiveInstance| prim.prim_kind() == PrimKind::GlyphAlpha8)
+        .count();
+    let caret_count: usize = batch
+        .get_primitives()
+        .iter()
+        .filter(|prim: &&GpuPrimitiveInstance| prim.prim_kind() == PrimKind::RoundedRect)
+        .count();
+    assert_eq!(img_count, 5);
+    assert_eq!(alpha_count, 1);
+    assert_eq!(caret_count, 2);
+    let mut hw: HardwareRenderer = HardwareRenderer::with_backend_and_font(
+        GraphicsBackend::Headless,
+        360,
+        160,
+        RenderConfig::hardware_direct(),
+        false,
+        det.clone(),
+    );
+    assert!(hw.render(&dl, DamageRegion::full()).is_ok());
+    assert_eq!(hw.get_gpu_image_atlas().get_placements().len(), 3);
+    let IncrementalGpuImageAtlas {
+        keyed_placements, ..
+    } = hw.get_gpu_image_atlas();
+    assert_eq!(keyed_placements.len(), 3);
+    let box_rect: Rect = Rect::new(0.0, 0.0, 200.0, 30.0);
+    let mut caret_atlas: GlyphAtlas = GlyphAtlas::default();
+    let q_empty: [f32; 4] = GpuPrimitiveInstance::compute_text_caret_quad(
+        "",
+        Some(("", 1, 20.0)),
+        (box_rect, box_rect),
+        style,
+        (16.0, 1.0, false),
+        Some(&mut caret_atlas),
+        Some(&det),
+    );
+    let q_zw: [f32; 4] = GpuPrimitiveInstance::compute_text_caret_quad(
+        "\u{0301}",
+        Some(("\u{0301}", 1, 20.0)),
+        (box_rect, box_rect),
+        style,
+        (16.0, 1.0, false),
+        Some(&mut caret_atlas),
+        Some(&det),
+    );
+    let q_skin: [f32; 4] = GpuPrimitiveInstance::compute_text_caret_quad(
+        "\u{1F3FD}",
+        Some(("\u{1F3FD}", 1, 20.0)),
+        (box_rect, box_rect),
+        style,
+        (16.0, 1.0, false),
+        Some(&mut caret_atlas),
+        Some(&det),
+    );
+    assert!((q_zw[0] - q_empty[0]).abs() <= 0.01);
+    assert!(q_skin[0] > q_empty[0]);
+    let mut hy: HybridRenderer = HybridRenderer::with_backend_and_font(
+        GraphicsBackend::Headless,
+        360,
+        160,
+        RenderConfig::hybrid(),
+        det,
+    );
+    let img_w_before: u32 = hy.get_gpu_image_atlas().get_width();
+    let img_h_before: u32 = hy.get_gpu_image_atlas().get_height();
+    let glyph_h_before: u32 = hy.get_gpu_glyph_atlas().get_height();
+    let img_filler: Vec<u8> = vec![0x40_u8; 960 * 504 * 4];
+    let _: GpuImagePlacement = hy
+        .get_mut_gpu_image_atlas()
+        .insert_or_get_with_key((800, 0), 960, 504, &img_filler, 1024)
+        .unwrap();
+    let glyph_filler: RasterizedGlyph = RasterizedGlyph::new(960, 504, 960, vec![0_u8; 960 * 504]);
+    let _: GpuGlyphPlacement = hy
+        .get_mut_gpu_glyph_atlas()
+        .insert_or_get(GlyphKey::from_text_style('~', 6.0, style), &glyph_filler);
+    let mut hy_dl: DisplayList = DisplayList::default();
+    hy_dl.reset(Size::new(360.0, 160.0), 1.0);
+    hy_dl.push(DrawCommand::TextRun {
+        rect: Rect::new(4.0, 4.0, 340.0, 28.0),
+        text: "A😀".to_string(),
+        style,
+    });
+    hy_dl.push(DrawCommand::TextRun {
+        rect: Rect::new(4.0, 36.0, 340.0, 28.0),
+        text: "BCDEFGHIJKLMNOP e\u{0301} e\u{0301} 🇨🇳 👍🏽 😀 😃 😄 😁 😆 \t\u{200B}\u{0301}\t\u{0301}\u{0302}\t\u{1F3FD}"
+            .to_string(),
+        style: clip_style,
+    });
+    hy_dl.push(DrawCommand::TextRun {
+        rect: Rect::new(4.0, 68.0, 200.0, 28.0),
+        text: "hi".to_string(),
+        style: center_wrap,
+    });
+    hy_dl.push(DrawCommand::TextRun {
+        rect: Rect::new(4.0, 100.0, 200.0, 28.0),
+        text: "hi".to_string(),
+        style: right_style,
+    });
+    hy_dl.push(DrawCommand::TextCaret {
+        text_rect: Rect::new(4.0, 130.0, 200.0, 24.0),
+        content_rect: Rect::new(4.0, 130.0, 200.0, 24.0),
+        text: "hi".to_string(),
+        style,
+        caret_height: 16.0,
+        color: COLOR_BLACK,
+        multiline: false,
+    });
+    hy_dl.push(DrawCommand::TextCaret {
+        text_rect: Rect::new(4.0, 130.0, 200.0, 24.0),
+        content_rect: Rect::new(4.0, 130.0, 200.0, 24.0),
+        text: "a\nb".to_string(),
+        style,
+        caret_height: 16.0,
+        color: COLOR_BLACK,
+        multiline: true,
+    });
+    assert!(hy.render(&hy_dl, DamageRegion::full()).is_ok());
+    assert!(
+        hy.get_gpu_image_atlas().get_width() > img_w_before
+            || hy.get_gpu_image_atlas().get_height() > img_h_before
+    );
+    assert!(hy.get_gpu_glyph_atlas().get_height() > glyph_h_before);
+    hy.invalidate_gpu_surface_resources();
+    assert!(hy.get_gpu_image_atlas().get_submission_needs_full_upload());
+    let slot0_prim: GpuPrimitiveInstance = GpuPrimitiveInstance {
+        rect: [0.0, 0.0, 10.0, 10.0],
+        clip_rect: [0.0, 0.0, 100.0, 100.0],
+        color_rgba: u32::MAX,
+        aux_color_rgba: 0,
+        uv_rect: [1000, 2000, 3000, 4000],
+        radii_border: [0; 4],
+        kind_flags: GpuPrimitiveInstance::pack_kind_flags(PrimKind::ImageTexture, 1, 0, 0),
+        extra_param: 0,
+    };
+    let slot2_prim: GpuPrimitiveInstance = GpuPrimitiveInstance {
+        kind_flags: GpuPrimitiveInstance::pack_kind_flags(PrimKind::ImageTexture, 0, 2, 0),
+        ..slot0_prim
+    };
+    let glyph_prim: GpuPrimitiveInstance = GpuPrimitiveInstance {
+        kind_flags: GpuPrimitiveInstance::pack_kind_flags(PrimKind::GlyphAlpha8, 0, 0, 0),
+        ..slot0_prim
+    };
+    let mut uv_batch: GpuBatch = GpuBatch::default();
+    uv_batch
+        .get_mut_primitives()
+        .extend_from_slice(&[slot0_prim, slot2_prim, glyph_prim]);
+    let mut uv_batches: Vec<GpuBatch> = vec![uv_batch];
+    HardwareRenderer::rescale_emitted_image_uvs(
+        uv_batches.as_mut_slice(),
+        1,
+        (1024, 512),
+        (2048, 1024),
+    );
+    assert_eq!(
+        uv_batches[0].get_primitives()[0].get_uv_rect(),
+        [500, 1000, 1500, 2000]
+    );
+    assert_eq!(
+        uv_batches[0].get_primitives()[1].get_uv_rect(),
+        [1000, 2000, 3000, 4000]
+    );
+    assert_eq!(
+        uv_batches[0].get_primitives()[2].get_uv_rect(),
+        [1000, 2000, 3000, 4000]
+    );
+    HardwareRenderer::rescale_emitted_image_uvs(
+        uv_batches.as_mut_slice(),
+        1,
+        (0, 512),
+        (2048, 1024),
+    );
+    let gp: GpuGlyphPlacement = GpuGlyphPlacement::new(0, 0, 10, 10, [1000, 2000, 3000, 4000]);
+    let ip: GpuImagePlacement = GpuImagePlacement::new(0, 0, 10, 10, [1000, 2000, 3000, 4000]);
+    let mut line_slots: Vec<(LineGlyphSlot, f32, i16)> = vec![
+        (LineGlyphSlot::ColorImage(ip), 10.0, 0),
+        (LineGlyphSlot::TintedImage(ip), 10.0, 0),
+        (LineGlyphSlot::Alpha(gp), 10.0, 0),
+        (LineGlyphSlot::Space, 4.0, 0),
+    ];
+    HardwareRenderer::rescale_line_image_uvs(line_slots.as_mut_slice(), (1024, 512), (2048, 1024));
+    HardwareRenderer::rescale_line_image_uvs(line_slots.as_mut_slice(), (1024, 512), (1024, 512));
+    HardwareRenderer::rescale_emitted_glyph_uvs(
+        uv_batches.as_mut_slice(),
+        1,
+        line_slots.as_mut_slice(),
+        512,
+        1024,
+    );
+    HardwareRenderer::rescale_emitted_glyph_uvs(
+        uv_batches.as_mut_slice(),
+        1,
+        line_slots.as_mut_slice(),
+        512,
+        512,
+    );
+    assert_eq!(
+        uv_batches[0].get_primitives()[2].get_uv_rect(),
+        [1000, 1000, 3000, 2000]
+    );
+    match line_slots[0].0 {
+        LineGlyphSlot::ColorImage(pl) => assert_eq!(pl.get_uv_rect(), [500, 1000, 1500, 2000]),
+        _ => panic!("expected color image slot"),
+    }
+    match line_slots[1].0 {
+        LineGlyphSlot::TintedImage(pl) => assert_eq!(pl.get_uv_rect(), [500, 1000, 1500, 2000]),
+        _ => panic!("expected tinted image slot"),
+    }
+    match line_slots[2].0 {
+        LineGlyphSlot::Alpha(pl) => assert_eq!(pl.get_uv_rect(), [1000, 1000, 3000, 2000]),
+        _ => panic!("expected alpha glyph slot"),
+    }
+    let mut tree: SceneTree = SceneTree::default();
+    let root: NodeId = tree.get_root();
+    tree.set_style(
+        root,
+        Style::default()
+            .width(Length::Number(320.0))
+            .height(Length::Number(120.0)),
+    );
+    let txt: NodeId = tree.create_text(
+        "e\u{0301} 😀".to_string(),
+        Style::default()
+            .width(Length::Number(300.0))
+            .height(Length::Number(40.0))
+            .font_size(18.0),
+    );
+    tree.append_child(root, txt);
+    let mut layout: LayoutEngine = LayoutEngine::default();
+    let vp: Size = Size::new(320.0, 120.0);
+    let lstats: LayoutStats = layout.compute(&mut tree, vp);
+    let mut renderer: Renderer = Renderer::new(
+        PlatformKind::Headless,
+        PlatformCapabilities::for_platform(PlatformKind::Headless),
+        320,
+        120,
+        RenderConfig::hybrid(),
+    );
+    let fstats: FrameStats = renderer
+        .render_frame(&tree, vp, 1.0, COLOR_WHITE, lstats, DamageRegion::full())
+        .unwrap();
+    assert_eq!(fstats.get_active_mode(), RenderMode::Hybrid);
+    let had_upload_first: Option<bool> = renderer
+        .with_direct_gpu_submission(COLOR_WHITE, |sub: &GpuFrameSubmission| {
+            sub.image_atlas_rgba8_ref().is_some()
+        });
+    assert_eq!(had_upload_first, Some(true));
+    assert!(
+        !renderer
+            .hybrid()
+            .unwrap()
+            .get_gpu_image_atlas()
+            .get_pixels()
+            .is_empty()
+    );
+    let had_upload_clean: Option<bool> = renderer
+        .with_direct_gpu_submission(COLOR_WHITE, |sub: &GpuFrameSubmission| {
+            sub.image_atlas_rgba8_ref().is_some()
+        });
+    assert_eq!(had_upload_clean, Some(false));
+    renderer.invalidate_gpu_surface_resources();
+    let rebuilt_sub: GpuFrameSubmission =
+        renderer.build_direct_gpu_submission(COLOR_WHITE).unwrap();
+    assert!(rebuilt_sub.image_atlas_rgba8_ref().is_some());
+    let sel_rect: Rect = Rect::new(0.0, 0.0, 400.0, 40.0);
+    let combo: &str = "e\u{0301}x";
+    let w_e: f32 = measure_grapheme_advance("e\u{0301}", style);
+    assert_eq!(
+        hit_test_text_char(combo, style, sel_rect, Point::new(w_e * 0.25, 10.0)),
+        0
+    );
+    assert_eq!(
+        hit_test_text_char(combo, style, sel_rect, Point::new(w_e * 0.75, 10.0)),
+        2
+    );
+    assert_eq!(
+        hit_test_text_char(combo, style, sel_rect, Point::new(350.0, 10.0)),
+        3
+    );
+    assert!(compute_text_selection_rects(combo, style, sel_rect, (1, 1)).is_empty());
+    let sel_e: Vec<Rect> = compute_text_selection_rects(combo, style, sel_rect, (0, 2));
+    assert_eq!(sel_e.len(), 1);
+    assert!((sel_e[0].get_width() - w_e).abs() <= 0.05);
+    let sel_mid: Vec<Rect> = compute_text_selection_rects(combo, style, sel_rect, (1, 3));
+    assert_eq!(sel_mid.len(), 1);
+    let sel_zw: Vec<Rect> = compute_text_selection_rects("a\u{200B}b", style, sel_rect, (0, 3));
+    let expected_ab: f32 =
+        measure_grapheme_advance("a", style) + measure_grapheme_advance("b", style);
+    assert!((sel_zw[0].get_width() - expected_ab).abs() <= 0.05);
+    let sel_multi: Vec<Rect> = compute_text_selection_rects(
+        "a👨‍👩‍👧‍👦\ne\u{0301}b",
+        style,
+        Rect::new(0.0, 0.0, 400.0, 120.0),
+        (1, 11),
+    );
+    assert_eq!(sel_multi.len(), 2);
+    let sel_r: Vec<Rect> = compute_text_selection_rects("a👨‍👩‍👧‍👦b", right_style, sel_rect, (0, 8));
+    assert_eq!(sel_r.len(), 1);
+    assert!(sel_r[0].get_x() > 100.0);
+}
+
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
+#[test]
+fn apple_coretext_color_emoji_fallback_cluster_bounds_and_eviction() {
+    let style: TextStyle = *TextStyle::default().set_font_size(24.0);
+    let mut bold_style: TextStyle = style;
+    let _: &mut TextStyle = bold_style.set_weight(FontWeight::Bold);
+    let mut mono_style: TextStyle = style;
+    let _: &mut TextStyle = mono_style.set_family(FontFamily::Monospace);
+    let mut italic_style: TextStyle = style;
+    let _: &mut TextStyle = italic_style.set_italic(true);
+    let zw: RasterizedGlyph =
+        rasterize_native_glyph(GlyphKey::from_text_style('\u{0301}', 16.0, style)).unwrap();
+    assert_eq!(zw.get_width(), 0);
+    assert_eq!(zw.get_advance(), 0);
+    let mut scratch: Vec<u8> = vec![1_u8; 8];
+    let zw_into: Option<(u32, u32, u32)> = rasterize_native_glyph_into(
+        GlyphKey::from_text_style('\u{0301}', 16.0, style),
+        &mut scratch,
+    );
+    assert_eq!(zw_into, Some((0, 0, 0)));
+    assert!(scratch.is_empty());
+    if let Some(skin) = rasterize_native_glyph(GlyphKey::from_text_style('\u{1F3FD}', 24.0, style))
+    {
+        assert!(skin.get_advance() > 0);
+        assert!(skin.is_color_rgba());
+    }
+    if let Some((w, h, adv)) = rasterize_native_glyph_into(
+        GlyphKey::from_text_style('\u{1F3FD}', 24.0, style),
+        &mut scratch,
+    ) {
+        assert!(adv > 0);
+        assert_eq!(scratch.len(), (w as usize) * (h as usize) * 4);
+    }
+    for (ch, sz, st) in [
+        ('\u{1F600}', 10.0_f32, style),
+        ('\u{1F600}', 24.0, style),
+        ('\u{1F601}', 24.0, style),
+        ('\u{1F600}', 24.0, bold_style),
+        ('\u{1F600}', 24.0, mono_style),
+        ('\u{231A}', 24.0, style),
+        ('\u{26A1}', 24.0, style),
+        ('\u{2705}', 24.0, style),
+        ('\u{2728}', 24.0, style),
+        ('\u{2B50}', 24.0, style),
+    ] {
+        let g: RasterizedGlyph =
+            rasterize_native_glyph(GlyphKey::from_text_style(ch, sz, st)).unwrap();
+        assert!(g.get_advance() > 0);
+        assert!(g.is_color_rgba());
+    }
+    for ch in ['\u{2764}', '\u{2192}', '\u{4E2D}', '\u{4E2E}'] {
+        if let Some(g) = rasterize_native_glyph(GlyphKey::from_text_style(ch, 24.0, style)) {
+            assert!(g.get_advance() > 0);
+        }
+    }
+    let empty_cluster: RasterizedGlyph = rasterize_native_cluster("", 24.0, style).unwrap();
+    assert_eq!(empty_cluster.get_width(), 0);
+    assert_eq!(empty_cluster.get_advance(), 0);
+    let mono_cluster: RasterizedGlyph = rasterize_native_cluster("e\u{0301}", 24.0, style).unwrap();
+    assert!(mono_cluster.get_width() > 0);
+    assert!(!mono_cluster.is_color_rgba());
+    for cluster in ["j\u{0301}", "f\u{0301}"] {
+        let it_cluster: RasterizedGlyph =
+            rasterize_native_cluster(cluster, 24.0, italic_style).unwrap();
+        assert!(it_cluster.get_width() > 0);
+    }
+    for cluster in [
+        "👨‍👩‍👧‍👦",
+        "\u{2764}\u{FE0F}\u{200D}\u{1F525}",
+        "1\u{FE0F}\u{20E3}",
+        "🇨🇳",
+        "🏴\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}",
+    ] {
+        let color_cluster: RasterizedGlyph =
+            rasterize_native_cluster(cluster, 24.0, style).unwrap();
+        assert!(color_cluster.get_width() > 0);
+        assert!(color_cluster.is_color_rgba());
+    }
+    if let Some(vs15_heart) = rasterize_native_cluster("\u{2764}\u{FE0E}", 24.0, style) {
+        assert!(vs15_heart.get_width() > 0);
+    }
+    with_native_text_metrics(true, 1.0, || {
+        assert_eq!(measure_effective_char_advance('\u{0301}', style), 0.0);
+        assert!(measure_effective_char_advance('\u{1F3FD}', style) > 0.0);
+        assert!(measure_effective_grapheme_advance("👨‍👩‍👧‍👦", style) > 0.0);
+        assert!(measure_effective_grapheme_advance("e\u{0301}", style) > 0.0);
+    });
+    for step in 0_u32..36 {
+        let sz: f32 = 16.0 + (step as f32);
+        let evicted: RasterizedGlyph =
+            rasterize_native_glyph(GlyphKey::from_text_style('\u{1F600}', sz, style)).unwrap();
+        assert!(evicted.is_color_rgba());
+        assert!(evicted.get_advance() > 0);
+    }
+}

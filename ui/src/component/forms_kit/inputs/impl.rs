@@ -516,12 +516,12 @@ impl EuvAutocomplete {
                 handle_sync.with_write(
                     |tree: &mut SceneTree| {
                         if let Some(inp) = tree.get_node_mut(input_node) {
+                            let mut text_changed: bool = false;
                             if let NodeKind::Input(inp_state) = inp.get_mut_kind()
                                 && inp_state.get_value() != &next_val
                             {
-                                let len: usize = next_val.len();
                                 let _: &mut InputNodeState = inp_state.set_value(next_val.clone());
-                                let _: &mut InputNodeState = inp_state.set_caret(len);
+                                text_changed = true;
                             }
                             let st: &mut Style = inp.get_mut_style();
                             let _: &mut TextStyle = st.get_mut_text().set_color(c_surf.get_fg());
@@ -537,7 +537,12 @@ impl EuvAutocomplete {
                             if let Some(a11y) = inp.get_mut_a11y().as_mut() {
                                 let _: &mut A11yProps = a11y.set_value(next_val);
                             }
-                            tree.mark_dirty(input_node, DIRTY_PAINT);
+                            let dirty_mask: u16 = if text_changed {
+                                (DIRTY_LAYOUT | DIRTY_TEXT) | DIRTY_PAINT
+                            } else {
+                                DIRTY_PAINT
+                            };
+                            tree.mark_dirty(input_node, dirty_mask);
                         }
                         if has_trailing && let Some(frame) = tree.get_node_mut(trigger_node) {
                             let _: &mut PaintStyle = frame
@@ -964,12 +969,12 @@ impl EuvSearchBar {
                             tree.mark_dirty(root, DIRTY_PAINT);
                         }
                         if let Some(inp) = tree.get_node_mut(input_node) {
+                            let mut text_changed: bool = false;
                             if let NodeKind::Input(inp_state) = inp.get_mut_kind()
                                 && inp_state.get_value() != &next_val
                             {
-                                let len: usize = next_val.len();
                                 let _: &mut InputNodeState = inp_state.set_value(next_val.clone());
-                                let _: &mut InputNodeState = inp_state.set_caret(len);
+                                text_changed = true;
                             }
                             let _: &mut TextStyle = inp
                                 .get_mut_style()
@@ -978,7 +983,12 @@ impl EuvSearchBar {
                             if let Some(a11y) = inp.get_mut_a11y().as_mut() {
                                 let _: &mut A11yProps = a11y.set_value(next_val);
                             }
-                            tree.mark_dirty(input_node, DIRTY_PAINT);
+                            let dirty_mask: u16 = if text_changed {
+                                (DIRTY_LAYOUT | DIRTY_TEXT) | DIRTY_PAINT
+                            } else {
+                                DIRTY_PAINT
+                            };
+                            tree.mark_dirty(input_node, dirty_mask);
                         }
                         if let Some(sp) = tree.get_node_mut(spinner_wrap_node) {
                             let _: &mut LayoutStyle = sp
@@ -1678,12 +1688,12 @@ impl EuvMentionInput {
                 handle_sync.with_write(
                     |tree: &mut SceneTree| {
                         if let Some(inp) = tree.get_node_mut(input_node) {
+                            let mut text_changed: bool = false;
                             if let NodeKind::Input(inp_state) = inp.get_mut_kind()
                                 && inp_state.get_value() != &next_val
                             {
-                                let len: usize = next_val.len();
                                 let _: &mut InputNodeState = inp_state.set_value(next_val.clone());
-                                let _: &mut InputNodeState = inp_state.set_caret(len);
+                                text_changed = true;
                             }
                             let st: &mut Style = inp.get_mut_style();
                             let _: &mut TextStyle = st.get_mut_text().set_color(c_surf.get_fg());
@@ -1699,7 +1709,12 @@ impl EuvMentionInput {
                             if let Some(a11y) = inp.get_mut_a11y().as_mut() {
                                 let _: &mut A11yProps = a11y.set_value(next_val);
                             }
-                            tree.mark_dirty(input_node, DIRTY_PAINT);
+                            let dirty_mask: u16 = if text_changed {
+                                (DIRTY_LAYOUT | DIRTY_TEXT) | DIRTY_PAINT
+                            } else {
+                                DIRTY_PAINT
+                            };
+                            tree.mark_dirty(input_node, dirty_mask);
                         }
                         if has_trailing && let Some(frame) = tree.get_node_mut(trigger_node) {
                             let _: &mut PaintStyle = frame

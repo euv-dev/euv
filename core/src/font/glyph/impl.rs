@@ -348,6 +348,21 @@ impl GlyphKey {
         next_grapheme_boundary(text, byte_pos)
     }
 
+    /// Converts a UTF-16 code-unit offset inside `text` into a valid UTF-8 byte boundary (snapping back when landing inside a surrogate pair).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Source UTF-8 text string.
+    /// - `usize` - Zero-based UTF-16 code-unit offset.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Corresponding UTF-8 byte offset in `0..=text.len()`.
+    #[must_use]
+    pub fn utf16_offset_to_utf8_byte(text: &str, utf16_units: usize) -> usize {
+        utf16_offset_to_utf8_byte(text, utf16_units)
+    }
+
     /// Computes deterministic logical advance width for one extended grapheme cluster under `style`.
     ///
     /// # Arguments

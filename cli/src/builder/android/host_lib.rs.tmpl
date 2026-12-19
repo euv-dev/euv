@@ -24,11 +24,13 @@ use euv::{
     IncrementalGpuGlyphAtlas,
     IncrementalGpuImageAtlas, KeyCode, KeyEvent, MIN_REFRESH_RATE_HZ, MemoryPressure,
     MobileFailoverAction, MobileFailoverController, MobilePresentPath, MobileSurfaceFault,
-    MobileUploadStrategy, Modifiers, NativeGpuDriver, NativeSystemFont, NetworkStatus, PBR_MAX_LOCAL_LIGHTS,
+    MobileUploadStrategy, Modifiers, NativeGpuDriver, NativeSystemFont, NetworkStatus, NodeKind,
+    PBR_MAX_LOCAL_LIGHTS,
     PBR_PSO_VARIANT_ALPHA_BLEND, PixelDirtyRect, Point, PointerEvent, PresentOutcome, PrimKind,
     QuantizedSkinVertex3D, QuantizedVertex3D, RasterizedGlyph, ReactiveRuntime, Rect,
     ReleaseUpdateController, RenderMode,
-    SafeAreaInsets, SystemCapabilities, SystemEvent, SystemFontInfo, TextStyle, ThemeMode,
+    SafeAreaInsets, SceneTree, SystemCapabilities, SystemEvent, SystemFontInfo, TextStyle,
+    ThemeMode,
     WindowEvent, WindowId,
 };
 use euv_example::ShowcaseState;
@@ -5346,6 +5348,162 @@ unsafe fn native_text_input_inner(
     {
         h.app
             .dispatch_window_event(WindowEvent::TextInput(h.wid, text));
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeImePreedit(
+    env: JniEnv,
+    cls: JObject,
+    ptr: i64,
+    utf8_bytes: JByteArray,
+    cursor_start_utf16: i32,
+    cursor_end_utf16: i32,
+) {
+    guard_jni((), || unsafe {
+        native_ime_preedit_inner(env, cls, ptr, utf8_bytes, cursor_start_utf16, cursor_end_utf16)
+    });
+}
+
+unsafe fn native_ime_preedit_inner(
+    env: JniEnv,
+    _cls: JObject,
+    ptr: i64,
+    utf8_bytes: JByteArray,
+    cursor_start_utf16: i32,
+    cursor_end_utf16: i32,
+) {
+    if ptr == 0 || env.is_null() {
+        return;
+    }
+    let _jni_guard: JniEnvGuard = JniEnvGuard::enter(env);
+    let h: &mut EuvAndroidHandle = unsafe { &mut *(ptr as *mut EuvAndroidHandle) };
+    let text: String = read_jni_utf8(env, utf8_bytes).unwrap_or_default();
+    let cursor_opt: Option<(usize, usize)> = if text.is_empty() {
+        None
+    } else if cursor_start_utf16 >= 0 && cursor_end_utf16 >= 0 {
+        let start_b: usize =
+            GlyphKey::utf16_offset_to_utf8_byte(&text, cursor_start_utf16 as usize);
+        let end_b: usize = GlyphKey::utf16_offset_to_utf8_byte(&text, cursor_end_utf16 as usize);
+        Some((start_b.min(end_b), start_b.max(end_b)))
+    } else {
+        None
+    };
+    h.app
+        .dispatch_window_event(WindowEvent::Ime(h.wid, ImeEvent::Preedit(text, cursor_opt)));
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeDeleteSurroundingUtf16(
+    env: JniEnv,
+    cls: JObject,
+    ptr: i64,
+    before_utf16: i32,
+    after_utf16: i32,
+) {
+    guard_jni((), || unsafe {
+        native_delete_surrounding_utf16_inner(env, cls, ptr, before_utf16, after_utf16)
+    });
+}
+
+unsafe fn native_delete_surrounding_utf16_inner(
+    env: JniEnv,
+    _cls: JObject,
+    ptr: i64,
+    before_utf16: i32,
+    after_utf16: i32,
+) {
+    if ptr == 0 || env.is_null() {
+        return;
+    }
+    let before_target: usize = before_utf16.max(0) as usize;
+    let after_target: usize = after_utf16.max(0) as usize;
+    if before_target == 0 && after_target == 0 {
+        return;
+    }
+    let _jni_guard: JniEnvGuard = JniEnvGuard::enter(env);
+    let h: &mut EuvAndroidHandle = unsafe { &mut *(ptr as *mut EuvAndroidHandle) };
+    let (backspaces, deletes): (usize, usize) = h.app.get_scene().with_read(
+        |tree: &SceneTree| -> (usize, usize) {
+            let Some(focused_id) = tree.get_focus().focused_node() else {
+                return (0, 0);
+            };
+            let Some(node) = tree.get_node(focused_id) else {
+                return (0, 0);
+            };
+            let NodeKind::Input(state) = node.get_kind() else {
+                return (0, 0);
+            };
+            if state.get_disabled() {
+                return (0, 0);
+            }
+            let caret: usize = state.get_caret();
+            if let Some(anchor) = state.get_selection_anchor()
+                && anchor != caret
+            {
+                return (1, 0);
+            }
+            let value: &str = state.get_value().as_str();
+            let mut clamped_caret: usize = caret.min(value.len());
+            while clamped_caret > 0 && !value.is_char_boundary(clamped_caret) {
+                clamped_caret -= 1;
+            }
+            let mut before_clusters: usize = 0;
+            if before_target > 0 && clamped_caret > 0 {
+                let mut cluster_units: Vec<usize> = Vec::new();
+                let mut pos: usize = 0;
+                while pos < clamped_caret {
+                    let next: usize = GlyphKey::next_grapheme_boundary(value, pos);
+                    if next <= pos {
+                        break;
+                    }
+                    let slice_end: usize = next.min(clamped_caret);
+                    let units: usize = value[pos..slice_end]
+                        .chars()
+                        .map(char::len_utf16)
+                        .sum();
+                    cluster_units.push(units);
+                    pos = next;
+                }
+                let mut acc_units: usize = 0;
+                for units in cluster_units.into_iter().rev() {
+                    if acc_units >= before_target {
+                        break;
+                    }
+                    acc_units = acc_units.saturating_add(units);
+                    before_clusters = before_clusters.saturating_add(1);
+                }
+            }
+            let mut after_clusters: usize = 0;
+            if after_target > 0 && clamped_caret < value.len() {
+                let mut pos: usize = clamped_caret;
+                let mut acc_units: usize = 0;
+                while pos < value.len() && acc_units < after_target {
+                    let next: usize = GlyphKey::next_grapheme_boundary(value, pos);
+                    if next <= pos {
+                        break;
+                    }
+                    let units: usize = value[pos..next].chars().map(char::len_utf16).sum();
+                    acc_units = acc_units.saturating_add(units);
+                    after_clusters = after_clusters.saturating_add(1);
+                    pos = next;
+                }
+            }
+            (before_clusters, after_clusters)
+        },
+        (0, 0),
+    );
+    for _ in 0..backspaces {
+        h.app.dispatch_window_event(WindowEvent::KeyDown(
+            h.wid,
+            KeyEvent::new(KeyCode::Backspace, Modifiers::default(), false),
+        ));
+    }
+    for _ in 0..deletes {
+        h.app.dispatch_window_event(WindowEvent::KeyDown(
+            h.wid,
+            KeyEvent::new(KeyCode::Delete, Modifiers::default(), false),
+        ));
     }
 }
 

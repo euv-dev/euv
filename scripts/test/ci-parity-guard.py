@@ -282,6 +282,41 @@ def check_simd_parity(repo: Path, base_ref: str | None, staged: bool) -> list[st
     return violations
 
 
+def warn_small_incremental_branch_denominator(
+    report: dict[str, Any],
+    host_os: str,
+) -> list[str]:
+    """Warn on non-Linux hosts when incremental branches excluding macOS-only files have <= 4 branches and < 100% coverage."""
+    inc_branches = report.get("inc_branches")
+    if not isinstance(inc_branches, dict):
+        return []
+    b_cov = int(inc_branches.get("covered", 0))
+    b_tot = int(inc_branches.get("total", 0))
+    macos_b_cov = 0
+    macos_b_tot = 0
+    for entry in report.get("files") or []:
+        if not isinstance(entry, dict):
+            continue
+        rel = str(entry.get("path", "")).replace("\\", "/")
+        if not rel.startswith("core/src/platform/macos/"):
+            continue
+        file_inc = entry.get("inc_branches")
+        if isinstance(file_inc, dict):
+            macos_b_cov += int(file_inc.get("covered", 0))
+            macos_b_tot += int(file_inc.get("total", 0))
+    non_macos_tot = max(0, b_tot - macos_b_tot)
+    non_macos_cov = min(non_macos_tot, max(0, b_cov - macos_b_cov))
+    if 0 < non_macos_tot <= 4 and non_macos_cov < non_macos_tot:
+        pct = 100.0 * non_macos_cov / non_macos_tot
+        return [
+            f"tiny non-macOS incremental branch denominator {non_macos_cov}/{non_macos_tot} ({pct:.1f}% < 100.0%) "
+            f"on {host_os} (raw {b_cov}/{b_tot}, macOS-only {macos_b_cov}/{macos_b_tot}) — "
+            "a single missed branch can drop Ubuntu Linux CI below the 70% incremental branch gate; "
+            "cover every new branch before pushing"
+        ]
+    return []
+
+
 def check_cross_os_coverage(
     repo: Path,
     base_ref: str | None,
@@ -294,6 +329,18 @@ def check_cross_os_coverage(
     violations: list[str] = []
     if host_os.startswith("linux"):
         return violations
+
+    report: dict[str, Any] | None = None
+    if cov_json is not None and cov_json.is_file():
+        try:
+            parsed = json.loads(cov_json.read_text(encoding="utf-8"))
+            if isinstance(parsed, dict):
+                report = parsed
+        except (OSError, json.JSONDecodeError):
+            report = None
+    if report is not None:
+        for warning in warn_small_incremental_branch_denominator(report, host_os):
+            print(f"ci-parity-guard: WARNING — {warning}", file=sys.stderr)
 
     diff_args: list[str] = ["diff", "-U0"]
     if staged and not base_ref:
@@ -353,12 +400,7 @@ def check_cross_os_coverage(
             "— Ubuntu Linux CI measures these lines against the 90% incremental coverage gate"
         )
 
-    if cov_json is None or not cov_json.is_file() or linux_logic_added == 0:
-        return violations
-
-    try:
-        report: dict[str, Any] = json.loads(cov_json.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    if report is None or linux_logic_added == 0:
         return violations
 
     inc_lines = report.get("inc_lines")

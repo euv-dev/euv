@@ -143,18 +143,19 @@ pub(crate) fn hit_test_text_char(text: &str, style: TextStyle, rect: Rect, point
         return start_char;
     }
     let mut pen_x: f32 = origin_x;
-    let letter_spacing: f32 = style.get_letter_spacing();
-    for (col_idx, ch) in line_str.chars().enumerate() {
-        let adv: f32 = measure_char_advance(ch, style).max(1.0);
-        let step: f32 = if col_idx > 0 {
-            adv + letter_spacing
-        } else {
-            adv
-        };
-        if point.get_x() < pen_x + step * 0.5 {
+    let mut byte_idx: usize = 0;
+    let mut col_idx: usize = 0;
+    while byte_idx < line_str.len() {
+        let next_idx: usize = next_grapheme_boundary(line_str, byte_idx);
+        let cluster: &str = &line_str[byte_idx..next_idx];
+        byte_idx = next_idx;
+        let cluster_chars: usize = cluster.chars().count();
+        let adv: f32 = measure_effective_grapheme_advance(cluster, style).max(0.0);
+        if point.get_x() < pen_x + adv * 0.5 {
             return start_char.saturating_add(col_idx).min(total_chars);
         }
-        pen_x += step;
+        pen_x += adv;
+        col_idx = col_idx.saturating_add(cluster_chars);
     }
     end_char.min(total_chars)
 }
@@ -189,7 +190,6 @@ pub(crate) fn compute_text_selection_rects(
         return Vec::new();
     }
     let line_h: f32 = layout.get_line_height_px().max(1.0);
-    let letter_spacing: f32 = style.get_letter_spacing();
     let is_single_line: bool = lines.len() == 1;
     let is_left_aligned: bool = style.get_align() == TextAlign::Left;
     let ranges: Vec<(usize, usize, f32)> = map_text_lines_to_char_ranges(text, &layout);
@@ -206,21 +206,24 @@ pub(crate) fn compute_text_selection_rects(
             let rel_end: usize = ov_end.saturating_sub(line_start);
             let mut x0: f32 = origin_x;
             let mut x1: f32 = origin_x;
-            for (col_idx, ch) in lines[line_idx].get_text().chars().enumerate() {
-                let adv: f32 = measure_char_advance(ch, style).max(1.0);
-                let step: f32 = if col_idx > 0 {
-                    adv + letter_spacing
-                } else {
-                    adv
-                };
-                if col_idx < rel_start {
-                    x0 += step;
+            let line_str: &str = lines[line_idx].get_text().as_str();
+            let mut byte_idx: usize = 0;
+            let mut col_idx: usize = 0;
+            while byte_idx < line_str.len() {
+                let next_idx: usize = next_grapheme_boundary(line_str, byte_idx);
+                let cluster: &str = &line_str[byte_idx..next_idx];
+                byte_idx = next_idx;
+                let cluster_chars: usize = cluster.chars().count();
+                let adv: f32 = measure_effective_grapheme_advance(cluster, style).max(0.0);
+                if col_idx.saturating_add(cluster_chars) <= rel_start {
+                    x0 += adv;
                 }
                 if col_idx < rel_end {
-                    x1 += step;
+                    x1 += adv;
                 } else {
                     break;
                 }
+                col_idx = col_idx.saturating_add(cluster_chars);
             }
             if is_single_line && is_left_aligned && ov_start == line_start {
                 x0 = rect.get_x();

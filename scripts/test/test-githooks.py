@@ -81,6 +81,44 @@ class StressParityTests(unittest.TestCase):
                                  {self.benchmark, *self.scenarios})
                 self.assertEqual(self.verdict(4, ci, allocations=1.0), set(self.scenarios))
 
+    def test_small_host_cpu_rt_median_of_three_dampens_single_spike_without_masking_faults(self):
+        mod = runpy.run_path(str(REPO_ROOT / "scripts/bench/run-stress-report.py"))
+        agg = mod["aggregate_small_host_cpu_rt_stress_runs"]
+
+        def make_payload(p95: float, p99: float, allocs: float = 0.0, parity: bool = True) -> dict:
+            return {
+                "entries": [
+                    {
+                        "name": "stress_game3d_240hz_stability",
+                        "latency": {
+                            "p50_us": 42_000.0,
+                            "p95_us": p95,
+                            "p99_us": p99,
+                            "mean_allocs_per_frame": allocs,
+                            "over_4_17ms_count": 0,
+                            "over_6_94ms_count": 0,
+                            "over_16_67ms_count": 0,
+                        },
+                        "detail": "parity=true" if parity else "parity=false",
+                    },
+                    {
+                        "name": "stress_scroll_240hz_stability",
+                        "latency": {"p50_us": 100.0, "p95_us": 200.0, "p99_us": 300.0, "mean_allocs_per_frame": 0.0},
+                        "detail": "layout_nodes=0",
+                    },
+                ]
+            }
+
+        spiked = agg([make_payload(55_500.0, 57_500.0), make_payload(43_200.0, 45_000.0), make_payload(43_800.0, 46_000.0)])
+        self.assertEqual(spiked["entries"][0]["latency"]["p95_us"], 43_800.0)
+        self.assertEqual(spiked["entries"][0]["detail"], "parity=true")
+        regressed = agg([make_payload(60_000.0, 62_000.0), make_payload(58_000.0, 61_000.0), make_payload(44_000.0, 46_000.0)])
+        self.assertEqual(regressed["entries"][0]["latency"]["p95_us"], 58_000.0)
+        leaked = agg([make_payload(43_000.0, 45_000.0), make_payload(43_000.0, 45_000.0, allocs=1.0), make_payload(43_000.0, 45_000.0)])
+        self.assertEqual(leaked["entries"][0]["latency"]["mean_allocs_per_frame"], 1.0)
+        bad_parity = agg([make_payload(43_000.0, 45_000.0), make_payload(43_000.0, 45_000.0, parity=False), make_payload(43_000.0, 45_000.0)])
+        self.assertEqual(bad_parity["entries"][0]["detail"], "parity=false")
+
 
 class PackageVersionTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -495,8 +533,8 @@ class EuvGitHooksTests(unittest.TestCase):
             "package-android",
             "package-native",
             "package-web-wasm",
-            "package-ios-sim",
-            "package-ios-targets",
+            "package-macos",
+            "package-ios",
             "publish",
             "release",
         ):
@@ -689,6 +727,11 @@ class EuvGitHooksTests(unittest.TestCase):
             "cargo check -p euv-core -p euv -p euv-ui --lib --target armv7-linux-androideabi",
             "cargo check -p euv-core -p euv-ui --all-features --lib --tests --target x86_64-unknown-linux-gnu",
             "cargo check -p euv-core -p euv-ui --all-features --lib --tests --target x86_64-pc-windows-msvc",
+            *(
+                ("cargo clippy --target x86_64-unknown-linux-gnu -p euv-core -p euv-ui --all-features --lib --tests -- -D warnings",)
+                if not sys.platform.startswith("linux")
+                else ()
+            ),
             "cargo run --profile cli-fast -p euv-example -- --headless --software",
             "cargo run --profile cli-fast -p euv-docs -- --headless",
             "euv-cli-fast doctor",
@@ -728,6 +771,11 @@ class EuvGitHooksTests(unittest.TestCase):
             "cargo check -p euv-core -p euv -p euv-ui --lib --target armv7-linux-androideabi",
             "cargo check -p euv-core -p euv-ui --all-features --lib --tests --target x86_64-unknown-linux-gnu",
             "cargo check -p euv-core -p euv-ui --all-features --lib --tests --target x86_64-pc-windows-msvc",
+            *(
+                ("cargo clippy --target x86_64-unknown-linux-gnu",)
+                if not sys.platform.startswith("linux")
+                else ()
+            ),
             "cargo run --profile cli-fast -p euv-example -- --headless --software",
             "cargo run --profile cli-fast -p euv-docs -- --headless",
             "euv-cli-fast doctor",
@@ -908,7 +956,7 @@ class EuvGitHooksTests(unittest.TestCase):
                 hook_text,
                 f".githooks/pre-commit missing coverage threshold `{threshold}`",
             )
-        self.assertIn("python3 scripts/test/test-githooks.py", workflow_text)
+        self.assertIn("python3 -B scripts/test/test-githooks.py", workflow_text)
         self.assertIn("python3 -B scripts/test/test-ui-verify.py", workflow_text)
         self.assertIn("python3 -B scripts/test/ui_verify.py example --suite quick --json-out", workflow_text)
         self.assertIn("path: target/ui/quick.json", workflow_text)
@@ -1370,6 +1418,61 @@ class EuvGitHooksTests(unittest.TestCase):
             check=False,
         )
         self.assertEqual(allowed.returncode, 0, allowed.stdout + allowed.stderr)
+
+        # Tiny non-macOS incremental branch denominator (<= 4 and < 100%) emits a warning without false-failing.
+        cov_path.write_text(
+            json.dumps({
+                "inc_lines": {"covered": 190, "total": 200, "percent": 95.0},
+                "inc_branches": {"covered": 3, "total": 4},
+                "files": [
+                    {"path": "core/src/platform/macos/fn.rs", "inc_branches": {"covered": 2, "total": 2}},
+                ],
+            }),
+            encoding="utf-8",
+        )
+        warned = subprocess.run(
+            [
+                "python3",
+                "-B",
+                str(CI_PARITY_GUARD),
+                "--repo",
+                str(self.repo),
+                "--base-ref",
+                "HEAD",
+                "--cov-json",
+                str(cov_path),
+                "--host-os",
+                "darwin",
+                "--check",
+                "cross-os-coverage",
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(warned.returncode, 0, warned.stdout + warned.stderr)
+        self.assertIn("WARNING", warned.stderr)
+        self.assertIn("1/2", warned.stderr)
+
+    def test_ci_workflows_declare_timeouts_retries_and_pages_artifact_poll(self) -> None:
+        rust_wf = RUST_WORKFLOW.read_text(encoding="utf-8")
+        jobs_block = rust_wf.split("\njobs:\n", 1)[1]
+        job_names = re.findall(r"(?m)^  ([a-z0-9-]+):$", jobs_block)
+        self.assertIn("package-macos", job_names)
+        self.assertIn("package-ios", job_names)
+        self.assertNotIn("package-ios-sim", job_names)
+        self.assertNotIn("package-ios-targets", job_names)
+        for name in job_names:
+            body = re.split(r"^  [a-z0-9-]+:$", jobs_block.split(f"  {name}:\n", 1)[1], maxsplit=1, flags=re.MULTILINE)[0]
+            self.assertIn("\n    timeout-minutes:", body, f"rust.yml job {name} missing timeout-minutes")
+        self.assertIn("for attempt in 1 2 3; do", rust_wf)
+        self.assertIn("retry checkout after transient failure", rust_wf)
+        self.assertIn("python3 -B scripts/test/test-githooks.py", rust_wf)
+        pages_wf = (RUST_WORKFLOW.parent / "pages.yml").read_text(encoding="utf-8")
+        self.assertIn("wait for github pages artifact index visibility", pages_wf)
+        self.assertIn("retry deploy to github pages", pages_wf)
+        self.assertIn("--retry 5 --retry-delay 3 --retry-all-errors", pages_wf)
 
     def test_e2e_all_enforces_cross_os_tests_parity_guard_and_stress_matrix(self) -> None:
         e2e_text = E2E_ALL_SCRIPT.read_text(encoding="utf-8")

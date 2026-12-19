@@ -56,6 +56,8 @@ impl HybridRenderer {
             software: SoftwareRenderer::with_font_provider(width, height, config, font_provider),
             driver,
             gpu_glyph_atlas: IncrementalGpuGlyphAtlas::default(),
+            gpu_image_atlas: IncrementalGpuImageAtlas::default(),
+            rgba_scratch: Vec::new(),
             last_cpu_effect_regions: Vec::new(),
             last_gpu_native_commands: 0,
             last_cpu_tile_count: 0,
@@ -68,6 +70,7 @@ impl HybridRenderer {
     /// Marks the persistent GPU glyph atlas for full re-upload on the next frame after surface or context recreation.
     pub fn invalidate_gpu_surface_resources(&mut self) {
         self.get_mut_gpu_glyph_atlas().mark_full_upload();
+        self.get_mut_gpu_image_atlas().mark_full_upload();
     }
 
     /// Partitions `display_list` into GPU-native primitives versus sparse CPU-only effect regions without rasterizing the full frame.
@@ -276,6 +279,10 @@ impl HybridRenderer {
                 let _: bool = software_ref.resize_framebuffer_and_invalidate(phys_w, phys_h);
             }
         }
+        self.get_mut_gpu_image_atlas().begin_frame();
+        let mut current_glyph_h: u32 = self.get_gpu_glyph_atlas().get_height();
+        let mut current_img_w: u32 = self.get_gpu_image_atlas().get_width();
+        let mut current_img_h: u32 = self.get_gpu_image_atlas().get_height();
         let full_rect: Rect = Rect::new(0.0, 0.0, phys_w as f32, phys_h as f32);
         let partition: HybridCommandPartition = Self::partition_commands(display_list);
         let mut clip_stack: Vec<(Rect, u16)> = Vec::with_capacity(16);
@@ -406,6 +413,8 @@ impl HybridRenderer {
                     let Self {
                         software,
                         gpu_glyph_atlas,
+                        gpu_image_atlas,
+                        rgba_scratch,
                         ..
                     } = self;
                     let font_provider: NativeSystemFont = software.get_font_provider().clone();
@@ -419,43 +428,163 @@ impl HybridRenderer {
                             )
                         });
                     let phys_font_px: f32 = (style.get_font_size() * scale).max(6.0);
+                    let size_tenths: u16 = (phys_font_px.clamp(6.0, 6553.0) * 10.0 + 0.5) as u16;
+                    let style_sig: u32 = GlyphAtlas::pack_style_sig(
+                        size_tenths,
+                        style.get_weight().is_bold(),
+                        style.get_family() == FontFamily::Monospace,
+                        style.get_italic(),
+                    );
                     let letter_sp: f32 = style.get_letter_spacing() * scale;
                     let line_h_phys: f32 = layout_res.get_line_height_px() * scale;
                     let run_w_phys: f32 = rect.get_width() * scale;
                     let text_color_u32: u32 =
                         GpuPrimitiveInstance::pack_color_rgba8(style.get_color());
+                    let color_emoji_tint_u32: u32 = GpuPrimitiveInstance::pack_color_rgba8(
+                        Color::rgba(255, 255, 255, style.get_color().get_alpha()),
+                    );
                     let cpu_atlas: &mut GlyphAtlas = software.get_mut_glyph_atlas();
                     let base_x_phys: f32 = (rect.get_x() * scale).round();
-                    let mut line_glyphs: Vec<(Option<GpuGlyphPlacement>, f32, i16)> =
-                        Vec::with_capacity(32);
+                    let mut line_glyphs: Vec<(LineGlyphSlot, f32, i16)> = Vec::with_capacity(32);
                     for (line_idx, line) in layout_res.get_lines().iter().enumerate() {
                         let line_y: f32 =
                             (rect.get_y() * scale + (line_idx as f32) * line_h_phys).round();
                         line_glyphs.clear();
                         let mut actual_line_w: f32 = 0.0;
-                        for ch in line.get_text().chars() {
-                            if ch == ' ' || ch == '\t' {
-                                let space_adv: f32 = if ch == '\t' {
+                        let line_str: &str = line.get_text().as_str();
+                        let mut byte_idx: usize = 0;
+                        while byte_idx < line_str.len() {
+                            let next_idx: usize = next_grapheme_boundary(line_str, byte_idx);
+                            let cluster: &str = &line_str[byte_idx..next_idx];
+                            byte_idx = next_idx;
+                            if cluster == " " || cluster == "\t" {
+                                let space_adv: f32 = if cluster == "\t" {
                                     tab_adv_phys
                                 } else {
                                     space_adv_phys
                                 };
                                 actual_line_w += space_adv;
-                                line_glyphs.push((None, space_adv, 0));
-                            } else {
-                                let key: GlyphKey =
-                                    GlyphKey::from_text_style(ch, phys_font_px, *style);
-                                let raster: &RasterizedGlyph =
-                                    cpu_atlas.get_or_rasterize_with(key, &font_provider);
-                                if raster.advance_px() <= 0.0 && raster.get_width() == 0 {
-                                    continue;
+                                line_glyphs.push((LineGlyphSlot::Space, space_adv, 0));
+                                continue;
+                            }
+                            let Some(first_ch) = cluster.chars().next() else {
+                                continue;
+                            };
+                            let is_single_scalar: bool = cluster.len() == first_ch.len_utf8();
+                            if is_single_scalar
+                                && is_zero_width_or_combining(first_ch)
+                                && !is_emoji_modifier(first_ch)
+                            {
+                                continue;
+                            }
+                            let (slot, single_key_opt): (u32, Option<GlyphKey>) =
+                                if is_single_scalar {
+                                    let key: GlyphKey =
+                                        GlyphKey::from_text_style(first_ch, phys_font_px, *style);
+                                    let scalar_slot: u32 =
+                                        cpu_atlas.get_or_rasterize_slot_with(key, &font_provider);
+                                    (scalar_slot, Some(key))
+                                } else {
+                                    let cluster_slot: u32 = cpu_atlas
+                                        .get_or_rasterize_cluster_slot_with(
+                                            cluster,
+                                            phys_font_px,
+                                            *style,
+                                            &font_provider,
+                                        );
+                                    (cluster_slot, None)
+                                };
+                            let raster: &RasterizedGlyph = cpu_atlas.glyph_by_slot(slot);
+                            if raster.advance_px() <= 0.0 && raster.get_width() == 0 {
+                                continue;
+                            }
+                            let adv_phys: f32 = raster.advance_px().max(1.0) + letter_sp;
+                            let bearing_x: i16 = raster.get_bearing_x();
+                            if raster.is_color_rgba() || single_key_opt.is_none() {
+                                let is_color: bool = raster.is_color_rgba();
+                                let img_key: (u64, u64) = glyph_image_atlas_cache_key(
+                                    slot,
+                                    style_sig,
+                                    is_color,
+                                    (raster.get_width(), raster.get_height()),
+                                    cluster,
+                                );
+                                let img_placement_opt: Option<GpuImagePlacement> = if is_color {
+                                    gpu_image_atlas.insert_or_get_with_key(
+                                        img_key,
+                                        raster.get_width(),
+                                        raster.get_height(),
+                                        raster.get_coverage().as_slice(),
+                                        GPU_IMAGE_ATLAS_DEFAULT_SLOT_MAX_DIM,
+                                    )
+                                } else {
+                                    let cov: &[u8] = raster.get_coverage().as_slice();
+                                    rgba_scratch.clear();
+                                    rgba_scratch.reserve(cov.len().saturating_mul(4));
+                                    for &alpha_b in cov.iter() {
+                                        rgba_scratch.extend_from_slice(&[255, 255, 255, alpha_b]);
+                                    }
+                                    gpu_image_atlas.insert_or_get_with_key(
+                                        img_key,
+                                        raster.get_width(),
+                                        raster.get_height(),
+                                        rgba_scratch.as_slice(),
+                                        GPU_IMAGE_ATLAS_DEFAULT_SLOT_MAX_DIM,
+                                    )
+                                };
+                                let next_img_w: u32 = gpu_image_atlas.get_width();
+                                let next_img_h: u32 = gpu_image_atlas.get_height();
+                                if (next_img_w != current_img_w || next_img_h != current_img_h)
+                                    && next_img_w > 0
+                                    && next_img_h > 0
+                                {
+                                    let batch_len: usize = batches.len();
+                                    HardwareRenderer::rescale_emitted_image_uvs(
+                                        batches.as_mut_slice(),
+                                        batch_len,
+                                        (current_img_w, current_img_h),
+                                        (next_img_w, next_img_h),
+                                    );
+                                    HardwareRenderer::rescale_line_image_uvs(
+                                        line_glyphs.as_mut_slice(),
+                                        (current_img_w, current_img_h),
+                                        (next_img_w, next_img_h),
+                                    );
+                                    current_img_w = next_img_w;
+                                    current_img_h = next_img_h;
                                 }
-                                let adv_phys: f32 = raster.advance_px().max(1.0) + letter_sp;
-                                let bearing_x: i16 = raster.get_bearing_x();
+                                actual_line_w += adv_phys;
+                                if let Some(img_slot) = img_placement_opt {
+                                    let slot_kind: LineGlyphSlot = if is_color {
+                                        LineGlyphSlot::ColorImage(img_slot)
+                                    } else {
+                                        LineGlyphSlot::TintedImage(img_slot)
+                                    };
+                                    line_glyphs.push((slot_kind, adv_phys, bearing_x));
+                                } else {
+                                    line_glyphs.push((LineGlyphSlot::Space, adv_phys, 0));
+                                }
+                            } else if let Some(key) = single_key_opt {
                                 let placement: GpuGlyphPlacement =
                                     gpu_glyph_atlas.insert_or_get(key, raster);
+                                let next_glyph_h: u32 = gpu_glyph_atlas.get_height();
+                                if next_glyph_h != current_glyph_h && next_glyph_h > 0 {
+                                    let batch_len: usize = batches.len();
+                                    HardwareRenderer::rescale_emitted_glyph_uvs(
+                                        batches.as_mut_slice(),
+                                        batch_len,
+                                        line_glyphs.as_mut_slice(),
+                                        current_glyph_h,
+                                        next_glyph_h,
+                                    );
+                                    current_glyph_h = next_glyph_h;
+                                }
                                 actual_line_w += adv_phys;
-                                line_glyphs.push((Some(placement), adv_phys, bearing_x));
+                                line_glyphs.push((
+                                    LineGlyphSlot::Alpha(placement),
+                                    adv_phys,
+                                    bearing_x,
+                                ));
                             }
                         }
                         let align_x: f32 = match style.get_align() {
@@ -464,36 +593,73 @@ impl HybridRenderer {
                             TextAlign::Right => (run_w_phys - actual_line_w).max(0.0),
                         };
                         let mut pen_x: f32 = base_x_phys + align_x.round();
-                        for &(placement_opt, adv_phys, bearing_x) in line_glyphs.iter() {
-                            if let Some(placement) = placement_opt
-                                && placement.get_width() > 0
-                                && placement.get_height() > 0
-                            {
-                                let gw: f32 = placement.get_width() as f32;
-                                let gh: f32 = placement.get_height() as f32;
-                                let glyph_y: f32 = line_y + ((line_h_phys - gh) * 0.5).round();
-                                let kind_flags: u32 = GpuPrimitiveInstance::pack_kind_flags(
-                                    PrimKind::GlyphAlpha8,
-                                    0,
-                                    0,
-                                    active_layer_id,
-                                );
-                                let prim: GpuPrimitiveInstance = GpuPrimitiveInstance {
-                                    rect: [(pen_x + (bearing_x as f32)).round(), glyph_y, gw, gh],
-                                    clip_rect: clip_arr,
-                                    color_rgba: text_color_u32,
-                                    aux_color_rgba: 0,
-                                    uv_rect: placement.get_uv_rect(),
-                                    radii_border: [0; 4],
-                                    kind_flags,
-                                    extra_param: 0,
-                                };
-                                Self::push_hybrid_primitive(
-                                    &mut batches,
-                                    active_clip,
-                                    active_rounded_bits,
-                                    prim,
-                                );
+                        for &(slot_kind, adv_phys, bearing_x) in line_glyphs.iter() {
+                            let draw_x: f32 = (pen_x + (bearing_x as f32)).round();
+                            match slot_kind {
+                                LineGlyphSlot::Alpha(placement)
+                                    if placement.get_width() > 0 && placement.get_height() > 0 =>
+                                {
+                                    let gw: f32 = placement.get_width() as f32;
+                                    let gh: f32 = placement.get_height() as f32;
+                                    let glyph_y: f32 = line_y + ((line_h_phys - gh) * 0.5).round();
+                                    let kind_flags: u32 = GpuPrimitiveInstance::pack_kind_flags(
+                                        PrimKind::GlyphAlpha8,
+                                        0,
+                                        0,
+                                        active_layer_id,
+                                    );
+                                    let prim: GpuPrimitiveInstance = GpuPrimitiveInstance {
+                                        rect: [draw_x, glyph_y, gw, gh],
+                                        clip_rect: clip_arr,
+                                        color_rgba: text_color_u32,
+                                        aux_color_rgba: 0,
+                                        uv_rect: placement.get_uv_rect(),
+                                        radii_border: [0; 4],
+                                        kind_flags,
+                                        extra_param: 0,
+                                    };
+                                    Self::push_hybrid_primitive(
+                                        &mut batches,
+                                        active_clip,
+                                        active_rounded_bits,
+                                        prim,
+                                    );
+                                }
+                                LineGlyphSlot::ColorImage(img_slot)
+                                | LineGlyphSlot::TintedImage(img_slot)
+                                    if img_slot.get_width() > 0 && img_slot.get_height() > 0 =>
+                                {
+                                    let gw: f32 = img_slot.get_width() as f32;
+                                    let gh: f32 = img_slot.get_height() as f32;
+                                    let glyph_y: f32 = line_y + ((line_h_phys - gh) * 0.5).round();
+                                    let prim_color: u32 = match slot_kind {
+                                        LineGlyphSlot::ColorImage(_) => color_emoji_tint_u32,
+                                        _ => text_color_u32,
+                                    };
+                                    let kind_flags: u32 = GpuPrimitiveInstance::pack_kind_flags(
+                                        PrimKind::ImageTexture,
+                                        1,
+                                        0,
+                                        active_layer_id,
+                                    );
+                                    let prim: GpuPrimitiveInstance = GpuPrimitiveInstance {
+                                        rect: [draw_x, glyph_y, gw, gh],
+                                        clip_rect: clip_arr,
+                                        color_rgba: prim_color,
+                                        aux_color_rgba: 0,
+                                        uv_rect: img_slot.get_uv_rect(),
+                                        radii_border: [0; 4],
+                                        kind_flags,
+                                        extra_param: 0,
+                                    };
+                                    Self::push_hybrid_primitive(
+                                        &mut batches,
+                                        active_clip,
+                                        active_rounded_bits,
+                                        prim,
+                                    );
+                                }
+                                _ => {}
                             }
                             pen_x += adv_phys;
                         }
@@ -508,15 +674,22 @@ impl HybridRenderer {
                     color,
                     multiline,
                 } => {
-                    let meas: TextLayoutResult = DeterministicTextMeasurer.measure(
-                        text,
-                        *style,
-                        if *multiline {
-                            Some(text_rect.get_width().max(1.0))
-                        } else {
-                            None
-                        },
-                    );
+                    let use_native_metrics: bool = !self
+                        .get_software()
+                        .get_font_provider()
+                        .get_deterministic_only();
+                    let meas: TextLayoutResult =
+                        with_native_text_metrics(use_native_metrics, scale, || {
+                            DeterministicTextMeasurer.measure(
+                                text,
+                                *style,
+                                if *multiline {
+                                    Some(text_rect.get_width().max(1.0))
+                                } else {
+                                    None
+                                },
+                            )
+                        });
                     let layout_tail: Option<(&str, usize, f32)> =
                         meas.get_lines().last().map(|line: &TextLine| {
                             (
