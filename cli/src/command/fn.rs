@@ -1161,7 +1161,182 @@ fn execute_update_action(action: &UpdateAction) -> io::Result<String> {
             let _: bool = *json;
             serialize_json(&report)
         }
+        UpdateAction::DynamicWasm {
+            out,
+            title,
+            version,
+            accent_hex,
+            json,
+        } => {
+            let report: DynamicWasmArtifactReport =
+                emit_dynamic_wasm_release_artifact(out, title, version, accent_hex.as_deref())?;
+            if *json {
+                serialize_json(&report)
+            } else {
+                Ok(format!(
+                    "Wrote verified dynamic .wasm v{} ({} bytes, sha256={}, euv_render={}) -> {}\n",
+                    report.get_version(),
+                    report.get_byte_length(),
+                    report.get_sha256(),
+                    report.get_exports_render(),
+                    report.get_out_path()
+                ))
+            }
+        }
     }
+}
+
+/// Validates semantic version syntax (`major.minor.patch`, optional leading `v` and trailing `-pre`/`+build`) and returns the normalized string plus monotonic code.
+///
+/// # Arguments
+///
+/// - `&str` - Raw semantic version string.
+///
+/// # Returns
+///
+/// - `io::Result<(String, u64)>` - Normalized version string and packed `ReleaseInfo::version_code`, or `InvalidInput`.
+fn parse_dynamic_wasm_version(raw: &str) -> io::Result<(String, u64)> {
+    let trimmed: &str = raw.trim().trim_start_matches(['v', 'V']);
+    let core: &str = trimmed.split(['-', '+']).next().unwrap_or("");
+    let parts: Vec<&str> = core.split('.').collect();
+    if parts.len() != 3
+        || parts[0].parse::<u64>().is_err()
+        || parts[1].parse::<u64>().is_err()
+        || parts[2].parse::<u64>().is_err()
+    {
+        return Err(Error::new(
+            ErrorKind::InvalidInput,
+            ERR_DYNAMIC_WASM_INVALID_VERSION,
+        ));
+    }
+    let code: u64 = ReleaseInfo::version_code(trimmed);
+    Ok((trimmed.to_string(), code))
+}
+
+/// Parses an optional 24-bit RGB hex accent string (`0x2563EB`, `#2563EB`, or `2563EB`).
+///
+/// # Arguments
+///
+/// - `Option<&str>` - Optional user-provided accent hex string.
+///
+/// # Returns
+///
+/// - `io::Result<u32>` - Parsed 24-bit RGB integer or default accent color.
+fn parse_dynamic_wasm_accent(accent_hex: Option<&str>) -> io::Result<u32> {
+    let Some(raw) = accent_hex
+        .map(str::trim)
+        .filter(|val: &&str| !val.is_empty())
+    else {
+        return Ok(DYNAMIC_WASM_DEFAULT_ACCENT_RGB);
+    };
+    let clean: &str = raw
+        .strip_prefix("0x")
+        .or_else(|| raw.strip_prefix("0X"))
+        .or_else(|| raw.strip_prefix('#'))
+        .unwrap_or(raw);
+    if clean.is_empty() || clean.len() > 6 {
+        return Err(Error::new(
+            ErrorKind::InvalidInput,
+            ERR_DYNAMIC_WASM_INVALID_ACCENT,
+        ));
+    }
+    match u32::from_str_radix(clean, 16) {
+        Ok(val) => Ok(val),
+        Err(_) => Err(Error::new(
+            ErrorKind::InvalidInput,
+            ERR_DYNAMIC_WASM_INVALID_ACCENT,
+        )),
+    }
+}
+
+/// Generates, self-verifies (`euv_abi_version` + `euv_render` sandbox execution), and atomically writes a standalone dynamic `.wasm` release artifact.
+///
+/// # Arguments
+///
+/// - `&Path` - Destination `.wasm` file path.
+/// - `&str` - Human-readable widget title embedded in the module.
+/// - `&str` - Semantic release version string (e.g. `"0.6.26"` or `"v0.6.26"`).
+/// - `Option<&str>` - Optional 24-bit RGB hex accent color string.
+///
+/// # Returns
+///
+/// - `io::Result<DynamicWasmArtifactReport>` - Verified artifact report or validation/I/O error.
+pub(crate) fn emit_dynamic_wasm_release_artifact(
+    out_path: &Path,
+    title: &str,
+    version: &str,
+    accent_hex: Option<&str>,
+) -> io::Result<DynamicWasmArtifactReport> {
+    let trimmed_title: &str = title.trim();
+    if trimmed_title.is_empty() {
+        return Err(Error::new(
+            ErrorKind::InvalidInput,
+            ERR_DYNAMIC_WASM_EMPTY_TITLE,
+        ));
+    }
+    let (normalized_ver, version_code): (String, u64) = parse_dynamic_wasm_version(version)?;
+    let accent_rgb: u32 = parse_dynamic_wasm_accent(accent_hex)?;
+    let wasm_bytes: Vec<u8> =
+        WasmSandboxConfig::build_partial_widget_wasm(trimmed_title, version_code, accent_rgb);
+    let sandbox_cfg: WasmSandboxConfig = WasmSandboxConfig::default();
+    let parsed: WasmParsedModule = WasmSandboxConfig::parse_binary(&wasm_bytes, &sandbox_cfg)
+        .map_err(|err: WasmDynamicError| {
+            Error::new(
+                ErrorKind::InvalidData,
+                format!("{ERR_DYNAMIC_WASM_VERIFY_FAILED}: {err}"),
+            )
+        })?;
+    let exports_abi: bool = parsed.get_exports().contains_key(WASM_EXPORT_ABI);
+    let exports_render: bool = parsed.get_exports().contains_key(WASM_EXPORT_RENDER);
+    if !exports_abi || !exports_render {
+        return Err(Error::new(
+            ErrorKind::InvalidData,
+            ERR_DYNAMIC_WASM_VERIFY_FAILED,
+        ));
+    }
+    let exec_out: WasmExecutionOutput =
+        WasmSandboxConfig::execute_export(&parsed, WASM_EXPORT_RENDER, &[0], &sandbox_cfg)
+            .map_err(|err: WasmDynamicError| {
+                Error::new(
+                    ErrorKind::InvalidData,
+                    format!("{ERR_DYNAMIC_WASM_VERIFY_FAILED}: {err}"),
+                )
+            })?;
+    if exec_out.emitted_spec().is_none() {
+        return Err(Error::new(
+            ErrorKind::InvalidData,
+            ERR_DYNAMIC_WASM_VERIFY_FAILED,
+        ));
+    }
+    if let Some(parent) = out_path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)?;
+    }
+    let tmp_path: PathBuf =
+        PathBuf::from(format!("{}{DYNAMIC_WASM_TMP_SUFFIX}", out_path.display()));
+    if let Err(err) = fs::write(&tmp_path, &wasm_bytes) {
+        let _: io::Result<()> = fs::remove_file(&tmp_path);
+        return Err(err);
+    }
+    if let Err(err) = fs::rename(&tmp_path, out_path) {
+        let _: io::Result<()> = fs::remove_file(&tmp_path);
+        return Err(err);
+    }
+    let sha256: String = DynamicCrypto::sha256_hex(&wasm_bytes);
+    let checksum: u64 = WasmSandboxConfig::compute_checksum(&wasm_bytes);
+    let mut report: DynamicWasmArtifactReport = DynamicWasmArtifactReport::default();
+    let _: &mut DynamicWasmArtifactReport = report
+        .set_out_path(out_path.to_string_lossy().into_owned())
+        .set_title(trimmed_title.to_string())
+        .set_version(normalized_ver)
+        .set_version_code(version_code)
+        .set_byte_length(wasm_bytes.len())
+        .set_sha256(sha256)
+        .set_checksum(checksum)
+        .set_exports_abi(exports_abi)
+        .set_exports_render(exports_render);
+    Ok(report)
 }
 
 /// Resolves raw artifact bytes for `euv update push` from either `--file` or inline `--title` / `--body` / `--wasm-widget`.

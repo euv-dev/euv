@@ -3633,63 +3633,153 @@ fn game_engine3d_closed_loop_962m_circuit_continuous_full_lap_and_seawall_collis
     );
 }
 
+fn sim_racing_touch_drag(dx_px: f32, dy_px: f32, act_map: &ActionMap) -> (f32, f32, f32) {
+    let mut world: World3D = World3D::create_open_world_city();
+    let vehicle_idx: usize = world.vehicle_index().expect("street racer vehicle");
+    let start_pos: Vec3 = world.get_objects()[vehicle_idx]
+        .get_transform()
+        .get_position();
+    let mut input: InputState = InputState::new();
+    input.set_virtual_stick(
+        (dx_px / 48.0).clamp(-1.0, 1.0),
+        (dy_px / 48.0).clamp(-1.0, 1.0),
+    );
+    for _ in 0..10usize {
+        world.step_simulation(1.0 / 60.0, &input, act_map);
+    }
+    let tr: Transform3D = world.get_objects()[vehicle_idx].get_transform();
+    let end_pos: Vec3 = tr.get_position();
+    (
+        end_pos.get_x() - start_pos.get_x(),
+        end_pos.get_z() - start_pos.get_z(),
+        tr.get_yaw_rad(),
+    )
+}
+
+fn sim_racing_kb_steer(
+    throttle_key: KeyCode,
+    steer_key: KeyCode,
+    act_map: &ActionMap,
+) -> (f32, f32, f32, f32) {
+    let mut world: World3D = World3D::create_open_world_city();
+    let vehicle_idx: usize = world.vehicle_index().expect("street racer vehicle");
+    let start_pos: Vec3 = world.get_objects()[vehicle_idx]
+        .get_transform()
+        .get_position();
+    let mut kb_in: InputState = InputState::new();
+    kb_in.ingest(&WindowEvent::KeyDown(
+        WindowId::new(1),
+        KeyEvent::new(throttle_key, Modifiers::default(), false),
+    ));
+    kb_in.ingest(&WindowEvent::KeyDown(
+        WindowId::new(1),
+        KeyEvent::new(steer_key, Modifiers::default(), false),
+    ));
+    for _ in 0..10usize {
+        world.step_simulation(1.0 / 60.0, &kb_in, act_map);
+    }
+    let tr: Transform3D = world.get_objects()[vehicle_idx].get_transform();
+    let end_pos: Vec3 = tr.get_position();
+    (
+        end_pos.get_x() - start_pos.get_x(),
+        end_pos.get_z() - start_pos.get_z(),
+        tr.get_yaw_rad(),
+        world.player_front_steer_rad(),
+    )
+}
+
 #[test]
 fn racing_car_touch_reverse_steering_all_quadrants_and_pointer_cancel() {
     reset_reactive_runtime();
     let actions: ActionMap = ActionMap::default();
-    let run_drag: fn(f32, f32, &ActionMap) -> (f32, f32, f32) =
-        |dx_px: f32, dy_px: f32, act_map: &ActionMap| -> (f32, f32, f32) {
-            let mut world: World3D = World3D::create_open_world_city();
-            let vehicle_idx: usize = world.vehicle_index().expect("street racer vehicle");
-            let start_pos: Vec3 = world.get_objects()[vehicle_idx]
-                .get_transform()
-                .get_position();
-            let mut input: InputState = InputState::new();
-            input.set_virtual_stick(
-                (dx_px / 48.0).clamp(-1.0, 1.0),
-                (dy_px / 48.0).clamp(-1.0, 1.0),
-            );
-            for _ in 0..10usize {
-                world.step_simulation(1.0 / 60.0, &input, act_map);
-            }
-            let tr: Transform3D = world.get_objects()[vehicle_idx].get_transform();
-            let end_pos: Vec3 = tr.get_position();
-            (
-                end_pos.get_x() - start_pos.get_x(),
-                end_pos.get_z() - start_pos.get_z(),
-                tr.get_yaw_rad(),
-            )
-        };
-    let (fl_dx, fl_dz, fl_yaw): (f32, f32, f32) = run_drag(-48.0, -48.0, &actions);
+    let (fl_dx, fl_dz, fl_yaw): (f32, f32, f32) = sim_racing_touch_drag(-48.0, -48.0, &actions);
     assert!(fl_dx < -0.05 && fl_dz < -0.5 && fl_yaw > 0.05);
-    let (fr_dx, fr_dz, fr_yaw): (f32, f32, f32) = run_drag(48.0, -48.0, &actions);
+    let (fr_dx, fr_dz, fr_yaw): (f32, f32, f32) = sim_racing_touch_drag(48.0, -48.0, &actions);
     assert!(fr_dx > 0.05 && fr_dz < -0.5 && fr_yaw < -0.05);
-    let (rl_dx, rl_dz, rl_yaw): (f32, f32, f32) = run_drag(-48.0, 48.0, &actions);
-    assert!(rl_dx > 0.05 && rl_dz > 0.5 && rl_yaw > 0.05);
-    let (rr_dx, rr_dz, rr_yaw): (f32, f32, f32) = run_drag(48.0, 48.0, &actions);
-    assert!(rr_dx < -0.05 && rr_dz > 0.5 && rr_yaw < -0.05);
-    let mut kb_world: World3D = World3D::create_open_world_city();
-    let kb_idx: usize = kb_world.vehicle_index().expect("street racer vehicle");
-    let kb_start: Vec3 = kb_world.get_objects()[kb_idx]
+    let (rl_dx, rl_dz, rl_yaw): (f32, f32, f32) = sim_racing_touch_drag(-48.0, 48.0, &actions);
+    assert!(rl_dx < -0.05 && rl_dz > 0.5 && rl_yaw < -0.05);
+    let (rr_dx, rr_dz, rr_yaw): (f32, f32, f32) = sim_racing_touch_drag(48.0, 48.0, &actions);
+    assert!(rr_dx > 0.05 && rr_dz > 0.5 && rr_yaw > 0.05);
+    let (kb_fl_dx, kb_fl_dz, kb_fl_yaw, kb_fl_wheel): (f32, f32, f32, f32) =
+        sim_racing_kb_steer(KeyCode::Character('w'), KeyCode::Character('a'), &actions);
+    assert!(kb_fl_dx < -0.05 && kb_fl_dz < -0.5 && kb_fl_yaw > 0.05 && kb_fl_wheel > 0.1);
+    let (kb_fr_dx, kb_fr_dz, kb_fr_yaw, kb_fr_wheel): (f32, f32, f32, f32) =
+        sim_racing_kb_steer(KeyCode::Character('w'), KeyCode::Character('d'), &actions);
+    assert!(kb_fr_dx > 0.05 && kb_fr_dz < -0.5 && kb_fr_yaw < -0.05 && kb_fr_wheel < -0.1);
+    let (kb_rl_dx, kb_rl_dz, kb_rl_yaw, kb_rl_wheel): (f32, f32, f32, f32) =
+        sim_racing_kb_steer(KeyCode::Character('s'), KeyCode::Character('a'), &actions);
+    assert!(kb_rl_dx < -0.05 && kb_rl_dz > 0.5 && kb_rl_yaw < -0.05 && kb_rl_wheel > 0.1);
+    let (kb_rr_dx, kb_rr_dz, kb_rr_yaw, kb_rr_wheel): (f32, f32, f32, f32) =
+        sim_racing_kb_steer(KeyCode::Character('s'), KeyCode::Character('d'), &actions);
+    assert!(kb_rr_dx > 0.05 && kb_rr_dz > 0.5 && kb_rr_yaw > 0.05 && kb_rr_wheel < -0.1);
+    let mut idle_world: World3D = World3D::create_open_world_city();
+    let idle_idx: usize = idle_world.vehicle_index().expect("street racer vehicle");
+    let idle_yaw0: f32 = idle_world.get_objects()[idle_idx]
         .get_transform()
-        .get_position();
-    let mut kb_input: InputState = InputState::new();
-    kb_input.ingest(&WindowEvent::KeyDown(
-        WindowId::new(1),
-        KeyEvent::new(KeyCode::Character('s'), Modifiers::default(), false),
-    ));
-    kb_input.ingest(&WindowEvent::KeyDown(
+        .get_yaw_rad();
+    let mut idle_steer_in: InputState = InputState::new();
+    idle_steer_in.ingest(&WindowEvent::KeyDown(
         WindowId::new(1),
         KeyEvent::new(KeyCode::Character('a'), Modifiers::default(), false),
     ));
     for _ in 0..10usize {
-        kb_world.step_simulation(1.0 / 60.0, &kb_input, &actions);
+        idle_world.step_simulation(1.0 / 60.0, &idle_steer_in, &actions);
     }
-    let kb_end: Vec3 = kb_world.get_objects()[kb_idx]
+    let idle_yaw1: f32 = idle_world.get_objects()[idle_idx]
         .get_transform()
-        .get_position();
-    assert!((kb_end.get_x() - kb_start.get_x()) < -0.05);
-    assert!((kb_end.get_z() - kb_start.get_z()) > 0.5);
+        .get_yaw_rad();
+    assert!((idle_yaw1 - idle_yaw0).abs() < 1e-4);
+    assert!(idle_world.player_front_steer_rad() > 0.1);
+    let mut trans_world: World3D = World3D::create_open_world_city();
+    let trans_idx: usize = trans_world.vehicle_index().expect("street racer vehicle");
+    let mut fwd_only: InputState = InputState::new();
+    fwd_only.ingest(&WindowEvent::KeyDown(
+        WindowId::new(1),
+        KeyEvent::new(KeyCode::Character('w'), Modifiers::default(), false),
+    ));
+    for _ in 0..18usize {
+        trans_world.step_simulation(1.0 / 60.0, &fwd_only, &actions);
+    }
+    assert!(trans_world.player_forward_speed_mps() > 5.0);
+    let mut brake_left: InputState = InputState::new();
+    brake_left.ingest(&WindowEvent::KeyDown(
+        WindowId::new(1),
+        KeyEvent::new(KeyCode::Character('s'), Modifiers::default(), false),
+    ));
+    brake_left.ingest(&WindowEvent::KeyDown(
+        WindowId::new(1),
+        KeyEvent::new(KeyCode::Character('a'), Modifiers::default(), false),
+    ));
+    let mut prev_yaw: f32 = trans_world.get_objects()[trans_idx]
+        .get_transform()
+        .get_yaw_rad();
+    let mut saw_braking_low_fwd: bool = false;
+    let mut saw_reverse_turn: bool = false;
+    for _ in 0..100usize {
+        let pre_vfwd: f32 = trans_world.player_forward_speed_mps();
+        trans_world.step_simulation(1.0 / 120.0, &brake_left, &actions);
+        let post_vfwd: f32 = trans_world.player_forward_speed_mps();
+        let next_yaw: f32 = trans_world.get_objects()[trans_idx]
+            .get_transform()
+            .get_yaw_rad();
+        if pre_vfwd > 0.08 && post_vfwd > 0.08 {
+            if post_vfwd <= 0.55 {
+                saw_braking_low_fwd = true;
+            }
+            assert!(
+                next_yaw >= prev_yaw - 1e-5,
+                "must not prematurely invert yaw while still moving forward (pre={pre_vfwd:.3}, post={post_vfwd:.3})"
+            );
+        } else if post_vfwd < -1.5 {
+            saw_reverse_turn = true;
+            assert!(
+                next_yaw < prev_yaw,
+                "must steer Ackermann reverse-left once moving backward (post={post_vfwd:.3})"
+            );
+        }
+        prev_yaw = next_yaw;
+    }
+    assert!(saw_braking_low_fwd && saw_reverse_turn);
     let mut win_cfg: WindowConfig = WindowConfig::default();
     win_cfg
         .set_size(400, 300)
@@ -3714,6 +3804,7 @@ fn racing_car_touch_reverse_steering_all_quadrants_and_pointer_cancel() {
             .set_height(Length::Number(300.0));
         host_mount.mount_viewport(vp_style)
     });
+    app.attach_game_host(host.clone());
     let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("initial frame");
     let wid: WindowId = app.get_window_state().get_id();
     app.dispatch_window_event(WindowEvent::PointerDown(
@@ -3731,6 +3822,46 @@ fn racing_car_touch_reverse_steering_all_quadrants_and_pointer_cancel() {
     let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("cancel frame");
     let axis_cleared: Point = host.get_input().borrow().get_virtual_axis();
     assert!(axis_cleared.get_x().abs() < 1e-4 && axis_cleared.get_y().abs() < 1e-4);
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::mouse(200.0, 150.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(248.0, 198.0),
+    ));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("leave drag frame");
+    let axis_before_leave: Point = host.get_input().borrow().get_virtual_axis();
+    assert!(axis_before_leave.get_x() > 0.5 && axis_before_leave.get_y() > 0.5);
+    app.dispatch_window_event(WindowEvent::PointerLeave(wid));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("leave clear frame");
+    let axis_after_leave: Point = host.get_input().borrow().get_virtual_axis();
+    assert!(axis_after_leave.get_x().abs() < 1e-4 && axis_after_leave.get_y().abs() < 1e-4);
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(100.0, 100.0),
+    ));
+    let _: FrameStats = app
+        .step_game_frame(1.0 / 60.0)
+        .expect("post-leave move frame");
+    let axis_post_leave: Point = host.get_input().borrow().get_virtual_axis();
+    assert!(axis_post_leave.get_x().abs() < 1e-4 && axis_post_leave.get_y().abs() < 1e-4);
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::touch(2, 200.0, 150.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::touch(2, 152.0, 198.0),
+    ));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("freeze drag frame");
+    assert!(host.get_input().borrow().get_virtual_axis().get_x() < -0.5);
+    host.freeze();
+    let axis_after_freeze: Point = host.get_input().borrow().get_virtual_axis();
+    assert!(axis_after_freeze.get_x().abs() < 1e-4 && axis_after_freeze.get_y().abs() < 1e-4);
+    host.resume_clean();
+    let axis_after_resume: Point = host.get_input().borrow().get_virtual_axis();
+    assert!(axis_after_resume.get_x().abs() < 1e-4 && axis_after_resume.get_y().abs() < 1e-4);
     reset_reactive_runtime();
 }
 

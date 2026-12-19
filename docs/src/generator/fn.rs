@@ -531,39 +531,73 @@ fn render_page_html_with_context(page: &DocPage, ctx: &PageRenderContext<'_>) ->
         }
         out.push_str("</section>");
         if !page.get_stats().is_empty() {
-            out.push_str("<div class=\"home-stats\">");
-            for stat in page.get_stats().iter() {
-                out.push_str("<div class=\"home-stat\"><div class=\"home-stat-val\">");
-                push_escaped_html(&mut out, stat.get_value());
-                out.push_str("</div><div class=\"home-stat-lbl\">");
-                if !stat.get_icon().is_empty() {
-                    push_escaped_html(&mut out, stat.get_icon());
-                    out.push(' ');
+            let stats: &[DocHomeStat] = page.get_stats().as_slice();
+            let row_sizes: Vec<usize> = DocSite::balanced_row_sizes(stats.len(), 4);
+            out.push_str(HTML_HOME_STATS_OPEN);
+            let mut offset: usize = 0;
+            for row_len in row_sizes.into_iter() {
+                let end: usize = (offset + row_len).min(stats.len());
+                out.push_str(HTML_HOME_CARD_ROW_OPEN);
+                for stat in stats[offset..end].iter() {
+                    out.push_str(HTML_HOME_STAT_OPEN);
+                    push_escaped_html(&mut out, stat.get_value());
+                    out.push_str(HTML_HOME_STAT_MID);
+                    if !stat.get_icon().is_empty() {
+                        push_escaped_html(&mut out, stat.get_icon());
+                        out.push(' ');
+                    }
+                    push_escaped_html(&mut out, stat.get_label());
+                    out.push_str(HTML_HOME_STAT_CLOSE);
                 }
-                push_escaped_html(&mut out, stat.get_label());
-                out.push_str("</div></div>");
+                out.push_str(HTML_DIV_CLOSE);
+                offset = end;
             }
             out.push_str(HTML_DIV_CLOSE);
         }
-        let dir_nodes: Vec<&DocCatalogNode> = ctx
-            .get_catalog_tree()
-            .iter()
-            .filter(|n: &&DocCatalogNode| n.get_is_dir())
-            .collect();
-        if !dir_nodes.is_empty() {
-            let home_dir_open: bool = dir_nodes.len() <= 6 && site.get_pages().len() <= 40;
-            out.push_str(HTML_DIR_GRID_OPEN);
-            for node in dir_nodes.into_iter() {
-                render_directory_card_html(
-                    node,
-                    base,
-                    home_dir_open,
-                    options.get_clean_urls(),
-                    &mut out,
-                );
+        if !page.get_features().is_empty() {
+            let features: &[DocHomeFeature] = page.get_features().as_slice();
+            let row_sizes: Vec<usize> = DocSite::balanced_row_sizes(features.len(), 4);
+            out.push_str(HTML_HOME_FEATURES_OPEN);
+            let mut offset: usize = 0;
+            for row_len in row_sizes.into_iter() {
+                let end: usize = (offset + row_len).min(features.len());
+                out.push_str(HTML_HOME_CARD_ROW_OPEN);
+                for feat in features[offset..end].iter() {
+                    let raw_link: &str = feat.get_link().trim();
+                    if raw_link.is_empty() {
+                        out.push_str(HTML_HOME_FEAT_DIV_OPEN);
+                        push_escaped_html(&mut out, feat.get_title());
+                        out.push_str(HTML_HOME_FEAT_TITLE_MID);
+                        push_escaped_html(&mut out, feat.get_details());
+                        out.push_str(HTML_HOME_FEAT_CLOSE_DIV);
+                    } else {
+                        let resolved_href: String =
+                            resolve_link_href(base, page, raw_link, options.get_clean_urls());
+                        out.push_str(HTML_HOME_FEAT_LINK_OPEN);
+                        push_escaped_html(&mut out, &resolved_href);
+                        if is_external_url(&resolved_href) {
+                            out.push_str(HTML_EXT_LINK_ATTRS);
+                        } else {
+                            out.push_str(HTML_LINK_MID);
+                        }
+                        out.push_str(HTML_HOME_FEAT_TITLE_OPEN);
+                        push_escaped_html(&mut out, feat.get_title());
+                        out.push_str(HTML_HOME_FEAT_TITLE_MID);
+                        push_escaped_html(&mut out, feat.get_details());
+                        out.push_str(HTML_HOME_FEAT_CLOSE_LINK);
+                    }
+                }
+                out.push_str(HTML_DIV_CLOSE);
+                offset = end;
             }
             out.push_str(HTML_DIV_CLOSE);
         }
+        render_home_directory_tree_html(
+            ctx.get_catalog_tree(),
+            base,
+            options.get_clean_urls(),
+            &mut out,
+        );
     } else {
         out.push_str(HTML_BADGE_OPEN);
         push_escaped_html(&mut out, page.get_section());
@@ -733,6 +767,107 @@ fn count_static_catalog_pages(node: &DocCatalogNode) -> usize {
         .map(count_static_catalog_pages)
         .sum();
     own + sub
+}
+
+/// Renders recursive collapsible static HTML directory tree nodes into `out`, keeping level-1 branches collapsed by default.
+///
+/// # Arguments
+///
+/// - `&[DocCatalogNode]` - Catalog tree slice to render.
+/// - `usize` - Nesting depth (`0` for root level).
+/// - `&str` - Normalized base URL prefix without trailing slash.
+/// - `bool` - Whether generated links use clean directory URLs.
+/// - `&mut String` - Destination HTML output buffer.
+fn render_home_directory_tree_nodes_html(
+    nodes: &[DocCatalogNode],
+    depth: usize,
+    base: &str,
+    clean_urls: bool,
+    out: &mut String,
+) {
+    for node in nodes.iter() {
+        if depth == 0
+            && !node.get_is_dir()
+            && node.try_get_route().as_deref() == Some(ROOT_ROUTE_STR)
+        {
+            continue;
+        }
+        let target_opt: Option<&str> =
+            if !node.get_is_dir() || (node.get_has_own_content() && !node.get_index_disabled()) {
+                node.try_get_route()
+                    .as_deref()
+                    .or_else(|| node.try_get_first_child_route().as_deref())
+            } else {
+                node.try_get_first_child_route()
+                    .as_deref()
+                    .or_else(|| node.try_get_route().as_deref())
+            };
+        if node.get_is_dir() && !node.get_children().is_empty() {
+            let page_count: usize = count_static_catalog_pages(node);
+            out.push_str(HTML_DIR_TREE_ITEM_OPEN);
+            out.push_str(HTML_DIR_TREE_BRANCH_OPEN);
+            if let Some(target) = target_opt {
+                let href: String = href_for_route_with_clean_urls(base, target, clean_urls);
+                out.push_str(HTML_DIR_TREE_LINK_OPEN);
+                push_escaped_html(out, &href);
+                out.push_str(HTML_LINK_MID);
+                push_escaped_html(out, node.get_title());
+                out.push_str(HTML_LINK_CLOSE);
+            } else {
+                out.push_str(HTML_DIR_TREE_LABEL_OPEN);
+                push_escaped_html(out, node.get_title());
+                out.push_str(HTML_SPAN_CLOSE);
+            }
+            if page_count > 0 {
+                out.push_str(HTML_DIR_TREE_BADGE_OPEN);
+                let _ = write!(out, "{page_count}");
+                out.push_str(HTML_SPAN_CLOSE);
+            }
+            out.push_str(HTML_DIR_TREE_CHILDREN_OPEN);
+            render_home_directory_tree_nodes_html(
+                node.get_children(),
+                depth + 1,
+                base,
+                clean_urls,
+                out,
+            );
+            out.push_str(HTML_DIR_TREE_BRANCH_CLOSE);
+        } else if let Some(target) = target_opt {
+            let href: String = href_for_route_with_clean_urls(base, target, clean_urls);
+            out.push_str(HTML_DIR_TREE_ITEM_OPEN);
+            out.push_str(HTML_DIR_TREE_LEAF_OPEN);
+            push_escaped_html(out, &href);
+            out.push_str(HTML_LINK_MID);
+            push_escaped_html(out, node.get_title());
+            out.push_str(HTML_LINK_CLOSE);
+            out.push_str(HTML_LI_CLOSE);
+        }
+    }
+}
+
+/// Renders the static HTML home page directory as a collapsible tree (instead of cards) when any non-root entry exists.
+///
+/// # Arguments
+///
+/// - `&[DocCatalogNode]` - Top-level catalog tree nodes.
+/// - `&str` - Normalized base URL prefix without trailing slash.
+/// - `bool` - Whether generated links use clean directory URLs.
+/// - `&mut String` - Destination HTML output buffer.
+fn render_home_directory_tree_html(
+    catalog: &[DocCatalogNode],
+    base: &str,
+    clean_urls: bool,
+    out: &mut String,
+) {
+    let has_entries: bool = catalog.iter().any(|node: &DocCatalogNode| {
+        node.get_is_dir() || node.try_get_route().as_deref() != Some(ROOT_ROUTE_STR)
+    });
+    if !has_entries {
+        return;
+    }
+    out.push_str(HTML_DIR_TREE_OPEN);
+    render_home_directory_tree_nodes_html(catalog, 0, base, clean_urls, out);
+    out.push_str(HTML_DIR_TREE_CLOSE);
 }
 
 /// Appends static HTML directory list items for one catalog subtree into `out` with nested hierarchy indentation.

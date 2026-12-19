@@ -829,16 +829,151 @@ pub(crate) fn current_release_target() -> ReleaseTarget {
 pub(crate) fn default_updates_dir(repo_slug: &str) -> PathBuf {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let base: PathBuf = match env::var_os(ENV_EUV_UPDATES_DIR) {
-            Some(raw) if !raw.is_empty() => PathBuf::from(raw),
-            _ => env::temp_dir().join(RELEASE_UPDATES_DIR_NAME),
-        };
+        let base: PathBuf = resolve_persistent_updates_root();
         base.join(sanitize_path_segment(repo_slug))
     }
     #[cfg(target_arch = "wasm32")]
     {
         PathBuf::from(sanitize_path_segment(repo_slug))
     }
+}
+
+/// Resolves the persistent root directory storing cached updates and active dynamic `.wasm` state.
+///
+/// # Returns
+///
+/// - `PathBuf` - Persistent root directory path (falling back to OS temp only when data env vars are unset).
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+fn resolve_persistent_updates_root() -> PathBuf {
+    if let Some(raw) = env::var_os(ENV_EUV_UPDATES_DIR)
+        && !raw.is_empty()
+    {
+        return PathBuf::from(raw);
+    }
+    if let Some(xdg) = env::var_os(ENV_XDG_DATA_HOME)
+        && !xdg.is_empty()
+    {
+        return PathBuf::from(xdg).join(RELEASE_UPDATES_DIR_NAME);
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(home) = env::var_os(ENV_HOME)
+        && !home.is_empty()
+    {
+        return PathBuf::from(home)
+            .join(MACOS_APP_SUPPORT_REL)
+            .join(RELEASE_UPDATES_DIR_NAME);
+    }
+    #[cfg(windows)]
+    if let Some(local) = env::var_os(ENV_LOCALAPPDATA)
+        && !local.is_empty()
+    {
+        return PathBuf::from(local).join(RELEASE_UPDATES_DIR_NAME);
+    }
+    #[cfg(all(not(target_os = "macos"), not(windows)))]
+    if let Some(home) = env::var_os(ENV_HOME)
+        && !home.is_empty()
+    {
+        return PathBuf::from(home)
+            .join(LINUX_LOCAL_SHARE_REL)
+            .join(RELEASE_UPDATES_DIR_NAME);
+    }
+    env::temp_dir().join(RELEASE_UPDATES_DIR_NAME)
+}
+
+/// Atomically writes `bytes` to `dest` via a sibling temporary file and rename.
+///
+/// # Arguments
+///
+/// - `&Path` - Destination file path.
+/// - `&[u8]` - Raw file bytes to write.
+///
+/// # Returns
+///
+/// - `io::Result<()>` - `Ok(())` on atomic commit, or underlying filesystem I/O error.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn write_atomic_bytes(dest: &Path, bytes: &[u8]) -> io::Result<()> {
+    if let Some(parent) = dest.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)?;
+    }
+    let tmp_path: PathBuf = PathBuf::from(format!("{}{RELEASE_TMP_EXT}", dest.display()));
+    if let Err(err) = fs::write(&tmp_path, bytes) {
+        let _: io::Result<()> = fs::remove_file(&tmp_path);
+        return Err(err);
+    }
+    if let Err(err) = fs::rename(&tmp_path, dest) {
+        let _: io::Result<()> = fs::remove_file(&tmp_path);
+        return Err(err);
+    }
+    Ok(())
+}
+
+/// Returns the path of the persisted active dynamic `.wasm` manifest inside `download_dir`.
+///
+/// # Arguments
+///
+/// - `&Path` - Updater download root directory.
+///
+/// # Returns
+///
+/// - `PathBuf` - Path to `active_wasm.json`.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub(crate) fn active_wasm_manifest_path(download_dir: &Path) -> PathBuf {
+    download_dir.join(RELEASE_ACTIVE_WASM_MANIFEST)
+}
+
+/// Atomically writes `record` to `<download_dir>/active_wasm.json`.
+///
+/// # Arguments
+///
+/// - `&Path` - Updater download root directory.
+/// - `&PersistedWasmRecord` - Verified active dynamic `.wasm` record.
+///
+/// # Returns
+///
+/// - `io::Result<()>` - `Ok(())` when persisted atomically, or I/O/serialization error.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn save_active_wasm_manifest(
+    download_dir: &Path,
+    record: &PersistedWasmRecord,
+) -> io::Result<()> {
+    let payload: String = match to_string_pretty(record) {
+        Ok(text) => text,
+        Err(err) => return Err(io::Error::new(ErrorKind::InvalidData, err)),
+    };
+    let manifest_path: PathBuf = active_wasm_manifest_path(download_dir);
+    write_atomic_bytes(&manifest_path, payload.as_bytes())
+}
+
+/// Loads and parses `<download_dir>/active_wasm.json`, returning `None` when absent or corrupt.
+///
+/// # Arguments
+///
+/// - `&Path` - Updater download root directory.
+///
+/// # Returns
+///
+/// - `Option<PersistedWasmRecord>` - Parsed active dynamic `.wasm` record, if present and valid.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub(crate) fn load_active_wasm_manifest(download_dir: &Path) -> Option<PersistedWasmRecord> {
+    let manifest_path: PathBuf = active_wasm_manifest_path(download_dir);
+    let raw: String = fs::read_to_string(&manifest_path).ok()?;
+    from_str::<PersistedWasmRecord>(&raw).ok()
+}
+
+/// Removes `<download_dir>/active_wasm.json` if present.
+///
+/// # Arguments
+///
+/// - `&Path` - Updater download root directory.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn remove_active_wasm_manifest(download_dir: &Path) {
+    let manifest_path: PathBuf = active_wasm_manifest_path(download_dir);
+    let _: io::Result<()> = fs::remove_file(manifest_path);
 }
 
 /// Streams a URL on native targets using any registered custom `ReleaseHttpHandler` or desktop `curl`.
@@ -1278,13 +1413,13 @@ pub(crate) fn noop_progress(downloaded: u64, total: u64) {
     let _: (u64, u64) = (downloaded, total);
 }
 
-/// Applies verified `.wasm` bytes via `WasmDynamicManager` when exporting `euv_render`, or reports verified staging.
+/// Validates and live-mounts verified `.wasm` bytes via `WasmDynamicManager::mount_verified_bytes`, failing explicitly when unmountable.
 ///
 /// # Arguments
 ///
-/// - `Option<&WasmDynamicManager>` - Optional dynamic WASM manager.
+/// - `Option<&WasmDynamicManager>` - Dynamic WASM manager receiving the verified module.
 /// - `&str` - Target dynamic slot identifier.
-/// - `&str` - Staged local path or browser URL.
+/// - `&str` - Diagnostic source label (staged local path or browser URL).
 /// - `&[u8]` - Verified raw `.wasm` binary bytes.
 /// - `&str` - Human-readable release version.
 /// - `u64` - Packed monotonic numeric version.
@@ -1292,45 +1427,34 @@ pub(crate) fn noop_progress(downloaded: u64, total: u64) {
 ///
 /// # Returns
 ///
-/// - `String` - Concise user-facing result detail.
+/// - `Result<String, String>` - Concise user-facing detail when mounted live, or diagnostic error message on rejection.
 pub(crate) fn apply_wasm_bytes(
     wasm_mgr: Option<&WasmDynamicManager>,
     slot_id: &str,
-    local_path: &str,
+    source_label: &str,
     wasm_bytes: &[u8],
     version: &str,
     ver_u64: u64,
     byte_label: &str,
-) -> String {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        if let Some(mgr) = wasm_mgr
-            && let Ok(parsed) = parse_wasm_binary(wasm_bytes, &WasmSandboxConfig::default())
-            && parsed.get_exports().contains_key(WASM_EXPORT_RENDER)
-            && !local_path.is_empty()
-        {
-            let target_slot: &str = if slot_id.is_empty() {
-                RELEASE_HOT_UPDATE_SLOT
-            } else {
-                slot_id
-            };
-            let file_url: String = format!("{WASM_SCHEME_FILE}{local_path}");
-            let req: WasmDownloadRequest =
-                WasmDownloadRequest::partial(file_url, target_slot.to_string(), ver_u64)
-                    .with_checksum(compute_wasm_checksum(wasm_bytes))
-                    .with_allow_downgrade(true);
-            if mgr.load_and_mount(req, "").is_ok() {
-                return format!(
-                    "Hot-applied dynamic .wasm v{version} ({byte_label}, zero restart)"
-                );
-            }
-        }
-        format!("Verified & staged .wasm v{version} ({byte_label}) at {local_path}")
+) -> Result<String, String> {
+    let Some(mgr) = wasm_mgr else {
+        return Err(UPDATER_ERR_NO_WASM_MANAGER.to_string());
+    };
+    let sandbox_cfg: WasmSandboxConfig = WasmSandboxConfig::default();
+    let parsed: WasmParsedModule = parse_wasm_binary(wasm_bytes, &sandbox_cfg)
+        .map_err(|err: WasmDynamicError| format!("{UPDATER_ERR_INVALID_DYNAMIC_WASM}: {err}"))?;
+    if !parsed.get_exports().contains_key(WASM_EXPORT_RENDER) {
+        return Err(UPDATER_ERR_INVALID_DYNAMIC_WASM.to_string());
     }
-    #[cfg(target_arch = "wasm32")]
-    {
-        let _: (Option<&WasmDynamicManager>, &str, &str, &[u8], u64) =
-            (wasm_mgr, slot_id, local_path, wasm_bytes, ver_u64);
-        format!("{UPDATER_WEB_RELOAD_DETAIL} (v{version}, {byte_label})")
-    }
+    let target_slot: &str = if slot_id.is_empty() {
+        RELEASE_HOT_UPDATE_SLOT
+    } else {
+        slot_id
+    };
+    let scope: WasmDynamicScope = WasmDynamicScope::Partial {
+        slot_id: target_slot.to_string(),
+    };
+    mgr.mount_verified_bytes(scope, ver_u64, wasm_bytes.to_vec(), source_label)
+        .map(|_: u64| format!("Hot-applied dynamic .wasm v{version} ({byte_label}, zero restart)"))
+        .map_err(|err: WasmDynamicError| format!("{UPDATER_ERR_WASM_APPLY_FAILED}: {err}"))
 }

@@ -104,4 +104,7 @@ pub struct PaintStyle {
     /// When `true`, stops pointer/click event bubbling past this node to ancestor handlers.
     #[get(type(copy))]
     pub(crate) stop_event_propagation: bool,
+    /// When `true`, suppresses automatic hover and press background tinting in `PaintPass` while preserving pointer hit-testing and click handlers.
+    #[get(type(copy))]
+    pub(crate) disable_auto_interactive_tint: bool,
 }

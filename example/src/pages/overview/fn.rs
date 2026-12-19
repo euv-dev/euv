@@ -1,5 +1,260 @@
 use super::*;
 
+/// Resolves the uniform column count (`>= 1`) for an overview card grid at `bp`.
+///
+/// # Arguments
+///
+/// - `Breakpoint` - Live viewport breakpoint classification.
+/// - `u16` - Compact-viewport column count.
+/// - `u16` - Medium-viewport column count.
+/// - `u16` - Expanded desktop column count.
+///
+/// # Returns
+///
+/// - `usize` - Active column count (`>= 1`).
+fn resolve_overview_grid_cols(
+    bp: Breakpoint,
+    cols_compact: u16,
+    cols_medium: u16,
+    cols_expanded: u16,
+) -> usize {
+    let raw: u16 = match bp {
+        Breakpoint::Compact => cols_compact,
+        Breakpoint::Medium => cols_medium,
+        Breakpoint::Expanded => cols_expanded,
+    };
+    usize::from(raw.max(1))
+}
+
+/// Reparents uniform grid cells and trailing invisible track spacers into fixed-column rows so every card keeps strictly equal width across all rows and sections.
+///
+/// # Arguments
+///
+/// - `&mut SceneTree` - Mutable active scene tree.
+/// - `NodeId` - Grid root container node.
+/// - `(&[NodeId], &[NodeId], &[NodeId], NodeId)` - Pre-allocated `(row_nodes, cell_nodes, spacer_nodes, spacer_pool)`.
+/// - `usize` - Active column count for the current breakpoint.
+fn apply_overview_uniform_grid_rows(
+    tree: &mut SceneTree,
+    root: NodeId,
+    slots: (&[NodeId], &[NodeId], &[NodeId], NodeId),
+    active_cols: usize,
+) {
+    let (row_nodes, cell_nodes, spacer_nodes, spacer_pool): (
+        &[NodeId],
+        &[NodeId],
+        &[NodeId],
+        NodeId,
+    ) = slots;
+    let cols: usize = active_cols.max(1);
+    let mut remaining: &[NodeId] = cell_nodes;
+    let mut used_spacers: usize = 0;
+    for &row_id in row_nodes {
+        let take_n: usize = remaining.len().min(cols);
+        let (row_cells, rest): (&[NodeId], &[NodeId]) = remaining.split_at(take_n);
+        remaining = rest;
+        let active_row: bool = !row_cells.is_empty();
+        if let Some(node) = tree.get_node_mut(row_id) {
+            let _: &mut LayoutStyle =
+                node.get_mut_style()
+                    .get_mut_layout()
+                    .set_display(if active_row {
+                        Display::Flex
+                    } else {
+                        Display::None
+                    });
+        }
+        for &cell_id in row_cells {
+            tree.append_child(row_id, cell_id);
+        }
+        if active_row && take_n < cols {
+            let need: usize = (cols - take_n).min(spacer_nodes.len());
+            for &spacer_id in &spacer_nodes[..need] {
+                if let Some(sp) = tree.get_node_mut(spacer_id) {
+                    let _: &mut LayoutStyle = sp
+                        .get_mut_style()
+                        .get_mut_layout()
+                        .set_display(Display::Flex);
+                }
+                tree.append_child(row_id, spacer_id);
+                tree.mark_dirty(spacer_id, DIRTY_LAYOUT);
+            }
+            used_spacers = need;
+        }
+        tree.mark_dirty(row_id, DIRTY_LAYOUT | DIRTY_PAINT);
+    }
+    for &spacer_id in &spacer_nodes[used_spacers..] {
+        if let Some(sp) = tree.get_node_mut(spacer_id) {
+            let _: &mut LayoutStyle = sp
+                .get_mut_style()
+                .get_mut_layout()
+                .set_display(Display::None);
+        }
+        tree.append_child(spacer_pool, spacer_id);
+        tree.mark_dirty(spacer_id, DIRTY_LAYOUT);
+    }
+    tree.mark_dirty(root, DIRTY_LAYOUT | DIRTY_PAINT);
+}
+
+/// Mounts a responsive uniform-column overview card grid whose cells use `FlexGrow(1) + FlexBasis(0) + MinWidth(0)` and pad partial trailing rows with invisible track spacers so sibling cards always share identical width and row height.
+///
+/// # Arguments
+///
+/// - `Vec<NodeId>` - Pre-mounted card children in reading order.
+/// - `u16` - Column count on `Breakpoint::Compact`.
+/// - `u16` - Column count on `Breakpoint::Medium`.
+/// - `u16` - Column count on `Breakpoint::Expanded`.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted uniform-column grid container.
+pub(crate) fn mount_overview_uniform_grid(
+    children: Vec<NodeId>,
+    cols_compact: u16,
+    cols_medium: u16,
+    cols_expanded: u16,
+) -> NodeId {
+    let mut ctx: Context = Context::current();
+    let bp_sig: Signal<Breakpoint> = EuvHooks::use_breakpoint();
+    let handle: SceneHandle = ctx.get_scene().clone();
+    let cell_style: Style = style! {
+        Flex::Direction(FlexDirection::Column)
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Flex::Basis(Length::Number(0.0))
+        Width::Min(Length::Number(0.0))
+        Flex::AlignItems(AlignItems::Stretch)
+    };
+    let spacer_style: Style = style! {
+        Flex::Direction(FlexDirection::Column)
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Flex::Basis(Length::Number(0.0))
+        Width::Min(Length::Number(0.0))
+        Interact::PointerEvents(PointerEvents::None)
+        Layout::Display(Display::None)
+    };
+    let spacer_pool_style: Style = style! {
+        Layout::Display(Display::None)
+        Interact::PointerEvents(PointerEvents::None)
+    };
+    let row_style: Style = style! {
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Stretch)
+        Width::Size(Length::Percent(100.0))
+        Space::Gap(Length::Number(SPACE_MD))
+    };
+    let root_style: Style = style! {
+        Flex::Direction(FlexDirection::Column)
+        Width::Size(Length::Percent(100.0))
+        Space::Gap(Length::Number(SPACE_MD))
+    };
+    let child_count: usize = children.len();
+    let cell_nodes: Vec<NodeId> = children
+        .into_iter()
+        .map(|child_id: NodeId| {
+            view! {
+                column {
+                    style: cell_style
+                    { child_id }
+                }
+            }
+        })
+        .collect();
+    let min_cols: usize = usize::from(
+        cols_compact
+            .max(1)
+            .min(cols_medium.max(1))
+            .min(cols_expanded.max(1)),
+    );
+    let max_cols: usize = usize::from(
+        cols_compact
+            .max(1)
+            .max(cols_medium.max(1))
+            .max(cols_expanded.max(1)),
+    );
+    let max_rows: usize = child_count.div_ceil(min_cols);
+    let mut row_nodes: Vec<NodeId> = Vec::with_capacity(max_rows);
+    for _ in 0..max_rows {
+        let row_id: NodeId = view! {
+            row {
+                style: row_style
+            }
+        };
+        row_nodes.push(row_id);
+    }
+    let spacer_count: usize = max_cols.saturating_sub(1);
+    let mut spacer_nodes: Vec<NodeId> = Vec::with_capacity(spacer_count);
+    for _ in 0..spacer_count {
+        let sp_id: NodeId = view! {
+            view {
+                style: spacer_style
+            }
+        };
+        spacer_nodes.push(sp_id);
+    }
+    let spacer_pool: NodeId = view! {
+        view {
+            style: spacer_pool_style
+        }
+    };
+    let root: NodeId = view! {
+        column {
+            style: root_style
+            role: A11yRole::Group
+            a11y_label: OVERVIEW_UNIFORM_GRID_A11Y.to_string()
+        }
+    };
+    ctx.append_many(root, &row_nodes);
+    ctx.append(root, spacer_pool);
+    let init_cols: usize = resolve_overview_grid_cols(
+        bp_sig.get_untracked(),
+        cols_compact,
+        cols_medium,
+        cols_expanded,
+    );
+    handle.with_write(
+        |tree: &mut SceneTree| {
+            apply_overview_uniform_grid_rows(
+                tree,
+                root,
+                (&row_nodes, &cell_nodes, &spacer_nodes, spacer_pool),
+                init_cols,
+            );
+        },
+        (),
+    );
+    let prev_cols: Cell<usize> = Cell::new(init_cols);
+    let handle_fx: SceneHandle = handle.clone();
+    let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        Effect::new(move || {
+            let next_cols: usize =
+                resolve_overview_grid_cols(bp_sig.get(), cols_compact, cols_medium, cols_expanded);
+            if prev_cols.replace(next_cols) == next_cols {
+                return;
+            }
+            handle_fx.with_write(
+                |tree: &mut SceneTree| {
+                    apply_overview_uniform_grid_rows(
+                        tree,
+                        root,
+                        (&row_nodes, &cell_nodes, &spacer_nodes, spacer_pool),
+                        next_cols,
+                    );
+                },
+                (),
+            );
+        })
+    });
+    handle.with_write(
+        |tree: &mut SceneTree| {
+            tree.attach_scope(root, scope);
+        },
+        (),
+    );
+    root
+}
+
 /// Mounts one contrast-safe quick-launch tile for a single `ShowcaseRouteSpec`.
 ///
 /// # Arguments
@@ -54,7 +309,10 @@ pub(crate) fn mount_overview_route_tile(
         };
         style! {
             Flex::Direction(FlexDirection::Row)
+            Flex::Grow(FlexFactor::One)
+            Flex::AlignSelf(AlignSelf::Stretch)
             Width::Size(Length::Percent(100.0))
+            Width::Min(Length::Number(0.0))
             Space::Padding(Edges::symmetric(SPACE_SM, SPACE_MD))
             Flex::AlignItems(AlignItems::Center)
             Flex::JustifyContent(JustifyContent::SpaceBetween)
@@ -213,7 +471,12 @@ pub(crate) fn mount_overview_section_block(
         return None;
     }
     let count_badge: String = format!("{}", tiles.len());
-    let grid_node: NodeId = mount_responsive_grid(tiles, 5);
+    let grid_node: NodeId = mount_overview_uniform_grid(
+        tiles,
+        OVERVIEW_COMPACT_GRID_COLS,
+        OVERVIEW_MEDIUM_GRID_COLS,
+        OVERVIEW_DESKTOP_GRID_COLS,
+    );
     let header_style = move || -> Style {
         let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         style! {
@@ -278,7 +541,10 @@ pub(crate) fn mount_overview_kpi_card(
         let live_g: ThemeGeometry = live.get_geometry();
         style! {
             Flex::Direction(FlexDirection::Column)
+            Flex::Grow(FlexFactor::One)
+            Flex::AlignSelf(AlignSelf::Stretch)
             Width::Size(Length::Percent(100.0))
+            Width::Min(Length::Number(0.0))
             Space::Padding(Edges::all(SPACE_MD))
             Space::Gap(Length::Number(SPACE_XS))
             Layout::Overflow(Overflow::Hidden)
@@ -456,7 +722,12 @@ pub(crate) fn mount_overview_page(state: &ShowcaseState, tokens: ThemeTokens) ->
             tokens,
         ),
     ];
-    let kpi_strip: NodeId = mount_responsive_grid(kpi_cards, 4);
+    let kpi_strip: NodeId = mount_overview_uniform_grid(
+        kpi_cards,
+        OVERVIEW_COMPACT_GRID_COLS,
+        OVERVIEW_MEDIUM_GRID_COLS,
+        OVERVIEW_DESKTOP_GRID_COLS,
+    );
     let sections: [&'static str; 5] = [
         NAV_SEC_CONTENT,
         NAV_SEC_COMPONENTS,
@@ -468,6 +739,12 @@ pub(crate) fn mount_overview_page(state: &ShowcaseState, tokens: ThemeTokens) ->
         .iter()
         .filter_map(|sec: &&'static str| mount_overview_section_block(sec, route_sig, tokens))
         .collect();
+    let highlight_card_style: Style = style! {
+        Flex::Grow(FlexFactor::One)
+        Flex::AlignSelf(AlignSelf::Stretch)
+        Width::Size(Length::Percent(100.0))
+        Width::Min(Length::Number(0.0))
+    };
     let highlight_cards: Vec<NodeId> = HIGHLIGHT_TITLES
         .iter()
         .zip(HIGHLIGHT_BODIES.iter())
@@ -486,6 +763,7 @@ pub(crate) fn mount_overview_page(state: &ShowcaseState, tokens: ThemeTokens) ->
                 EuvCard {
                     title: title_str
                     tokens: tokens
+                    style: highlight_card_style
                     text {
                         bind_style: body_style
                         { body_str }
@@ -494,7 +772,12 @@ pub(crate) fn mount_overview_page(state: &ShowcaseState, tokens: ThemeTokens) ->
             }
         })
         .collect();
-    let highlight_grid: NodeId = mount_responsive_grid(highlight_cards, 3);
+    let highlight_grid: NodeId = mount_overview_uniform_grid(
+        highlight_cards,
+        OVERVIEW_COMPACT_GRID_COLS,
+        OVERVIEW_MEDIUM_GRID_COLS,
+        OVERVIEW_HIGHLIGHTS_DESKTOP_COLS,
+    );
     let on_open_charts = move |_: &Event| {
         let _: bool = route_sig.set_if_changed(ROUTE_CHARTS.to_string());
     };

@@ -1659,6 +1659,48 @@ impl DocSite {
         self.section_ordered_routes_from_tree(&catalog, route)
     }
 
+    /// Partitions `count` cards into balanced row counts fitting within `max_cols` columns per row.
+    ///
+    /// Places all cards on one full row when `count <= max_cols`, splits evenly across equal-size rows
+    /// via the largest exact divisor in `2..=max_cols` when divisible (covering every even `count > max_cols`),
+    /// and distributes any remaining odd count across `ceil(count / max_cols)` rows differing by at most 1.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Total number of cards to arrange.
+    /// - `usize` - Maximum columns permitted at the active viewport breakpoint.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<usize>` - Ordered per-row card counts summing to `count`.
+    #[must_use]
+    pub fn balanced_row_sizes(count: usize, max_cols: usize) -> Vec<usize> {
+        if count == 0 {
+            return Vec::new();
+        }
+        let cap: usize = max_cols.max(1);
+        if cap == 1 {
+            return vec![1; count];
+        }
+        if count <= cap {
+            return vec![count];
+        }
+        if let Some(exact_cols) = (2..=cap)
+            .rev()
+            .find(|&cols: &usize| count.is_multiple_of(cols))
+        {
+            return vec![exact_cols; count / exact_cols];
+        }
+        let row_count: usize = count.div_ceil(cap);
+        let base: usize = count / row_count;
+        let rem: usize = count % row_count;
+        let mut rows: Vec<usize> = Vec::with_capacity(row_count);
+        for idx in 0..row_count {
+            rows.push(base + usize::from(idx < rem));
+        }
+        rows
+    }
+
     /// Recursively loads all `.md` files under `root_dir` into a sorted `DocSite`.
     ///
     /// # Arguments

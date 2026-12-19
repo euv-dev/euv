@@ -143,3 +143,23 @@ pub struct ReleaseUpdateController {
     #[cfg(target_arch = "wasm32")]
     pub(crate) generation: u64,
 }
+
+/// Persisted metadata for an active dynamic `.wasm` hot update stored in `active_wasm.json`.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Debug, Default, Deserialize, Eq, Getter, New, PartialEq, Serialize)]
+pub(crate) struct PersistedWasmRecord {
+    /// Normalized semantic version of the applied dynamic `.wasm` update.
+    pub(crate) version: String,
+    /// Packed monotonic numeric version code (`semver_to_u64`).
+    #[get(type(copy))]
+    pub(crate) ver_u64: u64,
+    /// Release asset filename that delivered the `.wasm` payload.
+    pub(crate) asset_name: String,
+    /// Local filesystem path of the staged verified `.wasm` binary.
+    pub(crate) wasm_path: String,
+    /// Lowercase SHA-256 hex digest of the staged `.wasm` bytes.
+    pub(crate) sha256: String,
+    /// Whether the upstream download matched `SHA256SUMS.txt`.
+    #[get(type(copy))]
+    pub(crate) sha256_verified: bool,
+}

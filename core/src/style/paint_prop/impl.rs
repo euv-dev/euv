@@ -35,6 +35,7 @@ impl Default for PaintStyle {
             pointer_events: PointerEvents::Auto,
             stop_scroll_propagation: false,
             stop_event_propagation: false,
+            disable_auto_interactive_tint: false,
         }
     }
 }

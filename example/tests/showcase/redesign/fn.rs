@@ -1229,3 +1229,212 @@ fn showcase_deep_link_events_and_studio_preset_world_work_end_to_end() {
     assert!(!studio_label.is_empty());
     ReactiveRuntime::reset();
 }
+
+fn sample_rendered_bg_at(dl: &DisplayList, pt: Point) -> Color {
+    let mut color: Color = Color::rgba(0, 0, 0, 255);
+    let mut clips: Vec<Rect> = Vec::new();
+    for cmd in dl.get_commands().iter() {
+        match cmd {
+            DrawCommand::Clear(clear_col) => {
+                color = *clear_col;
+            }
+            DrawCommand::PushClip(clip_rect) => {
+                let next_clip: Rect = if let Some(prev) = clips.last() {
+                    prev.intersect(*clip_rect).unwrap_or_default()
+                } else {
+                    *clip_rect
+                };
+                clips.push(next_clip);
+            }
+            DrawCommand::PopClip => {
+                let _: Option<Rect> = clips.pop();
+            }
+            DrawCommand::FillRoundedRect {
+                rect,
+                color: fill_col,
+                ..
+            } => {
+                let inside_clip: bool = clips
+                    .last()
+                    .is_none_or(|c: &Rect| rect_contains_point(*c, pt.get_x(), pt.get_y()));
+                if inside_clip && rect_contains_point(*rect, pt.get_x(), pt.get_y()) {
+                    color = composite_over(*fill_col, color);
+                }
+            }
+            _ => {}
+        }
+    }
+    color
+}
+
+fn find_visible_a11y_bounds(app: &App, label: &str) -> Option<Rect> {
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                if !tree.is_node_visible(nid) {
+                    continue;
+                }
+                if let Some(a11y) = node.a11y_props_ref()
+                    && a11y.get_label() == label
+                    && let Some(bounds) = tree.node_screen_bounds(nid)
+                    && bounds.get_width() > 1.0
+                    && bounds.get_height() > 1.0
+                {
+                    return Some(bounds);
+                }
+            }
+            None
+        },
+        None,
+    )
+}
+
+#[test]
+fn pc_topbar_hover_and_click_never_tint_rendered_display_list_fill() {
+    ReactiveRuntime::reset();
+    for (width, height) in [(1280u32, 800u32), (800u32, 600u32)] {
+        let (mut app, state): (App, ShowcaseState) =
+            ShowcaseState::create_app_for_platform_with_viewport(
+                PlatformKind::MacOs,
+                RenderMode::Software,
+                width,
+                height,
+                1.0,
+                SafeAreaInsets::default(),
+            )
+            .expect("create macos showcase app");
+        let _: bool = state.get_route().set("/settings".to_string());
+        let _: FrameStats = settle_route_frames(&mut app);
+        let wid: WindowId = app.get_window_state().get_id();
+        let vp: Size = Size::new(width as f32, height as f32);
+        let mut dl: DisplayList = DisplayList::default();
+        let empty_pt: Point = Point::new((width as f32) * 0.5, 26.0);
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                PaintPass::build(tree, vp, 1.0, COLOR_WHITE, &mut dl);
+            },
+            (),
+        );
+        let empty_idle: Color = sample_rendered_bg_at(&dl, empty_pt);
+        let _: bool = Context::take_toggle_window_maximize_request();
+        app.dispatch_window_event(WindowEvent::PointerMove(
+            wid,
+            PointerEvent::mouse(empty_pt.get_x(), empty_pt.get_y()),
+        ));
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("topbar hover");
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                PaintPass::build(tree, vp, 1.0, COLOR_WHITE, &mut dl);
+            },
+            (),
+        );
+        assert_eq!(sample_rendered_bg_at(&dl, empty_pt), empty_idle);
+        app.dispatch_window_event(WindowEvent::PointerDown(
+            wid,
+            PointerEvent::mouse(empty_pt.get_x(), empty_pt.get_y()),
+        ));
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("topbar press");
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                PaintPass::build(tree, vp, 1.0, COLOR_WHITE, &mut dl);
+            },
+            (),
+        );
+        assert_eq!(sample_rendered_bg_at(&dl, empty_pt), empty_idle);
+        app.dispatch_window_event(WindowEvent::PointerUp(
+            wid,
+            PointerEvent::mouse(empty_pt.get_x(), empty_pt.get_y()),
+        ));
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("topbar up 1");
+        if width >= 960 {
+            app.dispatch_window_event(WindowEvent::PointerDown(
+                wid,
+                PointerEvent::mouse(empty_pt.get_x(), empty_pt.get_y()),
+            ));
+            let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("topbar down 2");
+            app.get_scene().with_read(
+                |tree: &SceneTree| {
+                    PaintPass::build(tree, vp, 1.0, COLOR_WHITE, &mut dl);
+                },
+                (),
+            );
+            assert_eq!(sample_rendered_bg_at(&dl, empty_pt), empty_idle);
+            app.dispatch_window_event(WindowEvent::PointerUp(
+                wid,
+                PointerEvent::mouse(empty_pt.get_x(), empty_pt.get_y()),
+            ));
+            assert!(Context::take_toggle_window_maximize_request());
+            let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("topbar up 2");
+        }
+        let labels: [&str; 5] = [
+            SHOWCASE_BRAND,
+            BTN_SEARCH_A11Y,
+            BTN_SCHEME_A11Y,
+            BTN_MODE_A11Y,
+            BTN_SETTINGS_A11Y,
+        ];
+        let mut checked_controls: usize = 0;
+        for label in labels.iter() {
+            let Some(bounds) = find_visible_a11y_bounds(&app, label) else {
+                continue;
+            };
+            checked_controls += 1;
+            let cx: f32 = bounds.get_x() + bounds.get_width() * 0.5;
+            let cy: f32 = bounds.get_y() + bounds.get_height() * 0.5;
+            let sample_pt: Point = Point::new(bounds.get_x() + 2.0, bounds.get_y() + 2.0);
+            app.dispatch_window_event(WindowEvent::PointerMove(
+                wid,
+                PointerEvent::mouse(10.0, (height as f32) - 10.0),
+            ));
+            let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("reset ptr");
+            app.get_scene().with_read(
+                |tree: &SceneTree| {
+                    PaintPass::build(tree, vp, 1.0, COLOR_WHITE, &mut dl);
+                },
+                (),
+            );
+            let idle_col: Color = sample_rendered_bg_at(&dl, sample_pt);
+            app.dispatch_window_event(WindowEvent::PointerMove(wid, PointerEvent::mouse(cx, cy)));
+            let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("ctrl hover");
+            app.get_scene().with_read(
+                |tree: &SceneTree| {
+                    PaintPass::build(tree, vp, 1.0, COLOR_WHITE, &mut dl);
+                },
+                (),
+            );
+            assert_eq!(sample_rendered_bg_at(&dl, sample_pt), idle_col);
+            app.dispatch_window_event(WindowEvent::PointerDown(wid, PointerEvent::mouse(cx, cy)));
+            let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("ctrl press");
+            app.get_scene().with_read(
+                |tree: &SceneTree| {
+                    PaintPass::build(tree, vp, 1.0, COLOR_WHITE, &mut dl);
+                },
+                (),
+            );
+            assert_eq!(sample_rendered_bg_at(&dl, sample_pt), idle_col);
+            app.dispatch_window_event(WindowEvent::PointerUp(wid, PointerEvent::mouse(cx, cy)));
+            let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("ctrl up");
+            if *label == BTN_SEARCH_A11Y {
+                assert!(state.get_cmd_palette_open().get_untracked());
+                let _: bool = state.get_cmd_palette_open().set_if_changed(false);
+                let _: FrameStats = settle_route_frames(&mut app);
+            } else if *label == BTN_SCHEME_A11Y {
+                app.dispatch_window_event(WindowEvent::PointerDown(
+                    wid,
+                    PointerEvent::mouse(10.0, (height as f32) - 10.0),
+                ));
+                app.dispatch_window_event(WindowEvent::PointerUp(
+                    wid,
+                    PointerEvent::mouse(10.0, (height as f32) - 10.0),
+                ));
+                let _: FrameStats = settle_route_frames(&mut app);
+            }
+        }
+        assert!(checked_controls >= 3);
+        ReactiveRuntime::reset();
+    }
+}

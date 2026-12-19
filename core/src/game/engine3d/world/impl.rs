@@ -9097,30 +9097,26 @@ impl World3D {
                 };
                 v_lat *= (-lat_grip * sub_dt).exp();
                 let mut yaw_rate: f32 = phys.get_yaw_rate();
-                let is_touch_steering: bool =
-                    v_stick.get_x().abs() > 0.05 && kb_steer.abs() <= 0.05;
-                let reversing_motion: bool =
-                    v_fwd < -0.35 || (v_fwd.abs() <= 0.35 && eff_throttle < -0.05);
-                let steer_sign: f32 = if reversing_motion && !is_touch_steering {
-                    -1.0
-                } else {
-                    1.0
-                };
                 let active_speed: f32 = (v_fwd * v_fwd + v_lat * v_lat).sqrt();
-                let base_auth: f32 = (0.90 + 0.10 * (active_speed / 8.0).min(1.0)).min(1.0);
+                let signed_steer_dir: f32 = if v_fwd.abs() <= 0.05 {
+                    0.0
+                } else {
+                    (v_fwd / 1.0).clamp(-1.0, 1.0)
+                };
+                let speed_auth: f32 = (active_speed / 1.5).clamp(0.0, 1.0);
                 let high_speed_calm: f32 = if drift_active {
                     1.0
                 } else {
                     (1.0 - ((active_speed - 28.0).max(0.0) / 60.0)).clamp(0.72, 1.0)
                 };
-                let steer_authority: f32 = base_auth * high_speed_calm;
+                let steer_authority: f32 = speed_auth * high_speed_calm;
                 let yaw_gain: f32 = if drift_active {
                     VEHICLE_DRIFT_YAW_GAIN
                 } else {
                     VEHICLE_NORMAL_YAW_GAIN
                 };
                 let target_yaw_rate: f32 = if steer.abs() > 0.05 {
-                    -steer * steer_sign * yaw_gain * steer_authority
+                    -steer * signed_steer_dir * yaw_gain * steer_authority
                 } else {
                     0.0
                 };
@@ -9249,12 +9245,7 @@ impl World3D {
                 } else {
                     0.0
                 };
-                let visual_wheel_steer: f32 = if reversing_motion && is_touch_steering {
-                    -steer
-                } else {
-                    steer
-                };
-                let target_front_steer: f32 = (-visual_wheel_steer * VEHICLE_MAX_FRONT_STEER_RAD
+                let target_front_steer: f32 = (-steer * VEHICLE_MAX_FRONT_STEER_RAD
                     + drift_counter_steer)
                     .clamp(-VEHICLE_MAX_FRONT_STEER_RAD, VEHICLE_MAX_FRONT_STEER_RAD);
                 let steer_blend: f32 = 1.0 - (-VEHICLE_FRONT_STEER_RESP_RATE * sub_dt).exp();

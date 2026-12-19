@@ -1303,3 +1303,85 @@ fn desktop_permissions_entitlements_windows_manifest_and_linux_entry() {
     assert!(DESKTOP_LINUX_ENTRY_BODY.contains("StartupWMClass=euv"));
     let _: io::Result<()> = fs::remove_dir_all(&temp_dir);
 }
+
+#[test]
+fn cli_update_dynamic_wasm_emits_self_verified_mountable_artifact() {
+    let temp_dir: PathBuf = make_temp_test_dir("dynamic-wasm-cli");
+    let out_wasm: PathBuf = temp_dir
+        .join("nested")
+        .join("euv-agent-0.6.26-dynamic.wasm");
+    let out_str: String = out_wasm.to_string_lossy().into_owned();
+    let cli: Cli = Cli::try_parse_from([
+        "euv",
+        "update",
+        "dynamic-wasm",
+        "--title",
+        "euv-agent v0.6.26",
+        "--version",
+        "v0.6.26",
+        "--accent-hex",
+        "#059669",
+        "--out",
+        out_str.as_str(),
+        "--json",
+    ])
+    .expect("euv update dynamic-wasm arguments should parse");
+    let raw_json: String = execute_cli(&cli).expect("euv update dynamic-wasm should succeed");
+    let report: DynamicWasmArtifactReport =
+        from_str(&raw_json).expect("dynamic-wasm JSON report should deserialize");
+    assert_eq!(report.get_version(), "0.6.26");
+    assert_eq!(report.get_version_code(), 6_026);
+    assert_eq!(report.get_title(), "euv-agent v0.6.26");
+    assert!(report.get_exports_abi());
+    assert!(report.get_exports_render());
+    assert!(out_wasm.is_file());
+    let disk_bytes: Vec<u8> = fs::read(&out_wasm).unwrap();
+    assert_eq!(disk_bytes.len(), report.get_byte_length());
+    assert_eq!(DynamicCrypto::sha256_hex(&disk_bytes), *report.get_sha256());
+    assert_eq!(
+        WasmSandboxConfig::compute_checksum(&disk_bytes),
+        report.get_checksum()
+    );
+    let hub: DynamicUpdateHub = DynamicUpdateHub::default();
+    let mgr: WasmDynamicManager = WasmDynamicManager::new(
+        hub,
+        Rc::new(RegistryWasmFetcher::default()),
+        WasmSandboxConfig::default(),
+    );
+    let scope: WasmDynamicScope = WasmDynamicScope::Partial {
+        slot_id: "euv_release_hot_update".to_string(),
+    };
+    let mounted_ver: u64 = mgr
+        .mount_verified_bytes(scope.clone(), report.get_version_code(), disk_bytes, "cli")
+        .expect("CLI-generated dynamic wasm must mount directly in WasmDynamicManager");
+    assert_eq!(mounted_ver, 6_026);
+    assert_eq!(mgr.dispatch_wasm_event(&scope, 1), Ok(1));
+    let out_plain: PathBuf = temp_dir.join("plain-0.6.26-dynamic.wasm");
+    let out_plain_str: String = out_plain.to_string_lossy().into_owned();
+    let cli_plain: Cli = Cli::try_parse_from([
+        "euv",
+        "update",
+        "dynamic-wasm",
+        "--title",
+        "Plain Title",
+        "--version",
+        "0.6.26",
+        "--out",
+        out_plain_str.as_str(),
+    ])
+    .unwrap();
+    let plain_out: String = execute_cli(&cli_plain).unwrap();
+    assert!(plain_out.contains("Wrote verified dynamic .wasm v0.6.26"));
+    assert!(plain_out.contains("euv_render=true"));
+    let empty_title: io::Error =
+        emit_dynamic_wasm_release_artifact(&out_plain, "   ", "0.6.26", None).unwrap_err();
+    assert_eq!(empty_title.kind(), ErrorKind::InvalidInput);
+    let bad_ver: io::Error =
+        emit_dynamic_wasm_release_artifact(&out_plain, "Title", "invalid-ver", None).unwrap_err();
+    assert_eq!(bad_ver.kind(), ErrorKind::InvalidInput);
+    let bad_accent: io::Error =
+        emit_dynamic_wasm_release_artifact(&out_plain, "Title", "0.6.26", Some("ZZZZZZ"))
+            .unwrap_err();
+    assert_eq!(bad_accent.kind(), ErrorKind::InvalidInput);
+    let _: io::Result<()> = fs::remove_dir_all(&temp_dir);
+}

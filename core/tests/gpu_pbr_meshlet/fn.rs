@@ -668,8 +668,10 @@ fn world3d_vehicle_reverse_steering_matches_ackermann_physics() {
         world_left.get_objects()[car_left]
             .get_transform()
             .get_yaw_rad()
-            > 0.05
+            .abs()
+            < 1e-4
     );
+    assert!(world_left.player_front_steer_rad() > 0.1);
     let (mut world_right, car_right): (World3D, usize) = build_steering_test_world();
     let right_only: InputState = make_key_input(&['d']);
     world_right.step_simulation(0.05, &right_only, &actions);
@@ -677,8 +679,10 @@ fn world3d_vehicle_reverse_steering_matches_ackermann_physics() {
         world_right.get_objects()[car_right]
             .get_transform()
             .get_yaw_rad()
-            < -0.05
+            .abs()
+            < 1e-4
     );
+    assert!(world_right.player_front_steer_rad() < -0.1);
 }
 
 #[test]

@@ -353,6 +353,13 @@ impl InputState {
                 if self.get_mut_buttons_down().remove(&cursor_point) {
                     let _: bool = self.get_mut_buttons_just_released().insert(cursor_point);
                 }
+                if self.get_buttons_down().is_empty() {
+                    self.clear_virtual_stick();
+                }
+            }
+            WindowEvent::PointerCancel(_, _) | WindowEvent::PointerLeave(_) => {
+                self.get_mut_buttons_down().clear();
+                self.clear_virtual_stick();
             }
             WindowEvent::Scroll(_, delta) => {
                 if delta.get_x().is_finite() && delta.get_y().is_finite() {

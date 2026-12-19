@@ -3246,6 +3246,9 @@ impl PaintPass {
             return false;
         }
         let paint: &PaintStyle = node.style_ref().paint_ref();
+        if paint.get_disable_auto_interactive_tint() {
+            return false;
+        }
         let has_visible_bg: bool = paint
             .background_color()
             .is_some_and(|bg_color: Color| bg_color.get_alpha() > 0)
@@ -3288,6 +3291,15 @@ impl PaintPass {
             let is_portal_child_backdrop: bool = Self::is_portal_child_backdrop(tree, node);
             if !is_portal_child_backdrop && Self::is_auto_hover_tint_eligible(node) {
                 return Some(id);
+            }
+            let opted_out_interactive: bool = paint.get_disable_auto_interactive_tint()
+                && (paint.get_cursor() == CursorIcon::Pointer
+                    || node
+                        .get_handlers()
+                        .handler_for(&EventKind::Click(Point::default()))
+                        .is_some());
+            if opted_out_interactive {
+                break;
             }
             let is_top_layer_barrier: bool = matches!(node.get_kind(), NodeKind::Portal)
                 || layout.get_position() == Position::Fixed

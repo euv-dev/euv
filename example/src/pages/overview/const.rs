@@ -48,3 +48,13 @@ pub(crate) const OVERVIEW_LOGO_SIZE: f32 = 56.0;
 pub(crate) const OVERVIEW_LOGO_MOBILE_SIZE: f32 = 44.0;
 pub(crate) const OVERVIEW_TAG_BADGE_SIZE: f32 = 34.0;
 pub(crate) const OVERVIEW_PILL_RADIUS: f32 = 999.0;
+/// Uniform expanded desktop column count for overview KPI and quick-launch card grids.
+pub(crate) const OVERVIEW_DESKTOP_GRID_COLS: u16 = 4;
+/// Uniform expanded desktop column count for the 3-card overview highlights row.
+pub(crate) const OVERVIEW_HIGHLIGHTS_DESKTOP_COLS: u16 = 3;
+/// Uniform medium-viewport column count for overview card grids.
+pub(crate) const OVERVIEW_MEDIUM_GRID_COLS: u16 = 2;
+/// Uniform compact-viewport column count for overview card grids.
+pub(crate) const OVERVIEW_COMPACT_GRID_COLS: u16 = 1;
+/// Accessible group label applied to uniform-column overview card grids.
+pub(crate) const OVERVIEW_UNIFORM_GRID_A11Y: &str = "Overview Card Grid";

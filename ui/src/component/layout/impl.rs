@@ -1086,22 +1086,24 @@ impl EuvAppShell {
         let radius: CornerRadius = CornerRadius::all(tokens.get_geometry().get_radius_md());
         if let Some(brand_node) = tree.get_node_mut(node_id) {
             let show_hover_bg: bool = hovered && interactive && allow_hover_bg;
+            let show_press_bg: bool = pressed && interactive && allow_hover_bg;
             let active_colors: SurfaceColors = palette.interaction_colors(
                 InteractionRole::GhostSurface,
                 false,
                 show_hover_bg,
-                pressed && interactive,
+                show_press_bg,
             );
-            let bg_opt: Option<Color> = if interactive && (show_hover_bg || pressed) {
+            let bg_opt: Option<Color> = if show_hover_bg || show_press_bg {
                 Some(active_colors.get_bg())
             } else {
                 None
             };
-            brand_node
+            let _: &mut PaintStyle = brand_node
                 .get_mut_style()
                 .get_mut_paint()
                 .set_radius(radius)
-                .set_background(bg_opt);
+                .set_background(bg_opt)
+                .set_disable_auto_interactive_tint(!allow_hover_bg);
             if interactive && allow_hover_bg {
                 let hover_colors: SurfaceColors =
                     palette.interaction_colors(InteractionRole::GhostSurface, false, true, false);
@@ -2019,6 +2021,7 @@ impl EuvAppShell {
             Layout::Overflow(Overflow::Hidden)
             Layout::ZIndex(ZIndex::Layer(Z_INDEX_CHROME))
         };
+        let is_mobile_host: bool = host_platform.is_mobile_or_tablet();
         let row_secondary_style: Style = style! {
             Width::Size(Length::Percent(100.0))
             Height::Size(Length::Number(MOBILE_HEADER_HEIGHT))
@@ -2027,7 +2030,8 @@ impl EuvAppShell {
             Space::Gap(Length::Number(SPACE_XS))
             Paint::Background(palette.get_card())
             Layout::Overflow(Overflow::Hidden)
-        };
+        }
+        .disable_auto_interactive_tint(!is_mobile_host);
         let row_tertiary_style: Style = style! {
             Flex::Grow(FlexFactor::None)
             Flex::Shrink(FlexFactor::One)
@@ -2040,7 +2044,8 @@ impl EuvAppShell {
             Space::Gap(Length::Number(SPACE_SM))
             Layout::Overflow(Overflow::Hidden)
             Interact::Cursor(CursorIcon::Pointer)
-        };
+        }
+        .disable_auto_interactive_tint(!is_mobile_host);
         let text_style: Style = style! {
             Flex::Grow(FlexFactor::None)
             Flex::Shrink(FlexFactor::One)
@@ -2066,7 +2071,8 @@ impl EuvAppShell {
             Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
             Layout::Overflow(Overflow::Hidden)
             Interact::Cursor(CursorIcon::Pointer)
-        };
+        }
+        .disable_auto_interactive_tint(!is_mobile_host);
         let canvas_style: Style = style! {
             Width::Size(Length::Number(15.0))
             Height::Size(Length::Number(15.0))
@@ -2094,7 +2100,8 @@ impl EuvAppShell {
             Space::Padding(Edges::symmetric(0.0, SPACE_MD))
             Paint::Background(palette.get_card())
             Layout::Overflow(Overflow::Hidden)
-        };
+        }
+        .disable_auto_interactive_tint(true);
         let row_seventh_style: Style = style! {
             Flex::Grow(FlexFactor::One)
             Flex::Shrink(FlexFactor::One)
@@ -2113,7 +2120,8 @@ impl EuvAppShell {
             Space::Gap(Length::Number(SPACE_SM))
             Layout::Overflow(Overflow::Hidden)
             Interact::Cursor(desktop_brand_cursor)
-        };
+        }
+        .disable_auto_interactive_tint(true);
         let text_secondary_style: Style = style! {
             Text::Size(Length::Number(15.0))
             Text::Weight(FontWeight::Bold)
@@ -2468,7 +2476,7 @@ impl EuvAppShell {
                 }
             }
         };
-        Self::bind_brand_row_interaction(&mut ctx, top_brand_row, tokens, true);
+        Self::bind_brand_row_interaction(&mut ctx, top_brand_row, tokens, is_mobile_host);
         Self::bind_brand_row_interaction(&mut ctx, drawer_brand_row, tokens, true);
         let last_header_click: Rc<Cell<Option<(u64, Point)>>> = Rc::new(Cell::new(None));
         let header_dbl_ctx: Context = ctx.clone();
@@ -3122,7 +3130,8 @@ impl EuvAppShell {
                                     Paint::Background(COLOR_TRANSPARENT)
                                     Layout::Overflow(Overflow::Hidden)
                                     Interact::Cursor(if clickable { CursorIcon::Pointer } else { CursorIcon::Default })
-                                };
+                                }
+                                .disable_auto_interactive_tint(true);
                                 let lbl_st: Style = style! {
                                     Flex::Shrink(FlexFactor::One)
                                     Width::Min(Length::Number(0.0))
@@ -3133,18 +3142,22 @@ impl EuvAppShell {
                                     Layout::Overflow(Overflow::Hidden)
                                     Text::Overflow(TextOverflow::Ellipsis)
                                 };
-                                view! {
+                                let seg_node: NodeId = view! {
                                     row {
                                         style: row_st
                                         role: if clickable { A11yRole::Link } else { A11yRole::Group }
                                         a11y_label: label.clone()
-                                        on_click: on_pick
                                         text {
                                             style: lbl_st
                                             { label }
                                         }
                                     }
+                                };
+                                if clickable {
+                                    let mut seg_ctx: Context = Context::current();
+                                    seg_ctx.on_click(seg_node, on_pick);
                                 }
+                                seg_node
                             });
                             new_kids.push(seg_row);
                         }
@@ -4383,7 +4396,7 @@ impl EuvAppShell {
                             tree.mark_dirty(drawer_scroll, dirty_l | DIRTY_PAINT);
                         }
                         for (brand_row_id, brand_row_interactive, allow_hover_bg) in [
-                            (top_brand_row, true, true),
+                            (top_brand_row, true, is_mobile_host),
                             (desktop_brand_row, has_custom_brand_action, false),
                             (drawer_brand_row, true, true),
                         ]

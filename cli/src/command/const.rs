@@ -107,3 +107,19 @@ pub(crate) const HTML_ESC_GT: &str = "&gt;";
 pub(crate) const HTML_ESC_QUOT: &str = "&quot;";
 pub(crate) const TEMPLATE_MAIN_RS: &str = "use {euv::*, euv_ui::*};\n\nfn main() {\n    let mut win: WindowConfig = WindowConfig::default();\n    win.set_title(\"euv Native App\".to_string())\n        .set_size(1024, 720)\n        .set_render(RenderConfig::default());\n    let mut cfg: AppConfig = AppConfig::default();\n    cfg.set_window(win);\n    if let Ok(mut app) = App::new(cfg) {\n        let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);\n        let _: NodeId = app.mount(move || {\n            view! {\n                column {\n                    style: {\n                        width: Length::Percent(100.0)\n                        padding: Edges::all(SPACE_LG)\n                        gap: SPACE_MD\n                    }\n                    EuvHeader {\n                        title: \"euv Native App\"\n                        subtitle: \"Cross-platform Rust UI across 13 native targets\"\n                        tokens: tokens\n                    }\n                    EuvButton {\n                        label: \"Get Started\"\n                        tokens: tokens\n                    }\n                }\n            }\n        });\n        let _: Result<FrameStats, PlatformError> = app.run_frames(Some(1));\n    }\n}\n";
 pub(crate) const TEMPLATE_README_SUFFIX: &str = "\n\nCross-platform native Rust UI app built with `euv` targeting Web, Android, iOS, iPadOS, macOS, Windows, and Linux.\n";
+/// Default RGB hex accent color used by `euv update dynamic-wasm` when `--accent-hex` is omitted.
+pub(crate) const DYNAMIC_WASM_DEFAULT_ACCENT_RGB: u32 = 0x2563EB;
+/// Temporary suffix appended during atomic writes of dynamic `.wasm` release artifacts.
+pub(crate) const DYNAMIC_WASM_TMP_SUFFIX: &str = ".tmp";
+/// Error returned when `euv update dynamic-wasm` receives an empty `--title`.
+pub(crate) const ERR_DYNAMIC_WASM_EMPTY_TITLE: &str =
+    "dynamic-wasm requires a non-empty --title value";
+/// Error returned when `euv update dynamic-wasm` receives an unparseable semantic `--version`.
+pub(crate) const ERR_DYNAMIC_WASM_INVALID_VERSION: &str =
+    "dynamic-wasm requires a valid major.minor.patch --version value";
+/// Error returned when `euv update dynamic-wasm` receives an invalid `--accent-hex` color.
+pub(crate) const ERR_DYNAMIC_WASM_INVALID_ACCENT: &str =
+    "dynamic-wasm --accent-hex must be a valid 24-bit RGB hex string";
+/// Error returned when a generated dynamic `.wasm` binary fails ABI or sandbox self-verification.
+pub(crate) const ERR_DYNAMIC_WASM_VERIFY_FAILED: &str =
+    "generated dynamic .wasm artifact failed euv_render ABI verification";

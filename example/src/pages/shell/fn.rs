@@ -1412,7 +1412,7 @@ fn resolve_topbar_icon_btn_style(
     let live_p: ThemePalette = live_tok.get_palette();
     let live_g: ThemeGeometry = live_tok.get_geometry();
     let is_hov: bool = allow_hover_bg && hov_sig.get();
-    let is_press: bool = press_sig.get();
+    let is_press: bool = allow_hover_bg && press_sig.get();
     let surface: SurfaceColors =
         live_p.interaction_colors(InteractionRole::OutlineSurface, false, is_hov, is_press);
     let btn_bg: Color = if is_hov || is_press {
@@ -1432,6 +1432,7 @@ fn resolve_topbar_icon_btn_style(
         Paint::Radius(Length::Number(live_g.get_radius_md()))
         Interact::Cursor(CursorIcon::Pointer)
     }
+    .disable_auto_interactive_tint(!allow_hover_bg)
 }
 
 /// Mounts one uniform topbar action cluster (command palette, 17-scheme Palette dropdown trigger, Light/Dark toggle, Settings gear) whose square icon buttons share the shell control-line height and `radius_md`.
@@ -1463,7 +1464,7 @@ pub(crate) fn mount_topbar_actions(
     let mode_press: Signal<bool> = Signal::new(false);
     let settings_hov: Signal<bool> = Signal::new(false);
     let settings_press: Signal<bool> = Signal::new(false);
-    let allow_hover_bg: bool = !include_settings;
+    let allow_hover_bg: bool = Context::current().get_platform().is_mobile_or_tablet();
     let search_btn_style = move || -> Style {
         let style_val: Style =
             resolve_topbar_icon_btn_style(tokens, search_hov, search_press, allow_hover_bg);
@@ -1618,6 +1619,7 @@ pub(crate) fn mount_topbar_actions(
             Paint::Background(pal.get_primary())
             Interact::Cursor(CursorIcon::Pointer)
         }
+        .disable_auto_interactive_tint(!allow_hover_bg)
     };
     let update_pill_text_style = move || -> Style {
         let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);

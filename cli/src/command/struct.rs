@@ -43,3 +43,31 @@ pub struct ScaffoldReport {
     /// List of generated files.
     pub(crate) files: Vec<String>,
 }
+
+/// Verification summary returned by `euv update dynamic-wasm` after emitting a standalone `euv_render`-ABI `.wasm` artifact.
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct DynamicWasmArtifactReport {
+    /// Output filesystem path of the written `.wasm` artifact.
+    pub(crate) out_path: String,
+    /// Embedded display title rendered by the dynamic `.wasm` widget.
+    pub(crate) title: String,
+    /// Normalized semantic release version string without leading `v`.
+    pub(crate) version: String,
+    /// Monotonic packed numeric version code encoded in the module.
+    #[get(type(copy))]
+    pub(crate) version_code: u64,
+    /// Exact byte length of the generated `.wasm` binary.
+    #[get(type(copy))]
+    pub(crate) byte_length: usize,
+    /// Lowercase SHA-256 hex digest of the generated `.wasm` bytes.
+    pub(crate) sha256: String,
+    /// Deterministic 64-bit FNV-1a checksum of the generated `.wasm` bytes.
+    #[get(type(copy))]
+    pub(crate) checksum: u64,
+    /// Whether `euv_abi_version` export was verified in the emitted module.
+    #[get(type(copy))]
+    pub(crate) exports_abi: bool,
+    /// Whether `euv_render` export was verified and emitted a native UI spec.
+    #[get(type(copy))]
+    pub(crate) exports_render: bool,
+}

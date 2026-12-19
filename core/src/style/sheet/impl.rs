@@ -1037,6 +1037,24 @@ impl Style {
         self
     }
 
+    /// Configures whether automatic hover and press background tinting in `PaintPass` is disabled (`true`) or allowed (`false`).
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source style.
+    /// - `bool` - `true` disables automatic hover/press background tinting; `false` keeps default tinting.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated style.
+    #[must_use]
+    pub fn disable_auto_interactive_tint(mut self, disabled: bool) -> Self {
+        let _: &mut PaintStyle = self
+            .get_mut_paint()
+            .set_disable_auto_interactive_tint(disabled);
+        self
+    }
+
     /// Sets per-item cross-axis alignment override (`AlignSelf`).
     ///
     /// # Arguments
@@ -1346,6 +1364,10 @@ impl Style {
         }
         if op.get_stop_event_propagation() != dp.get_stop_event_propagation() {
             let _: &mut PaintStyle = mp.set_stop_event_propagation(op.get_stop_event_propagation());
+        }
+        if op.get_disable_auto_interactive_tint() != dp.get_disable_auto_interactive_tint() {
+            let _: &mut PaintStyle =
+                mp.set_disable_auto_interactive_tint(op.get_disable_auto_interactive_tint());
         }
         let ot: TextStyle = overrides.get_text();
         let dt: TextStyle = def.get_text();

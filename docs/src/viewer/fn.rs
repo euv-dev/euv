@@ -271,6 +271,184 @@ fn open_browser_url(url: &str, new_tab: bool) {
     }
 }
 
+/// Mounts homogeneous card nodes in balanced equal-width, equal-height horizontal rows adapting to live viewport breakpoints.
+///
+/// Each card cell uses `FlexGrow(1.0) + FlexShrink(1.0) + FlexBasis(0.0) + MinWidth(0.0)` inside an
+/// `AlignItems::Stretch` row so sibling cards match width (`|w_i - w_j| <= 1px`) and row height,
+/// filling a single row when `count <= max_cols` and splitting evenly for even counts exceeding `max_cols`.
+///
+/// # Arguments
+///
+/// - `Vec<NodeId>` - Mounted card child node handles.
+/// - `usize` - Maximum columns at `Breakpoint::Compact`.
+/// - `usize` - Maximum columns at `Breakpoint::Medium`.
+/// - `usize` - Maximum columns at `Breakpoint::Expanded`.
+/// - `f32` - Uniform row and column gap in logical pixels.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted responsive balanced card grid container handle.
+fn mount_docs_balanced_card_grid(
+    children: Vec<NodeId>,
+    cols_compact: usize,
+    cols_medium: usize,
+    cols_expanded: usize,
+    gap: f32,
+) -> NodeId {
+    let mut ctx: Context = Context::current();
+    let bp_sig: Signal<Breakpoint> = EuvHooks::use_breakpoint();
+    let gap_val: f32 = gap.max(0.0);
+    let child_count: usize = children.len();
+    let handle: SceneHandle = ctx.get_scene().clone();
+    let cell_style: Style = style! {
+        Flex::Direction(FlexDirection::Column)
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Flex::Basis(Length::Number(0.0))
+        Width::Min(Length::Number(0.0))
+        Flex::AlignItems(AlignItems::Stretch)
+    };
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            for &child_id in children.iter() {
+                if let Some(child_node) = tree.get_node_mut(child_id) {
+                    let lay: &mut LayoutStyle = child_node.get_mut_style().get_mut_layout();
+                    let _: &mut LayoutStyle = lay
+                        .set_min_width(Length::Number(0.0))
+                        .set_align_self(AlignSelf::Stretch);
+                    if matches!(lay.get_height(), Length::Auto) {
+                        let _: &mut LayoutStyle = lay.set_flex_grow(1.0);
+                    }
+                    tree.mark_dirty(child_id, DIRTY_LAYOUT | DIRTY_PAINT);
+                }
+            }
+        },
+        (),
+    );
+    let cell_nodes: Vec<NodeId> = children
+        .into_iter()
+        .map(|child_id: NodeId| {
+            view! {
+                column {
+                    style: cell_style
+                    { child_id }
+                }
+            }
+        })
+        .collect();
+    let rows_compact: Vec<usize> = DocSite::balanced_row_sizes(child_count, cols_compact);
+    let rows_medium: Vec<usize> = DocSite::balanced_row_sizes(child_count, cols_medium);
+    let rows_expanded: Vec<usize> = DocSite::balanced_row_sizes(child_count, cols_expanded);
+    let resolve_cap = move |bp: Breakpoint| -> usize {
+        match bp {
+            Breakpoint::Compact => cols_compact,
+            Breakpoint::Medium => cols_medium,
+            Breakpoint::Expanded => cols_expanded,
+        }
+    };
+    let init_cap: usize = resolve_cap(bp_sig.get_untracked());
+    let init_rows: Vec<usize> = DocSite::balanced_row_sizes(child_count, init_cap);
+    let max_rows: usize = rows_compact
+        .len()
+        .max(rows_medium.len())
+        .max(rows_expanded.len());
+    let mut row_nodes: Vec<NodeId> = Vec::with_capacity(max_rows);
+    let mut remaining: &[NodeId] = &cell_nodes;
+    for row_idx in 0..max_rows {
+        let take_count: usize = init_rows.get(row_idx).copied().unwrap_or(0);
+        let (row_items, rest): (&[NodeId], &[NodeId]) =
+            remaining.split_at(take_count.min(remaining.len()));
+        remaining = rest;
+        let visible_row: bool = !row_items.is_empty();
+        let row_style: Style = style! {
+            Flex::Direction(FlexDirection::Row)
+            Flex::AlignItems(AlignItems::Stretch)
+            Width::Size(Length::Percent(100.0))
+            Space::Gap(Length::Number(gap_val))
+            Layout::Display(if visible_row { Display::Flex } else { Display::None })
+        };
+        let row_id: NodeId = view! {
+            row {
+                style: row_style
+            }
+        };
+        ctx.append_many(row_id, row_items);
+        row_nodes.push(row_id);
+    }
+    let grid_style: Style = style! {
+        Flex::Direction(FlexDirection::Column)
+        Width::Size(Length::Percent(100.0))
+        Space::Gap(Length::Number(gap_val))
+    };
+    let root: NodeId = view! {
+        column {
+            style: grid_style
+            role: A11yRole::Group
+            a11y_label: DOCS_BALANCED_GRID_A11Y.to_string()
+        }
+    };
+    ctx.append_many(root, &row_nodes);
+    if rows_compact == rows_medium && rows_medium == rows_expanded {
+        return root;
+    }
+    let prev_rows: RefCell<Vec<usize>> = RefCell::new(init_rows);
+    let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        Effect::new(move || {
+            let next_cap: usize = resolve_cap(bp_sig.get());
+            let next_rows: Vec<usize> = DocSite::balanced_row_sizes(child_count, next_cap);
+            let unchanged: bool = prev_rows
+                .try_borrow_mut()
+                .map(|mut prev: RefMut<'_, Vec<usize>>| {
+                    if *prev == next_rows {
+                        true
+                    } else {
+                        *prev = next_rows.clone();
+                        false
+                    }
+                })
+                .unwrap_or(true);
+            if unchanged {
+                return;
+            }
+            handle.with_write(
+                |tree: &mut SceneTree| {
+                    let mut slice: &[NodeId] = &cell_nodes;
+                    for (row_idx, &row_id) in row_nodes.iter().enumerate() {
+                        let take_count: usize = next_rows.get(row_idx).copied().unwrap_or(0);
+                        let (cells, rest): (&[NodeId], &[NodeId]) =
+                            slice.split_at(take_count.min(slice.len()));
+                        slice = rest;
+                        let active_row: bool = !cells.is_empty();
+                        if let Some(node) = tree.get_node_mut(row_id) {
+                            let _: &mut LayoutStyle = node
+                                .get_mut_style()
+                                .get_mut_layout()
+                                .set_display(if active_row {
+                                    Display::Flex
+                                } else {
+                                    Display::None
+                                });
+                        }
+                        for &cell_id in cells {
+                            tree.append_child(row_id, cell_id);
+                        }
+                        tree.mark_dirty(row_id, DIRTY_LAYOUT | DIRTY_PAINT);
+                    }
+                    tree.mark_dirty(root, DIRTY_LAYOUT | DIRTY_PAINT);
+                },
+                (),
+            );
+        })
+    });
+    ctx.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.attach_scope(root, scope);
+        },
+        (),
+    );
+    root
+}
+
 /// Builds a canonical interactive card `Style` with hover-invariant border, radius, and foreground across all 34 themes.
 ///
 /// # Arguments
@@ -953,7 +1131,18 @@ pub(crate) fn mount_docs_catalog(state: &DocsViewerState, tokens: ThemeTokens) -
             };
             cards.push(card_node);
         }
-        cards
+        vec![mount_docs_balanced_card_grid(cards, 1, 2, 3, SPACE_SM)]
+    };
+    let state_vis: DocsViewerState = state.clone();
+    let catalog_outer_style = move || -> Style {
+        let visible: bool = state_vis.get_catalog_loading().get()
+            || state_vis.get_catalog_error().get()
+            || !state_vis.get_catalog_items().get().is_empty();
+        style! {
+            Width::Size(Length::Percent(100.0))
+            Space::Gap(Length::Number(SPACE_SM))
+            Layout::Display(if visible { Display::Flex } else { Display::None })
+        }
     };
     let column_group_gamma_style: Style = style! {
         Width::Size(Length::Percent(100.0))
@@ -961,7 +1150,7 @@ pub(crate) fn mount_docs_catalog(state: &DocsViewerState, tokens: ThemeTokens) -
     };
     view! {
         column {
-            style: column_group_gamma_style
+            bind_style: catalog_outer_style
             role: A11yRole::Region
             a11y_label: DOCS_CATALOG_CARD_CLASS.to_string()
             EuvHeader {
@@ -1688,23 +1877,6 @@ fn mount_doc_home_page(page: &DocPage, state: &DocsViewerState, tokens: ThemeTok
             }
         });
     }
-    let cmd_open_home: Signal<bool> = state.get_cmd_open();
-    let search_cta_label: String = format!(
-        "{} {}",
-        state.search_button_label(),
-        DOCS_SEARCH_SHORTCUT_HINT
-    );
-    let on_home_search = move |_: &Event| {
-        let _: bool = cmd_open_home.set_if_changed(true);
-    };
-    action_buttons.push(view! {
-        EuvButton {
-            label: search_cta_label
-            variant: EuvButtonVariant::Ghost
-            tokens: tokens
-            on_click: on_home_search
-        }
-    });
     let project_dirs: Vec<&DocCatalogNode> = state
         .get_catalog_tree()
         .iter()
@@ -1901,11 +2073,7 @@ fn mount_doc_home_page(page: &DocPage, state: &DocsViewerState, tokens: ThemeTok
     }
     let action_bar: NodeId = action_row.mount();
     let has_stats: bool = !stat_cards.is_empty();
-    let mut stat_grid_builder: EuvStatGrid = EuvStatGrid::new();
-    for card in stat_cards.into_iter() {
-        stat_grid_builder = stat_grid_builder.card(card);
-    }
-    let stat_grid: NodeId = stat_grid_builder.mount();
+    let stat_grid: NodeId = mount_docs_balanced_card_grid(stat_cards, 1, 3, 4, SPACE_MD);
     let hero_brand_logo: ImageBuffer = EuvBrandLogo::image();
     let home_outer_style: Style = style! {
         Width::Size(Length::Percent(100.0))
@@ -1973,18 +2141,13 @@ fn mount_doc_home_page(page: &DocPage, state: &DocsViewerState, tokens: ThemeTok
         Space::Gap(Length::Number(SPACE_SM))
     };
     let feature_grid_node: Option<NodeId> = if !feature_cards.is_empty() {
-        let feat_cols_med: u16 = feature_cards.len().clamp(1, 2) as u16;
-        let feat_cols_exp: u16 = feature_cards.len().clamp(1, 3) as u16;
-        Some(view! {
-            EuvResponsiveGrid {
-                cols_compact: 1
-                cols_medium: feat_cols_med
-                cols_expanded: feat_cols_exp
-                gap: SPACE_SM
-                children: feature_cards
-                tokens: tokens
-            }
-        })
+        Some(mount_docs_balanced_card_grid(
+            feature_cards,
+            1,
+            2,
+            4,
+            SPACE_SM,
+        ))
     } else {
         None
     };
@@ -3787,6 +3950,7 @@ fn mount_section_index_child_grid(
         Space::Gap(Length::Number(SPACE_SM))
     };
     let heading_lbl: String = state.section_index_title().to_string();
+    let section_grid: NodeId = mount_docs_balanced_card_grid(cards, 1, 2, 3, SPACE_SM);
     Some(view! {
         column {
             style: section_col_style
@@ -3795,14 +3959,7 @@ fn mount_section_index_child_grid(
                 subtitle: String::new()
                 tokens: tokens
             }
-            EuvResponsiveGrid {
-                cols_compact: 1
-                cols_medium: 2
-                cols_expanded: 2
-                gap: SPACE_SM
-                children: cards
-                tokens: tokens
-            }
+            { section_grid }
         }
     })
 }
@@ -5135,16 +5292,8 @@ fn docs_directory_card_style(tokens: ThemeTokens) -> Style {
 ///
 /// - `NodeId` - Mounted responsive grid node handle.
 fn docs_directory_grid(children: Vec<NodeId>, tokens: ThemeTokens) -> NodeId {
-    view! {
-        EuvResponsiveGrid {
-            cols_compact: 1
-            cols_medium: 2
-            cols_expanded: 2
-            gap: SPACE_XS
-            children: children
-            tokens: tokens
-        }
-    }
+    let _: ThemeTokens = tokens;
+    mount_docs_balanced_card_grid(children, 1, 2, 2, SPACE_XS)
 }
 
 /// Mounts a 28px pill-shaped quick-filter chip button bound to `selected_proj_sig` (an empty `chip_key` represents `All`).

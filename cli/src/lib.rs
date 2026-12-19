@@ -36,6 +36,8 @@ use std::net::AddrParseError;
 use std::os::unix::fs::PermissionsExt;
 #[cfg(target_os = "macos")]
 use std::os::unix::fs::symlink;
+#[cfg(all(test, not(feature = "update-server")))]
+use std::rc::Rc;
 #[cfg(feature = "update-server")]
 use std::sync::OnceLock;
 use std::{
@@ -66,6 +68,10 @@ use std::{
     time::{self, Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+#[cfg(all(test, not(feature = "update-server")))]
+use euv_core::DynamicUpdateHub;
+#[cfg(test)]
+use euv_core::{RegistryWasmFetcher, WasmDynamicManager, WasmDynamicScope};
 use {
     clap::{ArgAction, Args, Parser, Subcommand, ValueEnum},
     crate_cli::{UnifiedFmtReport, WorkspaceFormatter},
