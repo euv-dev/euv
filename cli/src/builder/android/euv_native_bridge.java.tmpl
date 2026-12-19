@@ -669,6 +669,8 @@ public final class EuvNativeBridge {
     public static native void nativeAmbientModeChanged(long handle, int ambient);
     public static native void nativeSystemBack(long handle);
     public static native void nativeTextInput(long handle, byte[] utf8Bytes);
+    public static native void nativeImePreedit(long handle, byte[] utf8Bytes, int cursorStartUtf16, int cursorEndUtf16);
+    public static native void nativeDeleteSurroundingUtf16(long handle, int beforeUtf16, int afterUtf16);
     public static native void nativeKeyDown(long handle, int keyTag);
     public static native int nativeCopyFramebufferDirect(long handle, ByteBuffer outRgba, int maxBytes);
     public static native int nativeStepFrameDirect(long handle, float dt, ByteBuffer outRgba, int maxBytes);

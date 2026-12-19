@@ -443,7 +443,9 @@ impl EuvSection {
             Flex::Direction(FlexDirection::Row)
             Flex::Grow(FlexFactor::One)
             Flex::Shrink(FlexFactor::One)
-            Width::Min(Length::Number(0.0))
+            Flex::Basis(Length::Number(0.0))
+            Width::Min(Length::Number(SECTION_HEADING_LEAD_MIN_WIDTH))
+            Width::Max(Length::Percent(100.0))
             Flex::AlignItems(AlignItems::Stretch)
             Space::Gap(Length::Number(SPACE_SM))
         };
@@ -469,7 +471,9 @@ impl EuvSection {
             let live: ThemeTokens = use_live_tokens(base_tokens);
             let card_s: SurfaceColors = live.get_palette().surface(SurfaceRole::Card);
             style! {
-                Width::Size(Length::Percent(100.0))
+                Flex::Shrink(FlexFactor::One)
+                Width::Min(Length::Number(0.0))
+                Width::Max(Length::Percent(100.0))
                 Text::Size(Length::Number(live.get_geometry().get_font_heading()))
                 Text::Weight(FontWeight::SemiBold)
                 Text::Overflow(TextOverflow::Wrap)
@@ -479,7 +483,9 @@ impl EuvSection {
         let subtitle_style = move || -> Style {
             let live: ThemeTokens = use_live_tokens(base_tokens);
             style! {
-                Width::Size(Length::Percent(100.0))
+                Flex::Shrink(FlexFactor::One)
+                Width::Min(Length::Number(0.0))
+                Width::Max(Length::Percent(100.0))
                 Text::Size(Length::Number(13.0))
                 Text::Overflow(TextOverflow::Wrap)
                 Text::Color(live.get_palette().get_muted_foreground())
@@ -488,6 +494,7 @@ impl EuvSection {
         let trailing_style: Style = style! {
             Flex::Direction(FlexDirection::Row)
             Flex::Wrap(FlexWrap::Wrap)
+            Width::Max(Length::Percent(100.0))
             Flex::AlignItems(AlignItems::Center)
             Space::Gap(Length::Number(SPACE_SM))
             Flex::Shrink(FlexFactor::None)

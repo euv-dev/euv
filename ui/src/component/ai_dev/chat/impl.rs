@@ -1705,10 +1705,13 @@ impl EuvChatComposer {
                     placeholder: hint.clone()
                     caret: caret_pos
                     multiline: true
+                    disabled: disabled
+                    focusable: !disabled
                     style: input_st
                     role: A11yRole::TextInput
                     a11y_label: hint
                     a11y_value: initial_val
+                    a11y_disabled: disabled
                     on_change: on_change_cb
                 }
                 row {
@@ -1743,88 +1746,95 @@ impl EuvChatComposer {
             ctx.append_many(attach_row, attach_chips.as_slice());
         }
         attach_input_context_menu(input_node, base_tokens);
-        let handle_key: WeakSceneHandle = ctx.get_scene().downgrade();
         let handle_btn_clear: WeakSceneHandle = ctx.get_scene().downgrade();
-        ctx.on_key(input_node, move |ui_event: &Event| {
-            if disabled {
-                return;
-            }
-            if let EventKind::KeyDown(KeyCode::Enter, mods) = ui_event.get_kind() {
-                if mods.get_shift() {
-                    let mut next_val: String = value_sig.get_untracked();
-                    let next_from_tree: Option<String> = handle_key.with_write(
-                        |tree: &mut SceneTree| {
-                            if let Some(node) = tree.get_node_mut(input_node)
-                                && let NodeKind::Input(inp) = node.get_mut_kind()
-                            {
-                                inp.insert_str("\n");
-                                let updated: String = inp.get_value().clone();
-                                let next_h: f32 = compute_composer_height(updated.as_str());
-                                let _: &mut LayoutStyle = node
-                                    .get_mut_style()
-                                    .get_mut_layout()
-                                    .set_height(Length::Number(next_h));
-                                let dirty_mask: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                                let dirty_all: u16 = dirty_mask | DIRTY_PAINT;
-                                tree.mark_dirty(input_node, dirty_all | DIRTY_TEXT);
-                                return Some(updated);
-                            }
-                            None
-                        },
-                        None,
-                    );
-                    if let Some(updated) = next_from_tree {
-                        next_val = updated;
-                    } else {
-                        next_val.push('\n');
-                    }
-                    let _: bool = value_sig.set_if_changed(next_val);
-                } else {
-                    let cur: String = handle_key.with_read(
+        if !disabled {
+            let handle_key: WeakSceneHandle = ctx.get_scene().downgrade();
+            ctx.on_key(input_node, move |ui_event: &Event| {
+                if let EventKind::KeyDown(KeyCode::Enter, mods) = ui_event.get_kind() {
+                    let is_composing: bool = handle_key.with_read(
                         |tree: &SceneTree| {
-                            tree.get_node(input_node)
-                                .and_then(|node: &SceneNode| match node.get_kind() {
-                                    NodeKind::Input(inp) => Some(inp.get_value().clone()),
-                                    _ => None,
-                                })
-                                .unwrap_or_else(|| value_sig.get_untracked())
+                            tree.get_node(input_node).is_some_and(|node: &SceneNode| {
+                                matches!(node.get_kind(), NodeKind::Input(inp) if !inp.get_preedit().is_empty())
+                            })
                         },
-                        value_sig.get_untracked(),
+                        false,
                     );
-                    let trimmed: &str = cur.trim();
-                    if !trimmed.is_empty() {
-                        if let Some(cb) = &send_cb_key {
-                            cb(trimmed);
-                        }
-                        let _: bool = value_sig.set(String::new());
-                        let empty_h: f32 = compute_composer_height("");
-                        handle_key.with_write(
+                    if is_composing {
+                        return;
+                    }
+                    if mods.get_shift() {
+                        let mut next_val: String = value_sig.get_untracked();
+                        let next_from_tree: Option<String> = handle_key.with_write(
                             |tree: &mut SceneTree| {
-                                if let Some(node) = tree.get_node_mut(input_node) {
+                                if let Some(node) = tree.get_node_mut(input_node)
+                                    && let NodeKind::Input(inp) = node.get_mut_kind()
+                                {
+                                    inp.insert_str("\n");
+                                    let updated: String = inp.get_value().clone();
+                                    let next_h: f32 = compute_composer_height(updated.as_str());
                                     let _: &mut LayoutStyle = node
                                         .get_mut_style()
                                         .get_mut_layout()
-                                        .set_height(Length::Number(empty_h));
-                                    if let NodeKind::Input(inp) = node.get_mut_kind() {
-                                        let _: &mut InputNodeState = inp.set_value(String::new());
-                                        let _: &mut InputNodeState = inp.set_caret(0);
-                                        let _: &mut InputNodeState = inp.set_selection_anchor(None);
-                                        let _: &mut InputNodeState = inp.set_preedit(String::new());
-                                    }
-                                    if let Some(a11y) = node.get_mut_a11y().as_mut() {
-                                        let _: &mut A11yProps = a11y.set_value(String::new());
-                                    }
+                                        .set_height(Length::Number(next_h));
                                     let dirty_mask: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                                     let dirty_all: u16 = dirty_mask | DIRTY_PAINT;
                                     tree.mark_dirty(input_node, dirty_all | DIRTY_TEXT);
+                                    return Some(updated);
                                 }
+                                None
                             },
-                            (),
+                            None,
                         );
+                        if let Some(updated) = next_from_tree {
+                            next_val = updated;
+                        } else {
+                            next_val.push('\n');
+                        }
+                        let _: bool = value_sig.set_if_changed(next_val);
+                    } else {
+                        let cur: String = handle_key.with_read(
+                            |tree: &SceneTree| {
+                                tree.get_node(input_node)
+                                    .and_then(|node: &SceneNode| match node.get_kind() {
+                                        NodeKind::Input(inp) => Some(inp.get_value().clone()),
+                                        _ => None,
+                                    })
+                                    .unwrap_or_else(|| value_sig.get_untracked())
+                            },
+                            value_sig.get_untracked(),
+                        );
+                        let trimmed: &str = cur.trim();
+                        if !trimmed.is_empty() {
+                            if let Some(cb) = &send_cb_key {
+                                cb(trimmed);
+                            }
+                            let _: bool = value_sig.set(String::new());
+                            let empty_h: f32 = compute_composer_height("");
+                            handle_key.with_write(
+                                |tree: &mut SceneTree| {
+                                    if let Some(node) = tree.get_node_mut(input_node) {
+                                        let _: &mut LayoutStyle = node
+                                            .get_mut_style()
+                                            .get_mut_layout()
+                                            .set_height(Length::Number(empty_h));
+                                        if let NodeKind::Input(inp) = node.get_mut_kind() {
+                                            let _: &mut InputNodeState = inp.set_value(String::new());
+                                        }
+                                        if let Some(a11y) = node.get_mut_a11y().as_mut() {
+                                            let _: &mut A11yProps = a11y.set_value(String::new());
+                                        }
+                                        let dirty_mask: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                                        let dirty_all: u16 = dirty_mask | DIRTY_PAINT;
+                                        tree.mark_dirty(input_node, dirty_all | DIRTY_TEXT);
+                                    }
+                                },
+                                (),
+                            );
+                        }
                     }
                 }
-            }
-        });
+            });
+        }
         let handle_val: SceneHandle = ctx.get_scene().clone();
         let handle_btn: SceneHandle = ctx.get_scene().clone();
         let handle_model: SceneHandle = ctx.get_scene().clone();
@@ -1849,13 +1859,7 @@ impl EuvChatComposer {
                                 && (inp.get_value() != &next_val
                                     || (next_val.is_empty() && !inp.get_preedit().is_empty()))
                             {
-                                let len: usize = next_val.len();
                                 let _: &mut InputNodeState = inp.set_value(next_val.clone());
-                                let _: &mut InputNodeState = inp.set_caret(len);
-                                if next_val.is_empty() {
-                                    let _: &mut InputNodeState = inp.set_selection_anchor(None);
-                                    let _: &mut InputNodeState = inp.set_preedit(String::new());
-                                }
                             }
                             if let Some(a11y) = node.get_mut_a11y().as_mut() {
                                 let _: &mut A11yProps = a11y.set_value(next_val);
@@ -1974,12 +1978,6 @@ impl EuvChatComposer {
                                                     {
                                                         let _: &mut InputNodeState =
                                                         inp.set_value(String::new());
-                                                        let _: &mut InputNodeState =
-                                                        inp.set_caret(0);
-                                                        let _: &mut InputNodeState =
-                                                        inp.set_selection_anchor(None);
-                                                        let _: &mut InputNodeState =
-                                                        inp.set_preedit(String::new());
                                                     }
                                                     if let Some(a11y) = node.get_mut_a11y().as_mut()
                                                     {

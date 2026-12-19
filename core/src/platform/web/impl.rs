@@ -497,6 +497,8 @@ impl WebPlatform {
                         cached_image_rgba8_atlas: None,
                         cached_image_rgba8_rev: 0,
                         active_cursor: WEB_CURSOR_DEFAULT,
+                        ime_enabled: false,
+                        ime_rect: Rect::default(),
                     };
                     let uploaded: Option<u64> =
                         web_present_gl2_region(&mut tmp, frame_pixels, DamageRegion::full())?;
@@ -1045,13 +1047,21 @@ impl WindowController for WebPlatform {
                 }
                 Ok(())
             }
+            WindowCommand::SetIme(id, enabled, rect) => {
+                let rec: &mut WebWindowRecord = self
+                    .get_mut_windows()
+                    .get_mut(&id)
+                    .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+                let _: &mut WebWindowRecord = rec.set_ime_enabled(enabled);
+                let _: &mut WebWindowRecord = rec.set_ime_rect(rect);
+                Ok(())
+            }
             WindowCommand::SetPosition(id, _, _)
             | WindowCommand::ToggleMaximize(id)
             | WindowCommand::SetResizable(id, _)
             | WindowCommand::SetDecorations(id, _)
             | WindowCommand::SetAlwaysOnTop(id, _)
             | WindowCommand::SetVisible(id, _)
-            | WindowCommand::SetIme(id, _, _)
             | WindowCommand::SetStatusBarStyle(id, _) => {
                 if !self.get_windows().contains_key(&id) {
                     return Err(PlatformError::WindowNotFound(id.get_value()));
@@ -1178,6 +1188,8 @@ impl PlatformBackend for WebPlatform {
                 cached_image_rgba8_atlas: None,
                 cached_image_rgba8_rev: 0,
                 active_cursor: WEB_CURSOR_DEFAULT,
+                ime_enabled: false,
+                ime_rect: Rect::default(),
             },
         );
         Ok(state)

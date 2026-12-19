@@ -1821,10 +1821,12 @@ impl PlatformBackend for LinuxPlatform {
     ///
     /// - `Option<String>` - Clipboard contents.
     fn read_clipboard(&self) -> Option<String> {
-        let Self {
-            clipboard_cache, ..
-        } = self;
-        clipboard_cache.clone()
+        read_system_clipboard().or_else(|| {
+            let Self {
+                clipboard_cache, ..
+            } = self;
+            clipboard_cache.clone()
+        })
     }
 
     /// Writes `text` to clipboard cache.

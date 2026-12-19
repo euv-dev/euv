@@ -34,6 +34,8 @@ pub(crate) enum WebDocsDeferredEvent {
     },
     /// Deferred committed UTF-8 text input (IME or paste).
     TextInput(String),
+    /// Deferred active IME pre-edit composition string (`""` clears pre-edit).
+    ImePreedit(String),
     /// Deferred browser fullscreen exit reconciliation.
     FullscreenExited,
     /// Deferred browser color-scheme transition.

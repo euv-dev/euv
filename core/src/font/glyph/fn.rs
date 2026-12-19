@@ -94,6 +94,94 @@ pub(crate) fn is_emoji_modifier(ch: char) -> bool {
     (0x1F3FB..=0x1F3FF).contains(&cp)
 }
 
+/// Returns the Unicode 18.0.0 UAX #29 `Grapheme_Cluster_Break` category tag for `ch`.
+///
+/// # Arguments
+///
+/// - `char` - Unicode scalar value to classify.
+///
+/// # Returns
+///
+/// - `u8` - Category constant matching `GRAPHEME_CAT_*`.
+#[inline]
+#[must_use]
+pub(crate) const fn grapheme_category(ch: char) -> u8 {
+    let cp: u32 = ch as u32;
+    if cp < 0x80 {
+        if cp == 0x0A {
+            return GRAPHEME_CAT_LF;
+        }
+        if cp == 0x0D {
+            return GRAPHEME_CAT_CR;
+        }
+        if cp < 0x20 || cp == 0x7F {
+            return GRAPHEME_CAT_CONTROL;
+        }
+        return GRAPHEME_CAT_ANY;
+    }
+    if matches!(cp, 0xAC00..=0xD7A3) {
+        return if (cp - 0xAC00).is_multiple_of(28) {
+            GRAPHEME_CAT_LV
+        } else {
+            GRAPHEME_CAT_LVT
+        };
+    }
+    let mut lo: usize = 0;
+    let mut hi: usize = GRAPHEME_CAT_TABLE.len();
+    while lo < hi {
+        let mid: usize = lo + ((hi - lo) >> 1);
+        let (start, end, cat): (u32, u32, u8) = GRAPHEME_CAT_TABLE[mid];
+        if cp < start {
+            hi = mid;
+        } else if cp > end {
+            lo = mid + 1;
+        } else {
+            return cat;
+        }
+    }
+    GRAPHEME_CAT_ANY
+}
+
+/// Returns `true` when `cp` has Unicode 18.0.0 `Indic_Conjunct_Break=Linker` (used by UAX #29 rule GB9c).
+///
+/// # Arguments
+///
+/// - `u32` - Unicode scalar code point.
+///
+/// # Returns
+///
+/// - `bool` - `true` when `cp` is an Indic conjunct linker.
+#[inline(always)]
+#[must_use]
+const fn is_incb_linker(cp: u32) -> bool {
+    matches!(
+        cp,
+        0x094D
+            | 0x09CD
+            | 0x0ACD
+            | 0x0B4D
+            | 0x0C4D
+            | 0x0D4D
+            | 0x1039
+            | 0x17D2
+            | 0x1A60
+            | 0x1B44
+            | 0x1BAB
+            | 0x1CF5
+            ..=0x1CF6
+                | 0xA9C0
+                | 0xAAF6
+                | 0x10A3F
+                | 0x11133
+                | 0x113D0
+                | 0x1193E
+                | 0x11A3A
+                | 0x11A47
+                | 0x11A99
+                | 0x11F42
+    )
+}
+
 /// Returns `true` when `ch` is a zero-width formatting control, variation selector, tag character, skin-tone modifier, or Unicode combining mark that extends the preceding grapheme cluster without adding horizontal advance.
 ///
 /// # Arguments
@@ -110,58 +198,103 @@ pub(crate) fn is_zero_width_or_combining(ch: char) -> bool {
     if cp < 0x0300 {
         return false;
     }
-    ZERO_WIDTH_CODEPOINTS.contains(&cp)
-        || cp == 0x20E3
-        || (0x1F3FB..=0x1F3FF).contains(&cp)
-        || (0xE0020..=0xE007F).contains(&cp)
-        || (0x0300..=0x036F).contains(&cp)
-        || (0x0483..=0x0489).contains(&cp)
-        || (0x0591..=0x05BD).contains(&cp)
-        || cp == 0x05BF
-        || cp == 0x05C1
-        || cp == 0x05C2
-        || cp == 0x05C4
-        || cp == 0x05C5
-        || cp == 0x05C7
-        || (0x0610..=0x061A).contains(&cp)
-        || (0x064B..=0x065F).contains(&cp)
-        || cp == 0x0670
-        || (0x06D6..=0x06DC).contains(&cp)
-        || (0x06DF..=0x06E4).contains(&cp)
-        || cp == 0x06E7
-        || cp == 0x06E8
-        || (0x06EA..=0x06ED).contains(&cp)
-        || (0x0900..=0x0903).contains(&cp)
-        || (0x093A..=0x094F).contains(&cp)
-        || (0x0951..=0x0957).contains(&cp)
-        || cp == 0x0962
-        || cp == 0x0963
-        || cp == 0x0E31
-        || (0x0E34..=0x0E3A).contains(&cp)
-        || (0x0E47..=0x0E4E).contains(&cp)
-        || (0x1AB0..=0x1AFF).contains(&cp)
-        || (0x1DC0..=0x1DFF).contains(&cp)
-        || (0x20D0..=0x20FF).contains(&cp)
-        || (0x302A..=0x302F).contains(&cp)
-        || cp == 0x3099
-        || cp == 0x309A
-        || (0xFE20..=0xFE2F).contains(&cp)
+    if ZERO_WIDTH_CODEPOINTS.contains(&cp) {
+        return true;
+    }
+    grapheme_category(ch) == GRAPHEME_CAT_EXTEND
 }
 
-/// Returns `true` when `ch` extends a preceding grapheme cluster (combining mark, variation selector, keycap enclosing mark, emoji skin-tone modifier, or tag sequence byte).
+/// Evaluates UAX #29 extended grapheme cluster break rules GB3 through GB999 at `end_byte` between `prev_cat` and `next_cat`.
 ///
 /// # Arguments
 ///
-/// - `char` - Candidate trailing scalar value.
+/// - `&str` - Full UTF-8 source text.
+/// - `usize` - UTF-8 byte boundary separating the preceding scalar and the candidate next scalar.
+/// - `u8` - `GRAPHEME_CAT_*` category of the scalar immediately before `end_byte`.
+/// - `u8` - `GRAPHEME_CAT_*` category of the scalar immediately after `end_byte`.
 ///
 /// # Returns
 ///
-/// - `bool` - `true` when `ch` attaches to the preceding base scalar without breaking the cluster.
-#[inline(always)]
+/// - `bool` - `true` when a grapheme cluster boundary occurs at `end_byte`.
 #[must_use]
-fn is_grapheme_extend_char(ch: char) -> bool {
-    let cp: u32 = ch as u32;
-    cp != 0x200B && cp != 0x200C && cp != 0x200D && is_zero_width_or_combining(ch)
+fn should_break_grapheme_at(text: &str, end_byte: usize, prev_cat: u8, next_cat: u8) -> bool {
+    if prev_cat == GRAPHEME_CAT_CR && next_cat == GRAPHEME_CAT_LF {
+        return false;
+    }
+    let prev_ctrl: bool = prev_cat == GRAPHEME_CAT_CONTROL
+        || prev_cat == GRAPHEME_CAT_CR
+        || prev_cat == GRAPHEME_CAT_LF;
+    let next_ctrl: bool = next_cat == GRAPHEME_CAT_CONTROL
+        || next_cat == GRAPHEME_CAT_CR
+        || next_cat == GRAPHEME_CAT_LF;
+    if prev_ctrl || next_ctrl {
+        return true;
+    }
+    let next_hangul_after_l: bool = next_cat == GRAPHEME_CAT_L
+        || next_cat == GRAPHEME_CAT_V
+        || next_cat == GRAPHEME_CAT_LV
+        || next_cat == GRAPHEME_CAT_LVT;
+    if prev_cat == GRAPHEME_CAT_L && next_hangul_after_l {
+        return false;
+    }
+    if (prev_cat == GRAPHEME_CAT_LV || prev_cat == GRAPHEME_CAT_V)
+        && (next_cat == GRAPHEME_CAT_V || next_cat == GRAPHEME_CAT_T)
+    {
+        return false;
+    }
+    if (prev_cat == GRAPHEME_CAT_LVT || prev_cat == GRAPHEME_CAT_T) && next_cat == GRAPHEME_CAT_T {
+        return false;
+    }
+    if next_cat == GRAPHEME_CAT_EXTEND
+        || next_cat == GRAPHEME_CAT_ZWJ
+        || next_cat == GRAPHEME_CAT_SPACING_MARK
+    {
+        return false;
+    }
+    if prev_cat == GRAPHEME_CAT_PREPEND {
+        return false;
+    }
+    if next_cat == GRAPHEME_CAT_INCB_CONSONANT {
+        for prev_ch in text[..end_byte].chars().rev() {
+            let prev_cp: u32 = prev_ch as u32;
+            let cat: u8 = grapheme_category(prev_ch);
+            if matches!(cat, GRAPHEME_CAT_EXTEND | GRAPHEME_CAT_ZWJ)
+                && prev_cp != 0x200C
+                && !is_incb_linker(prev_cp)
+            {
+                continue;
+            }
+            return !is_incb_linker(prev_cp);
+        }
+        return true;
+    }
+    if prev_cat == GRAPHEME_CAT_ZWJ && next_cat == GRAPHEME_CAT_EXTENDED_PICTOGRAPHIC {
+        let mut skipped_zwj: bool = false;
+        for prev_ch in text[..end_byte].chars().rev() {
+            if !skipped_zwj {
+                skipped_zwj = true;
+                continue;
+            }
+            let cat: u8 = grapheme_category(prev_ch);
+            if cat == GRAPHEME_CAT_EXTEND {
+                continue;
+            }
+            return cat != GRAPHEME_CAT_EXTENDED_PICTOGRAPHIC;
+        }
+        return true;
+    }
+    if prev_cat == GRAPHEME_CAT_REGIONAL_INDICATOR && next_cat == GRAPHEME_CAT_REGIONAL_INDICATOR {
+        let mut ri_count: usize = 0;
+        for prev_ch in text[..end_byte].chars().rev() {
+            if grapheme_category(prev_ch) == GRAPHEME_CAT_REGIONAL_INDICATOR {
+                ri_count = ri_count.saturating_add(1);
+            } else {
+                break;
+            }
+        }
+        return (ri_count & 1) == 0;
+    }
+    true
 }
 
 /// Returns `true` when `cluster` should render with color emoji presentation rather than monochrome text presentation.
@@ -178,12 +311,15 @@ pub(crate) fn is_emoji_presentation_cluster(cluster: &str) -> bool {
     if cluster.is_empty() || cluster.is_ascii() {
         return false;
     }
-    let mut has_emoji: bool = false;
+    let mut has_default_emoji: bool = false;
+    let mut has_ext_pic: bool = false;
+    let mut has_keycap_base: bool = false;
     let mut has_vs15: bool = false;
     let mut has_vs16: bool = false;
     let mut has_zwj: bool = false;
     let mut has_keycap: bool = false;
     let mut has_skin_mod: bool = false;
+    let mut has_tag_end: bool = false;
     let mut ri_count: usize = 0;
     for ch in cluster.chars() {
         let cp: u32 = ch as u32;
@@ -195,22 +331,43 @@ pub(crate) fn is_emoji_presentation_cluster(cluster: &str) -> bool {
             has_zwj = true;
         } else if cp == 0x20E3 {
             has_keycap = true;
+        } else if cp == 0xE007F {
+            has_tag_end = true;
         } else if is_emoji_modifier(ch) {
             has_skin_mod = true;
+            has_default_emoji = true;
         } else if is_regional_indicator(ch) {
             ri_count += 1;
-        } else if is_emoji_unicode(ch) {
-            has_emoji = true;
+        } else if matches!(ch, '0'..='9' | '#' | '*') {
+            has_keycap_base = true;
+        } else {
+            if is_emoji_unicode(ch) {
+                has_ext_pic = true;
+            }
+            if is_default_color_emoji_scalar(ch) {
+                has_default_emoji = true;
+            }
         }
     }
-    if has_vs15 && !has_vs16 && !has_zwj && !has_skin_mod && !has_keycap && ri_count < 2 {
+    let has_emoji_zwj: bool = has_zwj && has_ext_pic;
+    let is_keycap_seq: bool = has_keycap && has_keycap_base;
+    let is_flag_seq: bool = ri_count >= 2 || (has_default_emoji && has_tag_end);
+    let is_vs16_emoji: bool = has_vs16 && (has_ext_pic || has_keycap_base);
+    if has_vs15
+        && !is_vs16_emoji
+        && !has_emoji_zwj
+        && !has_skin_mod
+        && !is_keycap_seq
+        && !is_flag_seq
+    {
         return false;
     }
-    let has_join_or_vs: bool = has_vs16 || has_zwj;
-    let has_key_or_skin: bool = has_keycap || has_skin_mod;
-    let has_flag_or_base: bool = has_emoji || ri_count >= 2;
-    let has_ext: bool = has_join_or_vs || has_key_or_skin;
-    has_flag_or_base || has_ext
+    has_default_emoji
+        || is_vs16_emoji
+        || has_emoji_zwj
+        || has_skin_mod
+        || is_keycap_seq
+        || is_flag_seq
 }
 
 /// Advances `byte_pos` to the exact UTF-8 byte boundary immediately following the extended grapheme cluster starting at `byte_pos`.
@@ -238,6 +395,9 @@ pub(crate) fn next_grapheme_boundary(text: &str, byte_pos: usize) -> usize {
         if first_byte == b'\r' && start + 1 < bytes.len() && bytes[start + 1] == b'\n' {
             return start + 2;
         }
+        if first_byte < 0x20 || first_byte == 0x7F {
+            return start + 1;
+        }
         let next_pos: usize = start + 1;
         if next_pos >= bytes.len() || bytes[next_pos] < 0x80 {
             return next_pos;
@@ -247,32 +407,14 @@ pub(crate) fn next_grapheme_boundary(text: &str, byte_pos: usize) -> usize {
         return text.len();
     };
     let mut end: usize = start + first_ch.len_utf8();
-    if is_regional_indicator(first_ch) {
-        if let Some((_, second_ch)) = text[end..].char_indices().next()
-            && is_regional_indicator(second_ch)
-        {
-            end += second_ch.len_utf8();
-        }
-        return end;
-    }
+    let mut prev_cat: u8 = grapheme_category(first_ch);
     while let Some((_, next_ch)) = text[end..].char_indices().next() {
-        if is_grapheme_extend_char(next_ch) {
-            end += next_ch.len_utf8();
-            continue;
-        }
-        if next_ch == '\u{200D}' {
-            let after_zwj: usize = end + next_ch.len_utf8();
-            if let Some((_, joined_ch)) = text[after_zwj..].char_indices().next()
-                && !joined_ch.is_control()
-                && !joined_ch.is_whitespace()
-            {
-                end = after_zwj + joined_ch.len_utf8();
-                continue;
-            }
-            end = after_zwj;
+        let next_cat: u8 = grapheme_category(next_ch);
+        if should_break_grapheme_at(text, end, prev_cat, next_cat) {
             break;
         }
-        break;
+        end += next_ch.len_utf8();
+        prev_cat = next_cat;
     }
     end
 }
@@ -301,6 +443,8 @@ pub(crate) fn prev_grapheme_boundary(text: &str, byte_pos: usize) -> usize {
         .map(|nl_idx: usize| {
             if nl_idx + 1 < target {
                 nl_idx + 1
+            } else if nl_idx > 0 && text.as_bytes()[nl_idx - 1] == b'\r' {
+                nl_idx - 1
             } else {
                 nl_idx
             }
@@ -356,6 +500,29 @@ pub(crate) fn snap_grapheme_boundary(text: &str, byte_pos: usize) -> usize {
     cursor
 }
 
+/// Converts a UTF-16 code-unit offset inside `text` into a valid UTF-8 byte boundary (snapping back when landing inside a surrogate pair).
+///
+/// # Arguments
+///
+/// - `&str` - Source UTF-8 text string.
+/// - `usize` - Zero-based UTF-16 code-unit offset.
+///
+/// # Returns
+///
+/// - `usize` - Corresponding UTF-8 byte offset in `0..=text.len()`.
+#[must_use]
+pub(crate) fn utf16_offset_to_utf8_byte(text: &str, utf16_units: usize) -> usize {
+    let mut units: usize = 0;
+    for (byte_idx, ch) in text.char_indices() {
+        let next_units: usize = units.saturating_add(ch.len_utf16());
+        if units >= utf16_units || next_units > utf16_units {
+            return byte_idx;
+        }
+        units = next_units;
+    }
+    text.len()
+}
+
 /// Computes deterministic logical advance width for one extended grapheme cluster under `style`.
 ///
 /// # Arguments
@@ -400,7 +567,7 @@ pub(crate) fn measure_grapheme_advance(cluster: &str, style: TextStyle) -> f32 {
 #[must_use]
 pub(crate) fn measure_char_advance(ch: char, style: TextStyle) -> f32 {
     let code: u32 = ch as u32;
-    if is_zero_width_or_combining(ch) {
+    if is_zero_width_or_combining(ch) && !is_emoji_modifier(ch) {
         return 0.0;
     }
     let is_mono: bool = style.get_family() == FontFamily::Monospace;
@@ -414,7 +581,7 @@ pub(crate) fn measure_char_advance(ch: char, style: TextStyle) -> f32 {
         return style.get_font_size() * ratio * bold_factor + style.get_letter_spacing();
     }
     if is_wide_unicode(ch) {
-        let wide_ratio: f32 = if is_emoji_unicode(ch) {
+        let wide_ratio: f32 = if is_default_color_emoji_scalar(ch) {
             WIDE_EMOJI_ADVANCE_RATIO
         } else {
             WIDE_CJK_ADVANCE_RATIO
@@ -739,7 +906,7 @@ pub(crate) fn rasterize_glyph(key: GlyphKey) -> RasterizedGlyph {
         return evaluate_glyph_sdf(&field, key.physical_size_px());
     }
     let code: u32 = key.get_codepoint() as u32;
-    if is_zero_width_or_combining(key.get_codepoint()) {
+    if is_zero_width_or_combining(key.get_codepoint()) && !is_emoji_modifier(key.get_codepoint()) {
         return RasterizedGlyph::new(0, 0, 0, Vec::new());
     }
     if code > ASCII_LAST_PRINTABLE {

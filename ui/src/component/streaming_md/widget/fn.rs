@@ -420,20 +420,25 @@ pub(crate) fn mount_streaming_heading(
                 });
             }
             StreamingMdInline::Italic(val) | StreamingMdInline::BoldItalic(val) => {
-                let mut st: Style = style! {
-                    Flex::Shrink(FlexFactor::None)
-                    Text::Size(Length::Number(font_size))
-                    Text::Weight(FontWeight::Bold)
-                    Text::Color(bg_surface.get_fg())
-                };
-                let _: &mut TextStyle = st.get_mut_text().set_italic(true);
-                let s: String = val.clone();
-                span_nodes.push(view! {
-                    text {
-                        style: st
-                        { s }
-                    }
-                });
+                for piece in split_inline_wrap_pieces(val.as_str()).into_iter() {
+                    let mut st: Style = style! {
+                        Flex::Shrink(FlexFactor::None)
+                        Width::Max(Length::Percent(100.0))
+                        Text::Size(Length::Number(font_size))
+                        Text::Weight(FontWeight::Bold)
+                        Text::Color(bg_surface.get_fg())
+                    };
+                    let _: &mut TextStyle = st
+                        .get_mut_text()
+                        .set_italic(true)
+                        .set_overflow(inline_word_overflow(piece.as_str()));
+                    span_nodes.push(view! {
+                        text {
+                            style: st
+                            { piece }
+                        }
+                    });
+                }
             }
             StreamingMdInline::Text(val)
             | StreamingMdInline::Bold(val)
@@ -443,34 +448,44 @@ pub(crate) fn mount_streaming_heading(
             | StreamingMdInline::Sup(val)
             | StreamingMdInline::Sub(val)
             | StreamingMdInline::InlineMath(val) => {
-                let st: Style = style! {
-                    Flex::Shrink(FlexFactor::None)
-                    Text::Size(Length::Number(font_size))
-                    Text::Weight(FontWeight::Bold)
-                    Text::Color(bg_surface.get_fg())
-                };
-                let s: String = val.clone();
-                span_nodes.push(view! {
-                    text {
-                        style: st
-                        { s }
-                    }
-                });
+                for piece in split_inline_wrap_pieces(val.as_str()).into_iter() {
+                    let mut st: Style = style! {
+                        Flex::Shrink(FlexFactor::None)
+                        Width::Max(Length::Percent(100.0))
+                        Text::Size(Length::Number(font_size))
+                        Text::Weight(FontWeight::Bold)
+                        Text::Color(bg_surface.get_fg())
+                    };
+                    let _: &mut TextStyle = st
+                        .get_mut_text()
+                        .set_overflow(inline_word_overflow(piece.as_str()));
+                    span_nodes.push(view! {
+                        text {
+                            style: st
+                            { piece }
+                        }
+                    });
+                }
             }
             StreamingMdInline::Link { label, .. } => {
-                let st: Style = style! {
-                    Flex::Shrink(FlexFactor::None)
-                    Text::Size(Length::Number(font_size))
-                    Text::Weight(FontWeight::Bold)
-                    Text::Color(palette.get_primary())
-                };
-                let s: String = label.clone();
-                span_nodes.push(view! {
-                    text {
-                        style: st
-                        { s }
-                    }
-                });
+                for piece in split_inline_wrap_pieces(label.as_str()).into_iter() {
+                    let mut st: Style = style! {
+                        Flex::Shrink(FlexFactor::None)
+                        Width::Max(Length::Percent(100.0))
+                        Text::Size(Length::Number(font_size))
+                        Text::Weight(FontWeight::Bold)
+                        Text::Color(palette.get_primary())
+                    };
+                    let _: &mut TextStyle = st
+                        .get_mut_text()
+                        .set_overflow(inline_word_overflow(piece.as_str()));
+                    span_nodes.push(view! {
+                        text {
+                            style: st
+                            { piece }
+                        }
+                    });
+                }
             }
             StreamingMdInline::Citation(idx) => {
                 let st: Style = style! {

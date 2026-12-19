@@ -107,27 +107,15 @@ pub(crate) const SETTINGS_UPD_WASM_KEY: &str = "Dynamic WASM";
 pub(crate) const SETTINGS_UPD_NOT_CHECKED: &str = "Not checked";
 /// Fallback label shown when no release WASM patch is mounted.
 pub(crate) const SETTINGS_UPD_BUILTIN: &str = "Built-in";
-/// Phase badge text while idle.
-pub(crate) const SETTINGS_UPD_PHASE_IDLE: &str = "Idle";
-/// Phase badge text while querying GitHub Releases.
+/// Button label text while querying GitHub Releases.
 pub(crate) const SETTINGS_UPD_PHASE_CHECKING: &str = "Checking...";
-/// Phase badge text when already running the latest release.
+/// Button label text when already running the latest release.
 pub(crate) const SETTINGS_UPD_PHASE_UP_TO_DATE: &str = "Up to date";
-/// Phase badge text when a newer release is available.
-pub(crate) const SETTINGS_UPD_PHASE_AVAILABLE: &str = "Update available";
-/// Phase badge text while streaming a release asset.
+/// Button label prefix while streaming a release asset.
 pub(crate) const SETTINGS_UPD_PHASE_DOWNLOADING: &str = "Downloading";
-/// Phase badge text while verifying SHA-256 integrity.
+/// Button label text while verifying SHA-256 integrity.
 pub(crate) const SETTINGS_UPD_PHASE_VERIFYING: &str = "Verifying";
-/// Phase badge text when an installer is ready to launch.
-pub(crate) const SETTINGS_UPD_PHASE_READY: &str = "Ready to install";
-/// Phase badge text after hot-applying a dynamic WASM patch.
-pub(crate) const SETTINGS_UPD_PHASE_APPLIED: &str = "WASM updated";
-/// Phase badge text while the OS installer runs.
-pub(crate) const SETTINGS_UPD_PHASE_INSTALLING: &str = "Installing";
-/// Phase badge text after a check or transfer error.
-pub(crate) const SETTINGS_UPD_PHASE_FAILED: &str = "Failed";
-/// Badge label displayed when `SHA256SUMS.txt` verification passed.
+/// Inline verification text displayed when `SHA256SUMS.txt` verification passed.
 pub(crate) const SETTINGS_UPD_SHA256_OK: &str = "SHA-256 Verified";
 /// Primary button label checking GitHub Releases.
 pub(crate) const SETTINGS_UPD_BTN_CHECK: &str = "Check for Updates";

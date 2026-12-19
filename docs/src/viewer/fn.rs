@@ -7237,6 +7237,7 @@ fn mount_docs_scheme_dropdown_portal(
 /// - `ThemeTokens` - Fallback base theme tokens.
 /// - `Signal<bool>` - Reactive pointer hover state signal.
 /// - `Signal<bool>` - Reactive pointer press state signal.
+/// - `bool` - Whether hover mutates the resting button background fill.
 ///
 /// # Returns
 ///
@@ -7245,11 +7246,12 @@ fn resolve_docs_topbar_icon_btn_style(
     tokens: ThemeTokens,
     hov_sig: Signal<bool>,
     press_sig: Signal<bool>,
+    allow_hover_bg: bool,
 ) -> Style {
     let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
     let live_p: ThemePalette = live_tok.get_palette();
     let live_g: ThemeGeometry = live_tok.get_geometry();
-    let is_hov: bool = hov_sig.get();
+    let is_hov: bool = allow_hover_bg && hov_sig.get();
     let is_press: bool = press_sig.get();
     let surface: SurfaceColors =
         live_p.interaction_colors(InteractionRole::OutlineSurface, false, is_hov, is_press);
@@ -7668,17 +7670,17 @@ pub(crate) fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
     let mode_mob_press: Signal<bool> = Signal::new(false);
     let vp_for_mobile_actions: Signal<Size> = rctx.get_viewport_size();
     let locale_btn_style_desk = move || -> Style {
-        resolve_docs_topbar_icon_btn_style(tokens, locale_desk_hov, locale_desk_press)
+        resolve_docs_topbar_icon_btn_style(tokens, locale_desk_hov, locale_desk_press, false)
     };
     let scheme_btn_style_desk = move || -> Style {
-        resolve_docs_topbar_icon_btn_style(tokens, scheme_desk_hov, scheme_desk_press)
+        resolve_docs_topbar_icon_btn_style(tokens, scheme_desk_hov, scheme_desk_press, false)
     };
     let mode_btn_style_desk = move || -> Style {
-        resolve_docs_topbar_icon_btn_style(tokens, mode_desk_hov, mode_desk_press)
+        resolve_docs_topbar_icon_btn_style(tokens, mode_desk_hov, mode_desk_press, false)
     };
     let search_btn_style_mob = move || -> Style {
         let mut style: Style =
-            resolve_docs_topbar_icon_btn_style(tokens, search_mob_hov, search_mob_press);
+            resolve_docs_topbar_icon_btn_style(tokens, search_mob_hov, search_mob_press, true);
         let width: f32 = vp_for_mobile_actions.get().get_width();
         let visible: bool = width.is_finite() && width > 0.0;
         let compact: bool = width.is_finite() && width >= DOCS_COMPACT_SEARCH_BREAKPOINT;
@@ -7713,7 +7715,7 @@ pub(crate) fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
     };
     let locale_btn_style_mob = move || -> Style {
         let mut style: Style =
-            resolve_docs_topbar_icon_btn_style(tokens, locale_mob_hov, locale_mob_press);
+            resolve_docs_topbar_icon_btn_style(tokens, locale_mob_hov, locale_mob_press, true);
         let visible: bool =
             vp_for_mobile_actions.get().get_width() >= DOCS_MOBILE_ACTION_FULL_WIDTH;
         style.get_mut_layout().set_display(if visible {
@@ -7725,7 +7727,7 @@ pub(crate) fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
     };
     let scheme_btn_style_mob = move || -> Style {
         let mut style: Style =
-            resolve_docs_topbar_icon_btn_style(tokens, scheme_mob_hov, scheme_mob_press);
+            resolve_docs_topbar_icon_btn_style(tokens, scheme_mob_hov, scheme_mob_press, true);
         let visible: bool =
             vp_for_mobile_actions.get().get_width() >= DOCS_MOBILE_ACTION_FULL_WIDTH;
         style.get_mut_layout().set_display(if visible {
@@ -7737,7 +7739,7 @@ pub(crate) fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
     };
     let mode_btn_style_mob = move || -> Style {
         let mut style: Style =
-            resolve_docs_topbar_icon_btn_style(tokens, mode_mob_hov, mode_mob_press);
+            resolve_docs_topbar_icon_btn_style(tokens, mode_mob_hov, mode_mob_press, true);
         let visible: bool =
             vp_for_mobile_actions.get().get_width() >= DOCS_MOBILE_ACTION_COMPACT_WIDTH;
         style.get_mut_layout().set_display(if visible {
@@ -7784,7 +7786,7 @@ pub(crate) fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
         let surface: SurfaceColors = live_palette.interaction_colors(
             InteractionRole::OutlineSurface,
             is_active,
-            dir_desk_hov.get(),
+            false,
             dir_desk_press.get(),
         );
         style! {
@@ -7821,7 +7823,6 @@ pub(crate) fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
         let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let live_p: ThemePalette = live_tok.get_palette();
         let live_g: ThemeGeometry = live_tok.get_geometry();
-        let is_hov: bool = search_pill_hov.get();
         let is_press: bool = search_pill_press.get();
         let pill_min_w: f32 = if vp_for_search_pill.get().get_width() < 1024.0 {
             108.0
@@ -7829,7 +7830,7 @@ pub(crate) fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
             144.0
         };
         let surface: SurfaceColors =
-            live_p.interaction_colors(InteractionRole::OutlineSurface, false, is_hov, is_press);
+            live_p.interaction_colors(InteractionRole::OutlineSurface, false, false, is_press);
         style! {
             Flex::Direction(FlexDirection::Row)
             Width::Min(Length::Number(pill_min_w))
@@ -9541,6 +9542,7 @@ fn boot_wasm_docs_site(site: DocSite) -> u64 {
         },
         (),
     );
+    SystemCapabilities::register_native_action_bridge(web_docs_native_action_bridge);
     let first_hash: u64 = app
         .step_frame()
         .map(|stats: FrameStats| stats.get_frame_hash())
@@ -9585,6 +9587,41 @@ pub(crate) fn wasm_docs_render_route(route: &str) -> u64 {
         web_docs_sync_history_and_step(app, state, route, &raw_pathname)
     })
     .unwrap_or(0)
+}
+
+/// Forwards `NATIVE_ACTION_IME` updates from `euv` to the browser docs bundle IME proxy and caches the latest caret rectangle CSV.
+///
+/// # Arguments
+///
+/// - `&str` - Action category identifier.
+/// - `&str` - Action subcommand (`"show"` or `"hide"`).
+/// - `&str` - Logical `"x,y,w,h"` caret rectangle CSV when showing.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the native action was handled by the docs IME bridge.
+#[cfg(target_arch = "wasm32")]
+fn web_docs_native_action_bridge(kind: &str, arg1: &str, arg2: &str) -> bool {
+    if kind != NATIVE_ACTION_IME || (arg1 != WEB_IME_ACTION_SHOW && arg1 != WEB_IME_ACTION_HIDE) {
+        return false;
+    }
+    let next_rect: String = if arg1 == WEB_IME_ACTION_SHOW {
+        arg2.to_string()
+    } else {
+        String::new()
+    };
+    WEB_DOCS_IME_RECT.with(|slot: &RefCell<String>| {
+        if let Ok(mut guard) = slot.try_borrow_mut() {
+            *guard = next_rect;
+        }
+    });
+    if let Some(win) = window()
+        && let Ok(cb_val) = Reflect::get(&win, &JsValue::from_str(WEB_PROP_DOCS_IME))
+        && let Ok(cb_fn) = cb_val.dyn_into::<Function>()
+    {
+        drop(cb_fn.call2(&win, &JsValue::from_str(arg1), &JsValue::from_str(arg2)));
+    }
+    true
 }
 
 /// Marks the WebAssembly documentation viewer dirty and wakes the demand-driven browser `requestAnimationFrame` driver when parked.
@@ -9735,6 +9772,9 @@ fn web_docs_flush_pending_inputs(app: &mut App, state: &DocsViewerState) -> bool
                 }
                 WebDocsDeferredEvent::TextInput(text) => {
                     app.dispatch_window_event(WindowEvent::TextInput(wid, text));
+                }
+                WebDocsDeferredEvent::ImePreedit(text) => {
+                    app.dispatch_window_event(WindowEvent::Ime(wid, ImeEvent::Preedit(text, None)));
                 }
                 WebDocsDeferredEvent::FullscreenExited => {
                     if app.is_immersive_fullscreen()
@@ -10224,6 +10264,44 @@ pub(crate) fn wasm_docs_text_input(text: &str) -> u64 {
         },
         || WebDocsDeferredEvent::TextInput(text.to_string()),
     )
+}
+
+/// Dispatches active IME pre-edit composition text into the running WebAssembly documentation viewer.
+///
+/// # Arguments
+///
+/// - `&str` - Current pre-edit UTF-8 composition string (`""` clears pre-edit).
+///
+/// # Returns
+///
+/// - `u64` - Latest rendered frame hash.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn wasm_docs_ime_preedit(text: &str) -> u64 {
+    web_docs_dispatch_or_defer(
+        |app: &mut App, _: &DocsViewerState| {
+            let wid: WindowId = app.get_window_state().get_id();
+            app.dispatch_window_event(WindowEvent::Ime(
+                wid,
+                ImeEvent::Preedit(text.to_string(), None),
+            ));
+        },
+        || WebDocsDeferredEvent::ImePreedit(text.to_string()),
+    )
+}
+
+/// Returns the latest cached `"x,y,w,h"` logical IME caret rectangle CSV reported by `euv`.
+///
+/// # Returns
+///
+/// - `String` - Latest logical caret rectangle CSV, or `""` when unset.
+#[cfg(target_arch = "wasm32")]
+#[must_use]
+pub(crate) fn wasm_docs_ime_rect() -> String {
+    WEB_DOCS_IME_RECT.with(|slot: &RefCell<String>| {
+        slot.try_borrow()
+            .map(|guard: Ref<'_, String>| guard.clone())
+            .unwrap_or_default()
+    })
 }
 
 /// Returns `true` when the running WebAssembly documentation viewer currently has a focused `NodeKind::Input` text field.

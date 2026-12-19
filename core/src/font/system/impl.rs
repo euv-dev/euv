@@ -345,6 +345,7 @@ impl CoreTextFontCacheEntry {
             style_sig: 0,
             referenced: false,
             font: null_mut(),
+            color_font: null_mut(),
             ascent: 0.0,
             descent: 0.0,
             fallback_fonts: [null_mut(); CORETEXT_FALLBACK_SLOTS],

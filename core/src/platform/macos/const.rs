@@ -641,6 +641,45 @@ pub(crate) const OBJC_SEL_WINDOW_SHOULD_CLOSE: &str = "windowShouldClose:\0";
 /// Objective-C selector for `windowWillClose:` on `NSWindowDelegate`.
 pub(crate) const OBJC_SEL_WINDOW_WILL_CLOSE: &str = "windowWillClose:\0";
 
+/// Objective-C selector for `windowDidMove:` on `NSWindowDelegate`.
+pub(crate) const OBJC_SEL_WINDOW_DID_MOVE: &str = "windowDidMove:\0";
+
+/// Objective-C selector for `windowWillEnterFullScreen:` on `NSWindowDelegate`.
+pub(crate) const OBJC_SEL_WINDOW_WILL_ENTER_FULLSCREEN: &str = "windowWillEnterFullScreen:\0";
+
+/// Objective-C selector for `windowDidEnterFullScreen:` on `NSWindowDelegate`.
+pub(crate) const OBJC_SEL_WINDOW_DID_ENTER_FULLSCREEN: &str = "windowDidEnterFullScreen:\0";
+
+/// Objective-C selector for `windowWillExitFullScreen:` on `NSWindowDelegate`.
+pub(crate) const OBJC_SEL_WINDOW_WILL_EXIT_FULLSCREEN: &str = "windowWillExitFullScreen:\0";
+
+/// Objective-C selector for `windowDidExitFullScreen:` on `NSWindowDelegate`.
+pub(crate) const OBJC_SEL_WINDOW_DID_EXIT_FULLSCREEN: &str = "windowDidExitFullScreen:\0";
+
+/// Objective-C selector for `CGColor` on `NSColor`.
+pub(crate) const OBJC_SEL_CG_COLOR: &str = "CGColor\0";
+
+/// Objective-C selector for `setOpaque:` on `NSWindow` and `CALayer`.
+pub(crate) const OBJC_SEL_SET_OPAQUE: &str = "setOpaque:\0";
+
+/// Objective-C selector for `invalidateCharacterCoordinates` on `NSTextInputContext`.
+pub(crate) const OBJC_SEL_INVALIDATE_CHAR_COORDS: &str = "invalidateCharacterCoordinates\0";
+
+/// Objective-C selector for `convertRect:toView:` on `NSView`.
+pub(crate) const OBJC_SEL_CONVERT_RECT_TO_VIEW: &str = "convertRect:toView:\0";
+
+/// Objective-C selector for `convertRectToScreen:` on `NSWindow`.
+pub(crate) const OBJC_SEL_CONVERT_RECT_TO_SCREEN: &str = "convertRectToScreen:\0";
+
+/// Objective-C class name for `NSAttributedString`.
+pub(crate) const OBJC_CLS_NS_ATTRIBUTED_STRING: &str = "NSAttributedString\0";
+
+/// Objective-C selector for `initWithString:` on `NSAttributedString`.
+pub(crate) const OBJC_SEL_INIT_WITH_STRING: &str = "initWithString:\0";
+
+/// Objective-C selector for `autorelease` on `NSObject`.
+pub(crate) const OBJC_SEL_AUTORELEASE: &str = "autorelease\0";
+
 /// Objective-C selector for creating synthetic application-defined wake events on `NSEvent`.
 pub(crate) const OBJC_SEL_OTHER_EVENT: &str = "otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:\0";
 

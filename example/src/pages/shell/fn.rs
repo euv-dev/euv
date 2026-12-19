@@ -1397,6 +1397,7 @@ pub(crate) fn mount_topbar_scheme_dropdown_portal(
 /// - `ThemeTokens` - Fallback base theme tokens.
 /// - `Signal<bool>` - Reactive pointer hover state signal.
 /// - `Signal<bool>` - Reactive pointer press state signal.
+/// - `bool` - Whether hover mutates the resting button background fill.
 ///
 /// # Returns
 ///
@@ -1405,11 +1406,12 @@ fn resolve_topbar_icon_btn_style(
     tokens: ThemeTokens,
     hov_sig: Signal<bool>,
     press_sig: Signal<bool>,
+    allow_hover_bg: bool,
 ) -> Style {
     let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
     let live_p: ThemePalette = live_tok.get_palette();
     let live_g: ThemeGeometry = live_tok.get_geometry();
-    let is_hov: bool = hov_sig.get();
+    let is_hov: bool = allow_hover_bg && hov_sig.get();
     let is_press: bool = press_sig.get();
     let surface: SurfaceColors =
         live_p.interaction_colors(InteractionRole::OutlineSurface, false, is_hov, is_press);
@@ -1461,20 +1463,25 @@ pub(crate) fn mount_topbar_actions(
     let mode_press: Signal<bool> = Signal::new(false);
     let settings_hov: Signal<bool> = Signal::new(false);
     let settings_press: Signal<bool> = Signal::new(false);
+    let allow_hover_bg: bool = !include_settings;
     let search_btn_style = move || -> Style {
-        let style_val: Style = resolve_topbar_icon_btn_style(tokens, search_hov, search_press);
+        let style_val: Style =
+            resolve_topbar_icon_btn_style(tokens, search_hov, search_press, allow_hover_bg);
         style_val
     };
     let palette_btn_style = move || -> Style {
-        let style_val: Style = resolve_topbar_icon_btn_style(tokens, palette_hov, palette_press);
+        let style_val: Style =
+            resolve_topbar_icon_btn_style(tokens, palette_hov, palette_press, allow_hover_bg);
         style_val
     };
     let mode_btn_style = move || -> Style {
-        let style_val: Style = resolve_topbar_icon_btn_style(tokens, mode_hov, mode_press);
+        let style_val: Style =
+            resolve_topbar_icon_btn_style(tokens, mode_hov, mode_press, allow_hover_bg);
         style_val
     };
     let settings_btn_style = move || -> Style {
-        let style_val: Style = resolve_topbar_icon_btn_style(tokens, settings_hov, settings_press);
+        let style_val: Style =
+            resolve_topbar_icon_btn_style(tokens, settings_hov, settings_press, allow_hover_bg);
         style_val
     };
     let on_search_enter = move |_: &Event| {

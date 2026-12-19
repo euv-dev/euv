@@ -4497,7 +4497,7 @@ impl SoftwareRenderer {
     ///
     /// - `(&str, f32)` - Tuple `(line_str, line_off_y)` of single line slice and physical vertical offset.
     /// - `(f32, f32, f32, f32, f32)` - Tuple `(line_h_phys, box_w_phys, letter_sp, space_step, tab_step)`.
-    /// - `(TextAlign, usize, (u16, bool, bool, bool))` - Tuple `(align, ascii_table_idx, key_meta)`.
+    /// - `(TextStyle, usize, (u16, bool, bool, bool))` - Tuple `(style, ascii_table_idx, key_meta)`.
     /// - `(&mut GlyphAtlas, &NativeSystemFont)` - Mutable glyph atlas and system font provider.
     /// - `&mut Vec<(u32, f32, i16, u16, u16)>` - Reusable single-line scratch buffer for alignment and bearing offsets.
     /// - `&mut Vec<PositionedGlyph>` - Destination flat glyph slab receiving relative glyphs.
@@ -4505,7 +4505,7 @@ impl SoftwareRenderer {
     fn append_relative_line_glyphs(
         line_info: (&str, f32),
         metrics: (f32, f32, f32, f32, f32),
-        font_meta: (TextAlign, usize, (u16, bool, bool, bool)),
+        font_meta: (TextStyle, usize, (u16, bool, bool, bool)),
         atlas_and_font: (&mut GlyphAtlas, &NativeSystemFont),
         line_scratch: &mut Vec<(u32, f32, i16, u16, u16)>,
         out_glyphs: &mut Vec<PositionedGlyph>,
@@ -4514,9 +4514,10 @@ impl SoftwareRenderer {
         let (line_str, line_off_y): (&str, f32) = line_info;
         let (line_h_phys, box_w_phys, letter_sp, space_step, tab_step): (f32, f32, f32, f32, f32) =
             metrics;
-        let (align, ascii_table_idx, key_meta): (TextAlign, usize, (u16, bool, bool, bool)) =
+        let (style, ascii_table_idx, key_meta): (TextStyle, usize, (u16, bool, bool, bool)) =
             font_meta;
-        let (size_tenths, bold, monospace, italic): (u16, bool, bool, bool) = key_meta;
+        let align: TextAlign = style.get_align();
+        let (size_tenths, _, _, _): (u16, bool, bool, bool) = key_meta;
         let (glyph_atlas, font_provider): (&mut GlyphAtlas, &NativeSystemFont) = atlas_and_font;
         let (has_fractional_x, max_glyph_slot): (&mut bool, &mut u32) = state;
         line_scratch.clear();
@@ -4551,20 +4552,8 @@ impl SoftwareRenderer {
             }
         } else {
             let phys_font_size: f32 = (size_tenths as f32) * 0.1;
-            let mut cluster_style: TextStyle = TextStyle::default();
-            cluster_style
-                .set_font_size(phys_font_size)
-                .set_weight(if bold {
-                    FontWeight::Bold
-                } else {
-                    FontWeight::Normal
-                })
-                .set_family(if monospace {
-                    FontFamily::Monospace
-                } else {
-                    FontFamily::Sans
-                })
-                .set_italic(italic);
+            let mut cluster_style: TextStyle = style;
+            let _: &mut TextStyle = cluster_style.set_font_size(phys_font_size);
             line_w_phys = Self::collect_non_ascii_line_clusters(
                 line_str,
                 (phys_font_size, letter_sp, space_step, tab_step),
@@ -4646,7 +4635,7 @@ impl SoftwareRenderer {
         Self::append_relative_line_glyphs(
             (line_str, 0.0),
             (line_h_phys, box_w_phys, letter_sp, space_step, tab_step),
-            (style.get_align(), ascii_table_idx, key_meta),
+            (style, ascii_table_idx, key_meta),
             (glyph_atlas, font_provider),
             line_scratch,
             out_glyphs,
@@ -4693,7 +4682,6 @@ impl SoftwareRenderer {
         let letter_sp: f32 = style.get_letter_spacing() * scale;
         let space_step: f32 = measure_effective_glyph_advance_phys(' ', style, scale);
         let tab_step: f32 = measure_effective_glyph_advance_phys('\t', style, scale);
-        let align: TextAlign = style.get_align();
         let mut has_fractional_x: bool = false;
         let mut max_glyph_slot: u32 = 0;
         let mut line_idx: usize = 0;
@@ -4702,7 +4690,7 @@ impl SoftwareRenderer {
             Self::append_relative_line_glyphs(
                 (line_str, line_off_y),
                 (line_h_phys, box_w_phys, letter_sp, space_step, tab_step),
-                (align, ascii_table_idx, key_meta),
+                (style, ascii_table_idx, key_meta),
                 (glyph_atlas, font_provider),
                 line_scratch,
                 out_glyphs,
@@ -5207,19 +5195,21 @@ impl SoftwareRenderer {
                     )
                 };
                 let raw_tail: &str = raw_text.rsplit('\n').next().unwrap_or(raw_text);
-                let raw_spaces: usize = raw_tail
-                    .bytes()
-                    .rev()
-                    .take_while(|b: &u8| *b == b' ')
-                    .count();
-                let line_spaces: usize = line_str
-                    .bytes()
-                    .rev()
-                    .take_while(|b: &u8| *b == b' ')
-                    .count();
-                let missing_spaces: usize = raw_spaces.saturating_sub(line_spaces);
-                if missing_spaces > 0 {
-                    acc += (missing_spaces as f32) * space_step;
+                let is_trailing_ws: fn(&char) -> bool =
+                    |ch: &char| matches!(*ch, ' ' | '\t' | '\u{3000}' | '\u{00A0}');
+                let raw_ws_count: usize = raw_tail.chars().rev().take_while(is_trailing_ws).count();
+                let line_ws_count: usize =
+                    line_str.chars().rev().take_while(is_trailing_ws).count();
+                let missing_ws: usize = raw_ws_count.saturating_sub(line_ws_count);
+                for ws_ch in raw_tail.chars().rev().take(missing_ws) {
+                    if ws_ch == ' ' {
+                        acc += space_step;
+                    } else if ws_ch == '\t' {
+                        acc += tab_step;
+                    } else {
+                        acc +=
+                            measure_effective_glyph_advance_phys(ws_ch, style, scale) + letter_sp;
+                    }
                 }
                 acc
             } else {
@@ -5238,9 +5228,17 @@ impl SoftwareRenderer {
         let min_x: f32 = (content_rect.get_x() * scale).round();
         let max_x: f32 = (content_rect.right() * scale - caret_w_phys - 1.0).max(min_x);
         let base_x_phys: f32 = (text_rect.get_x() * scale).round();
-        let caret_x_phys: f32 = (base_x_phys + last_w_phys).min(max_x).max(min_x);
+        let box_w_phys: f32 = (text_rect.get_width() * scale).max(0.0);
+        let align_x_phys: f32 = match style.get_align() {
+            TextAlign::Left => 0.0,
+            TextAlign::Center => ((box_w_phys - last_w_phys) * 0.5).max(0.0),
+            TextAlign::Right => (box_w_phys - last_w_phys).max(0.0),
+        };
+        let caret_x_phys: f32 = (base_x_phys + align_x_phys.round() + last_w_phys)
+            .min(max_x)
+            .max(min_x);
         let caret_y_phys: f32 = if multiline {
-            let raw_y: f32 = content_rect.get_y() * scale
+            let raw_y: f32 = text_rect.get_y() * scale
                 + (line_idx as f32) * line_h_phys
                 + ((line_h_phys - caret_h_phys) * 0.5).max(0.0);
             raw_y

@@ -41,20 +41,6 @@ jobs:
             target: aarch64-unknown-linux-gnu
             ext: ''
             smoke: 'true'
-          - platform: macos-aarch64
-            cli_target: macos
-            installer_name: EuvShowcase-${VERSION}-macos-arm64.dmg
-            os: macos-latest
-            target: aarch64-apple-darwin
-            ext: ''
-            smoke: 'true'
-          - platform: macos-x86_64
-            cli_target: macos
-            installer_name: EuvShowcase-${VERSION}-macos-x86_64.dmg
-            os: macos-latest
-            target: x86_64-apple-darwin
-            ext: ''
-            smoke: 'false'
           - platform: windows-x86_64
             cli_target: windows
             installer_name: EuvShowcase-${VERSION}-windows-x86_64-setup.exe
@@ -71,7 +57,18 @@ jobs:
             smoke: 'false'
     steps:
       - name: checkout
+        id: checkout_primary
+        continue-on-error: true
         uses: actions/checkout@v4
+      - name: wait before retrying checkout
+        if: steps.checkout_primary.outcome == 'failure'
+        shell: bash
+        run: sleep 15
+      - name: retry checkout after transient failure
+        if: steps.checkout_primary.outcome == 'failure'
+        uses: actions/checkout@v4
+        with:
+          clean: true
 
       - name: setup python
         uses: actions/setup-python@v5
@@ -129,7 +126,18 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: checkout
+        id: checkout_primary
+        continue-on-error: true
         uses: actions/checkout@v4
+      - name: wait before retrying checkout
+        if: steps.checkout_primary.outcome == 'failure'
+        shell: bash
+        run: sleep 15
+      - name: retry checkout after transient failure
+        if: steps.checkout_primary.outcome == 'failure'
+        uses: actions/checkout@v4
+        with:
+          clean: true
 
       - name: setup python
         uses: actions/setup-python@v5
@@ -173,28 +181,136 @@ jobs:
           path: dist/web
           if-no-files-found: error
 
-  build-ios-sim:
+  build-macos:
     runs-on: macos-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - name: checkout
+        id: checkout_primary
+        continue-on-error: true
         uses: actions/checkout@v4
+      - name: wait before retrying checkout
+        if: steps.checkout_primary.outcome == 'failure'
+        shell: bash
+        run: sleep 15
+      - name: retry checkout after transient failure
+        if: steps.checkout_primary.outcome == 'failure'
+        uses: actions/checkout@v4
+        with:
+          clean: true
 
       - name: setup python
         uses: actions/setup-python@v5
         with:
           python-version: '3.14'
 
-      - name: install rust ios simulator target
+      - name: install rust macos targets
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: stable
-          targets: aarch64-apple-ios-sim
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
 
       - name: cache rust dependencies
         uses: ./.github/actions/cache-cargo
         with:
-          lane: clients-ios-sim-aarch64-apple-ios-sim-cli-fast-release
+          lane: clients-native-macos-release
+
+      - name: build release macos-aarch64 showcase and cli
+        id: package
+        run: |
+          set -euo pipefail
+          VERSION="$(python3 -B scripts/package_version.py)"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          TARGET="aarch64-apple-darwin"
+          OUT_DIR="dist/client-macos-aarch64"
+          INSTALLER_NAME="EuvShowcase-${VERSION}-macos-arm64.dmg"
+          cargo build --release --target "${TARGET}" -p euv-example --bin euv-example -p euv-cli --bin euv
+          cargo build --profile cli-fast -p euv-cli --bin euv
+          ./target/cli-fast/euv build \
+            --target macos \
+            --rust-target "${TARGET}" \
+            --package euv-example \
+            --app-name "Euv Showcase" \
+            --bundle-id "dev.euv.showcase" \
+            --release \
+            --version "$VERSION" \
+            --out-dir "${OUT_DIR}" \
+            --installer "${OUT_DIR}/${INSTALLER_NAME}"
+          test -s "${OUT_DIR}/${INSTALLER_NAME}"
+          "${OUT_DIR}/euv-example" --headless --software
+          printf '%s' "$VERSION" > "${OUT_DIR}/VERSION"
+          ls -lh "${OUT_DIR}"
+          rm -rf "target/${TARGET}"
+
+      - name: upload macos-aarch64 client artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: euv-${{ steps.package.outputs.version }}-client-macos-aarch64
+          path: dist/client-macos-aarch64
+          if-no-files-found: error
+
+      - name: build release macos-x86_64 showcase and cli
+        run: |
+          set -euo pipefail
+          VERSION="${{ steps.package.outputs.version }}"
+          TARGET="x86_64-apple-darwin"
+          OUT_DIR="dist/client-macos-x86_64"
+          INSTALLER_NAME="EuvShowcase-${VERSION}-macos-x86_64.dmg"
+          cargo build --release --target "${TARGET}" -p euv-example --bin euv-example -p euv-cli --bin euv
+          ./target/cli-fast/euv build \
+            --target macos \
+            --rust-target "${TARGET}" \
+            --package euv-example \
+            --app-name "Euv Showcase" \
+            --bundle-id "dev.euv.showcase" \
+            --release \
+            --version "$VERSION" \
+            --out-dir "${OUT_DIR}" \
+            --installer "${OUT_DIR}/${INSTALLER_NAME}"
+          test -s "${OUT_DIR}/${INSTALLER_NAME}"
+          printf '%s' "$VERSION" > "${OUT_DIR}/VERSION"
+          ls -lh "${OUT_DIR}"
+
+      - name: upload macos-x86_64 client artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: euv-${{ steps.package.outputs.version }}-client-macos-x86_64
+          path: dist/client-macos-x86_64
+          if-no-files-found: error
+
+  build-ios:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - name: checkout
+        id: checkout_primary
+        continue-on-error: true
+        uses: actions/checkout@v4
+      - name: wait before retrying checkout
+        if: steps.checkout_primary.outcome == 'failure'
+        shell: bash
+        run: sleep 15
+      - name: retry checkout after transient failure
+        if: steps.checkout_primary.outcome == 'failure'
+        uses: actions/checkout@v4
+        with:
+          clean: true
+
+      - name: setup python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+
+      - name: install rust ios targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+          targets: aarch64-apple-ios-sim,aarch64-apple-ios,x86_64-apple-ios
+
+      - name: cache rust dependencies
+        uses: ./.github/actions/cache-cargo
+        with:
+          lane: clients-ios-release
 
       - name: build signed release euvshowcase.app bundle
         id: package
@@ -212,6 +328,7 @@ jobs:
             --archive dist/ios/EuvShowcase-${VERSION}-ios-sim-arm64.tar.gz
           test "$(tar -xOzf "dist/ios/EuvShowcase-${VERSION}-ios-sim-arm64.tar.gz" EuvShowcase.app/Info.plist | plutil -extract CFBundleShortVersionString raw -o - -)" = "$VERSION"
           ls -lh dist/ios/EuvShowcase-${VERSION}-ios-sim-arm64.tar.gz
+          rm -rf target/aarch64-apple-ios-sim target/mobile-hosts/ios-host
 
       - name: upload ios simulator client artifact
         uses: actions/upload-artifact@v4
@@ -220,54 +337,41 @@ jobs:
           path: dist/ios/EuvShowcase-${{ steps.package.outputs.version }}-ios-sim-arm64.tar.gz
           if-no-files-found: error
 
-  build-ios-targets:
-    name: build-${{ matrix.label }}
-    runs-on: macos-latest
-    timeout-minutes: 60
-    strategy:
-      fail-fast: true
-      matrix:
-        include:
-          - label: ios-arm64
-            target: aarch64-apple-ios
-          - label: ios-sim-x86_64
-            target: x86_64-apple-ios
-    steps:
-      - name: checkout
-        uses: actions/checkout@v4
-
-      - name: setup python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.14'
-
-      - name: install rust ios target
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: stable
-          targets: ${{ matrix.target }}
-
-      - name: cache rust dependencies
-        uses: ./.github/actions/cache-cargo
-        with:
-          lane: clients-ios-${{ matrix.label }}-${{ matrix.target }}-release
-
-      - name: build release ios showcase library
-        id: package
+      - name: build release ios-arm64 showcase library
         run: |
           set -euo pipefail
-          VERSION="$(python3 -B scripts/package_version.py)"
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          cargo build --release --target "${{ matrix.target }}" -p euv-example --lib
-          OUT_DIR="dist/ios-${{ matrix.label }}"
+          VERSION="${{ steps.package.outputs.version }}"
+          TARGET="aarch64-apple-ios"
+          cargo build --release --target "${TARGET}" -p euv-example --lib
+          OUT_DIR="dist/ios-arm64"
           mkdir -p "${OUT_DIR}"
-          cp "target/${{ matrix.target }}/release/libeuv_example.rlib" "${OUT_DIR}/"
+          cp "target/${TARGET}/release/libeuv_example.rlib" "${OUT_DIR}/"
+          printf '%s' "$VERSION" > "${OUT_DIR}/VERSION"
+          ls -lh "${OUT_DIR}"
+          rm -rf "target/${TARGET}"
+
+      - name: upload ios-arm64 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: euv-${{ steps.package.outputs.version }}-client-ios-arm64
+          path: dist/ios-arm64
+          if-no-files-found: error
+
+      - name: build release ios-sim-x86_64 showcase library
+        run: |
+          set -euo pipefail
+          VERSION="${{ steps.package.outputs.version }}"
+          TARGET="x86_64-apple-ios"
+          cargo build --release --target "${TARGET}" -p euv-example --lib
+          OUT_DIR="dist/ios-sim-x86_64"
+          mkdir -p "${OUT_DIR}"
+          cp "target/${TARGET}/release/libeuv_example.rlib" "${OUT_DIR}/"
           printf '%s' "$VERSION" > "${OUT_DIR}/VERSION"
           ls -lh "${OUT_DIR}"
 
-      - name: upload ${{ matrix.label }} artifact
+      - name: upload ios-sim-x86_64 artifact
         uses: actions/upload-artifact@v4
         with:
-          name: euv-${{ steps.package.outputs.version }}-client-${{ matrix.label }}
-          path: dist/ios-${{ matrix.label }}
+          name: euv-${{ steps.package.outputs.version }}-client-ios-sim-x86_64
+          path: dist/ios-sim-x86_64
           if-no-files-found: error

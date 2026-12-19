@@ -167,6 +167,45 @@ pub(crate) const WM_KEYUP: u32 = 0x0101;
 /// Win32 `WM_CHAR` message constant.
 pub(crate) const WM_CHAR: u32 = 0x0102;
 
+/// Win32 `WM_IME_STARTCOMPOSITION` message constant.
+pub(crate) const WM_IME_STARTCOMPOSITION: u32 = 0x010D;
+
+/// Win32 `WM_IME_ENDCOMPOSITION` message constant.
+pub(crate) const WM_IME_ENDCOMPOSITION: u32 = 0x010E;
+
+/// Win32 `WM_IME_COMPOSITION` message constant.
+pub(crate) const WM_IME_COMPOSITION: u32 = 0x010F;
+
+/// Win32 IMM32 `GCS_COMPSTR` composition string retrieval flag.
+pub(crate) const GCS_COMPSTR: u32 = 0x0008;
+
+/// Win32 IMM32 `GCS_CURSORPOS` composition cursor UTF-16 offset flag.
+pub(crate) const GCS_CURSORPOS: u32 = 0x0080;
+
+/// Win32 IMM32 `GCS_RESULTSTR` committed result string retrieval flag.
+pub(crate) const GCS_RESULTSTR: u32 = 0x0800;
+
+/// Win32 IMM32 `CFS_POINT` composition window positioning flag.
+pub(crate) const CFS_POINT: u32 = 0x0002;
+
+/// Win32 IMM32 `CFS_FORCE_POSITION` composition window positioning flag.
+pub(crate) const CFS_FORCE_POSITION: u32 = 0x0020;
+
+/// Win32 IMM32 `CFS_EXCLUDE` candidate window exclusion-rect flag.
+pub(crate) const CFS_EXCLUDE: u32 = 0x0080;
+
+/// Win32 IMM32 `NI_COMPOSITIONSTR` notification action.
+pub(crate) const NI_COMPOSITIONSTR: u32 = 0x0015;
+
+/// Win32 IMM32 `CPS_CANCEL` composition cancel index.
+pub(crate) const CPS_CANCEL: u32 = 0x0004;
+
+/// Win32 `LF_FACESIZE` maximum UTF-16 face name capacity in `LOGFONTW`.
+pub(crate) const WIN32_LF_FACESIZE: usize = 32;
+
+/// Default Windows UI font family name passed to `ImmSetCompositionFontW`.
+pub(crate) const WIN32_IME_FONT_FACE: &str = "Segoe UI";
+
 /// Win32 `WM_MOUSEMOVE` message constant.
 pub(crate) const WM_MOUSEMOVE: u32 = 0x0200;
 
@@ -274,6 +313,30 @@ pub(crate) const WIN32_SYM_D3D11_CREATE_DEVICE: &str = "D3D11CreateDevice\0";
 
 /// Null-terminated ASCII symbol name for `D3DCompile`.
 pub(crate) const WIN32_SYM_D3D_COMPILE: &str = "D3DCompile\0";
+
+/// Null-terminated ASCII `imm32.dll` library name for `LoadLibraryA`.
+pub(crate) const WIN32_DLL_IMM32_ASCII: &str = "imm32.dll\0";
+
+/// Null-terminated ASCII symbol name for `ImmGetContext`.
+pub(crate) const WIN32_SYM_IMM_GET_CONTEXT: &str = "ImmGetContext\0";
+
+/// Null-terminated ASCII symbol name for `ImmReleaseContext`.
+pub(crate) const WIN32_SYM_IMM_RELEASE_CONTEXT: &str = "ImmReleaseContext\0";
+
+/// Null-terminated ASCII symbol name for `ImmSetCompositionWindow`.
+pub(crate) const WIN32_SYM_IMM_SET_COMPOSITION_WINDOW: &str = "ImmSetCompositionWindow\0";
+
+/// Null-terminated ASCII symbol name for `ImmSetCandidateWindow`.
+pub(crate) const WIN32_SYM_IMM_SET_CANDIDATE_WINDOW: &str = "ImmSetCandidateWindow\0";
+
+/// Null-terminated ASCII symbol name for `ImmSetCompositionFontW`.
+pub(crate) const WIN32_SYM_IMM_SET_COMPOSITION_FONT_W: &str = "ImmSetCompositionFontW\0";
+
+/// Null-terminated ASCII symbol name for `ImmGetCompositionStringW`.
+pub(crate) const WIN32_SYM_IMM_GET_COMPOSITION_STRING_W: &str = "ImmGetCompositionStringW\0";
+
+/// Null-terminated ASCII symbol name for `ImmNotifyIME`.
+pub(crate) const WIN32_SYM_IMM_NOTIFY_IME: &str = "ImmNotifyIME\0";
 
 /// Null-terminated HLSL vertex shader entry point matching `HLSL_UI_SHADER`.
 pub(crate) const WIN32_HLSL_ENTRY_VS: &str = "VSMain\0";

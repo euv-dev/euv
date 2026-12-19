@@ -1518,3 +1518,111 @@ fn adaptive_split_pane_and_masonry_tightly_hug_content_height_across_breakpoints
         );
     }
 }
+
+#[test]
+fn section_header_keeps_title_and_trailing_actions_on_one_row_and_wraps_narrow() {
+    fn find_rect(app: &App, viewport_w: u32, target: &str) -> Rect {
+        app.get_scene()
+            .with_read(
+                |tree: &SceneTree| -> Option<Rect> {
+                    let mut stack: Vec<NodeId> = vec![tree.get_root()];
+                    while let Some(nid) = stack.pop() {
+                        if let Some(node) = tree.get_node(nid) {
+                            if let NodeKind::Text(txt) = node.get_kind()
+                                && txt == target
+                            {
+                                return tree.node_screen_bounds(nid);
+                            }
+                            stack.extend(tree.children_iter(nid));
+                        }
+                    }
+                    None
+                },
+                None,
+            )
+            .unwrap_or_else(|| panic!("missing text node {target:?} at {viewport_w}px"))
+    }
+    for viewport_w in [220u32, 390u32, 768u32, 1280u32] {
+        ReactiveRuntime::reset();
+        set_reduced_motion(true);
+        let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+        let mut win: WindowConfig = WindowConfig::default();
+        let _: &mut WindowConfig = win
+            .set_size(viewport_w, 600)
+            .set_render(RenderConfig::software());
+        let mut cfg: AppConfig = AppConfig::default();
+        let _: &mut AppConfig = cfg.set_window(win);
+        let mut app: App = App::headless(cfg).expect("section header headless app");
+        let _: NodeId = app.mount(move || {
+            let status_badge: NodeId =
+                EuvBadge::new("Active".to_string(), EuvTone::Success, tokens).mount();
+            let save_btn: NodeId = EuvButton::new("Save Profile".to_string(), tokens)
+                .small()
+                .mount();
+            let mut section_a: EuvSection = EuvSection::new("系统设定".to_string(), tokens);
+            let _: &mut EuvSection = section_a
+                .set_trailing_actions(vec![status_badge])
+                .set_children(vec![view! { text { "Body A" } }]);
+            let mut section_b: EuvSection =
+                EuvSection::new("Create / Update Sub-Agent Profile".to_string(), tokens);
+            let _: &mut EuvSection = section_b
+                .set_subtitle("Manage profile role and default prompt.".to_string())
+                .set_trailing_actions(vec![save_btn])
+                .set_children(vec![view! { text { "Body B" } }]);
+            let mut section_c: EuvSection = EuvSection::new("自动压缩上下文".to_string(), tokens);
+            let _: &mut EuvSection = section_c
+                .set_collapsible(true)
+                .set_children(vec![view! { text { "Body C" } }]);
+            let col_st: Style = style! {
+                Width::Size(Length::Percent(100.0))
+                Flex::Direction(FlexDirection::Column)
+                Space::Gap(Length::Number(SPACE_MD))
+                Space::Padding(Edges::all(SPACE_SM))
+            };
+            view! {
+                column {
+                    style: col_st
+                    { section_a.mount() }
+                    { section_b.mount() }
+                    { section_c.mount() }
+                }
+            }
+        });
+        let _: FrameStats = app.step_frame().expect("section header frame");
+        let title_a: Rect = find_rect(&app, viewport_w, "系统设定");
+        let badge_a: Rect = find_rect(&app, viewport_w, "Active");
+        let title_b: Rect = find_rect(&app, viewport_w, "Create / Update Sub-Agent Profile");
+        let btn_b: Rect = find_rect(&app, viewport_w, "Save Profile");
+        let title_c: Rect = find_rect(&app, viewport_w, "自动压缩上下文");
+        let toggle_c: Rect = find_rect(&app, viewport_w, "Collapse");
+        if viewport_w >= 390 {
+            let cy_a: f32 = title_a.get_y() + title_a.get_height() * 0.5;
+            let cy_badge: f32 = badge_a.get_y() + badge_a.get_height() * 0.5;
+            assert!(
+                (cy_a - cy_badge).abs() <= 14.0 && badge_a.get_x() > title_a.right(),
+                "width={viewport_w}: section A title and badge must share one row: title={title_a:?} badge={badge_a:?}"
+            );
+            let cy_c: f32 = title_c.get_y() + title_c.get_height() * 0.5;
+            let cy_toggle: f32 = toggle_c.get_y() + toggle_c.get_height() * 0.5;
+            assert!(
+                (cy_c - cy_toggle).abs() <= 14.0 && toggle_c.get_x() > title_c.right(),
+                "width={viewport_w}: section C title and toggle must share one row: title={title_c:?} toggle={toggle_c:?}"
+            );
+            assert!(
+                btn_b.get_x() >= title_b.right() - 1.0 && btn_b.get_y() <= title_b.bottom(),
+                "width={viewport_w}: section B title and Save Profile must stay on one row: title={title_b:?} btn={btn_b:?}"
+            );
+        } else {
+            assert!(
+                btn_b.get_y() >= title_b.bottom() - 1.0,
+                "width={viewport_w}: narrow section B Save Profile must wrap below title: title={title_b:?} btn={btn_b:?}"
+            );
+            assert!(
+                btn_b.right() <= (viewport_w as f32) + 1.0,
+                "width={viewport_w}: wrapped Save Profile must not clip past viewport: btn={btn_b:?}"
+            );
+        }
+        ReactiveRuntime::reset();
+        set_reduced_motion(false);
+    }
+}

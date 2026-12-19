@@ -5225,6 +5225,19 @@ fn markdown_fullscreenable_components_scroll_over_canvas_center_inline_and_fulls
     ));
     let _: FrameStats = app.step_frame().unwrap();
     assert!(is_fullscreen_active());
+    for _ in 0..30 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        if !app
+            .get_scene()
+            .with_read(SceneTree::has_active_transitions, false)
+        {
+            break;
+        }
+    }
+    assert!(
+        !app.get_scene()
+            .with_read(SceneTree::has_active_transitions, true)
+    );
     fn find_fs_mermaid(alpha_val: &App) -> (NodeId, NodeId, Point, Size) {
         alpha_val.get_scene().with_read(
             |tree: &SceneTree| {

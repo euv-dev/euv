@@ -233,6 +233,8 @@ def run_euv_gates(snapshot: Path, env: dict[str, str], base: str, artifacts: Pat
         test_target_env = dict(env)
         test_target_env["RUSTFLAGS"] = "-D warnings"
         run_gate("ci test targets", ["cargo", "check", "-p", "euv-core", "-p", "euv-ui", "--all-features", "--lib", "--tests", "--target", target], snapshot, test_target_env)
+    if not sys.platform.startswith("linux"):
+        run_gate("ci linux clippy", ["cargo", "clippy", "--target", "x86_64-unknown-linux-gnu", "-p", "euv-core", "-p", "euv-ui", "--all-features", "--lib", "--tests", "--", "-D", "warnings"], snapshot, env)
 
     print("pre-commit (euv): [ci build] running headless smoke, cli checks, and stress benchmarks ...", flush=True)
     run_gate("ci smoke", ["cargo", "run", "--profile", "cli-fast", "-p", "euv-example", "--", "--headless", "--software"], snapshot, env)

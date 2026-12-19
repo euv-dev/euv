@@ -217,7 +217,7 @@ fn showcase_settings_page_renders_release_updater_card_and_reacts_to_snapshot() 
     let _: FrameStats = app.step_frame().unwrap();
     assert!(state.has_pending_async_work());
     let dl_texts: Vec<String> = app.get_scene().with_read(example_collect_texts, Vec::new());
-    assert!(dl_texts.iter().any(|t: &String| t == "Downloading"));
+    assert!(dl_texts.iter().any(|t: &String| t == "Downloading 50%"));
     assert!(dl_texts.iter().any(|t: &String| t == "Cancel"));
     let mut ready_snap: ReleaseUpdateSnapshot = state.get_release_update_snapshot().get_untracked();
     ready_snap.set_phase(ReleaseUpdatePhase::ReadyToInstall);
@@ -444,6 +444,15 @@ fn showcase_updater_phases_actions_topbar_click_and_fallback_route() {
             .iter()
             .any(|t: &String| t == SETTINGS_UPD_PHASE_CHECKING)
     );
+    assert!(app.get_scene().with_read(
+        |tree: &SceneTree| {
+            example_find_a11y_node(tree, A11yRole::Button, SETTINGS_UPD_PHASE_CHECKING)
+                .and_then(|nid: NodeId| tree.get_node(nid))
+                .and_then(|n: &SceneNode| n.a11y_props_ref())
+                .is_some_and(|props: &A11yProps| props.get_disabled())
+        },
+        false,
+    ));
     let mut utd_snap: ReleaseUpdateSnapshot = state.get_release_update_snapshot().get_untracked();
     let _: &mut ReleaseUpdateSnapshot = utd_snap
         .set_phase(ReleaseUpdatePhase::UpToDate)
@@ -490,11 +499,7 @@ fn showcase_updater_phases_actions_topbar_click_and_fallback_route() {
     let _: FrameStats = app.step_frame().unwrap();
     let inst_btn_label: String = format!("{SETTINGS_UPD_BTN_INSTALLER} (EuvShowcase.dmg)");
     let avail_texts: Vec<String> = app.get_scene().with_read(example_collect_texts, Vec::new());
-    assert!(
-        avail_texts
-            .iter()
-            .any(|t: &String| t == SETTINGS_UPD_PHASE_AVAILABLE)
-    );
+    assert!(!avail_texts.iter().any(|t: &String| t == "Update available"));
     assert!(
         avail_texts
             .iter()
@@ -567,15 +572,18 @@ fn showcase_updater_phases_actions_topbar_click_and_fallback_route() {
     );
     let mut applied_snap: ReleaseUpdateSnapshot =
         state.get_release_update_snapshot().get_untracked();
-    let _: &mut ReleaseUpdateSnapshot = applied_snap.set_phase(ReleaseUpdatePhase::AppliedWasm);
+    let _: &mut ReleaseUpdateSnapshot = applied_snap
+        .set_phase(ReleaseUpdatePhase::AppliedWasm)
+        .set_wasm_version(1);
     let _: bool = state.get_release_update_snapshot().set(applied_snap);
     let _: FrameStats = app.step_frame().unwrap();
     let applied_texts: Vec<String> = app.get_scene().with_read(example_collect_texts, Vec::new());
     assert!(
         applied_texts
             .iter()
-            .any(|t: &String| t == SETTINGS_UPD_PHASE_APPLIED)
+            .any(|t: &String| t == SETTINGS_UPD_BTN_RESTORE)
     );
+    assert!(!applied_texts.iter().any(|t: &String| t == "WASM updated"));
     let mut inst_snap: ReleaseUpdateSnapshot = state.get_release_update_snapshot().get_untracked();
     let _: &mut ReleaseUpdateSnapshot = inst_snap
         .set_phase(ReleaseUpdatePhase::Installing)
@@ -583,11 +591,7 @@ fn showcase_updater_phases_actions_topbar_click_and_fallback_route() {
     let _: bool = state.get_release_update_snapshot().set(inst_snap);
     let _: FrameStats = app.step_frame().unwrap();
     let inst_texts: Vec<String> = app.get_scene().with_read(example_collect_texts, Vec::new());
-    assert!(
-        inst_texts
-            .iter()
-            .any(|t: &String| t == SETTINGS_UPD_PHASE_INSTALLING)
-    );
+    assert!(!inst_texts.iter().any(|t: &String| t == "Installing"));
     example_click_a11y_button(&mut app, wid, SETTINGS_UPD_BTN_INSTALL_NOW);
     let mut failed_with_rel: ReleaseUpdateSnapshot =
         state.get_release_update_snapshot().get_untracked();
@@ -724,10 +728,19 @@ fn showcase_updater_hides_downloads_when_up_to_date_and_reuses_ready_installer()
             .any(|t: &String| t == SETTINGS_UPD_PHASE_UP_TO_DATE)
     );
     assert!(
-        utd_texts
+        !utd_texts
             .iter()
             .any(|t: &String| t == SETTINGS_UPD_BTN_CHECK)
     );
+    assert!(app.get_scene().with_read(
+        |tree: &SceneTree| {
+            example_find_a11y_node(tree, A11yRole::Button, SETTINGS_UPD_PHASE_UP_TO_DATE)
+                .and_then(|nid: NodeId| tree.get_node(nid))
+                .and_then(|n: &SceneNode| n.a11y_props_ref())
+                .is_some_and(|props: &A11yProps| !props.get_disabled())
+        },
+        false,
+    ));
     assert!(
         !utd_texts
             .iter()
@@ -781,11 +794,7 @@ fn showcase_updater_hides_downloads_when_up_to_date_and_reuses_ready_installer()
     let _: bool = state.get_release_update_snapshot().set(avail);
     let _: FrameStats = app.step_frame().unwrap();
     let avail_texts: Vec<String> = app.get_scene().with_read(example_collect_texts, Vec::new());
-    assert!(
-        avail_texts
-            .iter()
-            .any(|t: &String| t == SETTINGS_UPD_PHASE_AVAILABLE)
-    );
+    assert!(!avail_texts.iter().any(|t: &String| t == "Update available"));
     assert!(
         avail_texts
             .iter()
@@ -801,12 +810,17 @@ fn showcase_updater_hides_downloads_when_up_to_date_and_reuses_ready_installer()
             .set_phase(ready_phase)
             .set_current_version("0.73.28".to_string())
             .set_latest_version("0.74.0".to_string())
+            .set_detail("Cached installer".to_string())
             .set_local_path("/tmp/cached-EuvShowcase.dmg".to_string())
             .set_sha256_verified(true)
             .set_selection(sel.clone());
         let _: bool = state.get_release_update_snapshot().set(ready);
         let _: FrameStats = app.step_frame().unwrap();
         let ready_texts: Vec<String> = app.get_scene().with_read(example_collect_texts, Vec::new());
+        let expected_inline: String = format!("Cached installer · {SETTINGS_UPD_SHA256_OK}");
+        assert!(ready_texts.iter().any(|t: &String| t == &expected_inline));
+        assert!(!ready_texts.iter().any(|t: &String| t == "Ready to install"));
+        assert!(!ready_texts.iter().any(|t: &String| t == "Idle"));
         assert!(
             ready_texts
                 .iter()

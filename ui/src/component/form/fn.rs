@@ -308,40 +308,53 @@ pub(crate) fn attach_input_context_menu(input_node: NodeId, tokens: ThemeTokens)
         let scene_cut: WeakSceneHandle = scene_open.clone();
         let close_cut: Rc<dyn Fn()> = Rc::clone(&close_menu);
         let on_cut: EventHandler = Rc::new(RefCell::new(move |_: &Event| {
-            let (cut_opt, change_cb): (Option<String>, Option<(EventHandler, Event)>) = scene_cut
+            let (cut_opt, callbacks): (Option<String>, Vec<(EventHandler, Event)>) = scene_cut
                 .with_write(
                     |tree: &mut SceneTree| {
                         let mut cut_str: Option<String> = None;
-                        let mut cb: Option<(EventHandler, Event)> = None;
+                        let mut out_cbs: Vec<(EventHandler, Event)> = Vec::new();
+                        let mut dirty: bool = false;
                         if let Some(node) = tree.get_node_mut(input_node)
                             && let NodeKind::Input(state) = node.get_mut_kind()
-                            && let Some(removed) = state.cut_selected()
                         {
-                            let updated: String = state.get_value().clone();
-                            cut_str = Some(removed);
-                            if let Some(handler) = node
-                                .get_handlers()
-                                .handler_for(&EventKind::Change(String::new()))
-                            {
-                                cb = Some((handler, Event::new(input_node, EventKind::Change(updated))));
+                            if !state.get_preedit().is_empty() {
+                                let _: &mut InputNodeState = state.set_preedit(String::new());
+                                dirty = true;
+                            }
+                            if let Some(removed) = state.cut_selected() {
+                                let updated: String = state.get_value().clone();
+                                cut_str = Some(removed);
+                                dirty = true;
+                                if let Some(handler) = node
+                                    .get_handlers()
+                                    .handler_for(&EventKind::Change(String::new()))
+                                {
+                                    out_cbs.push((
+                                        handler,
+                                        Event::new(input_node, EventKind::Change(updated)),
+                                    ));
+                                }
                             }
                         }
-                        if cut_str.is_some() {
+                        if dirty {
                             let dirty_mask: u16 = DIRTY_LAYOUT + DIRTY_PAINT + DIRTY_TEXT;
                             tree.mark_dirty(input_node, dirty_mask);
+                            tree.set_caret_visible(true);
+                            out_cbs.extend(tree.update_focus(Some(input_node)));
                         }
-                        (cut_str, cb)
+                        (cut_str, out_cbs)
                     },
-                    (None, None),
+                    (None, Vec::new()),
                 );
             if let Some(removed) = cut_opt {
                 let _: bool = SystemCapabilities::write_clipboard(removed.as_str());
             }
-            if let Some((handler, ev_out)) = change_cb
-                && let Ok(mut func) = handler.try_borrow_mut()
-            {
-                func(&ev_out);
+            for (handler, ev_out) in callbacks.into_iter() {
+                if let Ok(mut func) = handler.try_borrow_mut() {
+                    func(&ev_out);
+                }
             }
+            Context::notify_frame_needed();
             close_cut();
         }));
         let scene_copy: WeakSceneHandle = scene_open.clone();
@@ -374,9 +387,9 @@ pub(crate) fn attach_input_context_menu(input_node: NodeId, tokens: ThemeTokens)
                 if raw_clip.is_empty() {
                     return;
                 }
-                let change_cb: Option<(EventHandler, Event)> = scene_apply.with_write(
+                let callbacks: Vec<(EventHandler, Event)> = scene_apply.with_write(
                     |tree: &mut SceneTree| {
-                        let mut cb: Option<(EventHandler, Event)> = None;
+                        let mut out_cbs: Vec<(EventHandler, Event)> = Vec::new();
                         let mut did_change: bool = false;
                         if let Some(node) = tree.get_node_mut(input_node)
                             && let NodeKind::Input(state) = node.get_mut_kind()
@@ -385,6 +398,7 @@ pub(crate) fn attach_input_context_menu(input_node: NodeId, tokens: ThemeTokens)
                             let sanitized: String =
                                 sanitize_input_paste_text(raw_clip.as_str(), state.get_multiline());
                             if !sanitized.is_empty() {
+                                let _: &mut InputNodeState = state.set_preedit(String::new());
                                 state.insert_str(sanitized.as_str());
                                 let updated: String = state.get_value().clone();
                                 did_change = true;
@@ -392,25 +406,30 @@ pub(crate) fn attach_input_context_menu(input_node: NodeId, tokens: ThemeTokens)
                                     .get_handlers()
                                     .handler_for(&EventKind::Change(String::new()))
                                 {
-                                    cb = Some((
+                                    out_cbs.push((
                                         handler,
                                         Event::new(input_node, EventKind::Change(updated)),
                                     ));
                                 }
+                            } else if !state.get_preedit().is_empty() {
+                                let _: &mut InputNodeState = state.set_preedit(String::new());
+                                did_change = true;
                             }
                         }
                         if did_change {
                             let dirty_mask: u16 = DIRTY_LAYOUT + DIRTY_PAINT + DIRTY_TEXT;
                             tree.mark_dirty(input_node, dirty_mask);
+                            tree.set_caret_visible(true);
+                            out_cbs.extend(tree.update_focus(Some(input_node)));
                         }
-                        cb
+                        out_cbs
                     },
-                    None,
+                    Vec::new(),
                 );
-                if let Some((handler, ev_out)) = change_cb
-                    && let Ok(mut func) = handler.try_borrow_mut()
-                {
-                    func(&ev_out);
+                for (handler, ev_out) in callbacks.into_iter() {
+                    if let Ok(mut func) = handler.try_borrow_mut() {
+                        func(&ev_out);
+                    }
                 }
                 Context::notify_frame_needed();
             }));
@@ -418,9 +437,9 @@ pub(crate) fn attach_input_context_menu(input_node: NodeId, tokens: ThemeTokens)
         let scene_sel_all: WeakSceneHandle = scene_open.clone();
         let close_sel_all: Rc<dyn Fn()> = Rc::clone(&close_menu);
         let on_select_all: EventHandler = Rc::new(RefCell::new(move |_: &Event| {
-            scene_sel_all.with_write(
+            let focus_cbs: Vec<(EventHandler, Event)> = scene_sel_all.with_write(
                 |tree: &mut SceneTree| {
-                    let _: Vec<(EventHandler, Event)> = tree.update_focus(Some(input_node));
+                    let out_cbs: Vec<(EventHandler, Event)> = tree.update_focus(Some(input_node));
                     tree.clear_text_selection();
                     tree.set_caret_visible(true);
                     if let Some(node) = tree.get_node_mut(input_node)
@@ -429,9 +448,16 @@ pub(crate) fn attach_input_context_menu(input_node: NodeId, tokens: ThemeTokens)
                         let _: bool = state.select_all();
                         tree.mark_dirty(input_node, DIRTY_PAINT | DIRTY_TEXT);
                     }
+                    out_cbs
                 },
-                (),
+                Vec::new(),
             );
+            for (handler, ev_out) in focus_cbs.into_iter() {
+                if let Ok(mut func) = handler.try_borrow_mut() {
+                    func(&ev_out);
+                }
+            }
+            Context::notify_frame_needed();
             close_sel_all();
         }));
         let close_backdrop: Rc<dyn Fn()> = Rc::clone(&close_menu);

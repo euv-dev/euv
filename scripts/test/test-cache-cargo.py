@@ -208,8 +208,8 @@ class CacheWorkflowTests(unittest.TestCase):
         lanes = [match[1].strip() for match in lane_matches if match is not None]
         self.assertTrue(any("matrix.target" in lane and "release" in lane for lane in lanes))
         self.assertTrue(any("wasm32-unknown-unknown" in lane and "release" in lane for lane in lanes))
-        self.assertTrue(any("aarch64-apple-ios-sim" in lane and "release" in lane for lane in lanes))
-        self.assertTrue(any("matrix.target" in lane and "release" in lane for lane in lanes))
+        self.assertIn("clients-native-macos-release", lanes)
+        self.assertIn("clients-ios-release", lanes)
         android_lane_match = re.search(r"lane: (.+)", cache_steps(apk)[0])
         assert android_lane_match is not None
         android_lane = android_lane_match[1]
@@ -222,6 +222,12 @@ class CacheWorkflowTests(unittest.TestCase):
         web = next(step for step in cache_steps(clients) if "wasm32-unknown-unknown" in step)
         self.assertIn(f"RUSTFLAGS: '{WEB_RUSTFLAGS}'", web)
         self.assertIn("CARGO_PROFILE_RELEASE_PANIC: abort", web)
+        pages = (ROOT / ".github/workflows/pages.yml").read_text(encoding="utf-8")
+        pages_cache = cache_steps(pages)
+        self.assertEqual(len(pages_cache), 1)
+        self.assertIn("lane: pages-web-wasm32-unknown-unknown-release", pages_cache[0])
+        self.assertIn(f"RUSTFLAGS: '{WEB_RUSTFLAGS}'", pages_cache[0])
+        self.assertIn("CARGO_PROFILE_RELEASE_PANIC: abort", pages_cache[0])
 
     def test_release_commands_artifacts_matrices_and_checks_are_retained(self):
         clients = (ROOT / ".github/workflows/build-clients.yml").read_text(encoding="utf-8")
@@ -237,14 +243,22 @@ class CacheWorkflowTests(unittest.TestCase):
             [
                 "x86_64-unknown-linux-gnu",
                 "aarch64-unknown-linux-gnu",
-                "aarch64-apple-darwin",
-                "x86_64-apple-darwin",
                 "x86_64-pc-windows-msvc",
                 "aarch64-pc-windows-msvc",
-                "aarch64-apple-ios",
-                "x86_64-apple-ios",
             ],
         )
+        for apple_target in (
+            "aarch64-apple-darwin",
+            "x86_64-apple-darwin",
+            "aarch64-apple-ios-sim",
+            "aarch64-apple-ios",
+            "x86_64-apple-ios",
+        ):
+            self.assertIn(apple_target, clients)
+        for wf_name in ("build-clients.yml", "rust.yml"):
+            wf_text = (ROOT / f".github/workflows/{wf_name}").read_text(encoding="utf-8")
+            self.assertEqual(len(re.findall(r"(?m)^\s+runs-on: macos-latest$", wf_text)), 2, wf_name)
+            self.assertNotIn("os: macos-latest", wf_text, wf_name)
         self.assertEqual(re.findall(r"(?m)^          - abi: (\S+)$", apk), ["arm64-v8a", "armeabi-v7a", "x86_64"])
         for check in (
             "cargo build --release --target",

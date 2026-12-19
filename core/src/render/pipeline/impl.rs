@@ -1538,12 +1538,20 @@ impl Renderer {
                     hy.get_mut_gpu_glyph_atlas(),
                     true,
                 );
-                direct_submission_scratch.set_image_atlas_payload(None, Vec::new());
+                Self::attach_image_atlas_payload(
+                    direct_submission_scratch,
+                    hy.get_mut_gpu_image_atlas(),
+                    true,
+                );
                 let outcome: R = callback(direct_submission_scratch);
                 if let Some(upload) = direct_submission_scratch.glyph_atlas_r8.take() {
                     hy.get_mut_gpu_glyph_atlas().set_pixels(upload.pixels);
                 }
                 direct_submission_scratch.glyph_dirty_rects.clear();
+                if let Some(upload) = direct_submission_scratch.image_atlas_rgba8.take() {
+                    hy.get_mut_gpu_image_atlas().set_pixels(upload.pixels);
+                }
+                direct_submission_scratch.image_dirty_rects.clear();
                 *gpu_scene_pass = direct_submission_scratch.gpu_scene_pass.take();
                 swap(
                     &mut direct_submission_scratch.batches,
@@ -1630,6 +1638,11 @@ impl Renderer {
                 Self::attach_glyph_atlas_payload(
                     &mut submission,
                     hy.get_mut_gpu_glyph_atlas(),
+                    false,
+                );
+                Self::attach_image_atlas_payload(
+                    &mut submission,
+                    hy.get_mut_gpu_image_atlas(),
                     false,
                 );
                 Some(submission)

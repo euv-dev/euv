@@ -368,7 +368,10 @@ impl GpuPrimitiveInstance {
                                 continue;
                             };
                             let is_single_scalar: bool = cluster.len() == first_ch.len_utf8();
-                            if is_single_scalar && is_zero_width_or_combining(first_ch) {
+                            if is_single_scalar
+                                && is_zero_width_or_combining(first_ch)
+                                && !is_emoji_modifier(first_ch)
+                            {
                                 continue;
                             }
                             let glyph: &RasterizedGlyph = if is_single_scalar {
@@ -392,21 +395,23 @@ impl GpuPrimitiveInstance {
                             acc += glyph.advance_px().max(1.0) + letter_sp;
                         }
                         let raw_tail: &str = raw_text.rsplit('\n').next().unwrap_or(raw_text);
-                        let raw_spaces: usize = raw_tail
-                            .bytes()
+                        let raw_ws_count: usize = raw_tail
+                            .chars()
                             .rev()
-                            .take_while(|byte_val: &u8| *byte_val == b' ')
+                            .take_while(|ch: &char| {
+                                matches!(*ch, ' ' | '\t' | '\u{00A0}' | '\u{3000}')
+                            })
                             .count();
-                        let line_spaces: usize = line_text
-                            .bytes()
+                        let line_ws_count: usize = line_text
+                            .chars()
                             .rev()
-                            .take_while(|byte_val: &u8| *byte_val == b' ')
+                            .take_while(|ch: &char| {
+                                matches!(*ch, ' ' | '\t' | '\u{00A0}' | '\u{3000}')
+                            })
                             .count();
-                        let missing_spaces: usize = raw_spaces.saturating_sub(line_spaces);
-                        if missing_spaces > 0 {
-                            let sp_adv: f32 =
-                                measure_effective_glyph_advance_phys(' ', style, scale);
-                            acc += (missing_spaces as f32) * sp_adv;
+                        let missing_ws: usize = raw_ws_count.saturating_sub(line_ws_count);
+                        for ws_ch in raw_tail.chars().rev().take(missing_ws) {
+                            acc += measure_effective_glyph_advance_phys(ws_ch, style, scale);
                         }
                         acc
                     } else {
@@ -427,14 +432,21 @@ impl GpuPrimitiveInstance {
         let caret_w_phys: f32 = (1.5 * scale).round().max(1.0);
         let min_x_phys: f32 = (content_rect.get_x() * scale).round();
         let max_x_phys: f32 = (content_rect.right() * scale - caret_w_phys - 1.0).max(min_x_phys);
-        let base_x_phys: f32 = (text_rect.get_x() * scale).round();
+        let box_w_phys: f32 = text_rect.get_width().max(0.0) * scale;
+        let align_x_phys: f32 = match style.get_align() {
+            TextAlign::Left => 0.0,
+            TextAlign::Center => ((box_w_phys - last_w_phys) * 0.5).max(0.0),
+            TextAlign::Right => (box_w_phys - last_w_phys).max(0.0),
+        };
+        let base_x_phys: f32 = (text_rect.get_x() * scale).round() + align_x_phys.round();
         let caret_x_phys: f32 = (base_x_phys + last_w_phys).min(max_x_phys).max(min_x_phys);
         let caret_y: f32 = if multiline {
-            (content_rect.get_y()
+            let min_y: f32 = content_rect.get_y();
+            let max_y: f32 = (content_rect.bottom() - caret_height).max(min_y);
+            (text_rect.get_y()
                 + (line_idx as f32) * line_height_px
                 + ((line_height_px - caret_height) * 0.5).max(0.0))
-            .min(content_rect.bottom() - caret_height)
-            .max(content_rect.get_y())
+            .clamp(min_y, max_y)
         } else {
             content_rect.get_y() + ((content_rect.get_height() - caret_height) * 0.5).max(0.0)
         };
@@ -2270,7 +2282,10 @@ impl HardwareRenderer {
                                     };
                                     let is_single_scalar: bool =
                                         cluster.len() == first_ch.len_utf8();
-                                    if is_single_scalar && is_zero_width_or_combining(first_ch) {
+                                    if is_single_scalar
+                                        && is_zero_width_or_combining(first_ch)
+                                        && !is_emoji_modifier(first_ch)
+                                    {
                                         continue;
                                     }
                                     let (slot, single_key_opt): (u32, Option<GlyphKey>) =
@@ -2311,34 +2326,49 @@ impl HardwareRenderer {
                                     let adv_phys: f32 = raster.advance_px().max(1.0) + letter_sp;
                                     let bearing_x: i16 = raster.get_bearing_x();
                                     if raster.is_color_rgba() || single_key_opt.is_none() {
-                                        let img_placement_opt: Option<GpuImagePlacement> = if raster
-                                            .is_color_rgba()
-                                        {
-                                            gpu_image_atlas.insert_or_get_with_max_dim(
-                                                raster.get_width(),
-                                                raster.get_height(),
-                                                raster.get_coverage().as_slice(),
-                                                img_slot_cap,
-                                            )
-                                        } else {
-                                            let cov: &[u8] = raster.get_coverage().as_slice();
-                                            rgba_scratch.clear();
-                                            let needed: usize = cov.len().saturating_mul(4);
-                                            if rgba_scratch.capacity() < needed {
-                                                rgba_scratch
-                                                    .reserve(needed - rgba_scratch.capacity());
-                                            }
-                                            for &alpha_b in cov.iter() {
-                                                rgba_scratch
-                                                    .extend_from_slice(&[255, 255, 255, alpha_b]);
-                                            }
-                                            gpu_image_atlas.insert_or_get_with_max_dim(
-                                                raster.get_width(),
-                                                raster.get_height(),
-                                                rgba_scratch.as_slice(),
-                                                img_slot_cap,
-                                            )
-                                        };
+                                        let is_color: bool = raster.is_color_rgba();
+                                        let img_key: (u64, u64) = glyph_image_atlas_cache_key(
+                                            slot,
+                                            GlyphAtlas::pack_style_sig(
+                                                size_tenths,
+                                                bold,
+                                                monospace,
+                                                italic,
+                                            ),
+                                            is_color,
+                                            (raster.get_width(), raster.get_height()),
+                                            cluster,
+                                        );
+                                        let img_placement_opt: Option<GpuImagePlacement> =
+                                            if is_color {
+                                                gpu_image_atlas.insert_or_get_with_key(
+                                                    img_key,
+                                                    raster.get_width(),
+                                                    raster.get_height(),
+                                                    raster.get_coverage().as_slice(),
+                                                    img_slot_cap,
+                                                )
+                                            } else {
+                                                let cov: &[u8] = raster.get_coverage().as_slice();
+                                                rgba_scratch.clear();
+                                                let needed: usize = cov.len().saturating_mul(4);
+                                                if rgba_scratch.capacity() < needed {
+                                                    rgba_scratch
+                                                        .reserve(needed - rgba_scratch.capacity());
+                                                }
+                                                for &alpha_b in cov.iter() {
+                                                    rgba_scratch.extend_from_slice(&[
+                                                        255, 255, 255, alpha_b,
+                                                    ]);
+                                                }
+                                                gpu_image_atlas.insert_or_get_with_key(
+                                                    img_key,
+                                                    raster.get_width(),
+                                                    raster.get_height(),
+                                                    rgba_scratch.as_slice(),
+                                                    img_slot_cap,
+                                                )
+                                            };
                                         if gpu_image_atlas.get_shelf_reset_epoch()
                                             != attempt_img_reset_epoch
                                         {
@@ -3337,7 +3367,7 @@ impl HardwareRenderer {
     /// - `&mut [(LineGlyphSlot, f32, i16)]` - Pending placements collected for the current text line before growth.
     /// - `u32` - Atlas height before growth in texels.
     /// - `u32` - Atlas height after growth in texels.
-    fn rescale_emitted_glyph_uvs(
+    pub(crate) fn rescale_emitted_glyph_uvs(
         batches: &mut [GpuBatch],
         active_batches: usize,
         line_glyphs: &mut [(LineGlyphSlot, f32, i16)],
@@ -3375,7 +3405,7 @@ impl HardwareRenderer {
     /// - `&mut [(LineGlyphSlot, f32, i16)]` - Pending line glyph placements before emission.
     /// - `(u32, u32)` - Image atlas `(width, height)` before growth in texels.
     /// - `(u32, u32)` - Image atlas `(width, height)` after growth in texels.
-    fn rescale_line_image_uvs(
+    pub(crate) fn rescale_line_image_uvs(
         line_glyphs: &mut [(LineGlyphSlot, f32, i16)],
         old_dims: (u32, u32),
         new_dims: (u32, u32),
@@ -3415,7 +3445,7 @@ impl HardwareRenderer {
     /// - `usize` - Number of active batches populated so far.
     /// - `(u32, u32)` - Atlas `(width, height)` before growth in texels.
     /// - `(u32, u32)` - Atlas `(width, height)` after growth in texels.
-    fn rescale_emitted_image_uvs(
+    pub(crate) fn rescale_emitted_image_uvs(
         batches: &mut [GpuBatch],
         active_batches: usize,
         old_dims: (u32, u32),
@@ -3435,7 +3465,7 @@ impl HardwareRenderer {
         let v_scale: f32 = (old_h as f32) / (new_h as f32);
         for batch in batches.iter_mut().take(active_batches) {
             for prim in batch.get_mut_primitives().iter_mut() {
-                if prim.prim_kind() == PrimKind::ImageTexture {
+                if prim.prim_kind() == PrimKind::ImageTexture && prim.texture_slot() == 0 {
                     let mut uv: [u16; 4] = prim.get_uv_rect();
                     uv[0] = (f32::from(uv[0]) * u_scale).round().clamp(0.0, 65535.0) as u16;
                     uv[1] = (f32::from(uv[1]) * v_scale).round().clamp(0.0, 65535.0) as u16;

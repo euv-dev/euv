@@ -2223,10 +2223,17 @@ fn brand_target_hover_and_press_apply_symmetric_padding_across_logo_and_text_in_
                 },
                 None,
             );
-            assert!(
-                hov_bg.is_some_and(|c: Color| c.get_alpha() > 0),
-                "{label}/{probe_name}: hovering brand must fill enclosing padded row, got {hov_bg:?}"
-            );
+            if label == "desktop" {
+                assert!(
+                    hov_bg.is_none_or(|c: Color| c.get_alpha() == 0),
+                    "{label}/{probe_name}: hovering desktop brand must keep transparent resting background, got {hov_bg:?}"
+                );
+            } else {
+                assert!(
+                    hov_bg.is_some_and(|c: Color| c.get_alpha() > 0),
+                    "{label}/{probe_name}: hovering brand must fill enclosing padded row, got {hov_bg:?}"
+                );
+            }
             app.dispatch_window_event(WindowEvent::PointerDown(
                 wid,
                 PointerEvent::mouse(pt.get_x(), pt.get_y()),
@@ -2249,6 +2256,53 @@ fn brand_target_hover_and_press_apply_symmetric_padding_across_logo_and_text_in_
             ));
             let _: FrameStats = app.step_frame().unwrap();
         }
+        let cancel_pt: Point = probes[0].1;
+        app.dispatch_window_event(WindowEvent::PointerMove(
+            wid,
+            PointerEvent::mouse(cancel_pt.get_x(), cancel_pt.get_y()),
+        ));
+        app.dispatch_window_event(WindowEvent::PointerDown(
+            wid,
+            PointerEvent::mouse(cancel_pt.get_x(), cancel_pt.get_y()),
+        ));
+        let _: FrameStats = app.step_frame().unwrap();
+        let (pressed_node_opt, pressed_bg): (Option<NodeId>, Option<Color>) =
+            app.get_scene().with_read(
+                |tree: &SceneTree| {
+                    (
+                        tree.get_focus().pressed_node(),
+                        tree.get_node(row_id)
+                            .and_then(|n: &SceneNode| n.style_ref().get_paint().background_color()),
+                    )
+                },
+                (None, None),
+            );
+        assert_eq!(pressed_node_opt, Some(row_id));
+        assert!(
+            pressed_bg.is_some_and(|c: Color| c.get_alpha() > 0),
+            "{label}: pressing brand before cancel must fill enclosing padded row, got {pressed_bg:?}"
+        );
+        app.dispatch_window_event(WindowEvent::PointerCancel(wid, 0));
+        let _: FrameStats = app.step_frame().unwrap();
+        let (after_pressed_opt, after_bg, after_is_pressed): (Option<NodeId>, Option<Color>, bool) =
+            app.get_scene().with_read(
+                |tree: &SceneTree| {
+                    let row_node: Option<&SceneNode> = tree.get_node(row_id);
+                    (
+                        tree.get_focus().pressed_node(),
+                        row_node
+                            .and_then(|n: &SceneNode| n.style_ref().get_paint().background_color()),
+                        row_node.is_some_and(|n: &SceneNode| n.get_interaction().get_pressed()),
+                    )
+                },
+                (None, None, true),
+            );
+        assert!(after_pressed_opt.is_none());
+        assert!(!after_is_pressed);
+        assert!(
+            after_bg.is_none_or(|c: Color| c.get_alpha() == 0),
+            "{label}: cancelling brand press must clear row background, got {after_bg:?}"
+        );
         app.dispatch_window_event(WindowEvent::PointerMove(
             wid,
             PointerEvent::mouse((vw as f32) * 0.5, (vh as f32) * 0.8),
@@ -4467,4 +4521,330 @@ fn mobile_web_landscape_and_side_safe_area_keep_top_bar_flush_without_losing_cut
         EuvOverlayStack::clear();
         reset_fullscreen_state();
     }
+}
+
+#[test]
+fn modal_stop_event_and_composer_preedit_and_input_caret_preserved() {
+    ReactiveRuntime::reset();
+    EuvOverlayStack::clear();
+    set_reduced_motion(true);
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let modal_open: Signal<bool> = Signal::new(true);
+    let alert_open: Signal<bool> = Signal::new(false);
+    let alert_confirmed: Signal<bool> = Signal::new(false);
+    let draft_sig: Signal<String> = Signal::new("hello".to_string());
+    let stream_sig: Signal<bool> = Signal::new(false);
+    let dis_draft: Signal<String> = Signal::new(String::new());
+    let inp_sig: Signal<String> = Signal::new("abcdef".to_string());
+    let sent: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+    let sent_cb: Rc<RefCell<Vec<String>>> = Rc::clone(&sent);
+    let modal_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let alert_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let comp_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let dis_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let inp_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let m_cap: Rc<Cell<NodeId>> = Rc::clone(&modal_ref);
+    let a_cap: Rc<Cell<NodeId>> = Rc::clone(&alert_ref);
+    let c_cap: Rc<Cell<NodeId>> = Rc::clone(&comp_ref);
+    let d_cap: Rc<Cell<NodeId>> = Rc::clone(&dis_ref);
+    let i_cap: Rc<Cell<NodeId>> = Rc::clone(&inp_ref);
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut WindowConfig = cfg
+        .get_mut_window()
+        .set_size(800, 600)
+        .set_render(RenderConfig::software());
+    let mut app: App = App::headless(cfg).expect("modal and input headless app");
+    let wid: WindowId = app.get_window_state().get_id();
+    let _: NodeId = app.mount(move || {
+        let body: NodeId = view! { text { "Dialog Content" } };
+        let m_id: NodeId = EuvModal::new(modal_open, "Title".to_string(), body, tokens).mount();
+        let a_id: NodeId =
+            EuvAlertDialog::new(alert_open, "Confirm".to_string(), alert_confirmed, tokens).mount();
+        let c_id: NodeId = EuvChatComposer::new(draft_sig, stream_sig, tokens)
+            .on_send(move |txt: &str| {
+                if let Ok(mut guard) = sent_cb.try_borrow_mut() {
+                    guard.push(txt.to_string());
+                }
+            })
+            .mount();
+        let mut dis_comp: EuvChatComposer = EuvChatComposer::new(dis_draft, stream_sig, tokens);
+        let _: &mut EuvChatComposer = dis_comp.set_disabled(true);
+        let d_id: NodeId = dis_comp.mount();
+        let i_id: NodeId = EuvInput::new(inp_sig, "Type".to_string(), tokens).mount();
+        m_cap.set(m_id);
+        a_cap.set(a_id);
+        c_cap.set(c_id);
+        d_cap.set(d_id);
+        i_cap.set(i_id);
+        view! {
+            column {
+                { c_id }
+                { d_id }
+                { i_id }
+                { m_id }
+                { a_id }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().expect("frame 1");
+    let (modal_stops, alert_pe, alert_stops, comp_inp, text_inp, dis_flags): (
+        bool,
+        PointerEvents,
+        bool,
+        NodeId,
+        NodeId,
+        (bool, bool),
+    ) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            fn find_first_input(tree: &SceneTree, root: NodeId) -> NodeId {
+                let mut st: Vec<NodeId> = vec![root];
+                while let Some(nid) = st.pop() {
+                    if let Some(n) = tree.get_node(nid) {
+                        if matches!(n.get_kind(), NodeKind::Input(_)) {
+                            return nid;
+                        }
+                        st.extend(tree.children_iter(nid));
+                    }
+                }
+                NodeId::default()
+            }
+            let m_card: NodeId = tree
+                .children_iter(modal_ref.get())
+                .next()
+                .unwrap_or_default();
+            let a_card: NodeId = tree
+                .children_iter(alert_ref.get())
+                .next()
+                .unwrap_or_default();
+            let m_stop: bool = tree.get_node(m_card).is_some_and(|n: &SceneNode| {
+                n.style_ref().get_paint().get_stop_event_propagation()
+            });
+            let a_pe: PointerEvents = tree
+                .get_node(alert_ref.get())
+                .map(|n: &SceneNode| n.style_ref().get_paint().get_pointer_events())
+                .unwrap_or(PointerEvents::Auto);
+            let a_stop: bool = tree.get_node(a_card).is_some_and(|n: &SceneNode| {
+                n.style_ref().get_paint().get_stop_event_propagation()
+            });
+            let c_in: NodeId = find_first_input(tree, comp_ref.get());
+            let t_in: NodeId = find_first_input(tree, inp_ref.get());
+            let d_in: NodeId = find_first_input(tree, dis_ref.get());
+            let df: (bool, bool) = tree
+                .get_node(d_in)
+                .map(|n: &SceneNode| {
+                    let is_dis: bool =
+                        matches!(n.get_kind(), NodeKind::Input(s) if s.get_disabled());
+                    (is_dis, n.get_interaction().get_focusable())
+                })
+                .unwrap_or((false, true));
+            (m_stop, a_pe, a_stop, c_in, t_in, df)
+        },
+        (
+            false,
+            PointerEvents::Auto,
+            false,
+            NodeId::default(),
+            NodeId::default(),
+            (false, true),
+        ),
+    );
+    assert!(modal_stops);
+    assert_eq!(alert_pe, PointerEvents::None);
+    assert!(alert_stops);
+    assert_eq!(dis_flags, (true, false));
+    assert_ne!(text_inp, NodeId::default());
+    let modal_card: NodeId = app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            let card_id: NodeId = tree
+                .children_iter(modal_ref.get())
+                .next()
+                .unwrap_or_default();
+            let _: Vec<(EventHandler, Event)> = tree.update_focus(Some(card_id));
+            card_id
+        },
+        NodeId::default(),
+    );
+    assert_ne!(modal_card, NodeId::default());
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Escape, Modifiers::default(), false),
+    ));
+    let _: FrameStats = app.step_frame().expect("frame esc");
+    assert!(!modal_open.get_untracked());
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            let _: Vec<(EventHandler, Event)> = tree.update_focus(Some(comp_inp));
+            if let Some(n) = tree.get_node_mut(comp_inp)
+                && let NodeKind::Input(s) = n.get_mut_kind()
+            {
+                let _: &mut InputNodeState = s.set_preedit("ni".to_string());
+            }
+            if let Some(n) = tree.get_node_mut(text_inp)
+                && let NodeKind::Input(s) = n.get_mut_kind()
+            {
+                let _: &mut InputNodeState = s.set_caret(2);
+            }
+        },
+        (),
+    );
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Enter, Modifiers::default(), false),
+    ));
+    let _: bool = inp_sig.set("ABCDEF".to_string());
+    let _: FrameStats = app.step_frame().expect("frame after enter");
+    assert!(sent.borrow().is_empty());
+    let caret_after: usize = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(text_inp)
+                .and_then(|n: &SceneNode| match n.get_kind() {
+                    NodeKind::Input(s) => Some(s.get_caret()),
+                    _ => None,
+                })
+                .unwrap_or(0)
+        },
+        0,
+    );
+    assert_eq!(caret_after, 2);
+    ReactiveRuntime::reset();
+    EuvOverlayStack::clear();
+    set_reduced_motion(false);
+}
+
+#[test]
+fn webview_sheet_reopen_at_full_opacity_skips_scrim_fade_and_url_update_reattaches_webview() {
+    ReactiveRuntime::reset();
+    EuvOverlayStack::clear();
+    reset_fullscreen_state();
+    set_reduced_motion(false);
+    SystemCapabilities::clear_link_action_history();
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(430, 844).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let safe_insets: SafeAreaInsets = SafeAreaInsets::new(47.0, 0.0, 34.0, 0.0);
+    let backend: Box<dyn PlatformBackend> = Box::new(HeadlessPlatform::emulating(
+        PlatformKind::Ios,
+        3.0,
+        safe_insets,
+    ));
+    let mut app: App = App::with_platform(cfg, backend).unwrap();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
+    let open_sig: Signal<bool> = Signal::new(false);
+    let url_sig: Signal<String> = Signal::new("https://euv-dev.github.io/euv/".to_string());
+    let scrim_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let scrim_out: Rc<Cell<NodeId>> = Rc::clone(&scrim_cell);
+    let _: NodeId = app.mount(move || {
+        let sheet_node: NodeId = view! {
+            EuvWebViewSheet {
+                open: open_sig
+                url: url_sig
+                title: "Docs Sheet".to_string()
+                tokens: tokens
+            }
+        };
+        scrim_out.set(sheet_node);
+        sheet_node
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let scrim_id: NodeId = scrim_cell.get();
+    let _: bool = open_sig.set(true);
+    for _ in 0..60usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        if !app
+            .get_scene()
+            .with_read(SceneTree::has_active_transitions, false)
+        {
+            break;
+        }
+    }
+    let (settled_disp, settled_op, body_id): (Display, f32, NodeId) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let scrim_ref: &SceneNode = tree.get_node(scrim_id).unwrap();
+            (
+                scrim_ref.style_ref().get_layout().get_display(),
+                scrim_ref.style_ref().get_paint().get_opacity(),
+                tree.active_webview_node().unwrap_or_default(),
+            )
+        },
+        (Display::None, 0.0, NodeId::default()),
+    );
+    assert_eq!(settled_disp, Display::Flex);
+    assert!(settled_op >= 0.99);
+    assert_ne!(body_id, NodeId::default());
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.set_active_webview_node(None);
+        },
+        (),
+    );
+    let _: bool = url_sig.set("https://euv-dev.github.io/euv/docs".to_string());
+    let _: FrameStats = app.step_frame().unwrap();
+    let (reattached, url_disp, url_op, url_trans): (Option<NodeId>, Display, f32, bool) =
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let scrim_ref: &SceneNode = tree.get_node(scrim_id).unwrap();
+                (
+                    tree.active_webview_node(),
+                    scrim_ref.style_ref().get_layout().get_display(),
+                    scrim_ref.style_ref().get_paint().get_opacity(),
+                    tree.has_active_transitions(),
+                )
+            },
+            (None, Display::None, 0.0, true),
+        );
+    assert_eq!(reattached, Some(body_id));
+    assert_eq!(url_disp, Display::Flex);
+    assert!(url_op >= 0.99);
+    assert!(!url_trans);
+    assert_eq!(
+        SystemCapabilities::active_webview_sheet_target().map(|pair: (String, String)| pair.0),
+        Some("https://euv-dev.github.io/euv/docs".to_string())
+    );
+    let _: bool = open_sig.set(false);
+    let (closing_disp, closing_op, closing_pe): (Display, f32, PointerEvents) =
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let scrim_ref: &SceneNode = tree.get_node(scrim_id).unwrap();
+                (
+                    scrim_ref.style_ref().get_layout().get_display(),
+                    scrim_ref.style_ref().get_paint().get_opacity(),
+                    scrim_ref.style_ref().get_paint().get_pointer_events(),
+                )
+            },
+            (Display::None, 0.0, PointerEvents::Auto),
+        );
+    assert_eq!(closing_disp, Display::Flex);
+    assert!(closing_op >= 0.99);
+    assert_eq!(closing_pe, PointerEvents::None);
+    let _: bool = open_sig.set(true);
+    let (reopen_disp, reopen_op, reopen_pe, reopen_wv, reopen_trans): (
+        Display,
+        f32,
+        PointerEvents,
+        Option<NodeId>,
+        bool,
+    ) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let scrim_ref: &SceneNode = tree.get_node(scrim_id).unwrap();
+            (
+                scrim_ref.style_ref().get_layout().get_display(),
+                scrim_ref.style_ref().get_paint().get_opacity(),
+                scrim_ref.style_ref().get_paint().get_pointer_events(),
+                tree.active_webview_node(),
+                tree.has_active_transitions(),
+            )
+        },
+        (Display::None, 0.0, PointerEvents::None, None, false),
+    );
+    assert_eq!(reopen_disp, Display::Flex);
+    assert!(reopen_op >= 0.99);
+    assert_eq!(reopen_pe, PointerEvents::Auto);
+    assert_eq!(reopen_wv, Some(body_id));
+    assert!(reopen_trans);
+    set_reduced_motion(false);
+    ReactiveRuntime::reset();
+    EuvOverlayStack::clear();
+    reset_fullscreen_state();
+    SystemCapabilities::clear_link_action_history();
 }

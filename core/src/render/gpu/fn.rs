@@ -5914,6 +5914,9 @@ pub(crate) fn compile_display_list_direct_gpu_batch(
     let mut glyph_fixups: Vec<(usize, GlyphKey)> = Vec::new();
     let mut image_entries: Vec<DirectGpuImageSlice<'_>> = Vec::new();
     let mut image_fixups: Vec<(usize, usize)> = Vec::new();
+    let mut cluster_images: Vec<(u32, u32, Vec<u8>)> = Vec::new();
+    let mut cluster_image_fixups: Vec<(usize, usize)> = Vec::new();
+    let mut cluster_image_map: HashMap<(u64, u64), usize> = HashMap::new();
     let mut clear_rgba: [f32; 4] = COLOR_WHITE.to_f32_array();
     let mut active_layer_id: u8 = 0;
     for cmd in display_list.get_commands().iter() {
@@ -6169,44 +6172,134 @@ pub(crate) fn compile_display_list_direct_gpu_batch(
                     let letter_sp: f32 = style.get_letter_spacing() * scale;
                     let rect_w_px: f32 = rect.get_width() * scale;
                     let color_rgba: u32 = GpuPrimitiveInstance::pack_color_rgba8(style.get_color());
-                    let kind_flags: u32 = GpuPrimitiveInstance::pack_kind_flags(
+                    let color_emoji_tint_u32: u32 = GpuPrimitiveInstance::pack_color_rgba8(
+                        Color::rgba(255, 255, 255, style.get_color().get_alpha()),
+                    );
+                    let alpha_kind_flags: u32 = GpuPrimitiveInstance::pack_kind_flags(
                         PrimKind::GlyphAlpha8,
                         0,
                         0,
                         active_layer_id,
                     );
-                    let mut line_glyphs: Vec<(Option<GlyphKey>, u32, u32, f32, i16)> = Vec::new();
+                    let img_kind_flags: u32 = GpuPrimitiveInstance::pack_kind_flags(
+                        PrimKind::ImageTexture,
+                        1,
+                        0,
+                        active_layer_id,
+                    );
+                    let size_tenths: u16 = (phys_font_px.clamp(6.0, 6553.0) * 10.0 + 0.5) as u16;
+                    let style_sig: u32 = GlyphAtlas::pack_style_sig(
+                        size_tenths,
+                        style.get_weight().is_bold(),
+                        style.get_family() == FontFamily::Monospace,
+                        style.get_italic(),
+                    );
+                    let det_fallback: NativeSystemFont = NativeSystemFont::deterministic();
+                    let active_provider: &dyn SystemFontProvider = match font_provider {
+                        Some(fp) => fp,
+                        None => &det_fallback,
+                    };
+                    let mut line_glyphs: Vec<DirectGpuLineGlyphEntry> = Vec::new();
                     for (line_idx, line) in meas.get_lines().iter().enumerate() {
                         line_glyphs.clear();
                         let mut line_w_px: f32 = 0.0;
-                        for ch in line.get_text().chars() {
-                            if ch == ' ' || ch == '\t' {
-                                let sp_adv: f32 = if ch == '\t' {
+                        let line_str: &str = line.get_text().as_str();
+                        let mut byte_idx: usize = 0;
+                        while byte_idx < line_str.len() {
+                            let next_idx: usize = next_grapheme_boundary(line_str, byte_idx);
+                            let cluster: &str = &line_str[byte_idx..next_idx];
+                            byte_idx = next_idx;
+                            if cluster == " " || cluster == "\t" {
+                                let sp_adv: f32 = if cluster == "\t" {
                                     tab_adv_phys
                                 } else {
                                     space_adv_phys
                                 };
-                                line_glyphs.push((None, 0, 0, sp_adv, 0));
+                                line_glyphs.push((None, None, 0, 0, sp_adv, 0));
                                 line_w_px += sp_adv;
                                 continue;
                             }
-                            let key: GlyphKey = GlyphKey::from_text_style(ch, phys_font_px, *style);
-                            let (gw, gh, adv, bearing_x): (u32, u32, f32, i16) = {
-                                let green_val: &RasterizedGlyph = match font_provider {
-                                    Some(fp) => atlas.get_or_rasterize_with(key, fp),
-                                    None => atlas.get_or_rasterize(key),
-                                };
-                                if green_val.advance_px() <= 0.0 && green_val.get_width() == 0 {
-                                    continue;
-                                }
-                                (
-                                    green_val.get_width(),
-                                    green_val.get_height(),
-                                    green_val.advance_px().max(1.0) + letter_sp,
-                                    green_val.get_bearing_x(),
-                                )
+                            let Some(first_ch) = cluster.chars().next() else {
+                                continue;
                             };
-                            line_glyphs.push((Some(key), gw, gh, adv, bearing_x));
+                            let is_single_scalar: bool = cluster.len() == first_ch.len_utf8();
+                            if is_single_scalar
+                                && is_zero_width_or_combining(first_ch)
+                                && !is_emoji_modifier(first_ch)
+                            {
+                                continue;
+                            }
+                            let (slot, single_key_opt): (u32, Option<GlyphKey>) =
+                                if is_single_scalar {
+                                    let key: GlyphKey =
+                                        GlyphKey::from_text_style(first_ch, phys_font_px, *style);
+                                    let scalar_slot: u32 =
+                                        atlas.get_or_rasterize_slot_with(key, active_provider);
+                                    (scalar_slot, Some(key))
+                                } else {
+                                    let cluster_slot: u32 = atlas
+                                        .get_or_rasterize_cluster_slot_with(
+                                            cluster,
+                                            phys_font_px,
+                                            *style,
+                                            active_provider,
+                                        );
+                                    (cluster_slot, None)
+                                };
+                            let raster: &RasterizedGlyph = atlas.glyph_by_slot(slot);
+                            if raster.advance_px() <= 0.0 && raster.get_width() == 0 {
+                                continue;
+                            }
+                            let gw: u32 = raster.get_width();
+                            let gh: u32 = raster.get_height();
+                            let adv: f32 = raster.advance_px().max(1.0) + letter_sp;
+                            let bearing_x: i16 = raster.get_bearing_x();
+                            if (raster.is_color_rgba() || single_key_opt.is_none())
+                                && gw > 0
+                                && gh > 0
+                            {
+                                let is_color: bool = raster.is_color_rgba();
+                                let cache_key: (u64, u64) = glyph_image_atlas_cache_key(
+                                    slot,
+                                    style_sig,
+                                    is_color,
+                                    (gw, gh),
+                                    cluster,
+                                );
+                                let c_idx: usize = match cluster_image_map.get(&cache_key).copied()
+                                {
+                                    Some(existing_idx) => existing_idx,
+                                    None => {
+                                        let rgba: Vec<u8> = if is_color {
+                                            raster.get_coverage().clone()
+                                        } else {
+                                            let cov: &[u8] = raster.get_coverage().as_slice();
+                                            let mut expanded: Vec<u8> =
+                                                Vec::with_capacity(cov.len().saturating_mul(4));
+                                            for &alpha_b in cov.iter() {
+                                                expanded
+                                                    .extend_from_slice(&[255, 255, 255, alpha_b]);
+                                            }
+                                            expanded
+                                        };
+                                        let next_c_idx: usize = cluster_images.len();
+                                        cluster_images.push((gw, gh, rgba));
+                                        let _: Option<usize> =
+                                            cluster_image_map.insert(cache_key, next_c_idx);
+                                        next_c_idx
+                                    }
+                                };
+                                line_glyphs.push((
+                                    None,
+                                    Some((c_idx, is_color)),
+                                    gw,
+                                    gh,
+                                    adv,
+                                    bearing_x,
+                                ));
+                            } else {
+                                line_glyphs.push((single_key_opt, None, gw, gh, adv, bearing_x));
+                            }
                             line_w_px += adv;
                         }
                         let align_offset: f32 = match style.get_align() {
@@ -6216,37 +6309,69 @@ pub(crate) fn compile_display_list_direct_gpu_batch(
                         };
                         let base_y: f32 = rect.get_y() * scale + (line_idx as f32) * line_h;
                         let mut pen_x: f32 = rect.get_x() * scale + align_offset;
-                        for &(key_opt, gw, gh, adv, bearing_x) in line_glyphs.iter() {
-                            if let Some(key) = key_opt
-                                && gw > 0
-                                && gh > 0
-                            {
+                        for &(key_opt, cluster_opt, gw, gh, adv, bearing_x) in line_glyphs.iter() {
+                            if gw > 0 && gh > 0 {
                                 let y_off: f32 = ((line_h - (gh as f32)) * 0.5).round();
                                 let prim_idx: usize = primitives.len();
-                                let prim: GpuPrimitiveInstance = GpuPrimitiveInstance {
-                                    rect: [
-                                        (pen_x + (bearing_x as f32)).round(),
-                                        (base_y + y_off).round(),
-                                        gw as f32,
-                                        gh as f32,
-                                    ],
-                                    clip_rect: clip_arr,
-                                    color_rgba,
-                                    aux_color_rgba: 0,
-                                    uv_rect: [0, 0, 0, 0],
-                                    radii_border: [0; 4],
-                                    kind_flags,
-                                    extra_param: 0,
-                                };
-                                push_direct_gpu_primitive(
-                                    &mut primitives,
-                                    &mut draw_ranges,
-                                    prim,
-                                    active_clip,
-                                    phys_w,
-                                    phys_h,
-                                );
-                                glyph_fixups.push((prim_idx, key));
+                                if let Some((c_idx, is_color)) = cluster_opt {
+                                    let prim: GpuPrimitiveInstance = GpuPrimitiveInstance {
+                                        rect: [
+                                            (pen_x + (bearing_x as f32)).round(),
+                                            (base_y + y_off).round(),
+                                            gw as f32,
+                                            gh as f32,
+                                        ],
+                                        clip_rect: clip_arr,
+                                        color_rgba: if is_color {
+                                            color_emoji_tint_u32
+                                        } else {
+                                            color_rgba
+                                        },
+                                        aux_color_rgba: 0,
+                                        uv_rect: [0, 0, 0, 0],
+                                        radii_border: [0; 4],
+                                        kind_flags: img_kind_flags,
+                                        extra_param: 0,
+                                    };
+                                    push_direct_gpu_primitive(
+                                        &mut primitives,
+                                        &mut draw_ranges,
+                                        prim,
+                                        active_clip,
+                                        phys_w,
+                                        phys_h,
+                                    );
+                                    if primitives.len() > prim_idx {
+                                        cluster_image_fixups.push((prim_idx, c_idx));
+                                    }
+                                } else if let Some(key) = key_opt {
+                                    let prim: GpuPrimitiveInstance = GpuPrimitiveInstance {
+                                        rect: [
+                                            (pen_x + (bearing_x as f32)).round(),
+                                            (base_y + y_off).round(),
+                                            gw as f32,
+                                            gh as f32,
+                                        ],
+                                        clip_rect: clip_arr,
+                                        color_rgba,
+                                        aux_color_rgba: 0,
+                                        uv_rect: [0, 0, 0, 0],
+                                        radii_border: [0; 4],
+                                        kind_flags: alpha_kind_flags,
+                                        extra_param: 0,
+                                    };
+                                    push_direct_gpu_primitive(
+                                        &mut primitives,
+                                        &mut draw_ranges,
+                                        prim,
+                                        active_clip,
+                                        phys_w,
+                                        phys_h,
+                                    );
+                                    if primitives.len() > prim_idx {
+                                        glyph_fixups.push((prim_idx, key));
+                                    }
+                                }
                             }
                             pen_x += adv;
                         }
@@ -6290,15 +6415,20 @@ pub(crate) fn compile_display_list_direct_gpu_batch(
                 if active_clip.get_width() <= 0.0 || active_clip.get_height() <= 0.0 {
                     continue;
                 }
-                let meas: TextLayoutResult = DeterministicTextMeasurer.measure(
-                    text,
-                    *style,
-                    if *multiline {
-                        Some(text_rect.get_width().max(1.0))
-                    } else {
-                        None
-                    },
-                );
+                let use_native_metrics: bool =
+                    font_provider.is_some_and(|fp: &NativeSystemFont| !fp.get_deterministic_only());
+                let meas: TextLayoutResult =
+                    with_native_text_metrics(use_native_metrics, scale, || {
+                        DeterministicTextMeasurer.measure(
+                            text,
+                            *style,
+                            if *multiline {
+                                Some(text_rect.get_width().max(1.0))
+                            } else {
+                                None
+                            },
+                        )
+                    });
                 let layout_tail: Option<(&str, usize, f32)> =
                     meas.get_lines().last().map(|line: &TextLine| {
                         (
@@ -6641,6 +6771,18 @@ pub(crate) fn compile_display_list_direct_gpu_batch(
                 pixels: r8,
             });
         }
+    }
+    let cluster_base_idx: usize = image_entries.len();
+    for (cw, ch, rgba) in cluster_images.iter() {
+        image_entries.push(DirectGpuImageSlice {
+            src_w: *cw,
+            src_h: *ch,
+            pixels: rgba.as_slice(),
+            crop: PixelDirtyRect::new(0, 0, *cw, *ch),
+        });
+    }
+    for (prim_idx, c_idx) in cluster_image_fixups.into_iter() {
+        image_fixups.push((prim_idx, cluster_base_idx + c_idx));
     }
     let (image_rgba8_atlas, img_uvs): (Option<DirectGpuAtlasUpload>, Vec<[u16; 4]>) =
         pack_frame_image_atlas(&image_entries, display_list.fast_hash());

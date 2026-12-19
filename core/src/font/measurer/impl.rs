@@ -67,7 +67,7 @@ impl DeterministicTextMeasurer {
     #[inline(always)]
     #[must_use]
     fn wide_advance(ch: char, font_size: f32, letter_spacing: f32, wide_w: f32) -> f32 {
-        if is_emoji_unicode(ch) {
+        if is_default_color_emoji_scalar(ch) {
             font_size * WIDE_EMOJI_ADVANCE_RATIO + letter_spacing
         } else {
             wide_w

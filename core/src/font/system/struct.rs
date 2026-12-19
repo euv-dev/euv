@@ -154,6 +154,8 @@ pub(crate) struct CoreTextFontCacheEntry {
     pub(crate) referenced: bool,
     /// Retained CoreText `CTFontRef` handle released on eviction or thread exit.
     pub(crate) font: *mut c_void,
+    /// Lazily retained unscaled true-`size_px` CoreText `CTFontRef` used to select native `sbix` color emoji strikes without affine upscaling.
+    pub(crate) color_font: *mut c_void,
     /// Pre-queried clamped typographic ascent in points.
     pub(crate) ascent: f64,
     /// Pre-queried clamped typographic descent in points.

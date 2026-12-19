@@ -310,6 +310,18 @@ pub struct App {
     /// Handle of the `NodeKind::Input` that most recently activated the system IME keyboard.
     #[get(skip)]
     pub(crate) last_ime_node: Option<NodeId>,
+    /// Most recently submitted logical screen-space IME anchor rectangle used to emit updates whenever the caret moves or scrolls.
+    #[get(type(copy))]
+    pub(crate) last_ime_rect: Rect,
+    /// Fingerprint `(text_hash, sel_utf16_start, sel_utf16_len)` of the most recently synced OS IME text context.
+    #[get(type(copy))]
+    pub(crate) last_ime_context_sig: (u64, usize, usize),
+    /// Most recently synced native window/layer background color avoiding redundant OS surface updates.
+    #[get(skip)]
+    pub(crate) last_synced_window_bg: Option<Color>,
+    /// Whether an explicit native live-resize bracket (`Begin..End` or deferred modal command) is currently active.
+    #[get(type(copy))]
+    pub(crate) live_resize_active: bool,
     /// Damage region rasterized during the most recent rendered frame for partial native surface presentation.
     #[get(type(copy))]
     pub(crate) last_frame_damage: DamageRegion,

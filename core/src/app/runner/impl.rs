@@ -302,6 +302,8 @@ impl App {
         if initial_system_dark && config.get_clear_color() == COLOR_WHITE {
             let _: &mut AppConfig = config.set_clear_color(APP_DARK_CLEAR_COLOR);
         }
+        let initial_clear_color: Color = config.get_clear_color();
+        platform.set_window_background_color(window_state.get_id(), initial_clear_color);
         window_state.set_system_theme(initial_system_theme);
         let _: bool = context.get_theme_mode().set(initial_system_theme);
         let _: bool = context.get_system_prefers_dark().set(initial_system_dark);
@@ -423,6 +425,10 @@ impl App {
             fps_budget_accum: 0.0,
             last_ime_active: false,
             last_ime_node: None,
+            last_ime_rect: Rect::default(),
+            last_ime_context_sig: (0, 0, 0),
+            last_synced_window_bg: Some(initial_clear_color),
+            live_resize_active: false,
             last_frame_damage: DamageRegion::default(),
             display_refresh_rate_hz: native_hz,
             active_present_mode: initial_present_mode,
@@ -1349,15 +1355,118 @@ impl App {
         if self.get_command_queue().is_empty() {
             return Ok(());
         }
-        let Self {
-            command_queue,
-            platform,
-            ..
-        } = self;
-        for cmd in command_queue.get_mut_commands().drain(..) {
-            platform.apply_command(cmd)?;
+        let commands: Vec<WindowCommand> = self.get_mut_command_queue().drain();
+        for cmd in commands.into_iter() {
+            let deferred: Option<(WindowId, NativeModalToken)> = {
+                let Self { platform, .. } = self;
+                platform.apply_command_or_defer_modal(cmd)?
+            };
+            if let Some((wid, token)) = deferred {
+                let was_active: bool = self.get_live_resize_active();
+                if !was_active {
+                    self.set_live_resize_active(true);
+                    let Self { platform, .. } = self;
+                    platform.set_live_resize_active(wid, true);
+                }
+                {
+                    let app_addr: usize = RawAddr::from_mut(self).as_usize();
+                    let _guard: LiveResizeTrampolineGuard = install_live_resize_trampoline(
+                        Self::dispatch_live_resize_trampoline,
+                        app_addr,
+                    );
+                    dispatch_native_modal_tokens(vec![token]);
+                }
+                if !was_active && self.get_live_resize_active() {
+                    self.set_live_resize_active(false);
+                    let Self { platform, .. } = self;
+                    platform.set_live_resize_active(wid, false);
+                }
+            }
         }
         Ok(())
+    }
+
+    /// Synchronizes the native window/layer background color when an opaque `color` differs from the last submitted value without mutating `AppConfig::clear_color`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Color` - Opaque sRGB background color to apply.
+    fn sync_window_background_color(&mut self, color: Color) {
+        if color.get_alpha() != 255 {
+            return;
+        }
+        let prev_bg: Option<Color> = {
+            let Self {
+                last_synced_window_bg,
+                ..
+            } = self;
+            *last_synced_window_bg
+        };
+        if prev_bg == Some(color) {
+            return;
+        }
+        {
+            let Self {
+                last_synced_window_bg,
+                ..
+            } = self;
+            *last_synced_window_bg = Some(color);
+        }
+        let wid: WindowId = self.get_window_state().get_id();
+        let Self { platform, .. } = self;
+        platform.set_window_background_color(wid, color);
+    }
+
+    /// Detects the first opaque full-viewport rectangular fill in the current `DisplayList` and forwards it to `sync_window_background_color` so native resize/maximize/fullscreen borders match the root surface.
+    ///
+    /// # Arguments
+    ///
+    /// - `Size` - Active logical viewport size.
+    fn sync_window_background_from_display_list(&mut self, viewport: Size) {
+        let vp_w: f32 = viewport.get_width();
+        let vp_h: f32 = viewport.get_height();
+        if vp_w <= 0.0 || vp_h <= 0.0 {
+            return;
+        }
+        let detected: Option<Color> = {
+            let cmds: &[DrawCommand] = self
+                .get_renderer()
+                .get_display_list()
+                .get_commands()
+                .as_slice();
+            let mut found: Option<Color> = None;
+            for cmd in cmds.iter() {
+                match cmd {
+                    DrawCommand::Clear(_) => {}
+                    DrawCommand::FillRoundedRect {
+                        rect,
+                        color,
+                        radius,
+                        ..
+                    } if color.get_alpha() == 255
+                        && radius.max_radius() <= 0.0
+                        && rect.get_x() <= 0.5
+                        && rect.get_y() <= 0.5
+                        && rect.right() >= vp_w - 0.5
+                        && rect.bottom() >= vp_h - 0.5 =>
+                    {
+                        found = Some(*color);
+                        break;
+                    }
+                    DrawCommand::FillRoundedRect { color, .. } if color.get_alpha() > 0 => {
+                        break;
+                    }
+                    DrawCommand::LinearGradientRect { .. } => {
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+            found
+        };
+        if let Some(bg) = detected {
+            self.sync_window_background_color(bg);
+        }
     }
 
     /// Sanitizes raw OS `SafeAreaInsets`, replacing negative or non-finite values with `0.0`.
@@ -2356,6 +2465,12 @@ impl App {
                 let signal_changed: bool = theme_signal_changed || dark_signal_changed;
                 if *mode != previous_theme || signal_changed {
                     self.get_mut_window_state().set_system_theme(*mode);
+                    let theme_bg: Color = if next_dark {
+                        APP_DARK_CLEAR_COLOR
+                    } else {
+                        COLOR_WHITE
+                    };
+                    self.sync_window_background_color(theme_bg);
                     let dpr: f32 = self.get_window_state().get_scale_factor();
                     let cur_ctx: PrewarmContextKey =
                         self.get_route_prewarmer().get_active_context();
@@ -2608,12 +2723,18 @@ impl App {
     /// - `&SceneTree` - Retained scene tree.
     /// - `NodeId` - Target text node handle.
     /// - `Point` - Screen-space logical pointer coordinates.
+    /// - `(bool, f32)` - Tuple `(use_native_text_metrics, scale_factor)` matching layout/render text measurement.
     ///
     /// # Returns
     ///
     /// - `usize` - Nearest character index in `0..=char_len`.
     #[must_use]
-    fn hit_test_text_node_char(tree: &SceneTree, node_id: NodeId, pos: Point) -> usize {
+    fn hit_test_text_node_char(
+        tree: &SceneTree,
+        node_id: NodeId,
+        pos: Point,
+        native_metrics: (bool, f32),
+    ) -> usize {
         let Some(node) = tree.get_node(node_id) else {
             return 0;
         };
@@ -2630,12 +2751,14 @@ impl App {
             content_rect.get_width(),
             content_rect.get_height(),
         );
-        hit_test_text_char(
-            content.as_str(),
-            node.style_ref().get_text(),
-            screen_content,
-            pos,
-        )
+        with_native_text_metrics(native_metrics.0, native_metrics.1, || {
+            hit_test_text_char(
+                content.as_str(),
+                node.style_ref().get_text(),
+                screen_content,
+                pos,
+            )
+        })
     }
 
     /// Hit-tests `pos` in logical screen coordinates against a `NodeKind::Input` node to resolve its caret character index.
@@ -2645,12 +2768,18 @@ impl App {
     /// - `&SceneTree` - Retained scene tree.
     /// - `NodeId` - Target input node handle.
     /// - `Point` - Screen-space logical pointer coordinates.
+    /// - `(bool, f32)` - Tuple `(use_native_text_metrics, scale_factor)` matching layout/render text measurement.
     ///
     /// # Returns
     ///
     /// - `usize` - Nearest character index in `0..=value.chars().count()`.
     #[must_use]
-    fn hit_test_input_node_char(tree: &SceneTree, node_id: NodeId, pos: Point) -> usize {
+    fn hit_test_input_node_char(
+        tree: &SceneTree,
+        node_id: NodeId,
+        pos: Point,
+        native_metrics: (bool, f32),
+    ) -> usize {
         let Some(node) = tree.get_node(node_id) else {
             return 0;
         };
@@ -2691,56 +2820,192 @@ impl App {
         } else {
             0.0
         };
-        let text_rect: Rect = if state.get_multiline() {
-            let content_h: f32 = layout_box
-                .get_content_size()
-                .get_height()
-                .max(screen_content.get_height());
-            Rect::new(
-                text_origin_x - input_scroll_x,
-                screen_content.get_y() - input_scroll_y,
-                text_avail_w,
-                content_h,
-            )
-        } else {
-            text_style.set_overflow(TextOverflow::Clip);
-            let display_str: String = if state.get_password() {
-                "*".repeat(state.get_value().chars().count())
+        with_native_text_metrics(native_metrics.0, native_metrics.1, || {
+            let masked_len: usize = if state.get_password() {
+                InputNodeState::grapheme_count(state.get_value().as_str())
             } else {
-                state.get_value().clone()
+                0
             };
-            let pan_offset: f32 = if node.get_interaction().get_focused() && text_avail_w > 8.0 {
-                let caret_prefix: &str = state.caret_prefix_for_display(display_str.as_str());
-                let caret_w: f32 = DeterministicTextMeasurer
-                    .measure_size(caret_prefix, text_style, None)
-                    .get_width();
-                let visible_limit: f32 = (text_avail_w - 6.0).max(1.0);
-                if caret_w > visible_limit {
-                    caret_w - visible_limit
+            let text_rect: Rect = if state.get_multiline() {
+                let content_h: f32 = layout_box
+                    .get_content_size()
+                    .get_height()
+                    .max(screen_content.get_height());
+                Rect::new(
+                    text_origin_x - input_scroll_x,
+                    screen_content.get_y() - input_scroll_y,
+                    text_avail_w,
+                    content_h,
+                )
+            } else {
+                text_style.set_overflow(TextOverflow::Clip);
+                let display_str: String = if state.get_password() {
+                    "*".repeat(masked_len)
+                } else {
+                    state.get_value().clone()
+                };
+                let pan_offset: f32 = if node.get_interaction().get_focused() && text_avail_w > 8.0
+                {
+                    let caret_prefix: &str = state.caret_prefix_for_display(display_str.as_str());
+                    let caret_w: f32 = DeterministicTextMeasurer
+                        .measure_size(caret_prefix, text_style, None)
+                        .get_width();
+                    let visible_limit: f32 = (text_avail_w - 6.0).max(1.0);
+                    if caret_w > visible_limit {
+                        caret_w - visible_limit
+                    } else {
+                        0.0
+                    }
                 } else {
                     0.0
-                }
-            } else {
-                0.0
+                };
+                let full_w: f32 = DeterministicTextMeasurer
+                    .measure_size(display_str.as_str(), text_style, None)
+                    .get_width()
+                    .ceil()
+                    + 4.0;
+                let v_off: f32 = ((screen_content.get_height() - line_h) * 0.5).max(0.0);
+                Rect::new(
+                    text_origin_x - pan_offset,
+                    screen_content.get_y() + v_off,
+                    (text_avail_w + pan_offset).max(full_w),
+                    line_h,
+                )
             };
-            let full_w: f32 = DeterministicTextMeasurer
-                .measure_size(display_str.as_str(), text_style, None)
-                .get_width()
-                .ceil()
-                + 4.0;
-            let v_off: f32 = ((screen_content.get_height() - line_h) * 0.5).max(0.0);
-            Rect::new(
-                text_origin_x - pan_offset,
-                screen_content.get_y() + v_off,
-                (text_avail_w + pan_offset).max(full_w),
-                line_h,
-            )
-        };
-        if state.get_password() {
-            let masked: String = "*".repeat(state.get_value().chars().count());
-            return hit_test_text_char(masked.as_str(), text_style, text_rect, pos);
+            if state.get_password() {
+                let masked: String = "*".repeat(masked_len);
+                let grapheme_idx: usize =
+                    hit_test_text_char(masked.as_str(), text_style, text_rect, pos);
+                return InputNodeState::char_index_for_grapheme_index(
+                    state.get_value().as_str(),
+                    grapheme_idx,
+                );
+            }
+            hit_test_text_char(state.get_value().as_str(), text_style, text_rect, pos)
+        })
+    }
+
+    /// Computes a 64-bit FNV-1a fingerprint of `text` for diffing synced OS IME contexts without storing duplicate strings.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - UTF-8 input text.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Deterministic FNV-1a digest.
+    #[must_use]
+    fn hash_ime_context_text(text: &str) -> u64 {
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        for &byte in text.as_bytes() {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x0100_0000_01b3);
         }
-        hit_test_text_char(state.get_value().as_str(), text_style, text_rect, pos)
+        hash
+    }
+
+    /// Returns `true` when two logical IME anchor rectangles differ by more than `0.05` pt on any coordinate or extent.
+    ///
+    /// # Arguments
+    ///
+    /// - `Rect` - Previously submitted IME rectangle.
+    /// - `Rect` - Newly computed IME rectangle.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when an updated IME rect should be sent to the backend.
+    #[must_use]
+    fn ime_rects_differ(lhs: Rect, rhs: Rect) -> bool {
+        (lhs.get_x() - rhs.get_x()).abs() > 0.05
+            || (lhs.get_y() - rhs.get_y()).abs() > 0.05
+            || (lhs.get_width() - rhs.get_width()).abs() > 0.05
+            || (lhs.get_height() - rhs.get_height()).abs() > 0.05
+    }
+
+    /// Reads the active visible non-disabled focused `NodeKind::Input`, returning its handle, logical screen-space caret rect, and unmasked UTF-16 selection context.
+    ///
+    /// # Returns
+    ///
+    /// - `(Option<NodeId>, Rect, String, usize, usize)` - Tuple `(active_node, caret_rect, context_text, sel_utf16_start, sel_utf16_len)`.
+    #[must_use]
+    fn resolve_focused_input_ime(&self) -> (Option<NodeId>, Rect, String, usize, usize) {
+        let use_native: bool = self.platform_kind() != PlatformKind::Headless;
+        let scale: f32 = self.get_window_state().get_scale_factor();
+        self.get_scene().with_read(
+            |tree: &SceneTree| {
+                let Some(fid) = tree.get_focus().focused_node() else {
+                    return (None, Rect::default(), String::new(), 0, 0);
+                };
+                if !tree.is_node_visible(fid) {
+                    return (None, Rect::default(), String::new(), 0, 0);
+                }
+                let Some(node) = tree.get_node(fid) else {
+                    return (None, Rect::default(), String::new(), 0, 0);
+                };
+                if let NodeKind::Input(input_element) = node.get_kind()
+                    && !input_element.get_disabled()
+                {
+                    let rect: Rect = with_native_text_metrics(use_native, scale, || {
+                        tree.input_caret_screen_rect(fid)
+                    })
+                    .or_else(|| tree.node_screen_bounds(fid))
+                    .unwrap_or_else(|| node.get_layout_box().get_bounds());
+                    let (ctx_text, sel_start, sel_len): (String, usize, usize) =
+                        if input_element.get_password() {
+                            (String::new(), 0, 0)
+                        } else {
+                            let val: &str = input_element.get_value().as_str();
+                            let (start_b, end_b): (usize, usize) =
+                                if let Some((sb, eb)) = input_element.selection_byte_range() {
+                                    (sb.min(val.len()), eb.min(val.len()))
+                                } else {
+                                    let cb: usize = input_element.get_caret().min(val.len());
+                                    (cb, cb)
+                                };
+                            let mut sb_safe: usize = start_b;
+                            while sb_safe > 0 && !val.is_char_boundary(sb_safe) {
+                                sb_safe -= 1;
+                            }
+                            let mut eb_safe: usize = end_b.max(sb_safe);
+                            while eb_safe > sb_safe && !val.is_char_boundary(eb_safe) {
+                                eb_safe -= 1;
+                            }
+                            (
+                                val.to_string(),
+                                val[..sb_safe].encode_utf16().count(),
+                                val[sb_safe..eb_safe].encode_utf16().count(),
+                            )
+                        };
+                    return (Some(fid), rect, ctx_text, sel_start, sel_len);
+                }
+                (None, Rect::default(), String::new(), 0, 0)
+            },
+            (None, Rect::default(), String::new(), 0, 0),
+        )
+    }
+
+    /// Forwards updated IME surrounding text and UTF-16 selection range to the platform backend only when their fingerprint changed.
+    ///
+    /// # Arguments
+    ///
+    /// - `WindowId` - Target window handle.
+    /// - `&str` - Active focused input UTF-8 text (empty when masked or unfocused).
+    /// - `usize` - Selection start offset in UTF-16 code units.
+    /// - `usize` - Selection length in UTF-16 code units.
+    fn sync_ime_context_if_changed(
+        &mut self,
+        wid: WindowId,
+        text: &str,
+        sel_start: usize,
+        sel_len: usize,
+    ) {
+        let sig: (u64, usize, usize) = (Self::hash_ime_context_text(text), sel_start, sel_len);
+        if self.get_last_ime_context_sig() == sig {
+            return;
+        }
+        self.set_last_ime_context_sig(sig);
+        let Self { platform, .. } = self;
+        platform.sync_ime_context(wid, text, sel_start, sel_len);
     }
 
     /// Synchronizes OS soft-keyboard / IME visibility with the currently focused `NodeKind::Input`.
@@ -2759,29 +3024,17 @@ impl App {
     /// - `&Self` - Mutable application.
     /// - `bool` - When `true`, forces re-sending the OS IME show command even if the same input remained logically focused.
     fn sync_ime_focus_forced(&mut self, force_show: bool) {
-        let (active_node, input_rect): (Option<NodeId>, Rect) = self.get_scene().with_read(
-            |tree: &SceneTree| {
-                let Some(fid) = tree.get_focus().focused_node() else {
-                    return (None, Rect::default());
-                };
-                if !tree.is_node_visible(fid) {
-                    return (None, Rect::default());
-                }
-                let Some(node) = tree.get_node(fid) else {
-                    return (None, Rect::default());
-                };
-                if let NodeKind::Input(input_element) = node.get_kind()
-                    && !input_element.get_disabled()
-                {
-                    let rect: Rect = tree
-                        .node_screen_bounds(fid)
-                        .unwrap_or_else(|| node.get_layout_box().get_bounds());
-                    return (Some(fid), rect);
-                }
-                (None, Rect::default())
-            },
-            (None, Rect::default()),
-        );
+        let (active_node, input_rect, ctx_text, sel_start, sel_len): (
+            Option<NodeId>,
+            Rect,
+            String,
+            usize,
+            usize,
+        ) = self.resolve_focused_input_ime();
+        if active_node.is_some() {
+            let wid: WindowId = self.get_window_state().get_id();
+            self.sync_ime_context_if_changed(wid, ctx_text.as_str(), sel_start, sel_len);
+        }
         self.apply_ime_focus_state(active_node, input_rect, force_show);
     }
 
@@ -2791,7 +3044,7 @@ impl App {
     ///
     /// - `&Self` - Mutable application.
     /// - `Option<NodeId>` - Active visible non-disabled focused input node, if any.
-    /// - `Rect` - Screen-space logical bounds of the focused input node.
+    /// - `Rect` - Screen-space logical bounds of the focused input caret.
     /// - `bool` - When `true`, forces re-emitting the OS IME show command.
     fn apply_ime_focus_state(
         &mut self,
@@ -2801,6 +3054,7 @@ impl App {
     ) {
         let next_active: bool = active_node.is_some();
         let prev_active: bool = self.get_last_ime_active();
+        let prev_rect: Rect = self.get_last_ime_rect();
         let prev_node: Option<NodeId> = {
             let Self { last_ime_node, .. } = self;
             *last_ime_node
@@ -2811,19 +3065,24 @@ impl App {
             }
             self.set_last_ime_active(false);
             self.set_last_ime_node(None);
+            self.set_last_ime_rect(Rect::default());
+            self.set_last_ime_context_sig((0, 0, 0));
             let wid: WindowId = self.get_window_state().get_id();
             let cmd: WindowCommand = WindowCommand::SetIme(wid, false, Rect::default());
             let Self { platform, .. } = self;
+            platform.sync_ime_context(wid, "", 0, 0);
             let _: Result<(), PlatformError> = platform.apply_command(cmd);
             let _: bool = dispatch_native_action(NATIVE_ACTION_IME, IME_ACTION_HIDE, "");
             return;
         }
         let same_node: bool = active_node == prev_node;
-        if same_node && !force_show {
+        let rect_changed: bool = Self::ime_rects_differ(prev_rect, input_rect);
+        if same_node && !force_show && (!prev_active || !rect_changed) {
             return;
         }
         self.set_last_ime_active(true);
         self.set_last_ime_node(active_node);
+        let mut resolved_rect: Rect = input_rect;
         if self.get_context().get_keyboard_visible().get_untracked() {
             let kb_h: f32 = self.get_context().get_keyboard_height().get_untracked();
             let vp_h: f32 = self.get_window_state().get_logical_height();
@@ -2841,21 +3100,27 @@ impl App {
                 false,
             );
             if lifted {
+                let (post_node, post_rect, _, _, _): (Option<NodeId>, Rect, String, usize, usize) =
+                    self.resolve_focused_input_ime();
+                if post_node.is_some() {
+                    resolved_rect = post_rect;
+                }
                 self.set_pending_damage(DamageRegion::full());
                 self.set_pending_full_redraw_reason(FullRedrawReason::Forced);
                 notify_frame_needed();
             }
         }
+        self.set_last_ime_rect(resolved_rect);
         let wid: WindowId = self.get_window_state().get_id();
-        let cmd: WindowCommand = WindowCommand::SetIme(wid, true, input_rect);
+        let cmd: WindowCommand = WindowCommand::SetIme(wid, true, resolved_rect);
         let Self { platform, .. } = self;
         let _: Result<(), PlatformError> = platform.apply_command(cmd);
         let rect_csv: String = format!(
             "{:.1},{:.1},{:.1},{:.1}",
-            input_rect.get_x(),
-            input_rect.get_y(),
-            input_rect.get_width(),
-            input_rect.get_height()
+            resolved_rect.get_x(),
+            resolved_rect.get_y(),
+            resolved_rect.get_width(),
+            resolved_rect.get_height()
         );
         let _: bool = dispatch_native_action(NATIVE_ACTION_IME, IME_ACTION_SHOW, &rect_csv);
     }
@@ -3574,6 +3839,11 @@ impl App {
             }
             WindowEvent::Focused(_, focused) => {
                 self.dispatch_system_event(SystemEvent::FocusChanged(focused));
+                if focused && self.get_last_ime_active() {
+                    self.sync_ime_focus_forced(true);
+                } else {
+                    self.sync_ime_focus();
+                }
             }
             WindowEvent::CloseRequested(_) => {
                 self.dispatch_system_event(SystemEvent::Terminate);
@@ -3631,6 +3901,7 @@ impl App {
                     return;
                 }
                 self.handle_scroll(delta);
+                self.sync_ime_focus();
             }
             WindowEvent::KeyDown(_, key) => {
                 self.handle_key_down(key);
@@ -3638,14 +3909,14 @@ impl App {
             WindowEvent::TextInput(_, text) => {
                 self.handle_text_input(text);
             }
-            WindowEvent::Ime(_, ImeEvent::Preedit(text, _)) => {
-                self.handle_ime_preedit(text);
+            WindowEvent::Ime(_, ImeEvent::Preedit(text, cursor)) => {
+                self.handle_ime_preedit(text, cursor);
             }
             WindowEvent::Ime(_, ImeEvent::Commit(text)) => {
                 self.handle_text_input(text);
             }
             WindowEvent::Ime(_, ImeEvent::Disabled) => {
-                self.handle_ime_preedit(String::new());
+                self.handle_ime_preedit(String::new(), None);
                 self.set_last_ime_active(false);
                 self.dispatch_system_event(SystemEvent::KeyboardVisibilityChanged {
                     visible: false,
@@ -3839,8 +4110,11 @@ impl App {
                         .window_id_for_native_handle(native_window)
                         .unwrap_or_else(|| app.get_window_state().get_id())
                 };
-                let Self { platform, .. } = app;
-                platform.set_live_resize_active(wid, true);
+                if !app.get_live_resize_active() {
+                    app.set_live_resize_active(true);
+                    let Self { platform, .. } = app;
+                    platform.set_live_resize_active(wid, true);
+                }
             }
             NativeLiveResizeAction::Resize {
                 native_window,
@@ -3856,6 +4130,10 @@ impl App {
                         .window_id_for_native_handle(native_window)
                         .unwrap_or_else(|| app.get_window_state().get_id())
                 };
+                if !app.get_live_resize_active() {
+                    let Self { platform, .. } = app;
+                    platform.set_live_resize_active(wid, true);
+                }
                 let _: Result<bool, PlatformError> = app.handle_live_resize_now(
                     wid,
                     logical_width,
@@ -3872,6 +4150,7 @@ impl App {
                         .window_id_for_native_handle(native_window)
                         .unwrap_or_else(|| app.get_window_state().get_id())
                 };
+                app.set_live_resize_active(false);
                 {
                     let Self { platform, .. } = app;
                     platform.set_live_resize_active(wid, false);
@@ -4047,6 +4326,10 @@ impl App {
         let scroll_motion_before: bool = vel_moving_before || smooth_moving_before;
         let clamp_first_anim_frame: bool =
             self.platform_kind() != PlatformKind::Headless && !self.get_was_animating();
+        let pre_tick_native_metrics: (bool, f32) = (
+            self.platform_kind() != PlatformKind::Headless,
+            self.get_window_state().get_scale_factor(),
+        );
         let FramePreTick {
             has_focused_input,
             has_ime_node,
@@ -4078,9 +4361,13 @@ impl App {
                         focused_input = true;
                         let is_enabled: bool = !input_element.get_disabled();
                         if is_enabled && tree.is_node_visible(fid) {
-                            ime_bounds = tree
-                                .node_screen_bounds(fid)
-                                .unwrap_or_else(|| node.get_layout_box().get_bounds());
+                            ime_bounds = with_native_text_metrics(
+                                pre_tick_native_metrics.0,
+                                pre_tick_native_metrics.1,
+                                || tree.input_caret_screen_rect(fid),
+                            )
+                            .or_else(|| tree.node_screen_bounds(fid))
+                            .unwrap_or_else(|| node.get_layout_box().get_bounds());
                             ime_target_id = fid;
                             ime_found = true;
                         }
@@ -4203,6 +4490,7 @@ impl App {
         if take_toggle_window_maximize_request() && self.get_running() {
             let wid: WindowId = self.get_window_state().get_id();
             self.queue_window_command(WindowCommand::ToggleMaximize(wid));
+            self.flush_window_commands()?;
         }
         if anim_ticked {
             self.prune_dead_or_hidden_gesture_targets();
@@ -4299,6 +4587,7 @@ impl App {
                 ..
             } = self;
             frame_arena.stashed_scroll_nodes.clear();
+            frame_arena.callbacks.clear();
             scene.with_write(
                 |tree: &mut SceneTree| {
                     let mut had_external_damage: bool = damage.bounds_rect().is_some()
@@ -4496,7 +4785,11 @@ impl App {
                             apply_scroll_anchors(tree, frame_arena.scroll_anchors.as_slice());
                     }
                     if clamp_after_resize || l_stats.get_nodes_computed() > 0 {
-                        scroll_adjusted_after_layout |= clamp_tree_scroll_offsets(tree);
+                        frame_arena.callbacks.clear();
+                        scroll_adjusted_after_layout |= clamp_tree_scroll_offsets_with_events(
+                            tree,
+                            Some(&mut frame_arena.callbacks),
+                        );
                     }
                     let mut programmatic_scroll_hit: bool = false;
                     if tree.flush_scroll_into_view_requests() {
@@ -4636,8 +4929,17 @@ impl App {
                 (0, false, false, false, LayoutStats::default(), 0, 0, false),
             )
         };
-        if programmatic_scroll_moved {
-            self.clear_hover_chain();
+        let has_clamp_callbacks: bool = {
+            let Self { frame_arena, .. } = self;
+            !frame_arena.callbacks.is_empty()
+        };
+        if programmatic_scroll_moved || has_clamp_callbacks {
+            if has_clamp_callbacks {
+                self.invoke_reused_callbacks();
+            }
+            if programmatic_scroll_moved {
+                self.clear_hover_chain();
+            }
             self.flush_reactive_and_scene_updates();
             let post_scroll_rev: u64 = self
                 .get_scene()
@@ -4694,6 +4996,7 @@ impl App {
                 );
             }
         }
+        self.sync_ime_focus();
         if let Some((webview_bounds, webview_alpha)) = webview_sync_rect {
             let _: bool = sync_webview_sheet_frame(webview_bounds, webview_alpha);
         } else if webview_sync_close {
@@ -4969,6 +5272,7 @@ impl App {
                 let _: usize = drain_pending_paint_faults();
             }
         }
+        self.sync_window_background_from_display_list(viewport);
         if prev_frame_index > 0
             && frame_stats.get_active_mode() == RenderMode::Software
             && (prev_active_mode != RenderMode::Software || prev_gpu_direct)
@@ -5270,6 +5574,7 @@ impl App {
             composite_only,
             layout_telemetry,
         });
+        self.flush_window_commands()?;
         Ok(frame_stats)
     }
 
@@ -5304,13 +5609,7 @@ impl App {
     ///
     /// - `Result<bool, PlatformError>` - `Ok(true)` when one or more OS events arrived upon waking.
     pub fn wait_idle_events(&mut self) -> Result<bool, PlatformError> {
-        if !self.get_command_queue().is_empty() {
-            let commands: Vec<WindowCommand> = self.get_mut_command_queue().drain();
-            for cmd in commands.into_iter() {
-                let Self { platform, .. } = self;
-                platform.apply_command(cmd)?;
-            }
-        }
+        self.flush_window_commands()?;
         let events: Vec<WindowEvent> = self.poll_or_wait_events(NativeEventWait::Infinite);
         let received: bool = !events.is_empty();
         if received {
@@ -5330,13 +5629,7 @@ impl App {
     ///
     /// - `Result<bool, PlatformError>` - `Ok(true)` when one or more OS events arrived before timeout.
     pub fn wait_idle_events_timeout(&mut self, timeout_ms: u32) -> Result<bool, PlatformError> {
-        if !self.get_command_queue().is_empty() {
-            let commands: Vec<WindowCommand> = self.get_mut_command_queue().drain();
-            for cmd in commands.into_iter() {
-                let Self { platform, .. } = self;
-                platform.apply_command(cmd)?;
-            }
-        }
+        self.flush_window_commands()?;
         let events: Vec<WindowEvent> =
             self.poll_or_wait_events(NativeEventWait::Timeout(timeout_ms));
         let received: bool = !events.is_empty();
@@ -6870,6 +7163,10 @@ impl App {
     /// - `bool` - `true` when non-empty touch selection was activated.
     fn activate_touch_selection_at(&mut self, origin: Point) -> bool {
         let origin_hit: Option<NodeId> = self.get_gesture_arena().origin_hit_node();
+        let native_metrics: (bool, f32) = (
+            self.platform_kind() != PlatformKind::Headless,
+            self.get_window_state().get_scale_factor(),
+        );
         let scene: SceneHandle = self.get_scene().clone();
         let hit_layout: &LayoutEngine = self.get_layout_engine();
         let (owner_node, focus_callbacks, activated_input): (
@@ -6900,20 +7197,14 @@ impl App {
                 }
                 if let Some(input_id) = input_hit {
                     let callbacks: Vec<(EventHandler, Event)> = tree.update_focus(Some(input_id));
-                    let ch: usize = Self::hit_test_input_node_char(tree, input_id, origin);
+                    let ch: usize =
+                        Self::hit_test_input_node_char(tree, input_id, origin, native_metrics);
                     let applied: bool = tree
                         .get_node_mut(input_id)
                         .and_then(|node: &mut SceneNode| match node.get_mut_kind() {
                             NodeKind::Input(state) => {
-                                let (ws, we): (usize, usize) =
-                                    word_bounds_at_char(state.get_value().as_str(), ch);
-                                if we > ws {
-                                    state.set_caret_char_index(ws, false);
-                                    state.set_caret_char_index(we, true);
-                                    Some(true)
-                                } else {
-                                    Some(false)
-                                }
+                                state.select_word_at_char(ch);
+                                Some(state.selection_byte_range().is_some())
                             }
                             _ => None,
                         })
@@ -6937,7 +7228,8 @@ impl App {
                 let resolved_text: Option<(NodeId, String, usize)> =
                     tree.get_node(hit_id).and_then(|node: &SceneNode| {
                         if let NodeKind::Text(content) = node.get_kind() {
-                            let ch: usize = Self::hit_test_text_node_char(tree, hit_id, origin);
+                            let ch: usize =
+                                Self::hit_test_text_node_char(tree, hit_id, origin, native_metrics);
                             Some((hit_id, content.clone(), ch))
                         } else {
                             let (scoped_id, ch): (NodeId, usize) =
@@ -7171,6 +7463,10 @@ impl App {
         };
         let fixed_char: usize = self.get_touch_sel_fixed_char();
         let grab_offset_y: f32 = self.get_touch_sel_grab_offset_y();
+        let native_metrics: (bool, f32) = (
+            self.platform_kind() != PlatformKind::Headless,
+            self.get_window_state().get_scale_factor(),
+        );
         let scene: SceneHandle = self.get_scene().clone();
         let next_handle: TouchSelectionHandleKind = scene.with_write(
             |tree: &mut SceneTree| {
@@ -7185,7 +7481,7 @@ impl App {
                         Point::new(pos.get_x(), pos.get_y() - grab_offset_y)
                     };
                     let drag_char: usize =
-                        Self::hit_test_input_node_char(tree, input_id, probe_pos);
+                        Self::hit_test_input_node_char(tree, input_id, probe_pos, native_metrics);
                     if drag_char == fixed_char {
                         return active_handle;
                     }
@@ -7971,6 +8267,10 @@ impl App {
         let viewport_size: Size = self.get_window_state().logical_size();
         let in_viewport: bool = Self::point_in_viewport(pos, viewport_size);
         self.set_pointer_inside_window(in_viewport);
+        let native_metrics: (bool, f32) = (
+            self.platform_kind() != PlatformKind::Headless,
+            self.get_window_state().get_scale_factor(),
+        );
         let next_cursor: CursorIcon = {
             let Self {
                 scene,
@@ -8139,7 +8439,7 @@ impl App {
                             });
                         if sel_is_input {
                             let drag_char: usize =
-                                Self::hit_test_input_node_char(tree, sel_id, pos);
+                                Self::hit_test_input_node_char(tree, sel_id, pos, native_metrics);
                             if let Some(sel_node) = tree.get_node_mut(sel_id)
                                 && let NodeKind::Input(state) = sel_node.get_mut_kind()
                             {
@@ -8150,7 +8450,15 @@ impl App {
                             let (focus_node, focus_char): (NodeId, usize) = tree
                                 .hit_test_selectable_scope(sel_id, pos)
                                 .unwrap_or_else(|| {
-                                    (sel_id, Self::hit_test_text_node_char(tree, sel_id, pos))
+                                    (
+                                        sel_id,
+                                        Self::hit_test_text_node_char(
+                                            tree,
+                                            sel_id,
+                                            pos,
+                                            native_metrics,
+                                        ),
+                                    )
                                 });
                             tree.set_text_selection(Some(SelectionState::new(
                                 sel_id,
@@ -8250,7 +8558,8 @@ impl App {
             }
             let is_cursor_barrier: bool = matches!(node.get_kind(), NodeKind::Portal)
                 || node.style_ref().layout_ref().get_position() == Position::Fixed
-                || node.style_ref().paint_ref().get_stop_event_propagation();
+                || node.style_ref().paint_ref().get_stop_event_propagation()
+                || PaintPass::is_dialog_barrier(node);
             if is_cursor_barrier {
                 break;
             }
@@ -8547,6 +8856,8 @@ impl App {
         let defer_focus_for_scroll_priority: bool = ptr.get_device() != PointerDevice::Mouse;
         let scene: SceneHandle = self.get_scene().clone();
         let is_headless: bool = self.platform_kind() == PlatformKind::Headless;
+        let native_metrics: (bool, f32) =
+            (!is_headless, self.get_window_state().get_scale_factor());
         let viewport_size: Size = self.get_window_state().logical_size();
         let in_viewport: bool = Self::point_in_viewport(pos, viewport_size);
         self.set_pointer_inside_window(in_viewport);
@@ -8792,6 +9103,9 @@ impl App {
                     if let Some(node) = tree.get_node(aid) {
                         let is_scrim: bool = matches!(node.get_kind(), NodeKind::Portal)
                             || node.layout_ref().get_position() == Position::Fixed;
+                        let is_backdrop: bool =
+                            is_scrim || PaintPass::is_portal_child_backdrop(tree, node);
+                        let is_dialog: bool = PaintPass::is_dialog_barrier(node);
                         let is_canvas: bool = matches!(node.get_kind(), NodeKind::Canvas(_));
                         let has_ptr_down: bool = node
                             .get_handlers()
@@ -8832,20 +9146,21 @@ impl App {
                         if !arrested_fling
                             && focus_target.is_none()
                             && node.get_interaction().get_focusable()
-                            && (!is_scrim || hit == Some(aid))
+                            && (!is_backdrop || hit == Some(aid))
                         {
                             focus_target = Some(aid);
                         }
                         if !arrested_fling
                             && press_target.is_none()
-                            && (!is_scrim || hit == Some(aid))
+                            && (!is_backdrop || hit == Some(aid))
                             && (has_ptr_down
                                 || has_click
                                 || node.style_ref().get_paint().get_cursor() == CursorIcon::Pointer)
                         {
                             press_target = Some(aid);
                         }
-                        if is_scrim || stops_event_prop {
+                        let hit_barrier: bool = is_scrim || is_dialog;
+                        if hit_barrier || stops_event_prop {
                             break;
                         }
                         target_walk = node.parent_id();
@@ -8869,7 +9184,12 @@ impl App {
                     let resolved_hit: Option<(NodeId, String, bool, usize)> =
                         tree.get_node(hit_id).and_then(|node_entry: &SceneNode| {
                             if let NodeKind::Text(content) = node_entry.get_kind() {
-                                let ch: usize = Self::hit_test_text_node_char(tree, hit_id, pos);
+                                let ch: usize = Self::hit_test_text_node_char(
+                                    tree,
+                                    hit_id,
+                                    pos,
+                                    native_metrics,
+                                );
                                 Some((
                                     hit_id,
                                     content.clone(),
@@ -8950,7 +9270,8 @@ impl App {
                 if !arrested_fling && !deferred_focus_active {
                     out.extend(tree.update_focus(focus_target));
                     if hit_enabled_input && let Some(fid) = focus_target {
-                        let clicked_char: usize = Self::hit_test_input_node_char(tree, fid, pos);
+                        let clicked_char: usize =
+                            Self::hit_test_input_node_char(tree, fid, pos, native_metrics);
                         let same_spot: bool = prev_click_node == Some(fid)
                             && prev_click_age <= TEXT_MULTI_CLICK_MAX_SECS
                             && prev_click_pos
@@ -9340,6 +9661,10 @@ impl App {
         let viewport_size: Size = self.get_window_state().logical_size();
         let in_viewport: bool = Self::point_in_viewport(pos, viewport_size);
         let show_desktop_scrollbar: bool = self.shows_desktop_scrollbars();
+        let native_metrics: (bool, f32) = (
+            self.platform_kind() != PlatformKind::Headless,
+            self.get_window_state().get_scale_factor(),
+        );
         let scene: SceneHandle = self.get_scene().clone();
         let hit_layout: &LayoutEngine = self.get_layout_engine();
         let (callbacks, tapped_focused_input, up_cursor): (
@@ -9385,7 +9710,8 @@ impl App {
                             && let Some(fnode) = tree.get_node(fid)
                             && matches!(fnode.get_kind(), NodeKind::Input(input_val) if !input_val.get_disabled())
                         {
-                            let clicked_char: usize = Self::hit_test_input_node_char(tree, fid, pos);
+                            let clicked_char: usize =
+                            Self::hit_test_input_node_char(tree, fid, pos, native_metrics);
                             if let Some(fnode_mut) = tree.get_node_mut(fid)
                                 && let NodeKind::Input(state) = fnode_mut.get_mut_kind()
                             {
@@ -9436,7 +9762,8 @@ impl App {
                                 if let Some(node) = tree.get_node(id) {
                                     let is_barrier: bool = matches!(node.get_kind(), NodeKind::Portal)
                                         || node.style_ref().layout_ref().get_position()
-                                            == Position::Fixed;
+                                            == Position::Fixed
+                                        || PaintPass::is_dialog_barrier(node);
                                     if let Some(height_val_primary) =
                                         node.get_handlers().handler_for(&EventKind::Click(pos))
                                     {
@@ -10443,9 +10770,16 @@ impl App {
                 let shift_mod: bool = mods.get_shift();
                 let meta_mod: bool = mods.get_meta();
                 if let Some(node) = tree.get_node_mut(focused_id) {
-                    let has_key_handler: bool = if let Some(span_height) = node
-                        .get_handlers()
-                        .handler_for(&EventKind::KeyDown(key.get_code(), mods))
+                    let input_has_preedit: bool = matches!(
+                        node.get_kind(),
+                        NodeKind::Input(state) if !state.get_preedit().is_empty()
+                    );
+                    let suppress_key_handler: bool =
+                        input_has_preedit && key.get_code() == KeyCode::Enter;
+                    let has_key_handler: bool = if !suppress_key_handler
+                        && let Some(span_height) = node
+                            .get_handlers()
+                            .handler_for(&EventKind::KeyDown(key.get_code(), mods))
                     {
                         out.push((
                             span_height,
@@ -10457,108 +10791,113 @@ impl App {
                     };
                     let is_input: bool = matches!(node.get_kind(), NodeKind::Input(_));
                     if let NodeKind::Input(state) = node.get_mut_kind() {
-                        match key.get_code() {
-                            KeyCode::Backspace => {
-                                let before: String = state.get_value().clone();
-                                if meta_mod {
-                                    state.backspace_to_line_start();
-                                } else if word_mod {
-                                    state.backspace_word();
-                                } else {
-                                    state.backspace();
-                                }
-                                dirty_input_caret = true;
-                                if *state.get_value() != before {
-                                    let updated: String = state.get_value().clone();
-                                    dirty_input_layout = true;
-                                    if let Some(half_extent) = node
-                                        .get_handlers()
-                                        .handler_for(&EventKind::Change(String::new()))
-                                    {
-                                        out.push((
-                                            half_extent,
-                                            Event::new(focused_id, EventKind::Change(updated)),
-                                        ));
+                        if state.get_preedit().is_empty() {
+                            match key.get_code() {
+                                KeyCode::Backspace => {
+                                    let before: String = state.get_value().clone();
+                                    if meta_mod {
+                                        state.backspace_to_line_start();
+                                    } else if word_mod {
+                                        state.backspace_word();
+                                    } else {
+                                        state.backspace();
                                     }
-                                }
-                            }
-                            KeyCode::Delete => {
-                                let before: String = state.get_value().clone();
-                                if meta_mod {
-                                    state.delete_to_line_end();
-                                } else if word_mod {
-                                    state.delete_word_forward();
-                                } else {
-                                    state.delete_forward();
-                                }
-                                dirty_input_caret = true;
-                                if *state.get_value() != before {
-                                    let updated: String = state.get_value().clone();
-                                    dirty_input_layout = true;
-                                    if let Some(height_val_primary) = node
-                                        .get_handlers()
-                                        .handler_for(&EventKind::Change(String::new()))
-                                    {
-                                        out.push((
-                                            height_val_primary,
-                                            Event::new(focused_id, EventKind::Change(updated)),
-                                        ));
-                                    }
-                                }
-                            }
-                            KeyCode::ArrowLeft => {
-                                state.move_left(word_mod, meta_mod, shift_mod);
-                                dirty_input_caret = true;
-                            }
-                            KeyCode::ArrowRight => {
-                                state.move_right(word_mod, meta_mod, shift_mod);
-                                dirty_input_caret = true;
-                            }
-                            KeyCode::ArrowUp => {
-                                if meta_mod {
-                                    state.move_home(true, shift_mod);
-                                } else {
-                                    state.move_up(shift_mod);
-                                }
-                                dirty_input_caret = true;
-                            }
-                            KeyCode::ArrowDown => {
-                                if meta_mod {
-                                    state.move_end(true, shift_mod);
-                                } else {
-                                    state.move_down(shift_mod);
-                                }
-                                dirty_input_caret = true;
-                            }
-                            KeyCode::Home => {
-                                state.move_home(cmd_or_ctrl, shift_mod);
-                                dirty_input_caret = true;
-                            }
-                            KeyCode::End => {
-                                state.move_end(cmd_or_ctrl, shift_mod);
-                                dirty_input_caret = true;
-                            }
-                            KeyCode::Enter => {
-                                if state.get_multiline() {
-                                    if !has_key_handler {
-                                        state.insert_str("\n");
+                                    dirty_input_caret = true;
+                                    if *state.get_value() != before {
                                         let updated: String = state.get_value().clone();
                                         dirty_input_layout = true;
-                                        if let Some(height_val_secondary) = node
+                                        if let Some(half_extent) = node
                                             .get_handlers()
                                             .handler_for(&EventKind::Change(String::new()))
                                         {
                                             out.push((
-                                                height_val_secondary,
+                                                half_extent,
                                                 Event::new(focused_id, EventKind::Change(updated)),
                                             ));
                                         }
                                     }
-                                } else {
-                                    blur_single_line = true;
                                 }
+                                KeyCode::Delete => {
+                                    let before: String = state.get_value().clone();
+                                    if meta_mod {
+                                        state.delete_to_line_end();
+                                    } else if word_mod {
+                                        state.delete_word_forward();
+                                    } else {
+                                        state.delete_forward();
+                                    }
+                                    dirty_input_caret = true;
+                                    if *state.get_value() != before {
+                                        let updated: String = state.get_value().clone();
+                                        dirty_input_layout = true;
+                                        if let Some(height_val_primary) = node
+                                            .get_handlers()
+                                            .handler_for(&EventKind::Change(String::new()))
+                                        {
+                                            out.push((
+                                                height_val_primary,
+                                                Event::new(focused_id, EventKind::Change(updated)),
+                                            ));
+                                        }
+                                    }
+                                }
+                                KeyCode::ArrowLeft => {
+                                    state.move_left(word_mod, meta_mod, shift_mod);
+                                    dirty_input_caret = true;
+                                }
+                                KeyCode::ArrowRight => {
+                                    state.move_right(word_mod, meta_mod, shift_mod);
+                                    dirty_input_caret = true;
+                                }
+                                KeyCode::ArrowUp => {
+                                    if meta_mod {
+                                        state.move_home(true, shift_mod);
+                                    } else {
+                                        state.move_up(shift_mod);
+                                    }
+                                    dirty_input_caret = true;
+                                }
+                                KeyCode::ArrowDown => {
+                                    if meta_mod {
+                                        state.move_end(true, shift_mod);
+                                    } else {
+                                        state.move_down(shift_mod);
+                                    }
+                                    dirty_input_caret = true;
+                                }
+                                KeyCode::Home => {
+                                    state.move_home(cmd_or_ctrl, shift_mod);
+                                    dirty_input_caret = true;
+                                }
+                                KeyCode::End => {
+                                    state.move_end(cmd_or_ctrl, shift_mod);
+                                    dirty_input_caret = true;
+                                }
+                                KeyCode::Enter => {
+                                    if state.get_multiline() {
+                                        if !has_key_handler {
+                                            state.insert_str("\n");
+                                            let updated: String = state.get_value().clone();
+                                            dirty_input_layout = true;
+                                            if let Some(height_val_secondary) = node
+                                                .get_handlers()
+                                                .handler_for(&EventKind::Change(String::new()))
+                                            {
+                                                out.push((
+                                                    height_val_secondary,
+                                                    Event::new(
+                                                        focused_id,
+                                                        EventKind::Change(updated),
+                                                    ),
+                                                ));
+                                            }
+                                        }
+                                    } else {
+                                        blur_single_line = true;
+                                    }
+                                }
+                                _ => {}
                             }
-                            _ => {}
                         }
                     } else if !is_input
                         && matches!(key.get_code(), KeyCode::Enter | KeyCode::Space)
@@ -10593,14 +10932,29 @@ impl App {
         self.invoke_callbacks(callbacks);
     }
 
-    /// Updates active IME pre-edit (composition) text on the focused `NodeKind::Input`.
+    /// Updates active IME pre-edit (composition) text and optional byte cursor range on the focused `NodeKind::Input`.
     ///
     /// # Arguments
     ///
-    /// - `&Self` - Mutable app.
     /// - `String` - Current pre-edit UTF-8 composition string (`""` clears pre-edit).
-    fn handle_ime_preedit(&mut self, preedit: String) {
+    /// - `Option<(usize, usize)>` - Optional UTF-8 byte selection range `(start, end)` inside `preedit`.
+    fn handle_ime_preedit(&mut self, preedit: String, cursor: Option<(usize, usize)>) {
         self.set_caret_blink_secs(0.0);
+        let clamped_cursor: Option<(usize, usize)> = if preedit.is_empty() {
+            None
+        } else {
+            cursor.map(|(start_b, end_b): (usize, usize)| {
+                let mut sb: usize = start_b.min(preedit.len());
+                while sb > 0 && !preedit.is_char_boundary(sb) {
+                    sb -= 1;
+                }
+                let mut eb: usize = end_b.min(preedit.len()).max(sb);
+                while eb > sb && !preedit.is_char_boundary(eb) {
+                    eb -= 1;
+                }
+                (sb, eb)
+            })
+        };
         let scene: SceneHandle = self.get_scene().clone();
         let _: () = scene.with_write(
             |tree: &mut SceneTree| {
@@ -10611,9 +10965,13 @@ impl App {
                 let mut changed: bool = false;
                 if let Some(node) = tree.get_node_mut(focused_id)
                     && let NodeKind::Input(state) = node.get_mut_kind()
-                    && *state.get_preedit() != preedit
+                    && !state.get_disabled()
+                    && !state.get_password()
+                    && (*state.get_preedit() != preedit
+                        || state.get_preedit_cursor() != clamped_cursor)
                 {
                     let _: &mut InputNodeState = state.set_preedit(preedit);
+                    let _: &mut InputNodeState = state.set_preedit_cursor(clamped_cursor);
                     changed = true;
                 }
                 if changed {
@@ -10623,6 +10981,7 @@ impl App {
             },
             (),
         );
+        self.sync_ime_focus();
     }
 
     /// Commits text into the focused `NodeKind::Input` and fires `EventKind::Change`.
@@ -10632,7 +10991,27 @@ impl App {
     /// - `&Self` - Mutable app.
     /// - `String` - Committed UTF-8 text.
     fn handle_text_input(&mut self, text: String) {
-        if text.is_empty() {
+        let had_active_preedit: bool = if text.is_empty() {
+            self.get_scene().with_read(
+                |tree: &SceneTree| {
+                    tree.get_focus()
+                        .focused_node()
+                        .and_then(|fid: NodeId| tree.get_node(fid))
+                        .is_some_and(|node: &SceneNode| {
+                            matches!(
+                                node.get_kind(),
+                                NodeKind::Input(state)
+                                    if !state.get_preedit().is_empty()
+                                        || state.get_preedit_cursor().is_some()
+                            )
+                        })
+                },
+                false,
+            )
+        } else {
+            false
+        };
+        if text.is_empty() && !had_active_preedit {
             return;
         }
         self.set_caret_blink_secs(0.0);
@@ -10665,7 +11044,13 @@ impl App {
                             sanitized.push(ch);
                         }
                     }
-                    let _: &mut InputNodeState = state.set_preedit(String::new());
+                    let had_preedit: bool =
+                        !state.get_preedit().is_empty() || state.get_preedit_cursor().is_some();
+                    if had_preedit {
+                        let _: &mut InputNodeState = state.set_preedit(String::new());
+                        let _: &mut InputNodeState = state.set_preedit_cursor(None);
+                        changed = true;
+                    }
                     if !sanitized.is_empty() {
                         state.insert_str(&sanitized);
                         let updated: String = state.get_value().clone();

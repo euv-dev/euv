@@ -219,15 +219,15 @@ impl EuvTextarea {
                     handle.with_write(
                         |tree: &mut SceneTree| {
                             let mut changed: bool = false;
+                            let mut text_changed: bool = false;
                             if let Some(item_count) = tree.get_node_mut(node) {
                                 if let NodeKind::Input(input_state) = item_count.get_mut_kind()
                                     && input_state.get_value() != &next_val
                                 {
-                                    let len: usize = next_val.len();
                                     let _: &mut InputNodeState =
                                         input_state.set_value(next_val.clone());
-                                    let _: &mut InputNodeState = input_state.set_caret(len);
                                     changed = true;
+                                    text_changed = true;
                                 }
                                 if theme_changed {
                                     let live_palette: ThemePalette = live_tok.get_palette();
@@ -260,7 +260,12 @@ impl EuvTextarea {
                                 }
                             }
                             if changed {
-                                tree.mark_dirty(node, DIRTY_PAINT);
+                                let dirty_mask: u16 = if text_changed {
+                                    (DIRTY_LAYOUT | DIRTY_TEXT) | DIRTY_PAINT
+                                } else {
+                                    DIRTY_PAINT
+                                };
+                                tree.mark_dirty(node, dirty_mask);
                             }
                         },
                         (),
@@ -370,15 +375,15 @@ impl EuvTextarea {
                         let live_geo: ThemeGeometry = live_tok.get_geometry();
                         let surf: SurfaceColors = live_palette.surface(SurfaceRole::Card);
                         let mut input_changed: bool = false;
+                        let mut input_text_changed: bool = false;
                         if let Some(in_node) = tree.get_node_mut(input_node) {
                             if let NodeKind::Input(input_state) = in_node.get_mut_kind()
                                 && input_state.get_value() != &next_val
                             {
-                                let len: usize = next_val.len();
                                 let _: &mut InputNodeState =
                                     input_state.set_value(next_val.clone());
-                                let _: &mut InputNodeState = input_state.set_caret(len);
                                 input_changed = true;
+                                input_text_changed = true;
                             }
                             if theme_changed {
                                 let _: &mut TextStyle = in_node
@@ -397,7 +402,12 @@ impl EuvTextarea {
                             }
                         }
                         if input_changed {
-                            tree.mark_dirty(input_node, DIRTY_PAINT);
+                            let dirty_mask: u16 = if input_text_changed {
+                                (DIRTY_LAYOUT | DIRTY_TEXT) | DIRTY_PAINT
+                            } else {
+                                DIRTY_PAINT
+                            };
+                            tree.mark_dirty(input_node, dirty_mask);
                         }
                         let live_outer_r: f32 =
                             custom_outer_r.unwrap_or_else(|| live_geo.get_radius_md().max(0.0));

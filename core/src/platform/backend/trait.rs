@@ -335,6 +335,48 @@ pub trait PlatformBackend: WindowController {
     /// - `bool` - `true` while interactive live resize is active; `false` when settled.
     fn set_live_resize_active(&mut self, _id: WindowId, _active: bool) {}
 
+    /// Synchronizes the native window and compositor layer backing color to eliminate unrendered border flashes during resize or maximize transitions.
+    ///
+    /// # Arguments
+    ///
+    /// - `WindowId` - Target window handle.
+    /// - `Color` - Effective opaque theme or root background color.
+    fn set_window_background_color(&mut self, _id: WindowId, _color: Color) {}
+
+    /// Synchronizes the focused text input's active value and UTF-16 selection range so OS IME callbacks can answer range and substring queries accurately.
+    ///
+    /// # Arguments
+    ///
+    /// - `WindowId` - Target window handle.
+    /// - `&str` - Active focused input text value.
+    /// - `usize` - Selection start offset in UTF-16 code units.
+    /// - `usize` - Selection length in UTF-16 code units.
+    fn sync_ime_context(
+        &mut self,
+        _id: WindowId,
+        _text: &str,
+        _sel_utf16_start: usize,
+        _sel_utf16_len: usize,
+    ) {
+    }
+
+    /// Applies `cmd` immediately, or returns a deferred [`NativeModalToken`] when executing the command may synchronously re-enter `App` via OS resize delegates.
+    ///
+    /// # Arguments
+    ///
+    /// - `WindowCommand` - Imperative window command to execute.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Option<(WindowId, NativeModalToken)>, PlatformError>` - Deferred `(window_id, token)` awaiting zero-aliasing dispatch, or `None` when completed inline.
+    fn apply_command_or_defer_modal(
+        &mut self,
+        cmd: WindowCommand,
+    ) -> Result<Option<(WindowId, NativeModalToken)>, PlatformError> {
+        self.apply_command(cmd)?;
+        Ok(None)
+    }
+
     /// Phase-1 two-phase event dequeue returning already-translated events plus deferred native modal tokens dispatched without holding `&mut PlatformBackend`.
     ///
     /// # Arguments

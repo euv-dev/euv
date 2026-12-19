@@ -99,6 +99,7 @@ impl EuvAlertDialog {
             Flex::JustifyContent(JustifyContent::Center)
             Flex::AlignItems(AlignItems::Center)
             Paint::Background(theme_palette.get_overlay())
+            Interact::PointerEvents(if init_open { PointerEvents::Auto } else { PointerEvents::None })
             Interact::StopScroll(Toggle::On)
             Layout::ZIndex(ZIndex::Layer(Z_INDEX_MODAL))
         };
@@ -112,6 +113,7 @@ impl EuvAlertDialog {
             Paint::Radius(Length::Number(geometry.get_radius_lg()))
             Layout::Overflow(Overflow::Hidden)
             Paint::Shadow(geometry.get_shadow_lg())
+            Interact::StopEvent(Toggle::On)
         };
         let text_fifteenth_style: Style = style! {
             Width::Size(Length::Percent(100.0))
@@ -227,6 +229,21 @@ impl EuvAlertDialog {
                 } else {
                     handle.with_write(
                         |tree: &mut SceneTree| {
+                            let is_hidden: bool =
+                                tree.get_node(scrim).is_none_or(|scene_node: &SceneNode| {
+                                    scene_node.style_ref().get_layout().get_display()
+                                        == Display::None
+                                });
+                            if is_hidden {
+                                if let Some(scrim_node) = tree.get_node_mut(scrim) {
+                                    let _: &mut PaintStyle = scrim_node
+                                        .get_mut_style()
+                                        .get_mut_paint()
+                                        .set_pointer_events(PointerEvents::None);
+                                }
+                                tree.clear_subtree_hover(scrim);
+                                return;
+                            }
                             let cur_scrim_op: f32 = tree
                                 .get_node(scrim)
                                 .map(|target_node: &SceneNode| {

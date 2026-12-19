@@ -40,7 +40,83 @@ pub(crate) fn encode_glyph_atlas_uv(
     [u0, v0, u1, v1]
 }
 
-/// Computes a fast deterministic 64-bit content signature over an RGBA8 pixel slice and its dimensions.
+/// Computes a deterministic 128-bit full-buffer content hash over an RGBA8 pixel slice and its dimensions using 8-byte chunks.
+///
+/// # Arguments
+///
+/// - `u32` - Source image width in pixels.
+/// - `u32` - Source image height in pixels.
+/// - `&[u8]` - Tightly packed RGBA8 pixel slice.
+///
+/// # Returns
+///
+/// - `(u64, u64)` - Pair of independent 64-bit hashes covering every byte of `pixels`.
+#[must_use]
+pub(crate) fn hash_rgba8_image_content_pair(width: u32, height: u32, pixels: &[u8]) -> (u64, u64) {
+    let mut h0: u64 = 0xcbf2_9ce4_8422_2325_u64;
+    let mut h1: u64 = 0x8422_2325_cbf2_9ce4_u64;
+    let p0: u64 = 0x0000_0100_0000_01b3_u64;
+    let p1: u64 = 0x9e37_79b9_7f4a_7c15_u64;
+    let dim_word: u64 = (u64::from(width) << 32) | u64::from(height);
+    let len_word: u64 = pixels.len() as u64;
+    h0 = (h0 ^ dim_word).wrapping_mul(p0);
+    h0 = (h0 ^ len_word).wrapping_mul(p0);
+    h1 = (h1 ^ dim_word.rotate_left(19)).wrapping_mul(p1);
+    h1 = (h1 ^ len_word.rotate_left(7)).wrapping_mul(p1);
+    let (chunks, rem): (&[[u8; 8]], &[u8]) = pixels.as_chunks::<8>();
+    for chunk in chunks.iter() {
+        let word: u64 = u64::from_le_bytes(*chunk);
+        h0 = (h0 ^ word).wrapping_mul(p0);
+        h1 = (h1.rotate_left(11) ^ word).wrapping_mul(p1);
+    }
+    for &byte_val in rem.iter() {
+        h0 = (h0 ^ u64::from(byte_val)).wrapping_mul(p0);
+        h1 = (h1.rotate_left(5) ^ u64::from(byte_val)).wrapping_mul(p1);
+    }
+    (h0, h1)
+}
+
+/// Builds a collision-resistant 128-bit explicit atlas cache key for a rasterized color glyph or shaped grapheme cluster.
+///
+/// # Arguments
+///
+/// - `u32` - CPU `GlyphAtlas` arena slot index.
+/// - `u32` - Packed style signature `(size_tenths, bold, monospace, italic)`.
+/// - `bool` - `true` for color RGBA8 glyphs, `false` for alpha8 clusters expanded to white-RGB.
+/// - `(u32, u32)` - Bitmap `(width, height)` in pixels.
+/// - `&str` - Source grapheme cluster UTF-8 slice.
+///
+/// # Returns
+///
+/// - `(u64, u64)` - Explicit 128-bit key independent of transient staging buffer pointers.
+#[must_use]
+pub(crate) fn glyph_image_atlas_cache_key(
+    slot: u32,
+    style_sig: u32,
+    is_color: bool,
+    dims: (u32, u32),
+    cluster: &str,
+) -> (u64, u64) {
+    let mut h0: u64 = 0xcbf2_9ce4_8422_2325_u64;
+    let mut h1: u64 = 0x8422_2325_cbf2_9ce4_u64;
+    let p0: u64 = 0x0000_0100_0000_01b3_u64;
+    let p1: u64 = 0x9e37_79b9_7f4a_7c15_u64;
+    let color_bit: u32 = if is_color { 1 << 31 } else { 0 };
+    let meta: u64 = (u64::from(style_sig) << 32) | u64::from((slot & 0x7FFF_FFFF) | color_bit);
+    let dim_word: u64 = (u64::from(dims.0) << 32) | u64::from(dims.1);
+    h0 = (h0 ^ meta).wrapping_mul(p0);
+    h0 = (h0 ^ dim_word).wrapping_mul(p0);
+    h1 = (h1 ^ meta.rotate_left(23)).wrapping_mul(p1);
+    h1 = (h1 ^ dim_word.rotate_left(17)).wrapping_mul(p1);
+    h1 = (h1 ^ (cluster.len() as u64)).wrapping_mul(p1);
+    for &byte_val in cluster.as_bytes() {
+        h0 = (h0 ^ u64::from(byte_val)).wrapping_mul(p0);
+        h1 = (h1.rotate_left(5) ^ u64::from(byte_val)).wrapping_mul(p1);
+    }
+    (h0, h1)
+}
+
+/// Computes a fast deterministic 64-bit full-buffer content signature over an RGBA8 pixel slice and its dimensions.
 ///
 /// # Arguments
 ///
@@ -53,38 +129,7 @@ pub(crate) fn encode_glyph_atlas_uv(
 /// - `u64` - Fast deterministic content hash for GPU image atlas caching.
 #[must_use]
 pub(crate) fn hash_rgba8_image_content(width: u32, height: u32, pixels: &[u8]) -> u64 {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325_u64;
-    let prime: u64 = 0x0000_0100_0000_01b3_u64;
-    hash = (hash ^ u64::from(width)).wrapping_mul(prime);
-    hash = (hash ^ u64::from(height)).wrapping_mul(prime);
-    hash = (hash ^ (pixels.len() as u64)).wrapping_mul(prime);
-    let len: usize = pixels.len();
-    if len <= 256 {
-        for byte_val in pixels.iter() {
-            hash = (hash ^ u64::from(*byte_val)).wrapping_mul(prime);
-        }
-        return hash;
-    }
-    let step: usize = (len / 64).max(4);
-    let mut offset: usize = 0;
-    while offset < len {
-        let word: u64 = if offset + 4 <= len {
-            u64::from(u32::from_le_bytes([
-                pixels[offset],
-                pixels[offset + 1],
-                pixels[offset + 2],
-                pixels[offset + 3],
-            ]))
-        } else {
-            u64::from(pixels[offset])
-        };
-        hash = (hash ^ word).wrapping_mul(prime);
-        offset = offset.saturating_add(step);
-    }
-    for byte_val in &pixels[len.saturating_sub(32)..] {
-        hash = (hash ^ u64::from(*byte_val)).wrapping_mul(prime);
-    }
-    hash
+    hash_rgba8_image_content_pair(width, height, pixels).0
 }
 
 /// Coalesces a sorted list of dirty byte spans separated by at most `max_gap_bytes` in place.

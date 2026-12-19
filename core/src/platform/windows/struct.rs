@@ -14,8 +14,78 @@ pub(crate) struct Win32Rect {
     pub(crate) bottom: i32,
 }
 
+/// Win32 `POINT` ABI struct for IME composition and candidate positioning.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Win32Point {
+    /// Horizontal client coordinate in physical pixels.
+    pub(crate) x: i32,
+    /// Vertical client coordinate in physical pixels.
+    pub(crate) y: i32,
+}
+
+/// Win32 `COMPOSITIONFORM` ABI struct passed to `ImmSetCompositionWindow`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Win32CompositionForm {
+    /// Positioning style flags (`CFS_*`).
+    pub(crate) dw_style: u32,
+    /// Anchor position in client physical pixels.
+    pub(crate) pt_current_pos: Win32Point,
+    /// Optional composition bounding rectangle in client physical pixels.
+    pub(crate) rc_area: Win32Rect,
+}
+
+/// Win32 `CANDIDATEFORM` ABI struct passed to `ImmSetCandidateWindow`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Win32CandidateForm {
+    /// Zero-based candidate list identifier (`0..4`).
+    pub(crate) dw_index: u32,
+    /// Positioning style flags (`CFS_EXCLUDE`).
+    pub(crate) dw_style: u32,
+    /// Caret anchor position in client physical pixels.
+    pub(crate) pt_current_pos: Win32Point,
+    /// Exclusion rectangle avoided by the OS candidate popup.
+    pub(crate) rc_area: Win32Rect,
+}
+
+/// Win32 `LOGFONTW` ABI struct passed to `ImmSetCompositionFontW`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Win32LogFontW {
+    /// Character cell or height in logical units (negative specifies character height).
+    pub(crate) lf_height: i32,
+    /// Average character width (`0` for default aspect ratio).
+    pub(crate) lf_width: i32,
+    /// Escapement angle in tenths of degrees.
+    pub(crate) lf_escapement: i32,
+    /// Baseline orientation angle in tenths of degrees.
+    pub(crate) lf_orientation: i32,
+    /// Font weight (`0..=1000`, `400` = normal).
+    pub(crate) lf_weight: i32,
+    /// Non-zero for italic font.
+    pub(crate) lf_italic: u8,
+    /// Non-zero for underlined font.
+    pub(crate) lf_underline: u8,
+    /// Non-zero for strikeout font.
+    pub(crate) lf_strike_out: u8,
+    /// Character set identifier (`1` = `DEFAULT_CHARSET`).
+    pub(crate) lf_char_set: u8,
+    /// Output precision flag.
+    pub(crate) lf_out_precision: u8,
+    /// Clipping precision flag.
+    pub(crate) lf_clip_precision: u8,
+    /// Output quality flag.
+    pub(crate) lf_quality: u8,
+    /// Pitch and family flags.
+    pub(crate) lf_pitch_and_family: u8,
+    /// Null-terminated UTF-16 typeface name.
+    pub(crate) lf_face_name: [u16; WIN32_LF_FACESIZE],
+}
+
 /// Queued Win32 window event tagging its source `HWND`.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Win32QueuedEvent {
     /// Originating Win32 `HWND`.
     pub(crate) hwnd: usize,
@@ -272,6 +342,32 @@ pub struct WindowsPresentTelemetry {
     /// Cumulative failed presentation attempts.
     #[get(type(copy))]
     pub(crate) failed_frames: u64,
+}
+
+/// Dynamically loaded `imm32.dll` procedure addresses resolved once per process.
+#[derive(Clone, Copy, Data, Debug, Default)]
+pub(crate) struct Win32Imm32Syms {
+    /// `ImmGetContext` procedure address.
+    #[get(type(copy))]
+    pub(crate) imm_get_context: usize,
+    /// `ImmReleaseContext` procedure address.
+    #[get(type(copy))]
+    pub(crate) imm_release_context: usize,
+    /// `ImmSetCompositionWindow` procedure address.
+    #[get(type(copy))]
+    pub(crate) imm_set_composition_window: usize,
+    /// `ImmSetCandidateWindow` procedure address.
+    #[get(type(copy))]
+    pub(crate) imm_set_candidate_window: usize,
+    /// `ImmSetCompositionFontW` procedure address.
+    #[get(type(copy))]
+    pub(crate) imm_set_composition_font_w: usize,
+    /// `ImmGetCompositionStringW` procedure address.
+    #[get(type(copy))]
+    pub(crate) imm_get_composition_string_w: usize,
+    /// `ImmNotifyIME` procedure address.
+    #[get(type(copy))]
+    pub(crate) imm_notify_ime: usize,
 }
 
 /// Dynamically loaded `dxgi.dll`, `d3d11.dll`, and `d3dcompiler_47.dll` procedure addresses resolved once per process.

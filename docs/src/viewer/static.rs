@@ -25,4 +25,6 @@ thread_local! {
     /// Non-reentrant bounded FIFO queue preserving DOM events that arrive while `WEB_DOCS_RUNTIME` is borrowed.
     pub(crate) static WEB_DOCS_DEFERRED_EVENTS: RefCell<VecDeque<WebDocsDeferredEvent>> =
         const { RefCell::new(VecDeque::new()) };
+    /// Latest `"x,y,w,h"` logical caret rectangle reported via `NATIVE_ACTION_IME` for positioning the hidden browser IME proxy.
+    pub(crate) static WEB_DOCS_IME_RECT: RefCell<String> = const { RefCell::new(String::new()) };
 }

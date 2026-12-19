@@ -3009,6 +3009,50 @@ impl PaintPass {
         true
     }
 
+    /// Returns `true` when `node` is a full-viewport borderless direct child of a portal or fixed overlay layer.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Retained scene tree.
+    /// - `&SceneNode` - Candidate scene node.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when `node` acts as a modal/overlay dismiss backdrop wrapper.
+    #[must_use]
+    pub(crate) fn is_portal_child_backdrop(tree: &SceneTree, node: &SceneNode) -> bool {
+        let style: &Style = node.style_ref();
+        let layout: &LayoutStyle = style.layout_ref();
+        let paint: &PaintStyle = style.paint_ref();
+        node.hover_paint().is_none()
+            && paint.get_border().get_width() <= 0.0
+            && paint.get_radius().max_radius() <= 0.0
+            && layout.get_width() == Length::Percent(100.0)
+            && layout.get_height() == Length::Percent(100.0)
+            && node
+                .parent_id()
+                .and_then(|pid: NodeId| tree.get_node(pid))
+                .is_some_and(|parent: &SceneNode| {
+                    matches!(parent.get_kind(), NodeKind::Portal)
+                        || parent.style_ref().layout_ref().get_position() == Position::Fixed
+                })
+    }
+
+    /// Returns `true` when `node` declares `A11yRole::Dialog` and therefore acts as a pointer/tint traversal barrier.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneNode` - Candidate scene node.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when ancestor pointer/tint resolution must stop at `node`.
+    #[must_use]
+    pub(crate) fn is_dialog_barrier(node: &SceneNode) -> bool {
+        node.a11y_props_ref()
+            .is_some_and(|a11y: &A11yProps| a11y.get_role() == A11yRole::Dialog)
+    }
+
     /// Returns `true` when `node` is a portal, fixed layer, or absolute overlay backdrop excluded from automatic hover/press tinting.
     ///
     /// # Arguments
@@ -3112,27 +3156,13 @@ impl PaintPass {
             let style: &Style = node.style_ref();
             let layout: &LayoutStyle = style.layout_ref();
             let paint: &PaintStyle = style.paint_ref();
-            let is_portal_child_backdrop: bool = node.hover_paint().is_none()
-                && paint.get_border().get_width() <= 0.0
-                && paint.get_radius().max_radius() <= 0.0
-                && layout.get_width() == Length::Percent(100.0)
-                && layout.get_height() == Length::Percent(100.0)
-                && node
-                    .parent_id()
-                    .and_then(|pid: NodeId| tree.get_node(pid))
-                    .is_some_and(|parent: &SceneNode| {
-                        matches!(parent.get_kind(), NodeKind::Portal)
-                            || parent.style_ref().layout_ref().get_position() == Position::Fixed
-                    });
+            let is_portal_child_backdrop: bool = Self::is_portal_child_backdrop(tree, node);
             if !is_portal_child_backdrop && Self::is_auto_hover_tint_eligible(node) {
                 return Some(id);
             }
-            let is_dialog_barrier: bool = node
-                .a11y_props_ref()
-                .is_some_and(|a11y: &A11yProps| a11y.get_role() == A11yRole::Dialog);
             let is_top_layer_barrier: bool = matches!(node.get_kind(), NodeKind::Portal)
                 || layout.get_position() == Position::Fixed
-                || is_dialog_barrier;
+                || Self::is_dialog_barrier(node);
             if is_top_layer_barrier || paint.get_stop_event_propagation() {
                 break;
             }
@@ -3335,6 +3365,7 @@ impl PaintPass {
             && (hover_visual || pressed)
             && paint_owned.is_none()
             && (hovered || node.hover_paint().is_none())
+            && !Self::is_portal_child_backdrop(tree, node)
             && Self::is_auto_hover_tint_eligible(node)
         {
             let mut tinted: PaintStyle = *style.paint_ref();
@@ -3700,8 +3731,16 @@ impl PaintPass {
                         let (before, after): (&str, &str) = raw_val.split_at(split_at);
                         let char_start: usize = before.chars().count();
                         let char_end: usize = char_start + preedit_str.chars().count();
+                        let pe_caret_raw: usize = input_state
+                            .get_preedit_cursor()
+                            .map(|(_, end_b): (usize, usize)| end_b.min(preedit_str.len()))
+                            .unwrap_or(preedit_str.len());
+                        let mut pe_caret_b: usize = pe_caret_raw;
+                        while pe_caret_b > 0 && !preedit_str.is_char_boundary(pe_caret_b) {
+                            pe_caret_b -= 1;
+                        }
                         preedit_char_range = Some((char_start, char_end));
-                        preedit_prefix_byte_len = Some(before.len() + preedit_str.len());
+                        preedit_prefix_byte_len = Some(before.len() + pe_caret_b);
                         let mut combined: String = display_list.alloc_text("");
                         combined.reserve(before.len() + preedit_str.len() + after.len());
                         combined.push_str(before);
@@ -3823,6 +3862,7 @@ impl PaintPass {
                     display_list.push(DrawCommand::PushClip(shifted_content));
                     if is_focused
                         && !is_empty_value
+                        && !has_preedit
                         && let Some(sel_range) = input_state.selection_char_range()
                     {
                         let sel_color: Color = tree

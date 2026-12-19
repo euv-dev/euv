@@ -945,6 +945,14 @@ fn desktop_installers_build_deb_macos_app_dmg_and_windows_scripts() {
     assert!(plist_xml.contains("Euv &amp; &quot;Demo&quot; &lt;1&gt;"));
     assert!(plist_xml.contains("<string>dev.euv.showcase</string>"));
     assert!(plist_xml.contains("<string>euv-example</string>"));
+    assert!(plist_xml.contains("<key>NSMicrophoneUsageDescription</key>"));
+    assert!(plist_xml.contains(
+        "<string>Euv &amp; &quot;Demo&quot; &lt;1&gt; accesses the microphone when you enable voice input or calls.</string>"
+    ));
+    assert!(plist_xml.contains("<key>NSCameraUsageDescription</key>"));
+    assert!(plist_xml.contains(
+        "<string>Euv &amp; &quot;Demo&quot; &lt;1&gt; accesses the camera when you enable live camera capture or scanning.</string>"
+    ));
 
     let temp_dir: PathBuf = make_temp_test_dir("desktop-installers");
     let fake_bin: PathBuf = temp_dir.join("euv-example");
