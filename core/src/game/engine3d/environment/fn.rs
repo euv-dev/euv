@@ -290,16 +290,10 @@ pub(crate) fn agx_tonemap(hdr: Vec3) -> Vec3 {
 /// - `Vec3` - Display-referred linear RGB color in `[0.0, 1.0]`.
 #[must_use]
 pub(crate) fn aces_filmic_tonemap(hdr: Vec3) -> Vec3 {
-    let map_ch: fn(f32) -> f32 = |val: f32| -> f32 {
-        let v: f32 = val.max(0.0);
-        let num: f32 = v * (2.51 * v + 0.03);
-        let den: f32 = v * (2.43 * v + 0.59) + 0.14;
-        (num / den.max(1e-4)).clamp(0.0, 1.0)
-    };
     Vec3::new(
-        map_ch(hdr.get_x()),
-        map_ch(hdr.get_y()),
-        map_ch(hdr.get_z()),
+        aces_filmic_unit(hdr.get_x()),
+        aces_filmic_unit(hdr.get_y()),
+        aces_filmic_unit(hdr.get_z()),
     )
 }
 

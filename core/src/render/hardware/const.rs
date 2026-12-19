@@ -175,10 +175,8 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
         let dir = vec2<f32>(sin(in.params.y), cos(in.params.y));
         let norm_p = in.local_pos / max(in.half_size, vec2<f32>(1.0, 1.0));
         let t = clamp(dot(norm_p, dir) * 0.5 + 0.5, 0.0, 1.0);
-        let lin0 = in.color.rgb * in.color.rgb;
-        let lin1 = in.aux_color.rgb * in.aux_color.rgb;
         let grad_dither = ign_dither(in.pos.xy) * (1.0 / 255.0);
-        let grad_rgb = clamp(sqrt(clamp(mix(lin0, lin1, t), vec3<f32>(0.0), vec3<f32>(1.0))) + vec3<f32>(grad_dither), vec3<f32>(0.0), vec3<f32>(1.0));
+        let grad_rgb = clamp(mix(in.color.rgb, in.aux_color.rgb, t) + vec3<f32>(grad_dither), vec3<f32>(0.0), vec3<f32>(1.0));
         let grad_a = mix(in.color.a, in.aux_color.a, t) * cov_box * clip_cov;
         return vec4<f32>(grad_rgb, grad_a);
     }
@@ -283,8 +281,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     let border_a = in.aux_color.a * border_cov;
     let total_a = clamp(fill_a + border_a, 0.0, 1.0);
     let safe_a = max(total_a, 0.0001);
-    let lin_rgb = (in.color.rgb * in.color.rgb * fill_a + in.aux_color.rgb * in.aux_color.rgb * border_a) / safe_a;
-    let rgb = sqrt(clamp(lin_rgb, vec3<f32>(0.0), vec3<f32>(1.0)));
+    let rgb = clamp((in.color.rgb * fill_a + in.aux_color.rgb * border_a) / safe_a, vec3<f32>(0.0), vec3<f32>(1.0));
     return vec4<f32>(rgb, total_a * clip_cov);
 }
 "#;
@@ -393,6 +390,7 @@ struct QuadIn {
     float2 params;
     uint kind_flags [[flat]];
     float4 uv_raw [[flat]];
+    float2 vp_size [[flat]];
 };
 static inline float4 euv_unpack_rgba8(uint c) {
     return float4(
@@ -440,7 +438,12 @@ vertex QuadIn euv_ui_vertex(
     out.params = params;
     out.kind_flags = inst.kind_flags;
     out.uv_raw = uv_raw;
+    out.vp_size = vp;
     return out;
+}
+static inline uint2 euv_texel_coord(float2 uv, uint w, uint h) {
+    float2 dims = float2(float(w), float(h));
+    return uint2(clamp(floor(uv * dims), float2(0.0f), max(dims - 1.0f, float2(0.0f))));
 }
 static inline float euv_sdf_box(float2 p, float2 half_sz, float r) {
     float cr = min(r, min(half_sz.x, half_sz.y));
@@ -527,7 +530,6 @@ fragment float4 euv_ui_fragment(
         }
     }
     constexpr sampler linear_sampler(mag_filter::linear, min_filter::linear, address::clamp_to_edge);
-    constexpr sampler nearest_sampler(mag_filter::nearest, min_filter::nearest, address::clamp_to_edge);
     uint kind = in.kind_flags & 0xFu;
     uint sub_kind = (in.kind_flags >> 4u) & 0x3u;
     float r_top = (in.local_pos.x < 0.0f) ? in.radii.x : in.radii.y;
@@ -539,10 +541,8 @@ fragment float4 euv_ui_fragment(
         float2 dir = float2(sin(in.params.y), cos(in.params.y));
         float2 norm_p = in.local_pos / max(in.half_size, float2(1.0f));
         float t = clamp(dot(norm_p, dir) * 0.5f + 0.5f, 0.0f, 1.0f);
-        float3 lin0 = in.color.rgb * in.color.rgb;
-        float3 lin1 = in.aux_color.rgb * in.aux_color.rgb;
         float grad_dither = euv_ign_dither(in.position.xy) * (1.0f / 255.0f);
-        float3 grad_rgb = clamp(sqrt(clamp(mix(lin0, lin1, t), 0.0f, 1.0f)) + grad_dither, 0.0f, 1.0f);
+        float3 grad_rgb = clamp(mix(in.color.rgb, in.aux_color.rgb, t) + grad_dither, 0.0f, 1.0f);
         float grad_a = mix(in.color.a, in.aux_color.a, t) * cov_box * clip_cov;
         return float4(grad_rgb, grad_a);
     }
@@ -554,16 +554,16 @@ fragment float4 euv_ui_fragment(
         return float4(clamp(in.color.rgb + d, 0.0f, 1.0f), clamp(sa + d * 0.5f, 0.0f, 1.0f) * clip_cov);
     }
     if (kind == 3u) {
-        float glyph_cov = glyph_atlas_r8.sample(nearest_sampler, in.uv).r;
+        float glyph_cov = glyph_atlas_r8.read(euv_texel_coord(in.uv, glyph_atlas_r8.get_width(), glyph_atlas_r8.get_height())).r;
         return float4(in.color.rgb, clamp(in.color.a * glyph_cov, 0.0f, 1.0f) * clip_cov);
     }
     if (kind == 4u) {
-        float4 emoji = glyph_atlas_rgba8.sample(nearest_sampler, in.uv);
+        float4 emoji = glyph_atlas_rgba8.read(euv_texel_coord(in.uv, glyph_atlas_rgba8.get_width(), glyph_atlas_rgba8.get_height()));
         return float4(emoji.rgb, emoji.a * in.color.a * clip_cov);
     }
     if (kind == 5u) {
         if (sub_kind == 1u) {
-            float4 texel = image_tex.sample(nearest_sampler, in.uv);
+            float4 texel = image_tex.read(euv_texel_coord(in.uv, image_tex.get_width(), image_tex.get_height()));
             return float4(texel.rgb * in.color.rgb, texel.a * in.color.a * clip_cov);
         }
         float4 texel = image_tex.sample(linear_sampler, in.uv);
@@ -593,7 +593,7 @@ fragment float4 euv_ui_fragment(
         float2 inv_dims = float2(1.0f) / ext_dims;
         float2 half_px = float2(0.5f) * inv_dims;
         float2 max_uv = float2(1.0f) - half_px;
-        float2 raw_uv = (kind == 8u) ? (in.position.xy / ext_dims) : in.uv;
+        float2 raw_uv = (kind == 8u) ? (in.position.xy / in.vp_size) : in.uv;
         float2 safe_uv = clamp(raw_uv, half_px, max_uv);
         float4 ext_texel = external_tex.sample(linear_sampler, safe_uv, level(0.0f));
         if (kind == 7u && ext_dims.x >= 64.0f && ext_dims.y >= 64.0f) {
@@ -646,8 +646,7 @@ fragment float4 euv_ui_fragment(
     if (total_a <= 0.0001f) {
         return float4(0.0f);
     }
-    float3 lin_rgb = (in.color.rgb * in.color.rgb * fill_a + in.aux_color.rgb * in.aux_color.rgb * border_a) / total_a;
-    float3 rgb = sqrt(clamp(lin_rgb, 0.0f, 1.0f));
+    float3 rgb = clamp((in.color.rgb * fill_a + in.aux_color.rgb * border_a) / total_a, 0.0f, 1.0f);
     return float4(rgb, total_a * clip_cov);
 }
 "#;
@@ -802,7 +801,7 @@ void main() {
 }
 "#;
 
-/// OpenGL ES 3.0 / WebGL 2 fragment uber-shader matching all 8 `PrimKind` variants, exact clipping, and linear-light compositing.
+/// OpenGL ES 3.0 / WebGL 2 fragment uber-shader matching all 8 `PrimKind` variants, exact clipping, and canonical sRGB-encoded straight-alpha compositing.
 pub const GLSL_ES3_UI_FRAGMENT_SHADER: &str = r#"#version 300 es
 precision highp float;
 precision highp int;
@@ -913,10 +912,8 @@ void main() {
         vec2 dir = vec2(sin(v_params.y), cos(v_params.y));
         vec2 norm_p = v_local_pos / max(v_half_size, vec2(1.0));
         float t = clamp(dot(norm_p, dir) * 0.5 + 0.5, 0.0, 1.0);
-        vec3 lin0 = v_color.rgb * v_color.rgb;
-        vec3 lin1 = v_aux_color.rgb * v_aux_color.rgb;
-        float grad_dither = ign_dither(gl_FragCoord.xy) * (1.0 / 255.0);
-        vec3 grad_rgb = clamp(sqrt(clamp(mix(lin0, lin1, t), 0.0, 1.0)) + vec3(grad_dither), 0.0, 1.0);
+        float grad_dither = ign_dither(frag_top) * (1.0 / 255.0);
+        vec3 grad_rgb = clamp(mix(v_color.rgb, v_aux_color.rgb, t) + vec3(grad_dither), 0.0, 1.0);
         float grad_a = mix(v_color.a, v_aux_color.a, t) * cov_box * clip_cov;
         frag_color = vec4(grad_rgb, grad_a);
         return;
@@ -925,7 +922,7 @@ void main() {
         vec2 caster_half = max(v_half_size - vec2(v_params.y), vec2(0.5));
         float sdist = sdf_box(v_local_pos, caster_half, r_quad);
         float sa = v_color.a * gaussian_falloff(sdist, v_params.x);
-        float d = ign_dither(gl_FragCoord.xy) * (1.0 / 255.0);
+        float d = ign_dither(frag_top) * (1.0 / 255.0);
         frag_color = vec4(clamp(v_color.rgb + vec3(d), 0.0, 1.0), clamp(sa + d * 0.5, 0.0, 1.0) * clip_cov);
         return;
     }
@@ -1037,8 +1034,7 @@ void main() {
         frag_color = vec4(0.0);
         return;
     }
-    vec3 lin_rgb = (v_color.rgb * v_color.rgb * fill_a + v_aux_color.rgb * v_aux_color.rgb * border_a) / total_a;
-    vec3 rgb = sqrt(clamp(lin_rgb, 0.0, 1.0));
+    vec3 rgb = clamp((v_color.rgb * fill_a + v_aux_color.rgb * border_a) / total_a, 0.0, 1.0);
     frag_color = vec4(rgb, total_a * clip_cov);
 }
 "#;
@@ -1266,10 +1262,8 @@ float4 PSMain(PSInput input) : SV_TARGET {
         float2 dir = float2(sin(input.params.y), cos(input.params.y));
         float2 norm_p = input.local_pos / max(input.half_size, float2(1.0, 1.0));
         float t = saturate(dot(norm_p, dir) * 0.5 + 0.5);
-        float3 lin0 = input.color.rgb * input.color.rgb;
-        float3 lin1 = input.aux_color.rgb * input.aux_color.rgb;
         float grad_dither = IgnDither(input.pos.xy) * (1.0 / 255.0);
-        float3 grad_rgb = saturate(sqrt(saturate(lerp(lin0, lin1, t))) + grad_dither);
+        float3 grad_rgb = saturate(lerp(input.color.rgb, input.aux_color.rgb, t) + grad_dither);
         float grad_a = lerp(input.color.a, input.aux_color.a, t) * cov_box * clip_cov;
         return float4(grad_rgb, grad_a);
     }
@@ -1390,8 +1384,7 @@ float4 PSMain(PSInput input) : SV_TARGET {
     if (total_a <= 0.0001) {
         return float4(0.0, 0.0, 0.0, 0.0);
     }
-    float3 lin_rgb = (input.color.rgb * input.color.rgb * fill_a + input.aux_color.rgb * input.aux_color.rgb * border_a) / total_a;
-    float3 rgb = sqrt(saturate(lin_rgb));
+    float3 rgb = saturate((input.color.rgb * fill_a + input.aux_color.rgb * border_a) / total_a);
     return float4(rgb, total_a * clip_cov);
 }
 "#;

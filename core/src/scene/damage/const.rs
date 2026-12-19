@@ -15,3 +15,6 @@ pub const EFFECT_BLUR_HALO_MULTIPLIER: f32 = 2.0;
 
 /// Maximum number of portal/backdrop regions tracked inline during effect-damage evaluation.
 pub(crate) const EFFECT_DAMAGE_INLINE_REGION_CAPACITY: usize = 64;
+
+/// Maximum child count where `replace_children` uses cache-local linear scans instead of generation-stamped keep lookups.
+pub(crate) const REPLACE_CHILDREN_LINEAR_MAX: usize = 32;

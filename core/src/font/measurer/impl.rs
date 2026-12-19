@@ -74,6 +74,91 @@ impl DeterministicTextMeasurer {
         }
     }
 
+    /// Builds a stack-resident `[f32; 128]` logical advance LUT for deterministic ASCII wrapping loops, eliminating per-byte style branching and float multiplies.
+    ///
+    /// # Arguments
+    ///
+    /// - `(bool, f32, f32, f32, f32, f32, f32, f32)` - Precomputed style metrics tuple.
+    ///
+    /// # Returns
+    ///
+    /// - `[f32; 128]` - Logical advance width (including `letter_spacing`) for every ASCII byte `0..128`.
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+    #[must_use]
+    fn build_ascii_advance_table(metrics: (bool, f32, f32, f32, f32, f32, f32, f32)) -> [f32; 128] {
+        let (is_mono, font_size, bold_factor, letter_spacing, mono_w, _, _, _): (
+            bool,
+            f32,
+            f32,
+            f32,
+            f32,
+            f32,
+            f32,
+            f32,
+        ) = metrics;
+        if is_mono {
+            return [mono_w; 128];
+        }
+        let scale: f32 = font_size * bold_factor;
+        let mut table: [f32; 128] = [0.0; 128];
+        for (dst, &ratio) in table.iter_mut().zip(ASCII_ADVANCE_LUT.iter()) {
+            *dst = ratio * scale + letter_spacing;
+        }
+        table
+    }
+
+    /// Collects logical-order clusters `(byte_start, byte_end, shaped_advance, is_space, is_wide)` for a BiDi/complex line using whole-run `with_shaped_native_line` so wrapping matches `measure_raw_line_width` and renderer shaping 1:1.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Source newline-free BiDi or complex-script line slice.
+    /// - `TextStyle` - Active typography style.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<(usize, usize, f32, bool, bool)>` - Logical-order shaped cluster descriptors ready for line breaking.
+    #[must_use]
+    fn collect_shaped_complex_clusters(
+        raw_line: &str,
+        style: TextStyle,
+    ) -> Vec<(usize, usize, f32, bool, bool)> {
+        let (_, _, mut runs): (bool, Vec<u8>, Vec<BidiVisualRun>) =
+            compute_bidi_levels(raw_line, None);
+        runs.sort_unstable_by_key(|run: &BidiVisualRun| run.get_byte_start());
+        let mut out: Vec<(usize, usize, f32, bool, bool)> = Vec::new();
+        for run in runs.iter() {
+            let run_bs: usize = run.get_byte_start();
+            let run_be: usize = run.get_byte_end();
+            let run_slice: &str = &raw_line[run_bs..run_be];
+            with_shaped_native_line(
+                run_slice,
+                style,
+                run.get_is_rtl(),
+                |shaped: &ShapedGlyphRun| {
+                    let advs: &[f32] = shaped.get_cluster_advances().as_slice();
+                    let mut rel_b: usize = 0;
+                    let mut idx: usize = 0;
+                    while rel_b < run_slice.len() {
+                        let next_b: usize = next_grapheme_boundary(run_slice, rel_b);
+                        let cluster: &str = &run_slice[rel_b..next_b];
+                        let adv: f32 = advs.get(idx).copied().unwrap_or(0.0);
+                        let is_space: bool = cluster == " ";
+                        let is_wide: bool = !is_space
+                            && (is_emoji_presentation_cluster(cluster)
+                                || cluster
+                                    .chars()
+                                    .find(|ch: &char| !is_zero_width_or_combining(*ch))
+                                    .is_some_and(is_wide_unicode));
+                        out.push((run_bs + rel_b, run_bs + next_b, adv, is_space, is_wide));
+                        rel_b = next_b;
+                        idx = idx.saturating_add(1);
+                    }
+                },
+            );
+        }
+        out
+    }
+
     /// Computes the exact advance width of an ASCII byte using hoisted style metrics.
     ///
     /// # Arguments
@@ -314,9 +399,15 @@ impl DeterministicTextMeasurer {
             let mut total_clusters: usize = 0;
             for run in runs.iter() {
                 let run_slice: &str = &raw_line[run.get_byte_start()..run.get_byte_end()];
-                let shaped: ShapedGlyphRun = shape_native_line(run_slice, style, run.get_is_rtl());
-                total_w += shaped.get_total_width();
-                total_clusters = total_clusters.saturating_add(shaped.get_cluster_count());
+                with_shaped_native_line(
+                    run_slice,
+                    style,
+                    run.get_is_rtl(),
+                    |shaped: &ShapedGlyphRun| {
+                        total_w += shaped.get_total_width();
+                        total_clusters = total_clusters.saturating_add(shaped.get_cluster_count());
+                    },
+                );
             }
             return (total_w, total_clusters);
         }
@@ -590,16 +681,7 @@ impl DeterministicTextMeasurer {
         native_ascii: Option<&[f32; 128]>,
         lines: &mut Vec<TextLine>,
     ) {
-        let (is_mono, font_size, bold_factor, letter_spacing, mono_w, _, _, det_space_w): (
-            bool,
-            f32,
-            f32,
-            f32,
-            f32,
-            f32,
-            f32,
-            f32,
-        ) = metrics;
+        let (_, _, _, _, _, _, _, det_space_w): (bool, f32, f32, f32, f32, f32, f32, f32) = metrics;
         let space_w: f32 =
             native_ascii.map_or(det_space_w, |table: &[f32; 128]| table[b' ' as usize]);
         let mut cur_state: (bool, usize, usize, Option<String>, f32, usize, bool) =
@@ -609,16 +691,16 @@ impl DeterministicTextMeasurer {
         let mut word_end: usize = 0;
         let mut word_w: f32 = 0.0;
         if raw_line.is_ascii() {
+            let det_table: [f32; 128];
+            let ascii_lut: &[f32; 128] = match native_ascii {
+                Some(table) => table,
+                None => {
+                    det_table = Self::build_ascii_advance_table(metrics);
+                    &det_table
+                }
+            };
             for (byte_idx, &blue_val) in raw_line.as_bytes().iter().enumerate() {
-                let ch_w: f32 = Self::ascii_advance(
-                    blue_val,
-                    is_mono,
-                    font_size,
-                    bold_factor,
-                    letter_spacing,
-                    mono_w,
-                    native_ascii,
-                );
+                let ch_w: f32 = ascii_lut[blue_val as usize];
                 let ch_end: usize = byte_idx + 1;
                 if blue_val == b' ' {
                     if cur_state.0 && cur_state.4 + word_w > limit {
@@ -664,6 +746,88 @@ impl DeterministicTextMeasurer {
                     }
                     word_end = ch_end;
                     word_w += ch_w;
+                }
+            }
+        } else if text_has_bidi_or_complex(raw_line) {
+            let shaped_clusters: Vec<(usize, usize, f32, bool, bool)> =
+                Self::collect_shaped_complex_clusters(raw_line, style);
+            for (byte_idx, ch_end, char_width, is_space, wide) in shaped_clusters.into_iter() {
+                if is_space {
+                    if cur_state.0 && cur_state.4 + word_w > limit {
+                        Self::flush_wrapped_line(raw_line, space_w, &mut cur_state, lines, true);
+                    }
+                    if word_has_chars {
+                        Self::append_wrapped_segment(
+                            raw_line,
+                            &mut cur_state,
+                            (word_start, word_end, word_w),
+                            false,
+                        );
+                        word_has_chars = false;
+                        word_w = 0.0;
+                    }
+                    if cur_state.0 {
+                        if cur_state.4 + char_width <= limit {
+                            Self::append_wrapped_segment(
+                                raw_line,
+                                &mut cur_state,
+                                (byte_idx, ch_end, char_width),
+                                true,
+                            );
+                        } else {
+                            cur_state.6 = true;
+                        }
+                    }
+                } else if wide {
+                    if word_has_chars {
+                        if cur_state.0 && cur_state.4 + word_w > limit {
+                            Self::flush_wrapped_line(
+                                raw_line,
+                                space_w,
+                                &mut cur_state,
+                                lines,
+                                true,
+                            );
+                        }
+                        Self::append_wrapped_segment(
+                            raw_line,
+                            &mut cur_state,
+                            (word_start, word_end, word_w),
+                            false,
+                        );
+                        word_has_chars = false;
+                        word_w = 0.0;
+                    }
+                    if cur_state.0 && cur_state.4 + char_width > limit {
+                        Self::flush_wrapped_line(raw_line, space_w, &mut cur_state, lines, false);
+                    }
+                    Self::append_wrapped_segment(
+                        raw_line,
+                        &mut cur_state,
+                        (byte_idx, ch_end, char_width),
+                        false,
+                    );
+                } else {
+                    if cur_state.0
+                        && cur_state.4 + word_w + char_width > limit
+                        && word_w + char_width > limit
+                    {
+                        Self::flush_wrapped_line(raw_line, space_w, &mut cur_state, lines, true);
+                    }
+                    if word_has_chars && !cur_state.0 && word_w + char_width > limit {
+                        lines.push(TextLine::new(
+                            raw_line[word_start..word_end].to_string(),
+                            word_w,
+                        ));
+                        word_has_chars = false;
+                        word_w = 0.0;
+                    }
+                    if !word_has_chars {
+                        word_start = byte_idx;
+                        word_has_chars = true;
+                    }
+                    word_end = ch_end;
+                    word_w += char_width;
                 }
             }
         } else {
@@ -793,32 +957,23 @@ impl DeterministicTextMeasurer {
         line_count: &mut usize,
         max_line_w: &mut f32,
     ) {
-        let (is_mono, font_size, bold_factor, letter_spacing, mono_w, _, _, det_space_w): (
-            bool,
-            f32,
-            f32,
-            f32,
-            f32,
-            f32,
-            f32,
-            f32,
-        ) = metrics;
+        let (_, _, _, _, _, _, _, det_space_w): (bool, f32, f32, f32, f32, f32, f32, f32) = metrics;
         let space_w: f32 =
             native_ascii.map_or(det_space_w, |table: &[f32; 128]| table[b' ' as usize]);
         let mut cur_state: (bool, f32, usize) = (false, 0.0, 0);
         let mut word_has_chars: bool = false;
         let mut word_w: f32 = 0.0;
         if raw_line.is_ascii() {
+            let det_table: [f32; 128];
+            let ascii_lut: &[f32; 128] = match native_ascii {
+                Some(table) => table,
+                None => {
+                    det_table = Self::build_ascii_advance_table(metrics);
+                    &det_table
+                }
+            };
             for &blue_val in raw_line.as_bytes().iter() {
-                let ch_w: f32 = Self::ascii_advance(
-                    blue_val,
-                    is_mono,
-                    font_size,
-                    bold_factor,
-                    letter_spacing,
-                    mono_w,
-                    native_ascii,
-                );
+                let ch_w: f32 = ascii_lut[blue_val as usize];
                 if blue_val == b' ' {
                     if cur_state.0 && cur_state.1 + word_w > limit {
                         Self::flush_wrapped_size(
@@ -859,6 +1014,84 @@ impl DeterministicTextMeasurer {
                     }
                     word_has_chars = true;
                     word_w += ch_w;
+                }
+            }
+        } else if text_has_bidi_or_complex(raw_line) {
+            let shaped_clusters: Vec<(usize, usize, f32, bool, bool)> =
+                Self::collect_shaped_complex_clusters(raw_line, style);
+            for (_, _, char_width, is_space, wide) in shaped_clusters.into_iter() {
+                if is_space {
+                    if cur_state.0 && cur_state.1 + word_w > limit {
+                        Self::flush_wrapped_size(
+                            space_w,
+                            &mut cur_state,
+                            line_count,
+                            max_line_w,
+                            true,
+                        );
+                    }
+                    if word_has_chars {
+                        cur_state.0 = true;
+                        cur_state.1 += word_w;
+                        cur_state.2 = 0;
+                        word_has_chars = false;
+                        word_w = 0.0;
+                    }
+                    if cur_state.0 && cur_state.1 + char_width <= limit {
+                        cur_state.1 += char_width;
+                        cur_state.2 += 1;
+                    }
+                } else if wide {
+                    if word_has_chars {
+                        if cur_state.0 && cur_state.1 + word_w > limit {
+                            Self::flush_wrapped_size(
+                                space_w,
+                                &mut cur_state,
+                                line_count,
+                                max_line_w,
+                                true,
+                            );
+                        }
+                        cur_state.0 = true;
+                        cur_state.1 += word_w;
+                        cur_state.2 = 0;
+                        word_has_chars = false;
+                        word_w = 0.0;
+                    }
+                    if cur_state.0 && cur_state.1 + char_width > limit {
+                        Self::flush_wrapped_size(
+                            space_w,
+                            &mut cur_state,
+                            line_count,
+                            max_line_w,
+                            false,
+                        );
+                    }
+                    cur_state.0 = true;
+                    cur_state.1 += char_width;
+                    cur_state.2 = 0;
+                } else {
+                    if cur_state.0
+                        && cur_state.1 + word_w + char_width > limit
+                        && word_w + char_width > limit
+                    {
+                        Self::flush_wrapped_size(
+                            space_w,
+                            &mut cur_state,
+                            line_count,
+                            max_line_w,
+                            true,
+                        );
+                    }
+                    if word_has_chars && !cur_state.0 && word_w + char_width > limit {
+                        if word_w > *max_line_w {
+                            *max_line_w = word_w;
+                        }
+                        *line_count += 1;
+                        word_w = 0.0;
+                    }
+                    word_has_chars = true;
+                    word_w += char_width;
                 }
             }
         } else {
@@ -1197,16 +1430,7 @@ impl DeterministicTextMeasurer {
     ) where
         CallbackFn: FnMut(&str),
     {
-        let (is_mono, font_size, bold_factor, letter_spacing, mono_w, _, _, det_space_w): (
-            bool,
-            f32,
-            f32,
-            f32,
-            f32,
-            f32,
-            f32,
-            f32,
-        ) = metrics;
+        let (_, _, _, _, _, _, _, det_space_w): (bool, f32, f32, f32, f32, f32, f32, f32) = metrics;
         let space_w: f32 =
             native_ascii.map_or(det_space_w, |table: &[f32; 128]| table[b' ' as usize]);
         let mut cur_state: (bool, usize, usize, Option<String>, f32, usize, bool) =
@@ -1216,16 +1440,16 @@ impl DeterministicTextMeasurer {
         let mut word_end: usize = 0;
         let mut word_w: f32 = 0.0;
         if raw_line.is_ascii() {
+            let det_table: [f32; 128];
+            let ascii_lut: &[f32; 128] = match native_ascii {
+                Some(table) => table,
+                None => {
+                    det_table = Self::build_ascii_advance_table(metrics);
+                    &det_table
+                }
+            };
             for (byte_idx, &blue_val) in raw_line.as_bytes().iter().enumerate() {
-                let ch_w: f32 = Self::ascii_advance(
-                    blue_val,
-                    is_mono,
-                    font_size,
-                    bold_factor,
-                    letter_spacing,
-                    mono_w,
-                    native_ascii,
-                );
+                let ch_w: f32 = ascii_lut[blue_val as usize];
                 let ch_end: usize = byte_idx + 1;
                 if blue_val == b' ' {
                     if cur_state.0 && cur_state.4 + word_w > limit {
@@ -1280,6 +1504,103 @@ impl DeterministicTextMeasurer {
                     }
                     word_end = ch_end;
                     word_w += ch_w;
+                }
+            }
+        } else if text_has_bidi_or_complex(raw_line) {
+            let shaped_clusters: Vec<(usize, usize, f32, bool, bool)> =
+                Self::collect_shaped_complex_clusters(raw_line, style);
+            for (byte_idx, ch_end, char_width, is_space, wide) in shaped_clusters.into_iter() {
+                if is_space {
+                    if cur_state.0 && cur_state.4 + word_w > limit {
+                        Self::flush_wrapped_line_visit(
+                            raw_line,
+                            space_w,
+                            &mut cur_state,
+                            true,
+                            visit,
+                        );
+                    }
+                    if word_has_chars {
+                        Self::append_wrapped_segment(
+                            raw_line,
+                            &mut cur_state,
+                            (word_start, word_end, word_w),
+                            false,
+                        );
+                        word_has_chars = false;
+                        word_w = 0.0;
+                    }
+                    if cur_state.0 {
+                        if cur_state.4 + char_width <= limit {
+                            Self::append_wrapped_segment(
+                                raw_line,
+                                &mut cur_state,
+                                (byte_idx, ch_end, char_width),
+                                true,
+                            );
+                        } else {
+                            cur_state.6 = true;
+                        }
+                    }
+                } else if wide {
+                    if word_has_chars {
+                        if cur_state.0 && cur_state.4 + word_w > limit {
+                            Self::flush_wrapped_line_visit(
+                                raw_line,
+                                space_w,
+                                &mut cur_state,
+                                true,
+                                visit,
+                            );
+                        }
+                        Self::append_wrapped_segment(
+                            raw_line,
+                            &mut cur_state,
+                            (word_start, word_end, word_w),
+                            false,
+                        );
+                        word_has_chars = false;
+                        word_w = 0.0;
+                    }
+                    if cur_state.0 && cur_state.4 + char_width > limit {
+                        Self::flush_wrapped_line_visit(
+                            raw_line,
+                            space_w,
+                            &mut cur_state,
+                            false,
+                            visit,
+                        );
+                    }
+                    Self::append_wrapped_segment(
+                        raw_line,
+                        &mut cur_state,
+                        (byte_idx, ch_end, char_width),
+                        false,
+                    );
+                } else {
+                    if cur_state.0
+                        && cur_state.4 + word_w + char_width > limit
+                        && word_w + char_width > limit
+                    {
+                        Self::flush_wrapped_line_visit(
+                            raw_line,
+                            space_w,
+                            &mut cur_state,
+                            true,
+                            visit,
+                        );
+                    }
+                    if word_has_chars && !cur_state.0 && word_w + char_width > limit {
+                        visit(&raw_line[word_start..word_end]);
+                        word_has_chars = false;
+                        word_w = 0.0;
+                    }
+                    if !word_has_chars {
+                        word_start = byte_idx;
+                        word_has_chars = true;
+                    }
+                    word_end = ch_end;
+                    word_w += char_width;
                 }
             }
         } else {
@@ -1541,6 +1862,431 @@ impl DeterministicTextMeasurer {
                     Self::visit_unwrapped_line(
                         raw_line, style, max_width, metrics, native_ref, &mut visit,
                     );
+                }
+            }
+        });
+        line_height_px
+    }
+
+    /// Flushes the active byte span state into `out_spans` with zero `String` heap allocations.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Starting UTF-8 byte offset of `raw_line` within the full source text.
+    /// - `f32` - Space character advance width.
+    /// - `&mut (bool, usize, usize, f32, usize)` - Active `(cur_has_chars, cur_start, cur_end, cur_w, trailing_spaces)` span state.
+    /// - `&mut Vec<TextLineSpan>` - Reusable output span vector.
+    /// - `bool` - Whether trailing spaces should be stripped from the emitted span and width.
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+    fn flush_wrapped_span(
+        base_offset: usize,
+        space_w: f32,
+        state: &mut (bool, usize, usize, f32, usize),
+        out_spans: &mut Vec<TextLineSpan>,
+        trim_spaces: bool,
+    ) {
+        let trim_count: usize = if trim_spaces { state.4 } else { 0 };
+        for _ in 0..trim_count {
+            state.3 = (state.3 - space_w).max(0.0);
+        }
+        if state.0 {
+            let trimmed_end: usize = state.2.saturating_sub(trim_count);
+            out_spans.push(TextLineSpan::new(
+                (base_offset + state.1) as u32,
+                (base_offset + trimmed_end) as u32,
+                state.3,
+            ));
+        } else {
+            out_spans.push(TextLineSpan::new(
+                base_offset as u32,
+                base_offset as u32,
+                state.3,
+            ));
+        }
+        state.0 = false;
+        state.1 = 0;
+        state.2 = 0;
+        state.3 = 0.0;
+        state.4 = 0;
+    }
+
+    /// Appends a contiguous byte segment onto the active span state without heap allocation.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut (bool, usize, usize, f32, usize)` - Active `(cur_has_chars, cur_start, cur_end, cur_w, trailing_spaces)` span state.
+    /// - `(usize, usize, f32)` - Segment `(seg_start, seg_end, seg_w)` relative to `raw_line`.
+    /// - `bool` - Whether this segment is a single ASCII space.
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+    fn append_wrapped_span(
+        state: &mut (bool, usize, usize, f32, usize),
+        segment: (usize, usize, f32),
+        is_space: bool,
+    ) {
+        let (seg_start, seg_end, seg_w): (usize, usize, f32) = segment;
+        if !state.0 {
+            state.0 = true;
+            state.1 = seg_start;
+            state.2 = seg_end;
+            state.3 = seg_w;
+            state.4 = usize::from(is_space);
+        } else {
+            state.2 = seg_end;
+            state.3 += seg_w;
+            state.4 = if is_space { state.4 + 1 } else { 0 };
+        }
+    }
+
+    /// Wraps one newline-free line into `out_spans` with zero `String` allocations using a hoisted ASCII LUT and whole-run BiDi/complex shaping.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Single newline-free line slice.
+    /// - `usize` - Starting UTF-8 byte offset of `raw_line` within the full source text.
+    /// - `f32` - Effective wrap width limit including `WRAP_WIDTH_EPSILON`.
+    /// - `(bool, f32, f32, f32, f32, f32, f32, f32)` - Precomputed style metrics tuple.
+    /// - `TextStyle` - Active typography style.
+    /// - `Option<&[f32; 128]>` - Optional cached native ASCII logical advance table.
+    /// - `&mut Vec<TextLineSpan>` - Reusable output span vector.
+    fn wrap_raw_line_spans_into(
+        raw_line: &str,
+        base_offset: usize,
+        limit: f32,
+        metrics: (bool, f32, f32, f32, f32, f32, f32, f32),
+        style: TextStyle,
+        native_ascii: Option<&[f32; 128]>,
+        out_spans: &mut Vec<TextLineSpan>,
+    ) {
+        let (_, _, _, _, _, _, _, det_space_w): (bool, f32, f32, f32, f32, f32, f32, f32) = metrics;
+        let space_w: f32 =
+            native_ascii.map_or(det_space_w, |table: &[f32; 128]| table[b' ' as usize]);
+        let mut cur_state: (bool, usize, usize, f32, usize) = (false, 0, 0, 0.0, 0);
+        let mut word_has_chars: bool = false;
+        let mut word_start: usize = 0;
+        let mut word_end: usize = 0;
+        let mut word_w: f32 = 0.0;
+        if raw_line.is_ascii() {
+            let det_table: [f32; 128];
+            let ascii_lut: &[f32; 128] = match native_ascii {
+                Some(table) => table,
+                None => {
+                    det_table = Self::build_ascii_advance_table(metrics);
+                    &det_table
+                }
+            };
+            for (byte_idx, &blue_val) in raw_line.as_bytes().iter().enumerate() {
+                let ch_w: f32 = ascii_lut[blue_val as usize];
+                let ch_end: usize = byte_idx + 1;
+                if blue_val == b' ' {
+                    if cur_state.0 && cur_state.3 + word_w > limit {
+                        Self::flush_wrapped_span(
+                            base_offset,
+                            space_w,
+                            &mut cur_state,
+                            out_spans,
+                            true,
+                        );
+                    }
+                    if word_has_chars {
+                        Self::append_wrapped_span(
+                            &mut cur_state,
+                            (word_start, word_end, word_w),
+                            false,
+                        );
+                        word_has_chars = false;
+                        word_w = 0.0;
+                    }
+                    if cur_state.0 && cur_state.3 + ch_w <= limit {
+                        Self::append_wrapped_span(&mut cur_state, (byte_idx, ch_end, ch_w), true);
+                    }
+                } else {
+                    if cur_state.0 && cur_state.3 + word_w + ch_w > limit && word_w + ch_w > limit {
+                        Self::flush_wrapped_span(
+                            base_offset,
+                            space_w,
+                            &mut cur_state,
+                            out_spans,
+                            true,
+                        );
+                    }
+                    if word_has_chars && !cur_state.0 && word_w + ch_w > limit {
+                        out_spans.push(TextLineSpan::new(
+                            (base_offset + word_start) as u32,
+                            (base_offset + word_end) as u32,
+                            word_w,
+                        ));
+                        word_has_chars = false;
+                        word_w = 0.0;
+                    }
+                    if !word_has_chars {
+                        word_start = byte_idx;
+                        word_has_chars = true;
+                    }
+                    word_end = ch_end;
+                    word_w += ch_w;
+                }
+            }
+        } else if text_has_bidi_or_complex(raw_line) {
+            let shaped_clusters: Vec<(usize, usize, f32, bool, bool)> =
+                Self::collect_shaped_complex_clusters(raw_line, style);
+            for (byte_idx, ch_end, char_width, is_space, wide) in shaped_clusters.into_iter() {
+                if is_space {
+                    if cur_state.0 && cur_state.3 + word_w > limit {
+                        Self::flush_wrapped_span(
+                            base_offset,
+                            space_w,
+                            &mut cur_state,
+                            out_spans,
+                            true,
+                        );
+                    }
+                    if word_has_chars {
+                        Self::append_wrapped_span(
+                            &mut cur_state,
+                            (word_start, word_end, word_w),
+                            false,
+                        );
+                        word_has_chars = false;
+                        word_w = 0.0;
+                    }
+                    if cur_state.0 && cur_state.3 + char_width <= limit {
+                        Self::append_wrapped_span(
+                            &mut cur_state,
+                            (byte_idx, ch_end, char_width),
+                            true,
+                        );
+                    }
+                } else if wide {
+                    if word_has_chars {
+                        if cur_state.0 && cur_state.3 + word_w > limit {
+                            Self::flush_wrapped_span(
+                                base_offset,
+                                space_w,
+                                &mut cur_state,
+                                out_spans,
+                                true,
+                            );
+                        }
+                        Self::append_wrapped_span(
+                            &mut cur_state,
+                            (word_start, word_end, word_w),
+                            false,
+                        );
+                        word_has_chars = false;
+                        word_w = 0.0;
+                    }
+                    if cur_state.0 && cur_state.3 + char_width > limit {
+                        Self::flush_wrapped_span(
+                            base_offset,
+                            space_w,
+                            &mut cur_state,
+                            out_spans,
+                            false,
+                        );
+                    }
+                    Self::append_wrapped_span(
+                        &mut cur_state,
+                        (byte_idx, ch_end, char_width),
+                        false,
+                    );
+                } else {
+                    if cur_state.0
+                        && cur_state.3 + word_w + char_width > limit
+                        && word_w + char_width > limit
+                    {
+                        Self::flush_wrapped_span(
+                            base_offset,
+                            space_w,
+                            &mut cur_state,
+                            out_spans,
+                            true,
+                        );
+                    }
+                    if word_has_chars && !cur_state.0 && word_w + char_width > limit {
+                        out_spans.push(TextLineSpan::new(
+                            (base_offset + word_start) as u32,
+                            (base_offset + word_end) as u32,
+                            word_w,
+                        ));
+                        word_has_chars = false;
+                        word_w = 0.0;
+                    }
+                    if !word_has_chars {
+                        word_start = byte_idx;
+                        word_has_chars = true;
+                    }
+                    word_end = ch_end;
+                    word_w += char_width;
+                }
+            }
+        } else {
+            let mut byte_idx: usize = 0;
+            let bytes: &[u8] = raw_line.as_bytes();
+            while byte_idx < bytes.len() {
+                let (ch_end, char_width, is_space, wide): (usize, f32, bool, bool) =
+                    Self::next_cluster_metrics(
+                        raw_line,
+                        bytes,
+                        byte_idx,
+                        metrics,
+                        style,
+                        native_ascii,
+                    );
+                if is_space {
+                    if cur_state.0 && cur_state.3 + word_w > limit {
+                        Self::flush_wrapped_span(
+                            base_offset,
+                            space_w,
+                            &mut cur_state,
+                            out_spans,
+                            true,
+                        );
+                    }
+                    if word_has_chars {
+                        Self::append_wrapped_span(
+                            &mut cur_state,
+                            (word_start, word_end, word_w),
+                            false,
+                        );
+                        word_has_chars = false;
+                        word_w = 0.0;
+                    }
+                    if cur_state.0 && cur_state.3 + char_width <= limit {
+                        Self::append_wrapped_span(
+                            &mut cur_state,
+                            (byte_idx, ch_end, char_width),
+                            true,
+                        );
+                    }
+                } else if wide {
+                    if word_has_chars {
+                        if cur_state.0 && cur_state.3 + word_w > limit {
+                            Self::flush_wrapped_span(
+                                base_offset,
+                                space_w,
+                                &mut cur_state,
+                                out_spans,
+                                true,
+                            );
+                        }
+                        Self::append_wrapped_span(
+                            &mut cur_state,
+                            (word_start, word_end, word_w),
+                            false,
+                        );
+                        word_has_chars = false;
+                        word_w = 0.0;
+                    }
+                    if cur_state.0 && cur_state.3 + char_width > limit {
+                        Self::flush_wrapped_span(
+                            base_offset,
+                            space_w,
+                            &mut cur_state,
+                            out_spans,
+                            false,
+                        );
+                    }
+                    Self::append_wrapped_span(
+                        &mut cur_state,
+                        (byte_idx, ch_end, char_width),
+                        false,
+                    );
+                } else {
+                    if cur_state.0
+                        && cur_state.3 + word_w + char_width > limit
+                        && word_w + char_width > limit
+                    {
+                        Self::flush_wrapped_span(
+                            base_offset,
+                            space_w,
+                            &mut cur_state,
+                            out_spans,
+                            true,
+                        );
+                    }
+                    if word_has_chars && !cur_state.0 && word_w + char_width > limit {
+                        out_spans.push(TextLineSpan::new(
+                            (base_offset + word_start) as u32,
+                            (base_offset + word_end) as u32,
+                            word_w,
+                        ));
+                        word_has_chars = false;
+                        word_w = 0.0;
+                    }
+                    if !word_has_chars {
+                        word_start = byte_idx;
+                        word_has_chars = true;
+                    }
+                    word_end = ch_end;
+                    word_w += char_width;
+                }
+                byte_idx = ch_end;
+            }
+        }
+        if word_has_chars {
+            if cur_state.0 && cur_state.3 + word_w > limit {
+                Self::flush_wrapped_span(base_offset, space_w, &mut cur_state, out_spans, true);
+            }
+            Self::append_wrapped_span(&mut cur_state, (word_start, word_end, word_w), false);
+        }
+        Self::flush_wrapped_span(base_offset, space_w, &mut cur_state, out_spans, true);
+    }
+
+    /// Wraps `text` into caller-owned `out_spans` as `(byte_start, byte_end, width)` slices referencing `text` directly with zero per-line `String` allocations.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Measurer instance.
+    /// - `&str` - Input UTF-8 string.
+    /// - `TextStyle` - Active typography style.
+    /// - `Option<f32>` - Optional maximum available width constraint.
+    /// - `&mut Vec<TextLineSpan>` - Reusable output buffer cleared and populated with wrapped line spans.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Effective `line_height_px` matching `measure()`.
+    pub fn wrap_text_spans_into(
+        &self,
+        text: &str,
+        style: TextStyle,
+        max_width: Option<f32>,
+        out_spans: &mut Vec<TextLineSpan>,
+    ) -> f32 {
+        out_spans.clear();
+        let line_height_px: f32 = (style.get_font_size() * style.get_line_height()).max(1.0);
+        if text.is_empty() {
+            return line_height_px;
+        }
+        let metrics: (bool, f32, f32, f32, f32, f32, f32, f32) = Self::style_metrics(style);
+        let wrap_limit: Option<f32> = match style.get_overflow() {
+            TextOverflow::Wrap => max_width.filter(|width_val: &f32| *width_val > 0.0),
+            TextOverflow::Clip | TextOverflow::Ellipsis => None,
+        };
+        let text_base_ptr: usize = text.as_ptr() as usize;
+        with_effective_ascii_advances(style, text.is_ascii(), |native_ref: Option<&[f32; 128]>| {
+            if let Some(raw_limit) = wrap_limit {
+                let limit: f32 = raw_limit.max(1.0) + WRAP_WIDTH_EPSILON;
+                for raw_line in text.split('\n') {
+                    let line_off: usize =
+                        (raw_line.as_ptr() as usize).saturating_sub(text_base_ptr);
+                    Self::wrap_raw_line_spans_into(
+                        raw_line, line_off, limit, metrics, style, native_ref, out_spans,
+                    );
+                }
+            } else {
+                for raw_line in text.split('\n') {
+                    let line_off: usize =
+                        (raw_line.as_ptr() as usize).saturating_sub(text_base_ptr);
+                    let (width, char_count): (f32, usize) =
+                        Self::measure_raw_line_width(raw_line, metrics, style, native_ref);
+                    let final_w: f32 = Self::ellipsis_line_width(
+                        raw_line, width, char_count, style, max_width, metrics, native_ref,
+                    );
+                    out_spans.push(TextLineSpan::new(
+                        line_off as u32,
+                        (line_off + raw_line.len()) as u32,
+                        final_w,
+                    ));
                 }
             }
         });

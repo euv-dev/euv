@@ -24,7 +24,7 @@ impl Default for GestureArena {
             route_swipe_allowed: false,
             started_ms: 0,
             wheel_isolation_secs: 0.0,
-            pointer_idle_secs: HashMap::new(),
+            pointer_idle_secs: SmallPointerMap::new(),
             pending_focus_active: false,
             pending_focus_target: None,
             pending_focus_pos: Point::default(),
@@ -830,5 +830,276 @@ impl GestureArena {
         finger_dx: f32,
     ) -> Option<NodeId> {
         Self::find_axis_scroll_winner(tree, start, finger_dx, false)
+    }
+}
+
+/// Default empty state for `SmallPointerMap`.
+impl<T> Default for SmallPointerMap<T>
+where
+    T: Copy,
+{
+    /// Constructs an empty inline-first pointer map with zero heap allocations.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Empty pointer map.
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Inline-first zero-SipHash small pointer map operations.
+impl<T> SmallPointerMap<T>
+where
+    T: Copy,
+{
+    /// Constructs an empty inline-first pointer map with zero heap allocations.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Empty pointer map.
+    #[must_use]
+    pub(crate) fn new() -> Self {
+        Self {
+            inline: [None; SMALL_POINTER_MAP_INLINE_CAP],
+            inline_len: 0,
+            overflow: Vec::new(),
+        }
+    }
+
+    /// Returns `true` when no active pointer entries are stored.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether the map contains zero entries.
+    #[must_use]
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+    pub(crate) fn is_empty(&self) -> bool {
+        let Self {
+            inline_len,
+            overflow,
+            ..
+        } = self;
+        *inline_len == 0 && overflow.is_empty()
+    }
+
+    /// Returns the total number of stored pointer entries across inline and overflow storage.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Total stored entry count.
+    #[must_use]
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+    pub(crate) fn len(&self) -> usize {
+        let Self {
+            inline_len,
+            overflow,
+            ..
+        } = self;
+        *inline_len + overflow.len()
+    }
+
+    /// Removes all stored entries while preserving any cold overflow buffer capacity.
+    pub(crate) fn clear(&mut self) {
+        let Self {
+            inline,
+            inline_len,
+            overflow,
+        } = self;
+        for slot in inline[..*inline_len].iter_mut() {
+            *slot = None;
+        }
+        *inline_len = 0;
+        overflow.clear();
+    }
+
+    /// Looks up the value associated with `key`, returning a shared reference when present.
+    ///
+    /// # Arguments
+    ///
+    /// - `&u64` - Pointer identifier to query.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&T>` - Reference to the stored value if present.
+    #[must_use]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    pub(crate) fn get(&self, key: &u64) -> Option<&T> {
+        let target: u64 = *key;
+        let Self {
+            inline,
+            inline_len,
+            overflow,
+        } = self;
+        for slot in inline[..*inline_len].iter() {
+            if let Some((entry_key, entry_val)) = slot.as_ref()
+                && *entry_key == target
+            {
+                return Some(entry_val);
+            }
+        }
+        for (entry_key, entry_val) in overflow.iter() {
+            if *entry_key == target {
+                return Some(entry_val);
+            }
+        }
+        None
+    }
+
+    /// Returns `true` when `key` is currently stored in the map.
+    ///
+    /// # Arguments
+    ///
+    /// - `&u64` - Pointer identifier to check.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether an entry for `key` exists.
+    #[must_use]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    pub(crate) fn contains_key(&self, key: &u64) -> bool {
+        self.get(key).is_some()
+    }
+
+    /// Inserts or updates `(key, value)` and returns the previous value when `key` already existed.
+    ///
+    /// # Arguments
+    ///
+    /// - `u64` - Pointer identifier.
+    /// - `T` - Value to associate with `key`.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<T>` - Previously stored value if `key` was overwritten.
+    pub(crate) fn insert(&mut self, key: u64, value: T) -> Option<T> {
+        let Self {
+            inline,
+            inline_len,
+            overflow,
+        } = self;
+        for slot in inline[..*inline_len].iter_mut() {
+            if let Some((entry_key, entry_val)) = slot.as_mut()
+                && *entry_key == key
+            {
+                let prev: T = *entry_val;
+                *entry_val = value;
+                return Some(prev);
+            }
+        }
+        for (entry_key, entry_val) in overflow.iter_mut() {
+            if *entry_key == key {
+                let prev: T = *entry_val;
+                *entry_val = value;
+                return Some(prev);
+            }
+        }
+        if *inline_len < SMALL_POINTER_MAP_INLINE_CAP {
+            inline[*inline_len] = Some((key, value));
+            *inline_len += 1;
+        } else {
+            overflow.push((key, value));
+        }
+        None
+    }
+
+    /// Removes `key` from the map, backfilling inline storage from overflow when applicable.
+    ///
+    /// # Arguments
+    ///
+    /// - `&u64` - Pointer identifier to remove.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<T>` - Removed value when `key` was present.
+    pub(crate) fn remove(&mut self, key: &u64) -> Option<T> {
+        let target: u64 = *key;
+        let Self {
+            inline,
+            inline_len,
+            overflow,
+        } = self;
+        if let Some(idx) = inline[..*inline_len]
+            .iter()
+            .position(|slot: &Option<(u64, T)>| {
+                slot.as_ref()
+                    .is_some_and(|(entry_key, _): &(u64, T)| *entry_key == target)
+            })
+        {
+            let removed: Option<T> = inline[idx].take().map(|(_, val): (u64, T)| val);
+            let last_idx: usize = *inline_len - 1;
+            if idx != last_idx {
+                inline[idx] = inline[last_idx].take();
+            }
+            *inline_len = last_idx;
+            if let Some(promoted) = overflow.pop() {
+                inline[*inline_len] = Some(promoted);
+                *inline_len += 1;
+            }
+            return removed;
+        }
+        if let Some(pos) = overflow
+            .iter()
+            .position(|(entry_key, _): &(u64, T)| *entry_key == target)
+        {
+            let (_, val): (u64, T) = overflow.swap_remove(pos);
+            return Some(val);
+        }
+        None
+    }
+
+    /// Iterates over all stored `(&u64, &T)` entries across inline and overflow storage.
+    ///
+    /// # Returns
+    ///
+    /// - `impl Iterator<Item = (&u64, &T)>` - Shared key-value pair iterator.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (&u64, &T)> {
+        let Self {
+            inline,
+            inline_len,
+            overflow,
+        } = self;
+        inline[..*inline_len]
+            .iter()
+            .filter_map(|slot: &Option<(u64, T)>| {
+                slot.as_ref().map(|(key, val): &(u64, T)| (key, val))
+            })
+            .chain(overflow.iter().map(|(key, val): &(u64, T)| (key, val)))
+    }
+
+    /// Iterates over all stored pointer identifier keys.
+    ///
+    /// # Returns
+    ///
+    /// - `impl Iterator<Item = &u64>` - Shared key iterator.
+    pub(crate) fn keys(&self) -> impl Iterator<Item = &u64> {
+        self.iter().map(|(key, _): (&u64, &T)| key)
+    }
+
+    /// Iterates over all stored values by shared reference.
+    ///
+    /// # Returns
+    ///
+    /// - `impl Iterator<Item = &T>` - Shared value iterator.
+    pub(crate) fn values(&self) -> impl Iterator<Item = &T> {
+        self.iter().map(|(_, val): (&u64, &T)| val)
+    }
+
+    /// Iterates over all stored values by mutable reference.
+    ///
+    /// # Returns
+    ///
+    /// - `impl Iterator<Item = &mut T>` - Mutable value iterator.
+    pub(crate) fn values_mut(&mut self) -> impl Iterator<Item = &mut T> {
+        let Self {
+            inline,
+            inline_len,
+            overflow,
+        } = self;
+        inline[..*inline_len]
+            .iter_mut()
+            .filter_map(|slot: &mut Option<(u64, T)>| {
+                slot.as_mut().map(|(_, val): &mut (u64, T)| val)
+            })
+            .chain(overflow.iter_mut().map(|(_, val): &mut (u64, T)| val))
     }
 }

@@ -261,3 +261,48 @@ pub struct Bvh3D {
     #[get(type(copy))]
     pub(crate) build_sah_cost: f32,
 }
+
+/// 4-wide Structure-of-Arrays object-level BVH node accelerating `World3D` frustum and draw-distance culling.
+#[repr(C, align(64))]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ObjectBvh4Node {
+    /// Four child axis-aligned bounding box minimum X coordinates.
+    pub(crate) min_x: [f32; 4],
+    /// Four child axis-aligned bounding box minimum Y coordinates.
+    pub(crate) min_y: [f32; 4],
+    /// Four child axis-aligned bounding box minimum Z coordinates.
+    pub(crate) min_z: [f32; 4],
+    /// Four child axis-aligned bounding box maximum X coordinates.
+    pub(crate) max_x: [f32; 4],
+    /// Four child axis-aligned bounding box maximum Y coordinates.
+    pub(crate) max_y: [f32; 4],
+    /// Four child axis-aligned bounding box maximum Z coordinates.
+    pub(crate) max_z: [f32; 4],
+    /// Interior child `ObjectBvh4Node` index when `leaf_count[c] == 0`, or starting index in `ObjectBvh4::leaf_objects` when `leaf_count[c] > 0`.
+    pub(crate) child_or_start: [u32; 4],
+    /// Sum of base meshlet counts for all visible objects inside each child subtree for O(1) rejected-subtree statistics.
+    pub(crate) culled_meshlets: [u32; 4],
+    /// Number of object indices in `leaf_objects` for leaf lanes (`0` denotes an interior child node).
+    pub(crate) leaf_count: [u16; 4],
+    /// Number of populated child lanes (`1..=4`).
+    pub(crate) valid_count: u8,
+    /// 4-bit mask of child lanes containing at least one currently visible object.
+    pub(crate) visible_lane_mask: u8,
+    /// 4-bit mask of child lanes whose bounding box coordinates are all finite.
+    pub(crate) finite_lane_mask: u8,
+}
+
+/// Dedicated object-level 4-wide BVH with zero-allocation O(N) live refit for bit-exact `PbrScene` and `World3d` frustum culling.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ObjectBvh4 {
+    /// Breadth-first ordered 4-wide BVH nodes with root at index `0` and every child index strictly greater than its parent.
+    pub(crate) nodes: Vec<ObjectBvh4Node>,
+    /// Contiguous permutation of `0..object_count` grouped by leaf (`<= 4` objects per leaf).
+    pub(crate) leaf_objects: Vec<u32>,
+    /// Object count when `nodes` and `leaf_objects` topology was last built.
+    pub(crate) object_count: usize,
+    /// Reusable centroid buffer populated only during topology rebuilds.
+    pub(crate) build_centroids: Vec<[f32; 3]>,
+    /// Reusable breadth-first split queue `(node_idx, start, end)` populated only during topology rebuilds.
+    pub(crate) build_queue: Vec<(usize, usize, usize)>,
+}

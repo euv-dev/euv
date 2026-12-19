@@ -504,41 +504,7 @@ fn encode_modified_utf8(text: &str) -> Vec<u8> {
 }
 
 fn decode_android_jni_glyph_bytes(raw: &[u8]) -> Option<RasterizedGlyph> {
-    if raw.len() < 12 {
-        return None;
-    }
-    let out_w: u32 = u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]);
-    let out_h: u32 = u32::from_le_bytes([raw[4], raw[5], raw[6], raw[7]]);
-    let metric: u32 = u32::from_le_bytes([raw[8], raw[9], raw[10], raw[11]]);
-    let needed: usize = (out_w as usize).saturating_mul(out_h as usize);
-    let rgba_needed: usize = needed.saturating_mul(4);
-    if out_w == 0 || out_h == 0 || needed == 0 {
-        return None;
-    }
-    if raw.len() >= 16 {
-        let bearing_x: i16 = i16::from_le_bytes([raw[12], raw[13]]);
-        let flags: u16 = u16::from_le_bytes([raw[14], raw[15]]);
-        let is_color: bool = (flags & 1) != 0;
-        let expected_v2: usize = if is_color { 16 + rgba_needed } else { 16 + needed };
-        if raw.len() == expected_v2 {
-            let adv_q4: u32 = metric.max(1);
-            let advance: u32 = (adv_q4.saturating_add(8) >> 4).max(1);
-            let payload: Vec<u8> = raw[16..expected_v2].to_vec();
-            return Some(
-                RasterizedGlyph::new(out_w, out_h, advance, payload)
-                    .with_advance_q4_and_bearing(adv_q4, bearing_x),
-            );
-        }
-    }
-    if raw.len() == 12 + rgba_needed {
-        let rgba: Vec<u8> = raw[12..12 + rgba_needed].to_vec();
-        return Some(RasterizedGlyph::new(out_w, out_h, metric.max(1), rgba));
-    }
-    if raw.len() < 12 + needed {
-        return None;
-    }
-    let coverage: Vec<u8> = raw[12..12 + needed].to_vec();
-    Some(RasterizedGlyph::new(out_w, out_h, metric.max(1), coverage))
+    RasterizedGlyph::decode_android_bridge_bytes(raw)
 }
 
 fn android_jni_rasterize_glyph(key: GlyphKey) -> Option<RasterizedGlyph> {

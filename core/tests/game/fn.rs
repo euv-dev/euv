@@ -9101,3 +9101,328 @@ fn game_engine3d_culling_lighting_renderer_bvh_and_shader_regressions() {
     assert!(GLSL_ES3_PBR_SCENE_FRAG_SHADER.contains("min(pow((ior - 1.0)"));
     assert!(HLSL_PBR_SCENE_SHADER.contains("min(pow((ior - 1.0)"));
 }
+
+#[test]
+fn oetf_single_source_cpu_luts_and_shaders_match_iec_srgb() {
+    assert_eq!(LINEAR_TO_SRGB_LUT.len(), 4097);
+    for (idx, &entry) in LINEAR_TO_SRGB_LUT.iter().enumerate() {
+        let lin: f32 = (idx as f32) / 4096.0;
+        let expected: u8 = srgb_oetf_u8(lin);
+        assert_eq!(entry, expected);
+    }
+    let rt_lut: &[u8; 4096] = rt_srgb_lut();
+    for (idx, &entry) in rt_lut.iter().enumerate() {
+        let lin: f32 = (idx as f32) / 4095.0;
+        assert_eq!(entry, srgb_oetf_u8(lin));
+    }
+    for sample_idx in 0..=64usize {
+        let lin: f32 = (sample_idx as f32) / 64.0;
+        assert_eq!(linear_to_srgb_u8(lin), srgb_oetf_u8(lin));
+        let unit_f32: f32 = linear_to_srgb_f32(lin);
+        let expected_f32: f32 = srgb_oetf_unit(f64::from(lin)) as f32;
+        assert_eq!(unit_f32.to_bits(), expected_f32.to_bits());
+        let hdr: f32 = lin * 16.0;
+        assert_eq!(
+            aces_film_scalar_to_u8(hdr),
+            srgb_oetf_u8(aces_filmic_unit(hdr))
+        );
+    }
+    let windows_src: &str = include_str!("../../src/platform/windows/const.rs");
+    let windows_ocean: &str = windows_src
+        .split_once("HLSL_SCENE_OCEAN_SHADER: &str = r#\"")
+        .unwrap()
+        .1
+        .split_once("\"#;")
+        .unwrap()
+        .0;
+    let windows_3d: &str = windows_src
+        .split_once("HLSL_SCENE_3D_SHADER: &str = r#\"")
+        .unwrap()
+        .1
+        .split_once("\"#;")
+        .unwrap()
+        .0;
+    for shader_src in [
+        WGSL_FLUID_OCEAN_SHADER,
+        MSL_FLUID_OCEAN_SHADER,
+        GLSL_ES3_FLUID_OCEAN_FRAGMENT_SHADER,
+        HLSL_FLUID_OCEAN_SHADER,
+        MSL_GPU_SCENE_SHADER,
+        GLSL_ES3_SCENE_OCEAN_FRAG,
+        GLSL_ES3_SCENE_3D_SKY_FRAG,
+        GLSL_ES3_SCENE_3D_MESH_FRAG,
+        windows_ocean,
+        windows_3d,
+    ] {
+        if shader_src.is_empty() {
+            continue;
+        }
+        assert!(!shader_src.contains("1.0 / 2.2"));
+        assert!(!shader_src.contains("sat_roll"));
+        assert!(shader_src.contains("0.0031308"));
+        assert!(shader_src.contains("12.92"));
+    }
+    for dither_shader in [
+        MSL_GPU_SCENE_SHADER,
+        GLSL_ES3_SCENE_OCEAN_FRAG,
+        windows_ocean,
+    ] {
+        if dither_shader.is_empty() {
+            continue;
+        }
+        assert!(dither_shader.contains("52.9829189"));
+        assert!(dither_shader.contains("0.06711056"));
+    }
+}
+
+#[test]
+fn aces_cpu_matches_shader_reference_across_hdr_samples() {
+    let glsl_ref: fn(f32) -> u8 = |hdr: f32| -> u8 {
+        let x: f32 = hdr.clamp(0.0, 64.0);
+        let num: f32 = x * (2.51 * x + 0.03);
+        let den: f32 = (x * (2.43 * x + 0.59) + 0.14).max(0.0001);
+        let cl: f32 = (num / den).clamp(0.0, 1.0);
+        let enc: f32 = if cl <= 0.003_130_8 {
+            cl * 12.92
+        } else {
+            1.055 * cl.powf(1.0 / 2.4) - 0.055
+        };
+        (enc.clamp(0.0, 1.0) * 255.0 + 0.5)
+            .floor()
+            .clamp(0.0, 255.0) as u8
+    };
+    let mut r8: [f32; 8] = [0.0; 8];
+    let mut g8: [f32; 8] = [0.0; 8];
+    let mut b8: [f32; 8] = [0.0; 8];
+    for group in 0..8usize {
+        for lane in 0..8usize {
+            let idx: usize = group * 8 + lane;
+            let t: f32 = (idx as f32) / 63.0;
+            let vr: f32 = t * t * 32.0;
+            let vg: f32 = (t * 0.75 + 0.01) * 18.0;
+            let vb: f32 = (1.0 - t) * (1.0 - t) * 12.0;
+            r8[lane] = vr;
+            g8[lane] = vg;
+            b8[lane] = vb;
+            let direct_r: u8 = srgb_oetf_u8(aces_filmic_unit(vr));
+            let direct_g: u8 = srgb_oetf_u8(aces_filmic_unit(vg));
+            let direct_b: u8 = srgb_oetf_u8(aces_filmic_unit(vb));
+            assert_eq!(direct_r, glsl_ref(vr));
+            assert_eq!(direct_g, glsl_ref(vg));
+            assert_eq!(direct_b, glsl_ref(vb));
+            let lut_rgba: [u8; 4] = Vec3::new(vr, vg, vb).to_aces_rgba8();
+            assert!((i16::from(lut_rgba[0]) - i16::from(direct_r)).abs() <= 1);
+            assert!((i16::from(lut_rgba[1]) - i16::from(direct_g)).abs() <= 1);
+            assert!((i16::from(lut_rgba[2]) - i16::from(direct_b)).abs() <= 1);
+            assert_eq!(lut_rgba[3], 255);
+        }
+        let (rgba_8, luma_8): ([[u8; 4]; 8], [u8; 8]) = Vec3::aces_rgba8_luma_8x(r8, g8, b8);
+        let (rgba_lo, luma_lo): ([[u8; 4]; 4], [u8; 4]) = Vec3::aces_rgba8_luma_4x(
+            [r8[0], r8[1], r8[2], r8[3]],
+            [g8[0], g8[1], g8[2], g8[3]],
+            [b8[0], b8[1], b8[2], b8[3]],
+        );
+        let (rgba_hi, luma_hi): ([[u8; 4]; 4], [u8; 4]) = Vec3::aces_rgba8_luma_4x(
+            [r8[4], r8[5], r8[6], r8[7]],
+            [g8[4], g8[5], g8[6], g8[7]],
+            [b8[4], b8[5], b8[6], b8[7]],
+        );
+        for lane in 0..4usize {
+            assert_eq!(rgba_8[lane], rgba_lo[lane]);
+            assert_eq!(luma_8[lane], luma_lo[lane]);
+            assert_eq!(rgba_8[lane + 4], rgba_hi[lane]);
+            assert_eq!(luma_8[lane + 4], luma_hi[lane]);
+            assert_eq!(
+                rgba_lo[lane],
+                Vec3::new(r8[lane], g8[lane], b8[lane]).to_aces_rgba8()
+            );
+            assert_eq!(
+                rgba_hi[lane],
+                Vec3::new(r8[lane + 4], g8[lane + 4], b8[lane + 4]).to_aces_rgba8()
+            );
+        }
+    }
+}
+
+#[test]
+fn simd4_and_bvh_are_bit_exact_vs_scalar() {
+    fn next_f32(state: &mut u64, lo: f32, hi: f32) -> f32 {
+        *state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        let u: f32 = ((*state >> 40) as f32) / 16_777_216.0;
+        lo + (hi - lo) * u
+    }
+    let mut state: u64 = 0x9E37_79B9_7F4A_7C15;
+    for _ in 0..2500usize {
+        let a: [f32; 4] = [
+            next_f32(&mut state, -128.0, 128.0),
+            next_f32(&mut state, -128.0, 128.0),
+            next_f32(&mut state, -128.0, 128.0),
+            next_f32(&mut state, -128.0, 128.0),
+        ];
+        let b: [f32; 4] = [
+            next_f32(&mut state, 0.05, 64.0),
+            next_f32(&mut state, 0.05, 64.0),
+            next_f32(&mut state, 0.05, 64.0),
+            next_f32(&mut state, 0.05, 64.0),
+        ];
+        let c: [f32; 4] = [
+            next_f32(&mut state, -64.0, 64.0),
+            next_f32(&mut state, -64.0, 64.0),
+            next_f32(&mut state, -64.0, 64.0),
+            next_f32(&mut state, -64.0, 64.0),
+        ];
+        let div_out: [f32; 4] = simd4_div(a, b);
+        let sqrt_out: [f32; 4] = simd4_sqrt(b);
+        let madd_out: [f32; 4] = simd4_mul_add(a, b, c);
+        for lane in 0..4usize {
+            assert_eq!(div_out[lane].to_bits(), (a[lane] / b[lane]).to_bits());
+            assert_eq!(sqrt_out[lane].to_bits(), b[lane].sqrt().to_bits());
+            assert_eq!(
+                madd_out[lane].to_bits(),
+                (a[lane] * b[lane] + c[lane]).to_bits()
+            );
+        }
+    }
+    let tris: [BvhGeomTri; 4] = [
+        BvhGeomTri {
+            v0: [-1.0, -1.0, -4.0],
+            e1: [2.0, 0.0, 0.0],
+            e2: [0.0, 2.0, 0.0],
+        },
+        BvhGeomTri {
+            v0: [-0.5, -0.5, -6.0],
+            e1: [1.5, 0.2, 0.0],
+            e2: [0.1, 1.5, 0.0],
+        },
+        BvhGeomTri {
+            v0: [2.0, -1.0, -5.0],
+            e1: [1.5, 0.0, 0.3],
+            e2: [0.0, 1.8, -0.2],
+        },
+        BvhGeomTri {
+            v0: [-2.0, 0.5, -3.5],
+            e1: [1.2, 0.4, 0.1],
+            e2: [-0.2, 1.4, 0.2],
+        },
+    ];
+    let packet: BvhTri4 = BvhTri4::from_geom_chunk(&tris, 10);
+    for _ in 0..512usize {
+        let orig: [f32; 3] = [
+            next_f32(&mut state, -2.5, 2.5),
+            next_f32(&mut state, -2.0, 2.0),
+            next_f32(&mut state, 0.0, 2.0),
+        ];
+        let dir_v: Vec3 = Vec3::new(
+            next_f32(&mut state, -0.6, 0.6),
+            next_f32(&mut state, -0.6, 0.6),
+            next_f32(&mut state, -1.0, -0.2),
+        )
+        .normalize();
+        let dir: [f32; 3] = [dir_v.get_x(), dir_v.get_y(), dir_v.get_z()];
+        let mut best_t: f32 = 50.0;
+        let mut best_idx: usize = usize::MAX;
+        packet.intersect_closest_4(orig, dir, 0.001, &mut best_t, &mut best_idx);
+        let mut scalar_t: f32 = 50.0;
+        let mut scalar_idx: usize = usize::MAX;
+        for (lane, tri) in tris.iter().enumerate() {
+            let hx: f32 = dir[1] * tri.e2[2] - dir[2] * tri.e2[1];
+            let hy: f32 = dir[2] * tri.e2[0] - dir[0] * tri.e2[2];
+            let hz: f32 = dir[0] * tri.e2[1] - dir[1] * tri.e2[0];
+            let det: f32 = (tri.e1[0] * hx + tri.e1[1] * hy) + tri.e1[2] * hz;
+            let sign: f32 = 1.0_f32.copysign(det);
+            let ad: f32 = det.abs();
+            let sx: f32 = orig[0] - tri.v0[0];
+            let sy: f32 = orig[1] - tri.v0[1];
+            let sz: f32 = orig[2] - tri.v0[2];
+            let su: f32 = ((sx * hx + sy * hy) + sz * hz) * sign;
+            let qx: f32 = sy * tri.e1[2] - sz * tri.e1[1];
+            let qy: f32 = sz * tri.e1[0] - sx * tri.e1[2];
+            let qz: f32 = sx * tri.e1[1] - sy * tri.e1[0];
+            let sv: f32 = ((dir[0] * qx + dir[1] * qy) + dir[2] * qz) * sign;
+            let st: f32 = ((tri.e2[0] * qx + tri.e2[1] * qy) + tri.e2[2] * qz) * sign;
+            if ad > 1e-6
+                && su >= 0.0
+                && sv >= 0.0
+                && (su + sv) <= ad
+                && st > 0.001 * ad
+                && st < 50.0 * ad
+            {
+                let hit_t: f32 = st / ad;
+                if hit_t < scalar_t {
+                    scalar_t = hit_t;
+                    scalar_idx = 10 + lane;
+                }
+            }
+        }
+        assert_eq!(best_idx, scalar_idx);
+        assert_eq!(best_t.to_bits(), scalar_t.to_bits());
+    }
+}
+
+#[test]
+fn software_render_world_is_bit_deterministic_across_repeated_runs() {
+    let build_scene: fn() -> World3D = || -> World3D {
+        let mut world: World3D = World3D::default();
+        let box_m: usize = world.register_mesh(MeshLodChain::from_mesh(Mesh3D::box_mesh(
+            "parity_box",
+            2.0,
+            2.0,
+            2.0,
+            false,
+            PbrMaterial::pbr(Color::hex(0x38BDF8), 0.2, 0.35, 0.4),
+        )));
+        let ground_m: usize = world.register_mesh(MeshLodChain::from_mesh(Mesh3D::box_mesh(
+            "parity_ground",
+            24.0,
+            0.4,
+            24.0,
+            false,
+            PbrMaterial::dielectric(Color::hex(0x475569), 0.72),
+        )));
+        let _: usize = world.spawn_object(
+            "ground",
+            ground_m,
+            Transform3D::new(Vec3::new(0.0, -0.2, -6.0), 0.0, Vec3::splat(1.0)),
+            PbrMaterial::dielectric(Color::hex(0x475569), 0.72),
+            true,
+        );
+        let _: usize = world.spawn_object(
+            "hero_box",
+            box_m,
+            Transform3D::new(Vec3::new(0.0, 1.0, -6.0), 0.45, Vec3::splat(1.0)),
+            PbrMaterial::pbr(Color::hex(0xF59E0B), 0.4, 0.28, 0.5),
+            true,
+        );
+        world.set_camera(Camera3D {
+            position: Vec3::new(0.0, 2.4, 1.5),
+            yaw: -FRAC_PI_2,
+            pitch: -0.18,
+            fov_deg: 60.0,
+            near: 0.25,
+            far: 120.0,
+        });
+        world.ensure_bvh();
+        world
+    };
+    let mut cfg: RenderQualityConfig = RenderQualityConfig::from_preset(QualityPreset::Low);
+    cfg.set_anti_aliasing(AntiAliasingMode::Off);
+    cfg.set_ray_tracing(RayTracingMode::ShadowsOnly);
+    let mut world_a: World3D = build_scene();
+    let mut world_b: World3D = build_scene();
+    let mut renderer_a: Renderer3D = Renderer3D::default();
+    let mut renderer_b: Renderer3D = Renderer3D::default();
+    let frame_a: ImageBuffer = renderer_a.render_world(&mut world_a, 64, 36, &cfg);
+    let frame_b: ImageBuffer = renderer_b.render_world(&mut world_b, 64, 36, &cfg);
+    let pix_a: &[u8] = frame_a.get_pixels();
+    let pix_b: &[u8] = frame_b.get_pixels();
+    assert_eq!(pix_a.len(), 64 * 36 * 4);
+    assert_eq!(pix_a, pix_b);
+    let mut fnv_a: u64 = 0xcbf2_9ce4_8422_2325;
+    for &byte in pix_a.iter() {
+        fnv_a ^= u64::from(byte);
+        fnv_a = fnv_a.wrapping_mul(0x0100_0000_01b3);
+    }
+    assert_ne!(fnv_a, 0);
+}

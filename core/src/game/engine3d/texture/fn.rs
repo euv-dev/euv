@@ -27,13 +27,7 @@ pub(crate) fn srgb_u8_to_linear(channel: u8) -> f32 {
 #[cfg_attr(not(target_arch = "wasm32"), inline)]
 #[must_use]
 pub(crate) fn linear_to_srgb_u8(linear: f32) -> u8 {
-    let clamped: f32 = linear.clamp(0.0, 1.0);
-    let encoded: f32 = if clamped <= 0.003_130_8 {
-        clamped * 12.92
-    } else {
-        1.055 * clamped.powf(1.0 / 2.4) - 0.055
-    };
-    (encoded * 255.0).round().clamp(0.0, 255.0) as u8
+    srgb_oetf_u8(linear)
 }
 
 /// Applies `wrap_mode` to a normalized texture coordinate `coord` producing `[0.0, 1.0]`.

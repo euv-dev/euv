@@ -67,7 +67,7 @@ pub(crate) struct GestureArena {
     #[get(pub(crate))]
     #[get_mut(pub(crate))]
     #[set(pub(crate))]
-    pub(crate) pointer_idle_secs: HashMap<u64, f32>,
+    pub(crate) pointer_idle_secs: SmallPointerMap<f32>,
     /// Whether a Tier 3 deferred focus transition is queued awaiting clean tap release (cancelled if scroll/swipe/pinch wins).
     #[get(pub(crate), type(copy))]
     #[set(pub(crate))]
@@ -119,4 +119,18 @@ pub(crate) struct PointerDownPlan {
     pub(crate) deferred_focus_active: bool,
     /// Deferred focus target (`Some(node)` to focus, `None` to blur) when `deferred_focus_active` is `true`.
     pub(crate) deferred_focus_target: Option<NodeId>,
+}
+
+/// Inline-first small map keyed by `u64` pointer identifier, avoiding SipHash and heap allocations for up to 4 concurrent contacts.
+#[derive(Clone, Debug)]
+pub(crate) struct SmallPointerMap<T>
+where
+    T: Copy,
+{
+    /// Inline fixed-size storage for the first `SMALL_POINTER_MAP_INLINE_CAP` entries (`0..inline_len` are `Some`).
+    pub(crate) inline: [Option<(u64, T)>; SMALL_POINTER_MAP_INLINE_CAP],
+    /// Number of live entries stored in `inline` (`0..=SMALL_POINTER_MAP_INLINE_CAP`).
+    pub(crate) inline_len: usize,
+    /// Cold heap overflow entries used only when more than `SMALL_POINTER_MAP_INLINE_CAP` pointers are active concurrently.
+    pub(crate) overflow: Vec<(u64, T)>,
 }

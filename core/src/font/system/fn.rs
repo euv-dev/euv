@@ -156,15 +156,15 @@ pub(crate) fn pack_glyph_strip_placements(
 /// - `RasterizedGlyph` - Straight RGBA8 color bitmap (`width * height * 4` bytes) with proportional emoji advance.
 #[must_use]
 pub(crate) fn rasterize_emoji_deterministic(cluster: &str, physical_size: f32) -> RasterizedGlyph {
-    let finite_px: f32 = if physical_size.is_finite() {
-        physical_size
-    } else {
-        GLYPH_MIN_PHYSICAL_PX
-    };
-    let clamped_px: f32 = finite_px.clamp(GLYPH_MIN_PHYSICAL_PX, GLYPH_DIRECT_RASTER_MAX_PX);
-    let advance: u32 = (clamped_px * WIDE_EMOJI_ADVANCE_RATIO).round().max(8.0) as u32;
+    let clamped_px: f32 = quantize_physical_font_size(physical_size);
+    let adv_f: f32 = (clamped_px * WIDE_EMOJI_ADVANCE_RATIO).max(8.0);
+    let advance: u32 = adv_f.round().max(8.0) as u32;
+    let advance_q4: u32 = (adv_f * GLYPH_ADVANCE_Q4_SCALE).round().max(1.0) as u32;
     let out_h: u32 = (clamped_px * 1.04).round().max(10.0) as u32;
     let out_w: u32 = advance.max(out_h);
+    let baseline_y: u16 = ((out_h as f32) * CANONICAL_ASCENT_RATIO)
+        .round()
+        .clamp(1.0, (out_h as f32).min(u16::MAX as f32)) as u16;
     let out_w_u: usize = out_w as usize;
     let out_h_u: usize = out_h as usize;
     let mut rgba: Vec<u8> = vec![0; out_w_u.saturating_mul(out_h_u).saturating_mul(4)];
@@ -274,7 +274,7 @@ pub(crate) fn rasterize_emoji_deterministic(cluster: &str, physical_size: f32) -
             rgba[off + 3] = alpha_u8;
         }
     }
-    RasterizedGlyph::new(out_w, out_h, advance, rgba)
+    RasterizedGlyph::new(out_w, out_h, advance, rgba).with_metrics(advance_q4, 0, baseline_y)
 }
 
 /// Deterministically rasterizes a multi-codepoint extended grapheme cluster (color emoji or base scalar with combining marks).
@@ -391,7 +391,11 @@ pub(crate) fn rasterize_unicode_deterministic(key: GlyphKey) -> RasterizedGlyph 
             coverage.copy_within(first_start..first_end, py * out_w_usize);
         }
     }
-    RasterizedGlyph::new(out_w, out_h, advance, coverage)
+    let advance_q4: u32 = (target_adv * GLYPH_ADVANCE_Q4_SCALE).round().max(1.0) as u32;
+    let baseline_y: u16 = ((out_h as f32) * DETERMINISTIC_BASELINE_RATIO)
+        .round()
+        .clamp(1.0, (out_h as f32).min(u16::MAX as f32)) as u16;
+    RasterizedGlyph::new(out_w, out_h, advance, coverage).with_metrics(advance_q4, 0, baseline_y)
 }
 
 /// Returns the active host operating system's native font descriptor with zero synchronous filesystem, `dlopen`, `CTFont`, or `DirectWrite` probes.
@@ -584,16 +588,17 @@ pub(crate) fn rasterize_native_cluster(
     if cluster.is_empty() {
         return Some(RasterizedGlyph::new(0, 0, 0, Vec::new()));
     }
-    if let Some(ext) = try_external_cluster_rasterizer(cluster, physical_size, style) {
+    let q_size: f32 = quantize_physical_font_size(physical_size);
+    if let Some(ext) = try_external_cluster_rasterizer(cluster, q_size, style) {
         return Some(ext);
     }
     #[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
     {
-        rasterize_coretext_cluster(cluster, physical_size, style)
+        rasterize_coretext_cluster(cluster, q_size, style)
     }
     #[cfg(target_arch = "wasm32")]
     {
-        rasterize_web_canvas_cluster(cluster, physical_size, style)
+        rasterize_web_canvas_cluster(cluster, q_size, style)
     }
     #[cfg(not(any(
         target_os = "macos",
@@ -603,13 +608,13 @@ pub(crate) fn rasterize_native_cluster(
     )))]
     {
         #[cfg(target_os = "windows")]
-        if let Some(shaped) = rasterize_win32_dwrite_cluster(cluster, physical_size, style)
+        if let Some(shaped) = rasterize_win32_dwrite_cluster(cluster, q_size, style)
             && (!is_emoji_presentation_cluster(cluster) || shaped.is_color_rgba())
         {
             return Some(shaped);
         }
-        #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
-        if let Some(shaped) = rasterize_freetype_cluster(cluster, physical_size, style)
+        #[cfg(target_os = "linux")]
+        if let Some(shaped) = rasterize_freetype_cluster(cluster, q_size, style)
             && (!is_emoji_presentation_cluster(cluster) || shaped.is_color_rgba())
         {
             return Some(shaped);
@@ -617,7 +622,7 @@ pub(crate) fn rasterize_native_cluster(
         if is_emoji_presentation_cluster(cluster) {
             for ch in cluster.chars() {
                 if !is_zero_width_or_combining(ch) {
-                    let key: GlyphKey = GlyphKey::from_text_style(ch, physical_size, style);
+                    let key: GlyphKey = GlyphKey::from_text_style(ch, q_size, style);
                     if let Some(native) = rasterize_native_glyph(key)
                         && native.is_color_rgba()
                     {
@@ -626,11 +631,11 @@ pub(crate) fn rasterize_native_cluster(
                     break;
                 }
             }
-            return Some(rasterize_emoji_deterministic(cluster, physical_size));
+            return Some(rasterize_emoji_deterministic(cluster, q_size));
         }
         for ch in cluster.chars() {
             if !is_zero_width_or_combining(ch) {
-                let key: GlyphKey = GlyphKey::from_text_style(ch, physical_size, style);
+                let key: GlyphKey = GlyphKey::from_text_style(ch, q_size, style);
                 return rasterize_native_glyph(key);
             }
         }
@@ -2201,7 +2206,7 @@ fn measure_coretext_cluster_advance_px(
         .flatten()
 }
 
-/// Rasterizes a single CoreText glyph into reusable `dst` staging storage, returning exact dimensions, rounded advance, Q28.4 subpixel advance, and horizontal left-side bearing.
+/// Rasterizes a single CoreText glyph into reusable `dst` staging storage, returning exact dimensions, rounded advance, Q28.4 subpixel advance, horizontal left-side bearing, and top-to-baseline distance.
 ///
 /// # Arguments
 ///
@@ -2211,16 +2216,16 @@ fn measure_coretext_cluster_advance_px(
 ///
 /// # Returns
 ///
-/// - `Option<(u32, u32, u32, u32, i16)>` - Tuple `(out_w, out_h, advance, advance_q4, bearing_x)` on success.
+/// - `Option<(u32, u32, u32, u32, i16, u16)>` - Tuple `(out_w, out_h, advance, advance_q4, bearing_x, baseline_y)` on success.
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
 fn rasterize_coretext_entry_metrics_into(
     cache: &mut CoreTextFontCache,
     key: GlyphKey,
     dst: &mut Vec<u8>,
-) -> Option<(u32, u32, u32, u32, i16)> {
+) -> Option<(u32, u32, u32, u32, i16, u16)> {
     if is_zero_width_or_combining(key.get_codepoint()) && !is_emoji_modifier(key.get_codepoint()) {
         dst.clear();
-        return Some((0, 0, 0, 0, 0));
+        return Some((0, 0, 0, 0, 0, 0));
     }
     let (active_font, glyph_id, base_ascent, base_descent, is_fallback): (
         *mut c_void,
@@ -2281,13 +2286,16 @@ fn rasterize_coretext_entry_metrics_into(
             (base_ascent, base_descent)
         };
         let out_h: u32 = (eff_ascent + eff_descent).ceil().max(8.0) as u32 + 2;
+        let baseline_y: u16 = ((out_h as f64) - (eff_descent.ceil() + 1.0))
+            .round()
+            .clamp(1.0, (out_h as f64).min(u16::MAX as f64)) as u16;
         let out_w_usize: usize = out_w as usize;
         let out_h_usize: usize = out_h as usize;
         let pixel_count: usize = out_w_usize * out_h_usize;
         if key.get_codepoint() == ' ' {
             dst.clear();
             dst.resize(pixel_count, 0);
-            return Some((out_w, out_h, advance, advance_q4, 0));
+            return Some((out_w, out_h, advance, advance_q4, 0, baseline_y));
         }
         let is_color_font: bool =
             (CTFontGetSymbolicTraits(active_font) & CT_FONT_TRAIT_COLOR_GLYPHS) != 0;
@@ -2327,7 +2335,7 @@ fn rasterize_coretext_entry_metrics_into(
                     &mut cache.rgba_scratch_buf[src_off..src_off + row_bytes];
                 unpremultiply_coretext_rgba_row(row_slice, dst);
             }
-            return Some((color_w, color_h, advance, advance_q4, bearing_x));
+            return Some((color_w, color_h, advance, advance_q4, bearing_x, baseline_y));
         }
         let cg_ctx: *mut c_void = ensure_coretext_scratch_context(cache, out_w_usize, out_h_usize)?;
         let scratch_w: usize = cache.scratch_w;
@@ -2358,7 +2366,7 @@ fn rasterize_coretext_entry_metrics_into(
             dst.extend_from_slice(row_slice);
             row_slice.fill(0);
         }
-        Some((out_w, out_h, advance, advance_q4, bearing_x))
+        Some((out_w, out_h, advance, advance_q4, bearing_x, baseline_y))
     }
 }
 
@@ -2379,7 +2387,7 @@ fn rasterize_coretext_entry_into(
     key: GlyphKey,
     dst: &mut Vec<u8>,
 ) -> Option<(u32, u32, u32)> {
-    let (out_w, out_h, advance, _, _): (u32, u32, u32, u32, i16) =
+    let (out_w, out_h, advance, _, _, _): (u32, u32, u32, u32, i16, u16) =
         rasterize_coretext_entry_metrics_into(cache, key, dst)?;
     Some((out_w, out_h, advance))
 }
@@ -2416,11 +2424,17 @@ fn rasterize_coretext_glyph(key: GlyphKey) -> Option<RasterizedGlyph> {
     CORETEXT_FONT_CACHE.with(|cell: &RefCell<CoreTextFontCache>| {
         let mut cache: RefMut<'_, CoreTextFontCache> = cell.try_borrow_mut().ok()?;
         let mut coverage: Vec<u8> = Vec::new();
-        let (out_w, out_h, advance, advance_q4, bearing_x): (u32, u32, u32, u32, i16) =
-            rasterize_coretext_entry_metrics_into(&mut cache, key, &mut coverage)?;
+        let (out_w, out_h, advance, advance_q4, bearing_x, baseline_y): (
+            u32,
+            u32,
+            u32,
+            u32,
+            i16,
+            u16,
+        ) = rasterize_coretext_entry_metrics_into(&mut cache, key, &mut coverage)?;
         Some(
             RasterizedGlyph::new(out_w, out_h, advance, coverage)
-                .with_advance_q4_and_bearing(advance_q4, bearing_x),
+                .with_metrics(advance_q4, bearing_x, baseline_y),
         )
     })
 }
@@ -2449,7 +2463,7 @@ pub(crate) fn shape_coretext_run(text: &str, style: TextStyle, _rtl: bool) -> Op
     let inv_scale: f32 = 1.0 / scale;
     let raw_ls: f32 = style.get_letter_spacing();
     let letter_spacing: f32 = if raw_ls.is_finite() { raw_ls } else { 0.0 };
-    let phys_size: f32 = (raw_fs * scale).clamp(GLYPH_MIN_PHYSICAL_PX, GLYPH_DIRECT_RASTER_MAX_PX);
+    let phys_size: f32 = quantize_physical_font_size(raw_fs * scale);
     let mut u16_starts: Vec<usize> = Vec::new();
     let mut is_zw: Vec<bool> = Vec::new();
     let mut utf16: Vec<u16> = Vec::with_capacity(text.len());
@@ -2672,6 +2686,10 @@ fn rasterize_coretext_cluster(
                 .round()
                 .max(1.0) as u32;
             let out_h: u32 = ((eff_ascent + eff_descent).ceil().clamp(8.0, 4094.0) as u32) + 2;
+            let baseline_y: u16 = ((out_h as f64) - (eff_descent.ceil() + 1.0))
+                .round()
+                .clamp(1.0, (out_h as f64).min(u16::MAX as f64))
+                as u16;
             let out_w: u32 = (draw_x + adv_f64.ceil() + 2.0)
                 .max(ink_right)
                 .clamp(4.0, 4096.0) as u32;
@@ -2733,7 +2751,7 @@ fn rasterize_coretext_cluster(
                 }
                 return Some(
                     RasterizedGlyph::new(out_w, out_h, advance, rgba_out)
-                        .with_advance_q4_and_bearing(advance_q4, bearing_x),
+                        .with_metrics(advance_q4, bearing_x, baseline_y),
                 );
             }
             let mut alpha_out: Vec<u8> = Vec::with_capacity(out_w_usize * out_h_usize);
@@ -2748,7 +2766,7 @@ fn rasterize_coretext_cluster(
             }
             Some(
                 RasterizedGlyph::new(out_w, out_h, advance, alpha_out)
-                    .with_advance_q4_and_bearing(advance_q4, bearing_x),
+                    .with_metrics(advance_q4, bearing_x, baseline_y),
             )
         }
     })
@@ -2773,12 +2791,12 @@ fn rasterize_coretext_batch(keys: &[GlyphKey]) -> Vec<Option<RasterizedGlyph>> {
             let mut results: Vec<Option<RasterizedGlyph>> = Vec::with_capacity(keys.len());
             for &key in keys.iter() {
                 let mut coverage: Vec<u8> = Vec::new();
-                if let Some((out_w, out_h, advance, advance_q4, bearing_x)) =
+                if let Some((out_w, out_h, advance, advance_q4, bearing_x, baseline_y)) =
                     rasterize_coretext_entry_metrics_into(&mut cache, key, &mut coverage)
                 {
                     results.push(Some(
                         RasterizedGlyph::new(out_w, out_h, advance, coverage)
-                            .with_advance_q4_and_bearing(advance_q4, bearing_x),
+                            .with_metrics(advance_q4, bearing_x, baseline_y),
                     ));
                 } else {
                     results.push(None);
@@ -3277,7 +3295,8 @@ unsafe fn dwrite_rasterize_analysis(
     let mut analysis: *mut c_void = null_mut();
     // SAFETY: Uses `IDWriteFactory2::CreateGlyphRunAnalysis` (slot 30) when available, otherwise `IDWriteFactory` slot 23.
     unsafe {
-        let hr: i32 = if !factory2.is_null() {
+        let use_grayscale: bool = !factory2.is_null();
+        let hr: i32 = if use_grayscale {
             let vt2: *const *const c_void = *(factory2 as *const *const *const c_void);
             if vt2.is_null() {
                 return None;
@@ -3290,7 +3309,7 @@ unsafe fn dwrite_rasterize_analysis(
                 WIN_DWRITE_RENDERING_NATURAL_SYMMETRIC,
                 WIN_DWRITE_MEASURING_NATURAL,
                 WIN_DWRITE_GRID_FIT_DEFAULT,
-                WIN_DWRITE_AA_CLEARTYPE,
+                WIN_DWRITE_AA_GRAYSCALE,
                 origin_x,
                 origin_y,
                 &mut analysis,
@@ -3323,11 +3342,22 @@ unsafe fn dwrite_rasterize_analysis(
         }
         let get_bounds: WinDWriteAnalysisGetBoundsFn = transmute(*ana_vtbl.add(3));
         let create_tex: WinDWriteAnalysisCreateTextureFn = transmute(*ana_vtbl.add(4));
-        let mut tex_type: u32 = WIN_DWRITE_TEXTURE_CLEARTYPE_3X1;
+        let (first_tex, fallback_tex): (u32, u32) = if use_grayscale {
+            (
+                WIN_DWRITE_TEXTURE_ALIASED_1X1,
+                WIN_DWRITE_TEXTURE_CLEARTYPE_3X1,
+            )
+        } else {
+            (
+                WIN_DWRITE_TEXTURE_CLEARTYPE_3X1,
+                WIN_DWRITE_TEXTURE_ALIASED_1X1,
+            )
+        };
+        let mut tex_type: u32 = first_tex;
         let mut bounds: WinRect = WinRect::default();
         let hr_b: i32 = get_bounds(analysis, tex_type, &mut bounds);
         if hr_b < 0 || bounds.right <= bounds.left || bounds.bottom <= bounds.top {
-            tex_type = WIN_DWRITE_TEXTURE_ALIASED_1X1;
+            tex_type = fallback_tex;
             bounds = WinRect::default();
             let hr_a: i32 = get_bounds(analysis, tex_type, &mut bounds);
             if hr_a < 0 || bounds.right <= bounds.left || bounds.bottom <= bounds.top {
@@ -3344,7 +3374,9 @@ unsafe fn dwrite_rasterize_analysis(
             1
         };
         let buf_len: usize = px_count.saturating_mul(bpp);
-        if buf_len == 0 || buf_len > (512 * 512 * 3) {
+        let max_buf: usize =
+            (WIN_DWRITE_MAX_RASTER_DIM as usize) * (WIN_DWRITE_MAX_RASTER_DIM as usize) * 3;
+        if buf_len == 0 || buf_len > max_buf {
             com_release(analysis);
             return None;
         }
@@ -3561,9 +3593,93 @@ unsafe extern "system" fn dwrite_renderer_draw_glyph_run(
             return 0;
         }
         let state: &mut DWriteRendererState = &mut *obj.state;
+        if state.baseline_origin_y.is_none() && origin_y.is_finite() {
+            state.baseline_origin_y = Some(origin_y);
+        }
         let mut translated_color: bool = false;
         let mut fallback_nocolor: bool = false;
-        if !state.factory2.is_null() {
+        if !state.factory4.is_null() {
+            let vt4: *const *const c_void = *(state.factory4 as *const *const *const c_void);
+            if !vt4.is_null() {
+                let translate4_fn: WinDWriteTranslateColorGlyphRun4Fn = transmute(*vt4.add(40));
+                let mut enumerator1: *mut c_void = null_mut();
+                let pt: DWritePoint2F = DWritePoint2F {
+                    x: origin_x,
+                    y: origin_y,
+                };
+                let hr4: i32 = translate4_fn(
+                    state.factory4,
+                    pt,
+                    glyph_run,
+                    glyph_run_desc,
+                    WIN_DWRITE_GLYPH_IMAGE_FORMATS_COLR_OUTLINE,
+                    measuring_mode,
+                    null(),
+                    0,
+                    &mut enumerator1,
+                );
+                if hr4 == WIN_DWRITE_E_NOCOLOR {
+                    fallback_nocolor = true;
+                } else if hr4 >= 0 && !enumerator1.is_null() {
+                    let enum_vt: *const *const c_void =
+                        *(enumerator1 as *const *const *const c_void);
+                    if !enum_vt.is_null() {
+                        let move_next: WinDWriteColorEnumMoveNextFn = transmute(*enum_vt.add(3));
+                        let get_cur1: WinDWriteColorEnum1GetCurrentRunFn =
+                            transmute(*enum_vt.add(5));
+                        loop {
+                            let mut has_run: i32 = 0;
+                            if move_next(enumerator1, &mut has_run) < 0 || has_run == 0 {
+                                break;
+                            }
+                            let mut color_run1_ptr: *const DWriteColorGlyphRun1 = null();
+                            if get_cur1(enumerator1, &mut color_run1_ptr) < 0
+                                || color_run1_ptr.is_null()
+                            {
+                                continue;
+                            }
+                            let cr1: &DWriteColorGlyphRun1 = &*color_run1_ptr;
+                            if (cr1.glyph_image_format
+                                & WIN_DWRITE_GLYPH_IMAGE_FORMATS_COLR_OUTLINE)
+                                == 0
+                            {
+                                continue;
+                            }
+                            let cr: &DWriteColorGlyphRun = &cr1.base;
+                            let rgba: [u8; 4] = if cr.palette_index == u16::MAX {
+                                [255, 255, 255, 255]
+                            } else {
+                                [
+                                    (cr.run_color.r.clamp(0.0, 1.0) * 255.0).round() as u8,
+                                    (cr.run_color.g.clamp(0.0, 1.0) * 255.0).round() as u8,
+                                    (cr.run_color.b.clamp(0.0, 1.0) * 255.0).round() as u8,
+                                    (cr.run_color.a.clamp(0.0, 1.0) * 255.0).round() as u8,
+                                ]
+                            };
+                            if let Some((bounds, alpha)) = dwrite_rasterize_analysis(
+                                state.factory,
+                                state.factory2,
+                                &cr.glyph_run,
+                                (cr.baseline_origin_x, cr.baseline_origin_y),
+                            ) {
+                                state.layers.push(DWriteLayerBitmap {
+                                    bounds,
+                                    alpha,
+                                    color_rgba: rgba,
+                                });
+                                translated_color = true;
+                            }
+                        }
+                    }
+                    com_release(enumerator1);
+                    if translated_color {
+                        state.has_color = true;
+                        return 0;
+                    }
+                }
+            }
+        }
+        if !fallback_nocolor && !state.factory2.is_null() {
             let vt2: *const *const c_void = *(state.factory2 as *const *const *const c_void);
             if !vt2.is_null() {
                 let translate_fn: WinDWriteTranslateColorGlyphRunFn = transmute(*vt2.add(28));
@@ -3712,19 +3828,19 @@ unsafe extern "system" fn dwrite_renderer_draw_inline(
 ///
 /// - `&[DWriteLayerBitmap]` - Captured layers in back-to-front draw order.
 /// - `bool` - Whether color layers were emitted via `TranslateColorGlyphRun`.
-/// - `(f32, f32)` - DirectWrite layout metrics `(advance_width, layout_height)`.
+/// - `(f32, f32, Option<f32>)` - DirectWrite layout metrics `(advance_width, layout_height, baseline_origin_y)`.
 ///
 /// # Returns
 ///
-/// - `Option<RasterizedGlyph>` - Tight rasterized bitmap with `advance_q4` and negative `bearing_x`.
+/// - `Option<RasterizedGlyph>` - Tight rasterized bitmap with `advance_q4`, `bearing_x`, and `baseline_y`.
 #[cfg(target_os = "windows")]
 #[must_use]
 fn dwrite_composite_layers(
     layers: &[DWriteLayerBitmap],
     has_color: bool,
-    metrics: (f32, f32),
+    metrics: (f32, f32, Option<f32>),
 ) -> Option<RasterizedGlyph> {
-    let (adv_f, layout_h): (f32, f32) = metrics;
+    let (adv_f, layout_h, baseline_origin_y): (f32, f32, Option<f32>) = metrics;
     let adv_px: u32 = adv_f.round().max(1.0) as u32;
     let adv_q4: u32 = (adv_f * 16.0).round().max(1.0) as u32;
     let mut min_x: i32 = 0;
@@ -3743,11 +3859,15 @@ fn dwrite_composite_layers(
     let out_w: u32 = max_x
         .saturating_add(shift_x)
         .saturating_add(2)
-        .clamp(4, 512) as u32;
+        .clamp(4, WIN_DWRITE_MAX_RASTER_DIM) as u32;
     let out_h: u32 = max_y
         .saturating_add(shift_y)
         .saturating_add(2)
-        .clamp(8, 512) as u32;
+        .clamp(8, WIN_DWRITE_MAX_RASTER_DIM) as u32;
+    let raw_baseline: f32 = baseline_origin_y.unwrap_or(layout_h * CANONICAL_ASCENT_RATIO);
+    let baseline_y: u16 = (raw_baseline + (shift_y as f32))
+        .round()
+        .clamp(1.0, (out_h as f32).min(u16::MAX as f32)) as u16;
     let ow: usize = out_w as usize;
     let oh: usize = out_h as usize;
     let px_count: usize = ow.saturating_mul(oh);
@@ -3805,7 +3925,7 @@ fn dwrite_composite_layers(
         }
         Some(
             RasterizedGlyph::new(out_w, out_h, adv_px, straight)
-                .with_advance_q4_and_bearing(adv_q4, bearing_x),
+                .with_metrics(adv_q4, bearing_x, baseline_y),
         )
     } else {
         let mut out: Vec<u8> = vec![0_u8; px_count];
@@ -3837,7 +3957,7 @@ fn dwrite_composite_layers(
         }
         Some(
             RasterizedGlyph::new(out_w, out_h, adv_px, out)
-                .with_advance_q4_and_bearing(adv_q4, bearing_x),
+                .with_metrics(adv_q4, bearing_x, baseline_y),
         )
     }
 }
@@ -3865,7 +3985,8 @@ fn rasterize_win32_dwrite_text(
     if cache.dwrite_factory.is_null() || text.is_empty() {
         return None;
     }
-    let fmt_ptr: *mut c_void = lookup_or_create_dwrite_format(cache, style, physical_size);
+    let q_size: f32 = quantize_physical_font_size(physical_size);
+    let fmt_ptr: *mut c_void = lookup_or_create_dwrite_format(cache, style, q_size);
     if fmt_ptr.is_null() {
         return None;
     }
@@ -3875,6 +3996,7 @@ fn rasterize_win32_dwrite_text(
     }
     let factory: *mut c_void = cache.dwrite_factory;
     let factory2: *mut c_void = cache.dwrite_factory2;
+    let factory4: *mut c_void = cache.dwrite_factory4;
     // SAFETY: Uses live `IDWriteFactory::CreateTextLayout` (slot 18), `GetMetrics` (slot 60), and `Draw` (slot 58).
     unsafe {
         let vt: *const *const c_void = *(factory as *const *const *const c_void);
@@ -3907,6 +4029,8 @@ fn rasterize_win32_dwrite_text(
         let mut state: DWriteRendererState = DWriteRendererState {
             factory,
             factory2,
+            factory4,
+            baseline_origin_y: None,
             has_color: false,
             layers: Vec::new(),
         };
@@ -3943,7 +4067,11 @@ fn rasterize_win32_dwrite_text(
         dwrite_composite_layers(
             state.layers.as_slice(),
             state.has_color,
-            (metrics.width_including_trailing_whitespace, metrics.height),
+            (
+                metrics.width_including_trailing_whitespace,
+                metrics.height,
+                state.baseline_origin_y,
+            ),
         )
     }
 }
@@ -3998,7 +4126,7 @@ pub(crate) fn shape_win32_dwrite_run(text: &str, style: TextStyle, rtl: bool) ->
     let inv_scale: f32 = 1.0 / scale;
     let raw_ls: f32 = style.get_letter_spacing();
     let letter_spacing: f32 = if raw_ls.is_finite() { raw_ls } else { 0.0 };
-    let phys_size: f32 = (raw_fs * scale).clamp(GLYPH_MIN_PHYSICAL_PX, GLYPH_DIRECT_RASTER_MAX_PX);
+    let phys_size: f32 = quantize_physical_font_size(raw_fs * scale);
     let mut u16_starts: Vec<usize> = Vec::new();
     let mut is_zw: Vec<bool> = Vec::new();
     let mut utf16: Vec<u16> = Vec::with_capacity(text.len());
@@ -4220,7 +4348,7 @@ fn lookup_or_create_win32_font(
 ///
 /// # Returns
 ///
-/// - `Option<(u32, u32, u32, u32, i16)>` - Tuple `(out_w, out_h, advance, advance_q4, bearing_x)` on success.
+/// - `Option<(u32, u32, u32, u32, i16, u16)>` - Tuple `(out_w, out_h, advance, advance_q4, bearing_x, baseline_y)` on success.
 #[cfg(target_os = "windows")]
 fn rasterize_win32_face_metrics_into(
     cache: &mut Win32FontCache,
@@ -4229,11 +4357,12 @@ fn rasterize_win32_face_metrics_into(
     face_utf16: *const u16,
     identity: &WinMat2,
     dst: &mut Vec<u8>,
-) -> Option<(u32, u32, u32, u32, i16)> {
+) -> Option<(u32, u32, u32, u32, i16, u16)> {
     let (hfont, ascent, descent): (*mut c_void, i32, i32) =
         lookup_or_create_win32_font(cache, key, face_kind, face_utf16)?;
     let hdc: *mut c_void = cache.hdc;
     let out_h: u32 = ((ascent + descent).max(8) as u32) + 2;
+    let baseline_y: u16 = (ascent + 1).clamp(1, (out_h as i32).min(u16::MAX as i32)) as u16;
     // SAFETY: `hdc` and `hfont` are valid handles cached on this thread.
     unsafe {
         let prev_obj: *mut c_void = SelectObject(hdc, hfont);
@@ -4265,7 +4394,7 @@ fn rasterize_win32_face_metrics_into(
             let _: *mut c_void = SelectObject(hdc, prev_obj);
             dst.clear();
             dst.resize(pixel_count, 0);
-            return Some((out_w, out_h, advance, advance_q4, bearing_x));
+            return Some((out_w, out_h, advance, advance_q4, bearing_x, baseline_y));
         }
         cache.raw_buf.clear();
         cache.raw_buf.resize(needed as usize, 0);
@@ -4303,11 +4432,11 @@ fn rasterize_win32_face_metrics_into(
                 }
             }
         }
-        Some((out_w, out_h, advance, advance_q4, bearing_x))
+        Some((out_w, out_h, advance, advance_q4, bearing_x, baseline_y))
     }
 }
 
-/// Rasterizes a glyph using cached Windows Win32 GDI + lazily initialized DirectWrite factory directly into `dst`, returning exact subpixel metrics.
+/// Rasterizes a glyph using cached Windows Win32 GDI + lazily initialized DirectWrite factory directly into `dst`, returning exact subpixel and baseline metrics.
 ///
 /// # Arguments
 ///
@@ -4317,13 +4446,13 @@ fn rasterize_win32_face_metrics_into(
 ///
 /// # Returns
 ///
-/// - `Option<(u32, u32, u32, u32, i16)>` - Tuple `(out_w, out_h, advance, advance_q4, bearing_x)` on success.
+/// - `Option<(u32, u32, u32, u32, i16, u16)>` - Tuple `(out_w, out_h, advance, advance_q4, bearing_x, baseline_y)` on success.
 #[cfg(target_os = "windows")]
 fn rasterize_win32_entry_metrics_into(
     cache: &mut Win32FontCache,
     key: GlyphKey,
     dst: &mut Vec<u8>,
-) -> Option<(u32, u32, u32, u32, i16)> {
+) -> Option<(u32, u32, u32, u32, i16, u16)> {
     ensure_dwrite_factory(cache);
     if !cache.dwrite_factory.is_null() {
         let mut utf8_buf: [u8; 4] = [0; 4];
@@ -4352,6 +4481,7 @@ fn rasterize_win32_entry_metrics_into(
                 dw_glyph.get_advance(),
                 dw_glyph.get_advance_q4(),
                 dw_glyph.get_bearing_x(),
+                dw_glyph.get_baseline_y(),
             ));
         }
     }
@@ -4377,7 +4507,7 @@ fn rasterize_win32_entry_metrics_into(
     } else {
         (0, WIN_FONT_NAME_UTF16.as_ptr())
     };
-    let mut result: Option<(u32, u32, u32, u32, i16)> =
+    let mut result: Option<(u32, u32, u32, u32, i16, u16)> =
         rasterize_win32_face_metrics_into(cache, key, primary_kind, primary_ptr, &identity, dst);
     if result.is_none() && primary_kind != 2 {
         result = rasterize_win32_face_metrics_into(
@@ -4409,7 +4539,7 @@ fn rasterize_win32_entry_into(
     key: GlyphKey,
     dst: &mut Vec<u8>,
 ) -> Option<(u32, u32, u32)> {
-    let (out_w, out_h, advance, _, _): (u32, u32, u32, u32, i16) =
+    let (out_w, out_h, advance, _, _, _): (u32, u32, u32, u32, i16, u16) =
         rasterize_win32_entry_metrics_into(cache, key, dst)?;
     Some((out_w, out_h, advance))
 }
@@ -4446,11 +4576,17 @@ fn rasterize_win32_gdi_glyph(key: GlyphKey) -> Option<RasterizedGlyph> {
     WIN32_FONT_CACHE.with(|cell: &RefCell<Win32FontCache>| {
         let mut cache: RefMut<'_, Win32FontCache> = cell.try_borrow_mut().ok()?;
         let mut coverage: Vec<u8> = Vec::new();
-        let (out_w, out_h, advance, advance_q4, bearing_x): (u32, u32, u32, u32, i16) =
-            rasterize_win32_entry_metrics_into(&mut cache, key, &mut coverage)?;
+        let (out_w, out_h, advance, advance_q4, bearing_x, baseline_y): (
+            u32,
+            u32,
+            u32,
+            u32,
+            i16,
+            u16,
+        ) = rasterize_win32_entry_metrics_into(&mut cache, key, &mut coverage)?;
         Some(
             RasterizedGlyph::new(out_w, out_h, advance, coverage)
-                .with_advance_q4_and_bearing(advance_q4, bearing_x),
+                .with_metrics(advance_q4, bearing_x, baseline_y),
         )
     })
 }
@@ -4474,12 +4610,12 @@ fn rasterize_win32_gdi_batch(keys: &[GlyphKey]) -> Vec<Option<RasterizedGlyph>> 
             let mut results: Vec<Option<RasterizedGlyph>> = Vec::with_capacity(keys.len());
             for &key in keys.iter() {
                 let mut coverage: Vec<u8> = Vec::new();
-                if let Some((out_w, out_h, advance, advance_q4, bearing_x)) =
+                if let Some((out_w, out_h, advance, advance_q4, bearing_x, baseline_y)) =
                     rasterize_win32_entry_metrics_into(&mut cache, key, &mut coverage)
                 {
                     results.push(Some(
                         RasterizedGlyph::new(out_w, out_h, advance, coverage)
-                            .with_advance_q4_and_bearing(advance_q4, bearing_x),
+                            .with_metrics(advance_q4, bearing_x, baseline_y),
                     ));
                 } else {
                     results.push(None);
@@ -4543,6 +4679,7 @@ fn load_freetype_lib() -> Option<FreeTypeLib> {
         let s_select_size: CString = CString::new(SYM_FT_SELECT_SIZE).ok()?;
         let s_char_idx: CString = CString::new(SYM_FT_GET_CHAR_INDEX).ok()?;
         let s_load: CString = CString::new(SYM_FT_LOAD_GLYPH).ok()?;
+        let s_set_transform: CString = CString::new(SYM_FT_SET_TRANSFORM).ok()?;
         for &soname in LIB_FREETYPE_CANDIDATES.iter() {
             let Ok(lib_name) = CString::new(soname) else {
                 continue;
@@ -4562,6 +4699,7 @@ fn load_freetype_lib() -> Option<FreeTypeLib> {
                 let p_select_size: *mut c_void = dlsym(handle, s_select_size.as_ptr());
                 let p_char_idx: *mut c_void = dlsym(handle, s_char_idx.as_ptr());
                 let p_load: *mut c_void = dlsym(handle, s_load.as_ptr());
+                let p_set_transform: *mut c_void = dlsym(handle, s_set_transform.as_ptr());
                 if p_init.is_null()
                     || p_done.is_null()
                     || p_new_face.is_null()
@@ -4587,6 +4725,11 @@ fn load_freetype_lib() -> Option<FreeTypeLib> {
                 } else {
                     Some(transmute::<*mut c_void, FtSelectSizeFn>(p_select_size))
                 };
+                let set_transform: Option<FtSetTransformFn> = if p_set_transform.is_null() {
+                    None
+                } else {
+                    Some(transmute::<*mut c_void, FtSetTransformFn>(p_set_transform))
+                };
                 return Some(FreeTypeLib {
                     handle_addr: handle as usize,
                     init: transmute::<*mut c_void, FtInitFreeTypeFn>(p_init),
@@ -4598,6 +4741,7 @@ fn load_freetype_lib() -> Option<FreeTypeLib> {
                     select_size,
                     get_char_index: transmute::<*mut c_void, FtGetCharIndexFn>(p_char_idx),
                     load_glyph: transmute::<*mut c_void, FtLoadGlyphFn>(p_load),
+                    set_transform,
                 });
             }
         }
@@ -4669,7 +4813,7 @@ fn load_android_font_matcher_lib() -> Option<AndroidFontMatcherLib> {
 /// # Returns
 ///
 /// - `Option<Vec<*mut c_void>>` - Resolved non-null symbol pointers aligned 1:1 with `syms`.
-#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+#[cfg(target_os = "linux")]
 fn linux_dlopen_symbols(candidates: &[&str], syms: &[&[u8]]) -> Option<Vec<*mut c_void>> {
     for &soname in candidates.iter() {
         let Ok(lib_name) = CString::new(soname) else {
@@ -4755,7 +4899,7 @@ fn load_fontconfig_lib() -> Option<FontconfigLib> {
 /// # Returns
 ///
 /// - `Option<HarfBuzzLib>` - Resolved HarfBuzz symbol table, or `None` when absent.
-#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+#[cfg(target_os = "linux")]
 pub(crate) fn load_harfbuzz_lib_from(candidates: &[&str]) -> Option<HarfBuzzLib> {
     let p: Vec<*mut c_void> = linux_dlopen_symbols(candidates, &HB_SYMBOL_NAMES)?;
     // SAFETY: Every pointer in `p` was resolved non-null from `HB_SYMBOL_NAMES` matching standard `hb.h`/`hb-ft.h` C ABI signatures.
@@ -4775,12 +4919,12 @@ pub(crate) fn load_harfbuzz_lib_from(candidates: &[&str]) -> Option<HarfBuzzLib>
     }
 }
 
-/// Lazily loads the process-wide HarfBuzz symbol table once on desktop Linux.
+/// Lazily loads the process-wide HarfBuzz symbol table once on Linux and OpenHarmony.
 ///
 /// # Returns
 ///
 /// - `Option<HarfBuzzLib>` - Persistent HarfBuzz symbol table when installed.
-#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+#[cfg(target_os = "linux")]
 fn load_harfbuzz_lib() -> Option<HarfBuzzLib> {
     *HARFBUZZ_LIB.get_or_init(|| load_harfbuzz_lib_from(&LIB_HARFBUZZ_CANDIDATES))
 }
@@ -4791,7 +4935,7 @@ fn load_harfbuzz_lib() -> Option<HarfBuzzLib> {
 ///
 /// - `Option<FtDoneFaceFn>` - Optional resolved `FT_Done_Face` function pointer.
 /// - `&mut FtLazyFace` - Target lazy FreeType face slot to release.
-#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+#[cfg(target_os = "linux")]
 fn linux_release_lazy_face(done_face: Option<FtDoneFaceFn>, slot: &mut FtLazyFace) {
     // SAFETY: `slot.hb_font` and `slot.face` belong exclusively to this thread's `FreeTypeRuntime`; `hb_font` is always destroyed before `face`.
     unsafe {
@@ -5188,30 +5332,37 @@ fn android_resolve_fallback_slot(
 pub(crate) fn release_freetype_runtime(runtime_ref: &mut FreeTypeRuntime) {
     // SAFETY: Every face and library handle was created by this thread's `FreeTypeRuntime`.
     unsafe {
-        #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+        #[cfg(target_os = "linux")]
         {
             linux_release_lazy_face(runtime_ref.done_face, &mut runtime_ref.regular);
             linux_release_lazy_face(runtime_ref.done_face, &mut runtime_ref.bold);
+            linux_release_lazy_face(runtime_ref.done_face, &mut runtime_ref.italic);
+            linux_release_lazy_face(runtime_ref.done_face, &mut runtime_ref.bold_italic);
             linux_release_lazy_face(runtime_ref.done_face, &mut runtime_ref.mono);
             linux_release_lazy_face(runtime_ref.done_face, &mut runtime_ref.mono_bold);
             linux_release_lazy_face(runtime_ref.done_face, &mut runtime_ref.cjk);
             linux_release_lazy_face(runtime_ref.done_face, &mut runtime_ref.emoji);
-            for fallback in runtime_ref.linux_fallbacks.iter_mut() {
-                linux_release_lazy_face(runtime_ref.done_face, &mut fallback.slot);
-                fallback.path_hash = 0;
-            }
-            if !runtime_ref.fc_config.is_null() {
-                if let Some(fc) = load_fontconfig_lib() {
-                    (fc.config_destroy)(runtime_ref.fc_config);
+            #[cfg(not(target_env = "ohos"))]
+            {
+                for fallback in runtime_ref.linux_fallbacks.iter_mut() {
+                    linux_release_lazy_face(runtime_ref.done_face, &mut fallback.slot);
+                    fallback.path_hash = 0;
                 }
-                runtime_ref.fc_config = null_mut();
+                if !runtime_ref.fc_config.is_null() {
+                    if let Some(fc) = load_fontconfig_lib() {
+                        (fc.config_destroy)(runtime_ref.fc_config);
+                    }
+                    runtime_ref.fc_config = null_mut();
+                }
             }
         }
-        #[cfg(not(all(target_os = "linux", not(target_env = "ohos"))))]
+        #[cfg(target_os = "android")]
         if let Some(done_face) = runtime_ref.done_face {
-            let faces: [&mut *mut FtFaceRec; 6] = [
+            let faces: [&mut *mut FtFaceRec; 8] = [
                 &mut runtime_ref.regular.face,
                 &mut runtime_ref.bold.face,
+                &mut runtime_ref.italic.face,
+                &mut runtime_ref.bold_italic.face,
                 &mut runtime_ref.mono.face,
                 &mut runtime_ref.mono_bold.face,
                 &mut runtime_ref.cjk.face,
@@ -5223,7 +5374,6 @@ pub(crate) fn release_freetype_runtime(runtime_ref: &mut FreeTypeRuntime) {
                     *face_ptr = null_mut();
                 }
             }
-            #[cfg(target_os = "android")]
             for framebuffer in runtime_ref.android_fallbacks.iter_mut() {
                 if !framebuffer.slot.face.is_null() {
                     let _: i32 = done_face(framebuffer.slot.face);
@@ -5358,7 +5508,7 @@ fn freetype_ensure_pixel_size(
         }
     }
     slot.last_size_tenths = size_tenths;
-    #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+    #[cfg(target_os = "linux")]
     if !slot.hb_font.is_null()
         && let Some(hb) = load_harfbuzz_lib()
     {
@@ -5401,6 +5551,8 @@ pub(crate) fn init_freetype_runtime() -> Option<FreeTypeRuntime> {
         done_face: lib.done_face,
         regular: FtLazyFace::unprobed(),
         bold: FtLazyFace::unprobed(),
+        italic: FtLazyFace::unprobed(),
+        bold_italic: FtLazyFace::unprobed(),
         mono: FtLazyFace::unprobed(),
         mono_bold: FtLazyFace::unprobed(),
         cjk: FtLazyFace::unprobed(),
@@ -5410,6 +5562,7 @@ pub(crate) fn init_freetype_runtime() -> Option<FreeTypeRuntime> {
         select_size: lib.select_size,
         get_char_index: lib.get_char_index,
         load_glyph: lib.load_glyph,
+        set_transform: lib.set_transform,
         #[cfg(target_os = "android")]
         matcher,
         #[cfg(target_os = "android")]
@@ -5492,13 +5645,13 @@ fn freetype_ensure_regular_face(runtime_ref: &mut FreeTypeRuntime) -> *mut FtFac
 ///
 /// # Returns
 ///
-/// - `Option<(u32, u32, u32, u32, i16)>` - Tuple `(out_w, out_h, advance, advance_q4, bearing_x)` on success.
+/// - `Option<(u32, u32, u32, u32, i16, u16)>` - Tuple `(out_w, out_h, advance, advance_q4, bearing_x, baseline_y)` on success.
 #[cfg(any(target_os = "linux", target_os = "android"))]
 fn rasterize_freetype_entry_metrics_into(
     runtime_ref: &mut FreeTypeRuntime,
     key: GlyphKey,
     dst: &mut Vec<u8>,
-) -> Option<(u32, u32, u32, u32, i16)> {
+) -> Option<(u32, u32, u32, u32, i16, u16)> {
     let regular_face: *mut FtFaceRec = freetype_ensure_regular_face(runtime_ref);
     if regular_face.is_null() {
         return None;
@@ -5507,21 +5660,31 @@ fn rasterize_freetype_entry_metrics_into(
         .clamp(GLYPH_MIN_PHYSICAL_PX, GLYPH_DIRECT_RASTER_MAX_PX);
     let size_tenths: u32 = (size_px_f32 * 10.0).round() as u32;
     #[cfg(target_os = "linux")]
-    let (bold_list, mono_list, mono_bold_list, cjk_list): (&[&str], &[&str], &[&str], &[&str]) = (
-        &LINUX_BOLD_FONT_CANDIDATES,
-        &LINUX_MONO_FONT_CANDIDATES,
-        &LINUX_MONO_BOLD_FONT_CANDIDATES,
-        &LINUX_CJK_FONT_CANDIDATES,
-    );
+    let bold_list: &[&str] = &LINUX_BOLD_FONT_CANDIDATES;
+    #[cfg(target_os = "linux")]
+    let italic_list: &[&str] = &LINUX_ITALIC_FONT_CANDIDATES;
+    #[cfg(target_os = "linux")]
+    let bold_italic_list: &[&str] = &LINUX_BOLD_ITALIC_FONT_CANDIDATES;
+    #[cfg(target_os = "linux")]
+    let mono_list: &[&str] = &LINUX_MONO_FONT_CANDIDATES;
+    #[cfg(target_os = "linux")]
+    let mono_bold_list: &[&str] = &LINUX_MONO_BOLD_FONT_CANDIDATES;
+    #[cfg(target_os = "linux")]
+    let cjk_list: &[&str] = &LINUX_CJK_FONT_CANDIDATES;
     #[cfg(target_os = "linux")]
     let emoji_list: &[&str] = &LINUX_EMOJI_FONT_CANDIDATES;
     #[cfg(target_os = "android")]
-    let (bold_list, mono_list, mono_bold_list, cjk_list): (&[&str], &[&str], &[&str], &[&str]) = (
-        &ANDROID_BOLD_FONT_CANDIDATES,
-        &ANDROID_MONO_FONT_CANDIDATES,
-        &ANDROID_MONO_BOLD_FONT_CANDIDATES,
-        &ANDROID_CJK_FONT_CANDIDATES,
-    );
+    let bold_list: &[&str] = &ANDROID_BOLD_FONT_CANDIDATES;
+    #[cfg(target_os = "android")]
+    let italic_list: &[&str] = &ANDROID_ITALIC_FONT_CANDIDATES;
+    #[cfg(target_os = "android")]
+    let bold_italic_list: &[&str] = &ANDROID_BOLD_ITALIC_FONT_CANDIDATES;
+    #[cfg(target_os = "android")]
+    let mono_list: &[&str] = &ANDROID_MONO_FONT_CANDIDATES;
+    #[cfg(target_os = "android")]
+    let mono_bold_list: &[&str] = &ANDROID_MONO_BOLD_FONT_CANDIDATES;
+    #[cfg(target_os = "android")]
+    let cjk_list: &[&str] = &ANDROID_CJK_FONT_CANDIDATES;
     #[cfg(target_os = "android")]
     let emoji_list: &[&str] = &ANDROID_EMOJI_FONT_CANDIDATES;
     let lib: *mut c_void = runtime_ref.library;
@@ -5531,6 +5694,7 @@ fn rasterize_freetype_entry_metrics_into(
     let set_char_size: Option<FtSetCharSizeFn> = runtime_ref.set_char_size;
     let select_size: Option<FtSelectSizeFn> = runtime_ref.select_size;
     let load_glyph: FtLoadGlyphFn = runtime_ref.load_glyph;
+    let set_transform: Option<FtSetTransformFn> = runtime_ref.set_transform;
     let mut primary_slot: u8 = 0;
     if key.get_monospace() {
         if key.get_bold() {
@@ -5598,6 +5762,68 @@ fn rasterize_freetype_entry_metrics_into(
                 primary_slot = 1;
             }
         }
+    } else if key.get_bold() && key.get_italic() {
+        #[cfg(target_os = "android")]
+        if !runtime_ref.bold_italic.probed {
+            let matched: *mut FtFaceRec = android_open_face_via_matcher(
+                lib,
+                new_face,
+                runtime_ref.matcher,
+                ANDROID_FAMILY_SANS,
+                ANDROID_WEIGHT_BOLD,
+                true,
+                'A',
+            );
+            if !matched.is_null() {
+                runtime_ref.bold_italic.probed = true;
+                runtime_ref.bold_italic.face = matched;
+                record_primary_font_bind();
+            }
+        }
+        if !freetype_resolve_lazy_face(
+            lib,
+            new_face,
+            &mut runtime_ref.bold_italic,
+            bold_italic_list,
+            false,
+        )
+        .is_null()
+        {
+            primary_slot = 9;
+        } else if !freetype_resolve_lazy_face(
+            lib,
+            new_face,
+            &mut runtime_ref.bold,
+            bold_list,
+            false,
+        )
+        .is_null()
+        {
+            primary_slot = 1;
+        }
+    } else if key.get_italic() {
+        #[cfg(target_os = "android")]
+        if !runtime_ref.italic.probed {
+            let matched: *mut FtFaceRec = android_open_face_via_matcher(
+                lib,
+                new_face,
+                runtime_ref.matcher,
+                ANDROID_FAMILY_SANS,
+                ANDROID_WEIGHT_NORMAL,
+                true,
+                'A',
+            );
+            if !matched.is_null() {
+                runtime_ref.italic.probed = true;
+                runtime_ref.italic.face = matched;
+                record_primary_font_bind();
+            }
+        }
+        if !freetype_resolve_lazy_face(lib, new_face, &mut runtime_ref.italic, italic_list, false)
+            .is_null()
+        {
+            primary_slot = 8;
+        }
     } else if key.get_bold() {
         #[cfg(target_os = "android")]
         if !runtime_ref.bold.probed {
@@ -5607,7 +5833,7 @@ fn rasterize_freetype_entry_metrics_into(
                 runtime_ref.matcher,
                 ANDROID_FAMILY_SANS,
                 ANDROID_WEIGHT_BOLD,
-                key.get_italic(),
+                false,
                 'A',
             );
             if !matched.is_null() {
@@ -5626,6 +5852,8 @@ fn rasterize_freetype_entry_metrics_into(
         1 => runtime_ref.bold.face,
         2 => runtime_ref.mono.face,
         3 => runtime_ref.mono_bold.face,
+        8 => runtime_ref.italic.face,
+        9 => runtime_ref.bold_italic.face,
         _ => runtime_ref.regular.face,
     };
     let codepoint: usize = key.get_codepoint() as usize;
@@ -5744,6 +5972,8 @@ fn rasterize_freetype_entry_metrics_into(
                 let fb_idx: usize = linux_fb_idx?;
                 &mut runtime_ref.linux_fallbacks[fb_idx].slot
             }
+            8 => &mut runtime_ref.italic,
+            9 => &mut runtime_ref.bold_italic,
             _ => &mut runtime_ref.regular,
         };
         if !freetype_ensure_pixel_size(
@@ -5756,7 +5986,33 @@ fn rasterize_freetype_entry_metrics_into(
             return None;
         }
         let active_face: *mut FtFaceRec = slot_ref.face;
-        if load_glyph(active_face, glyph_idx, FT_LOAD_RENDER | FT_LOAD_COLOR) != 0
+        let need_synthetic_oblique: bool = key.get_italic()
+            && active_slot != 8
+            && active_slot != 9
+            && active_slot != 7
+            && active_slot != 5
+            && active_slot != 6;
+        if let Some(tf_fn) = set_transform {
+            if need_synthetic_oblique {
+                let oblique: FtMatrix = FtMatrix {
+                    xx: FT_FIXED_ONE,
+                    xy: FT_OBLIQUE_SHEAR_XY,
+                    yx: 0,
+                    yy: FT_FIXED_ONE,
+                };
+                tf_fn(active_face, &oblique, null_mut::<FtVector>().cast_const());
+            } else {
+                tf_fn(
+                    active_face,
+                    null_mut::<FtMatrix>().cast_const(),
+                    null_mut::<FtVector>().cast_const(),
+                );
+            }
+        }
+        let light_render_flags: i32 = FT_LOAD_RENDER | FT_LOAD_TARGET_LIGHT;
+        let light_color_flags: i32 = light_render_flags | FT_LOAD_COLOR;
+        if load_glyph(active_face, glyph_idx, light_color_flags) != 0
+            && load_glyph(active_face, glyph_idx, light_render_flags) != 0
             && load_glyph(active_face, glyph_idx, FT_LOAD_RENDER) != 0
         {
             return None;
@@ -5778,10 +6034,11 @@ fn rasterize_freetype_entry_metrics_into(
             } else {
                 &[]
             };
+        let target_h_px: i32 = size_px_f32.round().max(4.0) as i32;
         if slot.bitmap.pixel_mode == FT_PIXEL_MODE_BGRA
             && bmp_w > 0
             && bmp_h > 0
-            && (bmp_h as f32) > (size_px_f32 * 1.35)
+            && bmp_h != target_h_px
         {
             return Some(decode_and_scale_freetype_color_strike(
                 src_slice,
@@ -5795,6 +6052,8 @@ fn rasterize_freetype_entry_metrics_into(
         let descent: i32 = (((-size_rec.metrics.descender) + 63) >> 6)
             .max((size_px_f32 * 0.24).ceil() as isize) as i32;
         let out_h: u32 = ((ascent + descent).max(8) as u32) + 2;
+        let baseline_y: u16 =
+            (ascent.saturating_add(1)).clamp(1, (out_h as i32).min(u16::MAX as i32)) as u16;
         let adv_px: i32 = (((slot.advance.x + 32) >> 6) as i32).max(1);
         let advance_q4: u32 = ((slot.advance.x.max(0) + 2) >> 2).max(1) as u32;
         let bearing_x: i16 = slot.bitmap_left.min(0).clamp(i16::MIN as i32, 0) as i16;
@@ -5819,7 +6078,7 @@ fn rasterize_freetype_entry_metrics_into(
             (out_w, out_h, dst_x0, dst_y0),
             dst,
         );
-        Some((out_w, out_h, advance, advance_q4, bearing_x))
+        Some((out_w, out_h, advance, advance_q4, bearing_x, baseline_y))
     }
 }
 
@@ -5840,7 +6099,7 @@ fn rasterize_freetype_entry_into(
     key: GlyphKey,
     dst: &mut Vec<u8>,
 ) -> Option<(u32, u32, u32)> {
-    let (out_w, out_h, advance, _, _): (u32, u32, u32, u32, i16) =
+    let (out_w, out_h, advance, _, _, _): (u32, u32, u32, u32, i16, u16) =
         rasterize_freetype_entry_metrics_into(runtime_ref, key, dst)?;
     Some((out_w, out_h, advance))
 }
@@ -6050,13 +6309,13 @@ pub(crate) fn scale_rgba_bitmap_bilinear(
 ///
 /// # Returns
 ///
-/// - `(u32, u32, u32, u32, i16)` - Scaled glyph metrics `(out_w, out_h, advance, advance_q4, bearing_x)`.
+/// - `(u32, u32, u32, u32, i16, u16)` - Scaled glyph metrics `(out_w, out_h, advance, advance_q4, bearing_x, baseline_y)`.
 pub(crate) fn decode_and_scale_freetype_color_strike(
     src_slice: &[u8],
     src_spec: (u32, u32, i32),
     size_px: f32,
     dst: &mut Vec<u8>,
-) -> (u32, u32, u32, u32, i16) {
+) -> (u32, u32, u32, u32, i16, u16) {
     let (bmp_w, bmp_h, pitch): (u32, u32, i32) = src_spec;
     let mut raw_strike: Vec<u8> = Vec::new();
     decode_freetype_bitmap_into(
@@ -6065,16 +6324,11 @@ pub(crate) fn decode_and_scale_freetype_color_strike(
         (bmp_w, bmp_h, 0, 0),
         &mut raw_strike,
     );
-    let clamped_px: f32 = if size_px.is_finite() {
-        size_px.clamp(GLYPH_MIN_PHYSICAL_PX, GLYPH_DIRECT_RASTER_MAX_PX)
-    } else {
-        GLYPH_MIN_PHYSICAL_PX
-    };
+    let clamped_px: f32 = quantize_physical_font_size(size_px);
     let out_h: u32 = ((clamped_px * 1.04).ceil().max(8.0) as u32) + 2;
     let target_h: u32 = (clamped_px.round().max(4.0) as u32).min(out_h.saturating_sub(2).max(1));
-    let target_w: u32 = (((bmp_w.max(1) as f32) * (target_h as f32)) / (bmp_h.max(1) as f32))
-        .round()
-        .max(1.0) as u32;
+    let target_w_f: f32 = ((bmp_w.max(1) as f32) * (target_h as f32)) / (bmp_h.max(1) as f32);
+    let target_w: u32 = target_w_f.round().max(1.0) as u32;
     let mut scaled: Vec<u8> = Vec::new();
     scale_rgba_bitmap_bilinear(
         raw_strike.as_slice(),
@@ -6083,8 +6337,12 @@ pub(crate) fn decode_and_scale_freetype_color_strike(
         &mut scaled,
     );
     let out_w: u32 = target_w.saturating_add(4).max(4);
-    let advance: u32 = target_w.saturating_add(2).max(1);
-    let advance_q4: u32 = ((advance as f32) * GLYPH_ADVANCE_Q4_SCALE).round().max(1.0) as u32;
+    let adv_f: f32 = (target_w_f + 2.0).max(1.0);
+    let advance: u32 = adv_f.round().max(1.0) as u32;
+    let advance_q4: u32 = (adv_f * GLYPH_ADVANCE_Q4_SCALE).round().max(1.0) as u32;
+    let baseline_y: u16 = (((out_h as f32) + clamped_px * CANONICAL_BASELINE_SHIFT_RATIO) * 0.5)
+        .round()
+        .clamp(1.0, (out_h as f32).min(u16::MAX as f32)) as u16;
     let dst_x0: usize = 1;
     let dst_y0: usize = (out_h.saturating_sub(target_h) / 2) as usize;
     dst.clear();
@@ -6106,7 +6364,7 @@ pub(crate) fn decode_and_scale_freetype_color_strike(
                 .copy_from_slice(&scaled[src_off..src_off + row_bytes]);
         }
     }
-    (out_w, out_h, advance, advance_q4, 0)
+    (out_w, out_h, advance, advance_q4, 0, baseline_y)
 }
 
 /// Rasterizes a glyph on Linux / Android directly into reusable `dst` storage via FreeType 2 + Android `AFontMatcher`.
@@ -6145,7 +6403,7 @@ fn rasterize_freetype_glyph_into(key: GlyphKey, dst: &mut Vec<u8>) -> Option<(u3
 /// # Returns
 ///
 /// - `RasterizedGlyph` - Composited cluster bitmap with `advance_q4` and negative `bearing_x`.
-#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+#[cfg(target_os = "linux")]
 pub(crate) fn composite_freetype_shaped_glyphs(
     bitmaps: &[ShapedClusterBitmap],
     metrics: (i32, i32, i32),
@@ -6173,11 +6431,14 @@ pub(crate) fn composite_freetype_shaped_glyphs(
     let out_w: u32 = (adv_px as i32)
         .max(max_x.saturating_add(shift_x))
         .saturating_add(3)
-        .clamp(4, 512) as u32;
+        .clamp(4, FT_MAX_CLUSTER_DIM) as u32;
     let out_h: u32 = max_y
         .saturating_add(shift_y)
         .saturating_add(2)
-        .clamp(8, 512) as u32;
+        .clamp(8, FT_MAX_CLUSTER_DIM) as u32;
+    let baseline_y: u16 = ascent
+        .saturating_add(shift_y)
+        .clamp(1, (out_h as i32).min(u16::MAX as i32)) as u16;
     let ow: usize = out_w as usize;
     let oh: usize = out_h as usize;
     let mut out: Vec<u8> = vec![0_u8; ow * oh * if any_rgba { 4 } else { 1 }];
@@ -6227,10 +6488,10 @@ pub(crate) fn composite_freetype_shaped_glyphs(
             }
         }
     }
-    RasterizedGlyph::new(out_w, out_h, adv_px, out).with_advance_q4_and_bearing(adv_q4, bearing_x)
+    RasterizedGlyph::new(out_w, out_h, adv_px, out).with_metrics(adv_q4, bearing_x, baseline_y)
 }
 
-/// Shapes and rasterizes a grapheme cluster on desktop Linux using dynamically loaded HarfBuzz, Fontconfig, and FreeType.
+/// Shapes and rasterizes a grapheme cluster on Linux and OpenHarmony using dynamically loaded HarfBuzz and FreeType (plus Fontconfig on desktop Linux).
 ///
 /// # Arguments
 ///
@@ -6241,7 +6502,7 @@ pub(crate) fn composite_freetype_shaped_glyphs(
 /// # Returns
 ///
 /// - `Option<RasterizedGlyph>` - Shaped alpha8 or straight RGBA8 bitmap, or `None` when HarfBuzz/fonts are unavailable.
-#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+#[cfg(target_os = "linux")]
 pub(crate) fn rasterize_freetype_cluster(
     cluster: &str,
     physical_size: f32,
@@ -6256,13 +6517,13 @@ pub(crate) fn rasterize_freetype_cluster(
         .find(|&ch: &char| !is_zero_width_or_combining(ch) || is_emoji_modifier(ch))
         .or_else(|| cluster.chars().next())?;
     let expect_color: bool = is_emoji_presentation_cluster(cluster);
-    let size_px: f32 = physical_size.clamp(GLYPH_MIN_PHYSICAL_PX, GLYPH_DIRECT_RASTER_MAX_PX);
+    let size_px: f32 = quantize_physical_font_size(physical_size);
     let size_tenths: u32 = (size_px * 10.0).round() as u32;
-    let fc_style: (bool, bool, bool) = (
-        style.get_weight().is_bold(),
-        style.get_italic(),
-        style.get_family() == FontFamily::Monospace,
-    );
+    let is_bold: bool = style.get_weight().is_bold();
+    let is_italic: bool = style.get_italic();
+    let is_mono: bool = style.get_family() == FontFamily::Monospace;
+    #[cfg(not(target_env = "ohos"))]
+    let fc_style: (bool, bool, bool) = (is_bold, is_italic, is_mono);
     FREETYPE_RUNTIME_CACHE
         .try_with(|cell: &RefCell<Option<Option<FreeTypeRuntime>>>| {
             let mut guard: RefMut<'_, Option<Option<FreeTypeRuntime>>> =
@@ -6278,8 +6539,10 @@ pub(crate) fn rasterize_freetype_cluster(
             let set_char_size: Option<FtSetCharSizeFn> = rt.set_char_size;
             let select_size: Option<FtSelectSizeFn> = rt.select_size;
             let load_glyph: FtLoadGlyphFn = rt.load_glyph;
+            let set_transform: Option<FtSetTransformFn> = rt.set_transform;
             let cp: usize = base_ch as usize;
             let mut active_slot: u8 = u8::MAX;
+            #[cfg(not(target_env = "ohos"))]
             let mut fb_idx_opt: Option<usize> = None;
             // SAFETY: Face handles and FreeType/HarfBuzz pointers belong to this thread's initialized `FreeTypeRuntime`.
             unsafe {
@@ -6293,40 +6556,134 @@ pub(crate) fn rasterize_freetype_cluster(
                     );
                     if !ef.is_null() {
                         active_slot = 6;
-                    } else if let Some(fb) =
-                        linux_resolve_fontconfig_slot(rt, base_ch, fc_style, true)
+                    }
+                    #[cfg(not(target_env = "ohos"))]
+                    if active_slot == u8::MAX
+                        && let Some(fb) = linux_resolve_fontconfig_slot(rt, base_ch, fc_style, true)
                     {
                         active_slot = 7;
                         fb_idx_opt = Some(fb);
                     }
                 } else {
-                    let reg: *mut FtFaceRec = freetype_ensure_regular_face(rt);
-                    if !reg.is_null() && get_char_index(reg, cp) != 0 {
-                        active_slot = 0;
-                    } else if let Some(fb) =
-                        linux_resolve_fontconfig_slot(rt, base_ch, fc_style, false)
-                        && get_char_index(rt.linux_fallbacks[fb].slot.face, cp) != 0
-                    {
-                        active_slot = 7;
-                        fb_idx_opt = Some(fb);
-                    } else {
-                        let cf: *mut FtFaceRec = freetype_resolve_lazy_face(
+                    let mut primary_slot: u8 = 0;
+                    if is_mono {
+                        if is_bold
+                            && !freetype_resolve_lazy_face(
+                                lib,
+                                new_face,
+                                &mut rt.mono_bold,
+                                &LINUX_MONO_BOLD_FONT_CANDIDATES,
+                                false,
+                            )
+                            .is_null()
+                        {
+                            primary_slot = 3;
+                        } else if !freetype_resolve_lazy_face(
                             lib,
                             new_face,
-                            &mut rt.cjk,
-                            &LINUX_CJK_FONT_CANDIDATES,
-                            true,
-                        );
-                        if !cf.is_null() && get_char_index(cf, cp) != 0 {
-                            active_slot = 4;
+                            &mut rt.mono,
+                            &LINUX_MONO_FONT_CANDIDATES,
+                            false,
+                        )
+                        .is_null()
+                        {
+                            primary_slot = 2;
+                        }
+                    } else if is_bold && is_italic {
+                        if !freetype_resolve_lazy_face(
+                            lib,
+                            new_face,
+                            &mut rt.bold_italic,
+                            &LINUX_BOLD_ITALIC_FONT_CANDIDATES,
+                            false,
+                        )
+                        .is_null()
+                        {
+                            primary_slot = 9;
+                        } else if !freetype_resolve_lazy_face(
+                            lib,
+                            new_face,
+                            &mut rt.bold,
+                            &LINUX_BOLD_FONT_CANDIDATES,
+                            false,
+                        )
+                        .is_null()
+                        {
+                            primary_slot = 1;
+                        }
+                    } else if is_italic {
+                        if !freetype_resolve_lazy_face(
+                            lib,
+                            new_face,
+                            &mut rt.italic,
+                            &LINUX_ITALIC_FONT_CANDIDATES,
+                            false,
+                        )
+                        .is_null()
+                        {
+                            primary_slot = 8;
+                        }
+                    } else if is_bold
+                        && !freetype_resolve_lazy_face(
+                            lib,
+                            new_face,
+                            &mut rt.bold,
+                            &LINUX_BOLD_FONT_CANDIDATES,
+                            false,
+                        )
+                        .is_null()
+                    {
+                        primary_slot = 1;
+                    }
+                    let primary_face: *mut FtFaceRec = match primary_slot {
+                        1 => rt.bold.face,
+                        2 => rt.mono.face,
+                        3 => rt.mono_bold.face,
+                        8 => rt.italic.face,
+                        9 => rt.bold_italic.face,
+                        _ => freetype_ensure_regular_face(rt),
+                    };
+                    if !primary_face.is_null() && get_char_index(primary_face, cp) != 0 {
+                        active_slot = primary_slot;
+                    } else {
+                        let reg: *mut FtFaceRec = freetype_ensure_regular_face(rt);
+                        if !reg.is_null() && get_char_index(reg, cp) != 0 {
+                            active_slot = 0;
+                        }
+                        #[cfg(not(target_env = "ohos"))]
+                        if active_slot == u8::MAX
+                            && let Some(fb) =
+                                linux_resolve_fontconfig_slot(rt, base_ch, fc_style, false)
+                            && get_char_index(rt.linux_fallbacks[fb].slot.face, cp) != 0
+                        {
+                            active_slot = 7;
+                            fb_idx_opt = Some(fb);
+                        }
+                        if active_slot == u8::MAX {
+                            let cf: *mut FtFaceRec = freetype_resolve_lazy_face(
+                                lib,
+                                new_face,
+                                &mut rt.cjk,
+                                &LINUX_CJK_FONT_CANDIDATES,
+                                true,
+                            );
+                            if !cf.is_null() && get_char_index(cf, cp) != 0 {
+                                active_slot = 4;
+                            }
                         }
                     }
                 }
                 let slot_ref: &mut FtLazyFace = match active_slot {
                     0 => &mut rt.regular,
+                    1 => &mut rt.bold,
+                    2 => &mut rt.mono,
+                    3 => &mut rt.mono_bold,
                     4 => &mut rt.cjk,
                     6 => &mut rt.emoji,
+                    #[cfg(not(target_env = "ohos"))]
                     7 => &mut rt.linux_fallbacks[fb_idx_opt?].slot,
+                    8 => &mut rt.italic,
+                    9 => &mut rt.bold_italic,
                     _ => return None,
                 };
                 if !freetype_ensure_pixel_size(
@@ -6390,10 +6747,32 @@ pub(crate) fn rasterize_freetype_cluster(
                 let descent: i32 = (((-size_rec.metrics.descender) + 63) >> 6)
                     .max((size_px * 0.24).ceil() as isize)
                     as i32;
+                let need_synthetic_oblique: bool = is_italic
+                    && active_slot != 8
+                    && active_slot != 9
+                    && active_slot != 7
+                    && active_slot != 6;
+                if let Some(tf_fn) = set_transform {
+                    if need_synthetic_oblique {
+                        let oblique: FtMatrix = FtMatrix {
+                            xx: FT_FIXED_ONE,
+                            xy: FT_OBLIQUE_SHEAR_XY,
+                            yx: 0,
+                            yy: FT_FIXED_ONE,
+                        };
+                        tf_fn(face, &oblique, null());
+                    } else {
+                        tf_fn(face, null(), null());
+                    }
+                }
+                let target_h_px: i32 = size_px.round().max(4.0) as i32;
                 let mut bitmaps: Vec<ShapedClusterBitmap> = Vec::with_capacity(shaped.len());
                 let mut pen_x: i32 = 0;
+                let light_render_flags: i32 = FT_LOAD_RENDER | FT_LOAD_TARGET_LIGHT;
+                let light_color_flags: i32 = light_render_flags | FT_LOAD_COLOR;
                 for &(gid, x_adv, x_off, y_off) in shaped.iter() {
-                    if load_glyph(face, gid, FT_LOAD_RENDER | FT_LOAD_COLOR) != 0
+                    if load_glyph(face, gid, light_color_flags) != 0
+                        && load_glyph(face, gid, light_render_flags) != 0
                         && load_glyph(face, gid, FT_LOAD_RENDER) != 0
                     {
                         return None;
@@ -6410,9 +6789,9 @@ pub(crate) fn rasterize_freetype_cluster(
                         &[]
                     };
                     let is_bgra: bool = gs.bitmap.pixel_mode == FT_PIXEL_MODE_BGRA;
-                    if is_bgra && bw > 0 && bh > 0 && (bh as f32) > size_px * 1.35 {
+                    if is_bgra && bw > 0 && bh > 0 && bh != target_h_px {
                         let mut scaled: Vec<u8> = Vec::new();
-                        let (ow, oh, adv, adv_q4, bx): (u32, u32, u32, u32, i16) =
+                        let (ow, oh, adv, adv_q4, bx, by): (u32, u32, u32, u32, i16, u16) =
                             decode_and_scale_freetype_color_strike(
                                 src,
                                 (bw as u32, bh as u32, pitch),
@@ -6422,7 +6801,7 @@ pub(crate) fn rasterize_freetype_cluster(
                         if shaped.len() == 1 {
                             return Some(
                                 RasterizedGlyph::new(ow, oh, adv, scaled)
-                                    .with_advance_q4_and_bearing(adv_q4, bx),
+                                    .with_metrics(adv_q4, bx, by),
                             );
                         }
                         let gx: i32 = (pen_x.saturating_add(x_off) + 32) >> 6;
@@ -6457,7 +6836,7 @@ pub(crate) fn rasterize_freetype_cluster(
         .flatten()
 }
 
-/// Shapes a directional text run on desktop Linux via HarfBuzz `hb_shape`, returning logical per-grapheme advances.
+/// Shapes a directional text run on Linux and OpenHarmony via HarfBuzz `hb_shape`, returning logical per-grapheme advances.
 ///
 /// # Arguments
 ///
@@ -6468,7 +6847,7 @@ pub(crate) fn rasterize_freetype_cluster(
 /// # Returns
 ///
 /// - `Option<Vec<f32>>` - Logical advances aligned 1:1 with `next_grapheme_boundary`, or `None` when HarfBuzz or single-face coverage is unavailable.
-#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+#[cfg(target_os = "linux")]
 pub(crate) fn shape_freetype_harfbuzz_run(
     text: &str,
     style: TextStyle,
@@ -6486,7 +6865,7 @@ pub(crate) fn shape_freetype_harfbuzz_run(
     let inv_scale: f32 = 1.0 / scale;
     let raw_ls: f32 = style.get_letter_spacing();
     let letter_spacing: f32 = if raw_ls.is_finite() { raw_ls } else { 0.0 };
-    let phys_size: f32 = (raw_fs * scale).clamp(GLYPH_MIN_PHYSICAL_PX, GLYPH_DIRECT_RASTER_MAX_PX);
+    let phys_size: f32 = quantize_physical_font_size(raw_fs * scale);
     let size_tenths: u32 = (phys_size * 10.0).round() as u32;
     let mut byte_starts: Vec<usize> = Vec::new();
     let mut is_zw: Vec<bool> = Vec::new();
@@ -6505,11 +6884,11 @@ pub(crate) fn shape_freetype_harfbuzz_run(
         .chars()
         .find(|&ch: &char| !is_zero_width_or_combining(ch) || is_emoji_modifier(ch))
         .or_else(|| text.chars().next())?;
-    let fc_style: (bool, bool, bool) = (
-        style.get_weight().is_bold(),
-        style.get_italic(),
-        style.get_family() == FontFamily::Monospace,
-    );
+    let is_bold: bool = style.get_weight().is_bold();
+    let is_italic: bool = style.get_italic();
+    let is_mono: bool = style.get_family() == FontFamily::Monospace;
+    #[cfg(not(target_env = "ohos"))]
+    let fc_style: (bool, bool, bool) = (is_bold, is_italic, is_mono);
     FREETYPE_RUNTIME_CACHE
         .try_with(|cell: &RefCell<Option<Option<FreeTypeRuntime>>>| {
             let mut guard: RefMut<'_, Option<Option<FreeTypeRuntime>>> =
@@ -6518,27 +6897,122 @@ pub(crate) fn shape_freetype_harfbuzz_run(
                 *guard = Some(init_freetype_runtime());
             }
             let rt: &mut FreeTypeRuntime = guard.as_mut()?.as_mut()?;
+            let lib: *mut c_void = rt.library;
+            let new_face: FtNewFaceFn = rt.new_face;
             let get_char_index: FtGetCharIndexFn = rt.get_char_index;
             let set_pixel_sizes: FtSetPixelSizesFn = rt.set_pixel_sizes;
             let set_char_size: Option<FtSetCharSizeFn> = rt.set_char_size;
             let select_size: Option<FtSelectSizeFn> = rt.select_size;
             let cp: usize = base_ch as usize;
             let mut active_slot: u8 = u8::MAX;
+            #[cfg(not(target_env = "ohos"))]
             let mut fb_idx_opt: Option<usize> = None;
             // SAFETY: Face handles and HarfBuzz pointers belong to this thread's initialized `FreeTypeRuntime`.
             unsafe {
-                let reg: *mut FtFaceRec = freetype_ensure_regular_face(rt);
-                if !reg.is_null() && get_char_index(reg, cp) != 0 {
-                    active_slot = 0;
-                } else if let Some(fb) = linux_resolve_fontconfig_slot(rt, base_ch, fc_style, false)
-                    && get_char_index(rt.linux_fallbacks[fb].slot.face, cp) != 0
+                let mut primary_slot: u8 = 0;
+                if is_mono {
+                    if is_bold
+                        && !freetype_resolve_lazy_face(
+                            lib,
+                            new_face,
+                            &mut rt.mono_bold,
+                            &LINUX_MONO_BOLD_FONT_CANDIDATES,
+                            false,
+                        )
+                        .is_null()
+                    {
+                        primary_slot = 3;
+                    } else if !freetype_resolve_lazy_face(
+                        lib,
+                        new_face,
+                        &mut rt.mono,
+                        &LINUX_MONO_FONT_CANDIDATES,
+                        false,
+                    )
+                    .is_null()
+                    {
+                        primary_slot = 2;
+                    }
+                } else if is_bold && is_italic {
+                    if !freetype_resolve_lazy_face(
+                        lib,
+                        new_face,
+                        &mut rt.bold_italic,
+                        &LINUX_BOLD_ITALIC_FONT_CANDIDATES,
+                        false,
+                    )
+                    .is_null()
+                    {
+                        primary_slot = 9;
+                    } else if !freetype_resolve_lazy_face(
+                        lib,
+                        new_face,
+                        &mut rt.bold,
+                        &LINUX_BOLD_FONT_CANDIDATES,
+                        false,
+                    )
+                    .is_null()
+                    {
+                        primary_slot = 1;
+                    }
+                } else if is_italic {
+                    if !freetype_resolve_lazy_face(
+                        lib,
+                        new_face,
+                        &mut rt.italic,
+                        &LINUX_ITALIC_FONT_CANDIDATES,
+                        false,
+                    )
+                    .is_null()
+                    {
+                        primary_slot = 8;
+                    }
+                } else if is_bold
+                    && !freetype_resolve_lazy_face(
+                        lib,
+                        new_face,
+                        &mut rt.bold,
+                        &LINUX_BOLD_FONT_CANDIDATES,
+                        false,
+                    )
+                    .is_null()
                 {
-                    active_slot = 7;
-                    fb_idx_opt = Some(fb);
+                    primary_slot = 1;
+                }
+                let primary_face: *mut FtFaceRec = match primary_slot {
+                    1 => rt.bold.face,
+                    2 => rt.mono.face,
+                    3 => rt.mono_bold.face,
+                    8 => rt.italic.face,
+                    9 => rt.bold_italic.face,
+                    _ => freetype_ensure_regular_face(rt),
+                };
+                if !primary_face.is_null() && get_char_index(primary_face, cp) != 0 {
+                    active_slot = primary_slot;
+                } else {
+                    let reg: *mut FtFaceRec = freetype_ensure_regular_face(rt);
+                    if !reg.is_null() && get_char_index(reg, cp) != 0 {
+                        active_slot = 0;
+                    }
+                    #[cfg(not(target_env = "ohos"))]
+                    if active_slot == u8::MAX
+                        && let Some(fb) =
+                            linux_resolve_fontconfig_slot(rt, base_ch, fc_style, false)
+                        && get_char_index(rt.linux_fallbacks[fb].slot.face, cp) != 0
+                    {
+                        active_slot = 7;
+                        fb_idx_opt = Some(fb);
+                    }
                 }
                 let slot_ref: &mut FtLazyFace = match active_slot {
                     0 => &mut rt.regular,
+                    1 => &mut rt.bold,
+                    2 => &mut rt.mono,
+                    3 => &mut rt.mono_bold,
+                    #[cfg(not(target_env = "ohos"))]
                     7 => &mut rt.linux_fallbacks[fb_idx_opt?].slot,
+                    8 => &mut rt.italic,
+                    9 => &mut rt.bold_italic,
                     _ => return None,
                 };
                 if !freetype_ensure_pixel_size(
@@ -6645,8 +7119,8 @@ pub(crate) fn shape_native_run_advances(
     shape_win32_dwrite_run(text, style, rtl)
 }
 
-#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
-/// Dispatches whole-run OS native shaping to desktop Linux HarfBuzz `hb_shape`.
+#[cfg(target_os = "linux")]
+/// Dispatches whole-run OS native shaping to Linux and OpenHarmony HarfBuzz `hb_shape`.
 ///
 /// # Arguments
 ///
@@ -6666,8 +7140,8 @@ pub(crate) fn shape_native_run_advances(
     shape_freetype_harfbuzz_run(text, style, rtl)
 }
 
-#[cfg(any(target_os = "android", target_env = "ohos", target_arch = "wasm32"))]
-/// Returns `None` on mobile/Web targets so whole-run shaping falls back cleanly to per-cluster metrics.
+#[cfg(any(target_os = "android", target_arch = "wasm32"))]
+/// Returns `None` on Android and Web targets so whole-run shaping falls back cleanly to per-cluster metrics.
 ///
 /// # Arguments
 ///
@@ -6707,11 +7181,17 @@ fn rasterize_freetype_glyph(key: GlyphKey) -> Option<RasterizedGlyph> {
             }
             let runtime_ref: &mut FreeTypeRuntime = guard.as_mut()?.as_mut()?;
             let mut coverage: Vec<u8> = Vec::new();
-            let (out_w, out_h, advance, advance_q4, bearing_x): (u32, u32, u32, u32, i16) =
-                rasterize_freetype_entry_metrics_into(runtime_ref, key, &mut coverage)?;
+            let (out_w, out_h, advance, advance_q4, bearing_x, baseline_y): (
+                u32,
+                u32,
+                u32,
+                u32,
+                i16,
+                u16,
+            ) = rasterize_freetype_entry_metrics_into(runtime_ref, key, &mut coverage)?;
             Some(
                 RasterizedGlyph::new(out_w, out_h, advance, coverage)
-                    .with_advance_q4_and_bearing(advance_q4, bearing_x),
+                    .with_metrics(advance_q4, bearing_x, baseline_y),
             )
         })
         .ok()
@@ -6743,12 +7223,12 @@ fn rasterize_freetype_batch(keys: &[GlyphKey]) -> Vec<Option<RasterizedGlyph>> {
             let mut results: Vec<Option<RasterizedGlyph>> = Vec::with_capacity(keys.len());
             for &key in keys.iter() {
                 let mut coverage: Vec<u8> = Vec::new();
-                if let Some((out_w, out_h, advance, advance_q4, bearing_x)) =
+                if let Some((out_w, out_h, advance, advance_q4, bearing_x, baseline_y)) =
                     rasterize_freetype_entry_metrics_into(runtime_ref, key, &mut coverage)
                 {
                     results.push(Some(
                         RasterizedGlyph::new(out_w, out_h, advance, coverage)
-                            .with_advance_q4_and_bearing(advance_q4, bearing_x),
+                            .with_metrics(advance_q4, bearing_x, baseline_y),
                     ));
                 } else {
                     results.push(None);
@@ -6898,7 +7378,105 @@ fn apply_web_css_font(
     *last_sig = style_sig;
 }
 
-/// Measures a single glyph cell `(width, height, advance)` using pre-cached CSS font strings on `ctx2d`.
+/// Measures exact Canvas 2D text bounding box, subpixel advance, left overhang bearing, and baseline offset for `text`.
+///
+/// # Arguments
+///
+/// - `&CanvasRenderingContext2d` - Active 2D canvas context with CSS font already applied.
+/// - `&str` - UTF-8 glyph or grapheme cluster slice to measure.
+/// - `f32` - Effective quantized physical font size in pixels.
+///
+/// # Returns
+///
+/// - `(u32, u32, u32, u32, i16, u16)` - Tuple `(cell_width, cell_height, advance, advance_q4, bearing_x, baseline_y)`.
+#[cfg(target_arch = "wasm32")]
+fn measure_web_text_box(
+    ctx2d: &CanvasRenderingContext2d,
+    text: &str,
+    size_px: f32,
+) -> (u32, u32, u32, u32, i16, u16) {
+    let fallback_w: f64 = (size_px * 0.62) as f64;
+    let fallback_asc: f64 = (size_px as f64) * (CANONICAL_ASCENT_RATIO as f64);
+    let fallback_desc: f64 = (size_px as f64) * 0.24;
+    let (raw_w, left_ext, right_ext, eff_asc, eff_desc): (f64, f64, f64, f64, f64) =
+        match ctx2d.measure_text(text) {
+            Ok(tm) => {
+                let raw_width: f64 = tm.width();
+                let width_val: f64 = if raw_width.is_finite() && raw_width >= 0.0 {
+                    raw_width
+                } else {
+                    fallback_w
+                };
+                let left: f64 = tm.actual_bounding_box_left();
+                let right: f64 = tm.actual_bounding_box_right();
+                let f_asc: f64 = tm.font_bounding_box_ascent();
+                let f_desc: f64 = tm.font_bounding_box_descent();
+                let a_asc: f64 = tm.actual_bounding_box_ascent();
+                let a_desc: f64 = tm.actual_bounding_box_descent();
+                let safe_left: f64 = if left.is_finite() { left.max(0.0) } else { 0.0 };
+                let safe_right: f64 = if right.is_finite() {
+                    right.max(0.0)
+                } else {
+                    width_val
+                };
+                let asc_f: f64 = if f_asc.is_finite() && f_asc > 0.0 {
+                    f_asc
+                } else {
+                    0.0
+                };
+                let asc_a: f64 = if a_asc.is_finite() && a_asc > 0.0 {
+                    a_asc
+                } else {
+                    0.0
+                };
+                let desc_f: f64 = if f_desc.is_finite() && f_desc >= 0.0 {
+                    f_desc
+                } else {
+                    0.0
+                };
+                let desc_a: f64 = if a_desc.is_finite() && a_desc >= 0.0 {
+                    a_desc
+                } else {
+                    0.0
+                };
+                (
+                    width_val,
+                    safe_left,
+                    safe_right,
+                    asc_f.max(asc_a).max(fallback_asc),
+                    desc_f.max(desc_a).max(fallback_desc),
+                )
+            }
+            Err(_) => (fallback_w, 0.0, fallback_w, fallback_asc, fallback_desc),
+        };
+    let advance: u32 = raw_w.round().max(1.0) as u32;
+    let advance_q4: u32 = (raw_w.max(0.0) * (GLYPH_ADVANCE_Q4_SCALE as f64))
+        .round()
+        .max(1.0) as u32;
+    let bearing_x: i16 = if left_ext > 0.0 {
+        -(left_ext.ceil() as i32).clamp(0, i16::MAX as i32) as i16
+    } else {
+        0
+    };
+    let draw_x_rel: f64 = 1.0 - (bearing_x as f64);
+    let width_val: u32 = (draw_x_rel + raw_w.ceil() + 2.0)
+        .max(draw_x_rel + right_ext.ceil() + 1.0)
+        .clamp(4.0, 1024.0) as u32;
+    let asc_px: u32 = eff_asc.ceil().max(1.0) as u32;
+    let desc_px: u32 = eff_desc.ceil().max(1.0) as u32;
+    let height_val: u32 = asc_px
+        .saturating_add(desc_px)
+        .saturating_add(2)
+        .clamp(8, 1024);
+    let baseline_y: u16 = asc_px
+        .saturating_add(1)
+        .clamp(1, height_val.min(u16::MAX as u32)) as u16;
+    (
+        width_val, height_val, advance, advance_q4, bearing_x, baseline_y,
+    )
+}
+
+/// Measures a single glyph cell `(width, height, advance, advance_q4, bearing_x, baseline_y)` using pre-cached CSS font strings on `ctx2d`.
 ///
 /// # Arguments
 ///
@@ -6909,33 +7487,22 @@ fn apply_web_css_font(
 ///
 /// # Returns
 ///
-/// - `(u32, u32, u32)` - Tuple `(cell_width, cell_height, advance)`.
+/// - `(u32, u32, u32, u32, i16, u16)` - Tuple `(cell_width, cell_height, advance, advance_q4, bearing_x, baseline_y)`.
 #[cfg(target_arch = "wasm32")]
 fn measure_web_glyph_cell(
     ctx2d: &CanvasRenderingContext2d,
     last_sig: &mut u32,
     css_cache: &mut WebCssFontCache,
     key: GlyphKey,
-) -> (u32, u32, u32) {
+) -> (u32, u32, u32, u32, i16, u16) {
     let size_px: f32 = ((key.get_size_tenths() as f32) * 0.1).max(8.0);
-    let height_val: u32 = (size_px * 1.32).ceil().max(10.0) as u32;
     apply_web_css_font(ctx2d, last_sig, css_cache, key);
     let mut text_buf: [u8; 4] = [0; 4];
     let text: &str = key.get_codepoint().encode_utf8(&mut text_buf);
-    let measured_w: f64 = ctx2d
-        .measure_text(text)
-        .map(|matrix_elems: TextMetrics| matrix_elems.width())
-        .unwrap_or((size_px * 0.62) as f64);
-    let advance: u32 = if key.get_monospace() && (key.get_codepoint() as u32) <= 0x7E {
-        (size_px * MONOSPACE_ADVANCE_RATIO).round().max(2.0) as u32
-    } else {
-        measured_w.round().max(2.0) as u32
-    };
-    let width_val: u32 = (advance + 3).max(4);
-    (width_val, height_val, advance)
+    measure_web_text_box(ctx2d, text, size_px)
 }
 
-/// Rasterizes all missing glyphs in `keys` onto the GPU-resident persistent Web `<canvas>` strip with **0 `getImageData` readbacks** for direct WebGL2 `texSubImage2D` / WebGPU `copyExternalImageToTexture`.
+/// Rasterizes all missing monochrome glyphs in `keys` onto the GPU-resident persistent Web `<canvas>` strip with **0 `getImageData` readbacks** for direct WebGL2 `texSubImage2D` / WebGPU `copyExternalImageToTexture` (skipping chromatic emoji scalars so they route through the RGBA8 color path).
 ///
 /// # Arguments
 ///
@@ -6960,6 +7527,7 @@ pub(crate) fn rasterize_web_glyph_strip_surface(
             true,
         )?;
         let mut measured: Vec<(GlyphKey, u32, u32, u32)> = Vec::with_capacity(keys.len());
+        let mut extra_metrics: Vec<(u32, i16, u16)> = Vec::with_capacity(keys.len());
         {
             let WebFontScratch {
                 gpu_ctx2d,
@@ -6969,13 +7537,32 @@ pub(crate) fn rasterize_web_glyph_strip_surface(
             } = &mut *scratch;
             let ctx2d_ref: &CanvasRenderingContext2d = gpu_ctx2d.as_ref()?;
             for &key in keys.iter() {
-                let (width_val, height_val, advance): (u32, u32, u32) =
-                    measure_web_glyph_cell(ctx2d_ref, gpu_last_sig, css_cache, key);
+                if is_default_color_emoji_scalar(key.get_codepoint()) {
+                    continue;
+                }
+                let (width_val, height_val, advance, advance_q4, bearing_x, baseline_y): (
+                    u32,
+                    u32,
+                    u32,
+                    u32,
+                    i16,
+                    u16,
+                ) = measure_web_glyph_cell(ctx2d_ref, gpu_last_sig, css_cache, key);
                 measured.push((key, width_val, height_val, advance));
+                extra_metrics.push((advance_q4, bearing_x, baseline_y));
             }
         }
-        let batch: WebGlyphStripBatch =
+        if measured.is_empty() {
+            return None;
+        }
+        let mut batch: WebGlyphStripBatch =
             pack_glyph_strip_placements(&measured, WEB_GLYPH_STRIP_MAX_WIDTH, 0);
+        for (placement, &(adv_q4, bx, by)) in batch.placements.iter_mut().zip(extra_metrics.iter())
+        {
+            placement.advance_q4 = adv_q4;
+            placement.bearing_x = bx;
+            placement.baseline_y = by;
+        }
         let strip_w: u32 = batch.get_strip_width().max(1);
         let strip_h: u32 = batch.get_strip_height().max(1);
         ensure_web_surface(&mut scratch, (strip_w, strip_h), true)?;
@@ -6996,11 +7583,9 @@ pub(crate) fn rasterize_web_glyph_strip_surface(
                 continue;
             }
             apply_web_css_font(ctx2d_ref, gpu_last_sig, css_cache, key);
-            let size_px: f32 = ((key.get_size_tenths() as f32) * 0.1).max(8.0);
             let text: &str = key.get_codepoint().encode_utf8(&mut text_buf);
-            let draw_x: f64 = (placement.get_x() as f64) + 1.0;
-            let cell_h: f64 = placement.get_height() as f64;
-            let draw_y: f64 = (placement.get_y() as f64) + cell_h * 0.5 + (size_px as f64) * 0.365;
+            let draw_x: f64 = (placement.get_x() as f64) + 1.0 - (placement.get_bearing_x() as f64);
+            let draw_y: f64 = (placement.get_y() as f64) + (placement.get_baseline_y() as f64);
             let _: Result<(), JsValue> = ctx2d_ref.fill_text(text, draw_x, draw_y);
         }
         *total_gpu_strip_batches = total_gpu_strip_batches.saturating_add(1);
@@ -7067,6 +7652,7 @@ fn rasterize_web_canvas_batch(keys: &[GlyphKey]) -> Vec<Option<RasterizedGlyph>>
                 return vec![None; keys.len()];
             }
             let mut measured: Vec<(GlyphKey, u32, u32, u32)> = Vec::with_capacity(keys.len());
+            let mut extra_metrics: Vec<(u32, i16, u16)> = Vec::with_capacity(keys.len());
             let mut any_non_space: bool = false;
             {
                 let WebFontScratch {
@@ -7082,25 +7668,44 @@ fn rasterize_web_canvas_batch(keys: &[GlyphKey]) -> Vec<Option<RasterizedGlyph>>
                     if key.get_codepoint() != ' ' {
                         any_non_space = true;
                     }
-                    let (width_val, height_val, advance): (u32, u32, u32) =
-                        measure_web_glyph_cell(ctx2d_ref, readback_last_sig, css_cache, key);
+                    let (width_val, height_val, advance, advance_q4, bearing_x, baseline_y): (
+                        u32,
+                        u32,
+                        u32,
+                        u32,
+                        i16,
+                        u16,
+                    ) = measure_web_glyph_cell(ctx2d_ref, readback_last_sig, css_cache, key);
                     measured.push((key, width_val, height_val, advance));
+                    extra_metrics.push((advance_q4, bearing_x, baseline_y));
                 }
             }
             if !any_non_space {
                 let mut spaces: Vec<Option<RasterizedGlyph>> = Vec::with_capacity(measured.len());
-                for &(_, span_width, span_height, advance) in measured.iter() {
-                    spaces.push(Some(RasterizedGlyph::new(
-                        span_width,
-                        span_height,
-                        advance,
-                        vec![0; (span_width as usize) * (span_height as usize)],
-                    )));
+                for (&(_, span_width, span_height, advance), &(adv_q4, bx, by)) in
+                    measured.iter().zip(extra_metrics.iter())
+                {
+                    spaces.push(Some(
+                        RasterizedGlyph::new(
+                            span_width,
+                            span_height,
+                            advance,
+                            vec![0; (span_width as usize) * (span_height as usize)],
+                        )
+                        .with_metrics(adv_q4, bx, by),
+                    ));
                 }
                 return spaces;
             }
-            let batch: WebGlyphStripBatch =
+            let mut batch: WebGlyphStripBatch =
                 pack_glyph_strip_placements(&measured, WEB_GLYPH_STRIP_MAX_WIDTH, 1);
+            for (placement, &(adv_q4, bx, by)) in
+                batch.placements.iter_mut().zip(extra_metrics.iter())
+            {
+                placement.advance_q4 = adv_q4;
+                placement.bearing_x = bx;
+                placement.baseline_y = by;
+            }
             let strip_w: u32 = batch.get_strip_width().max(1);
             let strip_h: u32 = batch.get_strip_height().max(1);
             if ensure_web_surface(&mut scratch, (strip_w, strip_h), false).is_none() {
@@ -7124,12 +7729,10 @@ fn rasterize_web_canvas_batch(keys: &[GlyphKey]) -> Vec<Option<RasterizedGlyph>>
                     continue;
                 }
                 apply_web_css_font(ctx2d_ref, readback_last_sig, css_cache, key);
-                let size_px: f32 = ((key.get_size_tenths() as f32) * 0.1).max(8.0);
                 let text: &str = key.get_codepoint().encode_utf8(&mut text_buf);
-                let draw_x: f64 = (placement.get_x() as f64) + 1.0;
-                let cell_h: f64 = placement.get_height() as f64;
-                let draw_y: f64 =
-                    (placement.get_y() as f64) + cell_h * 0.5 + (size_px as f64) * 0.365;
+                let draw_x: f64 =
+                    (placement.get_x() as f64) + 1.0 - (placement.get_bearing_x() as f64);
+                let draw_y: f64 = (placement.get_y() as f64) + (placement.get_baseline_y() as f64);
                 let _: Result<(), JsValue> = ctx2d_ref.fill_text(text, draw_x, draw_y);
             }
             let Ok(img) = ctx2d_ref.get_image_data(0.0, 0.0, strip_w as f64, strip_h as f64) else {
@@ -7144,12 +7747,19 @@ fn rasterize_web_canvas_batch(keys: &[GlyphKey]) -> Vec<Option<RasterizedGlyph>>
                 let gw: usize = placement.get_width() as usize;
                 let gh: usize = placement.get_height() as usize;
                 if placement.get_key().get_codepoint() == ' ' {
-                    results.push(Some(RasterizedGlyph::new(
-                        placement.get_width(),
-                        placement.get_height(),
-                        placement.get_advance(),
-                        vec![0; gw * gh],
-                    )));
+                    results.push(Some(
+                        RasterizedGlyph::new(
+                            placement.get_width(),
+                            placement.get_height(),
+                            placement.get_advance(),
+                            vec![0; gw * gh],
+                        )
+                        .with_metrics(
+                            placement.get_advance_q4(),
+                            placement.get_bearing_x(),
+                            placement.get_baseline_y(),
+                        ),
+                    ));
                     continue;
                 }
                 let px_x: usize = placement.get_x() as usize;
@@ -7192,12 +7802,19 @@ fn rasterize_web_canvas_batch(keys: &[GlyphKey]) -> Vec<Option<RasterizedGlyph>>
                         coverage.resize(coverage.len() + gw, 0);
                     }
                 }
-                results.push(Some(RasterizedGlyph::new(
-                    placement.get_width(),
-                    placement.get_height(),
-                    placement.get_advance(),
-                    coverage,
-                )));
+                results.push(Some(
+                    RasterizedGlyph::new(
+                        placement.get_width(),
+                        placement.get_height(),
+                        placement.get_advance(),
+                        coverage,
+                    )
+                    .with_metrics(
+                        placement.get_advance_q4(),
+                        placement.get_bearing_x(),
+                        placement.get_baseline_y(),
+                    ),
+                ));
             }
             results
         })
@@ -7228,7 +7845,14 @@ fn rasterize_web_canvas_cluster(
             let mut scratch: RefMut<'_, WebFontScratch> = cell.try_borrow_mut().ok()?;
             let init_dim: u32 = ((size_px * 2.0).ceil() as u32).max(WEB_FONT_SCRATCH_INIT_DIM);
             ensure_web_surface(&mut scratch, (init_dim, init_dim), false)?;
-            let (out_w, out_h, advance): (u32, u32, u32) = {
+            let (out_w, out_h, advance, advance_q4, bearing_x, baseline_y): (
+                u32,
+                u32,
+                u32,
+                u32,
+                i16,
+                u16,
+            ) = {
                 let WebFontScratch {
                     readback_ctx2d,
                     readback_last_sig,
@@ -7237,14 +7861,7 @@ fn rasterize_web_canvas_cluster(
                 } = &mut *scratch;
                 let ctx2d_ref: &CanvasRenderingContext2d = readback_ctx2d.as_ref()?;
                 apply_web_css_font(ctx2d_ref, readback_last_sig, css_cache, style_key);
-                let measured_w: f64 = ctx2d_ref
-                    .measure_text(cluster)
-                    .map(|metrics: TextMetrics| metrics.width())
-                    .unwrap_or((size_px * WIDE_EMOJI_ADVANCE_RATIO) as f64);
-                let adv: u32 = measured_w.round().max(4.0) as u32;
-                let height_val: u32 = (size_px * 1.25).ceil().max(10.0) as u32;
-                let width_val: u32 = (measured_w.ceil() as u32 + 4).max(height_val);
-                (width_val, height_val, adv)
+                measure_web_text_box(ctx2d_ref, cluster, size_px)
             };
             ensure_web_surface(&mut scratch, (out_w, out_h), false)?;
             let WebFontScratch {
@@ -7257,8 +7874,9 @@ fn rasterize_web_canvas_cluster(
             let ctx2d_ref: &CanvasRenderingContext2d = readback_ctx2d.as_ref()?;
             ctx2d_ref.clear_rect(0.0, 0.0, out_w as f64, out_h as f64);
             apply_web_css_font(ctx2d_ref, readback_last_sig, css_cache, style_key);
-            let draw_y: f64 = (out_h as f64) * 0.5 + (size_px as f64) * 0.365;
-            let _: Result<(), JsValue> = ctx2d_ref.fill_text(cluster, 1.0, draw_y);
+            let draw_x: f64 = 1.0 - (bearing_x as f64);
+            let draw_y: f64 = baseline_y as f64;
+            let _: Result<(), JsValue> = ctx2d_ref.fill_text(cluster, draw_x, draw_y);
             let img: ImageData = ctx2d_ref
                 .get_image_data(0.0, 0.0, out_w as f64, out_h as f64)
                 .ok()?;
@@ -7272,13 +7890,19 @@ fn rasterize_web_canvas_cluster(
                 }
             }
             if is_color {
-                return Some(RasterizedGlyph::new(out_w, out_h, advance, rgba.0));
+                return Some(
+                    RasterizedGlyph::new(out_w, out_h, advance, rgba.0)
+                        .with_metrics(advance_q4, bearing_x, baseline_y),
+                );
             }
             let mut alpha: Vec<u8> = Vec::with_capacity((out_w as usize) * (out_h as usize));
             for px in rgba.0.as_chunks::<4>().0.iter() {
                 alpha.push(px[3]);
             }
-            Some(RasterizedGlyph::new(out_w, out_h, advance, alpha))
+            Some(
+                RasterizedGlyph::new(out_w, out_h, advance, alpha)
+                    .with_metrics(advance_q4, bearing_x, baseline_y),
+            )
         })
         .ok()
         .flatten()
@@ -7768,13 +8392,18 @@ pub(crate) fn measure_effective_grapheme_advance(cluster: &str, style: TextStyle
         style.get_italic(),
     );
     let face_key: u64 = ((style_sig as u64) << 32) | (scale.to_bits() as u64);
+    let cluster_hash: u64 =
+        GlyphAtlas::hash_cluster_str(cluster) ^ face_key.wrapping_mul(0x9E37_79B1_85EB_CA87);
+    let bucket: usize =
+        ((cluster_hash ^ (cluster_hash >> 32)) as usize) & NATIVE_CLUSTER_CACHE_MASK;
     let cached_no_sp: Option<f32> = NATIVE_ADVANCE_CACHE
         .try_with(|cell: &RefCell<NativeAdvanceCache>| {
             let mut cache: RefMut<'_, NativeAdvanceCache> = cell.try_borrow_mut().ok()?;
-            for entry in cache.clusters.iter() {
-                if entry.face_key == face_key && entry.cluster == cluster {
-                    return Some(entry.logical_adv);
-                }
+            if let Some(Some(entry)) = cache.clusters.get(bucket)
+                && entry.face_key == face_key
+                && entry.cluster == cluster
+            {
+                return Some(entry.logical_adv);
             }
             let inv_scale: f32 = 1.0 / scale;
             let logical_adv: f32 = measure_native_cluster_advance_px(cluster, phys_size, style)
@@ -7787,20 +8416,15 @@ pub(crate) fn measure_effective_grapheme_advance(cluster: &str, style: TextStyle
                     |phys_adv: f32| phys_adv * inv_scale,
                 );
             if cache.clusters.len() < NATIVE_CLUSTER_CACHE_CAP {
-                cache.clusters.push(NativeClusterAdvanceEntry {
-                    face_key,
-                    cluster: cluster.to_string(),
-                    logical_adv,
-                });
-            } else {
-                let idx: usize = cache.cluster_cursor % NATIVE_CLUSTER_CACHE_CAP;
-                cache.cluster_cursor = (idx + 1) % NATIVE_CLUSTER_CACHE_CAP;
-                cache.clusters[idx] = NativeClusterAdvanceEntry {
-                    face_key,
-                    cluster: cluster.to_string(),
-                    logical_adv,
-                };
+                cache
+                    .clusters
+                    .resize_with(NATIVE_CLUSTER_CACHE_CAP, || None);
             }
+            cache.clusters[bucket] = Some(NativeClusterAdvanceEntry {
+                face_key,
+                cluster: cluster.to_string(),
+                logical_adv,
+            });
             Some(logical_adv)
         })
         .ok()

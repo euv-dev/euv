@@ -1034,3 +1034,46 @@ pub struct ShaderPrecompileReport {
     /// Detailed per-shader cache entries ordered by `ShaderProgramId`.
     pub(crate) entries: Vec<ShaderProgramCacheEntry>,
 }
+
+/// Persistent reusable scratch buffers and resident R8 glyph / cached image atlas eliminating per-frame heap churn in `compile_display_list_direct_gpu_batch`.
+#[derive(Debug, Default)]
+pub(crate) struct DirectGpuCompilerScratch {
+    /// Reusable physical clip, safe-inner, and rounded-clip bit stack.
+    pub(crate) clip_stack: Vec<(Rect, Rect, u16)>,
+    /// Reusable emitted monochrome glyph primitive indices paired with `GlyphKey`.
+    pub(crate) glyph_fixups: Vec<(usize, GlyphKey)>,
+    /// Reusable emitted image primitive indices paired with frame image-slice slots.
+    pub(crate) image_fixups: Vec<(usize, usize)>,
+    /// Reusable contiguous RGBA8 byte pool storing expanded cluster and color-emoji bitmaps.
+    pub(crate) cluster_rgba_pool: Vec<u8>,
+    /// Metadata `(width, height, byte_start, byte_end)` indexing `cluster_rgba_pool`.
+    pub(crate) cluster_metas: Vec<(u32, u32, usize, usize)>,
+    /// Reusable emitted cluster-image primitive indices paired with `cluster_metas` indices.
+    pub(crate) cluster_image_fixups: Vec<(usize, usize)>,
+    /// Reusable per-frame deduplication map for cluster and color-emoji bitmaps.
+    pub(crate) cluster_image_map: HashMap<(u64, u64), usize>,
+    /// Reusable per-line glyph placement scratch buffer.
+    pub(crate) line_glyphs: Vec<DirectGpuLineGlyphEntry>,
+    /// Reusable BiDi/shaped visual cluster buffer.
+    pub(crate) visual_clusters: Vec<(usize, usize, usize, usize, bool, f32)>,
+    /// Resident shelf-packed R8 monochrome glyph atlas avoiding per-frame `pack_rgba_atlas` rebuilds.
+    pub(crate) r8_glyph_atlas: IncrementalGpuGlyphAtlas,
+    /// Identity address of the last `GlyphAtlas` synchronized into `r8_glyph_atlas`.
+    pub(crate) last_glyph_atlas_addr: usize,
+    /// Last observed `GlyphAtlas::get_revision()` for `last_glyph_atlas_addr`.
+    pub(crate) last_glyph_atlas_rev: u64,
+    /// Last observed `GlyphAtlas::len()` for `last_glyph_atlas_addr`.
+    pub(crate) last_glyph_atlas_len: usize,
+    /// Content fingerprint of the most recently packed RGBA8 frame image atlas.
+    pub(crate) cached_image_fingerprint: u64,
+    /// Backing width of the cached RGBA8 frame image atlas.
+    pub(crate) cached_image_width: u32,
+    /// Backing height of the cached RGBA8 frame image atlas.
+    pub(crate) cached_image_height: u32,
+    /// Revision tag of the cached RGBA8 frame image atlas.
+    pub(crate) cached_image_revision: u64,
+    /// Cached normalized UV rectangles matching `cached_image_pixels`.
+    pub(crate) cached_image_uvs: Vec<[u16; 4]>,
+    /// Cached packed RGBA8 frame image atlas bytes avoiding redundant CPU resampling.
+    pub(crate) cached_image_pixels: Vec<u8>,
+}

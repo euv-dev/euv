@@ -155,8 +155,8 @@ use {
     wasm_bindgen::{Clamped, JsCast, JsValue, closure::Closure},
     web_sys::{
         self, CanvasRenderingContext2d, Document, DomRect, Element, HtmlCanvasElement, HtmlElement,
-        ImageData, MediaQueryList, Navigator, Performance, Response, TextMetrics,
-        WebGl2RenderingContext, WebGlBuffer, WebGlFramebuffer, WebGlProgram, WebGlRenderbuffer,
-        WebGlShader, WebGlTexture, WebGlUniformLocation, WebGlVertexArrayObject, Window, window,
+        ImageData, MediaQueryList, Navigator, Performance, Response, WebGl2RenderingContext,
+        WebGlBuffer, WebGlFramebuffer, WebGlProgram, WebGlRenderbuffer, WebGlShader, WebGlTexture,
+        WebGlUniformLocation, WebGlVertexArrayObject, Window, window,
     },
 };

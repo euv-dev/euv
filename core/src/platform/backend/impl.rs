@@ -224,7 +224,7 @@ impl GpuFrameSubmission {
 
 /// Zero-allocation frame payload reset helpers for `GpuPbrScenePass`.
 impl GpuPbrScenePass {
-    /// Clears per-frame instance, batch, material, skinning, morph, local light, and mip-upload buffers while retaining heap capacity.
+    /// Clears per-frame instance, batch, material, skinning, morph, local light, and mip-upload buffers while retaining heap capacity and invalidating revision-cached table stamps.
     pub fn clear_frame_payloads(&mut self) {
         self.get_mut_materials().clear();
         self.get_mut_instances().clear();
@@ -232,6 +232,21 @@ impl GpuPbrScenePass {
         self.get_mut_bone_matrices().clear();
         self.get_mut_morph_weights().clear();
         self.get_mut_local_lights().clear();
+        self.get_mut_texture_uploads().clear();
+        self.set_stats(GpuPbrCullStats::default());
+        self.set_tables_revision_valid(false);
+    }
+
+    /// Clears only transient per-frame draw payloads while preserving revision-cached `materials` and `local_lights` tables across frames.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable PBR scene pass reference.
+    pub(crate) fn clear_transient_draw_payloads(&mut self) {
+        self.get_mut_instances().clear();
+        self.get_mut_draw_batches().clear();
+        self.get_mut_bone_matrices().clear();
+        self.get_mut_morph_weights().clear();
         self.get_mut_texture_uploads().clear();
         self.set_stats(GpuPbrCullStats::default());
     }

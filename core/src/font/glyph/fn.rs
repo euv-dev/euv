@@ -1,5 +1,52 @@
 use super::*;
 
+/// Computes the canonical physical-pixel distance from a line box's top edge to its shared typographic baseline using unified `0.80` ascent / `0.20` descent em-box centering.
+///
+/// # Arguments
+///
+/// - `f32` - Physical line box height in pixels.
+/// - `f32` - Physical font size in pixels.
+///
+/// # Returns
+///
+/// - `f32` - Rounded physical-pixel offset from line top to the canonical typographic baseline.
+#[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+#[must_use]
+pub(crate) fn canonical_line_baseline_offset(line_h_phys: f32, font_size_phys: f32) -> f32 {
+    let safe_line: f32 = if line_h_phys.is_finite() && line_h_phys > 0.0 {
+        line_h_phys
+    } else {
+        0.0
+    };
+    let safe_size: f32 = if font_size_phys.is_finite() && font_size_phys > 0.0 {
+        font_size_phys
+    } else {
+        0.0
+    };
+    ((safe_line + safe_size * CANONICAL_BASELINE_SHIFT_RATIO) * 0.5).round()
+}
+
+/// Quantizes a raw physical font size to the exact `0.1 px` (`size_tenths`) grid shared by `GlyphKey`, cluster rasterizers, and native line shapers.
+///
+/// # Arguments
+///
+/// - `f32` - Raw physical font size in pixels.
+///
+/// # Returns
+///
+/// - `f32` - Quantized physical font size in pixels (`size_tenths * 0.1`).
+#[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+#[must_use]
+pub(crate) fn quantize_physical_font_size(physical_size: f32) -> f32 {
+    let safe_px: f32 = if physical_size.is_finite() {
+        physical_size
+    } else {
+        GLYPH_MIN_PHYSICAL_PX
+    };
+    let clamped: f32 = safe_px.clamp(GLYPH_MIN_PHYSICAL_PX, GLYPH_DIRECT_RASTER_MAX_PX);
+    (((clamped * 10.0 + 0.5) as u16) as f32) * 0.1
+}
+
 /// Builds the 128-entry compile-time proportional advance ratio lookup table for ASCII bytes `0..128`.
 ///
 /// # Returns
@@ -787,14 +834,19 @@ pub(crate) fn build_glyph_sdf_field(
             (outside_dist[idx] - inside_dist[idx] + subpixel_bias).clamp(-safe_spread, safe_spread);
         distances.push(signed);
     }
-    SdfGlyphField::new(
+    let mut field: SdfGlyphField = SdfGlyphField::new(
         src_w as u32,
         src_h as u32,
         safe_canonical,
         safe_spread,
         advance_ratio,
         distances,
-    )
+    );
+    let src_base: u16 = source.get_baseline_y();
+    if src_base > 0 && src_h > 0 {
+        field.baseline_ratio = (src_base as f32) / (src_h as f32);
+    }
+    field
 }
 
 /// Evaluates a `SdfGlyphField` analytically at arbitrary target physical size with smooth 1px sub-pixel anti-aliasing.
@@ -881,7 +933,16 @@ pub(crate) fn evaluate_glyph_sdf(field: &SdfGlyphField, target_size_px: f32) -> 
             *dst_px = (smooth_cov * 255.0 + 0.5) as u8;
         }
     }
-    RasterizedGlyph::new(out_w, out_h, advance, coverage)
+    let raw_ratio: f32 = field.get_baseline_ratio();
+    let eff_ratio: f32 = if raw_ratio.is_finite() && raw_ratio > 0.0 {
+        raw_ratio
+    } else {
+        CANONICAL_ASCENT_RATIO
+    };
+    let baseline_y: u16 = ((out_h as f32) * eff_ratio)
+        .round()
+        .clamp(1.0, (out_h as f32).min(u16::MAX as f32)) as u16;
+    RasterizedGlyph::new(out_w, out_h, advance, coverage).with_baseline_y(baseline_y)
 }
 
 /// Rasterizes a glyph into a smooth alpha-coverage bitmap at the requested key size, using exact analytic SDF reconstruction above `512px`.
@@ -928,6 +989,9 @@ pub(crate) fn rasterize_glyph(key: GlyphKey) -> RasterizedGlyph {
         });
     let target_adv: f32 = measure_char_advance(key.get_codepoint(), prop_style);
     let out_h: u32 = (size_px * 0.86).round().max(7.0) as u32;
+    let baseline_y: u16 = ((out_h as f32) * DETERMINISTIC_BASELINE_RATIO)
+        .round()
+        .clamp(1.0, (out_h as f32).min(u16::MAX as f32)) as u16;
     let advance: u32 = target_adv.round().max(3.0) as u32;
     let out_w: u32 = (target_adv * 0.86).round().max(3.0).min(advance as f32) as u32;
     let rows: [u8; BITMAP_GLYPH_HEIGHT] = glyph_bitmap_rows(key.get_codepoint());
@@ -936,7 +1000,8 @@ pub(crate) fn rasterize_glyph(key: GlyphKey) -> RasterizedGlyph {
     let mut coverage: Vec<u8> = vec![0; total_pixels];
     if rows == [0; BITMAP_GLYPH_HEIGHT] {
         return RasterizedGlyph::new(out_w, out_h, advance, coverage)
-            .with_subpixel_metrics(target_adv, 0);
+            .with_subpixel_metrics(target_adv, 0)
+            .with_baseline_y(baseline_y);
     }
     let bold: bool = key.get_bold();
     let italic: bool = key.get_italic();
@@ -985,7 +1050,8 @@ pub(crate) fn rasterize_glyph(key: GlyphKey) -> RasterizedGlyph {
             }
         }
         return RasterizedGlyph::new(out_w, out_h, advance, coverage)
-            .with_subpixel_metrics(target_adv, 0);
+            .with_subpixel_metrics(target_adv, 0)
+            .with_baseline_y(baseline_y);
     }
     let inv_dst_h_italic: f32 = 1.0 / dst_h.max(1.0);
     for py in 0..out_h {
@@ -1019,5 +1085,7 @@ pub(crate) fn rasterize_glyph(key: GlyphKey) -> RasterizedGlyph {
             }
         }
     }
-    RasterizedGlyph::new(out_w, out_h, advance, coverage).with_subpixel_metrics(target_adv, 0)
+    RasterizedGlyph::new(out_w, out_h, advance, coverage)
+        .with_subpixel_metrics(target_adv, 0)
+        .with_baseline_y(baseline_y)
 }

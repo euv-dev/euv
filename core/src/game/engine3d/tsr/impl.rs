@@ -48,10 +48,10 @@ impl TsrUpscaler {
         let dy: f32 = dir.get_y();
         let dz: f32 = dir.get_z();
         [
-            dx.mul_add(elems[0], dy.mul_add(elems[4], dz * elems[8])),
-            dx.mul_add(elems[1], dy.mul_add(elems[5], dz * elems[9])),
-            dx.mul_add(elems[2], dy.mul_add(elems[6], dz * elems[10])),
-            dx.mul_add(elems[3], dy.mul_add(elems[7], dz * elems[11])),
+            dx * elems[0] + (dy * elems[4] + (dz * elems[8])),
+            dx * elems[1] + (dy * elems[5] + (dz * elems[9])),
+            dx * elems[2] + (dy * elems[6] + (dz * elems[10])),
+            dx * elems[3] + (dy * elems[7] + (dz * elems[11])),
         ]
     }
 
@@ -73,8 +73,8 @@ impl TsrUpscaler {
         let cy: f32 = clip[1];
         let cw: f32 = clip[3];
         [
-            cx.mul_add(half_dw, cw * (half_dw - 0.5)),
-            (-cy).mul_add(half_dh, cw * (half_dh - 0.5)),
+            cx * half_dw + (cw * (half_dw - 0.5)),
+            (-cy) * half_dh + (cw * (half_dh - 0.5)),
             cw,
         ]
     }
@@ -727,13 +727,13 @@ impl TsrUpscaler {
                                 let min_b: u32 = b0.min(b1).min(b2).min(b3).min(b4);
                                 let max_b: u32 = b0.max(b1).max(b2).max(b3).max(b4);
                                 if has_hist {
-                                    let cw: f32 = cam_sc[2].mul_add(dilated_inv_w, ray_cw);
+                                    let cw: f32 = cam_sc[2] * dilated_inv_w + ray_cw;
                                     if cw > 0.15 * dilated_inv_w {
                                         let inv_cw: f32 = 1.0 / cw;
                                         let prev_ox: f32 =
-                                            cam_sc[0].mul_add(dilated_inv_w, ray_sx) * inv_cw;
+                                            (cam_sc[0] * dilated_inv_w + ray_sx) * inv_cw;
                                         let prev_oy: f32 =
-                                            cam_sc[1].mul_add(dilated_inv_w, ray_sy) * inv_cw;
+                                            (cam_sc[1] * dilated_inv_w + ray_sy) * inv_cw;
                                         if (-0.5..=max_ox).contains(&prev_ox)
                                             && (-0.5..=max_oy).contains(&prev_oy)
                                         {
@@ -762,9 +762,8 @@ impl TsrUpscaler {
                                                     .max((prev_oy - (dst_y as f32)).abs());
                                                 let motion_t: f32 =
                                                     (motion_px * 0.12).clamp(0.0, 1.0);
-                                                let hw: u32 = delta_hist_w
-                                                    .mul_add(motion_t, base_hist_w)
-                                                    as u32;
+                                                let hw: u32 =
+                                                    (delta_hist_w * motion_t + base_hist_w) as u32;
                                                 let cw_i: u32 = 256 - hw;
                                                 out_r = (out_r * cw_i + clamped_r * hw + 128) >> 8;
                                                 out_g = (out_g * cw_i + clamped_g * hw + 128) >> 8;
@@ -956,7 +955,10 @@ impl TsrUpscaler {
                                                 step_cw_v,
                                             );
                                         let cw_v: core::arch::aarch64::float32x4_t =
-                                            core::arch::aarch64::vfmaq_f32(rcw_v, cam_cw_v, dil_v);
+                                            core::arch::aarch64::vaddq_f32(
+                                                rcw_v,
+                                                core::arch::aarch64::vmulq_f32(cam_cw_v, dil_v),
+                                            );
                                         let cw_ok: core::arch::aarch64::uint32x4_t =
                                             core::arch::aarch64::vandq_u32(
                                                 geom_mask_u32,
@@ -972,15 +974,21 @@ impl TsrUpscaler {
                                                 core::arch::aarch64::vdivq_f32(ones_v, safe_cw);
                                             let pox_v: core::arch::aarch64::float32x4_t =
                                                 core::arch::aarch64::vmulq_f32(
-                                                    core::arch::aarch64::vfmaq_f32(
-                                                        rsx_v, cam_sx_v, dil_v,
+                                                    core::arch::aarch64::vaddq_f32(
+                                                        rsx_v,
+                                                        core::arch::aarch64::vmulq_f32(
+                                                            cam_sx_v, dil_v,
+                                                        ),
                                                     ),
                                                     inv_cw_v,
                                                 );
                                             let poy_v: core::arch::aarch64::float32x4_t =
                                                 core::arch::aarch64::vmulq_f32(
-                                                    core::arch::aarch64::vfmaq_f32(
-                                                        rsy_v, cam_sy_v, dil_v,
+                                                    core::arch::aarch64::vaddq_f32(
+                                                        rsy_v,
+                                                        core::arch::aarch64::vmulq_f32(
+                                                            cam_sy_v, dil_v,
+                                                        ),
                                                     ),
                                                     inv_cw_v,
                                                 );
@@ -1085,8 +1093,8 @@ impl TsrUpscaler {
                                                         .max((prev_oy - (dst_y as f32)).abs());
                                                     let motion_t: f32 =
                                                         (motion_px * 0.12).clamp(0.0, 1.0);
-                                                    let hw: u32 = delta_hist_w
-                                                        .mul_add(motion_t, base_hist_w)
+                                                    let hw: u32 = (delta_hist_w * motion_t
+                                                        + base_hist_w)
                                                         as u32;
                                                     let cw_i: u32 = 256 - hw;
                                                     out_arr[lb] = (((out_arr[lb] as u32) * cw_i
@@ -1542,8 +1550,8 @@ impl TsrUpscaler {
                                                         .max((prev_oy - (dst_y as f32)).abs());
                                                     let motion_t: f32 =
                                                         (motion_px * 0.12).clamp(0.0, 1.0);
-                                                    let hw: u32 = delta_hist_w
-                                                        .mul_add(motion_t, base_hist_w)
+                                                    let hw: u32 = (delta_hist_w * motion_t
+                                                        + base_hist_w)
                                                         as u32;
                                                     let cw_i: u32 = 256 - hw;
                                                     out_arr[lb] = (((out_arr[lb] as u32) * cw_i
@@ -1845,7 +1853,10 @@ impl TsrUpscaler {
                                             step_cw_v,
                                         );
                                     let cw_v: core::arch::aarch64::float32x4_t =
-                                        core::arch::aarch64::vfmaq_f32(rcw_v, cam_cw_v, dil_v);
+                                        core::arch::aarch64::vaddq_f32(
+                                            rcw_v,
+                                            core::arch::aarch64::vmulq_f32(cam_cw_v, dil_v),
+                                        );
                                     let cw_ok: core::arch::aarch64::uint32x4_t =
                                         core::arch::aarch64::vandq_u32(
                                             geom_mask,
@@ -1861,15 +1872,17 @@ impl TsrUpscaler {
                                             core::arch::aarch64::vdivq_f32(ones_v, safe_cw);
                                         let pox_v: core::arch::aarch64::float32x4_t =
                                             core::arch::aarch64::vmulq_f32(
-                                                core::arch::aarch64::vfmaq_f32(
-                                                    rsx_v, cam_sx_v, dil_v,
+                                                core::arch::aarch64::vaddq_f32(
+                                                    rsx_v,
+                                                    core::arch::aarch64::vmulq_f32(cam_sx_v, dil_v),
                                                 ),
                                                 inv_cw_v,
                                             );
                                         let poy_v: core::arch::aarch64::float32x4_t =
                                             core::arch::aarch64::vmulq_f32(
-                                                core::arch::aarch64::vfmaq_f32(
-                                                    rsy_v, cam_sy_v, dil_v,
+                                                core::arch::aarch64::vaddq_f32(
+                                                    rsy_v,
+                                                    core::arch::aarch64::vmulq_f32(cam_sy_v, dil_v),
                                                 ),
                                                 inv_cw_v,
                                             );
@@ -1984,8 +1997,8 @@ impl TsrUpscaler {
                                                         .max((prev_oy - (dst_y as f32)).abs());
                                                     let motion_t: f32 =
                                                         (motion_px * 0.12).clamp(0.0, 1.0);
-                                                    let hw: u32 = delta_hist_w
-                                                        .mul_add(motion_t, base_hist_w)
+                                                    let hw: u32 = (delta_hist_w * motion_t
+                                                        + base_hist_w)
                                                         as u32;
                                                     let cw_i: u32 = 256 - hw;
                                                     out_r =
@@ -2324,8 +2337,8 @@ impl TsrUpscaler {
                                                         .max((prev_oy - (dst_y as f32)).abs());
                                                     let motion_t: f32 =
                                                         (motion_px * 0.12).clamp(0.0, 1.0);
-                                                    let hw: u32 = delta_hist_w
-                                                        .mul_add(motion_t, base_hist_w)
+                                                    let hw: u32 = (delta_hist_w * motion_t
+                                                        + base_hist_w)
                                                         as u32;
                                                     let cw_i: u32 = 256 - hw;
                                                     out_r =
@@ -2435,13 +2448,13 @@ impl TsrUpscaler {
                             let min_b: u32 = b0.min(b1).min(b2).min(b3).min(b4);
                             let max_b: u32 = b0.max(b1).max(b2).max(b3).max(b4);
                             if has_hist {
-                                let cw: f32 = cam_sc[2].mul_add(dilated_inv_w, ray_cw);
+                                let cw: f32 = cam_sc[2] * dilated_inv_w + ray_cw;
                                 if cw > 0.15 * dilated_inv_w {
                                     let inv_cw: f32 = 1.0 / cw;
                                     let prev_ox: f32 =
-                                        cam_sc[0].mul_add(dilated_inv_w, ray_sx) * inv_cw;
+                                        (cam_sc[0] * dilated_inv_w + ray_sx) * inv_cw;
                                     let prev_oy: f32 =
-                                        cam_sc[1].mul_add(dilated_inv_w, ray_sy) * inv_cw;
+                                        (cam_sc[1] * dilated_inv_w + ray_sy) * inv_cw;
                                     if (-0.5..=max_ox).contains(&prev_ox)
                                         && (-0.5..=max_oy).contains(&prev_oy)
                                     {
@@ -2470,7 +2483,7 @@ impl TsrUpscaler {
                                                 .max((prev_oy - (dst_y as f32)).abs());
                                             let motion_t: f32 = (motion_px * 0.12).clamp(0.0, 1.0);
                                             let hw: u32 =
-                                                delta_hist_w.mul_add(motion_t, base_hist_w) as u32;
+                                                (delta_hist_w * motion_t + base_hist_w) as u32;
                                             let cw_i: u32 = 256 - hw;
                                             out_r = (out_r * cw_i + clamped_r * hw + 128) >> 8;
                                             out_g = (out_g * cw_i + clamped_g * hw + 128) >> 8;

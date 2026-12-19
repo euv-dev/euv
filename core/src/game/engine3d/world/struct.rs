@@ -271,6 +271,12 @@ pub struct World3D {
     /// Monotonic revision incremented only when 3D world transforms, camera, or lighting change (isolated from HUD dirtiness).
     #[get(type(copy))]
     pub(crate) world_revision: u64,
+    /// Globally unique monotonic revision stamped whenever `principled_materials` is mutated for zero-repack PBR material caching.
+    #[get(type(copy))]
+    pub(crate) materials_revision: u64,
+    /// Globally unique monotonic revision stamped whenever `point_lights`, `spot_lights`, or `area_lights` are mutated for zero-repack light caching.
+    #[get(type(copy))]
+    pub(crate) lights_revision: u64,
     /// Monotonic simulation step counter incremented once per `step_simulation` call for parity-invariant particle emission.
     #[get(type(copy))]
     pub(crate) sim_tick: u64,
@@ -325,8 +331,12 @@ pub struct World3D {
     #[get(type(copy))]
     pub(crate) camera_orbit_rad: f32,
     /// Dynamic world-space omnidirectional point lights binned by `LightClusterGrid3D`.
+    #[get_mut(skip)]
+    #[set(skip)]
     pub(crate) point_lights: Vec<PointLight3D>,
     /// Dynamic world-space spotlights (vehicle headlights, streetlamps) binned by `LightClusterGrid3D`.
+    #[get_mut(skip)]
+    #[set(skip)]
     pub(crate) spot_lights: Vec<SpotLight3D>,
     /// Zero-allocation 3D Niagara particle system for sparks, exhaust trails, and atmospheric effects.
     pub(crate) niagara: NiagaraSystem3D,
@@ -399,6 +409,8 @@ pub struct World3D {
     /// Hierarchical Blender/glTF scene graph with topological propagation and 64-bit Collections visibility.
     pub(crate) scene_graph: SceneGraph3D,
     /// Full 1:1 Blender Principled BSDF materials referenced by `SceneObject3D::principled_material_id`.
+    #[get_mut(skip)]
+    #[set(skip)]
     pub(crate) principled_materials: Vec<PrincipledMaterial3D>,
     /// Mipmapped 2D texture pool referenced by `PrincipledMaterial3D` slots.
     pub(crate) textures: Vec<Texture2D3D>,
@@ -412,6 +424,8 @@ pub struct World3D {
     #[set(skip)]
     pub(crate) environment_ibl: Option<EnvironmentIbl3D>,
     /// Physically based rectangular and disk Blender area lights.
+    #[get_mut(skip)]
+    #[set(skip)]
     pub(crate) area_lights: Vec<AreaLight3D>,
     /// Imported and user-registered multi-camera list supporting Perspective and Orthographic projections.
     pub(crate) scene_cameras: Vec<SceneCamera3D>,
@@ -507,6 +521,10 @@ pub(crate) struct World3dGpuPassScratch {
     pub(crate) alpha_mesh_cursors: Vec<u32>,
     /// Flat single-allocation gather buffer holding visible translucent `(mesh_id, instance)` pairs (volumetric clouds, translucent river water).
     pub(crate) alpha_visible_scratch: Vec<(u32, GpuWorld3dInstance)>,
+    /// Dedicated object-level 4-wide BVH accelerating `World3d` frustum and draw-distance culling with zero steady-state allocations.
+    pub(crate) object_bvh: ObjectBvh4,
+    /// Reusable ascending buffer of surviving visible object indices emitted by `object_bvh`.
+    pub(crate) visible_object_indices: Vec<u32>,
 }
 
 /// Per-LOD quantized index range and quantization bounds cached inside `World3dPbrPassScratch`.
@@ -537,6 +555,20 @@ pub(crate) struct World3dPbrPassScratch {
     pub(crate) batcher: GpuPbrBatcherScratch3D,
     /// Lowest uploaded mipmap level (`0 = FullRes`, `u8::MAX = Unloaded`) per `World3D::textures` slot.
     pub(crate) uploaded_texture_min_mip: Vec<u8>,
+    /// Dedicated object-level 4-wide BVH accelerating `PbrScene` frustum and draw-distance culling with O(N) zero-alloc live refit.
+    pub(crate) object_bvh: ObjectBvh4,
+    /// Reusable ascending buffer of surviving visible object indices emitted by `object_bvh`.
+    pub(crate) visible_object_indices: Vec<u32>,
+    /// Per-mesh base meshlet count cache indexed by `mesh_id` for O(1) rejected-subtree statistics during `ObjectBvh4` refit.
+    pub(crate) mesh_base_meshlets: Vec<u32>,
+    /// Last `World3D::materials_revision` packed into the leading `principled_materials` table of `GpuPbrScenePass::materials`.
+    pub(crate) last_source_materials_revision: u64,
+    /// Last `GpuPbrScenePass::materials_revision` emitted (distinguishing fallback-material additions without repacking principled slots).
+    pub(crate) last_emitted_materials_revision: u64,
+    /// Cumulative number of full `principled_materials` table repacks performed by this scratch arena.
+    pub(crate) materials_repack_count: u64,
+    /// Cumulative number of full `local_lights` table repacks performed by this scratch arena.
+    pub(crate) lights_repack_count: u64,
 }
 
 /// Persistent zero-allocation player vehicle chassis dynamics state for `World3D`.

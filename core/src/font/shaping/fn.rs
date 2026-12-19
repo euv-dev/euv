@@ -785,6 +785,64 @@ fn compute_shaped_line_advances(text: &str, style: TextStyle, rtl: bool) -> (Vec
     (advs, total)
 }
 
+/// Shapes a directional text run through the thread-local `TextShapingCache` and invokes `callback` with a zero-clone borrow of the cached `ShapedGlyphRun`.
+///
+/// # Arguments
+///
+/// - `&str` - Source UTF-8 directional run slice.
+/// - `TextStyle` - Logical typography style (advances include `letter_spacing`).
+/// - `bool` - Whether this run is right-to-left.
+/// - `CallbackFn` - Visitor closure receiving `&ShapedGlyphRun` directly from the cache without cloning `cluster_advances`.
+///
+/// # Returns
+///
+/// - `Ret` - Result returned by `callback`.
+pub(crate) fn with_shaped_native_line<Ret, CallbackFn>(
+    text: &str,
+    style: TextStyle,
+    rtl: bool,
+    mut callback: CallbackFn,
+) -> Ret
+where
+    CallbackFn: FnMut(&ShapedGlyphRun) -> Ret,
+{
+    if text.is_empty() {
+        let empty: ShapedGlyphRun = ShapedGlyphRun::default();
+        return callback(&empty);
+    }
+    let env_rev: u64 = if native_text_metrics_enabled() {
+        0x8000_0000_0000_0000_u64 | (native_text_metrics_scale().to_bits() as u64)
+    } else {
+        0
+    };
+    let key: TextShapingKey = TextShapingKey::from_text(text, style, "", rtl, env_rev);
+    let cached: Option<Ret> = TEXT_SHAPING_CACHE
+        .try_with(|cell: &RefCell<TextShapingCache>| {
+            let mut cache: RefMut<'_, TextShapingCache> = cell.try_borrow_mut().ok()?;
+            let run: &ShapedGlyphRun =
+                cache.get_or_shape(key, || compute_shaped_line_advances(text, style, rtl));
+            Some(callback(run))
+        })
+        .ok()
+        .flatten();
+    match cached {
+        Some(result) => result,
+        None => {
+            let (advs, total): (Vec<f32>, f32) = compute_shaped_line_advances(text, style, rtl);
+            let cluster_count: usize = advs.len();
+            let run: ShapedGlyphRun = ShapedGlyphRun {
+                cluster_advances: advs,
+                total_width: total,
+                cluster_count,
+                byte_size: TEXT_SHAPING_ENTRY_OVERHEAD_BYTES
+                    .saturating_add(cluster_count.saturating_mul(4)),
+                last_used_tick: 0,
+            };
+            callback(&run)
+        }
+    }
+}
+
 /// Shapes a directional text run through the thread-local `TextShapingCache`, returning logical per-grapheme advances aligned 1:1 with `next_grapheme_boundary`.
 ///
 /// # Arguments
@@ -798,41 +856,7 @@ fn compute_shaped_line_advances(text: &str, style: TextStyle, rtl: bool) -> (Vec
 /// - `ShapedGlyphRun` - Cached shaped run holding logical `cluster_advances` and `total_width`.
 #[must_use]
 pub(crate) fn shape_native_line(text: &str, style: TextStyle, rtl: bool) -> ShapedGlyphRun {
-    if text.is_empty() {
-        return ShapedGlyphRun::default();
-    }
-    let env_rev: u64 = if native_text_metrics_enabled() {
-        0x8000_0000_0000_0000_u64 | (native_text_metrics_scale().to_bits() as u64)
-    } else {
-        0
-    };
-    let key: TextShapingKey = TextShapingKey::from_text(text, style, "", rtl, env_rev);
-    let cached: Option<ShapedGlyphRun> = TEXT_SHAPING_CACHE
-        .try_with(|cell: &RefCell<TextShapingCache>| {
-            let mut cache: RefMut<'_, TextShapingCache> = cell.try_borrow_mut().ok()?;
-            Some(
-                cache
-                    .get_or_shape(key, || compute_shaped_line_advances(text, style, rtl))
-                    .clone(),
-            )
-        })
-        .ok()
-        .flatten();
-    match cached {
-        Some(run) => run,
-        None => {
-            let (advs, total): (Vec<f32>, f32) = compute_shaped_line_advances(text, style, rtl);
-            let cluster_count: usize = advs.len();
-            ShapedGlyphRun {
-                cluster_advances: advs,
-                total_width: total,
-                cluster_count,
-                byte_size: TEXT_SHAPING_ENTRY_OVERHEAD_BYTES
-                    .saturating_add(cluster_count.saturating_mul(4)),
-                last_used_tick: 0,
-            }
-        }
-    }
+    with_shaped_native_line(text, style, rtl, |run: &ShapedGlyphRun| run.clone())
 }
 
 /// Collects grapheme clusters of `line_str` in UAX #9 L2 visual left-to-right order with their logical `(byte_start, byte_end, char_start, char_len, is_rtl, logical_adv)`.
@@ -851,36 +875,103 @@ pub(crate) fn fill_visual_line_clusters(
     if line_str.is_empty() {
         return;
     }
+    if !text_has_bidi_or_complex(line_str) {
+        with_shaped_native_line(line_str, style, false, |shaped: &ShapedGlyphRun| {
+            let advs: &[f32] = shaped.get_cluster_advances().as_slice();
+            let mut byte_idx: usize = 0;
+            let mut char_idx: usize = 0;
+            let mut cluster_idx: usize = 0;
+            while byte_idx < line_str.len() {
+                let next_b: usize = next_grapheme_boundary(line_str, byte_idx);
+                let cl_len: usize = line_str[byte_idx..next_b].chars().count();
+                let adv: f32 = advs.get(cluster_idx).copied().unwrap_or(0.0);
+                out.push((byte_idx, next_b, char_idx, cl_len, false, adv));
+                byte_idx = next_b;
+                char_idx = char_idx.saturating_add(cl_len);
+                cluster_idx = cluster_idx.saturating_add(1);
+            }
+        });
+        return;
+    }
     let (_, _, runs): (bool, Vec<u8>, Vec<BidiVisualRun>) = compute_bidi_levels(line_str, None);
-    let mut run_clusters: Vec<(usize, usize, usize, usize)> = Vec::new();
-    for run in runs.iter() {
-        let run_bs: usize = run.get_byte_start();
-        let run_be: usize = run.get_byte_end();
-        let run_cs: usize = run.get_char_start();
-        let is_rtl: bool = run.get_is_rtl();
-        let run_slice: &str = &line_str[run_bs..run_be];
-        let shaped: ShapedGlyphRun = shape_native_line(run_slice, style, is_rtl);
-        let advs: &[f32] = shaped.get_cluster_advances().as_slice();
-        run_clusters.clear();
-        let mut rel_b: usize = 0;
-        let mut rel_c: usize = 0;
-        while rel_b < run_slice.len() {
-            let next_b: usize = next_grapheme_boundary(run_slice, rel_b);
-            let cl_len: usize = run_slice[rel_b..next_b].chars().count();
-            run_clusters.push((run_bs + rel_b, run_bs + next_b, run_cs + rel_c, cl_len));
-            rel_b = next_b;
-            rel_c = rel_c.saturating_add(cl_len);
-        }
-        if is_rtl {
-            for (idx, &(bs, be, cs, cl)) in run_clusters.iter().enumerate().rev() {
-                let adv: f32 = advs.get(idx).copied().unwrap_or(0.0);
-                out.push((bs, be, cs, cl, true, adv));
+    let used_tls: bool = BIDI_LINE_SCRATCH
+        .try_with(|cell: &RefCell<BidiLineScratch>| {
+            let Ok(mut scratch) = cell.try_borrow_mut() else {
+                return false;
+            };
+            for run in runs.iter() {
+                let run_bs: usize = run.get_byte_start();
+                let run_be: usize = run.get_byte_end();
+                let run_cs: usize = run.get_char_start();
+                let is_rtl: bool = run.get_is_rtl();
+                let run_slice: &str = &line_str[run_bs..run_be];
+                scratch.run_clusters.clear();
+                let mut rel_b: usize = 0;
+                let mut rel_c: usize = 0;
+                while rel_b < run_slice.len() {
+                    let next_b: usize = next_grapheme_boundary(run_slice, rel_b);
+                    let cl_len: usize = run_slice[rel_b..next_b].chars().count();
+                    scratch.run_clusters.push((
+                        run_bs + rel_b,
+                        run_bs + next_b,
+                        run_cs + rel_c,
+                        cl_len,
+                    ));
+                    rel_b = next_b;
+                    rel_c = rel_c.saturating_add(cl_len);
+                }
+                with_shaped_native_line(run_slice, style, is_rtl, |shaped: &ShapedGlyphRun| {
+                    let advs: &[f32] = shaped.get_cluster_advances().as_slice();
+                    if is_rtl {
+                        for (idx, &(bs, be, cs, cl)) in
+                            scratch.run_clusters.iter().enumerate().rev()
+                        {
+                            let adv: f32 = advs.get(idx).copied().unwrap_or(0.0);
+                            out.push((bs, be, cs, cl, true, adv));
+                        }
+                    } else {
+                        for (idx, &(bs, be, cs, cl)) in scratch.run_clusters.iter().enumerate() {
+                            let adv: f32 = advs.get(idx).copied().unwrap_or(0.0);
+                            out.push((bs, be, cs, cl, false, adv));
+                        }
+                    }
+                });
             }
-        } else {
-            for (idx, &(bs, be, cs, cl)) in run_clusters.iter().enumerate() {
-                let adv: f32 = advs.get(idx).copied().unwrap_or(0.0);
-                out.push((bs, be, cs, cl, false, adv));
+            true
+        })
+        .unwrap_or(false);
+    if !used_tls {
+        let mut run_clusters: Vec<(usize, usize, usize, usize)> = Vec::new();
+        for run in runs.iter() {
+            let run_bs: usize = run.get_byte_start();
+            let run_be: usize = run.get_byte_end();
+            let run_cs: usize = run.get_char_start();
+            let is_rtl: bool = run.get_is_rtl();
+            let run_slice: &str = &line_str[run_bs..run_be];
+            run_clusters.clear();
+            let mut rel_b: usize = 0;
+            let mut rel_c: usize = 0;
+            while rel_b < run_slice.len() {
+                let next_b: usize = next_grapheme_boundary(run_slice, rel_b);
+                let cl_len: usize = run_slice[rel_b..next_b].chars().count();
+                run_clusters.push((run_bs + rel_b, run_bs + next_b, run_cs + rel_c, cl_len));
+                rel_b = next_b;
+                rel_c = rel_c.saturating_add(cl_len);
             }
+            with_shaped_native_line(run_slice, style, is_rtl, |shaped: &ShapedGlyphRun| {
+                let advs: &[f32] = shaped.get_cluster_advances().as_slice();
+                if is_rtl {
+                    for (idx, &(bs, be, cs, cl)) in run_clusters.iter().enumerate().rev() {
+                        let adv: f32 = advs.get(idx).copied().unwrap_or(0.0);
+                        out.push((bs, be, cs, cl, true, adv));
+                    }
+                } else {
+                    for (idx, &(bs, be, cs, cl)) in run_clusters.iter().enumerate() {
+                        let adv: f32 = advs.get(idx).copied().unwrap_or(0.0);
+                        out.push((bs, be, cs, cl, false, adv));
+                    }
+                }
+            });
         }
     }
 }

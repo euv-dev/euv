@@ -88,6 +88,10 @@ fn euv_ocean_aces(hdr: vec3<f32>) -> vec3<f32> {
     let den = hdr * (2.43 * hdr + 0.59) + 0.14;
     return clamp(num / max(den, vec3<f32>(0.0001)), vec3<f32>(0.0), vec3<f32>(1.0));
 }
+fn euv_ocean_srgb(c: vec3<f32>) -> vec3<f32> {
+    let cl = clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));
+    return mix(1.055 * pow(cl, vec3<f32>(1.0 / 2.4)) - 0.055, cl * 12.92, step(cl, vec3<f32>(0.0031308)));
+}
 @fragment
 fn euv_ocean_fragment(in: OceanVertOut) -> @location(0) vec4<f32> {
     let sim_time = u_ocean.viewport_time_agitation.z;
@@ -120,7 +124,7 @@ fn euv_ocean_fragment(in: OceanVertOut) -> @location(0) vec4<f32> {
         let body = vec3<f32>(0.004, 0.095, 0.185) + vec3<f32>(0.018, 0.48, 0.58) * clamp(w0 + w1 + 0.18, 0.0, 1.0) * exp(-dist * 0.05);
         col = mix(body, vec3<f32>(0.24, 0.56, 0.94), fresnel * 0.54) + vec3<f32>(1.36, 1.24, 1.02) * ggx * 0.55;
     }
-    return vec4<f32>(pow(euv_ocean_aces(col), vec3<f32>(1.0 / 2.2)), 1.0);
+    return vec4<f32>(euv_ocean_srgb(euv_ocean_aces(col)), 1.0);
 }
 "#;
 /// Photorealistic ocean optical Apple Metal (MSL) shader compiled into a resident `MTLRenderPipelineState` during precompilation.
@@ -150,6 +154,10 @@ static inline float3 euv_ocean_aces(float3 hdr) {
     float3 num = hdr * (2.51 * hdr + 0.03);
     float3 den = hdr * (2.43 * hdr + 0.59) + 0.14;
     return clamp(num / max(den, float3(0.0001)), float3(0.0), float3(1.0));
+}
+static inline float3 euv_ocean_srgb(float3 c) {
+    float3 cl = clamp(c, float3(0.0), float3(1.0));
+    return select(1.055 * pow(cl, float3(1.0 / 2.4)) - 0.055, cl * 12.92, cl <= float3(0.0031308));
 }
 fragment float4 euv_ocean_fragment(
     OceanVertOut in [[stage_in]],
@@ -188,7 +196,7 @@ fragment float4 euv_ocean_fragment(
         float3 sky_refl = float3(0.24, 0.56, 0.94);
         color = mix(body, sky_refl, fresnel * 0.54) + float3(1.36, 1.24, 1.02) * ggx * 0.55;
     }
-    float3 ldr = pow(euv_ocean_aces(color), float3(1.0 / 2.2));
+    float3 ldr = euv_ocean_srgb(euv_ocean_aces(color));
     return float4(ldr, 1.0);
 }
 "#;
@@ -203,6 +211,10 @@ vec3 euv_ocean_aces(vec3 hdr) {
     vec3 num = hdr * (2.51 * hdr + 0.03);
     vec3 den = hdr * (2.43 * hdr + 0.59) + 0.14;
     return clamp(num / max(den, vec3(0.0001)), vec3(0.0), vec3(1.0));
+}
+vec3 euv_ocean_srgb(vec3 c) {
+    vec3 cl = clamp(c, vec3(0.0), vec3(1.0));
+    return mix(1.055 * pow(cl, vec3(1.0 / 2.4)) - 0.055, cl * 12.92, step(cl, vec3(0.0031308)));
 }
 void main() {
     float sim_time = u_viewport_time_agitation.z;
@@ -222,7 +234,7 @@ void main() {
         float fresnel = clamp(0.0204 + 0.9796 * pow(1.0 - ndv, 5.0), 0.022, 0.88);
         color = mix(vec3(0.004, 0.095, 0.185), vec3(0.24, 0.56, 0.94), fresnel * 0.54);
     }
-    out_color = vec4(pow(euv_ocean_aces(color), vec3(1.0 / 2.2)), 1.0);
+    out_color = vec4(euv_ocean_srgb(euv_ocean_aces(color)), 1.0);
 }
 "#;
 /// Photorealistic ocean optical HLSL Shader Model 6.0 shader for Windows Direct3D 12 targets.
@@ -251,11 +263,17 @@ float3 euv_ocean_aces(float3 hdr) {
     float3 den = hdr * (2.43 * hdr + 0.59) + 0.14;
     return saturate(num / max(den, float3(0.0001, 0.0001, 0.0001)));
 }
+float3 euv_ocean_srgb(float3 c) {
+    float3 cl = saturate(c);
+    float3 lo = cl * 12.92;
+    float3 hi = 1.055 * pow(cl, 1.0 / 2.4) - 0.055;
+    return (cl <= 0.0031308) ? lo : hi;
+}
 float4 euv_ocean_fragment(OceanVertOut i) : SV_Target {
     float3 sun_dir = normalize(sun_dir_horizon.xyz);
     float3 ray = normalize(float3((i.uv.x - 0.5) * 2.0, (sun_dir_horizon.w - i.uv.y) * 2.0, 1.62));
     float3 col = (ray.y >= 0.0) ? lerp(float3(0.76, 0.88, 0.98), float3(0.09, 0.36, 0.96), smoothstep(0.0, 0.62, ray.y)) : float3(0.006, 0.12, 0.20);
-    return float4(pow(euv_ocean_aces(col), 1.0 / 2.2), 1.0);
+    return float4(euv_ocean_srgb(euv_ocean_aces(col)), 1.0);
 }
 "#;
 /// Unified hardware GPU Ocean + Origami Boat and Instanced 3D PBR Open-World Apple Metal (MSL) shader suite.
@@ -313,12 +331,10 @@ struct GpuWorld3dOut {
 static inline float3 euv_scene_aces(float3 hdr) {
     float3 safe_hdr = select(float3(0.0), hdr, isfinite(hdr));
     float3 x = clamp(safe_hdr, float3(0.0), float3(64.0));
-    float luma = dot(x, float3(0.2126, 0.7152, 0.0722));
-    float sat_roll = 1.0 / (1.0 + luma * 0.14);
-    float3 agx_in = mix(float3(luma), x, 0.78 + 0.22 * sat_roll);
-    float3 num = agx_in * (2.51 * agx_in + 0.03);
-    float3 den = agx_in * (2.43 * agx_in + 0.59) + 0.14;
-    return pow(clamp(num / max(den, float3(0.0001)), float3(0.0), float3(1.0)), float3(1.0 / 2.2));
+    float3 num = x * (2.51 * x + 0.03);
+    float3 den = x * (2.43 * x + 0.59) + 0.14;
+    float3 cl = clamp(num / max(den, float3(0.0001)), float3(0.0), float3(1.0));
+    return select(1.055 * pow(cl, float3(1.0 / 2.4)) - 0.055, cl * 12.92, cl <= float3(0.0031308));
 }
 static inline float euv_hash_i2(int2 cell) {
     uint n = as_type<uint>(cell.x) * 374761393u + as_type<uint>(cell.y) * 668265263u;

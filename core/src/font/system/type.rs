@@ -89,6 +89,16 @@ pub(crate) type WinDWriteCreateGlyphRunAnalysis2Fn =
 pub(crate) type WinDWriteTranslateColorGlyphRunFn =
     unsafe extern "system" fn(Wp, f32, f32, Wgr, Wcp, u32, Wmx, u32, Wpp) -> i32;
 
+/// DirectWrite `IDWriteFactory4::TranslateColorGlyphRun` ABI function pointer type supporting COLR/CFF/TrueType color runs.
+#[cfg(target_os = "windows")]
+pub(crate) type WinDWriteTranslateColorGlyphRun4Fn =
+    unsafe extern "system" fn(Wp, DWritePoint2F, Wgr, Wcp, u32, u32, Wmx, u32, Wpp) -> i32;
+
+/// DirectWrite `IDWriteColorGlyphRunEnumerator1::GetCurrentRun` ABI function pointer type.
+#[cfg(target_os = "windows")]
+pub(crate) type WinDWriteColorEnum1GetCurrentRunFn =
+    unsafe extern "system" fn(WinPtr, *mut *const DWriteColorGlyphRun1) -> i32;
+
 /// DirectWrite single-`u32` setter method (`SetWordWrapping` / `SetReadingDirection`) ABI function pointer type.
 #[cfg(target_os = "windows")]
 pub(crate) type WinDWriteSetU32PropertyFn =
@@ -197,6 +207,11 @@ pub(crate) type FtGetCharIndexFn = unsafe extern "C" fn(*mut FtFaceRec, usize) -
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub(crate) type FtLoadGlyphFn = unsafe extern "C" fn(*mut FtFaceRec, u32, i32) -> i32;
 
+/// FreeType `FT_Set_Transform` C ABI function pointer type for synthetic oblique italic shear.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub(crate) type FtSetTransformFn =
+    unsafe extern "C" fn(*mut FtFaceRec, *const FtMatrix, *const FtVector);
+
 /// Fontconfig `FcInitLoadConfigAndFonts` C ABI function pointer type.
 #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
 pub(crate) type FcInitLoadConfigAndFontsFn = unsafe extern "C" fn() -> *mut c_void;
@@ -273,49 +288,49 @@ pub(crate) type FcFontMatchFn =
     unsafe extern "C" fn(*mut c_void, *mut c_void, *mut i32) -> *mut c_void;
 
 /// HarfBuzz `hb_ft_font_create_referenced` C ABI function pointer type.
-#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+#[cfg(target_os = "linux")]
 pub(crate) type HbFtFontCreateRefFn = unsafe extern "C" fn(*mut FtFaceRec) -> *mut c_void;
 
 /// HarfBuzz `hb_ft_font_changed` C ABI function pointer type.
-#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+#[cfg(target_os = "linux")]
 pub(crate) type HbFtFontChangedFn = unsafe extern "C" fn(*mut c_void);
 
 /// HarfBuzz `hb_font_destroy` C ABI function pointer type.
-#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+#[cfg(target_os = "linux")]
 pub(crate) type HbFontDestroyFn = unsafe extern "C" fn(*mut c_void);
 
 /// HarfBuzz `hb_buffer_create` C ABI function pointer type.
-#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+#[cfg(target_os = "linux")]
 pub(crate) type HbBufferCreateFn = unsafe extern "C" fn() -> *mut c_void;
 
 /// HarfBuzz `hb_buffer_destroy` C ABI function pointer type.
-#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+#[cfg(target_os = "linux")]
 pub(crate) type HbBufferDestroyFn = unsafe extern "C" fn(*mut c_void);
 
 /// HarfBuzz `hb_buffer_add_utf8` C ABI function pointer type.
-#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+#[cfg(target_os = "linux")]
 pub(crate) type HbBufferAddUtf8Fn = unsafe extern "C" fn(*mut c_void, *const c_char, i32, u32, i32);
 
 /// HarfBuzz `hb_buffer_guess_segment_properties` C ABI function pointer type.
-#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+#[cfg(target_os = "linux")]
 pub(crate) type HbBufferGuessPropsFn = unsafe extern "C" fn(*mut c_void);
 
 /// HarfBuzz `hb_shape` C ABI function pointer type.
-#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+#[cfg(target_os = "linux")]
 pub(crate) type HbShapeFn = unsafe extern "C" fn(*mut c_void, *mut c_void, *const c_void, u32);
 
 /// HarfBuzz `hb_buffer_get_glyph_infos` C ABI function pointer type.
-#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+#[cfg(target_os = "linux")]
 pub(crate) type HbBufferGetInfosFn =
     unsafe extern "C" fn(*mut c_void, *mut u32) -> *const HbGlyphInfo;
 
 /// HarfBuzz `hb_buffer_get_glyph_positions` C ABI function pointer type.
-#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+#[cfg(target_os = "linux")]
 pub(crate) type HbBufferGetPosFn =
     unsafe extern "C" fn(*mut c_void, *mut u32) -> *const HbGlyphPosition;
 
 /// Positioned shaped FreeType glyph bitmap `(x, y, width, height, is_rgba, pixels)` for cluster compositing.
-#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+#[cfg(target_os = "linux")]
 pub(crate) type ShapedClusterBitmap = (i32, i32, u32, u32, bool, Vec<u8>);
 
 /// Android NDK `AFontMatcher_create` C ABI function pointer type (API 29+).

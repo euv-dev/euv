@@ -169,7 +169,7 @@ pub(crate) fn fast_sin_cos(phase: f32) -> (f32, f32) {
     }
 }
 
-/// Evaluates ACES filmic tone mapping and `1 / 2.2` sRGB gamma encoding for a single linear HDR scalar channel.
+/// Evaluates ACES filmic tone mapping and exact IEC 61966-2-1 sRGB encoding for a single linear HDR scalar channel.
 ///
 /// # Arguments
 ///
@@ -181,15 +181,10 @@ pub(crate) fn fast_sin_cos(phase: f32) -> (f32, f32) {
 #[cfg_attr(not(target_arch = "wasm32"), inline)]
 #[must_use]
 pub(crate) fn aces_film_scalar_to_u8(val: f32) -> u8 {
-    let pos: f32 = val.max(0.0);
-    let num: f32 = pos * (2.51 * pos + 0.03);
-    let den: f32 = pos * (2.43 * pos + 0.59) + 0.14;
-    let mapped: f32 = (num / den).clamp(0.0, 1.0);
-    let gamma: f32 = mapped.powf(1.0 / 2.2);
-    (gamma.clamp(0.0, 1.0) * 255.0 + 0.5) as u8
+    srgb_oetf_u8(aces_filmic_unit(val))
 }
 
-/// Builds the 1025-entry L1-resident ACES filmic + sRGB gamma lookup table parameterized by `val / (val + ACES_LUT_KNEE)`.
+/// Builds the 1025-entry L1-resident ACES filmic + exact IEC 61966-2-1 sRGB lookup table parameterized by `val / (val + ACES_LUT_KNEE)`.
 ///
 /// # Returns
 ///

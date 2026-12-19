@@ -7,6 +7,9 @@ thread_local! {
     /// Fast-path flag mirroring whether the top of `observer_stack` is actively tracking dependencies.
     pub(crate) static TRACKING_ACTIVE: Cell<bool> = const { Cell::new(false) };
 
+    /// Fast-path flag mirroring `!REACTIVE_RUNTIME.pending_effects.is_empty()` to skip `RefCell` borrows on idle frames.
+    pub(crate) static HAS_PENDING_EFFECTS: Cell<bool> = const { Cell::new(false) };
+
     /// Active nesting depth of shared `RefCell::try_borrow()` reads (`Signal::with_ref` / `Memo::with_ref`).
     pub(crate) static REF_BORROW_DEPTH: Cell<u32> = const { Cell::new(0) };
 

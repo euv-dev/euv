@@ -67,11 +67,7 @@ impl Vec3 {
     #[inline(always)]
     #[must_use]
     pub fn dot(self, rhs: Self) -> f32 {
-        self.get_x().mul_add(
-            rhs.get_x(),
-            self.get_y()
-                .mul_add(rhs.get_y(), self.get_z() * rhs.get_z()),
-        )
+        self.get_x() * rhs.get_x() + (self.get_y() * rhs.get_y() + (self.get_z() * rhs.get_z()))
     }
 
     /// Computes the 3D cross product `self × rhs`.
@@ -159,9 +155,9 @@ impl Vec3 {
     #[must_use]
     pub fn lerp(self, other: Self, blend_factor: f32) -> Self {
         Self {
-            x: (other.get_x() - self.get_x()).mul_add(blend_factor, self.get_x()),
-            y: (other.get_y() - self.get_y()).mul_add(blend_factor, self.get_y()),
-            z: (other.get_z() - self.get_z()).mul_add(blend_factor, self.get_z()),
+            x: (other.get_x() - self.get_x()) * blend_factor + self.get_x(),
+            y: (other.get_y() - self.get_y()) * blend_factor + self.get_y(),
+            z: (other.get_z() - self.get_z()) * blend_factor + self.get_z(),
         }
     }
 
@@ -250,11 +246,11 @@ impl Vec3 {
     #[must_use]
     fn aces_channel(item_val: f32) -> u8 {
         let pos_x: f32 = item_val.max(0.0);
-        let num: f32 = pos_x * pos_x.mul_add(2.51, 0.03);
-        let den: f32 = pos_x.mul_add(pos_x.mul_add(2.43, 0.59), 0.14);
+        let num: f32 = pos_x * (pos_x * 2.51 + 0.03);
+        let den: f32 = pos_x * (pos_x * 2.43 + 0.59) + 0.14;
         let mapped: f32 = num / den;
-        let idx: usize = mapped.clamp(0.0, 1.0).mul_add(1024.0, 0.5) as usize;
-        LINEAR_TO_SRGB_LUT[idx.min(1024)]
+        let idx: usize = (mapped.clamp(0.0, 1.0) * 4096.0 + 0.5) as usize;
+        LINEAR_TO_SRGB_LUT[idx.min(4096)]
     }
 
     /// Applies ACES filmic tone mapping and converts linear radiance to RGBA8 `[r, g, b, 255]`.
@@ -277,7 +273,7 @@ impl Vec3 {
         ]
     }
 
-    /// Maps four HDR scalar values through the ACES filmic tone curve into 10-bit LUT indices `[0..=1024]`.
+    /// Maps four HDR scalar values through the ACES filmic tone curve into 12-bit LUT indices `[0..=4096]`.
     ///
     /// # Arguments
     ///
@@ -302,45 +298,36 @@ impl Vec3 {
                 );
                 let num: core::arch::aarch64::float32x4_t = core::arch::aarch64::vmulq_f32(
                     pos_x,
-                    core::arch::aarch64::vfmaq_f32(
+                    core::arch::aarch64::vaddq_f32(
                         core::arch::aarch64::vdupq_n_f32(0.03),
-                        pos_x,
-                        core::arch::aarch64::vdupq_n_f32(2.51),
+                        core::arch::aarch64::vmulq_f32(
+                            pos_x,
+                            core::arch::aarch64::vdupq_n_f32(2.51),
+                        ),
                     ),
                 );
-                let den_inner: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmaq_f32(
+                let den_inner: core::arch::aarch64::float32x4_t = core::arch::aarch64::vaddq_f32(
                     core::arch::aarch64::vdupq_n_f32(0.59),
-                    pos_x,
-                    core::arch::aarch64::vdupq_n_f32(2.43),
+                    core::arch::aarch64::vmulq_f32(pos_x, core::arch::aarch64::vdupq_n_f32(2.43)),
                 );
-                let den: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmaq_f32(
+                let den: core::arch::aarch64::float32x4_t = core::arch::aarch64::vaddq_f32(
                     core::arch::aarch64::vdupq_n_f32(0.14),
-                    pos_x,
-                    den_inner,
-                );
-                let den_est: core::arch::aarch64::float32x4_t =
-                    core::arch::aarch64::vrecpeq_f32(den);
-                let inv_den: core::arch::aarch64::float32x4_t = core::arch::aarch64::vmulq_f32(
-                    den_est,
-                    core::arch::aarch64::vrecpsq_f32(den, den_est),
+                    core::arch::aarch64::vmulq_f32(pos_x, den_inner),
                 );
                 let mapped: core::arch::aarch64::float32x4_t = core::arch::aarch64::vminq_f32(
-                    core::arch::aarch64::vmaxq_f32(
-                        core::arch::aarch64::vmulq_f32(num, inv_den),
-                        zero,
-                    ),
+                    core::arch::aarch64::vmaxq_f32(core::arch::aarch64::vdivq_f32(num, den), zero),
                     one,
                 );
                 let scaled: core::arch::aarch64::float32x4_t = core::arch::aarch64::vaddq_f32(
                     core::arch::aarch64::vmulq_f32(
                         mapped,
-                        core::arch::aarch64::vdupq_n_f32(1024.0),
+                        core::arch::aarch64::vdupq_n_f32(4096.0),
                     ),
                     core::arch::aarch64::vdupq_n_f32(0.5),
                 );
                 let idx_u32: core::arch::aarch64::uint32x4_t = core::arch::aarch64::vminq_u32(
                     core::arch::aarch64::vcvtq_u32_f32(scaled),
-                    core::arch::aarch64::vdupq_n_u32(1024),
+                    core::arch::aarch64::vdupq_n_u32(4096),
                 );
                 core::arch::aarch64::vst1q_u32(out.as_mut_ptr(), idx_u32);
             }
@@ -385,7 +372,7 @@ impl Vec3 {
                     one,
                 );
                 let scaled: core::arch::x86_64::__m128 = core::arch::x86_64::_mm_add_ps(
-                    core::arch::x86_64::_mm_mul_ps(mapped, core::arch::x86_64::_mm_set1_ps(1024.0)),
+                    core::arch::x86_64::_mm_mul_ps(mapped, core::arch::x86_64::_mm_set1_ps(4096.0)),
                     core::arch::x86_64::_mm_set1_ps(0.5),
                 );
                 core::arch::x86_64::_mm_storeu_si128(
@@ -394,10 +381,10 @@ impl Vec3 {
                 );
             }
             [
-                (out[0].clamp(0, 1024)) as u32,
-                (out[1].clamp(0, 1024)) as u32,
-                (out[2].clamp(0, 1024)) as u32,
-                (out[3].clamp(0, 1024)) as u32,
+                (out[0].clamp(0, 4096)) as u32,
+                (out[1].clamp(0, 4096)) as u32,
+                (out[2].clamp(0, 4096)) as u32,
+                (out[3].clamp(0, 4096)) as u32,
             ]
         }
         #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
@@ -439,7 +426,7 @@ impl Vec3 {
                     one,
                 );
                 let scaled: core::arch::wasm32::v128 = core::arch::wasm32::f32x4_add(
-                    core::arch::wasm32::f32x4_mul(mapped, core::arch::wasm32::f32x4_splat(1024.0)),
+                    core::arch::wasm32::f32x4_mul(mapped, core::arch::wasm32::f32x4_splat(4096.0)),
                     core::arch::wasm32::f32x4_splat(0.5),
                 );
                 core::arch::wasm32::v128_store(
@@ -448,10 +435,10 @@ impl Vec3 {
                 );
             }
             [
-                out[0].min(1024),
-                out[1].min(1024),
-                out[2].min(1024),
-                out[3].min(1024),
+                out[0].min(4096),
+                out[1].min(4096),
+                out[2].min(4096),
+                out[3].min(4096),
             ]
         }
         #[cfg(not(target_arch = "aarch64"))]
@@ -461,10 +448,10 @@ impl Vec3 {
             let mut out: [u32; 4] = [0; 4];
             for item_index in 0..4 {
                 let value_x: f32 = vals[item_index].max(0.0);
-                let num: f32 = value_x * value_x.mul_add(2.51, 0.03);
-                let den: f32 = value_x.mul_add(value_x.mul_add(2.43, 0.59), 0.14);
-                let idx: u32 = ((num / den).clamp(0.0, 1.0).mul_add(1024.0, 0.5)) as u32;
-                out[item_index] = idx.min(1024);
+                let num: f32 = value_x * (value_x * 2.51 + 0.03);
+                let den: f32 = value_x * (value_x * 2.43 + 0.59) + 0.14;
+                let idx: u32 = ((num / den).clamp(0.0, 1.0) * 4096.0 + 0.5) as u32;
+                out[item_index] = idx.min(4096);
             }
             out
         }
@@ -493,7 +480,7 @@ impl Vec3 {
         green_v: core::arch::aarch64::float32x4_t,
         blue_v: core::arch::aarch64::float32x4_t,
     ) -> ([[u8; 4]; 4], [u8; 4]) {
-        // SAFETY: NEON is mandatory on `aarch64`, and clamped indices `0..=1024` stay strictly within `LINEAR_TO_SRGB_LUT` (`1025` entries).
+        // SAFETY: NEON is mandatory on `aarch64`, and clamped indices `0..=4096` stay strictly within `LINEAR_TO_SRGB_LUT` (`4097` entries).
         unsafe {
             let zero: core::arch::aarch64::float32x4_t = core::arch::aarch64::vdupq_n_f32(0.0);
             let one: core::arch::aarch64::float32x4_t = core::arch::aarch64::vdupq_n_f32(1.0);
@@ -502,72 +489,78 @@ impl Vec3 {
             let c243: core::arch::aarch64::float32x4_t = core::arch::aarch64::vdupq_n_f32(2.43);
             let c059: core::arch::aarch64::float32x4_t = core::arch::aarch64::vdupq_n_f32(0.59);
             let c014: core::arch::aarch64::float32x4_t = core::arch::aarch64::vdupq_n_f32(0.14);
-            let c1024: core::arch::aarch64::float32x4_t = core::arch::aarch64::vdupq_n_f32(1024.0);
+            let c4096: core::arch::aarch64::float32x4_t = core::arch::aarch64::vdupq_n_f32(4096.0);
             let chalf: core::arch::aarch64::float32x4_t = core::arch::aarch64::vdupq_n_f32(0.5);
-            let u1024: core::arch::aarch64::uint32x4_t = core::arch::aarch64::vdupq_n_u32(1024);
+            let u4096: core::arch::aarch64::uint32x4_t = core::arch::aarch64::vdupq_n_u32(4096);
             let pr: core::arch::aarch64::float32x4_t = core::arch::aarch64::vmaxq_f32(red_v, zero);
             let pg: core::arch::aarch64::float32x4_t =
                 core::arch::aarch64::vmaxq_f32(green_v, zero);
             let pb: core::arch::aarch64::float32x4_t = core::arch::aarch64::vmaxq_f32(blue_v, zero);
-            let nr: core::arch::aarch64::float32x4_t =
-                core::arch::aarch64::vmulq_f32(pr, core::arch::aarch64::vfmaq_f32(c003, pr, c251));
-            let ng: core::arch::aarch64::float32x4_t =
-                core::arch::aarch64::vmulq_f32(pg, core::arch::aarch64::vfmaq_f32(c003, pg, c251));
-            let nb: core::arch::aarch64::float32x4_t =
-                core::arch::aarch64::vmulq_f32(pb, core::arch::aarch64::vfmaq_f32(c003, pb, c251));
-            let dr: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmaq_f32(
-                c014,
+            let nr: core::arch::aarch64::float32x4_t = core::arch::aarch64::vmulq_f32(
                 pr,
-                core::arch::aarch64::vfmaq_f32(c059, pr, c243),
+                core::arch::aarch64::vaddq_f32(c003, core::arch::aarch64::vmulq_f32(pr, c251)),
             );
-            let dg: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmaq_f32(
-                c014,
+            let ng: core::arch::aarch64::float32x4_t = core::arch::aarch64::vmulq_f32(
                 pg,
-                core::arch::aarch64::vfmaq_f32(c059, pg, c243),
+                core::arch::aarch64::vaddq_f32(c003, core::arch::aarch64::vmulq_f32(pg, c251)),
             );
-            let db: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmaq_f32(
-                c014,
+            let nb: core::arch::aarch64::float32x4_t = core::arch::aarch64::vmulq_f32(
                 pb,
-                core::arch::aarch64::vfmaq_f32(c059, pb, c243),
+                core::arch::aarch64::vaddq_f32(c003, core::arch::aarch64::vmulq_f32(pb, c251)),
             );
-            let er: core::arch::aarch64::float32x4_t = core::arch::aarch64::vrecpeq_f32(dr);
-            let eg: core::arch::aarch64::float32x4_t = core::arch::aarch64::vrecpeq_f32(dg);
-            let eb: core::arch::aarch64::float32x4_t = core::arch::aarch64::vrecpeq_f32(db);
-            let inv_dr: core::arch::aarch64::float32x4_t =
-                core::arch::aarch64::vmulq_f32(er, core::arch::aarch64::vrecpsq_f32(dr, er));
-            let inv_dg: core::arch::aarch64::float32x4_t =
-                core::arch::aarch64::vmulq_f32(eg, core::arch::aarch64::vrecpsq_f32(dg, eg));
-            let inv_db: core::arch::aarch64::float32x4_t =
-                core::arch::aarch64::vmulq_f32(eb, core::arch::aarch64::vrecpsq_f32(db, eb));
+            let dr: core::arch::aarch64::float32x4_t = core::arch::aarch64::vaddq_f32(
+                c014,
+                core::arch::aarch64::vmulq_f32(
+                    pr,
+                    core::arch::aarch64::vaddq_f32(c059, core::arch::aarch64::vmulq_f32(pr, c243)),
+                ),
+            );
+            let dg: core::arch::aarch64::float32x4_t = core::arch::aarch64::vaddq_f32(
+                c014,
+                core::arch::aarch64::vmulq_f32(
+                    pg,
+                    core::arch::aarch64::vaddq_f32(c059, core::arch::aarch64::vmulq_f32(pg, c243)),
+                ),
+            );
+            let db: core::arch::aarch64::float32x4_t = core::arch::aarch64::vaddq_f32(
+                c014,
+                core::arch::aarch64::vmulq_f32(
+                    pb,
+                    core::arch::aarch64::vaddq_f32(c059, core::arch::aarch64::vmulq_f32(pb, c243)),
+                ),
+            );
             let mr: core::arch::aarch64::float32x4_t = core::arch::aarch64::vminq_f32(
-                core::arch::aarch64::vmaxq_f32(core::arch::aarch64::vmulq_f32(nr, inv_dr), zero),
+                core::arch::aarch64::vmaxq_f32(core::arch::aarch64::vdivq_f32(nr, dr), zero),
                 one,
             );
             let mg: core::arch::aarch64::float32x4_t = core::arch::aarch64::vminq_f32(
-                core::arch::aarch64::vmaxq_f32(core::arch::aarch64::vmulq_f32(ng, inv_dg), zero),
+                core::arch::aarch64::vmaxq_f32(core::arch::aarch64::vdivq_f32(ng, dg), zero),
                 one,
             );
             let mb: core::arch::aarch64::float32x4_t = core::arch::aarch64::vminq_f32(
-                core::arch::aarch64::vmaxq_f32(core::arch::aarch64::vmulq_f32(nb, inv_db), zero),
+                core::arch::aarch64::vmaxq_f32(core::arch::aarch64::vdivq_f32(nb, db), zero),
                 one,
             );
             let ir_v: core::arch::aarch64::uint32x4_t = core::arch::aarch64::vminq_u32(
-                core::arch::aarch64::vcvtq_u32_f32(core::arch::aarch64::vfmaq_f32(
-                    chalf, mr, c1024,
+                core::arch::aarch64::vcvtq_u32_f32(core::arch::aarch64::vaddq_f32(
+                    chalf,
+                    core::arch::aarch64::vmulq_f32(mr, c4096),
                 )),
-                u1024,
+                u4096,
             );
             let ig_v: core::arch::aarch64::uint32x4_t = core::arch::aarch64::vminq_u32(
-                core::arch::aarch64::vcvtq_u32_f32(core::arch::aarch64::vfmaq_f32(
-                    chalf, mg, c1024,
+                core::arch::aarch64::vcvtq_u32_f32(core::arch::aarch64::vaddq_f32(
+                    chalf,
+                    core::arch::aarch64::vmulq_f32(mg, c4096),
                 )),
-                u1024,
+                u4096,
             );
             let ib_v: core::arch::aarch64::uint32x4_t = core::arch::aarch64::vminq_u32(
-                core::arch::aarch64::vcvtq_u32_f32(core::arch::aarch64::vfmaq_f32(
-                    chalf, mb, c1024,
+                core::arch::aarch64::vcvtq_u32_f32(core::arch::aarch64::vaddq_f32(
+                    chalf,
+                    core::arch::aarch64::vmulq_f32(mb, c4096),
                 )),
-                u1024,
+                u4096,
             );
             let mut ir: [u32; 4] = [0; 4];
             let mut ig: [u32; 4] = [0; 4];
@@ -614,7 +607,7 @@ impl Vec3 {
         let mut rgba: [[u8; 4]; 4] = [[0, 0, 0, 255]; 4];
         let mut luma: [u8; 4] = [0; 4];
         let lut_ptr: *const u8 = LINEAR_TO_SRGB_LUT.as_ptr();
-        // SAFETY: `aces_indices_4x` clamps every lane to `0..=1024`, strictly within the 1025-entry `LINEAR_TO_SRGB_LUT`.
+        // SAFETY: `aces_indices_4x` clamps every lane to `0..=4096`, strictly within the 4097-entry `LINEAR_TO_SRGB_LUT`.
         unsafe {
             for item_index in 0..4 {
                 let rv: u8 = *lut_ptr.add(ir[item_index] as usize);
@@ -626,6 +619,280 @@ impl Vec3 {
             }
         }
         (rgba, luma)
+    }
+
+    /// Maps eight HDR scalar values through the ACES filmic tone curve into 12-bit LUT indices `[0..=4096]` using bit-exact unfused AVX2 IEEE-754 arithmetic.
+    ///
+    /// # Arguments
+    ///
+    /// - `[f32; 8]` - Eight linear HDR channel scalars.
+    ///
+    /// # Returns
+    ///
+    /// - `[u32; 8]` - Clamped LUT indices into `LINEAR_TO_SRGB_LUT` bit-identical to two `aces_indices_4x` calls.
+    ///
+    /// # Safety
+    ///
+    /// - Caller must verify x86_64 AVX2 hardware and OS support before invoking this function.
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    #[must_use]
+    pub unsafe fn aces_indices_8x_avx2(vals: [f32; 8]) -> [u32; 8] {
+        let mut out: [i32; 8] = [0; 8];
+        // SAFETY: `vals` and `out` are valid 32-byte stack arrays and caller guarantees AVX2 support.
+        unsafe {
+            let zero: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_set1_ps(0.0);
+            let one: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_set1_ps(1.0);
+            let coord_x: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_max_ps(
+                core::arch::x86_64::_mm256_loadu_ps(vals.as_ptr()),
+                zero,
+            );
+            let num: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_mul_ps(
+                coord_x,
+                core::arch::x86_64::_mm256_add_ps(
+                    core::arch::x86_64::_mm256_mul_ps(
+                        coord_x,
+                        core::arch::x86_64::_mm256_set1_ps(2.51),
+                    ),
+                    core::arch::x86_64::_mm256_set1_ps(0.03),
+                ),
+            );
+            let den: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_add_ps(
+                core::arch::x86_64::_mm256_mul_ps(
+                    coord_x,
+                    core::arch::x86_64::_mm256_add_ps(
+                        core::arch::x86_64::_mm256_mul_ps(
+                            coord_x,
+                            core::arch::x86_64::_mm256_set1_ps(2.43),
+                        ),
+                        core::arch::x86_64::_mm256_set1_ps(0.59),
+                    ),
+                ),
+                core::arch::x86_64::_mm256_set1_ps(0.14),
+            );
+            let mapped: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_min_ps(
+                core::arch::x86_64::_mm256_max_ps(
+                    core::arch::x86_64::_mm256_div_ps(num, den),
+                    zero,
+                ),
+                one,
+            );
+            let scaled: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_add_ps(
+                core::arch::x86_64::_mm256_mul_ps(
+                    mapped,
+                    core::arch::x86_64::_mm256_set1_ps(4096.0),
+                ),
+                core::arch::x86_64::_mm256_set1_ps(0.5),
+            );
+            core::arch::x86_64::_mm256_storeu_si256(
+                out.as_mut_ptr().cast::<core::arch::x86_64::__m256i>(),
+                core::arch::x86_64::_mm256_cvttps_epi32(scaled),
+            );
+        }
+        [
+            out[0].clamp(0, 4096) as u32,
+            out[1].clamp(0, 4096) as u32,
+            out[2].clamp(0, 4096) as u32,
+            out[3].clamp(0, 4096) as u32,
+            out[4].clamp(0, 4096) as u32,
+            out[5].clamp(0, 4096) as u32,
+            out[6].clamp(0, 4096) as u32,
+            out[7].clamp(0, 4096) as u32,
+        ]
+    }
+
+    /// Zero-spill x86_64 AVX2 8-pixel ACES filmic tone mapper operating directly on `__m256` HDR RGB registers with bit-exact unfused IEEE-754 arithmetic.
+    ///
+    /// # Arguments
+    ///
+    /// - `core::arch::x86_64::__m256` - Eight linear HDR red channel values.
+    /// - `core::arch::x86_64::__m256` - Eight linear HDR green channel values.
+    /// - `core::arch::x86_64::__m256` - Eight linear HDR blue channel values.
+    ///
+    /// # Returns
+    ///
+    /// - `([[u8; 4]; 8], [u8; 8])` - Tone-mapped RGBA8 pixels and corresponding Rec.601 luma values bit-identical to two `aces_rgba8_luma_4x` calls.
+    ///
+    /// # Safety
+    ///
+    /// - Caller must verify x86_64 AVX2 hardware and OS support before invoking this function.
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    #[must_use]
+    pub unsafe fn aces_rgba8_luma_8x_avx2(
+        red_v: core::arch::x86_64::__m256,
+        green_v: core::arch::x86_64::__m256,
+        blue_v: core::arch::x86_64::__m256,
+    ) -> ([[u8; 4]; 8], [u8; 8]) {
+        // SAFETY: Caller guarantees AVX2 support and clamped indices `0..=4096` stay strictly within `LINEAR_TO_SRGB_LUT` (`4097` entries).
+        unsafe {
+            let zero: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_set1_ps(0.0);
+            let one: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_set1_ps(1.0);
+            let c251: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_set1_ps(2.51);
+            let c003: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_set1_ps(0.03);
+            let c243: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_set1_ps(2.43);
+            let c059: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_set1_ps(0.59);
+            let c014: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_set1_ps(0.14);
+            let c4096: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_set1_ps(4096.0);
+            let chalf: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_set1_ps(0.5);
+            let pr: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_max_ps(red_v, zero);
+            let pg: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_max_ps(green_v, zero);
+            let pb: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_max_ps(blue_v, zero);
+            let nr: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_mul_ps(
+                pr,
+                core::arch::x86_64::_mm256_add_ps(
+                    core::arch::x86_64::_mm256_mul_ps(pr, c251),
+                    c003,
+                ),
+            );
+            let ng: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_mul_ps(
+                pg,
+                core::arch::x86_64::_mm256_add_ps(
+                    core::arch::x86_64::_mm256_mul_ps(pg, c251),
+                    c003,
+                ),
+            );
+            let nb: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_mul_ps(
+                pb,
+                core::arch::x86_64::_mm256_add_ps(
+                    core::arch::x86_64::_mm256_mul_ps(pb, c251),
+                    c003,
+                ),
+            );
+            let dr: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_add_ps(
+                core::arch::x86_64::_mm256_mul_ps(
+                    pr,
+                    core::arch::x86_64::_mm256_add_ps(
+                        core::arch::x86_64::_mm256_mul_ps(pr, c243),
+                        c059,
+                    ),
+                ),
+                c014,
+            );
+            let dg: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_add_ps(
+                core::arch::x86_64::_mm256_mul_ps(
+                    pg,
+                    core::arch::x86_64::_mm256_add_ps(
+                        core::arch::x86_64::_mm256_mul_ps(pg, c243),
+                        c059,
+                    ),
+                ),
+                c014,
+            );
+            let db: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_add_ps(
+                core::arch::x86_64::_mm256_mul_ps(
+                    pb,
+                    core::arch::x86_64::_mm256_add_ps(
+                        core::arch::x86_64::_mm256_mul_ps(pb, c243),
+                        c059,
+                    ),
+                ),
+                c014,
+            );
+            let mr: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_min_ps(
+                core::arch::x86_64::_mm256_max_ps(core::arch::x86_64::_mm256_div_ps(nr, dr), zero),
+                one,
+            );
+            let mg: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_min_ps(
+                core::arch::x86_64::_mm256_max_ps(core::arch::x86_64::_mm256_div_ps(ng, dg), zero),
+                one,
+            );
+            let mb: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_min_ps(
+                core::arch::x86_64::_mm256_max_ps(core::arch::x86_64::_mm256_div_ps(nb, db), zero),
+                one,
+            );
+            let sr: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_add_ps(
+                core::arch::x86_64::_mm256_mul_ps(mr, c4096),
+                chalf,
+            );
+            let sg: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_add_ps(
+                core::arch::x86_64::_mm256_mul_ps(mg, c4096),
+                chalf,
+            );
+            let sb: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_add_ps(
+                core::arch::x86_64::_mm256_mul_ps(mb, c4096),
+                chalf,
+            );
+            let mut ir: [i32; 8] = [0; 8];
+            let mut ig: [i32; 8] = [0; 8];
+            let mut ib: [i32; 8] = [0; 8];
+            core::arch::x86_64::_mm256_storeu_si256(
+                ir.as_mut_ptr().cast::<core::arch::x86_64::__m256i>(),
+                core::arch::x86_64::_mm256_cvttps_epi32(sr),
+            );
+            core::arch::x86_64::_mm256_storeu_si256(
+                ig.as_mut_ptr().cast::<core::arch::x86_64::__m256i>(),
+                core::arch::x86_64::_mm256_cvttps_epi32(sg),
+            );
+            core::arch::x86_64::_mm256_storeu_si256(
+                ib.as_mut_ptr().cast::<core::arch::x86_64::__m256i>(),
+                core::arch::x86_64::_mm256_cvttps_epi32(sb),
+            );
+            let mut rgba: [[u8; 4]; 8] = [[0, 0, 0, 255]; 8];
+            let mut luma: [u8; 8] = [0; 8];
+            let lut_ptr: *const u8 = LINEAR_TO_SRGB_LUT.as_ptr();
+            for item_index in 0..8 {
+                let rv: u8 = *lut_ptr.add(ir[item_index].clamp(0, 4096) as usize);
+                let gv: u8 = *lut_ptr.add(ig[item_index].clamp(0, 4096) as usize);
+                let bv: u8 = *lut_ptr.add(ib[item_index].clamp(0, 4096) as usize);
+                rgba[item_index] = [rv, gv, bv, 255];
+                luma[item_index] =
+                    (((rv as u32) * 77 + (gv as u32) * 150 + (bv as u32) * 29) >> 8) as u8;
+            }
+            (rgba, luma)
+        }
+    }
+
+    /// Vectorized 8-pixel ACES filmic tone mapper with runtime AVX2 dispatch on `x86_64`, bit-identical to two `aces_rgba8_luma_4x` calls on every ISA.
+    ///
+    /// # Arguments
+    ///
+    /// - `[f32; 8]` - Eight linear HDR red channel values.
+    /// - `[f32; 8]` - Eight linear HDR green channel values.
+    /// - `[f32; 8]` - Eight linear HDR blue channel values.
+    ///
+    /// # Returns
+    ///
+    /// - `([[u8; 4]; 8], [u8; 8])` - Tone-mapped RGBA8 pixels and corresponding Rec.601 luma values.
+    #[must_use]
+    pub fn aces_rgba8_luma_8x(
+        red_val: [f32; 8],
+        green_val: [f32; 8],
+        blue_val: [f32; 8],
+    ) -> ([[u8; 4]; 8], [u8; 8]) {
+        #[cfg(target_arch = "x86_64")]
+        if Bvh8Node::has_avx2_fma() {
+            // SAFETY: `Bvh8Node::has_avx2_fma()` verified CPUID + OS XCR0 AVX2 support and all arrays are 32 bytes.
+            return unsafe {
+                let rv: core::arch::x86_64::__m256 =
+                    core::arch::x86_64::_mm256_loadu_ps(red_val.as_ptr());
+                let gv: core::arch::x86_64::__m256 =
+                    core::arch::x86_64::_mm256_loadu_ps(green_val.as_ptr());
+                let bv: core::arch::x86_64::__m256 =
+                    core::arch::x86_64::_mm256_loadu_ps(blue_val.as_ptr());
+                Self::aces_rgba8_luma_8x_avx2(rv, gv, bv)
+            };
+        }
+        let (rgba_lo, luma_lo): ([[u8; 4]; 4], [u8; 4]) = Self::aces_rgba8_luma_4x(
+            [red_val[0], red_val[1], red_val[2], red_val[3]],
+            [green_val[0], green_val[1], green_val[2], green_val[3]],
+            [blue_val[0], blue_val[1], blue_val[2], blue_val[3]],
+        );
+        let (rgba_hi, luma_hi): ([[u8; 4]; 4], [u8; 4]) = Self::aces_rgba8_luma_4x(
+            [red_val[4], red_val[5], red_val[6], red_val[7]],
+            [green_val[4], green_val[5], green_val[6], green_val[7]],
+            [blue_val[4], blue_val[5], blue_val[6], blue_val[7]],
+        );
+        (
+            [
+                rgba_lo[0], rgba_lo[1], rgba_lo[2], rgba_lo[3], rgba_hi[0], rgba_hi[1], rgba_hi[2],
+                rgba_hi[3],
+            ],
+            [
+                luma_lo[0], luma_lo[1], luma_lo[2], luma_lo[3], luma_hi[0], luma_hi[1], luma_hi[2],
+                luma_hi[3],
+            ],
+        )
     }
 }
 
@@ -745,6 +1012,27 @@ impl Mat4 {
                 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
             ],
         }
+    }
+
+    /// Remaps column-major OpenGL `[-1, 1]` clip-space depth onto the `[0, 1]` depth range used by Metal, Direct3D, Vulkan, and WebGPU (`z' = 0.5 * z + 0.5 * w`).
+    ///
+    /// # Arguments
+    ///
+    /// - `[f32; 16]` - Column-major view-projection elements built with `Mat4::perspective` or `Mat4::orthographic`.
+    ///
+    /// # Returns
+    ///
+    /// - `[f32; 16]` - Column-major view-projection elements emitting `[0, 1]` clip-space depth with identical X, Y, and W rows.
+    #[must_use]
+    pub const fn gl_clip_to_zero_one_depth(elements: [f32; 16]) -> [f32; 16] {
+        let mut out: [f32; 16] = elements;
+        let mut col: usize = 0;
+        while col < 4 {
+            let base: usize = col * 4;
+            out[base + 2] = 0.5 * elements[base + 2] + 0.5 * elements[base + 3];
+            col += 1;
+        }
+        out
     }
 
     /// Builds a right-handed perspective projection matrix.
@@ -959,34 +1247,14 @@ impl Mat4 {
         let py: f32 = vec_value.get_y();
         let pz: f32 = vec_value.get_z();
         [
-            px.mul_add(
-                matrix_elems[0],
-                py.mul_add(
-                    matrix_elems[4],
-                    pz.mul_add(matrix_elems[8], matrix_elems[12]),
-                ),
-            ),
-            px.mul_add(
-                matrix_elems[1],
-                py.mul_add(
-                    matrix_elems[5],
-                    pz.mul_add(matrix_elems[9], matrix_elems[13]),
-                ),
-            ),
-            px.mul_add(
-                matrix_elems[2],
-                py.mul_add(
-                    matrix_elems[6],
-                    pz.mul_add(matrix_elems[10], matrix_elems[14]),
-                ),
-            ),
-            px.mul_add(
-                matrix_elems[3],
-                py.mul_add(
-                    matrix_elems[7],
-                    pz.mul_add(matrix_elems[11], matrix_elems[15]),
-                ),
-            ),
+            px * matrix_elems[0]
+                + (py * matrix_elems[4] + (pz * matrix_elems[8] + matrix_elems[12])),
+            px * matrix_elems[1]
+                + (py * matrix_elems[5] + (pz * matrix_elems[9] + matrix_elems[13])),
+            px * matrix_elems[2]
+                + (py * matrix_elems[6] + (pz * matrix_elems[10] + matrix_elems[14])),
+            px * matrix_elems[3]
+                + (py * matrix_elems[7] + (pz * matrix_elems[11] + matrix_elems[15])),
         ]
     }
 
@@ -1008,27 +1276,12 @@ impl Mat4 {
         let py: f32 = vec_value.get_y();
         let pz: f32 = vec_value.get_z();
         Vec3::new(
-            px.mul_add(
-                matrix_elems[0],
-                py.mul_add(
-                    matrix_elems[4],
-                    pz.mul_add(matrix_elems[8], matrix_elems[12]),
-                ),
-            ),
-            px.mul_add(
-                matrix_elems[1],
-                py.mul_add(
-                    matrix_elems[5],
-                    pz.mul_add(matrix_elems[9], matrix_elems[13]),
-                ),
-            ),
-            px.mul_add(
-                matrix_elems[2],
-                py.mul_add(
-                    matrix_elems[6],
-                    pz.mul_add(matrix_elems[10], matrix_elems[14]),
-                ),
-            ),
+            px * matrix_elems[0]
+                + (py * matrix_elems[4] + (pz * matrix_elems[8] + matrix_elems[12])),
+            px * matrix_elems[1]
+                + (py * matrix_elems[5] + (pz * matrix_elems[9] + matrix_elems[13])),
+            px * matrix_elems[2]
+                + (py * matrix_elems[6] + (pz * matrix_elems[10] + matrix_elems[14])),
         )
     }
 
@@ -1050,18 +1303,9 @@ impl Mat4 {
         let vy: f32 = vec_value.get_y();
         let vz: f32 = vec_value.get_z();
         Vec3::new(
-            vx.mul_add(
-                matrix_elems[0],
-                vy.mul_add(matrix_elems[4], vz * matrix_elems[8]),
-            ),
-            vx.mul_add(
-                matrix_elems[1],
-                vy.mul_add(matrix_elems[5], vz * matrix_elems[9]),
-            ),
-            vx.mul_add(
-                matrix_elems[2],
-                vy.mul_add(matrix_elems[6], vz * matrix_elems[10]),
-            ),
+            vx * matrix_elems[0] + (vy * matrix_elems[4] + (vz * matrix_elems[8])),
+            vx * matrix_elems[1] + (vy * matrix_elems[5] + (vz * matrix_elems[9])),
+            vx * matrix_elems[2] + (vy * matrix_elems[6] + (vz * matrix_elems[10])),
         )
     }
 
@@ -1281,18 +1525,9 @@ impl Mat4 {
         let ny: f32 = vec_value.get_y();
         let nz: f32 = vec_value.get_z();
         Vec3::new(
-            nx.mul_add(
-                basis[0].get_x(),
-                ny.mul_add(basis[1].get_x(), nz * basis[2].get_x()),
-            ),
-            nx.mul_add(
-                basis[0].get_y(),
-                ny.mul_add(basis[1].get_y(), nz * basis[2].get_y()),
-            ),
-            nx.mul_add(
-                basis[0].get_z(),
-                ny.mul_add(basis[1].get_z(), nz * basis[2].get_z()),
-            ),
+            nx * basis[0].get_x() + (ny * basis[1].get_x() + (nz * basis[2].get_x())),
+            nx * basis[0].get_y() + (ny * basis[1].get_y() + (nz * basis[2].get_y())),
+            nx * basis[0].get_z() + (ny * basis[1].get_z() + (nz * basis[2].get_z())),
         )
         .normalize()
     }
@@ -1607,7 +1842,7 @@ impl Frustum3D {
             } else {
                 mn.get_z()
             };
-            if point_val[0] * px + point_val[1] * py + point_val[2] * pz + point_val[3] < 0.0 {
+            if (point_val[0] * px + point_val[1] * py) + (point_val[2] * pz + point_val[3]) < 0.0 {
                 return false;
             }
         }
@@ -2003,8 +2238,7 @@ impl Vec2 {
     /// - `f32` - Scalar dot product.
     #[must_use]
     pub fn dot(self, rhs: Self) -> f32 {
-        self.get_x()
-            .mul_add(rhs.get_x(), self.get_y() * rhs.get_y())
+        self.get_x() * rhs.get_x() + (self.get_y() * rhs.get_y())
     }
 
     /// Linearly interpolates between `self` and `other` by `alpha`.
@@ -2021,8 +2255,8 @@ impl Vec2 {
     #[must_use]
     pub fn lerp(self, other: Self, alpha: f32) -> Self {
         Self::new(
-            (other.get_x() - self.get_x()).mul_add(alpha, self.get_x()),
-            (other.get_y() - self.get_y()).mul_add(alpha, self.get_y()),
+            (other.get_x() - self.get_x()) * alpha + self.get_x(),
+            (other.get_y() - self.get_y()) * alpha + self.get_y(),
         )
     }
 }
@@ -2105,10 +2339,10 @@ impl Vec4 {
     #[must_use]
     pub fn lerp(self, other: Self, alpha: f32) -> Self {
         Self::new(
-            (other.get_x() - self.get_x()).mul_add(alpha, self.get_x()),
-            (other.get_y() - self.get_y()).mul_add(alpha, self.get_y()),
-            (other.get_z() - self.get_z()).mul_add(alpha, self.get_z()),
-            (other.get_w() - self.get_w()).mul_add(alpha, self.get_w()),
+            (other.get_x() - self.get_x()) * alpha + self.get_x(),
+            (other.get_y() - self.get_y()) * alpha + self.get_y(),
+            (other.get_z() - self.get_z()) * alpha + self.get_z(),
+            (other.get_w() - self.get_w()) * alpha + self.get_w(),
         )
     }
 }

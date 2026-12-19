@@ -426,7 +426,7 @@ impl HiZPyramid {
             if inv_w > nearest_inv_w {
                 nearest_inv_w = inv_w;
             }
-            let sx: f32 = (clip[0] * inv_w).mul_add(half_w, half_w);
+            let sx: f32 = (clip[0] * inv_w) * half_w + half_w;
             let sy: f32 = half_h - clip[1] * inv_w * half_h;
             min_sx = min_sx.min(sx);
             max_sx = max_sx.max(sx);

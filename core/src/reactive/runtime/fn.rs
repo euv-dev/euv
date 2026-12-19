@@ -121,6 +121,29 @@ pub(crate) const fn edge_index_key(source_tag: u32, sub_tag: u32) -> u64 {
     ((source_tag as u64) << 32) | (sub_tag as u64)
 }
 
+/// Returns whether the thread-local reactive runtime currently has queued pending effects to flush.
+///
+/// # Returns
+///
+/// - `bool` - `true` when `pending_effects` may be non-empty.
+#[must_use]
+#[inline(always)]
+pub(crate) fn has_pending_effects_fast() -> bool {
+    HAS_PENDING_EFFECTS.try_with(Cell::get).unwrap_or(true)
+}
+
+/// Updates the thread-local pending-effect fast flag to match `pending_effects` occupancy.
+///
+/// # Arguments
+///
+/// - `bool` - Whether at least one effect is pending flush.
+#[inline(always)]
+pub(crate) fn set_has_pending_effects(active: bool) {
+    let _: Result<(), _> = HAS_PENDING_EFFECTS.try_with(|flag: &Cell<bool>| {
+        flag.set(active);
+    });
+}
+
 /// Returns whether the thread-local reactive runtime currently has an active tracking observer frame.
 ///
 /// # Returns
@@ -908,6 +931,9 @@ pub(crate) fn run_effect(id: EffectId) {
 
 /// Flushes all pending reactive effects in topological depth order when not inside a batch.
 pub(crate) fn flush_effects() {
+    if !has_pending_effects_fast() {
+        return;
+    }
     if is_scene_borrowed() {
         defer_effect_flush_while_borrowed();
         return;
@@ -939,7 +965,22 @@ pub(crate) fn flush_effects() {
             }
             FlushStep::Batch(mut batch, is_sorted) => {
                 if !is_sorted {
-                    batch.sort_by_key(|pair: &(u32, EffectId)| pair.0);
+                    if batch.len() <= FLUSH_INSERTION_SORT_MAX {
+                        let len: usize = batch.len();
+                        for i in 1..len {
+                            let item: (u32, EffectId) = batch[i];
+                            let mut j: usize = i;
+                            while j > 0 && batch[j - 1].0 > item.0 {
+                                batch[j] = batch[j - 1];
+                                j -= 1;
+                            }
+                            batch[j] = item;
+                        }
+                    } else {
+                        batch.sort_unstable_by_key(|pair: &(u32, EffectId)| {
+                            (pair.0, pair.1.slot().get_index())
+                        });
+                    }
                 }
                 for (_, eff_id) in batch.drain(..) {
                     run_effect(eff_id);
@@ -1077,6 +1118,7 @@ pub(crate) fn reset_reactive_runtime() {
     reset_scene_borrow_state();
     reset_error_boundary_tls();
     let _: bool = set_tracking_active(false);
+    set_has_pending_effects(false);
     let _: Result<(), _> = REF_BORROW_DEPTH.try_with(|depth: &Cell<u32>| {
         depth.set(0);
     });

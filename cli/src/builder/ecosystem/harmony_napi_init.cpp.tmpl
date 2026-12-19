@@ -124,6 +124,22 @@ struct HarmonyEglState {
     uint32_t image_w = 0;
     uint32_t image_h = 0;
     GLuint external_tex = 0;
+    GLuint blur_program = 0;
+    GLint blur_tex_loc = -1;
+    GLint blur_texel_loc = -1;
+    GLint blur_offset_loc = -1;
+    GLint blur_mode_loc = -1;
+    GLint blur_clip_loc = -1;
+    GLuint scene_fbo = 0;
+    GLuint scene_tex = 0;
+    uint32_t scene_w = 0;
+    uint32_t scene_h = 0;
+    GLuint blur_fbo_a = 0;
+    GLuint blur_tex_a = 0;
+    GLuint blur_fbo_b = 0;
+    GLuint blur_tex_b = 0;
+    uint32_t blur_w = 0;
+    uint32_t blur_h = 0;
     bool direct_ready = false;
     bool ready = false;
 };
@@ -194,6 +210,185 @@ static const char *kBlitFs =
     "void main() {\n"
     "  o_color = texture(u_tex, v_uv);\n"
     "}\n";
+
+static const char *kBlurVs =
+    "#version 300 es\n"
+    "out vec2 v_uv;\n"
+    "void main() {\n"
+    "  vec2 p = vec2((gl_VertexID == 1) ? 3.0 : -1.0, (gl_VertexID == 2) ? 3.0 : -1.0);\n"
+    "  v_uv = p * 0.5 + 0.5;\n"
+    "  gl_Position = vec4(p, 0.0, 1.0);\n"
+    "}\n";
+
+static const char *kBlurFs =
+    "#version 300 es\n"
+    "precision highp float;\n"
+    "precision highp int;\n"
+    "precision highp sampler2D;\n"
+    "uniform sampler2D u_blur_tex;\n"
+    "uniform vec2 u_texel_size;\n"
+    "uniform float u_blur_offset;\n"
+    "uniform int u_blur_pass_mode;\n"
+    "uniform vec4 u_clip_uv;\n"
+    "in vec2 v_uv;\n"
+    "out vec4 frag_color;\n"
+    "void main() {\n"
+    "  if (u_blur_pass_mode == 2) {\n"
+    "    frag_color = texture(u_blur_tex, v_uv);\n"
+    "    return;\n"
+    "  }\n"
+    "  vec2 half_px = u_texel_size * 0.5;\n"
+    "  bool has_clip = (u_clip_uv.z > u_clip_uv.x) && (u_clip_uv.w > u_clip_uv.y);\n"
+    "  vec2 lo = has_clip ? clamp(u_clip_uv.xy + half_px, vec2(0.0), vec2(1.0)) : half_px;\n"
+    "  vec2 hi = has_clip ? clamp(u_clip_uv.zw - half_px, lo, vec2(1.0)) : (vec2(1.0) - half_px);\n"
+    "  vec2 hp = u_texel_size * max(u_blur_offset, 0.5);\n"
+    "  if (u_blur_pass_mode == 0) {\n"
+    "    vec4 sum = texture(u_blur_tex, clamp(v_uv, lo, hi)) * 4.0;\n"
+    "    sum += texture(u_blur_tex, clamp(v_uv - hp, lo, hi));\n"
+    "    sum += texture(u_blur_tex, clamp(v_uv + hp, lo, hi));\n"
+    "    sum += texture(u_blur_tex, clamp(v_uv + vec2(hp.x, -hp.y), lo, hi));\n"
+    "    sum += texture(u_blur_tex, clamp(v_uv - vec2(hp.x, -hp.y), lo, hi));\n"
+    "    frag_color = sum * 0.125;\n"
+    "    return;\n"
+    "  }\n"
+    "  vec4 sum = texture(u_blur_tex, clamp(v_uv + vec2(-hp.x * 2.0, 0.0), lo, hi));\n"
+    "  sum += texture(u_blur_tex, clamp(v_uv + vec2(-hp.x, hp.y), lo, hi)) * 2.0;\n"
+    "  sum += texture(u_blur_tex, clamp(v_uv + vec2(0.0, hp.y * 2.0), lo, hi));\n"
+    "  sum += texture(u_blur_tex, clamp(v_uv + vec2(hp.x, hp.y), lo, hi)) * 2.0;\n"
+    "  sum += texture(u_blur_tex, clamp(v_uv + vec2(hp.x * 2.0, 0.0), lo, hi));\n"
+    "  sum += texture(u_blur_tex, clamp(v_uv + vec2(hp.x, -hp.y), lo, hi)) * 2.0;\n"
+    "  sum += texture(u_blur_tex, clamp(v_uv + vec2(0.0, -hp.y * 2.0), lo, hi));\n"
+    "  sum += texture(u_blur_tex, clamp(v_uv + vec2(-hp.x, -hp.y), lo, hi)) * 2.0;\n"
+    "  frag_color = sum * (1.0 / 12.0);\n"
+    "}\n";
+
+static float decodeHalfBits(uint16_t bits) {
+    uint32_t sign = static_cast<uint32_t>(bits & 0x8000u) << 16;
+    uint32_t exp = (bits >> 10) & 0x1Fu;
+    uint32_t mant = bits & 0x03FFu;
+    uint32_t out = 0u;
+    if (exp == 0u) {
+        if (mant == 0u) {
+            out = sign;
+        } else {
+            exp = 127u - 14u;
+            while ((mant & 0x0400u) == 0u) {
+                mant <<= 1;
+                --exp;
+            }
+            mant &= 0x03FFu;
+            out = sign | (exp << 23) | (mant << 13);
+        }
+    } else if (exp == 31u) {
+        out = sign | 0x7F800000u | (mant << 13);
+    } else {
+        out = sign | ((exp + 112u) << 23) | (mant << 13);
+    }
+    float val = 0.0f;
+    std::memcpy(&val, &out, sizeof(val));
+    return val;
+}
+
+static bool ensureBlurTargetsLocked(uint32_t vp_w, uint32_t vp_h) {
+    if (vp_w == 0u || vp_h == 0u) return false;
+    uint32_t bw = vp_w > 1u ? (vp_w / 2u) : 1u;
+    uint32_t bh = vp_h > 1u ? (vp_h / 2u) : 1u;
+    if (g_egl.scene_fbo != 0 && g_egl.scene_w == vp_w && g_egl.scene_h == vp_h &&
+        g_egl.blur_fbo_a != 0 && g_egl.blur_fbo_b != 0 && g_egl.blur_w == bw && g_egl.blur_h == bh) {
+        return true;
+    }
+    if (g_egl.scene_fbo) { glDeleteFramebuffers(1, &g_egl.scene_fbo); g_egl.scene_fbo = 0; }
+    if (g_egl.scene_tex) { glDeleteTextures(1, &g_egl.scene_tex); g_egl.scene_tex = 0; }
+    if (g_egl.blur_fbo_a) { glDeleteFramebuffers(1, &g_egl.blur_fbo_a); g_egl.blur_fbo_a = 0; }
+    if (g_egl.blur_tex_a) { glDeleteTextures(1, &g_egl.blur_tex_a); g_egl.blur_tex_a = 0; }
+    if (g_egl.blur_fbo_b) { glDeleteFramebuffers(1, &g_egl.blur_fbo_b); g_egl.blur_fbo_b = 0; }
+    if (g_egl.blur_tex_b) { glDeleteTextures(1, &g_egl.blur_tex_b); g_egl.blur_tex_b = 0; }
+    g_egl.scene_tex = createImmutableTex(GL_RGBA8, GL_RGBA, vp_w, vp_h, nullptr);
+    glGenFramebuffers(1, &g_egl.scene_fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, g_egl.scene_fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_egl.scene_tex, 0);
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        return false;
+    }
+    g_egl.blur_tex_a = createImmutableTex(GL_RGBA8, GL_RGBA, bw, bh, nullptr);
+    glGenFramebuffers(1, &g_egl.blur_fbo_a);
+    glBindFramebuffer(GL_FRAMEBUFFER, g_egl.blur_fbo_a);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_egl.blur_tex_a, 0);
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        return false;
+    }
+    g_egl.blur_tex_b = createImmutableTex(GL_RGBA8, GL_RGBA, bw, bh, nullptr);
+    glGenFramebuffers(1, &g_egl.blur_fbo_b);
+    glBindFramebuffer(GL_FRAMEBUFFER, g_egl.blur_fbo_b);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_egl.blur_tex_b, 0);
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        return false;
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    g_egl.scene_w = vp_w;
+    g_egl.scene_h = vp_h;
+    g_egl.blur_w = bw;
+    g_egl.blur_h = bh;
+    return true;
+}
+
+static float extractRangeBlurRadius(const void *primitives_ptr, size_t base_instance, size_t draw_count) {
+    const uint8_t *bytes = static_cast<const uint8_t *>(primitives_ptr);
+    float max_radius = 12.0f;
+    bool found = false;
+    for (size_t i = 0; i < draw_count; ++i) {
+        const uint8_t *inst = bytes + (base_instance + i) * 64u;
+        uint32_t kind_flags = 0u;
+        std::memcpy(&kind_flags, inst + 56u, sizeof(kind_flags));
+        if ((kind_flags & 0xFu) == 8u) {
+            uint32_t extra = 0u;
+            std::memcpy(&extra, inst + 60u, sizeof(extra));
+            float radius = decodeHalfBits(static_cast<uint16_t>(extra & 0xFFFFu));
+            if (radius > 0.0f && radius == radius) {
+                if (!found || radius > max_radius) {
+                    max_radius = radius;
+                    found = true;
+                }
+            }
+        }
+    }
+    if (max_radius < 0.5f) max_radius = 0.5f;
+    if (max_radius > 96.0f) max_radius = 96.0f;
+    return max_radius;
+}
+
+static void runDualKawaseBlurLocked(uint32_t vp_w, uint32_t vp_h, float blur_radius) {
+    float offset = blur_radius * 0.25f;
+    if (offset < 0.5f) offset = 0.5f;
+    if (offset > 8.0f) offset = 8.0f;
+    glDisable(GL_SCISSOR_TEST);
+    glDisable(GL_BLEND);
+    glUseProgram(g_egl.blur_program);
+    glBindVertexArray(g_egl.vao);
+    glActiveTexture(GL_TEXTURE0);
+    if (g_egl.blur_tex_loc >= 0) glUniform1i(g_egl.blur_tex_loc, 0);
+    if (g_egl.blur_clip_loc >= 0) glUniform4f(g_egl.blur_clip_loc, 0.0f, 0.0f, 0.0f, 0.0f);
+    if (g_egl.blur_offset_loc >= 0) glUniform1f(g_egl.blur_offset_loc, offset);
+    glBindFramebuffer(GL_FRAMEBUFFER, g_egl.blur_fbo_a);
+    glViewport(0, 0, static_cast<GLsizei>(g_egl.blur_w), static_cast<GLsizei>(g_egl.blur_h));
+    glBindTexture(GL_TEXTURE_2D, g_egl.scene_tex);
+    if (g_egl.blur_texel_loc >= 0) {
+        glUniform2f(g_egl.blur_texel_loc, 1.0f / static_cast<float>(vp_w), 1.0f / static_cast<float>(vp_h));
+    }
+    if (g_egl.blur_mode_loc >= 0) glUniform1i(g_egl.blur_mode_loc, 0);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    glBindFramebuffer(GL_FRAMEBUFFER, g_egl.blur_fbo_b);
+    glViewport(0, 0, static_cast<GLsizei>(g_egl.blur_w), static_cast<GLsizei>(g_egl.blur_h));
+    glBindTexture(GL_TEXTURE_2D, g_egl.blur_tex_a);
+    if (g_egl.blur_texel_loc >= 0) {
+        glUniform2f(g_egl.blur_texel_loc, 1.0f / static_cast<float>(g_egl.blur_w), 1.0f / static_cast<float>(g_egl.blur_h));
+    }
+    if (g_egl.blur_mode_loc >= 0) glUniform1i(g_egl.blur_mode_loc, 1);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+}
 
 static GLuint compileShader(GLenum type, const char *src) {
     GLuint shader = glCreateShader(type);
@@ -308,6 +503,28 @@ static void ensureDirectPipelineLocked(EuvHarmonyHost *host) {
     g_egl.image_w = 1;
     g_egl.image_h = 1;
     g_egl.external_tex = createImmutableTex(GL_RGBA8, GL_RGBA, 1, 1, white);
+    GLuint bvs = compileShader(GL_VERTEX_SHADER, kBlurVs);
+    GLuint bfs = compileShader(GL_FRAGMENT_SHADER, kBlurFs);
+    if (bvs && bfs) {
+        GLuint bprog = glCreateProgram();
+        glAttachShader(bprog, bvs);
+        glAttachShader(bprog, bfs);
+        glLinkProgram(bprog);
+        GLint blink = 0;
+        glGetProgramiv(bprog, GL_LINK_STATUS, &blink);
+        if (blink) {
+            g_egl.blur_program = bprog;
+            g_egl.blur_tex_loc = glGetUniformLocation(bprog, "u_blur_tex");
+            g_egl.blur_texel_loc = glGetUniformLocation(bprog, "u_texel_size");
+            g_egl.blur_offset_loc = glGetUniformLocation(bprog, "u_blur_offset");
+            g_egl.blur_mode_loc = glGetUniformLocation(bprog, "u_blur_pass_mode");
+            g_egl.blur_clip_loc = glGetUniformLocation(bprog, "u_clip_uv");
+        } else {
+            glDeleteProgram(bprog);
+        }
+    }
+    if (bvs) glDeleteShader(bvs);
+    if (bfs) glDeleteShader(bfs);
     g_egl.direct_ready = true;
 }
 
@@ -323,12 +540,19 @@ static void destroyEglLocked() {
             if (g_egl.glyph_rgba8_tex) glDeleteTextures(1, &g_egl.glyph_rgba8_tex);
             if (g_egl.image_tex) glDeleteTextures(1, &g_egl.image_tex);
             if (g_egl.external_tex) glDeleteTextures(1, &g_egl.external_tex);
+            if (g_egl.scene_fbo) glDeleteFramebuffers(1, &g_egl.scene_fbo);
+            if (g_egl.scene_tex) glDeleteTextures(1, &g_egl.scene_tex);
+            if (g_egl.blur_fbo_a) glDeleteFramebuffers(1, &g_egl.blur_fbo_a);
+            if (g_egl.blur_tex_a) glDeleteTextures(1, &g_egl.blur_tex_a);
+            if (g_egl.blur_fbo_b) glDeleteFramebuffers(1, &g_egl.blur_fbo_b);
+            if (g_egl.blur_tex_b) glDeleteTextures(1, &g_egl.blur_tex_b);
             if (g_egl.quad_vbo) glDeleteBuffers(1, &g_egl.quad_vbo);
             if (g_egl.instance_vbo) glDeleteBuffers(1, &g_egl.instance_vbo);
             if (g_egl.vao) glDeleteVertexArrays(1, &g_egl.vao);
             if (g_egl.direct_vao) glDeleteVertexArrays(1, &g_egl.direct_vao);
             if (g_egl.program) glDeleteProgram(g_egl.program);
             if (g_egl.direct_program) glDeleteProgram(g_egl.direct_program);
+            if (g_egl.blur_program) glDeleteProgram(g_egl.blur_program);
         }
         eglMakeCurrent(g_egl.display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
         if (g_egl.surface != EGL_NO_SURFACE) eglDestroySurface(g_egl.display, g_egl.surface);
@@ -505,7 +729,18 @@ static bool presentDirectGpuLocked(const EuvHarmonyDirectFrameDesc &desc) {
         }
     }
     size_t byte_len = desc.primitives_len * 64u;
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    bool any_blur = false;
+    if (byte_len > 0 && desc.primitives_ptr != nullptr && desc.ranges_ptr != nullptr && desc.ranges_len > 0 && g_egl.blur_program != 0) {
+        for (size_t i = 0; i < desc.ranges_len; ++i) {
+            if (desc.ranges_ptr[i].has_blur != 0) {
+                any_blur = true;
+                break;
+            }
+        }
+    }
+    bool use_scene_fbo = any_blur && ensureBlurTargetsLocked(vp_w, vp_h);
+    GLuint target_fbo = use_scene_fbo ? g_egl.scene_fbo : 0u;
+    glBindFramebuffer(GL_FRAMEBUFFER, target_fbo);
     glViewport(0, 0, static_cast<GLsizei>(vp_w), static_cast<GLsizei>(vp_h));
     glDisable(GL_SCISSOR_TEST);
     glClearColor(desc.clear_rgba[0], desc.clear_rgba[1], desc.clear_rgba[2], desc.clear_rgba[3]);
@@ -542,6 +777,28 @@ static bool presentDirectGpuLocked(const EuvHarmonyDirectFrameDesc &desc) {
             if (r.base_instance + draw_count > desc.primitives_len) {
                 draw_count = desc.primitives_len - r.base_instance;
             }
+            if (use_scene_fbo && r.has_blur != 0) {
+                float blur_radius = extractRangeBlurRadius(desc.primitives_ptr, r.base_instance, draw_count);
+                runDualKawaseBlurLocked(vp_w, vp_h, blur_radius);
+                glBindFramebuffer(GL_FRAMEBUFFER, g_egl.scene_fbo);
+                glViewport(0, 0, static_cast<GLsizei>(vp_w), static_cast<GLsizei>(vp_h));
+                glEnable(GL_BLEND);
+                glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+                glEnable(GL_SCISSOR_TEST);
+                glUseProgram(g_egl.direct_program);
+                if (g_egl.direct_viewport_loc >= 0) {
+                    glUniform2f(g_egl.direct_viewport_loc, static_cast<float>(vp_w), static_cast<float>(vp_h));
+                }
+                glActiveTexture(GL_TEXTURE0);
+                glBindTexture(GL_TEXTURE_2D, g_egl.glyph_r8_tex);
+                glActiveTexture(GL_TEXTURE1);
+                glBindTexture(GL_TEXTURE_2D, g_egl.glyph_rgba8_tex);
+                glActiveTexture(GL_TEXTURE2);
+                glBindTexture(GL_TEXTURE_2D, g_egl.image_tex);
+                glActiveTexture(GL_TEXTURE3);
+                glBindTexture(GL_TEXTURE_2D, g_egl.blur_tex_b);
+                glBindVertexArray(g_egl.direct_vao);
+            }
             int64_t x0 = static_cast<int64_t>(r.scissor_x);
             int64_t y0 = static_cast<int64_t>(r.scissor_y);
             int64_t x1 = x0 + static_cast<int64_t>(r.scissor_w);
@@ -565,9 +822,26 @@ static bool presentDirectGpuLocked(const EuvHarmonyDirectFrameDesc &desc) {
             }
             bindInstanceAttribsAt(g_egl.instance_vbo, static_cast<size_t>(r.base_instance) * 64u);
             glDrawArraysInstanced(GL_TRIANGLES, 0, 6, static_cast<GLsizei>(draw_count));
+            if (use_scene_fbo && r.has_blur != 0) {
+                glActiveTexture(GL_TEXTURE3);
+                glBindTexture(GL_TEXTURE_2D, g_egl.external_tex);
+            }
         }
         glDisable(GL_SCISSOR_TEST);
         glDisable(GL_BLEND);
+    }
+    if (use_scene_fbo) {
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glViewport(0, 0, static_cast<GLsizei>(vp_w), static_cast<GLsizei>(vp_h));
+        glDisable(GL_SCISSOR_TEST);
+        glDisable(GL_BLEND);
+        glUseProgram(g_egl.blur_program);
+        glBindVertexArray(g_egl.vao);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, g_egl.scene_tex);
+        if (g_egl.blur_tex_loc >= 0) glUniform1i(g_egl.blur_tex_loc, 0);
+        if (g_egl.blur_mode_loc >= 0) glUniform1i(g_egl.blur_mode_loc, 2);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
     }
     if (eglSwapBuffers(g_egl.display, g_egl.surface) != EGL_TRUE) {
         EGLint err = eglGetError();

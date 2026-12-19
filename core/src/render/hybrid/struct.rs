@@ -49,6 +49,36 @@ pub struct HybridRenderer {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) rgba_scratch: Vec<u8>,
+    /// Reusable physical clip and rounded-clip bit stack eliminating per-frame allocations.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) clip_stack_scratch: Vec<(Rect, u16)>,
+    /// Reusable clip stack for zero-allocation `partition_commands` scans.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) partition_clip_scratch: Vec<Rect>,
+    /// Reusable pending CPU backdrop-blur tile job buffer eliminating per-frame allocations.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) blur_jobs_scratch: Vec<(usize, Rect, u32, u32, u32, u32)>,
+    /// Reusable per-line glyph placement scratch buffer eliminating per-`TextRun` allocations.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) line_glyphs_scratch: Vec<(LineGlyphSlot, f32, i16, u16)>,
+    /// Reusable BiDi/shaped visual cluster buffer eliminating per-`TextRun` allocations.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) visual_clusters_scratch: Vec<(usize, usize, usize, usize, bool, f32)>,
+    /// Recycled `GpuBatch` pool preserving inner primitive capacities across frames.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) batch_pool_scratch: Vec<GpuBatch>,
     /// Sparse CPU-only effect regions isolated during the most recent frame.
     pub(crate) last_cpu_effect_regions: Vec<Rect>,
     /// Number of GPU-native draw commands compiled directly without CPU rasterization on the most recent frame.

@@ -65,6 +65,18 @@ pub struct GlyphStripPlacement {
     /// Horizontal advance in pixels.
     #[get(type(copy))]
     pub(crate) advance: u32,
+    /// Exact fractional horizontal advance encoded in Q28.4 fixed-point pixels.
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) advance_q4: u32,
+    /// Signed horizontal left-side bearing shift in physical pixels.
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) bearing_x: i16,
+    /// Physical-pixel distance from cell top to the typographic baseline.
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) baseline_y: u16,
 }
 
 /// Batched strip layout and readback telemetry produced for Web missing-glyph rasterization.
@@ -364,6 +376,30 @@ pub(crate) struct DWriteColorGlyphRun {
     pub(crate) palette_index: u16,
 }
 
+/// DirectWrite `D2D1_POINT_2F` C ABI point passed by value to `IDWriteFactory4::TranslateColorGlyphRun`.
+#[cfg(target_os = "windows")]
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub(crate) struct DWritePoint2F {
+    /// Horizontal baseline origin coordinate in pixels.
+    pub(crate) x: f32,
+    /// Vertical baseline origin coordinate in pixels.
+    pub(crate) y: f32,
+}
+
+/// DirectWrite `DWRITE_COLOR_GLYPH_RUN1` C ABI layout returned by `IDWriteColorGlyphRunEnumerator1::GetCurrentRun`.
+#[cfg(target_os = "windows")]
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct DWriteColorGlyphRun1 {
+    /// Base `DWRITE_COLOR_GLYPH_RUN` prefix.
+    pub(crate) base: DWriteColorGlyphRun,
+    /// Active `DWRITE_GLYPH_IMAGE_FORMATS` discriminant for this layer.
+    pub(crate) glyph_image_format: u32,
+    /// Active `DWRITE_MEASURING_MODE` for this layer.
+    pub(crate) measuring_mode: u32,
+}
+
 /// DirectWrite `DWRITE_TEXT_METRICS` C ABI layout returned by `IDWriteTextLayout::GetMetrics`.
 #[cfg(target_os = "windows")]
 #[repr(C)]
@@ -418,8 +454,12 @@ pub(crate) struct DWriteLayerBitmap {
 pub(crate) struct DWriteRendererState {
     /// Borrowed `IDWriteFactory` pointer.
     pub(crate) factory: *mut c_void,
-    /// Optional borrowed `IDWriteFactory2` pointer for `COLRv0/CPAL` layer translation.
+    /// Optional borrowed `IDWriteFactory2` pointer for grayscale analysis and `COLRv0/CPAL` fallback translation.
     pub(crate) factory2: *mut c_void,
+    /// Optional borrowed `IDWriteFactory4` pointer for `COLR` color glyph layer translation.
+    pub(crate) factory4: *mut c_void,
+    /// First captured DirectWrite line baseline Y coordinate in layout coordinates.
+    pub(crate) baseline_origin_y: Option<f32>,
     /// Whether any glyph run produced color layers via `TranslateColorGlyphRun`.
     pub(crate) has_color: bool,
     /// Captured alpha masks and palette colors in back-to-front draw order.
@@ -668,6 +708,23 @@ pub(crate) struct FreeTypeLib {
     pub(crate) get_char_index: FtGetCharIndexFn,
     /// Resolved `FT_Load_Glyph` function pointer.
     pub(crate) load_glyph: FtLoadGlyphFn,
+    /// Optional resolved `FT_Set_Transform` function pointer for synthetic oblique italic fallback.
+    pub(crate) set_transform: Option<FtSetTransformFn>,
+}
+
+/// FreeType `FT_Matrix` 2x2 16.16 fixed-point transformation matrix passed to `FT_Set_Transform`.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct FtMatrix {
+    /// Horizontal X scale component in 16.16 fixed-point.
+    pub(crate) xx: isize,
+    /// Horizontal oblique shear component in 16.16 fixed-point.
+    pub(crate) xy: isize,
+    /// Vertical shear component in 16.16 fixed-point.
+    pub(crate) yx: isize,
+    /// Vertical Y scale component in 16.16 fixed-point.
+    pub(crate) yy: isize,
 }
 
 /// Process-wide single persistent Android NDK `libandroid.so` `AFontMatcher` symbol table (API 29+).
@@ -717,12 +774,12 @@ pub(crate) struct FtLazyFace {
     /// Most recently applied quantized pixel size in tenths (`px * 10`) on `face` to skip redundant FreeType size updates.
     pub(crate) last_size_tenths: u32,
     /// Lazily created HarfBuzz `hb_font_t` bound to `face`, always destroyed before `FT_Done_Face`.
-    #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+    #[cfg(target_os = "linux")]
     pub(crate) hb_font: *mut c_void,
 }
 
 /// HarfBuzz `hb_glyph_info_t` C ABI layout returned by `hb_buffer_get_glyph_infos`.
-#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+#[cfg(target_os = "linux")]
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub(crate) struct HbGlyphInfo {
@@ -739,7 +796,7 @@ pub(crate) struct HbGlyphInfo {
 }
 
 /// HarfBuzz `hb_glyph_position_t` C ABI layout returned by `hb_buffer_get_glyph_positions`.
-#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+#[cfg(target_os = "linux")]
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub(crate) struct HbGlyphPosition {
@@ -796,7 +853,7 @@ pub(crate) struct FontconfigLib {
 }
 
 /// Process-wide persistent `OnceLock` HarfBuzz symbol table resolved dynamically via `dlopen`.
-#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+#[cfg(target_os = "linux")]
 #[derive(Clone, Copy)]
 pub(crate) struct HarfBuzzLib {
     /// Resolved `hb_ft_font_create_referenced` function pointer.
@@ -850,6 +907,10 @@ pub(crate) struct FreeTypeRuntime {
     pub(crate) regular: FtLazyFace,
     /// Lazily opened bold sans face (opened only on first bold glyph).
     pub(crate) bold: FtLazyFace,
+    /// Lazily opened italic sans face (opened only on first italic glyph).
+    pub(crate) italic: FtLazyFace,
+    /// Lazily opened bold-italic sans face (opened only on first bold-italic glyph).
+    pub(crate) bold_italic: FtLazyFace,
     /// Lazily opened monospace face (opened only on first monospace glyph).
     pub(crate) mono: FtLazyFace,
     /// Lazily opened bold monospace face (opened only on first bold monospace glyph).
@@ -868,6 +929,8 @@ pub(crate) struct FreeTypeRuntime {
     pub(crate) get_char_index: FtGetCharIndexFn,
     /// Resolved `FT_Load_Glyph` function pointer.
     pub(crate) load_glyph: FtLoadGlyphFn,
+    /// Optional resolved `FT_Set_Transform` function pointer for synthetic oblique italic fallback.
+    pub(crate) set_transform: Option<FtSetTransformFn>,
     /// Lazily created Android NDK `AFontMatcher` handle (null on API < 29).
     #[cfg(target_os = "android")]
     pub(crate) matcher: *mut c_void,
@@ -958,10 +1021,8 @@ pub(crate) struct NativeAdvanceCache {
     pub(crate) last_slot: usize,
     /// Fixed table of cached face advance tables.
     pub(crate) slots: Vec<NativeAdvanceFaceSlot>,
-    /// Bounded ring cache of multi-codepoint cluster advances (ZWJ emoji, flags, combining sequences).
-    pub(crate) clusters: Vec<NativeClusterAdvanceEntry>,
-    /// Ring replacement cursor for `clusters`.
-    pub(crate) cluster_cursor: usize,
+    /// Lazily initialized 256-slot direct-mapped O(1) table of multi-codepoint cluster advances (ZWJ emoji, flags, combining sequences).
+    pub(crate) clusters: Vec<Option<NativeClusterAdvanceEntry>>,
 }
 
 /// Unwind-safe RAII guard restoring the previous thread-local text metrics mode and DPI scale on drop.

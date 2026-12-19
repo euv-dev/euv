@@ -8,6 +8,21 @@
 #import <WebKit/WebKit.h>
 #include <stdint.h>
 #include <stdio.h>
+
+static CGColorSpaceRef EuvCreateSrgbColorSpace(void) {
+    CGColorSpaceRef srgbSpace = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    return srgbSpace ? srgbSpace : CGColorSpaceCreateDeviceRGB();
+}
+
+static void EuvApplySrgbLayerColorSpace(CAMetalLayer *ml) {
+    if (@available(iOS 16.0, *)) {
+        CGColorSpaceRef srgbSpace = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        if (srgbSpace) {
+            ml.colorspace = srgbSpace;
+            CGColorSpaceRelease(srgbSpace);
+        }
+    }
+}
 #include <stdlib.h>
 #include <string.h>
 
@@ -509,6 +524,7 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
         if ([self.layer isKindOfClass:[CAMetalLayer class]]) {
             CAMetalLayer *ml = (CAMetalLayer *)self.layer;
             ml.pixelFormat = MTLPixelFormatBGRA8Unorm;
+            EuvApplySrgbLayerColorSpace(ml);
             ml.framebufferOnly = YES;
             ml.maximumDrawableCount = 3;
             ml.presentsWithTransaction = NO;
@@ -842,7 +858,7 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
                                                  selector:@selector(onStatusBarOrCaptureChanged:)
                                                      name:UIScreenCapturedDidChangeNotification
                                                    object:nil];
-        _colorSpace = CGColorSpaceCreateDeviceRGB();
+        _colorSpace = EuvCreateSrgbColorSpace();
         CGFloat scale = fmax(0.25, fmin(16.0, UIScreen.mainScreen.scale));
         self.layer.contentsScale = scale;
         self.layer.magnificationFilter = kCAFilterLinear;
@@ -853,6 +869,7 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
                 CAMetalLayer *ml = (CAMetalLayer *)self.layer;
                 ml.device = _metalDevice;
                 ml.pixelFormat = MTLPixelFormatBGRA8Unorm;
+                EuvApplySrgbLayerColorSpace(ml);
                 ml.framebufferOnly = YES;
                 ml.maximumDrawableCount = 3;
                 ml.presentsWithTransaction = NO;
@@ -903,6 +920,7 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
             if ([self.layer isKindOfClass:[CAMetalLayer class]]) {
                 CAMetalLayer *ml = (CAMetalLayer *)self.layer;
                 ml.pixelFormat = MTLPixelFormatBGRA8Unorm;
+                EuvApplySrgbLayerColorSpace(ml);
                 ml.framebufferOnly = YES;
                 ml.maximumDrawableCount = 3;
                 ml.presentsWithTransaction = NO;

@@ -270,9 +270,9 @@ impl NiagaraSystem3D {
             let mut nvx: f32 = (vel_x[idx] + gx_dt + tx) * damp;
             let mut nvy: f32 = (vel_y[idx] + gy_dt + ty) * damp;
             let mut nvz: f32 = (vel_z[idx] + gz_dt + tz) * damp;
-            let npx: f32 = nvx.mul_add(safe_dt, px);
-            let mut npy: f32 = nvy.mul_add(safe_dt, py);
-            let npz: f32 = nvz.mul_add(safe_dt, pz);
+            let npx: f32 = nvx * safe_dt + px;
+            let mut npy: f32 = nvy * safe_dt + py;
+            let npz: f32 = nvz * safe_dt + pz;
             if npy < ground_y {
                 npy = ground_y;
                 if nvy < 0.0 {

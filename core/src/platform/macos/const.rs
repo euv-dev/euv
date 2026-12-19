@@ -336,6 +336,9 @@ pub(crate) const OBJC_SEL_SET_MAX_DRAWABLE_COUNT: &str = "setMaximumDrawableCoun
 /// Objective-C selector for `setDisplaySyncEnabled:` on `CAMetalLayer`.
 pub(crate) const OBJC_SEL_SET_DISPLAY_SYNC_ENABLED: &str = "setDisplaySyncEnabled:\0";
 
+/// Objective-C selector for `setColorspace:` on `CAMetalLayer`.
+pub(crate) const OBJC_SEL_SET_COLORSPACE: &str = "setColorspace:\0";
+
 /// Objective-C selector for `setActivationPolicy:`.
 pub(crate) const OBJC_SEL_SET_ACTIVATION_POLICY: &str = "setActivationPolicy:\0";
 

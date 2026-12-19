@@ -48,7 +48,11 @@ pub(crate) const HANGUL_END: u32 = 0xD7AF;
 pub(crate) const NATIVE_ADVANCE_CACHE_SLOTS: usize = 16;
 pub(crate) const NATIVE_NON_ASCII_CACHE_CAP: usize = 256;
 pub(crate) const NATIVE_NON_ASCII_CACHE_MASK: usize = NATIVE_NON_ASCII_CACHE_CAP - 1;
-pub(crate) const NATIVE_CLUSTER_CACHE_CAP: usize = 64;
+/// Power-of-two capacity of the direct-mapped O(1) native grapheme cluster advance table.
+pub(crate) const NATIVE_CLUSTER_CACHE_CAP: usize = 256;
+
+/// Bitmask indexing the direct-mapped native grapheme cluster advance table (`NATIVE_CLUSTER_CACHE_CAP - 1`).
+pub(crate) const NATIVE_CLUSTER_CACHE_MASK: usize = NATIVE_CLUSTER_CACHE_CAP - 1;
 pub(crate) const TEXT_METRICS_MODE_INHERIT: u8 = 0;
 pub(crate) const TEXT_METRICS_MODE_DETERMINISTIC: u8 = 1;
 pub(crate) const TEXT_METRICS_MODE_NATIVE: u8 = 2;
@@ -190,10 +194,16 @@ pub(crate) const WIN_DWRITE_RENDERING_NATURAL_SYMMETRIC: u32 = 5;
 /// DirectWrite default grid-fit mode (`DWRITE_GRID_FIT_MODE_DEFAULT`).
 #[cfg(target_os = "windows")]
 pub(crate) const WIN_DWRITE_GRID_FIT_DEFAULT: u32 = 0;
-/// DirectWrite ClearType antialias mode (`DWRITE_TEXT_ANTIALIAS_MODE_CLEARTYPE`).
+/// DirectWrite symmetric grayscale antialias mode (`DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE`).
 #[cfg(target_os = "windows")]
-pub(crate) const WIN_DWRITE_AA_CLEARTYPE: u32 = 0;
-/// DirectWrite aliased 1x1 alpha texture type (`DWRITE_TEXTURE_ALIASED_1x1`).
+pub(crate) const WIN_DWRITE_AA_GRAYSCALE: u32 = 1;
+/// DirectWrite `IDWriteFactory4` glyph image format bitmask requesting TrueType, CFF, and COLR outline layers (`0x07`).
+#[cfg(target_os = "windows")]
+pub(crate) const WIN_DWRITE_GLYPH_IMAGE_FORMATS_COLR_OUTLINE: u32 = 0x07;
+/// Maximum rasterized glyph bitmap dimension on Windows DirectWrite (`1024px`).
+#[cfg(target_os = "windows")]
+pub(crate) const WIN_DWRITE_MAX_RASTER_DIM: i32 = 1024;
+/// DirectWrite aliased/grayscale 1x1 alpha texture type (`DWRITE_TEXTURE_ALIASED_1x1`).
 #[cfg(target_os = "windows")]
 pub(crate) const WIN_DWRITE_TEXTURE_ALIASED_1X1: u32 = 0;
 /// DirectWrite ClearType 3x1 alpha texture type (`DWRITE_TEXTURE_CLEARTYPE_3x1`).
@@ -261,8 +271,8 @@ pub(crate) const LIB_FREETYPE_CANDIDATES: [&str; 2] = ["libfreetype.so.6", "libf
 /// Candidate shared-library names for dynamic Fontconfig loading on desktop Linux.
 #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
 pub(crate) const LIB_FONTCONFIG_CANDIDATES: [&str; 2] = ["libfontconfig.so.1", "libfontconfig.so"];
-/// Candidate shared-library names for dynamic HarfBuzz loading on desktop Linux.
-#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+/// Candidate shared-library names for dynamic HarfBuzz loading on Linux and OpenHarmony.
+#[cfg(target_os = "linux")]
 pub(crate) const LIB_HARFBUZZ_CANDIDATES: [&str; 2] = ["libharfbuzz.so.0", "libharfbuzz.so"];
 /// Number of Clock-LRU Fontconfig-resolved fallback FreeType face slots on desktop Linux.
 #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
@@ -289,7 +299,7 @@ pub(crate) const FC_SYMBOL_NAMES: [&[u8]; 17] = [
     b"FcFontMatch\0",
 ];
 /// Ordered HarfBuzz C ABI symbol names resolved via `dlsym`.
-#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+#[cfg(target_os = "linux")]
 pub(crate) const HB_SYMBOL_NAMES: [&[u8]; 10] = [
     b"hb_ft_font_create_referenced\0",
     b"hb_ft_font_changed\0",
@@ -373,10 +383,77 @@ pub(crate) const FT_DPI_72: u32 = 72;
 pub(crate) const SYM_FT_GET_CHAR_INDEX: &str = "FT_Get_Char_Index";
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub(crate) const SYM_FT_LOAD_GLYPH: &str = "FT_Load_Glyph";
+/// FreeType `FT_Set_Transform` symbol name used for synthetic oblique italic fallback when no italic face is installed.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub(crate) const SYM_FT_SET_TRANSFORM: &str = "FT_Set_Transform";
+/// FreeType `FT_LOAD_RENDER` flag requesting immediate glyph rasterization.
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub(crate) const FT_LOAD_RENDER: i32 = 4;
+/// FreeType `FT_LOAD_TARGET_LIGHT` (`FT_RENDER_MODE_LIGHT << 16`) vertical-only hinting matching CoreText and DirectWrite grayscale stem weights.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub(crate) const FT_LOAD_TARGET_LIGHT: i32 = 1 << 16;
+/// FreeType `FT_LOAD_COLOR` flag enabling BGRA color emoji bitmap strikes.
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub(crate) const FT_LOAD_COLOR: i32 = 1 << 20;
+/// FreeType 16.16 fixed-point unit scale (`1.0`).
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub(crate) const FT_FIXED_ONE: isize = 0x1_0000;
+/// FreeType 16.16 fixed-point horizontal shear factor (`tan(12 deg) ~= 0.2125`) for synthetic oblique italic fallback.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub(crate) const FT_OBLIQUE_SHEAR_XY: isize = 0x3666;
+/// Maximum composited FreeType cluster bitmap dimension (`1024px`).
+#[cfg(target_os = "linux")]
+pub(crate) const FT_MAX_CLUSTER_DIM: i32 = 1024;
+/// Candidate italic sans-serif font file paths on desktop Linux.
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+pub(crate) const LINUX_ITALIC_FONT_CANDIDATES: [&str; 6] = [
+    "/usr/share/fonts/noto/NotoSans-Italic.ttf",
+    "/usr/share/fonts/truetype/noto/NotoSans-Italic.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Oblique.ttf",
+    "/usr/share/fonts/TTF/DejaVuSans-Oblique.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationSans-Italic.ttf",
+    "/usr/share/fonts/truetype/liberation2/LiberationSans-Italic.ttf",
+];
+/// Candidate italic sans-serif font file paths on OpenHarmony.
+#[cfg(all(target_os = "linux", target_env = "ohos"))]
+pub(crate) const LINUX_ITALIC_FONT_CANDIDATES: [&str; 4] = [
+    "/system/fonts/HarmonyOS_Sans_Italic.ttf",
+    "/system/fonts/Roboto-Italic.ttf",
+    "/system/fonts/NotoSans-Italic.ttf",
+    "/system/fonts/DroidSans-Italic.ttf",
+];
+/// Candidate bold-italic sans-serif font file paths on desktop Linux.
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+pub(crate) const LINUX_BOLD_ITALIC_FONT_CANDIDATES: [&str; 6] = [
+    "/usr/share/fonts/noto/NotoSans-BoldItalic.ttf",
+    "/usr/share/fonts/truetype/noto/NotoSans-BoldItalic.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans-BoldOblique.ttf",
+    "/usr/share/fonts/TTF/DejaVuSans-BoldOblique.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationSans-BoldItalic.ttf",
+    "/usr/share/fonts/truetype/liberation2/LiberationSans-BoldItalic.ttf",
+];
+/// Candidate bold-italic sans-serif font file paths on OpenHarmony.
+#[cfg(all(target_os = "linux", target_env = "ohos"))]
+pub(crate) const LINUX_BOLD_ITALIC_FONT_CANDIDATES: [&str; 4] = [
+    "/system/fonts/HarmonyOS_Sans_Bold_Italic.ttf",
+    "/system/fonts/Roboto-BoldItalic.ttf",
+    "/system/fonts/NotoSans-BoldItalic.ttf",
+    "/system/fonts/HarmonyOS_Sans_Bold.ttf",
+];
+/// Candidate italic sans-serif font file paths on Android.
+#[cfg(target_os = "android")]
+pub(crate) const ANDROID_ITALIC_FONT_CANDIDATES: [&str; 3] = [
+    "/system/fonts/Roboto-Italic.ttf",
+    "/system/fonts/RobotoStatic-Italic.ttf",
+    "/system/fonts/NotoSans-Italic.ttf",
+];
+/// Candidate bold-italic sans-serif font file paths on Android.
+#[cfg(target_os = "android")]
+pub(crate) const ANDROID_BOLD_ITALIC_FONT_CANDIDATES: [&str; 3] = [
+    "/system/fonts/Roboto-BoldItalic.ttf",
+    "/system/fonts/RobotoStatic-BoldItalic.ttf",
+    "/system/fonts/NotoSans-BoldItalic.ttf",
+];
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub(crate) const RTLD_LAZY_FONT: i32 = 1;
 #[cfg(all(target_os = "linux", not(target_env = "ohos")))]

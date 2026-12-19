@@ -4051,7 +4051,11 @@ fn parallel_separable_backdrop_blur_matches_reference_and_reuses_scratch() {
         SoftwareRenderer::with_config(width_val, height_val, RenderConfig::software());
     let _: (usize, usize) = ref_sw.render(&base_dl, DamageRegion::full());
     let mut expected_pixels: Vec<u8> = ref_sw.get_framebuffer().get_pixels().clone();
-    let rad: u32 = (blur_radius_logical * 0.5).round().clamp(1.0, 24.0) as u32;
+    let kawase_off: f32 = (blur_radius_logical.clamp(0.5, 96.0) * 0.25).clamp(0.5, 8.0);
+    let kawase_sigma: f32 = kawase_off * 2.4 + 0.2;
+    let rad: u32 = ((((1.0 + 12.0 * kawase_sigma * kawase_sigma).sqrt() - 1.0) * 0.5).round()
+        as u32)
+        .clamp(1, 34);
     let x0: u32 = 40;
     let x1: u32 = 280;
     let y0: u32 = 32;
@@ -4436,18 +4440,12 @@ fn rasterize_gpu_primitives_wgsl_reference(
                             let ny: f32 = ly / half_y.max(1.0);
                             let blend_factor: f32 =
                                 ((nx * dx + ny * dy) * 0.5 + 0.5).clamp(0.0, 1.0);
-                            let gr: f32 = (col[0] * col[0] * (1.0 - blend_factor)
-                                + aux[0] * aux[0] * blend_factor)
-                                .clamp(0.0, 1.0)
-                                .sqrt();
-                            let gg: f32 = (col[1] * col[1] * (1.0 - blend_factor)
-                                + aux[1] * aux[1] * blend_factor)
-                                .clamp(0.0, 1.0)
-                                .sqrt();
-                            let gb: f32 = (col[2] * col[2] * (1.0 - blend_factor)
-                                + aux[2] * aux[2] * blend_factor)
-                                .clamp(0.0, 1.0)
-                                .sqrt();
+                            let gr: f32 = (col[0] * (1.0 - blend_factor) + aux[0] * blend_factor)
+                                .clamp(0.0, 1.0);
+                            let gg: f32 = (col[1] * (1.0 - blend_factor) + aux[1] * blend_factor)
+                                .clamp(0.0, 1.0);
+                            let gb: f32 = (col[2] * (1.0 - blend_factor) + aux[2] * blend_factor)
+                                .clamp(0.0, 1.0);
                             let ga: f32 =
                                 (col[3] * (1.0 - blend_factor) + aux[3] * blend_factor) * cov_box;
                             [gr, gg, gb, ga]
@@ -4480,19 +4478,13 @@ fn rasterize_gpu_primitives_wgsl_reference(
                             if total_a <= 0.0001 {
                                 [0.0, 0.0, 0.0, 0.0]
                             } else {
-                                let lr: f32 = (col[0] * col[0] * fill_a
-                                    + aux[0] * aux[0] * border_a)
-                                    / total_a;
-                                let lg: f32 = (col[1] * col[1] * fill_a
-                                    + aux[1] * aux[1] * border_a)
-                                    / total_a;
-                                let lb: f32 = (col[2] * col[2] * fill_a
-                                    + aux[2] * aux[2] * border_a)
-                                    / total_a;
+                                let lr: f32 = (col[0] * fill_a + aux[0] * border_a) / total_a;
+                                let lg: f32 = (col[1] * fill_a + aux[1] * border_a) / total_a;
+                                let lb: f32 = (col[2] * fill_a + aux[2] * border_a) / total_a;
                                 [
-                                    lr.clamp(0.0, 1.0).sqrt(),
-                                    lg.clamp(0.0, 1.0).sqrt(),
-                                    lb.clamp(0.0, 1.0).sqrt(),
+                                    lr.clamp(0.0, 1.0),
+                                    lg.clamp(0.0, 1.0),
+                                    lb.clamp(0.0, 1.0),
                                     total_a,
                                 ]
                             }
@@ -4508,15 +4500,9 @@ fn rasterize_gpu_primitives_wgsl_reference(
                     let dg: f32 = (frame_pixels[off + 1] as f32) * (1.0 / 255.0);
                     let db: f32 = (frame_pixels[off + 2] as f32) * (1.0 / 255.0);
                     let inv: f32 = 1.0 - sa;
-                    let nr: f32 = (out_rgba[0] * out_rgba[0] * sa + dr * dr * inv)
-                        .clamp(0.0, 1.0)
-                        .sqrt();
-                    let ng: f32 = (out_rgba[1] * out_rgba[1] * sa + dg * dg * inv)
-                        .clamp(0.0, 1.0)
-                        .sqrt();
-                    let nb: f32 = (out_rgba[2] * out_rgba[2] * sa + db * db * inv)
-                        .clamp(0.0, 1.0)
-                        .sqrt();
+                    let nr: f32 = (out_rgba[0] * sa + dr * inv).clamp(0.0, 1.0);
+                    let ng: f32 = (out_rgba[1] * sa + dg * inv).clamp(0.0, 1.0);
+                    let nb: f32 = (out_rgba[2] * sa + db * inv).clamp(0.0, 1.0);
                     frame_pixels[off] = (nr * 255.0).round().clamp(0.0, 255.0) as u8;
                     frame_pixels[off + 1] = (ng * 255.0).round().clamp(0.0, 255.0) as u8;
                     frame_pixels[off + 2] = (nb * 255.0).round().clamp(0.0, 255.0) as u8;
@@ -6362,7 +6348,7 @@ fn backdrop_blur_increments_layer_id_clamps_clip_and_isolates_software_sampling(
     assert_eq!(blur_top_px.get_red(), 0);
     assert_eq!(blur_top_px.get_blue(), 255);
     assert!(GLSL_ES3_UI_FRAGMENT_SHADER.contains("gl_FragCoord.xy / max(u_viewport, vec2(1.0))"));
-    assert!(MSL_UI_SHADER.contains("in.position.xy / ext_dims"));
+    assert!(MSL_UI_SHADER.contains("in.position.xy / in.vp_size"));
 }
 
 #[test]
@@ -7976,8 +7962,8 @@ fn visual_quality_gamma_glyph_blending_and_gpu_gradient_dithering_are_active() {
     assert_eq!(shaded, 3);
     let mid_px: Color = fb.get_pixel(1, 0).unwrap();
     assert!(
-        mid_px.get_red() >= 170,
-        "gamma-correct linear-light 50% white-on-black glyph coverage should be >= 170, got {}",
+        mid_px.get_red().abs_diff(128) <= 1,
+        "canonical sRGB straight-alpha 50% white-on-black glyph coverage should be 128 +/- 1, got {}",
         mid_px.get_red()
     );
     assert!(WGSL_UI_SHADER.contains("grad_dither"));
@@ -12947,4 +12933,709 @@ fn disable_auto_interactive_tint_preserves_display_list_fill_across_hover_and_pr
     let _: FrameStats = app.step_frame().expect("norm btn release");
     assert_eq!(norm_clicks.get(), 1);
     reset_reactive_runtime();
+}
+
+fn ref_gpu_unpack_rgba(packed: u32) -> [f32; 4] {
+    [
+        ((packed & 0xFF) as f32) * (1.0 / 255.0),
+        (((packed >> 8) & 0xFF) as f32) * (1.0 / 255.0),
+        (((packed >> 16) & 0xFF) as f32) * (1.0 / 255.0),
+        (((packed >> 24) & 0xFF) as f32) * (1.0 / 255.0),
+    ]
+}
+
+fn ref_gpu_ign_dither(px: f32, py: f32) -> f32 {
+    (52.982_918 * (px * 0.067_110_56 + py * 0.005_837_15).fract()).fract() - 0.5
+}
+
+fn ref_gpu_sdf_box(lx: f32, ly: f32, hx: f32, hy: f32, r: f32) -> f32 {
+    let cr: f32 = r.min(hx.min(hy)).max(0.0);
+    let qx: f32 = lx.abs() - hx + cr;
+    let qy: f32 = ly.abs() - hy + cr;
+    qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - cr
+}
+
+fn ref_gpu_blend_unorm_straight(dst: &mut [u8; 4], src_rgba: [f32; 4]) {
+    let sa: f32 = src_rgba[3].clamp(0.0, 1.0);
+    if sa <= 0.0001 {
+        return;
+    }
+    let inv_a: f32 = 1.0 - sa;
+    let dr: f32 = (dst[0] as f32) * (1.0 / 255.0);
+    let dg: f32 = (dst[1] as f32) * (1.0 / 255.0);
+    let db: f32 = (dst[2] as f32) * (1.0 / 255.0);
+    let da: f32 = (dst[3] as f32) * (1.0 / 255.0);
+    dst[0] =
+        ((src_rgba[0].clamp(0.0, 1.0) * sa + dr * inv_a) * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
+    dst[1] =
+        ((src_rgba[1].clamp(0.0, 1.0) * sa + dg * inv_a) * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
+    dst[2] =
+        ((src_rgba[2].clamp(0.0, 1.0) * sa + db * inv_a) * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
+    dst[3] = ((sa + da * inv_a) * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
+}
+
+fn ref_gpu_eval_batches(
+    width: u32,
+    height: u32,
+    clear: Color,
+    batches: &[GpuBatch],
+    img_atlas: &IncrementalGpuImageAtlas,
+) -> Vec<u8> {
+    let mut fb: Vec<u8> = vec![0u8; (width as usize) * (height as usize) * 4];
+    for px in fb.as_chunks_mut::<4>().0.iter_mut() {
+        *px = [
+            clear.get_red(),
+            clear.get_green(),
+            clear.get_blue(),
+            clear.get_alpha(),
+        ];
+    }
+    let img_w: u32 = img_atlas.get_width();
+    let img_h: u32 = img_atlas.get_height();
+    let img_px: &[u8] = img_atlas.get_pixels().as_slice();
+    for batch in batches.iter() {
+        let scissor: Rect = batch.get_scissor();
+        let sc_x0: u32 = (scissor.get_x().floor().max(0.0) as u32).min(width);
+        let sc_y0: u32 = (scissor.get_y().floor().max(0.0) as u32).min(height);
+        let sc_x1: u32 = (scissor.right().ceil().max(0.0) as u32).min(width);
+        let sc_y1: u32 = (scissor.bottom().ceil().max(0.0) as u32).min(height);
+        for prim in batch.get_primitives().iter() {
+            let kind: u32 = prim.get_kind_flags() & 0xFu32;
+            let sub_kind: u32 = (prim.get_kind_flags() >> 4) & 0x3u32;
+            let rect: [f32; 4] = prim.get_rect();
+            let clip: [f32; 4] = prim.get_clip_rect();
+            let (param0, param1): (f32, f32) =
+                GpuPrimitiveInstance::unpack_f16x2(prim.get_extra_param());
+            let snap_bounds: bool = kind == 7
+                || kind == 8
+                || (kind == 0 && (param0 > 0.0 || rect[2] <= 2.5 || rect[3] <= 2.5));
+            let snap_origin: bool = kind == 3 || kind == 4 || (kind == 5 && sub_kind == 1);
+            let qx: f32 = if snap_bounds || snap_origin {
+                rect[0].round()
+            } else {
+                rect[0]
+            };
+            let qy: f32 = if snap_bounds || snap_origin {
+                rect[1].round()
+            } else {
+                rect[1]
+            };
+            let qw: f32 = if snap_bounds {
+                ((rect[0] + rect[2]).round() - qx).max(1.0)
+            } else {
+                rect[2]
+            };
+            let qh: f32 = if snap_bounds {
+                ((rect[1] + rect[3]).round() - qy).max(1.0)
+            } else {
+                rect[3]
+            };
+            let x0: u32 = (qx.floor().max(clip[0].floor()).max(0.0) as u32).clamp(sc_x0, sc_x1);
+            let y0: u32 = (qy.floor().max(clip[1].floor()).max(0.0) as u32).clamp(sc_y0, sc_y1);
+            let x1: u32 =
+                ((qx + qw).ceil().min(clip[2].ceil()).max(0.0) as u32).clamp(sc_x0, sc_x1);
+            let y1: u32 =
+                ((qy + qh).ceil().min(clip[3].ceil()).max(0.0) as u32).clamp(sc_y0, sc_y1);
+            let color: [f32; 4] = ref_gpu_unpack_rgba(prim.get_color_rgba());
+            let aux_color: [f32; 4] = ref_gpu_unpack_rgba(prim.get_aux_color_rgba());
+            let radii_u16: [u16; 4] = prim.get_radii_border();
+            let radii: [f32; 4] = [
+                (radii_u16[0] as f32) * (1.0 / 16.0),
+                (radii_u16[1] as f32) * (1.0 / 16.0),
+                (radii_u16[2] as f32) * (1.0 / 16.0),
+                (radii_u16[3] as f32) * (1.0 / 16.0),
+            ];
+            let uv_u16: [u16; 4] = prim.get_uv_rect();
+            let uv_raw: [f32; 4] = [
+                (uv_u16[0] as f32) * (1.0 / 65535.0),
+                (uv_u16[1] as f32) * (1.0 / 65535.0),
+                (uv_u16[2] as f32) * (1.0 / 65535.0),
+                (uv_u16[3] as f32) * (1.0 / 65535.0),
+            ];
+            let hx: f32 = qw * 0.5;
+            let hy: f32 = qh * 0.5;
+            let cx: f32 = qx + hx;
+            let cy: f32 = qy + hy;
+            let clip_hx: f32 = ((clip[2] - clip[0]) * 0.5).max(0.5);
+            let clip_hy: f32 = ((clip[3] - clip[1]) * 0.5).max(0.5);
+            let clip_cx: f32 = (clip[0] + clip[2]) * 0.5;
+            let clip_cy: f32 = (clip[1] + clip[3]) * 0.5;
+            let rounded_clip_r: f32 = (((prim.get_kind_flags() >> 10) & 0x3Fu32) as f32) * 2.0;
+            for py in y0..y1 {
+                let fy: f32 = (py as f32) + 0.5;
+                let ly: f32 = fy - cy;
+                for px in x0..x1 {
+                    let fx: f32 = (px as f32) + 0.5;
+                    let inside_x: bool = fx >= clip[0] && fx <= clip[2];
+                    let inside_y: bool = fy >= clip[1] && fy <= clip[3];
+                    if !inside_x || !inside_y {
+                        continue;
+                    }
+                    let clip_cov: f32 = if rounded_clip_r > 0.0 {
+                        let d_clip: f32 = ref_gpu_sdf_box(
+                            fx - clip_cx,
+                            fy - clip_cy,
+                            clip_hx,
+                            clip_hy,
+                            rounded_clip_r,
+                        );
+                        (0.5 - d_clip).clamp(0.0, 1.0)
+                    } else {
+                        1.0
+                    };
+                    if clip_cov <= 0.001 {
+                        continue;
+                    }
+                    let lx: f32 = fx - cx;
+                    let r_top: f32 = if lx < 0.0 { radii[0] } else { radii[1] };
+                    let r_bot: f32 = if lx < 0.0 { radii[3] } else { radii[2] };
+                    let r_quad: f32 = if ly < 0.0 { r_top } else { r_bot };
+                    let dist: f32 = ref_gpu_sdf_box(lx, ly, hx, hy, r_quad);
+                    let cov_box: f32 = (0.5 - dist).clamp(0.0, 1.0);
+                    let out_rgba: [f32; 4] = if kind == 1 {
+                        let dir_x: f32 = param1.sin();
+                        let dir_y: f32 = param1.cos();
+                        let norm_x: f32 = lx / hx.max(1.0);
+                        let norm_y: f32 = ly / hy.max(1.0);
+                        let t: f32 =
+                            ((norm_x * dir_x + norm_y * dir_y) * 0.5 + 0.5).clamp(0.0, 1.0);
+                        let dither: f32 = ref_gpu_ign_dither(fx, fy) * (1.0 / 255.0);
+                        [
+                            (color[0] + (aux_color[0] - color[0]) * t + dither).clamp(0.0, 1.0),
+                            (color[1] + (aux_color[1] - color[1]) * t + dither).clamp(0.0, 1.0),
+                            (color[2] + (aux_color[2] - color[2]) * t + dither).clamp(0.0, 1.0),
+                            (color[3] + (aux_color[3] - color[3]) * t) * cov_box * clip_cov,
+                        ]
+                    } else if kind == 5 && img_w > 0 && img_h > 0 {
+                        let u: f32 =
+                            uv_raw[0] + (uv_raw[2] - uv_raw[0]) * ((fx - qx) / qw.max(1.0));
+                        let v: f32 =
+                            uv_raw[1] + (uv_raw[3] - uv_raw[1]) * ((fy - qy) / qh.max(1.0));
+                        let sx: u32 = ((u * (img_w as f32)).floor() as i32)
+                            .clamp(0, (img_w as i32) - 1)
+                            as u32;
+                        let sy: u32 = ((v * (img_h as f32)).floor() as i32)
+                            .clamp(0, (img_h as i32) - 1)
+                            as u32;
+                        let off: usize = ((sy * img_w + sx) as usize) * 4;
+                        if off + 4 <= img_px.len() {
+                            [
+                                (img_px[off] as f32) * (1.0 / 255.0) * color[0],
+                                (img_px[off + 1] as f32) * (1.0 / 255.0) * color[1],
+                                (img_px[off + 2] as f32) * (1.0 / 255.0) * color[2],
+                                (img_px[off + 3] as f32)
+                                    * (1.0 / 255.0)
+                                    * color[3]
+                                    * cov_box
+                                    * clip_cov,
+                            ]
+                        } else {
+                            [0.0; 4]
+                        }
+                    } else if kind == 6 && sub_kind == 0 {
+                        let c_rad: f32 = hx.min(hy);
+                        let c_cov: f32 = (0.5 - (lx.hypot(ly) - c_rad)).clamp(0.0, 1.0);
+                        [color[0], color[1], color[2], color[3] * c_cov * clip_cov]
+                    } else if kind == 0 {
+                        let bw: f32 = param0.max(0.0);
+                        let inner_cov: f32 = if bw > 0.0 {
+                            (0.5 - (dist + bw)).clamp(0.0, 1.0)
+                        } else {
+                            cov_box
+                        };
+                        let border_cov: f32 = (cov_box - inner_cov).max(0.0);
+                        let fill_a: f32 = color[3] * inner_cov;
+                        let border_a: f32 = aux_color[3] * border_cov;
+                        let total_a: f32 = (fill_a + border_a).clamp(0.0, 1.0);
+                        if total_a <= 0.0001 {
+                            [0.0; 4]
+                        } else {
+                            [
+                                ((color[0] * fill_a + aux_color[0] * border_a) / total_a)
+                                    .clamp(0.0, 1.0),
+                                ((color[1] * fill_a + aux_color[1] * border_a) / total_a)
+                                    .clamp(0.0, 1.0),
+                                ((color[2] * fill_a + aux_color[2] * border_a) / total_a)
+                                    .clamp(0.0, 1.0),
+                                total_a * clip_cov,
+                            ]
+                        }
+                    } else {
+                        [0.0; 4]
+                    };
+                    let idx: usize = ((py * width + px) as usize) * 4;
+                    let mut dst_px: [u8; 4] = [fb[idx], fb[idx + 1], fb[idx + 2], fb[idx + 3]];
+                    ref_gpu_blend_unorm_straight(&mut dst_px, out_rgba);
+                    fb[idx] = dst_px[0];
+                    fb[idx + 1] = dst_px[1];
+                    fb[idx + 2] = dst_px[2];
+                    fb[idx + 3] = dst_px[3];
+                }
+            }
+        }
+    }
+    fb
+}
+
+fn ref_gpu_sample_bilinear_rgba(pixels: &[u8], w: u32, h: u32, u: f32, v: f32) -> [f32; 4] {
+    let fx_full: f32 = (u * (w as f32) - 0.5).clamp(0.0, (w.saturating_sub(1)) as f32);
+    let fy_full: f32 = (v * (h as f32) - 0.5).clamp(0.0, (h.saturating_sub(1)) as f32);
+    let x0: u32 = fx_full.floor() as u32;
+    let y0: u32 = fy_full.floor() as u32;
+    let x1: u32 = (x0 + 1).min(w.saturating_sub(1));
+    let y1: u32 = (y0 + 1).min(h.saturating_sub(1));
+    let tx: f32 = fx_full - (x0 as f32);
+    let ty: f32 = fy_full - (y0 as f32);
+    let o00: usize = ((y0 * w + x0) as usize) * 4;
+    let o10: usize = ((y0 * w + x1) as usize) * 4;
+    let o01: usize = ((y1 * w + x0) as usize) * 4;
+    let o11: usize = ((y1 * w + x1) as usize) * 4;
+    let w00: f32 = (1.0 - tx) * (1.0 - ty);
+    let w10: f32 = tx * (1.0 - ty);
+    let w01: f32 = (1.0 - tx) * ty;
+    let w11: f32 = tx * ty;
+    [
+        (pixels[o00] as f32) * w00
+            + (pixels[o10] as f32) * w10
+            + (pixels[o01] as f32) * w01
+            + (pixels[o11] as f32) * w11,
+        (pixels[o00 + 1] as f32) * w00
+            + (pixels[o10 + 1] as f32) * w10
+            + (pixels[o01 + 1] as f32) * w01
+            + (pixels[o11 + 1] as f32) * w11,
+        (pixels[o00 + 2] as f32) * w00
+            + (pixels[o10 + 2] as f32) * w10
+            + (pixels[o01 + 2] as f32) * w01
+            + (pixels[o11 + 2] as f32) * w11,
+        (pixels[o00 + 3] as f32) * w00
+            + (pixels[o10 + 3] as f32) * w10
+            + (pixels[o01 + 3] as f32) * w01
+            + (pixels[o11 + 3] as f32) * w11,
+    ]
+}
+
+fn ref_gpu_dual_kawase_blur(src: &[u8], w: u32, h: u32, phys_blur: f32) -> Vec<u8> {
+    let off: f32 = (phys_blur.clamp(0.5, 96.0) * 0.25).clamp(0.5, 8.0);
+    let bw: u32 = (w / 2).max(1);
+    let bh: u32 = (h / 2).max(1);
+    let mut down: Vec<u8> = vec![0u8; (bw as usize) * (bh as usize) * 4];
+    let tx0: f32 = 1.0 / (w as f32);
+    let ty0: f32 = 1.0 / (h as f32);
+    let hx0: f32 = tx0 * off;
+    let hy0: f32 = ty0 * off;
+    for y in 0..bh {
+        let v: f32 = ((y as f32) + 0.5) / (bh as f32);
+        for x in 0..bw {
+            let u: f32 = ((x as f32) + 0.5) / (bw as f32);
+            let c0: [f32; 4] = ref_gpu_sample_bilinear_rgba(src, w, h, u, v);
+            let c1: [f32; 4] = ref_gpu_sample_bilinear_rgba(
+                src,
+                w,
+                h,
+                (u - hx0).clamp(0.0, 1.0),
+                (v - hy0).clamp(0.0, 1.0),
+            );
+            let c2: [f32; 4] = ref_gpu_sample_bilinear_rgba(
+                src,
+                w,
+                h,
+                (u + hx0).clamp(0.0, 1.0),
+                (v + hy0).clamp(0.0, 1.0),
+            );
+            let c3: [f32; 4] = ref_gpu_sample_bilinear_rgba(
+                src,
+                w,
+                h,
+                (u + hx0).clamp(0.0, 1.0),
+                (v - hy0).clamp(0.0, 1.0),
+            );
+            let c4: [f32; 4] = ref_gpu_sample_bilinear_rgba(
+                src,
+                w,
+                h,
+                (u - hx0).clamp(0.0, 1.0),
+                (v + hy0).clamp(0.0, 1.0),
+            );
+            let dst_off: usize = ((y * bw + x) as usize) * 4;
+            for ch in 0..4usize {
+                down[dst_off + ch] = ((c0[ch] * 4.0 + c1[ch] + c2[ch] + c3[ch] + c4[ch]) * 0.125
+                    + 0.5)
+                    .clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+    let mut up: Vec<u8> = vec![0u8; (bw as usize) * (bh as usize) * 4];
+    let tx1: f32 = 1.0 / (bw as f32);
+    let ty1: f32 = 1.0 / (bh as f32);
+    let hx1: f32 = tx1 * off;
+    let hy1: f32 = ty1 * off;
+    for y in 0..bh {
+        let v: f32 = ((y as f32) + 0.5) / (bh as f32);
+        for x in 0..bw {
+            let u: f32 = ((x as f32) + 0.5) / (bw as f32);
+            let s0: [f32; 4] =
+                ref_gpu_sample_bilinear_rgba(&down, bw, bh, (u - hx1 * 2.0).clamp(0.0, 1.0), v);
+            let s1: [f32; 4] = ref_gpu_sample_bilinear_rgba(
+                &down,
+                bw,
+                bh,
+                (u - hx1).clamp(0.0, 1.0),
+                (v + hy1).clamp(0.0, 1.0),
+            );
+            let s2: [f32; 4] =
+                ref_gpu_sample_bilinear_rgba(&down, bw, bh, u, (v + hy1 * 2.0).clamp(0.0, 1.0));
+            let s3: [f32; 4] = ref_gpu_sample_bilinear_rgba(
+                &down,
+                bw,
+                bh,
+                (u + hx1).clamp(0.0, 1.0),
+                (v + hy1).clamp(0.0, 1.0),
+            );
+            let s4: [f32; 4] =
+                ref_gpu_sample_bilinear_rgba(&down, bw, bh, (u + hx1 * 2.0).clamp(0.0, 1.0), v);
+            let s5: [f32; 4] = ref_gpu_sample_bilinear_rgba(
+                &down,
+                bw,
+                bh,
+                (u + hx1).clamp(0.0, 1.0),
+                (v - hy1).clamp(0.0, 1.0),
+            );
+            let s6: [f32; 4] =
+                ref_gpu_sample_bilinear_rgba(&down, bw, bh, u, (v - hy1 * 2.0).clamp(0.0, 1.0));
+            let s7: [f32; 4] = ref_gpu_sample_bilinear_rgba(
+                &down,
+                bw,
+                bh,
+                (u - hx1).clamp(0.0, 1.0),
+                (v - hy1).clamp(0.0, 1.0),
+            );
+            let dst_off: usize = ((y * bw + x) as usize) * 4;
+            for ch in 0..4usize {
+                let sum: f32 = s0[ch]
+                    + s1[ch] * 2.0
+                    + s2[ch]
+                    + s3[ch] * 2.0
+                    + s4[ch]
+                    + s5[ch] * 2.0
+                    + s6[ch]
+                    + s7[ch] * 2.0;
+                up[dst_off + ch] = (sum * (1.0 / 12.0) + 0.5).clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+    let mut out: Vec<u8> = vec![0u8; (w as usize) * (h as usize) * 4];
+    for y in 0..h {
+        let v: f32 = ((y as f32) + 0.5) / (h as f32);
+        for x in 0..w {
+            let u: f32 = ((x as f32) + 0.5) / (w as f32);
+            let sample: [f32; 4] = ref_gpu_sample_bilinear_rgba(&up, bw, bh, u, v);
+            let dst_off: usize = ((y * w + x) as usize) * 4;
+            for ch in 0..4usize {
+                out[dst_off + ch] = (sample[ch] + 0.5).clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn golden_pixel_parity_software_vs_reference_gpu_option_s_across_scales() {
+    let scales: [f32; 4] = [1.0, 1.5, 2.0, 3.0];
+    let solid_img_bytes: Vec<u8> = vec![
+        42, 180, 230, 255, 42, 180, 230, 255, 42, 180, 230, 255, 42, 180, 230, 255,
+    ];
+    let solid_img: ImageBuffer = ImageBuffer::new(2, 2, solid_img_bytes);
+    for scale in scales {
+        let vp: Size = Size::new(160.0, 120.0);
+        let phys_w: u32 = (vp.get_width() * scale).round() as u32;
+        let phys_h: u32 = (vp.get_height() * scale).round() as u32;
+        let clear_col: Color = Color::rgb(0, 0, 0);
+        let mut dl: DisplayList = DisplayList::default();
+        dl.reset(vp, scale);
+        dl.push(DrawCommand::Clear(clear_col));
+        dl.push(DrawCommand::FillRoundedRect {
+            rect: Rect::new(4.0, 4.0, 32.0, 24.0),
+            color: Color::rgba(255, 255, 255, 128),
+            radius: CornerRadius::default(),
+            border: Border::default(),
+        });
+        dl.push(DrawCommand::LinearGradientRect {
+            rect: Rect::new(40.0, 4.0, 36.0, 24.0),
+            gradient: LinearGradient::new(0.0, Color::rgb(255, 0, 0), Color::rgb(0, 255, 0)),
+            radius: CornerRadius::default(),
+        });
+        dl.push(DrawCommand::LinearGradientRect {
+            rect: Rect::new(80.0, 4.0, 36.0, 24.0),
+            gradient: LinearGradient::new(45.0, Color::rgb(20, 40, 220), Color::rgb(240, 180, 30)),
+            radius: CornerRadius::default(),
+        });
+        dl.push(DrawCommand::LinearGradientRect {
+            rect: Rect::new(120.0, 4.0, 36.0, 24.0),
+            gradient: LinearGradient::new(90.0, Color::rgb(255, 0, 0), Color::rgb(0, 255, 0)),
+            radius: CornerRadius::default(),
+        });
+        dl.push(DrawCommand::FillRoundedRect {
+            rect: Rect::new(4.0, 34.0, 44.0, 28.0),
+            color: Color::rgba(30, 120, 240, 192),
+            radius: CornerRadius::all(6.0),
+            border: Border::new(2.0, Color::rgb(250, 210, 40)),
+        });
+        dl.push(DrawCommand::PushClip(Rect::new(54.0, 34.0, 44.0, 28.0)));
+        dl.push(DrawCommand::PushRoundedClip {
+            rect: Rect::new(58.0, 38.0, 36.0, 20.0),
+            radius: CornerRadius::all(4.0),
+        });
+        dl.push(DrawCommand::FillRoundedRect {
+            rect: Rect::new(54.0, 34.0, 44.0, 28.0),
+            color: Color::rgba(220, 60, 120, 160),
+            radius: CornerRadius::default(),
+            border: Border::default(),
+        });
+        dl.push(DrawCommand::PopClip);
+        dl.push(DrawCommand::PopClip);
+        dl.push(DrawCommand::Circle {
+            center: Point::new(124.0, 48.0),
+            radius: 12.0,
+            color: Color::rgba(80, 220, 140, 200),
+        });
+        dl.push(DrawCommand::Image {
+            rect: Rect::new(4.0, 72.0, 32.0, 24.0),
+            buffer: solid_img.clone(),
+            radius: CornerRadius::default(),
+            opacity: 1.0,
+        });
+        let mut sw: SoftwareRenderer =
+            SoftwareRenderer::with_config(phys_w, phys_h, RenderConfig::software());
+        let _: (usize, usize) =
+            sw.render_with_physical_size(&dl, DamageRegion::full(), Some((phys_w, phys_h)));
+        let sw_px: &[u8] = sw.get_framebuffer().get_pixels().as_slice();
+        let mut hw_cfg: RenderConfig = RenderConfig::hardware();
+        let _: &mut RenderConfig = hw_cfg.set_direct_gpu_present(true);
+        let mut hw: HardwareRenderer = HardwareRenderer::with_backend_and_font(
+            GraphicsBackend::Metal,
+            phys_w,
+            phys_h,
+            hw_cfg,
+            false,
+            NativeSystemFont::deterministic(),
+        );
+        let _: (usize, usize) = hw
+            .render_with_physical_size(&dl, DamageRegion::full(), Some((phys_w, phys_h)))
+            .expect("hardware render");
+        let gpu_px: Vec<u8> = ref_gpu_eval_batches(
+            phys_w,
+            phys_h,
+            clear_col,
+            hw.active_batches_slice(),
+            hw.get_gpu_image_atlas(),
+        );
+        let sample_points: [(f32, f32); 8] = [
+            (20.0, 16.0),
+            (58.0, 16.0),
+            (98.0, 16.0),
+            (138.0, 16.0),
+            (26.0, 48.0),
+            (76.0, 48.0),
+            (124.0, 48.0),
+            (20.0, 84.0),
+        ];
+        for (lx, ly) in sample_points {
+            let px: u32 = ((lx * scale).floor() as u32).min(phys_w - 1);
+            let py: u32 = ((ly * scale).floor() as u32).min(phys_h - 1);
+            let off: usize = ((py * phys_w + px) as usize) * 4;
+            for ch in 0..3usize {
+                let diff: u8 = sw_px[off + ch].abs_diff(gpu_px[off + ch]);
+                assert!(diff <= 1);
+            }
+        }
+        let overlay_x: u32 = ((20.0 * scale).floor() as u32).min(phys_w - 1);
+        let overlay_y: u32 = ((16.0 * scale).floor() as u32).min(phys_h - 1);
+        let overlay_off: usize = ((overlay_y * phys_w + overlay_x) as usize) * 4;
+        assert!(sw_px[overlay_off].abs_diff(128) <= 1);
+        assert!(gpu_px[overlay_off].abs_diff(128) <= 1);
+        let grad90_x: u32 = ((138.0 * scale).floor() as u32).min(phys_w - 1);
+        let grad90_y: u32 = ((16.0 * scale).floor() as u32).min(phys_h - 1);
+        let grad90_off: usize = ((grad90_y * phys_w + grad90_x) as usize) * 4;
+        assert!(sw_px[grad90_off].abs_diff(128) <= 5);
+        assert!(sw_px[grad90_off + 1].abs_diff(128) <= 5);
+        assert!(sw_px[grad90_off].abs_diff(gpu_px[grad90_off]) <= 1);
+        assert!(sw_px[grad90_off + 1].abs_diff(gpu_px[grad90_off + 1]) <= 1);
+    }
+}
+
+#[test]
+fn golden_pixel_parity_backdrop_blur_software_vs_gpu_dual_kawase() {
+    let w: u32 = 96;
+    let h: u32 = 96;
+    let radii: [f32; 4] = [8.0, 16.0, 32.0, 96.0];
+    for blur_r in radii {
+        let mut base_dl: DisplayList = DisplayList::default();
+        base_dl.reset(Size::new(w as f32, h as f32), 1.0);
+        base_dl.push(DrawCommand::Clear(Color::rgb(140, 140, 140)));
+        base_dl.push(DrawCommand::FillRoundedRect {
+            rect: Rect::new(0.0, 0.0, 48.0, 48.0),
+            color: Color::rgb(200, 120, 90),
+            radius: CornerRadius::default(),
+            border: Border::default(),
+        });
+        base_dl.push(DrawCommand::FillRoundedRect {
+            rect: Rect::new(0.0, 48.0, 48.0, 48.0),
+            color: Color::rgb(80, 170, 210),
+            radius: CornerRadius::default(),
+            border: Border::default(),
+        });
+        let mut sw_base: SoftwareRenderer =
+            SoftwareRenderer::with_config(w, h, RenderConfig::software());
+        let _: (usize, usize) = sw_base.render(&base_dl, DamageRegion::full());
+        let base_pixels: Vec<u8> = sw_base.get_framebuffer().get_pixels().clone();
+        let gpu_blur: Vec<u8> = ref_gpu_dual_kawase_blur(&base_pixels, w, h, blur_r);
+        let mut blur_dl: DisplayList = base_dl;
+        blur_dl.push(DrawCommand::BackdropBlur {
+            rect: Rect::new(0.0, 0.0, w as f32, h as f32),
+            radius: CornerRadius::default(),
+            blur_radius: blur_r,
+        });
+        let mut sw_blur: SoftwareRenderer =
+            SoftwareRenderer::with_config(w, h, RenderConfig::software());
+        let _: (usize, usize) = sw_blur.render(&blur_dl, DamageRegion::full());
+        let sw_pixels: &[u8] = sw_blur.get_framebuffer().get_pixels().as_slice();
+        let mut total_abs_diff: u64 = 0;
+        let mut sample_count: u64 = 0;
+        for y in 16..80u32 {
+            for x in 16..80u32 {
+                let off: usize = ((y * w + x) as usize) * 4;
+                for ch in 0..3usize {
+                    total_abs_diff += sw_pixels[off + ch].abs_diff(gpu_blur[off + ch]) as u64;
+                    sample_count += 1;
+                }
+            }
+        }
+        let mean_diff: f64 = (total_abs_diff as f64) / (sample_count as f64);
+        assert!(mean_diff <= 4.0);
+    }
+}
+
+#[test]
+fn golden_pixel_parity_direct_gpu_resident_r8_atlas_and_cached_image_reuse() {
+    let img_pixels: Vec<u8> = vec![
+        255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 0, 255,
+    ];
+    let img: ImageBuffer = ImageBuffer::new(2, 2, img_pixels);
+    let mut dl: DisplayList = DisplayList::default();
+    dl.reset(Size::new(240.0, 120.0), 2.0);
+    dl.push(DrawCommand::Clear(COLOR_WHITE));
+    let mut text_style: TextStyle = TextStyle::default();
+    let _: &mut TextStyle = text_style.set_font_size(16.0).set_color(COLOR_BLACK);
+    dl.push(DrawCommand::TextRun {
+        rect: Rect::new(12.0, 12.0, 200.0, 32.0),
+        text: "Parity 0.73.34".to_string(),
+        style: text_style,
+    });
+    dl.push(DrawCommand::Image {
+        rect: Rect::new(12.0, 56.0, 32.0, 32.0),
+        buffer: img,
+        radius: CornerRadius::default(),
+        opacity: 1.0,
+    });
+    let mut atlas: GlyphAtlas = GlyphAtlas::default();
+    let font: NativeSystemFont = NativeSystemFont::deterministic();
+    let frame1: DirectGpuFrameBatch =
+        compile_display_list_direct_gpu_batch(&dl, Some(&mut atlas), Some(&font), 0);
+    assert!(!frame1.get_cpu_mirror_active());
+    assert!(frame1.glyph_r8_atlas_ref().is_some());
+    assert!(frame1.image_rgba8_atlas_ref().is_some());
+    let rev1: u64 = atlas.get_revision();
+    let frame2: DirectGpuFrameBatch =
+        compile_display_list_direct_gpu_batch(&dl, Some(&mut atlas), Some(&font), rev1);
+    assert!(frame2.glyph_r8_atlas_ref().is_none());
+    assert_eq!(frame1.get_primitives(), frame2.get_primitives());
+    assert_eq!(
+        frame1
+            .image_rgba8_atlas_ref()
+            .map(|a: &DirectGpuAtlasUpload| (a.get_width(), a.get_height())),
+        frame2
+            .image_rgba8_atlas_ref()
+            .map(|a: &DirectGpuAtlasUpload| (a.get_width(), a.get_height()))
+    );
+}
+
+#[test]
+fn golden_pixel_parity_software_pre_setup_occlusion_and_hybrid_scratch_reuse() {
+    let mut dl: DisplayList = DisplayList::default();
+    dl.reset(Size::new(200.0, 120.0), 1.0);
+    dl.push(DrawCommand::Clear(Color::rgb(20, 20, 20)));
+    let mut ts: TextStyle = TextStyle::default();
+    let _: &mut TextStyle = ts.set_font_size(14.0).set_color(COLOR_WHITE);
+    dl.push(DrawCommand::TextRun {
+        rect: Rect::new(10.0, 10.0, 120.0, 24.0),
+        text: "Hidden Behind Modal".to_string(),
+        style: ts,
+    });
+    dl.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(10.0, 40.0, 80.0, 30.0),
+        color: Color::rgb(255, 0, 0),
+        radius: CornerRadius::all(4.0),
+        border: Border::default(),
+    });
+    dl.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(0.0, 0.0, 200.0, 120.0),
+        color: Color::rgb(40, 80, 160),
+        radius: CornerRadius::default(),
+        border: Border::default(),
+    });
+    let mut sw: SoftwareRenderer =
+        SoftwareRenderer::with_config(200, 120, RenderConfig::software());
+    let _: (usize, usize) = sw.render(&dl, DamageRegion::full());
+    assert!(sw.get_culled_occluded_commands() >= 2);
+    let sw_px: &[u8] = sw.get_framebuffer().get_pixels().as_slice();
+    assert_eq!(&sw_px[0..4], &[40, 80, 160, 255]);
+    let mut hybrid: HybridRenderer =
+        HybridRenderer::with_backend(GraphicsBackend::Metal, 200, 120, RenderConfig::hybrid());
+    let (b1, p1): (usize, usize) = hybrid
+        .render(&dl, DamageRegion::full())
+        .expect("hybrid frame 1");
+    let (b2, p2): (usize, usize) = hybrid
+        .render(&dl, DamageRegion::full())
+        .expect("hybrid frame 2");
+    assert!(b1 >= 1 && p1 >= 1);
+    assert_eq!(b1, b2);
+    assert_eq!(p1, p2);
+}
+
+#[test]
+fn golden_shader_and_host_surface_option_s_parity_structural_gate() {
+    let shaders_rs: &str = include_str!("../../src/render/hardware/const.rs");
+    let macos_const: &str = include_str!("../../src/platform/macos/const.rs");
+    let macos_fn: &str = include_str!("../../src/platform/macos/fn.rs");
+    let gpu_fn: &str = include_str!("../../src/render/gpu/fn.rs");
+    let web_const: &str = include_str!("../../src/platform/web/const.rs");
+    let web_fn: &str = include_str!("../../src/platform/web/fn.rs");
+    let ios_m: &str = include_str!("../../../cli/src/builder/apple/ios_main.m.tmpl");
+    let watch_swift: &str = include_str!("../../../cli/src/builder/apple/watchos_app.swift.tmpl");
+    let android_host: &str = include_str!("../../../cli/src/builder/android/host_lib.rs.tmpl");
+    let harmony_cpp: &str =
+        include_str!("../../../cli/src/builder/ecosystem/harmony_napi_init.cpp.tmpl");
+    assert!(!shaders_rs.contains("in.color.rgb * in.color.rgb"));
+    assert!(!shaders_rs.contains("v_color.rgb * v_color.rgb"));
+    assert!(!shaders_rs.contains("input.color.rgb * input.color.rgb"));
+    assert!(shaders_rs.contains("euv_texel_coord"));
+    assert!(shaders_rs.contains("in.position.xy / in.vp_size"));
+    assert!(shaders_rs.contains("ign_dither(frag_top)"));
+    assert!(!shaders_rs.contains("ign_dither(gl_FragCoord.xy)"));
+    assert!(macos_const.contains("setColorspace:"));
+    assert!(macos_fn.contains("OBJC_SEL_SET_COLORSPACE"));
+    assert!(gpu_fn.contains("OBJC_SEL_SET_COLORSPACE"));
+    assert!(ios_m.contains("kCGColorSpaceSRGB"));
+    assert!(ios_m.contains("ml.colorspace"));
+    assert!(watch_swift.contains("CGColorSpace.sRGB"));
+    assert!(watch_swift.contains("CGImageAlphaInfo.last"));
+    assert!(!watch_swift.contains("CGImageAlphaInfo.premultipliedLast"));
+    assert!(web_const.contains("colorSpace"));
+    assert!(web_const.contains("drawingBufferColorSpace"));
+    assert!(web_fn.contains("WEB_COLOR_SPACE_SRGB"));
+    assert!(android_host.contains("RasterizedGlyph::decode_android_bridge_bytes"));
+    assert!(harmony_cpp.contains("runDualKawaseBlurLocked"));
+    assert!(harmony_cpp.contains("blur_fbo_a"));
+    assert!(harmony_cpp.contains("blur_fbo_b"));
+    assert!(harmony_cpp.contains("g_egl.blur_tex_b"));
 }

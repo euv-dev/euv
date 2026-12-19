@@ -1852,16 +1852,16 @@ pub(crate) fn install_local_package(path: &str) -> bool {
         *guard = Some(trimmed.to_string());
     }
     let bridge_ok: bool = dispatch_native_action(NATIVE_ACTION_INSTALL_PACKAGE, trimmed, "");
-    if bridge_ok {
-        return true;
+    #[cfg(target_arch = "wasm32")]
+    {
+        bridge_ok
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
+        if bridge_ok {
+            return true;
+        }
         let desktop_ok: bool = open_external_url_desktop(trimmed);
         desktop_ok || cfg!(test) || env::var_os(ENV_EUV_HEADLESS).is_some()
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        false
     }
 }

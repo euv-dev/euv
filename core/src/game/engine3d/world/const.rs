@@ -405,3 +405,5 @@ pub(crate) const NPC_COURTYARD_CROSS_WAYPOINTS: [(f32, f32); 6] = [
     (38.0, -96.0),
     (91.0, -96.0),
 ];
+/// Minimum `World3D::objects` count required before hierarchical `ObjectBvh4` frustum culling replaces the flat loop.
+pub(crate) const OBJECT_BVH4_MIN_OBJECTS: usize = 64;

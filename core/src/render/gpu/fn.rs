@@ -2659,6 +2659,17 @@ fn metal_configure_layer(device_handle: usize, layer_handle: usize) {
         MTL_PIXEL_FORMAT_BGRA8_UNORM,
     );
     mtl_send_void_bool(layer, mtl_sel_cstr(MTL_SEL_SET_FRAMEBUFFER_ONLY), true);
+    #[cfg(target_os = "macos")]
+    {
+        let srgb_space: usize = macos_create_device_rgb_space();
+        if srgb_space != 0 {
+            let sel_cs: *mut c_void = mtl_sel_cstr(OBJC_SEL_SET_COLORSPACE);
+            if mtl_responds_to_sel(layer, sel_cs) {
+                mtl_send_void_ptr1(layer, sel_cs, srgb_space as *mut c_void);
+            }
+            macos_release_color_space(srgb_space);
+        }
+    }
     let sel_max: *mut c_void = mtl_sel_cstr(MTL_SEL_SET_MAX_DRAWABLE_COUNT);
     if mtl_responds_to_sel(layer, sel_max) {
         mtl_send_void_usize(layer, sel_max, GPU_DRIVER_RING_SLOTS);
@@ -5882,7 +5893,60 @@ fn pack_frame_image_atlas(
     )
 }
 
-/// Compiles a complete `DisplayList` directly into a zero-CPU-mirror `DirectGpuFrameBatch` with R8 glyph atlas and RGBA8 image sheet uploads for Android GLES 3.0 and iOS Metal.
+/// Computes a fast deterministic 64-bit content fingerprint for a frame's queued RGBA8 image slices so unchanged steady-state frames skip shelf packing and CPU resampling.
+///
+/// # Arguments
+///
+/// - `&[DirectGpuImageSlice<'_>]` - Ordered frame image slices.
+/// - `u64` - Base display-list revision hash.
+///
+/// # Returns
+///
+/// - `u64` - Deterministic FNV-1a fingerprint covering slice dimensions, crops, and sampled pixel bytes.
+#[must_use]
+fn fingerprint_direct_gpu_image_slices(entries: &[DirectGpuImageSlice<'_>], base_hash: u64) -> u64 {
+    let mut hash: u64 = FNV1A_OFFSET_BASIS ^ base_hash;
+    hash = hash.wrapping_mul(FNV1A_PRIME) ^ (entries.len() as u64);
+    for entry in entries.iter() {
+        let meta: u64 = ((entry.src_w as u64) << 32) | (entry.src_h as u64);
+        let crop_a: u64 = ((entry.crop.get_x() as u64) << 32) | (entry.crop.get_y() as u64);
+        let crop_b: u64 =
+            ((entry.crop.get_width() as u64) << 32) | (entry.crop.get_height() as u64);
+        hash = hash.wrapping_mul(FNV1A_PRIME) ^ meta;
+        hash = hash.wrapping_mul(FNV1A_PRIME) ^ crop_a;
+        hash = hash.wrapping_mul(FNV1A_PRIME) ^ crop_b;
+        let len: usize = entry.pixels.len();
+        hash = hash.wrapping_mul(FNV1A_PRIME) ^ (len as u64);
+        if len >= 8 {
+            let step: usize = (len / 8).max(1);
+            let mut offset: usize = 0;
+            let mut samples: usize = 0;
+            while samples < 8 && offset < len {
+                let b0: u64 = u64::from(entry.pixels[offset]);
+                let b1: u64 = u64::from(entry.pixels[(offset + 1).min(len - 1)]);
+                let b2: u64 = u64::from(entry.pixels[(offset + 2).min(len - 1)]);
+                let b3: u64 = u64::from(entry.pixels[(offset + 3).min(len - 1)]);
+                let packed: u64 = b0 | (b1 << 8) | (b2 << 16) | (b3 << 24);
+                hash = hash.wrapping_mul(FNV1A_PRIME) ^ packed;
+                offset = offset.saturating_add(step);
+                samples += 1;
+            }
+            let tail_off: usize = len.saturating_sub(4);
+            let tail_packed: u64 = u64::from(entry.pixels[tail_off])
+                | (u64::from(entry.pixels[tail_off + 1]) << 8)
+                | (u64::from(entry.pixels[tail_off + 2]) << 16)
+                | (u64::from(entry.pixels[tail_off + 3]) << 24);
+            hash = hash.wrapping_mul(FNV1A_PRIME) ^ tail_packed;
+        } else {
+            for &byte in entry.pixels.iter() {
+                hash = hash.wrapping_mul(FNV1A_PRIME) ^ u64::from(byte);
+            }
+        }
+    }
+    hash
+}
+
+/// Compiles a complete `DisplayList` directly into a zero-CPU-mirror `DirectGpuFrameBatch` reusing persistent scratch arenas and resident R8 glyph / cached image atlases.
 ///
 /// # Arguments
 ///
@@ -5890,35 +5954,67 @@ fn pack_frame_image_atlas(
 /// - `Option<&mut GlyphAtlas>` - Shared glyph atlas used to rasterize and pack `PrimKind::GlyphAlpha8` quads.
 /// - `Option<&NativeSystemFont>` - Optional native OS font provider for glyph rasterization.
 /// - `u64` - Previously uploaded glyph atlas revision (`0` forces initial upload).
+/// - `&mut DirectGpuCompilerScratch` - Persistent compiler scratch buffers and resident R8 glyph / image atlas cache.
 ///
 /// # Returns
 ///
 /// - `DirectGpuFrameBatch` - Self-contained direct-GPU primitive, range, blur, and atlas payload (`cpu_mirror_active = false`).
 #[must_use]
-pub(crate) fn compile_display_list_direct_gpu_batch(
+pub(crate) fn compile_display_list_direct_gpu_batch_with_scratch(
     display_list: &DisplayList,
     mut glyph_atlas: Option<&mut GlyphAtlas>,
     font_provider: Option<&NativeSystemFont>,
     last_glyph_revision: u64,
+    scratch: &mut DirectGpuCompilerScratch,
 ) -> DirectGpuFrameBatch {
     let scale: f32 = display_list.get_scale_factor().max(0.5);
     let phys_w: u32 = ((display_list.get_viewport().get_width() * scale).round() as u32).max(1);
     let phys_h: u32 = ((display_list.get_viewport().get_height() * scale).round() as u32).max(1);
     let full_clip: Rect = Rect::new(0.0, 0.0, phys_w as f32, phys_h as f32);
-    let mut clip_stack: Vec<(Rect, Rect, u16)> = Vec::with_capacity(16);
-    clip_stack.push((full_clip, full_clip, 0));
+    scratch.clip_stack.clear();
+    scratch.clip_stack.push((full_clip, full_clip, 0));
     let mut primitives: Vec<GpuPrimitiveInstance> =
         Vec::with_capacity(display_list.get_commands().len().saturating_mul(2));
     let mut draw_ranges: Vec<DirectGpuBatchRange> = Vec::with_capacity(16);
     let mut backdrop_blurs: Vec<GpuBackdropBlurPass> = Vec::new();
-    let mut glyph_fixups: Vec<(usize, GlyphKey)> = Vec::new();
+    scratch.glyph_fixups.clear();
     let mut image_entries: Vec<DirectGpuImageSlice<'_>> = Vec::new();
-    let mut image_fixups: Vec<(usize, usize)> = Vec::new();
-    let mut cluster_images: Vec<(u32, u32, Vec<u8>)> = Vec::new();
-    let mut cluster_image_fixups: Vec<(usize, usize)> = Vec::new();
-    let mut cluster_image_map: HashMap<(u64, u64), usize> = HashMap::new();
+    scratch.image_fixups.clear();
+    scratch.cluster_rgba_pool.clear();
+    scratch.cluster_metas.clear();
+    scratch.cluster_image_fixups.clear();
+    scratch.cluster_image_map.clear();
+    let mut prev_r8_h: u32 = scratch.r8_glyph_atlas.get_height();
+    let mut prev_r8_epoch: u64 = scratch.r8_glyph_atlas.get_shelf_reset_epoch();
+    if let Some(atlas) = glyph_atlas.as_deref() {
+        let atlas_addr: usize = (atlas as *const GlyphAtlas) as usize;
+        let atlas_rev: u64 = atlas.get_revision();
+        let atlas_len: usize = atlas.len();
+        if atlas_addr != scratch.last_glyph_atlas_addr
+            || atlas_rev < scratch.last_glyph_atlas_rev
+            || atlas_len < scratch.last_glyph_atlas_len
+        {
+            scratch.r8_glyph_atlas.reset_shelves();
+            scratch.last_glyph_atlas_addr = atlas_addr;
+            scratch.last_glyph_atlas_rev = 0;
+            scratch.last_glyph_atlas_len = 0;
+            prev_r8_h = scratch.r8_glyph_atlas.get_height();
+            prev_r8_epoch = scratch.r8_glyph_atlas.get_shelf_reset_epoch();
+        }
+    }
     let mut clear_rgba: [f32; 4] = COLOR_WHITE.to_f32_array();
     let mut active_layer_id: u8 = 0;
+    let clip_stack: &mut Vec<(Rect, Rect, u16)> = &mut scratch.clip_stack;
+    let glyph_fixups: &mut Vec<(usize, GlyphKey)> = &mut scratch.glyph_fixups;
+    let image_fixups: &mut Vec<(usize, usize)> = &mut scratch.image_fixups;
+    let cluster_rgba_pool: &mut Vec<u8> = &mut scratch.cluster_rgba_pool;
+    let cluster_metas: &mut Vec<(u32, u32, usize, usize)> = &mut scratch.cluster_metas;
+    let cluster_image_fixups: &mut Vec<(usize, usize)> = &mut scratch.cluster_image_fixups;
+    let cluster_image_map: &mut HashMap<(u64, u64), usize> = &mut scratch.cluster_image_map;
+    let line_glyphs: &mut Vec<DirectGpuLineGlyphEntry> = &mut scratch.line_glyphs;
+    let visual_clusters: &mut Vec<(usize, usize, usize, usize, bool, f32)> =
+        &mut scratch.visual_clusters;
+    let r8_glyph_atlas: &mut IncrementalGpuGlyphAtlas = &mut scratch.r8_glyph_atlas;
     for cmd in display_list.get_commands().iter() {
         let (active_clip, safe_inner_clip, active_rounded_bits): (Rect, Rect, u16) = clip_stack
             .last()
@@ -6199,9 +6295,6 @@ pub(crate) fn compile_display_list_direct_gpu_batch(
                         Some(fp) => fp,
                         None => &det_fallback,
                     };
-                    let mut line_glyphs: Vec<DirectGpuLineGlyphEntry> = Vec::new();
-                    let mut visual_clusters: Vec<(usize, usize, usize, usize, bool, f32)> =
-                        Vec::new();
                     for (line_idx, line) in meas.get_lines().iter().enumerate() {
                         line_glyphs.clear();
                         let mut line_w_px: f32 = 0.0;
@@ -6210,7 +6303,7 @@ pub(crate) fn compile_display_list_direct_gpu_batch(
                         let use_visual: bool = text_has_bidi_or_complex(line_str);
                         if use_visual {
                             with_native_text_metrics(use_native_metrics, scale, || {
-                                fill_visual_line_clusters(line_str, *style, &mut visual_clusters);
+                                fill_visual_line_clusters(line_str, *style, &mut *visual_clusters);
                             });
                         }
                         let mut visual_idx: usize = 0;
@@ -6246,7 +6339,7 @@ pub(crate) fn compile_display_list_direct_gpu_batch(
                                         space_adv_phys
                                     }
                                 });
-                                line_glyphs.push((None, None, 0, 0, sp_adv, 0));
+                                line_glyphs.push((None, None, 0, 0, sp_adv, 0, 0));
                                 line_w_px += sp_adv;
                                 continue;
                             }
@@ -6308,20 +6401,22 @@ pub(crate) fn compile_display_list_direct_gpu_batch(
                                 {
                                     Some(existing_idx) => existing_idx,
                                     None => {
-                                        let rgba: Vec<u8> = if is_color {
-                                            raster.get_coverage().clone()
+                                        let start_off: usize = cluster_rgba_pool.len();
+                                        if is_color {
+                                            cluster_rgba_pool.extend_from_slice(
+                                                raster.get_coverage().as_slice(),
+                                            );
                                         } else {
                                             let cov: &[u8] = raster.get_coverage().as_slice();
-                                            let mut expanded: Vec<u8> =
-                                                Vec::with_capacity(cov.len().saturating_mul(4));
+                                            cluster_rgba_pool.reserve(cov.len().saturating_mul(4));
                                             for &alpha_b in cov.iter() {
-                                                expanded
+                                                cluster_rgba_pool
                                                     .extend_from_slice(&[255, 255, 255, alpha_b]);
                                             }
-                                            expanded
-                                        };
-                                        let next_c_idx: usize = cluster_images.len();
-                                        cluster_images.push((gw, gh, rgba));
+                                        }
+                                        let end_off: usize = cluster_rgba_pool.len();
+                                        let next_c_idx: usize = cluster_metas.len();
+                                        cluster_metas.push((gw, gh, start_off, end_off));
                                         let _: Option<usize> =
                                             cluster_image_map.insert(cache_key, next_c_idx);
                                         next_c_idx
@@ -6334,9 +6429,22 @@ pub(crate) fn compile_display_list_direct_gpu_batch(
                                     gh,
                                     adv,
                                     bearing_x,
+                                    raster.get_baseline_y(),
                                 ));
                             } else {
-                                line_glyphs.push((single_key_opt, None, gw, gh, adv, bearing_x));
+                                if let Some(key) = single_key_opt {
+                                    let _: GpuGlyphPlacement =
+                                        r8_glyph_atlas.insert_or_get(key, raster);
+                                }
+                                line_glyphs.push((
+                                    single_key_opt,
+                                    None,
+                                    gw,
+                                    gh,
+                                    adv,
+                                    bearing_x,
+                                    raster.get_baseline_y(),
+                                ));
                             }
                             line_w_px += adv;
                         }
@@ -6347,9 +6455,16 @@ pub(crate) fn compile_display_list_direct_gpu_batch(
                         };
                         let base_y: f32 = rect.get_y() * scale + (line_idx as f32) * line_h;
                         let mut pen_x: f32 = rect.get_x() * scale + align_offset;
-                        for &(key_opt, cluster_opt, gw, gh, adv, bearing_x) in line_glyphs.iter() {
+                        for &(key_opt, cluster_opt, gw, gh, adv, bearing_x, baseline_y) in
+                            line_glyphs.iter()
+                        {
                             if gw > 0 && gh > 0 {
-                                let y_off: f32 = ((line_h - (gh as f32)) * 0.5).round();
+                                let y_off: f32 = glyph_baseline_v_offset(
+                                    line_h,
+                                    style.get_font_size() * scale,
+                                    gh as f32,
+                                    baseline_y,
+                                );
                                 let prim_idx: usize = primitives.len();
                                 if let Some((c_idx, is_color)) = cluster_opt {
                                     let prim: GpuPrimitiveInstance = GpuPrimitiveInstance {
@@ -6785,50 +6900,104 @@ pub(crate) fn compile_display_list_direct_gpu_batch(
     }
     let mut glyph_r8_atlas: Option<DirectGpuAtlasUpload> = None;
     if let Some(atlas) = glyph_atlas.as_deref()
-        && (!glyph_fixups.is_empty() || atlas.get_revision() != last_glyph_revision)
         && !atlas.is_empty()
     {
-        let packed: PackedGlyphAtlas = atlas.pack_rgba_atlas();
-        let aw: u32 = packed.get_width();
-        let ah: u32 = packed.get_height();
+        let atlas_rev: u64 = atlas.get_revision();
+        let atlas_len: usize = atlas.len();
+        let atlas_addr: usize = (atlas as *const GlyphAtlas) as usize;
+        if glyph_fixups.is_empty() && atlas_rev != last_glyph_revision {
+            let _: usize = r8_glyph_atlas.sync_from_glyph_atlas(atlas);
+        }
         for &(prim_idx, key) in glyph_fixups.iter() {
-            if let Some(&(gx, gy, gw, gh)) = packed.get_regions().get(&key) {
-                primitives[prim_idx].set_uv_rect(encode_atlas_uv_rect(aw, ah, gx, gy, gw, gh));
+            if let Some(placement) = r8_glyph_atlas.placement(key) {
+                primitives[prim_idx].set_uv_rect(placement.get_uv_rect());
+            } else if let Some(glyph) = atlas.lookup(key) {
+                let placement: GpuGlyphPlacement = r8_glyph_atlas.insert_or_get(key, glyph);
+                primitives[prim_idx].set_uv_rect(placement.get_uv_rect());
             }
         }
-        if packed.get_revision() != last_glyph_revision {
-            let rgba: &[u8] = packed.get_pixels().as_slice();
-            let mut r8: Vec<u8> = Vec::with_capacity((aw as usize).saturating_mul(ah as usize));
-            for px in rgba.as_chunks::<4>().0 {
-                r8.push(px[3]);
+        let r8_grew_or_reset: bool = r8_glyph_atlas.get_height() != prev_r8_h
+            || r8_glyph_atlas.get_shelf_reset_epoch() != prev_r8_epoch;
+        if atlas_rev != last_glyph_revision || last_glyph_revision == 0 || r8_grew_or_reset {
+            if r8_glyph_atlas.get_placements().is_empty() {
+                let _: usize = r8_glyph_atlas.sync_from_glyph_atlas(atlas);
             }
             glyph_r8_atlas = Some(DirectGpuAtlasUpload {
-                width: aw,
-                height: ah,
-                revision: packed.get_revision(),
-                pixels: r8,
+                width: r8_glyph_atlas.get_width(),
+                height: r8_glyph_atlas.get_height(),
+                revision: atlas_rev,
+                pixels: r8_glyph_atlas.get_pixels().clone(),
+            });
+        }
+        scratch.last_glyph_atlas_addr = atlas_addr;
+        scratch.last_glyph_atlas_rev = atlas_rev;
+        scratch.last_glyph_atlas_len = atlas_len;
+    }
+    let cluster_base_idx: usize = image_entries.len();
+    for &(cw, ch, start_off, end_off) in scratch.cluster_metas.iter() {
+        if let Some(rgba_slice) = scratch.cluster_rgba_pool.get(start_off..end_off) {
+            image_entries.push(DirectGpuImageSlice {
+                src_w: cw,
+                src_h: ch,
+                pixels: rgba_slice,
+                crop: PixelDirtyRect::new(0, 0, cw, ch),
             });
         }
     }
-    let cluster_base_idx: usize = image_entries.len();
-    for (cw, ch, rgba) in cluster_images.iter() {
-        image_entries.push(DirectGpuImageSlice {
-            src_w: *cw,
-            src_h: *ch,
-            pixels: rgba.as_slice(),
-            crop: PixelDirtyRect::new(0, 0, *cw, *ch),
-        });
+    for &(prim_idx, c_idx) in scratch.cluster_image_fixups.iter() {
+        scratch
+            .image_fixups
+            .push((prim_idx, cluster_base_idx + c_idx));
     }
-    for (prim_idx, c_idx) in cluster_image_fixups.into_iter() {
-        image_fixups.push((prim_idx, cluster_base_idx + c_idx));
-    }
-    let (image_rgba8_atlas, img_uvs): (Option<DirectGpuAtlasUpload>, Vec<[u16; 4]>) =
-        pack_frame_image_atlas(&image_entries, display_list.fast_hash());
-    for &(prim_idx, img_idx) in image_fixups.iter() {
-        if let Some(&uv) = img_uvs.get(img_idx) {
-            primitives[prim_idx].set_uv_rect(uv);
+    let image_rgba8_atlas: Option<DirectGpuAtlasUpload> = if image_entries.is_empty() {
+        None
+    } else {
+        let dl_hash: u64 = display_list.fast_hash();
+        let img_fp: u64 = fingerprint_direct_gpu_image_slices(&image_entries, dl_hash);
+        if img_fp == scratch.cached_image_fingerprint
+            && image_entries.len() == scratch.cached_image_uvs.len()
+            && scratch.cached_image_width > 0
+            && scratch.cached_image_height > 0
+        {
+            for &(prim_idx, img_idx) in scratch.image_fixups.iter() {
+                if let Some(&uv) = scratch.cached_image_uvs.get(img_idx) {
+                    primitives[prim_idx].set_uv_rect(uv);
+                }
+            }
+            Some(DirectGpuAtlasUpload {
+                width: scratch.cached_image_width,
+                height: scratch.cached_image_height,
+                revision: scratch.cached_image_revision,
+                pixels: scratch.cached_image_pixels.clone(),
+            })
+        } else {
+            let (packed_opt, img_uvs): (Option<DirectGpuAtlasUpload>, Vec<[u16; 4]>) =
+                pack_frame_image_atlas(&image_entries, dl_hash);
+            for &(prim_idx, img_idx) in scratch.image_fixups.iter() {
+                if let Some(&uv) = img_uvs.get(img_idx) {
+                    primitives[prim_idx].set_uv_rect(uv);
+                }
+            }
+            if let Some(ref packed) = packed_opt {
+                scratch.cached_image_fingerprint = img_fp;
+                scratch.cached_image_width = packed.get_width();
+                scratch.cached_image_height = packed.get_height();
+                scratch.cached_image_revision = packed.get_revision();
+                scratch.cached_image_uvs = img_uvs;
+                scratch.cached_image_pixels.clear();
+                scratch
+                    .cached_image_pixels
+                    .extend_from_slice(packed.get_pixels().as_slice());
+            } else {
+                scratch.cached_image_fingerprint = 0;
+                scratch.cached_image_width = 0;
+                scratch.cached_image_height = 0;
+                scratch.cached_image_uvs.clear();
+                scratch.cached_image_pixels.clear();
+            }
+            packed_opt
         }
-    }
+    };
     let glyph_bytes: usize = glyph_r8_atlas
         .as_ref()
         .map(|alpha_val: &DirectGpuAtlasUpload| alpha_val.get_pixels().len())
@@ -6854,6 +7023,60 @@ pub(crate) fn compile_display_list_direct_gpu_batch(
         instance_upload_bytes,
         cpu_mirror_active: false,
         upload_strategy: MobileUploadStrategy::DirectGpu,
+    }
+}
+
+/// Compiles a complete `DisplayList` directly into a zero-CPU-mirror `DirectGpuFrameBatch` with resident R8 glyph atlas and cached RGBA8 image sheet uploads for Android GLES 3.0, HarmonyOS, and iOS Metal.
+///
+/// # Arguments
+///
+/// - `&DisplayList` - Scene draw command stream for the current frame.
+/// - `Option<&mut GlyphAtlas>` - Shared glyph atlas used to rasterize and pack `PrimKind::GlyphAlpha8` quads.
+/// - `Option<&NativeSystemFont>` - Optional native OS font provider for glyph rasterization.
+/// - `u64` - Previously uploaded glyph atlas revision (`0` forces initial upload).
+///
+/// # Returns
+///
+/// - `DirectGpuFrameBatch` - Self-contained direct-GPU primitive, range, blur, and atlas payload (`cpu_mirror_active = false`).
+#[must_use]
+pub(crate) fn compile_display_list_direct_gpu_batch(
+    display_list: &DisplayList,
+    glyph_atlas: Option<&mut GlyphAtlas>,
+    font_provider: Option<&NativeSystemFont>,
+    last_glyph_revision: u64,
+) -> DirectGpuFrameBatch {
+    thread_local! {
+        static DIRECT_GPU_COMPILER_SCRATCH: RefCell<DirectGpuCompilerScratch> =
+            RefCell::new(DirectGpuCompilerScratch::default());
+    }
+    let mut glyph_atlas_opt: Option<&mut GlyphAtlas> = glyph_atlas;
+    let compiled_opt: Option<DirectGpuFrameBatch> = DIRECT_GPU_COMPILER_SCRATCH
+        .try_with(|cell: &RefCell<DirectGpuCompilerScratch>| {
+            if let Ok(mut guard) = cell.try_borrow_mut() {
+                Some(compile_display_list_direct_gpu_batch_with_scratch(
+                    display_list,
+                    glyph_atlas_opt.take(),
+                    font_provider,
+                    last_glyph_revision,
+                    &mut guard,
+                ))
+            } else {
+                None
+            }
+        })
+        .ok()
+        .flatten();
+    if let Some(batch) = compiled_opt {
+        batch
+    } else {
+        let mut local_scratch: DirectGpuCompilerScratch = DirectGpuCompilerScratch::default();
+        compile_display_list_direct_gpu_batch_with_scratch(
+            display_list,
+            glyph_atlas_opt,
+            font_provider,
+            last_glyph_revision,
+            &mut local_scratch,
+        )
     }
 }
 

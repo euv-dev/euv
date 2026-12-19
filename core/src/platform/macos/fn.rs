@@ -3958,6 +3958,15 @@ pub(crate) fn macos_configure_metal_layer_defaults(
         objc_sel(OBJC_SEL_SET_PRESENTS_WITH_TRANSACTION),
         false,
     );
+    let srgb_space: usize = macos_create_device_rgb_space();
+    if srgb_space != 0 {
+        let _: *mut c_void = objc_send_ptr1(
+            metal_layer,
+            objc_sel(OBJC_SEL_SET_COLORSPACE),
+            srgb_space as *mut c_void,
+        );
+        macos_release_color_space(srgb_space);
+    }
 }
 
 /// Applies `color` to `NSWindow.backgroundColor` and `CAMetalLayer.backgroundColor`, marking both opaque when `alpha == 255`.

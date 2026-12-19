@@ -357,6 +357,15 @@ pub struct GpuPbrScenePass {
     /// Per-frame meshlet culling, LOD distribution, upload budget, and draw-call statistics.
     #[get(type(copy))]
     pub(crate) stats: GpuPbrCullStats,
+    /// Monotonic revision stamp of the packed `materials` table used to skip steady-state repacks and redundant GPU uploads.
+    #[get(type(copy))]
+    pub(crate) materials_revision: u64,
+    /// Monotonic revision stamp of the packed `local_lights` table used to skip steady-state repacks and redundant GPU uploads.
+    #[get(type(copy))]
+    pub(crate) lights_revision: u64,
+    /// Validity stamp indicating whether `materials` and `local_lights` currently hold packed tables matching their revision stamps.
+    #[get(type(copy))]
+    pub(crate) tables_revision_valid: bool,
 }
 
 /// Self-contained direct-GPU frame submission passed from `AppRunner` to `PlatformBackend::present_gpu_frame`.

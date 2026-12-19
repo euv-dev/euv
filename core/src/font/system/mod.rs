@@ -20,26 +20,31 @@ pub(crate) use r#type::{
     FcConfigSubstituteFn, FcDefaultSubstituteFn, FcFontMatchFn, FcInitLoadConfigAndFontsFn,
     FcPatternAddBoolFn, FcPatternAddCharSetFn, FcPatternAddIntegerFn, FcPatternAddStringFn,
     FcPatternCreateFn, FcPatternDestroyFn, FcPatternGetBoolFn, FcPatternGetIntegerFn,
-    FcPatternGetStringFn, HbBufferAddUtf8Fn, HbBufferCreateFn, HbBufferDestroyFn,
-    HbBufferGetInfosFn, HbBufferGetPosFn, HbBufferGuessPropsFn, HbFontDestroyFn, HbFtFontChangedFn,
-    HbFtFontCreateRefFn, HbShapeFn, ShapedClusterBitmap,
+    FcPatternGetStringFn,
 };
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub(crate) use r#type::{
     FtDoneFaceFn, FtDoneFreeTypeFn, FtGetCharIndexFn, FtInitFreeTypeFn, FtLoadGlyphFn, FtNewFaceFn,
-    FtSelectSizeFn, FtSetCharSizeFn, FtSetPixelSizesFn,
+    FtSelectSizeFn, FtSetCharSizeFn, FtSetPixelSizesFn, FtSetTransformFn,
+};
+#[cfg(target_os = "linux")]
+pub(crate) use r#type::{
+    HbBufferAddUtf8Fn, HbBufferCreateFn, HbBufferDestroyFn, HbBufferGetInfosFn, HbBufferGetPosFn,
+    HbBufferGuessPropsFn, HbFontDestroyFn, HbFtFontChangedFn, HbFtFontCreateRefFn, HbShapeFn,
+    ShapedClusterBitmap,
 };
 #[cfg(target_os = "windows")]
 pub(crate) use r#type::{
     WinComAddRefMethodFn, WinComQueryInterfaceFn, WinComReleaseFn, WinComReleaseMethodFn,
     WinDWriteAnalysisCreateTextureFn, WinDWriteAnalysisGetBoundsFn,
-    WinDWriteColorEnumGetCurrentRunFn, WinDWriteColorEnumMoveNextFn, WinDWriteCreateFactoryFn,
-    WinDWriteCreateGlyphRunAnalysis2Fn, WinDWriteCreateGlyphRunAnalysisFn,
-    WinDWriteCreateTextFormatFn, WinDWriteCreateTextLayoutFn, WinDWriteLayoutDrawFn,
-    WinDWriteLayoutGetClusterMetricsFn, WinDWriteLayoutGetMetricsFn,
+    WinDWriteColorEnum1GetCurrentRunFn, WinDWriteColorEnumGetCurrentRunFn,
+    WinDWriteColorEnumMoveNextFn, WinDWriteCreateFactoryFn, WinDWriteCreateGlyphRunAnalysis2Fn,
+    WinDWriteCreateGlyphRunAnalysisFn, WinDWriteCreateTextFormatFn, WinDWriteCreateTextLayoutFn,
+    WinDWriteLayoutDrawFn, WinDWriteLayoutGetClusterMetricsFn, WinDWriteLayoutGetMetricsFn,
     WinDWriteRendererDrawGlyphRunFn, WinDWriteRendererDrawInlineFn, WinDWriteRendererDrawLineFn,
     WinDWriteRendererPpdFn, WinDWriteRendererSnapFn, WinDWriteRendererTransformFn,
-    WinDWriteSetU32PropertyFn, WinDWriteTranslateColorGlyphRunFn,
+    WinDWriteSetU32PropertyFn, WinDWriteTranslateColorGlyphRun4Fn,
+    WinDWriteTranslateColorGlyphRunFn,
 };
 pub(crate) use {r#fn::*, r#static::*};
 

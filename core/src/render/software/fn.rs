@@ -1358,6 +1358,7 @@ pub(crate) fn blend_gradient_row_pixel(
         return;
     }
     let alpha_val: f32 = alpha_f.clamp(0.0, 1.0);
+    let ign: f32 = (52.982_918 * (((pos_x as f32) + 0.5) * 0.067_110_56 + y_term).fract()).fract();
     if alpha_val >= 0.9995 {
         row[off] = sample.get_red();
         row[off + 1] = sample.get_green();
@@ -1366,21 +1367,16 @@ pub(crate) fn blend_gradient_row_pixel(
         return;
     }
     let inv_a: f32 = 1.0 - alpha_val;
-    let sr: f32 = SRGB_TO_LIN_LUT[sample.get_red() as usize];
-    let sg: f32 = SRGB_TO_LIN_LUT[sample.get_green() as usize];
-    let sb: f32 = SRGB_TO_LIN_LUT[sample.get_blue() as usize];
-    let dr: f32 = SRGB_TO_LIN_LUT[row[off] as usize];
-    let dg: f32 = SRGB_TO_LIN_LUT[row[off + 1] as usize];
-    let db: f32 = SRGB_TO_LIN_LUT[row[off + 2] as usize];
-    let ir: usize = ((sr * alpha_val + dr * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
-    let ig: usize = ((sg * alpha_val + dg * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
-    let ib: usize = ((sb * alpha_val + db * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
-    let item_count: f32 = (52.982_918 * ((pos_x as f32) * 0.067_110_56 + y_term).fract()).fract();
-    let dq: i32 = ((item_count - 0.5) * 16.0) as i32 + 8;
-    row[off] = (((LIN_TO_SRGB_Q4_LUT[ir] as i32) + dq) >> 4).clamp(0, 255) as u8;
-    row[off + 1] = (((LIN_TO_SRGB_Q4_LUT[ig] as i32) + dq) >> 4).clamp(0, 255) as u8;
-    row[off + 2] = (((LIN_TO_SRGB_Q4_LUT[ib] as i32) + dq) >> 4).clamp(0, 255) as u8;
-    let sa_u32: u32 = (alpha_val * 255.0) as u32;
+    let sr: f32 = sample.get_red() as f32;
+    let sg: f32 = sample.get_green() as f32;
+    let sb: f32 = sample.get_blue() as f32;
+    let dr: f32 = row[off] as f32;
+    let dg: f32 = row[off + 1] as f32;
+    let db: f32 = row[off + 2] as f32;
+    row[off] = (sr * alpha_val + dr * inv_a + ign).clamp(0.0, 255.0) as u8;
+    row[off + 1] = (sg * alpha_val + dg * inv_a + ign).clamp(0.0, 255.0) as u8;
+    row[off + 2] = (sb * alpha_val + db * inv_a + ign).clamp(0.0, 255.0) as u8;
+    let sa_u32: u32 = (alpha_val * 255.0 + 0.5) as u32;
     let va: u32 = (row[off + 3] as u32) * (255 - sa_u32) + 128;
     row[off + 3] = (sa_u32 + ((va + (va >> 8)) >> 8)).min(255) as u8;
 }
@@ -1921,11 +1917,56 @@ pub(crate) fn restore_band_strip(
     }
 }
 
-/// Computes exact Q24 fixed-point reciprocal `ceil(2^24 / (2*rad + 1))` matching integer division `sum / (2*rad + 1)` bit-for-bit for all `rad <= 24`.
+/// Computes the vertical offset from the line top for a glyph bitmap using its typographic baseline when available.
 ///
 /// # Arguments
 ///
-/// - `u32` - Clamped integer box-filter half-radius (`1..=24`).
+/// - `f32` - Physical line height in pixels.
+/// - `f32` - Physical font size in pixels.
+/// - `f32` - Glyph bitmap height in pixels.
+/// - `u16` - Glyph baseline distance from the bitmap top in pixels (`0` selects legacy centering).
+///
+/// # Returns
+///
+/// - `f32` - Vertical pixel offset from the line top.
+#[must_use]
+pub(crate) fn glyph_baseline_v_offset(
+    line_h_phys: f32,
+    font_size_phys: f32,
+    glyph_h: f32,
+    baseline_y: u16,
+) -> f32 {
+    if baseline_y > 0 {
+        canonical_line_baseline_offset(line_h_phys, font_size_phys) - (baseline_y as f32)
+    } else {
+        ((line_h_phys - glyph_h) * 0.5).round()
+    }
+}
+
+/// Computes the separable box-filter half-radius whose variance matches the GPU Dual-Kawase `BackdropBlur` kernel for `phys_blur`.
+///
+/// # Arguments
+///
+/// - `f32` - Physical blur radius in pixels.
+///
+/// # Returns
+///
+/// - `u32` - Variance-matched box-filter half-radius in `1..=BLUR_MAX_BOX_RADIUS`.
+#[must_use]
+pub(crate) fn kawase_matched_box_radius(phys_blur: f32) -> u32 {
+    let offset: f32 = (phys_blur.clamp(BLUR_KAWASE_OFFSET_MIN, BLUR_MAX_PHYS_RADIUS)
+        * BLUR_KAWASE_OFFSET_SCALE)
+        .clamp(BLUR_KAWASE_OFFSET_MIN, BLUR_KAWASE_OFFSET_MAX);
+    let sigma: f32 = offset * BLUR_KAWASE_SIGMA_SLOPE + BLUR_KAWASE_SIGMA_BIAS;
+    let radius: f32 = ((1.0 + 12.0 * sigma * sigma).sqrt() - 1.0) * 0.5;
+    (radius.round() as u32).clamp(1, BLUR_MAX_BOX_RADIUS)
+}
+
+/// Computes exact Q24 fixed-point reciprocal `ceil(2^24 / (2*rad + 1))` matching integer division `sum / (2*rad + 1)` bit-for-bit for all `rad <= BLUR_MAX_BOX_RADIUS`.
+///
+/// # Arguments
+///
+/// - `u32` - Clamped integer box-filter half-radius (`1..=BLUR_MAX_BOX_RADIUS`).
 ///
 /// # Returns
 ///
@@ -2088,6 +2129,500 @@ fn blur_pixel_inside_rounded(
     dist <= 0.5
 }
 
+/// Vectorized 4-pixel vertical blur row accumulation (`col_sums[x] += h_row[x]`) across NEON, SSE2, WASM-SIMD128, and scalar.
+///
+/// # Arguments
+///
+/// - `&mut [[u32; 4]]` - Mutable RGBA column sum accumulators.
+/// - `&[[u8; 4]]` - Source Pass-1 horizontal blur row slice matching `col_sums.len()`.
+#[inline(always)]
+fn blur_vert_accum_row_simd(col_sums: &mut [[u32; 4]], h_row: &[[u8; 4]]) {
+    let len: usize = col_sums.len().min(h_row.len());
+    let (acc_blk, acc_tail): (&mut [[[u32; 4]; 4]], &mut [[u32; 4]]) =
+        col_sums[..len].as_chunks_mut::<4>();
+    let (src_blk, src_tail): (&[[[u8; 4]; 4]], &[[u8; 4]]) = h_row[..len].as_chunks::<4>();
+    #[cfg(target_arch = "aarch64")]
+    {
+        // SAFETY: NEON is baseline on `aarch64`, `src_blk` items span 16 bytes, and `acc_blk` items span 64 bytes.
+        unsafe {
+            for (acc4, src4) in acc_blk.iter_mut().zip(src_blk.iter()) {
+                let raw: core::arch::aarch64::uint8x16_t =
+                    core::arch::aarch64::vld1q_u8(src4.as_ptr().cast::<u8>());
+                let lo16: core::arch::aarch64::uint16x8_t =
+                    core::arch::aarch64::vmovl_u8(core::arch::aarch64::vget_low_u8(raw));
+                let hi16: core::arch::aarch64::uint16x8_t =
+                    core::arch::aarch64::vmovl_u8(core::arch::aarch64::vget_high_u8(raw));
+                let p0: core::arch::aarch64::uint32x4_t =
+                    core::arch::aarch64::vmovl_u16(core::arch::aarch64::vget_low_u16(lo16));
+                let p1: core::arch::aarch64::uint32x4_t =
+                    core::arch::aarch64::vmovl_u16(core::arch::aarch64::vget_high_u16(lo16));
+                let p2: core::arch::aarch64::uint32x4_t =
+                    core::arch::aarch64::vmovl_u16(core::arch::aarch64::vget_low_u16(hi16));
+                let p3: core::arch::aarch64::uint32x4_t =
+                    core::arch::aarch64::vmovl_u16(core::arch::aarch64::vget_high_u16(hi16));
+                let a0: core::arch::aarch64::uint32x4_t =
+                    core::arch::aarch64::vaddq_u32(vld1q_u32(acc4[0].as_ptr()), p0);
+                let a1: core::arch::aarch64::uint32x4_t =
+                    core::arch::aarch64::vaddq_u32(vld1q_u32(acc4[1].as_ptr()), p1);
+                let a2: core::arch::aarch64::uint32x4_t =
+                    core::arch::aarch64::vaddq_u32(vld1q_u32(acc4[2].as_ptr()), p2);
+                let a3: core::arch::aarch64::uint32x4_t =
+                    core::arch::aarch64::vaddq_u32(vld1q_u32(acc4[3].as_ptr()), p3);
+                core::arch::aarch64::vst1q_u32(acc4[0].as_mut_ptr(), a0);
+                core::arch::aarch64::vst1q_u32(acc4[1].as_mut_ptr(), a1);
+                core::arch::aarch64::vst1q_u32(acc4[2].as_mut_ptr(), a2);
+                core::arch::aarch64::vst1q_u32(acc4[3].as_mut_ptr(), a3);
+            }
+        }
+    }
+    #[cfg(target_arch = "x86_64")]
+    {
+        // SAFETY: SSE2 is baseline on `x86_64`, `src_blk` items span 16 bytes, and `acc_blk` items span 64 bytes.
+        unsafe {
+            let zero: core::arch::x86_64::__m128i = core::arch::x86_64::_mm_setzero_si128();
+            for (acc4, src4) in acc_blk.iter_mut().zip(src_blk.iter()) {
+                let raw: core::arch::x86_64::__m128i =
+                    core::arch::x86_64::_mm_loadu_si128(src4.as_ptr().cast());
+                let lo16: core::arch::x86_64::__m128i =
+                    core::arch::x86_64::_mm_unpacklo_epi8(raw, zero);
+                let hi16: core::arch::x86_64::__m128i =
+                    core::arch::x86_64::_mm_unpackhi_epi8(raw, zero);
+                let p0: core::arch::x86_64::__m128i =
+                    core::arch::x86_64::_mm_unpacklo_epi16(lo16, zero);
+                let p1: core::arch::x86_64::__m128i =
+                    core::arch::x86_64::_mm_unpackhi_epi16(lo16, zero);
+                let p2: core::arch::x86_64::__m128i =
+                    core::arch::x86_64::_mm_unpacklo_epi16(hi16, zero);
+                let p3: core::arch::x86_64::__m128i =
+                    core::arch::x86_64::_mm_unpackhi_epi16(hi16, zero);
+                let a0: core::arch::x86_64::__m128i = core::arch::x86_64::_mm_add_epi32(
+                    core::arch::x86_64::_mm_loadu_si128(acc4[0].as_ptr().cast()),
+                    p0,
+                );
+                let a1: core::arch::x86_64::__m128i = core::arch::x86_64::_mm_add_epi32(
+                    core::arch::x86_64::_mm_loadu_si128(acc4[1].as_ptr().cast()),
+                    p1,
+                );
+                let a2: core::arch::x86_64::__m128i = core::arch::x86_64::_mm_add_epi32(
+                    core::arch::x86_64::_mm_loadu_si128(acc4[2].as_ptr().cast()),
+                    p2,
+                );
+                let a3: core::arch::x86_64::__m128i = core::arch::x86_64::_mm_add_epi32(
+                    core::arch::x86_64::_mm_loadu_si128(acc4[3].as_ptr().cast()),
+                    p3,
+                );
+                core::arch::x86_64::_mm_storeu_si128(acc4[0].as_mut_ptr().cast(), a0);
+                core::arch::x86_64::_mm_storeu_si128(acc4[1].as_mut_ptr().cast(), a1);
+                core::arch::x86_64::_mm_storeu_si128(acc4[2].as_mut_ptr().cast(), a2);
+                core::arch::x86_64::_mm_storeu_si128(acc4[3].as_mut_ptr().cast(), a3);
+            }
+        }
+    }
+    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+    {
+        // SAFETY: SIMD128 is enabled under this cfg and all chunk slices span exact 16-byte SIMD vectors.
+        unsafe {
+            for (acc4, src4) in acc_blk.iter_mut().zip(src_blk.iter()) {
+                let raw: v128 = v128_load(src4.as_ptr().cast::<v128>());
+                let lo16: v128 = u16x8_extend_low_u8x16(raw);
+                let hi16: v128 = u16x8_extend_high_u8x16(raw);
+                let p0: v128 = core::arch::wasm32::u32x4_extend_low_u16x8(lo16);
+                let p1: v128 = core::arch::wasm32::u32x4_extend_high_u16x8(lo16);
+                let p2: v128 = core::arch::wasm32::u32x4_extend_low_u16x8(hi16);
+                let p3: v128 = core::arch::wasm32::u32x4_extend_high_u16x8(hi16);
+                let a0: v128 =
+                    core::arch::wasm32::i32x4_add(v128_load(acc4[0].as_ptr().cast::<v128>()), p0);
+                let a1: v128 =
+                    core::arch::wasm32::i32x4_add(v128_load(acc4[1].as_ptr().cast::<v128>()), p1);
+                let a2: v128 =
+                    core::arch::wasm32::i32x4_add(v128_load(acc4[2].as_ptr().cast::<v128>()), p2);
+                let a3: v128 =
+                    core::arch::wasm32::i32x4_add(v128_load(acc4[3].as_ptr().cast::<v128>()), p3);
+                v128_store(acc4[0].as_mut_ptr().cast::<v128>(), a0);
+                v128_store(acc4[1].as_mut_ptr().cast::<v128>(), a1);
+                v128_store(acc4[2].as_mut_ptr().cast::<v128>(), a2);
+                v128_store(acc4[3].as_mut_ptr().cast::<v128>(), a3);
+            }
+        }
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    #[cfg(not(target_arch = "x86_64"))]
+    #[cfg(not(all(target_arch = "wasm32", target_feature = "simd128")))]
+    {
+        for (acc4, src4) in acc_blk.iter_mut().zip(src_blk.iter()) {
+            for (acc, px) in acc4.iter_mut().zip(src4.iter()) {
+                acc[0] += px[0] as u32;
+                acc[1] += px[1] as u32;
+                acc[2] += px[2] as u32;
+                acc[3] += px[3] as u32;
+            }
+        }
+    }
+    for (acc, px) in acc_tail.iter_mut().zip(src_tail.iter()) {
+        acc[0] += px[0] as u32;
+        acc[1] += px[1] as u32;
+        acc[2] += px[2] as u32;
+        acc[3] += px[3] as u32;
+    }
+}
+
+/// Vectorized 4-pixel vertical blur sliding-window update (`col_sums[x] += in_row[x] - out_row[x]`) across NEON, SSE2, WASM-SIMD128, and scalar.
+///
+/// # Arguments
+///
+/// - `&mut [[u32; 4]]` - Mutable RGBA column sum accumulators.
+/// - `&[[u8; 4]]` - Exiting horizontal-blur row slice.
+/// - `&[[u8; 4]]` - Entering horizontal-blur row slice.
+#[inline(always)]
+fn blur_vert_slide_row_simd(col_sums: &mut [[u32; 4]], out_row: &[[u8; 4]], in_row: &[[u8; 4]]) {
+    let len: usize = col_sums.len().min(out_row.len()).min(in_row.len());
+    let (acc_blk, acc_tail): (&mut [[[u32; 4]; 4]], &mut [[u32; 4]]) =
+        col_sums[..len].as_chunks_mut::<4>();
+    let (out_blk, out_tail): (&[[[u8; 4]; 4]], &[[u8; 4]]) = out_row[..len].as_chunks::<4>();
+    let (in_blk, in_tail): (&[[[u8; 4]; 4]], &[[u8; 4]]) = in_row[..len].as_chunks::<4>();
+    #[cfg(target_arch = "aarch64")]
+    {
+        // SAFETY: NEON is baseline on `aarch64` and every block spans exact 16-byte / 64-byte SIMD boundaries.
+        unsafe {
+            for ((acc4, out4), in4) in acc_blk.iter_mut().zip(out_blk.iter()).zip(in_blk.iter()) {
+                let o_raw: core::arch::aarch64::uint8x16_t =
+                    core::arch::aarch64::vld1q_u8(out4.as_ptr().cast::<u8>());
+                let i_raw: core::arch::aarch64::uint8x16_t =
+                    core::arch::aarch64::vld1q_u8(in4.as_ptr().cast::<u8>());
+                let o_lo: core::arch::aarch64::uint16x8_t =
+                    core::arch::aarch64::vmovl_u8(core::arch::aarch64::vget_low_u8(o_raw));
+                let o_hi: core::arch::aarch64::uint16x8_t =
+                    core::arch::aarch64::vmovl_u8(core::arch::aarch64::vget_high_u8(o_raw));
+                let i_lo: core::arch::aarch64::uint16x8_t =
+                    core::arch::aarch64::vmovl_u8(core::arch::aarch64::vget_low_u8(i_raw));
+                let i_hi: core::arch::aarch64::uint16x8_t =
+                    core::arch::aarch64::vmovl_u8(core::arch::aarch64::vget_high_u8(i_raw));
+                let a0: core::arch::aarch64::uint32x4_t = core::arch::aarch64::vsubq_u32(
+                    core::arch::aarch64::vaddq_u32(
+                        vld1q_u32(acc4[0].as_ptr()),
+                        core::arch::aarch64::vmovl_u16(core::arch::aarch64::vget_low_u16(i_lo)),
+                    ),
+                    core::arch::aarch64::vmovl_u16(core::arch::aarch64::vget_low_u16(o_lo)),
+                );
+                let a1: core::arch::aarch64::uint32x4_t = core::arch::aarch64::vsubq_u32(
+                    core::arch::aarch64::vaddq_u32(
+                        vld1q_u32(acc4[1].as_ptr()),
+                        core::arch::aarch64::vmovl_u16(core::arch::aarch64::vget_high_u16(i_lo)),
+                    ),
+                    core::arch::aarch64::vmovl_u16(core::arch::aarch64::vget_high_u16(o_lo)),
+                );
+                let a2: core::arch::aarch64::uint32x4_t = core::arch::aarch64::vsubq_u32(
+                    core::arch::aarch64::vaddq_u32(
+                        vld1q_u32(acc4[2].as_ptr()),
+                        core::arch::aarch64::vmovl_u16(core::arch::aarch64::vget_low_u16(i_hi)),
+                    ),
+                    core::arch::aarch64::vmovl_u16(core::arch::aarch64::vget_low_u16(o_hi)),
+                );
+                let a3: core::arch::aarch64::uint32x4_t = core::arch::aarch64::vsubq_u32(
+                    core::arch::aarch64::vaddq_u32(
+                        vld1q_u32(acc4[3].as_ptr()),
+                        core::arch::aarch64::vmovl_u16(core::arch::aarch64::vget_high_u16(i_hi)),
+                    ),
+                    core::arch::aarch64::vmovl_u16(core::arch::aarch64::vget_high_u16(o_hi)),
+                );
+                core::arch::aarch64::vst1q_u32(acc4[0].as_mut_ptr(), a0);
+                core::arch::aarch64::vst1q_u32(acc4[1].as_mut_ptr(), a1);
+                core::arch::aarch64::vst1q_u32(acc4[2].as_mut_ptr(), a2);
+                core::arch::aarch64::vst1q_u32(acc4[3].as_mut_ptr(), a3);
+            }
+        }
+    }
+    #[cfg(target_arch = "x86_64")]
+    {
+        // SAFETY: SSE2 is baseline on `x86_64` and every block spans exact 16-byte / 64-byte SIMD boundaries.
+        unsafe {
+            let zero: core::arch::x86_64::__m128i = core::arch::x86_64::_mm_setzero_si128();
+            for ((acc4, out4), in4) in acc_blk.iter_mut().zip(out_blk.iter()).zip(in_blk.iter()) {
+                let o_raw: core::arch::x86_64::__m128i =
+                    core::arch::x86_64::_mm_loadu_si128(out4.as_ptr().cast());
+                let i_raw: core::arch::x86_64::__m128i =
+                    core::arch::x86_64::_mm_loadu_si128(in4.as_ptr().cast());
+                let o_lo: core::arch::x86_64::__m128i =
+                    core::arch::x86_64::_mm_unpacklo_epi8(o_raw, zero);
+                let o_hi: core::arch::x86_64::__m128i =
+                    core::arch::x86_64::_mm_unpackhi_epi8(o_raw, zero);
+                let i_lo: core::arch::x86_64::__m128i =
+                    core::arch::x86_64::_mm_unpacklo_epi8(i_raw, zero);
+                let i_hi: core::arch::x86_64::__m128i =
+                    core::arch::x86_64::_mm_unpackhi_epi8(i_raw, zero);
+                let a0: core::arch::x86_64::__m128i = core::arch::x86_64::_mm_sub_epi32(
+                    core::arch::x86_64::_mm_add_epi32(
+                        core::arch::x86_64::_mm_loadu_si128(acc4[0].as_ptr().cast()),
+                        core::arch::x86_64::_mm_unpacklo_epi16(i_lo, zero),
+                    ),
+                    core::arch::x86_64::_mm_unpacklo_epi16(o_lo, zero),
+                );
+                let a1: core::arch::x86_64::__m128i = core::arch::x86_64::_mm_sub_epi32(
+                    core::arch::x86_64::_mm_add_epi32(
+                        core::arch::x86_64::_mm_loadu_si128(acc4[1].as_ptr().cast()),
+                        core::arch::x86_64::_mm_unpackhi_epi16(i_lo, zero),
+                    ),
+                    core::arch::x86_64::_mm_unpackhi_epi16(o_lo, zero),
+                );
+                let a2: core::arch::x86_64::__m128i = core::arch::x86_64::_mm_sub_epi32(
+                    core::arch::x86_64::_mm_add_epi32(
+                        core::arch::x86_64::_mm_loadu_si128(acc4[2].as_ptr().cast()),
+                        core::arch::x86_64::_mm_unpacklo_epi16(i_hi, zero),
+                    ),
+                    core::arch::x86_64::_mm_unpacklo_epi16(o_hi, zero),
+                );
+                let a3: core::arch::x86_64::__m128i = core::arch::x86_64::_mm_sub_epi32(
+                    core::arch::x86_64::_mm_add_epi32(
+                        core::arch::x86_64::_mm_loadu_si128(acc4[3].as_ptr().cast()),
+                        core::arch::x86_64::_mm_unpackhi_epi16(i_hi, zero),
+                    ),
+                    core::arch::x86_64::_mm_unpackhi_epi16(o_hi, zero),
+                );
+                core::arch::x86_64::_mm_storeu_si128(acc4[0].as_mut_ptr().cast(), a0);
+                core::arch::x86_64::_mm_storeu_si128(acc4[1].as_mut_ptr().cast(), a1);
+                core::arch::x86_64::_mm_storeu_si128(acc4[2].as_mut_ptr().cast(), a2);
+                core::arch::x86_64::_mm_storeu_si128(acc4[3].as_mut_ptr().cast(), a3);
+            }
+        }
+    }
+    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+    {
+        // SAFETY: SIMD128 is enabled under this cfg and every block spans exact 16-byte / 64-byte SIMD boundaries.
+        unsafe {
+            for ((acc4, out4), in4) in acc_blk.iter_mut().zip(out_blk.iter()).zip(in_blk.iter()) {
+                let o_raw: v128 = v128_load(out4.as_ptr().cast::<v128>());
+                let i_raw: v128 = v128_load(in4.as_ptr().cast::<v128>());
+                let o_lo: v128 = u16x8_extend_low_u8x16(o_raw);
+                let o_hi: v128 = u16x8_extend_high_u8x16(o_raw);
+                let i_lo: v128 = u16x8_extend_low_u8x16(i_raw);
+                let i_hi: v128 = u16x8_extend_high_u8x16(i_raw);
+                let a0: v128 = core::arch::wasm32::i32x4_sub(
+                    core::arch::wasm32::i32x4_add(
+                        v128_load(acc4[0].as_ptr().cast::<v128>()),
+                        core::arch::wasm32::u32x4_extend_low_u16x8(i_lo),
+                    ),
+                    core::arch::wasm32::u32x4_extend_low_u16x8(o_lo),
+                );
+                let a1: v128 = core::arch::wasm32::i32x4_sub(
+                    core::arch::wasm32::i32x4_add(
+                        v128_load(acc4[1].as_ptr().cast::<v128>()),
+                        core::arch::wasm32::u32x4_extend_high_u16x8(i_lo),
+                    ),
+                    core::arch::wasm32::u32x4_extend_high_u16x8(o_lo),
+                );
+                let a2: v128 = core::arch::wasm32::i32x4_sub(
+                    core::arch::wasm32::i32x4_add(
+                        v128_load(acc4[2].as_ptr().cast::<v128>()),
+                        core::arch::wasm32::u32x4_extend_low_u16x8(i_hi),
+                    ),
+                    core::arch::wasm32::u32x4_extend_low_u16x8(o_hi),
+                );
+                let a3: v128 = core::arch::wasm32::i32x4_sub(
+                    core::arch::wasm32::i32x4_add(
+                        v128_load(acc4[3].as_ptr().cast::<v128>()),
+                        core::arch::wasm32::u32x4_extend_high_u16x8(i_hi),
+                    ),
+                    core::arch::wasm32::u32x4_extend_high_u16x8(o_hi),
+                );
+                v128_store(acc4[0].as_mut_ptr().cast::<v128>(), a0);
+                v128_store(acc4[1].as_mut_ptr().cast::<v128>(), a1);
+                v128_store(acc4[2].as_mut_ptr().cast::<v128>(), a2);
+                v128_store(acc4[3].as_mut_ptr().cast::<v128>(), a3);
+            }
+        }
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    #[cfg(not(target_arch = "x86_64"))]
+    #[cfg(not(all(target_arch = "wasm32", target_feature = "simd128")))]
+    {
+        for ((acc4, out4), in4) in acc_blk.iter_mut().zip(out_blk.iter()).zip(in_blk.iter()) {
+            for ((acc, out_px), in_px) in acc4.iter_mut().zip(out4.iter()).zip(in4.iter()) {
+                acc[0] = acc[0] + (in_px[0] as u32) - (out_px[0] as u32);
+                acc[1] = acc[1] + (in_px[1] as u32) - (out_px[1] as u32);
+                acc[2] = acc[2] + (in_px[2] as u32) - (out_px[2] as u32);
+                acc[3] = acc[3] + (in_px[3] as u32) - (out_px[3] as u32);
+            }
+        }
+    }
+    for ((acc, out_px), in_px) in acc_tail.iter_mut().zip(out_tail.iter()).zip(in_tail.iter()) {
+        acc[0] = acc[0] + (in_px[0] as u32) - (out_px[0] as u32);
+        acc[1] = acc[1] + (in_px[1] as u32) - (out_px[1] as u32);
+        acc[2] = acc[2] + (in_px[2] as u32) - (out_px[2] as u32);
+        acc[3] = acc[3] + (in_px[3] as u32) - (out_px[3] as u32);
+    }
+}
+
+/// Vectorized 4-pixel vertical blur row writeout matching integer division `sum / (2*rad + 1)` bit-for-bit across NEON, SSE2, WASM-SIMD128, and scalar.
+///
+/// # Arguments
+///
+/// - `&mut [[u8; 4]]` - Destination RGBA8 scanline pixels.
+/// - `&[[u32; 4]]` - Current RGBA column sum accumulators.
+/// - `u32` - Box-filter half-radius (`1..=BLUR_MAX_BOX_RADIUS`).
+/// - `u64` - Exact Q24 fixed-point reciprocal `blur_inv_window_q24(rad)`.
+#[inline(always)]
+fn blur_write_unrounded_row_simd(
+    dst_px: &mut [[u8; 4]],
+    col_sums: &[[u32; 4]],
+    rad: u32,
+    inv_q24: u64,
+) {
+    let len: usize = dst_px.len().min(col_sums.len());
+    let (dst_blk, dst_tail): (&mut [[[u8; 4]; 4]], &mut [[u8; 4]]) =
+        dst_px[..len].as_chunks_mut::<4>();
+    let (acc_blk, acc_tail): (&[[[u32; 4]; 4]], &[[u32; 4]]) = col_sums[..len].as_chunks::<4>();
+    let win: u32 = rad.saturating_mul(2).saturating_add(1).max(1);
+    let inv_f32: f32 = f32::from_bits((1.0_f32 / (win as f32)).to_bits().saturating_add(1));
+    #[cfg(target_arch = "aarch64")]
+    {
+        // SAFETY: NEON is baseline on `aarch64` and every block spans exact 16-byte / 64-byte SIMD boundaries.
+        unsafe {
+            let v_inv: float32x4_t = vdupq_n_f32(inv_f32);
+            for (dp4, acc4) in dst_blk.iter_mut().zip(acc_blk.iter()) {
+                let q0: core::arch::aarch64::uint32x4_t =
+                    core::arch::aarch64::vcvtq_u32_f32(core::arch::aarch64::vmulq_f32(
+                        core::arch::aarch64::vcvtq_f32_u32(vld1q_u32(acc4[0].as_ptr())),
+                        v_inv,
+                    ));
+                let q1: core::arch::aarch64::uint32x4_t =
+                    core::arch::aarch64::vcvtq_u32_f32(core::arch::aarch64::vmulq_f32(
+                        core::arch::aarch64::vcvtq_f32_u32(vld1q_u32(acc4[1].as_ptr())),
+                        v_inv,
+                    ));
+                let q2: core::arch::aarch64::uint32x4_t =
+                    core::arch::aarch64::vcvtq_u32_f32(core::arch::aarch64::vmulq_f32(
+                        core::arch::aarch64::vcvtq_f32_u32(vld1q_u32(acc4[2].as_ptr())),
+                        v_inv,
+                    ));
+                let q3: core::arch::aarch64::uint32x4_t =
+                    core::arch::aarch64::vcvtq_u32_f32(core::arch::aarch64::vmulq_f32(
+                        core::arch::aarch64::vcvtq_f32_u32(vld1q_u32(acc4[3].as_ptr())),
+                        v_inv,
+                    ));
+                let lo16: core::arch::aarch64::uint16x8_t = core::arch::aarch64::vcombine_u16(
+                    core::arch::aarch64::vmovn_u32(q0),
+                    core::arch::aarch64::vmovn_u32(q1),
+                );
+                let hi16: core::arch::aarch64::uint16x8_t = core::arch::aarch64::vcombine_u16(
+                    core::arch::aarch64::vmovn_u32(q2),
+                    core::arch::aarch64::vmovn_u32(q3),
+                );
+                let out8: core::arch::aarch64::uint8x16_t = core::arch::aarch64::vcombine_u8(
+                    core::arch::aarch64::vmovn_u16(lo16),
+                    core::arch::aarch64::vmovn_u16(hi16),
+                );
+                core::arch::aarch64::vst1q_u8(dp4.as_mut_ptr().cast::<u8>(), out8);
+            }
+        }
+    }
+    #[cfg(target_arch = "x86_64")]
+    {
+        // SAFETY: SSE2 is baseline on `x86_64` and every block spans exact 16-byte / 64-byte SIMD boundaries.
+        unsafe {
+            let v_inv: __m128 = _mm_set1_ps(inv_f32);
+            for (dp4, acc4) in dst_blk.iter_mut().zip(acc_blk.iter()) {
+                let q0: core::arch::x86_64::__m128i =
+                    core::arch::x86_64::_mm_cvttps_epi32(_mm_mul_ps(
+                        core::arch::x86_64::_mm_cvtepi32_ps(core::arch::x86_64::_mm_loadu_si128(
+                            acc4[0].as_ptr().cast(),
+                        )),
+                        v_inv,
+                    ));
+                let q1: core::arch::x86_64::__m128i =
+                    core::arch::x86_64::_mm_cvttps_epi32(_mm_mul_ps(
+                        core::arch::x86_64::_mm_cvtepi32_ps(core::arch::x86_64::_mm_loadu_si128(
+                            acc4[1].as_ptr().cast(),
+                        )),
+                        v_inv,
+                    ));
+                let q2: core::arch::x86_64::__m128i =
+                    core::arch::x86_64::_mm_cvttps_epi32(_mm_mul_ps(
+                        core::arch::x86_64::_mm_cvtepi32_ps(core::arch::x86_64::_mm_loadu_si128(
+                            acc4[2].as_ptr().cast(),
+                        )),
+                        v_inv,
+                    ));
+                let q3: core::arch::x86_64::__m128i =
+                    core::arch::x86_64::_mm_cvttps_epi32(_mm_mul_ps(
+                        core::arch::x86_64::_mm_cvtepi32_ps(core::arch::x86_64::_mm_loadu_si128(
+                            acc4[3].as_ptr().cast(),
+                        )),
+                        v_inv,
+                    ));
+                let lo16: core::arch::x86_64::__m128i = core::arch::x86_64::_mm_packs_epi32(q0, q1);
+                let hi16: core::arch::x86_64::__m128i = core::arch::x86_64::_mm_packs_epi32(q2, q3);
+                core::arch::x86_64::_mm_storeu_si128(
+                    dp4.as_mut_ptr().cast(),
+                    core::arch::x86_64::_mm_packus_epi16(lo16, hi16),
+                );
+            }
+        }
+    }
+    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+    {
+        // SAFETY: SIMD128 is enabled under this cfg and every block spans exact 16-byte / 64-byte SIMD boundaries.
+        unsafe {
+            let v_inv: v128 = f32x4_splat(inv_f32);
+            for (dp4, acc4) in dst_blk.iter_mut().zip(acc_blk.iter()) {
+                let q0: v128 = core::arch::wasm32::u32x4_trunc_sat_f32x4(f32x4_mul(
+                    core::arch::wasm32::f32x4_convert_u32x4(v128_load(
+                        acc4[0].as_ptr().cast::<v128>(),
+                    )),
+                    v_inv,
+                ));
+                let q1: v128 = core::arch::wasm32::u32x4_trunc_sat_f32x4(f32x4_mul(
+                    core::arch::wasm32::f32x4_convert_u32x4(v128_load(
+                        acc4[1].as_ptr().cast::<v128>(),
+                    )),
+                    v_inv,
+                ));
+                let q2: v128 = core::arch::wasm32::u32x4_trunc_sat_f32x4(f32x4_mul(
+                    core::arch::wasm32::f32x4_convert_u32x4(v128_load(
+                        acc4[2].as_ptr().cast::<v128>(),
+                    )),
+                    v_inv,
+                ));
+                let q3: v128 = core::arch::wasm32::u32x4_trunc_sat_f32x4(f32x4_mul(
+                    core::arch::wasm32::f32x4_convert_u32x4(v128_load(
+                        acc4[3].as_ptr().cast::<v128>(),
+                    )),
+                    v_inv,
+                ));
+                let lo16: v128 = core::arch::wasm32::u16x8_narrow_i32x4(q0, q1);
+                let hi16: v128 = core::arch::wasm32::u16x8_narrow_i32x4(q2, q3);
+                v128_store(
+                    dp4.as_mut_ptr().cast::<v128>(),
+                    u8x16_narrow_i16x8(lo16, hi16),
+                );
+            }
+        }
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    #[cfg(not(target_arch = "x86_64"))]
+    #[cfg(not(all(target_arch = "wasm32", target_feature = "simd128")))]
+    {
+        let _: f32 = inv_f32;
+        for (dp4, acc4) in dst_blk.iter_mut().zip(acc_blk.iter()) {
+            for (dp, acc) in dp4.iter_mut().zip(acc4.iter()) {
+                *dp = [
+                    (((acc[0] as u64) * inv_q24) >> 24) as u8,
+                    (((acc[1] as u64) * inv_q24) >> 24) as u8,
+                    (((acc[2] as u64) * inv_q24) >> 24) as u8,
+                    (((acc[3] as u64) * inv_q24) >> 24) as u8,
+                ];
+            }
+        }
+    }
+    for (dp, acc) in dst_tail.iter_mut().zip(acc_tail.iter()) {
+        *dp = [
+            (((acc[0] as u64) * inv_q24) >> 24) as u8,
+            (((acc[1] as u64) * inv_q24) >> 24) as u8,
+            (((acc[2] as u64) * inv_q24) >> 24) as u8,
+            (((acc[3] as u64) * inv_q24) >> 24) as u8,
+        ];
+    }
+}
+
 /// Executes Pass 2 of separable sliding-window `O(W*H)` `BackdropBlur` into disjoint `fb_strip` over destination rows `[y_range.0, y_range.1)`.
 ///
 /// # Arguments
@@ -2147,12 +2682,7 @@ pub(crate) fn blur_vert_strip_slices(
             continue;
         }
         let h_row: &[[u8; 4]] = &horiz[row_off..row_off + out_w];
-        for (acc, px) in col_sums.iter_mut().zip(h_row.iter()) {
-            acc[0] += px[0] as u32;
-            acc[1] += px[1] as u32;
-            acc[2] += px[2] as u32;
-            acc[3] += px[3] as u32;
-        }
+        blur_vert_accum_row_simd(&mut col_sums, h_row);
     }
     let mut shaded: usize = 0;
     for pos_y in clamped_y0..clamped_y1 {
@@ -2161,14 +2691,7 @@ pub(crate) fn blur_vert_strip_slices(
             let dst_px: &mut [[u8; 4]] = dst_slice.as_chunks_mut::<4>().0;
             let row_unrounded: bool = !desc.has_radius || (pos_y >= safe_y0 && pos_y < safe_y1);
             if row_unrounded {
-                for (dp, acc) in dst_px.iter_mut().zip(col_sums.iter()) {
-                    *dp = [
-                        (((acc[0] as u64) * inv_q24) >> 24) as u8,
-                        (((acc[1] as u64) * inv_q24) >> 24) as u8,
-                        (((acc[2] as u64) * inv_q24) >> 24) as u8,
-                        (((acc[3] as u64) * inv_q24) >> 24) as u8,
-                    ];
-                }
+                blur_write_unrounded_row_simd(dst_px, &col_sums, desc.rad, inv_q24);
                 shaded += out_w;
             } else {
                 for (char_item, (dp, acc)) in dst_px.iter_mut().zip(col_sums.iter()).enumerate() {
@@ -2194,14 +2717,7 @@ pub(crate) fn blur_vert_strip_slices(
             if out_off + out_w <= horiz.len() && in_off + out_w <= horiz.len() {
                 let out_row: &[[u8; 4]] = &horiz[out_off..out_off + out_w];
                 let in_row: &[[u8; 4]] = &horiz[in_off..in_off + out_w];
-                for ((acc, out_px), in_px) in
-                    col_sums.iter_mut().zip(out_row.iter()).zip(in_row.iter())
-                {
-                    acc[0] = acc[0] + (in_px[0] as u32) - (out_px[0] as u32);
-                    acc[1] = acc[1] + (in_px[1] as u32) - (out_px[1] as u32);
-                    acc[2] = acc[2] + (in_px[2] as u32) - (out_px[2] as u32);
-                    acc[3] = acc[3] + (in_px[3] as u32) - (out_px[3] as u32);
-                }
+                blur_vert_slide_row_simd(&mut col_sums, out_row, in_row);
             }
         }
     }

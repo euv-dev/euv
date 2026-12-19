@@ -562,7 +562,7 @@ pub struct SoftwareRenderer {
     #[get(pub(crate))]
     #[get_mut(pub(crate))]
     #[set(pub(crate))]
-    pub(crate) line_glyphs_scratch: Vec<(u32, f32, i16, u16, u16)>,
+    pub(crate) line_glyphs_scratch: Vec<(u32, f32, i16, u16, u16, u16)>,
     /// Reusable buffer of pre-computed physical caret rectangles for `DrawCommand::TextCaret`.
     #[get(pub(crate))]
     #[get_mut(pub(crate))]

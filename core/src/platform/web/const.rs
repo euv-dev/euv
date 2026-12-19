@@ -48,6 +48,18 @@ pub(crate) const WEB_GL_OPT_HIGH_PERFORMANCE: &str = "high-performance";
 /// WebGL2 context option key avoiding redundant drawing buffer copies.
 pub(crate) const WEB_GL_OPT_PRESERVE_DRAWING: &str = "preserveDrawingBuffer";
 
+/// Canvas and WebGL2 context option key selecting the calibrated output color space.
+pub(crate) const WEB_OPT_COLOR_SPACE: &str = "colorSpace";
+
+/// Calibrated sRGB color-space identifier shared across Web Canvas2D and WebGL2 surfaces.
+pub(crate) const WEB_COLOR_SPACE_SRGB: &str = "srgb";
+
+/// WebGL2 property configuring the drawing buffer output color space (`drawingBufferColorSpace`).
+pub(crate) const WEB_GL_PROP_DRAWING_BUFFER_COLOR_SPACE: &str = "drawingBufferColorSpace";
+
+/// WebGL2 property configuring texture upload unpack color space (`unpackColorSpace`).
+pub(crate) const WEB_GL_PROP_UNPACK_COLOR_SPACE: &str = "unpackColorSpace";
+
 /// Global browser `ResizeObserver` constructor name.
 pub(crate) const WEB_CTOR_RESIZE_OBSERVER: &str = "ResizeObserver";
 
