@@ -765,24 +765,27 @@ impl EuvMermaid {
             );
             let vp_sig: Signal<Size> = ctx_build.get_viewport_size();
             let handle_vp: SceneHandle = handle.clone();
+            let vp_first_run: Cell<bool> = Cell::new(true);
             let _: Effect = Effect::new(move || {
                 let box_size: Size = vp_sig.get();
-                if !fs_open.get() {
+                let is_open: bool = fs_open.get();
+                if vp_first_run.replace(false) || !is_open {
                     return;
                 }
-                let vw: f32 = box_size.get_width().max(1.0);
-                let vh: f32 = box_size.get_height().max(1.0);
+                let next_w: Length = Length::Number(box_size.get_width().max(1.0));
+                let next_h: Length = Length::Number(box_size.get_height().max(1.0));
                 handle_vp.with_write(
                     |scene_tree: &mut SceneTree| {
                         if let Some(item_count_secondary) = scene_tree.get_node_mut(fs_portal) {
-                            item_count_secondary
-                                .get_mut_style()
-                                .get_mut_layout()
-                                .set_width(Length::Number(vw))
-                                .set_height(Length::Number(vh));
-                            let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                            scene_tree.mark_dirty(fs_portal, dirty_l | DIRTY_PAINT);
-                            Context::notify_frame_needed();
+                            let layout: &mut LayoutStyle =
+                                item_count_secondary.get_mut_style().get_mut_layout();
+                            if layout.get_width() != next_w || layout.get_height() != next_h {
+                                let _: &mut LayoutStyle =
+                                    layout.set_width(next_w).set_height(next_h);
+                                let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                                scene_tree.mark_dirty(fs_portal, dirty_l | DIRTY_PAINT);
+                                Context::notify_frame_needed();
+                            }
                         }
                     },
                     (),

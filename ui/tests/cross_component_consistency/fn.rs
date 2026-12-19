@@ -2624,3 +2624,793 @@ fn mobile_portrait_cards_and_grids_auto_fit_without_viewport_stretch() {
         clear_provided_theme();
     }
 }
+
+fn mount_test_leading_icon(pointer_events: PointerEvents) -> NodeId {
+    let icon_st: Style = style! {
+        Width::Size(Length::Number(16.0))
+        Height::Size(Length::Number(16.0))
+        Flex::Shrink(FlexFactor::None)
+        Interact::PointerEvents(pointer_events)
+    };
+    let paint_icon = move |_: Rect, _: &mut DisplayList| {};
+    view! {
+        canvas {
+            style: icon_st
+            painter: paint_icon
+        }
+    }
+}
+
+fn assert_leading_slot_metrics(
+    tree: &SceneTree,
+    wrapper: NodeId,
+    icon_id: NodeId,
+    expected_pad_x: f32,
+    expected_right_pad: Option<f32>,
+) {
+    let wrap_node: &SceneNode = tree.get_node(wrapper).unwrap();
+    let wrap_b: Rect = wrap_node.get_layout_box().get_bounds();
+    let wrap_content: Rect = wrap_node.get_layout_box().get_content_bounds();
+    let icon_b: Rect = tree
+        .get_node(icon_id)
+        .unwrap()
+        .get_layout_box()
+        .get_bounds();
+    let input_id: NodeId = find_first_kind_input(tree, wrapper).expect("inner input missing");
+    let in_node: &SceneNode = tree.get_node(input_id).unwrap();
+    let in_b: Rect = in_node.get_layout_box().get_bounds();
+    let in_content: Rect = in_node.get_layout_box().get_content_bounds();
+    assert!((icon_b.get_width() - 16.0).abs() <= 0.5);
+    assert!((icon_b.get_height() - 16.0).abs() <= 0.5);
+    assert!(((icon_b.get_x() - wrap_content.get_x()) - expected_pad_x).abs() <= 0.5);
+    assert!(in_b.get_x() >= icon_b.right() - 0.5);
+    assert!(((in_content.get_x() - icon_b.right()) - SPACE_SM).abs() <= 0.5);
+    assert!(in_content.get_width() > 0.0);
+    assert!(icon_b.get_y() >= wrap_b.get_y() - 0.5);
+    assert!(icon_b.bottom() <= wrap_b.bottom() + 0.5);
+    let icon_cy: f32 = icon_b.get_y() + icon_b.get_height() * 0.5;
+    let in_cy: f32 = in_b.get_y() + in_b.get_height() * 0.5;
+    assert!((icon_cy - in_cy).abs() <= 2.5);
+    if let Some(right_pad) = expected_right_pad {
+        assert!(((in_b.right() - in_content.right()) - right_pad).abs() <= 0.5);
+    }
+}
+
+#[test]
+fn euv_input_leading_slot_spacing_combinations_and_zero_overlap_across_widths() {
+    for &(vw, size, pad_x) in &[
+        (220_u32, EuvInputSize::Sm, SPACE_SM),
+        (220_u32, EuvInputSize::Md, SPACE_MD),
+        (640_u32, EuvInputSize::Md, SPACE_MD),
+        (640_u32, EuvInputSize::Lg, SPACE_LG),
+    ] {
+        ReactiveRuntime::reset();
+        let theme: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
+        let mounted_theme: UiThemeState = theme.clone();
+        let tokens: ThemeTokens = theme.current_tokens();
+        let val_only: Signal<String> = Signal::new("query".to_string());
+        let val_tr: Signal<String> = Signal::new("q".repeat(200));
+        let val_pw: Signal<String> = Signal::new("secret-token".to_string());
+        let only_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+        let only_icon_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+        let tr_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+        let tr_icon_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+        let tr_btn_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+        let pw_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+        let pw_icon_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+        let only_cap: Rc<Cell<NodeId>> = Rc::clone(&only_ref);
+        let only_icon_cap: Rc<Cell<NodeId>> = Rc::clone(&only_icon_ref);
+        let tr_cap: Rc<Cell<NodeId>> = Rc::clone(&tr_ref);
+        let tr_icon_cap: Rc<Cell<NodeId>> = Rc::clone(&tr_icon_ref);
+        let tr_btn_cap: Rc<Cell<NodeId>> = Rc::clone(&tr_btn_ref);
+        let pw_cap: Rc<Cell<NodeId>> = Rc::clone(&pw_ref);
+        let pw_icon_cap: Rc<Cell<NodeId>> = Rc::clone(&pw_icon_ref);
+        let mut app: App = headless_app(vw, 260);
+        let _: NodeId = app.mount(move || {
+            provide_theme(mounted_theme);
+            let icon_only: NodeId = mount_test_leading_icon(PointerEvents::None);
+            only_icon_cap.set(icon_only);
+            let lead_only: NodeId = view! {
+                EuvInput {
+                    value: val_only
+                    placeholder: "Search".to_string()
+                    size: size
+                    leading: icon_only
+                    tokens: tokens
+                }
+            };
+            only_cap.set(lead_only);
+            let icon_tr: NodeId = mount_test_leading_icon(PointerEvents::None);
+            tr_icon_cap.set(icon_tr);
+            let go_btn: NodeId = EuvButton::new("Go".to_string(), tokens).small().mount();
+            tr_btn_cap.set(go_btn);
+            let lead_tr: NodeId = EuvInput::new(val_tr, "Search commands".to_string(), tokens)
+                .size(size)
+                .leading(icon_tr)
+                .trailing(go_btn)
+                .mount();
+            tr_cap.set(lead_tr);
+            let icon_pw: NodeId = mount_test_leading_icon(PointerEvents::None);
+            pw_icon_cap.set(icon_pw);
+            let lead_pw: NodeId = EuvInput::new(val_pw, "API token".to_string(), tokens)
+                .size(size)
+                .password(true)
+                .leading(icon_pw)
+                .mount();
+            pw_cap.set(lead_pw);
+            let col_st: Style = style! {
+                Width::Size(Length::Percent(100.0))
+                Flex::Direction(FlexDirection::Column)
+                Space::Gap(Length::Number(SPACE_SM))
+            };
+            view! {
+                column {
+                    style: col_st
+                    { lead_only }
+                    { lead_tr }
+                    { lead_pw }
+                }
+            }
+        });
+        let _: FrameStats = app.step_frame().unwrap();
+        let only_children: Vec<NodeId> = child_nodes(&app, only_ref.get());
+        assert_eq!(only_children.len(), 2);
+        assert!(!node_focusable(&app, only_children[0]));
+        let tr_children: Vec<NodeId> = child_nodes(&app, tr_ref.get());
+        assert_eq!(tr_children.len(), 3);
+        let pw_children: Vec<NodeId> = child_nodes(&app, pw_ref.get());
+        assert_eq!(pw_children.len(), 3);
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                assert_leading_slot_metrics(
+                    tree,
+                    only_ref.get(),
+                    only_icon_ref.get(),
+                    pad_x,
+                    Some(pad_x),
+                );
+                assert_leading_slot_metrics(
+                    tree,
+                    tr_ref.get(),
+                    tr_icon_ref.get(),
+                    pad_x,
+                    Some(SPACE_SM),
+                );
+                assert_trailing_inline_and_disjoint(tree, tr_ref.get(), tr_btn_ref.get(), false);
+                assert_leading_slot_metrics(
+                    tree,
+                    pw_ref.get(),
+                    pw_icon_ref.get(),
+                    pad_x,
+                    Some(SPACE_XS),
+                );
+                let pw_in_id: NodeId = find_first_kind_input(tree, pw_ref.get()).unwrap();
+                let pw_in_content: Rect = tree
+                    .get_node(pw_in_id)
+                    .unwrap()
+                    .get_layout_box()
+                    .get_content_bounds();
+                let pw_wrap_b: Rect = tree
+                    .get_node(pw_ref.get())
+                    .unwrap()
+                    .get_layout_box()
+                    .get_bounds();
+                let toggle_b: Rect = tree
+                    .get_node(pw_children[2])
+                    .unwrap()
+                    .get_layout_box()
+                    .get_bounds();
+                assert!(pw_in_content.right() <= toggle_b.get_x() - SPACE_XS + 0.5);
+                assert!(toggle_b.right() <= pw_wrap_b.right() + 0.5);
+            },
+            (),
+        );
+        clear_provided_theme();
+    }
+}
+
+#[test]
+fn euv_input_leading_slot_click_focus_action_passthrough_theme_and_disabled() {
+    ReactiveRuntime::reset();
+    let theme: UiThemeState = UiThemeState::new(DesignScheme::Cupertino, ThemeMode::Light);
+    let mounted_theme: UiThemeState = theme.clone();
+    let tokens: ThemeTokens = theme.current_tokens();
+    let geo: ThemeGeometry = tokens.get_geometry();
+    let val_a: Signal<String> = Signal::new(String::new());
+    let val_b: Signal<String> = Signal::new(String::new());
+    let prefix_clicks: Rc<Cell<usize>> = Rc::new(Cell::new(0));
+    let clicks_cap: Rc<Cell<usize>> = Rc::clone(&prefix_clicks);
+    let active_root_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let icon_none_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let icon_auto_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let prefix_btn_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let disabled_root_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let disabled_icon_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let active_root_cap: Rc<Cell<NodeId>> = Rc::clone(&active_root_ref);
+    let icon_none_cap: Rc<Cell<NodeId>> = Rc::clone(&icon_none_ref);
+    let icon_auto_cap: Rc<Cell<NodeId>> = Rc::clone(&icon_auto_ref);
+    let prefix_btn_cap: Rc<Cell<NodeId>> = Rc::clone(&prefix_btn_ref);
+    let disabled_root_cap: Rc<Cell<NodeId>> = Rc::clone(&disabled_root_ref);
+    let disabled_icon_cap: Rc<Cell<NodeId>> = Rc::clone(&disabled_icon_ref);
+    let mut app: App = headless_app(420, 240);
+    let _: NodeId = app.mount(move || {
+        provide_theme(mounted_theme);
+        let icon_none: NodeId = mount_test_leading_icon(PointerEvents::None);
+        icon_none_cap.set(icon_none);
+        let icon_auto_st: Style = style! {
+            Width::Size(Length::Number(16.0))
+            Height::Size(Length::Number(16.0))
+            Flex::Shrink(FlexFactor::None)
+        };
+        let icon_auto: NodeId = view! {
+            view {
+                style: icon_auto_st
+            }
+        };
+        icon_auto_cap.set(icon_auto);
+        let prefix_btn: NodeId = EuvButton::new("Cmd".to_string(), tokens)
+            .small()
+            .on_click(move |_: &Event| {
+                clicks_cap.set(clicks_cap.get() + 1);
+            })
+            .mount();
+        prefix_btn_cap.set(prefix_btn);
+        let active_input: NodeId = EuvInput::new(val_a, "Search commands".to_string(), tokens)
+            .leading(icon_none)
+            .leading_actions(vec![icon_auto])
+            .leading_action(prefix_btn)
+            .mount();
+        active_root_cap.set(active_input);
+        let dis_icon: NodeId = mount_test_leading_icon(PointerEvents::None);
+        disabled_icon_cap.set(dis_icon);
+        let dis_input: NodeId = EuvInput::new(val_b, "Disabled search".to_string(), tokens)
+            .disabled(true)
+            .leading(dis_icon)
+            .mount();
+        disabled_root_cap.set(dis_input);
+        let col_st: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Column)
+            Space::Gap(Length::Number(SPACE_SM))
+        };
+        view! {
+            column {
+                style: col_st
+                { active_input }
+                { dis_input }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let expected_rad: f32 = concentric_radius(geo.get_radius_md().max(0.0), CONTROL_INSET);
+    let (active_inner, disabled_inner, prefix_rad, prefix_h, root_h): (
+        NodeId,
+        NodeId,
+        f32,
+        f32,
+        f32,
+    ) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let a_in: NodeId = find_first_kind_input(tree, active_root_ref.get()).unwrap();
+            let d_in: NodeId = find_first_kind_input(tree, disabled_root_ref.get()).unwrap();
+            let p_node: &SceneNode = tree.get_node(prefix_btn_ref.get()).unwrap();
+            let p_rad: f32 = p_node.style_ref().get_paint().get_radius().get_top_left();
+            let p_h: f32 = p_node.get_layout_box().get_bounds().get_height();
+            let r_h: f32 = tree
+                .get_node(active_root_ref.get())
+                .unwrap()
+                .get_layout_box()
+                .get_bounds()
+                .get_height();
+            (a_in, d_in, p_rad, p_h, r_h)
+        },
+        (NodeId::default(), NodeId::default(), -1.0, 0.0, 0.0),
+    );
+    assert!((prefix_rad - expected_rad).abs() <= 0.5);
+    assert!(prefix_h <= root_h - 2.0 * CONTROL_INSET + 0.5);
+    click_node(&mut app, icon_none_ref.get());
+    assert_eq!(focused_node(&app), Some(active_inner));
+    let caret_vis: bool = app
+        .get_scene()
+        .with_read(|tree: &SceneTree| tree.get_caret_visible(), false);
+    assert!(caret_vis);
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            let _: Vec<(EventHandler, Event)> = tree.update_focus(None);
+        },
+        (),
+    );
+    click_node(&mut app, icon_auto_ref.get());
+    assert_eq!(focused_node(&app), Some(active_inner));
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            let _: Vec<(EventHandler, Event)> = tree.update_focus(None);
+        },
+        (),
+    );
+    click_node(&mut app, prefix_btn_ref.get());
+    assert_eq!(prefix_clicks.get(), 1);
+    assert_ne!(focused_node(&app), Some(active_inner));
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            let _: Vec<(EventHandler, Event)> = tree.update_focus(None);
+        },
+        (),
+    );
+    click_node(&mut app, disabled_icon_ref.get());
+    assert_ne!(focused_node(&app), Some(disabled_inner));
+    let _: bool = theme.get_scheme().set(DesignScheme::Fluent);
+    let _: bool = theme.get_mode().set(ThemeMode::Dark);
+    let _: FrameStats = app.step_frame().unwrap();
+    let after_rad: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(prefix_btn_ref.get())
+                .map(|node: &SceneNode| node.style_ref().get_paint().get_radius().get_top_left())
+                .unwrap_or(-1.0)
+        },
+        -1.0,
+    );
+    assert!((after_rad - expected_rad).abs() <= 0.5);
+    clear_provided_theme();
+}
+
+fn find_active_fullscreen_portal(app: &App) -> Option<NodeId> {
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() || !matches!(node.get_kind(), NodeKind::Portal) {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                let layout: LayoutStyle = node.style_ref().get_layout();
+                if layout.get_display() != Display::None
+                    && layout.get_z_index() == Z_INDEX_FULLSCREEN
+                {
+                    return Some(nid);
+                }
+            }
+            None
+        },
+        None,
+    )
+}
+
+fn find_scroll_views_in_subtree(tree: &SceneTree, root: NodeId) -> Vec<NodeId> {
+    let mut out: Vec<NodeId> = Vec::new();
+    let mut stack: Vec<NodeId> = vec![root];
+    while let Some(nid) = stack.pop() {
+        let Some(node) = tree.get_node(nid) else {
+            continue;
+        };
+        if matches!(node.get_kind(), NodeKind::ScrollView) {
+            out.push(nid);
+        }
+        for child in tree.children_vec(nid).into_iter().rev() {
+            stack.push(child);
+        }
+    }
+    out
+}
+
+fn scroll_metrics(app: &App, node_id: NodeId) -> (f32, f32, f32, f32) {
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let lb: LayoutBox = tree
+                .get_node(node_id)
+                .expect("scroll node missing")
+                .get_layout_box();
+            let off: Point = lb.get_scroll_offset();
+            let max_x: f32 =
+                (lb.get_content_size().get_width() - lb.get_content_bounds().get_width()).max(0.0);
+            let max_y: f32 = (lb.get_content_size().get_height()
+                - lb.get_content_bounds().get_height())
+            .max(0.0);
+            (off.get_x(), off.get_y(), max_x, max_y)
+        },
+        (0.0, 0.0, 0.0, 0.0),
+    )
+}
+
+fn drive_scroll_to_axis_end(
+    app: &mut App,
+    viewport_scroll_node: NodeId,
+    scroll_node: NodeId,
+    delta: Point,
+    horizontal: bool,
+) -> (f32, f32) {
+    let vp_w: f32 = app.get_window_state().get_logical_width().max(2.0);
+    let vp_h: f32 = app.get_window_state().get_logical_height().max(2.0);
+    let bounds: Rect = node_bounds(app, viewport_scroll_node);
+    let hover_x: f32 = (bounds.get_x() + bounds.get_width() * 0.65).clamp(1.0, vp_w - 1.0);
+    let hover_y: f32 = (bounds.get_y() + bounds.get_height() * 0.5).clamp(1.0, vp_h - 1.0);
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(hover_x, hover_y),
+    ));
+    for _ in 0..160_usize {
+        app.dispatch_window_event(WindowEvent::Scroll(wid, delta));
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        let (sx, sy, max_x, max_y): (f32, f32, f32, f32) = scroll_metrics(app, scroll_node);
+        if horizontal {
+            if sx >= max_x - 1.5 {
+                let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+                return (sx, max_x);
+            }
+        } else if sy >= max_y - 1.5 {
+            let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+            return (sy, max_y);
+        }
+    }
+    let (sx, sy, max_x, max_y): (f32, f32, f32, f32) = scroll_metrics(app, scroll_node);
+    if horizontal { (sx, max_x) } else { (sy, max_y) }
+}
+
+#[test]
+fn euv_code_block_tokenizer_utf8_long_line_fast_path_and_fixed_fill_height() {
+    ReactiveRuntime::reset();
+    reset_fullscreen_state();
+    clear_provided_theme();
+    let theme: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
+    let mounted_theme: UiThemeState = theme.clone();
+    let tokens: ThemeTokens = theme.current_tokens();
+    let mut lines: Vec<String> = vec![
+        "let ok: &str = \"hello\\nworld\";".to_string(),
+        "let bad_utf8 = \"unterminated\\中".to_string(),
+        "let bad_esc = \"trailing\\\"".to_string(),
+        format!("let minified: &str = \"{}\";", "a".repeat(2_400)),
+    ];
+    for idx in 0..24_usize {
+        lines.push(format!("let line_{idx:02}: usize = {idx};"));
+    }
+    let source: String = lines.join("\n");
+    let container_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let block_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let container_cap: Rc<Cell<NodeId>> = Rc::clone(&container_ref);
+    let block_cap: Rc<Cell<NodeId>> = Rc::clone(&block_ref);
+    let mut app: App = headless_app(480, 320);
+    let _: NodeId = app.mount(move || {
+        provide_theme(mounted_theme);
+        let code_node: NodeId = EuvCodeBlock::new(source, tokens)
+            .language(EuvCodeLanguage::Rust)
+            .size_mode(EuvCodeBlockSizeMode::Fixed)
+            .fill_height(true)
+            .mount();
+        block_cap.set(code_node);
+        let host_st: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Number(240.0))
+            Flex::Direction(FlexDirection::Column)
+        };
+        let host: NodeId = view! {
+            column {
+                style: host_st
+                { code_node }
+            }
+        };
+        container_cap.set(host);
+        host
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let (
+        scroll_basis,
+        scroll_h_len,
+        scroll_bottom,
+        host_bottom,
+        h_pad_bottom,
+        gutter_pad_bottom,
+        long_line_spans,
+        v_scroll_id,
+    ): (Length, Length, f32, f32, f32, f32, usize, NodeId) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let scrolls: Vec<NodeId> = find_scroll_views_in_subtree(tree, block_ref.get());
+            assert!(scrolls.len() >= 2);
+            let v_scroll: NodeId = scrolls[0];
+            let h_scroll: NodeId = scrolls[1];
+            let v_lay: LayoutStyle = tree.get_node(v_scroll).unwrap().style_ref().get_layout();
+            let v_bounds: Rect = tree.node_screen_bounds(v_scroll).unwrap();
+            let h_bounds: Rect = tree.node_screen_bounds(container_ref.get()).unwrap();
+            let h_pad_b: f32 = tree
+                .get_node(h_scroll)
+                .unwrap()
+                .style_ref()
+                .get_layout()
+                .get_padding()
+                .get_bottom();
+            let body_row: NodeId = tree.children_vec(v_scroll)[0];
+            let body_children: Vec<NodeId> = tree.children_vec(body_row);
+            let g_pad_b: f32 = tree
+                .get_node(body_children[0])
+                .unwrap()
+                .style_ref()
+                .get_layout()
+                .get_padding()
+                .get_bottom();
+            let code_col: NodeId = tree.children_vec(h_scroll)[0];
+            let code_rows: Vec<NodeId> = tree.children_vec(code_col);
+            let long_spans: usize = tree.children_vec(code_rows[3]).len();
+            (
+                v_lay.get_flex_basis(),
+                v_lay.get_height(),
+                v_bounds.bottom(),
+                h_bounds.bottom(),
+                h_pad_b,
+                g_pad_b,
+                long_spans,
+                v_scroll,
+            )
+        },
+        (
+            Length::Auto,
+            Length::Auto,
+            0.0,
+            0.0,
+            -1.0,
+            -2.0,
+            999,
+            NodeId::default(),
+        ),
+    );
+    assert_eq!(scroll_basis, Length::Number(0.0));
+    assert_eq!(scroll_h_len, Length::Auto);
+    assert!(scroll_bottom <= host_bottom + 0.5);
+    assert!((h_pad_bottom - gutter_pad_bottom).abs() <= 0.01);
+    assert_eq!(long_line_spans, 1);
+    let (_, _, _, max_y): (f32, f32, f32, f32) = scroll_metrics(&app, v_scroll_id);
+    assert!(max_y > 100.0);
+    reset_fullscreen_state();
+    clear_provided_theme();
+}
+
+#[test]
+fn euv_code_block_fullscreen_300_lines_scrolls_to_bottom_horizontally_and_updates_safe_area() {
+    ReactiveRuntime::reset();
+    EuvOverlayStack::dismiss_all();
+    reset_fullscreen_state();
+    clear_provided_theme();
+    let theme: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Dark);
+    let mounted_theme: UiThemeState = theme.clone();
+    let tokens: ThemeTokens = theme.current_tokens();
+    let wide_seg: String = "segment_payload_0123456789_".repeat(6);
+    let mut lines: Vec<String> = Vec::with_capacity(300);
+    for idx in 0..300_usize {
+        lines.push(format!("let row_{idx:03}: &str = \"{wide_seg}{idx:03}\";"));
+    }
+    let source: String = lines.join("\n");
+    let mut app: App = headless_app(640, 420);
+    let _: NodeId = app.mount(move || {
+        provide_theme(mounted_theme);
+        let code_node: NodeId = EuvCodeBlock::new(source, tokens)
+            .language(EuvCodeLanguage::Rust)
+            .mount();
+        let page_st: Style = style! {
+            Flex::Direction(FlexDirection::Column)
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
+            Space::Padding(Edges::all(SPACE_SM))
+        };
+        view! {
+            scroll {
+                style: page_st
+                { code_node }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let fs_btn: NodeId = find_a11y_node(&app, A11yRole::Button, "Fullscreen").unwrap();
+    click_node(&mut app, fs_btn);
+    let _: FrameStats = app.step_frame().unwrap();
+    let portal: NodeId = find_active_fullscreen_portal(&app).unwrap();
+    let scrolls: Vec<NodeId> = app.get_scene().with_read(
+        |tree: &SceneTree| find_scroll_views_in_subtree(tree, portal),
+        Vec::new(),
+    );
+    assert!(scrolls.len() >= 2);
+    let body_scroll: NodeId = scrolls[0];
+    let code_h_scroll: NodeId = scrolls[1];
+    let (_, _, _, init_max_y): (f32, f32, f32, f32) = scroll_metrics(&app, body_scroll);
+    let (_, _, init_max_x, _): (f32, f32, f32, f32) = scroll_metrics(&app, code_h_scroll);
+    assert!(init_max_y > 1_000.0);
+    assert!(init_max_x > 100.0);
+    let (end_y, max_y): (f32, f32) = drive_scroll_to_axis_end(
+        &mut app,
+        body_scroll,
+        body_scroll,
+        Point::new(0.0, 600.0),
+        false,
+    );
+    assert!(end_y >= max_y - 1.5);
+    let (end_x, max_x): (f32, f32) = drive_scroll_to_axis_end(
+        &mut app,
+        body_scroll,
+        code_h_scroll,
+        Point::new(300.0, 0.0),
+        true,
+    );
+    assert!(end_x >= max_x - 1.5);
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::Resized(wid, 720, 480, 1.0));
+    app.dispatch_window_event(WindowEvent::SafeAreaChanged(
+        wid,
+        SafeAreaInsets::new(24.0, 12.0, 20.0, 12.0),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    app.dispatch_window_event(WindowEvent::Resized(wid, 720, 480, 1.0));
+    let _: FrameStats = app.step_frame().unwrap();
+    let (portal_w, portal_h, body_pad_bottom): (Length, Length, f32) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let p_lay: LayoutStyle = tree.get_node(portal).unwrap().style_ref().get_layout();
+            let b_pad: Edges = tree
+                .get_node(body_scroll)
+                .unwrap()
+                .style_ref()
+                .get_layout()
+                .get_padding();
+            (p_lay.get_width(), p_lay.get_height(), b_pad.get_bottom())
+        },
+        (Length::Auto, Length::Auto, 0.0),
+    );
+    assert_eq!(portal_w, Length::Number(720.0));
+    assert_eq!(portal_h, Length::Number(480.0));
+    assert!(body_pad_bottom >= SPACE_MD + 20.0 - 0.5);
+    EuvOverlayStack::dismiss_all();
+    reset_fullscreen_state();
+    clear_provided_theme();
+}
+
+#[test]
+fn euv_table_markdown_table_and_mermaid_fullscreen_scroll_and_resize() {
+    let headers: Vec<String> = (0..6_usize)
+        .map(|ci: usize| format!("Column_{ci}_Header_Wide"))
+        .collect();
+    let rows: Vec<Vec<String>> = (0..300_usize)
+        .map(|ri: usize| {
+            (0..6_usize)
+                .map(|ci: usize| format!("cell_value_{ri:03}_{ci}_extended_width_token"))
+                .collect()
+        })
+        .collect();
+    for use_markdown in [false, true] {
+        ReactiveRuntime::reset();
+        EuvOverlayStack::dismiss_all();
+        reset_fullscreen_state();
+        clear_provided_theme();
+        let theme: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
+        let mounted_theme: UiThemeState = theme.clone();
+        let tokens: ThemeTokens = theme.current_tokens();
+        let hdr_c: Vec<String> = headers.clone();
+        let rows_c: Vec<Vec<String>> = rows.clone();
+        let mut app: App = headless_app(640, 420);
+        let _: NodeId = app.mount(move || {
+            provide_theme(mounted_theme);
+            let table_node: NodeId = if use_markdown {
+                EuvMarkdownTable::new(hdr_c, vec![EuvMarkdownAlign::Left; 6], rows_c, tokens)
+                    .mount()
+            } else {
+                EuvTable::new(hdr_c, rows_c, tokens).mount()
+            };
+            let page_st: Style = style! {
+                Flex::Direction(FlexDirection::Column)
+                Width::Size(Length::Percent(100.0))
+                Height::Size(Length::Percent(100.0))
+                Space::Padding(Edges::all(SPACE_SM))
+            };
+            view! {
+                scroll {
+                    style: page_st
+                    { table_node }
+                }
+            }
+        });
+        let _: FrameStats = app.step_frame().unwrap();
+        let fs_btn: NodeId = find_a11y_node(&app, A11yRole::Button, "Fullscreen").unwrap();
+        click_node(&mut app, fs_btn);
+        let _: FrameStats = app.step_frame().unwrap();
+        let portal: NodeId = find_active_fullscreen_portal(&app).unwrap();
+        let scrolls: Vec<NodeId> = app.get_scene().with_read(
+            |tree: &SceneTree| find_scroll_views_in_subtree(tree, portal),
+            Vec::new(),
+        );
+        assert!(!scrolls.is_empty());
+        let body_scroll: NodeId = scrolls[0];
+        let scroll_basis: Length = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                tree.get_node(body_scroll)
+                    .unwrap()
+                    .style_ref()
+                    .get_layout()
+                    .get_flex_basis()
+            },
+            Length::Auto,
+        );
+        assert_eq!(scroll_basis, Length::Number(0.0));
+        let (_, _, init_max_x, init_max_y): (f32, f32, f32, f32) =
+            scroll_metrics(&app, body_scroll);
+        assert!(init_max_y > 1_000.0);
+        assert!(init_max_x > 100.0);
+        let (end_y, max_y): (f32, f32) = drive_scroll_to_axis_end(
+            &mut app,
+            body_scroll,
+            body_scroll,
+            Point::new(0.0, 600.0),
+            false,
+        );
+        assert!(end_y >= max_y - 1.5);
+        let (end_x, max_x): (f32, f32) = drive_scroll_to_axis_end(
+            &mut app,
+            body_scroll,
+            body_scroll,
+            Point::new(300.0, 0.0),
+            true,
+        );
+        assert!(end_x >= max_x - 1.5);
+        let wid: WindowId = app.get_window_state().get_id();
+        app.dispatch_window_event(WindowEvent::SafeAreaChanged(
+            wid,
+            SafeAreaInsets::new(24.0, 12.0, 20.0, 12.0),
+        ));
+        let _: FrameStats = app.step_frame().unwrap();
+        let body_pad_b: f32 = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                tree.get_node(body_scroll)
+                    .unwrap()
+                    .style_ref()
+                    .get_layout()
+                    .get_padding()
+                    .get_bottom()
+            },
+            0.0,
+        );
+        assert!(body_pad_b >= SPACE_MD + 20.0 - 0.5);
+        EuvOverlayStack::dismiss_all();
+        reset_fullscreen_state();
+        clear_provided_theme();
+    }
+    ReactiveRuntime::reset();
+    EuvOverlayStack::dismiss_all();
+    reset_fullscreen_state();
+    clear_provided_theme();
+    let theme: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
+    let mounted_theme: UiThemeState = theme.clone();
+    let tokens: ThemeTokens = theme.current_tokens();
+    let mut app: App = headless_app(640, 420);
+    let _: NodeId = app.mount(move || {
+        provide_theme(mounted_theme);
+        let mermaid_node: NodeId =
+            EuvMermaid::new("graph TD\n  A[Start] --> B[End]\n".to_string(), tokens).mount();
+        let page_st: Style = style! {
+            Flex::Direction(FlexDirection::Column)
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Percent(100.0))
+            Space::Padding(Edges::all(SPACE_SM))
+        };
+        view! {
+            scroll {
+                style: page_st
+                { mermaid_node }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let fs_btn: NodeId = find_a11y_node(&app, A11yRole::Button, "Fullscreen").unwrap();
+    click_node(&mut app, fs_btn);
+    let _: FrameStats = app.step_frame().unwrap();
+    let portal: NodeId = find_active_fullscreen_portal(&app).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::Resized(wid, 740, 460, 1.0));
+    let _: FrameStats = app.step_frame().unwrap();
+    app.dispatch_window_event(WindowEvent::Resized(wid, 740, 460, 1.0));
+    let _: FrameStats = app.step_frame().unwrap();
+    let (portal_w, portal_h): (Length, Length) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let p_lay: LayoutStyle = tree.get_node(portal).unwrap().style_ref().get_layout();
+            (p_lay.get_width(), p_lay.get_height())
+        },
+        (Length::Auto, Length::Auto),
+    );
+    assert_eq!(portal_w, Length::Number(740.0));
+    assert_eq!(portal_h, Length::Number(460.0));
+    EuvOverlayStack::dismiss_all();
+    reset_fullscreen_state();
+    clear_provided_theme();
+}

@@ -307,6 +307,19 @@ impl DeterministicTextMeasurer {
             width = ratio_sum * scale + (byte_len as f32) * letter_spacing;
             return (width, byte_len);
         }
+        if text_has_bidi_or_complex(raw_line) {
+            let (_, _, runs): (bool, Vec<u8>, Vec<BidiVisualRun>) =
+                compute_bidi_levels(raw_line, None);
+            let mut total_w: f32 = 0.0;
+            let mut total_clusters: usize = 0;
+            for run in runs.iter() {
+                let run_slice: &str = &raw_line[run.get_byte_start()..run.get_byte_end()];
+                let shaped: ShapedGlyphRun = shape_native_line(run_slice, style, run.get_is_rtl());
+                total_w += shaped.get_total_width();
+                total_clusters = total_clusters.saturating_add(shaped.get_cluster_count());
+            }
+            return (total_w, total_clusters);
+        }
         let mut char_count: usize = 0;
         let mut byte_idx: usize = 0;
         let bytes: &[u8] = raw_line.as_bytes();

@@ -483,6 +483,7 @@ pub(crate) fn capture_scroll_anchors(tree: &SceneTree, out: &mut Vec<ScrollAncho
             || !tree.is_node_visible(candidate)
             || node.layout_ref().get_overflow() != Overflow::Scroll
             || node.virtual_scroll_metrics().is_some()
+            || (node.get_dirty().get_bits() & DIRTY_SCROLL) != 0
             || (node.get_dirty().get_bits() & subtree_mask) == 0
         {
             continue;

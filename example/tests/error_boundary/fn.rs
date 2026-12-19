@@ -457,7 +457,7 @@ fn showcase_updater_phases_actions_topbar_click_and_fallback_route() {
     let _: &mut ReleaseUpdateSnapshot = utd_snap
         .set_phase(ReleaseUpdatePhase::UpToDate)
         .set_latest_version("0.73.25".to_string())
-        .set_wasm_version(3);
+        .set_wasm_version(73_025);
     let _: bool = state.get_release_update_snapshot().set(utd_snap);
     let _: FrameStats = app.step_frame().unwrap();
     let utd_texts: Vec<String> = app.get_scene().with_read(example_collect_texts, Vec::new());
@@ -466,7 +466,8 @@ fn showcase_updater_phases_actions_topbar_click_and_fallback_route() {
             .iter()
             .any(|t: &String| t == SETTINGS_UPD_PHASE_UP_TO_DATE)
     );
-    assert!(utd_texts.iter().any(|t: &String| t == "v3"));
+    assert!(utd_texts.iter().any(|t: &String| t == "v0.73.25"));
+    assert!(!utd_texts.iter().any(|t: &String| t == "v73025"));
     let wasm_asset: ReleaseAsset = ReleaseAsset::new(
         "euv-0.74.0-dynamic.wasm".to_string(),
         "https://example.invalid/dynamic.wasm".to_string(),
@@ -874,7 +875,7 @@ fn showcase_updater_hides_downloads_when_up_to_date_and_reuses_ready_installer()
         .set_phase(ReleaseUpdatePhase::Failed)
         .set_current_version("0.73.28".to_string())
         .set_error("dns failed".to_string())
-        .set_selection(sel);
+        .set_selection(sel.clone());
     let _: bool = state.get_release_update_snapshot().set(failed_check);
     let _: FrameStats = app.step_frame().unwrap();
     let fail_chk_texts: Vec<String> = app.get_scene().with_read(example_collect_texts, Vec::new());
@@ -885,4 +886,43 @@ fn showcase_updater_hides_downloads_when_up_to_date_and_reuses_ready_installer()
             .any(|t: &String| t == SETTINGS_UPD_BTN_WASM)
     );
     assert!(!fail_chk_texts.iter().any(|t: &String| t == &inst_label));
+    let mut applied_wasm: ReleaseUpdateSnapshot = ReleaseUpdateSnapshot::default();
+    let _: &mut ReleaseUpdateSnapshot = applied_wasm
+        .set_phase(ReleaseUpdatePhase::AppliedWasm)
+        .set_current_version("0.73.28".to_string())
+        .set_latest_version("0.74.0".to_string())
+        .set_wasm_version(73_029)
+        .set_selection(sel);
+    assert!(applied_wasm.has_update());
+    let _: bool = state.get_release_update_snapshot().set(applied_wasm);
+    let _: FrameStats = app.step_frame().unwrap();
+    let applied_texts: Vec<String> = app.get_scene().with_read(example_collect_texts, Vec::new());
+    assert!(applied_texts.iter().any(|t: &String| t == "v0.73.29"));
+    assert!(!applied_texts.iter().any(|t: &String| t == "v73029"));
+    assert!(
+        applied_texts
+            .iter()
+            .any(|t: &String| t == SETTINGS_UPD_BTN_RESTORE)
+    );
+    assert!(
+        !applied_texts
+            .iter()
+            .any(|t: &String| t == SETTINGS_UPD_BTN_WASM)
+    );
+    assert!(!applied_texts.iter().any(|t: &String| t == &inst_label));
+    let mut avail_no_asset: ReleaseUpdateSnapshot = ReleaseUpdateSnapshot::default();
+    let _: &mut ReleaseUpdateSnapshot = avail_no_asset
+        .set_phase(ReleaseUpdatePhase::Available)
+        .set_current_version("0.73.28".to_string())
+        .set_latest_version("0.74.0".to_string());
+    assert!(!avail_no_asset.has_update());
+    let _: bool = state.get_release_update_snapshot().set(avail_no_asset);
+    let _: FrameStats = app.step_frame().unwrap();
+    let no_asset_texts: Vec<String> = app.get_scene().with_read(example_collect_texts, Vec::new());
+    assert!(
+        !no_asset_texts
+            .iter()
+            .any(|t: &String| t == SETTINGS_UPD_BTN_WASM)
+    );
+    assert!(!no_asset_texts.iter().any(|t: &String| t == &inst_label));
 }

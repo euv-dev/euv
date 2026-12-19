@@ -486,6 +486,7 @@ jobs:
         run: |
           set -euo pipefail
           VERSION="${{ needs.setup.outputs.version }}"
+          export EUV_BUILD_VERSION="${VERSION}"
           APK_PATH="dist/release-assets/EuvShowcase-${VERSION}-android-${{ matrix.asset_suffix }}.apk"
           cargo build --profile cli-fast -p euv-cli
           ./target/cli-fast/euv build \
@@ -588,6 +589,7 @@ jobs:
         run: |
           set -euo pipefail
           VERSION="${{ needs.setup.outputs.version }}"
+          export EUV_BUILD_VERSION="${VERSION}"
           ASSET_NAME="euv-${VERSION}-${{ matrix.platform }}-${{ matrix.arch }}.${{ matrix.archive_ext }}"
           INSTALLER_NAME="${{ matrix.installer_file_prefix }}-${VERSION}-${{ matrix.platform }}-${{ matrix.installer_arch }}${{ matrix.installer_suffix }}"
           STAGE_DIR="dist/client-${{ matrix.platform }}-${{ matrix.arch }}"
@@ -664,6 +666,7 @@ jobs:
         run: |
           set -euo pipefail
           VERSION="${{ needs.setup.outputs.version }}"
+          export EUV_BUILD_VERSION="${VERSION}"
           cargo build --profile cli-fast -p euv-cli
           ./target/cli-fast/euv build \
             --target web \
@@ -727,6 +730,7 @@ jobs:
         run: |
           set -euo pipefail
           VERSION="${{ needs.setup.outputs.version }}"
+          export EUV_BUILD_VERSION="${VERSION}"
           TARGET="aarch64-apple-darwin"
           ASSET_NAME="euv-${VERSION}-macos-arm64.tar.gz"
           INSTALLER_NAME="EuvShowcase-${VERSION}-macos-arm64.dmg"
@@ -765,6 +769,7 @@ jobs:
         run: |
           set -euo pipefail
           VERSION="${{ needs.setup.outputs.version }}"
+          export EUV_BUILD_VERSION="${VERSION}"
           TARGET="x86_64-apple-darwin"
           ASSET_NAME="euv-${VERSION}-macos-x86_64.tar.gz"
           INSTALLER_NAME="EuvShowcase-${VERSION}-macos-x86_64.dmg"
@@ -837,6 +842,7 @@ jobs:
         run: |
           set -euo pipefail
           VERSION="${{ needs.setup.outputs.version }}"
+          export EUV_BUILD_VERSION="${VERSION}"
           ARCHIVE_PATH="dist/release-assets-ios-sim/EuvShowcase-${VERSION}-ios-sim.tar.gz"
           mkdir -p dist/release-assets-ios-sim
           cargo build --profile cli-fast -p euv-cli
@@ -860,6 +866,7 @@ jobs:
         run: |
           set -euo pipefail
           VERSION="${{ needs.setup.outputs.version }}"
+          export EUV_BUILD_VERSION="${VERSION}"
           TARGET="aarch64-apple-ios"
           STAGE_DIR="dist/ios-arm64"
           OUT_ASSETS="dist/release-assets-ios-arm64"
@@ -882,6 +889,7 @@ jobs:
         run: |
           set -euo pipefail
           VERSION="${{ needs.setup.outputs.version }}"
+          export EUV_BUILD_VERSION="${VERSION}"
           TARGET="x86_64-apple-ios"
           STAGE_DIR="dist/ios-sim-x86_64"
           OUT_ASSETS="dist/release-assets-ios-sim-x86_64"

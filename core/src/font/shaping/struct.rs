@@ -223,3 +223,26 @@ pub struct TextShapingCache {
     #[set(skip)]
     pub(crate) evictions: u64,
 }
+
+/// Visual directional run emitted in UAX #9 L2 left-to-right display order.
+#[derive(Clone, Copy, Debug, Default, Eq, Getter, New, PartialEq)]
+pub struct BidiVisualRun {
+    /// Inclusive UTF-8 byte offset where this run starts inside the source line.
+    #[get(type(copy))]
+    pub(crate) byte_start: usize,
+    /// Exclusive UTF-8 byte offset where this run ends inside the source line.
+    #[get(type(copy))]
+    pub(crate) byte_end: usize,
+    /// Inclusive Unicode scalar index where this run starts inside the source line.
+    #[get(type(copy))]
+    pub(crate) char_start: usize,
+    /// Exclusive Unicode scalar index where this run ends inside the source line.
+    #[get(type(copy))]
+    pub(crate) char_end: usize,
+    /// Resolved UAX #9 embedding level for every character in this run.
+    #[get(type(copy))]
+    pub(crate) level: u8,
+    /// Whether this run renders right-to-left (`(level & 1) == 1`).
+    #[get(type(copy))]
+    pub(crate) is_rtl: bool,
+}

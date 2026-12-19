@@ -152,6 +152,17 @@ unsafe extern "C" {
     ///
     /// - `isize` - Bytes written or `-1` on error.
     fn write(fd: i32, buf: *const c_void, count: usize) -> isize;
+    /// Sets a single POSIX locale category (`LC_CTYPE`) while keeping `LC_NUMERIC` unchanged.
+    ///
+    /// # Arguments
+    ///
+    /// - `i32` - POSIX locale category constant (`LINUX_LC_CTYPE`).
+    /// - `*const c_char` - Null-terminated locale string (`""` queries environment).
+    ///
+    /// # Returns
+    ///
+    /// - `*const c_char` - Active locale name or null on failure.
+    fn setlocale(category: i32, locale: *const c_char) -> *const c_char;
 }
 
 /// Loads a symbol pointer from a `dlopen` handle.
@@ -232,6 +243,18 @@ pub(crate) fn linux_x11_syms() -> &'static LinuxX11Syms {
                 define_cursor: linux_dlsym(x11, SYM_X_DEFINE_CURSOR) as usize,
                 undefine_cursor: linux_dlsym(x11, SYM_X_UNDEFINE_CURSOR) as usize,
                 free_cursor: linux_dlsym(x11, SYM_X_FREE_CURSOR) as usize,
+                set_locale_modifiers: linux_dlsym(x11, SYM_X_SET_LOCALE_MODIFIERS) as usize,
+                open_im: linux_dlsym(x11, SYM_X_OPEN_IM) as usize,
+                close_im: linux_dlsym(x11, SYM_X_CLOSE_IM) as usize,
+                create_ic: linux_dlsym(x11, SYM_X_CREATE_IC) as usize,
+                destroy_ic: linux_dlsym(x11, SYM_X_DESTROY_IC) as usize,
+                set_ic_focus: linux_dlsym(x11, SYM_X_SET_IC_FOCUS) as usize,
+                unset_ic_focus: linux_dlsym(x11, SYM_X_UNSET_IC_FOCUS) as usize,
+                set_ic_values: linux_dlsym(x11, SYM_X_SET_IC_VALUES) as usize,
+                va_create_nested_list: linux_dlsym(x11, SYM_X_VA_CREATE_NESTED_LIST) as usize,
+                filter_event: linux_dlsym(x11, SYM_X_FILTER_EVENT) as usize,
+                utf8_lookup_string: linux_dlsym(x11, SYM_X_UTF8_LOOKUP_STRING) as usize,
+                utf8_reset_ic: linux_dlsym(x11, SYM_X_UTF8_RESET_IC) as usize,
             };
             if syms.set_error_handler != 0 {
                 let set_handler: unsafe extern "C" fn(
@@ -337,6 +360,8 @@ pub(crate) fn linux_wayland_syms() -> &'static LinuxWaylandSyms {
                 shm_pool_interface: linux_dlsym(wl, SYM_WL_SHM_POOL_INTERFACE) as usize,
                 buffer_interface: linux_dlsym(wl, SYM_WL_BUFFER_INTERFACE) as usize,
                 callback_interface: linux_dlsym(wl, SYM_WL_CALLBACK_INTERFACE) as usize,
+                seat_interface: linux_dlsym(wl, SYM_WL_SEAT_INTERFACE) as usize,
+                keyboard_interface: linux_dlsym(wl, SYM_WL_KEYBOARD_INTERFACE) as usize,
                 vulkan_wsi_available,
                 xlib_vulkan_wsi_available,
             }
@@ -4607,7 +4632,7 @@ pub(crate) fn linux_free_shm_file(fd: i32, ptr: usize, len: usize) {
     }
 }
 
-/// Wayland `wl_registry.global` callback binding `wl_compositor` and `wl_shm` into `WlRegistryBindState`.
+/// Wayland `wl_registry.global` callback binding `wl_compositor`, `wl_shm`, `xdg_wm_base`, `wl_seat`, and `zwp_text_input_manager_v3`.
 ///
 /// # Arguments
 ///
@@ -4617,17 +4642,37 @@ pub(crate) fn linux_free_shm_file(fd: i32, ptr: usize, len: usize) {
 /// - `*const c_char` - Null-terminated Wayland interface name.
 /// - `u32` - Compositor-advertised interface version.
 pub(crate) unsafe extern "C" fn linux_wl_registry_global(
+    d: *mut c_void,
+    r: *mut c_void,
+    n: u32,
+    i: *const c_char,
+    v: u32,
+) {
+    // SAFETY: Caller forwards valid Wayland registry callback arguments from `libwayland-client`.
+    unsafe {
+        linux_wl_registry_global_with_syms(d, r, n, i, v, linux_wayland_syms());
+    }
+}
+
+/// Binds advertised Wayland globals into `WlRegistryBindState` using the supplied symbol table `wl`.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Pointer to `WlRegistryBindState`.
+/// - `*mut c_void` - Active `wl_registry*` proxy.
+/// - `u32` - Numeric global name announced by the compositor.
+/// - `*const c_char` - Null-terminated Wayland interface name.
+/// - `u32` - Compositor-advertised interface version.
+/// - `&LinuxWaylandSyms` - Dynamic or mock Wayland symbol table.
+pub(crate) unsafe fn linux_wl_registry_global_with_syms(
     data: *mut c_void,
     registry: *mut c_void,
     name: u32,
     interface: *const c_char,
     version: u32,
+    wl: &LinuxWaylandSyms,
 ) {
-    if data.is_null() || registry.is_null() || interface.is_null() {
-        return;
-    }
-    let wl: &LinuxWaylandSyms = linux_wayland_syms();
-    if wl.proxy_marshal_flags == 0 {
+    if data.is_null() || registry.is_null() || interface.is_null() || wl.proxy_marshal_flags == 0 {
         return;
     }
     // SAFETY: `interface` is a valid C string supplied by `libwayland-client`; `data` points to `WlRegistryBindState`.
@@ -4690,6 +4735,36 @@ pub(crate) unsafe extern "C" fn linux_wl_registry_global(
                 null_mut(),
             );
             state.xdg_wm_base = proxy as usize;
+        } else if (iface_str == WL_IFACE_SEAT && state.seat == 0)
+            || (iface_str == WL_IFACE_ZWP_TEXT_INPUT_MANAGER_V3 && state.text_input_manager == 0)
+        {
+            let is_seat: bool = iface_str == WL_IFACE_SEAT;
+            let ver: u32 = if is_seat {
+                version.clamp(1, WL_SEAT_MAX_VERSION)
+            } else {
+                1
+            };
+            let iface: *const c_void = if is_seat {
+                WaylandImeWire::from_wayland_syms(wl).seat_interface_ptr()
+            } else {
+                (&raw const ZWP_TEXT_INPUT_MANAGER_V3_INTERFACE).cast::<c_void>()
+            };
+            let p: usize = marshal_bind(
+                registry,
+                WL_OPCODE_REGISTRY_BIND,
+                iface,
+                ver,
+                0,
+                name,
+                interface,
+                ver,
+                null_mut(),
+            ) as usize;
+            if is_seat {
+                (state.seat, state.seat_version) = (p, ver);
+            } else {
+                state.text_input_manager = p;
+            }
         }
     }
 }
@@ -4928,6 +5003,7 @@ pub(crate) fn linux_wayland_set_title(xdg_toplevel: usize, title: &str) {
 ///
 /// - `*mut c_void` - Live `wl_display*` connection pointer.
 /// - `&str` - Initial window title string.
+/// - `&mut [usize; 5]` - Output `(seat, seat_ver, mgr, ti, state_raw)`.
 ///
 /// # Returns
 ///
@@ -4935,6 +5011,7 @@ pub(crate) fn linux_wayland_set_title(xdg_toplevel: usize, title: &str) {
 fn linux_wayland_bind_globals(
     wl_display: *mut c_void,
     title: &str,
+    ime: &mut [usize; 5],
 ) -> (usize, usize, u64, u32, usize, usize, usize, usize) {
     let wl: &LinuxWaylandSyms = linux_wayland_syms();
     if wl_display.is_null()
@@ -4982,6 +5059,20 @@ fn linux_wayland_bind_globals(
                 transmute(wl.proxy_destroy as *const c_void);
             proxy_destroy(registry);
         }
+        let w: WaylandImeWire = WaylandImeWire::from_wayland_syms(wl);
+        let (ti, raw): (usize, usize) = w.setup_ime_raw(
+            bind_state.seat,
+            bind_state.seat_version,
+            bind_state.text_input_manager,
+        );
+        *ime = [
+            bind_state.seat,
+            bind_state.seat_version as usize,
+            bind_state.text_input_manager,
+            ti,
+            raw,
+        ];
+        let mut did_rt: bool = false;
         let mut surface: u64 = 0;
         let mut surface_version: u32 = bind_state.compositor_version;
         let mut xdg_surface_addr: usize = 0;
@@ -5087,8 +5178,12 @@ fn linux_wayland_bind_globals(
                         0,
                     );
                     let _: i32 = roundtrip(wl_display);
+                    did_rt = true;
                 }
             }
+        }
+        if !did_rt && bind_state.seat != 0 {
+            let _: i32 = roundtrip(wl_display);
         }
         (
             bind_state.compositor,
@@ -5279,6 +5374,7 @@ pub(crate) fn linux_create_native_window(
                     transmute(wl.display_connect as *const c_void);
                 let wl_display: *mut c_void = wl_connect(null());
                 if !wl_display.is_null() {
+                    let mut ime: [usize; 5] = [0; 5];
                     let (
                         wl_compositor,
                         wl_shm,
@@ -5289,7 +5385,7 @@ pub(crate) fn linux_create_native_window(
                         xdg_toplevel,
                         xdg_state_raw,
                     ): (usize, usize, u64, u32, usize, usize, usize, usize) =
-                        linux_wayland_bind_globals(wl_display, config.get_title());
+                        linux_wayland_bind_globals(wl_display, config.get_title(), &mut ime);
                     let scale_factor: f32 = linux_x11_query_scale_factor(null_mut());
                     return Ok(LinuxNativeWindowHandle {
                         lib: wl.lib,
@@ -5311,6 +5407,12 @@ pub(crate) fn linux_create_native_window(
                         xdg_surface,
                         xdg_toplevel,
                         xdg_state_raw,
+                        wl_seat: ime[0],
+                        wl_seat_version: ime[1] as u32,
+                        wl_text_input_mgr: ime[2],
+                        wl_text_input: ime[3],
+                        wl_ime_state_raw: ime[4],
+                        ..LinuxNativeWindowHandle::default()
                     });
                 }
             }
@@ -5397,6 +5499,8 @@ pub(crate) fn linux_create_native_window(
                         transmute(x11.store_name as *const c_void);
                     let _: i32 = x_store(display, win, c_title.as_ptr());
                 }
+                let (xim, xic): (usize, usize) =
+                    LinuxImeWindowState::x11_open_im_ic(x11, display as usize, win, true);
                 if x11.flush != 0 {
                     let x_flush: unsafe extern "C" fn(*mut c_void) -> i32 =
                         transmute(x11.flush as *const c_void);
@@ -5424,6 +5528,9 @@ pub(crate) fn linux_create_native_window(
                     xdg_surface: 0,
                     xdg_toplevel: 0,
                     xdg_state_raw: 0,
+                    xim,
+                    xic,
+                    ..LinuxNativeWindowHandle::default()
                 });
             }
         }
@@ -5433,6 +5540,7 @@ pub(crate) fn linux_create_native_window(
                 transmute(wl.display_connect as *const c_void);
             let wl_display: *mut c_void = wl_connect(null());
             if !wl_display.is_null() {
+                let mut ime: [usize; 5] = [0; 5];
                 let (
                     wl_compositor,
                     wl_shm,
@@ -5443,7 +5551,7 @@ pub(crate) fn linux_create_native_window(
                     xdg_toplevel,
                     xdg_state_raw,
                 ): (usize, usize, u64, u32, usize, usize, usize, usize) =
-                    linux_wayland_bind_globals(wl_display, config.get_title());
+                    linux_wayland_bind_globals(wl_display, config.get_title(), &mut ime);
                 return Ok(LinuxNativeWindowHandle {
                     lib: wl.lib,
                     is_wayland: true,
@@ -5464,6 +5572,12 @@ pub(crate) fn linux_create_native_window(
                     xdg_surface,
                     xdg_toplevel,
                     xdg_state_raw,
+                    wl_seat: ime[0],
+                    wl_seat_version: ime[1] as u32,
+                    wl_text_input_mgr: ime[2],
+                    wl_text_input: ime[3],
+                    wl_ime_state_raw: ime[4],
+                    ..LinuxNativeWindowHandle::default()
                 });
             }
         }
@@ -5879,20 +5993,25 @@ fn linux_find_window(
     None
 }
 
-/// Translates a single dequeued raw X11 event union into `WindowEvent`s.
+/// Filters a raw X11 event through XIM (`XFilterEvent`) and translates non-filtered events into `WindowEvent`s.
 ///
 /// # Arguments
 ///
-/// - `&X11EventRaw` - Raw X11 event read from `XNextEvent`.
-/// - `*mut c_void` - Optional dynamically resolved `XLookupString` symbol pointer.
+/// - `&LinuxX11Syms` - Resolved `libX11.so.6` function-pointer table.
+/// - `&mut X11EventRaw` - Raw X11 event read from `XNextEvent`.
 /// - `&mut HashMap<WindowId, LinuxWindowRecord>` - Active Linux windows map.
+/// - `&mut HashMap<WindowId, LinuxImeWindowState>` - Per-window Linux IME state map.
 /// - `&mut Vec<WindowEvent>` - Event sink receiving translated window events.
-unsafe fn linux_x11_handle_raw_event(
-    raw: &X11EventRaw,
-    lookup_sym: *mut c_void,
+pub(crate) unsafe fn linux_x11_process_raw_event_with_syms(
+    syms: &LinuxX11Syms,
+    raw: &mut X11EventRaw,
     windows: &mut HashMap<WindowId, LinuxWindowRecord>,
+    ime_windows: &mut HashMap<WindowId, LinuxImeWindowState>,
     out_events: &mut Vec<WindowEvent>,
 ) {
+    if linux_x11_filter_event_with_syms(syms, raw) {
+        return;
+    }
     let ev_type: i32 = ((raw.pad[0] as u64) & 0xFFFF_FFFF) as i32;
     // SAFETY: Caller guarantees `raw` was initialized by Xlib `XNextEvent` with LP64 union alignment.
     unsafe {
@@ -5946,6 +6065,19 @@ unsafe fn linux_x11_handle_raw_event(
                     let focused: bool = ev_type == X11_FOCUS_IN;
                     if let Some(rec) = windows.get_mut(&wid) {
                         rec.get_mut_state().set_focused(focused);
+                    }
+                    if let Some(ime) = ime_windows.get(&wid)
+                        && ime.xic != 0
+                    {
+                        if focused && syms.set_ic_focus != 0 {
+                            let focus_fn: unsafe extern "C" fn(*mut c_void) =
+                                transmute(syms.set_ic_focus as *const c_void);
+                            focus_fn(ime.xic as *mut c_void);
+                        } else if !focused && syms.unset_ic_focus != 0 {
+                            let unfocus_fn: unsafe extern "C" fn(*mut c_void) =
+                                transmute(syms.unset_ic_focus as *const c_void);
+                            unfocus_fn(ime.xic as *mut c_void);
+                        }
                     }
                     if !focused {
                         out_events.push(WindowEvent::PointerCancel(wid, 0));
@@ -6047,35 +6179,29 @@ unsafe fn linux_x11_handle_raw_event(
                 let mut key_ev: X11KeyOrButtonEvent =
                     *(raw as *const X11EventRaw).cast::<X11KeyOrButtonEvent>();
                 if let Some((wid, _, _)) = linux_find_window(key_ev.window, windows) {
-                    let mut buf: [u8; 16] = [0; 16];
-                    let mut keysym: u64 = 0;
-                    let mut len: i32 = 0;
-                    if !lookup_sym.is_null() {
-                        let lookup_fn: unsafe extern "C" fn(
-                            *mut X11KeyOrButtonEvent,
-                            *mut c_char,
-                            i32,
-                            *mut u64,
-                            *mut c_void,
-                        ) -> i32 = transmute(lookup_sym);
-                        len = lookup_fn(
-                            &mut key_ev,
-                            buf.as_mut_ptr().cast::<c_char>(),
-                            16,
-                            &mut keysym,
-                            null_mut(),
-                        );
+                    let is_press: bool = ev_type == X11_KEY_PRESS;
+                    let xic: usize = ime_windows
+                        .get(&wid)
+                        .map(|ime: &LinuxImeWindowState| ime.xic)
+                        .unwrap_or(0);
+                    let (keysym, decoded_str, status): (u64, Option<String>, i32) =
+                        linux_x11_lookup_utf8_with_syms(syms, xic, &mut key_ev, is_press);
+                    if is_press && status == X11_LOOKUP_CHARS {
+                        if let Some(text) = decoded_str
+                            && text
+                                .chars()
+                                .all(|char_value: char| !char_value.is_control())
+                            && !text.is_empty()
+                        {
+                            out_events.push(WindowEvent::TextInput(wid, text));
+                        }
+                        return;
                     }
-                    let decoded_str: Option<&str> = if len > 0 {
-                        from_utf8(&buf[..(len as usize).min(16)]).ok()
-                    } else {
-                        None
-                    };
-                    let first_ch: Option<char> =
-                        decoded_str.and_then(|text_value: &str| text_value.chars().next());
+                    let first_ch: Option<char> = decoded_str
+                        .as_deref()
+                        .and_then(|text_value: &str| text_value.chars().next());
                     let code: KeyCode = linux_x11_keysym_to_keycode(keysym, first_ch);
                     let mut mods: Modifiers = linux_x11_modifiers(key_ev.state);
-                    let is_press: bool = ev_type == X11_KEY_PRESS;
                     match keysym {
                         0xFFE1 | 0xFFE2 => {
                             let _: &mut Modifiers = mods.set_shift(is_press);
@@ -6092,8 +6218,10 @@ unsafe fn linux_x11_handle_raw_event(
                         _ => {}
                     }
                     let kev: KeyEvent = KeyEvent::new(code, mods, false);
-                    if ev_type == X11_KEY_PRESS {
-                        out_events.push(WindowEvent::KeyDown(wid, kev));
+                    if is_press {
+                        if status != X11_LOOKUP_NONE || code != KeyCode::Unknown {
+                            out_events.push(WindowEvent::KeyDown(wid, kev));
+                        }
                         if !mods.get_ctrl()
                             && !mods.get_meta()
                             && let Some(text) = decoded_str
@@ -6102,7 +6230,7 @@ unsafe fn linux_x11_handle_raw_event(
                                 .all(|char_value: char| !char_value.is_control())
                             && !text.is_empty()
                         {
-                            out_events.push(WindowEvent::TextInput(wid, text.to_string()));
+                            out_events.push(WindowEvent::TextInput(wid, text));
                         }
                     } else {
                         out_events.push(WindowEvent::KeyUp(wid, kev));
@@ -6171,9 +6299,11 @@ pub(crate) fn linux_drain_wayland_xdg_events(
 /// # Arguments
 ///
 /// - `&mut HashMap<WindowId, LinuxWindowRecord>` - Active Linux windows map.
+/// - `&mut HashMap<WindowId, LinuxImeWindowState>` - Per-window Linux IME state map.
 /// - `&mut Vec<WindowEvent>` - Event sink receiving translated window events.
 pub(crate) fn linux_x11_pump_events(
     windows: &mut HashMap<WindowId, LinuxWindowRecord>,
+    ime_windows: &mut HashMap<WindowId, LinuxImeWindowState>,
     out_events: &mut Vec<WindowEvent>,
 ) {
     if windows.is_empty() {
@@ -6200,6 +6330,7 @@ pub(crate) fn linux_x11_pump_events(
         }
     }
     linux_drain_wayland_xdg_events(windows, out_events);
+    WaylandImeWire::from_wayland_syms(wl).drain_events(windows, ime_windows, out_events);
     let syms: &LinuxX11Syms = linux_x11_syms();
     if syms.pending == 0 || syms.next_event == 0 {
         return;
@@ -6214,7 +6345,6 @@ pub(crate) fn linux_x11_pump_events(
         }
         seen
     };
-    let lookup_sym: *mut c_void = syms.lookup_string as *mut c_void;
     // SAFETY: Standard Xlib non-blocking event loop using cached function pointers.
     unsafe {
         let x_pending: unsafe extern "C" fn(*mut c_void) -> i32 =
@@ -6226,7 +6356,13 @@ pub(crate) fn linux_x11_pump_events(
             let mut raw: X11EventRaw = X11EventRaw { pad: [0; 24] };
             while x_pending(disp) > 0 {
                 let _: i32 = x_next(disp, &mut raw);
-                linux_x11_handle_raw_event(&raw, lookup_sym, windows, out_events);
+                linux_x11_process_raw_event_with_syms(
+                    syms,
+                    &mut raw,
+                    windows,
+                    ime_windows,
+                    out_events,
+                );
             }
         }
     }
@@ -6237,14 +6373,16 @@ pub(crate) fn linux_x11_pump_events(
 /// # Arguments
 ///
 /// - `&mut HashMap<WindowId, LinuxWindowRecord>` - Active Linux windows map.
+/// - `&mut HashMap<WindowId, LinuxImeWindowState>` - Per-window Linux IME state map.
 /// - `&mut Vec<WindowEvent>` - Event sink receiving translated window events.
 /// - `i32` - Optional non-blocking wakeup pipe read descriptor (`-1` when unavailable).
 pub(crate) fn linux_x11_wait_events(
     windows: &mut HashMap<WindowId, LinuxWindowRecord>,
+    ime_windows: &mut HashMap<WindowId, LinuxImeWindowState>,
     out_events: &mut Vec<WindowEvent>,
     wake_read_fd: i32,
 ) {
-    linux_x11_wait_events_timeout(windows, out_events, wake_read_fd, -1);
+    linux_x11_wait_events_timeout(windows, ime_windows, out_events, wake_read_fd, -1);
 }
 
 /// Blocks on Wayland/X11 socket and wakeup pipe until an event arrives or `timeout_ms` elapses (`-1` blocks indefinitely).
@@ -6252,11 +6390,13 @@ pub(crate) fn linux_x11_wait_events(
 /// # Arguments
 ///
 /// - `&mut HashMap<WindowId, LinuxWindowRecord>` - Active Linux windows map.
+/// - `&mut HashMap<WindowId, LinuxImeWindowState>` - Per-window Linux IME state map.
 /// - `&mut Vec<WindowEvent>` - Event sink receiving translated window events.
 /// - `i32` - Optional non-blocking wakeup pipe read descriptor (`-1` when unavailable).
 /// - `i32` - Maximum wait duration in milliseconds (`-1` for infinite wait).
 pub(crate) fn linux_x11_wait_events_timeout(
     windows: &mut HashMap<WindowId, LinuxWindowRecord>,
+    ime_windows: &mut HashMap<WindowId, LinuxImeWindowState>,
     out_events: &mut Vec<WindowEvent>,
     wake_read_fd: i32,
     timeout_ms: i32,
@@ -6322,6 +6462,8 @@ pub(crate) fn linux_x11_wait_events_timeout(
                     linux_drain_wake_pipe(wake_read_fd);
                 }
             }
+            linux_drain_wayland_xdg_events(windows, out_events);
+            WaylandImeWire::from_wayland_syms(wl).drain_events(windows, ime_windows, out_events);
             return;
         }
         if wl.display_dispatch != 0 {
@@ -6331,6 +6473,8 @@ pub(crate) fn linux_x11_wait_events_timeout(
                     transmute(wl.display_dispatch as *const c_void);
                 let _: i32 = wl_dispatch(wl_disp as *mut c_void);
             }
+            linux_drain_wayland_xdg_events(windows, out_events);
+            WaylandImeWire::from_wayland_syms(wl).drain_events(windows, ime_windows, out_events);
         }
         return;
     }
@@ -6377,22 +6521,21 @@ pub(crate) fn linux_x11_wait_events_timeout(
                 }
             }
         }
-        linux_x11_pump_events(windows, out_events);
+        linux_x11_pump_events(windows, ime_windows, out_events);
         return;
     }
     if syms.next_event == 0 {
         return;
     }
-    let lookup_sym: *mut c_void = syms.lookup_string as *mut c_void;
     // SAFETY: Fallback blocking Xlib `XNextEvent` wait on active `Display*`.
     unsafe {
         let x_next: unsafe extern "C" fn(*mut c_void, *mut X11EventRaw) -> i32 =
             transmute(syms.next_event as *const c_void);
         let mut raw: X11EventRaw = X11EventRaw { pad: [0; 24] };
         let _: i32 = x_next(first_disp as *mut c_void, &mut raw);
-        linux_x11_handle_raw_event(&raw, lookup_sym, windows, out_events);
+        linux_x11_process_raw_event_with_syms(syms, &mut raw, windows, ime_windows, out_events);
     }
-    linux_x11_pump_events(windows, out_events);
+    linux_x11_pump_events(windows, ime_windows, out_events);
 }
 
 /// Disconnects a Wayland display handle cleanly via cached `wl_display_disconnect`.
@@ -6573,4 +6716,426 @@ pub(crate) fn linux_x11_set_cursor_with_syms(
             let _: i32 = flush_fn(dpy);
         }
     }
+}
+
+/// Locks the pinned `RwLock<WaylandImeState>` behind `data` and invokes `func` when non-null.
+///
+/// # Arguments
+///
+/// - `WlPtr` - Pointer to pinned `RwLock<WaylandImeState>`.
+/// - `Func` - State mutation callback.
+pub(crate) unsafe fn wl_ime_with_state<Func>(data: WlPtr, func: Func)
+where
+    Func: FnOnce(&mut WaylandImeState),
+{
+    if !data.is_null() {
+        // SAFETY: `data` points to the pinned `Arc<RwLock<WaylandImeState>>`.
+        let lock: &RwLock<WaylandImeState> = unsafe { &*data.cast::<RwLock<WaylandImeState>>() };
+        if let Some(mut g) = safe_rwlock_write(lock) {
+            func(&mut g);
+        }
+    }
+}
+
+/// Decodes a nullable UTF-8 Wayland C string pointer into `Option<String>`.
+///
+/// # Arguments
+///
+/// - `WlStr` - Nullable C string pointer from `libwayland-client`.
+///
+/// # Returns
+///
+/// - `Option<String>` - Owned UTF-8 string when non-null.
+unsafe fn wl_cstr_opt(t: WlStr) -> Option<String> {
+    // SAFETY: Caller guarantees non-null `t` is a valid null-terminated C string.
+    (!t.is_null()).then(|| unsafe { CStr::from_ptr(t) }.to_string_lossy().into_owned())
+}
+
+/// Wayland `wl_seat.capabilities` callback binding or releasing `wl_keyboard`.
+///
+/// # Arguments
+///
+/// - `WlPtr` - Pointer to pinned `RwLock<WaylandImeState>`.
+/// - `WlPtr` - Active `wl_seat*` proxy.
+/// - `u32` - Bitmask of advertised seat capabilities.
+pub(crate) unsafe extern "C" fn wl_seat_caps(d: WlPtr, s: WlPtr, c: u32) {
+    // SAFETY: Forwards live `wl_seat.capabilities` arguments with process Wayland symbols.
+    unsafe {
+        WaylandImeWire::from_wayland_syms(linux_wayland_syms()).seat_caps(d, s, c);
+    }
+}
+
+/// Wayland `wl_seat.name` callback (informational no-op).
+///
+/// # Arguments
+///
+/// - `WlPtr` - Listener userdata.
+/// - `WlPtr` - Active `wl_seat*` proxy.
+/// - `WlStr` - Seat name string.
+pub(crate) unsafe extern "C" fn wl_seat_name(_d: WlPtr, _s: WlPtr, _n: WlStr) {}
+
+/// Wayland `wl_keyboard.keymap` callback closing the compositor-supplied keymap FD.
+///
+/// # Arguments
+///
+/// - `WlPtr` - Listener userdata.
+/// - `WlPtr` - Active `wl_keyboard*` proxy.
+/// - `u32` - Keymap format.
+/// - `i32` - Keymap shared-memory file descriptor.
+/// - `u32` - Keymap size in bytes.
+pub(crate) unsafe extern "C" fn wl_kbd_keymap(_d: WlPtr, _k: WlPtr, _f: u32, fd: i32, _sz: u32) {
+    if fd >= 0 {
+        // SAFETY: Compositor transfers ownership of `fd` to the client in `wl_keyboard.keymap`.
+        unsafe {
+            let _: i32 = close(fd);
+        }
+    }
+}
+
+/// Wayland `wl_keyboard.enter` callback recording active keyboard focus.
+///
+/// # Arguments
+///
+/// - `WlPtr` - Pointer to pinned `RwLock<WaylandImeState>`.
+/// - `WlPtr` - Active `wl_keyboard*` proxy.
+/// - `u32` - Enter serial.
+/// - `WlPtr` - Focused `wl_surface*`.
+/// - `WlPtr` - Pressed keys `wl_array*`.
+pub(crate) unsafe extern "C" fn wl_kbd_enter(d: WlPtr, _k: WlPtr, _s: u32, _f: WlPtr, _a: WlPtr) {
+    // SAFETY: `d` points to pinned `RwLock<WaylandImeState>` when non-null.
+    unsafe {
+        wl_ime_with_state(d, |st: &mut WaylandImeState| st.keyboard_focused = true);
+    }
+}
+
+/// Wayland `wl_keyboard.leave` callback clearing active keyboard focus.
+///
+/// # Arguments
+///
+/// - `WlPtr` - Pointer to pinned `RwLock<WaylandImeState>`.
+/// - `WlPtr` - Active `wl_keyboard*` proxy.
+/// - `u32` - Leave serial.
+/// - `WlPtr` - Unfocused `wl_surface*`.
+pub(crate) unsafe extern "C" fn wl_kbd_leave(d: WlPtr, _k: WlPtr, _s: u32, _f: WlPtr) {
+    // SAFETY: `d` points to pinned `RwLock<WaylandImeState>` when non-null.
+    unsafe {
+        wl_ime_with_state(d, |st: &mut WaylandImeState| st.keyboard_focused = false);
+    }
+}
+
+/// Wayland `wl_keyboard.key` callback (text commits arrive via `zwp_text_input_v3`).
+///
+/// # Arguments
+///
+/// - `WlPtr` - Listener userdata.
+/// - `WlPtr` - Active `wl_keyboard*` proxy.
+/// - `u32` - Event serial.
+/// - `u32` - Timestamp in milliseconds.
+/// - `u32` - Evdev keycode.
+/// - `u32` - Key state.
+pub(crate) unsafe extern "C" fn wl_kbd_key(
+    _d: WlPtr,
+    _k: WlPtr,
+    _s: u32,
+    _t: u32,
+    _c: u32,
+    _v: u32,
+) {
+}
+
+/// Wayland `wl_keyboard.modifiers` callback recording depressed modifier state.
+///
+/// # Arguments
+///
+/// - `WlPtr` - Pointer to pinned `RwLock<WaylandImeState>`.
+/// - `WlPtr` - Active `wl_keyboard*` proxy.
+/// - `u32` - Event serial.
+/// - `u32` - Depressed modifier bitmask.
+/// - `u32` - Latched modifier bitmask.
+/// - `u32` - Locked modifier bitmask.
+/// - `u32` - Active XKB layout group.
+pub(crate) unsafe extern "C" fn wl_kbd_mods(
+    d: WlPtr,
+    _k: WlPtr,
+    _s: u32,
+    m: u32,
+    _l: u32,
+    _x: u32,
+    _g: u32,
+) {
+    // SAFETY: `d` points to pinned `RwLock<WaylandImeState>` when non-null.
+    unsafe {
+        wl_ime_with_state(d, |st: &mut WaylandImeState| st.keyboard_mods_depressed = m);
+    }
+}
+
+/// Wayland `wl_keyboard.repeat_info` callback recording repeat rate and delay.
+///
+/// # Arguments
+///
+/// - `WlPtr` - Pointer to pinned `RwLock<WaylandImeState>`.
+/// - `WlPtr` - Active `wl_keyboard*` proxy.
+/// - `i32` - Key repeat rate in characters per second.
+/// - `i32` - Key repeat delay in milliseconds.
+pub(crate) unsafe extern "C" fn wl_kbd_repeat(d: WlPtr, _k: WlPtr, r: i32, dl: i32) {
+    // SAFETY: `d` points to pinned `RwLock<WaylandImeState>` when non-null.
+    unsafe {
+        wl_ime_with_state(d, |st: &mut WaylandImeState| {
+            (st.keyboard_repeat_rate, st.keyboard_repeat_delay) = (r, dl)
+        });
+    }
+}
+
+/// Wayland `zwp_text_input_v3.enter` callback marking the surface active for IME input.
+///
+/// # Arguments
+///
+/// - `WlPtr` - Pointer to pinned `RwLock<WaylandImeState>`.
+/// - `WlPtr` - Active `zwp_text_input_v3*` proxy.
+/// - `WlPtr` - Entered `wl_surface*`.
+pub(crate) unsafe extern "C" fn wl_ti_enter(d: WlPtr, _t: WlPtr, _s: WlPtr) {
+    // SAFETY: `d` points to pinned `RwLock<WaylandImeState>` when non-null.
+    unsafe {
+        wl_ime_with_state(d, WaylandImeState::on_enter);
+    }
+}
+
+/// Wayland `zwp_text_input_v3.leave` callback clearing active pre-edit and pending IME state.
+///
+/// # Arguments
+///
+/// - `WlPtr` - Pointer to pinned `RwLock<WaylandImeState>`.
+/// - `WlPtr` - Active `zwp_text_input_v3*` proxy.
+/// - `WlPtr` - Left `wl_surface*`.
+pub(crate) unsafe extern "C" fn wl_ti_leave(d: WlPtr, _t: WlPtr, _s: WlPtr) {
+    // SAFETY: `d` points to pinned `RwLock<WaylandImeState>` when non-null.
+    unsafe {
+        wl_ime_with_state(d, WaylandImeState::on_leave);
+    }
+}
+
+/// Wayland `zwp_text_input_v3.preedit_string` callback buffering composition text until `done(serial)`.
+///
+/// # Arguments
+///
+/// - `WlPtr` - Pointer to pinned `RwLock<WaylandImeState>`.
+/// - `WlPtr` - Active `zwp_text_input_v3*` proxy.
+/// - `WlStr` - Nullable UTF-8 pre-edit string.
+/// - `i32` - UTF-8 byte start of cursor inside pre-edit (`-1` hides cursor).
+/// - `i32` - UTF-8 byte end of cursor inside pre-edit (`-1` hides cursor).
+pub(crate) unsafe extern "C" fn wl_ti_preedit(d: WlPtr, _t: WlPtr, s: WlStr, b: i32, e: i32) {
+    // SAFETY: `d` and nullable `s` are supplied by `libwayland-client`.
+    unsafe {
+        let txt: Option<String> = wl_cstr_opt(s);
+        wl_ime_with_state(d, |st: &mut WaylandImeState| {
+            st.on_preedit_string(txt, b, e)
+        });
+    }
+}
+
+/// Wayland `zwp_text_input_v3.commit_string` callback buffering committed text until `done(serial)`.
+///
+/// # Arguments
+///
+/// - `WlPtr` - Pointer to pinned `RwLock<WaylandImeState>`.
+/// - `WlPtr` - Active `zwp_text_input_v3*` proxy.
+/// - `WlStr` - Nullable UTF-8 committed string.
+pub(crate) unsafe extern "C" fn wl_ti_commit(d: WlPtr, _t: WlPtr, s: WlStr) {
+    // SAFETY: `d` and nullable `s` are supplied by `libwayland-client`.
+    unsafe {
+        let txt: Option<String> = wl_cstr_opt(s);
+        wl_ime_with_state(d, |st: &mut WaylandImeState| st.on_commit_string(txt));
+    }
+}
+
+/// Wayland `zwp_text_input_v3.delete_surrounding_text` callback buffering byte deletion ranges.
+///
+/// # Arguments
+///
+/// - `WlPtr` - Pointer to pinned `RwLock<WaylandImeState>`.
+/// - `WlPtr` - Active `zwp_text_input_v3*` proxy.
+/// - `u32` - UTF-8 byte count before cursor to delete.
+/// - `u32` - UTF-8 byte count after cursor to delete.
+pub(crate) unsafe extern "C" fn wl_ti_delete(d: WlPtr, _t: WlPtr, b: u32, a: u32) {
+    // SAFETY: `d` points to pinned `RwLock<WaylandImeState>` when non-null.
+    unsafe {
+        wl_ime_with_state(d, |st: &mut WaylandImeState| {
+            st.on_delete_surrounding_text(b, a)
+        });
+    }
+}
+
+/// Wayland `zwp_text_input_v3.done` callback atomically applying buffered IME events.
+///
+/// # Arguments
+///
+/// - `WlPtr` - Pointer to pinned `RwLock<WaylandImeState>`.
+/// - `WlPtr` - Active `zwp_text_input_v3*` proxy.
+/// - `u32` - Compositor commit serial echoed back to the client.
+pub(crate) unsafe extern "C" fn wl_ti_done(d: WlPtr, _t: WlPtr, s: u32) {
+    // SAFETY: `d` points to pinned `RwLock<WaylandImeState>` when non-null.
+    unsafe {
+        wl_ime_with_state(d, |st: &mut WaylandImeState| st.on_done(s));
+    }
+}
+
+/// Initializes POSIX `LC_CTYPE` from the user environment for X11 XIM without altering `LC_NUMERIC`.
+pub(crate) fn linux_x11_init_locale() {
+    // SAFETY: `LINUX_C_EMPTY` is a static null-terminated C string; `LINUX_LC_CTYPE` updates only `LC_CTYPE`.
+    unsafe {
+        let _: *const c_char = setlocale(LINUX_LC_CTYPE, LINUX_C_EMPTY.as_ptr().cast());
+    }
+}
+
+/// Allocates an `XVaNestedList` holding `XNSpotLocation` when `XVaCreateNestedList` is available.
+///
+/// # Arguments
+///
+/// - `&LinuxX11Syms` - Resolved `libX11.so.6` function-pointer table.
+/// - `&mut X11Point` - Target X11 caret spot coordinate.
+///
+/// # Returns
+///
+/// - `*mut c_void` - Allocated nested list pointer or null.
+pub(crate) unsafe fn x11_va_spot(syms: &LinuxX11Syms, spot: &mut X11Point) -> *mut c_void {
+    if syms.va_create_nested_list == 0 {
+        return null_mut();
+    }
+    // SAFETY: Invokes `XVaCreateNestedList` with null-terminated attribute name and null sentinel.
+    unsafe {
+        let f: X11VaListFn = transmute(syms.va_create_nested_list as *const c_void);
+        f(
+            0,
+            XIM_XN_SPOT_LOCATION.as_ptr().cast::<c_char>(),
+            spot as *mut X11Point,
+            null::<c_void>(),
+        )
+    }
+}
+
+/// Frees an Xlib heap allocation via `XFree` when non-null.
+///
+/// # Arguments
+///
+/// - `&LinuxX11Syms` - Resolved `libX11.so.6` function-pointer table.
+/// - `*mut c_void` - Pointer returned by Xlib (`null` ignored).
+pub(crate) unsafe fn x11_free_ptr(syms: &LinuxX11Syms, ptr: *mut c_void) {
+    if !ptr.is_null() && syms.free != 0 {
+        // SAFETY: Releases a live Xlib heap allocation via `XFree`.
+        unsafe {
+            let f: IntPtrFn = transmute(syms.free as *const c_void);
+            let _: i32 = f(ptr);
+        }
+    }
+}
+
+/// Invokes `XFilterEvent(ev, 0)` so XIM/IBus/Fcitx5 can intercept dead keys and active compositions.
+///
+/// # Arguments
+///
+/// - `&LinuxX11Syms` - Resolved `libX11.so.6` function-pointer table.
+/// - `&mut X11EventRaw` - Raw X11 event dequeued from `XNextEvent`.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the input method consumed `raw` and dispatch must skip it.
+#[must_use]
+pub(crate) fn linux_x11_filter_event_with_syms(syms: &LinuxX11Syms, raw: &mut X11EventRaw) -> bool {
+    if syms.filter_event == 0 {
+        return false;
+    }
+    // SAFETY: Standard `XFilterEvent(XEvent*, Window)` call with `None` (`0`) target window.
+    unsafe {
+        let f: X11FilterFn = transmute(syms.filter_event as *const c_void);
+        f(raw, 0) != 0
+    }
+}
+
+/// Decodes a positive-length prefix of `buf` as UTF-8 when `allow` is true.
+///
+/// # Arguments
+///
+/// - `&[u8]` - Byte buffer populated by Xlib lookup.
+/// - `i32` - Byte count returned by Xlib.
+/// - `bool` - Whether the lookup status indicates character output.
+///
+/// # Returns
+///
+/// - `Option<String>` - Decoded UTF-8 string when valid.
+fn decode_x11_utf8(buf: &[u8], len: i32, allow: bool) -> Option<String> {
+    (allow && len > 0)
+        .then(|| {
+            from_utf8(&buf[..(len as usize).min(buf.len())])
+                .ok()
+                .map(str::to_string)
+        })
+        .flatten()
+}
+
+/// Decodes a key event using `Xutf8LookupString` (with `XBufferOverflow` resize retry) when `xic` is active, falling back to `XLookupString`.
+///
+/// # Arguments
+///
+/// - `&LinuxX11Syms` - Resolved `libX11.so.6` function-pointer table.
+/// - `usize` - Active `XIC` handle (`0` triggers `XLookupString` fallback).
+/// - `&mut X11KeyOrButtonEvent` - Mutable X11 key event.
+/// - `bool` - `true` for `KeyPress`, `false` for `KeyRelease`.
+///
+/// # Returns
+///
+/// - `(u64, Option<String>, i32)` - `(keysym, utf8_text, lookup_status)`.
+#[must_use]
+pub(crate) fn linux_x11_lookup_utf8_with_syms(
+    syms: &LinuxX11Syms,
+    xic: usize,
+    ev: &mut X11KeyOrButtonEvent,
+    is_press: bool,
+) -> (u64, Option<String>, i32) {
+    let mut keysym: u64 = 0;
+    if is_press && xic != 0 && syms.utf8_lookup_string != 0 {
+        let (mut stack, mut st): ([u8; 64], i32) = ([0u8; 64], 0);
+        // SAFETY: Standard `Xutf8LookupString` call on a `KeyPress` event with live `XIC`.
+        unsafe {
+            let f: X11Utf8LookupFn = transmute(syms.utf8_lookup_string as *const c_void);
+            let n: i32 = f(
+                xic as *mut c_void,
+                ev,
+                stack.as_mut_ptr().cast(),
+                64,
+                &mut keysym,
+                &mut st,
+            );
+            if st == X11_BUFFER_OVERFLOW && n > 0 {
+                let mut heap: Vec<u8> = vec![0u8; (n as usize).saturating_add(1)];
+                let rn: i32 = f(
+                    xic as *mut c_void,
+                    ev,
+                    heap.as_mut_ptr().cast(),
+                    heap.len() as i32,
+                    &mut keysym,
+                    &mut st,
+                );
+                let ok: bool = st == X11_LOOKUP_CHARS || st == X11_LOOKUP_BOTH;
+                return (keysym, decode_x11_utf8(&heap, rn, ok), st);
+            }
+            let ok: bool = st == X11_LOOKUP_CHARS || st == X11_LOOKUP_BOTH;
+            return (keysym, decode_x11_utf8(&stack, n, ok), st);
+        }
+    }
+    let (mut buf, mut len): ([u8; 16], i32) = ([0u8; 16], 0);
+    if syms.lookup_string != 0 {
+        // SAFETY: Standard `XLookupString` fallback call.
+        unsafe {
+            let f: X11LookupFn = transmute(syms.lookup_string as *const c_void);
+            len = f(ev, buf.as_mut_ptr().cast(), 16, &mut keysym, null_mut());
+        }
+    }
+    let dec: Option<String> = decode_x11_utf8(&buf, len, true);
+    let st: i32 = match (dec.is_some(), keysym != 0) {
+        (true, true) => X11_LOOKUP_BOTH,
+        (true, false) => X11_LOOKUP_CHARS,
+        (false, true) => X11_LOOKUP_KEYSYM,
+        (false, false) => X11_LOOKUP_NONE,
+    };
+    (keysym, dec, st)
 }

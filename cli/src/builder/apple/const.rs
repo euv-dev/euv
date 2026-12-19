@@ -54,6 +54,69 @@ pub(crate) const APPLE_WATCHOS_STATICLIB_NAME: &str = "libeuv_watchos_host.a";
 pub(crate) const APPLE_IOS_MAIN_M_FILE: &str = "main.m";
 /// Property list manifest filename inside Apple bundles.
 pub(crate) const APPLE_INFO_PLIST_FILE: &str = "Info.plist";
+/// Environment variable forwarding the explicit build version into compiled Rust binaries.
+pub(crate) const ENV_APPLE_BUILD_VERSION: &str = "EUV_BUILD_VERSION";
+/// Comprehensive iOS and iPadOS `Info.plist` privacy usage descriptions, file sharing, and background modes fragment.
+pub(crate) const APPLE_IOS_PERMISSIONS_PLIST_XML: &str = "\
+    <key>UIFileSharingEnabled</key><true/>\n\
+    <key>LSSupportsOpeningDocumentsInPlace</key><true/>\n\
+    <key>UIBackgroundModes</key>\n\
+    <array>\n\
+        <string>audio</string>\n\
+        <string>fetch</string>\n\
+        <string>processing</string>\n\
+        <string>remote-notification</string>\n\
+        <string>bluetooth-central</string>\n\
+        <string>location</string>\n\
+    </array>\n\
+    <key>NSBonjourServices</key>\n\
+    <array>\n\
+        <string>_http._tcp</string>\n\
+        <string>_https._tcp</string>\n\
+        <string>_euv._tcp</string>\n\
+    </array>\n\
+    <key>NSCameraUsageDescription</key><string>Camera access enables photo capture, video calls, and code scanning.</string>\n\
+    <key>NSMicrophoneUsageDescription</key><string>Microphone access enables voice input, audio recording, and calls.</string>\n\
+    <key>NSPhotoLibraryUsageDescription</key><string>Photo library access lets you pick and attach media files.</string>\n\
+    <key>NSPhotoLibraryAddUsageDescription</key><string>Photo library write access lets you save captured images and videos.</string>\n\
+    <key>NSLocationWhenInUseUsageDescription</key><string>Location access provides location-aware features while the app is open.</string>\n\
+    <key>NSLocationAlwaysAndWhenInUseUsageDescription</key><string>Location access supports continuous location-aware updates when permitted.</string>\n\
+    <key>NSBluetoothAlwaysUsageDescription</key><string>Bluetooth access connects to nearby peripherals and companion devices.</string>\n\
+    <key>NSBluetoothPeripheralUsageDescription</key><string>Bluetooth peripheral access enables accessory communication.</string>\n\
+    <key>NSLocalNetworkUsageDescription</key><string>Local network access discovers companion servers and devices on your LAN.</string>\n\
+    <key>NSContactsUsageDescription</key><string>Contacts access helps pick recipients and share content.</string>\n\
+    <key>NSCalendarsUsageDescription</key><string>Calendar access lets you inspect and schedule events.</string>\n\
+    <key>NSCalendarsFullAccessUsageDescription</key><string>Full calendar access lets you create and update calendar events.</string>\n\
+    <key>NSRemindersUsageDescription</key><string>Reminders access lets you manage tasks and reminders.</string>\n\
+    <key>NSRemindersFullAccessUsageDescription</key><string>Full reminders access lets you create and update reminders.</string>\n\
+    <key>NSSpeechRecognitionUsageDescription</key><string>Speech recognition converts spoken audio into text input.</string>\n\
+    <key>NSFaceIDUsageDescription</key><string>Face ID protects sensitive actions and credentials.</string>\n\
+    <key>NSMotionUsageDescription</key><string>Motion sensors drive physically accurate liquid water gravity and sloshing simulation.</string>\n\
+    <key>NSHealthShareUsageDescription</key><string>Health read access supports wellness and activity views.</string>\n\
+    <key>NSHealthUpdateUsageDescription</key><string>Health write access saves workout and wellness updates.</string>\n\
+    <key>NFCReaderUsageDescription</key><string>NFC access reads compatible tags and accessories.</string>\n\
+    <key>NSAppleMusicUsageDescription</key><string>Media library access lets you browse and play local audio.</string>\n\
+    <key>NSSiriUsageDescription</key><string>Siri integration enables voice shortcuts.</string>\n";
+/// Comprehensive watchOS `Info.plist` network, background, and privacy usage descriptions fragment.
+pub(crate) const APPLE_WATCHOS_PERMISSIONS_PLIST_XML: &str = "\
+  <key>NSAppTransportSecurity</key>\n\
+  <dict>\n\
+    <key>NSAllowsArbitraryLoads</key><true/>\n\
+    <key>NSAllowsLocalNetworking</key><true/>\n\
+  </dict>\n\
+  <key>UIBackgroundModes</key>\n\
+  <array>\n\
+    <string>audio</string>\n\
+    <string>workout-processing</string>\n\
+    <string>remote-notification</string>\n\
+  </array>\n\
+  <key>NSMotionUsageDescription</key><string>Motion sensors power responsive watch interactions and activity tracking.</string>\n\
+  <key>NSMicrophoneUsageDescription</key><string>Microphone access enables voice dictation on Apple Watch.</string>\n\
+  <key>NSLocationWhenInUseUsageDescription</key><string>Location access provides location-aware watch updates.</string>\n\
+  <key>NSBluetoothAlwaysUsageDescription</key><string>Bluetooth access communicates with paired accessories.</string>\n\
+  <key>NSLocalNetworkUsageDescription</key><string>Local network access connects to companion services on your LAN.</string>\n\
+  <key>NSHealthShareUsageDescription</key><string>Health read access displays wellness metrics on Apple Watch.</string>\n\
+  <key>NSHealthUpdateUsageDescription</key><string>Health write access records watch workouts and activity metrics.</string>\n";
 /// WatchOS SwiftUI source subdirectory.
 pub(crate) const APPLE_WATCHOS_APP_SRC_DIR: &str = "EuvWatchApp";
 /// WatchOS Objective-C bridging header filename.

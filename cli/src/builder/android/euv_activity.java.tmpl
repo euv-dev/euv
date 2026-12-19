@@ -922,6 +922,7 @@ public final class EuvActivity extends Activity {
         private long submitRetries = 0;
         private boolean imeWasVisible = false;
         private volatile boolean imeAnimating = false;
+        private volatile Runnable pendingImeShowRunnable = null;
         private long renderedFrames = 0;
         private double accumTotalMs = 0.0;
         private double accumStepMs = 0.0;
@@ -1298,10 +1299,12 @@ public final class EuvActivity extends Activity {
             boolean imeVisible;
             float imeHeight;
             boolean imeHiddenNow;
+            boolean imeShrinking = false;
             boolean changed;
             boolean shouldSync;
             synchronized (safeLock) {
                 if (acceptImeSample) {
+                    imeShrinking = rawImeHeight < cachedImeHeight;
                     imeHeight = rawImeHeight;
                     imeVisible = rawImeVisible;
                     imeHiddenNow = imeWasVisible && !imeVisible;
@@ -1327,6 +1330,9 @@ public final class EuvActivity extends Activity {
                 if (shouldSync) {
                     insetsSyncedToNative = true;
                 }
+            }
+            if (imeHiddenNow || imeShrinking) {
+                cancelPendingImeShow();
             }
             if (!shouldSync) {
                 return;
@@ -1510,6 +1516,14 @@ public final class EuvActivity extends Activity {
             return false;
         }
 
+        private void cancelPendingImeShow() {
+            Runnable pending = pendingImeShowRunnable;
+            pendingImeShowRunnable = null;
+            if (pending != null) {
+                removeCallbacks(pending);
+            }
+        }
+
         void setSoftKeyboardVisible(boolean show) {
             if (destroyed) return;
             Context ctx = getContext();
@@ -1517,7 +1531,15 @@ public final class EuvActivity extends Activity {
             try {
                 InputMethodManager imm = (InputMethodManager) ctx.getSystemService(Context.INPUT_METHOD_SERVICE);
                 if (imm == null) return;
+                cancelPendingImeShow();
                 if (show) {
+                    boolean alreadyVisible;
+                    synchronized (safeLock) {
+                        alreadyVisible = lastSyncedImeVisible;
+                    }
+                    if (alreadyVisible && hasFocus()) {
+                        return;
+                    }
                     requestFocus();
                     imm.restartInput(this);
                     boolean shown = imm.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT);
@@ -1528,21 +1550,33 @@ public final class EuvActivity extends Activity {
                         }
                     }
                     if (!shown) {
-                        postDelayed(() -> {
-                            if (destroyed || !isAttachedToWindow()) return;
-                            try {
-                                requestFocus();
-                                imm.restartInput(this);
-                                imm.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT);
-                                if (Build.VERSION.SDK_INT >= 30) {
-                                    WindowInsetsController ctrl = getWindowInsetsController();
-                                    if (ctrl != null) {
-                                        ctrl.show(WindowInsets.Type.ime());
-                                    }
+                        Runnable retryShow = new Runnable() {
+                            @Override
+                            public void run() {
+                                if (pendingImeShowRunnable != this) return;
+                                pendingImeShowRunnable = null;
+                                if (destroyed || !isAttachedToWindow()) return;
+                                boolean imeAlreadyOpen;
+                                synchronized (safeLock) {
+                                    imeAlreadyOpen = lastSyncedImeVisible;
                                 }
-                            } catch (Throwable ignored) {
+                                if (imeAlreadyOpen) return;
+                                try {
+                                    requestFocus();
+                                    imm.restartInput(EuvCanvasView.this);
+                                    imm.showSoftInput(EuvCanvasView.this, InputMethodManager.SHOW_IMPLICIT);
+                                    if (Build.VERSION.SDK_INT >= 30) {
+                                        WindowInsetsController ctrl = getWindowInsetsController();
+                                        if (ctrl != null) {
+                                            ctrl.show(WindowInsets.Type.ime());
+                                        }
+                                    }
+                                } catch (Throwable ignored) {
+                                }
                             }
-                        }, 40L);
+                        };
+                        pendingImeShowRunnable = retryShow;
+                        postDelayed(retryShow, 40L);
                     }
                 } else {
                     if (Build.VERSION.SDK_INT >= 30) {
@@ -1811,7 +1845,7 @@ public final class EuvActivity extends Activity {
             });
             if (!posted) return;
             try {
-                latch.await(250L, TimeUnit.MILLISECONDS);
+                latch.await(750L, TimeUnit.MILLISECONDS);
             } catch (InterruptedException ignored) {
                 Thread.currentThread().interrupt();
             }
@@ -2005,13 +2039,24 @@ public final class EuvActivity extends Activity {
                 pendingMoveCount = 0;
                 pendingMoveMask = 0L;
             }
-            renderHandler.post(() -> {
-                if (handle != 0) {
-                    EuvNativeBridge.nativeTouchCancel(handle, -1);
-                    EuvNativeBridge.nativeSystemLifecycle(handle, 4);
+            CountDownLatch latch = new CountDownLatch(1);
+            boolean posted = renderHandler.post(() -> {
+                try {
+                    if (handle != 0) {
+                        EuvNativeBridge.nativeTouchCancel(handle, -1);
+                        EuvNativeBridge.nativeSystemLifecycle(handle, 4);
+                    }
+                    stopLoopOnRenderThread();
+                } finally {
+                    latch.countDown();
                 }
-                stopLoopOnRenderThread();
             });
+            if (!posted) return;
+            try {
+                latch.await(500L, TimeUnit.MILLISECONDS);
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            }
         }
 
         void startLoop() {
@@ -2028,6 +2073,7 @@ public final class EuvActivity extends Activity {
             if (destroyed) return;
             destroyed = true;
             activityResumed = false;
+            cancelPendingImeShow();
             synchronized (moveLock) {
                 hasPendingMove = false;
                 pendingMoveCount = 0;

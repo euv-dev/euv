@@ -1340,7 +1340,7 @@ fn release_updater_covers_parsing_selection_verification_lifecycle_and_local_cur
             if mode == 1 {
                 return Err("network down".to_string());
             }
-            if mode == 2 && url.ends_with("/releases/latest") {
+            if mode == 2 && url.ends_with("/releases?per_page=20") {
                 return Ok(b"{broken".to_vec());
             }
             if mode == 3 && dest.is_some() {
@@ -1353,7 +1353,7 @@ fn release_updater_covers_parsing_selection_verification_lifecycle_and_local_cur
                 }
                 return Err("download cancelled".to_string());
             }
-            let data: &[u8] = if url.ends_with("/releases/latest") {
+            let data: &[u8] = if url.ends_with("/releases?per_page=20") {
                 if mode == 5 {
                     &tar_json_bytes
                 } else {
@@ -1455,9 +1455,15 @@ fn release_updater_covers_parsing_selection_verification_lifecycle_and_local_cur
         Some(ReleaseUpdateKind::WasmDynamic)
     );
     assert!(s_wasm_ok.get_wasm_version() >= 74_000);
+    assert!(!s_wasm_ok.has_update());
+    assert_eq!(
+        ReleaseInfo::format_version_code(s_wasm_ok.get_wasm_version()),
+        "0.74.0"
+    );
     ctrl.clear_wasm_update();
     assert_eq!(ctrl.snapshot().get_wasm_version(), 0);
     assert_eq!(ctrl.snapshot().get_phase(), ReleaseUpdatePhase::Available);
+    assert!(ctrl.snapshot().has_update());
     ctrl.set_auto_install(false);
     assert!(ctrl.start_download(ReleaseUpdateKind::Installer));
     let s_ready: ReleaseUpdateSnapshot =
@@ -1503,11 +1509,22 @@ fn release_updater_covers_parsing_selection_verification_lifecycle_and_local_cur
     assert_eq!(s_utd.get_phase(), ReleaseUpdatePhase::UpToDate);
     assert!(!s_utd.has_update());
     assert_updater_cache_reuse_and_semver_rules();
+    assert_updater_published_artifact_rules();
     ReleaseUpdateController::register_http_handler(None);
     if let Ok(listener) = TcpListener::bind("127.0.0.1:0")
         && let Ok(addr) = listener.local_addr()
     {
-        let body: String = r#"{"tag_name":"v0.99.0","assets":[]}"#.to_string();
+        let body: String = json!([{
+            "tag_name": "v0.99.0",
+            "draft": false,
+            "prerelease": false,
+            "assets": [{
+                "name": "euv-0.99.0-dynamic.wasm",
+                "browser_download_url": "https://example.invalid/euv-0.99.0-dynamic.wasm",
+                "size": 64
+            }]
+        }])
+        .to_string();
         let resp: String = format!(
             "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
             body.len()
@@ -1531,6 +1548,7 @@ fn release_updater_covers_parsing_selection_verification_lifecycle_and_local_cur
         let _: thread::Result<()> = srv.join();
         assert_eq!(s_live.get_phase(), ReleaseUpdatePhase::Available);
         assert_eq!(s_live.get_latest_version(), "0.99.0");
+        assert!(s_live.has_update());
     }
     let _: io::Result<()> = fs::remove_dir_all(&stage_dir);
 }
@@ -1954,7 +1972,7 @@ fn assert_updater_cache_reuse_and_semver_rules() {
     ReleaseUpdateController::register_http_handler(Some(Arc::new(
         move |url: &str, dest: Option<&Path>, on_prog: &dyn Fn(u64, u64), cancel: &AtomicBool| {
             let cur_mode: u8 = mode_cb.load(Ordering::Acquire);
-            let data: &[u8] = if url.ends_with("/releases/latest") {
+            let data: &[u8] = if url.ends_with("/releases?per_page=20") {
                 match cur_mode {
                     2 => &rel_zero_size,
                     3 => &rel_pre_flag,
@@ -2163,6 +2181,302 @@ fn assert_updater_cache_reuse_and_semver_rules() {
     assert!(wasm_two.get_sha256_verified());
     assert_eq!(wasm_hits.load(Ordering::Acquire), 1);
     let _: io::Result<()> = fs::remove_dir_all(&cache_dir);
+}
+
+fn assert_updater_published_artifact_rules() {
+    assert_eq!(ReleaseInfo::format_version_code(0), "0.0.0");
+    assert_eq!(ReleaseInfo::format_version_code(1), "0.0.1");
+    assert_eq!(ReleaseInfo::format_version_code(6_024), "0.6.24");
+    assert_eq!(ReleaseInfo::format_version_code(73_030), "0.73.30");
+    assert_eq!(ReleaseInfo::format_version_code(1_002_003), "1.2.3");
+    assert!(ReleaseInfo::from_github_releases_json("{bad").is_err());
+    assert!(ReleaseInfo::from_github_releases_json("42").is_err());
+    let single_obj: Vec<ReleaseInfo> = ReleaseInfo::from_github_releases_json(
+        r#"{"tag_name":"v0.74.0","draft":true,"prerelease":false,"assets":[]}"#,
+    )
+    .expect("single release object fallback should parse");
+    assert_eq!(single_obj.len(), 1);
+    assert!(single_obj[0].get_draft());
+    let feed_json: String = json!([
+        {"name": "missing-tag-entry"},
+        {
+            "tag_name": "v0.79.0",
+            "draft": true,
+            "prerelease": false,
+            "assets": [
+                {"name": "EuvShowcase-0.79.0-macos-arm64.dmg", "browser_download_url": "https://example.invalid/079.dmg", "size": 100}
+            ]
+        },
+        {
+            "tag_name": "v0.78.0",
+            "draft": false,
+            "prerelease": true,
+            "assets": [
+                {"name": "EuvShowcase-0.78.0-macos-arm64.dmg", "browser_download_url": "https://example.invalid/078.dmg", "size": 100}
+            ]
+        },
+        {
+            "tag_name": "v0.77.0-rc.1",
+            "draft": false,
+            "prerelease": false,
+            "assets": [
+                {"name": "EuvShowcase-0.77.0-macos-arm64.dmg", "browser_download_url": "https://example.invalid/077.dmg", "size": 100}
+            ]
+        },
+        {
+            "tag_name": "nightly",
+            "draft": false,
+            "prerelease": false,
+            "assets": [
+                {"name": "EuvShowcase-macos-arm64.dmg", "browser_download_url": "https://example.invalid/nightly.dmg", "size": 100}
+            ]
+        },
+        {
+            "tag_name": "v0.76.0",
+            "draft": false,
+            "prerelease": false,
+            "assets": []
+        },
+        {
+            "tag_name": "v0.75.5",
+            "draft": false,
+            "prerelease": false,
+            "assets": [
+                {"name": "EuvShowcase-0.75.5-windows-x86_64-setup.exe", "browser_download_url": "https://example.invalid/win.exe", "size": 100},
+                {"name": "SHA256SUMS.txt", "browser_download_url": "https://example.invalid/sums.txt", "size": 64}
+            ]
+        },
+        {
+            "tag_name": "v0.75.4",
+            "draft": false,
+            "prerelease": false,
+            "assets": [
+                {"name": "EuvShowcase-0.74.0-macos-arm64.dmg", "browser_download_url": "https://example.invalid/stale.dmg", "size": 100}
+            ]
+        },
+        {
+            "tag_name": "v0.73.0",
+            "draft": false,
+            "prerelease": false,
+            "assets": [
+                {"name": "EuvShowcase-0.73.0-macos-arm64.dmg", "browser_download_url": "https://example.invalid/073.dmg", "size": 100}
+            ]
+        },
+        {
+            "tag_name": "v0.75.0",
+            "draft": false,
+            "prerelease": false,
+            "assets": [
+                {"name": "app-0.75.0-macos-arm64.dmg", "browser_download_url": "https://example.invalid/075.dmg", "size": 200},
+                {"name": "patch-0.75.0.wasm", "browser_download_url": "https://example.invalid/075.wasm", "size": 64}
+            ]
+        },
+        {
+            "tag_name": "v0.74.0",
+            "draft": false,
+            "prerelease": false,
+            "assets": [
+                {"name": "EuvShowcase-1.0.0.1-macos-arm64.dmg", "browser_download_url": "https://example.invalid/074.dmg", "size": 100}
+            ]
+        }
+    ])
+    .to_string();
+    let parsed_feed: Vec<ReleaseInfo> =
+        ReleaseInfo::from_github_releases_json(&feed_json).expect("release feed should parse");
+    assert_eq!(parsed_feed.len(), 10);
+    let mac_target: ReleaseTarget =
+        ReleaseTarget::new(PlatformKind::MacOs, "aarch64".to_string(), false);
+    let (winner, win_sel): (ReleaseInfo, ReleaseAssetSelection) =
+        ReleaseInfo::select_latest_published(&parsed_feed, &mac_target)
+            .expect("should select v0.75.0");
+    assert_eq!(winner.get_version(), "0.75.0");
+    assert!(win_sel.has_downloadable_asset());
+    assert_eq!(
+        win_sel
+            .installer()
+            .map(|a: &ReleaseAsset| a.get_name().as_str()),
+        Some("app-0.75.0-macos-arm64.dmg")
+    );
+    assert_eq!(
+        win_sel.wasm().map(|a: &ReleaseAsset| a.get_name().as_str()),
+        Some("patch-0.75.0.wasm")
+    );
+    assert!(ReleaseInfo::select_latest_published(&[], &mac_target).is_none());
+    let mut snap_no_asset: ReleaseUpdateSnapshot = ReleaseUpdateSnapshot::default();
+    let _: &mut ReleaseUpdateSnapshot = snap_no_asset
+        .set_current_version("0.73.30".to_string())
+        .set_latest_version("0.75.0".to_string());
+    assert!(!snap_no_asset.has_update());
+    let mut snap_draft: ReleaseUpdateSnapshot = ReleaseUpdateSnapshot::default();
+    let mut draft_rel: ReleaseInfo = ReleaseInfo::default();
+    let _: &mut ReleaseInfo = draft_rel.set_draft(true);
+    let _: &mut ReleaseUpdateSnapshot = snap_draft
+        .set_current_version("0.73.30".to_string())
+        .set_latest_version("0.75.0".to_string())
+        .set_selection(win_sel.clone())
+        .set_release(Some(draft_rel));
+    assert!(!snap_draft.has_update());
+    let mut snap_wasm_eq: ReleaseUpdateSnapshot = ReleaseUpdateSnapshot::default();
+    let _: &mut ReleaseUpdateSnapshot = snap_wasm_eq
+        .set_current_version("0.73.29".to_string())
+        .set_latest_version("0.75.0".to_string())
+        .set_wasm_version(75_000)
+        .set_selection(win_sel.clone());
+    assert!(!snap_wasm_eq.has_update());
+    let mut snap_wasm_low: ReleaseUpdateSnapshot = ReleaseUpdateSnapshot::default();
+    let _: &mut ReleaseUpdateSnapshot = snap_wasm_low
+        .set_current_version("0.73.29".to_string())
+        .set_latest_version("0.75.0".to_string())
+        .set_wasm_version(3)
+        .set_selection(win_sel.clone());
+    assert!(snap_wasm_low.has_update());
+    let mut snap_wasm_mid: ReleaseUpdateSnapshot = ReleaseUpdateSnapshot::default();
+    let _: &mut ReleaseUpdateSnapshot = snap_wasm_mid
+        .set_current_version("0.73.29".to_string())
+        .set_latest_version("0.75.0".to_string())
+        .set_wasm_version(73_030)
+        .set_selection(win_sel.clone());
+    assert!(snap_wasm_mid.has_update());
+    let mut snap_pre_cur: ReleaseUpdateSnapshot = ReleaseUpdateSnapshot::default();
+    let _: &mut ReleaseUpdateSnapshot = snap_pre_cur
+        .set_current_version("0.75.0-rc.1".to_string())
+        .set_latest_version("0.75.0".to_string())
+        .set_selection(win_sel.clone());
+    assert!(snap_pre_cur.has_update());
+    let _: &mut ReleaseUpdateSnapshot = snap_pre_cur.set_wasm_version(75_000);
+    assert!(!snap_pre_cur.has_update());
+    let mut snap_bad_cand: ReleaseUpdateSnapshot = ReleaseUpdateSnapshot::default();
+    let _: &mut ReleaseUpdateSnapshot = snap_bad_cand
+        .set_current_version("0.73.29".to_string())
+        .set_latest_version("not-semver".to_string())
+        .set_selection(win_sel);
+    assert!(!snap_bad_cand.has_update());
+    let wasm_payload: Vec<u8> =
+        WasmSandboxConfig::build_partial_widget_wasm("euv published", 74_000, 0x2563EB);
+    let feed_empty_assets: Vec<u8> = json!([
+        {"tag_name": "v0.76.0", "draft": false, "prerelease": false, "assets": []},
+        {
+            "tag_name": "v0.75.0",
+            "draft": false,
+            "prerelease": false,
+            "assets": [
+                {"name": "EuvShowcase-0.75.0-windows-x86_64-setup.exe", "browser_download_url": "https://example.invalid/win.exe", "size": 100}
+            ]
+        }
+    ])
+    .to_string()
+    .into_bytes();
+    let feed_v74: Vec<u8> = json!([
+        {
+            "tag_name": "v0.76.0",
+            "draft": true,
+            "prerelease": false,
+            "assets": [
+                {"name": "euv-0.76.0-dynamic.wasm", "browser_download_url": "https://example.invalid/pub-076.wasm", "size": wasm_payload.len()}
+            ]
+        },
+        {
+            "tag_name": "v0.74.0",
+            "draft": false,
+            "prerelease": false,
+            "assets": [
+                {"name": "euv-0.74.0-dynamic.wasm", "browser_download_url": "https://example.invalid/pub-074.wasm", "size": wasm_payload.len()}
+            ]
+        }
+    ])
+    .to_string()
+    .into_bytes();
+    let feed_v75: Vec<u8> = json!([
+        {
+            "tag_name": "v0.75.0",
+            "draft": false,
+            "prerelease": false,
+            "assets": [
+                {"name": "EuvShowcase-0.75.0-macos-arm64.dmg", "browser_download_url": "https://example.invalid/pub-075.dmg", "size": 128}
+            ]
+        }
+    ])
+    .to_string()
+    .into_bytes();
+    let mode: Arc<AtomicU8> = Arc::new(AtomicU8::new(0));
+    let mode_cb: Arc<AtomicU8> = Arc::clone(&mode);
+    let wasm_cb: Vec<u8> = wasm_payload;
+    ReleaseUpdateController::register_http_handler(Some(Arc::new(
+        move |url: &str, dest: Option<&Path>, on_prog: &dyn Fn(u64, u64), _: &AtomicBool| {
+            let cur_mode: u8 = mode_cb.load(Ordering::Acquire);
+            let data: &[u8] = if url.ends_with("/releases?per_page=20") {
+                match cur_mode {
+                    1 => &feed_v74,
+                    2 => &feed_v75,
+                    _ => &feed_empty_assets,
+                }
+            } else if url.ends_with("pub-074.wasm") {
+                &wasm_cb
+            } else {
+                return Err(format!("unexpected url {url}"));
+            };
+            if let Some(path) = dest {
+                if let Some(parent) = path.parent() {
+                    let _: io::Result<()> = fs::create_dir_all(parent);
+                }
+                fs::write(path, data).map_err(|err: io::Error| err.to_string())?;
+                on_prog(data.len() as u64, data.len() as u64);
+                Ok(Vec::new())
+            } else {
+                Ok(data.to_vec())
+            }
+        },
+    )));
+    let stage_dir: PathBuf = env::temp_dir().join("euv-updater-published-artifact-test");
+    let _: io::Result<()> = fs::remove_dir_all(&stage_dir);
+    let mut ctrl: ReleaseUpdateController =
+        ReleaseUpdateController::new("euv-dev/euv".to_string(), "0.73.29".to_string());
+    ctrl.set_api_base_url("https://example.invalid".to_string());
+    ctrl.set_download_dir(stage_dir.clone());
+    ctrl.set_target(mac_target);
+    mode.store(0, Ordering::Release);
+    assert!(ctrl.start_check());
+    let snap_none: ReleaseUpdateSnapshot =
+        poll_controller_until(&mut ctrl, None, |s: &ReleaseUpdateSnapshot| !s.is_busy());
+    assert_eq!(snap_none.get_phase(), ReleaseUpdatePhase::UpToDate);
+    assert!(!snap_none.has_update());
+    assert!(snap_none.release().is_none());
+    assert!(snap_none.get_latest_version().is_empty());
+    mode.store(1, Ordering::Release);
+    assert!(ctrl.start_check());
+    let snap_avail: ReleaseUpdateSnapshot =
+        poll_controller_until(&mut ctrl, None, |s: &ReleaseUpdateSnapshot| !s.is_busy());
+    assert_eq!(snap_avail.get_phase(), ReleaseUpdatePhase::Available);
+    assert_eq!(snap_avail.get_latest_version(), "0.74.0");
+    assert!(snap_avail.has_update());
+    assert!(ctrl.start_download(ReleaseUpdateKind::WasmDynamic));
+    let snap_applied: ReleaseUpdateSnapshot =
+        poll_controller_until(&mut ctrl, None, |s: &ReleaseUpdateSnapshot| !s.is_busy());
+    assert_eq!(snap_applied.get_phase(), ReleaseUpdatePhase::AppliedWasm);
+    assert_eq!(snap_applied.get_wasm_version(), 74_000);
+    assert!(!snap_applied.has_update());
+    assert!(ctrl.start_check());
+    let snap_recheck: ReleaseUpdateSnapshot =
+        poll_controller_until(&mut ctrl, None, |s: &ReleaseUpdateSnapshot| !s.is_busy());
+    assert_eq!(snap_recheck.get_phase(), ReleaseUpdatePhase::UpToDate);
+    assert!(!snap_recheck.has_update());
+    assert!(snap_recheck.get_detail().is_empty());
+    assert_eq!(snap_recheck.get_wasm_version(), 74_000);
+    ctrl.clear_wasm_update();
+    let snap_restored: ReleaseUpdateSnapshot = ctrl.snapshot();
+    assert_eq!(snap_restored.get_wasm_version(), 0);
+    assert_eq!(snap_restored.get_phase(), ReleaseUpdatePhase::Available);
+    assert!(snap_restored.has_update());
+    mode.store(2, Ordering::Release);
+    assert!(ctrl.start_check());
+    let snap_v75: ReleaseUpdateSnapshot =
+        poll_controller_until(&mut ctrl, None, |s: &ReleaseUpdateSnapshot| !s.is_busy());
+    assert_eq!(snap_v75.get_phase(), ReleaseUpdatePhase::Available);
+    assert_eq!(snap_v75.get_latest_version(), "0.75.0");
+    assert!(snap_v75.get_local_path().is_empty());
+    assert!(!snap_v75.get_sha256_verified());
+    assert!(snap_v75.active_kind().is_none());
+    let _: io::Result<()> = fs::remove_dir_all(&stage_dir);
 }
 
 #[test]

@@ -31,15 +31,21 @@ import android.view.Surface;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.widget.Toast;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.lang.ref.WeakReference;
 import java.net.HttpURLConnection;
+import java.net.InetSocketAddress;
+import java.net.Proxy;
+import java.net.URI;
 import java.net.URL;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 
 public final class EuvNativeBridge {
     private static final String CHANNEL_ID = "euv_native_alerts";
@@ -226,23 +232,66 @@ public final class EuvNativeBridge {
         return nativeLibLoaded;
     }
 
-    public static long registerHostActivity(Activity activity) {
+    private static void setEnvIfMissing(String key, String value) {
+        if (key == null || value == null || value.isEmpty()) {
+            return;
+        }
         try {
-            File cacheDir = (activity != null) ? activity.getCacheDir() : null;
-            if (cacheDir != null) {
-                Os.setenv("TMPDIR", cacheDir.getAbsolutePath(), true);
+            String existing = Os.getenv(key);
+            if (existing != null && !existing.isEmpty()) {
+                return;
             }
-            File filesDir = (activity != null) ? activity.getFilesDir() : null;
-            File updatesRoot = (filesDir != null) ? filesDir : cacheDir;
-            if (updatesRoot != null) {
-                File updatesDir = new File(updatesRoot, "euv-updates");
+            Os.setenv(key, value, false);
+        } catch (Throwable err) {
+            Log.w("euv-native", "Failed to export " + key + ": " + err.getMessage());
+        }
+    }
+
+    private static void ensureStorageEnvironment(Activity activity) {
+        if (activity == null) {
+            return;
+        }
+        try {
+            File filesDir = activity.getFilesDir();
+            File cacheDir = activity.getCacheDir();
+            File baseDir = (filesDir != null) ? filesDir : cacheDir;
+            File tmpDir = (cacheDir != null) ? cacheDir : filesDir;
+            if (baseDir != null) {
+                if (!baseDir.exists()) {
+                    baseDir.mkdirs();
+                }
+                File configDir = new File(baseDir, "config");
+                if (!configDir.exists()) {
+                    configDir.mkdirs();
+                }
+                File dataDir = new File(baseDir, "data");
+                if (!dataDir.exists()) {
+                    dataDir.mkdirs();
+                }
+                File updatesDir = new File(baseDir, "euv-updates");
                 if (!updatesDir.exists()) {
                     updatesDir.mkdirs();
                 }
-                Os.setenv("EUV_UPDATES_DIR", updatesDir.getAbsolutePath(), true);
+                setEnvIfMissing("HOME", baseDir.getAbsolutePath());
+                setEnvIfMissing("XDG_CONFIG_HOME", configDir.getAbsolutePath());
+                setEnvIfMissing("XDG_DATA_HOME", dataDir.getAbsolutePath());
+                setEnvIfMissing("EUV_PREFS_PATH", new File(baseDir, "euv-prefs.json").getAbsolutePath());
+                setEnvIfMissing("EUV_UPDATES_DIR", updatesDir.getAbsolutePath());
             }
-        } catch (Throwable ignored) {
+            if (tmpDir != null) {
+                if (!tmpDir.exists()) {
+                    tmpDir.mkdirs();
+                }
+                setEnvIfMissing("XDG_CACHE_HOME", tmpDir.getAbsolutePath());
+                setEnvIfMissing("TMPDIR", tmpDir.getAbsolutePath());
+            }
+        } catch (Throwable err) {
+            Log.w("euv-native", "ensureStorageEnvironment failed: " + err.getMessage());
         }
+    }
+
+    public static long registerHostActivity(Activity activity) {
+        ensureStorageEnvironment(activity);
         synchronized (HOST_LOCK) {
             activeSessionGen += 1L;
             hostActivity = new WeakReference<>(activity);
@@ -274,6 +323,7 @@ public final class EuvNativeBridge {
     }
 
     public static void setHostActivity(Activity activity) {
+        ensureStorageEnvironment(activity);
         synchronized (HOST_LOCK) {
             if (activity != null) {
                 activeSessionGen += 1L;
@@ -577,65 +627,212 @@ public final class EuvNativeBridge {
         return true;
     }
 
+    private static byte[] encodeHttpError(String message) {
+        String safe = (message != null && !message.isEmpty()) ? message : "Android HTTPS download failed";
+        byte[] utf8 = safe.getBytes(StandardCharsets.UTF_8);
+        byte[] out = new byte[1 + utf8.length];
+        out[0] = 1;
+        System.arraycopy(utf8, 0, out, 1, utf8.length);
+        return out;
+    }
+
+    private static Proxy resolveEnvProxy() {
+        String raw = null;
+        try {
+            raw = Os.getenv("EUV_PROXY_URL");
+            if (raw == null || raw.trim().isEmpty()) {
+                raw = Os.getenv("HTTPS_PROXY");
+            }
+            if (raw == null || raw.trim().isEmpty()) {
+                raw = Os.getenv("HTTP_PROXY");
+            }
+        } catch (Throwable ignored) {
+        }
+        if (raw == null) {
+            return null;
+        }
+        String trimmed = raw.trim();
+        if (trimmed.isEmpty()) {
+            return null;
+        }
+        try {
+            if (!trimmed.contains("://")) {
+                trimmed = "http://" + trimmed;
+            }
+            URI uri = URI.create(trimmed);
+            String host = uri.getHost();
+            if (host == null || host.isEmpty()) {
+                return null;
+            }
+            String scheme = (uri.getScheme() != null) ? uri.getScheme().toLowerCase() : "http";
+            int port = uri.getPort();
+            if (port <= 0) {
+                port = scheme.startsWith("socks") ? 1080 : (scheme.equals("https") ? 443 : 80);
+            }
+            Proxy.Type type = scheme.startsWith("socks") ? Proxy.Type.SOCKS : Proxy.Type.HTTP;
+            return new Proxy(type, new InetSocketAddress(host, port));
+        } catch (Throwable err) {
+            Log.w("euv-native", "Ignoring invalid EUV_PROXY_URL: " + err.getMessage());
+            return null;
+        }
+    }
+
+    private static String readErrorSnippet(HttpURLConnection conn) {
+        if (conn == null) {
+            return "";
+        }
+        try (InputStream errStream = conn.getErrorStream()) {
+            if (errStream == null) {
+                return "";
+            }
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+            byte[] buf = new byte[512];
+            int total = 0;
+            int n;
+            while (total < 512 && (n = errStream.read(buf, 0, Math.min(buf.length, 512 - total))) > 0) {
+                baos.write(buf, 0, n);
+                total += n;
+            }
+            String raw = new String(baos.toByteArray(), StandardCharsets.UTF_8);
+            return raw.replace('\r', ' ').replace('\n', ' ').trim();
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    public static byte[] httpDownloadResult(String urlStr, String destPath) {
+        if (urlStr == null || urlStr.isEmpty()) {
+            return encodeHttpError("empty download URL");
+        }
+        boolean toFile = destPath != null && !destPath.isEmpty();
+        File outFile = toFile ? new File(destPath) : null;
+        Proxy proxy = resolveEnvProxy();
+        String lastError = "Android HTTPS download failed for " + urlStr;
+        for (int attempt = 0; attempt < 3; attempt++) {
+            HttpURLConnection conn = null;
+            try {
+                if (toFile && outFile != null) {
+                    File parent = outFile.getParentFile();
+                    if (parent != null && !parent.exists()) {
+                        parent.mkdirs();
+                    }
+                }
+                String currentUrl = urlStr;
+                boolean retryable = false;
+                boolean completed = false;
+                for (int hop = 0; hop < 6; hop++) {
+                    if (!(currentUrl.startsWith("https://") || currentUrl.startsWith("http://"))) {
+                        return encodeHttpError("unsupported URL scheme: " + currentUrl);
+                    }
+                    URL parsed = new URL(currentUrl);
+                    conn = (HttpURLConnection) ((proxy != null) ? parsed.openConnection(proxy) : parsed.openConnection());
+                    conn.setInstanceFollowRedirects(false);
+                    conn.setConnectTimeout(15000);
+                    conn.setReadTimeout(60000);
+                    conn.setRequestProperty("User-Agent", "euv-updater/1.0");
+                    boolean isApiMeta = (currentUrl.contains("api.github.com") || currentUrl.contains("/repos/"))
+                        && currentUrl.contains("/releases")
+                        && !currentUrl.contains("/releases/download/")
+                        && !currentUrl.contains("/releases/assets/");
+                    conn.setRequestProperty("Accept", isApiMeta ? "application/vnd.github+json" : "*/*");
+                    if (isApiMeta) {
+                        conn.setRequestProperty("X-GitHub-Api-Version", "2022-11-28");
+                    }
+                    int code = conn.getResponseCode();
+                    if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                        String loc = conn.getHeaderField("Location");
+                        conn.disconnect();
+                        conn = null;
+                        if (loc == null || loc.isEmpty()) {
+                            return encodeHttpError("HTTP " + code + " redirect missing Location header");
+                        }
+                        currentUrl = new URL(parsed, loc).toString();
+                        continue;
+                    }
+                    if (code < 200 || code >= 300) {
+                        String msg = conn.getResponseMessage();
+                        String snippet = readErrorSnippet(conn);
+                        StringBuilder detail = new StringBuilder();
+                        detail.append("HTTP ").append(code);
+                        if (msg != null && !msg.isEmpty()) {
+                            detail.append(' ').append(msg);
+                        }
+                        if (!snippet.isEmpty()) {
+                            detail.append(": ").append(snippet);
+                        }
+                        lastError = detail.toString();
+                        retryable = (code == 429 || code >= 500);
+                        completed = true;
+                        break;
+                    }
+                    if (toFile && outFile != null) {
+                        try (InputStream in = conn.getInputStream();
+                             FileOutputStream out = new FileOutputStream(outFile)) {
+                            byte[] buf = new byte[32768];
+                            int n;
+                            while ((n = in.read(buf)) >= 0) {
+                                out.write(buf, 0, n);
+                            }
+                            out.flush();
+                            try {
+                                out.getFD().sync();
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                        return new byte[] { 0 };
+                    } else {
+                        ByteArrayOutputStream baos = new ByteArrayOutputStream(16384);
+                        baos.write(0);
+                        try (InputStream in = conn.getInputStream()) {
+                            byte[] buf = new byte[32768];
+                            int n;
+                            while ((n = in.read(buf)) >= 0) {
+                                baos.write(buf, 0, n);
+                            }
+                        }
+                        return baos.toByteArray();
+                    }
+                }
+                if (!completed) {
+                    return encodeHttpError("too many redirects for " + urlStr);
+                }
+                if (!retryable || attempt >= 2) {
+                    Log.w("euv-native", "httpDownloadResult failed: " + lastError);
+                    return encodeHttpError(lastError);
+                }
+            } catch (IOException err) {
+                String msg = (err.getMessage() != null && !err.getMessage().isEmpty()) ? err.getMessage() : "I/O error";
+                lastError = err.getClass().getSimpleName() + ": " + msg;
+                if (attempt >= 2) {
+                    Log.w("euv-native", "httpDownloadResult failed: " + lastError);
+                    return encodeHttpError(lastError);
+                }
+            } catch (Throwable err) {
+                String msg = (err.getMessage() != null && !err.getMessage().isEmpty()) ? err.getMessage() : "unexpected error";
+                String detail = err.getClass().getSimpleName() + ": " + msg;
+                Log.w("euv-native", "httpDownloadResult failed: " + detail);
+                return encodeHttpError(detail);
+            } finally {
+                if (conn != null) {
+                    conn.disconnect();
+                }
+            }
+            try {
+                Thread.sleep((attempt == 0) ? 400L : 1000L);
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+                return encodeHttpError("download interrupted");
+            }
+        }
+        return encodeHttpError(lastError);
+    }
+
     public static boolean httpDownload(String urlStr, String destPath) {
         if (urlStr == null || destPath == null || urlStr.isEmpty() || destPath.isEmpty()) {
             return false;
         }
-        HttpURLConnection conn = null;
-        try {
-            File outFile = new File(destPath);
-            File parent = outFile.getParentFile();
-            if (parent != null && !parent.exists()) {
-                parent.mkdirs();
-            }
-            String currentUrl = urlStr;
-            for (int hop = 0; hop < 6; hop++) {
-                if (!(currentUrl.startsWith("https://") || currentUrl.startsWith("http://"))) {
-                    return false;
-                }
-                conn = (HttpURLConnection) new URL(currentUrl).openConnection();
-                conn.setInstanceFollowRedirects(false);
-                conn.setConnectTimeout(15000);
-                conn.setReadTimeout(60000);
-                conn.setRequestProperty("User-Agent", "euv-updater/1.0");
-                boolean isApiMeta = (currentUrl.contains("api.github.com") || currentUrl.contains("/repos/"))
-                    && currentUrl.contains("/releases/")
-                    && !currentUrl.contains("/releases/download/")
-                    && !currentUrl.contains("/releases/assets/");
-                conn.setRequestProperty("Accept", isApiMeta ? "application/vnd.github+json" : "*/*");
-                int code = conn.getResponseCode();
-                if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
-                    String loc = conn.getHeaderField("Location");
-                    conn.disconnect();
-                    conn = null;
-                    if (loc == null || loc.isEmpty()) {
-                        return false;
-                    }
-                    currentUrl = new URL(new URL(currentUrl), loc).toString();
-                    continue;
-                }
-                if (code < 200 || code >= 300) {
-                    return false;
-                }
-                try (InputStream in = conn.getInputStream();
-                     OutputStream out = new FileOutputStream(outFile)) {
-                    byte[] buf = new byte[32768];
-                    int n;
-                    while ((n = in.read(buf)) >= 0) {
-                        out.write(buf, 0, n);
-                    }
-                }
-                return true;
-            }
-            return false;
-        } catch (Throwable err) {
-            Log.w("euv-native", "httpDownload failed: " + err.getMessage());
-            return false;
-        } finally {
-            if (conn != null) {
-                conn.disconnect();
-            }
-        }
+        byte[] res = httpDownloadResult(urlStr, destPath);
+        return res != null && res.length > 0 && res[0] == 0;
     }
 
     public static native long nativeCreate(

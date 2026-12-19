@@ -34,6 +34,15 @@ pub struct EuvInput {
     #[get(type(copy))]
     #[prop(custom)]
     pub(crate) style: Option<Style>,
+    /// Optional leading inline node placed inside the input row before the editable text area.
+    #[new(skip)]
+    #[get(type(copy))]
+    #[prop(custom)]
+    pub(crate) leading: Option<NodeId>,
+    /// Optional list of leading inline nodes placed inside the input row before the editable text area.
+    #[new(skip)]
+    #[prop(custom)]
+    pub(crate) leading_actions: Vec<NodeId>,
     /// Optional trailing inline action node placed inside the input row without overlapping text.
     #[new(skip)]
     #[get(type(copy))]

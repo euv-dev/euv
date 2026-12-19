@@ -30,7 +30,17 @@ pub(crate) use r#type::{
     FtSelectSizeFn, FtSetCharSizeFn, FtSetPixelSizesFn,
 };
 #[cfg(target_os = "windows")]
-pub(crate) use r#type::{WinComReleaseFn, WinDWriteCreateFactoryFn};
+pub(crate) use r#type::{
+    WinComAddRefMethodFn, WinComQueryInterfaceFn, WinComReleaseFn, WinComReleaseMethodFn,
+    WinDWriteAnalysisCreateTextureFn, WinDWriteAnalysisGetBoundsFn,
+    WinDWriteColorEnumGetCurrentRunFn, WinDWriteColorEnumMoveNextFn, WinDWriteCreateFactoryFn,
+    WinDWriteCreateGlyphRunAnalysis2Fn, WinDWriteCreateGlyphRunAnalysisFn,
+    WinDWriteCreateTextFormatFn, WinDWriteCreateTextLayoutFn, WinDWriteLayoutDrawFn,
+    WinDWriteLayoutGetClusterMetricsFn, WinDWriteLayoutGetMetricsFn,
+    WinDWriteRendererDrawGlyphRunFn, WinDWriteRendererDrawInlineFn, WinDWriteRendererDrawLineFn,
+    WinDWriteRendererPpdFn, WinDWriteRendererSnapFn, WinDWriteRendererTransformFn,
+    WinDWriteSetU32PropertyFn, WinDWriteTranslateColorGlyphRunFn,
+};
 pub(crate) use {r#fn::*, r#static::*};
 
 use super::*;

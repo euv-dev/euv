@@ -756,6 +756,104 @@ pub(crate) fn mount_input_trailing_slot(
     slot_node
 }
 
+/// Mounts a non-wrapping inline leading slot row containing normalized icon or control nodes placed before the editable input area.
+///
+/// # Arguments
+///
+/// - `&Context` - Active framework build context.
+/// - `&[NodeId]` - Ordered leading slot nodes to normalize and append.
+/// - `f32` - Maximum inner control height in logical pixels.
+/// - `f32` - Outer input frame corner radius in logical pixels.
+/// - `Edges` - Slot padding preserving outer horizontal inset on the leading edge.
+/// - `NodeId` - Underlying editable input node focused when clicking non-interactive leading slot area.
+/// - `bool` - Whether the input is disabled.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted leading slot row node handle.
+#[must_use]
+pub(crate) fn mount_input_leading_slot(
+    ctx: &Context,
+    leading_nodes: &[NodeId],
+    inner_btn_h: f32,
+    outer_radius: f32,
+    padding: Edges,
+    focus_target: NodeId,
+    disabled: bool,
+) -> NodeId {
+    let slot_radius: f32 = concentric_radius(outer_radius.max(0.0), CONTROL_INSET);
+    let mut slot_style: Style = style! {
+        Height::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::Wrap(FlexWrap::NoWrap)
+        Flex::AlignItems(AlignItems::Center)
+        Flex::Shrink(FlexFactor::None)
+        Space::Gap(Length::Number(CONTROL_INSET))
+        Space::Padding(padding)
+    };
+    if !disabled {
+        let _: &mut PaintStyle = slot_style.get_mut_paint().set_cursor(CursorIcon::Text);
+    }
+    let slot_node: NodeId = view! {
+        row {
+            style: slot_style
+            focusable: false
+        }
+    };
+    let nodes_to_mount: Vec<NodeId> = leading_nodes.to_vec();
+    let focus_handler: Option<EventHandler> = if disabled {
+        None
+    } else {
+        let scene_weak: WeakSceneHandle = ctx.get_scene().downgrade();
+        Some(Rc::new(RefCell::new(move |ui_event: &Event| {
+            let target_id: NodeId = ui_event.get_target();
+            let ev_kind: &EventKind = ui_event.get_kind();
+            let focused: Option<Vec<(EventHandler, Event)>> = scene_weak.with_write(
+                |tree: &mut SceneTree| {
+                    let mut cursor: Option<NodeId> = Some(target_id);
+                    while let Some(cur_id) = cursor {
+                        if cur_id == slot_node {
+                            break;
+                        }
+                        let Some(cur_node) = tree.get_node(cur_id) else {
+                            break;
+                        };
+                        if cur_node.get_handlers().has_handler_for(ev_kind) {
+                            return None;
+                        }
+                        cursor = cur_node.parent_id();
+                    }
+                    let out_cbs: Vec<(EventHandler, Event)> = tree.update_focus(Some(focus_target));
+                    tree.set_caret_visible(true);
+                    tree.mark_dirty(focus_target, DIRTY_PAINT);
+                    Some(out_cbs)
+                },
+                None,
+            );
+            if let Some(focus_cbs) = focused {
+                for (handler, ev_out) in focus_cbs.into_iter() {
+                    if let Ok(mut func) = handler.try_borrow_mut() {
+                        func(&ev_out);
+                    }
+                }
+                Context::notify_frame_needed();
+            }
+        })))
+    };
+    ctx.get_scene().mutate(move |tree: &mut SceneTree| {
+        if let Some(handler) = focus_handler
+            && let Some(slot_mut) = tree.get_node_mut(slot_node)
+        {
+            let _: &mut EventHandlers = slot_mut.get_mut_handlers().set_on_click(Some(handler));
+        }
+        for action_id in nodes_to_mount {
+            normalize_trailing_action_node(tree, action_id, inner_btn_h, slot_radius);
+            tree.append_child(slot_node, action_id);
+        }
+    });
+    slot_node
+}
+
 /// Mounts the shared single-row toggle shell, reactive theme/checked effect, hover style, and accessibility bindings for `EuvSwitch` and `EuvCheckbox`.
 ///
 /// # Arguments

@@ -1470,6 +1470,7 @@ impl EuvTable {
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Row)
             .set_width(Length::Percent(100.0))
+            .set_flex_shrink(0.0)
             .set_align_items(AlignItems::Stretch)
             .set_overflow(Overflow::Hidden);
         head_row_st
@@ -1529,7 +1530,8 @@ impl EuvTable {
         div_st
             .get_mut_layout()
             .set_width(Length::Percent(100.0))
-            .set_height(Length::Number(border_h));
+            .set_height(Length::Number(border_h))
+            .set_flex_shrink(0.0);
         div_st
             .get_mut_paint()
             .set_background(Some(theme_palette.get_border()));
@@ -1538,6 +1540,7 @@ impl EuvTable {
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Row)
             .set_width(Length::Percent(100.0))
+            .set_flex_shrink(0.0)
             .set_align_items(AlignItems::Stretch)
             .set_overflow(Overflow::Hidden);
         let even_bg: Color = theme_palette.get_card();
@@ -1668,12 +1671,14 @@ impl EuvTable {
         let view_style: Style = style! {
             Width::Size(Length::Percent(100.0))
             Height::Size(Length::Number(live_g.get_border_width().max(1.0)))
+            Flex::Shrink(FlexFactor::None)
             Paint::Background(live_p.get_border())
         };
         let scroll_style: Style = style! {
             Flex::Direction(FlexDirection::Column)
             Flex::Grow(FlexFactor::One)
             Flex::Shrink(FlexFactor::One)
+            Flex::Basis(Length::Number(0.0))
             Height::Min(Length::Number(0.0))
             Width::Size(Length::Percent(100.0))
             Flex::AlignItems(AlignItems::Start)
@@ -1712,28 +1717,32 @@ impl EuvTable {
             Effect::new(move || {
                 let fs_lay: FullscreenSafeLayout =
                     resolve_fullscreen_safe_layout(vp_sig.get(), safe_sig.get());
+                let next_hdr_pad: Edges = fs_lay.get_header_padding();
                 let fs_body: Edges = fs_lay.get_body_padding();
+                let next_body_pad: Edges = Edges::new(
+                    SPACE_MD,
+                    SPACE_MD + fs_body.get_right(),
+                    SPACE_MD + fs_body.get_bottom(),
+                    SPACE_MD + fs_body.get_left(),
+                );
                 handle_safe.with_write(
                     |tree: &mut SceneTree| {
                         let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                         if let Some(item_count) = tree.get_node_mut(top_bar_node) {
-                            item_count
-                                .get_mut_style()
-                                .get_mut_layout()
-                                .set_padding(fs_lay.get_header_padding());
-                            tree.mark_dirty(top_bar_node, dirty_l | DIRTY_PAINT);
+                            let layout: &mut LayoutStyle =
+                                item_count.get_mut_style().get_mut_layout();
+                            if layout.get_padding() != next_hdr_pad {
+                                let _: &mut LayoutStyle = layout.set_padding(next_hdr_pad);
+                                tree.mark_dirty(top_bar_node, dirty_l | DIRTY_PAINT);
+                            }
                         }
                         if let Some(node_entry) = tree.get_node_mut(body_scroll_node) {
-                            node_entry
-                                .get_mut_style()
-                                .get_mut_layout()
-                                .set_padding(Edges::new(
-                                    SPACE_MD,
-                                    SPACE_MD + fs_body.get_right(),
-                                    SPACE_MD + fs_body.get_bottom(),
-                                    SPACE_MD + fs_body.get_left(),
-                                ));
-                            tree.mark_dirty(body_scroll_node, dirty_l | DIRTY_PAINT);
+                            let layout: &mut LayoutStyle =
+                                node_entry.get_mut_style().get_mut_layout();
+                            if layout.get_padding() != next_body_pad {
+                                let _: &mut LayoutStyle = layout.set_padding(next_body_pad);
+                                tree.mark_dirty(body_scroll_node, dirty_l | DIRTY_PAINT);
+                            }
                         }
                     },
                     (),

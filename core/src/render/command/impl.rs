@@ -2533,6 +2533,131 @@ impl PaintPass {
         }
     }
 
+    /// Returns `true` when `node` descends from another `Portal` or `Position::Fixed` top-layer node.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Retained scene tree.
+    /// - `&SceneNode` - Candidate portal node.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether any ancestor of `node` already promotes to the top layer.
+    #[must_use]
+    fn has_top_layer_ancestor(tree: &SceneTree, node: &SceneNode) -> bool {
+        let mut anc: Option<NodeId> = node.parent_id();
+        while let Some(aid) = anc {
+            let Some(anode) = tree.get_node(aid) else {
+                break;
+            };
+            if matches!(anode.get_kind(), NodeKind::Portal)
+                || anode.style_ref().layout_ref().get_position() == Position::Fixed
+            {
+                return true;
+            }
+            anc = anode.parent_id();
+        }
+        false
+    }
+
+    /// Collects the topmost active fully-opaque fullscreen portal covering `viewport_rect` plus any higher-z portals above it so occluded base-scene traversal can be skipped.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Retained scene tree.
+    /// - `Rect` - Logical viewport rectangle.
+    /// - `&mut Vec<(i32, usize, NodeId)>` - Scratch buffer populated with the opaque fullscreen portal and any strictly higher-z active top-layer portals.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when an opaque fullscreen portal covers the viewport and base-scene emission can be skipped.
+    fn collect_opaque_fullscreen_portals(
+        tree: &SceneTree,
+        viewport_rect: Rect,
+        out_portals: &mut Vec<(i32, usize, NodeId)>,
+    ) -> bool {
+        let registered: &[NodeId] = tree.portal_nodes();
+        if registered.is_empty()
+            || viewport_rect.get_width() <= 0.0
+            || viewport_rect.get_height() <= 0.0
+        {
+            return false;
+        }
+        let mut best_occluder: Option<(i32, usize, NodeId)> = None;
+        for (order_idx, &pid) in registered.iter().enumerate() {
+            let Some(node) = tree.get_node(pid) else {
+                continue;
+            };
+            let style: &Style = node.style_ref();
+            let layout: &LayoutStyle = style.layout_ref();
+            let is_top_layer: bool = matches!(node.get_kind(), NodeKind::Portal)
+                || layout.get_position() == Position::Fixed;
+            if !is_top_layer
+                || layout.get_z_index() < 140
+                || !tree.is_node_visible(pid)
+                || tree.node_effective_opacity(pid) < 0.999
+                || Self::has_top_layer_ancestor(tree, node)
+                || (node.get_interaction().get_hovered() && node.hover_paint().is_some())
+            {
+                continue;
+            }
+            let paint: &PaintStyle = style.paint_ref();
+            let transform: Transform2D = paint.get_transform();
+            let identity_transform: bool = transform.get_translate_x().abs() <= 0.001
+                && transform.get_translate_y().abs() <= 0.001
+                && (transform.get_scale_x() - 1.0).abs() <= 0.001
+                && (transform.get_scale_y() - 1.0).abs() <= 0.001
+                && transform.get_rotation_rad().abs() <= 0.001;
+            let opaque_bg: bool = paint
+                .background_color()
+                .is_some_and(|bg: Color| bg.get_alpha() == 255);
+            let bounds: Rect = node.get_layout_box().get_bounds();
+            let covers_viewport: bool = bounds.get_x() <= viewport_rect.get_x() + 0.5
+                && bounds.get_y() <= viewport_rect.get_y() + 0.5
+                && bounds.right() >= viewport_rect.right() - 0.5
+                && bounds.bottom() >= viewport_rect.bottom() - 0.5;
+            if !identity_transform
+                || !opaque_bg
+                || !covers_viewport
+                || paint.get_radius().max_radius() > 0.25
+                || tree.backdrop_blur_radius(pid) > 0.0
+            {
+                continue;
+            }
+            let candidate: (i32, usize, NodeId) = (layout.get_z_index(), order_idx, pid);
+            if best_occluder.is_none_or(|(best_z, best_ord, _): (i32, usize, NodeId)| {
+                candidate.0 > best_z || (candidate.0 == best_z && candidate.1 > best_ord)
+            }) {
+                best_occluder = Some(candidate);
+            }
+        }
+        let Some((best_z, best_ord, best_id)) = best_occluder else {
+            return false;
+        };
+        out_portals.push((best_z, best_ord, best_id));
+        for (order_idx, &pid) in registered.iter().enumerate() {
+            if pid == best_id {
+                continue;
+            }
+            let Some(node) = tree.get_node(pid) else {
+                continue;
+            };
+            let layout: &LayoutStyle = node.style_ref().layout_ref();
+            let z: i32 = layout.get_z_index();
+            let is_top_layer: bool = matches!(node.get_kind(), NodeKind::Portal)
+                || layout.get_position() == Position::Fixed;
+            if is_top_layer
+                && (z > best_z || (z == best_z && order_idx > best_ord))
+                && tree.is_node_visible(pid)
+                && tree.node_effective_opacity(pid) > 0.0
+                && !Self::has_top_layer_ancestor(tree, node)
+            {
+                out_portals.push((z, order_idx, pid));
+            }
+        }
+        true
+    }
+
     /// Shared internal scene-to-display-list builder supporting optional retained fragment caching.
     ///
     /// # Arguments
@@ -2569,28 +2694,32 @@ impl PaintPass {
         z_sort.clear();
         visible_children.clear();
         Self::collect_portal_ancestors(tree, &mut portal_ancestors);
-        {
-            let mut scratch: PaintScratch<'_> = PaintScratch {
-                portals: Some(&mut portals),
-                active_portal_root: None,
-                z_sort: &mut z_sort,
-                visible_children: &mut visible_children,
-                portal_ancestors: portal_ancestors.as_slice(),
-                fragments: fragments.as_deref_mut(),
-                saw_canvas,
-                layout_changed,
-            };
-            Self::emit_node(
-                tree,
-                tree.get_root(),
-                (Point::new(0.0, 0.0), 1.0),
-                viewport_rect,
-                active_hover_target,
-                &mut scratch,
-                display_list,
-            );
+        if Self::collect_opaque_fullscreen_portals(tree, viewport_rect, &mut portals) {
+            display_list.finalize_base_layer(0);
+        } else {
+            {
+                let mut scratch: PaintScratch<'_> = PaintScratch {
+                    portals: Some(&mut portals),
+                    active_portal_root: None,
+                    z_sort: &mut z_sort,
+                    visible_children: &mut visible_children,
+                    portal_ancestors: portal_ancestors.as_slice(),
+                    fragments: fragments.as_deref_mut(),
+                    saw_canvas,
+                    layout_changed,
+                };
+                Self::emit_node(
+                    tree,
+                    tree.get_root(),
+                    (Point::new(0.0, 0.0), 1.0),
+                    viewport_rect,
+                    active_hover_target,
+                    &mut scratch,
+                    display_list,
+                );
+            }
+            display_list.finalize_base_layer(display_list.len());
         }
-        display_list.finalize_base_layer(display_list.len());
         let mut portal_pass: usize = 0;
         while !portals.is_empty() && portal_pass < 8 {
             if portals.len() > 1 {
@@ -3783,16 +3912,34 @@ impl PaintPass {
                     let text_origin_x: f32 = shifted_content.get_x() + clearance_logical;
                     let text_avail_w: f32 =
                         (shifted_content.get_width() - clearance_logical).max(0.0);
+                    let is_bidi_input: bool = !is_empty_value
+                        && !input_state.get_password()
+                        && text_has_bidi_or_complex(rendered_text.as_str())
+                        && compute_bidi_levels(rendered_text.as_str(), None)
+                            .2
+                            .iter()
+                            .any(BidiVisualRun::get_is_rtl);
+                    let caret_byte_in_rendered: usize = caret_text.len();
                     let mut measured_caret_w: Option<f32> = None;
                     let single_line_pan_offset: f32 = if !input_state.get_multiline()
                         && is_focused
                         && !is_empty_value
                         && text_avail_w > 8.0
                     {
-                        let caret_width: f32 = DeterministicTextMeasurer
-                            .measure_size(caret_text.as_str(), text_style, None)
-                            .get_width();
-                        measured_caret_w = Some(caret_width);
+                        let caret_width: f32 = if is_bidi_input {
+                            InputNodeState::bidi_line_caret_x(
+                                rendered_text.as_str(),
+                                caret_byte_in_rendered,
+                                text_style,
+                            )
+                            .0
+                        } else {
+                            let width_val: f32 = DeterministicTextMeasurer
+                                .measure_size(caret_text.as_str(), text_style, None)
+                                .get_width();
+                            measured_caret_w = Some(width_val);
+                            width_val
+                        };
                         let visible_limit: f32 = (text_avail_w - 6.0).max(1.0);
                         if caret_width > visible_limit {
                             ((caret_width - visible_limit) * scale).round() * inv_scale
@@ -3902,6 +4049,29 @@ impl PaintPass {
                     } else {
                         Vec::new()
                     };
+                    let content_h: f32 = shifted_content.get_height();
+                    let max_caret_h: f32 = if content_h > 4.0 {
+                        content_h - 2.0
+                    } else {
+                        content_h.max(12.0)
+                    };
+                    let min_caret_h: f32 = text_style
+                        .get_font_size()
+                        .min(max_caret_h)
+                        .max(8.0_f32.min(max_caret_h));
+                    let caret_h: f32 = (text_style.get_font_size() * 1.18)
+                        .min(max_caret_h)
+                        .max(min_caret_h);
+                    let bidi_caret_pos: Option<(f32, f32, f32)> = if show_caret && is_bidi_input {
+                        Some(InputNodeState::bidi_caret_offset_in_box(
+                            rendered_text.as_str(),
+                            caret_byte_in_rendered,
+                            text_style,
+                            (run_rect.get_width(), caret_h, input_state.get_multiline()),
+                        ))
+                    } else {
+                        None
+                    };
                     display_list.push(DrawCommand::TextRun {
                         rect: run_rect,
                         text: rendered_text,
@@ -3923,32 +4093,45 @@ impl PaintPass {
                         }
                     }
                     if show_caret {
-                        let content_h: f32 = shifted_content.get_height();
-                        let max_caret_h: f32 = if content_h > 4.0 {
-                            content_h - 2.0
-                        } else {
-                            content_h.max(12.0)
-                        };
-                        let min_caret_h: f32 = text_style
-                            .get_font_size()
-                            .min(max_caret_h)
-                            .max(8.0_f32.min(max_caret_h));
-                        let caret_h: f32 = (text_style.get_font_size() * 1.18)
-                            .min(max_caret_h)
-                            .max(min_caret_h);
                         let caret_color: Color = tree
                             .get_touch_selection_theme()
                             .get_accent()
                             .multiply_alpha(opacity);
-                        display_list.push(DrawCommand::TextCaret {
-                            text_rect: caret_text_rect,
-                            content_rect: shifted_content,
-                            text: caret_text,
-                            style: text_style,
-                            caret_height: caret_h,
-                            color: caret_color,
-                            multiline: input_state.get_multiline(),
-                        });
+                        if let Some((caret_x, line_w, y_off)) = bidi_caret_pos {
+                            let align_origin_x: f32 =
+                                line_aligned_origin_x(run_rect, line_w, text_style.get_align());
+                            let caret_w_logical: f32 = (1.5 * scale).round().max(1.0) * inv_scale;
+                            let min_x: f32 = shifted_content.get_x();
+                            let max_x: f32 =
+                                (shifted_content.right() - caret_w_logical - inv_scale).max(min_x);
+                            let cx: f32 = ((align_origin_x + caret_x).clamp(min_x, max_x) * scale)
+                                .round()
+                                * inv_scale;
+                            let min_y: f32 = shifted_content.get_y();
+                            let max_y: f32 = (shifted_content.bottom() - caret_h).max(min_y);
+                            let raw_y: f32 = if input_state.get_multiline() {
+                                (run_rect.get_y() + y_off).clamp(min_y, max_y)
+                            } else {
+                                min_y + ((content_h - caret_h) * 0.5).max(0.0)
+                            };
+                            let cy: f32 = (raw_y * scale).round() * inv_scale;
+                            display_list.push(DrawCommand::FillRoundedRect {
+                                rect: Rect::new(cx, cy, caret_w_logical, caret_h),
+                                color: caret_color,
+                                radius: CornerRadius::default(),
+                                border: Border::default(),
+                            });
+                        } else {
+                            display_list.push(DrawCommand::TextCaret {
+                                text_rect: caret_text_rect,
+                                content_rect: shifted_content,
+                                text: caret_text,
+                                style: text_style,
+                                caret_height: caret_h,
+                                color: caret_color,
+                                multiline: input_state.get_multiline(),
+                            });
+                        }
                     }
                     display_list.push(DrawCommand::PopClip);
                 }
@@ -4122,9 +4305,10 @@ impl PaintPass {
             let needs_z_sort: bool = child_count > 1 && tree.has_nonzero_z_child(node_id);
             if !needs_z_sort {
                 let mut used_spatial_slice: bool = false;
-                if clipped
-                    && child_count >= PAINT_SCROLL_INDEX_MIN_CHILDREN
+                if child_count >= PAINT_SCROLL_INDEX_MIN_CHILDREN
                     && !Self::is_portal_ancestor(scratch.portal_ancestors, node_id)
+                    && next_cull.get_width().is_finite()
+                    && next_cull.get_height().is_finite()
                 {
                     let content_visible_rect: Rect = Rect::new(
                         next_cull.get_x() - child_offset_phys.get_x() * inv_scale,

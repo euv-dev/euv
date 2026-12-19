@@ -238,16 +238,52 @@ pub(crate) const HARMONY_ENTRY_BUILD_PROFILE_JSON5: &str = r##"{
   ]
 }
 "##;
-/// Static HarmonyOS `AppScope/resources/base/element/string.json`.
+/// Static HarmonyOS `AppScope/resources/base/element/string.json` and entry `string.json`.
 pub(crate) const HARMONY_APP_STRING_JSON: &str = r##"{
   "string": [
     {
       "name": "app_name",
       "value": "Euv Studio"
+    },
+    {
+      "name": "permission_reason",
+      "value": "Required for native device capabilities, media, sensors, storage, and network access."
     }
   ]
 }
 "##;
+/// Comprehensive HarmonyOS (OHOS) `module.json5` `requestPermissions` superset (normal + user-grant with valid `reason` and `usedScene`).
+pub(crate) const HARMONY_REQUEST_PERMISSIONS_JSON5: &str = "\
+      { \"name\": \"ohos.permission.INTERNET\" },\n\
+      { \"name\": \"ohos.permission.GET_NETWORK_INFO\" },\n\
+      { \"name\": \"ohos.permission.GET_WIFI_INFO\" },\n\
+      { \"name\": \"ohos.permission.SET_NETWORK_INFO\" },\n\
+      { \"name\": \"ohos.permission.VIBRATE\" },\n\
+      { \"name\": \"ohos.permission.KEEP_BACKGROUND_RUNNING\" },\n\
+      { \"name\": \"ohos.permission.PUBLISH_AGENT_REMINDER\" },\n\
+      { \"name\": \"ohos.permission.RUNNING_LOCK\" },\n\
+      { \"name\": \"ohos.permission.ACCELEROMETER\" },\n\
+      { \"name\": \"ohos.permission.GYROSCOPE\" },\n\
+      { \"name\": \"ohos.permission.CAMERA\", \"reason\": \"$string:permission_reason\", \"usedScene\": { \"abilities\": [\"EntryAbility\"], \"when\": \"inuse\" } },\n\
+      { \"name\": \"ohos.permission.MICROPHONE\", \"reason\": \"$string:permission_reason\", \"usedScene\": { \"abilities\": [\"EntryAbility\"], \"when\": \"inuse\" } },\n\
+      { \"name\": \"ohos.permission.APPROXIMATELY_LOCATION\", \"reason\": \"$string:permission_reason\", \"usedScene\": { \"abilities\": [\"EntryAbility\"], \"when\": \"inuse\" } },\n\
+      { \"name\": \"ohos.permission.LOCATION\", \"reason\": \"$string:permission_reason\", \"usedScene\": { \"abilities\": [\"EntryAbility\"], \"when\": \"inuse\" } },\n\
+      { \"name\": \"ohos.permission.LOCATION_IN_BACKGROUND\", \"reason\": \"$string:permission_reason\", \"usedScene\": { \"abilities\": [\"EntryAbility\"], \"when\": \"always\" } },\n\
+      { \"name\": \"ohos.permission.ACCESS_BLUETOOTH\", \"reason\": \"$string:permission_reason\", \"usedScene\": { \"abilities\": [\"EntryAbility\"], \"when\": \"inuse\" } },\n\
+      { \"name\": \"ohos.permission.READ_MEDIA\", \"reason\": \"$string:permission_reason\", \"usedScene\": { \"abilities\": [\"EntryAbility\"], \"when\": \"inuse\" } },\n\
+      { \"name\": \"ohos.permission.WRITE_MEDIA\", \"reason\": \"$string:permission_reason\", \"usedScene\": { \"abilities\": [\"EntryAbility\"], \"when\": \"inuse\" } },\n\
+      { \"name\": \"ohos.permission.READ_IMAGEVIDEO\", \"reason\": \"$string:permission_reason\", \"usedScene\": { \"abilities\": [\"EntryAbility\"], \"when\": \"inuse\" } },\n\
+      { \"name\": \"ohos.permission.WRITE_IMAGEVIDEO\", \"reason\": \"$string:permission_reason\", \"usedScene\": { \"abilities\": [\"EntryAbility\"], \"when\": \"inuse\" } },\n\
+      { \"name\": \"ohos.permission.READ_AUDIO\", \"reason\": \"$string:permission_reason\", \"usedScene\": { \"abilities\": [\"EntryAbility\"], \"when\": \"inuse\" } },\n\
+      { \"name\": \"ohos.permission.WRITE_AUDIO\", \"reason\": \"$string:permission_reason\", \"usedScene\": { \"abilities\": [\"EntryAbility\"], \"when\": \"inuse\" } },\n\
+      { \"name\": \"ohos.permission.READ_CONTACTS\", \"reason\": \"$string:permission_reason\", \"usedScene\": { \"abilities\": [\"EntryAbility\"], \"when\": \"inuse\" } },\n\
+      { \"name\": \"ohos.permission.WRITE_CONTACTS\", \"reason\": \"$string:permission_reason\", \"usedScene\": { \"abilities\": [\"EntryAbility\"], \"when\": \"inuse\" } },\n\
+      { \"name\": \"ohos.permission.READ_CALENDAR\", \"reason\": \"$string:permission_reason\", \"usedScene\": { \"abilities\": [\"EntryAbility\"], \"when\": \"inuse\" } },\n\
+      { \"name\": \"ohos.permission.WRITE_CALENDAR\", \"reason\": \"$string:permission_reason\", \"usedScene\": { \"abilities\": [\"EntryAbility\"], \"when\": \"inuse\" } },\n\
+      { \"name\": \"ohos.permission.READ_PASTEBOARD\", \"reason\": \"$string:permission_reason\", \"usedScene\": { \"abilities\": [\"EntryAbility\"], \"when\": \"inuse\" } },\n\
+      { \"name\": \"ohos.permission.ACTIVITY_MOTION\", \"reason\": \"$string:permission_reason\", \"usedScene\": { \"abilities\": [\"EntryAbility\"], \"when\": \"inuse\" } },\n\
+      { \"name\": \"ohos.permission.READ_HEALTH_DATA\", \"reason\": \"$string:permission_reason\", \"usedScene\": { \"abilities\": [\"EntryAbility\"], \"when\": \"inuse\" } },\n\
+      { \"name\": \"ohos.permission.DISTRIBUTED_DATASYNC\", \"reason\": \"$string:permission_reason\", \"usedScene\": { \"abilities\": [\"EntryAbility\"], \"when\": \"inuse\" } }";
 /// Static HarmonyOS `main_pages.json`.
 pub(crate) const HARMONY_MAIN_PAGES_JSON: &str = "{\n  \"src\": [\n    \"pages/Index\"\n  ]\n}\n";
 /// MiniApp Alipay-style `app.json`.
@@ -641,6 +677,8 @@ pub(crate) const REL_HARMONY_ENTRYABILITY: &str = "entry/src/main/ets/entryabili
 pub(crate) const REL_HARMONY_PAGES: &str = "entry/src/main/ets/pages";
 /// HarmonyOS entry profile relative directory.
 pub(crate) const REL_HARMONY_PROFILE: &str = "entry/src/main/resources/base/profile";
+/// HarmonyOS entry string resource relative directory.
+pub(crate) const REL_HARMONY_ENTRY_ELEMENT: &str = "entry/src/main/resources/base/element";
 /// HarmonyOS N-API types relative directory.
 pub(crate) const REL_HARMONY_CPP_TYPES: &str = "entry/src/main/cpp/types/libeuv_harmony_host";
 /// HarmonyOS C++ native source relative directory.

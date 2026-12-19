@@ -539,6 +539,24 @@ impl Win32FontCacheEntry {
     }
 }
 
+#[cfg(target_os = "windows")]
+/// Construction helpers for cached DirectWrite `IDWriteTextFormat` slots.
+impl WinDWriteFormatSlot {
+    /// Creates an empty unpopulated DirectWrite text format cache slot.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Empty DirectWrite format slot.
+    #[must_use]
+    pub(crate) const fn empty() -> Self {
+        Self {
+            style_sig: 0,
+            referenced: false,
+            format: null_mut(),
+        }
+    }
+}
+
 /// Construction helpers for the thread-local Win32 GDI + lazy DirectWrite font handle cache.
 #[cfg(target_os = "windows")]
 /// Inherent implementation of [`Win32FontCache`].
@@ -554,6 +572,10 @@ impl Win32FontCache {
             hdc: null_mut(),
             dwrite_attempted: false,
             dwrite_factory: null_mut(),
+            dwrite_factory2: null_mut(),
+            dwrite_factory4: null_mut(),
+            dwrite_formats: [WinDWriteFormatSlot::empty(); WIN_DWRITE_FORMAT_CACHE_SLOTS],
+            dwrite_format_hand: 0,
             count: 0,
             clock_hand: 0,
             index: [WIN32_INDEX_EMPTY; WIN32_FONT_INDEX_CAP],
@@ -567,7 +589,7 @@ impl Win32FontCache {
 #[cfg(target_os = "windows")]
 /// Implements [`Drop`] for [`Win32FontCache`].
 impl Drop for Win32FontCache {
-    /// Deletes every cached `HFONT`, the persistent memory `HDC`, and any lazily initialized `IDWriteFactory`.
+    /// Deletes every cached `HFONT`, the persistent memory `HDC`, and any lazily initialized DirectWrite COM objects.
     ///
     /// # Arguments
     ///
@@ -576,13 +598,23 @@ impl Drop for Win32FontCache {
         let Self {
             hdc,
             dwrite_factory,
+            dwrite_factory2,
+            dwrite_factory4,
+            dwrite_formats,
             count,
             slots,
             ..
         } = self;
-        release_win32_cache(*hdc, *dwrite_factory, &mut slots[..*count]);
+        release_win32_cache(
+            *hdc,
+            (*dwrite_factory, *dwrite_factory2, *dwrite_factory4),
+            dwrite_formats,
+            &mut slots[..*count],
+        );
         *hdc = null_mut();
         *dwrite_factory = null_mut();
+        *dwrite_factory2 = null_mut();
+        *dwrite_factory4 = null_mut();
         *count = 0;
     }
 }

@@ -20,7 +20,7 @@
 
 ## Overview
 
-`euv-ui` adds input controls (with unified inline right-side trailing action slots across `EuvInput`, `EuvTextarea`, `EuvSearchBar`, `EuvAutocomplete`, `EuvMentionInput`, and `EuvInputGroup`), navigation, data tables, overlays, declarative panic isolation (`EuvErrorBoundary`), and Markdown to [`euv`](../README.md). Its 17 design schemes each have light and dark modes. The [component catalog](../docs/docs/en/components/README.md) lists documented parts and slots.
+`euv-ui` adds input controls (unified inline right-side trailing action slots across `EuvInput`, `EuvTextarea`, `EuvSearchBar`, `EuvAutocomplete`, `EuvMentionInput`, and `EuvInputGroup`, real `NodeKind::Input`-backed `EuvInputOtp` and `EuvNumberInput`, and extended grapheme-cluster `EuvValidationRule` checks), navigation, data tables, overlays, declarative panic isolation (`EuvErrorBoundary`), and Markdown to [`euv`](../README.md). Its 17 design schemes each have light and dark modes. The [component catalog](../docs/docs/en/components/README.md) lists documented parts and slots.
 
 ## Installation
 
@@ -58,7 +58,7 @@ fn main() -> Result<(), PlatformError> {
 }
 ```
 
-Pair text inputs with inline right-side actions using `.trailing(node)`, `.trailing_action(node)`, or `.trailing_actions(nodes)` (so buttons never wrap below the input or overlap typed text), and isolate dynamic subtrees or routes with `EuvErrorBoundary`.
+Pair text inputs with inline right-side actions using `.trailing(node)`, `.trailing_action(node)`, or `.trailing_actions(nodes)` (so buttons never wrap below the input or overlap typed text), rely on native IME/paste/keyboard editing in `EuvInputOtp`, `EuvNumberInput`, and `EuvChatComposer`, and isolate dynamic subtrees or routes with `EuvErrorBoundary`.
 
 ## Verification
 

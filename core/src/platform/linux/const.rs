@@ -4,6 +4,66 @@ pub const WL_SHM_FORMAT_ARGB8888: u32 = 0;
 /// Wayland `wl_shm` 32-bit XRGB8888 pixel format code (little-endian `[B, G, R, 0xFF]`).
 pub const WL_SHM_FORMAT_XRGB8888: u32 = 1;
 
+/// Xlib `Xutf8LookupString` status `XBufferOverflow` (`-1`).
+pub const X11_BUFFER_OVERFLOW: i32 = -1;
+
+/// Xlib `Xutf8LookupString` status `XLookupNone` (`1`).
+pub const X11_LOOKUP_NONE: i32 = 1;
+
+/// Xlib `Xutf8LookupString` status `XLookupChars` (`2`).
+pub const X11_LOOKUP_CHARS: i32 = 2;
+
+/// Xlib `Xutf8LookupString` status `XLookupKeySym` (`3`).
+pub const X11_LOOKUP_KEYSYM: i32 = 3;
+
+/// Xlib `Xutf8LookupString` status `XLookupBoth` (`4`).
+pub const X11_LOOKUP_BOTH: i32 = 4;
+
+/// Wayland `wl_seat.capability.keyboard` bitmask (`2`).
+pub const WL_SEAT_CAPABILITY_KEYBOARD: u32 = 2;
+
+/// Wayland `wl_seat.get_keyboard` request opcode (`1`).
+pub const WL_SEAT_OPCODE_GET_KEYBOARD: u32 = 1;
+
+/// Wayland `wl_seat.release` request opcode (`3`).
+pub const WL_SEAT_OPCODE_RELEASE: u32 = 3;
+
+/// Wayland `wl_keyboard.release` request opcode (`0`).
+pub const WL_KEYBOARD_OPCODE_RELEASE: u32 = 0;
+
+/// Wayland `zwp_text_input_manager_v3.destroy` request opcode (`0`).
+pub const ZWP_TEXT_INPUT_MANAGER_V3_OPCODE_DESTROY: u32 = 0;
+
+/// Wayland `zwp_text_input_manager_v3.get_text_input` request opcode (`1`).
+pub const ZWP_TEXT_INPUT_MANAGER_V3_OPCODE_GET_TEXT_INPUT: u32 = 1;
+
+/// Wayland `zwp_text_input_v3.destroy` request opcode (`0`).
+pub const ZWP_TEXT_INPUT_V3_OPCODE_DESTROY: u32 = 0;
+
+/// Wayland `zwp_text_input_v3.enable` request opcode (`1`).
+pub const ZWP_TEXT_INPUT_V3_OPCODE_ENABLE: u32 = 1;
+
+/// Wayland `zwp_text_input_v3.disable` request opcode (`2`).
+pub const ZWP_TEXT_INPUT_V3_OPCODE_DISABLE: u32 = 2;
+
+/// Wayland `zwp_text_input_v3.set_surrounding_text` request opcode (`3`).
+pub const ZWP_TEXT_INPUT_V3_OPCODE_SET_SURROUNDING_TEXT: u32 = 3;
+
+/// Wayland `zwp_text_input_v3.set_text_change_cause` request opcode (`4`).
+pub const ZWP_TEXT_INPUT_V3_OPCODE_SET_TEXT_CHANGE_CAUSE: u32 = 4;
+
+/// Wayland `zwp_text_input_v3.set_content_type` request opcode (`5`).
+pub const ZWP_TEXT_INPUT_V3_OPCODE_SET_CONTENT_TYPE: u32 = 5;
+
+/// Wayland `zwp_text_input_v3.set_cursor_rectangle` request opcode (`6`).
+pub const ZWP_TEXT_INPUT_V3_OPCODE_SET_CURSOR_RECTANGLE: u32 = 6;
+
+/// Wayland `zwp_text_input_v3.commit` request opcode (`7`).
+pub const ZWP_TEXT_INPUT_V3_OPCODE_COMMIT: u32 = 7;
+
+/// Maximum UTF-8 byte length sent over `zwp_text_input_v3.set_surrounding_text` (safe under Wayland 4096-byte wire limit).
+pub const WL_IME_MAX_SURROUNDING_BYTES: usize = 4000;
+
 /// Shared library name for Linux X11 client runtime.
 pub(crate) const LINUX_LIB_X11: &str = "libX11.so.6\0";
 
@@ -1177,3 +1237,231 @@ pub(crate) const LINUX_GL_UNPACK_SKIP_PIXELS: u32 = 0x0CF4;
 /// Unit quad triangle corners matching `GLSL_ES3_UI_VERTEX_SHADER` attribute location `0`.
 pub(crate) const LINUX_GL_UNIT_QUAD: [f32; 12] =
     [0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0];
+
+/// Empty null-terminated C string reused for POSIX `setlocale(LC_CTYPE, "")` and `XSetLocaleModifiers("")`.
+pub(crate) const LINUX_C_EMPTY: &str = "\0";
+
+/// Linux glibc/musl `LC_CTYPE` locale category (`0`), leaving `LC_NUMERIC` untouched as `"C"`.
+pub(crate) const LINUX_LC_CTYPE: i32 = 0;
+
+/// Dynamic `libX11.so.6` symbol for `XSetLocaleModifiers`.
+pub(crate) const SYM_X_SET_LOCALE_MODIFIERS: &str = "XSetLocaleModifiers\0";
+
+/// Dynamic `libX11.so.6` symbol for `XOpenIM`.
+pub(crate) const SYM_X_OPEN_IM: &str = "XOpenIM\0";
+
+/// Dynamic `libX11.so.6` symbol for `XCloseIM`.
+pub(crate) const SYM_X_CLOSE_IM: &str = "XCloseIM\0";
+
+/// Dynamic `libX11.so.6` symbol for `XCreateIC`.
+pub(crate) const SYM_X_CREATE_IC: &str = "XCreateIC\0";
+
+/// Dynamic `libX11.so.6` symbol for `XDestroyIC`.
+pub(crate) const SYM_X_DESTROY_IC: &str = "XDestroyIC\0";
+
+/// Dynamic `libX11.so.6` symbol for `XSetICFocus`.
+pub(crate) const SYM_X_SET_IC_FOCUS: &str = "XSetICFocus\0";
+
+/// Dynamic `libX11.so.6` symbol for `XUnsetICFocus`.
+pub(crate) const SYM_X_UNSET_IC_FOCUS: &str = "XUnsetICFocus\0";
+
+/// Dynamic `libX11.so.6` symbol for `XSetICValues`.
+pub(crate) const SYM_X_SET_IC_VALUES: &str = "XSetICValues\0";
+
+/// Dynamic `libX11.so.6` symbol for `XVaCreateNestedList`.
+pub(crate) const SYM_X_VA_CREATE_NESTED_LIST: &str = "XVaCreateNestedList\0";
+
+/// Dynamic `libX11.so.6` symbol for `XFilterEvent`.
+pub(crate) const SYM_X_FILTER_EVENT: &str = "XFilterEvent\0";
+
+/// Dynamic `libX11.so.6` symbol for `Xutf8LookupString`.
+pub(crate) const SYM_X_UTF8_LOOKUP_STRING: &str = "Xutf8LookupString\0";
+
+/// Dynamic `libX11.so.6` symbol for `Xutf8ResetIC`.
+pub(crate) const SYM_X_UTF8_RESET_IC: &str = "Xutf8ResetIC\0";
+
+/// XIM attribute name `XNInputStyle` (`"inputStyle"`).
+pub(crate) const XIM_XN_INPUT_STYLE: &str = "inputStyle\0";
+
+/// XIM attribute name `XNClientWindow` (`"clientWindow"`).
+pub(crate) const XIM_XN_CLIENT_WINDOW: &str = "clientWindow\0";
+
+/// XIM attribute name `XNFocusWindow` (`"focusWindow"`).
+pub(crate) const XIM_XN_FOCUS_WINDOW: &str = "focusWindow\0";
+
+/// XIM attribute name `XNPreeditAttributes` (`"preeditAttributes"`).
+pub(crate) const XIM_XN_PREEDIT_ATTRIBUTES: &str = "preeditAttributes\0";
+
+/// XIM attribute name `XNSpotLocation` (`"spotLocation"`).
+pub(crate) const XIM_XN_SPOT_LOCATION: &str = "spotLocation\0";
+
+/// XIM input style bit `XIMPreeditPosition` (`0x0004`).
+pub(crate) const XIM_PREEDIT_POSITION: u64 = 0x0004;
+
+/// XIM input style bit `XIMPreeditNothing` (`0x0008`).
+pub(crate) const XIM_PREEDIT_NOTHING: u64 = 0x0008;
+
+/// XIM input style bit `XIMStatusNothing` (`0x0400`).
+pub(crate) const XIM_STATUS_NOTHING: u64 = 0x0400;
+
+/// Preferred XIM over-the-spot style (`XIMPreeditPosition | XIMStatusNothing`).
+pub(crate) const XIM_STYLE_OVER_THE_SPOT: u64 = XIM_PREEDIT_POSITION | XIM_STATUS_NOTHING;
+
+/// Fallback XIM root-window style (`XIMPreeditNothing | XIMStatusNothing`).
+pub(crate) const XIM_STYLE_ROOT: u64 = XIM_PREEDIT_NOTHING | XIM_STATUS_NOTHING;
+
+/// Exported Wayland protocol descriptor symbol for `wl_seat_interface`.
+pub(crate) const SYM_WL_SEAT_INTERFACE: &str = "wl_seat_interface\0";
+
+/// Exported Wayland protocol descriptor symbol for `wl_keyboard_interface`.
+pub(crate) const SYM_WL_KEYBOARD_INTERFACE: &str = "wl_keyboard_interface\0";
+
+/// Wayland registry global interface name for `wl_seat`.
+pub(crate) const WL_IFACE_SEAT: &str = "wl_seat";
+
+/// Wayland registry global interface name for `zwp_text_input_manager_v3`.
+pub(crate) const WL_IFACE_ZWP_TEXT_INPUT_MANAGER_V3: &str = "zwp_text_input_manager_v3";
+
+/// Null-terminated Wayland interface name for `wl_seat`.
+pub(crate) const WL_C_IFACE_SEAT: &str = "wl_seat\0";
+
+/// Null-terminated Wayland interface name for `wl_keyboard`.
+pub(crate) const WL_C_IFACE_KEYBOARD: &str = "wl_keyboard\0";
+
+/// Null-terminated Wayland interface name for `zwp_text_input_manager_v3`.
+pub(crate) const WL_C_IFACE_ZWP_TEXT_INPUT_MANAGER_V3: &str = "zwp_text_input_manager_v3\0";
+
+/// Null-terminated Wayland interface name for `zwp_text_input_v3`.
+pub(crate) const WL_C_IFACE_ZWP_TEXT_INPUT_V3: &str = "zwp_text_input_v3\0";
+
+/// Null-terminated Wayland message name for `get_pointer`.
+pub(crate) const WL_C_MSG_GET_POINTER: &str = "get_pointer\0";
+
+/// Null-terminated Wayland message name for `get_keyboard`.
+pub(crate) const WL_C_MSG_GET_KEYBOARD: &str = "get_keyboard\0";
+
+/// Null-terminated Wayland message name for `get_touch`.
+pub(crate) const WL_C_MSG_GET_TOUCH: &str = "get_touch\0";
+
+/// Null-terminated Wayland message name for `release`.
+pub(crate) const WL_C_MSG_RELEASE: &str = "release\0";
+
+/// Null-terminated Wayland message name for `capabilities`.
+pub(crate) const WL_C_MSG_CAPABILITIES: &str = "capabilities\0";
+
+/// Null-terminated Wayland message name for `name`.
+pub(crate) const WL_C_MSG_NAME: &str = "name\0";
+
+/// Null-terminated Wayland message name for `keymap`.
+pub(crate) const WL_C_MSG_KEYMAP: &str = "keymap\0";
+
+/// Null-terminated Wayland message name for `enter`.
+pub(crate) const WL_C_MSG_ENTER: &str = "enter\0";
+
+/// Null-terminated Wayland message name for `leave`.
+pub(crate) const WL_C_MSG_LEAVE: &str = "leave\0";
+
+/// Null-terminated Wayland message name for `key`.
+pub(crate) const WL_C_MSG_KEY: &str = "key\0";
+
+/// Null-terminated Wayland message name for `modifiers`.
+pub(crate) const WL_C_MSG_MODIFIERS: &str = "modifiers\0";
+
+/// Null-terminated Wayland message name for `repeat_info`.
+pub(crate) const WL_C_MSG_REPEAT_INFO: &str = "repeat_info\0";
+
+/// Null-terminated Wayland message name for `get_text_input`.
+pub(crate) const WL_C_MSG_GET_TEXT_INPUT: &str = "get_text_input\0";
+
+/// Null-terminated Wayland message name for `enable`.
+pub(crate) const WL_C_MSG_ENABLE: &str = "enable\0";
+
+/// Null-terminated Wayland message name for `disable`.
+pub(crate) const WL_C_MSG_DISABLE: &str = "disable\0";
+
+/// Null-terminated Wayland message name for `set_surrounding_text`.
+pub(crate) const WL_C_MSG_SET_SURROUNDING_TEXT: &str = "set_surrounding_text\0";
+
+/// Null-terminated Wayland message name for `set_text_change_cause`.
+pub(crate) const WL_C_MSG_SET_TEXT_CHANGE_CAUSE: &str = "set_text_change_cause\0";
+
+/// Null-terminated Wayland message name for `set_content_type`.
+pub(crate) const WL_C_MSG_SET_CONTENT_TYPE: &str = "set_content_type\0";
+
+/// Null-terminated Wayland message name for `set_cursor_rectangle`.
+pub(crate) const WL_C_MSG_SET_CURSOR_RECTANGLE: &str = "set_cursor_rectangle\0";
+
+/// Null-terminated Wayland message name for `commit`.
+pub(crate) const WL_C_MSG_COMMIT: &str = "commit\0";
+
+/// Null-terminated Wayland message name for `preedit_string`.
+pub(crate) const WL_C_MSG_PREEDIT_STRING: &str = "preedit_string\0";
+
+/// Null-terminated Wayland message name for `commit_string`.
+pub(crate) const WL_C_MSG_COMMIT_STRING: &str = "commit_string\0";
+
+/// Null-terminated Wayland message name for `delete_surrounding_text`.
+pub(crate) const WL_C_MSG_DELETE_SURROUNDING_TEXT: &str = "delete_surrounding_text\0";
+
+/// Null-terminated Wayland message name for `done`.
+pub(crate) const WL_C_MSG_DONE: &str = "done\0";
+
+/// Null-terminated Wayland `5` (since v5, empty args) signature.
+pub(crate) const WL_C_SIG_SINCE_5: &str = "5\0";
+
+/// Null-terminated Wayland `2s` (since v2, string arg) signature.
+pub(crate) const WL_C_SIG_SINCE_2_S: &str = "2s\0";
+
+/// Null-terminated Wayland `3` (since v3, empty args) signature.
+pub(crate) const WL_C_SIG_SINCE_3: &str = "3\0";
+
+/// Null-terminated Wayland `uhu` signature.
+pub(crate) const WL_C_SIG_UHU: &str = "uhu\0";
+
+/// Null-terminated Wayland `uoa` signature.
+pub(crate) const WL_C_SIG_UOA: &str = "uoa\0";
+
+/// Null-terminated Wayland `uo` signature.
+pub(crate) const WL_C_SIG_UO: &str = "uo\0";
+
+/// Null-terminated Wayland `uuuu` signature.
+pub(crate) const WL_C_SIG_UUUU: &str = "uuuu\0";
+
+/// Null-terminated Wayland `uuuuu` signature.
+pub(crate) const WL_C_SIG_UUUUU: &str = "uuuuu\0";
+
+/// Null-terminated Wayland `4ii` signature.
+pub(crate) const WL_C_SIG_SINCE_4_II: &str = "4ii\0";
+
+/// Null-terminated Wayland `sii` signature.
+pub(crate) const WL_C_SIG_SII: &str = "sii\0";
+
+/// Null-terminated Wayland `uu` signature.
+pub(crate) const WL_C_SIG_UU: &str = "uu\0";
+
+/// Null-terminated Wayland `o` signature.
+pub(crate) const WL_C_SIG_O: &str = "o\0";
+
+/// Null-terminated Wayland `?sii` signature.
+pub(crate) const WL_C_SIG_OPT_SII: &str = "?sii\0";
+
+/// Null-terminated Wayland `?s` signature.
+pub(crate) const WL_C_SIG_OPT_S: &str = "?s\0";
+
+/// Maximum `wl_seat` protocol version bound for keyboard + text-input support.
+pub(crate) const WL_SEAT_MAX_VERSION: u32 = 7;
+
+/// Minimum `wl_seat` version supporting the `release` destructor request.
+pub(crate) const WL_SEAT_RELEASE_MIN_VERSION: u32 = 5;
+
+/// Minimum `wl_keyboard` version supporting the `release` destructor request.
+pub(crate) const WL_KEYBOARD_RELEASE_MIN_VERSION: u32 = 3;
+
+/// Wayland `zwp_text_input_v3.change_cause.other` (`1`) for client-initiated surrounding text updates.
+pub(crate) const WL_IME_CHANGE_CAUSE_OTHER: u32 = 1;
+
+/// Upper bound on Backspace/Delete key events emitted from a single `delete_surrounding_text` event.
+pub(crate) const WL_IME_MAX_DELETE_STEPS: usize = 64;
+
+/// Symmetric logical coordinate clamp for Wayland `set_cursor_rectangle` integer conversion.
+pub(crate) const WL_IME_COORD_LIMIT: f32 = 1_000_000.0;

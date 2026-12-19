@@ -447,23 +447,13 @@ pub(crate) fn render_android_manifest_xml(
     android:versionName=\"{version}\">\n\
     <uses-sdk android:minSdkVersion=\"{ANDROID_MIN_SDK_LEVEL}\" android:targetSdkVersion=\"{target_sdk}\" />\n\
 {wearos_feature}\
-    <uses-permission android:name=\"android.permission.VIBRATE\" />\n\
-    <uses-permission android:name=\"android.permission.POST_NOTIFICATIONS\" />\n\
-    <uses-permission android:name=\"android.permission.REQUEST_INSTALL_PACKAGES\" />\n\
-    <uses-permission android:name=\"android.permission.INTERNET\" />\n\
-    <uses-permission android:name=\"android.permission.CAMERA\" />\n\
-    <uses-permission android:name=\"android.permission.RECORD_AUDIO\" />\n\
-    <uses-permission android:name=\"android.permission.ACCESS_FINE_LOCATION\" />\n\
-    <uses-permission android:name=\"android.permission.READ_CONTACTS\" />\n\
-    <uses-permission android:name=\"android.permission.READ_CALENDAR\" />\n\
-    <uses-permission android:name=\"android.permission.READ_MEDIA_IMAGES\" />\n\
-    <uses-permission android:name=\"android.permission.BLUETOOTH_CONNECT\" />\n\
-    <uses-permission android:name=\"android.permission.USE_BIOMETRIC\" />\n\
-    <uses-permission android:name=\"android.permission.BODY_SENSORS\" />\n\
-    <uses-permission android:name=\"android.permission.NEARBY_WIFI_DEVICES\" />\n\
+{ANDROID_PERMISSIONS_XML}\
     <application\n\
         android:label=\"{app_label}\"\n\
         android:usesCleartextTraffic=\"true\"\n\
+        android:networkSecurityConfig=\"@xml/network_security_config\"\n\
+        android:requestLegacyExternalStorage=\"true\"\n\
+        android:preserveLegacyExternalStorage=\"true\"\n\
 {retention_attrs}\
         android:icon=\"@mipmap/ic_launcher\"\n\
         android:roundIcon=\"@mipmap/ic_launcher_round\"\n\
@@ -608,8 +598,13 @@ pub(crate) fn build_android_apk(
     let abis: Vec<AndroidAbi> = resolved_android_abis(config);
     let mut staged_so_files: Vec<(String, Vec<u8>)> = Vec::new();
     for abi_item in abis.iter().copied() {
-        let so_bytes: Vec<u8> =
-            compile_android_rust_abi(&rust_dir, &toolchain, abi_item, config.get_release())?;
+        let so_bytes: Vec<u8> = compile_android_rust_abi(
+            &rust_dir,
+            &toolchain,
+            abi_item,
+            config.get_release(),
+            generated.get_version(),
+        )?;
         let entry_name: String = format!("lib/{}/{}", abi_item.as_abi_dir(), ANDROID_HOST_SO_NAME);
         staged_so_files.push((entry_name, so_bytes));
     }
@@ -1039,9 +1034,13 @@ fn write_android_resources(
         write_icon_or_fallback(icon_writer, &fg_path, layer_px)?;
         convert_png_file_to_android_adaptive_foreground(&fg_path, layer_px)?;
     }
+    let xml_dir: PathBuf = res_dir.join(DIR_XML);
+    fs::create_dir_all(&xml_dir)?;
+    fs::write(
+        xml_dir.join(FILE_NETWORK_SECURITY_CONFIG_XML),
+        ANDROID_NETWORK_SECURITY_CONFIG_XML,
+    )?;
     if retain_data_on_uninstall {
-        let xml_dir: PathBuf = res_dir.join(DIR_XML);
-        fs::create_dir_all(&xml_dir)?;
         fs::write(
             xml_dir.join(FILE_BACKUP_RULES_XML),
             ANDROID_BACKUP_RULES_XML,
@@ -1062,6 +1061,7 @@ fn write_android_resources(
 /// - `&AndroidToolchain` - Resolved Android SDK/NDK toolchain paths.
 /// - `AndroidAbi` - Target CPU ABI to compile.
 /// - `bool` - Whether to compile with `--release` and enforce zero AI-schema markers.
+/// - `&str` - Semantic build version forwarded via `EUV_BUILD_VERSION`.
 ///
 /// # Returns
 ///
@@ -1071,6 +1071,7 @@ fn compile_android_rust_abi(
     toolchain: &AndroidToolchain,
     abi: AndroidAbi,
     release: bool,
+    version: &str,
 ) -> io::Result<Vec<u8>> {
     let linker: PathBuf =
         resolve_android_ndk_linker(toolchain.get_ndk_llvm_bin(), abi, toolchain.get_api_level())?;
@@ -1085,10 +1086,11 @@ fn compile_android_rust_abi(
     }
     args.push(OsStr::new(MOBILE_ARG_TARGET));
     args.push(OsStr::new(abi.rust_triple()));
-    let envs: [(&str, &OsStr); 3] = [
+    let envs: [(&str, &OsStr); 4] = [
         (abi.cargo_linker_env(), linker.as_os_str()),
         (cc_key.as_str(), linker.as_os_str()),
         (ar_key.as_str(), llvm_ar.as_os_str()),
+        (ENV_EUV_BUILD_VERSION, OsStr::new(version)),
     ];
     run_checked_command(Path::new(MOBILE_CMD_CARGO), &args, Some(rust_dir), &envs)?;
     let profile_dir: &str = if release {

@@ -51,16 +51,7 @@ fn is_semver_prerelease(raw: &str) -> bool {
 /// - `bool` - `true` when `candidate` is not a prerelease and `candidate > current` or upgrades a matching prerelease.
 #[must_use]
 pub(crate) fn is_semver_newer(current: &str, candidate: &str) -> bool {
-    if is_semver_prerelease(candidate) {
-        return false;
-    }
-    match (parse_semver_triple(current), parse_semver_triple(candidate)) {
-        (Some(cur), Some(cand)) => {
-            let upgrades_pre: bool = cand == cur && is_semver_prerelease(current);
-            cand > cur || upgrades_pre
-        }
-        _ => false,
-    }
+    is_semver_newer_than_effective(current, 0, candidate)
 }
 
 /// Encodes a semantic version string into a monotonic non-zero `u64` compatible with `WasmDownloadRequest`.
@@ -82,6 +73,75 @@ pub(crate) fn semver_to_u64(raw: &str) -> u64 {
             .max(1),
         None => 1,
     }
+}
+
+/// Decodes a packed `semver_to_u64` integer back into a `(major, minor, patch)` triple.
+///
+/// # Arguments
+///
+/// - `u64` - Packed version integer (`0` when unset).
+///
+/// # Returns
+///
+/// - `Option<(u64, u64, u64)>` - Decoded `(major, minor, patch)` triple, or `None` when `code == 0`.
+#[must_use]
+pub(crate) fn semver_triple_from_u64(code: u64) -> Option<(u64, u64, u64)> {
+    if code == 0 {
+        return None;
+    }
+    Some((code / 1_000_000, (code / 1_000) % 1_000, code % 1_000))
+}
+
+/// Formats a packed `semver_to_u64` integer into a canonical `major.minor.patch` string.
+///
+/// # Arguments
+///
+/// - `u64` - Packed version integer.
+///
+/// # Returns
+///
+/// - `String` - Formatted semantic version string (for example `"0.73.30"`).
+#[must_use]
+pub(crate) fn format_semver_code(code: u64) -> String {
+    match semver_triple_from_u64(code) {
+        Some((major, minor, patch)) => format!("{major}.{minor}.{patch}"),
+        None => RELEASE_ZERO_VERSION.to_string(),
+    }
+}
+
+/// Returns `true` when `candidate` is strictly newer than the effective version `max(current, applied_wasm_code)`.
+///
+/// # Arguments
+///
+/// - `&str` - Currently installed native semantic version string.
+/// - `u64` - Packed numeric version of any applied dynamic WASM patch (`0` when none).
+/// - `&str` - Candidate published release tag or version string.
+///
+/// # Returns
+///
+/// - `bool` - `true` when `candidate` is a stable version strictly newer than the effective running version.
+#[must_use]
+pub(crate) fn is_semver_newer_than_effective(
+    current: &str,
+    applied_wasm_code: u64,
+    candidate: &str,
+) -> bool {
+    if is_semver_prerelease(candidate) {
+        return false;
+    }
+    let Some(native) = parse_semver_triple(current) else {
+        return false;
+    };
+    let Some(cand) = parse_semver_triple(candidate) else {
+        return false;
+    };
+    let wasm_opt: Option<(u64, u64, u64)> = semver_triple_from_u64(applied_wasm_code);
+    let effective: (u64, u64, u64) = match wasm_opt {
+        Some(wasm) if wasm > native => wasm,
+        _ => native,
+    };
+    let upgrades_pre: bool = wasm_opt.is_none() && cand == native && is_semver_prerelease(current);
+    cand > effective || upgrades_pre
 }
 
 /// Sanitizes an arbitrary identifier into a single traversal-safe filesystem path segment.
@@ -185,18 +245,16 @@ pub(crate) fn format_byte_size(bytes: u64) -> String {
     }
 }
 
-/// Parses a GitHub REST API `/releases/latest` JSON payload into a `ReleaseInfo`.
+/// Parses a single GitHub release JSON object value into a `ReleaseInfo`.
 ///
 /// # Arguments
 ///
-/// - `&str` - Raw JSON response text.
+/// - `&Value` - Parsed JSON object representing one GitHub release.
 ///
 /// # Returns
 ///
 /// - `Result<ReleaseInfo, String>` - Parsed release metadata or diagnostic error.
-pub(crate) fn parse_github_release_json(json_text: &str) -> Result<ReleaseInfo, String> {
-    let root: Value = from_str::<Value>(json_text)
-        .map_err(|err: serde_json::Error| format!("invalid release JSON: {err}"))?;
+fn parse_github_release_value(root: &Value) -> Result<ReleaseInfo, String> {
     let tag_name: String = root
         .get(GH_KEY_TAG_NAME)
         .and_then(Value::as_str)
@@ -226,6 +284,10 @@ pub(crate) fn parse_github_release_json(json_text: &str) -> Result<ReleaseInfo, 
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
+    let draft: bool = root
+        .get(GH_KEY_DRAFT)
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     let prerelease: bool = root
         .get(GH_KEY_PRERELEASE)
         .and_then(Value::as_bool)
@@ -268,9 +330,52 @@ pub(crate) fn parse_github_release_json(json_text: &str) -> Result<ReleaseInfo, 
         notes,
         html_url,
         published_at,
+        draft,
         prerelease,
         assets,
     })
+}
+
+/// Parses a single GitHub REST API release JSON object payload into a `ReleaseInfo`.
+///
+/// # Arguments
+///
+/// - `&str` - Raw JSON response text.
+///
+/// # Returns
+///
+/// - `Result<ReleaseInfo, String>` - Parsed release metadata or diagnostic error.
+pub(crate) fn parse_github_release_json(json_text: &str) -> Result<ReleaseInfo, String> {
+    let root: Value = from_str::<Value>(json_text)
+        .map_err(|err: serde_json::Error| format!("invalid release JSON: {err}"))?;
+    parse_github_release_value(&root)
+}
+
+/// Parses a GitHub REST API `/releases` JSON array (or single release object fallback) into a release list.
+///
+/// # Arguments
+///
+/// - `&str` - Raw JSON response text.
+///
+/// # Returns
+///
+/// - `Result<Vec<ReleaseInfo>, String>` - Parsed releases in feed order, or a diagnostic error.
+pub(crate) fn parse_github_releases_json(json_text: &str) -> Result<Vec<ReleaseInfo>, String> {
+    let root: Value = from_str::<Value>(json_text)
+        .map_err(|err: serde_json::Error| format!("invalid release JSON: {err}"))?;
+    match &root {
+        Value::Array(items) => {
+            let mut releases: Vec<ReleaseInfo> = Vec::with_capacity(items.len());
+            for item in items.iter() {
+                if let Ok(info) = parse_github_release_value(item) {
+                    releases.push(info);
+                }
+            }
+            Ok(releases)
+        }
+        Value::Object(_) => Ok(vec![parse_github_release_value(&root)?]),
+        _ => Err(UPDATER_ERR_INVALID_RELEASES.to_string()),
+    }
 }
 
 /// Parses a standard `SHA256SUMS.txt` file into a map from filename to lowercase 64-hex digest.
@@ -374,49 +479,112 @@ pub(crate) fn installer_suffixes_for_target(target: &ReleaseTarget) -> &'static 
     }
 }
 
-/// Finds the first release asset whose lowercase filename ends with `suffix`.
+/// Extracts an embedded `major.minor.patch` semantic version triple from a release asset filename, if present.
+///
+/// # Arguments
+///
+/// - `&str` - Release asset filename.
+///
+/// # Returns
+///
+/// - `Option<(u64, u64, u64)>` - Embedded `(major, minor, patch)` triple, or `None` when unversioned.
+#[must_use]
+fn extract_filename_semver(name: &str) -> Option<(u64, u64, u64)> {
+    for token in name.split(['-', '_']) {
+        let stripped: &str = token.trim_start_matches(['v', 'V']);
+        let parts: Vec<&str> = stripped.split('.').collect();
+        if parts.len() < 3 {
+            continue;
+        }
+        let has_numeric_fourth: bool = parts
+            .get(3)
+            .is_some_and(|fourth: &&str| fourth.parse::<u64>().is_ok());
+        if has_numeric_fourth {
+            continue;
+        }
+        if let (Ok(major), Ok(minor), Ok(patch)) = (
+            parts[0].parse::<u64>(),
+            parts[1].parse::<u64>(),
+            parts[2].parse::<u64>(),
+        ) {
+            return Some((major, minor, patch));
+        }
+    }
+    None
+}
+
+/// Returns `true` when `asset` either embeds no semantic version or embeds the expected release version.
+///
+/// # Arguments
+///
+/// - `&ReleaseAsset` - Candidate release asset.
+/// - `Option<(u64, u64, u64)>` - Expected parent release semantic version triple.
+///
+/// # Returns
+///
+/// - `bool` - `true` when `asset` is consistent with the release version.
+#[must_use]
+fn asset_matches_release_version(asset: &ReleaseAsset, expected: Option<(u64, u64, u64)>) -> bool {
+    match (expected, extract_filename_semver(asset.get_name())) {
+        (Some(rel_ver), Some(asset_ver)) => asset_ver == rel_ver,
+        _ => true,
+    }
+}
+
+/// Finds the first release asset matching `suffix` and optional parent release semantic version.
 ///
 /// # Arguments
 ///
 /// - `&[ReleaseAsset]` - Release asset slice.
 /// - `&str` - Lowercase filename suffix.
+/// - `Option<(u64, u64, u64)>` - Optional expected parent release version triple.
 ///
 /// # Returns
 ///
 /// - `Option<ReleaseAsset>` - Cloned matching asset, if any.
 #[must_use]
-fn find_asset_by_suffix(assets: &[ReleaseAsset], suffix: &str) -> Option<ReleaseAsset> {
+fn find_asset_by_suffix(
+    assets: &[ReleaseAsset],
+    suffix: &str,
+    expected_ver: Option<(u64, u64, u64)>,
+) -> Option<ReleaseAsset> {
     assets
         .iter()
-        .find(|asset: &&ReleaseAsset| asset.get_name().to_ascii_lowercase().ends_with(suffix))
+        .find(|asset: &&ReleaseAsset| {
+            asset.get_name().to_ascii_lowercase().ends_with(suffix)
+                && asset_matches_release_version(asset, expected_ver)
+        })
         .cloned()
 }
 
-/// Selects the matching native installer, dynamic `.wasm` asset, and `SHA256SUMS.txt` manifest for `target`.
+/// Selects the matching native installer, dynamic `.wasm` asset, and `SHA256SUMS.txt` manifest for `target`, enforcing optional filename SemVer consistency.
 ///
 /// # Arguments
 ///
 /// - `&[ReleaseAsset]` - Release assets returned by GitHub.
 /// - `&ReleaseTarget` - Active target platform descriptor.
+/// - `Option<(u64, u64, u64)>` - Optional parent release semantic version triple.
 ///
 /// # Returns
 ///
 /// - `ReleaseAssetSelection` - Best-matching assets for `target`.
 #[must_use]
-pub(crate) fn select_release_assets(
+pub(crate) fn select_release_assets_for_version(
     assets: &[ReleaseAsset],
     target: &ReleaseTarget,
+    expected_ver: Option<(u64, u64, u64)>,
 ) -> ReleaseAssetSelection {
     let mut installer: Option<ReleaseAsset> = None;
     for &suffix in installer_suffixes_for_target(target) {
-        if let Some(found) = find_asset_by_suffix(assets, suffix) {
+        if let Some(found) = find_asset_by_suffix(assets, suffix, expected_ver) {
             installer = Some(found);
             break;
         }
     }
-    let wasm: Option<ReleaseAsset> = find_asset_by_suffix(assets, RELEASE_DYNAMIC_WASM_SUFFIX)
-        .or_else(|| find_asset_by_suffix(assets, RELEASE_WASM_EXT))
-        .or_else(|| find_asset_by_suffix(assets, RELEASE_WEB_WASM_TAR_SUFFIX));
+    let wasm: Option<ReleaseAsset> =
+        find_asset_by_suffix(assets, RELEASE_DYNAMIC_WASM_SUFFIX, expected_ver)
+            .or_else(|| find_asset_by_suffix(assets, RELEASE_WASM_EXT, expected_ver))
+            .or_else(|| find_asset_by_suffix(assets, RELEASE_WEB_WASM_TAR_SUFFIX, expected_ver));
     let checksums: Option<ReleaseAsset> = assets
         .iter()
         .find(|asset: &&ReleaseAsset| {
@@ -430,6 +598,45 @@ pub(crate) fn select_release_assets(
         wasm,
         checksums,
     }
+}
+
+/// Selects the highest-version published, non-draft, non-prerelease GitHub release carrying at least one downloadable artifact for `target`.
+///
+/// # Arguments
+///
+/// - `&[ReleaseInfo]` - Candidate GitHub releases parsed from `/releases`.
+/// - `&ReleaseTarget` - Active target platform and architecture descriptor.
+///
+/// # Returns
+///
+/// - `Option<(ReleaseInfo, ReleaseAssetSelection)>` - Winning published release and its matched assets, or `None` when none match.
+#[must_use]
+pub(crate) fn select_latest_published_release(
+    releases: &[ReleaseInfo],
+    target: &ReleaseTarget,
+) -> Option<(ReleaseInfo, ReleaseAssetSelection)> {
+    let mut best: Option<((u64, u64, u64), ReleaseInfo, ReleaseAssetSelection)> = None;
+    for rel in releases.iter() {
+        if rel.get_draft() || rel.get_prerelease() || is_semver_prerelease(rel.get_version()) {
+            continue;
+        }
+        let Some(triple) = parse_semver_triple(rel.get_version()) else {
+            continue;
+        };
+        let selection: ReleaseAssetSelection =
+            select_release_assets_for_version(rel.get_assets(), target, Some(triple));
+        if !selection.has_downloadable_asset() {
+            continue;
+        }
+        let replaces: bool = match &best {
+            Some((best_triple, _, _)) => triple > *best_triple,
+            None => true,
+        };
+        if replaces {
+            best = Some((triple, rel.clone(), selection));
+        }
+    }
+    best.map(|(_, rel, sel): ((u64, u64, u64), ReleaseInfo, ReleaseAssetSelection)| (rel, sel))
 }
 
 /// Extracts raw `.wasm` binary bytes from either a direct `.wasm` file or a gzip-compressed POSIX USTAR `.tar.gz` archive.

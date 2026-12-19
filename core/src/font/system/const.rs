@@ -117,6 +117,101 @@ pub(crate) const WIN_IID_IDWRITE_FACTORY: (u32, u16, u16, [u8; 8]) = (
     0x4b5b,
     [0xa2, 0xe8, 0x1a, 0xdc, 0x7d, 0x93, 0xdb, 0x48],
 );
+/// Windows COM `IID_IUnknown` identifier `{00000000-0000-0000-C000-000000000046}`.
+#[cfg(target_os = "windows")]
+pub(crate) const WIN_IID_IUNKNOWN: (u32, u16, u16, [u8; 8]) = (
+    0x0000_0000,
+    0x0000,
+    0x0000,
+    [0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46],
+);
+/// Windows COM `IID_IDWriteFactory2` identifier `{0439FC60-CA44-4994-8DEE-3A9AF7B732EC}`.
+#[cfg(target_os = "windows")]
+pub(crate) const WIN_IID_IDWRITE_FACTORY2: (u32, u16, u16, [u8; 8]) = (
+    0x0439_fc60,
+    0xca44,
+    0x4994,
+    [0x8d, 0xee, 0x3a, 0x9a, 0xf7, 0xb7, 0x32, 0xec],
+);
+/// Windows COM `IID_IDWriteFactory4` identifier `{4B0B5BD3-0797-4549-8AC5-FE915CC53856}`.
+#[cfg(target_os = "windows")]
+pub(crate) const WIN_IID_IDWRITE_FACTORY4: (u32, u16, u16, [u8; 8]) = (
+    0x4b0b_5bd3,
+    0x0797,
+    0x4549,
+    [0x8a, 0xc5, 0xfe, 0x91, 0x5c, 0xc5, 0x38, 0x56],
+);
+/// Windows COM `IID_IDWritePixelSnapping` identifier `{EAF3A2DA-ECF4-4D24-B644-B34F6842024B}`.
+#[cfg(target_os = "windows")]
+pub(crate) const WIN_IID_IDWRITE_PIXEL_SNAPPING: (u32, u16, u16, [u8; 8]) = (
+    0xeaf3_a2da,
+    0xecf4,
+    0x4d24,
+    [0xb6, 0x44, 0xb3, 0x4f, 0x68, 0x42, 0x02, 0x4b],
+);
+/// Windows COM `IID_IDWriteTextRenderer` identifier `{EF8A8135-5CC6-45FE-8825-C5A0724EB819}`.
+#[cfg(target_os = "windows")]
+pub(crate) const WIN_IID_IDWRITE_TEXT_RENDERER: (u32, u16, u16, [u8; 8]) = (
+    0xef8a_8135,
+    0x5cc6,
+    0x45fe,
+    [0x88, 0x25, 0xc5, 0xa0, 0x72, 0x4e, 0xb8, 0x19],
+);
+/// Windows COM `E_NOINTERFACE` status code (`0x80004002`).
+#[cfg(target_os = "windows")]
+pub(crate) const WIN_E_NOINTERFACE: i32 = 0x8000_4002_u32 as i32;
+/// DirectWrite `DWRITE_E_NOCOLOR` status code (`0x8898500C`) returned when a run has no color glyph layers.
+#[cfg(target_os = "windows")]
+pub(crate) const WIN_DWRITE_E_NOCOLOR: i32 = 0x8898_500C_u32 as i32;
+/// DirectWrite normal font style (`DWRITE_FONT_STYLE_NORMAL`).
+#[cfg(target_os = "windows")]
+pub(crate) const WIN_DWRITE_STYLE_NORMAL: u32 = 0;
+/// DirectWrite italic font style (`DWRITE_FONT_STYLE_ITALIC`).
+#[cfg(target_os = "windows")]
+pub(crate) const WIN_DWRITE_STYLE_ITALIC: u32 = 2;
+/// DirectWrite normal font stretch (`DWRITE_FONT_STRETCH_NORMAL`).
+#[cfg(target_os = "windows")]
+pub(crate) const WIN_DWRITE_STRETCH_NORMAL: u32 = 5;
+/// DirectWrite no-wrap text format mode (`DWRITE_WORD_WRAPPING_NO_WRAP`).
+#[cfg(target_os = "windows")]
+pub(crate) const WIN_DWRITE_WORD_WRAPPING_NO_WRAP: u32 = 1;
+/// DirectWrite left-to-right reading direction (`DWRITE_READING_DIRECTION_LEFT_TO_RIGHT`).
+#[cfg(target_os = "windows")]
+pub(crate) const WIN_DWRITE_READING_LTR: u32 = 0;
+/// DirectWrite right-to-left reading direction (`DWRITE_READING_DIRECTION_RIGHT_TO_LEFT`).
+#[cfg(target_os = "windows")]
+pub(crate) const WIN_DWRITE_READING_RTL: u32 = 1;
+/// DirectWrite natural measuring mode (`DWRITE_MEASURING_MODE_NATURAL`).
+#[cfg(target_os = "windows")]
+pub(crate) const WIN_DWRITE_MEASURING_NATURAL: u32 = 0;
+/// DirectWrite symmetric natural rendering mode (`DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC`).
+#[cfg(target_os = "windows")]
+pub(crate) const WIN_DWRITE_RENDERING_NATURAL_SYMMETRIC: u32 = 5;
+/// DirectWrite default grid-fit mode (`DWRITE_GRID_FIT_MODE_DEFAULT`).
+#[cfg(target_os = "windows")]
+pub(crate) const WIN_DWRITE_GRID_FIT_DEFAULT: u32 = 0;
+/// DirectWrite ClearType antialias mode (`DWRITE_TEXT_ANTIALIAS_MODE_CLEARTYPE`).
+#[cfg(target_os = "windows")]
+pub(crate) const WIN_DWRITE_AA_CLEARTYPE: u32 = 0;
+/// DirectWrite aliased 1x1 alpha texture type (`DWRITE_TEXTURE_ALIASED_1x1`).
+#[cfg(target_os = "windows")]
+pub(crate) const WIN_DWRITE_TEXTURE_ALIASED_1X1: u32 = 0;
+/// DirectWrite ClearType 3x1 alpha texture type (`DWRITE_TEXTURE_CLEARTYPE_3x1`).
+#[cfg(target_os = "windows")]
+pub(crate) const WIN_DWRITE_TEXTURE_CLEARTYPE_3X1: u32 = 1;
+/// Number of Clock-LRU cached `IDWriteTextFormat` slots inside `Win32FontCache`.
+#[cfg(target_os = "windows")]
+pub(crate) const WIN_DWRITE_FORMAT_CACHE_SLOTS: usize = 16;
+/// Null-terminated UTF-16 locale name `en-US` passed to `IDWriteFactory::CreateTextFormat`.
+#[cfg(target_os = "windows")]
+pub(crate) const WIN_DWRITE_LOCALE_EN_US_UTF16: [u16; 6] = [
+    b'e' as u16,
+    b'n' as u16,
+    b'-' as u16,
+    b'U' as u16,
+    b'S' as u16,
+    0,
+];
 #[cfg(target_os = "windows")]
 pub(crate) const WIN_FONT_NAME_UTF16: [u16; 9] = [
     b'S' as u16,

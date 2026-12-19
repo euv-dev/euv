@@ -2597,3 +2597,365 @@ fn linux_fontconfig_harfbuzz_fallback_and_cluster_compositor_coverage() {
     .join()
     .unwrap();
 }
+
+#[test]
+fn bidi_uax9_tables_levels_isolates_weak_brackets_mirroring_and_reordering() {
+    for pair in BIDI_CLASS_RANGES.windows(2) {
+        assert!(pair[0].0 <= pair[0].1);
+        assert!(pair[0].1 < pair[1].0);
+    }
+    for pair in BIDI_PAIRED_BRACKETS.windows(2) {
+        assert!(pair[0].0 < pair[1].0);
+    }
+    for pair in BIDI_MIRRORED_PAIRS.windows(2) {
+        assert!(pair[0].0 < pair[1].0);
+    }
+    assert_eq!(bidi_class('A'), BIDI_L);
+    assert_eq!(bidi_class('0'), BIDI_EN);
+    assert_eq!(bidi_class('+'), BIDI_ES);
+    assert_eq!(bidi_class(','), BIDI_CS);
+    assert_eq!(bidi_class('$'), BIDI_ET);
+    assert_eq!(bidi_class(' '), BIDI_WS);
+    assert_eq!(bidi_class('\n'), BIDI_B);
+    assert_eq!(bidi_class('\t'), BIDI_S);
+    assert_eq!(bidi_class('\0'), BIDI_BN);
+    assert_eq!(bidi_class('א'), BIDI_R);
+    assert_eq!(bidi_class('م'), BIDI_AL);
+    assert_eq!(bidi_class('\u{0660}'), BIDI_AN);
+    assert_eq!(bidi_class('\u{06F0}'), BIDI_EN);
+    assert_eq!(bidi_class('\u{0301}'), BIDI_NSM);
+    assert_eq!(bidi_class('\u{200E}'), BIDI_L);
+    assert_eq!(bidi_class('\u{200F}'), BIDI_R);
+    assert_eq!(bidi_class('\u{202E}'), BIDI_RLO);
+    assert_eq!(bidi_class('\u{2067}'), BIDI_RLI);
+    assert_eq!(bidi_class('\u{2069}'), BIDI_PDI);
+    assert_eq!(bidi_class('😀'), BIDI_ON);
+    assert_eq!(bidi_class('中'), BIDI_L);
+    assert_eq!(bidi_class('\u{10800}'), BIDI_R);
+    assert_eq!(bidi_class('\u{E0020}'), BIDI_BN);
+    assert_eq!(bidi_mirror_char('('), ')');
+    assert_eq!(bidi_mirror_char(')'), '(');
+    assert_eq!(bidi_mirror_char('['), ']');
+    assert_eq!(bidi_mirror_char('{'), '}');
+    assert_eq!(bidi_mirror_char('<'), '>');
+    assert_eq!(bidi_mirror_char('«'), '»');
+    assert_eq!(bidi_mirror_char('\u{3008}'), '\u{3009}');
+    assert_eq!(bidi_mirror_char('A'), 'A');
+    assert_eq!(bidi_mirror_char('א'), 'א');
+    assert!(!text_has_bidi_or_complex(""));
+    assert!(!text_has_bidi_or_complex("Hello 123"));
+    assert!(!text_has_bidi_or_complex("中文"));
+    assert!(!text_has_bidi_or_complex("e\u{0301}"));
+    assert!(!text_has_bidi_or_complex("👨‍👩‍👧‍👦"));
+    assert!(!text_has_bidi_or_complex("🇨🇳"));
+    assert!(!text_has_bidi_or_complex(
+        "Emoji 组合 👨\u{200d}💻✨ 与 [链接] + **加粗**"
+    ));
+    assert!(text_has_bidi_or_complex("שלום"));
+    assert!(text_has_bidi_or_complex("مرحبا"));
+    assert!(text_has_bidi_or_complex("\u{0915}\u{094D}\u{0937}"));
+    assert!(text_has_bidi_or_complex("\u{0E19}\u{0E49}\u{0E33}"));
+    assert!(text_has_bidi_or_complex("\u{1780}\u{17D2}\u{1781}"));
+    assert!(text_has_bidi_or_complex("\u{0F40}\u{0FB1}"));
+    assert!(text_has_bidi_or_complex("\u{2067}x\u{2069}"));
+    let (empty_rtl, empty_lvls, empty_runs): (bool, Vec<u8>, Vec<BidiVisualRun>) =
+        compute_bidi_levels("", None);
+    assert!(!empty_rtl);
+    assert!(empty_lvls.is_empty());
+    assert!(empty_runs.is_empty());
+    let (empty_forced, _, _): (bool, Vec<u8>, Vec<BidiVisualRun>) =
+        compute_bidi_levels("", Some(true));
+    assert!(empty_forced);
+    let (ascii_rtl, ascii_lvls, ascii_runs): (bool, Vec<u8>, Vec<BidiVisualRun>) =
+        compute_bidi_levels("Hello 123", None);
+    assert!(!ascii_rtl);
+    assert_eq!(ascii_lvls, vec![0_u8; 9]);
+    assert_eq!(ascii_runs.len(), 1);
+    assert!(!ascii_runs[0].get_is_rtl());
+    let (forced_rtl, forced_lvls, forced_runs): (bool, Vec<u8>, Vec<BidiVisualRun>) =
+        compute_bidi_levels("abc", Some(true));
+    assert!(forced_rtl);
+    assert_eq!(forced_lvls, vec![2, 2, 2]);
+    assert_eq!(forced_runs.len(), 1);
+    assert!(!forced_runs[0].get_is_rtl());
+    let (heb_rtl, heb_lvls, heb_runs): (bool, Vec<u8>, Vec<BidiVisualRun>) =
+        compute_bidi_levels("שלום", None);
+    assert!(heb_rtl);
+    assert_eq!(heb_lvls, vec![1, 1, 1, 1]);
+    assert_eq!(heb_runs.len(), 1);
+    assert!(heb_runs[0].get_is_rtl());
+    let arabic_num: &str = "مرحبا 123";
+    let (ar_rtl, ar_lvls, ar_runs): (bool, Vec<u8>, Vec<BidiVisualRun>) =
+        compute_bidi_levels(arabic_num, None);
+    assert!(ar_rtl);
+    assert_eq!(ar_lvls, vec![1, 1, 1, 1, 1, 1, 2, 2, 2]);
+    assert_eq!(ar_runs.len(), 2);
+    assert_eq!(
+        &arabic_num[ar_runs[0].get_byte_start()..ar_runs[0].get_byte_end()],
+        "123"
+    );
+    assert!(!ar_runs[0].get_is_rtl());
+    assert!(ar_runs[1].get_is_rtl());
+    let (mix_rtl, _, mix_runs): (bool, Vec<u8>, Vec<BidiVisualRun>) =
+        compute_bidi_levels("Hi שלום Ok", None);
+    assert!(!mix_rtl);
+    assert_eq!(mix_runs.len(), 3);
+    assert!(!mix_runs[0].get_is_rtl());
+    assert!(mix_runs[1].get_is_rtl());
+    assert!(!mix_runs[2].get_is_rtl());
+    let (_, rlo_lvls, _): (bool, Vec<u8>, Vec<BidiVisualRun>) =
+        compute_bidi_levels("\u{202E}abc\u{202C}", None);
+    assert_eq!(&rlo_lvls[1..4], &[1, 1, 1]);
+    let (_, lro_lvls, _): (bool, Vec<u8>, Vec<BidiVisualRun>) =
+        compute_bidi_levels("\u{202D}שלום\u{202C}", Some(true));
+    assert_eq!(&lro_lvls[1..5], &[2, 2, 2, 2]);
+    let (_, _, _): (bool, Vec<u8>, Vec<BidiVisualRun>) = compute_bidi_levels(
+        "\u{202B}hi\u{202C}\u{202A}שלום\u{202C}\u{202C}\u{200B}",
+        None,
+    );
+    let (fsi_rtl_para, fsi_lvls, _): (bool, Vec<u8>, Vec<BidiVisualRun>) =
+        compute_bidi_levels("\u{2068}שלום\u{2069} A", None);
+    assert!(!fsi_rtl_para);
+    assert_eq!(fsi_lvls[1], 1);
+    let (_, fsi_ltr_lvls, _): (bool, Vec<u8>, Vec<BidiVisualRun>) =
+        compute_bidi_levels("\u{2068}abc\u{2069}", Some(true));
+    assert_eq!(fsi_ltr_lvls[1], 2);
+    let (_, _, iso_runs): (bool, Vec<u8>, Vec<BidiVisualRun>) = compute_bidi_levels(
+        "A \u{2067}שלום\u{2069} B \u{2066}\u{2067}א\u{2069}\u{2069} \u{2068}\u{2069} \u{2067}\u{202A}a\u{2069} \u{2069} \u{2067}ש",
+        None,
+    );
+    assert!(iso_runs.len() >= 3);
+    let mut deep_emb: String = String::new();
+    let mut deep_iso: String = String::new();
+    for _ in 0..130 {
+        deep_emb.push('\u{202B}');
+        deep_iso.push('\u{2067}');
+    }
+    deep_emb.push('a');
+    deep_iso.push('a');
+    for _ in 0..130 {
+        deep_emb.push('\u{202C}');
+        deep_iso.push('\u{2069}');
+    }
+    let (_, deep_emb_lvls, _): (bool, Vec<u8>, Vec<BidiVisualRun>) =
+        compute_bidi_levels(deep_emb.as_str(), None);
+    let (_, deep_iso_lvls, _): (bool, Vec<u8>, Vec<BidiVisualRun>) =
+        compute_bidi_levels(deep_iso.as_str(), None);
+    assert!(!deep_emb_lvls.is_empty());
+    assert!(!deep_iso_lvls.is_empty());
+    let (_, weak_lvls, _): (bool, Vec<u8>, Vec<BidiVisualRun>) =
+        compute_bidi_levels("א\u{05B8} \u{2067}\u{0301}\u{2069} 1+2,3 $45% + $ ,", None);
+    assert!(!weak_lvls.is_empty());
+    let (_, an_cs_lvls, _): (bool, Vec<u8>, Vec<BidiVisualRun>) =
+        compute_bidi_levels("م 1,2", None);
+    assert_eq!(&an_cs_lvls[2..5], &[2, 2, 2]);
+    let (_, w7_lvls, _): (bool, Vec<u8>, Vec<BidiVisualRun>) =
+        compute_bidi_levels("a 123", Some(true));
+    assert_eq!(w7_lvls, vec![2, 2, 2, 2, 2]);
+    let (_, br_rtl_lvls, _): (bool, Vec<u8>, Vec<BidiVisualRun>) =
+        compute_bidi_levels("שלום (Hi)!", None);
+    assert_eq!(br_rtl_lvls[5], 1);
+    assert_eq!(br_rtl_lvls[8], 1);
+    let (_, br_ltr_lvls, _): (bool, Vec<u8>, Vec<BidiVisualRun>) =
+        compute_bidi_levels("Hi (שלום)!", None);
+    assert_eq!(br_ltr_lvls[3], 0);
+    assert_eq!(br_ltr_lvls[8], 0);
+    let (_, br_emb_lvls, _): (bool, Vec<u8>, Vec<BidiVisualRun>) =
+        compute_bidi_levels("שלום (א Hi) \u{2329}א\u{232A}\u{0301} () )", None);
+    assert_eq!(br_emb_lvls[5], 1);
+    let mut deep_br: String = String::from("ש");
+    for _ in 0..66 {
+        deep_br.push('(');
+    }
+    deep_br.push('a');
+    for _ in 0..66 {
+        deep_br.push(')');
+    }
+    let (_, deep_br_lvls, _): (bool, Vec<u8>, Vec<BidiVisualRun>) =
+        compute_bidi_levels(deep_br.as_str(), None);
+    assert!(!deep_br_lvls.is_empty());
+    let (_, l1_ws_lvls, _): (bool, Vec<u8>, Vec<BidiVisualRun>) =
+        compute_bidi_levels("שלום   ", Some(false));
+    assert_eq!(&l1_ws_lvls[4..7], &[0, 0, 0]);
+    let (_, l1_sep_lvls, _): (bool, Vec<u8>, Vec<BidiVisualRun>) =
+        compute_bidi_levels("א \tב \nג", Some(false));
+    assert_eq!(l1_sep_lvls[1], 0);
+    assert_eq!(l1_sep_lvls[2], 0);
+    assert_eq!(l1_sep_lvls[4], 0);
+    assert_eq!(l1_sep_lvls[5], 0);
+}
+
+#[test]
+fn bidi_selection_disjoint_rects_hit_testing_measurer_and_renderers() {
+    let style: TextStyle = *TextStyle::default()
+        .set_font_size(16.0)
+        .set_color(COLOR_BLACK);
+    let empty_shaped: ShapedGlyphRun = shape_native_line("", style, false);
+    assert_eq!(empty_shaped.get_cluster_count(), 0);
+    assert_eq!(empty_shaped.get_total_width(), 0.0);
+    let s_miss: ShapedGlyphRun = shape_native_line("שלום", style, true);
+    let s_hit: ShapedGlyphRun = shape_native_line("שלום", style, true);
+    assert_eq!(s_miss.get_cluster_count(), 4);
+    assert_eq!(s_hit.get_cluster_count(), 4);
+    assert!(s_miss.get_total_width() > 0.0);
+    assert_eq!(s_miss.get_total_width(), s_hit.get_total_width());
+    with_native_text_metrics(true, 1.0, || {
+        let zero_style: TextStyle = *TextStyle::default().set_font_size(0.0);
+        let _: ShapedGlyphRun = shape_native_line("שלום", zero_style, true);
+        for sample in ["Hi", "שלום", "مرحبا 123", "e\u{0301}", "👨‍👩‍👧‍👦"]
+        {
+            let shaped: ShapedGlyphRun = shape_native_line(sample, style, false);
+            assert!(shaped.get_cluster_count() >= 1);
+            assert!(shaped.get_total_width() > 0.0);
+        }
+    });
+    let mut visual_empty: Vec<(usize, usize, usize, usize, bool, f32)> = Vec::new();
+    fill_visual_line_clusters("", style, &mut visual_empty);
+    assert!(visual_empty.is_empty());
+    let layout_mixed: TextLayoutResult =
+        DeterministicTextMeasurer.measure("Hi שלום Ok", style, None);
+    assert_eq!(layout_mixed.get_lines().len(), 1);
+    assert!(layout_mixed.get_size().get_width() > 0.0);
+    let rect: Rect = Rect::new(10.0, 10.0, 300.0, 40.0);
+    let rtl_adv: f32 = measure_effective_grapheme_advance("ש", style);
+    assert_eq!(
+        hit_test_text_char("שלום", style, rect, Point::new(0.0, 18.0)),
+        4
+    );
+    assert_eq!(
+        hit_test_text_char("שלום", style, rect, Point::new(280.0, 18.0)),
+        0
+    );
+    assert_eq!(
+        hit_test_text_char("שלום", style, rect, Point::new(10.0 + 1.0, 18.0)),
+        4
+    );
+    assert_eq!(
+        hit_test_text_char("שלום", style, rect, Point::new(10.0 + rtl_adv * 0.75, 18.0)),
+        3
+    );
+    let h_adv: f32 = measure_effective_grapheme_advance("H", style);
+    assert_eq!(
+        hit_test_text_char("Hi שלום Ok", style, rect, Point::new(0.0, 18.0)),
+        0
+    );
+    assert_eq!(
+        hit_test_text_char("Hi שלום Ok", style, rect, Point::new(280.0, 18.0)),
+        10
+    );
+    assert_eq!(
+        hit_test_text_char("Hi שלום Ok", style, rect, Point::new(10.0 + 1.0, 18.0)),
+        0
+    );
+    assert_eq!(
+        hit_test_text_char(
+            "Hi שלום Ok",
+            style,
+            rect,
+            Point::new(10.0 + h_adv * 0.75, 18.0)
+        ),
+        1
+    );
+    let disjoint: Vec<Rect> = compute_text_selection_rects("Hi שלום Ok", style, rect, (1, 5));
+    assert_eq!(disjoint.len(), 2);
+    assert!(disjoint[0].right() < disjoint[1].get_x());
+    let full_sel: Vec<Rect> = compute_text_selection_rects("Hi שלום Ok", style, rect, (0, 10));
+    assert_eq!(full_sel.len(), 1);
+    let mut dl: DisplayList = DisplayList::default();
+    dl.push(DrawCommand::TextRun {
+        rect: Rect::new(8.0, 8.0, 360.0, 36.0),
+        text: "Hi (שלום)!\tمرحبا \u{200F}e\u{0301}".to_string(),
+        style: *TextStyle::default()
+            .set_font_size(16.0)
+            .set_overflow(TextOverflow::Clip)
+            .set_color(COLOR_BLACK),
+    });
+    dl.push(DrawCommand::TextRun {
+        rect: Rect::new(8.0, 48.0, 360.0, 36.0),
+        text: "Plain\tASCII line".to_string(),
+        style: *TextStyle::default()
+            .set_font_size(16.0)
+            .set_overflow(TextOverflow::Clip)
+            .set_color(COLOR_BLACK),
+    });
+    let det: NativeSystemFont = NativeSystemFont::deterministic();
+    let mut direct_atlas: GlyphAtlas = GlyphAtlas::default();
+    let batch: DirectGpuFrameBatch =
+        compile_display_list_direct_gpu_batch(&dl, Some(&mut direct_atlas), Some(&det), 0);
+    assert!(!batch.get_primitives().is_empty());
+    let mut hw: HardwareRenderer = HardwareRenderer::with_backend_and_font(
+        GraphicsBackend::Headless,
+        400,
+        160,
+        RenderConfig::hardware_direct(),
+        false,
+        det.clone(),
+    );
+    assert!(hw.render(&dl, DamageRegion::full()).is_ok());
+    let mut hy: HybridRenderer = HybridRenderer::with_backend_and_font(
+        GraphicsBackend::Headless,
+        400,
+        160,
+        RenderConfig::hybrid(),
+        det,
+    );
+    assert!(hy.render(&dl, DamageRegion::full()).is_ok());
+}
+
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[test]
+fn apple_coretext_whole_run_shaping_bidi_arabic_and_devanagari() {
+    let style: TextStyle = *TextStyle::default().set_font_size(18.0);
+    let zero_style: TextStyle = *TextStyle::default().set_font_size(0.0);
+    with_native_text_metrics(true, 2.0, || {
+        assert_eq!(shape_coretext_run("", style, false), Some(Vec::new()));
+        assert!(shape_coretext_run("abc", zero_style, false).is_none());
+        for (sample, rtl, expected_clusters) in [
+            ("Hello", false, 5_usize),
+            ("مرحبا بالعالم", true, 13_usize),
+            ("שלום עולם", true, 9_usize),
+            ("\u{0915}\u{094D}\u{0937}\u{0924}", false, 2_usize),
+            ("e\u{0301}👨‍👩‍👧‍👦", false, 2_usize),
+        ] {
+            let advs: Vec<f32> = shape_coretext_run(sample, style, rtl).unwrap();
+            assert_eq!(advs.len(), expected_clusters);
+            let sum: f32 = advs.iter().copied().sum();
+            assert!(sum > 0.0);
+            let cached: ShapedGlyphRun = shape_native_line(sample, style, rtl);
+            assert_eq!(cached.get_cluster_count(), expected_clusters);
+            assert!(cached.get_total_width() > 0.0);
+        }
+    });
+}
+
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+#[test]
+fn linux_harfbuzz_whole_run_shaping_and_fallback_coverage() {
+    let style: TextStyle = *TextStyle::default().set_font_size(18.0);
+    let zero_style: TextStyle = *TextStyle::default().set_font_size(0.0);
+    thread::spawn(move || {
+        with_native_text_metrics(true, 1.0, || {
+            assert_eq!(
+                shape_freetype_harfbuzz_run("", style, false),
+                Some(Vec::new())
+            );
+            assert!(shape_freetype_harfbuzz_run("abc", zero_style, false).is_none());
+            assert!(shape_freetype_harfbuzz_run("😀", style, false).is_none());
+            assert!(shape_freetype_harfbuzz_run("Hello \u{10FFFF}", style, false).is_none());
+            for (sample, rtl) in [
+                ("Hello", false),
+                ("e\u{0301}a", false),
+                ("שלום", true),
+                ("مرحبا", true),
+                ("\u{0915}\u{094D}\u{0937}", false),
+            ] {
+                let _: Option<Vec<f32>> = shape_freetype_harfbuzz_run(sample, style, rtl);
+                let shaped: ShapedGlyphRun = shape_native_line(sample, style, rtl);
+                assert!(shaped.get_cluster_count() >= 1);
+                assert!(shaped.get_total_width() > 0.0);
+            }
+        });
+    })
+    .join()
+    .unwrap();
+}

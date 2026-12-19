@@ -34,6 +34,16 @@ impl ReleaseAssetSelection {
         let Self { checksums, .. } = self;
         checksums.as_ref()
     }
+
+    /// Returns `true` when at least one downloadable installer or dynamic WASM artifact matched the target.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether a matching published artifact is available for download.
+    #[must_use]
+    pub fn has_downloadable_asset(&self) -> bool {
+        self.installer().is_some() || self.wasm().is_some()
+    }
 }
 
 /// Platform target detection and display helpers for `ReleaseTarget`.
@@ -65,7 +75,7 @@ impl ReleaseTarget {
 
 /// Parsing, comparison, and asset-selection helpers for `ReleaseInfo`.
 impl ReleaseInfo {
-    /// Parses a GitHub REST API `/releases/latest` JSON payload.
+    /// Parses a single GitHub REST API release JSON object payload.
     ///
     /// # Arguments
     ///
@@ -76,6 +86,37 @@ impl ReleaseInfo {
     /// - `Result<Self, String>` - Parsed release metadata or error string.
     pub fn from_github_json(json_text: &str) -> Result<Self, String> {
         parse_github_release_json(json_text)
+    }
+
+    /// Parses a GitHub REST API `/releases` JSON array (or single release object fallback).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw GitHub releases JSON string.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Vec<Self>, String>` - Parsed releases in feed order, or error string.
+    pub fn from_github_releases_json(json_text: &str) -> Result<Vec<Self>, String> {
+        parse_github_releases_json(json_text)
+    }
+
+    /// Selects the highest-version published, non-draft, non-prerelease release carrying at least one downloadable artifact for `target`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[Self]` - Candidate GitHub releases.
+    /// - `&ReleaseTarget` - Target platform descriptor.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<(Self, ReleaseAssetSelection)>` - Winning published release and matched assets, or `None`.
+    #[must_use]
+    pub fn select_latest_published(
+        releases: &[Self],
+        target: &ReleaseTarget,
+    ) -> Option<(Self, ReleaseAssetSelection)> {
+        select_latest_published_release(releases, target)
     }
 
     /// Returns `true` when `candidate` is strictly newer than `current` under SemVer comparison.
@@ -107,6 +148,20 @@ impl ReleaseInfo {
         semver_to_u64(raw)
     }
 
+    /// Formats a packed numeric version code from `version_code` back into a `major.minor.patch` string.
+    ///
+    /// # Arguments
+    ///
+    /// - `u64` - Packed numeric version code.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Formatted semantic version string (for example `"0.73.30"`).
+    #[must_use]
+    pub fn format_version_code(code: u64) -> String {
+        format_semver_code(code)
+    }
+
     /// Parses a `SHA256SUMS.txt` document into a filename-to-digest map.
     ///
     /// # Arguments
@@ -132,7 +187,11 @@ impl ReleaseInfo {
     /// - `ReleaseAssetSelection` - Matched assets.
     #[must_use]
     pub fn select_assets(&self, target: &ReleaseTarget) -> ReleaseAssetSelection {
-        select_release_assets(self.get_assets(), target)
+        select_release_assets_for_version(
+            self.get_assets(),
+            target,
+            parse_semver_triple(self.get_version()),
+        )
     }
 
     /// Formats a byte count into a compact human-readable label.
@@ -235,15 +294,23 @@ impl ReleaseUpdateSnapshot {
         )
     }
 
-    /// Returns `true` when `latest_version` is strictly newer than `current_version`.
+    /// Returns `true` when a strictly newer published release with at least one matching target artifact is available over the effective running version.
     ///
     /// # Returns
     ///
-    /// - `bool` - Whether a newer release was discovered.
+    /// - `bool` - Whether a downloadable update is available.
     #[must_use]
     pub fn has_update(&self) -> bool {
-        let is_pre: bool = self.release().is_some_and(ReleaseInfo::get_prerelease);
-        !is_pre && is_semver_newer(self.get_current_version(), self.get_latest_version())
+        let is_blocked: bool = self
+            .release()
+            .is_some_and(|rel: &ReleaseInfo| rel.get_draft() || rel.get_prerelease());
+        !is_blocked
+            && self.get_selection().has_downloadable_asset()
+            && is_semver_newer_than_effective(
+                self.get_current_version(),
+                self.get_wasm_version(),
+                self.get_latest_version(),
+            )
     }
 }
 
@@ -360,7 +427,7 @@ impl ReleaseUpdateController {
         snapshot.is_busy()
     }
 
-    /// Starts an asynchronous check against GitHub Releases for the latest version.
+    /// Starts an asynchronous check against GitHub Releases for the latest published version with matching target artifacts.
     ///
     /// # Returns
     ///
@@ -369,6 +436,7 @@ impl ReleaseUpdateController {
         let Self {
             repo_slug,
             api_base_url,
+            target,
             snapshot,
             cancel_flag,
             ..
@@ -381,7 +449,9 @@ impl ReleaseUpdateController {
             snapshot.set_error(UPDATER_ERR_INVALID_REPO.to_string());
             return false;
         }
-        let url: String = format!("{api_base_url}/repos/{repo_slug}/releases/latest");
+        let url: String =
+            format!("{api_base_url}/repos/{repo_slug}/{RELEASE_GITHUB_RELEASES_QUERY}");
+        let check_target: ReleaseTarget = target.clone();
         let next_cancel: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
         *cancel_flag = Arc::clone(&next_cancel);
         snapshot.set_phase(ReleaseUpdatePhase::Checking);
@@ -395,10 +465,20 @@ impl ReleaseUpdateController {
                 let event: ReleaseUpdateEvent =
                     match fetch_url_native(&url, None, true, &noop_progress, &next_cancel) {
                         Ok(bytes) => match from_utf8(&bytes) {
-                            Ok(text) => match parse_github_release_json(text) {
-                                Ok(info) => ReleaseUpdateEvent::Checked(Box::new(info)),
-                                Err(err) => ReleaseUpdateEvent::Failed(err),
-                            },
+                            Ok(text) => {
+                                match parse_github_releases_json(text) {
+                                    Ok(releases) => {
+                                        let chosen: ReleaseInfo = select_latest_published_release(
+                                            &releases,
+                                            &check_target,
+                                        )
+                                        .map(|(info, _): (ReleaseInfo, ReleaseAssetSelection)| info)
+                                        .unwrap_or_default();
+                                        ReleaseUpdateEvent::Checked(Box::new(chosen))
+                                    }
+                                    Err(err) => ReleaseUpdateEvent::Failed(err),
+                                }
+                            }
                             Err(err) => ReleaseUpdateEvent::Failed(format!("invalid UTF-8: {err}")),
                         },
                         Err(err) => ReleaseUpdateEvent::Failed(err),
@@ -420,10 +500,16 @@ impl ReleaseUpdateController {
                 url,
                 queue,
                 next_cancel,
-                |bytes: Vec<u8>, q: &WebUpdateEventQueue| {
+                move |bytes: Vec<u8>, q: &WebUpdateEventQueue| {
                     let event: ReleaseUpdateEvent = match from_utf8(&bytes) {
-                        Ok(text) => match parse_github_release_json(text) {
-                            Ok(info) => ReleaseUpdateEvent::Checked(Box::new(info)),
+                        Ok(text) => match parse_github_releases_json(text) {
+                            Ok(releases) => {
+                                let chosen: ReleaseInfo =
+                                    select_latest_published_release(&releases, &check_target)
+                                        .map(|(info, _): (ReleaseInfo, ReleaseAssetSelection)| info)
+                                        .unwrap_or_default();
+                                ReleaseUpdateEvent::Checked(Box::new(chosen))
+                            }
                             Err(err) => ReleaseUpdateEvent::Failed(err),
                         },
                         Err(err) => ReleaseUpdateEvent::Failed(format!("invalid UTF-8: {err}")),
@@ -719,7 +805,10 @@ impl ReleaseUpdateController {
     pub fn clear_wasm_update(&mut self) {
         let Self { snapshot, .. } = self;
         snapshot.set_wasm_version(0);
-        if snapshot.get_phase() == ReleaseUpdatePhase::AppliedWasm {
+        if matches!(
+            snapshot.get_phase(),
+            ReleaseUpdatePhase::AppliedWasm | ReleaseUpdatePhase::UpToDate
+        ) {
             let next_phase: ReleaseUpdatePhase = if snapshot.release().is_some() {
                 if snapshot.has_update() {
                     ReleaseUpdatePhase::Available
@@ -848,14 +937,39 @@ impl ReleaseUpdateController {
                     snapshot,
                     ..
                 } = self;
-                let selection: ReleaseAssetSelection =
-                    select_release_assets(info.get_assets(), target);
-                let newer: bool =
-                    !info.get_prerelease() && is_semver_newer(current_version, info.get_version());
-                let latest_ver: String = info.get_version().clone();
+                let prev_latest: String = snapshot.get_latest_version().clone();
+                let selection: ReleaseAssetSelection = select_release_assets_for_version(
+                    info.get_assets(),
+                    target,
+                    parse_semver_triple(info.get_version()),
+                );
+                let has_published: bool = selection.has_downloadable_asset();
+                let latest_ver: String = if has_published {
+                    info.get_version().clone()
+                } else {
+                    String::new()
+                };
+                let newer: bool = has_published
+                    && is_semver_newer_than_effective(
+                        current_version,
+                        snapshot.get_wasm_version(),
+                        &latest_ver,
+                    );
+                if latest_ver != prev_latest {
+                    snapshot.set_local_path(String::new());
+                    snapshot.set_sha256_verified(false);
+                    snapshot.set_active_kind(None);
+                    snapshot.set_downloaded_bytes(0);
+                    snapshot.set_total_bytes(0);
+                }
                 snapshot.set_latest_version(latest_ver);
-                snapshot.set_selection(selection);
-                snapshot.set_release(Some(*info));
+                snapshot.set_selection(if has_published {
+                    selection
+                } else {
+                    ReleaseAssetSelection::default()
+                });
+                snapshot.set_release(if has_published { Some(*info) } else { None });
+                snapshot.set_detail(String::new());
                 snapshot.set_error(String::new());
                 snapshot.set_phase(if newer {
                     ReleaseUpdatePhase::Available

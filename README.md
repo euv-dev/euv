@@ -112,17 +112,17 @@ python3 -B scripts/test/ui_verify.py example --suite quick
 
 All nine crates inherit their version and Rust edition from the [workspace manifest](./Cargo.toml).
 
-| Crate                                        | Path           | Responsibility                                                                                                         |
-| -------------------------------------------- | -------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| [`euv`](https://docs.rs/euv/latest/)         | `src/`         | Runtime and macro facade for application code                                                                          |
-| [`euv-core`](./core/README.md)               | `core/`        | Signals, retained scene graph, layout, rendering, release updates, platform services, media, game audio and 3D engines |
-| [`euv-macros`](./macros/README.md)           | `macros/`      | Procedural macros for views, styles, components and reactive state                                                     |
-| [`euv-ui`](./ui/README.md)                   | `ui/`          | Controls (with inline input trailing slots), error boundaries, themes, responsive layouts, routing and Markdown        |
-| [`euv-cli`](./cli/README.md)                 | `cli/`         | Project templates, target checks, native PC installers, builds, formatting and verification                            |
-| [`euv-docs`](./docs/README.md)               | `docs/`        | Static HTML generation, WebAssembly sites and a native documentation viewer                                            |
-| [`euv-automation`](./automation/README.md)   | `automation/`  | Full headless UI driver, compact semantic-diff snapshots, 19 anomaly rules, stability gates and live inspection        |
-| [`euv-performance`](./performance/README.md) | `performance/` | Release benchmarks, allocation counts, frame-time distributions and startup measurements                               |
-| [`euv-example`](./example/README.md)         | `example/`     | Interactive showcase for UI, games, media and platform behavior                                                        |
+| Crate                                        | Path           | Responsibility                                                                                                                                                   |
+| -------------------------------------------- | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`euv`](https://docs.rs/euv/latest/)         | `src/`         | Runtime and macro facade for application code                                                                                                                    |
+| [`euv-core`](./core/README.md)               | `core/`        | Signals, retained scene graph, layout, rendering, native Unicode/BiDi shaping & IME, release updates, platform services, media, game audio and 3D engines        |
+| [`euv-macros`](./macros/README.md)           | `macros/`      | Procedural macros for views, styles, components and reactive state                                                                                               |
+| [`euv-ui`](./ui/README.md)                   | `ui/`          | Controls (inline input trailing slots, input-backed OTP/numeric fields, grapheme validation), error boundaries, themes, responsive layouts, routing and Markdown |
+| [`euv-cli`](./cli/README.md)                 | `cli/`         | Project templates, target checks, native PC installers, builds, formatting and verification                                                                      |
+| [`euv-docs`](./docs/README.md)               | `docs/`        | Static HTML generation, WebAssembly sites and a native documentation viewer                                                                                      |
+| [`euv-automation`](./automation/README.md)   | `automation/`  | Full headless UI driver, compact semantic-diff snapshots, 19 anomaly rules, stability gates and live inspection                                                  |
+| [`euv-performance`](./performance/README.md) | `performance/` | Release benchmarks, allocation counts, frame-time distributions and startup measurements                                                                         |
+| [`euv-example`](./example/README.md)         | `example/`     | Interactive showcase for UI, games, media and platform behavior                                                                                                  |
 
 ---
 
@@ -161,6 +161,8 @@ Local release-profile measurements for the 0.73.27 workspace on **Darwin arm64**
 | Resource pool UI isolation at 240 Hz             |     120 |   0.2 µs |  28.3 µs |
 
 For a single-row update at 1280 × 720, partial redraw reduced the median from 159.8 µs to 22.5 µs (-85.9%, -99.2% dirty ratio) with bit-exact output pixel parity. Cold-start boot to the first verified non-blank frame (`692,873` painted pixels at 1280 × 720) completed in `0.789 ms` p50 / `1.144 ms` p95 (strictly enforced by the `<= 15 ms` p50 / `<= 30 ms` p95 CI gate). 3D stability at 240 Hz met the 240 Hz budget across all 120 samples (`0` frames over `2.78 ms`, `0` frames over `4.17 ms`), while 3D city with HUD recorded `1` frame over `2.78 ms`, `1` frame over `4.17 ms` (`4.23 ms` max, `0.83%`), and `0` frames over `6.94 ms` across 120 samples; both ran with `0.0` allocations per frame.
+
+**Latest CI & stress verification (`v0.73.30`, Darwin arm64, 2026-12-19 UTC):** `1,740` workspace tests passing (`0` failed, `0` ignored), `87.48%` full line coverage (`70.13%` branch coverage), cold-start white-screen TTFF `p50 = 764.5 µs` (`0.76 ms`) / `p95 = 1.17 ms`, single-row partial redraw `p50 = 17.3 µs` (`-90.5%`, `-99.2%` dirty ratio), window resize reflow `p50 = 162.5 µs` / `p95 = 205.0 µs`, text-update damage repaint `avg = 0.030 ms` (`0` ghost pixels), and cinematic ray tracing at 125% `avg = 3.806 ms` (`<= 4.17 ms`).
 
 ```sh
 python3 -B scripts/bench/run-stress-report.py --runs 5 --write-report

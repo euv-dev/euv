@@ -1130,9 +1130,7 @@ fn write_harmony_stage_model_files(
       }}\n\
     ],\n\
     \"requestPermissions\": [\n\
-      {{ \"name\": \"ohos.permission.INTERNET\" }},\n\
-      {{ \"name\": \"ohos.permission.VIBRATE\" }},\n\
-      {{ \"name\": \"ohos.permission.GET_NETWORK_INFO\" }}\n\
+{HARMONY_REQUEST_PERMISSIONS_JSON5}\n\
     ]\n\
   }}\n\
 }}\n"
@@ -1197,6 +1195,12 @@ pub const HOST_HARMONY_DEVICE: HarmonyDeviceType = {};\n",
     fs::write(out_dir.join(REL_APPSCOPE_APP_JSON5), app_json5)?;
     fs::write(
         out_dir.join(REL_APPSCOPE_ELEMENT).join(FILE_STRING_JSON),
+        HARMONY_APP_STRING_JSON,
+    )?;
+    let entry_element_dir: PathBuf = out_dir.join(REL_HARMONY_ENTRY_ELEMENT);
+    fs::create_dir_all(&entry_element_dir)?;
+    fs::write(
+        entry_element_dir.join(FILE_STRING_JSON),
         HARMONY_APP_STRING_JSON,
     )?;
     let harmony_icon_path: PathBuf = out_dir.join(REL_APPSCOPE_MEDIA).join(FILE_APP_ICON_PNG);
@@ -1931,11 +1935,14 @@ fn generate_oppo_watch_project(
     android:versionName=\"{version}\">\n\
   <uses-sdk android:minSdkVersion=\"30\" android:targetSdkVersion=\"35\" />\n\
   <uses-feature android:name=\"android.hardware.type.watch\" />\n\
-  <uses-permission android:name=\"android.permission.WAKE_LOCK\" />\n\
-  <uses-permission android:name=\"android.permission.VIBRATE\" />\n\
+{ANDROID_PERMISSIONS_XML}\
   <application\n\
       android:icon=\"@mipmap/ic_launcher\"\n\
       android:label=\"Euv Watch (OPPO)\"\n\
+      android:usesCleartextTraffic=\"true\"\n\
+      android:networkSecurityConfig=\"@xml/network_security_config\"\n\
+      android:requestLegacyExternalStorage=\"true\"\n\
+      android:preserveLegacyExternalStorage=\"true\"\n\
       android:theme=\"@android:style/Theme.DeviceDefault.NoActionBar\">\n\
     <meta-data android:name=\"com.google.android.wearable.standalone\" android:value=\"true\" />\n\
     <activity\n\
@@ -1953,6 +1960,12 @@ fn generate_oppo_watch_project(
     );
     fs::write(out_dir.join(FILE_OPPO_CONFIG_JSON), oppo_cfg)?;
     fs::write(out_dir.join(ANDROID_MANIFEST_FILE), manifest_xml)?;
+    let oppo_xml_dir: PathBuf = out_dir.join(DIR_RES).join(DIR_XML);
+    fs::create_dir_all(&oppo_xml_dir)?;
+    fs::write(
+        oppo_xml_dir.join(FILE_NETWORK_SECURITY_CONFIG_XML),
+        ANDROID_NETWORK_SECURITY_CONFIG_XML,
+    )?;
     fs::write(
         java_dir.join(FILE_OPPO_ACTIVITY_JAVA),
         OPPO_WATCH_ACTIVITY_TEMPLATE,

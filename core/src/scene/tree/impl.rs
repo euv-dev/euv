@@ -2754,6 +2754,30 @@ impl SceneTree {
         Some(control_rect)
     }
 
+    /// Computes the vertical displacement needed to keep `rect` within `[top, bottom]` without pushing its bottom edge past `bottom`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Rect` - Focused input rectangle in screen coordinates.
+    /// - `f32` - Minimum allowed top coordinate.
+    /// - `f32` - Maximum allowed bottom coordinate.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Signed vertical shift in logical pixels (positive shifts upward).
+    #[must_use]
+    fn keyboard_avoidance_shift(rect: Rect, top: f32, bottom: f32) -> f32 {
+        if rect.bottom() > bottom {
+            rect.bottom() - bottom
+        } else if rect.get_y() < top {
+            let pull_down: f32 = rect.get_y() - top;
+            let room_below: f32 = (bottom - rect.bottom()).max(0.0);
+            pull_down.max(-room_below)
+        } else {
+            0.0
+        }
+    }
+
     /// Scrolls ancestor `ScrollView`s (or lifts a bottom-anchored overlay panel) so the focused editable input clears the active soft keyboard by `16dp` and top safe-area by `12dp`.
     ///
     /// # Arguments
@@ -2843,62 +2867,66 @@ impl SceneTree {
         let visible_top: f32 = self.get_keyboard_safe_top() + KEYBOARD_INPUT_TOP_CLEARANCE_DP;
         let raw_bottom: f32 = vp_h - kb_h - KEYBOARD_INPUT_BOTTOM_CLEARANCE_DP;
         let visible_bottom: f32 = raw_bottom.max(visible_top + control_rect.get_height().min(48.0));
-        let mut remaining_shift: f32 = if control_rect.bottom() > visible_bottom {
-            control_rect.bottom() - visible_bottom
-        } else if control_rect.get_y() < visible_top {
-            let pull_down: f32 = control_rect.get_y() - visible_top;
-            let room_below: f32 = (visible_bottom - control_rect.bottom()).max(0.0);
-            pull_down.max(-room_below)
-        } else {
-            0.0
-        };
+        let mut remaining_shift: f32 =
+            Self::keyboard_avoidance_shift(control_rect, visible_top, visible_bottom);
         let mut scroll_ancestors: Vec<NodeId> = Vec::new();
         let mut overlay_candidate: Option<NodeId> = None;
+        let mut nearest_non_full_panel: Option<NodeId> = None;
+        let root_id: NodeId = self.get_root();
         let mut cursor: Option<NodeId> = self.get_node(focused_id).and_then(SceneNode::parent_id);
-        let mut prev_child: NodeId = focused_id;
         while let Some(ancestor_id) = cursor {
             let Some(ancestor_node) = self.get_node(ancestor_id) else {
                 break;
             };
+            let anc_layout: &LayoutStyle = ancestor_node.style_ref().layout_ref();
+            let anc_h: f32 = ancestor_node.get_layout_box().get_bounds().get_height();
+            let anc_is_full: bool = anc_h >= vp_h - 4.0;
             if matches!(ancestor_node.get_kind(), NodeKind::ScrollView)
-                || ancestor_node.style_ref().layout_ref().get_overflow() == Overflow::Scroll
+                || anc_layout.get_overflow() == Overflow::Scroll
             {
                 scroll_ancestors.push(ancestor_id);
             }
-            if overlay_candidate.is_none()
-                && (matches!(ancestor_node.get_kind(), NodeKind::Portal)
+            if overlay_candidate.is_none() {
+                let is_overlay_host: bool = matches!(ancestor_node.get_kind(), NodeKind::Portal)
                     || matches!(
-                        ancestor_node.style_ref().layout_ref().get_position(),
-                        Position::Fixed
-                    ))
-            {
-                let anc_h: f32 = ancestor_node.get_layout_box().get_bounds().get_height();
-                if matches!(ancestor_node.get_kind(), NodeKind::Portal)
-                    && anc_h >= vp_h - 4.0
-                    && prev_child != focused_id
-                {
-                    overlay_candidate = Some(prev_child);
-                } else {
-                    overlay_candidate = Some(ancestor_id);
+                        anc_layout.get_position(),
+                        Position::Fixed | Position::Absolute
+                    );
+                if is_overlay_host {
+                    overlay_candidate = if anc_is_full {
+                        nearest_non_full_panel.or(Some(ancestor_id))
+                    } else {
+                        Some(ancestor_id)
+                    };
+                } else if !anc_is_full && anc_h > 0.5 && ancestor_id != root_id {
+                    nearest_non_full_panel = Some(ancestor_id);
                 }
             }
-            prev_child = ancestor_id;
             cursor = ancestor_node.parent_id();
         }
         for scroll_id in scroll_ancestors.into_iter() {
-            if remaining_shift.abs() <= 0.5 {
-                break;
-            }
             let Some(scroll_node) = self.get_node(scroll_id) else {
                 continue;
             };
             let before_off: Point = scroll_node.get_layout_box().get_scroll_offset();
             let scroll_bounds: Rect = self.node_screen_bounds(scroll_id).unwrap_or_default();
+            if scroll_bounds.get_height() <= 1.0 {
+                continue;
+            }
             let container_top: f32 = scroll_bounds.get_y().max(visible_top);
-            let mut desired_shift: f32 = remaining_shift;
+            let container_bottom: f32 = visible_bottom
+                .min(scroll_bounds.bottom() - KEYBOARD_INPUT_BOTTOM_CLEARANCE_DP)
+                .max(container_top + control_rect.get_height().min(48.0));
+            let local_shift: f32 =
+                Self::keyboard_avoidance_shift(control_rect, container_top, container_bottom);
+            let mut desired_shift: f32 = if local_shift.abs() > 0.5 {
+                local_shift
+            } else {
+                remaining_shift
+            };
             if desired_shift > 0.0 {
                 let max_up_before_top: f32 = (control_rect.get_y() - container_top).max(0.0);
-                if control_rect.get_height() <= (visible_bottom - container_top).max(0.0) {
+                if control_rect.get_height() <= (container_bottom - container_top).max(0.0) {
                     desired_shift = desired_shift.min(max_up_before_top);
                 }
             }
@@ -2916,21 +2944,20 @@ impl SceneTree {
             let actual_delta: f32 = after_off.get_y() - before_off.get_y();
             if actual_delta.abs() > 0.1 {
                 changed = true;
-                remaining_shift -= actual_delta;
                 control_rect = Rect::new(
                     control_rect.get_x(),
                     control_rect.get_y() - actual_delta,
                     control_rect.get_width(),
                     control_rect.get_height(),
                 );
+                remaining_shift =
+                    Self::keyboard_avoidance_shift(control_rect, visible_top, visible_bottom);
             }
         }
         let mut next_lifted: Option<(NodeId, f32)> = None;
-        if remaining_shift > 0.5
-            && let Some(panel_id) = overlay_candidate
-            && let Some(panel_bounds) = self.node_screen_bounds(panel_id)
-        {
-            let max_lift: f32 = (panel_bounds.get_y() - visible_top).max(0.0);
+        if remaining_shift > 0.5 {
+            let panel_id: NodeId = overlay_candidate.unwrap_or(root_id);
+            let max_lift: f32 = (control_rect.get_y() - visible_top).max(0.0);
             let lift_dp: f32 = remaining_shift.min(max_lift);
             if lift_dp > 0.5 {
                 next_lifted = Some((panel_id, lift_dp));
@@ -3260,9 +3287,7 @@ impl SceneTree {
         let preedit_str: &str = input_state.get_preedit().as_str();
         let has_preedit: bool =
             is_focused && !input_state.get_password() && !preedit_str.is_empty();
-        let caret_prefix: String = if input_state.get_password() {
-            "*".repeat(InputNodeState::grapheme_count(&raw_val[..split_at]))
-        } else if has_preedit {
+        let (full_display, full_caret_byte): (Cow<'_, str>, usize) = if has_preedit {
             let mut pe_end: usize = input_state
                 .get_preedit_cursor()
                 .map(|(_, end_b): (usize, usize)| end_b.min(preedit_str.len()))
@@ -3270,13 +3295,16 @@ impl SceneTree {
             while pe_end > 0 && !preedit_str.is_char_boundary(pe_end) {
                 pe_end -= 1;
             }
-            let mut combined: String = String::with_capacity(split_at + pe_end);
-            combined.push_str(&raw_val[..split_at]);
-            combined.push_str(&preedit_str[..pe_end]);
-            combined
+            let mut full: String = String::with_capacity(raw_val.len() + preedit_str.len());
+            full.push_str(&raw_val[..split_at]);
+            full.push_str(preedit_str);
+            full.push_str(&raw_val[split_at..]);
+            (Cow::Owned(full), split_at + pe_end)
         } else {
-            raw_val[..split_at].to_string()
+            (Cow::Borrowed(raw_val), split_at)
         };
+        let is_bidi: bool =
+            !input_state.get_password() && text_has_bidi_or_complex(full_display.as_ref());
         let clearance: f32 = if content_w_unscaled > INPUT_LEADING_CARET_CLEARANCE_PX * 2.0 {
             INPUT_LEADING_CARET_CLEARANCE_PX
         } else {
@@ -3294,7 +3322,44 @@ impl SceneTree {
         } else {
             0.0
         };
-        let (local_x, local_y): (f32, f32) = if input_state.get_multiline() {
+        let (local_x, local_y): (f32, f32) = if is_bidi {
+            let (caret_w, line_w, y_off): (f32, f32, f32) =
+                InputNodeState::bidi_caret_offset_in_box(
+                    full_display.as_ref(),
+                    full_caret_byte,
+                    text_style,
+                    (text_avail_w, caret_h, input_state.get_multiline()),
+                );
+            let align_x: f32 = line_aligned_origin_x(
+                Rect::new(0.0, 0.0, text_avail_w, 0.0),
+                line_w,
+                text_style.get_align(),
+            );
+            if input_state.get_multiline() {
+                (
+                    (clearance - input_scroll_x + align_x + caret_w).clamp(0.0, content_w_unscaled),
+                    (-input_scroll_y + y_off).clamp(0.0, (content_h_unscaled - caret_h).max(0.0)),
+                )
+            } else {
+                let pan_offset: f32 = if is_focused && text_avail_w > 8.0 {
+                    let visible_limit: f32 = (text_avail_w - 6.0).max(1.0);
+                    (caret_w - visible_limit).max(0.0)
+                } else {
+                    0.0
+                };
+                let eff_pan_x: f32 = pan_offset.max(input_scroll_x);
+                let raw_y: f32 = ((content_h_unscaled - caret_h) * 0.5).max(0.0);
+                (
+                    (clearance - eff_pan_x + align_x + caret_w).clamp(0.0, content_w_unscaled),
+                    raw_y,
+                )
+            }
+        } else if input_state.get_multiline() {
+            let caret_prefix: String = if input_state.get_password() {
+                "*".repeat(InputNodeState::grapheme_count(&raw_val[..split_at]))
+            } else {
+                full_display[..full_caret_byte].to_string()
+            };
             let layout: TextLayoutResult = DeterministicTextMeasurer.measure(
                 caret_prefix.as_str(),
                 text_style,
@@ -3355,6 +3420,11 @@ impl SceneTree {
                 raw_y.clamp(0.0, (content_h_unscaled - caret_h).max(0.0)),
             )
         } else {
+            let caret_prefix: String = if input_state.get_password() {
+                "*".repeat(InputNodeState::grapheme_count(&raw_val[..split_at]))
+            } else {
+                full_display[..full_caret_byte].to_string()
+            };
             text_style.set_overflow(TextOverflow::Clip);
             let caret_w: f32 = DeterministicTextMeasurer
                 .measure_size(caret_prefix.as_str(), text_style, None)

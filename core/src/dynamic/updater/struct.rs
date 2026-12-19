@@ -29,6 +29,9 @@ pub struct ReleaseInfo {
     pub(crate) html_url: String,
     /// ISO-8601 publication timestamp string.
     pub(crate) published_at: String,
+    /// Whether the release is marked as a draft.
+    #[get(type(copy))]
+    pub(crate) draft: bool,
     /// Whether the release is marked as a prerelease.
     #[get(type(copy))]
     pub(crate) prerelease: bool,

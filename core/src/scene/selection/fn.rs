@@ -139,6 +139,42 @@ pub(crate) fn hit_test_text_char(text: &str, style: TextStyle, rect: Rect, point
     let (start_char, end_char, line_w): (usize, usize, f32) = ranges[line_idx];
     let line_str: &str = lines[line_idx].get_text().as_str();
     let origin_x: f32 = line_aligned_origin_x(rect, line_w, style.get_align());
+    if text_has_bidi_or_complex(line_str) {
+        let mut visual: Vec<(usize, usize, usize, usize, bool, f32)> = Vec::new();
+        fill_visual_line_clusters(line_str, style, &mut visual);
+        if let Some(&(_, _, first_cs, first_cl, first_rtl, _)) = visual.first()
+            && point.get_x() <= origin_x
+        {
+            let edge: usize = if first_rtl {
+                first_cs.saturating_add(first_cl)
+            } else {
+                first_cs
+            };
+            return start_char.saturating_add(edge).min(total_chars);
+        }
+        let mut pen_x: f32 = origin_x;
+        for &(_, _, cs, cl, is_rtl, adv) in visual.iter() {
+            let safe_adv: f32 = adv.max(0.0);
+            if point.get_x() < pen_x + safe_adv * 0.5 {
+                let edge: usize = if is_rtl { cs.saturating_add(cl) } else { cs };
+                return start_char.saturating_add(edge).min(total_chars);
+            }
+            if point.get_x() < pen_x + safe_adv {
+                let edge: usize = if is_rtl { cs } else { cs.saturating_add(cl) };
+                return start_char.saturating_add(edge).min(total_chars);
+            }
+            pen_x += safe_adv;
+        }
+        if let Some(&(_, _, last_cs, last_cl, last_rtl, _)) = visual.last() {
+            let edge: usize = if last_rtl {
+                last_cs
+            } else {
+                last_cs.saturating_add(last_cl)
+            };
+            return start_char.saturating_add(edge).min(total_chars);
+        }
+        return end_char.min(total_chars);
+    }
     if point.get_x() <= origin_x {
         return start_char;
     }
@@ -204,9 +240,34 @@ pub(crate) fn compute_text_selection_rects(
         if ov_start < ov_end {
             let rel_start: usize = ov_start.saturating_sub(line_start);
             let rel_end: usize = ov_end.saturating_sub(line_start);
+            let line_str: &str = lines[line_idx].get_text().as_str();
+            if text_has_bidi_or_complex(line_str) {
+                let mut visual: Vec<(usize, usize, usize, usize, bool, f32)> = Vec::new();
+                fill_visual_line_clusters(line_str, style, &mut visual);
+                let mut pen_x: f32 = origin_x;
+                let mut span_opt: Option<(f32, f32)> = None;
+                for &(_, _, cs, cl, _, adv) in visual.iter() {
+                    let safe_adv: f32 = adv.max(0.0);
+                    let selected: bool = cs < rel_end && cs.saturating_add(cl) > rel_start;
+                    if selected {
+                        match span_opt.as_mut() {
+                            Some((_, sx1)) => *sx1 = pen_x + safe_adv,
+                            None => span_opt = Some((pen_x, pen_x + safe_adv)),
+                        }
+                    } else if let Some((sx0, sx1)) = span_opt.take() {
+                        let clamped_x1: f32 = sx1.min(rect.right());
+                        out.push(Rect::new(sx0, line_y0, (clamped_x1 - sx0).max(2.0), rect_h));
+                    }
+                    pen_x += safe_adv;
+                }
+                if let Some((sx0, sx1)) = span_opt {
+                    let clamped_x1: f32 = sx1.min(rect.right());
+                    out.push(Rect::new(sx0, line_y0, (clamped_x1 - sx0).max(2.0), rect_h));
+                }
+                continue;
+            }
             let mut x0: f32 = origin_x;
             let mut x1: f32 = origin_x;
-            let line_str: &str = lines[line_idx].get_text().as_str();
             let mut byte_idx: usize = 0;
             let mut col_idx: usize = 0;
             while byte_idx < line_str.len() {

@@ -5214,3 +5214,1005 @@ fn macos_ime_context_bg_color_and_deferred_fullscreen_coverage() {
         let _: *mut c_void = objc_send_ptr0(mock_win, objc_sel("release\0"));
     });
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_x11_xim_spot_scaling_and_null_guard_paths() {
+    let p1: X11Point =
+        LinuxImeWindowState::x11_scale_spot_location(Rect::new(10.0, 20.0, 80.0, 24.0), 1.0);
+    assert_eq!((p1.get_x(), p1.get_y()), (10, 44));
+    let p2: X11Point =
+        LinuxImeWindowState::x11_scale_spot_location(Rect::new(10.5, 20.25, 50.0, 18.0), 2.0);
+    assert_eq!((p2.get_x(), p2.get_y()), (21, 77));
+    let p_clamp: X11Point = LinuxImeWindowState::x11_scale_spot_location(
+        Rect::new(-50_000.0, 40_000.0, 10.0, 5_000.0),
+        2.0,
+    );
+    assert_eq!((p_clamp.get_x(), p_clamp.get_y()), (i16::MIN, i16::MAX));
+    let p_nan: X11Point = LinuxImeWindowState::x11_scale_spot_location(
+        Rect::new(f32::NAN, f32::INFINITY, 10.0, f32::NEG_INFINITY),
+        1.5,
+    );
+    assert_eq!((p_nan.get_x(), p_nan.get_y()), (0, 0));
+    let empty: LinuxX11Syms = LinuxX11Syms::default();
+    assert_eq!(
+        LinuxImeWindowState::x11_open_im_ic(&empty, 0, 1, false),
+        (0, 0)
+    );
+    assert_eq!(
+        LinuxImeWindowState::x11_open_im_ic(&empty, 1, 0, false),
+        (0, 0)
+    );
+    assert_eq!(
+        LinuxImeWindowState::x11_open_im_ic(&empty, 1, 7, false),
+        (0, 0)
+    );
+    LinuxImeWindowState::x11_set_ime(&empty, (1, 0), (false, true), Rect::default(), 1.0);
+    LinuxImeWindowState::x11_destroy_ime(&empty, 0, 0);
+}
+
+#[cfg(target_os = "linux")]
+static X11_OPEN_MOCK_STATE: [AtomicUsize; 7] = [
+    AtomicUsize::new(0),
+    AtomicUsize::new(0),
+    AtomicUsize::new(0),
+    AtomicUsize::new(0),
+    AtomicUsize::new(0),
+    AtomicUsize::new(0),
+    AtomicUsize::new(0),
+];
+
+#[cfg(target_os = "linux")]
+unsafe extern "C" fn mock_x11_mods(_m: *const c_char) -> *mut c_char {
+    let _: usize = X11_OPEN_MOCK_STATE[2].fetch_add(1, Ordering::AcqRel);
+    null_mut()
+}
+
+#[cfg(target_os = "linux")]
+unsafe extern "C" fn mock_x11_open(
+    _d: *mut c_void,
+    _db: *mut c_void,
+    _rn: *mut c_char,
+    _rc: *mut c_char,
+) -> *mut c_void {
+    X11_OPEN_MOCK_STATE[0].load(Ordering::Acquire) as *mut c_void
+}
+
+#[cfg(target_os = "linux")]
+unsafe extern "C" fn mock_x11_close(_im: *mut c_void) -> i32 {
+    let _: usize = X11_OPEN_MOCK_STATE[3].fetch_add(1, Ordering::AcqRel);
+    let prev: usize = X11_OPEN_MOCK_STATE[4].load(Ordering::Acquire);
+    X11_OPEN_MOCK_STATE[4].store(prev * 10 + 2, Ordering::Release);
+    0
+}
+
+#[cfg(target_os = "linux")]
+unsafe extern "C" fn mock_x11_create(
+    _im: *mut c_void,
+    _k1: *const c_char,
+    style: u64,
+    _k2: *const c_char,
+    _w: u64,
+    _k3: *const c_char,
+) -> *mut c_void {
+    X11_OPEN_MOCK_STATE[5].store(style as usize, Ordering::Release);
+    let mode: usize = X11_OPEN_MOCK_STATE[1].load(Ordering::Acquire);
+    if mode == 1 {
+        0x2001 as *mut c_void
+    } else if mode == 2 && style == 0x0408 {
+        0x2002 as *mut c_void
+    } else {
+        null_mut()
+    }
+}
+
+#[cfg(target_os = "linux")]
+unsafe extern "C" fn mock_x11_destroy_ic(_ic: *mut c_void) {
+    let prev: usize = X11_OPEN_MOCK_STATE[4].load(Ordering::Acquire);
+    X11_OPEN_MOCK_STATE[4].store(prev * 10 + 1, Ordering::Release);
+}
+
+#[cfg(target_os = "linux")]
+unsafe extern "C" fn mock_x11_free(_p: *mut c_void) -> i32 {
+    let _: usize = X11_OPEN_MOCK_STATE[6].fetch_add(1, Ordering::AcqRel);
+    0
+}
+
+#[cfg(target_os = "linux")]
+unsafe extern "C" fn mock_x11_va_noop(
+    _u: i32,
+    _k: *const c_char,
+    _p: *mut X11Point,
+    _e: *const c_void,
+) -> *mut c_void {
+    0x3000 as *mut c_void
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_x11_xim_open_fallback_and_destroy_order() {
+    let syms: LinuxX11Syms = LinuxX11Syms {
+        set_locale_modifiers: mock_x11_mods as *const () as usize,
+        open_im: mock_x11_open as *const () as usize,
+        close_im: mock_x11_close as *const () as usize,
+        create_ic: mock_x11_create as *const () as usize,
+        destroy_ic: mock_x11_destroy_ic as *const () as usize,
+        va_create_nested_list: mock_x11_va_noop as *const () as usize,
+        free: mock_x11_free as *const () as usize,
+        ..LinuxX11Syms::default()
+    };
+    X11_OPEN_MOCK_STATE[0].store(0, Ordering::Release);
+    assert_eq!(
+        LinuxImeWindowState::x11_open_im_ic(&syms, 0x10, 42, true),
+        (0, 0)
+    );
+    assert!(X11_OPEN_MOCK_STATE[2].load(Ordering::Acquire) >= 1);
+    X11_OPEN_MOCK_STATE[0].store(0x1001, Ordering::Release);
+    X11_OPEN_MOCK_STATE[1].store(1, Ordering::Release);
+    assert_eq!(
+        LinuxImeWindowState::x11_open_im_ic(&syms, 0x10, 42, false),
+        (0x1001, 0x2001)
+    );
+    assert_eq!(X11_OPEN_MOCK_STATE[5].load(Ordering::Acquire), 0x0404);
+    let no_va: LinuxX11Syms = LinuxX11Syms {
+        va_create_nested_list: 0,
+        ..syms
+    };
+    assert_eq!(
+        LinuxImeWindowState::x11_open_im_ic(&no_va, 0x10, 42, false),
+        (0x1001, 0x2001)
+    );
+    X11_OPEN_MOCK_STATE[1].store(2, Ordering::Release);
+    assert_eq!(
+        LinuxImeWindowState::x11_open_im_ic(&syms, 0x10, 42, false),
+        (0x1001, 0x2002)
+    );
+    assert_eq!(X11_OPEN_MOCK_STATE[5].load(Ordering::Acquire), 0x0408);
+    X11_OPEN_MOCK_STATE[1].store(0, Ordering::Release);
+    let close_before: usize = X11_OPEN_MOCK_STATE[3].load(Ordering::Acquire);
+    assert_eq!(
+        LinuxImeWindowState::x11_open_im_ic(&syms, 0x10, 42, false),
+        (0, 0)
+    );
+    assert_eq!(
+        X11_OPEN_MOCK_STATE[3].load(Ordering::Acquire),
+        close_before + 1
+    );
+    X11_OPEN_MOCK_STATE[4].store(0, Ordering::Release);
+    LinuxImeWindowState::x11_destroy_ime(&syms, 0x1001, 0x2001);
+    assert_eq!(X11_OPEN_MOCK_STATE[4].load(Ordering::Acquire), 12);
+}
+
+#[cfg(target_os = "linux")]
+static X11_SET_IME_STATE: [AtomicI32; 8] = [
+    AtomicI32::new(0),
+    AtomicI32::new(0),
+    AtomicI32::new(0),
+    AtomicI32::new(0),
+    AtomicI32::new(0),
+    AtomicI32::new(0),
+    AtomicI32::new(0),
+    AtomicI32::new(0),
+];
+
+#[cfg(target_os = "linux")]
+unsafe extern "C" fn mock_x11_focus(_ic: *mut c_void) {
+    let _: i32 = X11_SET_IME_STATE[0].fetch_add(1, Ordering::AcqRel);
+}
+
+#[cfg(target_os = "linux")]
+unsafe extern "C" fn mock_x11_unfocus(_ic: *mut c_void) {
+    let _: i32 = X11_SET_IME_STATE[1].fetch_add(1, Ordering::AcqRel);
+}
+
+#[cfg(target_os = "linux")]
+unsafe extern "C" fn mock_x11_va_spot(
+    _u: i32,
+    _k: *const c_char,
+    pt: *mut X11Point,
+    _e: *const c_void,
+) -> *mut c_void {
+    if !pt.is_null() {
+        let p: X11Point = unsafe { *pt };
+        X11_SET_IME_STATE[6].store(i32::from(p.get_x()), Ordering::Release);
+        X11_SET_IME_STATE[7].store(i32::from(p.get_y()), Ordering::Release);
+    }
+    0x3000 as *mut c_void
+}
+
+#[cfg(target_os = "linux")]
+unsafe extern "C" fn mock_x11_set_vals(
+    _ic: *mut c_void,
+    _k: *const c_char,
+    _v: *mut c_void,
+    _e: *const c_void,
+) -> *mut c_char {
+    let _: i32 = X11_SET_IME_STATE[2].fetch_add(1, Ordering::AcqRel);
+    null_mut()
+}
+
+#[cfg(target_os = "linux")]
+unsafe extern "C" fn mock_x11_reset(_ic: *mut c_void) -> *mut c_char {
+    let _: i32 = X11_SET_IME_STATE[3].fetch_add(1, Ordering::AcqRel);
+    0x4000 as *mut c_char
+}
+
+#[cfg(target_os = "linux")]
+unsafe extern "C" fn mock_x11_free2(_p: *mut c_void) -> i32 {
+    let _: i32 = X11_SET_IME_STATE[4].fetch_add(1, Ordering::AcqRel);
+    0
+}
+
+#[cfg(target_os = "linux")]
+unsafe extern "C" fn mock_x11_flush(_d: *mut c_void) -> i32 {
+    let _: i32 = X11_SET_IME_STATE[5].fetch_add(1, Ordering::AcqRel);
+    0
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_x11_xim_set_ime_focus_spot_and_reset() {
+    let syms: LinuxX11Syms = LinuxX11Syms {
+        set_ic_focus: mock_x11_focus as *const () as usize,
+        unset_ic_focus: mock_x11_unfocus as *const () as usize,
+        set_ic_values: mock_x11_set_vals as *const () as usize,
+        va_create_nested_list: mock_x11_va_spot as *const () as usize,
+        utf8_reset_ic: mock_x11_reset as *const () as usize,
+        free: mock_x11_free2 as *const () as usize,
+        flush: mock_x11_flush as *const () as usize,
+        ..LinuxX11Syms::default()
+    };
+    LinuxImeWindowState::x11_set_ime(
+        &syms,
+        (0x10, 0x2001),
+        (false, true),
+        Rect::new(15.0, 25.0, 60.0, 20.0),
+        2.0,
+    );
+    assert_eq!(
+        (
+            X11_SET_IME_STATE[0].load(Ordering::Acquire),
+            X11_SET_IME_STATE[2].load(Ordering::Acquire)
+        ),
+        (1, 1)
+    );
+    assert_eq!(
+        (
+            X11_SET_IME_STATE[6].load(Ordering::Acquire),
+            X11_SET_IME_STATE[7].load(Ordering::Acquire)
+        ),
+        (30, 90)
+    );
+    LinuxImeWindowState::x11_set_ime(&syms, (0x10, 0x2001), (true, false), Rect::default(), 2.0);
+    assert_eq!(
+        (
+            X11_SET_IME_STATE[3].load(Ordering::Acquire),
+            X11_SET_IME_STATE[4].load(Ordering::Acquire)
+        ),
+        (1, 2)
+    );
+    assert_eq!(
+        (
+            X11_SET_IME_STATE[1].load(Ordering::Acquire),
+            X11_SET_IME_STATE[5].load(Ordering::Acquire)
+        ),
+        (1, 2)
+    );
+    LinuxImeWindowState::x11_set_ime(&syms, (0x10, 0x2001), (false, false), Rect::default(), 2.0);
+    assert_eq!(
+        (
+            X11_SET_IME_STATE[3].load(Ordering::Acquire),
+            X11_SET_IME_STATE[1].load(Ordering::Acquire)
+        ),
+        (1, 2)
+    );
+}
+
+#[cfg(target_os = "linux")]
+static X11_UTF8_FILTER: AtomicI32 = AtomicI32::new(0);
+
+#[cfg(target_os = "linux")]
+static X11_UTF8_MODE: AtomicU32 = AtomicU32::new(0);
+
+#[cfg(target_os = "linux")]
+unsafe extern "C" fn mock_x11_filter(_ev: *mut c_void, _win: u64) -> i32 {
+    X11_UTF8_FILTER.load(Ordering::Acquire)
+}
+
+#[cfg(target_os = "linux")]
+unsafe extern "C" fn mock_x11_utf8(
+    _ic: *mut c_void,
+    _ev: *mut c_void,
+    buf: *mut c_char,
+    bytes: i32,
+    keysym: *mut u64,
+    status: *mut i32,
+) -> i32 {
+    let dst: &mut [u8] = unsafe { from_raw_parts_mut(buf.cast::<u8>(), bytes.max(0) as usize) };
+    match X11_UTF8_MODE.load(Ordering::Acquire) {
+        1 => {
+            let s: &[u8] = "你好世界".as_bytes();
+            dst[..s.len()].copy_from_slice(s);
+            unsafe {
+                (*keysym, *status) = (0, X11_LOOKUP_CHARS);
+            }
+            s.len() as i32
+        }
+        2 => {
+            let big: String = format!("{}😀!", "汉字测试".repeat(7));
+            let raw: &[u8] = big.as_bytes();
+            if (bytes as usize) < raw.len() {
+                unsafe {
+                    (*keysym, *status) = (0, X11_BUFFER_OVERFLOW);
+                }
+            } else {
+                dst[..raw.len()].copy_from_slice(raw);
+                unsafe {
+                    (*keysym, *status) = (0, X11_LOOKUP_CHARS);
+                }
+            }
+            raw.len() as i32
+        }
+        3 => {
+            dst[0] = b'a';
+            unsafe {
+                (*keysym, *status) = (0x61, X11_LOOKUP_BOTH);
+            }
+            1
+        }
+        4 => {
+            unsafe {
+                (*keysym, *status) = (0xFF0D, X11_LOOKUP_KEYSYM);
+            }
+            0
+        }
+        _ => {
+            unsafe {
+                (*keysym, *status) = (0, X11_LOOKUP_NONE);
+            }
+            0
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_x11_xim_filter_and_utf8_lookup_overflow_dispatch() {
+    let syms: LinuxX11Syms = LinuxX11Syms {
+        filter_event: mock_x11_filter as *const () as usize,
+        utf8_lookup_string: mock_x11_utf8 as *const () as usize,
+        ..LinuxX11Syms::default()
+    };
+    let wid: WindowId = WindowId::new(71);
+    let mut rec: LinuxWindowRecord = make_headless_linux_record(wid, false);
+    rec.set_window(0x55);
+    let mut windows: HashMap<WindowId, LinuxWindowRecord> = HashMap::from([(wid, rec)]);
+    let mut ime: HashMap<WindowId, LinuxImeWindowState> =
+        HashMap::from([(wid, LinuxImeWindowState::new_x11(0x100, 0x200))]);
+    let mut evs: Vec<WindowEvent> = Vec::new();
+    X11_UTF8_FILTER.store(1, Ordering::Release);
+    LinuxImeWindowState::x11_dispatch_raw(
+        &syms,
+        (2, 0x55, 0, 38),
+        &mut windows,
+        &mut ime,
+        &mut evs,
+    );
+    assert!(evs.is_empty());
+    X11_UTF8_FILTER.store(0, Ordering::Release);
+    X11_UTF8_MODE.store(1, Ordering::Release);
+    LinuxImeWindowState::x11_dispatch_raw(&syms, (2, 0x55, 0, 0), &mut windows, &mut ime, &mut evs);
+    assert!(matches!(&evs[0], WindowEvent::TextInput(id, t) if *id == wid && t == "你好世界"));
+    evs.clear();
+    X11_UTF8_MODE.store(2, Ordering::Release);
+    LinuxImeWindowState::x11_dispatch_raw(&syms, (2, 0x55, 0, 0), &mut windows, &mut ime, &mut evs);
+    assert!(
+        matches!(&evs[0], WindowEvent::TextInput(id, t) if *id == wid && *t == format!("{}😀!", "汉字测试".repeat(7)))
+    );
+    evs.clear();
+    X11_UTF8_MODE.store(3, Ordering::Release);
+    LinuxImeWindowState::x11_dispatch_raw(
+        &syms,
+        (2, 0x55, 0, 38),
+        &mut windows,
+        &mut ime,
+        &mut evs,
+    );
+    assert_eq!(evs.len(), 2);
+    evs.clear();
+    LinuxImeWindowState::x11_dispatch_raw(
+        &syms,
+        (2, 0x55, 4, 38),
+        &mut windows,
+        &mut ime,
+        &mut evs,
+    );
+    assert_eq!(evs.len(), 1);
+    evs.clear();
+    X11_UTF8_MODE.store(4, Ordering::Release);
+    LinuxImeWindowState::x11_dispatch_raw(
+        &syms,
+        (2, 0x55, 0, 36),
+        &mut windows,
+        &mut ime,
+        &mut evs,
+    );
+    assert!(
+        matches!(evs[0], WindowEvent::KeyDown(id, k) if id == wid && k.get_code() == KeyCode::Enter)
+    );
+    evs.clear();
+    X11_UTF8_MODE.store(0, Ordering::Release);
+    LinuxImeWindowState::x11_dispatch_raw(&syms, (2, 0x55, 0, 0), &mut windows, &mut ime, &mut evs);
+    assert!(evs.is_empty());
+}
+
+#[cfg(target_os = "linux")]
+static X11_FALLBACK_STATE: [AtomicUsize; 3] = [
+    AtomicUsize::new(0),
+    AtomicUsize::new(0),
+    AtomicUsize::new(0),
+];
+
+#[cfg(target_os = "linux")]
+unsafe extern "C" fn mock_x11_fb_focus(_ic: *mut c_void) {
+    let _: usize = X11_FALLBACK_STATE[1].fetch_add(1, Ordering::AcqRel);
+}
+
+#[cfg(target_os = "linux")]
+unsafe extern "C" fn mock_x11_fb_unfocus(_ic: *mut c_void) {
+    let _: usize = X11_FALLBACK_STATE[2].fetch_add(1, Ordering::AcqRel);
+}
+
+#[cfg(target_os = "linux")]
+unsafe extern "C" fn mock_x11_fb_lookup(
+    _ev: *mut c_void,
+    buf: *mut c_char,
+    bytes: i32,
+    keysym: *mut u64,
+    _c: *mut c_void,
+) -> i32 {
+    let dst: &mut [u8] = unsafe { from_raw_parts_mut(buf.cast::<u8>(), bytes.max(0) as usize) };
+    match X11_FALLBACK_STATE[0].load(Ordering::Acquire) {
+        1 => {
+            dst[0] = b'z';
+            unsafe {
+                *keysym = 0x7A;
+            }
+            1
+        }
+        2 => {
+            unsafe {
+                *keysym = 0xFF08;
+            }
+            0
+        }
+        3 => {
+            let s: &[u8] = "é".as_bytes();
+            dst[..s.len()].copy_from_slice(s);
+            unsafe {
+                *keysym = 0;
+            }
+            s.len() as i32
+        }
+        _ => {
+            unsafe {
+                *keysym = 0;
+            }
+            0
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_x11_xim_fallback_lookup_and_focus_sync() {
+    let syms: LinuxX11Syms = LinuxX11Syms {
+        lookup_string: mock_x11_fb_lookup as *const () as usize,
+        set_ic_focus: mock_x11_fb_focus as *const () as usize,
+        unset_ic_focus: mock_x11_fb_unfocus as *const () as usize,
+        ..LinuxX11Syms::default()
+    };
+    let wid: WindowId = WindowId::new(72);
+    let mut rec: LinuxWindowRecord = make_headless_linux_record(wid, false);
+    rec.set_window(0x66);
+    let mut windows: HashMap<WindowId, LinuxWindowRecord> = HashMap::from([(wid, rec)]);
+    let mut ime: HashMap<WindowId, LinuxImeWindowState> = HashMap::new();
+    let mut evs: Vec<WindowEvent> = Vec::new();
+    X11_FALLBACK_STATE[0].store(1, Ordering::Release);
+    LinuxImeWindowState::x11_dispatch_raw(
+        &syms,
+        (3, 0x66, 0, 52),
+        &mut windows,
+        &mut ime,
+        &mut evs,
+    );
+    assert!(matches!(evs[0], WindowEvent::KeyUp(id, _) if id == wid));
+    evs.clear();
+    for mode in [1_usize, 2, 3, 0] {
+        X11_FALLBACK_STATE[0].store(mode, Ordering::Release);
+        LinuxImeWindowState::x11_dispatch_raw(
+            &syms,
+            (2, 0x66, 0, 52),
+            &mut windows,
+            &mut ime,
+            &mut evs,
+        );
+    }
+    assert!(evs.iter().any(
+        |ev: &WindowEvent| matches!(ev, WindowEvent::TextInput(id, t) if *id == wid && t == "z")
+    ));
+    assert!(evs.iter().any(
+        |ev: &WindowEvent| matches!(ev, WindowEvent::TextInput(id, t) if *id == wid && t == "é")
+    ));
+    assert!(evs.iter().any(|ev: &WindowEvent| matches!(*ev, WindowEvent::KeyDown(id, k) if id == wid && k.get_code() == KeyCode::Backspace)));
+    evs.clear();
+    let _: Option<LinuxImeWindowState> =
+        ime.insert(wid, LinuxImeWindowState::new_x11(0x100, 0x200));
+    LinuxImeWindowState::x11_dispatch_raw(&syms, (9, 0x66, 0, 0), &mut windows, &mut ime, &mut evs);
+    LinuxImeWindowState::x11_dispatch_raw(
+        &syms,
+        (10, 0x66, 0, 0),
+        &mut windows,
+        &mut ime,
+        &mut evs,
+    );
+    assert_eq!(
+        (
+            X11_FALLBACK_STATE[1].load(Ordering::Acquire),
+            X11_FALLBACK_STATE[2].load(Ordering::Acquire)
+        ),
+        (1, 1)
+    );
+    assert!(
+        evs.iter()
+            .any(|ev: &WindowEvent| matches!(*ev, WindowEvent::Focused(id, true) if id == wid))
+    );
+    assert!(
+        evs.iter()
+            .any(|ev: &WindowEvent| matches!(*ev, WindowEvent::Focused(id, false) if id == wid))
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_wayland_ime_logical_coords_and_utf16_surrounding_window() {
+    assert_eq!(
+        WaylandImeState::logical_cursor_rect(Rect::new(12.4, 34.6, 0.0, 0.2)),
+        (12, 35, 1, 1)
+    );
+    assert_eq!(
+        WaylandImeState::logical_cursor_rect(Rect::new(-2_000_000.0, 2_000_000.0, 40.0, 24.0)),
+        (-1_000_000, 1_000_000, 40, 24)
+    );
+    assert_eq!(
+        WaylandImeState::logical_cursor_rect(Rect::new(
+            f32::NAN,
+            f32::INFINITY,
+            f32::NAN,
+            f32::NEG_INFINITY
+        )),
+        (0, 0, 1, 1)
+    );
+    let (surr_e, cur_e, anc_e): (String, usize, usize) =
+        WaylandImeState::encode_surrounding_utf16("a😀b", 1, 2);
+    assert_eq!((surr_e.as_str(), anc_e, cur_e), ("a😀b", 1, 5));
+    let (_, cur_m, anc_m): (String, usize, usize) =
+        WaylandImeState::encode_surrounding_utf16("a😀b", 2, 0);
+    assert_eq!((anc_m, cur_m), (5, 5));
+    let (surr_nul, _, _): (String, usize, usize) =
+        WaylandImeState::encode_surrounding_utf16("hi\0!", 0, 0);
+    assert_eq!(surr_nul, "hi!");
+    let huge: String = "汉字😀".repeat(600);
+    let (surr_w, cur_w, anc_w): (String, usize, usize) =
+        WaylandImeState::encode_surrounding_utf16(&huge, 900, 2);
+    assert!(surr_w.len() <= WL_IME_MAX_SURROUNDING_BYTES);
+    assert!(surr_w.is_char_boundary(cur_w) && surr_w.is_char_boundary(anc_w));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_wayland_ime_double_buffer_serial_and_delete_surrounding() {
+    let mut state: WaylandImeState = WaylandImeState::new_for_seat(0x900, 7);
+    assert_eq!(state.get_wl_seat(), 0x900);
+    state.on_preedit_string(Some("ni好".to_string()), 1, 4);
+    assert!(state.drain_events().is_empty() && !state.get_preedit_active());
+    state.on_done(99);
+    assert!(state.drain_events().is_empty() && !state.get_preedit_active());
+    state.on_preedit_string(Some("ni好".to_string()), 1, 4);
+    state.on_done(0);
+    assert!(state.get_preedit_active());
+    assert_eq!(
+        state.drain_events(),
+        vec![WaylandImeEmittedEvent::Ime(ImeEvent::Preedit(
+            "ni好".to_string(),
+            Some((1, 2))
+        ))]
+    );
+    state.on_preedit_string(Some("拼".to_string()), -1, -1);
+    state.on_done(0);
+    assert_eq!(
+        state.drain_events(),
+        vec![WaylandImeEmittedEvent::Ime(ImeEvent::Preedit(
+            "拼".to_string(),
+            None
+        ))]
+    );
+    let st_arc: Arc<RwLock<WaylandImeState>> = Arc::new(RwLock::new(state));
+    WaylandImeWire::default().sync_surrounding((0, 0), &st_arc, "你好世界", (2, 0));
+    let mut g: RwLockWriteGuard<'_, WaylandImeState> = SafeSync::rwlock_write(&st_arc).unwrap();
+    g.on_delete_surrounding_text(3, 3);
+    g.on_commit_string(Some("新".to_string()));
+    g.on_preedit_string(Some("音".to_string()), 0, 3);
+    assert!(g.drain_events().is_empty());
+    g.on_done(0);
+    assert_eq!(g.drain_events().len(), 5);
+    g.on_preedit_string(None, -1, -1);
+    g.on_done(0);
+    assert!(!g.get_preedit_active());
+    let _: Vec<WaylandImeEmittedEvent> = g.drain_events();
+    g.on_preedit_string(Some("a".to_string()), 0, 1);
+    g.on_done(0);
+    let _: Vec<WaylandImeEmittedEvent> = g.drain_events();
+    g.on_done(0);
+    assert!(!g.get_preedit_active());
+    let mut empty_surr: WaylandImeState = WaylandImeState::default();
+    empty_surr.on_delete_surrounding_text(2, 1);
+    empty_surr.on_done(0);
+    assert_eq!(empty_surr.drain_events().len(), 3);
+}
+
+#[cfg(target_os = "linux")]
+static WL_MOCK_NEXT_P: AtomicUsize = AtomicUsize::new(0x5000);
+
+#[cfg(target_os = "linux")]
+static WL_MOCK_OPS: Mutex<Vec<(usize, u32)>> = Mutex::new(Vec::new());
+
+#[cfg(target_os = "linux")]
+static WL_MOCK_DESTROY: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+
+#[cfg(target_os = "linux")]
+static WL_MOCK_FLUSH: AtomicUsize = AtomicUsize::new(0);
+
+#[cfg(target_os = "linux")]
+static WL_MOCK_LOCK: Mutex<()> = Mutex::new(());
+
+#[cfg(target_os = "linux")]
+unsafe extern "C" fn mock_wl_marshal_fn(
+    proxy: *mut c_void,
+    op: u32,
+    iface: *const c_void,
+    _v: u32,
+    _f: u32,
+) -> *mut c_void {
+    if let Ok(mut log) = WL_MOCK_OPS.lock() {
+        log.push((proxy as usize, op));
+    }
+    if !iface.is_null() {
+        WL_MOCK_NEXT_P.fetch_add(0x10, Ordering::AcqRel) as *mut c_void
+    } else {
+        null_mut()
+    }
+}
+
+#[cfg(target_os = "linux")]
+unsafe extern "C" fn mock_wl_listen_fn(_p: *mut c_void, _l: *const c_void, _d: *mut c_void) -> i32 {
+    0
+}
+
+#[cfg(target_os = "linux")]
+unsafe extern "C" fn mock_wl_destroy_fn(proxy: *mut c_void) {
+    if let Ok(mut log) = WL_MOCK_DESTROY.lock() {
+        log.push(proxy as usize);
+    }
+}
+
+#[cfg(target_os = "linux")]
+unsafe extern "C" fn mock_wl_flush_fn(_d: *mut c_void) -> i32 {
+    let _: usize = WL_MOCK_FLUSH.fetch_add(1, Ordering::AcqRel);
+    0
+}
+
+#[cfg(target_os = "linux")]
+fn make_mock_wl_wire() -> WaylandImeWire {
+    WaylandImeWire {
+        proxy_marshal_flags: mock_wl_marshal_fn as *const () as usize,
+        proxy_add_listener: mock_wl_listen_fn as *const () as usize,
+        proxy_destroy: mock_wl_destroy_fn as *const () as usize,
+        display_flush: mock_wl_flush_fn as *const () as usize,
+        seat_interface: 0,
+        keyboard_interface: 0,
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_wayland_seat_keyboard_registry_and_null_guard_callbacks() {
+    let _serial: MutexGuard<'_, ()> = WL_MOCK_LOCK.lock().unwrap();
+    unsafe extern "C" {
+        fn dup(oldfd: i32) -> i32;
+    }
+    let wire: WaylandImeWire = make_mock_wl_wire();
+    let empty_wire: WaylandImeWire = WaylandImeWire::default();
+    let _ = WaylandImeState::dispatch_registry_global(&empty_wire, "", 0, 0);
+    unsafe {
+        empty_wire.seat_caps(null_mut(), null_mut(), 0);
+        (WaylandImeState::listeners().0.capabilities)(null_mut(), null_mut(), 0);
+        (WaylandImeState::listeners().0.name)(null_mut(), null_mut(), null());
+        (WaylandImeState::listeners().1.keymap)(null_mut(), null_mut(), 1, -1, 0);
+        (WaylandImeState::listeners().1.enter)(null_mut(), null_mut(), 0, null_mut(), null_mut());
+        (WaylandImeState::listeners().1.leave)(null_mut(), null_mut(), 0, null_mut());
+        (WaylandImeState::listeners().1.key)(null_mut(), null_mut(), 0, 0, 0, 0);
+        (WaylandImeState::listeners().1.modifiers)(null_mut(), null_mut(), 0, 0, 0, 0, 0);
+        (WaylandImeState::listeners().1.repeat_info)(null_mut(), null_mut(), 0, 0);
+        (WaylandImeState::listeners().2.enter)(null_mut(), null_mut(), null_mut());
+        (WaylandImeState::listeners().2.leave)(null_mut(), null_mut(), null_mut());
+        (WaylandImeState::listeners().2.preedit_string)(null_mut(), null_mut(), null(), -1, -1);
+        (WaylandImeState::listeners().2.commit_string)(null_mut(), null_mut(), null());
+        (WaylandImeState::listeners().2.delete_surrounding_text)(null_mut(), null_mut(), 0, 0);
+        (WaylandImeState::listeners().2.done)(null_mut(), null_mut(), 0);
+    }
+    let (seat, seat_ver, _): (usize, u32, usize) =
+        WaylandImeState::dispatch_registry_global(&wire, "wl_seat", 10, 9);
+    assert!(seat != 0 && seat_ver == 7);
+    let wire_exp: WaylandImeWire = WaylandImeWire {
+        seat_interface: 0xDEAD,
+        keyboard_interface: 0xBEEF,
+        ..wire
+    };
+    let (seat_e, ver_e, _): (usize, u32, usize) =
+        WaylandImeState::dispatch_registry_global(&wire_exp, "wl_seat", 11, 4);
+    assert!(seat_e != 0 && ver_e == 4);
+    let (_, _, mgr): (usize, u32, usize) =
+        WaylandImeState::dispatch_registry_global(&wire, "zwp_text_input_manager_v3", 12, 1);
+    assert!(mgr != 0);
+    assert_eq!(wire.setup_ime_raw(0, 0, mgr), (0, 0));
+    let (ti0, raw0): (usize, usize) = wire.setup_ime_raw(seat, 7, 0);
+    assert!(ti0 == 0 && raw0 != 0);
+    let _drop0: Arc<RwLock<WaylandImeState>> =
+        unsafe { Arc::from_raw(raw0 as *const RwLock<WaylandImeState>) };
+    let (ti, raw): (usize, usize) = wire.setup_ime_raw(seat, 7, mgr);
+    assert!(ti != 0 && raw != 0);
+    let st: Arc<RwLock<WaylandImeState>> =
+        unsafe { Arc::from_raw(raw as *const RwLock<WaylandImeState>) };
+    let data: *mut c_void = Arc::as_ptr(&st).cast_mut().cast();
+    let null_f: File = File::open("/dev/null").unwrap();
+    let dup_fd: i32 = unsafe { dup(null_f.as_raw_fd()) };
+    assert!(dup_fd >= 0);
+    unsafe {
+        wire.seat_caps(data, seat as *mut c_void, WL_SEAT_CAPABILITY_KEYBOARD);
+        (WaylandImeState::listeners().1.keymap)(data, null_mut(), 1, dup_fd, 0);
+        (WaylandImeState::listeners().1.enter)(data, null_mut(), 1, null_mut(), null_mut());
+        (WaylandImeState::listeners().1.modifiers)(data, null_mut(), 2, 0x05, 0, 0, 0);
+        (WaylandImeState::listeners().1.repeat_info)(data, null_mut(), 30, 400);
+        (WaylandImeState::listeners().1.leave)(data, null_mut(), 3, null_mut());
+    }
+    {
+        let rd: RwLockReadGuard<'_, WaylandImeState> = SafeSync::rwlock_read(&st).unwrap();
+        assert!(rd.get_wl_keyboard() != 0 && !rd.get_keyboard_focused());
+        assert_eq!(
+            (
+                rd.get_keyboard_mods_depressed(),
+                rd.get_keyboard_repeat_rate(),
+                rd.get_keyboard_repeat_delay()
+            ),
+            (0x05, 30, 400)
+        );
+    }
+    unsafe {
+        wire.seat_caps(data, seat as *mut c_void, 0);
+    }
+    assert_eq!(SafeSync::rwlock_read(&st).unwrap().get_wl_keyboard(), 0);
+    unsafe {
+        wire_exp.seat_caps(data, seat as *mut c_void, WL_SEAT_CAPABILITY_KEYBOARD);
+    }
+    assert!(SafeSync::rwlock_read(&st).unwrap().get_wl_keyboard() != 0);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_wayland_ime_wire_set_sync_and_drain_events() {
+    let _serial: MutexGuard<'_, ()> = WL_MOCK_LOCK.lock().unwrap();
+    let wire: WaylandImeWire = make_mock_wl_wire();
+    WL_MOCK_FLUSH.store(0, Ordering::Release);
+    let (ti, raw): (usize, usize) = wire.setup_ime_raw(0x6100, 7, 0x6200);
+    let st: Arc<RwLock<WaylandImeState>> =
+        unsafe { Arc::from_raw(raw as *const RwLock<WaylandImeState>) };
+    let data: *mut c_void = Arc::as_ptr(&st).cast_mut().cast();
+    WL_MOCK_OPS.lock().unwrap().clear();
+    wire.sync_surrounding((0x700, ti), &st, "hello", (5, 0));
+    assert!(WL_MOCK_OPS.lock().unwrap().is_empty());
+    wire.set_ime((0x700, ti), &st, true, Rect::new(20.0, 40.0, 120.0, 28.0));
+    let en_ops: Vec<u32> = WL_MOCK_OPS
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|e: &(usize, u32)| e.1)
+        .collect();
+    assert_eq!(
+        en_ops,
+        vec![
+            ZWP_TEXT_INPUT_V3_OPCODE_ENABLE,
+            ZWP_TEXT_INPUT_V3_OPCODE_SET_CURSOR_RECTANGLE,
+            ZWP_TEXT_INPUT_V3_OPCODE_SET_SURROUNDING_TEXT,
+            ZWP_TEXT_INPUT_V3_OPCODE_COMMIT
+        ]
+    );
+    assert_eq!(
+        (
+            SafeSync::rwlock_read(&st).unwrap().get_commit_serial(),
+            WL_MOCK_FLUSH.load(Ordering::Acquire)
+        ),
+        (1, 1)
+    );
+    WL_MOCK_OPS.lock().unwrap().clear();
+    wire.sync_surrounding((0x700, ti), &st, "hello!", (6, 0));
+    let sync_ops: Vec<u32> = WL_MOCK_OPS
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|e: &(usize, u32)| e.1)
+        .collect();
+    assert_eq!(
+        sync_ops,
+        vec![
+            ZWP_TEXT_INPUT_V3_OPCODE_SET_SURROUNDING_TEXT,
+            ZWP_TEXT_INPUT_V3_OPCODE_SET_TEXT_CHANGE_CAUSE,
+            ZWP_TEXT_INPUT_V3_OPCODE_COMMIT
+        ]
+    );
+    let pe_c: CString = CString::new("测试").unwrap();
+    let cm_c: CString = CString::new("确认").unwrap();
+    unsafe {
+        (WaylandImeState::listeners().2.enter)(data, null_mut(), null_mut());
+        (WaylandImeState::listeners().2.preedit_string)(data, null_mut(), pe_c.as_ptr(), 0, 6);
+        (WaylandImeState::listeners().2.commit_string)(data, null_mut(), cm_c.as_ptr());
+        (WaylandImeState::listeners().2.delete_surrounding_text)(data, null_mut(), 1, 0);
+        (WaylandImeState::listeners().2.done)(data, null_mut(), 2);
+    }
+    assert!(SafeSync::rwlock_read(&st).unwrap().get_entered());
+    let (wid_wl, wid_x11): (WindowId, WindowId) = (WindowId::new(81), WindowId::new(82));
+    let mut rec_wl: LinuxWindowRecord = make_headless_linux_record(wid_wl, true);
+    rec_wl.set_display(0x700);
+    let windows: HashMap<WindowId, LinuxWindowRecord> = HashMap::from([
+        (wid_wl, rec_wl),
+        (wid_x11, make_headless_linux_record(wid_x11, false)),
+    ]);
+    let mut ime_map: HashMap<WindowId, LinuxImeWindowState> = HashMap::from([
+        (
+            wid_wl,
+            LinuxImeWindowState::new_wayland(0x6100, 7, 0x6200, ti, Some(Arc::clone(&st))),
+        ),
+        (wid_x11, LinuxImeWindowState::new_x11(0, 0)),
+    ]);
+    let mut evs: Vec<WindowEvent> = Vec::new();
+    wire.drain_events(&windows, &mut ime_map, &mut evs);
+    assert!(evs.iter().any(
+        |ev: &WindowEvent| matches!(*ev, WindowEvent::Ime(id, ImeEvent::Enabled) if id == wid_wl)
+    ));
+    assert!(evs.iter().any(|ev: &WindowEvent| matches!(ev, WindowEvent::Ime(id, ImeEvent::Commit(t)) if *id == wid_wl && t == "确认")));
+    assert_eq!(SafeSync::rwlock_read(&st).unwrap().get_commit_serial(), 3);
+    unsafe {
+        (WaylandImeState::listeners().2.leave)(data, null_mut(), null_mut());
+    }
+    assert_eq!(SafeSync::rwlock_write(&st).unwrap().drain_events().len(), 2);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_wayland_ime_wire_disable_and_child_before_parent_teardown() {
+    let _serial: MutexGuard<'_, ()> = WL_MOCK_LOCK.lock().unwrap();
+    let wire: WaylandImeWire = make_mock_wl_wire();
+    let (ti, raw): (usize, usize) = wire.setup_ime_raw(0x6100, 7, 0x6200);
+    let st: Arc<RwLock<WaylandImeState>> =
+        unsafe { Arc::from_raw(raw as *const RwLock<WaylandImeState>) };
+    let data: *mut c_void = Arc::as_ptr(&st).cast_mut().cast();
+    unsafe {
+        wire.seat_caps(data, 0x6100 as *mut c_void, WL_SEAT_CAPABILITY_KEYBOARD);
+    }
+    WL_MOCK_OPS.lock().unwrap().clear();
+    wire.set_ime((0x700, ti), &st, false, Rect::default());
+    let dis_ops: Vec<u32> = WL_MOCK_OPS
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|e: &(usize, u32)| e.1)
+        .collect();
+    assert_eq!(
+        dis_ops,
+        vec![
+            ZWP_TEXT_INPUT_V3_OPCODE_DISABLE,
+            ZWP_TEXT_INPUT_V3_OPCODE_COMMIT
+        ]
+    );
+    WL_MOCK_OPS.lock().unwrap().clear();
+    let mut ime_v7: LinuxImeWindowState =
+        LinuxImeWindowState::new_wayland(0x6100, 7, 0x6200, ti, Some(st));
+    wire.destroy_ime(&mut ime_v7);
+    let d_ops: Vec<(usize, u32)> = WL_MOCK_OPS.lock().unwrap().clone();
+    assert_eq!(
+        (d_ops.len(), d_ops[0], d_ops[1], d_ops[2].1, d_ops[3]),
+        (
+            4,
+            (ti, ZWP_TEXT_INPUT_V3_OPCODE_DESTROY),
+            (0x6200, ZWP_TEXT_INPUT_MANAGER_V3_OPCODE_DESTROY),
+            WL_KEYBOARD_OPCODE_RELEASE,
+            (0x6100, WL_SEAT_OPCODE_RELEASE)
+        )
+    );
+    let (_, raw_v2): (usize, usize) = wire.setup_ime_raw(0x8100, 2, 0);
+    let st_v2: Arc<RwLock<WaylandImeState>> =
+        unsafe { Arc::from_raw(raw_v2 as *const RwLock<WaylandImeState>) };
+    let data_v2: *mut c_void = Arc::as_ptr(&st_v2).cast_mut().cast();
+    unsafe {
+        wire.seat_caps(data_v2, 0x8100 as *mut c_void, WL_SEAT_CAPABILITY_KEYBOARD);
+    }
+    let kbd_v2: usize = SafeSync::rwlock_read(&st_v2).unwrap().get_wl_keyboard();
+    WL_MOCK_DESTROY.lock().unwrap().clear();
+    let mut ime_v2: LinuxImeWindowState =
+        LinuxImeWindowState::new_wayland(0x8100, 2, 0, 0, Some(st_v2));
+    wire.destroy_ime(&mut ime_v2);
+    assert_eq!(*WL_MOCK_DESTROY.lock().unwrap(), vec![kbd_v2, 0x8100]);
+    let mut ime_none: LinuxImeWindowState =
+        LinuxImeWindowState::new_wayland(0x1, 7, 0x2, 0x3, None);
+    WaylandImeWire::default().destroy_ime(&mut ime_none);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_platform_set_ime_sync_context_poll_and_close() {
+    let mut linux: LinuxPlatform = LinuxPlatform::default();
+    assert!(
+        linux
+            .apply_command(WindowCommand::SetIme(
+                WindowId::new(999),
+                true,
+                Rect::default()
+            ))
+            .is_err()
+    );
+    let (pw_wl, pw_x11): (WindowId, WindowId) = (WindowId::new(91), WindowId::new(92));
+    let _: Option<LinuxWindowRecord> = linux
+        .get_mut_windows()
+        .insert(pw_wl, make_headless_linux_record(pw_wl, true));
+    let _: Option<LinuxWindowRecord> = linux
+        .get_mut_windows()
+        .insert(pw_x11, make_headless_linux_record(pw_x11, false));
+    let plat_st: Arc<RwLock<WaylandImeState>> =
+        Arc::new(RwLock::new(WaylandImeState::new_for_seat(0, 7)));
+    let _: Option<LinuxImeWindowState> = linux.get_mut_ime_windows().insert(
+        pw_wl,
+        LinuxImeWindowState::new_wayland(0, 7, 0, 0, Some(Arc::clone(&plat_st))),
+    );
+    let _: Option<LinuxImeWindowState> = linux
+        .get_mut_ime_windows()
+        .insert(pw_x11, LinuxImeWindowState::new_x11(0, 0));
+    linux
+        .apply_command(WindowCommand::SetIme(
+            pw_wl,
+            true,
+            Rect::new(10.0, 20.0, 50.0, 20.0),
+        ))
+        .unwrap();
+    assert!(SafeSync::rwlock_read(&plat_st).unwrap().get_enabled());
+    linux.sync_ime_context(pw_wl, "你好", 2, 0);
+    linux.sync_ime_context(pw_x11, "ignored", 0, 0);
+    linux.sync_ime_context(WindowId::new(999), "missing", 0, 0);
+    linux
+        .apply_command(WindowCommand::SetIme(
+            pw_x11,
+            true,
+            Rect::new(5.0, 5.0, 20.0, 16.0),
+        ))
+        .unwrap();
+    let data: *mut c_void = Arc::as_ptr(&plat_st).cast_mut().cast();
+    let cm_c: CString = CString::new("好").unwrap();
+    unsafe {
+        (WaylandImeState::listeners().2.commit_string)(data, null_mut(), cm_c.as_ptr());
+        (WaylandImeState::listeners().2.done)(data, null_mut(), 0);
+    }
+    let polled: Vec<WindowEvent> = linux.poll_events();
+    assert!(polled.iter().any(|ev: &WindowEvent| matches!(ev, WindowEvent::Ime(id, ImeEvent::Commit(t)) if *id == pw_wl && t == "好")));
+    linux.apply_command(WindowCommand::Close(pw_wl)).unwrap();
+    linux.apply_command(WindowCommand::Close(pw_x11)).unwrap();
+    assert!(linux.get_ime_windows().is_empty());
+}

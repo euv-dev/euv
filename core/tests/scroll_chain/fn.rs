@@ -1447,3 +1447,937 @@ fn pointer_click_survives_mid_tap_node_rebuild_within_slop() {
     );
     reset_reactive_runtime();
 }
+
+#[test]
+fn fullscreen_split_axis_scroll_continuity_spatial_cull_and_opaque_portal_perf() {
+    reset_reactive_runtime();
+    let backend: HeadlessPlatform =
+        HeadlessPlatform::emulating(PlatformKind::MacOs, 2.0, SafeAreaInsets::default());
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(1000, 700).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let mut app: App = App::with_platform(cfg, Box::new(backend)).expect("macos headless app");
+    app.set_telemetry_enabled(true);
+    let wid: WindowId = app.get_window_state().get_id();
+    let base_scroll_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let body_scroll_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let code_h_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let toast_portal_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let bs_out: Rc<Cell<NodeId>> = Rc::clone(&base_scroll_cell);
+    let body_out: Rc<Cell<NodeId>> = Rc::clone(&body_scroll_cell);
+    let ch_out: Rc<Cell<NodeId>> = Rc::clone(&code_h_cell);
+    let tp_out: Rc<Cell<NodeId>> = Rc::clone(&toast_portal_cell);
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = current_context();
+        let root: NodeId = ctx.view(
+            Style::default()
+                .column()
+                .width(Length::Number(1000.0))
+                .height(Length::Number(700.0))
+                .background(Color::rgb(245, 247, 250)),
+        );
+        let base_scroll: NodeId = ctx.scroll_view(
+            Style::default()
+                .column()
+                .width(Length::Number(1000.0))
+                .height(Length::Number(700.0)),
+        );
+        let mut base_items: Vec<NodeId> = Vec::with_capacity(120);
+        let base_item_st: Style = Style::default()
+            .width(Length::Number(960.0))
+            .height(Length::Number(24.0))
+            .background(Color::rgb(226, 232, 240));
+        for _ in 0..120usize {
+            base_items.push(ctx.view(base_item_st));
+        }
+        ctx.append_many(base_scroll, &base_items);
+        ctx.append(root, base_scroll);
+        let mut lower_bar_st: Style = Style::default().background(Color::rgba(15, 23, 42, 180));
+        let _: &mut LayoutStyle = lower_bar_st
+            .get_mut_layout()
+            .set_position(Position::Fixed)
+            .set_top(Some(0.0))
+            .set_left(Some(0.0))
+            .set_width(Length::Number(1000.0))
+            .set_height(Length::Number(40.0))
+            .set_z_index(100);
+        let lower_bar: NodeId = ctx.portal(lower_bar_st);
+        ctx.append(root, lower_bar);
+        let mut fs_portal_st: Style = Style::default()
+            .column()
+            .background(Color::rgb(24, 24, 27))
+            .stop_scroll_propagation(true);
+        let _: &mut LayoutStyle = fs_portal_st
+            .get_mut_layout()
+            .set_position(Position::Fixed)
+            .set_top(Some(0.0))
+            .set_right(Some(0.0))
+            .set_bottom(Some(0.0))
+            .set_left(Some(0.0))
+            .set_width(Length::Number(1000.0))
+            .set_height(Length::Number(700.0))
+            .set_overflow(Overflow::Hidden)
+            .set_z_index(1200);
+        let fs_portal: NodeId = ctx.portal(fs_portal_st);
+        let header: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Percent(100.0))
+                .height(Length::Number(44.0))
+                .background(Color::rgb(39, 39, 42)),
+        );
+        let mut nested_badge_st: Style = Style::default().background(Color::rgb(59, 130, 246));
+        let _: &mut LayoutStyle = nested_badge_st
+            .get_mut_layout()
+            .set_position(Position::Fixed)
+            .set_top(Some(8.0))
+            .set_right(Some(12.0))
+            .set_width(Length::Number(28.0))
+            .set_height(Length::Number(28.0))
+            .set_z_index(1250);
+        let nested_badge: NodeId = ctx.portal(nested_badge_st);
+        ctx.append(header, nested_badge);
+        let mut body_scroll_st: Style = Style::default()
+            .column()
+            .width(Length::Percent(100.0))
+            .stop_scroll_propagation(true);
+        let _: &mut LayoutStyle = body_scroll_st
+            .get_mut_layout()
+            .set_flex_grow(1.0)
+            .set_flex_shrink(1.0)
+            .set_flex_basis(Length::Number(0.0))
+            .set_min_height(Length::Number(0.0));
+        let body_scroll: NodeId = ctx.scroll_view(body_scroll_st);
+        let mut body_row_st: Style = Style::default().row().width(Length::Percent(100.0));
+        let _: &mut LayoutStyle = body_row_st
+            .get_mut_layout()
+            .set_flex_shrink(0.0)
+            .set_align_items(AlignItems::Stretch);
+        let body_row: NodeId = ctx.view(body_row_st);
+        let mut gutter_col_st: Style = Style::default().column().width(Length::Number(56.0));
+        let _: &mut LayoutStyle = gutter_col_st
+            .get_mut_layout()
+            .set_flex_shrink(0.0)
+            .set_row_gap(2.0);
+        let gutter_col: NodeId = ctx.view(gutter_col_st);
+        let mut code_h_st: Style = Style::default().column();
+        let _: &mut LayoutStyle = code_h_st
+            .get_mut_layout()
+            .set_flex_grow(1.0)
+            .set_flex_shrink(1.0)
+            .set_min_width(Length::Number(0.0))
+            .set_align_items(AlignItems::Start);
+        let code_h_scroll: NodeId = ctx.scroll_view(code_h_st);
+        let mut code_col_st: Style = Style::default().column();
+        let _: &mut LayoutStyle = code_col_st
+            .get_mut_layout()
+            .set_min_width(Length::Percent(100.0))
+            .set_flex_shrink(0.0)
+            .set_row_gap(2.0);
+        let code_col: NodeId = ctx.view(code_col_st);
+        let mut gutter_rows: Vec<NodeId> = Vec::with_capacity(400);
+        let mut code_rows: Vec<NodeId> = Vec::with_capacity(400);
+        let mut gutter_row_st: Style = Style::default()
+            .width(Length::Percent(100.0))
+            .height(Length::Number(22.0))
+            .background(Color::rgb(30, 30, 34));
+        let _: &mut LayoutStyle = gutter_row_st.get_mut_layout().set_flex_shrink(0.0);
+        let mut code_row_st: Style = Style::default()
+            .width(Length::Number(1800.0))
+            .height(Length::Number(22.0))
+            .background(Color::rgb(36, 36, 40));
+        let _: &mut LayoutStyle = code_row_st.get_mut_layout().set_flex_shrink(0.0);
+        for _ in 0..400usize {
+            gutter_rows.push(ctx.view(gutter_row_st));
+            code_rows.push(ctx.view(code_row_st));
+        }
+        ctx.append_many(gutter_col, &gutter_rows);
+        ctx.append_many(code_col, &code_rows);
+        ctx.append(code_h_scroll, code_col);
+        ctx.append_many(body_row, &[gutter_col, code_h_scroll]);
+        ctx.append(body_scroll, body_row);
+        ctx.append_many(fs_portal, &[header, body_scroll]);
+        ctx.append(root, fs_portal);
+        let mut toast_st: Style = Style::default().background(Color::rgba(34, 197, 94, 220));
+        let _: &mut LayoutStyle = toast_st
+            .get_mut_layout()
+            .set_display(Display::None)
+            .set_position(Position::Fixed)
+            .set_top(Some(16.0))
+            .set_right(Some(16.0))
+            .set_width(Length::Number(200.0))
+            .set_height(Length::Number(40.0))
+            .set_z_index(1400);
+        let toast_portal: NodeId = ctx.portal(toast_st);
+        ctx.append(root, toast_portal);
+        bs_out.set(base_scroll);
+        body_out.set(body_scroll);
+        ch_out.set(code_h_scroll);
+        tp_out.set(toast_portal);
+        root
+    });
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("initial layout");
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("settle frame");
+    let base_scroll: NodeId = base_scroll_cell.get();
+    let body_scroll: NodeId = body_scroll_cell.get();
+    let code_h_scroll: NodeId = code_h_cell.get();
+    let toast_portal: NodeId = toast_portal_cell.get();
+    let (split_idx, cmd_len, spatial_hits, max_y, max_x): (usize, usize, u64, f32, f32) =
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let mut dl: DisplayList = DisplayList::default();
+                let mut cache: PaintFragmentCache = PaintFragmentCache::default();
+                PaintPass::build_retained(
+                    tree,
+                    Size::new(1000.0, 700.0),
+                    2.0,
+                    COLOR_BLACK,
+                    true,
+                    &mut dl,
+                    &mut cache,
+                );
+                let lb_v: LayoutBox = tree.get_node(body_scroll).unwrap().get_layout_box();
+                let lb_h: LayoutBox = tree.get_node(code_h_scroll).unwrap().get_layout_box();
+                let my: f32 = (lb_v.get_content_size().get_height()
+                    - lb_v.get_content_bounds().get_height())
+                .max(0.0);
+                let mx: f32 = (lb_h.get_content_size().get_width()
+                    - lb_h.get_content_bounds().get_width())
+                .max(0.0);
+                (
+                    dl.get_portal_split_index(),
+                    dl.len(),
+                    cache.get_scroll_index_hits(),
+                    my,
+                    mx,
+                )
+            },
+            (999, 9999, 0, 0.0, 0.0),
+        );
+    assert_eq!(split_idx, 0);
+    assert!(cmd_len < 450);
+    assert!(spatial_hits >= 2);
+    assert!(max_y > 8000.0);
+    assert!(max_x > 700.0);
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            if let Some(tnode) = tree.get_node_mut(toast_portal) {
+                let _: &mut LayoutStyle = tnode
+                    .get_mut_style()
+                    .get_mut_layout()
+                    .set_display(Display::Flex);
+            }
+            tree.mark_dirty(toast_portal, DIRTY_LAYOUT | DIRTY_PAINT);
+        },
+        (),
+    );
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("toast visible");
+    let (toast_split, toast_cmds): (usize, usize) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut dl: DisplayList = DisplayList::default();
+            PaintPass::build(tree, Size::new(1000.0, 700.0), 2.0, COLOR_BLACK, &mut dl);
+            (dl.get_portal_split_index(), dl.len())
+        },
+        (999, 0),
+    );
+    assert_eq!(toast_split, 0);
+    assert!(toast_cmds > cmd_len);
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            if let Some(tnode) = tree.get_node_mut(toast_portal) {
+                let _: &mut LayoutStyle = tnode
+                    .get_mut_style()
+                    .get_mut_layout()
+                    .set_display(Display::None);
+            }
+            tree.mark_dirty(toast_portal, DIRTY_LAYOUT | DIRTY_PAINT);
+        },
+        (),
+    );
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("toast hidden");
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(500.0, 350.0),
+    ));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("pointer settle");
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 120.0)));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("scroll step 1");
+    assert_ne!(
+        app.last_frame_telemetry().get_full_redraw_reason(),
+        FullRedrawReason::PortalBackdrop
+    );
+    let mut prev_y: f32 = read_scroll_offset(&app, body_scroll).get_y();
+    assert!(prev_y > 2.0);
+    for _ in 0..900usize {
+        if prev_y >= max_y - 1.0 {
+            break;
+        }
+        app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(10.0, 20.0)));
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("diag scroll");
+        let cur_y: f32 = read_scroll_offset(&app, body_scroll).get_y();
+        assert!(cur_y >= prev_y - 0.01);
+        prev_y = cur_y;
+    }
+    assert!(prev_y >= max_y - 1.0);
+    assert!(read_scroll_offset(&app, base_scroll).get_y().abs() <= 0.01);
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(50.0, 46.0)));
+    for _ in 0..10usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("horiz scroll");
+    }
+    assert!(read_scroll_offset(&app, code_h_scroll).get_x() > 10.0);
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.set_scroll_offset(body_scroll, Point::default());
+            tree.set_scroll_offset(code_h_scroll, Point::default());
+        },
+        (),
+    );
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("reset offsets");
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::touch(1, 500.0, 520.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::touch(1, 536.0, 520.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::touch(1, 536.0, 320.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::touch(1, 536.0, 320.0),
+    ));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("touch edge chain");
+    let after_edge_y: f32 = read_scroll_offset(&app, body_scroll).get_y();
+    assert!(after_edge_y > 120.0);
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::touch(2, 500.0, 520.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::touch(2, 460.0, 420.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::touch(2, 400.0, 300.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::touch(2, 400.0, 300.0),
+    ));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("touch 2d diag");
+    assert!(read_scroll_offset(&app, body_scroll).get_y() > after_edge_y + 100.0);
+    assert!(read_scroll_offset(&app, code_h_scroll).get_x() > 40.0);
+    assert!(read_scroll_offset(&app, base_scroll).get_y().abs() <= 0.01);
+    reset_reactive_runtime();
+}
+
+#[test]
+fn portal_wheel_and_keyboard_scroll_never_leaks_to_prev_smooth_target_behind_overlay() {
+    reset_reactive_runtime();
+    let backend: HeadlessPlatform =
+        HeadlessPlatform::emulating(PlatformKind::MacOs, 2.0, SafeAreaInsets::default());
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(400, 320).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let mut app: App = App::with_platform(cfg, Box::new(backend)).expect("macos app");
+    let wid: WindowId = app.get_window_state().get_id();
+    let bg_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let portal_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let bg_out: Rc<Cell<NodeId>> = Rc::clone(&bg_cell);
+    let p_out: Rc<Cell<NodeId>> = Rc::clone(&portal_cell);
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = current_context();
+        let root: NodeId = ctx.view(
+            Style::default()
+                .column()
+                .width(Length::Number(400.0))
+                .height(Length::Number(320.0)),
+        );
+        let bg_scroll: NodeId = ctx.scroll_view(
+            Style::default()
+                .column()
+                .width(Length::Number(400.0))
+                .height(Length::Number(320.0)),
+        );
+        let bg_body: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Number(400.0))
+                .height(Length::Number(1400.0))
+                .background(Color::hex(0x1E293B)),
+        );
+        ctx.append(bg_scroll, bg_body);
+        ctx.append(root, bg_scroll);
+        let mut portal_st: Style = Style::default()
+            .column()
+            .background(Color::rgba(30, 41, 59, 240))
+            .stop_scroll_propagation(true);
+        let _: &mut LayoutStyle = portal_st
+            .get_mut_layout()
+            .set_display(Display::None)
+            .set_position(Position::Fixed)
+            .set_top(Some(60.0))
+            .set_left(Some(60.0))
+            .set_width(Length::Number(280.0))
+            .set_height(Length::Number(160.0))
+            .set_overflow(Overflow::Scroll)
+            .set_z_index(1200);
+        let portal_scroll: NodeId = ctx.portal(portal_st);
+        let mut row_st: Style = Style::default()
+            .width(Length::Number(260.0))
+            .height(Length::Number(30.0))
+            .background(Color::hex(0x334155));
+        let _: &mut LayoutStyle = row_st.get_mut_layout().set_flex_shrink(0.0);
+        let mut rows: Vec<NodeId> = Vec::with_capacity(20);
+        for _ in 0..20usize {
+            rows.push(ctx.view(row_st));
+        }
+        ctx.append_many(portal_scroll, &rows);
+        ctx.append(root, portal_scroll);
+        bg_out.set(bg_scroll);
+        p_out.set(portal_scroll);
+        root
+    });
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("init");
+    let bg_scroll: NodeId = bg_cell.get();
+    let portal_scroll: NodeId = portal_cell.get();
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(200.0, 140.0),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 80.0)));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("seed smooth bg");
+    let seeded_bg_y: f32 = read_scroll_offset(&app, bg_scroll).get_y();
+    assert!(seeded_bg_y > 1.0);
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            if let Some(pnode) = tree.get_node_mut(portal_scroll) {
+                let _: &mut LayoutStyle = pnode
+                    .get_mut_style()
+                    .get_mut_layout()
+                    .set_display(Display::Flex);
+            }
+            tree.mark_dirty(portal_scroll, DIRTY_LAYOUT | DIRTY_PAINT);
+        },
+        (),
+    );
+    app.set_smooth_scroll_pending(Point::default());
+    app.set_smooth_scroll_velocity(Point::default());
+    app.set_smooth_scroll_target(Some(bg_scroll));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("show portal");
+    let bg_frozen_y: f32 = read_scroll_offset(&app, bg_scroll).get_y();
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, -60.0)));
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::PageUp, Modifiers::default(), false),
+    ));
+    for _ in 0..6usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("top boundary");
+    }
+    assert!((read_scroll_offset(&app, bg_scroll).get_y() - bg_frozen_y).abs() <= 0.01);
+    for _ in 0..30usize {
+        app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 60.0)));
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("scroll portal");
+    }
+    assert!(read_scroll_offset(&app, portal_scroll).get_y() >= 430.0);
+    app.set_smooth_scroll_target(Some(bg_scroll));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 80.0)));
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::PageDown, Modifiers::default(), false),
+    ));
+    for _ in 0..6usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("bottom boundary");
+    }
+    assert!((read_scroll_offset(&app, bg_scroll).get_y() - bg_frozen_y).abs() <= 0.01);
+    reset_reactive_runtime();
+}
+
+#[test]
+fn scroll_clamp_oscillation_breaker_and_dirty_scroll_anchor_skip() {
+    reset_reactive_runtime();
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(400, 300).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let mut app: App = App::headless(cfg).expect("headless app");
+    let scroll_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let body_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let anchor_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let clamp_cb_count: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+    let sc_out: Rc<Cell<NodeId>> = Rc::clone(&scroll_cell);
+    let bd_out: Rc<Cell<NodeId>> = Rc::clone(&body_cell);
+    let an_out: Rc<Cell<NodeId>> = Rc::clone(&anchor_cell);
+    let cb_count: Rc<Cell<u32>> = Rc::clone(&clamp_cb_count);
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = current_context();
+        let scroll_id: NodeId = ctx.scroll_view(
+            Style::default()
+                .column()
+                .width(Length::Number(400.0))
+                .height(Length::Number(300.0)),
+        );
+        let mut body_st: Style = Style::default()
+            .width(Length::Number(400.0))
+            .height(Length::Number(800.0))
+            .background(Color::hex(0x334155));
+        let _: &mut LayoutStyle = body_st.get_mut_layout().set_flex_shrink(0.0);
+        let body_id: NodeId = ctx.view(body_st);
+        let mut anchor_st: Style = Style::default()
+            .width(Length::Number(400.0))
+            .height(Length::Number(100.0))
+            .background(Color::hex(0x475569));
+        let _: &mut LayoutStyle = anchor_st.get_mut_layout().set_flex_shrink(0.0);
+        let anchor_id: NodeId = ctx.view(anchor_st);
+        ctx.append_many(scroll_id, &[body_id, anchor_id]);
+        let scene_cb: SceneHandle = ctx.get_scene().clone();
+        let flips: Rc<Cell<u32>> = Rc::clone(&cb_count);
+        ctx.on_scroll(scroll_id, move |_: &Event| {
+            let n: u32 = flips.get().saturating_add(1);
+            flips.set(n);
+            let next_h: f32 = if n % 2 == 1 { 400.0 } else { 620.0 };
+            scene_cb.with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(node) = tree.get_node_mut(body_id) {
+                        let _: &mut LayoutStyle = node
+                            .get_mut_style()
+                            .get_mut_layout()
+                            .set_height(Length::Number(next_h));
+                    }
+                    tree.mark_dirty(body_id, DIRTY_LAYOUT | DIRTY_PAINT);
+                },
+                (),
+            );
+        });
+        sc_out.set(scroll_id);
+        bd_out.set(body_id);
+        an_out.set(anchor_id);
+        scroll_id
+    });
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("initial");
+    let scroll_id: NodeId = scroll_cell.get();
+    let body_id: NodeId = body_cell.get();
+    let anchor_id: NodeId = anchor_cell.get();
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.set_scroll_offset(scroll_id, Point::new(0.0, 580.0));
+            if let Some(node) = tree.get_node_mut(body_id) {
+                let _: &mut LayoutStyle = node
+                    .get_mut_style()
+                    .get_mut_layout()
+                    .set_height(Length::Number(580.0));
+            }
+            tree.mark_dirty(body_id, DIRTY_LAYOUT | DIRTY_PAINT);
+        },
+        (),
+    );
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("shrink frame 1");
+    assert!(read_scroll_offset(&app, scroll_id).get_y() <= 200.5);
+    let count_after_first: u32 = clamp_cb_count.get();
+    assert_eq!(count_after_first, 1);
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            if let Some(node) = tree.get_node_mut(anchor_id) {
+                let _: &mut LayoutStyle = node
+                    .get_mut_style()
+                    .get_mut_layout()
+                    .set_height(Length::Number(20.0));
+            }
+            tree.mark_dirty(anchor_id, DIRTY_LAYOUT | DIRTY_PAINT);
+        },
+        (),
+    );
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("suppressed clamp");
+    assert!(read_scroll_offset(&app, scroll_id).get_y() <= 120.5);
+    assert_eq!(clamp_cb_count.get(), count_after_first);
+    for _ in 0..4usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("settle frames");
+    }
+    assert_eq!(clamp_cb_count.get(), count_after_first);
+    assert!(!app.has_dirty_scene());
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.set_scroll_offset(scroll_id, Point::new(0.0, 110.0));
+            tree.mark_dirty(body_id, DIRTY_LAYOUT);
+            let mut anchors_skipped: Vec<ScrollAnchorSnapshot> = Vec::new();
+            capture_scroll_anchors(tree, &mut anchors_skipped);
+            assert!(anchors_skipped.is_empty());
+            if let Some(snode) = tree.get_node_mut(scroll_id) {
+                snode.get_mut_dirty().remove(DIRTY_SCROLL);
+            }
+            let mut anchors_captured: Vec<ScrollAnchorSnapshot> = Vec::new();
+            capture_scroll_anchors(tree, &mut anchors_captured);
+            assert_eq!(anchors_captured.len(), 1);
+        },
+        (),
+    );
+    reset_reactive_runtime();
+}
+
+#[test]
+fn mobile_keyboard_dismiss_never_reopens_and_universal_dynamic_input_avoidance() {
+    reset_reactive_runtime();
+    let backend: HeadlessPlatform =
+        HeadlessPlatform::emulating(PlatformKind::Android, 2.0, SafeAreaInsets::default());
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(390, 800).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let mut app: App = App::with_platform(cfg, Box::new(backend)).expect("android app");
+    let wid: WindowId = app.get_window_state().get_id();
+    let input_a_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let input_b_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let spacer_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let ia_out: Rc<Cell<NodeId>> = Rc::clone(&input_a_cell);
+    let ib_out: Rc<Cell<NodeId>> = Rc::clone(&input_b_cell);
+    let sp_out: Rc<Cell<NodeId>> = Rc::clone(&spacer_cell);
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = current_context();
+        let root: NodeId = ctx.view(
+            Style::default()
+                .column()
+                .width(Length::Number(390.0))
+                .height(Length::Number(800.0)),
+        );
+        let spacer: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Number(390.0))
+                .height(Length::Number(120.0)),
+        );
+        let input_st: Style = Style::default()
+            .width(Length::Number(340.0))
+            .height(Length::Number(44.0));
+        let input_a: NodeId = ctx.input(InputNodeState::default(), input_st);
+        let input_b: NodeId = ctx.input(InputNodeState::default(), input_st);
+        ctx.append_many(root, &[spacer, input_a, input_b]);
+        ia_out.set(input_a);
+        ib_out.set(input_b);
+        sp_out.set(spacer);
+        root
+    });
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("init android");
+    let input_a: NodeId = input_a_cell.get();
+    let input_b: NodeId = input_b_cell.get();
+    let spacer: NodeId = spacer_cell.get();
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            let _: Vec<(EventHandler, Event)> = tree.update_focus(Some(input_a));
+        },
+        (),
+    );
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("focus input_a");
+    assert!(app.get_last_ime_active());
+    let rect_before: Rect = app.get_last_ime_rect();
+    app.dispatch_system_event(SystemEvent::KeyboardVisibilityChanged {
+        visible: true,
+        height: 320.0,
+    });
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            if let Some(snode) = tree.get_node_mut(spacer) {
+                let _: &mut LayoutStyle = snode
+                    .get_mut_style()
+                    .get_mut_layout()
+                    .set_height(Length::Number(180.0));
+            }
+            tree.mark_dirty(spacer, DIRTY_LAYOUT | DIRTY_PAINT);
+        },
+        (),
+    );
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("rect shift");
+    assert!(app.get_last_ime_active());
+    assert!((app.get_last_ime_rect().get_y() - rect_before.get_y()).abs() > 20.0);
+    app.dispatch_system_event(SystemEvent::KeyboardVisibilityChanged {
+        visible: false,
+        height: 0.0,
+    });
+    app.dispatch_window_event(WindowEvent::Ime(wid, ImeEvent::Disabled));
+    app.dispatch_window_event(WindowEvent::Focused(wid, true));
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            if let Some(snode) = tree.get_node_mut(spacer) {
+                let _: &mut LayoutStyle = snode
+                    .get_mut_style()
+                    .get_mut_layout()
+                    .set_height(Length::Number(120.0));
+            }
+            tree.mark_dirty(spacer, DIRTY_LAYOUT | DIRTY_PAINT);
+        },
+        (),
+    );
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("dismiss settle");
+    assert!(!app.get_last_ime_active());
+    let tap_pt: Point = read_node_center(&app, input_a);
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::touch(1, tap_pt.get_x(), tap_pt.get_y()),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::touch(1, tap_pt.get_x(), tap_pt.get_y()),
+    ));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("explicit retap");
+    assert!(app.get_last_ime_active());
+    app.dispatch_system_event(SystemEvent::KeyboardVisibilityChanged {
+        visible: false,
+        height: 0.0,
+    });
+    assert!(!app.get_last_ime_active());
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            let _: Vec<(EventHandler, Event)> = tree.update_focus(Some(input_b));
+        },
+        (),
+    );
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("focus input_b");
+    assert!(app.get_last_ime_active());
+    let mut layout_engine: LayoutEngine = LayoutEngine::default();
+    let vp: Size = Size::new(390.0, 800.0);
+    let max_vis_bottom: f32 = 800.0 - 320.0 - KEYBOARD_INPUT_BOTTOM_CLEARANCE_DP;
+    let mut scrim_tree: SceneTree = SceneTree::default();
+    let scrim_root: NodeId = scrim_tree.get_root();
+    scrim_tree.set_style(
+        scrim_root,
+        Style::default()
+            .column()
+            .width(Length::Number(390.0))
+            .height(Length::Number(800.0)),
+    );
+    let mut fs_p_st: Style = Style::default()
+        .column()
+        .width(Length::Number(390.0))
+        .height(Length::Number(800.0));
+    let _: &mut LayoutStyle = fs_p_st
+        .get_mut_layout()
+        .set_position(Position::Fixed)
+        .set_top(Some(0.0))
+        .set_left(Some(0.0));
+    let fs_p: NodeId = scrim_tree.create_portal(fs_p_st);
+    let mut scrim_st: Style = Style::default()
+        .column()
+        .width(Length::Number(390.0))
+        .height(Length::Number(800.0));
+    let _: &mut LayoutStyle = scrim_st
+        .get_mut_layout()
+        .set_justify_content(JustifyContent::End);
+    let scrim_node: NodeId = scrim_tree.create_view(scrim_st);
+    let card_node: NodeId = scrim_tree.create_view(
+        Style::default()
+            .column()
+            .width(Length::Number(390.0))
+            .height(Length::Number(240.0)),
+    );
+    let card_spacer: NodeId = scrim_tree.create_view(
+        Style::default()
+            .width(Length::Number(390.0))
+            .height(Length::Number(170.0)),
+    );
+    let scrim_input: NodeId = scrim_tree.create_node(
+        NodeKind::Input(InputNodeState::default()),
+        Style::default()
+            .width(Length::Number(350.0))
+            .height(Length::Number(44.0)),
+    );
+    scrim_tree.append_children(card_node, &[card_spacer, scrim_input]);
+    scrim_tree.append_child(scrim_node, card_node);
+    scrim_tree.append_child(fs_p, scrim_node);
+    scrim_tree.append_child(scrim_root, fs_p);
+    let _: LayoutStats = layout_engine.compute(&mut scrim_tree, vp);
+    scrim_tree.get_mut_focus().set_focused(Some(scrim_input));
+    assert!(scrim_tree.set_keyboard_inset(true, 320.0, 800.0, 44.0));
+    assert!(scrim_tree.ensure_focused_input_visible_above_keyboard());
+    let scrim_in_rect: Rect = scrim_tree.node_screen_bounds(scrim_input).unwrap();
+    assert!(scrim_in_rect.bottom() <= max_vis_bottom + 0.5);
+    assert!(
+        scrim_tree
+            .get_node(card_node)
+            .unwrap()
+            .style_ref()
+            .paint_ref()
+            .get_transform()
+            .get_translate_y()
+            < -10.0
+    );
+    assert!(
+        scrim_tree
+            .get_node(scrim_node)
+            .unwrap()
+            .style_ref()
+            .paint_ref()
+            .get_transform()
+            .get_translate_y()
+            .abs()
+            <= 0.01
+    );
+    assert!(scrim_tree.set_keyboard_inset(false, 0.0, 800.0, 44.0));
+    assert!(
+        scrim_tree
+            .get_node(card_node)
+            .unwrap()
+            .style_ref()
+            .paint_ref()
+            .get_transform()
+            .get_translate_y()
+            .abs()
+            <= 0.01
+    );
+    let mut abs_tree: SceneTree = SceneTree::default();
+    let abs_root: NodeId = abs_tree.get_root();
+    abs_tree.set_style(
+        abs_root,
+        Style::default()
+            .column()
+            .width(Length::Number(390.0))
+            .height(Length::Number(800.0)),
+    );
+    let mut sheet_st: Style = Style::default()
+        .column()
+        .width(Length::Number(390.0))
+        .height(Length::Number(180.0));
+    let _: &mut LayoutStyle = sheet_st
+        .get_mut_layout()
+        .set_position(Position::Absolute)
+        .set_bottom(Some(0.0))
+        .set_left(Some(0.0));
+    let abs_sheet: NodeId = abs_tree.create_view(sheet_st);
+    let abs_input: NodeId = abs_tree.create_node(
+        NodeKind::Input(InputNodeState::default()),
+        Style::default()
+            .width(Length::Number(350.0))
+            .height(Length::Number(44.0)),
+    );
+    abs_tree.append_child(abs_sheet, abs_input);
+    abs_tree.append_child(abs_root, abs_sheet);
+    let _: LayoutStats = layout_engine.compute(&mut abs_tree, vp);
+    abs_tree.get_mut_focus().set_focused(Some(abs_input));
+    assert!(abs_tree.set_keyboard_inset(true, 320.0, 800.0, 44.0));
+    assert!(abs_tree.ensure_focused_input_visible_above_keyboard());
+    assert!(abs_tree.node_screen_bounds(abs_input).unwrap().bottom() <= max_vis_bottom + 0.5);
+    assert!(abs_tree.set_keyboard_inset(false, 0.0, 800.0, 44.0));
+    assert!(
+        abs_tree
+            .get_node(abs_sheet)
+            .unwrap()
+            .style_ref()
+            .paint_ref()
+            .get_transform()
+            .get_translate_y()
+            .abs()
+            <= 0.01
+    );
+    let mut root_tree: SceneTree = SceneTree::default();
+    let rt_root: NodeId = root_tree.get_root();
+    root_tree.set_style(
+        rt_root,
+        Style::default()
+            .column()
+            .width(Length::Number(390.0))
+            .height(Length::Number(800.0)),
+    );
+    let top_pad: NodeId = root_tree.create_view(
+        Style::default()
+            .width(Length::Number(390.0))
+            .height(Length::Number(40.0)),
+    );
+    let top_input: NodeId = root_tree.create_node(
+        NodeKind::Input(InputNodeState::default()),
+        Style::default()
+            .width(Length::Number(350.0))
+            .height(Length::Number(44.0)),
+    );
+    let mid_spacer: NodeId = root_tree.create_view(
+        Style::default()
+            .width(Length::Number(390.0))
+            .height(Length::Number(620.0)),
+    );
+    let bot_input: NodeId = root_tree.create_node(
+        NodeKind::Input(InputNodeState::default()),
+        Style::default()
+            .width(Length::Number(350.0))
+            .height(Length::Number(44.0)),
+    );
+    root_tree.append_children(rt_root, &[top_pad, top_input, mid_spacer, bot_input]);
+    let _: LayoutStats = layout_engine.compute(&mut root_tree, vp);
+    root_tree.get_mut_focus().set_focused(Some(top_input));
+    assert!(root_tree.set_keyboard_inset(true, 320.0, 800.0, 0.0));
+    assert!(!root_tree.ensure_focused_input_visible_above_keyboard());
+    assert!(
+        root_tree
+            .get_node(rt_root)
+            .unwrap()
+            .style_ref()
+            .paint_ref()
+            .get_transform()
+            .get_translate_y()
+            .abs()
+            <= 0.01
+    );
+    root_tree.get_mut_focus().set_focused(Some(bot_input));
+    assert!(root_tree.ensure_focused_input_visible_above_keyboard());
+    assert!(root_tree.node_screen_bounds(bot_input).unwrap().bottom() <= max_vis_bottom + 0.5);
+    assert!(root_tree.set_keyboard_inset(false, 0.0, 800.0, 0.0));
+    assert!(
+        root_tree
+            .get_node(rt_root)
+            .unwrap()
+            .style_ref()
+            .paint_ref()
+            .get_transform()
+            .get_translate_y()
+            .abs()
+            <= 0.01
+    );
+    let mut shrunk_tree: SceneTree = SceneTree::default();
+    let sh_root: NodeId = shrunk_tree.get_root();
+    shrunk_tree.set_style(
+        sh_root,
+        Style::default()
+            .column()
+            .width(Length::Number(390.0))
+            .height(Length::Number(800.0)),
+    );
+    let shrunk_scroll: NodeId = shrunk_tree.create_scroll_view(
+        Style::default()
+            .column()
+            .width(Length::Number(390.0))
+            .height(Length::Number(380.0)),
+    );
+    let mut sh_sp_st: Style = Style::default()
+        .width(Length::Number(390.0))
+        .height(Length::Number(400.0));
+    let _: &mut LayoutStyle = sh_sp_st.get_mut_layout().set_flex_shrink(0.0);
+    let sh_spacer: NodeId = shrunk_tree.create_view(sh_sp_st);
+    let mut sh_in_st: Style = Style::default()
+        .width(Length::Number(350.0))
+        .height(Length::Number(44.0));
+    let _: &mut LayoutStyle = sh_in_st.get_mut_layout().set_flex_shrink(0.0);
+    let sh_input: NodeId =
+        shrunk_tree.create_node(NodeKind::Input(InputNodeState::default()), sh_in_st);
+    let mut sh_tail_st: Style = Style::default()
+        .width(Length::Number(390.0))
+        .height(Length::Number(48.0));
+    let _: &mut LayoutStyle = sh_tail_st.get_mut_layout().set_flex_shrink(0.0);
+    let sh_tail: NodeId = shrunk_tree.create_view(sh_tail_st);
+    shrunk_tree.append_children(shrunk_scroll, &[sh_spacer, sh_input, sh_tail]);
+    shrunk_tree.append_child(sh_root, shrunk_scroll);
+    let _: LayoutStats = layout_engine.compute(&mut shrunk_tree, vp);
+    shrunk_tree.get_mut_focus().set_focused(Some(sh_input));
+    assert!(shrunk_tree.set_keyboard_inset(true, 320.0, 800.0, 44.0));
+    assert!(shrunk_tree.ensure_focused_input_visible_above_keyboard());
+    let sh_rect: Rect = shrunk_tree.node_screen_bounds(sh_input).unwrap();
+    assert!(sh_rect.bottom() <= 380.0 - KEYBOARD_INPUT_BOTTOM_CLEARANCE_DP + 0.5);
+    assert!(
+        shrunk_tree
+            .get_node(shrunk_scroll)
+            .unwrap()
+            .get_layout_box()
+            .get_scroll_offset()
+            .get_y()
+            > 40.0
+    );
+    reset_reactive_runtime();
+}

@@ -61,6 +61,30 @@ pub(crate) struct LinuxX11Syms {
     pub(crate) undefine_cursor: usize,
     /// `XFreeCursor` symbol address releasing an X11 cursor XID.
     pub(crate) free_cursor: usize,
+    /// `XSetLocaleModifiers` symbol address configuring XIM locale modifiers.
+    pub(crate) set_locale_modifiers: usize,
+    /// `XOpenIM` symbol address opening the X11 input method connection.
+    pub(crate) open_im: usize,
+    /// `XCloseIM` symbol address closing the X11 input method connection.
+    pub(crate) close_im: usize,
+    /// `XCreateIC` symbol address creating a per-window X11 input context.
+    pub(crate) create_ic: usize,
+    /// `XDestroyIC` symbol address destroying a per-window X11 input context.
+    pub(crate) destroy_ic: usize,
+    /// `XSetICFocus` symbol address focusing a window's X11 input context.
+    pub(crate) set_ic_focus: usize,
+    /// `XUnsetICFocus` symbol address unfocusing a window's X11 input context.
+    pub(crate) unset_ic_focus: usize,
+    /// `XSetICValues` symbol address updating XIC pre-edit attributes (`XNSpotLocation`).
+    pub(crate) set_ic_values: usize,
+    /// `XVaCreateNestedList` symbol address constructing nested XIM attribute lists.
+    pub(crate) va_create_nested_list: usize,
+    /// `XFilterEvent` symbol address letting XIM/IBus/Fcitx5 intercept events prior to dispatch.
+    pub(crate) filter_event: usize,
+    /// `Xutf8LookupString` symbol address decoding UTF-8 text and keysyms through XIC.
+    pub(crate) utf8_lookup_string: usize,
+    /// `Xutf8ResetIC` symbol address resetting active XIC composition state.
+    pub(crate) utf8_reset_ic: usize,
 }
 
 /// Cached `libXrandr.so.2` function pointer table resolved once per process.
@@ -138,6 +162,10 @@ pub(crate) struct LinuxWaylandSyms {
     pub(crate) buffer_interface: usize,
     /// Exported `wl_callback_interface` pointer address for `wl_surface.frame` VSync pacing.
     pub(crate) callback_interface: usize,
+    /// Exported `wl_seat_interface` pointer address for seat binding.
+    pub(crate) seat_interface: usize,
+    /// Exported `wl_keyboard_interface` pointer address for seat keyboard binding.
+    pub(crate) keyboard_interface: usize,
     /// True when `vkCreateWaylandSurfaceKHR` is available in `libvulkan.so.1`.
     pub(crate) vulkan_wsi_available: bool,
     /// True when `vkCreateXlibSurfaceKHR` is available in `libvulkan.so.1`.
@@ -818,6 +846,12 @@ pub(crate) struct WlRegistryBindState {
     pub(crate) shm: usize,
     /// Bound `xdg_wm_base*` proxy handle.
     pub(crate) xdg_wm_base: usize,
+    /// Bound `wl_seat*` proxy handle.
+    pub(crate) seat: usize,
+    /// Negotiated `wl_seat` protocol version.
+    pub(crate) seat_version: u32,
+    /// Bound `zwp_text_input_manager_v3*` proxy handle.
+    pub(crate) text_input_manager: usize,
 }
 
 /// Thread-safe transparent wrapper around an immutable static `const struct wl_interface *`.
@@ -1148,7 +1182,7 @@ pub(crate) struct X11ClientMessageEvent {
 }
 
 /// Bundle returned when opening a native Linux X11 or Wayland window.
-#[derive(Clone, Copy, Data, Debug)]
+#[derive(Clone, Copy, Data, Debug, Default)]
 pub(crate) struct LinuxNativeWindowHandle {
     /// Dynamically loaded `libX11` or `libwayland-client` handle.
     #[get(type(copy))]
@@ -1207,6 +1241,27 @@ pub(crate) struct LinuxNativeWindowHandle {
     /// Heap-pinned `Arc<WaylandXdgState>` pointer registered with `xdg_surface` / `xdg_toplevel` listeners (`0` when absent).
     #[get(type(copy))]
     pub(crate) xdg_state_raw: usize,
+    /// Opened X11 `XIM` handle (`0` on Wayland or when XIM is unavailable).
+    #[get(type(copy))]
+    pub(crate) xim: usize,
+    /// Created X11 `XIC` handle (`0` on Wayland or when XIM is unavailable).
+    #[get(type(copy))]
+    pub(crate) xic: usize,
+    /// Bound Wayland `wl_seat*` proxy pointer (`0` when absent).
+    #[get(type(copy))]
+    pub(crate) wl_seat: usize,
+    /// Negotiated Wayland `wl_seat` protocol version (`0` when absent).
+    #[get(type(copy))]
+    pub(crate) wl_seat_version: u32,
+    /// Bound Wayland `zwp_text_input_manager_v3*` proxy pointer (`0` when absent).
+    #[get(type(copy))]
+    pub(crate) wl_text_input_mgr: usize,
+    /// Created Wayland `zwp_text_input_v3*` proxy pointer (`0` when absent).
+    #[get(type(copy))]
+    pub(crate) wl_text_input: usize,
+    /// Heap-pinned `Arc<RwLock<WaylandImeState>>` raw pointer (`0` when absent).
+    #[get(type(copy))]
+    pub(crate) wl_ime_state_raw: usize,
 }
 
 /// Native Linux X11 / Wayland window record.
@@ -1345,4 +1400,181 @@ pub struct LinuxPlatform {
     pub(crate) last_theme: ThemeMode,
     /// Timestamp of the last throttled Linux system appearance poll.
     pub(crate) last_system_poll: Instant,
+    /// Per-window X11 XIM and Wayland `zwp_text_input_v3` IME runtime state keyed by `WindowId`.
+    #[get(pub(crate))]
+    #[get_mut(pub(crate))]
+    #[set(skip)]
+    pub(crate) ime_windows: HashMap<WindowId, LinuxImeWindowState>,
+}
+
+/// X11 `XPoint` ABI layout (`short x, short y`) passed to `XNSpotLocation`.
+#[repr(C)]
+#[derive(Clone, Copy, Data, Debug, Default, Eq, PartialEq)]
+pub struct X11Point {
+    /// Physical X coordinate relative to the X11 client window.
+    #[get(type(copy))]
+    pub(crate) x: i16,
+    /// Physical Y coordinate (caret bottom baseline) relative to the X11 client window.
+    #[get(type(copy))]
+    pub(crate) y: i16,
+}
+
+/// Raw `wl_seat_listener` ABI table tracking seat capabilities and name announcements.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct WlSeatListener {
+    /// Callback invoked on `wl_seat.capabilities(capabilities)`.
+    pub(crate) capabilities: unsafe extern "C" fn(*mut c_void, *mut c_void, u32),
+    /// Callback invoked on `wl_seat.name(name)`.
+    pub(crate) name: unsafe extern "C" fn(*mut c_void, *mut c_void, *const c_char),
+}
+
+/// Raw `wl_keyboard_listener` ABI table tracking keyboard focus, modifiers, and keymap FDs.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct WlKeyboardListener {
+    /// Callback invoked on `wl_keyboard.keymap(format, fd, size)`.
+    pub(crate) keymap: unsafe extern "C" fn(*mut c_void, *mut c_void, u32, i32, u32),
+    /// Callback invoked on `wl_keyboard.enter(serial, surface, keys)`.
+    pub(crate) enter: unsafe extern "C" fn(*mut c_void, *mut c_void, u32, *mut c_void, *mut c_void),
+    /// Callback invoked on `wl_keyboard.leave(serial, surface)`.
+    pub(crate) leave: unsafe extern "C" fn(*mut c_void, *mut c_void, u32, *mut c_void),
+    /// Callback invoked on `wl_keyboard.key(serial, time, key, state)`.
+    pub(crate) key: unsafe extern "C" fn(*mut c_void, *mut c_void, u32, u32, u32, u32),
+    /// Callback invoked on `wl_keyboard.modifiers(serial, mods_depressed, mods_latched, mods_locked, group)`.
+    pub(crate) modifiers: unsafe extern "C" fn(*mut c_void, *mut c_void, u32, u32, u32, u32, u32),
+    /// Callback invoked on `wl_keyboard.repeat_info(rate, delay)`.
+    pub(crate) repeat_info: unsafe extern "C" fn(*mut c_void, *mut c_void, i32, i32),
+}
+
+/// Raw `zwp_text_input_v3_listener` ABI table receiving Wayland double-buffered IME events.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct ZwpTextInputV3Listener {
+    /// Callback invoked on `zwp_text_input_v3.enter(surface)`.
+    pub(crate) enter: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void),
+    /// Callback invoked on `zwp_text_input_v3.leave(surface)`.
+    pub(crate) leave: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void),
+    /// Callback invoked on `zwp_text_input_v3.preedit_string(text, cursor_begin, cursor_end)`.
+    pub(crate) preedit_string:
+        unsafe extern "C" fn(*mut c_void, *mut c_void, *const c_char, i32, i32),
+    /// Callback invoked on `zwp_text_input_v3.commit_string(text)`.
+    pub(crate) commit_string: unsafe extern "C" fn(*mut c_void, *mut c_void, *const c_char),
+    /// Callback invoked on `zwp_text_input_v3.delete_surrounding_text(before_length, after_length)`.
+    pub(crate) delete_surrounding_text: unsafe extern "C" fn(*mut c_void, *mut c_void, u32, u32),
+    /// Callback invoked on `zwp_text_input_v3.done(serial)`.
+    pub(crate) done: unsafe extern "C" fn(*mut c_void, *mut c_void, u32),
+}
+
+/// Minimal Wayland client function-pointer table driving `wl_seat`, `wl_keyboard`, and `zwp_text_input_v3` (injectable for headless tests).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct WaylandImeWire {
+    /// `wl_proxy_marshal_flags` symbol address.
+    pub(crate) proxy_marshal_flags: usize,
+    /// `wl_proxy_add_listener` symbol address.
+    pub(crate) proxy_add_listener: usize,
+    /// `wl_proxy_destroy` symbol address.
+    pub(crate) proxy_destroy: usize,
+    /// `wl_display_flush` symbol address.
+    pub(crate) display_flush: usize,
+    /// Exported `wl_seat_interface` pointer address (`0` falls back to static descriptor).
+    pub(crate) seat_interface: usize,
+    /// Exported `wl_keyboard_interface` pointer address (`0` falls back to static descriptor).
+    pub(crate) keyboard_interface: usize,
+}
+
+/// Double-buffered pending payload accumulated between Wayland `zwp_text_input_v3` events until `done(serial)`.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct WaylandImePendingState {
+    /// Pending pre-edit composition string (`None` clears pre-edit on `done`).
+    pub(crate) preedit_text: Option<String>,
+    /// Pending UTF-8 byte start of cursor inside `preedit_text` (`-1` hides cursor).
+    pub(crate) preedit_cursor_begin: i32,
+    /// Pending UTF-8 byte end of cursor inside `preedit_text` (`-1` hides cursor).
+    pub(crate) preedit_cursor_end: i32,
+    /// Whether `preedit_string` was received in the current batch.
+    pub(crate) has_preedit: bool,
+    /// Pending committed UTF-8 string to insert on `done`.
+    pub(crate) commit_text: Option<String>,
+    /// Pending UTF-8 byte length to delete immediately before the cursor on `done`.
+    pub(crate) delete_before_bytes: u32,
+    /// Pending UTF-8 byte length to delete immediately after the cursor on `done`.
+    pub(crate) delete_after_bytes: u32,
+}
+
+/// Shared Wayland `wl_seat` + `wl_keyboard` + `zwp_text_input_v3` state machine kept alive behind `Arc<RwLock<_>>`.
+#[derive(Clone, Data, Debug, Default)]
+pub struct WaylandImeState {
+    /// Bound `wl_seat*` proxy pointer (`0` when absent).
+    #[get(type(copy))]
+    pub(crate) wl_seat: usize,
+    /// Negotiated `wl_seat` protocol version (`1..=7`).
+    #[get(type(copy))]
+    pub(crate) wl_seat_version: u32,
+    /// Dynamically bound `wl_keyboard*` proxy pointer (`0` when absent).
+    #[get(type(copy))]
+    pub(crate) wl_keyboard: usize,
+    /// Whether the seat keyboard currently holds focus on this surface.
+    #[get(type(copy))]
+    pub(crate) keyboard_focused: bool,
+    /// Last depressed keyboard modifier mask reported by `wl_keyboard.modifiers`.
+    #[get(type(copy))]
+    pub(crate) keyboard_mods_depressed: u32,
+    /// Last key repeat rate in characters per second reported by `wl_keyboard.repeat_info`.
+    #[get(type(copy))]
+    pub(crate) keyboard_repeat_rate: i32,
+    /// Last key repeat delay in milliseconds reported by `wl_keyboard.repeat_info`.
+    #[get(type(copy))]
+    pub(crate) keyboard_repeat_delay: i32,
+    /// Whether `zwp_text_input_v3.enter` is currently active on this surface.
+    #[get(type(copy))]
+    pub(crate) entered: bool,
+    /// Whether the application requested IME enabled via `WindowCommand::SetIme(true, rect)`.
+    #[get(type(copy))]
+    pub(crate) enabled: bool,
+    /// Whether a non-empty pre-edit composition string is currently displayed.
+    #[get(type(copy))]
+    pub(crate) preedit_active: bool,
+    /// Whether `enter` arrived while `enabled == true` and requires re-committing cursor rect + enable state.
+    #[get(type(copy))]
+    pub(crate) needs_recommit: bool,
+    /// Most recent logical compositor cursor rectangle supplied by `WindowCommand::SetIme`.
+    #[get(type(copy))]
+    pub(crate) last_cursor_rect: Rect,
+    /// Client-side commit counter incremented on every `zwp_text_input_v3.commit()` call and matched against `done(serial)`.
+    #[get(type(copy))]
+    pub(crate) commit_serial: u32,
+    /// Latest surrounding text window (UTF-8, `<= 4000` bytes) synced from `PlatformBackend::sync_ime_context`.
+    pub(crate) surrounding_text: String,
+    /// UTF-8 byte offset of cursor inside `surrounding_text`.
+    #[get(type(copy))]
+    pub(crate) surrounding_cursor_byte: usize,
+    /// UTF-8 byte offset of selection anchor inside `surrounding_text`.
+    #[get(type(copy))]
+    pub(crate) surrounding_anchor_byte: usize,
+    /// Double-buffered events accumulated until the next `zwp_text_input_v3.done(serial)`.
+    pub(crate) pending: WaylandImePendingState,
+    /// Committed IME and synthetic editing key events waiting to be drained into `WindowEvent`.
+    pub(crate) queued_events: Vec<WaylandImeEmittedEvent>,
+}
+
+/// Per-window Linux IME handle table stored on `LinuxPlatform` alongside `LinuxWindowRecord`.
+#[derive(Clone, Debug, Default)]
+pub struct LinuxImeWindowState {
+    /// Opened X11 `XIM` handle (`0` on Wayland or when XIM is unavailable).
+    pub(crate) xim: usize,
+    /// Created X11 `XIC` handle (`0` on Wayland or when XIM is unavailable).
+    pub(crate) xic: usize,
+    /// Whether `WindowCommand::SetIme` currently has X11 IME enabled.
+    pub(crate) x11_ime_enabled: bool,
+    /// Bound Wayland `wl_seat*` proxy handle (`0` on X11 or when absent).
+    pub(crate) wl_seat: usize,
+    /// Negotiated Wayland `wl_seat` protocol version (`0` on X11).
+    pub(crate) wl_seat_version: u32,
+    /// Bound Wayland `zwp_text_input_manager_v3*` proxy handle (`0` when absent).
+    pub(crate) wl_text_input_mgr: usize,
+    /// Created Wayland `zwp_text_input_v3*` proxy handle (`0` when absent).
+    pub(crate) wl_text_input: usize,
+    /// Shared Wayland seat/keyboard/text-input state machine populated by Wayland listeners.
+    pub(crate) wl_ime_state: Option<Arc<RwLock<WaylandImeState>>>,
 }
