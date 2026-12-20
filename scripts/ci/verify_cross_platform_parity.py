@@ -502,8 +502,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--route",
-        default="/game3d",
-        help="Showcase route slug to capture (default: /game3d)",
+        default=None,
+        help="Showcase route slug to capture (defaults to /game3d for game3d captures, otherwise /)",
     )
     parser.add_argument(
         "--macos-bin",
@@ -575,6 +575,17 @@ def run_harness(argv: Optional[Sequence[str]] = None) -> int:
     for plat in platforms:
         if plat not in SUPPORTED_PLATFORMS:
             parser.error(f"unknown platform '{plat}' (choose from {', '.join(SUPPORTED_PLATFORMS)})")
+
+    if args.route is None:
+        ref_lower = str(args.reference).lower()
+        out_lower = str(args.out_dir).lower()
+        if "game3d" in ref_lower or "game3d" in out_lower:
+            args.route = "/game3d"
+        else:
+            args.route = "/"
+    else:
+        cleaned_route = str(args.route).strip()
+        args.route = cleaned_route if cleaned_route.startswith("/") else f"/{cleaned_route}"
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
     artifacts: Dict[str, Dict[str, object]] = {}

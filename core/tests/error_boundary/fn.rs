@@ -4880,3 +4880,42 @@ fn zero_quality_downgrade_invariance_under_sustained_load_and_fallback() {
         PLATFORM_UNIFORM_GPU_PIXEL_BUDGET
     );
 }
+
+#[test]
+fn builtin_bitmap_fallback_renders_common_unicode_punctuation_without_tofu() {
+    let punct_chars: [char; 8] = [
+        '\u{00B7}', '\u{2014}', '\u{2013}', '\u{2022}', '\u{2026}', '\u{00D7}', '\u{2039}',
+        '\u{203A}',
+    ];
+    let det_font: NativeSystemFont = NativeSystemFont::deterministic();
+    let mut style: TextStyle = TextStyle::default();
+    let _: &mut TextStyle = style.set_font_size(16.0);
+    for ch in punct_chars {
+        let rows: [u8; BITMAP_GLYPH_HEIGHT] = glyph_bitmap_rows(ch);
+        assert_ne!(rows, FALLBACK_GLYPH_ROWS);
+        let key: GlyphKey = GlyphKey::from_style(ch, 16.0, FontWeight::Normal);
+        let glyph: RasterizedGlyph = rasterize_glyph(key);
+        let det_glyph: RasterizedGlyph = det_font
+            .rasterize(key)
+            .expect("deterministic punctuation glyph");
+        assert_eq!(glyph.get_width(), det_glyph.get_width());
+        assert_eq!(glyph.get_height(), det_glyph.get_height());
+        assert_eq!(glyph.get_coverage(), det_glyph.get_coverage());
+        let w: usize = glyph.get_width() as usize;
+        let h: usize = glyph.get_height() as usize;
+        assert!(w >= 3 && h >= 7);
+        let px: &[u8] = glyph.get_coverage().as_slice();
+        assert!(px.iter().any(|&a: &u8| a > 0));
+        if matches!(ch, '\u{00B7}' | '\u{2014}' | '\u{2013}' | '\u{2022}') {
+            assert!(px[..w].iter().all(|&a: &u8| a == 0));
+            assert!(px[(h - 1) * w..].iter().all(|&a: &u8| a == 0));
+        }
+    }
+    let dot_adv: f32 = measure_char_advance('\u{00B7}', style);
+    let em_adv: f32 = measure_char_advance('\u{2014}', style);
+    assert!(dot_adv > 0.0 && em_adv > dot_adv);
+    let mut mono_style: TextStyle = style;
+    let _: &mut TextStyle = mono_style.set_family(FontFamily::Monospace);
+    assert!(measure_char_advance('\u{00B7}', mono_style) > 0.0);
+    assert_eq!(glyph_bitmap_rows('\u{2603}'), FALLBACK_GLYPH_ROWS);
+}
