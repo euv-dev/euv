@@ -615,6 +615,46 @@ pub enum UpdateAction {
         #[arg(long, default_value_t = false)]
         json: bool,
     },
+    /// Compiles and verifies a Full-App Dynamic WASM ABI v2 guest crate (`--features guest-wasm`), with optional `wasm-opt -Oz` and `.wasm.gz`.
+    #[command(name = "build-guest")]
+    BuildGuest {
+        /// Optional Cargo package name to compile.
+        #[arg(short = 'p', long)]
+        package: Option<String>,
+        /// Optional crate or workspace directory (defaults to current working directory).
+        #[arg(long)]
+        path: Option<PathBuf>,
+        /// Destination `.wasm` output path (defaults to `dist/guest/<crate>-guest.wasm`).
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Optional pre-compiled `.wasm` input path to verify and optimize without invoking `cargo build`.
+        #[arg(long)]
+        input_wasm: Option<PathBuf>,
+        /// Semantic application version string embedded in verification metadata.
+        #[arg(long, default_value = DEFAULT_GUEST_BUILD_VERSION)]
+        version: String,
+        /// Extra Cargo feature names passed alongside `guest-wasm`.
+        #[arg(long)]
+        features: Vec<String>,
+        /// Keep crate default features instead of passing `--no-default-features`.
+        #[arg(long, default_value_t = false)]
+        default_features: bool,
+        /// Build debug profile instead of `--release`.
+        #[arg(long, default_value_t = false)]
+        debug: bool,
+        /// Skip optional binaryen `wasm-opt -Oz` optimization pass.
+        #[arg(long, default_value_t = false)]
+        skip_wasm_opt: bool,
+        /// Emit a companion `.wasm.gz` gzip-compressed artifact alongside `.wasm`.
+        #[arg(long, default_value_t = false)]
+        gzip: bool,
+        /// Print the planned build configuration and Cargo arguments as JSON without executing.
+        #[arg(long, default_value_t = false)]
+        plan: bool,
+        /// Emit machine-readable JSON output.
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
 }
 
 /// Subcommands under `euv blender` for Blender 4.x/5.x inspection, export, baking, Live-Link sync, and add-on installation.

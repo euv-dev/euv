@@ -9,6 +9,7 @@ pub(crate) const DEFAULT_DEV_UPDATE_CHANNEL: &str = "dev";
 pub(crate) const DEFAULT_INSPECT_URL: &str = "http://127.0.0.1:17890";
 pub(crate) const DEFAULT_KEYGEN_BYTES: usize = 32;
 pub(crate) const DEFAULT_GC_KEEP: usize = 5;
+pub(crate) const DEFAULT_GUEST_BUILD_VERSION: &str = "0.0.0";
 pub(crate) const ENV_UPDATE_SIGNING_KEY: &str = "EUV_UPDATE_SIGNING_KEY";
 pub(crate) const HARMONY_FORM_PHONE: &str = "phone";
 pub(crate) const HARMONY_FORM_TABLET: &str = "tablet";

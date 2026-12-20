@@ -17,6 +17,7 @@ mod game3d_pbr_bvh_alloc;
 mod game_audio;
 mod gpu_compute_render;
 mod gpu_pbr_meshlet;
+mod guest_hot_swap;
 mod hidpi_lossless;
 mod hover_boundary;
 mod idle_settle;

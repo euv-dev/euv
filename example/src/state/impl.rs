@@ -1073,12 +1073,17 @@ impl ShowcaseState {
             Rc::new(wasm_registry.clone()),
             WasmSandboxConfig::default(),
         );
+        let guest_hot_swap: Rc<RefCell<GuestHotSwapManager>> = Rc::new(RefCell::new(
+            GuestHotSwapManager::new(GuestRuntimeConfig::default()),
+        ));
         let mut release_ctrl: ReleaseUpdateController = ReleaseUpdateController::new(
             SHOWCASE_RELEASE_REPO.to_string(),
             SHOWCASE_RELEASE_VERSION.to_string(),
         );
+        release_ctrl.bind_guest_hot_swap(Rc::clone(&guest_hot_swap));
         let _: Option<ReleaseUpdateSnapshot> =
             release_ctrl.restore_persisted_wasm(Some(&wasm_manager), RELEASE_HOT_UPDATE_SLOT);
+        let _: Option<ReleaseUpdateSnapshot> = release_ctrl.restore_persisted_app_wasm();
         let release_update_snapshot: Signal<ReleaseUpdateSnapshot> =
             Signal::new(release_ctrl.snapshot());
         let release_updater: Rc<RefCell<ReleaseUpdateController>> =
@@ -1093,6 +1098,7 @@ impl ShowcaseState {
             Self::default_adaptive_render_profile(Context::current_platform());
         let state: Self = Self {
             route: Signal::new(ROUTE_OVERVIEW.to_string()),
+            locale: Signal::new(SHOWCASE_DEFAULT_LOCALE.to_string()),
             state_scope,
             theme: UiThemeState::new_with_preference(
                 DesignScheme::default(),
@@ -1119,6 +1125,7 @@ impl ShowcaseState {
             wasm_registry,
             wasm_manager,
             release_updater,
+            guest_hot_swap,
             release_update_snapshot,
             cmd_palette_open: Signal::new(false),
             cmd_palette_query: Signal::new(String::new()),
@@ -4177,13 +4184,28 @@ impl ShowcaseState {
         }
     }
 
-    /// Unmounts any applied release `.wasm` dynamic patch and restores the built-in slot content.
+    /// Rolls back an active Full-App Dynamic WASM release to the previous warm last-known-good module.
+    pub fn rollback_release_app_wasm(&self) {
+        let next_snap: Option<ReleaseUpdateSnapshot> =
+            self.get_release_updater().try_borrow_mut().ok().map(
+                |mut ctrl: RefMut<'_, ReleaseUpdateController>| {
+                    let _: Option<ReleaseUpdateSnapshot> = ctrl.rollback_app_wasm();
+                    ctrl.snapshot()
+                },
+            );
+        if let Some(snap) = next_snap {
+            let _: bool = self.get_release_update_snapshot().set(snap);
+        }
+    }
+
+    /// Unmounts any applied release `.wasm` dynamic patch or full-app guest update and restores built-in content.
     pub fn restore_release_wasm(&self) {
         self.get_wasm_manager()
             .unmount_partial(RELEASE_HOT_UPDATE_SLOT);
         let next_snap: Option<ReleaseUpdateSnapshot> =
             self.get_release_updater().try_borrow_mut().ok().map(
                 |mut ctrl: RefMut<'_, ReleaseUpdateController>| {
+                    ctrl.clear_app_wasm();
                     ctrl.clear_wasm_update();
                     ctrl.snapshot()
                 },
@@ -4191,6 +4213,163 @@ impl ShowcaseState {
         if let Some(snap) = next_snap {
             let _: bool = self.get_release_update_snapshot().set(snap);
         }
+    }
+
+    /// Captures a serializable `ShowcaseHotSwapStateV1` snapshot without forcing unvisited lazy signals to materialize.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Reactive showcase state reference.
+    ///
+    /// # Returns
+    ///
+    /// - `ShowcaseHotSwapStateV1` - Current showcase navigation, theme, locale, form, counter, and scroll snapshot.
+    #[must_use]
+    pub fn capture_hot_swap_state(&self) -> ShowcaseHotSwapStateV1 {
+        let mut snap: ShowcaseHotSwapStateV1 = ShowcaseHotSwapStateV1::default();
+        let scheme: DesignScheme = self.get_theme().get_scheme().get_untracked();
+        let pref: ThemeModePreference = self.get_theme().get_mode_preference().get_untracked();
+        let _: &mut ShowcaseHotSwapStateV1 = snap
+            .set_route(self.get_route().get_untracked())
+            .set_theme_scheme_idx(ShowcaseHotSwapStateV1::scheme_index(scheme))
+            .set_theme_mode_pref(ShowcaseHotSwapStateV1::mode_pref_to_u8(pref))
+            .set_locale(self.get_locale().get_untracked())
+            .set_auto_hide_chrome(self.get_auto_hide_chrome().get_untracked())
+            .set_show_fps_hud(self.get_show_fps_hud().get_untracked())
+            .set_swipe_routing(self.get_swipe_routing().get_untracked())
+            .set_reduced_motion(self.get_reduced_motion().get_untracked())
+            .set_adaptive_auto_switch(self.get_adaptive_auto_switch().get_untracked());
+        if let Some(reactive) = self.get_reactive_signals().get() {
+            let _: &mut ShowcaseHotSwapStateV1 =
+                snap.set_reactive_counter(reactive.get_counter().get_untracked());
+        }
+        if let Some(dyn_group) = self.get_dynamic_signals().get() {
+            let _: &mut ShowcaseHotSwapStateV1 =
+                snap.set_sibling_counter(dyn_group.get_sibling_counter().get_untracked());
+        }
+        if let Some(forms) = self.get_forms_signals().get() {
+            let _: &mut ShowcaseHotSwapStateV1 = snap
+                .set_forms_username(forms.get_username().get_untracked())
+                .set_forms_bio(forms.get_bio().get_untracked())
+                .set_forms_stepper(forms.get_stepper_value().get_untracked());
+        }
+        if let Some(data) = self.get_data_signals().get() {
+            let _: &mut ShowcaseHotSwapStateV1 =
+                snap.set_list_scroll_y(data.get_list_scroll_y().get_untracked());
+        }
+        snap
+    }
+
+    /// Applies a decoded `ShowcaseHotSwapStateV1` snapshot into live reactive showcase signals.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Reactive showcase state reference.
+    /// - `&ShowcaseHotSwapStateV1` - Snapshot to restore.
+    pub fn apply_hot_swap_state(&self, snap: &ShowcaseHotSwapStateV1) {
+        if !snap.get_route().is_empty() {
+            let _: bool = self.get_route().set_if_changed(snap.get_route().clone());
+        }
+        let target_scheme: DesignScheme =
+            ShowcaseHotSwapStateV1::scheme_from_index(snap.get_theme_scheme_idx());
+        let _: bool = self.get_theme().get_scheme().set_if_changed(target_scheme);
+        if let Ok(pref) = ShowcaseHotSwapStateV1::u8_to_mode_pref(snap.get_theme_mode_pref()) {
+            let sys_dark: bool = self.get_system_prefers_dark_cached().get();
+            self.set_theme_mode_preference(pref, sys_dark);
+        }
+        if !snap.get_locale().is_empty() {
+            let _: bool = self.get_locale().set_if_changed(snap.get_locale().clone());
+        }
+        let _: bool = self
+            .get_auto_hide_chrome()
+            .set_if_changed(snap.get_auto_hide_chrome());
+        let _: bool = self
+            .get_show_fps_hud()
+            .set_if_changed(snap.get_show_fps_hud());
+        let _: bool = self
+            .get_swipe_routing()
+            .set_if_changed(snap.get_swipe_routing());
+        let _: bool = self
+            .get_reduced_motion()
+            .set_if_changed(snap.get_reduced_motion());
+        let _: bool = self
+            .get_adaptive_auto_switch()
+            .set_if_changed(snap.get_adaptive_auto_switch());
+        if self.get_reactive_signals().get().is_some()
+            || snap.get_reactive_counter() != GUEST_DEFAULT_REACTIVE_COUNTER
+        {
+            let _: bool = self
+                .get_counter()
+                .set_if_changed(snap.get_reactive_counter());
+        }
+        if self.get_dynamic_signals().get().is_some() || snap.get_sibling_counter() != 0 {
+            let _: bool = self
+                .get_sibling_counter()
+                .set_if_changed(snap.get_sibling_counter());
+        }
+        let forms_dirty: bool = self.get_forms_signals().get().is_some()
+            || snap.get_forms_username() != GUEST_DEFAULT_USERNAME
+            || snap.get_forms_bio() != GUEST_DEFAULT_BIO
+            || snap.get_forms_stepper() != GUEST_DEFAULT_FORMS_STEPPER;
+        if forms_dirty {
+            let _: bool = self
+                .get_username()
+                .set_if_changed(snap.get_forms_username().clone());
+            let _: bool = self.get_bio().set_if_changed(snap.get_forms_bio().clone());
+            let _: bool = self
+                .get_stepper_value()
+                .set_if_changed(snap.get_forms_stepper());
+        }
+        if self.get_data_signals().get().is_some()
+            || (snap.get_list_scroll_y() - GUEST_DEFAULT_SCROLL_Y).abs() > 0.01
+        {
+            let _: bool = self
+                .get_list_scroll_y()
+                .set_if_changed(snap.get_list_scroll_y());
+        }
+    }
+
+    /// Serializes the active showcase state into a versioned `GuestSwapEnvelope` for `App` native-to-guest swaps.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Reactive showcase state reference.
+    ///
+    /// # Returns
+    ///
+    /// - `GuestSwapEnvelope` - Wire-ready state handoff envelope.
+    #[must_use]
+    pub fn snapshot_hot_swap_envelope(&self) -> GuestSwapEnvelope {
+        let ver: String = self
+            .get_release_update_snapshot()
+            .get_untracked()
+            .effective_version()
+            .to_string();
+        let active_ver: &str = if ver.is_empty() {
+            SHOWCASE_RELEASE_VERSION
+        } else {
+            ver.as_str()
+        };
+        self.capture_hot_swap_state().to_swap_envelope(active_ver)
+    }
+
+    /// Restores a `GuestSwapEnvelope` produced by a guest WASM module back into native showcase signals.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Reactive showcase state reference.
+    /// - `&GuestSwapEnvelope` - Incoming swap state envelope.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), GuestAbiError>` - `Ok(())` on valid v1 snapshot decode, or ABI error.
+    pub fn restore_hot_swap_envelope(
+        &self,
+        envelope: &GuestSwapEnvelope,
+    ) -> Result<(), GuestAbiError> {
+        let decoded: ShowcaseHotSwapStateV1 = ShowcaseHotSwapStateV1::from_swap_envelope(envelope)?;
+        self.apply_hot_swap_state(&decoded);
+        Ok(())
     }
 
     /// Lazily initializes the Stress Lab workload descriptors on first `/stress` visit.

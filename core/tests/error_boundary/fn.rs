@@ -2828,3 +2828,1434 @@ fn indefinite_column_ignores_percent_flex_basis_on_mobile_portrait() {
         "definite column half basis was {def_height}"
     );
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+fn eb_push_uleb32(out: &mut Vec<u8>, mut value: u32) {
+    loop {
+        let mut byte: u8 = (value & 0x7f) as u8;
+        value >>= 7;
+        if value != 0 {
+            byte |= 0x80;
+        }
+        out.push(byte);
+        if value == 0 {
+            break;
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn eb_push_sleb32(out: &mut Vec<u8>, mut value: i32) {
+    loop {
+        let byte: u8 = (value & 0x7f) as u8;
+        value >>= 7;
+        let done: bool = (value == 0 && (byte & 0x40) == 0) || (value == -1 && (byte & 0x40) != 0);
+        if done {
+            out.push(byte);
+            break;
+        }
+        out.push(byte | 0x80);
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn eb_push_sleb64(out: &mut Vec<u8>, mut value: i64) {
+    loop {
+        let byte: u8 = (value & 0x7f) as u8;
+        value >>= 7;
+        let done: bool = (value == 0 && (byte & 0x40) == 0) || (value == -1 && (byte & 0x40) != 0);
+        if done {
+            out.push(byte);
+            break;
+        }
+        out.push(byte | 0x80);
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn eb_push_wasm_section(module: &mut Vec<u8>, section_id: u8, payload: &[u8]) {
+    module.push(section_id);
+    eb_push_uleb32(module, payload.len() as u32);
+    module.extend_from_slice(payload);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn build_eb_guest_v2_wasm(
+    version: &str,
+    clear_color: Color,
+    trap_on_tick: bool,
+    unchanged_render: bool,
+) -> Vec<u8> {
+    let mut dl: DisplayList = DisplayList::default();
+    dl.set_viewport(Size::new(240.0, 160.0));
+    dl.set_scale_factor(1.0);
+    dl.push(DrawCommand::Clear(clear_color));
+    dl.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(10.0, 10.0, 220.0, 140.0),
+        color: Color::rgba(40, 140, 240, 255),
+        radius: CornerRadius::all(8.0),
+        border: Border::default(),
+    });
+    let mut dl_bytes: Vec<u8> = Vec::new();
+    let _: Result<(), GuestAbiError> = DisplayListWireCodec::encode(&dl, &mut dl_bytes);
+    let snap: GuestSwapEnvelope = GuestSwapEnvelope::new(
+        1,
+        version.to_string(),
+        version.as_bytes().to_vec(),
+        Vec::new(),
+    );
+    let snap_bytes: Vec<u8> = snap.encode_bytes().expect("encode snap");
+    let mut module: Vec<u8> = vec![0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
+    let mut type_sec: Vec<u8> = Vec::new();
+    eb_push_uleb32(&mut type_sec, 6);
+    type_sec.extend_from_slice(&[0x60, 0, 1, 0x7f]);
+    type_sec.extend_from_slice(&[0x60, 2, 0x7f, 0x7f, 1, 0x7f]);
+    type_sec.extend_from_slice(&[0x60, 3, 0x7f, 0x7f, 0x7f, 0]);
+    type_sec.extend_from_slice(&[0x60, 2, 0x7e, 0x7e, 1, 0x7e]);
+    type_sec.extend_from_slice(&[0x60, 5, 0x7d, 0x7d, 0x7d, 0x7f, 0x7f, 1, 0x7f]);
+    type_sec.extend_from_slice(&[0x60, 0, 0]);
+    eb_push_wasm_section(&mut module, 1, &type_sec);
+    let func_types: [u8; 10] = [0, 1, 2, 1, 1, 3, 4, 1, 1, 5];
+    let mut fn_sec: Vec<u8> = Vec::with_capacity(11);
+    eb_push_uleb32(&mut fn_sec, func_types.len() as u32);
+    fn_sec.extend_from_slice(&func_types);
+    eb_push_wasm_section(&mut module, 3, &fn_sec);
+    eb_push_wasm_section(&mut module, 5, &[0x01, 0x00, 0x02]);
+    let mut glob_sec: Vec<u8> = Vec::new();
+    eb_push_uleb32(&mut glob_sec, 1);
+    glob_sec.extend_from_slice(&[0x7f, 0x01, 0x41]);
+    eb_push_sleb32(&mut glob_sec, 16_384);
+    glob_sec.push(0x0b);
+    eb_push_wasm_section(&mut module, 6, &glob_sec);
+    let exports: [(&str, u8, u32); 11] = [
+        (GUEST_EXPORT_MEMORY, 0x02, 0),
+        (GUEST_EXPORT_ABI_VERSION, 0x00, 0),
+        (GUEST_EXPORT_ALLOC, 0x00, 1),
+        (GUEST_EXPORT_DEALLOC, 0x00, 2),
+        (GUEST_EXPORT_INIT, 0x00, 3),
+        (GUEST_EXPORT_HANDLE_EVENT, 0x00, 4),
+        (GUEST_EXPORT_TICK, 0x00, 5),
+        (GUEST_EXPORT_RENDER, 0x00, 6),
+        (GUEST_EXPORT_SNAPSHOT_STATE, 0x00, 7),
+        (GUEST_EXPORT_RESTORE_STATE, 0x00, 8),
+        (GUEST_EXPORT_SHUTDOWN, 0x00, 9),
+    ];
+    let mut exp_sec: Vec<u8> = Vec::new();
+    eb_push_uleb32(&mut exp_sec, exports.len() as u32);
+    for (name, kind, idx) in exports {
+        eb_push_uleb32(&mut exp_sec, name.len() as u32);
+        exp_sec.extend_from_slice(name.as_bytes());
+        exp_sec.push(kind);
+        eb_push_uleb32(&mut exp_sec, idx);
+    }
+    eb_push_wasm_section(&mut module, 7, &exp_sec);
+    let mut bodies: Vec<Vec<u8>> = Vec::with_capacity(10);
+    bodies.push(vec![0x00, 0x41, GUEST_APP_ABI_VERSION as u8, 0x0b]);
+    bodies.push(vec![
+        0x01, 0x01, 0x7f, 0x23, 0x00, 0x21, 0x02, 0x23, 0x00, 0x20, 0x00, 0x41, 0x0f, 0x6a, 0x41,
+        0x78, 0x71, 0x6a, 0x24, 0x00, 0x20, 0x02, 0x0b,
+    ]);
+    bodies.push(vec![0x00, 0x0b]);
+    bodies.push(vec![0x00, 0x41, 0x00, 0x0b]);
+    bodies.push(vec![0x00, 0x41, 0x00, 0x0b]);
+    if trap_on_tick {
+        bodies.push(vec![0x00, 0x00, 0x0b]);
+    } else {
+        let flags: u32 = if unchanged_render {
+            0
+        } else {
+            GUEST_TICK_FLAG_NEEDS_RENDER
+        };
+        let mut tick_body: Vec<u8> = vec![0x00, 0x42];
+        eb_push_sleb64(
+            &mut tick_body,
+            GuestTickOutcome::new(16, flags).pack_u64() as i64,
+        );
+        tick_body.push(0x0b);
+        bodies.push(tick_body);
+    }
+    if unchanged_render {
+        bodies.push(vec![0x00, 0x41, GUEST_RENDER_STATUS_UNCHANGED as u8, 0x0b]);
+    } else {
+        let mut render_body: Vec<u8> = vec![0x00, 0x20, 0x03, 0x41];
+        eb_push_sleb32(&mut render_body, 4_096);
+        render_body.extend_from_slice(&[0x36, 0x02, 0x00, 0x20, 0x04, 0x41]);
+        eb_push_sleb32(&mut render_body, dl_bytes.len() as i32);
+        render_body.extend_from_slice(&[0x36, 0x02, 0x00, 0x41, 0x00, 0x0b]);
+        bodies.push(render_body);
+    }
+    let mut snap_body: Vec<u8> = vec![0x00, 0x20, 0x00, 0x41];
+    eb_push_sleb32(&mut snap_body, 1_024);
+    snap_body.extend_from_slice(&[0x36, 0x02, 0x00, 0x20, 0x01, 0x41]);
+    eb_push_sleb32(&mut snap_body, snap_bytes.len() as i32);
+    snap_body.extend_from_slice(&[0x36, 0x02, 0x00, 0x41, 0x00, 0x0b]);
+    bodies.push(snap_body);
+    bodies.push(vec![0x00, 0x41, 0x00, 0x0b]);
+    bodies.push(vec![0x00, 0x0b]);
+    let mut code_sec: Vec<u8> = Vec::new();
+    eb_push_uleb32(&mut code_sec, bodies.len() as u32);
+    for body in bodies {
+        eb_push_uleb32(&mut code_sec, body.len() as u32);
+        code_sec.extend_from_slice(&body);
+    }
+    eb_push_wasm_section(&mut module, 10, &code_sec);
+    let mut data_sec: Vec<u8> = Vec::new();
+    eb_push_uleb32(&mut data_sec, 2);
+    data_sec.extend_from_slice(&[0x00, 0x41]);
+    eb_push_sleb32(&mut data_sec, 1_024);
+    data_sec.push(0x0b);
+    eb_push_uleb32(&mut data_sec, snap_bytes.len() as u32);
+    data_sec.extend_from_slice(&snap_bytes);
+    data_sec.extend_from_slice(&[0x00, 0x41]);
+    eb_push_sleb32(&mut data_sec, 4_096);
+    data_sec.push(0x0b);
+    eb_push_uleb32(&mut data_sec, dl_bytes.len() as u32);
+    data_sec.extend_from_slice(&dl_bytes);
+    eb_push_wasm_section(&mut module, 11, &data_sec);
+    module
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn guest_sdk_host_full_lifecycle_cache_and_error_paths() {
+    GuestSdkHost::native_reset();
+    assert_eq!(GuestSdkHost::abi_version(), GUEST_APP_ABI_VERSION);
+    assert_eq!(GuestSdkHost::alloc(-1, 4), 0);
+    assert_eq!(GuestSdkHost::alloc(16, 0), 0);
+    assert_eq!(GuestSdkHost::alloc(16, 3), 0);
+    assert_eq!(GuestSdkHost::alloc(16, 128), 0);
+    GuestSdkHost::dealloc(0, 0, 1);
+    GuestSdkHost::dealloc(-4, 4, 4);
+    assert_eq!(
+        GuestSdkHost::handle_event::<DemoGuestSdkApp>(0, -1),
+        GUEST_SDK_STATUS_INVALID_ARGS
+    );
+    assert_eq!(
+        GuestSdkHost::render::<DemoGuestSdkApp>(-1.0, 100.0, 1.0, 8, 12),
+        GUEST_SDK_STATUS_INVALID_ARGS
+    );
+    assert_eq!(
+        GuestSdkHost::render::<DemoGuestSdkApp>(100.0, 100.0, 0.0, 8, 12),
+        GUEST_SDK_STATUS_INVALID_ARGS
+    );
+    assert_eq!(
+        GuestSdkHost::render::<DemoGuestSdkApp>(100.0, 100.0, 1.0, 8, 12),
+        GUEST_SDK_STATUS_NOT_INITIALIZED
+    );
+    assert_eq!(
+        GuestSdkHost::snapshot_state::<DemoGuestSdkApp>(8, 12),
+        GUEST_SDK_STATUS_NOT_INITIALIZED
+    );
+    let uninit_tick: GuestTickOutcome =
+        GuestTickOutcome::unpack_u64(GuestSdkHost::tick::<DemoGuestSdkApp>(0.016, 10.0, 0));
+    assert_eq!(uninit_tick.get_flags(), 0);
+    let mut init: GuestHostInit = GuestHostInit::default();
+    init.set_viewport_width(320.0);
+    init.set_viewport_height(200.0);
+    init.set_scale_factor(2.0);
+    init.set_app_version("0.74.0".to_string());
+    let init_json: Vec<u8> = init.encode_json().expect("init json");
+    let bad_ptr: i32 = GuestSdkHost::alloc(4, 4);
+    assert!(bad_ptr > 0);
+    assert!(GuestSdkHost::native_write_bytes(bad_ptr, b"{bad"));
+    assert_eq!(
+        GuestSdkHost::init_app::<DemoGuestSdkApp>(bad_ptr, 4),
+        GUEST_SDK_STATUS_DECODE_ERROR
+    );
+    assert_eq!(
+        GuestSdkHost::init_app::<DemoGuestSdkApp>(0, 4),
+        GUEST_SDK_STATUS_INVALID_ARGS
+    );
+    assert_eq!(
+        GuestSdkHost::restore_state::<DemoGuestSdkApp>(bad_ptr, 4),
+        GUEST_SDK_STATUS_DECODE_ERROR
+    );
+    assert_eq!(
+        GuestSdkHost::restore_state::<DemoGuestSdkApp>(0, 4),
+        GUEST_SDK_STATUS_INVALID_ARGS
+    );
+    let init_ptr: i32 = GuestSdkHost::alloc(init_json.len() as i32, 4);
+    assert!(GuestSdkHost::native_write_bytes(init_ptr, &init_json));
+    assert_eq!(
+        GuestSdkHost::init_app::<DemoGuestSdkApp>(init_ptr, init_json.len() as i32),
+        GUEST_SDK_STATUS_OK
+    );
+    let mut ev_bytes: Vec<u8> = Vec::new();
+    GuestHostEventCodec::encode(
+        &GuestHostEvent::Custom {
+            channel: "bump".to_string(),
+            payload: vec![1, 2, 3],
+        },
+        &mut ev_bytes,
+    )
+    .expect("encode event");
+    let ev_ptr: i32 = GuestSdkHost::alloc(ev_bytes.len() as i32, 4);
+    assert!(GuestSdkHost::native_write_bytes(ev_ptr, &ev_bytes));
+    assert_eq!(
+        GuestSdkHost::handle_event::<DemoGuestSdkApp>(ev_ptr, ev_bytes.len() as i32),
+        GUEST_SDK_STATUS_OK
+    );
+    assert_eq!(
+        GuestSdkHost::handle_event::<DemoGuestSdkApp>(bad_ptr, 4),
+        GUEST_SDK_STATUS_DECODE_ERROR
+    );
+    let ticked: GuestTickOutcome = GuestTickOutcome::unpack_u64(GuestSdkHost::tick_ns::<
+        DemoGuestSdkApp,
+    >(1_000_000_000, 16_666_666));
+    assert!(ticked.needs_render());
+    let slot_ptr: i32 = GuestSdkHost::alloc(8, 4);
+    assert_eq!(
+        GuestSdkHost::render::<DemoGuestSdkApp>(320.0, 200.0, 2.0, slot_ptr, slot_ptr + 4),
+        GUEST_RENDER_STATUS_OK as i32
+    );
+    let dl_ptr: u32 = GuestSdkHost::native_read_u32(slot_ptr).expect("dl ptr");
+    let dl_len: u32 = GuestSdkHost::native_read_u32(slot_ptr + 4).expect("dl len");
+    let dl_raw: Vec<u8> =
+        GuestSdkHost::native_read_bytes(dl_ptr as i32, dl_len as usize).expect("dl bytes");
+    let mut decoded_dl: DisplayList = DisplayList::default();
+    DisplayListWireCodec::decode_into(&dl_raw, &mut decoded_dl).expect("decode dl");
+    assert_eq!(decoded_dl.len(), 2);
+    assert_eq!(
+        GuestSdkHost::render::<DemoGuestSdkApp>(320.0, 200.0, 2.0, slot_ptr, slot_ptr + 4),
+        GUEST_RENDER_STATUS_UNCHANGED as i32
+    );
+    assert_eq!(
+        GuestSdkHost::snapshot_state::<DemoGuestSdkApp>(slot_ptr, slot_ptr + 4),
+        GUEST_SDK_STATUS_OK
+    );
+    let snap_ptr: u32 = GuestSdkHost::native_read_u32(slot_ptr).expect("snap ptr");
+    let snap_len: u32 = GuestSdkHost::native_read_u32(slot_ptr + 4).expect("snap len");
+    let snap_raw: Vec<u8> =
+        GuestSdkHost::native_read_bytes(snap_ptr as i32, snap_len as usize).expect("snap bytes");
+    let snap_env: GuestSwapEnvelope =
+        GuestSwapEnvelope::decode_bytes(&snap_raw).expect("decode snap");
+    assert_eq!(snap_env.get_state_bytes(), b"8:1");
+    assert_eq!(snap_env.get_active_streams().len(), 1);
+    let restore_env: GuestSwapEnvelope =
+        GuestSwapEnvelope::new(1, "0.74.0".to_string(), b"99:2".to_vec(), Vec::new());
+    let restore_bytes: Vec<u8> = restore_env.encode_bytes().expect("encode restore");
+    let restore_ptr: i32 = GuestSdkHost::alloc(restore_bytes.len() as i32, 4);
+    assert!(GuestSdkHost::native_write_bytes(
+        restore_ptr,
+        &restore_bytes
+    ));
+    assert_eq!(
+        GuestSdkHost::restore_state::<DemoGuestSdkApp>(restore_ptr, restore_bytes.len() as i32),
+        GUEST_SDK_STATUS_OK
+    );
+    let bad_schema: GuestSwapEnvelope =
+        GuestSwapEnvelope::new(99, "0.74.0".to_string(), b"1:0".to_vec(), Vec::new());
+    let bad_schema_bytes: Vec<u8> = bad_schema.encode_bytes().expect("encode bad schema");
+    let bad_schema_ptr: i32 = GuestSdkHost::alloc(bad_schema_bytes.len() as i32, 4);
+    assert!(GuestSdkHost::native_write_bytes(
+        bad_schema_ptr,
+        &bad_schema_bytes
+    ));
+    assert_eq!(
+        GuestSdkHost::restore_state::<DemoGuestSdkApp>(
+            bad_schema_ptr,
+            bad_schema_bytes.len() as i32
+        ),
+        GUEST_SDK_STATUS_RESTORE_ERROR
+    );
+    GuestSdkHost::clear_text_measure_cache();
+    let style: TextStyle = TextStyle::default();
+    let m1: Size = GuestSdkHost::host_measure_text("Hello Guest ABI v2", &style, 0.0);
+    let m2: Size = GuestSdkHost::host_measure_text("Hello Guest ABI v2", &style, 0.0);
+    let m_wrap: Size = GuestSdkHost::host_measure_text("Hello Guest ABI v2", &style, 24.0);
+    assert_eq!(m1, m2);
+    assert!(m_wrap.get_height() > m1.get_height());
+    let (cached_len, hits, misses): (usize, u64, u64) = GuestSdkHost::text_measure_cache_stats();
+    assert_eq!(cached_len, 2);
+    assert_eq!(hits, 1);
+    assert_eq!(misses, 2);
+    let mut small_cache: GuestTextMeasureCache = GuestTextMeasureCache::new(1);
+    assert!(small_cache.is_empty());
+    small_cache.clear();
+    assert_eq!(small_cache.len(), 0);
+    assert!(GuestSdkHost::host_now_unix_ms() > 0);
+    assert!(GuestSdkHost::host_now_monotonic_ns() > 0);
+    let mut rand_buf: [u8; 16] = [0u8; 16];
+    assert!(GuestSdkHost::host_random_fill(&mut rand_buf));
+    assert!(GuestSdkHost::host_random_fill(&mut []));
+    GuestSdkHost::host_log(1, "sdk-log");
+    GuestSdkHost::host_set_cursor(2);
+    GuestSdkHost::host_set_ime_rect(Rect::new(1.0, 2.0, 3.0, 4.0));
+    assert!(GuestSdkHost::host_push_window_command(b"cmd"));
+    GuestSdkHost::host_request_frame_wakeup();
+    assert_eq!(GuestSdkHost::host_http_start(b"req"), 0);
+    GuestSdkHost::host_http_cancel(1);
+    assert_eq!(GuestSdkHost::host_storage_op(b"op"), 0);
+    assert_eq!(GuestSdkHost::host_fs_op(b"op"), 0);
+    assert_eq!(GuestSdkHost::host_exec_start(b"cmd"), 0);
+    GuestSdkHost::host_exec_cancel(1);
+    assert_eq!(GuestSdkHost::host_audio_op(b"aud"), 0);
+    assert_eq!(GuestSdkHost::host_clipboard_read(), 0);
+    assert!(GuestSdkHost::host_notify(b"notif"));
+    GuestSdkHost::host_haptic(1);
+    assert_eq!(
+        GuestSdkHost::host_register_image(1, 1, &[255, 0, 0, 255]),
+        0
+    );
+    GuestSdkHost::host_release_image(1);
+    GuestSdkHost::dealloc(bad_ptr, 4, 4);
+    GuestSdkHost::dealloc(init_ptr, init_json.len() as i32, 4);
+    GuestSdkHost::dealloc(ev_ptr, ev_bytes.len() as i32, 4);
+    GuestSdkHost::dealloc(slot_ptr, 8, 4);
+    GuestSdkHost::dealloc(restore_ptr, restore_bytes.len() as i32, 4);
+    GuestSdkHost::dealloc(bad_schema_ptr, bad_schema_bytes.len() as i32, 4);
+    GuestSdkHost::shutdown::<DemoGuestSdkApp>();
+    assert_eq!(
+        GuestSdkHost::snapshot_state::<DemoGuestSdkApp>(8, 12),
+        GUEST_SDK_STATUS_NOT_INITIALIZED
+    );
+    GuestSdkHost::native_reset();
+}
+
+#[test]
+fn renderer_render_display_list_executes_software_hardware_dpi_and_skip_paths() {
+    let mut dl: DisplayList = DisplayList::default();
+    dl.set_viewport(Size::new(160.0, 96.0));
+    dl.set_scale_factor(1.0);
+    dl.push(DrawCommand::Clear(Color::rgba(12, 18, 28, 255)));
+    dl.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(8.0, 8.0, 144.0, 80.0),
+        color: Color::rgba(48, 130, 246, 255),
+        radius: CornerRadius::all(10.0),
+        border: Border::default(),
+    });
+    dl.push(DrawCommand::TextRun {
+        rect: Rect::new(16.0, 20.0, 128.0, 24.0),
+        text: "Guest Frame".to_string(),
+        style: TextStyle::default(),
+    });
+    let mut sw_renderer: Renderer = Renderer::new(
+        PlatformKind::Headless,
+        PlatformCapabilities::default(),
+        160,
+        96,
+        RenderConfig::software(),
+    );
+    let params_1x: FrameRenderParams = FrameRenderParams::new(Size::new(160.0, 96.0))
+        .with_scale(1.0)
+        .with_clear(Color::rgba(12, 18, 28, 255))
+        .with_damage(DamageRegion::full());
+    let stats_1: FrameStats = sw_renderer
+        .render_display_list(&dl, &params_1x)
+        .expect("software render_display_list 1x");
+    assert_eq!(stats_1.get_draw_commands(), 3);
+    assert!(stats_1.get_pixels_shaded() > 0);
+    assert_eq!(stats_1.get_submit_outcome(), FrameSubmitOutcome::Submitted);
+    let params_empty: FrameRenderParams = FrameRenderParams::new(Size::new(160.0, 96.0))
+        .with_scale(1.0)
+        .with_clear(Color::rgba(12, 18, 28, 255))
+        .with_damage(DamageRegion::default());
+    let stats_skip: FrameStats = sw_renderer
+        .render_current_display_list(&params_empty)
+        .expect("empty damage skip");
+    assert_eq!(
+        stats_skip.get_submit_outcome(),
+        FrameSubmitOutcome::SkippedNoDamage
+    );
+    let params_2x: FrameRenderParams = FrameRenderParams::new(Size::new(160.0, 96.0))
+        .with_scale(2.0)
+        .with_clear(Color::rgba(12, 18, 28, 255))
+        .with_damage(DamageRegion::full());
+    let stats_2x: FrameStats = sw_renderer
+        .render_display_list(&dl, &params_2x)
+        .expect("software render_display_list 2x");
+    assert_eq!(sw_renderer.get_surface_width(), 320);
+    assert_eq!(sw_renderer.get_surface_height(), 192);
+    assert!(stats_2x.get_pixels_shaded() > 0);
+    let mut hw_renderer: Renderer = Renderer::new(
+        PlatformKind::Headless,
+        PlatformCapabilities::default(),
+        160,
+        96,
+        RenderConfig::hardware(),
+    );
+    let hw_stats: FrameStats = hw_renderer
+        .render_display_list(&dl, &params_1x)
+        .expect("hardware render_display_list");
+    assert_eq!(hw_stats.get_draw_commands(), 3);
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn app_guest_hot_swap_lifecycle_native_handoff_swap_clipboard_and_trap_rollback() {
+    ReactiveRuntime::reset();
+    let mut bridge: AppGuestHostBridge = AppGuestHostBridge::default();
+    assert!(bridge.now_unix_ms() > 0);
+    let _mono: u64 = bridge.now_monotonic_ns();
+    let mut bytes: [u8; 8] = [0u8; 8];
+    assert_eq!(bridge.random_fill(&mut bytes), 0);
+    let measured: Size = bridge.measure_text("Guest Layout", &TextStyle::default(), 0.0);
+    let wrapped: Size = bridge.measure_text("Guest Layout Wrapped", &TextStyle::default(), 20.0);
+    assert!(measured.get_width() > 0.0);
+    assert!(wrapped.get_height() >= measured.get_height());
+    let clip_rc: u32 = bridge.clipboard_write("guest-clip");
+    assert!(clip_rc == 0 || clip_rc == 1);
+    assert_eq!(bridge.open_external_url("https://example.com"), 0);
+    assert_eq!(bridge.register_image(0, 1, Vec::new()), 0);
+    let img_id: u64 = bridge.register_image(2, 2, vec![255u8; 16]);
+    assert!(img_id > 0);
+    assert!(bridge.resolve_image(img_id).is_some());
+    bridge.release_image(img_id);
+    assert!(bridge.resolve_image(img_id).is_none());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut WindowConfig = cfg
+        .get_mut_window()
+        .set_size(240, 160)
+        .set_render(RenderConfig::software());
+    let mut app: App = App::headless(cfg).expect("headless app");
+    let _: NodeId = app.mount(|| {
+        let mut ctx: Context = Context::current();
+        ctx.view(Style::default().background(Color::rgba(200, 50, 50, 255)))
+    });
+    let native_stats: FrameStats = app.step_frame().expect("native frame");
+    assert!(native_stats.get_pixels_shaded() > 0);
+    assert!(!app.is_guest_hot_swap_active());
+    let restored_native: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+    let restored_flag: Rc<Cell<bool>> = Rc::clone(&restored_native);
+    app.set_native_state_hooks(
+        Rc::new(|| {
+            GuestSwapEnvelope::new(
+                1,
+                "0.74.0".to_string(),
+                b"route=/settings".to_vec(),
+                Vec::new(),
+            )
+        }),
+        Rc::new(move |env: GuestSwapEnvelope| {
+            if env.get_state_bytes() == b"route=/settings" {
+                restored_flag.set(true);
+            }
+            Ok(())
+        }),
+    );
+    let mgr_rc: Rc<RefCell<GuestHotSwapManager>> = Rc::new(RefCell::new(GuestHotSwapManager::new(
+        GuestRuntimeConfig::default(),
+    )));
+    app.enable_guest_hot_swap(Rc::clone(&mgr_rc));
+    assert!(app.guest_hot_swap_manager().is_some());
+    let wasm_v1: Vec<u8> =
+        build_eb_guest_v2_wasm("0.74.1", Color::rgba(10, 90, 200, 255), false, false);
+    mgr_rc
+        .borrow_mut()
+        .stage_wasm_bytes_async(wasm_v1, "0.74.1".to_string(), None, None)
+        .expect("stage v1");
+    for _ in 0..200 {
+        if mgr_rc.borrow_mut().poll_staged().unwrap_or(false) {
+            break;
+        }
+        sleep(Duration::from_millis(1));
+    }
+    let swap1_stats: FrameStats = app.step_frame().expect("swap to v1");
+    assert!(app.is_guest_hot_swap_active());
+    assert_eq!(swap1_stats.get_draw_commands(), 2);
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::Focused(wid, true));
+    app.dispatch_system_event(SystemEvent::ThemeChanged(ThemeMode::Dark));
+    let v1_frame2: FrameStats = app.step_frame().expect("v1 second frame");
+    assert_eq!(v1_frame2.get_draw_commands(), 2);
+    let wasm_unchanged: Vec<u8> =
+        build_eb_guest_v2_wasm("0.74.2", Color::rgba(20, 140, 80, 255), false, true);
+    mgr_rc
+        .borrow_mut()
+        .stage_wasm_bytes_async(wasm_unchanged, "0.74.2".to_string(), None, None)
+        .expect("stage v2 unchanged");
+    for _ in 0..200 {
+        if mgr_rc.borrow_mut().poll_staged().unwrap_or(false) {
+            break;
+        }
+        sleep(Duration::from_millis(1));
+    }
+    let _: FrameStats = app.step_frame().expect("swap to v2 unchanged");
+    let skip_stats: FrameStats = app.step_frame().expect("v2 idle skip");
+    assert_eq!(
+        skip_stats.get_submit_outcome(),
+        FrameSubmitOutcome::SkippedNoDamage
+    );
+    let wasm_trap: Vec<u8> =
+        build_eb_guest_v2_wasm("0.74.3", Color::rgba(255, 0, 0, 255), true, false);
+    let trap_mgr: Rc<RefCell<GuestHotSwapManager>> = Rc::new(RefCell::new(
+        GuestHotSwapManager::new(GuestRuntimeConfig::default()),
+    ));
+    let trap_init: GuestHostInit = app.build_guest_host_init("0.74.3");
+    trap_mgr
+        .borrow_mut()
+        .load_initial(
+            wasm_trap,
+            "0.74.3".to_string(),
+            None,
+            None,
+            &trap_init,
+            Box::new(AppGuestHostBridge::new()),
+        )
+        .expect("load trap guest");
+    app.enable_guest_hot_swap(Rc::clone(&trap_mgr));
+    let fallback_stats: FrameStats = app.step_frame().expect("trap fallback to native");
+    assert!(!app.is_guest_hot_swap_active());
+    assert!(restored_native.get());
+    assert!(fallback_stats.get_pixels_shaded() > 0);
+    ReactiveRuntime::reset();
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn release_update_controller_abi_v2_guest_asset_selection_staging_restore_rollback_and_clear() {
+    let guest_json: String = json!({
+        "tag_name": "v0.75.0",
+        "name": "v0.75.0",
+        "body": "Full-app guest release",
+        "html_url": "https://github.com/euv-dev/euv/releases/tag/v0.75.0",
+        "published_at": "2026-12-20T00:00:00Z",
+        "prerelease": false,
+        "assets": [
+            {"name": "euv-0.75.0-guest.wasm", "browser_download_url": "https://example.invalid/guest.wasm", "size": 512, "content_type": "application/wasm"},
+            {"name": "euv-0.75.0-dynamic.wasm", "browser_download_url": "https://example.invalid/dynamic.wasm", "size": 64, "content_type": "application/wasm"},
+            {"name": "SHA256SUMS.txt", "browser_download_url": "https://example.invalid/SHA256SUMS.txt", "size": 64, "content_type": "text/plain"}
+        ]
+    })
+    .to_string();
+    let guest_info: ReleaseInfo = ReleaseInfo::from_github_json(&guest_json).expect("guest json");
+    let sel: ReleaseAssetSelection = guest_info.select_assets(&ReleaseTarget::current());
+    assert_eq!(
+        sel.wasm().map(|a: &ReleaseAsset| a.get_name().as_str()),
+        Some("euv-0.75.0-guest.wasm")
+    );
+    let wasm_v1: Vec<u8> =
+        build_eb_guest_v2_wasm("0.75.0", Color::rgba(10, 40, 80, 255), false, false);
+    let wasm_v2: Vec<u8> =
+        build_eb_guest_v2_wasm("0.75.1", Color::rgba(20, 80, 40, 255), false, false);
+    let legacy_wasm: Vec<u8> = WasmSandboxConfig::build_partial_widget_wasm("Legacy", 1, 0x112233);
+    assert!(wasm_exports_symbol(&wasm_v1, GUEST_EXPORT_ABI_VERSION));
+    assert!(!wasm_exports_symbol(&legacy_wasm, GUEST_EXPORT_ABI_VERSION));
+    assert!(!wasm_exports_symbol(b"not-wasm", GUEST_EXPORT_ABI_VERSION));
+    let mut raw_gz: Vec<u8> = vec![
+        0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0x01,
+    ];
+    let len_u16: u16 = wasm_v1.len() as u16;
+    raw_gz.extend_from_slice(&len_u16.to_le_bytes());
+    raw_gz.extend_from_slice(&(!len_u16).to_le_bytes());
+    raw_gz.extend_from_slice(&wasm_v1);
+    let mut crc: u32 = 0xffff_ffffu32;
+    for &byte in wasm_v1.iter() {
+        crc ^= byte as u32;
+        for _ in 0..8 {
+            let mask: u32 = (crc & 1).wrapping_neg();
+            crc = (crc >> 1) ^ (0xedb8_8320u32 & mask);
+        }
+    }
+    raw_gz.extend_from_slice(&(!crc).to_le_bytes());
+    raw_gz.extend_from_slice(&(wasm_v1.len() as u32).to_le_bytes());
+    let extracted_gz: Vec<u8> = extract_wasm_from_payload(&raw_gz).expect("extract raw wasm.gz");
+    assert_eq!(extracted_gz, wasm_v1);
+    let stamp: u128 = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d: Duration| d.as_nanos())
+        .unwrap_or(1);
+    let tmp_dir: PathBuf = env::temp_dir().join(format!("euv-guest-updater-test-{stamp}"));
+    let _: io::Result<()> = fs::create_dir_all(&tmp_dir);
+    let mut ctrl: ReleaseUpdateController =
+        ReleaseUpdateController::new("euv-dev/euv".to_string(), "0.74.0".to_string());
+    ctrl.set_download_dir(tmp_dir.clone());
+    assert_eq!(ctrl.snapshot().effective_version(), "0.74.0");
+    let mgr_rc: Rc<RefCell<GuestHotSwapManager>> = Rc::new(RefCell::new(GuestHotSwapManager::new(
+        GuestRuntimeConfig::default(),
+    )));
+    ctrl.bind_guest_hot_swap(Rc::clone(&mgr_rc));
+    let store: GuestPersistenceStore = GuestPersistenceStore::new(tmp_dir.clone());
+    let sha_v1: String = DynamicCrypto::sha256_hex(&wasm_v1);
+    let _: GuestPersistenceMetadata = store
+        .record_active("0.75.0", &sha_v1, "", &wasm_v1)
+        .expect("record persisted v1");
+    let restored: ReleaseUpdateSnapshot = ctrl
+        .restore_persisted_app_wasm()
+        .expect("restore persisted v1");
+    assert!(restored.get_full_app_wasm_active());
+    assert_eq!(restored.effective_version(), "0.75.0");
+    for _ in 0..200 {
+        if mgr_rc.borrow_mut().poll_staged().unwrap_or(false) {
+            break;
+        }
+        sleep(Duration::from_millis(1));
+    }
+    let init_v1: GuestHostInit = GuestHostInit::default();
+    let _: DisplayList = mgr_rc
+        .borrow_mut()
+        .commit_staged_swap(
+            &init_v1,
+            Box::new(AppGuestHostBridge::new()),
+            Size::new(240.0, 160.0),
+            1.0,
+        )
+        .expect("commit v1");
+    mgr_rc
+        .borrow_mut()
+        .stage_wasm_bytes_async(wasm_v2, "0.75.1".to_string(), None, None)
+        .expect("stage v2");
+    for _ in 0..200 {
+        if mgr_rc.borrow_mut().poll_staged().unwrap_or(false) {
+            break;
+        }
+        sleep(Duration::from_millis(1));
+    }
+    let _: DisplayList = mgr_rc
+        .borrow_mut()
+        .commit_staged_swap(
+            &init_v1,
+            Box::new(AppGuestHostBridge::new()),
+            Size::new(240.0, 160.0),
+            1.0,
+        )
+        .expect("commit v2");
+    let rolled: ReleaseUpdateSnapshot = ctrl.rollback_app_wasm().expect("rollback to warm lkg");
+    assert!(rolled.get_full_app_wasm_active());
+    assert_eq!(rolled.effective_version(), "0.75.0");
+    let to_builtin: ReleaseUpdateSnapshot = ctrl
+        .rollback_app_wasm()
+        .expect("rollback to builtin when lkg empty");
+    assert!(!to_builtin.get_full_app_wasm_active());
+    assert_eq!(to_builtin.effective_version(), "0.74.0");
+    assert!(ctrl.rollback_app_wasm().is_none());
+    let mut newer_ctrl: ReleaseUpdateController =
+        ReleaseUpdateController::new("euv-dev/euv".to_string(), "0.76.0".to_string());
+    newer_ctrl.set_download_dir(tmp_dir.clone());
+    newer_ctrl.bind_guest_hot_swap(Rc::new(RefCell::new(GuestHotSwapManager::new(
+        GuestRuntimeConfig::default(),
+    ))));
+    assert!(newer_ctrl.restore_persisted_app_wasm().is_none());
+    ctrl.clear_app_wasm();
+    assert!(!ctrl.snapshot().get_full_app_wasm_active());
+    let _: io::Result<()> = fs::remove_dir_all(&tmp_dir);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn build_eb_guest_v2_wasm_custom(version: &str, clear_color: Color, flags: u8) -> Vec<u8> {
+    let init_fail: bool = (flags & 0x01) != 0;
+    let trap_on_event: bool = (flags & 0x02) != 0;
+    let trap_on_tick: bool = (flags & 0x04) != 0;
+    let trap_on_render: bool = (flags & 0x08) != 0;
+    let unchanged_render: bool = (flags & 0x10) != 0;
+    let restore_fail: bool = (flags & 0x20) != 0;
+    let tick_needs_render: bool = (flags & 0x40) != 0;
+    let mut dl: DisplayList = DisplayList::default();
+    dl.set_viewport(Size::new(240.0, 160.0));
+    dl.set_scale_factor(1.0);
+    dl.push(DrawCommand::Clear(clear_color));
+    dl.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(10.0, 10.0, 220.0, 140.0),
+        color: Color::rgba(40, 140, 240, 255),
+        radius: CornerRadius::all(8.0),
+        border: Border::default(),
+    });
+    let mut dl_bytes: Vec<u8> = Vec::new();
+    let _: Result<(), GuestAbiError> = DisplayListWireCodec::encode(&dl, &mut dl_bytes);
+    let snap: GuestSwapEnvelope = GuestSwapEnvelope::new(
+        1,
+        version.to_string(),
+        version.as_bytes().to_vec(),
+        Vec::new(),
+    );
+    let snap_bytes: Vec<u8> = snap.encode_bytes().expect("encode snap");
+    let mut module: Vec<u8> = vec![0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
+    let mut type_sec: Vec<u8> = Vec::new();
+    eb_push_uleb32(&mut type_sec, 6);
+    type_sec.extend_from_slice(&[0x60, 0, 1, 0x7f]);
+    type_sec.extend_from_slice(&[0x60, 2, 0x7f, 0x7f, 1, 0x7f]);
+    type_sec.extend_from_slice(&[0x60, 3, 0x7f, 0x7f, 0x7f, 0]);
+    type_sec.extend_from_slice(&[0x60, 2, 0x7e, 0x7e, 1, 0x7e]);
+    type_sec.extend_from_slice(&[0x60, 5, 0x7d, 0x7d, 0x7d, 0x7f, 0x7f, 1, 0x7f]);
+    type_sec.extend_from_slice(&[0x60, 0, 0]);
+    eb_push_wasm_section(&mut module, 1, &type_sec);
+    let func_types: [u8; 10] = [0, 1, 2, 1, 1, 3, 4, 1, 1, 5];
+    let mut fn_sec: Vec<u8> = Vec::with_capacity(11);
+    eb_push_uleb32(&mut fn_sec, func_types.len() as u32);
+    fn_sec.extend_from_slice(&func_types);
+    eb_push_wasm_section(&mut module, 3, &fn_sec);
+    eb_push_wasm_section(&mut module, 5, &[0x01, 0x00, 0x02]);
+    let mut glob_sec: Vec<u8> = Vec::new();
+    eb_push_uleb32(&mut glob_sec, 1);
+    glob_sec.extend_from_slice(&[0x7f, 0x01, 0x41]);
+    eb_push_sleb32(&mut glob_sec, 16_384);
+    glob_sec.push(0x0b);
+    eb_push_wasm_section(&mut module, 6, &glob_sec);
+    let exports: [(&str, u8, u32); 11] = [
+        (GUEST_EXPORT_MEMORY, 0x02, 0),
+        (GUEST_EXPORT_ABI_VERSION, 0x00, 0),
+        (GUEST_EXPORT_ALLOC, 0x00, 1),
+        (GUEST_EXPORT_DEALLOC, 0x00, 2),
+        (GUEST_EXPORT_INIT, 0x00, 3),
+        (GUEST_EXPORT_HANDLE_EVENT, 0x00, 4),
+        (GUEST_EXPORT_TICK, 0x00, 5),
+        (GUEST_EXPORT_RENDER, 0x00, 6),
+        (GUEST_EXPORT_SNAPSHOT_STATE, 0x00, 7),
+        (GUEST_EXPORT_RESTORE_STATE, 0x00, 8),
+        (GUEST_EXPORT_SHUTDOWN, 0x00, 9),
+    ];
+    let mut exp_sec: Vec<u8> = Vec::new();
+    eb_push_uleb32(&mut exp_sec, exports.len() as u32);
+    for (name, kind, idx) in exports {
+        eb_push_uleb32(&mut exp_sec, name.len() as u32);
+        exp_sec.extend_from_slice(name.as_bytes());
+        exp_sec.push(kind);
+        eb_push_uleb32(&mut exp_sec, idx);
+    }
+    eb_push_wasm_section(&mut module, 7, &exp_sec);
+    let mut bodies: Vec<Vec<u8>> = Vec::with_capacity(10);
+    bodies.push(vec![0x00, 0x41, GUEST_APP_ABI_VERSION as u8, 0x0b]);
+    bodies.push(vec![
+        0x01, 0x01, 0x7f, 0x23, 0x00, 0x21, 0x02, 0x23, 0x00, 0x20, 0x00, 0x41, 0x0f, 0x6a, 0x41,
+        0x78, 0x71, 0x6a, 0x24, 0x00, 0x20, 0x02, 0x0b,
+    ]);
+    bodies.push(vec![0x00, 0x0b]);
+    if init_fail {
+        bodies.push(vec![0x00, 0x41, 0x01, 0x0b]);
+    } else {
+        bodies.push(vec![0x00, 0x41, 0x00, 0x0b]);
+    }
+    if trap_on_event {
+        bodies.push(vec![0x00, 0x00, 0x0b]);
+    } else {
+        bodies.push(vec![0x00, 0x41, 0x00, 0x0b]);
+    }
+    if trap_on_tick {
+        bodies.push(vec![0x00, 0x00, 0x0b]);
+    } else {
+        let tick_flags: u32 = if tick_needs_render {
+            GUEST_TICK_FLAG_NEEDS_RENDER
+        } else {
+            0
+        };
+        let mut tick_body: Vec<u8> = vec![0x00, 0x42];
+        eb_push_sleb64(
+            &mut tick_body,
+            GuestTickOutcome::new(16, tick_flags).pack_u64() as i64,
+        );
+        tick_body.push(0x0b);
+        bodies.push(tick_body);
+    }
+    if trap_on_render {
+        bodies.push(vec![0x00, 0x00, 0x0b]);
+    } else if unchanged_render {
+        bodies.push(vec![0x00, 0x41, GUEST_RENDER_STATUS_UNCHANGED as u8, 0x0b]);
+    } else {
+        let mut render_body: Vec<u8> = vec![0x00, 0x20, 0x03, 0x41];
+        eb_push_sleb32(&mut render_body, 4_096);
+        render_body.extend_from_slice(&[0x36, 0x02, 0x00, 0x20, 0x04, 0x41]);
+        eb_push_sleb32(&mut render_body, dl_bytes.len() as i32);
+        render_body.extend_from_slice(&[0x36, 0x02, 0x00, 0x41, 0x00, 0x0b]);
+        bodies.push(render_body);
+    }
+    let mut snap_body: Vec<u8> = vec![0x00, 0x20, 0x00, 0x41];
+    eb_push_sleb32(&mut snap_body, 1_024);
+    snap_body.extend_from_slice(&[0x36, 0x02, 0x00, 0x20, 0x01, 0x41]);
+    eb_push_sleb32(&mut snap_body, snap_bytes.len() as i32);
+    snap_body.extend_from_slice(&[0x36, 0x02, 0x00, 0x41, 0x00, 0x0b]);
+    bodies.push(snap_body);
+    if restore_fail {
+        bodies.push(vec![0x00, 0x41, 0x01, 0x0b]);
+    } else {
+        bodies.push(vec![0x00, 0x41, 0x00, 0x0b]);
+    }
+    bodies.push(vec![0x00, 0x0b]);
+    let mut code_sec: Vec<u8> = Vec::new();
+    eb_push_uleb32(&mut code_sec, bodies.len() as u32);
+    for body in bodies {
+        eb_push_uleb32(&mut code_sec, body.len() as u32);
+        code_sec.extend_from_slice(&body);
+    }
+    eb_push_wasm_section(&mut module, 10, &code_sec);
+    let mut data_sec: Vec<u8> = Vec::new();
+    eb_push_uleb32(&mut data_sec, 2);
+    data_sec.extend_from_slice(&[0x00, 0x41]);
+    eb_push_sleb32(&mut data_sec, 1_024);
+    data_sec.push(0x0b);
+    eb_push_uleb32(&mut data_sec, snap_bytes.len() as u32);
+    data_sec.extend_from_slice(&snap_bytes);
+    data_sec.extend_from_slice(&[0x00, 0x41]);
+    eb_push_sleb32(&mut data_sec, 4_096);
+    data_sec.push(0x0b);
+    eb_push_uleb32(&mut data_sec, dl_bytes.len() as u32);
+    data_sec.extend_from_slice(&dl_bytes);
+    eb_push_wasm_section(&mut module, 11, &data_sec);
+    module
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn wait_eb_guest_staged(mgr_rc: &Rc<RefCell<GuestHotSwapManager>>) -> bool {
+    for _ in 0..300 {
+        if mgr_rc.borrow_mut().poll_staged().unwrap_or(false) {
+            return true;
+        }
+        sleep(Duration::from_millis(1));
+    }
+    mgr_rc.borrow().has_staged_ready()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn run_eb_mock_gpu_guest_frame(
+    gpu_mode_val: u8,
+    fb_fail_val: bool,
+    render_cfg: RenderConfig,
+) -> Result<FrameStats, PlatformError> {
+    let mock_plat: EbMockGpuPlatform = EbMockGpuPlatform {
+        inner: HeadlessPlatform::emulating(PlatformKind::MacOs, 1.0, SafeAreaInsets::default()),
+        gpu_mode: Rc::new(Cell::new(gpu_mode_val)),
+        fb_fail: Rc::new(Cell::new(fb_fail_val)),
+    };
+    let mut gpu_cfg: AppConfig = AppConfig::default();
+    let _: &mut WindowConfig = gpu_cfg
+        .get_mut_window()
+        .set_size(240, 160)
+        .set_render(render_cfg);
+    let mut gpu_app: App = App::with_platform(gpu_cfg, Box::new(mock_plat)).expect("mock gpu app");
+    let gpu_mgr: Rc<RefCell<GuestHotSwapManager>> = Rc::new(RefCell::new(
+        GuestHotSwapManager::new(GuestRuntimeConfig::default()),
+    ));
+    let wasm_gpu: Vec<u8> =
+        build_eb_guest_v2_wasm_custom("0.74.6", Color::rgba(15, 35, 55, 255), 0x40);
+    let gpu_init: GuestHostInit = gpu_app.build_guest_host_init("0.74.6");
+    gpu_mgr
+        .borrow_mut()
+        .load_initial(
+            wasm_gpu,
+            "0.74.6".to_string(),
+            None,
+            None,
+            &gpu_init,
+            Box::new(AppGuestHostBridge::new()),
+        )
+        .expect("load gpu guest");
+    gpu_app.enable_guest_hot_swap(Rc::clone(&gpu_mgr));
+    gpu_app.step_frame()
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn app_guest_runner_platform_inits_event_traps_render_paths_and_gpu_present_recovery() {
+    ReactiveRuntime::reset();
+    let platform_cases: [(PlatformKind, &str); 11] = [
+        (PlatformKind::MacOs, GUEST_PLAT_MACOS),
+        (PlatformKind::Windows, GUEST_PLAT_WINDOWS),
+        (PlatformKind::Linux, GUEST_PLAT_LINUX),
+        (PlatformKind::Android, GUEST_PLAT_ANDROID),
+        (PlatformKind::Ios, GUEST_PLAT_IOS),
+        (PlatformKind::IpadOs, GUEST_PLAT_IPADOS),
+        (PlatformKind::Web, GUEST_PLAT_WEB),
+        (PlatformKind::HarmonyOs, GUEST_PLAT_HARMONYOS),
+        (PlatformKind::Wearable, GUEST_PLAT_WEARABLE),
+        (PlatformKind::Headless, GUEST_PLAT_HEADLESS),
+        (PlatformKind::Terminal, GUEST_PLAT_OTHER),
+    ];
+    for (kind, expected_name) in platform_cases {
+        let mut cfg: AppConfig = AppConfig::default();
+        let _: &mut WindowConfig = cfg
+            .get_mut_window()
+            .set_size(240, 160)
+            .set_render(RenderConfig::software());
+        let backend: HeadlessPlatform =
+            HeadlessPlatform::emulating(kind, 2.0, SafeAreaInsets::default());
+        let app: App = App::with_platform(cfg, Box::new(backend)).expect("emulated app");
+        let init_desc: GuestHostInit = app.build_guest_host_init("0.74.0");
+        assert_eq!(init_desc.get_platform_name(), expected_name);
+    }
+    let mut bridge: AppGuestHostBridge = AppGuestHostBridge::new();
+    assert_eq!(bridge.open_external_url(""), 1);
+    assert_eq!(bridge.open_external_url("javascript:alert(1)"), 1);
+    assert_eq!(bridge.register_image(2, 0, Vec::new()), 0);
+    assert_eq!(bridge.register_image(2, 2, vec![0u8; 4]), 0);
+    let nan_size: Size = bridge.measure_text("", &TextStyle::default(), f32::NAN);
+    assert_eq!(nan_size.get_width(), 0.0);
+    let wide_size: Size = bridge.measure_text("hi", &TextStyle::default(), 400.0);
+    assert!(wide_size.get_width() > 0.0);
+    let stamp: u128 = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d: Duration| d.as_nanos())
+        .unwrap_or(1);
+    let tmp_dir: PathBuf = env::temp_dir().join(format!("euv-guest-runner-cov-{stamp}"));
+    let _: io::Result<()> = fs::create_dir_all(&tmp_dir);
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut WindowConfig = cfg
+        .get_mut_window()
+        .set_size(240, 160)
+        .set_render(RenderConfig::software());
+    let mut app: App = App::headless(cfg).expect("headless app");
+    let wid: WindowId = app.get_window_state().get_id();
+    let _: NodeId = app.mount(|| {
+        let mut ctx: Context = Context::current();
+        ctx.view(Style::default().background(Color::rgba(20, 40, 60, 255)))
+    });
+    let _: FrameStats = app.step_frame().expect("native warmup");
+    app.dispatch_window_event(WindowEvent::Focused(wid, true));
+    let _: FrameStats = app.step_frame().expect("settle focus");
+    let restore_hits: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+    let restore_flag: Rc<Cell<u32>> = Rc::clone(&restore_hits);
+    app.set_native_state_hooks(
+        Rc::new(|| {
+            GuestSwapEnvelope::new(1, "0.74.0".to_string(), b"native-snap".to_vec(), Vec::new())
+        }),
+        Rc::new(move |_env: GuestSwapEnvelope| {
+            restore_flag.set(restore_flag.get().saturating_add(1));
+            Ok(())
+        }),
+    );
+    let store: GuestPersistenceStore = GuestPersistenceStore::new(tmp_dir.clone());
+    let mgr_rc: Rc<RefCell<GuestHotSwapManager>> = Rc::new(RefCell::new(
+        GuestHotSwapManager::new(GuestRuntimeConfig::default()).with_persistence(store),
+    ));
+    app.enable_guest_hot_swap(Rc::clone(&mgr_rc));
+    let _: bool = app.has_pending_work();
+    let wasm_clean: Vec<u8> =
+        build_eb_guest_v2_wasm_custom("0.74.1", Color::rgba(10, 20, 30, 255), 0x00);
+    mgr_rc
+        .borrow_mut()
+        .stage_wasm_bytes_async(wasm_clean, "0.74.1".to_string(), None, None)
+        .expect("stage clean guest");
+    assert!(wait_eb_guest_staged(&mgr_rc));
+    assert!(app.has_pending_work());
+    app.dispatch_window_event(WindowEvent::Focused(wid, false));
+    assert!(mgr_rc.borrow().buffered_event_count() >= 1);
+    let _: FrameStats = app.step_frame().expect("swap clean guest");
+    assert!(app.is_guest_hot_swap_active());
+    let _: bool = app.has_pending_work();
+    {
+        let _borrowed: RefMut<'_, GuestHotSwapManager> = mgr_rc.borrow_mut();
+        let _: bool = app.has_pending_work();
+    }
+    let wasm_ev_trap: Vec<u8> =
+        build_eb_guest_v2_wasm_custom("0.74.1-trap", Color::rgba(10, 20, 30, 255), 0x02);
+    let ev_trap_mgr: Rc<RefCell<GuestHotSwapManager>> = Rc::new(RefCell::new(
+        GuestHotSwapManager::new(GuestRuntimeConfig::default())
+            .with_persistence(GuestPersistenceStore::new(tmp_dir.clone())),
+    ));
+    let ev_trap_init: GuestHostInit = app.build_guest_host_init("0.74.1-trap");
+    ev_trap_mgr
+        .borrow_mut()
+        .load_initial(
+            wasm_ev_trap,
+            "0.74.1-trap".to_string(),
+            None,
+            None,
+            &ev_trap_init,
+            Box::new(AppGuestHostBridge::new()),
+        )
+        .expect("load ev trap guest");
+    app.enable_guest_hot_swap(Rc::clone(&ev_trap_mgr));
+    assert!(app.is_guest_hot_swap_active());
+    app.dispatch_window_event(WindowEvent::Focused(wid, true));
+    assert!(!app.is_guest_hot_swap_active());
+    assert!(restore_hits.get() >= 1);
+    app.enable_guest_hot_swap(Rc::clone(&mgr_rc));
+    mgr_rc.borrow_mut().active = None;
+    let wasm_restore_fail: Vec<u8> =
+        build_eb_guest_v2_wasm_custom("0.74.2", Color::rgba(30, 50, 70, 255), 0x60);
+    mgr_rc
+        .borrow_mut()
+        .stage_wasm_bytes_async(wasm_restore_fail, "0.74.2".to_string(), None, None)
+        .expect("stage restore fail");
+    assert!(wait_eb_guest_staged(&mgr_rc));
+    let _: FrameStats = app.step_frame().expect("restore fail fallback");
+    assert!(!app.is_guest_hot_swap_active());
+    assert!(restore_hits.get() >= 2);
+    let wasm_init_fail: Vec<u8> =
+        build_eb_guest_v2_wasm_custom("0.74.3", Color::rgba(40, 60, 80, 255), 0x41);
+    mgr_rc
+        .borrow_mut()
+        .stage_wasm_bytes_async(wasm_init_fail, "0.74.3".to_string(), None, None)
+        .expect("stage init fail");
+    assert!(wait_eb_guest_staged(&mgr_rc));
+    let _: FrameStats = app.step_frame().expect("init fail stays native");
+    assert!(!app.is_guest_hot_swap_active());
+    let wasm_render_unchanged: Vec<u8> =
+        build_eb_guest_v2_wasm_custom("0.74.4", Color::rgba(50, 70, 90, 255), 0x50);
+    mgr_rc
+        .borrow_mut()
+        .stage_wasm_bytes_async(wasm_render_unchanged, "0.74.4".to_string(), None, None)
+        .expect("stage render unchanged");
+    assert!(wait_eb_guest_staged(&mgr_rc));
+    let _: FrameStats = app.step_frame().expect("swap render unchanged");
+    let skip_render: FrameStats = app.step_frame().expect("render returns unchanged");
+    assert_eq!(
+        skip_render.get_submit_outcome(),
+        FrameSubmitOutcome::SkippedNoDamage
+    );
+    let wasm_render_trap: Vec<u8> =
+        build_eb_guest_v2_wasm_custom("0.74.5", Color::rgba(60, 80, 100, 255), 0x48);
+    let rtrap_mgr: Rc<RefCell<GuestHotSwapManager>> = Rc::new(RefCell::new(
+        GuestHotSwapManager::new(GuestRuntimeConfig::default()),
+    ));
+    let rtrap_init: GuestHostInit = app.build_guest_host_init("0.74.5");
+    rtrap_mgr
+        .borrow_mut()
+        .load_initial(
+            wasm_render_trap,
+            "0.74.5".to_string(),
+            None,
+            None,
+            &rtrap_init,
+            Box::new(AppGuestHostBridge::new()),
+        )
+        .expect("load render trap");
+    app.enable_guest_hot_swap(Rc::clone(&rtrap_mgr));
+    let _: FrameStats = app.step_frame().expect("render trap fallback");
+    assert!(!app.is_guest_hot_swap_active());
+    let direct_ok: FrameStats =
+        run_eb_mock_gpu_guest_frame(0, false, RenderConfig::hardware_direct())
+            .expect("direct gpu ok");
+    assert_eq!(
+        direct_ok.get_submit_outcome(),
+        FrameSubmitOutcome::Submitted
+    );
+    let fallback_not_presented: FrameStats =
+        run_eb_mock_gpu_guest_frame(1, false, RenderConfig::hardware_direct())
+            .expect("gpu not presented recovers software");
+    assert_eq!(
+        fallback_not_presented.get_submit_outcome(),
+        FrameSubmitOutcome::Submitted
+    );
+    let fallback_surface_err: FrameStats =
+        run_eb_mock_gpu_guest_frame(2, false, RenderConfig::hardware_direct())
+            .expect("gpu surface err recovers software");
+    assert_eq!(
+        fallback_surface_err.get_submit_outcome(),
+        FrameSubmitOutcome::Submitted
+    );
+    let gpu_other_err: Result<FrameStats, PlatformError> =
+        run_eb_mock_gpu_guest_frame(3, false, RenderConfig::hardware_direct());
+    assert!(matches!(gpu_other_err, Err(PlatformError::Unsupported(_))));
+    let gpu_fb_fail_err: Result<FrameStats, PlatformError> =
+        run_eb_mock_gpu_guest_frame(1, true, RenderConfig::hardware_direct());
+    assert!(matches!(
+        gpu_fb_fail_err,
+        Err(PlatformError::SurfaceError(_))
+    ));
+    let sw_fb_fail_err: Result<FrameStats, PlatformError> =
+        run_eb_mock_gpu_guest_frame(0, true, RenderConfig::software());
+    assert!(matches!(
+        sw_fb_fail_err,
+        Err(PlatformError::SurfaceError(_))
+    ));
+    let _: io::Result<()> = fs::remove_dir_all(&tmp_dir);
+    ReactiveRuntime::reset();
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn release_updater_full_app_wasm_ready_lkg_restore_rollback_clear_and_export_parser_edges() {
+    assert!(!wasm_exports_symbol(
+        &[0x00, 0x61, 0x73, 0x6d, 0x02, 0x00, 0x00, 0x00],
+        GUEST_EXPORT_ABI_VERSION
+    ));
+    assert!(!wasm_exports_symbol(
+        &[0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 7, 0x80],
+        GUEST_EXPORT_ABI_VERSION
+    ));
+    assert!(!wasm_exports_symbol(
+        &[0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 7, 50, 0x00],
+        GUEST_EXPORT_ABI_VERSION
+    ));
+    assert!(!wasm_exports_symbol(
+        &[0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 7, 1, 0x80],
+        GUEST_EXPORT_ABI_VERSION
+    ));
+    assert!(!wasm_exports_symbol(
+        &[
+            0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 7, 2, 1, 0x80
+        ],
+        GUEST_EXPORT_ABI_VERSION
+    ));
+    assert!(!wasm_exports_symbol(
+        &[
+            0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 7, 3, 1, 10, b'a'
+        ],
+        GUEST_EXPORT_ABI_VERSION
+    ));
+    assert!(!wasm_exports_symbol(
+        &[
+            0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 7, 3, 1, 1, b'a'
+        ],
+        GUEST_EXPORT_ABI_VERSION
+    ));
+    assert!(!wasm_exports_symbol(
+        &[
+            0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 7, 5, 1, 1, b'a', 0x00, 0x80
+        ],
+        GUEST_EXPORT_ABI_VERSION
+    ));
+    assert!(!wasm_exports_symbol(
+        &[0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0, 1, 0x00],
+        GUEST_EXPORT_ABI_VERSION
+    ));
+    let mut mixed_exp_wasm: Vec<u8> = vec![0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
+    let mut exp_payload: Vec<u8> = Vec::new();
+    eb_push_uleb32(&mut exp_payload, 2);
+    eb_push_uleb32(&mut exp_payload, 2);
+    exp_payload.extend_from_slice(&[0xff, 0xfe]);
+    exp_payload.push(0x00);
+    eb_push_uleb32(&mut exp_payload, 0);
+    eb_push_uleb32(&mut exp_payload, GUEST_EXPORT_ABI_VERSION.len() as u32);
+    exp_payload.extend_from_slice(GUEST_EXPORT_ABI_VERSION.as_bytes());
+    exp_payload.push(0x00);
+    eb_push_uleb32(&mut exp_payload, 1);
+    eb_push_wasm_section(&mut mixed_exp_wasm, 7, &exp_payload);
+    assert!(wasm_exports_symbol(
+        &mixed_exp_wasm,
+        GUEST_EXPORT_ABI_VERSION
+    ));
+    let stamp: u128 = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d: Duration| d.as_nanos())
+        .unwrap_or(2);
+    let tmp_dir: PathBuf = env::temp_dir().join(format!("euv-updater-cov-{stamp}"));
+    let _: io::Result<()> = fs::create_dir_all(&tmp_dir);
+    let mut ctrl: ReleaseUpdateController =
+        ReleaseUpdateController::new("euv-dev/euv".to_string(), "0.74.0".to_string());
+    ctrl.set_download_dir(tmp_dir.clone());
+    assert!(ctrl.restore_persisted_app_wasm().is_none());
+    assert!(ctrl.rollback_app_wasm().is_none());
+    let wasm_v1: Vec<u8> =
+        build_eb_guest_v2_wasm("0.75.0", Color::rgba(10, 20, 30, 255), false, false);
+    let wasm_v2: Vec<u8> =
+        build_eb_guest_v2_wasm("0.75.1", Color::rgba(30, 40, 50, 255), false, false);
+    let sha_v1: String = DynamicCrypto::sha256_hex(&wasm_v1);
+    let sha_v2: String = DynamicCrypto::sha256_hex(&wasm_v2);
+    let store: GuestPersistenceStore = GuestPersistenceStore::new(tmp_dir.clone());
+    let _: GuestPersistenceMetadata = store
+        .record_active("0.75.0", &sha_v1, "", &wasm_v1)
+        .expect("record v1");
+    store.confirm_healthy(&sha_v1).expect("confirm v1");
+    let _: GuestPersistenceMetadata = store
+        .record_active("0.75.1", &sha_v2, "", &wasm_v2)
+        .expect("record v2");
+    fs::write(store.active_wasm_path(), b"corrupt-active").expect("corrupt active");
+    let mgr_rc: Rc<RefCell<GuestHotSwapManager>> = Rc::new(RefCell::new(GuestHotSwapManager::new(
+        GuestRuntimeConfig::default(),
+    )));
+    ctrl.bind_guest_hot_swap(Rc::clone(&mgr_rc));
+    mgr_rc.borrow_mut().persistence = None;
+    let lkg_snap: ReleaseUpdateSnapshot = ctrl
+        .restore_persisted_app_wasm()
+        .expect("restore lkg fallback");
+    assert!(lkg_snap.get_full_app_wasm_active());
+    assert!(lkg_snap.get_detail().contains("Restored LKG full-app"));
+    {
+        let _hold: RefMut<'_, GuestHotSwapManager> = mgr_rc.borrow_mut();
+        assert!(ctrl.restore_persisted_app_wasm().is_none());
+    }
+    assert!(wait_eb_guest_staged(&mgr_rc));
+    let init_v1: GuestHostInit = GuestHostInit::default();
+    let _: DisplayList = mgr_rc
+        .borrow_mut()
+        .commit_staged_swap(
+            &init_v1,
+            Box::new(AppGuestHostBridge::new()),
+            Size::new(240.0, 160.0),
+            1.0,
+        )
+        .expect("commit lkg v1");
+    let (tx, rx): (
+        mpsc::Sender<ReleaseUpdateEvent>,
+        mpsc::Receiver<ReleaseUpdateEvent>,
+    ) = mpsc::channel();
+    ctrl.rx = Some(rx);
+    tx.send(ReleaseUpdateEvent::WasmReady {
+        version: "0.75.2".to_string(),
+        asset_name: "euv-0.75.2-guest.wasm".to_string(),
+        local_path: tmp_dir.join("v2.wasm").to_string_lossy().into_owned(),
+        wasm_bytes: wasm_v2.clone(),
+        sha256_verified: true,
+    })
+    .expect("send wasm ready ok");
+    let staged_snap: ReleaseUpdateSnapshot = ctrl
+        .poll(None, RELEASE_HOT_UPDATE_SLOT)
+        .expect("poll wasm ready ok");
+    assert_eq!(staged_snap.get_phase(), ReleaseUpdatePhase::AppliedWasm);
+    assert!(staged_snap.get_full_app_wasm_active());
+    assert!(wait_eb_guest_staged(&mgr_rc));
+    let _: DisplayList = mgr_rc
+        .borrow_mut()
+        .commit_staged_swap(
+            &init_v1,
+            Box::new(AppGuestHostBridge::new()),
+            Size::new(240.0, 160.0),
+            1.0,
+        )
+        .expect("commit v2 so lkg stack non-empty");
+    tx.send(ReleaseUpdateEvent::WasmReady {
+        version: "0.75.3".to_string(),
+        asset_name: "euv-0.75.3-guest.wasm".to_string(),
+        local_path: tmp_dir.join("v3.wasm").to_string_lossy().into_owned(),
+        wasm_bytes: wasm_v2.clone(),
+        sha256_verified: true,
+    })
+    .expect("send wasm ready busy");
+    {
+        let _hold: RefMut<'_, GuestHotSwapManager> = mgr_rc.borrow_mut();
+        let busy_snap: ReleaseUpdateSnapshot = ctrl
+            .poll(None, RELEASE_HOT_UPDATE_SLOT)
+            .expect("poll while borrowed");
+        assert_eq!(busy_snap.get_phase(), ReleaseUpdatePhase::Failed);
+        assert_eq!(busy_snap.get_error(), UPDATER_ERR_GUEST_STAGE_FAILED);
+    }
+    let (_keep_stage_tx, busy_stage_rx): GuestStagingChannel = mpsc::channel();
+    mgr_rc.borrow_mut().staging_rx = Some(busy_stage_rx);
+    tx.send(ReleaseUpdateEvent::WasmReady {
+        version: "0.75.4".to_string(),
+        asset_name: "euv-0.75.4-guest.wasm".to_string(),
+        local_path: tmp_dir.join("v4.wasm").to_string_lossy().into_owned(),
+        wasm_bytes: wasm_v2,
+        sha256_verified: true,
+    })
+    .expect("send wasm ready already staging");
+    let q_snap: ReleaseUpdateSnapshot = ctrl
+        .poll(None, RELEASE_HOT_UPDATE_SLOT)
+        .expect("poll already staging");
+    assert_eq!(q_snap.get_phase(), ReleaseUpdatePhase::Failed);
+    assert!(q_snap.get_error().contains(UPDATER_ERR_GUEST_STAGE_FAILED));
+    mgr_rc.borrow_mut().staging_rx = None;
+    ctrl.clear_app_wasm();
+    assert!(!ctrl.snapshot().get_full_app_wasm_active());
+    assert_eq!(mgr_rc.borrow().lkg_depth(), 0);
+    ctrl.snapshot.set_full_app_wasm_active(true);
+    let cleared_from_flag: ReleaseUpdateSnapshot =
+        ctrl.rollback_app_wasm().expect("rollback clears flag");
+    assert!(!cleared_from_flag.get_full_app_wasm_active());
+    let _: io::Result<()> = fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn guest_sdk_host_cache_eviction_arena_bounds_type_mismatch_and_publish_errors() {
+    let default_cache: GuestTextMeasureCache = GuestTextMeasureCache::default();
+    assert!(default_cache.is_empty());
+    let mut tiny_cache: GuestTextMeasureCache = GuestTextMeasureCache::new(0);
+    let k1: GuestTextMeasureKey = GuestTextMeasureCache::key_for("alpha", &[1, 2], f32::NAN);
+    let k2: GuestTextMeasureKey = GuestTextMeasureCache::key_for("beta", &[1, 2], 120.0);
+    assert!(tiny_cache.get(k1).is_none());
+    tiny_cache.insert(k1, Size::new(10.0, 14.0));
+    tiny_cache.insert(k1, Size::new(12.0, 14.0));
+    assert_eq!(tiny_cache.get(k1), Some(Size::new(12.0, 14.0)));
+    tiny_cache.insert(k2, Size::new(20.0, 14.0));
+    assert_eq!(tiny_cache.len(), 1);
+    assert!(tiny_cache.get(k1).is_none());
+    assert_eq!(tiny_cache.get(k2), Some(Size::new(20.0, 14.0)));
+    let (hits, misses): (u64, u64) = tiny_cache.stats();
+    assert_eq!(hits, 2);
+    assert_eq!(misses, 2);
+    let mut arena: GuestNativeArena = GuestNativeArena::new();
+    assert!(arena.alloc(4, 0).is_none());
+    assert!(arena.alloc(4, 3).is_none());
+    assert!(arena.alloc(4, GUEST_SDK_MAX_ALIGN * 2).is_none());
+    let p1: u32 = arena.alloc(1, 1).expect("alloc 1");
+    let p2: u32 = arena.alloc(4, 8).expect("alloc aligned 8");
+    assert_eq!(p2 % 8, 0);
+    assert!(!arena.write_bytes(0, b"a"));
+    assert!(!arena.write_bytes(u32::MAX, b"ab"));
+    assert!(!arena.write_bytes(p2, &[0u8; 64]));
+    assert_eq!(arena.read_bytes(0, 0), Some(&[][..]));
+    assert!(arena.read_bytes(0, 4).is_none());
+    assert!(arena.read_bytes(p2, 64).is_none());
+    assert!(arena.write_u32(p2, 0x1234_5678));
+    assert_eq!(arena.read_u32(p2), Some(0x1234_5678));
+    assert!(arena.read_u32(0).is_none());
+    arena.dealloc(p1);
+    arena.dealloc(p2);
+    arena.reset();
+    GuestSdkHost::native_reset();
+    assert!(!GuestSdkHost::native_write_bytes(0, b"x"));
+    assert!(!GuestSdkHost::native_write_bytes(-1, b"x"));
+    assert_eq!(GuestSdkHost::native_read_bytes(0, 0), Some(Vec::new()));
+    assert!(GuestSdkHost::native_read_bytes(0, 4).is_none());
+    assert!(GuestSdkHost::native_read_bytes(-1, 4).is_none());
+    assert!(GuestSdkHost::native_read_u32(0).is_none());
+    assert!(GuestSdkHost::native_read_u32(-1).is_none());
+    assert_eq!(
+        GuestSdkHost::init_app::<DemoGuestSdkApp>(0, 0),
+        GUEST_SDK_STATUS_DECODE_ERROR
+    );
+    let mut ev_bytes: Vec<u8> = Vec::new();
+    GuestHostEventCodec::encode(
+        &GuestHostEvent::Custom {
+            channel: "ping".to_string(),
+            payload: Vec::new(),
+        },
+        &mut ev_bytes,
+    )
+    .expect("encode ping");
+    let ev_ptr: i32 = GuestSdkHost::alloc(ev_bytes.len() as i32, 4);
+    assert!(GuestSdkHost::native_write_bytes(ev_ptr, &ev_bytes));
+    assert_eq!(
+        GuestSdkHost::handle_event::<DemoGuestSdkApp>(ev_ptr, ev_bytes.len() as i32),
+        GUEST_SDK_STATUS_NOT_INITIALIZED
+    );
+    let env_ok: GuestSwapEnvelope =
+        GuestSwapEnvelope::new(1, "0.74.0".to_string(), b"5:0".to_vec(), Vec::new());
+    let env_bytes: Vec<u8> = env_ok.encode_bytes().expect("encode env");
+    let env_ptr: i32 = GuestSdkHost::alloc(env_bytes.len() as i32, 4);
+    assert!(GuestSdkHost::native_write_bytes(env_ptr, &env_bytes));
+    assert_eq!(
+        GuestSdkHost::restore_state::<DemoGuestSdkApp>(env_ptr, env_bytes.len() as i32),
+        GUEST_SDK_STATUS_NOT_INITIALIZED
+    );
+    let init_json: Vec<u8> = GuestHostInit::default().encode_json().expect("init json");
+    let init_ptr: i32 = GuestSdkHost::alloc(init_json.len() as i32, 4);
+    assert!(GuestSdkHost::native_write_bytes(init_ptr, &init_json));
+    assert_eq!(
+        GuestSdkHost::init_app::<DemoGuestSdkApp>(init_ptr, init_json.len() as i32),
+        GUEST_SDK_STATUS_OK
+    );
+    assert_eq!(
+        GuestSdkHost::handle_event::<AltGuestSdkApp>(ev_ptr, ev_bytes.len() as i32),
+        GUEST_SDK_STATUS_NOT_INITIALIZED
+    );
+    let wrong_tick: GuestTickOutcome =
+        GuestTickOutcome::unpack_u64(GuestSdkHost::tick::<AltGuestSdkApp>(f32::NAN, f64::NAN, 0));
+    assert_eq!(wrong_tick.get_flags(), 0);
+    assert_eq!(
+        GuestSdkHost::render::<AltGuestSdkApp>(100.0, 100.0, 1.0, 8, 12),
+        GUEST_SDK_STATUS_NOT_INITIALIZED
+    );
+    assert_eq!(
+        GuestSdkHost::snapshot_state::<AltGuestSdkApp>(8, 12),
+        GUEST_SDK_STATUS_NOT_INITIALIZED
+    );
+    assert_eq!(
+        GuestSdkHost::restore_state::<AltGuestSdkApp>(env_ptr, env_bytes.len() as i32),
+        GUEST_SDK_STATUS_NOT_INITIALIZED
+    );
+    GuestSdkHost::shutdown::<AltGuestSdkApp>();
+    let clamped_tick: GuestTickOutcome =
+        GuestTickOutcome::unpack_u64(GuestSdkHost::tick::<DemoGuestSdkApp>(-1.0, -5.0, 0));
+    assert!(clamped_tick.needs_render());
+    assert_eq!(
+        GuestSdkHost::render::<DemoGuestSdkApp>(f32::NAN, 100.0, 1.0, 8, 12),
+        GUEST_SDK_STATUS_INVALID_ARGS
+    );
+    assert_eq!(
+        GuestSdkHost::render::<DemoGuestSdkApp>(100.0, -1.0, 1.0, 8, 12),
+        GUEST_SDK_STATUS_INVALID_ARGS
+    );
+    assert_eq!(
+        GuestSdkHost::render::<DemoGuestSdkApp>(100.0, 100.0, f32::NAN, 8, 12),
+        GUEST_SDK_STATUS_INVALID_ARGS
+    );
+    assert_eq!(
+        GuestSdkHost::render::<DemoGuestSdkApp>(100.0, 100.0, 1.0, 0, 12),
+        GUEST_SDK_STATUS_INVALID_ARGS
+    );
+    assert_eq!(
+        GuestSdkHost::snapshot_state::<DemoGuestSdkApp>(0, 12),
+        GUEST_SDK_STATUS_INVALID_ARGS
+    );
+    assert_eq!(
+        GuestSdkHost::snapshot_state::<DemoGuestSdkApp>(999_999, 999_999),
+        GUEST_SDK_STATUS_INVALID_ARGS
+    );
+    let _clip_ok: bool = GuestSdkHost::host_clipboard_write("sdk-clip");
+    assert!(GuestSdkHost::host_open_external_url("https://example.com"));
+    assert!(!GuestSdkHost::host_open_external_url("javascript:alert(1)"));
+    GuestSdkHost::shutdown::<DemoGuestSdkApp>();
+    GuestSdkHost::native_reset();
+}

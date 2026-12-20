@@ -25,6 +25,11 @@ MIN_REQUEST_TIMEOUT = 180
 MAX_REQUEST_TIMEOUT = 3600
 
 
+DEFAULT_BASE_URL = "https://devhub.vip"
+LIVE_VERIFY_FILES = (INDEX_FILE, "euv-release.json")
+MAX_LIVE_VERIFY_BYTES = 8 * 1024 * 1024
+
+
 class UploadError(Exception):
     """A failed upload that must not be reported as a successful deployment."""
 
@@ -98,6 +103,62 @@ def request_json(base_url, method, path, key=None, body=None, content_type=None,
             flush=True,
         )
     raise UploadError("Request failed after the initial attempt and retries")
+
+
+def request_bytes(base_url, path):
+    """Fetch a published page asset directly without following redirects."""
+    parsed = urlsplit(base_url)
+    headers = {"Cache-Control": "no-cache"}
+    for attempt in range(ATTEMPTS):
+        if attempt:
+            time.sleep(min(30, 2 ** (attempt - 1)))
+        connection_type = (
+            http.client.HTTPSConnection
+            if parsed.scheme == "https"
+            else http.client.HTTPConnection
+        )
+        connection = connection_type(parsed.hostname, parsed.port, timeout=MIN_REQUEST_TIMEOUT)
+        status = None
+        try:
+            connection.request("GET", parsed.path.rstrip("/") + path, headers=headers)
+            response = connection.getresponse()
+            status = response.status
+            raw = response.read(MAX_LIVE_VERIFY_BYTES + 1)
+            if 200 <= status < 300:
+                if len(raw) > MAX_LIVE_VERIFY_BYTES:
+                    raise UploadError(f"Live response for {path} exceeds the permitted size")
+                return raw
+            if status in (400, 401, 403, 404, 410):
+                raise UploadError(f"GET {path} rejected permanently (HTTP {status})")
+        except (OSError, http.client.HTTPException):
+            pass
+        finally:
+            connection.close()
+        print(
+            f"GET {path} failed (HTTP {status or 'transport error'}, attempt {attempt + 1}/{ATTEMPTS})",
+            file=sys.stderr,
+            flush=True,
+        )
+    raise UploadError(f"GET {path} failed after the initial attempt and retries")
+
+
+def verify_live_pages(directory, name, base_url):
+    """Verify the served /pages/{name}/ files match the uploaded local SHA-256 digests."""
+    verified = {}
+    for rel_name in LIVE_VERIFY_FILES:
+        local_path = directory / rel_name
+        if not local_path.is_file():
+            continue
+        expected_sha = sha256_file(local_path)
+        live_path = f"/pages/{name}/{rel_name}"
+        live_bytes = request_bytes(base_url, live_path)
+        actual_sha = hashlib.sha256(live_bytes).hexdigest()
+        if actual_sha != expected_sha:
+            raise UploadError(
+                f"Live served {live_path} SHA-256 mismatch (expected {expected_sha}, got {actual_sha})"
+            )
+        verified[rel_name] = actual_sha
+    return verified
 
 
 def validate_base_url(base_url):
@@ -196,11 +257,13 @@ def upload_once(directory, name, base_url, key):
             or entries[0]["fileCount"] != files
         ):
             raise UploadError("Published catalog does not match the complete uploaded archive")
+        verified_live = verify_live_pages(directory, name, base_url)
         result = {
             "name": name,
             "archiveBytes": size,
             "sha256": digest,
             "fileCount": files,
+            "liveVerified": verified_live,
             "url": base_url.rstrip("/") + "/pages/" + name + "/",
         }
         print(json.dumps(result, sort_keys=True), flush=True)
@@ -238,7 +301,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--directory", type=Path, required=True)
     parser.add_argument("--name", default="euv", help="page artifact slug")
-    parser.add_argument("--base-url", default="https://devhub.vip")
+    parser.add_argument(
+        "--base-url",
+        default=os.environ.get("PAGE_ARTIFACT_BASE_URL", "").strip() or DEFAULT_BASE_URL,
+    )
     parser.add_argument("--session-attempts", type=int, default=SESSION_ATTEMPTS)
     args = parser.parse_args()
     try:

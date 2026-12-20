@@ -670,3 +670,20 @@ fn stress_bind_children_1k_diff_executes_and_filters_cleanly() {
     );
     assert!(filtered.get_entries()[0].get_detail().contains("rows=1000"));
 }
+
+#[test]
+fn stress_guest_wasm_hot_swap_240hz_executes_and_filters_cleanly() {
+    let direct: StressMatrixEntry = stress_guest_wasm_hot_swap_240hz(36);
+    assert_eq!(direct.get_name(), "stress_guest_wasm_hot_swap_240hz");
+    assert!(direct.get_detail().contains("guest_wasm_hot_swap"));
+    assert!(direct.get_detail().contains("swaps=2"));
+    assert!(direct.get_latency().get_iterations() == 36);
+    assert!(direct.get_latency().get_mean_us() >= 0.0);
+    let filtered: StressMatrixReport =
+        run_filtered_stress_matrix(Some("stress_guest_wasm_hot_swap_240hz"));
+    assert_eq!(filtered.get_entries().len(), 1);
+    assert_eq!(
+        filtered.get_entries()[0].get_name(),
+        "stress_guest_wasm_hot_swap_240hz"
+    );
+}

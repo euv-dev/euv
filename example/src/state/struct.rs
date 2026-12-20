@@ -601,6 +601,9 @@ pub struct ShowcaseState {
     /// Active route path signal.
     #[get(type(copy))]
     pub(crate) route: Signal<String>,
+    /// Active BCP-47 locale tag signal preserved across full-app hot-swaps.
+    #[get(type(copy))]
+    pub(crate) locale: Signal<String>,
     /// Root ownership scope retaining lazily materialized showcase signals across route evictions and global WASM slot swaps.
     #[get(type(copy))]
     pub(crate) state_scope: Scope,
@@ -652,6 +655,8 @@ pub struct ShowcaseState {
     pub(crate) wasm_manager: WasmDynamicManager,
     /// Non-blocking GitHub Release updater checking, downloading, verifying, and applying updates.
     pub(crate) release_updater: Rc<RefCell<ReleaseUpdateController>>,
+    /// Shared Full-App Dynamic WASM ABI v2 hot-swap manager bound to both `App` and `ReleaseUpdateController`.
+    pub(crate) guest_hot_swap: Rc<RefCell<GuestHotSwapManager>>,
     /// Latest immutable UI-facing snapshot of `release_updater`.
     #[get(type(copy))]
     pub(crate) release_update_snapshot: Signal<ReleaseUpdateSnapshot>,

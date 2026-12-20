@@ -858,7 +858,7 @@ fn verify_wasm_bindgen_cli_version(expected: Option<&str>) -> io::Result<()> {
 /// # Returns
 ///
 /// - `bool` - `true` if `wasm-opt` succeeded and replaced the `.wasm` binary.
-fn run_optional_wasm_opt(wasm_path: &Path, opt_tmp_path: &Path) -> bool {
+pub(crate) fn run_optional_wasm_opt(wasm_path: &Path, opt_tmp_path: &Path) -> bool {
     let probe: io::Result<Output> = Command::new(WEB_BIN_WASM_OPT).arg(WEB_ARG_VERSION).output();
     if !probe
         .map(|out: Output| out.status.success())

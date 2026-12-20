@@ -22,7 +22,7 @@ pub use {
 
 use std::{
     alloc::{GlobalAlloc, Layout, System},
-    cell::Cell,
+    cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
     env::consts::OS,
     fmt::{self, Write},
@@ -36,6 +36,7 @@ use std::{
         atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering, fence},
         mpsc::Sender,
     },
+    thread::sleep,
     time::{Duration, Instant},
 };
 

@@ -582,7 +582,9 @@ pub(crate) fn select_release_assets_for_version(
         }
     }
     let wasm: Option<ReleaseAsset> =
-        find_asset_by_suffix(assets, RELEASE_DYNAMIC_WASM_SUFFIX, expected_ver)
+        find_asset_by_suffix(assets, RELEASE_GUEST_WASM_SUFFIX, expected_ver)
+            .or_else(|| find_asset_by_suffix(assets, RELEASE_GUEST_WASM_GZ_SUFFIX, expected_ver))
+            .or_else(|| find_asset_by_suffix(assets, RELEASE_DYNAMIC_WASM_SUFFIX, expected_ver))
             .or_else(|| find_asset_by_suffix(assets, RELEASE_WASM_EXT, expected_ver))
             .or_else(|| find_asset_by_suffix(assets, RELEASE_WEB_WASM_TAR_SUFFIX, expected_ver));
     let checksums: Option<ReleaseAsset> = assets
@@ -653,6 +655,9 @@ pub(crate) fn extract_wasm_from_payload(bytes: &[u8]) -> Result<Vec<u8>, String>
         return Ok(bytes.to_vec());
     }
     let tar_bytes: Vec<u8> = inflate_gzip(bytes)?;
+    if tar_bytes.starts_with(WASM_BINARY_MAGIC) {
+        return Ok(tar_bytes);
+    }
     let mut offset: usize = 0;
     while offset.saturating_add(USTAR_BLOCK_BYTES) <= tar_bytes.len() {
         let header: &[u8] = &tar_bytes[offset..offset + USTAR_BLOCK_BYTES];
@@ -1457,4 +1462,86 @@ pub(crate) fn apply_wasm_bytes(
     mgr.mount_verified_bytes(scope, ver_u64, wasm_bytes.to_vec(), source_label)
         .map(|_: u64| format!("Hot-applied dynamic .wasm v{version} ({byte_label}, zero restart)"))
         .map_err(|err: WasmDynamicError| format!("{UPDATER_ERR_WASM_APPLY_FAILED}: {err}"))
+}
+
+/// Scans a raw WebAssembly binary's Export section (`id = 7`) in O(sections) without restricting opcodes, returning `true` when `export_name` is exported.
+///
+/// # Arguments
+///
+/// - `&[u8]` - Raw `.wasm` binary bytes.
+/// - `&str` - Exported symbol name to detect (for example `GUEST_EXPORT_ABI_VERSION`).
+///
+/// # Returns
+///
+/// - `bool` - `true` when `bytes` is a valid WebAssembly binary exporting `export_name`.
+pub(crate) fn wasm_exports_symbol(bytes: &[u8], export_name: &str) -> bool {
+    if bytes.len() < 8
+        || !bytes.starts_with(WASM_BINARY_MAGIC)
+        || bytes[4..8] != *WASM_BINARY_VERSION
+    {
+        return false;
+    }
+    let mut cursor: usize = 8;
+    while cursor < bytes.len() {
+        let sec_id: u8 = bytes[cursor];
+        cursor += 1;
+        let Ok(sec_len_u32) = read_uleb128(bytes, &mut cursor) else {
+            return false;
+        };
+        let sec_len: usize = sec_len_u32 as usize;
+        let Some(sec_end) = cursor.checked_add(sec_len) else {
+            return false;
+        };
+        if sec_end > bytes.len() {
+            return false;
+        }
+        if sec_id == WASM_SEC_EXPORT {
+            let mut exp_cursor: usize = cursor;
+            let Ok(count) = read_uleb128(bytes, &mut exp_cursor) else {
+                return false;
+            };
+            for _ in 0..count {
+                let Ok(name_len_u32) = read_uleb128(bytes, &mut exp_cursor) else {
+                    return false;
+                };
+                let name_len: usize = name_len_u32 as usize;
+                let Some(name_end) = exp_cursor.checked_add(name_len) else {
+                    return false;
+                };
+                if name_end > sec_end {
+                    return false;
+                }
+                let matched: bool = from_utf8(&bytes[exp_cursor..name_end])
+                    .map(|sym: &str| sym == export_name)
+                    .unwrap_or(false);
+                exp_cursor = name_end;
+                if exp_cursor >= sec_end {
+                    return false;
+                }
+                exp_cursor += 1;
+                if read_uleb128(bytes, &mut exp_cursor).is_err() || exp_cursor > sec_end {
+                    return false;
+                }
+                if matched {
+                    return true;
+                }
+            }
+            return false;
+        }
+        cursor = sec_end;
+    }
+    false
+}
+
+/// Removes persisted Full-App WASM files under `<download_dir>/hot_app/` when restoring the built-in native app.
+///
+/// # Arguments
+///
+/// - `&Path` - Updater root download directory.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn clear_persisted_hot_app_files(download_dir: &Path) {
+    let store: GuestPersistenceStore = GuestPersistenceStore::new(download_dir.to_path_buf());
+    let _: io::Result<()> = fs::remove_file(store.metadata_path());
+    let _: io::Result<()> = fs::remove_file(store.active_wasm_path());
+    let _: io::Result<()> = fs::remove_file(store.lkg_wasm_path());
 }

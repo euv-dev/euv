@@ -100,6 +100,9 @@ pub struct ReleaseUpdateSnapshot {
     /// Monotonic numeric version of the applied dynamic WASM patch (`0` when none).
     #[get(type(copy))]
     pub(crate) wasm_version: u64,
+    /// `true` when an ABI v2 Full-App Dynamic WASM hot update is staged or actively driving the host shell.
+    #[get(type(copy))]
+    pub(crate) full_app_wasm_active: bool,
     /// Human-readable status summary.
     pub(crate) detail: String,
     /// Human-readable error message when `phase == Failed`.
@@ -142,6 +145,9 @@ pub struct ReleaseUpdateController {
     /// Monotonic generation counter ignoring stale browser fetch callbacks.
     #[cfg(target_arch = "wasm32")]
     pub(crate) generation: u64,
+    /// Optional bound Full-App Dynamic WASM hot-swap orchestrator receiving ABI v2 payloads.
+    #[debug(skip)]
+    pub(crate) guest_hot_swap: Option<Rc<RefCell<GuestHotSwapManager>>>,
 }
 
 /// Persisted metadata for an active dynamic `.wasm` hot update stored in `active_wasm.json`.

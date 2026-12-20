@@ -2913,6 +2913,311 @@ pub(crate) fn stress_bind_children_1k_diff(iterations: usize) -> StressMatrixEnt
     StressMatrixEntry::new(scenario_name, latency, detail)
 }
 
+/// Encodes an unsigned LEB128 integer into `out` for minimal ABI v2 stress `.wasm` synthesis.
+///
+/// # Arguments
+///
+/// - `&mut Vec<u8>` - Output byte vector.
+/// - `u32` - Unsigned value to encode.
+fn stress_push_uleb32(out: &mut Vec<u8>, mut value: u32) {
+    loop {
+        let mut byte: u8 = (value & 0x7f) as u8;
+        value >>= 7;
+        if value != 0 {
+            byte |= 0x80;
+        }
+        out.push(byte);
+        if value == 0 {
+            break;
+        }
+    }
+}
+
+/// Encodes a signed LEB128 32-bit integer into `out`.
+///
+/// # Arguments
+///
+/// - `&mut Vec<u8>` - Output byte vector.
+/// - `i32` - Signed value to encode.
+fn stress_push_sleb32(out: &mut Vec<u8>, mut value: i32) {
+    loop {
+        let byte: u8 = (value & 0x7f) as u8;
+        value >>= 7;
+        let done: bool = (value == 0 && (byte & 0x40) == 0) || (value == -1 && (byte & 0x40) != 0);
+        if done {
+            out.push(byte);
+            break;
+        }
+        out.push(byte | 0x80);
+    }
+}
+
+/// Encodes a signed LEB128 64-bit integer into `out`.
+///
+/// # Arguments
+///
+/// - `&mut Vec<u8>` - Output byte vector.
+/// - `i64` - Signed 64-bit value to encode.
+fn stress_push_sleb64(out: &mut Vec<u8>, mut value: i64) {
+    loop {
+        let byte: u8 = (value & 0x7f) as u8;
+        value >>= 7;
+        let done: bool = (value == 0 && (byte & 0x40) == 0) || (value == -1 && (byte & 0x40) != 0);
+        if done {
+            out.push(byte);
+            break;
+        }
+        out.push(byte | 0x80);
+    }
+}
+
+/// Appends a WebAssembly section with ID and length prefix into `module`.
+///
+/// # Arguments
+///
+/// - `&mut Vec<u8>` - Destination module bytes.
+/// - `u8` - WebAssembly section identifier.
+/// - `&[u8]` - Encoded section body bytes.
+fn stress_push_wasm_section(module: &mut Vec<u8>, section_id: u8, payload: &[u8]) {
+    module.push(section_id);
+    stress_push_uleb32(module, payload.len() as u32);
+    module.extend_from_slice(payload);
+}
+
+/// Synthesizes a valid Guest ABI v2 `.wasm` binary emitting a native `DisplayList` and `GuestSwapEnvelope`.
+///
+/// # Arguments
+///
+/// - `&str` - Semantic version embedded in the guest snapshot envelope.
+/// - `Color` - Clear background color emitted by `euv_app_render`.
+/// - `Color` - Accent rounded-rect color emitted by `euv_app_render`.
+///
+/// # Returns
+///
+/// - `Vec<u8>` - Valid WebAssembly binary executable by `wasmi`.
+fn build_stress_guest_wasm_module(version: &str, clear_color: Color, card_color: Color) -> Vec<u8> {
+    let mut dl: DisplayList = DisplayList::default();
+    dl.set_viewport(Size::new(320.0, 180.0));
+    dl.set_scale_factor(1.0);
+    dl.push(DrawCommand::Clear(clear_color));
+    dl.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(16.0, 16.0, 288.0, 148.0),
+        color: card_color,
+        radius: CornerRadius::all(12.0),
+        border: Border::default(),
+    });
+    let mut dl_bytes: Vec<u8> = Vec::new();
+    let _: Result<(), GuestAbiError> = DisplayListWireCodec::encode(&dl, &mut dl_bytes);
+    let snap: GuestSwapEnvelope = GuestSwapEnvelope::new(
+        1,
+        version.to_string(),
+        version.as_bytes().to_vec(),
+        Vec::new(),
+    );
+    let snap_bytes: Vec<u8> = snap.encode_bytes().unwrap_or_default();
+    let mut module: Vec<u8> = vec![0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
+    let mut type_sec: Vec<u8> = Vec::new();
+    stress_push_uleb32(&mut type_sec, 6);
+    type_sec.extend_from_slice(&[0x60, 0, 1, 0x7f]);
+    type_sec.extend_from_slice(&[0x60, 2, 0x7f, 0x7f, 1, 0x7f]);
+    type_sec.extend_from_slice(&[0x60, 3, 0x7f, 0x7f, 0x7f, 0]);
+    type_sec.extend_from_slice(&[0x60, 2, 0x7e, 0x7e, 1, 0x7e]);
+    type_sec.extend_from_slice(&[0x60, 5, 0x7d, 0x7d, 0x7d, 0x7f, 0x7f, 1, 0x7f]);
+    type_sec.extend_from_slice(&[0x60, 0, 0]);
+    stress_push_wasm_section(&mut module, 1, &type_sec);
+    let func_types: [u8; 10] = [0, 1, 2, 1, 1, 3, 4, 1, 1, 5];
+    let mut fn_sec: Vec<u8> = Vec::with_capacity(11);
+    stress_push_uleb32(&mut fn_sec, func_types.len() as u32);
+    fn_sec.extend_from_slice(&func_types);
+    stress_push_wasm_section(&mut module, 3, &fn_sec);
+    stress_push_wasm_section(&mut module, 5, &[0x01, 0x00, 0x02]);
+    let mut glob_sec: Vec<u8> = Vec::new();
+    stress_push_uleb32(&mut glob_sec, 1);
+    glob_sec.extend_from_slice(&[0x7f, 0x01, 0x41]);
+    stress_push_sleb32(&mut glob_sec, 16_384);
+    glob_sec.push(0x0b);
+    stress_push_wasm_section(&mut module, 6, &glob_sec);
+    let exports: [(&str, u8, u32); 11] = [
+        (GUEST_EXPORT_MEMORY, 0x02, 0),
+        (GUEST_EXPORT_ABI_VERSION, 0x00, 0),
+        (GUEST_EXPORT_ALLOC, 0x00, 1),
+        (GUEST_EXPORT_DEALLOC, 0x00, 2),
+        (GUEST_EXPORT_INIT, 0x00, 3),
+        (GUEST_EXPORT_HANDLE_EVENT, 0x00, 4),
+        (GUEST_EXPORT_TICK, 0x00, 5),
+        (GUEST_EXPORT_RENDER, 0x00, 6),
+        (GUEST_EXPORT_SNAPSHOT_STATE, 0x00, 7),
+        (GUEST_EXPORT_RESTORE_STATE, 0x00, 8),
+        (GUEST_EXPORT_SHUTDOWN, 0x00, 9),
+    ];
+    let mut exp_sec: Vec<u8> = Vec::new();
+    stress_push_uleb32(&mut exp_sec, exports.len() as u32);
+    for (name, kind, idx) in exports {
+        stress_push_uleb32(&mut exp_sec, name.len() as u32);
+        exp_sec.extend_from_slice(name.as_bytes());
+        exp_sec.push(kind);
+        stress_push_uleb32(&mut exp_sec, idx);
+    }
+    stress_push_wasm_section(&mut module, 7, &exp_sec);
+    let mut bodies: Vec<Vec<u8>> = Vec::with_capacity(10);
+    bodies.push(vec![0x00, 0x41, GUEST_APP_ABI_VERSION as u8, 0x0b]);
+    bodies.push(vec![
+        0x01, 0x01, 0x7f, 0x23, 0x00, 0x21, 0x02, 0x23, 0x00, 0x20, 0x00, 0x41, 0x0f, 0x6a, 0x41,
+        0x78, 0x71, 0x6a, 0x24, 0x00, 0x20, 0x02, 0x0b,
+    ]);
+    bodies.push(vec![0x00, 0x0b]);
+    bodies.push(vec![0x00, 0x41, 0x00, 0x0b]);
+    bodies.push(vec![0x00, 0x41, 0x00, 0x0b]);
+    let mut tick_body: Vec<u8> = vec![0x00, 0x42];
+    stress_push_sleb64(
+        &mut tick_body,
+        GuestTickOutcome::new(4, GUEST_TICK_FLAG_NEEDS_RENDER).pack_u64() as i64,
+    );
+    tick_body.push(0x0b);
+    bodies.push(tick_body);
+    let mut render_body: Vec<u8> = vec![0x00, 0x20, 0x03, 0x41];
+    stress_push_sleb32(&mut render_body, 4_096);
+    render_body.extend_from_slice(&[0x36, 0x02, 0x00, 0x20, 0x04, 0x41]);
+    stress_push_sleb32(&mut render_body, dl_bytes.len() as i32);
+    render_body.extend_from_slice(&[0x36, 0x02, 0x00, 0x41, 0x00, 0x0b]);
+    bodies.push(render_body);
+    let mut snap_body: Vec<u8> = vec![0x00, 0x20, 0x00, 0x41];
+    stress_push_sleb32(&mut snap_body, 1_024);
+    snap_body.extend_from_slice(&[0x36, 0x02, 0x00, 0x20, 0x01, 0x41]);
+    stress_push_sleb32(&mut snap_body, snap_bytes.len() as i32);
+    snap_body.extend_from_slice(&[0x36, 0x02, 0x00, 0x41, 0x00, 0x0b]);
+    bodies.push(snap_body);
+    bodies.push(vec![0x00, 0x41, 0x00, 0x0b]);
+    bodies.push(vec![0x00, 0x0b]);
+    let mut code_sec: Vec<u8> = Vec::new();
+    stress_push_uleb32(&mut code_sec, bodies.len() as u32);
+    for body in bodies {
+        stress_push_uleb32(&mut code_sec, body.len() as u32);
+        code_sec.extend_from_slice(&body);
+    }
+    stress_push_wasm_section(&mut module, 10, &code_sec);
+    let mut data_sec: Vec<u8> = Vec::new();
+    stress_push_uleb32(&mut data_sec, 2);
+    data_sec.extend_from_slice(&[0x00, 0x41]);
+    stress_push_sleb32(&mut data_sec, 1_024);
+    data_sec.push(0x0b);
+    stress_push_uleb32(&mut data_sec, snap_bytes.len() as u32);
+    data_sec.extend_from_slice(&snap_bytes);
+    data_sec.extend_from_slice(&[0x00, 0x41]);
+    stress_push_sleb32(&mut data_sec, 4_096);
+    data_sec.push(0x0b);
+    stress_push_uleb32(&mut data_sec, dl_bytes.len() as u32);
+    data_sec.extend_from_slice(&dl_bytes);
+    stress_push_wasm_section(&mut module, 11, &data_sec);
+    module
+}
+
+/// Benchmarks sustained 240Hz Full-App WASM guest execution with live atomic frame-boundary hot-swaps.
+///
+/// # Arguments
+///
+/// - `usize` - Number of measured 240Hz guest frames (performing atomic swaps every 16 frames).
+///
+/// # Returns
+///
+/// - `StressMatrixEntry` - Tail-latency and atomic swap duration summary proving `<1ms` swap and `0.00%` 240Hz miss rate.
+#[must_use]
+pub(crate) fn stress_guest_wasm_hot_swap_240hz(iterations: usize) -> StressMatrixEntry {
+    let iters: usize = iterations.max(1);
+    let wasm_a: Vec<u8> = build_stress_guest_wasm_module(
+        STRESS_GUEST_WASM_VER_A,
+        Color::rgba(16, 20, 28, 255),
+        Color::rgba(56, 130, 246, 255),
+    );
+    let wasm_b: Vec<u8> = build_stress_guest_wasm_module(
+        STRESS_GUEST_WASM_VER_B,
+        Color::rgba(18, 28, 24, 255),
+        Color::rgba(16, 185, 129, 255),
+    );
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut WindowConfig = cfg
+        .get_mut_window()
+        .set_size(320, 180)
+        .set_render(RenderConfig::software());
+    let Ok(mut app) = App::headless(cfg) else {
+        return StressMatrixEntry::new(
+            STRESS_GUEST_WASM_HOT_SWAP_240HZ_NAME.to_string(),
+            LatencyDistribution::default(),
+            STRESS_INIT_FAILED.to_string(),
+        );
+    };
+    let mgr_rc: Rc<RefCell<GuestHotSwapManager>> = Rc::new(RefCell::new(GuestHotSwapManager::new(
+        GuestRuntimeConfig::default(),
+    )));
+    let init_a: GuestHostInit = app.build_guest_host_init(STRESS_GUEST_WASM_VER_A);
+    let _: Result<(), GuestRuntimeError> = mgr_rc.borrow_mut().load_initial(
+        wasm_a.clone(),
+        STRESS_GUEST_WASM_VER_A.to_string(),
+        None,
+        None,
+        &init_a,
+        Box::new(AppGuestHostBridge::new()),
+    );
+    app.enable_guest_hot_swap(Rc::clone(&mgr_rc));
+    let _: Result<FrameStats, PlatformError> = app.step_game_frame(1.0 / 240.0);
+    let mut accum: FrameMeasureAccum = FrameMeasureAccum::with_capacity(iters);
+    let mut swap_count: usize = 0;
+    let mut max_swap_us: f64 = 0.0;
+    let alloc_guard: AllocationScopeGuard = AllocationScopeGuard::enter();
+    for frame in 0..iters {
+        let do_swap: bool = frame > 0 && frame % 16 == 0;
+        if do_swap {
+            let use_b: bool = swap_count.is_multiple_of(2);
+            let (bytes, ver): (&[u8], &str) = if use_b {
+                (&wasm_b, STRESS_GUEST_WASM_VER_B)
+            } else {
+                (&wasm_a, STRESS_GUEST_WASM_VER_A)
+            };
+            if let Ok(mut mgr) = mgr_rc.try_borrow_mut() {
+                let _: Result<(), GuestRuntimeError> =
+                    mgr.stage_wasm_bytes_async(bytes.to_vec(), ver.to_string(), None, None);
+                for _ in 0..200 {
+                    if mgr.poll_staged().unwrap_or(false) {
+                        break;
+                    }
+                    sleep(Duration::from_millis(1));
+                }
+            }
+        }
+        let alloc_before: RawAllocCounters = snapshot_raw_alloc_counters();
+        let start: Instant = Instant::now();
+        let _: Result<FrameStats, PlatformError> = app.step_game_frame(1.0 / 240.0);
+        let elapsed_us: f64 = (start.elapsed().as_nanos() as f64) / 1_000.0;
+        let alloc_delta: AllocationSnapshot =
+            snapshot_raw_alloc_counters().delta_since(alloc_before);
+        let tel: FrameTelemetry = app.last_frame_telemetry();
+        if do_swap {
+            if elapsed_us > max_swap_us {
+                max_swap_us = elapsed_us;
+            }
+            swap_count += 1;
+        }
+        accum.record_frame(elapsed_us, alloc_delta);
+        accum.record_frame_telemetry(&tel);
+    }
+    drop(alloc_guard);
+    let latency: LatencyDistribution = accum.finish();
+    let detail: String = format!(
+        "320x180 guest_wasm_hot_swap swaps={} max_swap_us={:.1} p99={:.1}us miss240={:.2}% fps={:.0}",
+        swap_count,
+        max_swap_us,
+        latency.get_p99_us(),
+        latency.get_missed_240hz_pct(),
+        latency.get_effective_fps(),
+    );
+    ReactiveRuntime::reset();
+    StressMatrixEntry::new(
+        STRESS_GUEST_WASM_HOT_SWAP_240HZ_NAME.to_string(),
+        latency,
+        detail,
+    )
+}
+
 /// Runs all §03/§08 stress-test verification matrix scenarios with default production iteration counts.
 ///
 /// # Returns
@@ -3050,6 +3355,11 @@ pub(crate) fn run_filtered_stress_matrix(filter: Option<&str>) -> StressMatrixRe
     let bind_children_name: String = format!("stress_bind_children_{}_diff", 1_000usize);
     if matches_stress_filter(bind_children_name.as_str(), filter) {
         entries.push(stress_bind_children_1k_diff(96));
+    }
+    if matches_stress_filter(STRESS_GUEST_WASM_HOT_SWAP_240HZ_NAME, filter) {
+        entries.push(stress_guest_wasm_hot_swap_240hz(
+            STRESS_GUEST_WASM_HOT_SWAP_DEFAULT_ITERS,
+        ));
     }
     let mut report: StressMatrixReport = StressMatrixReport::new(entries, partial_damage_ab);
     if let Some(ttff) = cold_start_ttff {

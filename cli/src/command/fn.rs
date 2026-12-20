@@ -1183,6 +1183,60 @@ fn execute_update_action(action: &UpdateAction) -> io::Result<String> {
                 ))
             }
         }
+        UpdateAction::BuildGuest {
+            package,
+            path,
+            out,
+            input_wasm,
+            version,
+            features,
+            default_features,
+            debug,
+            skip_wasm_opt,
+            gzip,
+            plan,
+            json,
+        } => {
+            let manifest_dir: PathBuf = match path {
+                Some(dir) => dir.clone(),
+                None => env::current_dir()?,
+            };
+            let mut build_cfg: GuestWasmBuildConfig = GuestWasmBuildConfig::default();
+            let _: &mut GuestWasmBuildConfig = build_cfg
+                .set_manifest_dir(manifest_dir)
+                .set_package(package.clone())
+                .set_out_path(out.clone())
+                .set_input_wasm(input_wasm.clone())
+                .set_version(version.clone())
+                .set_extra_features(features.clone())
+                .set_no_default_features(!*default_features)
+                .set_release(!*debug)
+                .set_skip_wasm_opt(*skip_wasm_opt)
+                .set_emit_gzip(*gzip);
+            if *plan {
+                let cargo_args: Vec<String> = resolve_guest_wasm_cargo_args(&build_cfg);
+                let mut planned: GuestWasmBuildReport = GuestWasmBuildReport::default();
+                let _: &mut GuestWasmBuildReport = planned
+                    .set_version(build_cfg.get_version().trim_start_matches('v').to_string())
+                    .set_abi_version(GUEST_APP_ABI_VERSION)
+                    .set_cargo_args(cargo_args);
+                return serialize_json(&planned);
+            }
+            let report: GuestWasmBuildReport = build_guest_wasm_app(&build_cfg)?;
+            if *json {
+                serialize_json(&report)
+            } else {
+                Ok(format!(
+                    "Wrote verified guest .wasm v{} (abi={}, {} bytes, sha256={}, wasm_opt={}) -> {}\n",
+                    report.get_version(),
+                    report.get_abi_version(),
+                    report.get_byte_length(),
+                    report.get_sha256(),
+                    report.get_wasm_opt_applied(),
+                    report.get_out_path()
+                ))
+            }
+        }
     }
 }
 
@@ -1336,6 +1390,226 @@ pub(crate) fn emit_dynamic_wasm_release_artifact(
         .set_checksum(checksum)
         .set_exports_abi(exports_abi)
         .set_exports_render(exports_render);
+    Ok(report)
+}
+
+/// Resolves exact Cargo arguments for building a Full-App Dynamic WASM ABI v2 guest crate.
+///
+/// # Arguments
+///
+/// - `&GuestWasmBuildConfig` - Guest WASM build configuration.
+///
+/// # Returns
+///
+/// - `Vec<String>` - Deterministic argument list passed to `cargo`.
+#[must_use]
+pub(crate) fn resolve_guest_wasm_cargo_args(config: &GuestWasmBuildConfig) -> Vec<String> {
+    let mut args: Vec<String> = vec![
+        ARG_BUILD.to_string(),
+        ARG_TARGET.to_string(),
+        OTA_WASM_TARGET_TRIPLE.to_string(),
+        OTA_CARGO_ARG_LIB.to_string(),
+    ];
+    if config.get_no_default_features() {
+        args.push(GUEST_BUILD_ARG_NO_DEFAULT_FEATURES.to_string());
+    }
+    let mut feature_list: Vec<String> = vec![GUEST_BUILD_FEATURE_NAME.to_string()];
+    for extra in config.get_extra_features().iter() {
+        let trimmed: &str = extra.trim();
+        if !trimmed.is_empty() && !feature_list.iter().any(|item: &String| item == trimmed) {
+            feature_list.push(trimmed.to_string());
+        }
+    }
+    args.push(GUEST_BUILD_ARG_FEATURES.to_string());
+    args.push(feature_list.join(","));
+    if let Some(pkg) = config.try_get_package() {
+        args.push(ARG_PACKAGE.to_string());
+        args.push(pkg.clone());
+    }
+    if config.get_release() {
+        args.push(ARG_RELEASE.to_string());
+    }
+    args
+}
+
+/// Validates a Full-App Dynamic WASM binary against `euv-core`'s ABI v2 compiler, instantiation, and export checks.
+///
+/// # Arguments
+///
+/// - `&[u8]` - Raw `.wasm` module bytes.
+/// - `&str` - Semantic version label attached to the staged module.
+///
+/// # Returns
+///
+/// - `io::Result<(u32, String, Vec<String>)>` - Tuple `(abi_version, sha256, verified_exports)` or `InvalidData`.
+pub(crate) fn validate_guest_wasm_bytes(
+    wasm_bytes: &[u8],
+    version: &str,
+) -> io::Result<(u32, String, Vec<String>)> {
+    let runtime_cfg: GuestRuntimeConfig = GuestRuntimeConfig::default();
+    let quarantined: HashSet<String> = HashSet::new();
+    let staged: StagedGuestModule = StagedGuestModule::compile(
+        wasm_bytes.to_vec(),
+        version.to_string(),
+        None,
+        None,
+        None,
+        &quarantined,
+        &runtime_cfg,
+    )
+    .map_err(|err: GuestRuntimeError| {
+        Error::new(
+            ErrorKind::InvalidData,
+            format!("{GUEST_BUILD_ERR_VERIFY_FAILED}: {err}"),
+        )
+    })?;
+    let mut runtime: GuestAppRuntime = GuestAppRuntime::instantiate(
+        &staged,
+        runtime_cfg,
+        Box::new(NoopGuestHostBridge::default()),
+    )
+    .map_err(|err: GuestRuntimeError| {
+        Error::new(
+            ErrorKind::InvalidData,
+            format!("{GUEST_BUILD_ERR_VERIFY_FAILED}: {err}"),
+        )
+    })?;
+    let abi_ver: u32 = runtime.abi_version().map_err(|err: GuestRuntimeError| {
+        Error::new(
+            ErrorKind::InvalidData,
+            format!("{GUEST_BUILD_ERR_VERIFY_FAILED}: {err}"),
+        )
+    })?;
+    if abi_ver != GUEST_APP_ABI_VERSION {
+        return Err(Error::new(
+            ErrorKind::InvalidData,
+            format!("{GUEST_BUILD_ERR_ABI_MISMATCH}: {abi_ver}"),
+        ));
+    }
+    let verified_exports: Vec<String> = [
+        GUEST_EXPORT_MEMORY,
+        GUEST_EXPORT_ABI_VERSION,
+        GUEST_EXPORT_ALLOC,
+        GUEST_EXPORT_DEALLOC,
+        GUEST_EXPORT_INIT,
+        GUEST_EXPORT_HANDLE_EVENT,
+        GUEST_EXPORT_TICK,
+        GUEST_EXPORT_RENDER,
+        GUEST_EXPORT_SNAPSHOT_STATE,
+        GUEST_EXPORT_RESTORE_STATE,
+        GUEST_EXPORT_SHUTDOWN,
+    ]
+    .iter()
+    .map(|name: &&str| (*name).to_string())
+    .collect();
+    Ok((abi_ver, staged.get_sha256().to_string(), verified_exports))
+}
+
+/// Compiles (or loads via `input_wasm`), optionally optimizes with `wasm-opt -Oz`, ABI-v2 verifies, and writes a Full-App Dynamic WASM bundle.
+///
+/// # Arguments
+///
+/// - `&GuestWasmBuildConfig` - Guest WASM build and verification configuration.
+///
+/// # Returns
+///
+/// - `io::Result<GuestWasmBuildReport>` - Verified artifact report including SHA-256, ABI version, and optional `.wasm.gz` metadata.
+pub(crate) fn build_guest_wasm_app(
+    config: &GuestWasmBuildConfig,
+) -> io::Result<GuestWasmBuildReport> {
+    let normalized_ver: String = config
+        .get_version()
+        .trim()
+        .trim_start_matches(['v', 'V'])
+        .to_string();
+    let cargo_args: Vec<String> = resolve_guest_wasm_cargo_args(config);
+    let source_wasm: PathBuf = match config.try_get_input_wasm() {
+        Some(existing) => existing.clone(),
+        None => {
+            let output: Output = Command::new(BIN_CARGO)
+                .args(&cargo_args)
+                .current_dir(config.get_manifest_dir())
+                .output()?;
+            if !output.status.success() {
+                let stderr: String = String::from_utf8_lossy(&output.stderr).into_owned();
+                return Err(Error::other(format!(
+                    "{GUEST_BUILD_ERR_CARGO_FAILED}: {stderr}"
+                )));
+            }
+            locate_built_wasm_artifact(
+                config.get_manifest_dir(),
+                config.try_get_package().as_deref(),
+                config.get_release(),
+            )?
+        }
+    };
+    let initial_bytes: Vec<u8> = fs::read(&source_wasm)?;
+    let (mut abi_version, mut sha256, mut verified_exports): (u32, String, Vec<String>) =
+        validate_guest_wasm_bytes(&initial_bytes, &normalized_ver)?;
+    let out_path: PathBuf = match config.try_get_out_path() {
+        Some(explicit) => explicit.clone(),
+        None => {
+            let file_name: String = config
+                .try_get_package()
+                .as_deref()
+                .map(|pkg: &str| format!("{pkg}-guest.wasm"))
+                .unwrap_or_else(|| GUEST_BUILD_DEFAULT_FILENAME.to_string());
+            config
+                .get_manifest_dir()
+                .join(GUEST_BUILD_OUT_SUBDIR)
+                .join(file_name)
+        }
+    };
+    atomic_write_synced(&out_path, &initial_bytes)?;
+    let mut final_bytes: Vec<u8> = initial_bytes;
+    let mut wasm_opt_applied: bool = false;
+    if !config.get_skip_wasm_opt() {
+        let opt_tmp: PathBuf = PathBuf::from(format!(
+            "{}{GUEST_BUILD_WASM_OPT_TMP_SUFFIX}",
+            out_path.display()
+        ));
+        if run_optional_wasm_opt(&out_path, &opt_tmp) {
+            let optimized_bytes: Vec<u8> = fs::read(&out_path)?;
+            let (opt_abi, opt_sha, opt_exports): (u32, String, Vec<String>) =
+                validate_guest_wasm_bytes(&optimized_bytes, &normalized_ver)?;
+            abi_version = opt_abi;
+            sha256 = opt_sha;
+            verified_exports = opt_exports;
+            final_bytes = optimized_bytes;
+            wasm_opt_applied = true;
+        }
+    }
+    let (gzip_path, gzip_byte_length, gzip_sha256): (
+        Option<String>,
+        Option<usize>,
+        Option<String>,
+    ) = if config.get_emit_gzip() {
+        let gz_bytes: Vec<u8> = gzip_compress(&final_bytes);
+        let gz_out: PathBuf =
+            PathBuf::from(format!("{}{GUEST_BUILD_GZ_SUFFIX}", out_path.display()));
+        atomic_write_synced(&gz_out, &gz_bytes)?;
+        let gz_sha: String = DynamicCrypto::sha256_hex(&gz_bytes);
+        (
+            Some(gz_out.to_string_lossy().into_owned()),
+            Some(gz_bytes.len()),
+            Some(gz_sha),
+        )
+    } else {
+        (None, None, None)
+    };
+    let mut report: GuestWasmBuildReport = GuestWasmBuildReport::default();
+    let _: &mut GuestWasmBuildReport = report
+        .set_out_path(out_path.to_string_lossy().into_owned())
+        .set_gzip_path(gzip_path)
+        .set_version(normalized_ver)
+        .set_abi_version(abi_version)
+        .set_byte_length(final_bytes.len())
+        .set_gzip_byte_length(gzip_byte_length)
+        .set_sha256(sha256)
+        .set_gzip_sha256(gzip_sha256)
+        .set_wasm_opt_applied(wasm_opt_applied)
+        .set_verified_exports(verified_exports)
+        .set_cargo_args(cargo_args);
     Ok(report)
 }
 

@@ -131,6 +131,10 @@ pub(crate) const SETTINGS_UPD_BTN_INSTALL_NOW: &str = "Install Now";
 pub(crate) const SETTINGS_UPD_BTN_CANCEL: &str = "Cancel";
 /// Button label unmounting a dynamic WASM patch to restore built-in content.
 pub(crate) const SETTINGS_UPD_BTN_RESTORE: &str = "Restore Built-in";
+/// Button label rolling back an active Full-App Dynamic WASM update to the previous LKG bundle.
+pub(crate) const SETTINGS_UPD_BTN_ROLLBACK_LKG: &str = "Rollback to LKG";
+/// Badge label displayed when a Full-App Dynamic WASM ABI v2 hot update is actively running.
+pub(crate) const SETTINGS_UPD_FULL_APP_ACTIVE: &str = "Full-App Hot Update Active";
 /// Button label opening the GitHub release page in the browser.
 pub(crate) const SETTINGS_UPD_BTN_OPEN_RELEASE: &str = "Open Release Page";
 /// Note indicating progress is also published to the OS notification bar.

@@ -712,7 +712,19 @@ jobs:
           test "$(cat "dist/web/VERSION")" = "$VERSION"
           test -s "dist/web/dynamic.wasm"
           cp "dist/web/dynamic.wasm" "dist/release-assets/euv-${VERSION}-dynamic.wasm"
-          ls -lh "dist/release-assets/euv-${VERSION}-web-wasm.tar.gz" "dist/release-assets/euv-${VERSION}-dynamic.wasm"
+          ./target/cli-fast/euv update build-guest \
+            --package euv-example \
+            --version "${VERSION}" \
+            --out "dist/release-assets/euv-${VERSION}-guest.wasm" \
+            --gzip \
+            --json
+          test -s "dist/release-assets/euv-${VERSION}-guest.wasm"
+          test -s "dist/release-assets/euv-${VERSION}-guest.wasm.gz"
+          ls -lh \
+            "dist/release-assets/euv-${VERSION}-web-wasm.tar.gz" \
+            "dist/release-assets/euv-${VERSION}-dynamic.wasm" \
+            "dist/release-assets/euv-${VERSION}-guest.wasm" \
+            "dist/release-assets/euv-${VERSION}-guest.wasm.gz"
       - name: upload web wasm release asset
         uses: actions/upload-artifact@v4
         with:
@@ -720,6 +732,8 @@ jobs:
           path: |
             dist/release-assets/euv-${{ needs.setup.outputs.version }}-web-wasm.tar.gz
             dist/release-assets/euv-${{ needs.setup.outputs.version }}-dynamic.wasm
+            dist/release-assets/euv-${{ needs.setup.outputs.version }}-guest.wasm
+            dist/release-assets/euv-${{ needs.setup.outputs.version }}-guest.wasm.gz
           if-no-files-found: error
 
   package-macos:
@@ -1068,6 +1082,8 @@ jobs:
           IOS_SIM_X86_64_ASSET="EuvShowcase-${VERSION}-ios-sim-x86_64.tar.gz"
           WASM_ASSET="euv-${VERSION}-web-wasm.tar.gz"
           DYNAMIC_WASM_ASSET="euv-${VERSION}-dynamic.wasm"
+          GUEST_WASM_ASSET="euv-${VERSION}-guest.wasm"
+          GUEST_WASM_GZ_ASSET="euv-${VERSION}-guest.wasm.gz"
           SRC_ASSET="${{ github.event.repository.name }}-${VERSION}.tar.gz"
           CHECKSUMS_ASSET="SHA256SUMS.txt"
           EXPECTED_ASSETS=(
@@ -1091,6 +1107,8 @@ jobs:
             "$IOS_SIM_X86_64_ASSET"
             "$WASM_ASSET"
             "$DYNAMIC_WASM_ASSET"
+            "$GUEST_WASM_ASSET"
+            "$GUEST_WASM_GZ_ASSET"
             "$SRC_ASSET"
           )
           UPLOAD_PATHS=()
@@ -1143,6 +1161,8 @@ jobs:
             printf '| iOS / iPadOS Simulator Library | `x86_64` | `%s` | [Download Library](%s/%s) |\n' "$IOS_SIM_X86_64_ASSET" "$BASE_URL" "$IOS_SIM_X86_64_ASSET"
             printf '| WebAssembly | `wasm32` | `%s` | [Download Web WASM](%s/%s) |\n' "$WASM_ASSET" "$BASE_URL" "$WASM_ASSET"
             printf '| Dynamic Hot-Update Module | `wasm32` | `%s` | [Download Dynamic WASM](%s/%s) |\n' "$DYNAMIC_WASM_ASSET" "$BASE_URL" "$DYNAMIC_WASM_ASSET"
+            printf '| Full-App Guest Hot-Update Module | `wasm32` | `%s` | [Download Guest WASM](%s/%s) |\n' "$GUEST_WASM_ASSET" "$BASE_URL" "$GUEST_WASM_ASSET"
+            printf '| Full-App Guest Hot-Update Module (gzip) | `wasm32` | `%s` | [Download Guest WASM Gzip](%s/%s) |\n' "$GUEST_WASM_GZ_ASSET" "$BASE_URL" "$GUEST_WASM_GZ_ASSET"
             printf '| Source Archive | `src` | `%s` | [Download Source](%s/%s) |\n' "$SRC_ASSET" "$BASE_URL" "$SRC_ASSET"
             printf '| SHA-256 Checksums | `all` | `%s` | [Download SHA256SUMS](%s/%s) |\n\n' "$CHECKSUMS_ASSET" "$BASE_URL" "$CHECKSUMS_ASSET"
             printf '### Rust Crates\n\n'

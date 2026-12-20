@@ -1085,9 +1085,120 @@ impl Renderer {
         params: &FrameRenderParams,
         composite_only: bool,
     ) -> Result<FrameStats, PlatformError> {
+        if let Some(skipped) = self.prepare_frame_surface_and_skip(params) {
+            return Ok(skipped);
+        }
         let viewport: Size = params.get_viewport();
         let scale: f32 = sanitize_render_scale(params.get_scale_factor());
         let clear_color: Color = params.get_clear_color();
+        let layout_stats: LayoutStats = params.get_layout_stats();
+        let layout_changed: bool = layout_stats.get_nodes_computed() > 0;
+        let took_composite_fast_path: bool = composite_only && !layout_changed;
+        {
+            let Self {
+                active_backend,
+                active_platform,
+                active_backend_impl,
+                paint_pass,
+                paint_fragment_cache,
+                display_list,
+                frame_index,
+                composite_fast_path_frames,
+                ..
+            } = self;
+            let _: &PaintPass = paint_pass;
+            if took_composite_fast_path {
+                *composite_fast_path_frames = composite_fast_path_frames.saturating_add(1);
+            }
+            let direct_scene_ok: bool = matches!(
+                active_backend_impl,
+                ActiveRenderBackend::Hardware(hw) if !hw.get_enable_readback()
+            ) && active_platform
+                .supports_direct_gpu_scene_pass(*active_backend);
+            display_list.set_direct_gpu_scene_enabled(direct_scene_ok);
+            {
+                let DisplayList { gpu_scene_pass, .. } = display_list;
+                recycle_gpu_scene_pass(gpu_scene_pass.take());
+            }
+            with_native_text_metrics(*active_platform != PlatformKind::Headless, scale, || {
+                PaintPass::build_retained(
+                    tree,
+                    viewport,
+                    scale,
+                    clear_color,
+                    layout_changed,
+                    display_list,
+                    paint_fragment_cache,
+                );
+            });
+            if *frame_index == 0 && tree.has_scroll_nodes() {
+                display_list.prewarm_scroll_string_pool(24);
+            }
+        }
+        self.execute_current_display_list(params, took_composite_fast_path)
+    }
+
+    /// Renders an externally supplied `DisplayList` (such as a decoded Full-App WASM guest frame) directly through the active native GPU/Hybrid/Software backend.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable renderer reference.
+    /// - `&DisplayList` - Pre-built backend-agnostic draw command stream.
+    /// - `&FrameRenderParams` - Viewport, DPI, clear color, layout stats, and damage bundle.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<FrameStats, PlatformError>` - Frame performance, direct-draw, fallback, and pixel-hash telemetry.
+    pub fn render_display_list(
+        &mut self,
+        incoming: &DisplayList,
+        params: &FrameRenderParams,
+    ) -> Result<FrameStats, PlatformError> {
+        {
+            let Self { display_list, .. } = self;
+            display_list.reset(incoming.get_viewport(), incoming.get_scale_factor());
+            display_list.set_portal_split_index(incoming.get_portal_split_index());
+            display_list.set_direct_gpu_scene_enabled(incoming.get_direct_gpu_scene_enabled());
+            for cmd in incoming.get_commands().iter() {
+                display_list.push(cmd.clone());
+            }
+        }
+        self.render_current_display_list(params)
+    }
+
+    /// Renders the renderer's already-populated internal `display_list` directly through the active native GPU/Hybrid/Software backend with zero extra `DisplayList` cloning.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable renderer reference.
+    /// - `&FrameRenderParams` - Viewport, DPI, clear color, layout stats, and damage bundle.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<FrameStats, PlatformError>` - Frame performance, direct-draw, fallback, and pixel-hash telemetry.
+    pub fn render_current_display_list(
+        &mut self,
+        params: &FrameRenderParams,
+    ) -> Result<FrameStats, PlatformError> {
+        if let Some(skipped) = self.prepare_frame_surface_and_skip(params) {
+            return Ok(skipped);
+        }
+        self.execute_current_display_list(params, false)
+    }
+
+    /// Updates physical surface dimensions, invalidates DPI/AA-sensitive caches when changed, and returns `Some(FrameStats)` when an empty-damage frame can be skipped.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable renderer reference.
+    /// - `&FrameRenderParams` - Viewport, DPI, clear color, layout stats, and damage bundle.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<FrameStats>` - Skipped-frame telemetry when no work is required, or `None` to proceed with rendering.
+    fn prepare_frame_surface_and_skip(&mut self, params: &FrameRenderParams) -> Option<FrameStats> {
+        let viewport: Size = params.get_viewport();
+        let scale: f32 = sanitize_render_scale(params.get_scale_factor());
         let layout_stats: LayoutStats = params.get_layout_stats();
         let damage: DamageRegion = params.get_damage();
         let explicit_phys: Option<(u32, u32)> =
@@ -1103,32 +1214,20 @@ impl Renderer {
             config,
             active_mode,
             active_backend,
-            active_platform,
             active_backend_impl,
             fallback_software,
             font_service,
             surface_width,
             surface_height,
-            paint_pass,
-            paint_fragment_cache,
-            display_list,
             frame_index,
-            compute_pixel_hash,
-            telemetry_enabled,
             last_hashed_mode,
             last_hashed_dims,
             last_stats,
-            fallback_policy,
-            composite_fast_path_frames,
-            cpu_fallback_frames,
             adaptive_router,
             last_adaptive_metrics,
-            execution_router,
-            render_graph: _,
             last_scale_bits,
             last_aa_mode,
-            direct_submission_scratch: _,
-            direct_batch_tail_pool: _,
+            ..
         } = self;
         *surface_width = phys_w;
         *surface_height = phys_h;
@@ -1180,7 +1279,6 @@ impl Renderer {
         }
         let mode: RenderMode = *active_mode;
         let backend: GraphicsBackend = *active_backend;
-        let do_pixel_hash: bool = *compute_pixel_hash;
         let hash_reusable: bool = *last_hashed_mode == Some(mode) && *last_hashed_dims == phys_dims;
         if !damage.get_full_damage() && damage.bounds_rect().is_none() && hash_reusable {
             *frame_index = frame_index.wrapping_add(1);
@@ -1212,37 +1310,64 @@ impl Renderer {
             skipped_metrics.set_texture_upload_bytes(0);
             skipped_metrics.set_cpu_mirror_active(false);
             *last_adaptive_metrics = skipped_metrics;
-            return Ok(stats);
+            return Some(stats);
         }
-        let _: &PaintPass = paint_pass;
-        let layout_changed: bool = layout_stats.get_nodes_computed() > 0;
-        let took_composite_fast_path: bool = composite_only && !layout_changed;
-        if took_composite_fast_path {
-            *composite_fast_path_frames = composite_fast_path_frames.saturating_add(1);
-        }
-        let direct_scene_ok: bool = matches!(
+        None
+    }
+
+    /// Executes the populated internal `display_list` across the active Software, Hybrid, or Hardware backend and updates frame telemetry.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable renderer reference.
+    /// - `&FrameRenderParams` - Viewport, DPI, clear color, layout stats, and damage bundle.
+    /// - `bool` - Whether the current frame took the composite-only fast path.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<FrameStats, PlatformError>` - Frame performance, direct-draw, fallback, and pixel-hash telemetry.
+    fn execute_current_display_list(
+        &mut self,
+        params: &FrameRenderParams,
+        took_composite_fast_path: bool,
+    ) -> Result<FrameStats, PlatformError> {
+        let viewport: Size = params.get_viewport();
+        let scale: f32 = sanitize_render_scale(params.get_scale_factor());
+        let layout_stats: LayoutStats = params.get_layout_stats();
+        let damage: DamageRegion = params.get_damage();
+        let explicit_phys: Option<(u32, u32)> =
+            if params.get_physical_width() > 0 && params.get_physical_height() > 0 {
+                Some((params.get_physical_width(), params.get_physical_height()))
+            } else {
+                None
+            };
+        let (phys_w, phys_h): (u32, u32) = sanitize_physical_dims(explicit_phys, viewport, scale);
+        let phys_dims: (u32, u32) = (phys_w, phys_h);
+        let Self {
+            config,
+            active_mode,
+            active_backend,
             active_backend_impl,
-            ActiveRenderBackend::Hardware(hw) if !hw.get_enable_readback()
-        ) && active_platform.supports_direct_gpu_scene_pass(backend);
-        display_list.set_direct_gpu_scene_enabled(direct_scene_ok);
-        {
-            let DisplayList { gpu_scene_pass, .. } = display_list;
-            recycle_gpu_scene_pass(gpu_scene_pass.take());
-        }
-        with_native_text_metrics(*active_platform != PlatformKind::Headless, scale, || {
-            PaintPass::build_retained(
-                tree,
-                viewport,
-                scale,
-                clear_color,
-                layout_changed,
-                display_list,
-                paint_fragment_cache,
-            );
-        });
-        if *frame_index == 0 && tree.has_scroll_nodes() {
-            display_list.prewarm_scroll_string_pool(24);
-        }
+            fallback_software,
+            font_service,
+            display_list,
+            frame_index,
+            compute_pixel_hash,
+            telemetry_enabled,
+            last_hashed_mode,
+            last_hashed_dims,
+            last_stats,
+            fallback_policy,
+            cpu_fallback_frames,
+            adaptive_router,
+            last_adaptive_metrics,
+            execution_router,
+            ..
+        } = self;
+        let mode: RenderMode = *active_mode;
+        let backend: GraphicsBackend = *active_backend;
+        let do_pixel_hash: bool = *compute_pixel_hash;
+        let hash_reusable: bool = *last_hashed_mode == Some(mode) && *last_hashed_dims == phys_dims;
         let cmd_count: usize = display_list.len();
         let mut gpu_direct_draw: bool = false;
         let cpu_mirror_active: bool;
