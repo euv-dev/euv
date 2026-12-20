@@ -1,5 +1,13 @@
 use super::*;
 
+/// Blanket `PlatformSend` implementation for all `Send` types on native multi-threaded targets.
+#[cfg(not(target_arch = "wasm32"))]
+impl<T> PlatformSend for T where T: Send + ?Sized {}
+
+/// Blanket `PlatformSend` implementation for all types on single-threaded WebAssembly targets.
+#[cfg(target_arch = "wasm32")]
+impl<T> PlatformSend for T where T: ?Sized {}
+
 /// Default SDR BT.709 color profile for `VideoColorInfo`.
 impl Default for VideoColorInfo {
     /// Creates standard 8-bit limited-range BT.709 SDR color metadata.
@@ -3079,8 +3087,8 @@ impl AvSyncScheduler {
     }
 }
 
-/// Epoch-based native worker parking with a bounded timeout safety net.
 #[cfg(not(target_arch = "wasm32"))]
+/// Epoch-based native worker parking with a bounded timeout safety net.
 impl VideoWorkerWake {
     /// Publishes a state transition to the worker without acquiring the coordination lock.
     ///

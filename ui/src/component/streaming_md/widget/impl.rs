@@ -378,14 +378,18 @@ impl EuvStreamingMarkdown {
                     );
                 });
             }
+            let popover_was_open: Cell<bool> = Cell::new(false);
             let _: Effect = Effect::new(move || {
                 let sel_opt: Option<usize> = selected_citation.get();
+                if sel_opt.is_none() && !popover_was_open.get() {
+                    return;
+                }
                 let tok: ThemeTokens = use_live_tokens(base_tokens);
-                let list_snapshot: Vec<CitationSource> = citations_sig
-                    .map(|sig: Signal<Vec<CitationSource>>| sig.get())
-                    .unwrap_or_default();
                 let mut next_children: Vec<NodeId> = Vec::new();
                 if let Some(idx) = sel_opt {
+                    let list_snapshot: Vec<CitationSource> = citations_sig
+                        .map(|sig: Signal<Vec<CitationSource>>| sig.get())
+                        .unwrap_or_default();
                     let found: Option<CitationSource> = list_snapshot
                         .into_iter()
                         .find(|item: &CitationSource| item.get_index() == idx);
@@ -401,6 +405,7 @@ impl EuvStreamingMarkdown {
                     next_children.push(card_node);
                 }
                 let has_popover: bool = !next_children.is_empty();
+                popover_was_open.set(has_popover);
                 handle_pop.replace_children_safe(popover_host, next_children);
                 handle_pop.with_write(
                     |tree: &mut SceneTree| {

@@ -1626,3 +1626,201 @@ fn section_header_keeps_title_and_trailing_actions_on_one_row_and_wraps_narrow()
         set_reduced_motion(false);
     }
 }
+
+#[test]
+fn hot_path_media_inplace_updates_datagrid_hover_selectors_closed_portal_and_chart_cache() {
+    ReactiveRuntime::reset();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let gif_sig: Signal<GifAnimation> = Signal::new(GifAnimation::sample_neon_gif());
+    let mut paused_gif: GifAnimation = GifAnimation::sample_neon_gif();
+    paused_gif.set_playing(false);
+    let gif_paused_sig: Signal<GifAnimation> = Signal::new(paused_gif);
+    let video_sig: Signal<VideoTrack> = Signal::new(VideoTrack::sample_hdr_video());
+    let mut playing_video: VideoTrack = VideoTrack::sample_hdr_video();
+    playing_video.toggle_play();
+    playing_video.set_muted(true);
+    let video_play_sig: Signal<VideoTrack> = Signal::new(playing_video);
+    let audio_sig: Signal<AudioTrack> = Signal::new(AudioTrack::sample_synth_wav());
+    let mut playing_audio: AudioTrack = AudioTrack::sample_synth_wav();
+    playing_audio.toggle_play();
+    playing_audio.set_muted(true);
+    let audio_play_sig: Signal<AudioTrack> = Signal::new(playing_audio);
+    let pdf_sig: Signal<PdfDocument> = Signal::new(PdfDocument::sample_pdf());
+    let multi_sel: Signal<Vec<usize>> = Signal::new(vec![0]);
+    let multi_open: Signal<bool> = Signal::new(false);
+    let rich_sel: Signal<String> = Signal::new("opt_0".to_string());
+    let rich_open: Signal<bool> = Signal::new(false);
+    let multi_options: Vec<String> = (0..64_usize)
+        .map(|i: usize| format!("Option {i}"))
+        .collect();
+    let rich_options: Vec<EuvRichSelectOption> = (0..64_usize)
+        .map(|i: usize| EuvRichSelectOption::new(format!("opt_{i}"), format!("Rich {i}")))
+        .collect();
+    let chart_data: Vec<EuvChartPoint> = vec![
+        EuvChartPoint::new("Mon".to_string(), 12.0),
+        EuvChartPoint::new("Tue".to_string(), 28.0),
+        EuvChartPoint::new("Wed".to_string(), 19.0),
+        EuvChartPoint::new("Thu".to_string(), 42.0),
+    ];
+    let gif_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let video_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let audio_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let pdf_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let g_c: Rc<Cell<NodeId>> = Rc::clone(&gif_slot);
+    let v_c: Rc<Cell<NodeId>> = Rc::clone(&video_slot);
+    let a_c: Rc<Cell<NodeId>> = Rc::clone(&audio_slot);
+    let p_c: Rc<Cell<NodeId>> = Rc::clone(&pdf_slot);
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(960, 1200).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let _: NodeId = app.mount(move || {
+        let g: NodeId = EuvGifPlayer::new(gif_sig, tokens).mount();
+        let g_paused: NodeId = EuvGifPlayer::new(gif_paused_sig, tokens).mount();
+        let v: NodeId = EuvVideoPlayer::new(video_sig, tokens).mount();
+        let v_play: NodeId = EuvVideoPlayer::new(video_play_sig, tokens).mount();
+        let a: NodeId = EuvAudioPlayer::new(audio_sig, tokens).mount();
+        let a_play: NodeId = EuvAudioPlayer::new(audio_play_sig, tokens).mount();
+        let p: NodeId = EuvPdfViewer::new(pdf_sig, tokens).mount();
+        g_c.set(g);
+        v_c.set(v);
+        a_c.set(a);
+        p_c.set(p);
+        let ms: NodeId =
+            EuvMultiSelect::new(multi_options.clone(), multi_sel, multi_open, tokens).mount();
+        let rs: NodeId =
+            EuvRichSelect::new(rich_options.clone(), rich_sel, rich_open, tokens).mount();
+        let ch: NodeId = EuvChart::new(
+            "Cached Bars".to_string(),
+            EuvChartKind::Bar,
+            chart_data.clone(),
+            tokens,
+        )
+        .mount();
+        let col_st: Style = style! {
+            Width::Size(Length::Number(900.0))
+            Space::Gap(Length::Number(SPACE_SM))
+        };
+        view! {
+            column {
+                style: col_st
+                { g }
+                { g_paused }
+                { v }
+                { v_play }
+                { a }
+                { a_play }
+                { p }
+                { ms }
+                { rs }
+                { ch }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let before_children: (Vec<NodeId>, Vec<NodeId>, Vec<NodeId>, Vec<NodeId>, usize) =
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let alive_before: usize = tree
+                    .get_nodes()
+                    .iter()
+                    .filter(|n: &&SceneNode| n.get_alive())
+                    .count();
+                (
+                    tree.children_vec(gif_slot.get()),
+                    tree.children_vec(video_slot.get()),
+                    tree.children_vec(audio_slot.get()),
+                    tree.children_vec(pdf_slot.get()),
+                    alive_before,
+                )
+            },
+            (Vec::new(), Vec::new(), Vec::new(), Vec::new(), 0),
+        );
+    let mut next_gif: GifAnimation = gif_sig.get_untracked();
+    next_gif.next_frame();
+    let _: bool = gif_sig.set(next_gif);
+    let mut next_video: VideoTrack = video_sig.get_untracked();
+    next_video.seek(4.0);
+    let _: bool = video_sig.set(next_video);
+    let mut next_audio: AudioTrack = audio_sig.get_untracked();
+    next_audio.seek(2.5);
+    let _: bool = audio_sig.set(next_audio);
+    let mut next_pdf: PdfDocument = pdf_sig.get_untracked();
+    next_pdf.next_page();
+    let _: bool = pdf_sig.set(next_pdf);
+    let _: FrameStats = app.step_frame().unwrap();
+
+    let media_click_handlers: Vec<(NodeId, EventHandler)> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut found: Vec<(NodeId, EventHandler)> = Vec::new();
+            let click_kind: EventKind = EventKind::Click(Point::default());
+            let mut stack: Vec<NodeId> = vec![
+                gif_slot.get(),
+                video_slot.get(),
+                audio_slot.get(),
+                pdf_slot.get(),
+            ];
+            while let Some(nid) = stack.pop() {
+                if let Some(node) = tree.get_node(nid)
+                    && node.get_alive()
+                {
+                    if let Some(handler) = node.get_handlers().handler_for(&click_kind) {
+                        found.push((nid, handler));
+                    }
+                    stack.extend(tree.children_iter(nid));
+                }
+            }
+            found
+        },
+        Vec::new(),
+    );
+    assert!(media_click_handlers.len() >= 10);
+    for _round in 0..3_usize {
+        for (btn_id, handler) in media_click_handlers.iter() {
+            let click_ev: Event = Event::new(*btn_id, EventKind::Click(Point::default()));
+            if let Ok(mut guard) = handler.try_borrow_mut() {
+                (guard)(&click_ev);
+            }
+        }
+        let _: FrameStats = app.step_frame().unwrap();
+    }
+
+    let after_children: (Vec<NodeId>, Vec<NodeId>, Vec<NodeId>, Vec<NodeId>) =
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                (
+                    tree.children_vec(gif_slot.get()),
+                    tree.children_vec(video_slot.get()),
+                    tree.children_vec(audio_slot.get()),
+                    tree.children_vec(pdf_slot.get()),
+                )
+            },
+            (Vec::new(), Vec::new(), Vec::new(), Vec::new()),
+        );
+    assert_eq!(before_children.0, after_children.0);
+    assert_eq!(before_children.1, after_children.1);
+    assert_eq!(before_children.2, after_children.2);
+    assert_eq!(before_children.3, after_children.3);
+
+    let _: bool = multi_open.set_if_changed(true);
+    let _: bool = rich_open.set_if_changed(true);
+    let _: FrameStats = app.step_frame().unwrap();
+    let alive_after_open: usize = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_nodes()
+                .iter()
+                .filter(|n: &&SceneNode| n.get_alive())
+                .count()
+        },
+        0,
+    );
+    assert!(
+        alive_after_open >= before_children.4 + 100,
+        "opening 64-option MultiSelect + RichSelect must lazily materialize rows that were skipped while closed: before={} after={}",
+        before_children.4,
+        alive_after_open
+    );
+    let _: FrameStats = app.step_frame().unwrap();
+    ReactiveRuntime::reset();
+}

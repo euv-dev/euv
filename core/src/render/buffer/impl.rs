@@ -152,24 +152,22 @@ impl Framebuffer {
         let Some(span) = self.get_mut_pixels().get_mut(start_byte..end_byte) else {
             return;
         };
-        let alpha_val: f32 = (sa as f32) * (1.0 / 255.0);
-        let inv_a: f32 = 1.0 - alpha_val;
-        let sr_a: f32 = SRGB_TO_LIN_LUT[color.get_red() as usize] * alpha_val;
-        let sg_a: f32 = SRGB_TO_LIN_LUT[color.get_green() as usize] * alpha_val;
-        let sb_a: f32 = SRGB_TO_LIN_LUT[color.get_blue() as usize] * alpha_val;
+        let sr_u32: u32 = color.get_red() as u32;
+        let sg_u32: u32 = color.get_green() as u32;
+        let sb_u32: u32 = color.get_blue() as u32;
         let sa_u32: u32 = sa as u32;
         let inv_a_u32: u32 = 255 - sa_u32;
+        let sr_a: u32 = sr_u32 * sa_u32 + 128;
+        let sg_a: u32 = sg_u32 * sa_u32 + 128;
+        let sb_a: u32 = sb_u32 * sa_u32 + 128;
         for px in span.as_chunks_mut::<4>().0.iter_mut() {
-            let dr: f32 = SRGB_TO_LIN_LUT[px[0] as usize];
-            let dg: f32 = SRGB_TO_LIN_LUT[px[1] as usize];
-            let db: f32 = SRGB_TO_LIN_LUT[px[2] as usize];
-            let ir: usize = ((sr_a + dr * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
-            let ig: usize = ((sg_a + dg * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
-            let ib: usize = ((sb_a + db * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
+            let vr: u32 = sr_a + (px[0] as u32) * inv_a_u32;
+            let vg: u32 = sg_a + (px[1] as u32) * inv_a_u32;
+            let vb: u32 = sb_a + (px[2] as u32) * inv_a_u32;
             let va: u32 = (px[3] as u32) * inv_a_u32 + 128;
-            px[0] = ((LIN_TO_SRGB_Q4_LUT[ir] + 8) >> 4).min(255) as u8;
-            px[1] = ((LIN_TO_SRGB_Q4_LUT[ig] + 8) >> 4).min(255) as u8;
-            px[2] = ((LIN_TO_SRGB_Q4_LUT[ib] + 8) >> 4).min(255) as u8;
+            px[0] = ((vr + (vr >> 8)) >> 8) as u8;
+            px[1] = ((vg + (vg >> 8)) >> 8) as u8;
+            px[2] = ((vb + (vb >> 8)) >> 8) as u8;
             px[3] = (sa_u32 + ((va + (va >> 8)) >> 8)).min(255) as u8;
         }
     }
@@ -257,19 +255,15 @@ impl Framebuffer {
         }
         let alpha_val: f32 = (sa as f32) * (1.0 / 255.0);
         let inv_a: f32 = 1.0 - alpha_val;
-        let sr: f32 = SRGB_TO_LIN_LUT[color.get_red() as usize];
-        let sg: f32 = SRGB_TO_LIN_LUT[color.get_green() as usize];
-        let sb: f32 = SRGB_TO_LIN_LUT[color.get_blue() as usize];
-        let dr: f32 = SRGB_TO_LIN_LUT[pixels[offset] as usize];
-        let dg: f32 = SRGB_TO_LIN_LUT[pixels[offset + 1] as usize];
-        let db: f32 = SRGB_TO_LIN_LUT[pixels[offset + 2] as usize];
-        let ir: usize = ((sr * alpha_val + dr * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
-        let ig: usize = ((sg * alpha_val + dg * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
-        let ib: usize = ((sb * alpha_val + db * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
-        let dq: i32 = (dither * 16.0) as i32 + 8;
-        pixels[offset] = (((LIN_TO_SRGB_Q4_LUT[ir] as i32) + dq) >> 4).clamp(0, 255) as u8;
-        pixels[offset + 1] = (((LIN_TO_SRGB_Q4_LUT[ig] as i32) + dq) >> 4).clamp(0, 255) as u8;
-        pixels[offset + 2] = (((LIN_TO_SRGB_Q4_LUT[ib] as i32) + dq) >> 4).clamp(0, 255) as u8;
+        let r_out: f32 =
+            (color.get_red() as f32) * alpha_val + (pixels[offset] as f32) * inv_a + dither;
+        let g_out: f32 =
+            (color.get_green() as f32) * alpha_val + (pixels[offset + 1] as f32) * inv_a + dither;
+        let b_out: f32 =
+            (color.get_blue() as f32) * alpha_val + (pixels[offset + 2] as f32) * inv_a + dither;
+        pixels[offset] = r_out.round().clamp(0.0, 255.0) as u8;
+        pixels[offset + 1] = g_out.round().clamp(0.0, 255.0) as u8;
+        pixels[offset + 2] = b_out.round().clamp(0.0, 255.0) as u8;
         let sa_u32: u32 = sa as u32;
         let va: u32 = (pixels[offset + 3] as u32) * (255 - sa_u32) + 128;
         pixels[offset + 3] = (sa_u32 + ((va + (va >> 8)) >> 8)).min(255) as u8;
@@ -310,19 +304,15 @@ impl Framebuffer {
             return;
         }
         let inv_a: f32 = 1.0 - alpha_val;
-        let sr: f32 = SRGB_TO_LIN_LUT[color.get_red() as usize];
-        let sg: f32 = SRGB_TO_LIN_LUT[color.get_green() as usize];
-        let sb: f32 = SRGB_TO_LIN_LUT[color.get_blue() as usize];
-        let dr: f32 = SRGB_TO_LIN_LUT[pixels[offset] as usize];
-        let dg: f32 = SRGB_TO_LIN_LUT[pixels[offset + 1] as usize];
-        let db: f32 = SRGB_TO_LIN_LUT[pixels[offset + 2] as usize];
-        let ir: usize = ((sr * alpha_val + dr * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
-        let ig: usize = ((sg * alpha_val + dg * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
-        let ib: usize = ((sb * alpha_val + db * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
-        let dq: i32 = (dither * 16.0) as i32 + 8;
-        pixels[offset] = (((LIN_TO_SRGB_Q4_LUT[ir] as i32) + dq) >> 4).clamp(0, 255) as u8;
-        pixels[offset + 1] = (((LIN_TO_SRGB_Q4_LUT[ig] as i32) + dq) >> 4).clamp(0, 255) as u8;
-        pixels[offset + 2] = (((LIN_TO_SRGB_Q4_LUT[ib] as i32) + dq) >> 4).clamp(0, 255) as u8;
+        let r_out: f32 =
+            (color.get_red() as f32) * alpha_val + (pixels[offset] as f32) * inv_a + dither;
+        let g_out: f32 =
+            (color.get_green() as f32) * alpha_val + (pixels[offset + 1] as f32) * inv_a + dither;
+        let b_out: f32 =
+            (color.get_blue() as f32) * alpha_val + (pixels[offset + 2] as f32) * inv_a + dither;
+        pixels[offset] = r_out.round().clamp(0.0, 255.0) as u8;
+        pixels[offset + 1] = g_out.round().clamp(0.0, 255.0) as u8;
+        pixels[offset + 2] = b_out.round().clamp(0.0, 255.0) as u8;
         let sa_u32: u32 = (alpha_val * 255.0) as u32;
         let va: u32 = (pixels[offset + 3] as u32) * (255 - sa_u32) + 128;
         pixels[offset + 3] = (sa_u32 + ((va + (va >> 8)) >> 8)).min(255) as u8;
@@ -1200,19 +1190,15 @@ impl<'a> PixelBand<'a> {
         }
         let alpha_val: f32 = (sa as f32) * (1.0 / 255.0);
         let inv_a: f32 = 1.0 - alpha_val;
-        let sr: f32 = SRGB_TO_LIN_LUT[color.get_red() as usize];
-        let sg: f32 = SRGB_TO_LIN_LUT[color.get_green() as usize];
-        let sb: f32 = SRGB_TO_LIN_LUT[color.get_blue() as usize];
-        let dr: f32 = SRGB_TO_LIN_LUT[pixels[offset] as usize];
-        let dg: f32 = SRGB_TO_LIN_LUT[pixels[offset + 1] as usize];
-        let db: f32 = SRGB_TO_LIN_LUT[pixels[offset + 2] as usize];
-        let ir: usize = ((sr * alpha_val + dr * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
-        let ig: usize = ((sg * alpha_val + dg * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
-        let ib: usize = ((sb * alpha_val + db * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
-        let dq: i32 = (dither * 16.0) as i32 + 8;
-        pixels[offset] = (((LIN_TO_SRGB_Q4_LUT[ir] as i32) + dq) >> 4).clamp(0, 255) as u8;
-        pixels[offset + 1] = (((LIN_TO_SRGB_Q4_LUT[ig] as i32) + dq) >> 4).clamp(0, 255) as u8;
-        pixels[offset + 2] = (((LIN_TO_SRGB_Q4_LUT[ib] as i32) + dq) >> 4).clamp(0, 255) as u8;
+        let r_out: f32 =
+            (color.get_red() as f32) * alpha_val + (pixels[offset] as f32) * inv_a + dither;
+        let g_out: f32 =
+            (color.get_green() as f32) * alpha_val + (pixels[offset + 1] as f32) * inv_a + dither;
+        let b_out: f32 =
+            (color.get_blue() as f32) * alpha_val + (pixels[offset + 2] as f32) * inv_a + dither;
+        pixels[offset] = r_out.round().clamp(0.0, 255.0) as u8;
+        pixels[offset + 1] = g_out.round().clamp(0.0, 255.0) as u8;
+        pixels[offset + 2] = b_out.round().clamp(0.0, 255.0) as u8;
         let sa_u32: u32 = sa as u32;
         let va: u32 = (pixels[offset + 3] as u32) * (255 - sa_u32) + 128;
         pixels[offset + 3] = (sa_u32 + ((va + (va >> 8)) >> 8)).min(255) as u8;
@@ -1260,19 +1246,15 @@ impl<'a> PixelBand<'a> {
             return;
         }
         let inv_a: f32 = 1.0 - alpha_val;
-        let sr: f32 = SRGB_TO_LIN_LUT[color.get_red() as usize];
-        let sg: f32 = SRGB_TO_LIN_LUT[color.get_green() as usize];
-        let sb: f32 = SRGB_TO_LIN_LUT[color.get_blue() as usize];
-        let dr: f32 = SRGB_TO_LIN_LUT[pixels[offset] as usize];
-        let dg: f32 = SRGB_TO_LIN_LUT[pixels[offset + 1] as usize];
-        let db: f32 = SRGB_TO_LIN_LUT[pixels[offset + 2] as usize];
-        let ir: usize = ((sr * alpha_val + dr * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
-        let ig: usize = ((sg * alpha_val + dg * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
-        let ib: usize = ((sb * alpha_val + db * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
-        let dq: i32 = (dither * 16.0) as i32 + 8;
-        pixels[offset] = (((LIN_TO_SRGB_Q4_LUT[ir] as i32) + dq) >> 4).clamp(0, 255) as u8;
-        pixels[offset + 1] = (((LIN_TO_SRGB_Q4_LUT[ig] as i32) + dq) >> 4).clamp(0, 255) as u8;
-        pixels[offset + 2] = (((LIN_TO_SRGB_Q4_LUT[ib] as i32) + dq) >> 4).clamp(0, 255) as u8;
+        let r_out: f32 =
+            (color.get_red() as f32) * alpha_val + (pixels[offset] as f32) * inv_a + dither;
+        let g_out: f32 =
+            (color.get_green() as f32) * alpha_val + (pixels[offset + 1] as f32) * inv_a + dither;
+        let b_out: f32 =
+            (color.get_blue() as f32) * alpha_val + (pixels[offset + 2] as f32) * inv_a + dither;
+        pixels[offset] = r_out.round().clamp(0.0, 255.0) as u8;
+        pixels[offset + 1] = g_out.round().clamp(0.0, 255.0) as u8;
+        pixels[offset + 2] = b_out.round().clamp(0.0, 255.0) as u8;
         let sa_u32: u32 = (alpha_val * 255.0) as u32;
         let va: u32 = (pixels[offset + 3] as u32) * (255 - sa_u32) + 128;
         pixels[offset + 3] = (sa_u32 + ((va + (va >> 8)) >> 8)).min(255) as u8;
@@ -1383,19 +1365,13 @@ impl<'a> PixelBand<'a> {
         }
         let char_item: f32 = cov.clamp(0.0, 1.0);
         let inv_c: f32 = 1.0 - char_item;
-        let nr: f32 = SRGB_TO_LIN_LUT[cur[0] as usize];
-        let ng: f32 = SRGB_TO_LIN_LUT[cur[1] as usize];
-        let nb: f32 = SRGB_TO_LIN_LUT[cur[2] as usize];
-        let or: f32 = SRGB_TO_LIN_LUT[saved_rgba[0] as usize];
-        let og: f32 = SRGB_TO_LIN_LUT[saved_rgba[1] as usize];
-        let ob: f32 = SRGB_TO_LIN_LUT[saved_rgba[2] as usize];
-        let ir: usize = ((nr * char_item + or * inv_c) * 4095.0).clamp(0.0, 4095.0) as usize;
-        let ig: usize = ((ng * char_item + og * inv_c) * 4095.0).clamp(0.0, 4095.0) as usize;
-        let ib: usize = ((nb * char_item + ob * inv_c) * 4095.0).clamp(0.0, 4095.0) as usize;
-        pixels[offset] = ((LIN_TO_SRGB_Q4_LUT[ir] + 8) >> 4).min(255) as u8;
-        pixels[offset + 1] = ((LIN_TO_SRGB_Q4_LUT[ig] + 8) >> 4).min(255) as u8;
-        pixels[offset + 2] = ((LIN_TO_SRGB_Q4_LUT[ib] + 8) >> 4).min(255) as u8;
+        let nr: f32 = (cur[0] as f32) * char_item + (saved_rgba[0] as f32) * inv_c;
+        let ng: f32 = (cur[1] as f32) * char_item + (saved_rgba[1] as f32) * inv_c;
+        let nb: f32 = (cur[2] as f32) * char_item + (saved_rgba[2] as f32) * inv_c;
         let na: f32 = (cur[3] as f32) * char_item + (saved_rgba[3] as f32) * inv_c;
+        pixels[offset] = nr.round().clamp(0.0, 255.0) as u8;
+        pixels[offset + 1] = ng.round().clamp(0.0, 255.0) as u8;
+        pixels[offset + 2] = nb.round().clamp(0.0, 255.0) as u8;
         pixels[offset + 3] = na.round().clamp(0.0, 255.0) as u8;
     }
 }

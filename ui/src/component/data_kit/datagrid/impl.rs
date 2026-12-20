@@ -484,7 +484,20 @@ impl EuvDataGrid {
         let hidden_sig: Signal<Vec<String>> =
             hidden_opt.unwrap_or_else(|| Signal::new(init_hidden));
         let multi_sort_sig: Signal<bool> = Signal::new(false);
-        let hovered_row_sig: Signal<Option<usize>> = Signal::new(None);
+        let cols_for_memo: Vec<EuvDataGridColumn> = columns_owned.clone();
+        let rows_for_memo: Vec<Vec<String>> = rows_owned.clone();
+        let filtered_indices_memo: Memo<Vec<usize>> = Memo::new(move || -> Vec<usize> {
+            let query_now: String = filter_sig.get();
+            let sorts_now: Vec<EuvDataGridSort> = sorts_sig.get();
+            let hidden_now: Vec<String> = hidden_sig.get();
+            Self::filter_and_sort_indices(
+                &cols_for_memo,
+                &rows_for_memo,
+                &query_now,
+                &sorts_now,
+                &hidden_now,
+            )
+        });
         let cols_for_vis: Vec<EuvDataGridColumn> = columns_owned.clone();
         let col_chips_builder = move || -> Vec<NodeId> {
             let live: ThemeTokens = use_live_tokens(base_tokens);
@@ -589,7 +602,6 @@ impl EuvDataGrid {
             let live: ThemeTokens = use_live_tokens(base_tokens);
             let pal: ThemePalette = live.get_palette();
             let geo: ThemeGeometry = live.get_geometry();
-            let query_now: String = filter_sig.get();
             let sorts_now: Vec<EuvDataGridSort> = sorts_sig.get();
             let hidden_now: Vec<String> = hidden_sig.get();
             let selected_now: Vec<usize> = sel_sig.get();
@@ -601,13 +613,7 @@ impl EuvDataGrid {
                     is_column_visible(col, &hidden_now)
                 })
                 .collect();
-            let filtered_indices: Vec<usize> = Self::filter_and_sort_indices(
-                &cols_body,
-                &rows_body,
-                &query_now,
-                &sorts_now,
-                &hidden_now,
-            );
+            let filtered_indices: Vec<usize> = filtered_indices_memo.get();
             let (_, _, page_slice): (usize, usize, &[usize]) =
                 Self::paginate_indices(&filtered_indices, cur_page_raw, per_page);
             let total_w: f32 = visible_cols
@@ -798,30 +804,21 @@ impl EuvDataGrid {
                 for (display_idx, orig_row_idx) in page_slice.iter().copied().enumerate() {
                     let is_selected: bool = selected_now.contains(&orig_row_idx);
                     let is_zebra: bool = display_idx % 2 == 1;
-                    let on_enter = move |_: &Event| {
-                        let _: bool = hovered_row_sig.set_if_changed(Some(orig_row_idx));
-                    };
-                    let on_leave = move |_: &Event| {
-                        if hovered_row_sig.get_untracked() == Some(orig_row_idx) {
-                            let _: bool = hovered_row_sig.set_if_changed(None);
-                        }
-                    };
-                    let row_style = move || -> Style {
-                        let live_row: ThemeTokens = use_live_tokens(base_tokens);
-                        let is_hov: bool = hovered_row_sig.get() == Some(orig_row_idx);
-                        let surf: SurfaceColors =
-                            Self::row_colors(live_row.get_palette(), is_selected, is_hov, is_zebra);
-                        style! {
-                            Flex::Direction(FlexDirection::Row)
-                            Width::Size(Length::Percent(100.0))
-                            Width::Min(Length::Number(total_w.max(240.0)))
-                            Flex::AlignItems(AlignItems::Center)
-                            Paint::Background(surf.get_bg())
-                            Paint::Border(Border::new(live_row.get_geometry().get_border_width(), live_row.get_palette().get_border()))
-                        }
-                    };
                     let idle_surf: SurfaceColors =
                         Self::row_colors(pal, is_selected, false, is_zebra);
+                    let hover_surf: SurfaceColors =
+                        Self::row_colors(pal, is_selected, true, is_zebra);
+                    let row_idle_style: Style = style! {
+                        Flex::Direction(FlexDirection::Row)
+                        Width::Size(Length::Percent(100.0))
+                        Width::Min(Length::Number(total_w.max(240.0)))
+                        Flex::AlignItems(AlignItems::Center)
+                        Paint::Background(idle_surf.get_bg())
+                        Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
+                    };
+                    let mut row_hover_paint: PaintStyle = row_idle_style.get_paint();
+                    let _: &mut PaintStyle =
+                        row_hover_paint.set_background(Some(hover_surf.get_bg()));
                     let mut row_cells: Vec<NodeId> = Vec::with_capacity(visible_cols.len() + 1);
                     if selectable {
                         let on_toggle_row = move |_: &Event| {
@@ -914,33 +911,28 @@ impl EuvDataGrid {
                     }
                     let row_node: NodeId = view! {
                         row {
-                            bind_style: row_style
+                            style: row_idle_style
                             role: A11yRole::ListItem
-                            on_pointer_enter: on_enter
-                            on_pointer_leave: on_leave
                             ..row_cells
                         }
                     };
+                    Context::current().get_scene().with_write(
+                        |tree: &mut SceneTree| {
+                            if let Some(rn) = tree.get_node_mut(row_node) {
+                                let _: &mut SceneNode = rn.set_hover_style(Some(row_hover_paint));
+                            }
+                        },
+                        (),
+                    );
                     table_rows.push(row_node);
                 }
             }
             table_rows
         };
-        let cols_min_w: Vec<EuvDataGridColumn> = columns_owned.clone();
-        let cols_footer: Vec<EuvDataGridColumn> = columns_owned;
-        let rows_footer: Vec<Vec<String>> = rows_owned;
+        let cols_min_w: Vec<EuvDataGridColumn> = columns_owned;
         let pagination_builder = move || -> Vec<NodeId> {
             let live: ThemeTokens = use_live_tokens(base_tokens);
-            let query_now: String = filter_sig.get();
-            let sorts_now: Vec<EuvDataGridSort> = sorts_sig.get();
-            let hidden_now: Vec<String> = hidden_sig.get();
-            let filtered: Vec<usize> = Self::filter_and_sort_indices(
-                &cols_footer,
-                &rows_footer,
-                &query_now,
-                &sorts_now,
-                &hidden_now,
-            );
+            let filtered: Vec<usize> = filtered_indices_memo.get();
             let (cur_page, total_pages, slice): (usize, usize, &[usize]) =
                 Self::paginate_indices(&filtered, page_sig.get(), per_page);
             let total_rows: usize = filtered.len();

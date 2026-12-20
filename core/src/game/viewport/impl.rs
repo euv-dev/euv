@@ -155,7 +155,7 @@ impl<'a> GameRenderContext<'a> {
     ///
     /// # Returns
     ///
-    /// - `f32` - Stabilized offscreen workload resolution multiplier in `[0.35, 1.0]`.
+    /// - `f32` - Full native offscreen workload resolution multiplier (`1.0`).
     #[must_use]
     pub fn scene_workload_scale(&self) -> f32 {
         active_scene_workload_scale()

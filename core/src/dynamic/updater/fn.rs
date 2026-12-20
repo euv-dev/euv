@@ -1456,8 +1456,12 @@ pub(crate) fn apply_wasm_bytes(
     } else {
         slot_id
     };
-    let scope: WasmDynamicScope = WasmDynamicScope::Partial {
-        slot_id: target_slot.to_string(),
+    let scope: WasmDynamicScope = if let Some(route) = target_slot.strip_prefix("page:") {
+        WasmDynamicScope::page(route)
+    } else if target_slot.starts_with('/') {
+        WasmDynamicScope::page(target_slot)
+    } else {
+        WasmDynamicScope::component(target_slot)
     };
     mgr.mount_verified_bytes(scope, ver_u64, wasm_bytes.to_vec(), source_label)
         .map(|_: u64| format!("Hot-applied dynamic .wasm v{version} ({byte_label}, zero restart)"))

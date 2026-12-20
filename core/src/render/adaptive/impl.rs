@@ -2529,22 +2529,18 @@ impl Default for FrameBudgetStabilizer {
 
 /// Hysteresis-guarded EWMA + p95 frame-budget stabilization for `FrameBudgetStabilizer`.
 impl FrameBudgetStabilizer {
-    /// Creates a `FrameBudgetStabilizer` initialized at `1.0` maximum quality with explicit `min_scale` floor.
+    /// Creates a `FrameBudgetStabilizer` locked at `1.0` (`100%` full native visual quality; never downscales resolution or workload).
     ///
     /// # Arguments
     ///
-    /// - `f32` - Minimum allowed offscreen 3D/water resolution scale floor (`0.35..=1.0`).
+    /// - `f32` - Legacy minimum scale hint (retained for API compatibility; floor is strictly locked at `1.0`).
     ///
     /// # Returns
     ///
-    /// - `Self` - Initialized frame-budget stabilizer.
+    /// - `Self` - Initialized frame-budget telemetry stabilizer.
     #[must_use]
     pub fn with_min_scale(min_scale: f32) -> Self {
-        let clamped_min: f32 = if min_scale.is_finite() {
-            min_scale.clamp(0.35, 1.0)
-        } else {
-            FRAME_BUDGET_MIN_SCALE_GPU
-        };
+        let _: f32 = min_scale;
         Self {
             window_wall_ms: [0.0; FRAME_BUDGET_WINDOW_SAMPLES],
             window_work_ms: [0.0; FRAME_BUDGET_WINDOW_SAMPLES],
@@ -2556,7 +2552,7 @@ impl FrameBudgetStabilizer {
             p95_work_ms: 0.0,
             target_hz: HIGH_REFRESH_DEFAULT_HZ,
             workload_scale: 1.0,
-            min_scale: clamped_min,
+            min_scale: 1.0,
             over_budget_streak: 0,
             under_budget_streak: 0,
             cooldown_frames: 0,
@@ -2565,23 +2561,7 @@ impl FrameBudgetStabilizer {
         }
     }
 
-    /// Quantizes `raw_scale` onto `FRAME_BUDGET_SCALE_STEP` (`5%`) increments clamped to `[min_scale, 1.0]`.
-    ///
-    /// # Arguments
-    ///
-    /// - `f32` - Unquantized workload scale.
-    /// - `f32` - Minimum workload scale floor.
-    ///
-    /// # Returns
-    ///
-    /// - `f32` - Quantized scale within `[min_scale, 1.0]`.
-    #[must_use]
-    fn quantize_scale(raw_scale: f32, min_scale: f32) -> f32 {
-        let stepped: f32 = (raw_scale / FRAME_BUDGET_SCALE_STEP).round() * FRAME_BUDGET_SCALE_STEP;
-        stepped.clamp(min_scale, 1.0)
-    }
-
-    /// Computes exact 95th-percentile value from the first `count` entries of `samples` on the stack with zero heap allocations.
+    /// Computes exact 95th-percentile value from the first `count` entries of `samples` on the stack in linear expected time with zero heap allocations.
     ///
     /// # Arguments
     ///
@@ -2597,11 +2577,13 @@ impl FrameBudgetStabilizer {
         if active == 0 {
             return 0.0;
         }
-        let mut sorted: [f32; FRAME_BUDGET_WINDOW_SAMPLES] = *samples;
-        let slice: &mut [f32] = &mut sorted[..active];
-        slice.sort_unstable_by(f32::total_cmp);
-        let p95_idx: usize = ((active.saturating_sub(1)).saturating_mul(95) + 50) / 100;
-        slice[p95_idx.min(active.saturating_sub(1))]
+        let mut scratch: [f32; FRAME_BUDGET_WINDOW_SAMPLES] = *samples;
+        let slice: &mut [f32] = &mut scratch[..active];
+        let p95_idx: usize = (((active.saturating_sub(1)).saturating_mul(95) + 50) / 100)
+            .min(active.saturating_sub(1));
+        let (_, nth, _): (&mut [f32], &mut f32, &mut [f32]) =
+            slice.select_nth_unstable_by(p95_idx, f32::total_cmp);
+        *nth
     }
 
     /// Resets transient streak and cooldown counters after a major viewport resize or route transition so quality recovers immediately when load drops.
@@ -2731,57 +2713,19 @@ impl FrameBudgetStabilizer {
         let under_work: bool = !has_work_signal
             || (next_ewma_work <= budget_ms * FRAME_BUDGET_WORK_RECOVER_RATIO
                 && p95_work <= budget_ms * FRAME_BUDGET_WORK_OVER_RATIO);
-        let cur_scale: f32 = self.get_workload_scale();
-        let min_scale: f32 = self.get_min_scale();
         if over_wall || over_work {
             let next_over: u32 = self.get_over_budget_streak().saturating_add(1);
             self.set_over_budget_streak(next_over);
             self.set_under_budget_streak(0);
-            if next_over >= FRAME_BUDGET_DOWN_STREAK
-                && self.get_cooldown_frames() == 0
-                && cur_scale > min_scale + 0.001
-            {
-                let wall_ratio: f32 = (next_ewma_wall / budget_ms).max(1.0);
-                let work_ratio: f32 = if has_work_signal {
-                    (next_ewma_work / (budget_ms * FRAME_BUDGET_WORK_OVER_RATIO)).max(1.0)
-                } else {
-                    1.0
-                };
-                let worst_ratio: f32 = wall_ratio.max(work_ratio);
-                let raw_drop: f32 =
-                    ((worst_ratio - 1.0) * 0.45).clamp(FRAME_BUDGET_SCALE_STEP, 0.15);
-                let next_scale: f32 = Self::quantize_scale(cur_scale - raw_drop, min_scale);
-                self.set_workload_scale(next_scale);
-                self.set_over_budget_streak(0);
-                self.set_cooldown_frames(FRAME_BUDGET_DOWN_COOLDOWN);
-                self.set_recovery_backoff(
-                    self.get_recovery_backoff()
-                        .saturating_mul(2)
-                        .min(FRAME_BUDGET_MAX_RECOVERY_BACKOFF),
-                );
-            }
-        } else if cur_scale < 0.999 && under_wall && under_work {
+        } else if under_wall && under_work {
             let next_under: u32 = self.get_under_budget_streak().saturating_add(1);
             self.set_under_budget_streak(next_under);
             self.set_over_budget_streak(0);
-            let required_up: u32 =
-                FRAME_BUDGET_UP_STREAK.saturating_mul(self.get_recovery_backoff().max(1));
-            if next_under >= required_up && self.get_cooldown_frames() == 0 {
-                let next_scale: f32 =
-                    Self::quantize_scale(cur_scale + FRAME_BUDGET_SCALE_STEP, min_scale);
-                self.set_workload_scale(next_scale);
-                self.set_under_budget_streak(0);
-                self.set_cooldown_frames(FRAME_BUDGET_UP_COOLDOWN);
-                let next_backoff: u32 = if next_scale >= 0.999 {
-                    1
-                } else {
-                    (self.get_recovery_backoff() / 2).max(1)
-                };
-                self.set_recovery_backoff(next_backoff);
-            }
         } else {
             self.set_over_budget_streak(0);
         }
-        self.get_workload_scale()
+        self.set_min_scale(1.0);
+        self.set_workload_scale(1.0);
+        1.0
     }
 }

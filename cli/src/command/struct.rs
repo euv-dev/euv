@@ -85,6 +85,9 @@ pub struct GuestWasmBuildConfig {
     pub(crate) input_wasm: Option<PathBuf>,
     /// Semantic application version string attached to verification metadata.
     pub(crate) version: String,
+    /// Target 3-tier update scope label (`"app"` for Full-App ABI v2 bundles).
+    #[serde(default)]
+    pub(crate) scope: String,
     /// Extra Cargo feature names merged alongside `guest-wasm`.
     pub(crate) extra_features: Vec<String>,
     /// Whether `--no-default-features` should be passed to Cargo.
@@ -110,6 +113,9 @@ pub struct GuestWasmBuildReport {
     pub(crate) gzip_path: Option<String>,
     /// Normalized semantic version string.
     pub(crate) version: String,
+    /// Target 3-tier update scope label (`"app"` for Full-App ABI v2 bundles).
+    #[serde(default)]
+    pub(crate) scope: String,
     /// Verified ABI version returned by `euv_app_abi_version()` (`2`).
     #[get(type(copy))]
     pub(crate) abi_version: u32,

@@ -105,6 +105,8 @@ impl NativeGpuDriver {
             last_presented_time_ns: 0,
             last_gpu_exec_ns: 0,
             present_with_transaction: false,
+            display_sync_enabled: false,
+            cached_drawable_dims: (0, 0),
             #[cfg(any(target_os = "macos", target_os = "ios"))]
             scratch_primitives: Vec::new(),
             #[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -163,13 +165,19 @@ impl NativeGpuDriver {
     /// - `usize` - Native `CAMetalLayer*` pointer (`0` detaches).
     pub fn attach_metal_layer(&mut self, layer_handle: usize) {
         let dev: usize = self.get_device_handle();
+        let sync_enabled: bool = self.get_display_sync_enabled();
         let Self {
             surface_layer_handle,
+            cached_drawable_dims,
             ..
         } = self;
         *surface_layer_handle = layer_handle;
+        *cached_drawable_dims = (0, 0);
         if dev != 0 && layer_handle != 0 {
             configure_native_metal_layer(dev, layer_handle);
+            if sync_enabled {
+                configure_native_metal_display_sync(layer_handle, true);
+            }
         }
     }
 
@@ -180,9 +188,39 @@ impl NativeGpuDriver {
     /// - `bool` - `true` for hardware display sync; `false` for uncapped non-blocking presentation.
     pub fn set_display_sync_enabled(&mut self, enabled: bool) {
         let layer_handle: usize = self.get_surface_layer_handle();
+        let Self {
+            display_sync_enabled,
+            ..
+        } = self;
+        *display_sync_enabled = enabled;
         if layer_handle != 0 {
             configure_native_metal_display_sync(layer_handle, enabled);
         }
+    }
+
+    /// Returns `true` when `CAMetalLayer.drawableSize` must be updated for `(width, height)` compared against `cached_drawable_dims`.
+    ///
+    /// # Arguments
+    ///
+    /// - `u32` - Target physical surface width in pixels.
+    /// - `u32` - Target physical surface height in pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the cached drawable dimensions differ from `(width, height)`.
+    #[must_use]
+    pub fn needs_drawable_resize(&self, width: u32, height: u32) -> bool {
+        width > 0 && height > 0 && self.get_cached_drawable_dims() != (width, height)
+    }
+
+    /// Returns `true` when per-frame `addPresentedHandler:` scanout telemetry should be attached to the Metal drawable.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` during VSync display sync or live-resize transaction presentation; `false` in uncapped `Immediate` mode.
+    #[must_use]
+    pub fn should_attach_presented_handler(&self) -> bool {
+        self.get_display_sync_enabled() || self.get_present_with_transaction()
     }
 
     /// Toggles synchronous CoreAnimation transaction presentation on macOS (`CAMetalLayer.presentsWithTransaction`) for tear-free, zero-stretch live window resizing.

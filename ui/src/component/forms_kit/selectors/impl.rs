@@ -172,7 +172,6 @@ impl EuvMultiSelect {
             Paint::Background(card_surface.get_bg())
             Paint::Border(Border::new(init_geometry.get_border_width(), card_surface.get_border()))
             Paint::Radius(Length::Number(init_geometry.get_radius_lg()))
-            Paint::Shadow(init_geometry.get_shadow_md())
             Layout::Overflow(Overflow::Hidden)
             Interact::StopEvent(Toggle::On)
             Interact::StopScroll(Toggle::On)
@@ -301,6 +300,9 @@ impl EuvMultiSelect {
         };
         let opts_for_list: Rc<[String]> = Rc::clone(&options_rc);
         let build_options = move || -> Vec<NodeId> {
+            if !open_sig.get() {
+                return Vec::new();
+            }
             let live_tok: ThemeTokens = use_live_tokens(base_tokens);
             let live_p: ThemePalette = live_tok.get_palette();
             let live_g: ThemeGeometry = live_tok.get_geometry();
@@ -841,7 +843,6 @@ impl EuvRichSelect {
             Paint::Background(card_surface.get_bg())
             Paint::Border(Border::new(init_geometry.get_border_width(), card_surface.get_border()))
             Paint::Radius(Length::Number(init_geometry.get_radius_lg()))
-            Paint::Shadow(init_geometry.get_shadow_md())
             Layout::Overflow(Overflow::Hidden)
             Interact::StopEvent(Toggle::On)
             Interact::StopScroll(Toggle::On)
@@ -899,6 +900,9 @@ impl EuvRichSelect {
         let opts_for_rows: Rc<[EuvRichSelectOption]> = Rc::clone(&options_rc);
         let cb_for_rows: Option<EuvFormsStrCallback> = on_change_cb.clone();
         let build_option_rows = move || -> Vec<NodeId> {
+            if !open_sig.get() {
+                return Vec::new();
+            }
             let live_tok: ThemeTokens = use_live_tokens(base_tokens);
             let live_p: ThemePalette = live_tok.get_palette();
             let live_g: ThemeGeometry = live_tok.get_geometry();
@@ -1469,7 +1473,6 @@ impl EuvCascader {
             Paint::Background(card_surface.get_bg())
             Paint::Border(Border::new(init_geometry.get_border_width(), card_surface.get_border()))
             Paint::Radius(Length::Number(init_geometry.get_radius_lg()))
-            Paint::Shadow(init_geometry.get_shadow_md())
             Layout::Overflow(Overflow::Hidden)
             Interact::StopEvent(Toggle::On)
             Interact::StopScroll(Toggle::On)

@@ -312,7 +312,6 @@ pub(crate) fn fullscreen_button_base_style(
         Paint::Radius(Length::Number(geometry.get_radius_sm()))
         Paint::Background(surface.get_bg())
         Paint::Border(Border::new(geometry.get_border_width(), surface.get_border()))
-        Paint::Shadow(geometry.get_shadow_xs())
         Layout::Overflow(Overflow::Hidden)
         Interact::Cursor(CursorIcon::Pointer)
         Interact::PointerEvents(PointerEvents::Auto)
@@ -459,7 +458,6 @@ pub(crate) fn toolbar_action_button_style(
         Paint::Radius(Length::Number(geometry.get_radius_sm()))
         Paint::Background(surface.get_bg())
         Paint::Border(Border::new(geometry.get_border_width(), surface.get_border()))
-        Paint::Shadow(geometry.get_shadow_xs())
         Layout::Overflow(Overflow::Hidden)
         Interact::Cursor(CursorIcon::Pointer)
         Interact::PointerEvents(PointerEvents::Auto)
@@ -701,7 +699,6 @@ where
                                 live_g.get_border_width(),
                                 next_surface.get_border(),
                             ))
-                            .set_shadow(Some(live_g.get_shadow_xs()))
                             .set_radius(CornerRadius::all(live_g.get_radius_sm()));
                         let _: &mut SceneNode = node.set_hover_style(Some(next_hover_paint));
                         scene_tree.mark_dirty(btn_node, DIRTY_PAINT);

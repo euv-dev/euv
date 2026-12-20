@@ -961,7 +961,7 @@ fn code_block_and_mermaid_top_right_buttons_share_radius_colors_icon_size_order_
                         st.get_paint().get_border(),
                         Border::new(geo.get_border_width(), idle_surf.get_border())
                     );
-                    assert_eq!(st.get_paint().box_shadow(), Some(geo.get_shadow_xs()));
+                    assert_eq!(st.get_paint().box_shadow(), None);
                     assert_eq!(
                         node.hover_paint()
                             .and_then(|paint: PaintStyle| paint.background_color()),

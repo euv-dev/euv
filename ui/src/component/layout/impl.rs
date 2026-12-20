@@ -685,7 +685,7 @@ impl EuvAppShell {
                 ))
                 .set_border(Border::new(live_g.get_border_width(), live_p.get_border()))
                 .set_radius(CornerRadius::all(live_g.get_radius_lg()))
-                .set_shadow(Some(live_g.get_shadow_lg()));
+                .set_shadow(None);
         }
     }
 
@@ -2233,7 +2233,6 @@ impl EuvAppShell {
             Paint::Background(if init_frameless_dock { COLOR_TRANSPARENT } else { palette.get_card().with_alpha(SHELL_BOTTOM_NAV_BG_ALPHA) })
             Paint::Border(Border::new(if init_frameless_dock { 0.0 } else { geometry.get_border_width() }, if init_frameless_dock { COLOR_TRANSPARENT } else { palette.get_border() }))
             Paint::Radius(Length::Number(if init_frameless_dock { 0.0 } else { dock_radius }))
-            if init_frameless_dock { Paint::Shadow(Shadow::default()) } else { Paint::Shadow(geometry.get_shadow_lg()) }
             Layout::Overflow(Overflow::Hidden)
             Interact::PointerEvents(if has_bottom_nav && !init_desktop { PointerEvents::Auto } else { PointerEvents::None })
             Interact::StopScroll(Toggle::On)
@@ -2259,7 +2258,6 @@ impl EuvAppShell {
             Height::Size(Length::Percent(100.0))
             Paint::Background(palette.get_card())
             Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
-            Paint::Shadow(geometry.get_shadow_lg())
             Layout::Overflow(Overflow::Hidden)
         };
         let scroll_tertiary_style: Style = style! {
@@ -4376,8 +4374,7 @@ impl EuvAppShell {
                                 .get_mut_style()
                                 .get_mut_paint()
                                 .set_background(Some(next_p.get_card()))
-                                .set_border(Border::new(next_bw, next_p.get_border()))
-                                .set_shadow(Some(next_g.get_shadow_lg()));
+                                .set_border(Border::new(next_bw, next_p.get_border()));
                             tree.mark_dirty(drawer_panel, DIRTY_PAINT);
                         }
                         if let Some(drawer_scroll_node) = tree.get_node_mut(drawer_scroll) {

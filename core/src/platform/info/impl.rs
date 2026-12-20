@@ -87,6 +87,143 @@ impl PlatformKind {
         }
     }
 
+    /// Returns `true` when this platform targets handheld mobile, tablet, HarmonyOS, or wearable touch devices.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Platform kind.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` for iOS, iPadOS, Android, HarmonyOS, and Wearable targets.
+    #[must_use]
+    pub const fn is_mobile(&self) -> bool {
+        matches!(
+            *self,
+            Self::Ios | Self::IpadOs | Self::Android | Self::HarmonyOs | Self::Wearable
+        )
+    }
+
+    /// Returns `true` when this platform targets native desktop workstations (`macOS`, `Windows`, or `Linux`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Platform kind.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` for macOS, Windows, and Linux desktop targets.
+    #[must_use]
+    pub const fn is_desktop(&self) -> bool {
+        matches!(*self, Self::MacOs | Self::Windows | Self::Linux)
+    }
+
+    /// Returns `true` when this platform executes inside a browser or super-app web-like container (`Web`, `MiniApp`, or `QuickApp`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Platform kind.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` for Web, MiniApp, and QuickApp targets.
+    #[must_use]
+    pub const fn is_web(&self) -> bool {
+        matches!(*self, Self::Web | Self::MiniApp | Self::QuickApp)
+    }
+
+    /// Returns the compile-time active host `PlatformKind` without requiring target `#[cfg]` code in downstream apps.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Active compiled host platform kind.
+    #[must_use]
+    pub const fn current() -> Self {
+        #[cfg(target_arch = "wasm32")]
+        {
+            Self::Web
+        }
+        #[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
+        {
+            Self::MacOs
+        }
+        #[cfg(all(not(target_arch = "wasm32"), target_os = "windows"))]
+        {
+            Self::Windows
+        }
+        #[cfg(all(not(target_arch = "wasm32"), target_os = "linux"))]
+        {
+            Self::Linux
+        }
+        #[cfg(all(not(target_arch = "wasm32"), target_os = "android"))]
+        {
+            Self::Android
+        }
+        #[cfg(all(not(target_arch = "wasm32"), target_os = "ios"))]
+        {
+            Self::Ios
+        }
+        #[cfg(all(
+            not(target_arch = "wasm32"),
+            not(any(
+                target_os = "macos",
+                target_os = "windows",
+                target_os = "linux",
+                target_os = "android",
+                target_os = "ios"
+            ))
+        ))]
+        {
+            Self::Headless
+        }
+    }
+
+    /// Returns the canonical persistent storage root descriptor label for this platform.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Platform kind.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Canonical persistent storage root identifier.
+    #[must_use]
+    pub const fn storage_root_label(&self) -> &'static str {
+        match *self {
+            Self::MacOs => PLATFORM_STORAGE_ROOT_MACOS,
+            Self::Windows => PLATFORM_STORAGE_ROOT_WINDOWS,
+            Self::Linux => PLATFORM_STORAGE_ROOT_LINUX,
+            Self::Ios => PLATFORM_STORAGE_ROOT_IOS,
+            Self::IpadOs => PLATFORM_STORAGE_ROOT_IPADOS,
+            Self::Android => PLATFORM_STORAGE_ROOT_ANDROID,
+            Self::HarmonyOs => PLATFORM_STORAGE_ROOT_HARMONY,
+            Self::Wearable => PLATFORM_STORAGE_ROOT_WEARABLE,
+            Self::Web => PLATFORM_STORAGE_ROOT_WEB,
+            Self::MiniApp => PLATFORM_STORAGE_ROOT_MINIAPP,
+            Self::QuickApp => PLATFORM_STORAGE_ROOT_QUICKAPP,
+            Self::Terminal => PLATFORM_STORAGE_ROOT_TERMINAL,
+            Self::TerminalCli => PLATFORM_STORAGE_ROOT_TERMINAL_CLI,
+            Self::Headless => PLATFORM_STORAGE_ROOT_HEADLESS,
+        }
+    }
+
+    /// Returns the uniform full-fidelity per-frame physical GPU pixel budget shared identically across all platforms and viewport sizes (zero mobile or narrow-viewport downscaling).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Platform kind.
+    /// - `f32` - Active logical viewport width in device-independent pixels (retained for API compatibility; never used to downgrade quality).
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Uniform full-fidelity physical pixel budget (`PLATFORM_UNIFORM_GPU_PIXEL_BUDGET`).
+    #[must_use]
+    pub fn default_gpu_pixel_budget(&self, logical_width: f32) -> u64 {
+        let _: &Self = self;
+        let _: f32 = logical_width;
+        PLATFORM_UNIFORM_GPU_PIXEL_BUDGET
+    }
+
     /// Returns the default hardware or software `GraphicsBackend` associated with this platform.
     ///
     /// # Arguments

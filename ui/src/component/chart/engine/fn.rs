@@ -3299,11 +3299,6 @@ fn render_tooltip_card(
     );
     let card_rect: Rect = Rect::new(card_x, card_y, card_w, card_h);
     let rad: CornerRadius = CornerRadius::all(geometry.get_radius_md());
-    display_list.push(DrawCommand::BoxShadow {
-        rect: card_rect,
-        radius: rad,
-        shadow: geometry.get_shadow_md(),
-    });
     display_list.push(DrawCommand::FillRoundedRect {
         rect: card_rect,
         color: theme_palette.get_card().multiply_alpha(0.96),

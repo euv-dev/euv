@@ -262,22 +262,18 @@ impl Engine3dSignals {
     /// - `RenderQualityConfig` - Maximum-quality 3D rendering configuration.
     #[must_use]
     pub(crate) fn max_quality_config() -> RenderQualityConfig {
-        #[cfg(any(target_os = "ios", target_os = "android", target_arch = "wasm32"))]
-        let draw_distance: f32 = 380.0;
-        #[cfg(not(any(target_os = "ios", target_os = "android", target_arch = "wasm32")))]
-        let draw_distance: f32 = 520.0;
         let mut config_spec: RenderQualityConfig =
             RenderQualityConfig::from_preset(QualityPreset::Cinematic);
         config_spec
             .set_resolution_preset(ResolutionPreset::Uhd4k)
             .set_resolution_scale(1.0)
-            .set_dynamic_resolution(true)
+            .set_dynamic_resolution(false)
             .set_target_fps(60.0)
             .set_ray_tracing(RayTracingMode::FullPathTracedGi)
             .set_reflection_bounces(3)
             .set_upscaler(UpscalerMode::Native)
             .set_anti_aliasing(AntiAliasingMode::Tsr)
-            .set_draw_distance(draw_distance)
+            .set_draw_distance(520.0)
             .set_lod_bias(0.5)
             .set_frustum_culling(true)
             .set_chunk_streaming(true)
@@ -653,15 +649,11 @@ impl LazyWaterScene {
     /// - `GyroLiquidConfig` - Maximum-quality liquid simulation configuration.
     #[must_use]
     pub(crate) fn max_quality_config() -> GyroLiquidConfig {
-        #[cfg(any(target_os = "ios", target_os = "android", target_arch = "wasm32"))]
-        let (substeps, solver_iters, particle_count): (u32, u32, usize) = (2, 3, 360);
-        #[cfg(not(any(target_os = "ios", target_os = "android", target_arch = "wasm32")))]
-        let (substeps, solver_iters, particle_count): (u32, u32, usize) = (2, 4, 480);
         let mut config_spec: GyroLiquidConfig = GyroLiquidConfig::default();
         config_spec
-            .set_substeps(substeps)
-            .set_solver_iterations(solver_iters)
-            .set_base_particle_count(particle_count)
+            .set_substeps(2)
+            .set_solver_iterations(4)
+            .set_base_particle_count(480)
             .set_buoyant_bodies_enabled(true);
         config_spec
     }
@@ -7602,19 +7594,6 @@ impl GameScene for DemoOpenWorld3DScene {
         let signals: Engine3dSignals = self.active_signals();
         let mut quality: RenderQualityConfig = signals.get_engine3d_quality().get_untracked();
         let direct_gpu_active: bool = ctx.is_direct_gpu_active();
-        if !direct_gpu_active {
-            quality.set_dynamic_resolution(true);
-            quality.set_reflection_bounces(
-                quality
-                    .get_reflection_bounces()
-                    .min(SOFTWARE_3D_MAX_REFLECTION_BOUNCES),
-            );
-            quality.set_draw_distance(
-                quality
-                    .get_draw_distance()
-                    .min(SOFTWARE_3D_MAX_DRAW_DISTANCE),
-            );
-        }
         let raw_user_res_scale: f32 =
             if quality.get_resolution_scale().is_finite() && quality.get_resolution_scale() > 0.0 {
                 quality.get_resolution_scale().clamp(0.25, 2.0)
@@ -7623,60 +7602,23 @@ impl GameScene for DemoOpenWorld3DScene {
             };
         let alpha_milli: i32 = (alpha.clamp(0.0, 1.0) * 1000.0).round() as i32;
         let world_rev: u64 = self.get_gpu_target().get_world_revision();
-        let has_cached_frame: bool = {
-            let Self {
-                cached_world_frame, ..
-            } = self;
-            cached_world_frame.is_some()
-        };
-        let prev_cached_q: RenderQualityConfig = self.get_cached_quality();
-        let mut user_q_cmp: RenderQualityConfig = quality;
-        if quality.get_dynamic_resolution() && prev_cached_q.get_dynamic_resolution() {
-            user_q_cmp.set_resolution_scale(prev_cached_q.get_resolution_scale());
-            user_q_cmp.set_lod_bias(prev_cached_q.get_lod_bias());
-        }
         let alpha_matches_cached: bool =
             self.get_cached_alpha_milli() == alpha_milli || alpha_milli == 0;
-        let can_skip_drs_for_reuse: bool = !direct_gpu_active
-            && has_cached_frame
-            && !self.get_gpu_target().needs_world_render()
-            && self.get_cached_world_rev() == world_rev
-            && alpha_matches_cached
-            && prev_cached_q == user_q_cmp
-            && (raw_user_res_scale - 1.0).abs() <= 0.001;
         let prev_render_ms: f32 = self.get_last_render_ms();
-        if can_skip_drs_for_reuse {
-            quality = prev_cached_q;
-        } else if quality.get_dynamic_resolution() && prev_render_ms > 0.05 {
+        if prev_render_ms > 0.05 {
             let _: FramePacingTelemetry3D = self
                 .get_mut_renderer()
                 .apply_frame_pacing_feedback(prev_render_ms, &mut quality);
         }
         let dpr: f32 = ViewportMetrics::clamp_scale(ctx.scale_factor());
-        let drs_res_scale: f32 =
-            if quality.get_resolution_scale().is_finite() && quality.get_resolution_scale() > 0.0 {
-                quality.get_resolution_scale().clamp(0.25, 2.0)
-            } else {
-                1.0
-            };
         let use_tsr_upscale: bool = !direct_gpu_active
             && quality.get_anti_aliasing() == AntiAliasingMode::Tsr
-            && drs_res_scale < 0.99;
-        let workload_scale: f32 = ctx.scene_workload_scale();
-        let min_scale_floor: f32 = if direct_gpu_active {
-            GAME3D_MIN_EFFECTIVE_SCALE_GPU
+            && raw_user_res_scale < 0.99;
+        let effective_res_scale: f32 = if use_tsr_upscale {
+            1.0
         } else {
-            GAME3D_MIN_EFFECTIVE_SCALE_SOFTWARE
-        }
-        .min(raw_user_res_scale);
-        let combined_scale: f32 = if use_tsr_upscale {
-            workload_scale
-        } else if drs_res_scale <= 1.0 && workload_scale <= 1.0 {
-            drs_res_scale.min(workload_scale)
-        } else {
-            drs_res_scale * workload_scale
+            raw_user_res_scale
         };
-        let effective_res_scale: f32 = combined_scale.clamp(min_scale_floor, 2.0);
         let phys_w: u32 = ViewportMetrics::compute_lossless_physical_dim(
             f64::from(size.get_width().max(64.0)) * f64::from(effective_res_scale),
             dpr,
@@ -7685,38 +7627,7 @@ impl GameScene for DemoOpenWorld3DScene {
             f64::from(size.get_height().max(64.0)) * f64::from(effective_res_scale),
             dpr,
         );
-        let (mut vw, mut vh): (u32, u32) = (phys_w.clamp(160, 16_384), phys_h.clamp(160, 16_384));
-        let is_static_scene: bool = self.get_paused()
-            || (self.get_prev_speed_mps().abs() < GAME3D_STATIC_SPEED_THRESHOLD_MPS
-                && self.get_prev_camera_shake() < 0.01);
-        let max_pixels: u64 = if direct_gpu_active {
-            #[cfg(any(target_os = "ios", target_os = "android"))]
-            {
-                DIRECT_GPU_3D_MOBILE_MAX_PIXELS
-            }
-            #[cfg(target_arch = "wasm32")]
-            {
-                if size.get_width() >= DIRECT_GPU_3D_DESKTOP_MIN_LOGICAL_WIDTH {
-                    DIRECT_GPU_3D_DESKTOP_MAX_PIXELS
-                } else {
-                    DIRECT_GPU_3D_MOBILE_MAX_PIXELS
-                }
-            }
-            #[cfg(not(any(target_os = "ios", target_os = "android", target_arch = "wasm32")))]
-            {
-                DIRECT_GPU_3D_DESKTOP_MAX_PIXELS
-            }
-        } else if is_static_scene {
-            SOFTWARE_3D_STATIC_MAX_PIXELS
-        } else {
-            SOFTWARE_3D_MAX_PIXELS
-        };
-        let pixel_area: u64 = u64::from(vw).saturating_mul(u64::from(vh));
-        if pixel_area > max_pixels {
-            let down_ratio: f64 = ((max_pixels as f64) / (pixel_area as f64)).sqrt();
-            vw = (((vw as f64) * down_ratio).floor() as u32).clamp(160, 16_384);
-            vh = (((vh as f64) * down_ratio).floor() as u32).clamp(160, 16_384);
-        }
+        let (vw, vh): (u32, u32) = (phys_w.clamp(160, 16_384), phys_h.clamp(160, 16_384));
         let next_fence: u64 = self.get_frame_fence().saturating_add(1);
         self.set_frame_fence(next_fence);
         let dst_rect: Rect = Rect::new(0.0, 0.0, size.get_width(), size.get_height());
@@ -7729,13 +7640,7 @@ impl GameScene for DemoOpenWorld3DScene {
         let mut direct_gpu_submitted: bool = false;
         let gpu_handle: GpuTextureHandle = self.get_gpu_target().get_handle();
         if direct_gpu_active {
-            #[cfg(not(target_arch = "wasm32"))]
-            let render_started: Instant = Instant::now();
-            #[cfg(target_arch = "wasm32")]
-            let render_started_ms: f64 = window()
-                .and_then(|win: Window| win.performance())
-                .map(|perf: Performance| perf.now())
-                .unwrap_or(0.0);
+            let render_started: MonotonicInstant = MonotonicInstant::now();
             let mesh_lib_len: usize = self.get_world().get_mesh_library().len();
             let needs_mesh_rebuild: bool = {
                 let Self {
@@ -7788,13 +7693,7 @@ impl GameScene for DemoOpenWorld3DScene {
                     })
                     .sum();
                 ctx.submit_gpu_scene_pass(dst_rect, DirectGpuScenePass::World3d(scene_pass));
-                #[cfg(not(target_arch = "wasm32"))]
-                let measured_ms: f32 = (render_started.elapsed().as_nanos() as f32) / 1_000_000.0;
-                #[cfg(target_arch = "wasm32")]
-                let measured_ms: f32 = window()
-                    .and_then(|win: Window| win.performance())
-                    .map(|perf: Performance| ((perf.now() - render_started_ms).max(0.0)) as f32)
-                    .unwrap_or(0.0);
+                let measured_ms: f32 = render_started.elapsed_ms() as f32;
                 self.set_last_render_ms(measured_ms);
                 let last_stats: &mut RenderStats3D = self.get_mut_renderer().get_mut_last_stats();
                 last_stats.set_render_width(vw);
@@ -7836,13 +7735,7 @@ impl GameScene for DemoOpenWorld3DScene {
         }
         if !blitted_pooled {
             self.set_cached_world_frame(None);
-            #[cfg(not(target_arch = "wasm32"))]
-            let render_started: Instant = Instant::now();
-            #[cfg(target_arch = "wasm32")]
-            let render_started_ms: f64 = window()
-                .and_then(|win: Window| win.performance())
-                .map(|perf: Performance| perf.now())
-                .unwrap_or(0.0);
+            let render_started: MonotonicInstant = MonotonicInstant::now();
             let mut cpu_render_quality: RenderQualityConfig = quality;
             if !use_tsr_upscale {
                 cpu_render_quality.set_resolution_scale(1.0);
@@ -7892,19 +7785,7 @@ impl GameScene for DemoOpenWorld3DScene {
                 };
                 ctx.draw_image(dst_rect, frame_img);
             }
-            #[cfg(not(target_arch = "wasm32"))]
-            let measured_ms: f32 = (render_started.elapsed().as_nanos() as f32) / 1_000_000.0;
-            #[cfg(target_arch = "wasm32")]
-            let measured_ms: f32 = window()
-                .and_then(|win: Window| win.performance())
-                .map(|perf: Performance| ((perf.now() - render_started_ms).max(0.0)) as f32)
-                .unwrap_or_else(|| {
-                    if self.get_smoothed_fps() > 1.0 {
-                        1000.0 / self.get_smoothed_fps()
-                    } else {
-                        16.67
-                    }
-                });
+            let measured_ms: f32 = render_started.elapsed_ms() as f32;
             self.set_last_render_ms(measured_ms);
             self.set_cached_world_rev(world_rev);
             self.set_cached_dims((vw, vh));

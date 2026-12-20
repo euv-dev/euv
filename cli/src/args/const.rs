@@ -26,3 +26,6 @@ pub(crate) const SHELL_NAME_BASH: &str = "bash";
 pub(crate) const SHELL_NAME_ZSH: &str = "zsh";
 pub(crate) const SHELL_NAME_FISH: &str = "fish";
 pub(crate) const SHELL_NAME_POWERSHELL: &str = "powershell";
+pub(crate) const UPDATE_SCOPE_COMPONENT: &str = "component";
+pub(crate) const UPDATE_SCOPE_PAGE: &str = "page";
+pub(crate) const UPDATE_SCOPE_APP: &str = "app";

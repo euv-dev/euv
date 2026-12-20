@@ -121,3 +121,23 @@ pub struct CachedResourceSnapshot<T> {
     /// Guard preventing duplicate concurrent background refresh jobs.
     pub(crate) refreshing: Arc<AtomicBool>,
 }
+
+/// Internal interior-mutable state owned by [`AssetLoader`].
+#[derive(Debug, Default)]
+pub(crate) struct AssetLoaderState {
+    /// Embedded in-memory assets registered via `register_embedded` keyed by normalized path.
+    pub(crate) embedded: HashMap<String, Vec<u8>>,
+    /// Mounted `.euvpak` virtual filesystem archives searched in reverse mount order.
+    pub(crate) paks: Vec<Arc<EuvPakArchive>>,
+    /// Optional native filesystem root directory for bundle/local asset lookups.
+    pub(crate) asset_root: Option<PathBuf>,
+    /// Optional Web/CDN base URL prefix for remote asset resolution.
+    pub(crate) base_url: Option<String>,
+}
+
+/// Unified cross-platform asset loader resolving transparently across embedded bytes, `.euvpak` VFS archives, native filesystem bundles, Web cache/base URLs, and `guest-wasm` host bridges.
+#[derive(Clone, Debug, Default)]
+pub struct AssetLoader {
+    /// Shared asset registry and root configuration guarded by Tokio `RwLock`.
+    pub(crate) state: Arc<RwLock<AssetLoaderState>>,
+}

@@ -3434,10 +3434,10 @@ impl World3D {
     pub fn hero_vehicle_material(style: HeroVehicleStyle) -> PbrMaterial {
         match style {
             HeroVehicleStyle::AventadorV12 => {
-                PbrMaterial::pbr(Color::hex(0xD61B14), 0.28, 0.16, 0.42)
+                PbrMaterial::pbr(Color::hex(0xDC1A14), 0.30, 0.14, 0.34)
             }
             HeroVehicleStyle::ShelbyCobra => {
-                PbrMaterial::pbr(Color::hex(0x1448A8), 0.30, 0.16, 0.44)
+                PbrMaterial::pbr(Color::hex(0x1248B8), 0.28, 0.14, 0.36)
             }
         }
     }
@@ -12537,7 +12537,10 @@ impl World3D {
         };
         scratch.cached_lod_ranges.clear();
         scratch.cached_lod_ranges.reserve(mesh_library.len());
+        scratch.cached_sub_ranges.clear();
         let mut vert_tags: Vec<u8> = Vec::new();
+        let mut slot_counts: Vec<usize> = Vec::new();
+        let mut slot_cursors: Vec<usize> = Vec::new();
         for chain in mesh_library.iter() {
             let levels: &[Mesh3D] = chain.get_levels().as_slice();
             let mut lod_ranges: [CachedPbrLodRange; 4] = [CachedPbrLodRange::default(); 4];
@@ -12605,10 +12608,77 @@ impl World3D {
                         }
                     }
                 }
-                for tri in m_tris.iter() {
-                    indices.push(base_vertex.saturating_add(tri[0]));
-                    indices.push(base_vertex.saturating_add(tri[1]));
-                    indices.push(base_vertex.saturating_add(tri[2]));
+                let tri_mats: &[u16] = mesh.get_tri_materials().as_slice();
+                let sub_mats: &[PbrMaterial] = mesh.get_sub_materials().as_slice();
+                let sub_range_start: u32 = scratch.cached_sub_ranges.len() as u32;
+                let mut sub_range_count: u16 = 0;
+                if !sub_mats.is_empty() && tri_mats.len() == m_tris.len() && !m_tris.is_empty() {
+                    let max_slot: usize = sub_mats.len().min(u16::MAX as usize);
+                    slot_counts.clear();
+                    slot_counts.resize(max_slot + 1, 0);
+                    for &raw_slot in tri_mats.iter() {
+                        let slot: usize = if (raw_slot as usize) <= max_slot {
+                            raw_slot as usize
+                        } else {
+                            0
+                        };
+                        slot_counts[slot] = slot_counts[slot].saturating_add(1);
+                    }
+                    let mut distinct_slots: usize = 0;
+                    let mut uses_sub_slot: bool = false;
+                    for (slot, &count) in slot_counts.iter().enumerate() {
+                        if count > 0 {
+                            distinct_slots = distinct_slots.saturating_add(1);
+                            if slot > 0 {
+                                uses_sub_slot = true;
+                            }
+                        }
+                    }
+                    if distinct_slots > 1 || uses_sub_slot {
+                        let base_idx_len: usize = indices.len();
+                        let tri_idx_count: usize = m_tris.len().saturating_mul(3);
+                        indices.resize(base_idx_len.saturating_add(tri_idx_count), 0);
+                        slot_cursors.clear();
+                        slot_cursors.resize(max_slot + 1, 0);
+                        let mut cursor: usize = base_idx_len;
+                        for (slot, &count) in slot_counts.iter().enumerate() {
+                            if count == 0 {
+                                continue;
+                            }
+                            let idx_len: usize = count.saturating_mul(3);
+                            slot_cursors[slot] = cursor;
+                            scratch.cached_sub_ranges.push(CachedPbrSubRange {
+                                mat_slot: slot as u16,
+                                index_start: cursor as u32,
+                                index_count: idx_len as u32,
+                            });
+                            cursor = cursor.saturating_add(idx_len);
+                        }
+                        for (ti, tri) in m_tris.iter().enumerate() {
+                            let raw_slot: usize = tri_mats[ti] as usize;
+                            let slot: usize = if raw_slot <= max_slot { raw_slot } else { 0 };
+                            let dst: usize = slot_cursors[slot];
+                            indices[dst] = base_vertex.saturating_add(tri[0]);
+                            indices[dst + 1] = base_vertex.saturating_add(tri[1]);
+                            indices[dst + 2] = base_vertex.saturating_add(tri[2]);
+                            slot_cursors[slot] = dst.saturating_add(3);
+                        }
+                        sub_range_count = ((scratch.cached_sub_ranges.len() as u32)
+                            .saturating_sub(sub_range_start))
+                            as u16;
+                    } else {
+                        for tri in m_tris.iter() {
+                            indices.push(base_vertex.saturating_add(tri[0]));
+                            indices.push(base_vertex.saturating_add(tri[1]));
+                            indices.push(base_vertex.saturating_add(tri[2]));
+                        }
+                    }
+                } else {
+                    for tri in m_tris.iter() {
+                        indices.push(base_vertex.saturating_add(tri[0]));
+                        indices.push(base_vertex.saturating_add(tri[1]));
+                        indices.push(base_vertex.saturating_add(tri[2]));
+                    }
                 }
                 let index_count: u32 = (indices.len() as u32).saturating_sub(index_start);
                 lod_ranges[lod_idx] = CachedPbrLodRange {
@@ -12617,6 +12687,8 @@ impl World3D {
                     bounds_min: min_arr,
                     bounds_extent: ext_arr,
                     has_morphs,
+                    sub_range_start,
+                    sub_range_count,
                 };
             }
             let avail: usize = levels.len().min(4);
@@ -13270,14 +13342,9 @@ impl World3D {
                     out.get_mut_materials(),
                 )
             };
-            let mat_flags: u32 = out
-                .get_materials()
-                .get(mat_slot as usize)
-                .map_or(0, |m: &GpuMaterialData3D| m.get_flags_volume()[0]);
-            let is_alpha_blend: bool = (mat_flags & GPU_MATERIAL_FLAG_ALPHA_BLEND) != 0;
-            let mut inst_flags: u32 = 0;
+            let mut base_inst_flags: u32 = 0;
             let mut bone_off: u32 = 0;
-            let mut pso_variant: u8 = PBR_PSO_VARIANT_OPAQUE;
+            let mut base_pso_variant: u8 = PBR_PSO_VARIANT_OPAQUE;
             if let Some(skin_id) = obj.try_get_skin_id()
                 && let Some(skin_ref) = skins.get(skin_id as usize)
             {
@@ -13291,11 +13358,11 @@ impl World3D {
                 for bm in palette.iter() {
                     dst_bones.push(bm.get_elements());
                 }
-                inst_flags |= PBR_INST_FLAG_SKINNED;
+                base_inst_flags |= PBR_INST_FLAG_SKINNED;
                 if skin_ref.get_skinning_mode() == SkinningMode::DualQuaternion {
-                    inst_flags |= PBR_INST_FLAG_DQS;
+                    base_inst_flags |= PBR_INST_FLAG_DQS;
                 }
-                pso_variant = PBR_PSO_VARIANT_SKINNED;
+                base_pso_variant = PBR_PSO_VARIANT_SKINNED;
             }
             let mut morph_off: u32 = 0;
             if lod_range.has_morphs
@@ -13308,45 +13375,117 @@ impl World3D {
                     for k in 0..4 {
                         dst_mw.push(mweights.get(k).copied().unwrap_or(0.0));
                     }
-                    inst_flags |= PBR_INST_FLAG_MORPHED;
+                    base_inst_flags |= PBR_INST_FLAG_MORPHED;
                 }
             }
-            let alpha_pass: u8 = if is_alpha_blend {
-                pso_variant = PBR_PSO_VARIANT_ALPHA_BLEND;
-                inst_flags |= PBR_INST_FLAG_ALPHA_BLEND;
-                1
-            } else {
-                0
-            };
             let depth_q16: u16 = ((dist * inv_far).clamp(0.0, 1.0) * 65_535.0).round() as u16;
-            let sort_key: u64 = pack_pbr_sort_key(
-                alpha_pass,
-                pso_variant,
-                mat_slot,
-                mesh_id as u32,
-                lod_idx as u8,
-                depth_q16,
-            );
             let mut q_origin: [f32; 4] = lod_range.bounds_min;
             q_origin[3] = f32::from_bits(obj_idx as u32);
             let mut q_extent: [f32; 4] = lod_range.bounds_extent;
             q_extent[3] = lod_idx as f32;
-            let instance: GpuPbrInstance3D = GpuPbrInstance3D::new(
-                model_mat.get_elements(),
-                q_origin,
-                q_extent,
-                [mat_slot, bone_off, morph_off, inst_flags],
-            );
-            scratch.batcher.get_mut_entries().push(PbrSortEntry3D {
-                sort_key,
-                index_start: lod_range.index_start,
-                index_count: lod_range.index_count,
-                base_vertex: 0,
-                material_index: mat_slot,
-                pso_variant,
-                lod_level: lod_idx as u8,
-                instance,
-            });
+            if lod_range.sub_range_count == 0 {
+                let mat_flags: u32 = out
+                    .get_materials()
+                    .get(mat_slot as usize)
+                    .map_or(0, |m: &GpuMaterialData3D| m.get_flags_volume()[0]);
+                let is_alpha_blend: bool = (mat_flags & GPU_MATERIAL_FLAG_ALPHA_BLEND) != 0;
+                let mut pso_variant: u8 = base_pso_variant;
+                let mut inst_flags: u32 = base_inst_flags;
+                let alpha_pass: u8 = if is_alpha_blend {
+                    pso_variant = PBR_PSO_VARIANT_ALPHA_BLEND;
+                    inst_flags |= PBR_INST_FLAG_ALPHA_BLEND;
+                    1
+                } else {
+                    0
+                };
+                let sort_key: u64 = pack_pbr_sort_key(
+                    alpha_pass,
+                    pso_variant,
+                    mat_slot,
+                    mesh_id as u32,
+                    lod_idx as u8,
+                    depth_q16,
+                );
+                let instance: GpuPbrInstance3D = GpuPbrInstance3D::new(
+                    model_mat.get_elements(),
+                    q_origin,
+                    q_extent,
+                    [mat_slot, bone_off, morph_off, inst_flags],
+                );
+                scratch.batcher.get_mut_entries().push(PbrSortEntry3D {
+                    sort_key,
+                    index_start: lod_range.index_start,
+                    index_count: lod_range.index_count,
+                    base_vertex: 0,
+                    material_index: mat_slot,
+                    pso_variant,
+                    lod_level: lod_idx as u8,
+                    instance,
+                });
+            } else {
+                let sub_mats: &[PbrMaterial] = selected_mesh.get_sub_materials().as_slice();
+                let sr_start: usize = lod_range.sub_range_start as usize;
+                let sr_end: usize = sr_start
+                    .saturating_add(lod_range.sub_range_count as usize)
+                    .min(scratch.cached_sub_ranges.len());
+                for sr_idx in sr_start..sr_end {
+                    let sub_range: CachedPbrSubRange = scratch.cached_sub_ranges[sr_idx];
+                    if sub_range.index_count == 0 {
+                        continue;
+                    }
+                    let sub_mat_slot: u32 = if sub_range.mat_slot == 0 {
+                        mat_slot
+                    } else if let Some(&sub_mat) =
+                        sub_mats.get((sub_range.mat_slot as usize).saturating_sub(1))
+                    {
+                        Self::resolve_fallback_gpu_material(
+                            sub_mat,
+                            fallback_mat_base,
+                            out.get_mut_materials(),
+                        )
+                    } else {
+                        mat_slot
+                    };
+                    let sub_mat_flags: u32 = out
+                        .get_materials()
+                        .get(sub_mat_slot as usize)
+                        .map_or(0, |m: &GpuMaterialData3D| m.get_flags_volume()[0]);
+                    let is_alpha_blend: bool = (sub_mat_flags & GPU_MATERIAL_FLAG_ALPHA_BLEND) != 0;
+                    let mut pso_variant: u8 = base_pso_variant;
+                    let mut inst_flags: u32 = base_inst_flags;
+                    let alpha_pass: u8 = if is_alpha_blend {
+                        pso_variant = PBR_PSO_VARIANT_ALPHA_BLEND;
+                        inst_flags |= PBR_INST_FLAG_ALPHA_BLEND;
+                        1
+                    } else {
+                        0
+                    };
+                    let sort_key: u64 = pack_pbr_sort_key(
+                        alpha_pass,
+                        pso_variant,
+                        sub_mat_slot,
+                        mesh_id as u32,
+                        lod_idx as u8,
+                        depth_q16,
+                    );
+                    let instance: GpuPbrInstance3D = GpuPbrInstance3D::new(
+                        model_mat.get_elements(),
+                        q_origin,
+                        q_extent,
+                        [sub_mat_slot, bone_off, morph_off, inst_flags],
+                    );
+                    scratch.batcher.get_mut_entries().push(PbrSortEntry3D {
+                        sort_key,
+                        index_start: sub_range.index_start,
+                        index_count: sub_range.index_count,
+                        base_vertex: 0,
+                        material_index: sub_mat_slot,
+                        pso_variant,
+                        lod_level: lod_idx as u8,
+                        instance,
+                    });
+                }
+            }
         }
         if reuse_mats {
             let curr_fallback_hash: u64 =

@@ -123,8 +123,81 @@ impl Default for WasmSandboxConfig {
     }
 }
 
-/// Scope key formatting helpers for `WasmDynamicScope`.
+/// Scope key formatting and 3-tier constructor helpers for `WasmDynamicScope`.
 impl WasmDynamicScope {
+    /// Constructs a component-tier scope targeting `slot_id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `S` - Target component slot identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Component-tier `WasmDynamicScope::Partial`.
+    #[must_use]
+    pub fn component<S>(slot_id: S) -> Self
+    where
+        S: Into<String>,
+    {
+        Self::Partial {
+            slot_id: slot_id.into(),
+        }
+    }
+
+    /// Constructs a page-tier scope targeting `route` (normalized with a leading `'/'`).
+    ///
+    /// # Arguments
+    ///
+    /// - `S` - Target route path (e.g. `"/settings"` or `"settings"`).
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Page-tier `WasmDynamicScope::Page`.
+    #[must_use]
+    pub fn page<S>(route: S) -> Self
+    where
+        S: Into<String>,
+    {
+        let raw: String = route.into();
+        let trimmed: &str = raw.trim();
+        let normalized: String = if trimmed.is_empty() {
+            "/".to_string()
+        } else if trimmed.starts_with('/') {
+            trimmed.to_string()
+        } else {
+            format!("/{trimmed}")
+        };
+        Self::Page { route: normalized }
+    }
+
+    /// Constructs a full-application scope (`WasmDynamicScope::Global`).
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Full-app `WasmDynamicScope::Global`.
+    #[must_use]
+    pub fn full_app() -> Self {
+        Self::Global
+    }
+
+    /// Returns the canonical 3-tier scope label (`"component"`, `"page"`, or `"app"`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scope reference.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Tier label string.
+    #[must_use]
+    pub fn tier_name(&self) -> &'static str {
+        match self {
+            Self::Partial { .. } => "component",
+            Self::Page { .. } => "page",
+            Self::Global => "app",
+        }
+    }
+
     /// Returns a stable unique registry key identifying this scope.
     ///
     /// # Arguments
@@ -138,6 +211,7 @@ impl WasmDynamicScope {
     pub fn key(&self) -> String {
         match self {
             Self::Partial { slot_id } => format!("partial:{slot_id}"),
+            Self::Page { route } => format!("page:{route}"),
             Self::Global => "global".to_string(),
         }
     }
@@ -145,6 +219,22 @@ impl WasmDynamicScope {
 
 /// Fluent builder helpers for `WasmDownloadRequest`.
 impl WasmDownloadRequest {
+    /// Creates a scoped component-slot `.wasm` download request.
+    ///
+    /// # Arguments
+    ///
+    /// - `String` - Source `.wasm` URL.
+    /// - `String` - Target component slot ID.
+    /// - `u64` - Release version number.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Configured component download request.
+    #[must_use]
+    pub fn component(url: String, slot_id: String, version: u64) -> Self {
+        Self::new(url, WasmDynamicScope::component(slot_id), version)
+    }
+
     /// Creates a scoped partial-slot `.wasm` download request.
     ///
     /// # Arguments
@@ -161,6 +251,22 @@ impl WasmDownloadRequest {
         Self::new(url, WasmDynamicScope::Partial { slot_id }, version)
     }
 
+    /// Creates a scoped page-route `.wasm` download request.
+    ///
+    /// # Arguments
+    ///
+    /// - `String` - Source `.wasm` URL.
+    /// - `String` - Target route path (e.g. `"/promo"`).
+    /// - `u64` - Release version number.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Configured page download request.
+    #[must_use]
+    pub fn page(url: String, route: String, version: u64) -> Self {
+        Self::new(url, WasmDynamicScope::page(route), version)
+    }
+
     /// Creates a global full-app `.wasm` download request.
     ///
     /// # Arguments
@@ -174,6 +280,21 @@ impl WasmDownloadRequest {
     #[must_use]
     pub fn global(url: String, version: u64) -> Self {
         Self::new(url, WasmDynamicScope::Global, version)
+    }
+
+    /// Creates a full-application `.wasm` download request (alias for `WasmDownloadRequest::global`).
+    ///
+    /// # Arguments
+    ///
+    /// - `String` - Source `.wasm` URL.
+    /// - `u64` - Release version number.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Configured full-app download request.
+    #[must_use]
+    pub fn full_app(url: String, version: u64) -> Self {
+        Self::global(url, version)
     }
 
     /// Attaches an expected FNV-1a checksum for integrity verification.
@@ -937,6 +1058,7 @@ impl WasmDynamicManager {
                 cache: HashMap::new(),
                 parsed_cache: HashMap::new(),
                 partial_stacks: HashMap::new(),
+                page_stacks: HashMap::new(),
                 global_stack: Vec::new(),
                 state_signals: HashMap::new(),
                 global_version_signal: Signal::new_detached(0),
@@ -1119,6 +1241,12 @@ impl WasmDynamicManager {
                 WasmDynamicScope::Partial { slot_id } => guard
                     .partial_stacks
                     .get(slot_id)
+                    .and_then(|source_val: &Vec<WasmMountedSnapshot>| source_val.last())
+                    .map(WasmMountedSnapshot::get_version)
+                    .unwrap_or(0),
+                WasmDynamicScope::Page { route } => guard
+                    .page_stacks
+                    .get(route)
                     .and_then(|source_val: &Vec<WasmMountedSnapshot>| source_val.last())
                     .map(WasmMountedSnapshot::get_version)
                     .unwrap_or(0),
@@ -1447,6 +1575,11 @@ impl WasmDynamicManager {
                     .get(slot_id)
                     .and_then(|source_val: &Vec<WasmMountedSnapshot>| source_val.last())
                     .ok_or(WasmDynamicError::NoRollbackSnapshot)?,
+                WasmDynamicScope::Page { route } => guard
+                    .page_stacks
+                    .get(route)
+                    .and_then(|source_val: &Vec<WasmMountedSnapshot>| source_val.last())
+                    .ok_or(WasmDynamicError::NoRollbackSnapshot)?,
                 WasmDynamicScope::Global => guard
                     .global_stack
                     .last()
@@ -1493,6 +1626,15 @@ impl WasmDynamicManager {
                     let _: Result<u64, DynamicUpdateError> = hub.apply_component(upd);
                 }
             }
+            WasmDynamicScope::Page { route } => {
+                if let Some(spec) = emitted_spec {
+                    let mut upd: DynamicPageUpdate =
+                        DynamicPageUpdate::new(route.clone(), route.clone(), snap_version, spec);
+                    upd.set_allow_downgrade(true);
+                    upd.sign();
+                    let _: Result<u64, DynamicUpdateError> = hub.apply_page(upd);
+                }
+            }
             WasmDynamicScope::Global => {
                 if let Some(mut patched) = emitted_bundle {
                     for comp in patched.get_mut_components().iter_mut() {
@@ -1512,6 +1654,13 @@ impl WasmDynamicManager {
             match scope {
                 WasmDynamicScope::Partial { slot_id } => {
                     if let Some(stack) = guard.partial_stacks.get_mut(slot_id)
+                        && let Some(top) = stack.last_mut()
+                    {
+                        top.set_state_value(next_state);
+                    }
+                }
+                WasmDynamicScope::Page { route } => {
+                    if let Some(stack) = guard.page_stacks.get_mut(route)
                         && let Some(top) = stack.last_mut()
                     {
                         top.set_state_value(next_state);
@@ -1615,6 +1764,124 @@ impl WasmDynamicManager {
         };
         if let Some(height_val) = hub {
             while height_val.rollback_component(slot_id).is_ok() {}
+        }
+        let _: bool = state_sig.set(WasmLoadState::Idle);
+    }
+
+    /// Returns the currently mounted dynamic WASM version for page `route` (`0` = built-in native page).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Manager reference.
+    /// - `&str` - Target page route path.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Active page revision number (`0` when using compiled native fallback).
+    #[must_use]
+    pub fn active_page_version(&self, route: &str) -> u64 {
+        let WasmDynamicScope::Page { route: norm_route } = WasmDynamicScope::page(route) else {
+            return 0;
+        };
+        let Self { inner } = self;
+        inner
+            .try_borrow()
+            .ok()
+            .and_then(|guard: Ref<'_, WasmDynamicManagerState>| {
+                guard
+                    .page_stacks
+                    .get(&norm_route)
+                    .and_then(|stack: &Vec<WasmMountedSnapshot>| stack.last())
+                    .map(WasmMountedSnapshot::get_version)
+            })
+            .unwrap_or(0)
+    }
+
+    /// Rolls back a page-tier route to its previous verified WASM snapshot or compiled native fallback.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Manager reference.
+    /// - `&str` - Target page route path.
+    /// - `&str` - Human-readable rollback reason.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<u64, WasmDynamicError>` - Active page version after rollback (`0` = compiled fallback).
+    pub fn rollback_page(&self, route: &str, reason: &str) -> Result<u64, WasmDynamicError> {
+        let scope: WasmDynamicScope = WasmDynamicScope::page(route);
+        let WasmDynamicScope::Page {
+            route: ref norm_route,
+        } = scope
+        else {
+            return Err(WasmDynamicError::NoRollbackSnapshot);
+        };
+        let state_sig: Signal<WasmLoadState> = self.state_signal(&scope);
+        let (hub, next_ver): (DynamicUpdateHub, u64) = {
+            let Self { inner } = self;
+            let mut guard: RefMut<'_, WasmDynamicManagerState> =
+                inner.try_borrow_mut().map_err(|_| {
+                    WasmDynamicError::ExecutionTrap(WASM_ERR_MANAGER_BORROW.to_string())
+                })?;
+            let stack: &mut Vec<WasmMountedSnapshot> = guard
+                .page_stacks
+                .get_mut(norm_route)
+                .ok_or(WasmDynamicError::NoRollbackSnapshot)?;
+            if stack.pop().is_none() {
+                return Err(WasmDynamicError::NoRollbackSnapshot);
+            }
+            let ver: u64 = stack
+                .last()
+                .map(WasmMountedSnapshot::get_version)
+                .unwrap_or(0);
+            let _: bool = {
+                if let Some(mut updated_value) = (guard.telemetry_signal).try_get_untracked() {
+                    {
+                        let blend_factor: &mut WasmDynamicTelemetry = &mut updated_value;
+                        blend_factor.rollbacks_executed =
+                            blend_factor.rollbacks_executed.saturating_add(1);
+                    }
+                    (guard.telemetry_signal).set(updated_value)
+                } else {
+                    false
+                }
+            };
+            (guard.hub.clone(), ver)
+        };
+        let _: Result<u64, DynamicUpdateError> = hub.rollback_page(norm_route);
+        let _: bool = state_sig.set(WasmLoadState::RolledBack {
+            active_version: next_ver,
+            reason: reason.to_string(),
+        });
+        Ok(next_ver)
+    }
+
+    /// Unmounts a page-tier WASM route completely, freeing its snapshot stack and restoring the compiled native page.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Manager reference.
+    /// - `&str` - Target page route path.
+    pub fn unmount_page(&self, route: &str) {
+        let scope: WasmDynamicScope = WasmDynamicScope::page(route);
+        let WasmDynamicScope::Page {
+            route: ref norm_route,
+        } = scope
+        else {
+            return;
+        };
+        let state_sig: Signal<WasmLoadState> = self.state_signal(&scope);
+        let hub: Option<DynamicUpdateHub> = {
+            let Self { inner } = self;
+            if let Ok(mut guard) = inner.try_borrow_mut() {
+                let _: Option<Vec<WasmMountedSnapshot>> = guard.page_stacks.remove(norm_route);
+                Some(guard.hub.clone())
+            } else {
+                None
+            }
+        };
+        if let Some(hub_ref) = hub {
+            while hub_ref.rollback_page(norm_route).is_ok() {}
         }
         let _: bool = state_sig.set(WasmLoadState::Idle);
     }
@@ -1943,6 +2210,22 @@ impl WasmDynamicManager {
                         })?;
                     (Some(spec), None)
                 }
+                WasmDynamicScope::Page { route } => {
+                    let spec: DynamicNodeSpec = emitted_spec.ok_or_else(|| {
+                        WasmDynamicError::InvalidUiPayload(
+                            "page wasm did not call env::euv_emit_ui".to_string(),
+                        )
+                    })?;
+                    let mut upd: DynamicPageUpdate =
+                        DynamicPageUpdate::new(route.clone(), route.clone(), ver, spec.clone());
+                    upd.set_allow_downgrade(request.get_allow_downgrade());
+                    upd.sign();
+                    hub.apply_page(upd)
+                        .map_err(|event_ref: DynamicUpdateError| {
+                            WasmDynamicError::InvalidUiPayload(event_ref.to_string())
+                        })?;
+                    (Some(spec), None)
+                }
                 WasmDynamicScope::Global => {
                     let bundle: DynamicUpdateBundle = emitted_bundle.ok_or_else(|| {
                         WasmDynamicError::InvalidUiPayload(
@@ -2011,6 +2294,13 @@ impl WasmDynamicManager {
                     guard
                         .partial_stacks
                         .entry(slot_id.clone())
+                        .or_default()
+                        .push(snap);
+                }
+                WasmDynamicScope::Page { route } => {
+                    guard
+                        .page_stacks
+                        .entry(route.clone())
                         .or_default()
                         .push(snap);
                 }
@@ -2086,15 +2376,30 @@ impl WasmDynamicManager {
                     false
                 }
             };
-            if *scope == WasmDynamicScope::Global {
-                active_global_lkg = guard
-                    .global_stack
-                    .last()
-                    .map(WasmMountedSnapshot::get_version)
-                    .unwrap_or(0);
+            match scope {
+                WasmDynamicScope::Global => {
+                    active_global_lkg = guard
+                        .global_stack
+                        .last()
+                        .map(WasmMountedSnapshot::get_version)
+                        .unwrap_or(0);
+                }
+                WasmDynamicScope::Page { route } => {
+                    active_global_lkg = guard
+                        .page_stacks
+                        .get(route)
+                        .and_then(|stack: &Vec<WasmMountedSnapshot>| stack.last())
+                        .map(WasmMountedSnapshot::get_version)
+                        .unwrap_or(0);
+                }
+                WasmDynamicScope::Partial { .. } => {}
             }
         }
-        if *scope == WasmDynamicScope::Global && active_global_lkg > 0 {
+        if matches!(
+            scope,
+            WasmDynamicScope::Global | WasmDynamicScope::Page { .. }
+        ) && active_global_lkg > 0
+        {
             let Self { inner } = self;
             if let Ok(guard) = inner.try_borrow() {
                 let _: bool = {

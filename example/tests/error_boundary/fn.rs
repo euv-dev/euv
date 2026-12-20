@@ -1498,3 +1498,212 @@ fn example_guest_app_edge_inputs_nav_misses_and_clean_resize_branches() {
     });
     assert!(has_custom_route);
 }
+
+#[test]
+fn supercar_360_orbit_watertight_and_gpu_submaterial_parity() {
+    let mut world: World3D = World3D::create_open_world_city();
+    let mut renderer: Renderer3D = Renderer3D::default();
+    let quality: RenderQualityConfig = RenderQualityConfig::from_preset(QualityPreset::High);
+    let car_idx: usize = world.vehicle_index().expect("hero supercar must exist");
+    let car_mesh_id: usize = world.get_objects()[car_idx].get_mesh_id();
+    let car_chain: &MeshLodChain = &world.get_mesh_library()[car_mesh_id];
+    let lod0: &Mesh3D = &car_chain.get_levels()[0];
+    assert!(!lod0.get_sub_materials().is_empty());
+    assert_eq!(lod0.get_tri_materials().len(), lod0.get_indices().len());
+    let mid_lod: Mesh3D = lod0.build_mid_lod("mid_test");
+    assert!(!mid_lod.get_indices().is_empty());
+    assert!(mid_lod.get_indices().len() <= lod0.get_indices().len());
+    assert_eq!(
+        mid_lod.get_sub_materials().len(),
+        lod0.get_sub_materials().len()
+    );
+    assert_eq!(
+        mid_lod.get_tri_materials().len(),
+        mid_lod.get_indices().len()
+    );
+    assert_eq!(mid_lod.get_is_closed(), lod0.get_is_closed());
+    let tiny_verts: Vec<Vertex3D> = vec![
+        Vertex3D::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0)),
+        Vertex3D::new(Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0)),
+        Vertex3D::new(Vec3::new(0.0, 0.0, 1.0), Vec3::new(0.0, 1.0, 0.0)),
+    ];
+    let tiny_mesh: Mesh3D = Mesh3D::from_parts(
+        "tiny".to_string(),
+        tiny_verts,
+        vec![[0, 1, 2]],
+        PbrMaterial::default(),
+    );
+    let tiny_mid: Mesh3D = tiny_mesh.build_mid_lod("tiny_mid");
+    assert_eq!(tiny_mid.get_indices().len(), 12);
+    let styles: [(HeroVehicleStyle, bool); 2] = [
+        (HeroVehicleStyle::AventadorV12, true),
+        (HeroVehicleStyle::ShelbyCobra, false),
+    ];
+    let orbit_angles_deg: [f32; 8] = [0.0, 45.0, 90.0, 135.0, 180.0, 225.0, 270.0, 315.0];
+    for (style, expect_red) in styles.iter().copied() {
+        let _: bool = world.set_hero_vehicle_style(style);
+        let car_center: Vec3 = world.get_objects()[car_idx].get_world_bounds().center();
+        let active_mesh_id: usize = world.get_objects()[car_idx].get_mesh_id();
+        let active_lod0: &Mesh3D = &world.get_mesh_library()[active_mesh_id].get_levels()[0];
+        let mut rear_painted_tris: usize = 0;
+        let verts: &[Vertex3D] = active_lod0.get_vertices().as_slice();
+        let tris: &[[u32; 3]] = active_lod0.get_indices().as_slice();
+        let tmats: &[u16] = active_lod0.get_tri_materials().as_slice();
+        for (ti, tri) in tris.iter().enumerate() {
+            let z_avg: f32 = (verts[tri[0] as usize].get_position().get_z()
+                + verts[tri[1] as usize].get_position().get_z()
+                + verts[tri[2] as usize].get_position().get_z())
+                / 3.0;
+            if z_avg < -1.5 && tmats.get(ti).copied().unwrap_or(0) == 0 {
+                rear_painted_tris = rear_painted_tris.saturating_add(1);
+            }
+        }
+        assert!(rear_painted_tris > 0);
+        for deg in orbit_angles_deg.iter().copied() {
+            let rad: f32 = deg.to_radians();
+            let radius: f32 = 5.4;
+            let eye: Vec3 = Vec3::new(
+                car_center.get_x() + rad.sin() * radius,
+                car_center.get_y() + 1.55,
+                car_center.get_z() + rad.cos() * radius,
+            );
+            world.get_mut_camera().set_position(eye);
+            world.get_mut_camera().look_at(car_center);
+            let rgba: &[u8] = renderer.render_world_rgba(&mut world, 160, 96, &quality);
+            assert_eq!(rgba.len(), 160 * 96 * 4);
+            let mut rich_body_pixels: usize = 0;
+            let mut pure_white_center_pixels: usize = 0;
+            for py in 24..72 {
+                for px in 36..124 {
+                    let off: usize = (py * 160 + px) * 4;
+                    let r: u8 = rgba[off];
+                    let g: u8 = rgba[off + 1];
+                    let b: u8 = rgba[off + 2];
+                    if expect_red {
+                        if r > g.saturating_add(30) && r > b.saturating_add(30) && r >= 85 {
+                            rich_body_pixels = rich_body_pixels.saturating_add(1);
+                        }
+                    } else if b > r.saturating_add(25) && b > g.saturating_add(8) && b >= 75 {
+                        rich_body_pixels = rich_body_pixels.saturating_add(1);
+                    }
+                    if r >= 252 && g >= 252 && b >= 252 {
+                        pure_white_center_pixels = pure_white_center_pixels.saturating_add(1);
+                    }
+                }
+            }
+            assert!(rich_body_pixels >= 25);
+            assert!(pure_white_center_pixels < 600);
+        }
+    }
+    let mut belt: GpuUploadBelt = GpuUploadBelt::default();
+    let mut pbr_pass: GpuPbrScenePass = GpuPbrScenePass::default();
+    let car_center: Vec3 = world.get_objects()[car_idx].get_world_bounds().center();
+    world.get_mut_camera().set_position(Vec3::new(
+        car_center.get_x() + 4.5,
+        car_center.get_y() + 1.6,
+        car_center.get_z() - 4.5,
+    ));
+    world.get_mut_camera().look_at(car_center);
+    world.build_gpu_pbr_scene_pass_into((320, 180), &quality, &mut belt, &mut pbr_pass);
+    let unique_mats: BTreeSet<u32> = pbr_pass
+        .get_draw_batches()
+        .iter()
+        .map(|batch: &GpuPbrDrawBatch| batch.get_material_index())
+        .collect();
+    assert!(pbr_pass.get_draw_batches().len() > 4);
+    assert!(unique_mats.len() >= 4);
+    let mut clearcoat_mat: PrincipledMaterial3D = PrincipledMaterial3D::default();
+    let _: &mut PrincipledMaterial3D = clearcoat_mat
+        .set_base_color_factor([0.82, 0.08, 0.06, 1.0])
+        .set_metallic_factor(0.25)
+        .set_roughness_factor(0.14)
+        .set_clearcoat_factor(1.0)
+        .set_clearcoat_roughness_factor(0.06);
+    let cc_mat_id: u32 = world.get_mut_principled_materials().len() as u32;
+    world.get_mut_principled_materials().push(clearcoat_mat);
+    let cc_mesh_id: usize = world.register_mesh(MeshLodChain::from_mesh(Mesh3D::box_mesh(
+        "cc_cube",
+        1.6,
+        1.0,
+        2.2,
+        true,
+        PbrMaterial::pbr(Color::hex(0xDC1A14), 0.25, 0.14, 0.34),
+    )));
+    let cc_pos: Vec3 = Vec3::new(
+        car_center.get_x() + 2.4,
+        car_center.get_y() + 0.6,
+        car_center.get_z() - 2.4,
+    );
+    let cc_obj_idx: usize = world.spawn_object(
+        "clearcoat_probe",
+        cc_mesh_id,
+        Transform3D::new(cc_pos, 0.0, Vec3::new(1.0, 1.0, 1.0)),
+        PbrMaterial::default(),
+        false,
+    );
+    let _: &mut SceneObject3D =
+        world.get_mut_objects()[cc_obj_idx].set_principled_material_id(Some(cc_mat_id));
+    world.get_mut_camera().look_at(cc_pos);
+    let cc_rgba: &[u8] = renderer.render_world_rgba(&mut world, 128, 72, &quality);
+    assert_eq!(cc_rgba.len(), 128 * 72 * 4);
+    assert!(cc_rgba.iter().any(|px: &u8| *px > 16));
+}
+
+#[test]
+fn audio_output_platform_bridge_route_respects_external_headset() {
+    PlatformAudioBridge::clear_hooks();
+    let backend: AudioOutputBackend =
+        AudioOutputBackend::new_pull_mixer(AudioOutputConfig::default());
+    assert_eq!(backend.active_route(), AudioRouteKind::SystemDefault);
+    assert!(backend.respects_external_headset());
+    assert_eq!(
+        backend.set_output_route(AudioRouteKind::Bluetooth),
+        AudioRouteKind::Bluetooth
+    );
+    assert!(backend.respects_external_headset());
+    assert_eq!(
+        backend.set_output_route(AudioRouteKind::BuiltInSpeaker),
+        AudioRouteKind::Bluetooth
+    );
+    assert_eq!(
+        backend.metrics().get_active_route(),
+        AudioRouteKind::Bluetooth
+    );
+    assert_eq!(
+        backend.set_output_route_force(AudioRouteKind::BuiltInSpeaker),
+        AudioRouteKind::BuiltInSpeaker
+    );
+    assert!(!backend.respects_external_headset());
+    let session: GameAudioSession = GameAudioSession::with_headless(true);
+    assert_eq!(
+        session.set_output_route(AudioRouteKind::WiredHeadset),
+        AudioRouteKind::WiredHeadset
+    );
+    assert_eq!(session.active_route(), AudioRouteKind::WiredHeadset);
+    assert!(session.respects_external_headset());
+    assert_eq!(
+        session.metrics().get_active_route(),
+        AudioRouteKind::WiredHeadset
+    );
+    PlatformAudioBridge::clear_hooks();
+}
+
+#[test]
+fn unified_example_apis_compile_and_execute_without_platform_cfg() {
+    let clock: MonotonicInstant = MonotonicInstant::now();
+    assert!(clock.elapsed_ms() >= 0.0);
+    let platform: PlatformKind = PlatformKind::current();
+    assert!(!platform.storage_root_label().is_empty());
+    let wide_budget: u64 = platform.default_gpu_pixel_budget(1280.0);
+    let compact_budget: u64 = platform.default_gpu_pixel_budget(390.0);
+    assert_eq!(wide_budget, compact_budget);
+    assert_eq!(wide_budget, 8_294_400);
+    let _is_mobile: bool = platform.is_mobile();
+    let _is_desktop: bool = platform.is_desktop();
+    let _is_web: bool = platform.is_web();
+    let kv: KeyValueStore = KeyValueStore::platform_default("euv_example_v0741");
+    assert_eq!(kv.namespace(), "euv_example_v0741");
+    let loader: AssetLoader = AssetLoader::new();
+    loader.register_embedded("supercar/meta.txt", b"watertight".to_vec());
+    assert_eq!(loader.load_text("supercar/meta.txt").unwrap(), "watertight");
+}

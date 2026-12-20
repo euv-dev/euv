@@ -23,8 +23,22 @@ fn all_seventeen_schemes_resolve_distinct_light_and_dark_tokens() {
             dark.get_palette().get_background(),
             dark.get_palette().get_card()
         );
-        assert!(light.get_geometry().get_shadow_md().get_blur_radius() > 0.0);
-        assert!(dark.get_geometry().get_shadow_lg().get_blur_radius() > 0.0);
+        assert_eq!(light.get_geometry().get_shadow_xs().get_blur_radius(), 0.0);
+        assert_eq!(light.get_geometry().get_shadow_sm().get_blur_radius(), 0.0);
+        assert_eq!(light.get_geometry().get_shadow_md().get_blur_radius(), 0.0);
+        assert_eq!(light.get_geometry().get_shadow_lg().get_blur_radius(), 0.0);
+        assert_eq!(
+            light.get_geometry().get_shadow_md().get_color().get_alpha(),
+            0
+        );
+        assert_eq!(dark.get_geometry().get_shadow_xs().get_blur_radius(), 0.0);
+        assert_eq!(dark.get_geometry().get_shadow_sm().get_blur_radius(), 0.0);
+        assert_eq!(dark.get_geometry().get_shadow_md().get_blur_radius(), 0.0);
+        assert_eq!(dark.get_geometry().get_shadow_lg().get_blur_radius(), 0.0);
+        assert_eq!(
+            dark.get_geometry().get_shadow_lg().get_color().get_alpha(),
+            0
+        );
         assert!(light.get_geometry().get_control_md() >= 30.0);
         assert!(!scheme.as_str().is_empty());
     }
@@ -1351,5 +1365,89 @@ fn segmented_pill_dark_mode_elevated_contrast_and_external_signal_transition_syn
     assert!(ThemeTokens::dropdown_enter_transition(seg_root).get_duration() <= 0.02);
     set_reduced_motion(false);
     clear_provided_theme();
+    ReactiveRuntime::reset();
+}
+
+#[test]
+fn zero_blur_crisp_flat_elevation_across_all_thirty_four_themes_and_core_components() {
+    ReactiveRuntime::reset();
+    let schemes: [DesignScheme; 17] = DesignScheme::all();
+    let modes: [ThemeMode; 2] = [ThemeMode::Light, ThemeMode::Dark];
+    for scheme in schemes.into_iter() {
+        for mode in modes.into_iter() {
+            let tok: ThemeTokens = ThemeTokens::resolve(scheme, mode);
+            let geo: ThemeGeometry = tok.get_geometry();
+            for shadow in [
+                geo.get_shadow_xs(),
+                geo.get_shadow_sm(),
+                geo.get_shadow_md(),
+                geo.get_shadow_lg(),
+            ]
+            .into_iter()
+            {
+                assert_eq!(shadow.get_blur_radius(), 0.0);
+                assert_eq!(shadow.get_spread_radius(), 0.0);
+                assert_eq!(shadow.get_offset_x(), 0.0);
+                assert_eq!(shadow.get_offset_y(), 0.0);
+                assert_eq!(shadow.get_color().get_alpha(), 0);
+            }
+            let card_st: Style = tok.card_style();
+            assert_eq!(card_st.get_paint().box_shadow(), None);
+            assert!(card_st.get_paint().get_border().get_width() >= 1.0);
+            let (_, _, tab_shadow, _): (Color, Color, Option<Shadow>, Color) =
+                EuvTabs::tab_colors(tok, true, false);
+            assert_eq!(tab_shadow, None);
+            let (_, _, _, toggle_shadow): (Color, Color, Border, Option<Shadow>) =
+                EuvToggleGroup::item_visuals(tok, true);
+            assert_eq!(toggle_shadow, None);
+        }
+    }
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(800, 600).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let checked_sig: Signal<bool> = Signal::new(true);
+    let modal_open: Signal<bool> = Signal::new(true);
+    let toast_vis: Signal<bool> = Signal::new(true);
+    let _: NodeId = app.mount(move || {
+        let btn: NodeId = EuvButton::new("Flat CTA".to_string(), tokens).mount();
+        let sw: NodeId = EuvSwitch::new(checked_sig, "Flat Switch".to_string(), tokens).mount();
+        let body: NodeId = view! { text { "Dialog body" } };
+        let modal: NodeId =
+            EuvModal::new(modal_open, "Flat Modal".to_string(), body, tokens).mount();
+        let toast: NodeId = EuvToast::new(
+            toast_vis,
+            "Flat Toast".to_string(),
+            EuvTone::Primary,
+            tokens,
+        )
+        .mount();
+        let card_st: Style = tokens.card_style();
+        view! {
+            column {
+                style: card_st
+                { btn }
+                { sw }
+                { modal }
+                { toast }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            for node in tree.get_nodes().iter() {
+                if node.get_alive()
+                    && let Some(sh) = node.style_ref().get_paint().box_shadow()
+                {
+                    assert_eq!(sh.get_blur_radius(), 0.0);
+                    assert_eq!(sh.get_color().get_alpha(), 0);
+                }
+            }
+        },
+        (),
+    );
     ReactiveRuntime::reset();
 }

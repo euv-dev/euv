@@ -1737,6 +1737,279 @@ fn euv_update_build_guest_error_paths_dedup_features_and_wasm_opt_probe() {
     let _: io::Result<()> = fs::remove_dir_all(&temp_dir);
 }
 
+#[test]
+fn three_tier_update_scope_cli_validation_and_embedded_proxy_parity() {
+    assert_eq!(UpdateScopeArg::Component.as_str(), "component");
+    assert_eq!(UpdateScopeArg::Page.as_str(), "page");
+    assert_eq!(UpdateScopeArg::App.as_str(), "app");
+    assert_eq!(
+        UpdateScopeArg::Component.required_host_abi(),
+        DYNAMIC_HOST_ABI_V1
+    );
+    assert_eq!(
+        UpdateScopeArg::Page.required_host_abi(),
+        DYNAMIC_HOST_ABI_V1
+    );
+    assert_eq!(
+        UpdateScopeArg::App.required_host_abi(),
+        GUEST_APP_ABI_VERSION
+    );
+    assert_eq!(
+        UpdateScopeArg::parse_token("component"),
+        Some(UpdateScopeArg::Component)
+    );
+    assert_eq!(
+        UpdateScopeArg::parse_token("PARTIAL"),
+        Some(UpdateScopeArg::Component)
+    );
+    assert_eq!(
+        UpdateScopeArg::parse_token("page"),
+        Some(UpdateScopeArg::Page)
+    );
+    assert_eq!(
+        UpdateScopeArg::parse_token("route"),
+        Some(UpdateScopeArg::Page)
+    );
+    assert_eq!(
+        UpdateScopeArg::parse_token("app"),
+        Some(UpdateScopeArg::App)
+    );
+    assert_eq!(
+        UpdateScopeArg::parse_token("global"),
+        Some(UpdateScopeArg::App)
+    );
+    assert_eq!(UpdateScopeArg::parse_token("unknown"), None);
+    let v1_wasm: Vec<u8> = WasmSandboxConfig::build_partial_widget_wasm("Tier V1", 1, 0x2563EB);
+    let v2_wasm: Vec<u8> = build_minimal_guest_abi_wasm(GUEST_APP_ABI_VERSION as u8, false);
+    let val_v1_comp: DynamicWasmValidation =
+        validate_scoped_wasm_bytes(&v1_wasm, Some(UpdateScopeArg::Component)).unwrap();
+    assert_eq!(val_v1_comp.get_abi_version(), DYNAMIC_HOST_ABI_V1);
+    let val_v1_page: DynamicWasmValidation =
+        validate_scoped_wasm_bytes(&v1_wasm, Some(UpdateScopeArg::Page)).unwrap();
+    assert_eq!(val_v1_page.get_abi_version(), DYNAMIC_HOST_ABI_V1);
+    let val_v1_auto: DynamicWasmValidation = validate_scoped_wasm_bytes(&v1_wasm, None).unwrap();
+    assert_eq!(val_v1_auto.get_abi_version(), DYNAMIC_HOST_ABI_V1);
+    assert!(validate_scoped_wasm_bytes(&v1_wasm, Some(UpdateScopeArg::App)).is_err());
+    let val_v2_app: DynamicWasmValidation =
+        validate_scoped_wasm_bytes(&v2_wasm, Some(UpdateScopeArg::App)).unwrap();
+    assert_eq!(val_v2_app.get_abi_version(), GUEST_APP_ABI_VERSION);
+    assert_eq!(val_v2_app.get_exports().len(), 11);
+    let val_v2_auto: DynamicWasmValidation = validate_scoped_wasm_bytes(&v2_wasm, None).unwrap();
+    assert_eq!(val_v2_auto.get_abi_version(), GUEST_APP_ABI_VERSION);
+    assert!(validate_scoped_wasm_bytes(&v2_wasm, Some(UpdateScopeArg::Component)).is_err());
+    assert!(validate_scoped_wasm_bytes(&v2_wasm, Some(UpdateScopeArg::Page)).is_err());
+    assert!(validate_scoped_wasm_bytes(b"not-wasm", None).is_err());
+    assert_eq!(
+        resolve_manifest_scope_abi(None, None, None).unwrap(),
+        (None, DYNAMIC_HOST_ABI_V1)
+    );
+    assert_eq!(
+        resolve_manifest_scope_abi(Some("app"), None, None).unwrap(),
+        (Some(UpdateScopeArg::App), GUEST_APP_ABI_VERSION)
+    );
+    assert_eq!(
+        resolve_manifest_scope_abi(Some("component"), Some("1"), None).unwrap(),
+        (Some(UpdateScopeArg::Component), DYNAMIC_HOST_ABI_V1)
+    );
+    assert_eq!(
+        resolve_manifest_scope_abi(None, None, Some(UpdateScopeArg::App)).unwrap(),
+        (Some(UpdateScopeArg::App), GUEST_APP_ABI_VERSION)
+    );
+    assert!(resolve_manifest_scope_abi(Some("app"), Some("1"), None).is_err());
+    assert!(resolve_manifest_scope_abi(Some("page"), Some("2"), None).is_err());
+    assert!(resolve_manifest_scope_abi(Some("bogus"), None, None).is_err());
+    let temp_dir: PathBuf = make_temp_test_dir("three-tier-ota");
+    let store_dir: PathBuf = temp_dir.join("store");
+    let store: UpdateStore = UpdateStore::new(store_dir.clone());
+    let signing_key: &str = "0123456789abcdef0123456789abcdef";
+    let comp_rep: PublishReport = store
+        .publish_artifact_scoped(
+            "demo",
+            "prod",
+            (None, Some("hero_banner"), Some(UpdateScopeArg::Component)),
+            &v1_wasm,
+            signing_key.as_bytes(),
+        )
+        .unwrap();
+    assert_eq!(comp_rep.get_scope(), "component");
+    assert_eq!(comp_rep.get_host_abi(), DYNAMIC_HOST_ABI_V1);
+    let page_rep: PublishReport = store
+        .publish_artifact_scoped(
+            "demo",
+            "prod",
+            (Some("/promo"), None, Some(UpdateScopeArg::Page)),
+            &v1_wasm,
+            signing_key.as_bytes(),
+        )
+        .unwrap();
+    assert_eq!(page_rep.get_scope(), "page");
+    assert_eq!(page_rep.get_host_abi(), DYNAMIC_HOST_ABI_V1);
+    let app_rep: PublishReport = store
+        .publish_artifact_scoped(
+            "demo",
+            "prod",
+            (None, None, Some(UpdateScopeArg::App)),
+            &v2_wasm,
+            signing_key.as_bytes(),
+        )
+        .unwrap();
+    assert_eq!(app_rep.get_scope(), "app");
+    assert_eq!(app_rep.get_host_abi(), GUEST_APP_ABI_VERSION);
+    let app_non_wasm_err: io::Error = store
+        .publish_artifact_scoped(
+            "demo",
+            "prod",
+            (None, None, Some(UpdateScopeArg::App)),
+            b"{}",
+            signing_key.as_bytes(),
+        )
+        .unwrap_err();
+    assert_eq!(app_non_wasm_err.kind(), ErrorKind::InvalidData);
+    let resp_app: EmbeddedOtaResponse = handle_embedded_v1_ota_request(
+        &store,
+        "GET",
+        "/v1/projects/demo/channels/prod/manifest?scope=app",
+        None,
+        None,
+    )
+    .unwrap();
+    assert_eq!(resp_app.get_status_code(), 200);
+    assert!(
+        resp_app.get_headers().iter().any(|hdr: &(String, String)| {
+            hdr.0 == OTA_HDR_X_UPDATE_SCOPE_TITLE && hdr.1 == "app"
+        })
+    );
+    assert!(
+        resp_app
+            .get_headers()
+            .iter()
+            .any(|hdr: &(String, String)| { hdr.0 == OTA_HDR_X_HOST_ABI_TITLE && hdr.1 == "2" })
+    );
+    let resp_page: EmbeddedOtaResponse = handle_embedded_v1_ota_request(
+        &store,
+        "GET",
+        "/v1/projects/demo/channels/prod/manifest?scope=page",
+        None,
+        None,
+    )
+    .unwrap();
+    assert_eq!(resp_page.get_status_code(), 200);
+    assert!(
+        resp_page
+            .get_headers()
+            .iter()
+            .any(|hdr: &(String, String)| {
+                hdr.0 == OTA_HDR_X_UPDATE_SCOPE_TITLE && hdr.1 == "page"
+            })
+    );
+    assert!(
+        resp_page
+            .get_headers()
+            .iter()
+            .any(|hdr: &(String, String)| { hdr.0 == OTA_HDR_X_HOST_ABI_TITLE && hdr.1 == "1" })
+    );
+    let resp_conflict: EmbeddedOtaResponse = handle_embedded_v1_ota_request(
+        &store,
+        "GET",
+        "/v1/projects/demo/channels/prod/manifest?scope=app&abi=1",
+        None,
+        None,
+    )
+    .unwrap();
+    assert_eq!(resp_conflict.get_status_code(), 409);
+    let resp_bad_scope: EmbeddedOtaResponse = handle_embedded_v1_ota_request(
+        &store,
+        "GET",
+        "/v1/projects/demo/channels/prod/manifest?scope=invalid",
+        None,
+        None,
+    )
+    .unwrap();
+    assert_eq!(resp_bad_scope.get_status_code(), 409);
+    let serve_cli: Cli = Cli::try_parse_from([
+        "euv",
+        "update",
+        "serve",
+        "--store",
+        store_dir.to_string_lossy().as_ref(),
+        "--scope",
+        "app",
+        "--plan",
+    ])
+    .unwrap();
+    let serve_plan: String = execute_cli(&serve_cli).unwrap();
+    assert!(serve_plan.contains("\"default_scope\": \"app\""));
+    let v2_path: PathBuf = temp_dir.join("guest-app.wasm");
+    fs::write(&v2_path, &v2_wasm).unwrap();
+    let push_app_cli: Cli = Cli::try_parse_from([
+        "euv",
+        "update",
+        "push",
+        "--store",
+        store_dir.to_string_lossy().as_ref(),
+        "--project",
+        "demo",
+        "--channel",
+        "prod",
+        "--scope",
+        "app",
+        "--file",
+        v2_path.to_string_lossy().as_ref(),
+        "--signing-key",
+        signing_key,
+    ])
+    .unwrap();
+    let push_app_json: String = execute_cli(&push_app_cli).unwrap();
+    assert!(push_app_json.contains("\"scope\": \"app\""));
+    assert!(push_app_json.contains("\"host_abi\": 2"));
+    let watch_app_cli: Cli = Cli::try_parse_from([
+        "euv",
+        "update",
+        "watch",
+        "--store",
+        store_dir.to_string_lossy().as_ref(),
+        "--project",
+        "demo",
+        "--channel",
+        "prod",
+        "--scope",
+        "app",
+        "--file",
+        v2_path.to_string_lossy().as_ref(),
+        "--once",
+        "--signing-key",
+        signing_key,
+    ])
+    .unwrap();
+    let watch_app_json: String = execute_cli(&watch_app_cli).unwrap();
+    assert!(watch_app_json.contains("\"scope\": \"app\""));
+    let guest_plan_cli: Cli = Cli::try_parse_from([
+        "euv",
+        "update",
+        "build-guest",
+        "--scope",
+        "app",
+        "--version",
+        "0.74.1",
+        "--plan",
+    ])
+    .unwrap();
+    let guest_plan_json: String = execute_cli(&guest_plan_cli).unwrap();
+    assert!(guest_plan_json.contains("\"scope\": \"app\""));
+    let guest_bad_scope_cli: Cli = Cli::try_parse_from([
+        "euv",
+        "update",
+        "build-guest",
+        "--scope",
+        "component",
+        "--plan",
+    ])
+    .unwrap();
+    let guest_bad_err: io::Error = execute_cli(&guest_bad_scope_cli).unwrap_err();
+    assert_eq!(guest_bad_err.kind(), ErrorKind::InvalidInput);
+    let _: io::Result<()> = fs::remove_dir_all(&temp_dir);
+}
+
 fn push_test_wasm_import_func(out: &mut Vec<u8>, module: &str, name: &str, type_idx: u32) {
     push_test_wasm_leb_u32(out, module.len() as u32);
     out.extend_from_slice(module.as_bytes());
@@ -1823,7 +2096,7 @@ fn build_polluted_bindgen_guest_wasm() -> Vec<u8> {
 #[test]
 fn guest_wasm_sanitizer_strips_dead_bindgen_exports_and_stubs_only_exact_callers() {
     let polluted: Vec<u8> = build_polluted_bindgen_guest_wasm();
-    assert!(validate_guest_wasm_bytes(&polluted, "0.74.0").is_err());
+    assert!(validate_guest_wasm_bytes(&polluted, "0.74.1").is_err());
 
     let (stripped, changed_exp): (Vec<u8>, bool) = strip_non_abi_guest_wasm_exports(&polluted);
     assert!(changed_exp);
@@ -1861,7 +2134,7 @@ fn guest_wasm_sanitizer_strips_dead_bindgen_exports_and_stubs_only_exact_callers
             .set_manifest_dir(temp_dir.clone())
             .set_input_wasm(Some(polluted_path))
             .set_out_path(Some(out_path.clone()))
-            .set_version("0.74.0".to_string())
+            .set_version("0.74.1".to_string())
             .set_skip_wasm_opt(false);
         let report: GuestWasmBuildReport =
             build_guest_wasm_app(&cfg).expect("sanitizer + wasm-opt must yield valid ABI v2 wasm");
@@ -2086,7 +2359,7 @@ fn guest_wasm_sanitizer_strips_dead_bindgen_exports_and_stubs_only_exact_callers
             .set_manifest_dir(temp_dir.clone())
             .set_input_wasm(Some(polluted_skip.clone()))
             .set_out_path(Some(out_skip.clone()))
-            .set_version("0.74.0".to_string())
+            .set_version("0.74.1".to_string())
             .set_skip_wasm_opt(true);
         let skip_rep: GuestWasmBuildReport =
             build_guest_wasm_app(&skip_cfg).expect("skip-opt DCE + pass 2 stubbing must succeed");
@@ -2099,7 +2372,7 @@ fn guest_wasm_sanitizer_strips_dead_bindgen_exports_and_stubs_only_exact_callers
             .set_manifest_dir(temp_dir.clone())
             .set_input_wasm(Some(polluted_skip))
             .set_out_path(Some(out_opt2))
-            .set_version("0.74.0".to_string())
+            .set_version("0.74.1".to_string())
             .set_skip_wasm_opt(false);
         let opt2_rep: GuestWasmBuildReport =
             build_guest_wasm_app(&opt2_cfg).expect("pass 2 stubbing with -Oz must succeed");
@@ -2112,7 +2385,7 @@ fn guest_wasm_sanitizer_strips_dead_bindgen_exports_and_stubs_only_exact_callers
             .set_manifest_dir(temp_dir.clone())
             .set_input_wasm(Some(broken_wasm))
             .set_out_path(Some(temp_dir.join("broken-out.wasm")))
-            .set_version("0.74.0".to_string())
+            .set_version("0.74.1".to_string())
             .set_skip_wasm_opt(false);
         assert!(build_guest_wasm_app(&broken_cfg).is_err());
         let _: io::Result<()> = fs::remove_dir_all(&temp_dir);

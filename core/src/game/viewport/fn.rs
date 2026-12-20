@@ -92,17 +92,14 @@ pub(crate) fn recycle_gpu_scene_pass(pass: Option<DirectGpuScenePass>) {
     }
 }
 
-/// Updates the per-thread active offscreen 3D/water workload scale published by `FrameBudgetStabilizer` for the current frame.
+/// Updates the per-thread active offscreen 3D/water workload scale locked to `1.0` so visual quality never silently downgrades.
 ///
 /// # Arguments
 ///
-/// - `f32` - Stabilized offscreen workload resolution scale clamped to `0.35..=1.0`.
+/// - `f32` - Ignored legacy workload scale parameter; always clamped to full native `1.0`.
 pub(crate) fn set_active_scene_workload_scale(scale: f32) {
-    let clamped: f32 = if scale.is_finite() {
-        scale.clamp(0.35, 1.0)
-    } else {
-        1.0
-    };
+    let _: f32 = scale;
+    let clamped: f32 = 1.0;
     let _: Option<()> = ACTIVE_SCENE_WORKLOAD_SCALE
         .try_with(|cell: &Cell<f32>| {
             cell.set(clamped);
@@ -114,10 +111,11 @@ pub(crate) fn set_active_scene_workload_scale(scale: f32) {
 ///
 /// # Returns
 ///
-/// - `f32` - Stabilized offscreen workload scale in `[0.35, 1.0]`.
+/// - `f32` - Full native workload scale (`1.0`).
 #[must_use]
 pub(crate) fn active_scene_workload_scale() -> f32 {
     ACTIVE_SCENE_WORKLOAD_SCALE
         .try_with(Cell::get)
         .unwrap_or(1.0)
+        .max(1.0)
 }

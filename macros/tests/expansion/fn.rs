@@ -982,6 +982,19 @@ fn euv_attr_macro_and_dsl_schemas_work_end_to_end() {
         }
         main();
     }
+    {
+        #[euv(guest = true)]
+        fn guest_bootstrap() -> Result<App, PlatformError> {
+            let mut win: WindowConfig = WindowConfig::default();
+            win.set_size(240, 120).set_render(RenderConfig::software());
+            let mut config_spec: AppConfig = AppConfig::default();
+            config_spec.set_window(win);
+            let mut app: App = App::headless(config_spec)?;
+            let _: NodeId = app.mount(|| view! { text { "Guest Entry" } });
+            Ok(app)
+        }
+        main();
+    }
 }
 
 #[component]

@@ -55,6 +55,9 @@ pub const HIGH_REFRESH_DEFAULT_HZ: f32 = 120.0;
 /// Minimum preferred ProMotion active refresh floor in Hertz on 120Hz+ displays.
 pub const PRO_MOTION_MIN_ACTIVE_HZ: f32 = 80.0;
 
+/// Uniform full-fidelity per-frame physical GPU pixel budget (`3840x2160` 4K class) shared identically across all desktop, mobile, wearable, and web platforms.
+pub const PLATFORM_UNIFORM_GPU_PIXEL_BUDGET: u64 = 8_294_400;
+
 /// Android `MotionEvent.ACTION_DOWN` masked action constant.
 pub const ANDROID_ACTION_DOWN: i32 = 0;
 
@@ -108,3 +111,45 @@ pub(crate) const CSS_SAFE_AREA_FUNC_CALC: &str = "calc(";
 
 /// Maximum plausible logical CSS pixel inset accepted from a browser safe-area probe.
 pub(crate) const CSS_SAFE_AREA_MAX_DP: f32 = 256.0;
+
+/// Canonical persistent storage root label for macOS hosts.
+pub(crate) const PLATFORM_STORAGE_ROOT_MACOS: &str = "macos-app-support";
+
+/// Canonical persistent storage root label for Windows hosts.
+pub(crate) const PLATFORM_STORAGE_ROOT_WINDOWS: &str = "windows-appdata";
+
+/// Canonical persistent storage root label for Linux hosts.
+pub(crate) const PLATFORM_STORAGE_ROOT_LINUX: &str = "linux-xdg-data";
+
+/// Canonical persistent storage root label for iOS hosts.
+pub(crate) const PLATFORM_STORAGE_ROOT_IOS: &str = "ios-sandbox";
+
+/// Canonical persistent storage root label for iPadOS hosts.
+pub(crate) const PLATFORM_STORAGE_ROOT_IPADOS: &str = "ipados-sandbox";
+
+/// Canonical persistent storage root label for Android hosts.
+pub(crate) const PLATFORM_STORAGE_ROOT_ANDROID: &str = "android-files";
+
+/// Canonical persistent storage root label for HarmonyOS hosts.
+pub(crate) const PLATFORM_STORAGE_ROOT_HARMONY: &str = "harmonyos-files";
+
+/// Canonical persistent storage root label for Wearable hosts.
+pub(crate) const PLATFORM_STORAGE_ROOT_WEARABLE: &str = "wearable-sandbox";
+
+/// Canonical persistent storage root label for browser Web hosts.
+pub(crate) const PLATFORM_STORAGE_ROOT_WEB: &str = "web-storage";
+
+/// Canonical persistent storage root label for Mini-Program hosts.
+pub(crate) const PLATFORM_STORAGE_ROOT_MINIAPP: &str = "miniapp-storage";
+
+/// Canonical persistent storage root label for QuickApp hosts.
+pub(crate) const PLATFORM_STORAGE_ROOT_QUICKAPP: &str = "quickapp-storage";
+
+/// Canonical persistent storage root label for interactive Terminal TUI hosts.
+pub(crate) const PLATFORM_STORAGE_ROOT_TERMINAL: &str = "terminal-config";
+
+/// Canonical persistent storage root label for static CLI hosts.
+pub(crate) const PLATFORM_STORAGE_ROOT_TERMINAL_CLI: &str = "terminal-cli-config";
+
+/// Canonical persistent storage root label for offscreen Headless hosts.
+pub(crate) const PLATFORM_STORAGE_ROOT_HEADLESS: &str = "headless-memory";

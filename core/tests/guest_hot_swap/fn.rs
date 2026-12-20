@@ -2540,3 +2540,475 @@ fn persistence_cold_start_boot_attempts_quarantine_lkg_and_semver_auto_retire() 
 
     let _: Result<(), io::Error> = fs::remove_dir_all(&temp_dir);
 }
+
+#[test]
+fn unified_cross_platform_time_storage_concurrency_and_updater_http_handler() {
+    let t0: MonotonicInstant = MonotonicInstant::now();
+    let t_def: MonotonicInstant = MonotonicInstant::default();
+    assert!(t_def >= t0);
+    assert!(t_def.duration_since(t0) <= Duration::from_secs(5));
+    assert!(t_def.checked_duration_since(t0).is_some());
+    assert!(t0.elapsed_ms() >= 0.0);
+    assert!(t0.elapsed_secs_f64() >= 0.0);
+    let plus_one: MonotonicInstant = t0
+        .checked_add(Duration::from_millis(500))
+        .expect("checked_add");
+    assert!(plus_one > t0);
+    assert_eq!(plus_one.checked_sub(Duration::from_millis(500)), Some(t0));
+    assert!(t0.checked_duration_since(plus_one).is_none());
+    assert_eq!(t0.saturating_duration_since(plus_one), Duration::ZERO);
+    let wall_ms: u64 = MonotonicInstant::unix_time_ms();
+    assert!(wall_ms > 1_600_000_000_000);
+    assert_eq!(
+        MonotonicInstant::unix_time_secs(),
+        wall_ms / TIME_MS_PER_SECOND
+    );
+
+    let mem_kv: KeyValueStore = KeyValueStore::in_memory("  My/App:NS  ");
+    assert_eq!(mem_kv.namespace(), "My_App_NS");
+    assert!(mem_kv.storage_path().is_none());
+    assert!(mem_kv.is_empty());
+    assert!(mem_kv.set("b", "two"));
+    assert!(mem_kv.set("a", "one"));
+    assert!(mem_kv.contains_key("a"));
+    assert_eq!(mem_kv.get("a").as_deref(), Some("one"));
+    assert_eq!(mem_kv.keys(), vec!["a".to_string(), "b".to_string()]);
+    assert_eq!(mem_kv.len(), 2);
+    assert!(mem_kv.set_json("nums", &vec![10_u32, 20, 30]));
+    assert_eq!(mem_kv.get_json::<Vec<u32>>("nums"), Some(vec![10, 20, 30]));
+    assert_eq!(mem_kv.snapshot().len(), 3);
+    assert_eq!(mem_kv.remove("b").as_deref(), Some("two"));
+    assert_eq!(mem_kv.remove("missing"), None);
+    mem_kv.clear();
+    assert!(mem_kv.is_empty());
+
+    let empty_ns_kv: KeyValueStore = KeyValueStore::in_memory("...");
+    assert_eq!(empty_ns_kv.namespace(), KV_STORE_DEFAULT_NAMESPACE);
+
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let kv_dir: PathBuf = make_temp_persistence_dir("kv_store");
+        let disk_kv: KeyValueStore = KeyValueStore::with_dir("prefs", &kv_dir);
+        assert!(disk_kv.storage_path().is_some());
+        assert!(disk_kv.set("theme", "dark"));
+        assert!(disk_kv.set_json("zoom", &125_u32));
+        let reloaded: KeyValueStore = KeyValueStore::with_dir("prefs", &kv_dir);
+        assert_eq!(reloaded.get("theme").as_deref(), Some("dark"));
+        assert_eq!(reloaded.get_json::<u32>("zoom"), Some(125));
+        assert_eq!(reloaded.remove("theme").as_deref(), Some("dark"));
+        reloaded.clear();
+        let after_clear: KeyValueStore = KeyValueStore::with_dir("prefs", &kv_dir);
+        assert!(after_clear.is_empty());
+        let _: Result<(), io::Error> = fs::remove_dir_all(&kv_dir);
+
+        let default_kv: KeyValueStore = KeyValueStore::default();
+        assert_eq!(default_kv.namespace(), KV_STORE_DEFAULT_NAMESPACE);
+        let plat_kv: KeyValueStore = KeyValueStore::platform_default("euv_unit_check");
+        assert_eq!(plat_kv.namespace(), "euv_unit_check");
+
+        let blocker_file: PathBuf = make_temp_persistence_dir("kv_file_blocker");
+        fs::write(&blocker_file, b"not-a-dir").expect("write blocker file");
+        let blocked_kv: KeyValueStore = KeyValueStore::with_dir("blocked", &blocker_file);
+        assert!(!blocked_kv.set("k", "v"));
+        let _: Result<(), io::Error> = fs::remove_file(&blocker_file);
+
+        let bad_dir: PathBuf = make_temp_persistence_dir("kv_bad_json");
+        fs::create_dir_all(&bad_dir).expect("mkdir bad json dir");
+        fs::write(bad_dir.join("corrupt.json"), b"{not valid json").expect("write bad json");
+        let corrupt_kv: KeyValueStore = KeyValueStore::with_dir("corrupt", &bad_dir);
+        assert!(corrupt_kv.is_empty());
+        let _: Result<(), io::Error> = fs::remove_dir_all(&bad_dir);
+    }
+
+    let queue: AssetStreamingQueue = AssetStreamingQueue::default();
+    assert!(queue.is_empty());
+    assert_eq!(queue.enqueue("   "), 0);
+    let low_id: u64 = queue.enqueue_with_priority("mesh/low.glb", 1);
+    let high_id: u64 = queue.enqueue_with_priority("tex/hero.png", 10);
+    let mid_id: u64 = queue.enqueue("audio/click.wav");
+    assert_eq!(queue.pending_count(), 3);
+    assert!(queue.cancel(mid_id));
+    assert!(!queue.cancel(999_999));
+    let first: AssetStreamTicket = queue.pop_next().expect("high priority first");
+    assert_eq!(first.get_ticket_id(), high_id);
+    assert_eq!(first.get_asset_id(), "tex/hero.png");
+    assert_eq!(first.get_priority(), 10);
+    let second: AssetStreamTicket = queue.pop_next().expect("low priority second");
+    assert_eq!(second.get_ticket_id(), low_id);
+    assert!(queue.pop_next().is_none());
+    let _ = queue.enqueue("a");
+    queue.clear();
+    assert!(queue.is_empty());
+
+    let global_q: &AssetStreamingQueue = AssetStreamingQueue::global();
+    let g_id: u64 = global_q.enqueue("global/asset.bin");
+    assert!(g_id > 0);
+    assert!(global_q.cancel(g_id));
+
+    let pool: &EngineWorkerPool = EngineWorkerPool::global();
+    assert!(pool.worker_count() <= ENGINE_WORKER_MAX_THREADS);
+
+    let handler: ReleaseHttpHandler = Arc::new(
+        |_url: &str,
+         _dest: Option<&Path>,
+         _progress: &dyn Fn(u64, u64),
+         _cancel: &AtomicBool|
+         -> Result<Vec<u8>, String> { Ok(Vec::new()) },
+    );
+    ReleaseUpdateController::register_http_handler(Some(handler));
+    assert!(ReleaseUpdateController::has_http_handler());
+    ReleaseUpdateController::register_http_handler(None);
+    assert!(!ReleaseUpdateController::has_http_handler());
+}
+
+#[test]
+fn three_tier_component_page_full_app_wasm_scope_mount_event_rollback_and_updater_routing() {
+    reset_reactive_runtime();
+    let comp_scope: WasmDynamicScope = WasmDynamicScope::component("promo_banner");
+    assert_eq!(comp_scope.tier_name(), "component");
+    assert_eq!(comp_scope.key(), "partial:promo_banner");
+    let page_scope: WasmDynamicScope = WasmDynamicScope::page("checkout");
+    assert_eq!(page_scope.tier_name(), "page");
+    assert_eq!(page_scope.key(), "page:/checkout");
+    assert_eq!(WasmDynamicScope::page("").key(), "page:/");
+    let app_scope: WasmDynamicScope = WasmDynamicScope::full_app();
+    assert_eq!(app_scope.tier_name(), "app");
+    assert_eq!(app_scope.key(), "global");
+
+    let req_c: WasmDownloadRequest =
+        WasmDownloadRequest::component("euv-cdn://c.wasm".to_string(), "c1".to_string(), 1);
+    assert_eq!(req_c.get_scope().tier_name(), "component");
+    let req_f: WasmDownloadRequest =
+        WasmDownloadRequest::full_app("euv-cdn://app.wasm".to_string(), 1);
+    assert_eq!(req_f.get_scope().tier_name(), "app");
+
+    let hub: DynamicUpdateHub = DynamicUpdateHub::default();
+    let registry: RegistryWasmFetcher = RegistryWasmFetcher::default();
+    let page_v1: Vec<u8> = build_partial_widget_wasm("Page Checkout v1", 1, 0x2563EB);
+    let page_v2: Vec<u8> = build_partial_widget_wasm("Page Checkout v2", 2, 0x16A34A);
+    let bad_page: Vec<u8> = build_faulty_wasm(WasmFaultKind::ExecutionTrap);
+    registry.register(
+        "euv-cdn://pages/checkout-v1.wasm".to_string(),
+        page_v1.clone(),
+        "pv1".to_string(),
+        WasmFaultKind::None,
+    );
+    registry.register(
+        "euv-cdn://pages/checkout-v2.wasm".to_string(),
+        page_v2.clone(),
+        "pv2".to_string(),
+        WasmFaultKind::None,
+    );
+    registry.register(
+        "euv-cdn://pages/checkout-trap.wasm".to_string(),
+        bad_page,
+        "ptrap".to_string(),
+        WasmFaultKind::None,
+    );
+    let mgr: WasmDynamicManager =
+        WasmDynamicManager::new(hub.clone(), Rc::new(registry), WasmSandboxConfig::default());
+    assert_eq!(mgr.active_page_version("/checkout"), 0);
+    assert_eq!(
+        mgr.rollback_page("/checkout", "empty"),
+        Err(WasmDynamicError::NoRollbackSnapshot)
+    );
+
+    let req_p1: WasmDownloadRequest = WasmDownloadRequest::page(
+        "euv-cdn://pages/checkout-v1.wasm".to_string(),
+        "/checkout".to_string(),
+        1,
+    );
+    assert_eq!(mgr.load_and_mount(req_p1, "").expect("mount page v1"), 1);
+    assert_eq!(mgr.active_page_version("checkout"), 1);
+    assert_eq!(
+        mgr.dispatch_wasm_event(&page_scope, 1).expect("page event"),
+        1
+    );
+
+    let req_p2: WasmDownloadRequest = WasmDownloadRequest::page(
+        "euv-cdn://pages/checkout-v2.wasm".to_string(),
+        "/checkout".to_string(),
+        2,
+    );
+    assert_eq!(mgr.load_and_mount(req_p2, "").expect("mount page v2"), 2);
+    assert_eq!(mgr.active_page_version("/checkout"), 2);
+
+    let req_trap: WasmDownloadRequest = WasmDownloadRequest::page(
+        "euv-cdn://pages/checkout-trap.wasm".to_string(),
+        "/checkout".to_string(),
+        3,
+    );
+    assert!(mgr.load_and_mount(req_trap, "").is_err());
+    assert!(matches!(
+        mgr.state_signal(&page_scope).get_untracked(),
+        WasmLoadState::RolledBack {
+            active_version: 2,
+            ..
+        }
+    ));
+    assert_eq!(mgr.active_page_version("/checkout"), 2);
+
+    assert_eq!(
+        mgr.rollback_page("/checkout", "manual")
+            .expect("rollback v1"),
+        1
+    );
+    assert_eq!(mgr.active_page_version("/checkout"), 1);
+    assert_eq!(
+        mgr.rollback_page("/checkout", "to-builtin")
+            .expect("rollback to built-in"),
+        0
+    );
+    assert!(mgr.rollback_page("/checkout", "no-prior").is_err());
+    assert!(mgr.rollback_page("/missing-page", "no-slot").is_err());
+    mgr.unmount_page("/missing-page");
+    assert_eq!(mgr.active_page_version("/missing-page"), 0);
+    mgr.unmount_page("/checkout");
+    assert_eq!(mgr.active_page_version("/checkout"), 0);
+    assert_eq!(
+        mgr.state_signal(&page_scope).get_untracked(),
+        WasmLoadState::Idle
+    );
+
+    assert!(
+        apply_wasm_bytes(
+            Some(&mgr),
+            "page:/settings",
+            "hot-page-test",
+            &page_v1,
+            "1.0.0",
+            1_000_000,
+            "1 KB",
+        )
+        .is_ok()
+    );
+    assert_eq!(mgr.active_page_version("/settings"), 1_000_000);
+    assert!(
+        apply_wasm_bytes(
+            Some(&mgr),
+            "/about",
+            "hot-page-slash",
+            &page_v1,
+            "1.0.1",
+            1_000_001,
+            "1 KB",
+        )
+        .is_ok()
+    );
+    assert_eq!(mgr.active_page_version("/about"), 1_000_001);
+    assert!(
+        apply_wasm_bytes(
+            Some(&mgr),
+            "widget_slot",
+            "hot-comp-test",
+            &page_v1,
+            "1.0.2",
+            1_000_002,
+            "1 KB",
+        )
+        .is_ok()
+    );
+    assert_eq!(hub.component_version("widget_slot"), 1_000_002);
+}
+
+#[test]
+fn unified_asset_loader_vfs_non_null_and_cross_platform_api_parity() {
+    let loader: AssetLoader = AssetLoader::new();
+    assert!(!loader.exists(""));
+    assert!(loader.load_bytes("").is_err());
+    assert!(!loader.exists("missing.txt"));
+    assert!(loader.load_bytes("missing.txt").is_err());
+
+    loader.register_embedded("./assets/hello.txt", b"hello-euv".to_vec());
+    loader.register_embedded("   ", b"ignored".to_vec());
+    assert!(loader.exists("assets/hello.txt"));
+    assert_eq!(
+        loader
+            .load_text("/assets/hello.txt")
+            .expect("embedded text"),
+        "hello-euv"
+    );
+
+    loader.register_embedded("assets/bad.txt", vec![0xff, 0xfe]);
+    assert!(loader.load_text("assets/bad.txt").is_err());
+
+    let mut pak_builder: EuvPakWriter = EuvPakWriter::default();
+    let _: u64 = pak_builder.add_entry(
+        "pak/data.txt",
+        b"from-pak",
+        EuvPakEntryKind::RawBytes,
+        false,
+    );
+    let pak_bytes: Vec<u8> = pak_builder.finish_bytes().expect("finish pak");
+    let pak_mapping: EuvPakMapping = EuvPakMapping::from_bytes(Arc::new(pak_bytes.clone()));
+    assert!(pak_mapping.base_non_null().is_some());
+    let empty_mapping: EuvPakMapping = EuvPakMapping::from_bytes(Arc::new(Vec::new()));
+    assert!(empty_mapping.base_non_null().is_none());
+
+    let archive: EuvPakArchive = EuvPakArchive::from_bytes(Arc::new(pak_bytes)).expect("open pak");
+    loader.mount_pak(archive);
+    assert!(loader.exists("pak/data.txt"));
+    assert_eq!(
+        loader.load_text("pak/data.txt").expect("pak text"),
+        "from-pak"
+    );
+
+    loader.set_base_url("https://cdn.euv.dev/v1/");
+    assert_eq!(loader.base_url().as_deref(), Some("https://cdn.euv.dev/v1"));
+    loader.set_base_url("   ");
+    assert!(loader.base_url().is_none());
+
+    let mut bmp_bytes: Vec<u8> = vec![0u8; 58];
+    bmp_bytes[0..2].copy_from_slice(b"BM");
+    bmp_bytes[2..6].copy_from_slice(&58_u32.to_le_bytes());
+    bmp_bytes[10..14].copy_from_slice(&54_u32.to_le_bytes());
+    bmp_bytes[14..18].copy_from_slice(&40_u32.to_le_bytes());
+    bmp_bytes[18..22].copy_from_slice(&1_i32.to_le_bytes());
+    bmp_bytes[22..26].copy_from_slice(&1_i32.to_le_bytes());
+    bmp_bytes[26..28].copy_from_slice(&1_u16.to_le_bytes());
+    bmp_bytes[28..30].copy_from_slice(&24_u16.to_le_bytes());
+    bmp_bytes[54..57].copy_from_slice(&[0, 0, 255]);
+    loader.register_embedded("img/dot.bmp", bmp_bytes);
+    let img: ImageAsset = loader.load_image("img/dot.bmp").expect("decode bmp");
+    assert_eq!(img.get_buffer().get_width(), 1);
+    assert_eq!(img.get_buffer().get_height(), 1);
+
+    let mut wav_bytes: Vec<u8> = Vec::with_capacity(52);
+    wav_bytes.extend_from_slice(b"RIFF");
+    wav_bytes.extend_from_slice(&44_u32.to_le_bytes());
+    wav_bytes.extend_from_slice(b"WAVE");
+    wav_bytes.extend_from_slice(b"fmt ");
+    wav_bytes.extend_from_slice(&16_u32.to_le_bytes());
+    wav_bytes.extend_from_slice(&1_u16.to_le_bytes());
+    wav_bytes.extend_from_slice(&1_u16.to_le_bytes());
+    wav_bytes.extend_from_slice(&8_000_u32.to_le_bytes());
+    wav_bytes.extend_from_slice(&16_000_u32.to_le_bytes());
+    wav_bytes.extend_from_slice(&2_u16.to_le_bytes());
+    wav_bytes.extend_from_slice(&16_u16.to_le_bytes());
+    wav_bytes.extend_from_slice(b"data");
+    wav_bytes.extend_from_slice(&8_u32.to_le_bytes());
+    for sample in [0_i16, 1000, -1000, 0] {
+        wav_bytes.extend_from_slice(&sample.to_le_bytes());
+    }
+    loader.register_embedded("sfx/beep.wav", wav_bytes);
+    let track: AudioTrack = loader.load_audio("sfx/beep.wav").expect("decode wav");
+    assert_eq!(track.get_metadata().get_sample_rate_hz(), 8_000);
+
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let root_dir: PathBuf = make_temp_persistence_dir("asset_loader_root");
+        fs::create_dir_all(&root_dir).expect("mkdir asset root");
+        let local_file: PathBuf = root_dir.join("local.txt");
+        fs::write(&local_file, b"from-disk").expect("write local asset");
+        loader.set_asset_root(&root_dir);
+        assert_eq!(loader.asset_root().as_deref(), Some(root_dir.as_path()));
+        assert!(loader.exists("local.txt"));
+        assert_eq!(
+            loader.load_text("local.txt").expect("load from asset root"),
+            "from-disk"
+        );
+        let direct_path: String = local_file.to_string_lossy().into_owned();
+        assert_eq!(
+            loader.load_text(&direct_path).expect("load direct path"),
+            "from-disk"
+        );
+        let _: Result<(), io::Error> = fs::remove_dir_all(&root_dir);
+    }
+
+    loader.clear();
+    assert!(!loader.exists("assets/hello.txt"));
+    assert!(!loader.exists("pak/data.txt"));
+
+    let global_loader: &AssetLoader = AssetLoader::global();
+    global_loader.register_embedded("global/ping.txt", b"pong".to_vec());
+    assert_eq!(
+        global_loader
+            .load_text("global/ping.txt")
+            .expect("global ping"),
+        "pong"
+    );
+
+    let persistent_kv: KeyValueStore = KeyValueStore::persistent("euv_parity_check");
+    assert_eq!(persistent_kv.namespace(), "euv_parity_check");
+    let _platform: PlatformKind = PlatformKind::current();
+}
+
+#[test]
+fn platform_oblivious_unified_audio_platform_kind_and_storage_parity() {
+    let all_platforms: [PlatformKind; 14] = [
+        PlatformKind::MacOs,
+        PlatformKind::Windows,
+        PlatformKind::Linux,
+        PlatformKind::Ios,
+        PlatformKind::IpadOs,
+        PlatformKind::Android,
+        PlatformKind::HarmonyOs,
+        PlatformKind::Wearable,
+        PlatformKind::Web,
+        PlatformKind::MiniApp,
+        PlatformKind::QuickApp,
+        PlatformKind::Terminal,
+        PlatformKind::TerminalCli,
+        PlatformKind::Headless,
+    ];
+    for kind in all_platforms.into_iter() {
+        assert!(!kind.as_str().is_empty());
+        assert!(!kind.storage_root_label().is_empty());
+        let wide_budget: u64 = kind.default_gpu_pixel_budget(1440.0);
+        let compact_budget: u64 = kind.default_gpu_pixel_budget(390.0);
+        assert!(wide_budget > 0);
+        assert!(compact_budget > 0 && compact_budget <= wide_budget);
+    }
+    assert!(PlatformKind::MacOs.is_desktop() && !PlatformKind::MacOs.is_mobile());
+    assert!(PlatformKind::Ios.is_mobile() && !PlatformKind::Ios.is_desktop());
+    assert!(PlatformKind::Android.is_mobile() && !PlatformKind::Android.is_web());
+    assert!(PlatformKind::Web.is_web() && !PlatformKind::Web.is_desktop());
+
+    let host: PlatformKind = PlatformKind::current();
+    assert!(host.default_gpu_pixel_budget(1280.0) > 0);
+
+    let prev_route: AudioRouteKind = PlatformAudioBridge::audio_route_current();
+    assert_eq!(
+        PlatformAudioBridge::audio_route_set_force(AudioRouteKind::Bluetooth),
+        AudioRouteKind::Bluetooth
+    );
+    assert_eq!(
+        PlatformAudioBridge::audio_route_set(AudioRouteKind::BuiltInSpeaker),
+        AudioRouteKind::Bluetooth
+    );
+    assert_eq!(
+        PlatformAudioBridge::audio_route_set_force(AudioRouteKind::BuiltInSpeaker),
+        AudioRouteKind::BuiltInSpeaker
+    );
+    let _: AudioRouteKind = PlatformAudioBridge::audio_route_set_force(prev_route);
+
+    let capture_cfg: AudioInputConfig = AudioInputConfig::default();
+    assert!(PlatformAudioBridge::audio_capture_start(capture_cfg));
+    assert!(PlatformAudioBridge::audio_capture_is_active());
+    assert_eq!(
+        PlatformAudioBridge::audio_capture_config(),
+        Some(capture_cfg.sanitized())
+    );
+    PlatformAudioBridge::audio_capture_push_fallback_frame(AudioCaptureFrame::new(
+        16_000,
+        1,
+        vec![120_i16, -240_i16, 360_i16, -480_i16],
+        1_234,
+    ));
+    let frame: AudioCaptureFrame =
+        PlatformAudioBridge::audio_capture_read_pcm(2).expect("captured pcm frame");
+    assert_eq!(frame.get_samples_i16(), &vec![120_i16, -240_i16]);
+    PlatformAudioBridge::audio_capture_stop();
+    assert!(!PlatformAudioBridge::audio_capture_is_active());
+    assert!(PlatformAudioBridge::audio_capture_read_pcm(0).is_none());
+
+    let started: MonotonicInstant = MonotonicInstant::now();
+    let _: f64 = started.elapsed_ms();
+    let _: u64 = MonotonicInstant::unix_time_ms();
+    let kv: KeyValueStore = KeyValueStore::in_memory("parity_kv");
+    assert!(kv.set("k", "v"));
+    assert_eq!(kv.get("k").as_deref(), Some("v"));
+    let queue: &AssetStreamingQueue = AssetStreamingQueue::global();
+    let ticket_id: u64 = queue.enqueue("parity/probe.bin");
+    assert!(queue.cancel(ticket_id) || queue.pop_next().is_some());
+}

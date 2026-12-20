@@ -13,6 +13,10 @@ pub struct UpdateServerConfig {
     /// Optional external reverse-proxy base URL (e.g. `https://ota.example.com/euv`).
     #[serde(default)]
     pub(crate) proxy_base: String,
+    /// Optional default 3-tier update scope used when clients omit `?scope=` and `?abi=`.
+    #[get(type(copy))]
+    #[serde(default)]
+    pub(crate) default_scope: Option<UpdateScopeArg>,
     /// SSE keep-alive heartbeat interval in milliseconds.
     #[get(type(copy))]
     pub(crate) heartbeat_ms: u64,
@@ -125,6 +129,15 @@ pub struct PublishReport {
     #[new(skip)]
     #[get(type(copy))]
     pub(crate) blobs_written: usize,
+    /// Resolved 3-tier update scope label (`"component"`, `"page"`, or `"app"`).
+    #[new(skip)]
+    #[serde(default)]
+    pub(crate) scope: String,
+    /// Negotiated host ABI version for the published release (`1` for component/page, `2` for full app).
+    #[new(skip)]
+    #[get(type(copy))]
+    #[serde(default)]
+    pub(crate) host_abi: u32,
 }
 
 /// Status summary for a single project/channel inside `UpdateStoreStatus`.
@@ -189,6 +202,8 @@ pub struct UpdateServerState {
     pub(crate) sse_config: SseConfig,
     /// Optional configured reverse-proxy base URL advertised to clients.
     pub(crate) proxy_base: String,
+    /// Optional default 3-tier update scope applied when clients omit `?scope=` and `?abi=`.
+    pub(crate) default_scope: Option<UpdateScopeArg>,
     /// Last release sequence dispatched per `(project, channel)` to ensure exactly-once SSE fan-out per sequence.
     pub(crate) dispatched_seqs: Arc<RwLock<HashMap<(String, String), u64>>>,
     /// Cooperative running flag shared with the background pointer watcher.
@@ -358,6 +373,10 @@ pub struct OtaBuildConfig {
     pub(crate) route: Option<String>,
     /// Optional target component slot identifier updated when `push` is enabled.
     pub(crate) slot: Option<String>,
+    /// Optional explicit 3-tier hot-update scope (`component`, `page`, or `app`).
+    #[get(type(copy))]
+    #[serde(default)]
+    pub(crate) scope: Option<UpdateScopeArg>,
     /// Optional signing secret used when `push` is enabled.
     pub(crate) signing_key: Option<String>,
 }
@@ -402,6 +421,10 @@ pub struct OtaDevConfig {
     pub(crate) route: Option<String>,
     /// Optional target component slot identifier for watched artifacts.
     pub(crate) slot: Option<String>,
+    /// Optional explicit 3-tier hot-update scope (`component`, `page`, or `app`).
+    #[get(type(copy))]
+    #[serde(default)]
+    pub(crate) scope: Option<UpdateScopeArg>,
     /// Optional watched `.json`, `.wasm`, or Rust widget crate directory path.
     pub(crate) watch_path: Option<PathBuf>,
     /// Optional Cargo package name when watching a Rust dynamic widget crate.

@@ -483,7 +483,6 @@ pub(crate) fn attach_input_context_menu(input_node: NodeId, tokens: ThemeTokens)
             Paint::Background(card_surface.get_bg())
             Paint::Border(Border::new(geometry.get_border_width().max(1.0), card_surface.get_border()))
             Paint::Radius(Length::Number(geometry.get_radius_md()))
-            Paint::Shadow(geometry.get_shadow_lg())
             Interact::StopEvent(Toggle::On)
         };
         menu_card_st

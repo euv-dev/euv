@@ -225,12 +225,11 @@ pub struct TerminalRenderer {
     /// Whether keyboard navigation has requested terminal session exit.
     #[get(type(copy))]
     pub(crate) exit_requested: bool,
-    #[cfg(not(target_arch = "wasm32"))]
     /// Timestamp of the latest input event used to measure truthful `input_to_output_ms`.
     #[get(skip)]
     #[get_mut(skip)]
     #[set(skip)]
-    pub(crate) last_input_at: Option<Instant>,
+    pub(crate) last_input_at: Option<MonotonicInstant>,
     /// Cumulative UTF-8 bytes written across all terminal flushes.
     #[get(type(copy))]
     pub(crate) total_bytes_written: u64,

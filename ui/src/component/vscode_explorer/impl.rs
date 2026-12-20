@@ -450,27 +450,34 @@ impl VscodeIconTheme {
         }
     }
 
-    /// Scans a VS Code extensions directory and ingests `contributes.languages` into lookup tables.
+    /// Scans a VS Code extensions directory and ingests `contributes.languages` into lookup tables (no-op on WebAssembly).
     ///
     /// # Arguments
     ///
+    /// - `&Self` - Mutable theme icon table.
     /// - `&Path` - Directory containing VS Code extension subdirectories with `package.json`.
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn load_language_contributions_from_dir(&mut self, extensions_dir: &Path) {
-        let Ok(entries) = fs::read_dir(extensions_dir) else {
-            return;
-        };
-        let mut dirs: Vec<PathBuf> = entries
-            .filter_map(|entry: Result<DirEntry, _>| entry.ok().map(|e: DirEntry| e.path()))
-            .filter(|path: &PathBuf| path.is_dir())
-            .collect();
-        dirs.sort();
-        for ext_dir in dirs {
-            let pkg_path: PathBuf = ext_dir.join(VSCODE_PKG_JSON);
-            let Ok(raw) = fs::read_to_string(&pkg_path) else {
-                continue;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let Ok(entries) = fs::read_dir(extensions_dir) else {
+                return;
             };
-            self.ingest_package_languages_json(&raw);
+            let mut dirs: Vec<PathBuf> = entries
+                .filter_map(|entry: Result<DirEntry, _>| entry.ok().map(|e: DirEntry| e.path()))
+                .filter(|path: &PathBuf| path.is_dir())
+                .collect();
+            dirs.sort();
+            for ext_dir in dirs {
+                let pkg_path: PathBuf = ext_dir.join(VSCODE_PKG_JSON);
+                let Ok(raw) = fs::read_to_string(&pkg_path) else {
+                    continue;
+                };
+                self.ingest_package_languages_json(&raw);
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _: (&mut Self, &Path) = (self, extensions_dir);
         }
     }
 

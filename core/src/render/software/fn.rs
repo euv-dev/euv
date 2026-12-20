@@ -535,19 +535,18 @@ pub(crate) fn composite_fill_and_border(
         return COLOR_TRANSPARENT;
     }
     let inv_a: f32 = 1.0 / total_a;
-    let fr: f32 = SRGB_TO_LIN_LUT[fill.get_red() as usize];
-    let fg: f32 = SRGB_TO_LIN_LUT[fill.get_green() as usize];
-    let framebuffer: f32 = SRGB_TO_LIN_LUT[fill.get_blue() as usize];
-    let br: f32 = SRGB_TO_LIN_LUT[border.get_red() as usize];
-    let bg: f32 = SRGB_TO_LIN_LUT[border.get_green() as usize];
-    let bb: f32 = SRGB_TO_LIN_LUT[border.get_blue() as usize];
-    let ir: usize = (((fr * fill_a + br * border_a) * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
-    let ig: usize = (((fg * fill_a + bg * border_a) * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
-    let ib: usize =
-        (((framebuffer * fill_a + bb * border_a) * inv_a) * 4095.0).clamp(0.0, 4095.0) as usize;
-    let red_val: u8 = ((LIN_TO_SRGB_Q4_LUT[ir] + 8) >> 4).min(255) as u8;
-    let green_val: u8 = ((LIN_TO_SRGB_Q4_LUT[ig] + 8) >> 4).min(255) as u8;
-    let blue_val: u8 = ((LIN_TO_SRGB_Q4_LUT[ib] + 8) >> 4).min(255) as u8;
+    let red_val: u8 = (((fill.get_red() as f32) * fill_a + (border.get_red() as f32) * border_a)
+        * inv_a)
+        .round()
+        .clamp(0.0, 255.0) as u8;
+    let green_val: u8 =
+        (((fill.get_green() as f32) * fill_a + (border.get_green() as f32) * border_a) * inv_a)
+            .round()
+            .clamp(0.0, 255.0) as u8;
+    let blue_val: u8 = (((fill.get_blue() as f32) * fill_a + (border.get_blue() as f32) * border_a)
+        * inv_a)
+        .round()
+        .clamp(0.0, 255.0) as u8;
     let alpha_val: u8 = (total_a * 255.0).round().clamp(0.0, 255.0) as u8;
     Color::new(red_val, green_val, blue_val, alpha_val)
 }
@@ -944,19 +943,13 @@ pub(crate) fn lerp_pixel_slice_from_saved_linear(dst: &mut [u8], saved_rgba: [u8
     }
     let char_item: f32 = cov.clamp(0.0, 1.0);
     let inv_c: f32 = 1.0 - char_item;
-    let nr: f32 = SRGB_TO_LIN_LUT[cur[0] as usize];
-    let ng: f32 = SRGB_TO_LIN_LUT[cur[1] as usize];
-    let nb: f32 = SRGB_TO_LIN_LUT[cur[2] as usize];
-    let or: f32 = SRGB_TO_LIN_LUT[saved_rgba[0] as usize];
-    let og: f32 = SRGB_TO_LIN_LUT[saved_rgba[1] as usize];
-    let ob: f32 = SRGB_TO_LIN_LUT[saved_rgba[2] as usize];
-    let ir: usize = ((nr * char_item + or * inv_c) * 4095.0).clamp(0.0, 4095.0) as usize;
-    let ig: usize = ((ng * char_item + og * inv_c) * 4095.0).clamp(0.0, 4095.0) as usize;
-    let ib: usize = ((nb * char_item + ob * inv_c) * 4095.0).clamp(0.0, 4095.0) as usize;
-    dst[0] = ((LIN_TO_SRGB_Q4_LUT[ir] + 8) >> 4).min(255) as u8;
-    dst[1] = ((LIN_TO_SRGB_Q4_LUT[ig] + 8) >> 4).min(255) as u8;
-    dst[2] = ((LIN_TO_SRGB_Q4_LUT[ib] + 8) >> 4).min(255) as u8;
+    let nr: f32 = (cur[0] as f32) * char_item + (saved_rgba[0] as f32) * inv_c;
+    let ng: f32 = (cur[1] as f32) * char_item + (saved_rgba[1] as f32) * inv_c;
+    let nb: f32 = (cur[2] as f32) * char_item + (saved_rgba[2] as f32) * inv_c;
     let na: f32 = (cur[3] as f32) * char_item + (saved_rgba[3] as f32) * inv_c;
+    dst[0] = nr.round().clamp(0.0, 255.0) as u8;
+    dst[1] = ng.round().clamp(0.0, 255.0) as u8;
+    dst[2] = nb.round().clamp(0.0, 255.0) as u8;
     dst[3] = na.round().clamp(0.0, 255.0) as u8;
 }
 
@@ -3172,4 +3165,205 @@ pub(crate) fn run_band_job_loop(job: &BandJob) {
             .value
             .fetch_add(local_shaded, Ordering::AcqRel);
     }
+}
+
+/// Samples a clamped RGBA8 buffer at normalized UV `(u, v)` using bilinear filtering matching GPU linear texture sampling.
+///
+/// # Arguments
+///
+/// - `&[u8]` - Tightly packed RGBA8 pixel buffer (`width * height * 4` bytes).
+/// - `u32` - Source image width in pixels.
+/// - `u32` - Source image height in pixels.
+/// - `f32` - Normalized horizontal UV coordinate in `[0.0, 1.0]`.
+/// - `f32` - Normalized vertical UV coordinate in `[0.0, 1.0]`.
+///
+/// # Returns
+///
+/// - `[f32; 3]` - Normalized sRGB `[r, g, b]` triple in `[0.0, 1.0]`.
+#[inline(always)]
+fn fxaa_sample_rgb_bilinear(src: &[u8], width: u32, height: u32, u: f32, v: f32) -> [f32; 3] {
+    let wf: f32 = width as f32;
+    let hf: f32 = height as f32;
+    let fx: f32 = (u * wf - 0.5).clamp(0.0, (wf - 1.0).max(0.0));
+    let fy: f32 = (v * hf - 0.5).clamp(0.0, (hf - 1.0).max(0.0));
+    let x0: u32 = fx.floor() as u32;
+    let y0: u32 = fy.floor() as u32;
+    let x1: u32 = (x0 + 1).min(width - 1);
+    let y1: u32 = (y0 + 1).min(height - 1);
+    let tx: f32 = fx - (x0 as f32);
+    let ty: f32 = fy - (y0 as f32);
+    let w_usize: usize = width as usize;
+    let o00: usize = ((y0 as usize) * w_usize + (x0 as usize)) * 4;
+    let o10: usize = ((y0 as usize) * w_usize + (x1 as usize)) * 4;
+    let o01: usize = ((y1 as usize) * w_usize + (x0 as usize)) * 4;
+    let o11: usize = ((y1 as usize) * w_usize + (x1 as usize)) * 4;
+    let inv_255: f32 = 1.0 / 255.0;
+    let w00: f32 = (1.0 - tx) * (1.0 - ty) * inv_255;
+    let w10: f32 = tx * (1.0 - ty) * inv_255;
+    let w01: f32 = (1.0 - tx) * ty * inv_255;
+    let w11: f32 = tx * ty * inv_255;
+    [
+        (src[o00] as f32) * w00
+            + (src[o10] as f32) * w10
+            + (src[o01] as f32) * w01
+            + (src[o11] as f32) * w11,
+        (src[o00 + 1] as f32) * w00
+            + (src[o10 + 1] as f32) * w10
+            + (src[o01 + 1] as f32) * w01
+            + (src[o11 + 1] as f32) * w11,
+        (src[o00 + 2] as f32) * w00
+            + (src[o10 + 2] as f32) * w10
+            + (src[o01 + 2] as f32) * w01
+            + (src[o11 + 2] as f32) * w11,
+    ]
+}
+
+/// Computes perceptual Rec.601 luma from a normalized sRGB `[r, g, b]` triple matching the GPU FXAA shader weights.
+///
+/// # Arguments
+///
+/// - `[f32; 3]` - Normalized sRGB `[r, g, b]` triple in `[0.0, 1.0]`.
+///
+/// # Returns
+///
+/// - `f32` - Perceptual luma value in `[0.0, 1.0]`.
+#[inline(always)]
+fn fxaa_luma(rgb: [f32; 3]) -> f32 {
+    rgb[0] * 0.299 + rgb[1] * 0.587 + rgb[2] * 0.114
+}
+
+/// Applies the canonical 5-tap FXAA edge anti-aliasing pass matching the 4 GPU UI uber-shaders (`WGSL`/`MSL`/`GLSL`/`HLSL` `kind == 7u` for surfaces `>= 64x64`).
+///
+/// # Arguments
+///
+/// - `&[u8]` - Tightly packed input RGBA8 surface bytes (`width * height * 4`).
+/// - `u32` - Surface width in physical pixels.
+/// - `u32` - Surface height in physical pixels.
+///
+/// # Returns
+///
+/// - `Vec<u8>` - Anti-aliased RGBA8 output buffer (cloned unchanged when dimensions are `< 64x64` or byte length mismatches).
+#[must_use]
+pub(crate) fn apply_fxaa_5tap_srgb_buffer(src: &[u8], width: u32, height: u32) -> Vec<u8> {
+    let expected: usize = (width as usize)
+        .saturating_mul(height as usize)
+        .saturating_mul(4);
+    if width < 64 || height < 64 {
+        return src.to_vec();
+    }
+    if src.len() != expected {
+        return src.to_vec();
+    }
+    let mut out: Vec<u8> = src.to_vec();
+    let wf: f32 = width as f32;
+    let hf: f32 = height as f32;
+    let inv_w: f32 = 1.0 / wf;
+    let inv_h: f32 = 1.0 / hf;
+    let half_u: f32 = 0.5 * inv_w;
+    let half_v: f32 = 0.5 * inv_h;
+    let max_u: f32 = 1.0 - half_u;
+    let max_v: f32 = 1.0 - half_v;
+    let inv_255: f32 = 1.0 / 255.0;
+    for py in 0..height {
+        let v: f32 = (((py as f32) + 0.5) * inv_h).clamp(half_v, max_v);
+        let row_off: usize = (py as usize) * (width as usize) * 4;
+        for px in 0..width {
+            let off: usize = row_off + (px as usize) * 4;
+            let u: f32 = (((px as f32) + 0.5) * inv_w).clamp(half_u, max_u);
+            let m_rgb: [f32; 3] = [
+                (src[off] as f32) * inv_255,
+                (src[off + 1] as f32) * inv_255,
+                (src[off + 2] as f32) * inv_255,
+            ];
+            let l_m: f32 = fxaa_luma(m_rgb);
+            let l_nw: f32 = fxaa_luma(fxaa_sample_rgb_bilinear(
+                src,
+                width,
+                height,
+                (u - half_u).clamp(half_u, max_u),
+                (v - half_v).clamp(half_v, max_v),
+            ));
+            let l_ne: f32 = fxaa_luma(fxaa_sample_rgb_bilinear(
+                src,
+                width,
+                height,
+                (u + half_u).clamp(half_u, max_u),
+                (v - half_v).clamp(half_v, max_v),
+            ));
+            let l_sw: f32 = fxaa_luma(fxaa_sample_rgb_bilinear(
+                src,
+                width,
+                height,
+                (u - half_u).clamp(half_u, max_u),
+                (v + half_v).clamp(half_v, max_v),
+            ));
+            let l_se: f32 = fxaa_luma(fxaa_sample_rgb_bilinear(
+                src,
+                width,
+                height,
+                (u + half_u).clamp(half_u, max_u),
+                (v + half_v).clamp(half_v, max_v),
+            ));
+            let l_min: f32 = l_m.min(l_nw.min(l_ne).min(l_sw.min(l_se)));
+            let l_max: f32 = l_m.max(l_nw.max(l_ne).max(l_sw.max(l_se)));
+            let l_range: f32 = l_max - l_min;
+            if l_range < (l_max * 0.125).max(0.0312) {
+                continue;
+            }
+            let dir_x_raw: f32 = -((l_nw + l_ne) - (l_sw + l_se));
+            let dir_y_raw: f32 = (l_nw + l_sw) - (l_ne + l_se);
+            let dir_reduce: f32 = ((l_nw + l_ne + l_sw + l_se) * 0.03125).max(0.0078125);
+            let rcp_dir_min: f32 = 1.0 / (dir_x_raw.abs().min(dir_y_raw.abs()) + dir_reduce);
+            let dir_u: f32 = (dir_x_raw * rcp_dir_min).clamp(-8.0, 8.0) * inv_w;
+            let dir_v: f32 = (dir_y_raw * rcp_dir_min).clamp(-8.0, 8.0) * inv_h;
+            let t_a1: [f32; 3] = fxaa_sample_rgb_bilinear(
+                src,
+                width,
+                height,
+                (u + dir_u * (1.0 / 3.0 - 0.5)).clamp(half_u, max_u),
+                (v + dir_v * (1.0 / 3.0 - 0.5)).clamp(half_v, max_v),
+            );
+            let t_a2: [f32; 3] = fxaa_sample_rgb_bilinear(
+                src,
+                width,
+                height,
+                (u + dir_u * (2.0 / 3.0 - 0.5)).clamp(half_u, max_u),
+                (v + dir_v * (2.0 / 3.0 - 0.5)).clamp(half_v, max_v),
+            );
+            let rgb_a: [f32; 3] = [
+                0.5 * (t_a1[0] + t_a2[0]),
+                0.5 * (t_a1[1] + t_a2[1]),
+                0.5 * (t_a1[2] + t_a2[2]),
+            ];
+            let t_b1: [f32; 3] = fxaa_sample_rgb_bilinear(
+                src,
+                width,
+                height,
+                (u - dir_u * 0.5).clamp(half_u, max_u),
+                (v - dir_v * 0.5).clamp(half_v, max_v),
+            );
+            let t_b2: [f32; 3] = fxaa_sample_rgb_bilinear(
+                src,
+                width,
+                height,
+                (u + dir_u * 0.5).clamp(half_u, max_u),
+                (v + dir_v * 0.5).clamp(half_v, max_v),
+            );
+            let rgb_b: [f32; 3] = [
+                rgb_a[0] * 0.5 + 0.25 * (t_b1[0] + t_b2[0]),
+                rgb_a[1] * 0.5 + 0.25 * (t_b1[1] + t_b2[1]),
+                rgb_a[2] * 0.5 + 0.25 * (t_b1[2] + t_b2[2]),
+            ];
+            let l_b: f32 = fxaa_luma(rgb_b);
+            let aa_rgb: [f32; 3] = if l_b < l_min || l_b > l_max {
+                rgb_a
+            } else {
+                rgb_b
+            };
+            out[off] = (aa_rgb[0] * 255.0).round().clamp(0.0, 255.0) as u8;
+            out[off + 1] = (aa_rgb[1] * 255.0).round().clamp(0.0, 255.0) as u8;
+            out[off + 2] = (aa_rgb[2] * 255.0).round().clamp(0.0, 255.0) as u8;
+        }
+    }
+    out
 }

@@ -466,22 +466,9 @@ impl ThemeTokens {
             control_md,
             control_lg,
         ]: [f32; 7] = THEME_CANONICAL_GEOMETRY_METRICS;
+        let zero_shadow: Shadow = Shadow::new(0.0, 0.0, 0.0, 0.0, Color::rgba(0, 0, 0, 0));
         let (shadow_xs, shadow_sm, shadow_md, shadow_lg): (Shadow, Shadow, Shadow, Shadow) =
-            if dark_idx != 0 {
-                (
-                    Shadow::new(0.0, 1.0, 2.0, 0.0, Color::rgba(0, 0, 0, 48)),
-                    Shadow::new(0.0, 2.0, 6.0, 0.0, Color::rgba(0, 0, 0, 64)),
-                    Shadow::new(0.0, 6.0, 16.0, 0.0, Color::rgba(0, 0, 0, 84)),
-                    Shadow::new(0.0, 12.0, 26.0, 0.0, Color::rgba(0, 0, 0, 108)),
-                )
-            } else {
-                (
-                    Shadow::new(0.0, 1.0, 2.0, 0.0, Color::rgba(0, 0, 0, 12)),
-                    Shadow::new(0.0, 1.0, 3.0, 0.0, Color::rgba(0, 0, 0, 18)),
-                    Shadow::new(0.0, 4.0, 12.0, 0.0, Color::rgba(0, 0, 0, 24)),
-                    Shadow::new(0.0, 10.0, 20.0, 0.0, Color::rgba(0, 0, 0, 32)),
-                )
-            };
+            (zero_shadow, zero_shadow, zero_shadow, zero_shadow);
         let geometry: ThemeGeometry = ThemeGeometry {
             radius_sm,
             radius_md,
@@ -649,8 +636,7 @@ impl ThemeTokens {
                 theme_geometry.get_border_width(),
                 theme_palette.get_border(),
             ))
-            .set_radius(CornerRadius::all(theme_geometry.get_radius_lg()))
-            .set_shadow(Some(theme_geometry.get_shadow_sm()));
+            .set_radius(CornerRadius::all(theme_geometry.get_radius_lg()));
         style
             .get_mut_text()
             .set_color(theme_palette.get_card_foreground())

@@ -294,6 +294,91 @@ impl PlatformStorageHandle {
         }
     }
 
+    /// Creates the unified default persistent storage handle for the active host platform without any target `#[cfg]` code in apps.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Platform-appropriate persistent storage handle (`NSUserDefaults` on iOS, `localStorage` on Web, atomic JSON on Desktop/Android/HarmonyOS).
+    #[must_use]
+    pub fn platform_default() -> Self {
+        #[cfg(target_arch = "wasm32")]
+        {
+            Self::web_local_storage()
+        }
+        #[cfg(target_os = "ios")]
+        {
+            Self::apple_user_defaults()
+        }
+        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "ios")))]
+        {
+            Self::disk_json()
+        }
+    }
+
+    /// Creates a unified persistent storage handle scoped to `namespace` across all platforms.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Logical storage namespace identifier (e.g. `"euv-app"`).
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Persistent storage handle for `namespace`.
+    #[must_use]
+    pub fn persistent(namespace: &str) -> Self {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let clean_ns: String = namespace
+                .trim()
+                .chars()
+                .map(|c: char| {
+                    if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                        c
+                    } else {
+                        '_'
+                    }
+                })
+                .collect();
+            let safe_ns: &str = if clean_ns.is_empty() {
+                STORAGE_DEFAULT_NAMESPACE
+            } else {
+                clean_ns.as_str()
+            };
+            let base_dir: PathBuf = resolve_default_prefs_path()
+                .and_then(|p: PathBuf| p.parent().map(Path::to_path_buf))
+                .unwrap_or_else(|| PathBuf::from("."));
+            let scoped: PathBuf = base_dir.join(format!("{safe_ns}.json"));
+            Self::disk_json_at(scoped)
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _: &str = namespace;
+            Self::web_local_storage()
+        }
+    }
+
+    /// Creates a unified persistent storage handle targeting an explicit filesystem `path` on native hosts (falling back to platform web storage on `wasm32`).
+    ///
+    /// # Arguments
+    ///
+    /// - `PathBuf` - Explicit storage file path on native targets.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Persistent storage handle.
+    #[must_use]
+    pub fn persistent_at(path: PathBuf) -> Self {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            Self::disk_json_at(path)
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _: PathBuf = path;
+            Self::web_local_storage()
+        }
+    }
+
     /// Creates a persistent disk-backed atomic JSON storage handle using the OS standard preferences location (or `EUV_PREFS_PATH`).
     ///
     /// # Returns
@@ -301,7 +386,7 @@ impl PlatformStorageHandle {
     /// - `Self` - Disk-backed JSON storage handle.
     #[cfg(not(target_arch = "wasm32"))]
     #[must_use]
-    pub fn disk_json() -> Self {
+    pub(crate) fn disk_json() -> Self {
         Self {
             backend: PlatformStorageBackend::DiskJson(None),
         }
@@ -318,7 +403,7 @@ impl PlatformStorageHandle {
     /// - `Self` - Disk-backed JSON storage handle targeting `path`.
     #[cfg(not(target_arch = "wasm32"))]
     #[must_use]
-    pub fn disk_json_at(path: PathBuf) -> Self {
+    pub(crate) fn disk_json_at(path: PathBuf) -> Self {
         Self {
             backend: PlatformStorageBackend::DiskJson(Some(path)),
         }
@@ -331,7 +416,7 @@ impl PlatformStorageHandle {
     /// - `Self` - Web `localStorage` storage handle.
     #[cfg(target_arch = "wasm32")]
     #[must_use]
-    pub fn web_local_storage() -> Self {
+    pub(crate) fn web_local_storage() -> Self {
         Self {
             backend: PlatformStorageBackend::WebLocalStorage(Arc::new(RwLock::new(HashMap::new()))),
         }
@@ -344,7 +429,7 @@ impl PlatformStorageHandle {
     /// - `Self` - Apple `NSUserDefaults` storage handle.
     #[cfg(target_os = "ios")]
     #[must_use]
-    pub fn apple_user_defaults() -> Self {
+    pub(crate) fn apple_user_defaults() -> Self {
         Self {
             backend: PlatformStorageBackend::AppleUserDefaults(Arc::new(RwLock::new(
                 HashMap::new(),

@@ -293,8 +293,10 @@ pub(crate) struct WasmDynamicManagerState {
     pub(crate) cache: HashMap<String, WasmCachedEntry>,
     /// Parsed validated module cache keyed by `(url, checksum)` so hot-swaps and rollbacks skip binary parsing.
     pub(crate) parsed_cache: HashMap<(String, u64), Rc<WasmParsedModule>>,
-    /// Mounted revision stacks per partial slot ID.
+    /// Mounted revision stacks per partial component slot ID.
     pub(crate) partial_stacks: HashMap<String, Vec<WasmMountedSnapshot>>,
+    /// Mounted revision stacks per page route path.
+    pub(crate) page_stacks: HashMap<String, Vec<WasmMountedSnapshot>>,
     /// Mounted revision stack for global full-app WASM takeovers.
     pub(crate) global_stack: Vec<WasmMountedSnapshot>,
     /// Per-scope reactive `WasmLoadState` signals.

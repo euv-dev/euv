@@ -334,8 +334,10 @@ fn engine3d_model_import_bvh_raytracing_frustum_culling_lod_and_runtime_quality_
     assert_ne!(img_off.get_pixels(), img_rt.get_pixels());
     let mut drs: RenderQualityConfig = RenderQualityConfig::from_preset(QualityPreset::High);
     let before_scale: f32 = drs.get_resolution_scale();
+    assert!(!drs.get_dynamic_resolution());
     drs.adjust_dynamic_resolution(28.0);
-    assert!(drs.get_resolution_scale() < before_scale);
+    assert!((drs.get_resolution_scale() - before_scale).abs() < 1.0e-5);
+    assert!((drs.get_resolution_scale() - 1.0).abs() < 1.0e-5);
     let mut input: InputState = InputState::new();
     input.ingest(&WindowEvent::KeyDown(
         WindowId::new(1),
@@ -1266,11 +1268,12 @@ fn game_engine3d_spatial_physics_binary_skeleton_drs_presets_and_gpu_descriptor(
     for hz in [240.0_f32, 360.0, 480.0, 1000.0] {
         let mut config_spec: RenderQualityConfig =
             RenderQualityConfig::for_target_hz(QualityPreset::High, hz);
-        assert!(config_spec.get_dynamic_resolution());
+        assert!(!config_spec.get_dynamic_resolution());
         assert!((config_spec.get_target_fps() - hz).abs() < 0.01);
         let s0: f32 = config_spec.get_resolution_scale();
+        assert!((s0 - 1.0).abs() < 1.0e-5);
         config_spec.adjust_dynamic_resolution(hz * 0.5);
-        assert!(config_spec.get_resolution_scale() < s0);
+        assert!((config_spec.get_resolution_scale() - s0).abs() < 1.0e-5);
     }
     let mut renderer: Renderer3D = Renderer3D::default();
     let gpu_tex: GpuTextureHandle =
@@ -2013,11 +2016,14 @@ fn engine3d_ue5_tsr_governor_rdg_gpu_shaders_chaos_and_skinning_work() {
     let mut gov_cfg: RenderQualityConfig =
         RenderQualityConfig::for_target_hz(QualityPreset::High, 120.0);
     gov_cfg.set_resolution_scale(1.0);
+    let orig_lod: f32 = gov_cfg.get_lod_bias();
     let mut last_tele: FramePacingTelemetry3D = FramePacingTelemetry3D::default();
     for _ in 0..12 {
         last_tele = renderer.apply_frame_pacing_feedback(15.0, &mut gov_cfg);
     }
-    assert!(gov_cfg.get_resolution_scale() < 1.0);
+    assert!((gov_cfg.get_resolution_scale() - 1.0).abs() < 1.0e-5);
+    assert!((gov_cfg.get_lod_bias() - orig_lod).abs() < 1.0e-5);
+    assert_eq!(last_tele.get_effective_rt_stride_bias(), 0);
     assert!(last_tele.get_budget_utilization() > 1.0);
     let schedule: RenderGraphSchedule3D = renderer.compile_frame_graph(1280, 720, &cfg);
     assert!(!schedule.get_ordered_passes().is_empty());
@@ -2767,8 +2773,8 @@ fn platform_direct_gpu_scene_pass_capability_and_frame_budget_stabilizer() {
     for _ in 0..32_usize {
         let _: f32 = stab.record_frame(13.5, 11.0, 120.0);
     }
-    let reduced: f32 = stab.get_workload_scale();
-    assert!((FRAME_BUDGET_MIN_SCALE_GPU..1.0).contains(&reduced));
+    let stable_scale: f32 = stab.get_workload_scale();
+    assert!((stable_scale - 1.0).abs() < 1.0e-5);
     for _ in 0..1_200_usize {
         let _: f32 = stab.record_frame(4.0, 2.5, 120.0);
     }
@@ -2790,7 +2796,7 @@ fn frame_budget_stabilizer_keeps_full_resolution_on_vsync_paced_direct_gpu_frame
     for _ in 0..40_usize {
         let _: f32 = stab.record_frame(8.33, 5.4, 180.0);
     }
-    assert!(stab.get_workload_scale() < 1.0);
+    assert!((stab.get_workload_scale() - 1.0).abs() < 1.0e-5);
     for _ in 0..1_200_usize {
         let _: f32 = stab.record_frame(8.33, 2.5, 180.0);
     }
@@ -2800,10 +2806,10 @@ fn frame_budget_stabilizer_keeps_full_resolution_on_vsync_paced_direct_gpu_frame
 #[test]
 fn frame_budget_stabilizer_ignores_brief_hitches_enforces_crisp_floor_and_recovers_rapidly() {
     let mut stab: FrameBudgetStabilizer = FrameBudgetStabilizer::default();
-    assert!(stab.get_min_scale() >= 0.75);
+    assert!((stab.get_min_scale() - 1.0).abs() < 1.0e-5);
     let sw_stab: FrameBudgetStabilizer =
         FrameBudgetStabilizer::with_min_scale(FRAME_BUDGET_MIN_SCALE_SOFTWARE);
-    assert!(sw_stab.get_min_scale() >= 0.60);
+    assert!((sw_stab.get_min_scale() - 1.0).abs() < 1.0e-5);
     for _ in 0..5_usize {
         let scale: f32 = stab.record_frame(16.67, 14.0, 120.0);
         assert!(
@@ -2814,12 +2820,11 @@ fn frame_budget_stabilizer_ignores_brief_hitches_enforces_crisp_floor_and_recove
     for _ in 0..80_usize {
         let scale: f32 = stab.record_frame(20.0, 18.0, 120.0);
         assert!(
-            scale >= FRAME_BUDGET_MIN_SCALE_GPU - 1.0e-4,
-            "sustained load must respect crisp floor {}, got {scale}",
-            FRAME_BUDGET_MIN_SCALE_GPU
+            (scale - 1.0).abs() < 1.0e-5,
+            "sustained load must keep full 1.0x native scale, got {scale}"
         );
     }
-    assert!(stab.get_workload_scale() < 1.0);
+    assert!((stab.get_workload_scale() - 1.0).abs() < 1.0e-5);
     for _ in 0..300_usize {
         let _: f32 = stab.record_frame(8.33, 2.5, 120.0);
     }
@@ -9834,4 +9839,93 @@ fn renderer3d_wide_grid_denoise_agx_alpha_mask_and_city_bloom_road_parity() {
     city_cfg.set_anti_aliasing(AntiAliasingMode::Off);
     let city_frame: ImageBuffer = renderer.render_world(&mut city, 160, 96, &city_cfg);
     assert_eq!(city_frame.get_pixels().len(), 160 * 96 * 4);
+}
+
+#[test]
+fn zero_quality_downgrade_guard_across_presets_governor_and_fluid_1to1() {
+    for preset in [
+        QualityPreset::Low,
+        QualityPreset::Medium,
+        QualityPreset::High,
+        QualityPreset::Ultra,
+        QualityPreset::Cinematic,
+    ] {
+        let mut cfg: RenderQualityConfig = RenderQualityConfig::from_preset(preset);
+        assert!((cfg.get_resolution_scale() - 1.0).abs() < 1.0e-5);
+        assert!(!cfg.get_dynamic_resolution());
+        let orig_lod: f32 = cfg.get_lod_bias();
+        cfg.adjust_dynamic_resolution(55.0);
+        assert!((cfg.get_resolution_scale() - 1.0).abs() < 1.0e-5);
+        assert!((cfg.get_lod_bias() - orig_lod).abs() < 1.0e-5);
+        assert!(!cfg.get_dynamic_resolution());
+    }
+    let mut non_finite_cfg: RenderQualityConfig =
+        RenderQualityConfig::from_preset(QualityPreset::High);
+    non_finite_cfg.set_resolution_scale(0.5);
+    non_finite_cfg.adjust_dynamic_resolution(40.0);
+    assert!((non_finite_cfg.get_resolution_scale() - 1.0).abs() < 1.0e-5);
+    let mut gov: AdaptiveFrameGovernor =
+        AdaptiveFrameGovernor::for_target_hz(120.0).with_scale_bounds(0.40, 1.0);
+    assert!((gov.get_min_scale() - 1.0).abs() < 1.0e-5);
+    assert!((gov.get_current_scale() - 1.0).abs() < 1.0e-5);
+    let nan_gov: AdaptiveFrameGovernor =
+        AdaptiveFrameGovernor::default().with_scale_bounds(f32::NAN, f32::NAN);
+    assert!((nan_gov.get_min_scale() - 1.0).abs() < 1.0e-5);
+    let mut cfg: RenderQualityConfig =
+        RenderQualityConfig::for_target_hz(QualityPreset::Cinematic, 120.0);
+    let init_lod: f32 = cfg.get_lod_bias();
+    let mut last_tele: FramePacingTelemetry3D = FramePacingTelemetry3D::default();
+    for _ in 0..60_usize {
+        last_tele = gov.record_frame(50.0, &mut cfg);
+    }
+    assert!((cfg.get_resolution_scale() - 1.0).abs() < 1.0e-5);
+    assert!((cfg.get_lod_bias() - init_lod).abs() < 1.0e-5);
+    assert!((last_tele.get_effective_resolution_scale() - 1.0).abs() < 1.0e-5);
+    assert_eq!(last_tele.get_effective_rt_stride_bias(), 0);
+    assert!(last_tele.get_budget_utilization() > 1.0);
+    let mut cool_tele: FramePacingTelemetry3D = FramePacingTelemetry3D::default();
+    for _ in 0..20_usize {
+        cool_tele = gov.record_frame(2.0, &mut cfg);
+    }
+    assert!((cool_tele.get_effective_resolution_scale() - 1.0).abs() < 1.0e-5);
+    let mid_tele: FramePacingTelemetry3D = gov.record_frame(8.33, &mut cfg);
+    assert!((mid_tele.get_effective_resolution_scale() - 1.0).abs() < 1.0e-5);
+    let mut gpu_scene: GyroLiquidGameScene = GyroLiquidGameScene::default();
+    let mut gpu_dl: DisplayList = DisplayList::default();
+    gpu_dl.reset(Size::new(1200.0, 800.0), 2.0);
+    gpu_dl.set_direct_gpu_scene_enabled(true);
+    {
+        let mut gpu_ctx: GameRenderContext<'_> =
+            GameRenderContext::new(Rect::new(0.0, 0.0, 1200.0, 800.0), &mut gpu_dl);
+        assert!((gpu_ctx.scene_workload_scale() - 1.0).abs() < 1.0e-5);
+        gpu_scene.render(0.5, &mut gpu_ctx);
+    }
+    let gpu_dims: Option<(u32, u32)> = match gpu_dl.gpu_scene_pass_clone() {
+        Some(DirectGpuScenePass::OceanFluid(ocean)) => {
+            Some((ocean.get_target_width(), ocean.get_target_height()))
+        }
+        _ => None,
+    };
+    assert_eq!(gpu_dims, Some((2400, 1600)));
+    let mut sw_scene: GyroLiquidGameScene = GyroLiquidGameScene::default();
+    let mut sw_dl: DisplayList = DisplayList::default();
+    sw_dl.reset(Size::new(900.0, 600.0), 1.5);
+    sw_dl.set_direct_gpu_scene_enabled(false);
+    {
+        let mut sw_ctx: GameRenderContext<'_> =
+            GameRenderContext::new(Rect::new(0.0, 0.0, 900.0, 600.0), &mut sw_dl);
+        sw_scene.render(0.5, &mut sw_ctx);
+    }
+    let sw_dims: Option<(u32, u32)> =
+        sw_dl
+            .get_commands()
+            .iter()
+            .find_map(|cmd: &DrawCommand| match cmd {
+                DrawCommand::SharedImage { width, height, .. } => Some((*width, *height)),
+                DrawCommand::Image { buffer, .. } => {
+                    Some((buffer.get_width(), buffer.get_height()))
+                }
+                _ => None,
+            });
+    assert_eq!(sw_dims, Some((1350, 900)));
 }

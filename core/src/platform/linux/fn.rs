@@ -960,6 +960,7 @@ pub(crate) fn linux_egl_create_surface(
             width: w,
             height: h,
             is_wayland,
+            vsync_enabled: false,
             max_tex_dim: 4096,
             scene: None,
             blur: None,
@@ -1512,7 +1513,7 @@ pub(crate) fn linux_egl_present_batch(
                 linux_gles_copy_blur_scene_to_default(syms, blur_pipe, ui_vao, vw, vh);
             }
         }
-        if surface.get_is_wayland() && wl_surface != 0 {
+        if surface.get_is_wayland() && surface.get_vsync_enabled() && wl_surface != 0 {
             let LinuxEglGlesSurface { vsync_pending, .. } = surface;
             let _: bool = linux_wl_arm_frame_callback(wl_surface, vsync_pending.as_ref());
         }
@@ -4409,7 +4410,7 @@ pub(crate) fn linux_egl_present_submission(
                 linux_gles_copy_blur_scene_to_default(syms, blur_pipe, ui_vao, vw, vh);
             }
         }
-        if surface.get_is_wayland() && wl_surface != 0 {
+        if surface.get_is_wayland() && surface.get_vsync_enabled() && wl_surface != 0 {
             let LinuxEglGlesSurface { vsync_pending, .. } = surface;
             let _: bool = linux_wl_arm_frame_callback(wl_surface, vsync_pending.as_ref());
         }

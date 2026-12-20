@@ -309,10 +309,6 @@ impl EuvButton {
         let geometry: ThemeGeometry = tokens.get_geometry();
         let (bg, fg, border_col): (Option<Color>, Color, Option<Color>) =
             Self::state_colors(variant, theme_palette, hovered, pressed);
-        let has_shadow: bool = matches!(
-            variant,
-            EuvButtonVariant::Primary | EuvButtonVariant::Destructive | EuvButtonVariant::Outline
-        );
         let border: Border = match border_col {
             Some(col) => Border::new(geometry.get_border_width().max(0.0), col),
             None => Border::default(),
@@ -320,11 +316,7 @@ impl EuvButton {
         let _: &mut PaintStyle = paint
             .set_background(bg)
             .set_border(border)
-            .set_shadow(if has_shadow {
-                Some(geometry.get_shadow_xs())
-            } else {
-                None
-            })
+            .set_shadow(None)
             .set_focus_ring(None);
         fg
     }

@@ -627,43 +627,11 @@ impl GameScene for GyroLiquidGameScene {
         let dpr: f32 = clamp_viewport_scale(ctx.scale_factor());
         let raw_phys_w: u32 = compute_lossless_physical_dim(f64::from(vp_w), dpr);
         let raw_phys_h: u32 = compute_lossless_physical_dim(f64::from(vp_h), dpr);
-        let res_scale: f32 = node_style.get_resolution_scale() * ctx.scene_workload_scale();
-        let (mut target_phys_w, mut target_phys_h): (u32, u32) =
+        let res_scale: f32 = node_style.get_resolution_scale();
+        let (target_phys_w, target_phys_h): (u32, u32) =
             LiquidOpticalRenderer::resolve_render_dimensions_with_scale(
                 raw_phys_w, raw_phys_h, res_scale,
             );
-        let max_pixels: u64 = if ctx.is_direct_gpu_active() {
-            #[cfg(any(target_os = "ios", target_os = "android"))]
-            {
-                FLUID_DIRECT_GPU_MAX_PIXELS_MOBILE
-            }
-            #[cfg(target_arch = "wasm32")]
-            {
-                if vp_w.max(vp_h) >= FLUID_DESKTOP_VIEWPORT_MIN_DIM {
-                    FLUID_DIRECT_GPU_MAX_PIXELS_DESKTOP
-                } else {
-                    FLUID_DIRECT_GPU_MAX_PIXELS_MOBILE
-                }
-            }
-            #[cfg(not(any(target_os = "ios", target_os = "android", target_arch = "wasm32")))]
-            {
-                FLUID_DIRECT_GPU_MAX_PIXELS_DESKTOP
-            }
-        } else {
-            FLUID_SOFTWARE_FALLBACK_MAX_PIXELS
-        };
-        let total_px: u64 = (target_phys_w as u64).saturating_mul(target_phys_h as u64);
-        if total_px > max_pixels {
-            let cap_scale: f32 = ((max_pixels as f64) / (total_px as f64)).sqrt() as f32;
-            target_phys_w = ((target_phys_w as f32) * cap_scale)
-                .round()
-                .clamp(FLUID_RENDER_MIN_DIM as f32, FLUID_RENDER_MAX_DIM as f32)
-                as u32;
-            target_phys_h = ((target_phys_h as f32) * cap_scale)
-                .round()
-                .clamp(FLUID_RENDER_MIN_DIM as f32, FLUID_RENDER_MAX_DIM as f32)
-                as u32;
-        }
         node_style.set_last_viewport_bounds(bounds);
         if node_style
             .get_mut_solver()

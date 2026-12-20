@@ -565,6 +565,11 @@ impl AudioOutputBackend {
     /// - `Result<Self, AudioOutputError>` - Running native hardware audio backend or explicit error.
     pub fn start_native(config: AudioOutputConfig) -> Result<Self, AudioOutputError> {
         let clean: AudioOutputConfig = config.sanitized();
+        let active_route: AudioRouteKind = PlatformAudioBridge::audio_route_current();
+        if !active_route.is_external_headset() && active_route != AudioRouteKind::SystemDefault {
+            let _: AudioRouteKind =
+                PlatformAudioBridge::audio_route_set(AudioRouteKind::SystemDefault);
+        }
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         {
             let core: Arc<RwLock<AudioMixerCore>> =
@@ -1023,10 +1028,12 @@ impl AudioOutputBackend {
     pub fn metrics(&self) -> AudioOutputMetrics {
         let driver: AudioDriverKind = self.get_driver_kind();
         let state: AudioOutputState = self.get_state();
+        let active_route: AudioRouteKind = PlatformAudioBridge::audio_route_current();
         let Some(guard) = safe_rwlock_read(self.get_core()) else {
             return AudioOutputMetrics {
                 driver_kind: driver,
                 state,
+                active_route,
                 ..AudioOutputMetrics::default()
             };
         };
@@ -1042,7 +1049,64 @@ impl AudioOutputBackend {
             ring_overruns: guard.get_ring().get_overruns(),
             clipped_samples: guard.get_clipped_samples(),
             peak_amplitude: guard.get_peak_amplitude(),
+            active_route,
         }
+    }
+
+    /// Returns the currently active system audio output route queried via `PlatformAudioBridge`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Audio output backend reference.
+    ///
+    /// # Returns
+    ///
+    /// - `AudioRouteKind` - Active hardware or OS-selected audio output route.
+    #[must_use]
+    pub fn active_route(&self) -> AudioRouteKind {
+        PlatformAudioBridge::audio_route_current()
+    }
+
+    /// Returns `true` when the active audio output route respects connected Bluetooth, wired, or USB headsets (or `SystemDefault`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Audio output backend reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when external headsets are honored.
+    #[must_use]
+    pub fn respects_external_headset(&self) -> bool {
+        PlatformAudioBridge::audio_route_respects_external_headset()
+    }
+
+    /// Requests switching the system audio output route while respecting connected Bluetooth, wired, or USB headsets by default.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Audio output backend reference.
+    /// - `AudioRouteKind` - Target audio output route.
+    ///
+    /// # Returns
+    ///
+    /// - `AudioRouteKind` - Resulting active route after external-headset priority rules.
+    pub fn set_output_route(&self, route: AudioRouteKind) -> AudioRouteKind {
+        PlatformAudioBridge::audio_route_set(route)
+    }
+
+    /// Forces switching the system audio output route (e.g. explicit user-initiated Speaker override).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Audio output backend reference.
+    /// - `AudioRouteKind` - Target audio output route.
+    ///
+    /// # Returns
+    ///
+    /// - `AudioRouteKind` - Resulting active audio output route.
+    pub fn set_output_route_force(&self, route: AudioRouteKind) -> AudioRouteKind {
+        PlatformAudioBridge::audio_route_set_force(route)
     }
 }
 
@@ -1341,7 +1405,52 @@ impl GameAudioSession {
             .and_then(|guard: Ref<'_, GameAudioSessionInner>| {
                 guard.backend.as_ref().map(AudioOutputBackend::metrics)
             })
-            .unwrap_or_default()
+            .unwrap_or_else(|| AudioOutputMetrics {
+                active_route: PlatformAudioBridge::audio_route_current(),
+                ..AudioOutputMetrics::default()
+            })
+    }
+
+    /// Returns the currently active system audio output route queried via `PlatformAudioBridge`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Game audio session reference.
+    ///
+    /// # Returns
+    ///
+    /// - `AudioRouteKind` - Active hardware or OS-selected audio output route.
+    #[must_use]
+    pub fn active_route(&self) -> AudioRouteKind {
+        PlatformAudioBridge::audio_route_current()
+    }
+
+    /// Returns `true` when the active audio route honors connected Bluetooth, wired, or USB headsets.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Game audio session reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when external headsets are respected.
+    #[must_use]
+    pub fn respects_external_headset(&self) -> bool {
+        PlatformAudioBridge::audio_route_respects_external_headset()
+    }
+
+    /// Requests switching the active system audio output route while respecting connected Bluetooth/wired headsets by default.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Game audio session reference.
+    /// - `AudioRouteKind` - Target audio output route.
+    ///
+    /// # Returns
+    ///
+    /// - `AudioRouteKind` - Resulting active audio output route.
+    pub fn set_output_route(&self, route: AudioRouteKind) -> AudioRouteKind {
+        PlatformAudioBridge::audio_route_set(route)
     }
 }
 

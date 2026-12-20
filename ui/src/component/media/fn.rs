@@ -239,3 +239,99 @@ pub(crate) fn paint_svg_document_lossless(
     }
     emitted
 }
+
+/// Updates an existing `EuvBadge` node's text label, background, and text color in place without rebuilding the subtree.
+///
+/// # Arguments
+///
+/// - `&mut SceneTree` - Mutable retained scene tree.
+/// - `NodeId` - Mounted `EuvBadge` root node handle.
+/// - `String` - Updated badge label string.
+/// - `EuvTone` - Target semantic badge tone.
+/// - `ThemePalette` - Active theme palette.
+pub(crate) fn update_media_badge_in_tree(
+    tree: &mut SceneTree,
+    badge_node: NodeId,
+    label: String,
+    tone: EuvTone,
+    palette: ThemePalette,
+) {
+    let (bg, fg): (Color, Color) = tone.colors(palette);
+    let text_child_opt: Option<NodeId> = tree.first_child(badge_node);
+    if let Some(node) = tree.get_node_mut(badge_node) {
+        let _: &mut PaintStyle = node
+            .get_mut_style()
+            .get_mut_paint()
+            .set_background(Some(bg));
+        tree.mark_dirty(badge_node, DIRTY_PAINT);
+    }
+    if let Some(text_id) = text_child_opt {
+        tree.set_text(text_id, label);
+        if let Some(txt_node) = tree.get_node_mut(text_id) {
+            let _: &mut TextStyle = txt_node.get_mut_style().get_mut_text().set_color(fg);
+            tree.mark_dirty(text_id, DIRTY_PAINT);
+        }
+    }
+}
+
+/// Updates an existing `EuvButton` node's visible text child and accessibility label in place without recreating the button.
+///
+/// # Arguments
+///
+/// - `&mut SceneTree` - Mutable retained scene tree.
+/// - `NodeId` - Mounted `EuvButton` root node handle.
+/// - `&str` - Next visible button label.
+pub(crate) fn update_media_button_label_in_tree(
+    tree: &mut SceneTree,
+    btn_node: NodeId,
+    next_label: &str,
+) {
+    let text_child_opt: Option<NodeId> = tree.children_iter(btn_node).find(|kid: &NodeId| {
+        tree.get_node(*kid)
+            .is_some_and(|kn: &SceneNode| matches!(kn.get_kind(), NodeKind::Text(_)))
+    });
+    if let Some(btn) = tree.get_node_mut(btn_node) {
+        if let Some(a11y) = btn.get_mut_a11y().as_mut() {
+            let _: &mut A11yProps = a11y.set_label(next_label.to_string());
+        } else {
+            *btn.get_mut_a11y() = Some(A11yProps::new(A11yRole::Button, next_label.to_string()));
+        }
+    }
+    if let Some(text_id) = text_child_opt {
+        tree.set_text_str(text_id, next_label);
+    }
+}
+
+/// Paints a crisp pill-shaped media progress bar into `list` without creating or tearing down scene nodes on playback ticks.
+///
+/// # Arguments
+///
+/// - `Rect` - Progress track bounds.
+/// - `&mut DisplayList` - Target display list.
+/// - `f32` - Normalized playback fraction in `[0.0, 1.0]`.
+/// - `ThemePalette` - Active theme palette.
+pub(crate) fn paint_media_progress_bar(
+    bounds: Rect,
+    list: &mut DisplayList,
+    fraction: f32,
+    palette: ThemePalette,
+) {
+    let pct: f32 = fraction.clamp(0.0, 1.0);
+    let pill: CornerRadius = CornerRadius::all(RADIUS_PILL);
+    list.push(DrawCommand::FillRoundedRect {
+        rect: bounds,
+        color: palette.get_muted(),
+        radius: pill,
+        border: Border::default(),
+    });
+    if pct > 0.001 {
+        let fill_w: f32 =
+            (bounds.get_width() * pct).max(bounds.get_height().min(bounds.get_width()));
+        list.push(DrawCommand::FillRoundedRect {
+            rect: Rect::new(bounds.get_x(), bounds.get_y(), fill_w, bounds.get_height()),
+            color: palette.get_primary(),
+            radius: pill,
+            border: Border::default(),
+        });
+    }
+}

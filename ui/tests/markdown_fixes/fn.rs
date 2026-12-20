@@ -5676,3 +5676,193 @@ fn markdown_and_streaming_md_preserve_trailing_spaces_on_long_and_cjk_tokens() {
     }
     ReactiveRuntime::reset();
 }
+
+#[test]
+fn virtualized_code_block_five_thousand_lines_checkpoint_parity_and_fast_mount() {
+    ReactiveRuntime::reset();
+    let mut big_code: String = String::with_capacity(220_000);
+    for idx in 0..5_000_usize {
+        if idx == 62 || idx == 126 || idx == 254 || idx == 4_094 {
+            big_code.push_str("/* block comment start across 64-line checkpoint boundary\r\n");
+        } else if idx == 66 || idx == 130 || idx == 258 || idx == 4_098 {
+            big_code.push_str("\t// 中文注释 end of multi-line block comment */\r\n");
+        } else if idx == 190 {
+            big_code.push_str("let raw_s: &str = r#\"multi-line raw string\n");
+        } else if idx == 194 {
+            big_code.push_str("closing raw string\"#;\n");
+        } else if idx == 10 {
+            big_code.push_str("\tlet tabbed_val: usize = 42;\n");
+        } else if idx == 11 {
+            big_code.push('\n');
+        } else {
+            big_code.push_str("pub fn compute_step_");
+            big_code.push_str(&idx.to_string());
+            big_code.push_str("(acc: usize) -> usize { acc.wrapping_add(1) }\n");
+        }
+    }
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
+    let block: EuvCodeBlock = EuvCodeBlock::new(big_code.clone(), tokens)
+        .language("rust")
+        .size_mode(EuvCodeBlockSizeMode::Fixed)
+        .max_height(360.0);
+    let auto_block: EuvCodeBlock = EuvCodeBlock::new(big_code.clone(), tokens).fill_height(true);
+    let auto_idx: CodeBlockVirtualIndex = auto_block.build_virtual_index();
+    assert_eq!(auto_idx.line_count(), 5_000);
+    assert!(auto_idx.max_cols() >= 40);
+    assert_eq!(auto_idx.line_text(99_999), "");
+    assert!(auto_idx.tokenize_window(10, 5).is_empty());
+    assert_eq!(auto_idx.tokenize_window(0, 8).len(), 8);
+    assert_eq!(auto_idx.visible_range(0.0, 360.0, 0.0), (0, 372));
+    assert_eq!(auto_idx.visible_range(0.0, 0.0, 22.0), (0, 48));
+    let scrolled_range: (usize, usize) = auto_idx.visible_range(12_000.0, 360.0, 22.0);
+    assert!(scrolled_range.0 > 400 && scrolled_range.1 > scrolled_range.0);
+
+    let index: CodeBlockVirtualIndex = block.build_virtual_index();
+    assert_eq!(index.line_count(), 5_000);
+    assert_eq!(index.checkpoint_count(), 1);
+
+    let mut seq_state: CodeTokenizerState = CodeTokenizerState::default();
+    let sample_lines: [usize; 14] = [
+        0, 62, 63, 64, 65, 67, 127, 128, 129, 192, 195, 256, 4_096, 4_999,
+    ];
+    let mut expected_states: Vec<(usize, CodeTokenizerState)> = Vec::new();
+    for row_i in 0..index.line_count() {
+        if sample_lines.contains(&row_i) {
+            expected_states.push((row_i, seq_state));
+        }
+        let raw_line: &str = index.line_text(row_i);
+        let trimmed: &str = raw_line.trim_start_matches([' ', '\t']);
+        if !trimmed.is_empty() && trimmed.len() <= 2_048 {
+            let _: Vec<CodeSpan> =
+                tokenize_code_line_stateful(trimmed, CodeLang::Rust, &mut seq_state);
+        }
+    }
+    for (row_i, expected_st) in expected_states.into_iter() {
+        let actual_st: CodeTokenizerState = index.state_at_line(row_i);
+        assert_eq!(
+            actual_st, expected_st,
+            "checkpoint tokenizer state mismatch at line {row_i}"
+        );
+    }
+    assert!(index.checkpoint_count() >= 64);
+
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(960, 640).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let block_root_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let fill_root_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let slot_c: Rc<Cell<NodeId>> = Rc::clone(&block_root_slot);
+    let fill_c: Rc<Cell<NodeId>> = Rc::clone(&fill_root_slot);
+    let no_gutter_index: Rc<CodeBlockVirtualIndex> = Rc::new(index.clone());
+    let mount_t0: Instant = Instant::now();
+    let _: NodeId = app.mount(move || {
+        let mounted: NodeId = block.mount();
+        let fill_mounted: NodeId = auto_block.mount();
+        slot_c.set(mounted);
+        fill_c.set(fill_mounted);
+        let ctx: Context = Context::current();
+        let eva: CodeThemePalette = CodeThemePalette::resolve(ThemeMode::Dark);
+        let no_gutter_scroll: NodeId = ctx.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                let (eg, ec): (Vec<NodeId>, Vec<NodeId>) = build_code_virtual_window_in_tree(
+                    tree,
+                    &no_gutter_index,
+                    eva,
+                    (false, 13.0, 8, 4),
+                );
+                assert!(eg.is_empty() && ec.is_empty());
+                let sv: NodeId = tree.create_scroll_view(Style::default());
+                let (br, _, _): (NodeId, NodeId, NodeId) = mount_code_virtual_body_in_tree(
+                    tree,
+                    &ctx,
+                    sv,
+                    Rc::clone(&no_gutter_index),
+                    eva,
+                    (0.0, false, TextSelectMode::None, true, 13.0, 320.0),
+                );
+                tree.append_child(sv, br);
+                sv
+            },
+            NodeId::default(),
+        );
+        let col_st: Style = style! {
+            Width::Size(Length::Number(920.0))
+            Height::Size(Length::Number(600.0))
+        };
+        view! {
+            column {
+                style: col_st
+                { mounted }
+                { fill_mounted }
+                { no_gutter_scroll }
+            }
+        }
+    });
+    let mount_elapsed_ms: u128 = mount_t0.elapsed().as_millis();
+    assert!(
+        mount_elapsed_ms < 500,
+        "virtualized 5,000-line EuvCodeBlock mount took unexpectedly long: {mount_elapsed_ms}ms"
+    );
+    let _: FrameStats = app.step_frame().unwrap();
+    let (alive_count, scroll_handlers): (usize, Vec<(NodeId, EventHandler)>) =
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let mut count: usize = 0;
+                let mut handlers: Vec<(NodeId, EventHandler)> = Vec::new();
+                let scroll_kind: EventKind = EventKind::Scroll(Point::new(0.0, 120.0));
+                let mut stack: Vec<NodeId> = vec![block_root_slot.get()];
+                while let Some(nid) = stack.pop() {
+                    if let Some(node) = tree.get_node(nid)
+                        && node.get_alive()
+                    {
+                        count += 1;
+                        if let Some(handler) = node.get_handlers().handler_for(&scroll_kind) {
+                            handlers.push((nid, handler));
+                        }
+                        stack.extend(tree.children_iter(nid));
+                    }
+                }
+                if let Some(fill_root) = tree.get_node(fill_root_slot.get())
+                    && fill_root.get_alive()
+                {
+                    let mut fstack: Vec<NodeId> = vec![fill_root_slot.get()];
+                    while let Some(nid) = fstack.pop() {
+                        if let Some(node) = tree.get_node(nid)
+                            && node.get_alive()
+                        {
+                            if let Some(handler) = node.get_handlers().handler_for(&scroll_kind) {
+                                handlers.push((nid, handler));
+                            }
+                            fstack.extend(tree.children_iter(nid));
+                        }
+                    }
+                }
+                (count, handlers)
+            },
+            (0, Vec::new()),
+        );
+    assert!(
+        alive_count > 10 && alive_count < 1_500,
+        "virtualized 5,000-line EuvCodeBlock must bound mounted nodes to viewport window, got {alive_count}"
+    );
+    assert!(!scroll_handlers.is_empty());
+    for (sv_id, handler) in scroll_handlers.into_iter() {
+        let ev: Event = Event::new(sv_id, EventKind::Scroll(Point::new(0.0, 120.0)));
+        if let Ok(mut guard) = handler.try_borrow_mut() {
+            (guard)(&ev);
+        }
+        app.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                tree.set_scroll_offset(sv_id, Point::new(0.0, 14_000.0));
+            },
+            (),
+        );
+        if let Ok(mut guard) = handler.try_borrow_mut() {
+            (guard)(&ev);
+        }
+    }
+    let _: FrameStats = app.step_frame().unwrap();
+    ReactiveRuntime::reset();
+}

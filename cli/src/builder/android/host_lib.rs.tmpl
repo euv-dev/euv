@@ -26,7 +26,8 @@ use euv::{
     MobileFailoverAction, MobileFailoverController, MobilePresentPath, MobileSurfaceFault,
     MobileUploadStrategy, Modifiers, NativeGpuDriver, NativeSystemFont, NetworkStatus, NodeKind,
     PBR_MAX_LOCAL_LIGHTS,
-    PBR_PSO_VARIANT_ALPHA_BLEND, PixelDirtyRect, Point, PointerEvent, PresentOutcome, PrimKind,
+    PBR_PSO_VARIANT_ALPHA_BLEND, PixelDirtyRect, Point, PointerEvent, PresentMode, PresentOutcome,
+    PrimKind,
     QuantizedSkinVertex3D, QuantizedVertex3D, RasterizedGlyph, ReactiveRuntime, Rect,
     ReleaseUpdateController, RenderMode,
     SafeAreaInsets, SceneTree, SystemCapabilities, SystemEvent, SystemFontInfo, TextStyle,
@@ -4388,7 +4389,11 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeNeedsFrame(
         || h.state.has_pending_async_work()
         || Context::is_frame_needed()
     {
-        1
+        if h.app.get_renderer().get_config().get_present_mode() == PresentMode::Immediate {
+            2
+        } else {
+            1
+        }
     } else {
         0
     }

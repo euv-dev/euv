@@ -82,6 +82,9 @@ pub const STORE_DIR_EVENTS: &str = "events";
 /// Default target route path updated by `euv update push` when neither `--route` nor `--slot` is given.
 pub const DEFAULT_UPDATE_ROUTE: &str = "/dynamic-panel";
 
+/// Canonical root route path bound when pushing a Full-App ABI v2 release (`--scope app`).
+pub const DEFAULT_APP_UPDATE_ROUTE: &str = "/";
+
 /// Default target component slot identifier updated by `euv update push` when neither `--route` nor `--slot` is given.
 pub const DEFAULT_UPDATE_SLOT: &str = "promo_banner";
 
@@ -112,6 +115,24 @@ pub(crate) const ERR_PUSH_INVALID_SPEC: &str =
 pub(crate) const ERR_PUSH_INVALID_WASM: &str =
     "pushed .wasm artifact failed sandbox or host ABI verification";
 
+/// Error string when `--scope app` receives a non-WASM payload.
+pub(crate) const ERR_SCOPE_APP_REQUIRES_WASM: &str =
+    "update scope `app` requires a compiled ABI v2 guest .wasm payload";
+
+/// Error string when `--scope app` receives a `.wasm` that fails Full-App ABI v2 verification.
+pub(crate) const ERR_SCOPE_APP_ABI_MISMATCH: &str = "update scope `app` requires Full-App Guest ABI v2 (`euv_app_abi_version` + 11 runtime exports)";
+
+/// Error string when `--scope component`/`page` receives a `.wasm` that fails Widget ABI v1 verification.
+pub(crate) const ERR_SCOPE_WIDGET_ABI_MISMATCH: &str = "update scope `component`/`page` requires Dynamic Widget ABI v1 (`euv_abi_version` + `euv_render`)";
+
+/// Error string when an explicit HTTP `?scope=` conflicts with `?abi=`.
+pub(crate) const ERR_SCOPE_ABI_MISMATCH: &str =
+    "requested update scope conflicts with requested host ABI version";
+
+/// Error string when an unrecognized `?scope=` token is supplied to the OTA manifest endpoint.
+pub(crate) const ERR_INVALID_SCOPE_TOKEN: &str =
+    "unsupported update scope (expected `component`, `page`, or `app`)";
+
 /// Default body copy when `euv update push --title` omits `--body`.
 pub(crate) const DEFAULT_PUSH_INLINE_BODY: &str =
     "Live hot-update delivered via euv update push + Hyperlane SSE (zero restart).";
@@ -140,6 +161,10 @@ pub(crate) const QUERY_KEY_MODE: &str = "mode";
 /// Query parameter key carrying preferred compatibility track.
 #[cfg(feature = "update-server")]
 pub(crate) const QUERY_KEY_TRACK: &str = "track";
+
+/// Query parameter key carrying requested 3-tier update scope (`component`, `page`, or `app`).
+#[cfg(feature = "update-server")]
+pub(crate) const QUERY_KEY_SCOPE: &str = "scope";
 
 /// Query parameter key carrying fallback `Last-Event-ID` cursor.
 #[cfg(feature = "update-server")]
@@ -236,7 +261,7 @@ pub(crate) const UPDATE_VAL_CORS_HEADERS: &str = "Range, Last-Event-ID, Authoriz
 /// HTTP CORS exposed response headers list.
 #[cfg(feature = "update-server")]
 pub(crate) const UPDATE_VAL_CORS_EXPOSE: &str =
-    "ETag, Content-Range, Accept-Ranges, X-Euv-Proxy-Base";
+    "ETag, Content-Range, Accept-Ranges, X-Euv-Proxy-Base, X-Euv-Update-Scope, X-Euv-Host-Abi";
 
 /// Incoming reverse-proxy prefix header name.
 #[cfg(feature = "update-server")]
@@ -253,6 +278,14 @@ pub(crate) const UPDATE_HDR_X_FWD_PROTO: &str = "x-forwarded-proto";
 /// Response header advertising the resolved proxy-aware base URL for manifest/blob consumers.
 #[cfg(feature = "update-server")]
 pub(crate) const UPDATE_HDR_X_PROXY_BASE: &str = "x-euv-proxy-base";
+
+/// Response header advertising the resolved 3-tier update scope (`component`, `page`, or `app`).
+#[cfg(feature = "update-server")]
+pub(crate) const UPDATE_HDR_X_UPDATE_SCOPE: &str = "x-euv-update-scope";
+
+/// Response header advertising the negotiated host ABI version (`1` or `2`).
+#[cfg(feature = "update-server")]
+pub(crate) const UPDATE_HDR_X_HOST_ABI: &str = "x-euv-host-abi";
 
 /// MIME type for JSON responses.
 #[cfg(feature = "update-server")]
@@ -558,6 +591,15 @@ pub(crate) const OTA_HTTP_QUERY_MODE: &str = "mode";
 
 /// Query key for preferred compatibility track in embedded v1 OTA requests.
 pub(crate) const OTA_HTTP_QUERY_TRACK: &str = "track";
+
+/// Query key for 3-tier update scope (`component`, `page`, or `app`) in embedded OTA requests.
+pub(crate) const OTA_HTTP_QUERY_SCOPE: &str = "scope";
+
+/// Title-case `X-Euv-Update-Scope` header name for embedded OTA manifest responses.
+pub(crate) const OTA_HDR_X_UPDATE_SCOPE_TITLE: &str = "X-Euv-Update-Scope";
+
+/// Title-case `X-Euv-Host-Abi` header name for embedded OTA manifest responses.
+pub(crate) const OTA_HDR_X_HOST_ABI_TITLE: &str = "X-Euv-Host-Abi";
 
 /// Wire token identifying Declarative Data delivery mode in embedded v1 OTA requests.
 pub(crate) const OTA_HTTP_MODE_DATA: &str = "declarative_data";

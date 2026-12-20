@@ -333,18 +333,12 @@ impl EuvTabs {
         hovered: bool,
     ) -> (Color, Color, Option<Shadow>, Color) {
         let palette: ThemePalette = tokens.get_palette();
-        let geometry: ThemeGeometry = tokens.get_geometry();
         let surface: SurfaceColors =
             palette.interaction_colors(InteractionRole::SegmentedPill, active, hovered, false);
-        let shadow_opt: Option<Shadow> = if active {
-            Some(geometry.get_shadow_xs())
-        } else {
-            None
-        };
         (
             surface.get_bg(),
             surface.get_border(),
-            shadow_opt,
+            None,
             surface.get_fg(),
         )
     }

@@ -210,6 +210,21 @@ pub struct EuvCodeBlockAction {
     pub(crate) on_click: Option<CodeBlockActionCallback>,
 }
 
+/// Line-offset and 64-line tokenizer-checkpoint index enabling O(viewport) virtualized `EuvCodeBlock` mounting and scrolling.
+#[derive(Clone, Debug)]
+pub struct CodeBlockVirtualIndex {
+    /// Shared immutable source code buffer.
+    pub(crate) code: Rc<str>,
+    /// Pre-resolved syntax highlighting language.
+    pub(crate) lang: CodeLang,
+    /// Byte `(start, end)` range of every logical line (excluding trailing `\r`/`\n`).
+    pub(crate) line_ranges: Vec<(usize, usize)>,
+    /// Maximum visual column width observed across all lines for horizontal scrollbar sizing.
+    pub(crate) max_cols: usize,
+    /// Lazily populated `CodeTokenizerState` snapshots taken at every `CODE_TOKENIZER_CHECKPOINT_STRIDE` line boundary.
+    pub(crate) checkpoints: RefCell<Vec<CodeTokenizerState>>,
+}
+
 /// VS Code `Eva Light Bold` / `Eva Dark Bold` syntax-highlighted native code block with H+V scrolling, line numbers, fullscreen modal, selectable text, and animated copy action.
 #[component]
 #[derive(Clone, CustomDebug, Data, New, Props)]

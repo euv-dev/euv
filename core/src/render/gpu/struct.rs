@@ -248,6 +248,12 @@ pub struct NativeGpuDriver {
     /// When `true`, synchronizes Metal drawable presentation with the active CoreAnimation resize transaction (`commit` + `waitUntilScheduled` + `drawable.present`).
     #[get(type(copy))]
     pub(crate) present_with_transaction: bool,
+    /// Active Metal `CAMetalLayer.displaySyncEnabled` state (`false` in uncapped `Immediate` mode skips per-frame `addPresentedHandler:` overhead).
+    #[get(type(copy))]
+    pub(crate) display_sync_enabled: bool,
+    /// Last applied physical `(width, height)` set on `CAMetalLayer.drawableSize`, avoiding redundant per-frame ObjC getter queries.
+    #[get(type(copy))]
+    pub(crate) cached_drawable_dims: (u32, u32),
     /// Scratch buffer packing 64-byte `GpuPrimitiveInstance` records when legacy batches lack pre-packed primitives.
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     #[get(skip)]
@@ -434,8 +440,6 @@ pub(crate) struct MetalSelectors {
     pub(crate) gpu_end_time: usize,
     /// Cached `nextDrawable` selector address.
     pub(crate) next_drawable: usize,
-    /// Cached `drawableSize` selector address on `CAMetalLayer`.
-    pub(crate) drawable_size: usize,
     /// Cached `setDrawableSize:` selector address on `CAMetalLayer`.
     pub(crate) set_drawable_size: usize,
     /// Cached `texture` selector address.

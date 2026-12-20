@@ -13,6 +13,7 @@ impl Default for UpdateServerConfig {
             host: DEFAULT_UPDATE_SERVER_HOST.to_string(),
             port: DEFAULT_UPDATE_SERVER_PORT,
             proxy_base: String::new(),
+            default_scope: None,
             heartbeat_ms: DEFAULT_UPDATE_HEARTBEAT_MS,
             retry_ms: 3_000,
             replay_capacity: DEFAULT_UPDATE_EVENT_LOG_CAP,
@@ -61,6 +62,7 @@ impl Default for OtaBuildConfig {
             channel: DEFAULT_OTA_PROD_CHANNEL.to_string(),
             route: None,
             slot: None,
+            scope: None,
             signing_key: None,
         }
     }
@@ -83,6 +85,7 @@ impl Default for OtaDevConfig {
             channel: DEFAULT_OTA_DEV_CHANNEL.to_string(),
             route: None,
             slot: None,
+            scope: None,
             watch_path: None,
             package: None,
             signing_key: String::new(),
@@ -612,7 +615,9 @@ impl UpdateStore {
         report
             .set_rollback_of(manifest.rollback_of_seq())
             .set_affected_routes(affected_routes)
-            .set_blobs_written(blobs_written);
+            .set_blobs_written(blobs_written)
+            .set_scope(infer_manifest_scope(&manifest, None).to_string())
+            .set_host_abi(check_abi);
         Ok(report)
     }
 
@@ -639,42 +644,97 @@ impl UpdateStore {
         artifact_bytes: &[u8],
         signing_key: &[u8],
     ) -> io::Result<PublishReport> {
+        self.publish_artifact_scoped(
+            project,
+            channel,
+            (route, slot, None),
+            artifact_bytes,
+            signing_key,
+        )
+    }
+
+    /// Validates, wraps into a transitive-hash-closed `ReleaseManifest`, signs, and atomically publishes a 3-tier (`component`, `page`, or `app`) `.json` or `.wasm` artifact.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Logical project identifier.
+    /// - `&str` - Release channel name.
+    /// - `(Option<&str>, Option<&str>, Option<UpdateScopeArg>)` - Target `(route, slot, scope)` tuple.
+    /// - `&[u8]` - Raw artifact bytes (ABI v1 widget `.wasm`, ABI v2 full-app guest `.wasm`, or JSON `DynamicNodeSpec`).
+    /// - `&[u8]` - Offline HMAC-SHA256 signing secret bytes.
+    ///
+    /// # Returns
+    ///
+    /// - `io::Result<PublishReport>` - Atomic publish summary including resolved 3-tier scope and host ABI version.
+    pub fn publish_artifact_scoped(
+        &self,
+        project: &str,
+        channel: &str,
+        target: (Option<&str>, Option<&str>, Option<UpdateScopeArg>),
+        artifact_bytes: &[u8],
+        signing_key: &[u8],
+    ) -> io::Result<PublishReport> {
+        let (route, slot, scope): (Option<&str>, Option<&str>, Option<UpdateScopeArg>) = target;
         validate_store_identifier(project)?;
         validate_store_identifier(channel)?;
         if artifact_bytes.is_empty() {
             return Err(Error::new(ErrorKind::InvalidData, ERR_PUSH_INVALID_SPEC));
         }
         let is_wasm: bool = artifact_bytes.starts_with(WASM_BINARY_MAGIC);
-        let (kind, delivery_mode, entrypoint): (ArtifactKind, DeliveryChannelMode, String) =
-            if is_wasm {
-                let _: DynamicWasmValidation = validate_dynamic_wasm_bytes(artifact_bytes)?;
-                (
-                    ArtifactKind::WasmComponent,
-                    DeliveryChannelMode::WasmComponent,
-                    WASM_EXPORT_RENDER.to_string(),
-                )
+        if matches!(scope, Some(UpdateScopeArg::App)) && !is_wasm {
+            return Err(Error::new(
+                ErrorKind::InvalidData,
+                ERR_SCOPE_APP_REQUIRES_WASM,
+            ));
+        }
+        let (kind, delivery_mode, entrypoint, host_abi): (
+            ArtifactKind,
+            DeliveryChannelMode,
+            String,
+            u32,
+        ) = if is_wasm {
+            let validated: DynamicWasmValidation =
+                validate_scoped_wasm_bytes(artifact_bytes, scope)?;
+            let abi: u32 = validated.get_abi_version();
+            let entry: String = if abi >= GUEST_APP_ABI_VERSION {
+                GUEST_EXPORT_ABI_VERSION.to_string()
             } else {
-                let text: &str = from_utf8(artifact_bytes)
-                    .map_err(|_| Error::new(ErrorKind::InvalidData, ERR_PUSH_INVALID_SPEC))?;
-                let _: DynamicNodeSpec =
-                    from_str::<DynamicNodeSpec>(text).map_err(|err: serde_json::Error| {
-                        Error::new(
-                            ErrorKind::InvalidData,
-                            format!("{ERR_PUSH_INVALID_SPEC}: {err}"),
-                        )
-                    })?;
-                (
-                    ArtifactKind::DeclarativeSpec,
-                    DeliveryChannelMode::DeclarativeData,
-                    String::new(),
-                )
+                WASM_EXPORT_RENDER.to_string()
             };
+            (
+                ArtifactKind::WasmComponent,
+                DeliveryChannelMode::WasmComponent,
+                entry,
+                abi,
+            )
+        } else {
+            let text: &str = from_utf8(artifact_bytes)
+                .map_err(|_| Error::new(ErrorKind::InvalidData, ERR_PUSH_INVALID_SPEC))?;
+            let _: DynamicNodeSpec =
+                from_str::<DynamicNodeSpec>(text).map_err(|err: serde_json::Error| {
+                    Error::new(
+                        ErrorKind::InvalidData,
+                        format!("{ERR_PUSH_INVALID_SPEC}: {err}"),
+                    )
+                })?;
+            (
+                ArtifactKind::DeclarativeSpec,
+                DeliveryChannelMode::DeclarativeData,
+                String::new(),
+                DYNAMIC_HOST_ABI_V1,
+            )
+        };
+        let is_app_tier: bool =
+            host_abi >= GUEST_APP_ABI_VERSION || matches!(scope, Some(UpdateScopeArg::App));
         let art_sha: String = DynamicCrypto::sha256_hex(artifact_bytes);
         let short_ver: String = format!("r{}", SafeSync::utf8_prefix(&art_sha, 8));
-        let module_id: String = slot
-            .filter(|s: &&str| !s.trim().is_empty())
-            .unwrap_or(PUSH_ARTIFACT_MODULE_ID)
-            .to_string();
+        let module_id: String = if is_app_tier {
+            UPDATE_SCOPE_APP.to_string()
+        } else {
+            slot.filter(|s: &&str| !s.trim().is_empty())
+                .unwrap_or(PUSH_ARTIFACT_MODULE_ID)
+                .to_string()
+        };
         let art_key: String = format!("{module_id}@{short_ver}");
         let mut artifact: BlobArtifact = BlobArtifact::new(
             module_id,
@@ -684,8 +744,8 @@ impl UpdateStore {
             kind,
         );
         let _: &mut BlobArtifact = artifact
-            .set_min_host_abi(DYNAMIC_HOST_ABI_V1)
-            .set_max_host_abi(DYNAMIC_HOST_ABI_V1)
+            .set_min_host_abi(host_abi)
+            .set_max_host_abi(host_abi)
             .set_entrypoint(entrypoint);
         let mut blobs: BTreeMap<String, Vec<u8>> = BTreeMap::new();
         let _: Option<Vec<u8>> = blobs.insert(art_sha.clone(), artifact_bytes.to_vec());
@@ -699,17 +759,50 @@ impl UpdateStore {
             .map(str::trim)
             .filter(|s: &&str| !s.is_empty())
             .map(str::to_string);
-        let (target_route, update_page, target_slot): (String, bool, Option<String>) =
+        let (target_route, update_page, target_slot, resolved_scope): (
+            String,
+            bool,
+            Option<String>,
+            UpdateScopeArg,
+        ) = if is_app_tier {
+            (
+                clean_route.unwrap_or_else(|| DEFAULT_APP_UPDATE_ROUTE.to_string()),
+                true,
+                None,
+                UpdateScopeArg::App,
+            )
+        } else if matches!(scope, Some(UpdateScopeArg::Component)) {
+            (
+                clean_route.unwrap_or_else(|| DEFAULT_UPDATE_ROUTE.to_string()),
+                false,
+                Some(clean_slot.unwrap_or_else(|| DEFAULT_UPDATE_SLOT.to_string())),
+                UpdateScopeArg::Component,
+            )
+        } else if matches!(scope, Some(UpdateScopeArg::Page)) {
+            (
+                clean_route.unwrap_or_else(|| DEFAULT_UPDATE_ROUTE.to_string()),
+                true,
+                clean_slot,
+                UpdateScopeArg::Page,
+            )
+        } else {
             match (clean_route, clean_slot) {
-                (Some(r), Some(s)) => (r, true, Some(s)),
-                (Some(r), None) => (r, true, None),
-                (None, Some(s)) => (DEFAULT_UPDATE_ROUTE.to_string(), false, Some(s)),
+                (Some(r), Some(s)) => (r, true, Some(s), UpdateScopeArg::Component),
+                (Some(r), None) => (r, true, None, UpdateScopeArg::Page),
+                (None, Some(s)) => (
+                    DEFAULT_UPDATE_ROUTE.to_string(),
+                    false,
+                    Some(s),
+                    UpdateScopeArg::Component,
+                ),
                 (None, None) => (
                     DEFAULT_UPDATE_ROUTE.to_string(),
                     true,
                     Some(DEFAULT_UPDATE_SLOT.to_string()),
+                    UpdateScopeArg::Component,
                 ),
-            };
+            }
+        };
         let mut transitive_hashes: BTreeSet<String> = BTreeSet::new();
         let _: bool = transitive_hashes.insert(art_sha);
         let entry_module_key: String = if update_page {
@@ -725,8 +818,8 @@ impl UpdateStore {
                 ArtifactKind::AssetBundle,
             );
             let _: &mut BlobArtifact = marker_art
-                .set_min_host_abi(DYNAMIC_HOST_ABI_V1)
-                .set_max_host_abi(DYNAMIC_HOST_ABI_V1);
+                .set_min_host_abi(host_abi)
+                .set_max_host_abi(host_abi);
             let _: Option<Vec<u8>> =
                 blobs.insert(marker_sha.clone(), SLOT_CONTAINER_MARKER_BYTES.to_vec());
             let _: Option<BlobArtifact> = artifacts.insert(marker_key.clone(), marker_art);
@@ -743,7 +836,7 @@ impl UpdateStore {
         let _: &mut RouteManifest = route_manifest.set_transitive_hashes(transitive_hashes);
         let mut routes: BTreeMap<String, RouteManifest> = BTreeMap::new();
         let _: Option<RouteManifest> = routes.insert(target_route, route_manifest);
-        let track: String = ReleaseManifest::default_track_for(DYNAMIC_HOST_ABI_V1, delivery_mode);
+        let track: String = ReleaseManifest::default_track_for(host_abi, delivery_mode);
         let mut manifest: ReleaseManifest = ReleaseManifest::new(
             DYNAMIC_MANIFEST_SCHEMA_V1,
             project.to_string(),
@@ -753,11 +846,15 @@ impl UpdateStore {
             delivery_mode,
         );
         let _: &mut ReleaseManifest = manifest
-            .set_min_host_abi(DYNAMIC_HOST_ABI_V1)
-            .set_max_host_abi(DYNAMIC_HOST_ABI_V1)
+            .set_min_host_abi(host_abi)
+            .set_max_host_abi(host_abi)
             .set_artifacts(artifacts)
             .set_routes(routes);
-        self.publish_direct(manifest, &blobs, signing_key)
+        let mut report: PublishReport = self.publish_direct(manifest, &blobs, signing_key)?;
+        let _: &mut PublishReport = report
+            .set_scope(resolved_scope.as_str().to_string())
+            .set_host_abi(host_abi);
+        Ok(report)
     }
 
     /// Executes a monotonic rollback by signing a NEW release sequence pointing back to `target_release_seq`'s blobs (Sec 11.3).
@@ -1795,9 +1892,45 @@ impl UpdateServerState {
             sse_hub,
             sse_config,
             proxy_base: String::new(),
+            default_scope: None,
             dispatched_seqs: Arc::new(RwLock::new(HashMap::new())),
             running: Arc::new(AtomicBool::new(true)),
         }
+    }
+
+    /// Configures an optional default 3-tier update scope negotiated when clients omit `?scope=` and `?abi=`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source server state.
+    /// - `Option<UpdateScopeArg>` - Optional default update scope (`component`, `page`, or `app`).
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated server state.
+    #[must_use]
+    pub fn with_default_scope(mut self, default_scope: Option<UpdateScopeArg>) -> Self {
+        let Self {
+            default_scope: slot,
+            ..
+        } = &mut self;
+        *slot = default_scope;
+        self
+    }
+
+    /// Returns the optional default 3-tier update scope configured on the server.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Server state reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<UpdateScopeArg>` - Configured default scope, or `None`.
+    #[must_use]
+    pub fn default_scope(&self) -> Option<UpdateScopeArg> {
+        let Self { default_scope, .. } = self;
+        *default_scope
     }
 
     /// Configures an external reverse-proxy base URL advertised to manifest consumers.
@@ -2115,11 +2248,28 @@ impl ServerHook for ManifestRouteHook {
             .try_get_query_front(QUERY_KEY_PROTOCOL)
             .and_then(|protocol_raw: String| protocol_raw.parse::<u32>().ok())
             .unwrap_or(DYNAMIC_PROTOCOL_VERSION_V1);
-        let host_abi: u32 = ctx
-            .get_request()
-            .try_get_query_front(QUERY_KEY_ABI)
-            .and_then(|abi_raw: String| abi_raw.parse::<u32>().ok())
-            .unwrap_or(DYNAMIC_HOST_ABI_V1);
+        let scope_raw: Option<String> = ctx.get_request().try_get_query_front(QUERY_KEY_SCOPE);
+        let abi_raw: Option<String> = ctx.get_request().try_get_query_front(QUERY_KEY_ABI);
+        let (requested_scope, host_abi): (Option<UpdateScopeArg>, u32) =
+            match resolve_manifest_scope_abi(
+                scope_raw.as_deref(),
+                abi_raw.as_deref(),
+                state.default_scope(),
+            ) {
+                Ok(pair) => pair,
+                Err(reason) => {
+                    let payload: String =
+                        format!("{{\"error\":\"incompatible\",\"detail\":\"{reason}\"}}");
+                    return send_hyperlane_bytes(
+                        stream,
+                        ctx,
+                        409,
+                        UPDATE_MIME_JSON,
+                        payload.into_bytes(),
+                    )
+                    .await;
+                }
+            };
         let mode_raw: Option<String> = ctx.get_request().try_get_query_front(QUERY_KEY_MODE);
         let mode: DeliveryChannelMode = parse_delivery_mode_token(mode_raw.as_deref());
         let mut neg: ClientNegotiation = ClientNegotiation::new(protocol, host_abi, mode);
@@ -2134,6 +2284,7 @@ impl ServerHook for ManifestRouteHook {
         {
             Ok(Ok(manifest)) => {
                 let etag: String = manifest.manifest_sha256().unwrap_or_default();
+                let resolved_scope: &str = infer_manifest_scope(&manifest, requested_scope);
                 let if_none_match: Option<String> = ctx
                     .get_request()
                     .try_get_header_front(UPDATE_HDR_IF_NONE_MATCH_LOWER);
@@ -2155,7 +2306,9 @@ impl ServerHook for ManifestRouteHook {
                 let resp: &mut Response = ctx
                     .get_mut_response()
                     .set_header(CACHE_CONTROL, UPDATE_CACHE_NO_CACHE)
-                    .set_header(UPDATE_HDR_ETAG, format!("\"{etag}\""));
+                    .set_header(UPDATE_HDR_ETAG, format!("\"{etag}\""))
+                    .set_header(UPDATE_HDR_X_UPDATE_SCOPE, resolved_scope)
+                    .set_header(UPDATE_HDR_X_HOST_ABI, host_abi.to_string());
                 if let Some(base) = resolved_proxy_base {
                     let _: &mut Response = resp.set_header(UPDATE_HDR_X_PROXY_BASE, base);
                 }

@@ -11265,6 +11265,22 @@ impl SoftwareRenderer {
         composite_fill_and_border(fill, border, outer_cov, inner_cov)
     }
 
+    /// Applies the canonical 5-tap FXAA pass matching the GPU UI uber-shaders (`WGSL`/`MSL`/`GLSL`/`HLSL` `kind == 7u`) for external/3D RGBA8 surfaces (`>= 64x64`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&[u8]` - Tightly packed input RGBA8 pixel bytes (`width * height * 4`).
+    /// - `u32` - Surface width in physical pixels.
+    /// - `u32` - Surface height in physical pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<u8>` - FXAA-filtered RGBA8 surface bytes matching GPU external-texture sampling.
+    #[must_use]
+    pub fn apply_fxaa_5tap_srgb(src: &[u8], width: u32, height: u32) -> Vec<u8> {
+        apply_fxaa_5tap_srgb_buffer(src, width, height)
+    }
+
     /// Returns `true` when the unified background `EngineWorkerPool` has completed asynchronous post-Frame-1 warm-up.
     ///
     /// # Returns

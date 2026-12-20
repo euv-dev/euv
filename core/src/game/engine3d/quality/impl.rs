@@ -51,8 +51,8 @@ impl RenderQualityConfig {
             QualityPreset::Low => Self {
                 preset,
                 resolution_preset: ResolutionPreset::Hd720,
-                resolution_scale: 0.55,
-                dynamic_resolution: true,
+                resolution_scale: 1.0,
+                dynamic_resolution: false,
                 target_fps: 120.0,
                 ray_tracing: RayTracingMode::Off,
                 reflection_bounces: 0,
@@ -72,8 +72,8 @@ impl RenderQualityConfig {
             QualityPreset::Medium => Self {
                 preset,
                 resolution_preset: ResolutionPreset::Fhd1080,
-                resolution_scale: 0.72,
-                dynamic_resolution: true,
+                resolution_scale: 1.0,
+                dynamic_resolution: false,
                 target_fps: 60.0,
                 ray_tracing: RayTracingMode::ShadowsOnly,
                 reflection_bounces: 0,
@@ -94,7 +94,7 @@ impl RenderQualityConfig {
                 preset,
                 resolution_preset: ResolutionPreset::Fhd1080,
                 resolution_scale: 1.0,
-                dynamic_resolution: true,
+                dynamic_resolution: false,
                 target_fps: 60.0,
                 ray_tracing: RayTracingMode::ShadowsAndReflections,
                 reflection_bounces: 1,
@@ -156,7 +156,7 @@ impl RenderQualityConfig {
         }
     }
 
-    /// Builds a quality preset tuned with Dynamic Resolution Scaling targeting `target_hz` (e.g. `60.0`, `120.0`, `240.0`, `360.0`, `480.0`).
+    /// Builds a quality preset configured for `target_hz` (e.g. `60.0`, `120.0`, `240.0`, `360.0`, `480.0`) while locking native 1:1 resolution with zero silent downscaling.
     ///
     /// # Arguments
     ///
@@ -165,13 +165,13 @@ impl RenderQualityConfig {
     ///
     /// # Returns
     ///
-    /// - `Self` - Quality configuration with DRS enabled for `target_hz`.
+    /// - `Self` - Quality configuration targeting `target_hz` at full native fidelity.
     #[must_use]
     pub fn for_target_hz(preset: QualityPreset, target_hz: f32) -> Self {
         Self::from_preset(preset).with_drs_target_hz(target_hz)
     }
 
-    /// Enables Dynamic Resolution Scaling targeting `target_hz` (`240.0`/`360.0`/`480.0` Hz supported up to `1000.0` Hz).
+    /// Configures `target_hz` (`240.0`/`360.0`/`480.0` Hz supported up to `1000.0` Hz) while keeping native 1:1 resolution (`dynamic_resolution: false`, `resolution_scale >= 1.0`).
     ///
     /// # Arguments
     ///
@@ -180,7 +180,7 @@ impl RenderQualityConfig {
     ///
     /// # Returns
     ///
-    /// - `Self` - Updated configuration with DRS enabled and target FPS configured.
+    /// - `Self` - Updated configuration with target FPS configured and zero silent resolution downgrade.
     #[must_use]
     pub fn with_drs_target_hz(mut self, target_hz: f32) -> Self {
         let clamped_hz: f32 = if target_hz.is_finite() {
@@ -188,33 +188,29 @@ impl RenderQualityConfig {
         } else {
             60.0
         };
-        self.set_dynamic_resolution(true);
+        let safe_scale: f32 = if self.get_resolution_scale().is_finite() {
+            self.get_resolution_scale().max(1.0)
+        } else {
+            1.0
+        };
+        self.set_dynamic_resolution(false);
+        self.set_resolution_scale(safe_scale);
         self.set_target_fps(clamped_hz);
         self
     }
 
-    /// Dynamically adapts `resolution_scale` based on measured `frame_ms` when DRS is enabled.
+    /// Preserves native 1:1 or supersampled resolution scale (`>= 1.0`) without silent downscaling regardless of measured `frame_ms`.
     ///
     /// # Arguments
     ///
     /// - `&Self` - Mutable configuration.
     /// - `f32` - Measured render duration of the previous frame in milliseconds.
     pub fn adjust_dynamic_resolution(&mut self, frame_ms: f32) {
-        if !self.get_dynamic_resolution() {
-            return;
-        }
-        let target: f32 = self.get_target_fps().max(30.0);
-        let budget_ms: f32 = 1000.0 / target;
+        let _: f32 = frame_ms;
+        self.set_dynamic_resolution(false);
         let cur: f32 = self.get_resolution_scale();
-        let (down_step, up_step): (f32, f32) = if target >= 240.0 {
-            (0.05, 0.015)
-        } else {
-            (0.04, 0.02)
-        };
-        if frame_ms > budget_ms * 1.08 {
-            self.set_resolution_scale((cur - down_step).clamp(0.40, 1.25));
-        } else if frame_ms < budget_ms * 0.72 {
-            self.set_resolution_scale((cur + up_step).clamp(0.40, 1.25));
+        if !cur.is_finite() || cur < 1.0 {
+            self.set_resolution_scale(1.0);
         }
     }
 }

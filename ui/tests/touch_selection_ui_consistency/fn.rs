@@ -550,8 +550,8 @@ fn touch_selection_toolbar_matches_context_menu_rendered_spec_in_light_and_dark(
                 );
                 assert_eq!(
                     cm_style.get_paint().box_shadow(),
-                    Some(expected_geom.get_shadow_md()),
-                    "EuvContextMenu and TouchSelectionToolbar must share identical shadow_md"
+                    None,
+                    "EuvContextMenu must use crisp zero-blur elevation without a drop shadow"
                 );
                 assert_eq!(
                     cm_style.get_layout().get_padding(),

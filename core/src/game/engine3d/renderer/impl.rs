@@ -20470,12 +20470,12 @@ impl Renderer3D {
         Some(lease)
     }
 
-    /// Feeds measured `frame_ms` into the damped PI `AdaptiveFrameGovernor` and applies smooth DRS scale, LOD bias, and RT probe stride adjustments to `quality` without FPS oscillation.
+    /// Feeds measured `frame_ms` into `AdaptiveFrameGovernor` for pacing telemetry while keeping RT probe stride bias at `0` and preserving `quality` intact with zero silent degradation.
     ///
     /// # Arguments
     ///
     /// - `f32` - Measured render duration of the most recent frame in milliseconds.
-    /// - `&mut RenderQualityConfig` - Mutable runtime quality settings updated when `dynamic_resolution` is enabled.
+    /// - `&mut RenderQualityConfig` - Runtime quality configuration preserved without silent degradation.
     ///
     /// # Returns
     ///
@@ -20491,11 +20491,7 @@ impl Renderer3D {
             governor.set_target_hz(target_hz);
         }
         let telemetry: FramePacingTelemetry3D = governor.record_frame(frame_ms, quality);
-        if quality.get_dynamic_resolution() {
-            self.set_rt_stride_bias(telemetry.get_effective_rt_stride_bias());
-        } else {
-            self.set_rt_stride_bias(0);
-        }
+        self.set_rt_stride_bias(0);
         telemetry
     }
 
@@ -21157,11 +21153,11 @@ impl Renderer3D {
                 let cc_den: f32 = cc_nh * cc_nh * (cc_a2 - 1.0) + 1.0;
                 let cc_d: f32 = cc_a2 / (PI * cc_den * cc_den).max(1.0e-5);
                 let cc_vis: f32 = 0.25 / (v_dot_h * v_dot_h).max(0.04);
-                let f_coat: f32 = 0.04 + 0.96 * pow5_vh;
-                let coat_spec: f32 = (cc_d * cc_vis * f_coat * coat_weight).min(12.0);
+                let f_coat: f32 = (0.04 + 0.62 * pow5_vh).min(0.66);
+                let coat_spec: f32 = (cc_d * cc_vis * f_coat * coat_weight).min(8.0);
                 let coat_atten: f32 = (1.0 - coat_weight * f_coat).clamp(0.0, 1.0);
                 layer_brdf = layer_brdf.scale(coat_atten).add(Vec3::splat(
-                    coat_spec * (cc_nl / n_dot_l.max(1.0e-4)).min(1.5),
+                    coat_spec * (cc_nl / n_dot_l.max(1.0e-4)).min(1.0),
                 ));
             }
             direct_rgb = layer_brdf.mul(sun_color).scale(n_dot_l * sun_vis);
@@ -21216,7 +21212,7 @@ impl Renderer3D {
             if coat_weight > 1.0e-4 {
                 let cc_nv: f32 = coat_normal.dot(view_dir).max(0.001);
                 let cc_om: f32 = (1.0 - cc_nv).clamp(0.0, 1.0);
-                let f_coat_v: f32 = 0.04 + 0.96 * cc_om * cc_om * cc_om * cc_om * cc_om;
+                let f_coat_v: f32 = (0.04 + 0.62 * cc_om * cc_om * cc_om * cc_om * cc_om).min(0.66);
                 let cc_refl: Vec3 = view_dir.scale(-1.0).reflect(coat_normal).normalize();
                 let cc_pref: Vec3 = ibl.sample_specular_octahedral(cc_refl, coat_rough);
                 combined_ibl = combined_ibl

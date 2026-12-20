@@ -736,3 +736,230 @@ fn hot_ota_dev_hmr_overlay_spa_fallback_mime_table_coop_coep_and_ecosystem_hook(
     handle.shutdown();
     drop(fs::remove_dir_all(&base));
 }
+
+#[cfg(feature = "update-server")]
+fn push_v2_wasm_section(module: &mut Vec<u8>, id: u8, payload: &[u8]) {
+    module.push(id);
+    let mut n: u32 = payload.len() as u32;
+    loop {
+        let mut b: u8 = (n & 0x7f) as u8;
+        n >>= 7;
+        if n != 0 {
+            b |= 0x80;
+        }
+        module.push(b);
+        if n == 0 {
+            break;
+        }
+    }
+    module.extend_from_slice(payload);
+}
+
+#[cfg(feature = "update-server")]
+#[test]
+fn hyperlane_ota_proxy_serves_both_abi_v1_and_abi_v2_scopes() {
+    let base: PathBuf = env::temp_dir().join(format!("euv_hyperlane_3tier_{}", process::id()));
+    let _: io::Result<()> = fs::remove_dir_all(&base);
+    fs::create_dir_all(&base).unwrap();
+    let store: UpdateStore = UpdateStore::new(base.clone());
+    let signing_key: &[u8] = b"hyperlane-three-tier-signing-key-32b";
+    let v1_wasm: Vec<u8> = WasmSandboxConfig::build_partial_widget_wasm("V1 Page", 1, 0x16A34A);
+    let mut v2_wasm: Vec<u8> = vec![0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
+    let type_sec: Vec<u8> = vec![
+        6, 0x60, 0, 1, 0x7f, 0x60, 2, 0x7f, 0x7f, 1, 0x7f, 0x60, 3, 0x7f, 0x7f, 0x7f, 0, 0x60, 2,
+        0x7e, 0x7e, 1, 0x7e, 0x60, 5, 0x7d, 0x7d, 0x7d, 0x7f, 0x7f, 1, 0x7f, 0x60, 0, 0,
+    ];
+    push_v2_wasm_section(&mut v2_wasm, 1, &type_sec);
+    push_v2_wasm_section(&mut v2_wasm, 3, &[10, 0, 1, 2, 1, 1, 3, 4, 1, 1, 5]);
+    push_v2_wasm_section(&mut v2_wasm, 5, &[1, 0, 1]);
+    let mut exp_sec: Vec<u8> = vec![11];
+    let exports: [(&str, u8, u8); 11] = [
+        (GUEST_EXPORT_MEMORY, 0x02, 0),
+        (GUEST_EXPORT_ABI_VERSION, 0x00, 0),
+        (GUEST_EXPORT_ALLOC, 0x00, 1),
+        (GUEST_EXPORT_DEALLOC, 0x00, 2),
+        (GUEST_EXPORT_INIT, 0x00, 3),
+        (GUEST_EXPORT_HANDLE_EVENT, 0x00, 4),
+        (GUEST_EXPORT_TICK, 0x00, 5),
+        (GUEST_EXPORT_RENDER, 0x00, 6),
+        (GUEST_EXPORT_SNAPSHOT_STATE, 0x00, 7),
+        (GUEST_EXPORT_RESTORE_STATE, 0x00, 8),
+        (GUEST_EXPORT_SHUTDOWN, 0x00, 9),
+    ];
+    for (name, kind, idx) in exports.iter().copied() {
+        exp_sec.push(name.len() as u8);
+        exp_sec.extend_from_slice(name.as_bytes());
+        exp_sec.push(kind);
+        exp_sec.push(idx);
+    }
+    push_v2_wasm_section(&mut v2_wasm, 7, &exp_sec);
+    let mut code_sec: Vec<u8> = vec![10];
+    let bodies: [&[u8]; 10] = [
+        &[0x41, GUEST_APP_ABI_VERSION as u8],
+        &[0x41, 0xc0, 0x00],
+        &[],
+        &[0x41, 0x00],
+        &[0x41, 0x00],
+        &[0x42, 0x00],
+        &[0x41, 0x01],
+        &[0x41, 0x00],
+        &[0x41, 0x00],
+        &[],
+    ];
+    for body in bodies.iter().copied() {
+        let len: u8 = (body.len() + 2) as u8;
+        code_sec.push(len);
+        code_sec.push(0);
+        code_sec.extend_from_slice(body);
+        code_sec.push(0x0b);
+    }
+    push_v2_wasm_section(&mut v2_wasm, 10, &code_sec);
+    let v1_rep: PublishReport = store
+        .publish_artifact_scoped(
+            "demo",
+            "prod",
+            (Some("/page-a"), None, Some(UpdateScopeArg::Page)),
+            &v1_wasm,
+            signing_key,
+        )
+        .unwrap();
+    assert_eq!(v1_rep.get_host_abi(), DYNAMIC_HOST_ABI_V1);
+    let v2_rep: PublishReport = store
+        .publish_artifact_scoped(
+            "demo",
+            "prod",
+            (None, None, Some(UpdateScopeArg::App)),
+            &v2_wasm,
+            signing_key,
+        )
+        .unwrap();
+    assert_eq!(v2_rep.get_host_abi(), GUEST_APP_ABI_VERSION);
+    let mut srv_cfg: UpdateServerConfig = UpdateServerConfig::default();
+    let _: &mut UpdateServerConfig = srv_cfg
+        .set_store_root(base.clone())
+        .set_host("127.0.0.1".to_string())
+        .set_port(0)
+        .set_default_scope(Some(UpdateScopeArg::App));
+    let mut handle: UpdateServerHandle = start_update_server(srv_cfg).unwrap();
+    let addr: SocketAddr = handle.address();
+    let app_resp: String =
+        raw_http_exchange(addr, "GET", "/v1/projects/demo/channels/prod/manifest", &[]);
+    assert!(app_resp.contains("200 OK"));
+    assert_eq!(
+        extract_header_value(&app_resp, "x-euv-update-scope").as_deref(),
+        Some("app")
+    );
+    assert_eq!(
+        extract_header_value(&app_resp, "x-euv-host-abi").as_deref(),
+        Some("2")
+    );
+    let page_resp: String = raw_http_exchange(
+        addr,
+        "GET",
+        "/v1/projects/demo/channels/prod/manifest?scope=page",
+        &[],
+    );
+    assert!(page_resp.contains("200 OK"));
+    assert_eq!(
+        extract_header_value(&page_resp, "x-euv-update-scope").as_deref(),
+        Some("page")
+    );
+    assert_eq!(
+        extract_header_value(&page_resp, "x-euv-host-abi").as_deref(),
+        Some("1")
+    );
+    let conflict_resp: String = raw_http_exchange(
+        addr,
+        "GET",
+        "/v1/projects/demo/channels/prod/manifest?scope=app&abi=1",
+        &[],
+    );
+    assert!(conflict_resp.contains("409"));
+    let v1_sha: String = DynamicCrypto::sha256_hex(&v1_wasm);
+    let v2_sha: String = DynamicCrypto::sha256_hex(&v2_wasm);
+    let blob_v1: String = raw_http_exchange(addr, "GET", &format!("/v1/blobs/{v1_sha}"), &[]);
+    let blob_v2: String = raw_http_exchange(addr, "GET", &format!("/v1/blobs/{v2_sha}"), &[]);
+    assert!(blob_v1.contains("200 OK"));
+    assert!(blob_v2.contains("200 OK"));
+    handle.shutdown();
+    drop(fs::remove_dir_all(&base));
+}
+
+#[test]
+fn three_tier_scoped_validation_error_and_fallback_branches() {
+    let mut huge_wasm: Vec<u8> = vec![0u8; (DEFAULT_MAX_ARTIFACT_BYTES as usize) + 1];
+    huge_wasm[..4].copy_from_slice(WASM_BINARY_MAGIC);
+    assert_eq!(
+        validate_scoped_wasm_bytes(&huge_wasm, None)
+            .unwrap_err()
+            .kind(),
+        ErrorKind::InvalidData
+    );
+    let corrupt_wasm: [u8; 9] = [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0xff];
+    assert_eq!(
+        validate_scoped_wasm_bytes(&corrupt_wasm, None)
+            .unwrap_err()
+            .kind(),
+        ErrorKind::InvalidData
+    );
+    let empty_manifest: ReleaseManifest = ReleaseManifest::default();
+    assert_eq!(infer_manifest_scope(&empty_manifest, None), "component");
+    let build_cfg: OtaBuildConfig = OtaBuildConfig::default();
+    assert!(build_cfg.get_scope().is_none());
+    let base: PathBuf = env::temp_dir().join(format!("euv_3tier_edges_{}", process::id()));
+    let _: io::Result<()> = fs::remove_dir_all(&base);
+    fs::create_dir_all(&base).unwrap();
+    let store: UpdateStore = UpdateStore::new(base.clone());
+    let key: &[u8] = b"three-tier-edge-signing-key-32by";
+    assert_eq!(
+        store
+            .publish_artifact_scoped("demo", "prod", (None, None, None), b"\xff\xfe", key)
+            .unwrap_err()
+            .kind(),
+        ErrorKind::InvalidData
+    );
+    assert_eq!(
+        store
+            .publish_artifact_scoped("demo", "prod", (None, None, None), b"{bad", key)
+            .unwrap_err()
+            .kind(),
+        ErrorKind::InvalidData
+    );
+    let spec: DynamicNodeSpec = DynamicNodeSpec::text("Edge Coverage".to_string());
+    let spec_bytes: Vec<u8> = to_string(&spec).unwrap().into_bytes();
+    let rep_both: PublishReport = store
+        .publish_artifact_scoped(
+            "demo",
+            "prod",
+            (Some("/edge-route"), Some("edge_slot"), None),
+            &spec_bytes,
+            key,
+        )
+        .unwrap();
+    assert_eq!(rep_both.get_scope(), "component");
+    let rep_route: PublishReport = store
+        .publish_artifact_scoped(
+            "demo",
+            "prod",
+            (Some("/edge-page"), None, None),
+            &spec_bytes,
+            key,
+        )
+        .unwrap();
+    assert_eq!(rep_route.get_scope(), "page");
+    let rep_slot: PublishReport = store
+        .publish_artifact_scoped(
+            "demo",
+            "prod",
+            (None, Some("only_slot"), None),
+            &spec_bytes,
+            key,
+        )
+        .unwrap();
+    assert_eq!(rep_slot.get_scope(), "component");
+    let rep_none: PublishReport = store
+        .publish_artifact_scoped("demo", "prod", (None, None, None), &spec_bytes, key)
+        .unwrap();
+    assert_eq!(rep_none.get_scope(), "component");
+    let _: io::Result<()> = fs::remove_dir_all(&base);
+}

@@ -266,29 +266,6 @@ pub(crate) const HUD_FPS_WINDOW_SECS: f32 = 0.25;
 pub(crate) const HUD_FPS_PROVISIONAL_MIN_SECS: f32 = 0.025;
 /// Minimum accumulated frames before publishing an initial provisional HUD FPS reading.
 pub(crate) const HUD_FPS_PROVISIONAL_MIN_FRAMES: u32 = 3;
-/// Maximum offscreen pixel budget for Direct GPU 3D rendering on desktop native and desktop-width Web (`1920×1080`) so 4K/5K Retina displays stay crisp and fluid.
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
-pub(crate) const DIRECT_GPU_3D_DESKTOP_MAX_PIXELS: u64 = 2_073_600;
-/// Maximum offscreen pixel budget for Direct GPU 3D rendering on mobile native and narrow mobile-width Web (`1024×1024`) to keep high-DPR phones crisp at 60 FPS.
-#[cfg(any(target_os = "ios", target_os = "android", target_arch = "wasm32"))]
-pub(crate) const DIRECT_GPU_3D_MOBILE_MAX_PIXELS: u64 = 1_048_576;
-/// Minimum logical viewport width in dp classified as desktop-width for Web Direct GPU 3D pixel budgeting.
-#[cfg(target_arch = "wasm32")]
-pub(crate) const DIRECT_GPU_3D_DESKTOP_MIN_LOGICAL_WIDTH: f32 = 960.0;
-/// Maximum offscreen pixel budget for dynamic CPU software 3D fallback (`~640×576`) so `--software` stays smooth during active motion.
-pub(crate) const SOFTWARE_3D_MAX_PIXELS: u64 = 368_640;
-/// Maximum offscreen pixel budget for static/paused CPU software 3D fallback (`~960×576`) so settled frames render crisp without mosaic blocks or slow-CPU re-entry hitches.
-pub(crate) const SOFTWARE_3D_STATIC_MAX_PIXELS: u64 = 552_960;
-/// Minimum combined dynamic resolution scale floor for Direct GPU 3D rendering so spikes never collapse the viewport into mosaic.
-pub(crate) const GAME3D_MIN_EFFECTIVE_SCALE_GPU: f32 = 0.75;
-/// Minimum combined dynamic resolution scale floor for CPU software 3D fallback so DRS and frame-budget stabilization never compound into severe mosaic.
-pub(crate) const GAME3D_MIN_EFFECTIVE_SCALE_SOFTWARE: f32 = 0.60;
-/// Speed threshold in meters/second below which a 3D racing frame is treated as settled/static for crisp software pixel budgeting.
-pub(crate) const GAME3D_STATIC_SPEED_THRESHOLD_MPS: f32 = 0.25;
-/// Maximum draw distance in meters applied locally during CPU software 3D fallback.
-pub(crate) const SOFTWARE_3D_MAX_DRAW_DISTANCE: f32 = 240.0;
-/// Maximum reflection bounce depth applied locally during CPU software 3D fallback.
-pub(crate) const SOFTWARE_3D_MAX_REFLECTION_BOUNCES: u8 = 1;
 /// Loading banner title shown on Frame 0 while deferring `/game` 2D arcade arena hydration.
 pub(crate) const HUD_2D_LOADING_TITLE: &str = "Loading 2D Arcade Arena...";
 /// Loading banner title shown on Frame 0 while deferring `/water` liquid studio hydration.

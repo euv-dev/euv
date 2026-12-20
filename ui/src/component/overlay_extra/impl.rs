@@ -102,7 +102,6 @@ impl EuvPopover {
             Paint::Border(Border::new(geometry.get_border_width(), card_s.get_border()))
             Paint::Radius(Length::Number(geometry.get_radius_md()))
             Layout::Overflow(Overflow::Hidden)
-            Paint::Shadow(geometry.get_shadow_md())
             Interact::PointerEvents(if init_open { PointerEvents::Auto } else { PointerEvents::None })
             Interact::StopEvent(Toggle::On)
             Interact::StopScroll(Toggle::On)
@@ -246,7 +245,6 @@ impl EuvTooltip {
             Paint::Background(tip_bg)
             Paint::Radius(Length::Number(geometry.get_radius_sm()))
             Layout::Overflow(Overflow::Hidden)
-            Paint::Shadow(geometry.get_shadow_md())
             Interact::PointerEvents(PointerEvents::None)
             Layout::ZIndex(ZIndex::Layer(Z_INDEX_TOOLTIP))
         };
@@ -301,13 +299,12 @@ impl EuvTooltip {
                 handle_theme,
                 move |tree: &mut SceneTree, tok: ThemeTokens| {
                     let (next_bg, next_fg): (Color, Color) = Self::tip_colors(tok.get_palette());
-                    let next_shadow: Shadow = tok.get_geometry().get_shadow_md();
                     if let Some(item_count) = tree.get_node_mut(tip) {
                         let _: &mut PaintStyle = item_count
                             .get_mut_style()
                             .get_mut_paint()
                             .set_background(Some(next_bg))
-                            .set_shadow(Some(next_shadow));
+                            .set_shadow(None);
                         tree.mark_dirty(tip, DIRTY_PAINT);
                     }
                     if let Some(node_entry) = tree.get_node_mut(tip_text) {
@@ -718,7 +715,6 @@ impl EuvDropdown {
             Paint::Background(card_s.get_bg())
             Paint::Border(Border::new(geometry.get_border_width(), card_s.get_border()))
             Paint::Radius(Length::Number(menu_r))
-            Paint::Shadow(geometry.get_shadow_md())
             Layout::Overflow(Overflow::Hidden)
             Interact::PointerEvents(if init_open { PointerEvents::Auto } else { PointerEvents::None })
             Interact::StopEvent(Toggle::On)
@@ -834,8 +830,7 @@ impl EuvDropdown {
                                     .set_border(Border::new(
                                         live_g.get_border_width(),
                                         live_card.get_border(),
-                                    ))
-                                    .set_shadow(Some(live_g.get_shadow_md()));
+                                    ));
                                 tree.mark_dirty(menu, DIRTY_PAINT);
                             }
                         }
@@ -1000,7 +995,6 @@ impl EuvNotification {
             Paint::Background(card_s.get_bg())
             Paint::Border(Border::new(geometry.get_border_width(), accent))
             Paint::Radius(Length::Number(geometry.get_radius_lg()))
-            Paint::Shadow(geometry.get_shadow_lg())
             Layout::Overflow(Overflow::Hidden)
             Interact::PointerEvents(if init_vis { PointerEvents::Auto } else { PointerEvents::None })
             Layout::ZIndex(ZIndex::Layer(Z_INDEX_TOAST))
@@ -1054,8 +1048,7 @@ impl EuvNotification {
                             .get_mut_style()
                             .get_mut_paint()
                             .set_background(Some(live_card.get_bg()))
-                            .set_border(Border::new(live_g.get_border_width(), live_accent))
-                            .set_shadow(Some(live_g.get_shadow_lg()));
+                            .set_border(Border::new(live_g.get_border_width(), live_accent));
                         tree.mark_dirty(card, DIRTY_PAINT);
                     }
                     if let Some(node_entry) = tree.get_node_mut(title_node) {
@@ -1234,7 +1227,6 @@ impl EuvLoading {
             Paint::Border(Border::new(geometry.get_border_width(), card_s.get_border()))
             Paint::Radius(Length::Number(geometry.get_radius_lg()))
             Layout::Overflow(Overflow::Hidden)
-            Paint::Shadow(geometry.get_shadow_lg())
             Interact::StopEvent(Toggle::On)
         };
         let text_style: Style = style! {
@@ -1408,7 +1400,6 @@ impl EuvWebViewSheet {
             Height::Max(Length::Percent(92.0))
             Paint::Background(card_surface.get_bg())
             Paint::Border(Border::new(init_geometry.get_border_width(), card_surface.get_border()))
-            Paint::Shadow(init_geometry.get_shadow_lg())
             Layout::Overflow(Overflow::Hidden)
             Interact::StopEvent(Toggle::On)
         };
@@ -1977,8 +1968,7 @@ impl EuvWebViewSheet {
                                 .set_border(Border::new(
                                     live_geo.get_border_width(),
                                     live_card.get_border(),
-                                ))
-                                .set_shadow(Some(live_geo.get_shadow_lg()));
+                                ));
                             tree.mark_dirty(sheet_panel_node, DIRTY_PAINT);
                         }
                         if let Some(pill_mut) = tree.get_node_mut(grabber_pill_node) {

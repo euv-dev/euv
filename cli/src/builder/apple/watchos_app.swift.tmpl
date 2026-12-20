@@ -60,31 +60,42 @@ struct EuvWatchCanvasHostView: View {
     let isAmbient: Bool
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: isAmbient ? 1.0 : (1.0 / 60.0))) { timeline in
-            Canvas { context, size in
-                let _ = timeline.date
-                if let image = bridge.renderFrame(size: size, isAmbient: isAmbient) {
-                    context.draw(Image(decorative: image, scale: bridge.screenScale), in: CGRect(origin: .zero, size: size))
-                }
+        if isAmbient {
+            TimelineView(.periodic(from: .now, by: 1.0)) { timeline in
+                watchCanvas(for: timeline.date)
             }
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { value in
-                        bridge.dispatchTouch(
-                            phase: bridge.isTouchDown ? 1 : 0,
-                            x: Float(value.location.x),
-                            y: Float(value.location.y)
-                        )
-                    }
-                    .onEnded { value in
-                        bridge.dispatchTouch(
-                            phase: 2,
-                            x: Float(value.location.x),
-                            y: Float(value.location.y)
-                        )
-                    }
-            )
+        } else {
+            TimelineView(.animation) { timeline in
+                watchCanvas(for: timeline.date)
+            }
         }
+    }
+
+    @ViewBuilder
+    private func watchCanvas(for date: Date) -> some View {
+        Canvas { context, size in
+            let _ = date
+            if let image = bridge.renderFrame(size: size, isAmbient: isAmbient) {
+                context.draw(Image(decorative: image, scale: bridge.screenScale), in: CGRect(origin: .zero, size: size))
+            }
+        }
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { value in
+                    bridge.dispatchTouch(
+                        phase: bridge.isTouchDown ? 1 : 0,
+                        x: Float(value.location.x),
+                        y: Float(value.location.y)
+                    )
+                }
+                .onEnded { value in
+                    bridge.dispatchTouch(
+                        phase: 2,
+                        x: Float(value.location.x),
+                        y: Float(value.location.y)
+                    )
+                }
+        )
     }
 }
 

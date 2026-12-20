@@ -67,3 +67,35 @@ pub struct AdaptiveFrameMetrics {
     #[get(type(copy))]
     pub(crate) adaptive_router: AdaptiveRouterSnapshot,
 }
+
+/// Unified platform-agnostic presentation telemetry record accepted by `AdaptiveFrameMetrics::apply_platform_telemetry` across all targets.
+#[derive(Clone, Copy, Data, Debug, Default, Eq, PartialEq, Serialize)]
+pub struct PlatformPresentTelemetry {
+    /// Provenance of presentation timing (`CompositorMeasured`, `SubmissionProxy`, or `Unobservable`).
+    #[get(type(copy))]
+    pub(crate) timing_source: PresentTimingSource,
+    /// Active pixel/command upload strategy (`DirectGpu`, `MultiRect`, `FullFrame`, or `None`).
+    #[get(type(copy))]
+    pub(crate) upload_strategy: UploadStrategy,
+    /// `true` whenever a CPU RGBA software mirror or software framebuffer path was active.
+    #[get(type(copy))]
+    pub(crate) cpu_mirror_active: bool,
+    /// Exact texture or framebuffer bytes uploaded during the frame (`0` for steady-state direct GPU).
+    #[get(type(copy))]
+    pub(crate) upload_bytes: u64,
+    /// Cumulative presented frames observed by the platform backend.
+    #[get(type(copy))]
+    pub(crate) presented_frames: u64,
+    /// Cumulative presentation failures reported by the platform backend.
+    #[get(type(copy))]
+    pub(crate) failed_frames: u64,
+    /// Measured GPU execution duration in nanoseconds (`0` when unobservable).
+    #[get(type(copy))]
+    pub(crate) gpu_exec_ns: u64,
+    /// Cumulative frame callbacks observed (`0` when unprovided).
+    #[get(type(copy))]
+    pub(crate) frame_callback_count: u64,
+    /// `true` when the frame was cleanly skipped due to zero surface damage.
+    #[get(type(copy))]
+    pub(crate) skipped_unchanged: bool,
+}

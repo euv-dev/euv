@@ -814,7 +814,7 @@ impl App {
         platform.set_present_mode(mode);
     }
 
-    /// Returns the current hysteresis-stabilized offscreen 3D/water workload resolution scale (`1.0` = `100%` maximum visual quality).
+    /// Returns the active scene workload scale, strictly locked at `1.0` (`100%` full native resolution; zero quality downgrade).
     ///
     /// # Arguments
     ///
@@ -822,14 +822,11 @@ impl App {
     ///
     /// # Returns
     ///
-    /// - `f32` - Active offscreen workload scale in `[0.35, 1.0]`.
+    /// - `f32` - Active offscreen workload scale (always `1.0`).
     #[must_use]
     pub fn scene_workload_scale(&self) -> f32 {
-        let Self {
-            frame_budget_stabilizer,
-            ..
-        } = self;
-        frame_budget_stabilizer.get_workload_scale()
+        let _: &Self = self;
+        1.0
     }
 
     /// Returns a snapshot copy of the live `FrameBudgetStabilizer` telemetry and hysteresis state.
@@ -4257,8 +4254,9 @@ impl App {
         );
         let measure_work: bool = self.get_telemetry_enabled() || !self.get_game_hosts().is_empty();
         let phase_mark: PhaseMark = Self::phase_start(measure_work);
-        self.sync_immersive_fullscreen();
-        self.flush_window_commands()?;
+        if !self.get_command_queue().is_empty() {
+            self.flush_window_commands()?;
+        }
         let events: Vec<WindowEvent> = self.poll_or_wait_events(NativeEventWait::Poll);
         let had_input_events: bool = !events.is_empty();
         if had_input_events {
@@ -4312,7 +4310,14 @@ impl App {
         } else {
             1.0 / native_hz
         };
-        let anim_dt: f32 = if resume_zero_dt || self.platform_kind() == PlatformKind::Headless {
+        let present_mode: PresentMode = {
+            let Self { platform, .. } = self;
+            platform.present_mode()
+        };
+        let anim_dt: f32 = if resume_zero_dt
+            || self.platform_kind() == PlatformKind::Headless
+            || present_mode != PresentMode::VSync
+        {
             raw_wall_dt
         } else {
             let nominal_dt: f32 = 1.0 / native_hz;
@@ -5168,13 +5173,7 @@ impl App {
             self.get_mut_frame_budget_stabilizer()
                 .on_viewport_or_route_changed();
         }
-        let active_scene_scale: f32 =
-            if has_active_game && self.platform_kind() != PlatformKind::Headless {
-                self.scene_workload_scale()
-            } else {
-                1.0
-            };
-        set_active_scene_workload_scale(active_scene_scale);
+        set_active_scene_workload_scale(1.0);
         let prev_frame_index: u64 = self.get_renderer().get_frame_index();
         let prev_stats: FrameStats = self.get_renderer().get_last_stats();
         let prev_active_mode: RenderMode = prev_stats.get_active_mode();
@@ -5558,37 +5557,31 @@ impl App {
             .saturating_add(raster_us)
             .saturating_add(present_us);
         let frame_work_ms: f32 = (frame_work_us as f32) * 0.001;
-        if self.platform_kind() != PlatformKind::Headless && !was_idle_badge_paint {
-            if has_active_game && raw_wall_dt > RUNNER_MIN_FRAME_DT_SECS {
-                let wall_ms: f32 = raw_wall_dt * 1000.0;
-                let gpu_ms: f32 = (gpu_exec_ns as f32) * 1.0e-6;
-                let active_cpu_ms: f32 = if frame_stats.get_gpu_direct_draw() {
-                    (input_us
-                        .saturating_add(reactive_us)
-                        .saturating_add(layout_us)
-                        .saturating_add(raster_us) as f32)
-                        * 0.001
-                } else {
-                    frame_work_ms
-                };
-                let work_ms: f32 = if active_cpu_ms > 0.0 || gpu_ms > 0.0 {
-                    active_cpu_ms.max(gpu_ms)
-                } else {
-                    0.0
-                };
-                let min_floor: f32 = if frame_stats.get_gpu_direct_draw() {
-                    FRAME_BUDGET_MIN_SCALE_GPU
-                } else {
-                    FRAME_BUDGET_MIN_SCALE_SOFTWARE
-                };
-                let stabilizer: &mut FrameBudgetStabilizer =
-                    self.get_mut_frame_budget_stabilizer().as_mut();
-                stabilizer.set_min_scale(min_floor);
-                let _: f32 = stabilizer.record_frame(wall_ms, work_ms, target_hz);
-            } else if !has_active_game && self.scene_workload_scale() < 0.999 {
-                self.get_mut_frame_budget_stabilizer()
-                    .reset_to_max_quality();
-            }
+        if self.platform_kind() != PlatformKind::Headless
+            && !was_idle_badge_paint
+            && has_active_game
+            && raw_wall_dt > RUNNER_MIN_FRAME_DT_SECS
+        {
+            let wall_ms: f32 = raw_wall_dt * 1000.0;
+            let gpu_ms: f32 = (gpu_exec_ns as f32) * 1.0e-6;
+            let active_cpu_ms: f32 = if frame_stats.get_gpu_direct_draw() {
+                (input_us
+                    .saturating_add(reactive_us)
+                    .saturating_add(layout_us)
+                    .saturating_add(raster_us) as f32)
+                    * 0.001
+            } else {
+                frame_work_ms
+            };
+            let work_ms: f32 = if active_cpu_ms > 0.0 || gpu_ms > 0.0 {
+                active_cpu_ms.max(gpu_ms)
+            } else {
+                0.0
+            };
+            let stabilizer: &mut FrameBudgetStabilizer =
+                self.get_mut_frame_budget_stabilizer().as_mut();
+            stabilizer.set_min_scale(1.0);
+            let _: f32 = stabilizer.record_frame(wall_ms, work_ms, target_hz);
         }
         if telemetry_on && frame_work_ms > 0.0 {
             let now_ms: u64 = present_ts_ns / 1_000_000;
@@ -11058,6 +11051,7 @@ impl App {
                 self.invoke_callbacks(vec![cb]);
             } else if !consumed {
                 self.invoke_callbacks(blur_cbs);
+                self.dispatch_system_event(SystemEvent::BackPressed);
             }
             return;
         }

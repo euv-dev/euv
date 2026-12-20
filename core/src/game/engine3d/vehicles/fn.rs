@@ -835,7 +835,7 @@ fn populate_lamborghini_chassis(
         &body_controls,
         4,
         (front_wheel, rear_wheel),
-        (VEHICLE_SLOT_BODY, VEHICLE_SLOT_UNDERBODY, VEHICLE_SLOT_TRIM),
+        (VEHICLE_SLOT_BODY, VEHICLE_SLOT_UNDERBODY, VEHICLE_SLOT_BODY),
         true,
     );
     let canopy_controls: [CanopyStation; 6] = [
@@ -1435,11 +1435,7 @@ fn populate_mustang_s650_chassis(
         &body_controls,
         4,
         (front_wheel, rear_wheel),
-        (
-            VEHICLE_SLOT_BODY,
-            VEHICLE_SLOT_UNDERBODY,
-            MUSTANG_SLOT_GLOSS_BLACK,
-        ),
+        (VEHICLE_SLOT_BODY, VEHICLE_SLOT_UNDERBODY, VEHICLE_SLOT_BODY),
         true,
     );
     let canopy_controls: [CanopyStation; 6] = [

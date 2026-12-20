@@ -1,5 +1,6 @@
 #[cfg(target_os = "android")]
 mod android;
+mod audio;
 mod backend;
 mod harmony;
 mod headless;
@@ -33,7 +34,7 @@ pub use web::*;
 #[cfg(target_os = "windows")]
 pub use windows::*;
 pub use {
-    backend::*, harmony::*, headless::*, info::*, miniapp::*, quickapp::*, terminal::*,
+    audio::*, backend::*, harmony::*, headless::*, info::*, miniapp::*, quickapp::*, terminal::*,
     viewport::*, wearable::*,
 };
 

@@ -4,9 +4,9 @@
 
 # Euv
 
-**Native UI, interactive graphics and Markdown for Rust applications**
+**Unified cross-platform Rust UI, 2D/3D PBR graphics, and 3-tier hot-updatable WASM runtime**
 
-_Retained scene graph · Reactive state · Native and WebAssembly targets_
+_Single-codebase Rust across Desktop, Mobile, Web, and Guest WASM · Pixel-identical rendering · Component / Page / Full-App OTA_
 
 [![Crates.io Version](https://flat.badgen.net/crates/v/euv)](https://crates.io/crates/euv)
 [![Crates.io Downloads](https://flat.badgen.net/crates/d/euv)](https://crates.io/crates/euv)

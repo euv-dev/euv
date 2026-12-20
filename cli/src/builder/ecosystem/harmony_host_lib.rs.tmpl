@@ -656,7 +656,7 @@ pub unsafe extern "C" fn euv_harmony_host_step_direct_gpu(
     }
     drain_platform_events(host);
     host.app.get_mut_renderer().set_direct_gpu_present(true);
-    let Ok(stats) = host.app.step_game_frame(dt_sec.clamp(1.0 / 480.0, 0.05)) else {
+    let Ok(stats) = host.app.step_game_frame(dt_sec.clamp(1.0e-5, 0.05)) else {
         return 0;
     };
     let changed: bool =
@@ -788,7 +788,7 @@ pub unsafe extern "C" fn euv_harmony_host_render_rgba(
     }
     drain_platform_events(host);
     host.app.get_mut_renderer().set_direct_gpu_present(false);
-    let Ok(stats) = host.app.step_game_frame(dt_sec.clamp(1.0 / 480.0, 0.05)) else {
+    let Ok(stats) = host.app.step_game_frame(dt_sec.clamp(1.0e-5, 0.05)) else {
         return 0;
     };
     if stats.get_pixels_shaded() == 0 && host.width > 0 {
@@ -846,7 +846,7 @@ pub unsafe extern "C" fn euv_harmony_host_step_frame(
         return 0;
     }
     drain_platform_events(host);
-    let Ok(stats) = host.app.step_game_frame(dt_sec.clamp(1.0 / 480.0, 0.05)) else {
+    let Ok(stats) = host.app.step_game_frame(dt_sec.clamp(1.0e-5, 0.05)) else {
         return 0;
     };
     if stats.get_pixels_shaded() == 0 || host.native_window == 0 {

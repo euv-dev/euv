@@ -2551,7 +2551,7 @@ impl TsrUpscaler {
 
 /// Default 60Hz `AdaptiveFrameGovernor`.
 impl Default for AdaptiveFrameGovernor {
-    /// Creates a 60Hz closed-loop frame pacing governor with `[0.50, 1.00]` TSR/DRS scale bounds.
+    /// Creates a 60Hz frame pacing telemetry governor locked to native `[1.00, 1.00]` resolution scale.
     ///
     /// # Returns
     ///
@@ -2598,49 +2598,40 @@ impl AdaptiveFrameGovernor {
         }
     }
 
-    /// Configures custom TSR/DRS resolution scale bounds `(min_scale, max_scale)`.
+    /// Configures TSR resolution scale bounds `(min_scale, max_scale)` clamped to native `>= 1.0` so visual fidelity never silently downgrades.
     ///
     /// # Arguments
     ///
-    /// - `f32` - Minimum resolution scale (`0.40..=1.0`).
-    /// - `f32` - Maximum resolution scale (`min_scale..=1.25`).
+    /// - `f32` - Minimum resolution scale (floored at `1.0..=4.0`).
+    /// - `f32` - Maximum resolution scale (`min_scale..=4.0`).
     ///
     /// # Returns
     ///
     /// - `Self` - Updated governor.
     #[must_use]
     pub fn with_scale_bounds(mut self, min_scale: f32, max_scale: f32) -> Self {
-        let lo: f32 = min_scale.clamp(0.40, 1.0);
-        let hi: f32 = max_scale.clamp(lo, 4.0);
+        let lo: f32 = if min_scale.is_finite() {
+            min_scale.clamp(1.0, 4.0)
+        } else {
+            1.0
+        };
+        let hi: f32 = if max_scale.is_finite() {
+            max_scale.clamp(lo, 4.0)
+        } else {
+            lo
+        };
         self.set_min_scale(lo);
         self.set_max_scale(hi);
         self.set_current_scale(self.get_current_scale().clamp(lo, hi));
         self
     }
 
-    /// Quantizes a raw resolution scale onto `GOVERNOR_SCALE_QUANTUM` steps to eliminate buffer reallocation churn.
-    ///
-    /// # Arguments
-    ///
-    /// - `f32` - Unquantized resolution scale.
-    /// - `f32` - Minimum scale clamp.
-    /// - `f32` - Maximum scale clamp.
-    ///
-    /// # Returns
-    ///
-    /// - `f32` - Quantized scale within `[min_scale, max_scale]`.
-    #[must_use]
-    fn quantize_scale(raw: f32, min_scale: f32, max_scale: f32) -> f32 {
-        let stepped: f32 = (raw / GOVERNOR_SCALE_QUANTUM).round() * GOVERNOR_SCALE_QUANTUM;
-        stepped.clamp(min_scale, max_scale)
-    }
-
-    /// Observes the completed `frame_ms` duration, updates smoothed telemetry, and smoothly adjusts `config` to lock target FPS without oscillation.
+    /// Observes the completed `frame_ms` duration and updates smoothed pacing telemetry without silently lowering `config` resolution, LOD bias, or RT probe stride.
     ///
     /// # Arguments
     ///
     /// - `f32` - Measured frame duration in milliseconds.
-    /// - `&mut RenderQualityConfig` - Active quality configuration adjusted in-place when dynamic scaling is enabled.
+    /// - `&mut RenderQualityConfig` - Active quality configuration preserved intact with zero silent degradation.
     ///
     /// # Returns
     ///
@@ -2684,53 +2675,22 @@ impl AdaptiveFrameGovernor {
         self.set_p99_est_ms(next_p99);
         self.set_last_frame_ms(safe_ms);
         self.set_total_frames(frames.saturating_add(1));
-        if config.get_dynamic_resolution() {
-            let min_s: f32 = self.get_min_scale();
-            let max_s: f32 = self.get_max_scale();
-            let mut cur_s: f32 = self.get_current_scale().clamp(min_s, max_s);
-            let mut rt_bias: usize = self.get_rt_stride_bias();
-            let mut lod_b: f32 = self.get_lod_bias();
-            let over_hard: bool = safe_ms > budget_ms * 1.06 || next_ema > budget_ms * 1.01;
-            let under_safe: bool = safe_ms < budget_ms * 0.84 && next_ema < budget_ms * 0.78;
-            if over_hard {
-                self.set_under_budget_streak(0);
-                let next_over: u32 = self.get_over_budget_streak().saturating_add(1);
-                self.set_over_budget_streak(next_over);
-                let pressure: f32 = ((safe_ms.max(next_ema) / budget_ms) - 1.0).clamp(0.02, 1.5);
-                let step_down: f32 = (pressure * 0.12).clamp(GOVERNOR_SCALE_QUANTUM, 0.10);
-                let next_s: f32 = Self::quantize_scale(cur_s - step_down, min_s, max_s);
-                if next_s < cur_s - 1.0e-4 {
-                    cur_s = next_s;
-                } else if next_over >= 3 {
-                    if rt_bias < 3 {
-                        rt_bias += 1;
-                    }
-                    lod_b = (lod_b + 0.10).clamp(0.75, 1.80);
-                }
-            } else if under_safe {
-                self.set_over_budget_streak(0);
-                let next_under: u32 = self.get_under_budget_streak().saturating_add(1);
-                self.set_under_budget_streak(next_under);
-                if next_under >= self.get_hysteresis_frames().max(2) {
-                    self.set_under_budget_streak(0);
-                    if lod_b > 1.02 {
-                        lod_b = (lod_b - 0.08).max(1.0);
-                    } else if rt_bias > 0 {
-                        rt_bias -= 1;
-                    } else {
-                        cur_s = Self::quantize_scale(cur_s + GOVERNOR_SCALE_QUANTUM, min_s, max_s);
-                    }
-                }
-            } else {
-                self.set_over_budget_streak(0);
-                self.set_under_budget_streak(0);
-            }
-            self.set_current_scale(cur_s);
-            self.set_rt_stride_bias(rt_bias);
-            self.set_lod_bias(lod_b);
-            config.set_resolution_scale(cur_s);
-            config.set_lod_bias(lod_b);
+        let over_hard: bool = safe_ms > budget_ms * 1.06 || next_ema > budget_ms * 1.01;
+        let under_safe: bool = safe_ms < budget_ms * 0.84 && next_ema < budget_ms * 0.78;
+        if over_hard {
+            self.set_under_budget_streak(0);
+            self.set_over_budget_streak(self.get_over_budget_streak().saturating_add(1));
+        } else if under_safe {
+            self.set_over_budget_streak(0);
+            self.set_under_budget_streak(self.get_under_budget_streak().saturating_add(1));
+        } else {
+            self.set_over_budget_streak(0);
+            self.set_under_budget_streak(0);
         }
+        let native_scale: f32 = self.get_min_scale().max(1.0);
+        self.set_current_scale(native_scale);
+        self.set_rt_stride_bias(0);
+        self.set_lod_bias(config.get_lod_bias());
         let util: f32 = next_ema / budget_ms.max(0.01);
         let jitter_penalty: f32 = (next_jitter / budget_ms.max(0.01)).clamp(0.0, 1.0);
         let overrun_penalty: f32 = (util - 1.0).clamp(0.0, 1.0);
@@ -2741,7 +2701,7 @@ impl AdaptiveFrameGovernor {
             p99_est_ms: next_p99,
             budget_utilization: util,
             effective_resolution_scale: self.get_current_scale(),
-            effective_rt_stride_bias: self.get_rt_stride_bias(),
+            effective_rt_stride_bias: 0,
             effective_lod_bias: self.get_lod_bias(),
             stability_score: stability,
         }

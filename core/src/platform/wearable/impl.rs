@@ -666,13 +666,7 @@ impl WearablePlatform {
                 events
             }
             WearableHardwareGesture::SideButtonPress => {
-                let events: Vec<WindowEvent> = vec![
-                    WindowEvent::KeyDown(
-                        wid,
-                        KeyEvent::new(KeyCode::Back, Modifiers::default(), false),
-                    ),
-                    WindowEvent::System(SystemEvent::BackPressed),
-                ];
+                let events: Vec<WindowEvent> = vec![WindowEvent::System(SystemEvent::BackPressed)];
                 self.get_mut_pending_events().extend(events.clone());
                 events
             }

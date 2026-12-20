@@ -786,6 +786,9 @@ pub(crate) struct LinuxEglGlesSurface {
     /// True when backed by `wl_egl_window`; false when backed by X11 `Window`.
     #[get(type(copy))]
     pub(crate) is_wayland: bool,
+    /// True when `PresentMode::VSync` is active and Wayland `wl_surface.frame` pacing should be armed on swap.
+    #[get(type(copy))]
+    pub(crate) vsync_enabled: bool,
     /// Maximum supported GLES3 texture dimension queried via `GL_MAX_TEXTURE_SIZE`.
     #[get(type(copy))]
     pub(crate) max_tex_dim: u32,

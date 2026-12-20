@@ -457,7 +457,6 @@ impl EuvResult {
                 Paint::Background(card_s.get_bg())
                 Paint::Border(Border::new(geo.get_border_width(), card_s.get_border()))
                 Paint::Radius(Length::Number(geo.get_radius_xl()))
-                Paint::Shadow(geo.get_shadow_sm())
             };
             st.with_overrides(opt_style)
         };
@@ -788,7 +787,6 @@ impl EuvTour {
                 Paint::Background(card_s.get_bg())
                 Paint::Border(Border::new(geo.get_border_width(), card_s.get_border()))
                 Paint::Radius(Length::Number(geo.get_radius_xl()))
-                Paint::Shadow(geo.get_shadow_lg())
                 Interact::StopEvent(Toggle::On)
             };
             st.with_overrides(opt_style)

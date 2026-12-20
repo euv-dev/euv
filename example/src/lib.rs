@@ -53,19 +53,16 @@ use std::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 use std::{
-    env,
-    ffi::OsStr,
-    fs,
+    env, fs,
     io::{Error, Read, Write},
     net::{SocketAddr, TcpListener},
     thread::{Builder, JoinHandle, spawn},
-    time::Instant,
 };
 #[cfg(all(test, not(target_arch = "wasm32")))]
 use std::{
     sync::mpsc::{self, Receiver, Sender},
     thread::{self, yield_now},
-    time::Duration,
+    time::{Duration, Instant},
 };
 #[cfg(all(test, not(target_arch = "wasm32")))]
 use tokio::runtime;

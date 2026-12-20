@@ -199,6 +199,7 @@ pub(crate) fn push_hot_ota_artifact(
         (
             config.try_get_ota_route().as_deref(),
             config.try_get_ota_slot().as_deref(),
+            None,
         ),
         config.try_get_package().as_deref(),
         signing_key.as_bytes(),

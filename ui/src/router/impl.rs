@@ -952,7 +952,6 @@ impl EuvRouterOutlet {
                 Paint::Background(toast_palette.get_card())
                 Paint::Border(Border::new(toast_geo.get_border_width(), toast_palette.get_border()))
                 Paint::Radius(Length::Number(EXIT_TOAST_RADIUS))
-                Paint::Shadow(toast_geo.get_shadow_lg())
             };
             let text_style: Style = style! {
                 Text::Size(Length::Number(13.5))
