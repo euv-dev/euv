@@ -89,6 +89,25 @@ pub(crate) fn text_bold_advance_factor(style: TextStyle) -> f32 {
     }
 }
 
+/// Looks up a built-in 5x7 bitmap and proportional advance ratio for common non-ASCII UI punctuation (`·`, `—`, `–`, `•`, `…`, `×`, `‹`, `›`).
+///
+/// # Arguments
+///
+/// - `char` - Unicode character to query.
+///
+/// # Returns
+///
+/// - `Option<([u8; BITMAP_GLYPH_HEIGHT], f32)>` - Matching 5x7 row bitmasks and proportional advance ratio when present.
+#[must_use]
+pub(crate) fn unicode_punct_bitmap_entry(ch: char) -> Option<([u8; BITMAP_GLYPH_HEIGHT], f32)> {
+    for &(entry_ch, rows, adv_ratio) in UNICODE_PUNCT_FONT_5X7.iter() {
+        if entry_ch == ch {
+            return Some((rows, adv_ratio));
+        }
+    }
+    None
+}
+
 /// Looks up the raw 5x7 bitmap rows for a Unicode character.
 ///
 /// # Arguments
@@ -104,6 +123,8 @@ pub(crate) fn glyph_bitmap_rows(ch: char) -> [u8; BITMAP_GLYPH_HEIGHT] {
     let code: u32 = ch as u32;
     if (ASCII_FIRST_PRINTABLE..=ASCII_LAST_PRINTABLE).contains(&code) {
         ASCII_FONT_5X7[(code - ASCII_FIRST_PRINTABLE) as usize]
+    } else if let Some((rows, _)) = unicode_punct_bitmap_entry(ch) {
+        rows
     } else {
         FALLBACK_GLYPH_ROWS
     }
@@ -627,6 +648,14 @@ pub(crate) fn measure_char_advance(ch: char, style: TextStyle) -> f32 {
         };
         return style.get_font_size() * ratio * bold_factor + style.get_letter_spacing();
     }
+    if let Some((_, punct_ratio)) = unicode_punct_bitmap_entry(ch) {
+        let ratio: f32 = if is_mono {
+            MONOSPACE_ADVANCE_RATIO
+        } else {
+            punct_ratio
+        };
+        return style.get_font_size() * ratio * bold_factor + style.get_letter_spacing();
+    }
     if is_wide_unicode(ch) {
         let wide_ratio: f32 = if is_default_color_emoji_scalar(ch) {
             WIDE_EMOJI_ADVANCE_RATIO
@@ -970,7 +999,7 @@ pub(crate) fn rasterize_glyph(key: GlyphKey) -> RasterizedGlyph {
     if is_zero_width_or_combining(key.get_codepoint()) && !is_emoji_modifier(key.get_codepoint()) {
         return RasterizedGlyph::new(0, 0, 0, Vec::new());
     }
-    if code > ASCII_LAST_PRINTABLE {
+    if code > ASCII_LAST_PRINTABLE && unicode_punct_bitmap_entry(key.get_codepoint()).is_none() {
         return rasterize_unicode_deterministic(key);
     }
     let size_px: f32 = (key.get_size_tenths() as f32) * 0.1;

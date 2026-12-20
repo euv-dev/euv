@@ -1,5 +1,15 @@
 use super::*;
 
+/// Formats the dynamic overview Hero version badge label from the active package version.
+///
+/// # Returns
+///
+/// - `String` - Dynamic Hero badge text (for example `"Euv 0.74.2"`).
+#[must_use]
+pub(crate) fn overview_hero_version_badge() -> String {
+    format!("{HERO_BADGE_VER_PREFIX} {}", env!("CARGO_PKG_VERSION"))
+}
+
 /// Resolves the uniform column count (`>= 1`) for an overview card grid at `bp`.
 ///
 /// # Arguments
@@ -903,7 +913,7 @@ pub(crate) fn mount_overview_page(state: &ShowcaseState, tokens: ThemeTokens) ->
                         row {
                             style: row_style
                             EuvBadge {
-                                label: HERO_BADGE_VER.to_string()
+                                label: overview_hero_version_badge()
                                 tone: EuvTone::Primary
                                 tokens: tokens
                             }

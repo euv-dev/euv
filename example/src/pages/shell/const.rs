@@ -336,3 +336,17 @@ pub(crate) const BOTTOM_NAV_ROUTES: [&str; 5] = [
     ROUTE_STRESS,
     ROUTE_GAME_3D,
 ];
+/// Canonical height of the mobile bottom navigation tab bar in logical pixels.
+pub(crate) const MOBILE_BOTTOM_DOCK_HEIGHT: f32 = 60.0;
+/// Bottom offset above the hardware home-indicator safe area on compact mobile viewports.
+pub(crate) const MOBILE_BOTTOM_DOCK_FLOAT_COMPACT: f32 = 10.0;
+/// Bottom offset above the hardware home-indicator safe area on medium/tablet viewports.
+pub(crate) const MOBILE_BOTTOM_DOCK_FLOAT_WIDE: f32 = 14.0;
+/// Top overhang in logical pixels above the bottom tab capsule so the flush opaque dock frames it cleanly.
+pub(crate) const MOBILE_BOTTOM_DOCK_TOP_BLEED: f32 = 8.0;
+/// Maximum logical width classified as compact for bottom dock float clearance.
+pub(crate) const MOBILE_BOTTOM_DOCK_COMPACT_MAX_W: f32 = 600.0;
+/// Maximum logical viewport height where landscape mobile switches to a side-rail dock.
+pub(crate) const MOBILE_BOTTOM_DOCK_LANDSCAPE_RAIL_MAX_H: f32 = 520.0;
+/// Accessible label assigned to the flush opaque mobile bottom navigation dock backing surface.
+pub(crate) const MOBILE_BOTTOM_DOCK_A11Y: &str = "Mobile Bottom Navigation Dock";

@@ -1707,3 +1707,82 @@ fn unified_example_apis_compile_and_execute_without_platform_cfg() {
     loader.register_embedded("supercar/meta.txt", b"watertight".to_vec());
     assert_eq!(loader.load_text("supercar/meta.txt").unwrap(), "watertight");
 }
+
+#[test]
+fn overview_version_badge_is_dynamic_and_mobile_bottom_dock_is_flush_opaque() {
+    let expected_badge: String = format!("Euv {}", env!("CARGO_PKG_VERSION"));
+    assert_eq!(overview_hero_version_badge(), expected_badge);
+    assert_ne!(overview_hero_version_badge(), "Euv 0.57");
+    ReactiveRuntime::reset();
+    let (mut app, _state): (App, ShowcaseState) =
+        ShowcaseState::create_app_for_platform_with_viewport(
+            PlatformKind::Ios,
+            RenderMode::Software,
+            390,
+            844,
+            2.0,
+            SafeAreaInsets::new(47.0, 0.0, 34.0, 0.0),
+        )
+        .unwrap();
+    let _: FrameStats = app.step_frame().unwrap();
+    let has_dynamic_badge: bool = app.get_scene().with_read(
+        |tree: &SceneTree| -> bool {
+            tree.get_nodes().iter().any(|node: &SceneNode| {
+                node.get_alive()
+                    && matches!(node.get_kind(), NodeKind::Text(txt) if txt == &expected_badge)
+            })
+        },
+        false,
+    );
+    assert!(has_dynamic_badge);
+    let dock_info: Option<(Rect, u8)> = app.get_scene().with_read(
+        |tree: &SceneTree| -> Option<(Rect, u8)> {
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                let matched: bool = node
+                    .a11y_props_ref()
+                    .is_some_and(|a: &A11yProps| a.get_label() == MOBILE_BOTTOM_DOCK_A11Y);
+                if matched && node.style_ref().get_layout().get_display() != Display::None {
+                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    let bounds: Rect = tree
+                        .node_screen_bounds(nid)
+                        .unwrap_or_else(|| node.get_layout_box().get_bounds());
+                    let bg_alpha: u8 = node
+                        .style_ref()
+                        .get_paint()
+                        .background_color()
+                        .map_or(0, |col: Color| col.get_alpha());
+                    return Some((bounds, bg_alpha));
+                }
+            }
+            None
+        },
+        None,
+    );
+    let (dock_rect, dock_alpha): (Rect, u8) =
+        dock_info.expect("mobile viewport must render flush opaque bottom dock surface");
+    assert_eq!(dock_alpha, 255);
+    assert!(dock_rect.get_width() >= 389.5);
+    assert!((dock_rect.bottom() - 844.0).abs() <= 1.0);
+    assert!(dock_rect.get_height() >= 100.0);
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::Resized(wid, 768, 1024, 2.0));
+    let _: FrameStats = app.step_frame().unwrap();
+    app.dispatch_window_event(WindowEvent::Resized(wid, 1280, 800, 2.0));
+    let _: FrameStats = app.step_frame().unwrap();
+    let visible_on_desktop: bool = app.get_scene().with_read(
+        |tree: &SceneTree| -> bool {
+            tree.get_nodes().iter().any(|node: &SceneNode| {
+                node.get_alive()
+                    && node.style_ref().get_layout().get_display() != Display::None
+                    && node
+                        .a11y_props_ref()
+                        .is_some_and(|a: &A11yProps| a.get_label() == MOBILE_BOTTOM_DOCK_A11Y)
+            })
+        },
+        false,
+    );
+    assert!(!visible_on_desktop);
+}

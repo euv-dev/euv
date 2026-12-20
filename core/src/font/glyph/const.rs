@@ -105,9 +105,21 @@ pub(crate) const ZERO_WIDTH_CODEPOINTS: [u32; 17] = [
     0x2067, 0x2068, 0x2069, 0xFE0E, 0xFE0F,
 ];
 
-/// Fallback glyph bitmap rendered for code points outside printable ASCII.
+/// Fallback glyph bitmap rendered for code points outside printable ASCII and common typographic punctuation.
 pub(crate) const FALLBACK_GLYPH_ROWS: [u8; BITMAP_GLYPH_HEIGHT] = [
     0b11111, 0b10001, 0b10101, 0b10001, 0b10101, 0b10001, 0b11111,
+];
+
+/// Crisp 5x7 bitmap glyphs and proportional advance ratios for common non-ASCII UI punctuation (`·`, `—`, `–`, `•`, `…`, `×`, `‹`, `›`) preventing tofu boxes on minimal fontless hosts.
+pub(crate) const UNICODE_PUNCT_FONT_5X7: [(char, [u8; BITMAP_GLYPH_HEIGHT], f32); 8] = [
+    ('\u{00B7}', [0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00], 0.36),
+    ('\u{2014}', [0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00], 0.92),
+    ('\u{2013}', [0x00, 0x00, 0x00, 0x0E, 0x00, 0x00, 0x00], 0.62),
+    ('\u{2022}', [0x00, 0x00, 0x0E, 0x0E, 0x0E, 0x00, 0x00], 0.46),
+    ('\u{2026}', [0x00, 0x00, 0x00, 0x00, 0x00, 0x15, 0x15], 0.88),
+    ('\u{00D7}', [0x00, 0x00, 0x11, 0x0A, 0x04, 0x0A, 0x11], 0.58),
+    ('\u{2039}', [0x00, 0x02, 0x04, 0x08, 0x04, 0x02, 0x00], 0.42),
+    ('\u{203A}', [0x00, 0x08, 0x04, 0x02, 0x04, 0x08, 0x00], 0.42),
 ];
 
 /// Crisp 5x7 bitmap font covering printable ASCII `0x20..=0x7E` for pixel-identical rendering.
