@@ -362,8 +362,13 @@ class VerifyTests(unittest.TestCase):
                 "tmp = os.environ['TMPDIR']\n"
                 "assert pathlib.Path(tmp).is_dir()\n"
                 "assert tmp == os.environ['TEMP'] == os.environ['TMP']\n"
+                "home = os.environ['HOME']\n"
+                "assert pathlib.Path(home).is_dir() and home.startswith(tmp)\n"
+                "assert home == os.environ['EUV_AGENT_HOME'] == os.environ['USERPROFILE']\n"
+                "assert pathlib.Path(os.environ['XDG_CONFIG_HOME']).is_dir()\n"
+                "assert pathlib.Path(os.environ['XDG_DATA_HOME']).is_dir()\n"
                 f"with open({str(observations)!r}, 'a', encoding='utf-8') as out:\n"
-                "    out.write(json.dumps({'tmp': tmp, 'cwd': os.getcwd()}) + '\\n')\n"
+                "    out.write(json.dumps({'tmp': tmp, 'home': home, 'cwd': os.getcwd()}) + '\\n')\n"
                 "names = sys.argv[sys.argv.index('--exact') + 1:]\n"
                 "for name in names:\n"
                 "    print(f'test {name} ... ok')\n"
@@ -378,8 +383,29 @@ class VerifyTests(unittest.TestCase):
             rows = [json.loads(line) for line in observations.read_text(encoding="utf-8").splitlines()]
             self.assertEqual(len(rows), 2)
             self.assertNotEqual(rows[0]["tmp"], rows[1]["tmp"])
+            self.assertNotEqual(rows[0]["home"], rows[1]["home"])
             self.assertTrue(all(row["cwd"] == str(root) for row in rows))
             self.assertTrue(all(not Path(row["tmp"]).exists() for row in rows), "batch temp directory leaked")
+
+    @unittest.skipUnless(os.name == "posix", "POSIX executable fixture")
+    def test_failed_batch_prepends_failed_test_names_before_noisy_tail(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            executable = root / "noisy-fail"
+            executable.write_text(
+                f"#!{sys.executable}\n"
+                "print('test tests::boom_case ... FAILED')\n"
+                "print('\\nfailures:\\n    tests::boom_case\\n')\n"
+                "print('X' * 7000)\n"
+                "print('test result: FAILED. 0 passed; 1 failed; 0 ignored;')\n"
+                "raise SystemExit(101)\n",
+                encoding="utf-8",
+            )
+            executable.chmod(0o755)
+            report = ui.test_batch(str(executable), root, "euv_agent_app", "coverage", ["tests::boom_case"], 5)
+            self.assertFalse(report["passed"])
+            self.assertIn("failed tests: tests::boom_case", report["error"])
+            self.assertIn("failures:", report["error"])
 
     @unittest.skipUnless(os.name == "posix", "POSIX executable fixture")
     def test_ignored_cases_fail_every_lane_and_name_the_ignored_tests(self):

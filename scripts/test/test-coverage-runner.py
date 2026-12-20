@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import textwrap
 import unittest
 
 
@@ -147,10 +148,110 @@ fn record(name: &str) {
                 self.assertIn("empty", result.stderr.lower())
 
     def test_unrelated_binary_stays_native(self):
-        self.binary = self.binary.rename(self.root / "euv_core-1122334455667788")
+        self.binary = self.binary.rename(self.root / "other_crate-1122334455667788")
         result = self.run_fixture("--test-threads=1")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(len({p.read_text() for p in self.records.iterdir()}), 1)
+
+    def test_parallel_core_and_agent_runtime_binaries_isolate_serial_cases(self):
+        for name in ("euv_core", "euv_agent_runtime", "euv_agent_protocol"):
+            with self.subTest(name=name):
+                for p in list(self.records.iterdir()):
+                    p.unlink()
+                target = self.root / (name + "-1122334455667788")
+                self.binary = self.binary.rename(target)
+                result = self.run_fixture("--test-threads=1")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                seen = {p.name: p.read_text() for p in self.records.iterdir()}
+                self.assertEqual(set(seen), {"cached_water_reentry", "route", "route_extended", "wave", "layout"})
+                self.assertNotIn(seen.pop("cached_water_reentry"), seen.values())
+
+    @unittest.skipUnless(os.name == "posix", "POSIX executable fixture")
+    def test_parallel_binary_tolerates_glued_child_stdout_when_summary_matches(self):
+        fake_cli = self.root / "euv_cli-1122334455667788"
+        fake_cli.write_text(
+            f"#!{sys.executable}\n"
+            "import sys\n"
+            "if '--list' in sys.argv:\n"
+            "    print('tests::alpha: test')\n"
+            "    print('tests::beta: test')\n"
+            "    print('2 tests, 0 benchmarks')\n"
+            "    raise SystemExit(0)\n"
+            "sys.stdout.write('created: /tmp/MiniDesktop-1.2.3-macos-arm64.dmgtest tests::alpha ... ok\\n')\n"
+            "sys.stdout.write('test tests::beta ... ok\\n')\n"
+            "sys.stdout.write('\\ntest result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s\\n')\n",
+            encoding="utf-8",
+        )
+        fake_cli.chmod(0o755)
+        result = subprocess.run(
+            [sys.executable, "-B", str(RUNNER), "--run", str(fake_cli), "--test-threads=1"],
+            cwd=self.root,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("coverage: euv_cli 2/2", result.stderr)
+
+    def test_zero_test_parallel_binary_exits_zero(self):
+        zero_bin = self.root / "euv_docs-1122334455667788"
+        subprocess.run(
+            ["rustc", "--edition=2021", "--test", "-", "-o", str(zero_bin)],
+            input="",
+            text=True,
+            check=True,
+            timeout=60,
+        )
+        result = subprocess.run(
+            [sys.executable, "-B", str(RUNNER), "--run", str(zero_bin), "--test-threads=1"],
+            cwd=self.root,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("coverage: euv_docs 0/0", result.stderr)
+
+    def test_parallel_ui_binary_isolates_shared_clipboard_tests_in_serial_phase(self):
+        ui_bin = self.root / "euv_ui-1122334455667788"
+        code = textwrap.dedent("""
+            fn record(name: &str) {
+                let dir = std::env::var("RECORD_DIR").unwrap();
+                let pid = std::process::id().to_string();
+                let path = std::path::Path::new(&dir).join(name);
+                std::fs::write(path, pid).unwrap();
+            }
+            #[test]
+            fn euv_input_copy_cut_and_paste() { record("copy_cut_paste"); }
+            #[test]
+            fn code_block_preserves_copy_and_fullscreen() { record("preserves_copy"); }
+            #[test]
+            fn layout_widget() { record("layout_widget"); }
+        """)
+        subprocess.run(
+            ["rustc", "--edition=2021", "--test", "-", "-o", str(ui_bin)],
+            input=code,
+            text=True,
+            check=True,
+            timeout=60,
+        )
+        for p in list(self.records.iterdir()):
+            p.unlink()
+        env = os.environ.copy()
+        env["RECORD_DIR"] = str(self.records)
+        result = subprocess.run(
+            [sys.executable, "-B", str(RUNNER), "--run", str(ui_bin), "--test-threads=1"],
+            cwd=self.root,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        seen = {p.name: p.read_text() for p in self.records.iterdir()}
+        self.assertEqual(set(seen), {"copy_cut_paste", "preserves_copy", "layout_widget"})
+        self.assertEqual(seen["copy_cut_paste"], seen["preserves_copy"])
+        self.assertNotEqual(seen["copy_cut_paste"], seen["layout_widget"])
 
 
 if __name__ == "__main__":

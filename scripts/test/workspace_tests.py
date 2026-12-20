@@ -23,7 +23,25 @@ import tomllib
 
 STRICT_TEST_FILTER = "tests::video_worker_wake::"
 STRICT_BLENDER_BUDGET_FILTER = "test_blend_50k_triangle_performance_budget"
-STRICT_TEST_FILTERS = (STRICT_TEST_FILTER, STRICT_BLENDER_BUDGET_FILTER)
+SHARED_GLOBAL_STATE_FILTERS = (
+    "clipboard",
+    "_copy",
+    "_paste",
+    "_cut",
+    "webview_sheet",
+    "external_url",
+    "mobile_touch_selection_cross_node_paragraphs",
+    "scoped_system_event_hooks",
+    "eva_code_block_full_markdown_suite",
+    "chat_message_thread_and_composer",
+    "json_tree_parses_filters",
+    "streaming_markdown_in_place_code_block",
+)
+STRICT_TEST_FILTERS = (
+    STRICT_TEST_FILTER,
+    STRICT_BLENDER_BUDGET_FILTER,
+    *SHARED_GLOBAL_STATE_FILTERS,
+)
 DEFAULT_PHASE_TIMEOUT_SECONDS = 900
 TIMEOUT_EXIT_CODE = 124
 
@@ -187,8 +205,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument(
         "--test-threads",
         type=positive_int,
-        default=min(4, os.cpu_count() or 1),
-        help="parallel libtest threads for ordinary tests (default: min(4, CPU count))",
+        default=min(8, os.cpu_count() or 1),
+        help="parallel libtest threads for ordinary tests (default: min(8, CPU count))",
     )
     parser.add_argument(
         "--phase-timeout",

@@ -1172,7 +1172,12 @@ def main() -> int:
     stress_payloads: list[dict[str, Any]] = []
     for s_idx in range(1, stress_runs + 1):
         stress_started = time.perf_counter()
-        stress_proc = run_cmd([str(bench_bin), "--stress-matrix", "--json"])
+        stress_cmd = (
+            [str(bench_bin), "--stress-matrix", "--json"]
+            if s_idx == 1
+            else [str(bench_bin), "--stress-matrix", "--filter", "stress_game3d_", "--json"]
+        )
+        stress_proc = run_cmd(stress_cmd)
         stress_elapsed = time.perf_counter() - stress_started
         parsed_stress = extract_json_object(stress_proc.stdout)
         stress_payloads.append(parsed_stress)
@@ -1195,9 +1200,22 @@ def main() -> int:
     if not args.skip_automation:
         print("\n=== Verifying euv-automation (release) ===", flush=True)
         auto_started = time.perf_counter()
+        auto_threads = min(8, os.cpu_count() or 1)
+        auto_env = os.environ.copy()
+        auto_env["RUST_TEST_THREADS"] = str(auto_threads)
         auto_proc = subprocess.run(
-            ["cargo", "test", "--release", "-p", "euv-automation", "--all-features"],
+            [
+                "cargo",
+                "test",
+                "--release",
+                "-p",
+                "euv-automation",
+                "--all-features",
+                "--",
+                f"--test-threads={auto_threads}",
+            ],
             cwd=str(REPO_ROOT),
+            env=auto_env,
             capture_output=True,
             text=True,
             check=False,

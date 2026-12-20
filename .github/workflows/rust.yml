@@ -135,14 +135,30 @@ jobs:
 
       - name: run tests
         run: |
+          set -euo pipefail
           bash -n .githooks/pre-commit
           bash -n .githooks/commit-msg
-          python3 -B scripts/test/test-githooks.py
-          python3 -B scripts/test/test-cache-cargo.py
-          python3 -B scripts/test/test-staged-snapshot.py
-          python3 -B scripts/test/test-workspace-tests.py
-          python3 -B scripts/test/test-coverage-runner.py
-          python3 -B scripts/test/test-ui-verify.py
+          python3 -B -c '
+          from concurrent.futures import ThreadPoolExecutor
+          import subprocess, sys
+          fixtures = [
+              "scripts/test/test-githooks.py",
+              "scripts/test/test-cache-cargo.py",
+              "scripts/test/test-staged-snapshot.py",
+              "scripts/test/test-workspace-tests.py",
+              "scripts/test/test-coverage-runner.py",
+              "scripts/test/test-ui-verify.py",
+          ]
+          def run(script):
+              res = subprocess.run([sys.executable, "-B", script], check=False)
+              return script, res.returncode
+          with ThreadPoolExecutor(max_workers=len(fixtures)) as pool:
+              results = list(pool.map(run, fixtures))
+          failed = [s for s, rc in results if rc != 0]
+          if failed:
+              print("Failed fixtures:", ", ".join(failed), file=sys.stderr)
+              raise SystemExit(1)
+          '
       - name: verify showcase interactions and component behavior
         timeout-minutes: 20
         run: python3 -B scripts/test/ui_verify.py example --suite quick --json-out target/ui/quick.json --timeout 900
@@ -261,9 +277,24 @@ jobs:
           cargo clippy --manifest-path performance/Cargo.toml --all-targets --no-default-features -- -D warnings
 
   platform-checks:
+    name: platform-checks-${{ matrix.group }}
     needs: [check, clippy]
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - group: mobile-web
+            rust_targets: aarch64-apple-darwin,aarch64-apple-ios,aarch64-apple-ios-sim,aarch64-linux-android,armv7-linux-androideabi,wasm32-unknown-unknown,x86_64-linux-android
+            cli_targets: macos,ios,ios-sim,android,web
+            extra_android: 'true'
+            desktop_tests: 'false'
+          - group: desktop-tests
+            rust_targets: x86_64-pc-windows-msvc,x86_64-unknown-linux-gnu
+            cli_targets: windows,linux
+            extra_android: 'false'
+            desktop_tests: 'true'
     steps:
       - name: checkout
         uses: actions/checkout@v4
@@ -271,27 +302,29 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: stable
-          targets: aarch64-apple-darwin,aarch64-apple-ios,aarch64-apple-ios-sim,aarch64-linux-android,armv7-linux-androideabi,wasm32-unknown-unknown,x86_64-linux-android,x86_64-pc-windows-msvc,x86_64-unknown-linux-gnu
+          targets: ${{ matrix.rust_targets }}
       - name: reuse cargo dependencies
         uses: ./.github/actions/cache-cargo
         with:
-          lane: ci-platforms
+          lane: ci-platforms-${{ matrix.group }}
 
       - name: check platform targets with warnings denied
         run: |
           set -euo pipefail
           cargo build --profile cli-fast -p euv-cli
           ./target/cli-fast/euv check \
-            --target macos,ios,ios-sim,android,web,windows,linux \
+            --target "${{ matrix.cli_targets }}" \
             -p euv-core -p euv -p euv-ui \
             --deny-warnings
-      - name: check all android abis with warnings denied
+      - name: check extra android abis with warnings denied
+        if: matrix.extra_android == 'true'
         run: |
           set -euo pipefail
-          for target in aarch64-linux-android armv7-linux-androideabi x86_64-linux-android; do
+          for target in armv7-linux-androideabi x86_64-linux-android; do
             RUSTFLAGS="-D warnings" cargo check -p euv-core -p euv -p euv-ui --lib --target "$target"
           done
       - name: check desktop test targets with warnings denied
+        if: matrix.desktop_tests == 'true'
         run: |
           set -euo pipefail
           for target in x86_64-unknown-linux-gnu x86_64-pc-windows-msvc; do
@@ -305,11 +338,10 @@ jobs:
     steps:
       - name: checkout
         uses: actions/checkout@v4
-      - name: setup rust targets
+      - name: setup rust
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: stable
-          targets: aarch64-apple-darwin,aarch64-apple-ios,aarch64-apple-ios-sim,aarch64-linux-android,armv7-linux-androideabi,wasm32-unknown-unknown,x86_64-linux-android,x86_64-pc-windows-msvc,x86_64-unknown-linux-gnu
       - name: reuse cargo dependencies
         uses: ./.github/actions/cache-cargo
         with:
@@ -341,9 +373,8 @@ jobs:
       - name: verify release performance and stress budgets
         run: |
           set -euo pipefail
-          bash scripts/bench/stress-bench.sh
           mkdir -p dist/bench
-          cargo run --release -p euv-performance -- --json > dist/bench/stress-report.json
+          bash scripts/bench/stress-bench.sh --json-out dist/bench/stress-report.json
       - name: upload stress benchmark report artifact
         uses: actions/upload-artifact@v4
         with:
@@ -594,16 +625,19 @@ jobs:
           INSTALLER_NAME="${{ matrix.installer_file_prefix }}-${VERSION}-${{ matrix.platform }}-${{ matrix.installer_arch }}${{ matrix.installer_suffix }}"
           STAGE_DIR="dist/client-${{ matrix.platform }}-${{ matrix.arch }}"
           cargo build --release --target "${{ matrix.target }}" -p euv-example --bin euv-example -p euv-cli --bin euv
-          cargo build --profile cli-fast -p euv-cli --bin euv
           SHOWCASE_BIN="target/${{ matrix.target }}/release/euv-example${{ matrix.ext }}"
           CLI_BIN="target/${{ matrix.target }}/release/euv${{ matrix.ext }}"
           test -f "${SHOWCASE_BIN}"
           test -f "${CLI_BIN}"
           if [ "${{ matrix.smoke }}" = "true" ]; then
             "${SHOWCASE_BIN}" --headless --software
+            HOST_CLI="${CLI_BIN}"
+          else
+            cargo build --profile cli-fast -p euv-cli --bin euv
+            HOST_CLI="./target/cli-fast/euv${{ matrix.ext }}"
           fi
           mkdir -p "${STAGE_DIR}" dist/release-assets
-          ./target/cli-fast/euv${{ matrix.ext }} build \
+          "${HOST_CLI}" build \
             --target "${{ matrix.platform }}" \
             --rust-target "${{ matrix.target }}" \
             --package euv-example \
@@ -689,13 +723,24 @@ jobs:
           if-no-files-found: error
 
   package-macos:
+    name: package-macos-${{ matrix.arch }}
     needs: [setup, check, clippy, tests, coverage, build]
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'master' && needs.setup.result == 'success'
     runs-on: macos-latest
-    timeout-minutes: 90
+    timeout-minutes: 60
     env:
       CARGO_PROFILE_RELEASE_LTO: thin
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '4'
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - arch: arm64
+            target: aarch64-apple-darwin
+            smoke: 'true'
+          - arch: x86_64
+            target: x86_64-apple-darwin
+            smoke: 'false'
     steps:
       - name: checkout
         id: checkout_primary
@@ -713,75 +758,39 @@ jobs:
         with:
           ref: ${{ github.sha }}
           clean: true
-      - name: install rust macos targets
+      - name: install rust macos target
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: stable
-          targets: aarch64-apple-darwin,x86_64-apple-darwin
+          targets: ${{ matrix.target }}
       - name: cache rust dependencies
         uses: ./.github/actions/cache-cargo
         with:
-          lane: clients-native-macos-release
-      - name: build cli-fast packager
-        run: |
-          set -euo pipefail
-          cargo build --profile cli-fast -p euv-cli --bin euv
-      - name: build and archive macos-arm64 release binaries
+          lane: clients-native-macos-${{ matrix.arch }}-release
+      - name: build and archive macos-${{ matrix.arch }} release binaries
         run: |
           set -euo pipefail
           VERSION="${{ needs.setup.outputs.version }}"
           export EUV_BUILD_VERSION="${VERSION}"
-          TARGET="aarch64-apple-darwin"
-          ASSET_NAME="euv-${VERSION}-macos-arm64.tar.gz"
-          INSTALLER_NAME="EuvShowcase-${VERSION}-macos-arm64.dmg"
-          STAGE_DIR="dist/client-macos-arm64"
-          OUT_ASSETS="dist/release-assets-macos-arm64"
+          TARGET="${{ matrix.target }}"
+          ASSET_NAME="euv-${VERSION}-macos-${{ matrix.arch }}.tar.gz"
+          INSTALLER_NAME="EuvShowcase-${VERSION}-macos-${{ matrix.arch }}.dmg"
+          STAGE_DIR="dist/client-macos-${{ matrix.arch }}"
+          OUT_ASSETS="dist/release-assets-macos-${{ matrix.arch }}"
           cargo build --release --target "${TARGET}" -p euv-example --bin euv-example -p euv-cli --bin euv
           SHOWCASE_BIN="target/${TARGET}/release/euv-example"
           CLI_BIN="target/${TARGET}/release/euv"
           test -f "${SHOWCASE_BIN}"
           test -f "${CLI_BIN}"
-          "${SHOWCASE_BIN}" --headless --software
+          if [ "${{ matrix.smoke }}" = "true" ]; then
+            "${SHOWCASE_BIN}" --headless --software
+            HOST_CLI="${CLI_BIN}"
+          else
+            cargo build --profile cli-fast -p euv-cli --bin euv
+            HOST_CLI="./target/cli-fast/euv"
+          fi
           mkdir -p "${STAGE_DIR}" "${OUT_ASSETS}"
-          ./target/cli-fast/euv build \
-            --target macos \
-            --rust-target "${TARGET}" \
-            --package euv-example \
-            --include-cli \
-            --app-name "Euv Showcase" \
-            --bundle-id "dev.euv.showcase" \
-            --release \
-            --version "$VERSION" \
-            --out-dir "${STAGE_DIR}" \
-            --archive "${OUT_ASSETS}/${ASSET_NAME}" \
-            --installer "${OUT_ASSETS}/${INSTALLER_NAME}"
-          test -s "${OUT_ASSETS}/${ASSET_NAME}"
-          test -s "${OUT_ASSETS}/${INSTALLER_NAME}"
-          ls -lh "${OUT_ASSETS}"
-          rm -rf "target/${TARGET}" "${STAGE_DIR}"
-      - name: upload macos-arm64 release asset
-        uses: actions/upload-artifact@v4
-        with:
-          name: release-asset-macos-arm64
-          path: dist/release-assets-macos-arm64/
-          if-no-files-found: error
-      - name: build and archive macos-x86_64 release binaries
-        run: |
-          set -euo pipefail
-          VERSION="${{ needs.setup.outputs.version }}"
-          export EUV_BUILD_VERSION="${VERSION}"
-          TARGET="x86_64-apple-darwin"
-          ASSET_NAME="euv-${VERSION}-macos-x86_64.tar.gz"
-          INSTALLER_NAME="EuvShowcase-${VERSION}-macos-x86_64.dmg"
-          STAGE_DIR="dist/client-macos-x86_64"
-          OUT_ASSETS="dist/release-assets-macos-x86_64"
-          cargo build --release --target "${TARGET}" -p euv-example --bin euv-example -p euv-cli --bin euv
-          SHOWCASE_BIN="target/${TARGET}/release/euv-example"
-          CLI_BIN="target/${TARGET}/release/euv"
-          test -f "${SHOWCASE_BIN}"
-          test -f "${CLI_BIN}"
-          mkdir -p "${STAGE_DIR}" "${OUT_ASSETS}"
-          ./target/cli-fast/euv build \
+          "${HOST_CLI}" build \
             --target macos \
             --rust-target "${TARGET}" \
             --package euv-example \
@@ -797,21 +806,35 @@ jobs:
           test -s "${OUT_ASSETS}/${INSTALLER_NAME}"
           ls -lh "${OUT_ASSETS}"
           rm -rf "${STAGE_DIR}"
-      - name: upload macos-x86_64 release asset
+      - name: upload macos-${{ matrix.arch }} release asset
         uses: actions/upload-artifact@v4
         with:
-          name: release-asset-macos-x86_64
-          path: dist/release-assets-macos-x86_64/
+          name: release-asset-macos-${{ matrix.arch }}
+          path: dist/release-assets-macos-${{ matrix.arch }}/
           if-no-files-found: error
 
   package-ios:
+    name: package-${{ matrix.variant }}
     needs: [setup, check, clippy, tests, coverage, build]
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'master' && needs.setup.result == 'success'
     runs-on: macos-latest
-    timeout-minutes: 90
+    timeout-minutes: 60
     env:
       CARGO_PROFILE_RELEASE_LTO: thin
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '4'
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - variant: ios-sim
+            target: aarch64-apple-ios-sim
+            mode: sim-bundle
+          - variant: ios-arm64
+            target: aarch64-apple-ios
+            mode: lib
+          - variant: ios-sim-x86_64
+            target: x86_64-apple-ios
+            mode: lib
     steps:
       - name: checkout
         id: checkout_primary
@@ -829,84 +852,52 @@ jobs:
         with:
           ref: ${{ github.sha }}
           clean: true
-      - name: install rust ios targets
+      - name: install rust ios target
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: stable
-          targets: aarch64-apple-ios-sim,aarch64-apple-ios,x86_64-apple-ios
+          targets: ${{ matrix.target }}
       - name: cache rust dependencies
         uses: ./.github/actions/cache-cargo
         with:
-          lane: clients-ios-release
-      - name: build and archive signed ios simulator bundle
+          lane: clients-ios-${{ matrix.variant }}-release
+      - name: build and archive ${{ matrix.variant }} release asset
         run: |
           set -euo pipefail
           VERSION="${{ needs.setup.outputs.version }}"
           export EUV_BUILD_VERSION="${VERSION}"
-          ARCHIVE_PATH="dist/release-assets-ios-sim/EuvShowcase-${VERSION}-ios-sim.tar.gz"
-          mkdir -p dist/release-assets-ios-sim
-          cargo build --profile cli-fast -p euv-cli
-          ./target/cli-fast/euv build \
-            --target ios-sim \
-            --render hardware \
-            --release \
-            --no-launch \
-            --version "${VERSION}" \
-            --archive "${ARCHIVE_PATH}"
-          test "$(tar -xOzf "${ARCHIVE_PATH}" EuvShowcase.app/Info.plist | plutil -extract CFBundleShortVersionString raw -o - -)" = "$VERSION"
-          ls -lh "${ARCHIVE_PATH}"
-          rm -rf target/aarch64-apple-ios-sim target/mobile-hosts/ios-host
-      - name: upload ios simulator release asset
+          OUT_ASSETS="dist/release-assets-${{ matrix.variant }}"
+          ASSET_NAME="EuvShowcase-${VERSION}-${{ matrix.variant }}.tar.gz"
+          mkdir -p "${OUT_ASSETS}"
+          if [ "${{ matrix.mode }}" = "sim-bundle" ]; then
+            ARCHIVE_PATH="${OUT_ASSETS}/${ASSET_NAME}"
+            cargo build --profile cli-fast -p euv-cli
+            ./target/cli-fast/euv build \
+              --target ios-sim \
+              --render hardware \
+              --release \
+              --no-launch \
+              --version "${VERSION}" \
+              --archive "${ARCHIVE_PATH}"
+            test "$(tar -xOzf "${ARCHIVE_PATH}" EuvShowcase.app/Info.plist | plutil -extract CFBundleShortVersionString raw -o - -)" = "$VERSION"
+            ls -lh "${ARCHIVE_PATH}"
+          else
+            TARGET="${{ matrix.target }}"
+            STAGE_DIR="dist/${{ matrix.variant }}"
+            cargo build --release --target "${TARGET}" -p euv-example --lib
+            mkdir -p "${STAGE_DIR}"
+            cp "target/${TARGET}/release/libeuv_example.rlib" "${STAGE_DIR}/"
+            cp README.md "${STAGE_DIR}/README.md"
+            printf '%s' "$VERSION" > "${STAGE_DIR}/VERSION"
+            tar -czf "${OUT_ASSETS}/${ASSET_NAME}" -C "${STAGE_DIR}" .
+            ls -lh "${OUT_ASSETS}/${ASSET_NAME}"
+            rm -rf "${STAGE_DIR}"
+          fi
+      - name: upload ${{ matrix.variant }} release asset
         uses: actions/upload-artifact@v4
         with:
-          name: release-asset-ios-sim
-          path: dist/release-assets-ios-sim/EuvShowcase-${{ needs.setup.outputs.version }}-ios-sim.tar.gz
-          if-no-files-found: error
-      - name: build and archive release ios-arm64 showcase library
-        run: |
-          set -euo pipefail
-          VERSION="${{ needs.setup.outputs.version }}"
-          export EUV_BUILD_VERSION="${VERSION}"
-          TARGET="aarch64-apple-ios"
-          STAGE_DIR="dist/ios-arm64"
-          OUT_ASSETS="dist/release-assets-ios-arm64"
-          ASSET_NAME="EuvShowcase-${VERSION}-ios-arm64.tar.gz"
-          cargo build --release --target "${TARGET}" -p euv-example --lib
-          mkdir -p "${STAGE_DIR}" "${OUT_ASSETS}"
-          cp "target/${TARGET}/release/libeuv_example.rlib" "${STAGE_DIR}/"
-          cp README.md "${STAGE_DIR}/README.md"
-          printf '%s' "$VERSION" > "${STAGE_DIR}/VERSION"
-          tar -czf "${OUT_ASSETS}/${ASSET_NAME}" -C "${STAGE_DIR}" .
-          ls -lh "${OUT_ASSETS}/${ASSET_NAME}"
-          rm -rf "target/${TARGET}" "${STAGE_DIR}"
-      - name: upload ios-arm64 release asset
-        uses: actions/upload-artifact@v4
-        with:
-          name: release-asset-ios-arm64
-          path: dist/release-assets-ios-arm64/EuvShowcase-${{ needs.setup.outputs.version }}-ios-arm64.tar.gz
-          if-no-files-found: error
-      - name: build and archive release ios-sim-x86_64 showcase library
-        run: |
-          set -euo pipefail
-          VERSION="${{ needs.setup.outputs.version }}"
-          export EUV_BUILD_VERSION="${VERSION}"
-          TARGET="x86_64-apple-ios"
-          STAGE_DIR="dist/ios-sim-x86_64"
-          OUT_ASSETS="dist/release-assets-ios-sim-x86_64"
-          ASSET_NAME="EuvShowcase-${VERSION}-ios-sim-x86_64.tar.gz"
-          cargo build --release --target "${TARGET}" -p euv-example --lib
-          mkdir -p "${STAGE_DIR}" "${OUT_ASSETS}"
-          cp "target/${TARGET}/release/libeuv_example.rlib" "${STAGE_DIR}/"
-          cp README.md "${STAGE_DIR}/README.md"
-          printf '%s' "$VERSION" > "${STAGE_DIR}/VERSION"
-          tar -czf "${OUT_ASSETS}/${ASSET_NAME}" -C "${STAGE_DIR}" .
-          ls -lh "${OUT_ASSETS}/${ASSET_NAME}"
-          rm -rf "${STAGE_DIR}"
-      - name: upload ios-sim-x86_64 release asset
-        uses: actions/upload-artifact@v4
-        with:
-          name: release-asset-ios-sim-x86_64
-          path: dist/release-assets-ios-sim-x86_64/EuvShowcase-${{ needs.setup.outputs.version }}-ios-sim-x86_64.tar.gz
+          name: release-asset-${{ matrix.variant }}
+          path: dist/release-assets-${{ matrix.variant }}/EuvShowcase-${{ needs.setup.outputs.version }}-${{ matrix.variant }}.tar.gz
           if-no-files-found: error
 
   publish:

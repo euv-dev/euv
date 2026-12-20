@@ -28,8 +28,31 @@ runs:
         status="$(git status --porcelain --untracked-files=all)"
         test -z "${status}"
         workspace=.
-        # This library intentionally ignores Cargo.lock. Fingerprint all tracked manifests.
-        manifest_id="$(git ls-files --stage -z -- Cargo.toml ':(glob)**/Cargo.toml' Cargo.lock .cargo/config.toml rust-toolchain.toml | git hash-object --stdin)"
+        # This library intentionally ignores Cargo.lock. Fingerprint all tracked manifests
+        # while ignoring workspace release version bumps so dependency caches stay warm.
+        manifest_id="$(
+          git ls-files --stage -z -- Cargo.toml ':(glob)**/Cargo.toml' Cargo.lock .cargo/config.toml rust-toolchain.toml \
+          | python3 -B -c '
+        import re, sys
+        from pathlib import Path
+        raw = sys.stdin.buffer.read()
+        entries = [r for r in raw.split(b"\0") if r]
+        out = []
+        for record in entries:
+            _, path_b = record.split(b"\t", 1)
+            path = path_b.decode("utf-8", "surrogateescape")
+            if path.endswith("Cargo.toml") and Path(path).is_file():
+                t = Path(path).read_text(encoding="utf-8")
+                t = re.sub(r"(?ms)(^\[workspace\.package\]\n(?:[^\[]*?))^(version\s*=\s*\"[^\"]*\")", r"\1version = \"0.0.0\"", t)
+                t = re.sub(r"(\{[^}\n]*\bpath\s*=\s*\"[^\"]+\"[^}\n]*\bversion\s*=\s*)\"[^\"]+\"", r"\1\"0.0.0\"", t)
+                t = re.sub(r"(\{[^}\n]*\bversion\s*=\s*)\"[^\"]+\"([^}\n]*\bpath\s*=\s*\"[^\"]+\")", r"\1\"0.0.0\"\2", t)
+                out.append(f"{path}\n{t}\n".encode("utf-8"))
+            else:
+                out.append(record + b"\0")
+        sys.stdout.buffer.write(b"".join(out))
+        ' \
+          | git hash-object --stdin
+        )"
         source_key="${LANE}-${manifest_id}"
         {
           echo "key=${source_key}"
