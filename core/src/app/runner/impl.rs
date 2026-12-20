@@ -473,6 +473,11 @@ impl App {
             last_dirty_strategy: DirtyRectStrategy::Empty,
             retained_layers: RetainedLayerRegistry::default(),
             frame_budget_stabilizer: Box::new(FrameBudgetStabilizer::default()),
+            guest_hot_swap: None,
+            native_state_snapshot: None,
+            native_state_restore: None,
+            last_guest_envelope: None,
+            guest_needs_redraw: false,
         })
     }
 
@@ -1918,6 +1923,7 @@ impl App {
             || !self.get_active_pointers().is_empty()
             || self.has_active_game_viewport()
             || self.get_idle_badge_paint_pending()
+            || self.has_pending_guest_work()
     }
 
     /// Computes elapsed milliseconds since the most recent active (non-idle-badge) frame presentation.
@@ -2344,6 +2350,7 @@ impl App {
     /// - `&Self` - Mutable application.
     /// - `SystemEvent` - Canonical system event to deliver.
     fn dispatch_single_canonical_system_event(&mut self, ui_event: SystemEvent) {
+        self.forward_guest_event(GuestHostEvent::System(ui_event.clone()));
         let is_background: bool = matches!(ui_event, SystemEvent::Background);
         let should_unfreeze_before_dispatch: bool = matches!(
             ui_event,
@@ -3561,6 +3568,7 @@ impl App {
             }
         }
         self.get_mut_input_state().ingest(&event);
+        self.forward_guest_event(GuestHostEvent::Window(event.clone()));
         let skip_game_key_for_input: bool = matches!(
             event,
             WindowEvent::KeyDown(..)
@@ -4282,6 +4290,11 @@ impl App {
             return Ok(self.record_background_frozen_frame(input_us));
         }
         self.poll_hot_updates_if_connected();
+        if let Some(guest_stats) =
+            self.try_step_guest_frame(had_input_events, input_us, &mut phase_mark)?
+        {
+            return Ok(guest_stats);
+        }
         self.flush_reactive_and_scene_updates();
         self.sync_immersive_fullscreen();
         self.flush_window_commands()?;
@@ -11588,6 +11601,819 @@ impl App {
                 self.invoke_single_callback(has_boundaries, handler, event);
             }
         });
+    }
+
+    /// Binds a Full-App Dynamic WASM `GuestHotSwapManager` to this `App` host runtime.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable application reference.
+    /// - `Rc<RefCell<GuestHotSwapManager>>` - Shared hot-swap manager orchestrating guest compilation, swap, and rollback.
+    pub fn enable_guest_hot_swap(&mut self, manager: Rc<RefCell<GuestHotSwapManager>>) {
+        let has_pending: bool = manager
+            .try_borrow()
+            .map(|guard: Ref<'_, GuestHotSwapManager>| {
+                guard.has_staged_ready() || guard.active_runtime().is_some()
+            })
+            .unwrap_or(false);
+        let Self {
+            guest_hot_swap,
+            guest_needs_redraw,
+            ..
+        } = self;
+        *guest_hot_swap = Some(manager);
+        *guest_needs_redraw = has_pending;
+        if has_pending {
+            notify_frame_needed();
+        }
+    }
+
+    /// Returns the currently bound `GuestHotSwapManager`, if Full-App Dynamic WASM hot-swap is enabled.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Application reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&Rc<RefCell<GuestHotSwapManager>>>` - Shared hot-swap manager reference when enabled.
+    pub fn guest_hot_swap_manager(&self) -> Option<&Rc<RefCell<GuestHotSwapManager>>> {
+        let Self { guest_hot_swap, .. } = self;
+        guest_hot_swap.as_ref()
+    }
+
+    /// Registers built-in native state snapshot and restore hooks used when transitioning between native UI and Full-App WASM guests.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable application reference.
+    /// - `NativeStateSnapshotHook` - Callback serializing live native state before a Native-to-Guest swap.
+    /// - `NativeStateRestoreHook` - Callback restoring state when falling back to native UI.
+    pub fn set_native_state_hooks(
+        &mut self,
+        snapshot: NativeStateSnapshotHook,
+        restore: NativeStateRestoreHook,
+    ) {
+        let Self {
+            native_state_snapshot,
+            native_state_restore,
+            ..
+        } = self;
+        *native_state_snapshot = Some(snapshot);
+        *native_state_restore = Some(restore);
+    }
+
+    /// Returns `true` when a Full-App WASM guest instance is currently active and driving frames.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Application reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when an active guest runtime is mounted.
+    pub fn is_guest_hot_swap_active(&self) -> bool {
+        let Self { guest_hot_swap, .. } = self;
+        guest_hot_swap
+            .as_ref()
+            .and_then(|cell: &Rc<RefCell<GuestHotSwapManager>>| cell.try_borrow().ok())
+            .is_some_and(|guard: Ref<'_, GuestHotSwapManager>| guard.active_runtime().is_some())
+    }
+
+    /// Builds a normalized `GuestHostInit` descriptor from the current live `App` viewport, DPI, safe area, theme, and platform.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Application reference.
+    /// - `&str` - Candidate guest application version string.
+    ///
+    /// # Returns
+    ///
+    /// - `GuestHostInit` - Populated host initialization descriptor.
+    pub fn build_guest_host_init(&self, app_version: &str) -> GuestHostInit {
+        let ws: WindowState = self.get_window_state();
+        let safe: SafeAreaInsets = self.get_context().get_safe_area().get_untracked();
+        let dark: bool = self.get_context().get_theme_mode().get_untracked() == ThemeMode::Dark;
+        let plat_name: &str = match self.platform_kind() {
+            PlatformKind::MacOs => GUEST_PLAT_MACOS,
+            PlatformKind::Windows => GUEST_PLAT_WINDOWS,
+            PlatformKind::Linux => GUEST_PLAT_LINUX,
+            PlatformKind::Android => GUEST_PLAT_ANDROID,
+            PlatformKind::Ios => GUEST_PLAT_IOS,
+            PlatformKind::IpadOs => GUEST_PLAT_IPADOS,
+            PlatformKind::Web => GUEST_PLAT_WEB,
+            PlatformKind::HarmonyOs => GUEST_PLAT_HARMONYOS,
+            PlatformKind::Wearable => GUEST_PLAT_WEARABLE,
+            PlatformKind::Headless => GUEST_PLAT_HEADLESS,
+            _ => GUEST_PLAT_OTHER,
+        };
+        let mut init: GuestHostInit = GuestHostInit::default();
+        init.set_viewport_width(ws.get_logical_width().max(1.0));
+        init.set_viewport_height(ws.get_logical_height().max(1.0));
+        init.set_scale_factor(ws.get_scale_factor().clamp(0.25, 16.0));
+        init.set_safe_area([
+            safe.get_top(),
+            safe.get_right(),
+            safe.get_bottom(),
+            safe.get_left(),
+        ]);
+        init.set_dark_mode(dark);
+        init.set_platform_name(plat_name.to_string());
+        init.set_locale(GUEST_HOST_DEFAULT_LOCALE.to_string());
+        init.set_app_version(app_version.to_string());
+        init.set_host_version(GUEST_HOST_RUNTIME_VERSION.to_string());
+        init.set_unix_time_ms(AppGuestHostBridge::current_unix_ms());
+        init
+    }
+
+    /// Returns `true` when the bound `GuestHotSwapManager` has a staged module ready or pending guest redraw work.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Application reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether the event loop must wake for guest work.
+    fn has_pending_guest_work(&self) -> bool {
+        let Self {
+            guest_hot_swap,
+            guest_needs_redraw,
+            ..
+        } = self;
+        let Some(mgr_rc) = guest_hot_swap else {
+            return false;
+        };
+        mgr_rc
+            .try_borrow()
+            .map(|guard: Ref<'_, GuestHotSwapManager>| {
+                guard.has_staged_ready()
+                    || (guard.active_runtime().is_some() && *guest_needs_redraw)
+            })
+            .unwrap_or(false)
+    }
+
+    /// Forwards a host `WindowEvent` or `SystemEvent` to the active guest instance or replay ring buffer.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable application reference.
+    /// - `GuestHostEvent` - Encodable host event envelope.
+    fn forward_guest_event(&mut self, event: GuestHostEvent) {
+        let mgr_opt: Option<Rc<RefCell<GuestHotSwapManager>>> = {
+            let Self { guest_hot_swap, .. } = self;
+            guest_hot_swap.clone()
+        };
+        let Some(mgr_rc) = mgr_opt else {
+            return;
+        };
+        let mut fell_back_to_native: bool = false;
+        let mut mark_redraw: bool = false;
+        if let Ok(mut mgr) = mgr_rc.try_borrow_mut() {
+            if mgr.has_staged_ready() {
+                mgr.push_event(event);
+                mark_redraw = true;
+            } else if mgr.active_runtime().is_some() {
+                match mgr.handle_event(&event) {
+                    Ok(_) => {
+                        mark_redraw = true;
+                    }
+                    Err(_) => {
+                        if mgr.active_runtime().is_some() {
+                            Self::detach_trapped_guest(&mut mgr, GUEST_FALLBACK_REASON_TRAP);
+                        }
+                        fell_back_to_native = true;
+                    }
+                }
+            }
+        }
+        if mark_redraw {
+            self.set_guest_needs_redraw(true);
+            notify_frame_needed();
+        }
+        if fell_back_to_native {
+            self.restore_native_state_after_guest_exit();
+        }
+    }
+
+    /// Shuts down and quarantines an unrecoverable active guest when no warm LKG instance remains.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut GuestHotSwapManager` - Mutable guest hot-swap manager.
+    /// - `&str` - Diagnostic fallback reason string.
+    fn detach_trapped_guest(mgr: &mut GuestHotSwapManager, reason: &str) {
+        if let Some(mut faulty) = mgr.active.take() {
+            let bad_sha: String = faulty.get_sha256().to_string();
+            faulty.shutdown();
+            let _: bool = mgr.quarantined_hashes.insert(bad_sha.clone());
+            if let Some(store) = mgr.persistence.as_ref() {
+                let _: Result<GuestPersistenceMetadata, GuestRuntimeError> =
+                    store.quarantine_and_rollback(&bad_sha);
+            }
+            mgr.healthy_frames = 0;
+            mgr.health_confirmed = false;
+            mgr.state = GuestHotSwapState::RolledBack {
+                version: GUEST_HOST_RUNTIME_VERSION.to_string(),
+                sha256: String::new(),
+                reason: reason.to_string(),
+            };
+        }
+    }
+
+    /// Invokes the registered native state restore hook (when present) and forces a full native redraw.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable application reference.
+    fn restore_native_state_after_guest_exit(&mut self) {
+        let restore_pair: Option<(NativeStateRestoreHook, GuestSwapEnvelope)> = {
+            let Self {
+                native_state_restore,
+                last_guest_envelope,
+                ..
+            } = self;
+            native_state_restore
+                .clone()
+                .zip(last_guest_envelope.clone())
+        };
+        if let Some((restore_cb, envelope)) = restore_pair {
+            let _: Result<(), GuestAbiError> = restore_cb(envelope);
+        }
+        self.set_guest_needs_redraw(false);
+        self.set_pending_full_damage(FullRedrawReason::Forced);
+        notify_frame_needed();
+    }
+
+    /// Executes staged guest swap, guest tick, guest `DisplayList` render, and native presentation when a guest is staged or active.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable application reference.
+    /// - `bool` - Whether OS input events were dispatched on this frame.
+    /// - `u64` - Input phase timing in microseconds.
+    /// - `&mut PhaseMark` - Active frame telemetry phase stopwatch.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Option<FrameStats>, PlatformError>` - `Ok(Some(stats))` when the guest handled this frame, or `Ok(None)` to run built-in native UI.
+    fn try_step_guest_frame(
+        &mut self,
+        had_input_events: bool,
+        input_us: u64,
+        phase_mark: &mut PhaseMark,
+    ) -> Result<Option<FrameStats>, PlatformError> {
+        let mgr_opt: Option<Rc<RefCell<GuestHotSwapManager>>> = {
+            let Self { guest_hot_swap, .. } = self;
+            guest_hot_swap.clone()
+        };
+        let Some(mgr_rc) = mgr_opt else {
+            return Ok(None);
+        };
+        let ws: WindowState = self.get_window_state();
+        let viewport: Size = Size::new(
+            ws.get_logical_width().max(1.0),
+            ws.get_logical_height().max(1.0),
+        );
+        let scale: f32 = ws.get_scale_factor().clamp(0.25, 16.0);
+        let phys_w: u32 = ws
+            .get_physical_width()
+            .max((viewport.get_width() * scale).round().max(1.0) as u32);
+        let phys_h: u32 = ws
+            .get_physical_height()
+            .max((viewport.get_height() * scale).round().max(1.0) as u32);
+        let clear: Color = self.get_config().get_clear_color();
+        let raw_dt: f32 = self.get_frame_clock().get_delta_secs();
+        let native_hz: f32 = self.get_display_refresh_rate_hz().max(MIN_REFRESH_RATE_HZ);
+        let wall_dt: f32 = if raw_dt > RUNNER_MIN_FRAME_DT_SECS {
+            raw_dt.clamp(RUNNER_MIN_FRAME_DT_SECS, 0.05)
+        } else {
+            1.0 / native_hz
+        };
+        let dt_ns: u64 = ((wall_dt.max(0.0) as f64) * 1_000_000_000.0).round() as u64;
+        let now_ns: u64 = self.get_monotonic_clock_ns().saturating_add(dt_ns.max(1));
+        self.set_monotonic_clock_ns(now_ns);
+        let mut swapped_display_list: Option<DisplayList> = None;
+        let mut guest_is_active: bool = false;
+        let mut need_native_restore: bool = false;
+        let mut guest_tick_render: bool = false;
+        let mut guest_tick_animating: bool = false;
+        if let Ok(mut mgr) = mgr_rc.try_borrow_mut() {
+            let _: Result<bool, GuestRuntimeError> = mgr.poll_staged();
+            if mgr.has_staged_ready() {
+                let was_native: bool = mgr.active_runtime().is_none();
+                let staged_ver: String = mgr
+                    .staged
+                    .as_ref()
+                    .map(|module: &StagedGuestModule| module.get_version().to_string())
+                    .unwrap_or_else(|| GUEST_HOST_RUNTIME_VERSION.to_string());
+                let init_desc: GuestHostInit = self.build_guest_host_init(&staged_ver);
+                let native_snap: Option<GuestSwapEnvelope> = if was_native {
+                    let Self {
+                        native_state_snapshot,
+                        ..
+                    } = self;
+                    native_state_snapshot
+                        .as_ref()
+                        .map(|cb: &NativeStateSnapshotHook| cb())
+                } else {
+                    None
+                };
+                match mgr.commit_staged_swap(
+                    &init_desc,
+                    Box::new(AppGuestHostBridge::new()),
+                    viewport,
+                    scale,
+                ) {
+                    Ok(mut staged_dl) => {
+                        let mut restore_ok: bool = true;
+                        if let Some(envelope) = native_snap {
+                            {
+                                let Self {
+                                    last_guest_envelope,
+                                    ..
+                                } = self;
+                                *last_guest_envelope = Some(envelope.clone());
+                            }
+                            if let Some(active_rt) = mgr.active_runtime_mut() {
+                                if active_rt.restore_state(&envelope).is_err() {
+                                    restore_ok = false;
+                                } else {
+                                    let _: Result<bool, GuestRuntimeError> =
+                                        active_rt.render_into(viewport, scale, &mut staged_dl);
+                                }
+                            }
+                        }
+                        if restore_ok {
+                            swapped_display_list = Some(staged_dl);
+                            guest_is_active = true;
+                        } else {
+                            Self::detach_trapped_guest(&mut mgr, GUEST_FALLBACK_REASON_TRAP);
+                            need_native_restore = true;
+                        }
+                    }
+                    Err(_) => {
+                        guest_is_active = mgr.active_runtime().is_some();
+                    }
+                }
+            } else {
+                guest_is_active = mgr.active_runtime().is_some();
+            }
+            if guest_is_active && swapped_display_list.is_none() {
+                match mgr.tick(now_ns, dt_ns) {
+                    Ok(outcome) => {
+                        guest_tick_render = outcome.needs_render();
+                        guest_tick_animating = outcome.is_animating();
+                    }
+                    Err(_) => {
+                        Self::detach_trapped_guest(&mut mgr, GUEST_FALLBACK_REASON_TRAP);
+                        guest_is_active = false;
+                        need_native_restore = true;
+                    }
+                }
+            }
+        }
+        if need_native_restore {
+            self.restore_native_state_after_guest_exit();
+            return Ok(None);
+        }
+        if !guest_is_active {
+            self.set_guest_needs_redraw(false);
+            return Ok(None);
+        }
+        let should_render: bool = swapped_display_list.is_some()
+            || guest_tick_render
+            || guest_tick_animating
+            || had_input_events
+            || self.get_guest_needs_redraw()
+            || self.get_pending_full_redraw_reason() != FullRedrawReason::None;
+        let reactive_us: u64 = Self::phase_lap_us(phase_mark);
+        if let Some(staged_dl) = swapped_display_list {
+            let params: FrameRenderParams = FrameRenderParams::new(viewport)
+                .with_scale(scale)
+                .with_physical_size(phys_w, phys_h)
+                .with_clear(clear)
+                .with_damage(DamageRegion::full());
+            let frame_stats: FrameStats = self
+                .get_mut_renderer()
+                .render_display_list(&staged_dl, &params)?;
+            let raster_us: u64 = Self::phase_lap_us(phase_mark);
+            self.set_guest_needs_redraw(false);
+            return self
+                .present_guest_rendered_frame(
+                    frame_stats,
+                    clear,
+                    (viewport, scale, phys_w, phys_h),
+                    (input_us, reactive_us, raster_us),
+                    phase_mark,
+                )
+                .map(Some);
+        }
+        if !should_render {
+            let last: FrameStats = self.get_renderer().get_last_stats();
+            let mut skipped: FrameStats = last;
+            skipped.set_submit_outcome(FrameSubmitOutcome::SkippedNoDamage);
+            skipped.set_draw_commands(0);
+            skipped.set_pixels_shaded(0);
+            return Ok(Some(skipped));
+        }
+        let render_result: Result<bool, GuestRuntimeError> = {
+            let Self { renderer, .. } = self;
+            if let Ok(mut mgr) = mgr_rc.try_borrow_mut() {
+                mgr.render_into(viewport, scale, renderer.get_mut_display_list())
+            } else {
+                Ok(false)
+            }
+        };
+        match render_result {
+            Ok(true) => {
+                let params: FrameRenderParams = FrameRenderParams::new(viewport)
+                    .with_scale(scale)
+                    .with_physical_size(phys_w, phys_h)
+                    .with_clear(clear)
+                    .with_damage(DamageRegion::full());
+                let frame_stats: FrameStats = self
+                    .get_mut_renderer()
+                    .render_current_display_list(&params)?;
+                let raster_us: u64 = Self::phase_lap_us(phase_mark);
+                self.set_guest_needs_redraw(guest_tick_animating);
+                self.present_guest_rendered_frame(
+                    frame_stats,
+                    clear,
+                    (viewport, scale, phys_w, phys_h),
+                    (input_us, reactive_us, raster_us),
+                    phase_mark,
+                )
+                .map(Some)
+            }
+            Ok(false) => {
+                self.set_guest_needs_redraw(false);
+                let mut skipped: FrameStats = self.get_renderer().get_last_stats();
+                skipped.set_submit_outcome(FrameSubmitOutcome::SkippedNoDamage);
+                skipped.set_draw_commands(0);
+                skipped.set_pixels_shaded(0);
+                Ok(Some(skipped))
+            }
+            Err(_) => {
+                if let Ok(mut mgr) = mgr_rc.try_borrow_mut() {
+                    Self::detach_trapped_guest(&mut mgr, GUEST_FALLBACK_REASON_TRAP);
+                }
+                self.restore_native_state_after_guest_exit();
+                Ok(None)
+            }
+        }
+    }
+
+    /// Presents a guest-rendered native GPU or Software frame through the active `PlatformBackend`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable application reference.
+    /// - `FrameStats` - Frame statistics produced by `Renderer::render_display_list`.
+    /// - `Color` - Surface clear color.
+    /// - `(Size, f32, u32, u32)` - Logical viewport, DPI scale, physical width, and physical height.
+    /// - `(u64, u64, u64)` - Input, reactive/guest, and raster phase timings in microseconds.
+    /// - `&mut PhaseMark` - Active phase stopwatch.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<FrameStats, PlatformError>` - Presented frame statistics.
+    fn present_guest_rendered_frame(
+        &mut self,
+        mut frame_stats: FrameStats,
+        clear: Color,
+        surface_dims: (Size, f32, u32, u32),
+        phase_timings: (u64, u64, u64),
+        phase_mark: &mut PhaseMark,
+    ) -> Result<FrameStats, PlatformError> {
+        let (viewport, scale, phys_w, phys_h): (Size, f32, u32, u32) = surface_dims;
+        let (input_us, reactive_us, raster_us): (u64, u64, u64) = phase_timings;
+        let damage: DamageRegion = DamageRegion::full();
+        let window_id: WindowId = self.get_window_state().get_id();
+        let present_res: Result<(), PlatformError> = {
+            let Self {
+                platform, renderer, ..
+            } = self;
+            let try_direct_gpu: bool =
+                frame_stats.get_gpu_direct_draw() || renderer.framebuffer().is_none();
+            if try_direct_gpu {
+                if let Some(submit_res) =
+                    renderer.with_direct_gpu_submission(clear, |submission: &GpuFrameSubmission| {
+                        platform.present_gpu_frame(window_id, submission)
+                    })
+                {
+                    match submit_res {
+                        Ok(receipt) if receipt.get_presented() && !receipt.get_device_lost() => {
+                            Ok(())
+                        }
+                        Ok(_) | Err(PlatformError::SurfaceError(_)) => {
+                            renderer.invalidate_gpu_surface_resources();
+                            let _: bool = renderer.recover_gpu_present_fault(damage);
+                            frame_stats.set_active_mode(RenderMode::Software);
+                            frame_stats.set_gpu_direct_draw(false);
+                            if let Some(fb) = renderer.framebuffer() {
+                                platform.present_framebuffer_region(window_id, fb, damage)
+                            } else {
+                                Err(PlatformError::SurfaceError(
+                                    ERR_GPU_PRESENT_NO_FRAME.to_string(),
+                                ))
+                            }
+                        }
+                        Err(other_err) => Err(other_err),
+                    }
+                } else if let Some(frame_pixels) = renderer.framebuffer() {
+                    platform.present_framebuffer_region(window_id, frame_pixels, damage)
+                } else {
+                    Err(PlatformError::SurfaceError(
+                        ERR_GPU_PRESENT_NO_FRAME.to_string(),
+                    ))
+                }
+            } else if let Some(frame_pixels) = renderer.framebuffer() {
+                platform.present_framebuffer_region(window_id, frame_pixels, damage)
+            } else {
+                Err(PlatformError::SurfaceError(
+                    ERR_GPU_PRESENT_NO_FRAME.to_string(),
+                ))
+            }
+        };
+        let present_us: u64 = Self::phase_lap_us(phase_mark);
+        let target_hz: f32 = self.target_hz();
+        let native_hz: f32 = self.get_display_refresh_rate_hz().max(MIN_REFRESH_RATE_HZ);
+        let dirty_area_ratio: f32 = Self::compute_dirty_area_ratio(damage, phys_w, phys_h);
+        if let Err(err) = present_res {
+            self.get_mut_renderer().invalidate_gpu_surface_resources();
+            self.get_mut_surface_present().record_submit_failed();
+            frame_stats.set_submit_outcome(FrameSubmitOutcome::SubmitFailed);
+            return Err(err);
+        }
+        let present_ts_ns: u64 = self.get_monotonic_clock_ns();
+        self.get_mut_surface_present()
+            .record_submitted(Some(present_ts_ns));
+        frame_stats.set_submit_outcome(FrameSubmitOutcome::Submitted);
+        self.set_last_frame_damage(damage);
+        self.set_last_rendered_viewport(viewport);
+        self.set_last_rendered_scale(scale);
+        self.set_pending_damage(DamageRegion::default());
+        self.set_pending_full_redraw_reason(FullRedrawReason::None);
+        self.set_last_frame_telemetry(FrameTelemetry {
+            frame_id: frame_stats.get_frame_index(),
+            phases: FramePhaseMetrics {
+                input_us,
+                reactive_us,
+                layout_us: 0,
+                paint_list_us: 0,
+                raster_us,
+                present_us,
+            },
+            dirty_area_ratio,
+            full_redraw_reason: FullRedrawReason::Forced,
+            target_hz,
+            present_fps: self.get_active_present_fps(),
+            is_idle: false,
+            layout_nodes: frame_stats.get_layout_nodes(),
+            draw_commands: frame_stats.get_draw_commands(),
+            pixels_shaded: frame_stats.get_pixels_shaded(),
+            target_refresh_mode_hz: native_hz,
+            callback_rate_hz: self.get_last_callback_rate_hz(),
+            has_callback_sample: self.get_has_callback_rate_sample(),
+            completed_frame_rate_hz: target_hz,
+            has_completed_sample: true,
+            present_timestamp_ns: present_ts_ns,
+            has_present_timestamp: true,
+            submit_outcome: FrameSubmitOutcome::Submitted,
+            composite_only: false,
+            layout_telemetry: self.get_layout_engine().layout_telemetry(),
+        });
+        Ok(frame_stats)
+    }
+}
+
+/// Default constructor creating an `AppGuestHostBridge` backed by live OS clocks and host capabilities.
+impl Default for AppGuestHostBridge {
+    /// Creates a default `AppGuestHostBridge`.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Initialized host bridge.
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Constructors and clock helpers for `AppGuestHostBridge`.
+impl AppGuestHostBridge {
+    /// Creates a native `AppGuestHostBridge` backed by live OS clocks, font measurement, clipboard, and image table.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Initialized host bridge.
+    pub fn new() -> Self {
+        Self {
+            next_image_id: 1,
+            images: HashMap::new(),
+            prng_state: APP_GUEST_BRIDGE_PRNG_SEED ^ Self::current_unix_ms(),
+            #[cfg(not(target_arch = "wasm32"))]
+            started_at: Instant::now(),
+            #[cfg(target_arch = "wasm32")]
+            monotonic_ns: 0,
+        }
+    }
+
+    /// Returns current wall-clock Unix epoch milliseconds (`0` fallback on `wasm32`).
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Unix epoch milliseconds.
+    pub(crate) fn current_unix_ms() -> u64 {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|dur: Duration| dur.as_millis() as u64)
+                .unwrap_or(0)
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            0
+        }
+    }
+}
+
+/// `GuestHostBridge` implementation wiring `"euv_host"` imports to native `App` platform services.
+impl GuestHostBridge for AppGuestHostBridge {
+    /// Returns current Unix wall-clock milliseconds.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable bridge reference.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Unix epoch milliseconds.
+    fn now_unix_ms(&mut self) -> u64 {
+        Self::current_unix_ms()
+    }
+
+    /// Returns monotonic elapsed nanoseconds since bridge creation.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable bridge reference.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Monotonic nanoseconds.
+    fn now_monotonic_ns(&mut self) -> u64 {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let Self { started_at, .. } = self;
+            started_at.elapsed().as_nanos() as u64
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let Self { monotonic_ns, .. } = self;
+            *monotonic_ns = monotonic_ns.saturating_add(1_000_000);
+            *monotonic_ns
+        }
+    }
+
+    /// Fills `dest` with host-supplied random bytes.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable bridge reference.
+    /// - `&mut [u8]` - Destination byte slice.
+    ///
+    /// # Returns
+    ///
+    /// - `u32` - `0` on success.
+    fn random_fill(&mut self, dest: &mut [u8]) -> u32 {
+        let Self { prng_state, .. } = self;
+        for byte in dest.iter_mut() {
+            *prng_state = prng_state
+                .wrapping_mul(6_364_136_223_846_793_005u64)
+                .wrapping_add(1_442_695_040_888_963_407u64);
+            *byte = (*prng_state >> 56) as u8;
+        }
+        0
+    }
+
+    /// Measures UTF-8 text using the shared native `GlyphAtlas` advance table.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable bridge reference.
+    /// - `&str` - UTF-8 text string to measure.
+    /// - `&TextStyle` - Typography style descriptor.
+    /// - `f32` - Maximum line wrap width constraint.
+    ///
+    /// # Returns
+    ///
+    /// - `Size` - Measured logical `(width, height)`.
+    fn measure_text(&mut self, text: &str, style: &TextStyle, max_width: f32) -> Size {
+        let line_h: f32 = style.get_font_size().max(1.0) * style.get_line_height().max(1.0);
+        let mut raw_w: f32 = 0.0;
+        for ch in text.chars() {
+            raw_w += measure_char_advance(ch, *style);
+        }
+        if max_width.is_finite() && max_width > 0.0 && raw_w > max_width {
+            let lines: f32 = (raw_w / max_width).ceil().max(1.0);
+            Size::new(max_width, lines * line_h)
+        } else {
+            Size::new(raw_w, line_h)
+        }
+    }
+
+    /// Writes UTF-8 text to the host system clipboard via `SystemCapabilities`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable bridge reference.
+    /// - `&str` - UTF-8 clipboard text.
+    ///
+    /// # Returns
+    ///
+    /// - `u32` - `0` on success, `1` on failure.
+    fn clipboard_write(&mut self, text: &str) -> u32 {
+        if SystemCapabilities::write_clipboard(text) {
+            0
+        } else {
+            1
+        }
+    }
+
+    /// Opens an external HTTP/HTTPS URL via `SystemCapabilities`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable bridge reference.
+    /// - `&str` - Target external URL string.
+    ///
+    /// # Returns
+    ///
+    /// - `u32` - `0` on success, `1` on rejection/failure.
+    fn open_external_url(&mut self, url: &str) -> u32 {
+        if SystemCapabilities::open_external_url(url) {
+            0
+        } else {
+            1
+        }
+    }
+
+    /// Registers a persistent RGBA8 image texture and returns its handle ID.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable bridge reference.
+    /// - `u32` - Image width in pixels.
+    /// - `u32` - Image height in pixels.
+    /// - `Vec<u8>` - Tightly packed RGBA8 pixel bytes.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Non-zero image handle ID on success, `0` on invalid dimensions.
+    fn register_image(&mut self, width: u32, height: u32, rgba: Vec<u8>) -> u64 {
+        let expected: usize = (width as usize)
+            .saturating_mul(height as usize)
+            .saturating_mul(4);
+        if width == 0 || height == 0 || rgba.len() != expected {
+            return 0;
+        }
+        let Self {
+            next_image_id,
+            images,
+            ..
+        } = self;
+        let id: u64 = *next_image_id;
+        *next_image_id = next_image_id.saturating_add(1).max(1);
+        let _: Option<ImageBuffer> = images.insert(id, ImageBuffer::new(width, height, rgba));
+        id
+    }
+
+    /// Releases a previously registered image handle from the host texture table.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable bridge reference.
+    /// - `u64` - Registered image handle ID.
+    fn release_image(&mut self, image_id: u64) {
+        let Self { images, .. } = self;
+        let _: Option<ImageBuffer> = images.remove(&image_id);
+    }
+
+    /// Resolves a registered image handle to its cloned `ImageBuffer`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Bridge reference.
+    /// - `u64` - Registered image handle ID.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<ImageBuffer>` - Cloned `ImageBuffer` when registered.
+    fn resolve_image(&self, image_id: u64) -> Option<ImageBuffer> {
+        let Self { images, .. } = self;
+        images.get(&image_id).cloned()
     }
 }
 

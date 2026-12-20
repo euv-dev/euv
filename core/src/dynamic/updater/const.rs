@@ -10,6 +10,12 @@ pub const RELEASE_CHECKSUMS_FILENAME: &str = "SHA256SUMS.txt";
 /// Suffix identifying a direct `euv` ABI dynamic `.wasm` hot-update release asset.
 pub const RELEASE_DYNAMIC_WASM_SUFFIX: &str = "-dynamic.wasm";
 
+/// Suffix identifying a raw Full-App ABI v2 guest `.wasm` release asset.
+pub const RELEASE_GUEST_WASM_SUFFIX: &str = "-guest.wasm";
+
+/// Suffix identifying a gzip-compressed Full-App ABI v2 guest `.wasm.gz` release asset.
+pub const RELEASE_GUEST_WASM_GZ_SUFFIX: &str = "-guest.wasm.gz";
+
 /// Suffix identifying a WebAssembly release tarball.
 pub(crate) const RELEASE_WEB_WASM_TAR_SUFFIX: &str = "-web-wasm.tar.gz";
 
@@ -319,3 +325,12 @@ pub(crate) const UPDATER_NOTIF_BODY_INSTALLING: &str = "Launching installer...";
 /// `Promise.then` method name invoked when attaching one-shot fetch callbacks on Web.
 #[cfg(target_arch = "wasm32")]
 pub(crate) const UPDATER_JS_METHOD_THEN: &str = "then";
+
+/// Error message returned when an ABI v2 full-app `.wasm` update cannot be staged into `GuestHotSwapManager`.
+pub(crate) const UPDATER_ERR_GUEST_STAGE_FAILED: &str = "failed to stage full-app .wasm update";
+
+/// Default rollback diagnostic recorded when the user triggers `ReleaseUpdateController::rollback_app_wasm`.
+pub(crate) const UPDATER_ROLLBACK_REASON_USER: &str = "user requested full-app rollback";
+
+/// Status detail shown after clearing an active full-app `.wasm` update back to the compiled-in native shell.
+pub(crate) const UPDATER_DETAIL_RESTORED_BUILTIN: &str = "Restored built-in native application";

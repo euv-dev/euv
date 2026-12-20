@@ -25,7 +25,7 @@ _Retained scene graph · Reactive state · Native and WebAssembly targets_
 
 Euv builds native interfaces from Rust. `view!` creates a retained scene graph, `style!` supplies typed layout and paint rules, and signals update the nodes that read them. The `euv` crate exports the runtime and macros; add `euv-ui` for components, themes and routing.
 
-The workspace has **9 crates**. The [showcase](./example/README.md) covers **27 routes** (including `/error-boundary` for zero-cost panic isolation) and the [component library](./ui/README.md) offers **17 design schemes** in light and dark modes. The CLI lists **36 build targets**, including simulator and packaging variants. Run `euv targets --target all` to check which ones your host can build.
+The workspace has **9 crates**. The [showcase](./example/README.md) covers **27 routes** (including `/error-boundary` for zero-cost panic isolation and full-app ABI v2 dynamic WASM hot-replacement with automatic LKG rollback) and the [component library](./ui/README.md) offers **17 design schemes** in light and dark modes. The CLI lists **36 build targets**, including simulator and packaging variants. Run `euv targets --target all` to check which ones your host can build.
 
 ```mermaid
 flowchart LR
@@ -115,7 +115,7 @@ All nine crates inherit their version and Rust edition from the [workspace manif
 | Crate                                        | Path           | Responsibility                                                                                                                                                   |
 | -------------------------------------------- | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [`euv`](https://docs.rs/euv/latest/)         | `src/`         | Runtime and macro facade for application code                                                                                                                    |
-| [`euv-core`](./core/README.md)               | `core/`        | Signals, retained scene graph, layout, rendering, native Unicode/BiDi shaping & IME, release updates, platform services, media, game audio and 3D engines        |
+| [`euv-core`](./core/README.md)               | `core/`        | Signals, retained scene graph, layout, rendering, BiDi/IME, full-app WASM hot-swap (ABI v2), release updates, platform services, media, audio and 3D             |
 | [`euv-macros`](./macros/README.md)           | `macros/`      | Procedural macros for views, styles, components and reactive state                                                                                               |
 | [`euv-ui`](./ui/README.md)                   | `ui/`          | Controls (inline input trailing slots, input-backed OTP/numeric fields, grapheme validation), error boundaries, themes, responsive layouts, routing and Markdown |
 | [`euv-cli`](./cli/README.md)                 | `cli/`         | Project templates, target checks, native PC installers, builds, formatting and verification                                                                      |

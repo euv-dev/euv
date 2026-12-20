@@ -1604,7 +1604,7 @@ pub(crate) fn mount_topbar_actions(
         let active: bool = matches!(
             snap.get_phase(),
             ReleaseUpdatePhase::Downloading | ReleaseUpdatePhase::Verifying
-        );
+        ) || snap.get_full_app_wasm_active();
         let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let pal: ThemePalette = live_tok.get_palette();
         style! {
@@ -1634,8 +1634,15 @@ pub(crate) fn mount_topbar_actions(
         let snap: ReleaseUpdateSnapshot = update_snap_sig.get();
         if snap.get_phase() == ReleaseUpdatePhase::Verifying {
             TOPBAR_UPDATE_VERIFYING.to_string()
-        } else if let Some(pct) = snap.progress_percent() {
-            format!("{pct}%")
+        } else if snap.get_phase() == ReleaseUpdatePhase::Downloading {
+            if let Some(pct) = snap.progress_percent() {
+                format!("{pct}%")
+            } else {
+                TOPBAR_UPDATE_DOWNLOADING.to_string()
+            }
+        } else if snap.get_full_app_wasm_active() {
+            let eff: &str = snap.effective_version().trim_start_matches('v');
+            format!("v{eff} {TOPBAR_HOT_UPDATE_SUFFIX}")
         } else {
             TOPBAR_UPDATE_DOWNLOADING.to_string()
         }

@@ -1385,3 +1385,354 @@ fn cli_update_dynamic_wasm_emits_self_verified_mountable_artifact() {
     assert_eq!(bad_accent.kind(), ErrorKind::InvalidInput);
     let _: io::Result<()> = fs::remove_dir_all(&temp_dir);
 }
+
+fn push_test_wasm_leb_u32(out: &mut Vec<u8>, mut value: u32) {
+    loop {
+        let mut byte: u8 = (value & 0x7f) as u8;
+        value >>= 7;
+        if value != 0 {
+            byte |= 0x80;
+        }
+        out.push(byte);
+        if value == 0 {
+            break;
+        }
+    }
+}
+
+fn push_test_wasm_section(module: &mut Vec<u8>, id: u8, payload: &[u8]) {
+    module.push(id);
+    push_test_wasm_leb_u32(module, payload.len() as u32);
+    module.extend_from_slice(payload);
+}
+
+fn push_test_wasm_func_type(out: &mut Vec<u8>, params: &[u8], results: &[u8]) {
+    out.push(0x60);
+    push_test_wasm_leb_u32(out, params.len() as u32);
+    out.extend_from_slice(params);
+    push_test_wasm_leb_u32(out, results.len() as u32);
+    out.extend_from_slice(results);
+}
+
+fn push_test_wasm_export(out: &mut Vec<u8>, name: &str, kind: u8, idx: u32) {
+    push_test_wasm_leb_u32(out, name.len() as u32);
+    out.extend_from_slice(name.as_bytes());
+    out.push(kind);
+    push_test_wasm_leb_u32(out, idx);
+}
+
+fn push_test_wasm_body(out: &mut Vec<u8>, instrs: &[u8]) {
+    let mut body: Vec<u8> = vec![0x00];
+    body.extend_from_slice(instrs);
+    body.push(0x0b);
+    push_test_wasm_leb_u32(out, body.len() as u32);
+    out.extend_from_slice(&body);
+}
+
+fn build_minimal_guest_abi_wasm(abi_version: u8, omit_shutdown: bool) -> Vec<u8> {
+    let mut module: Vec<u8> = vec![0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
+    let mut type_sec: Vec<u8> = Vec::new();
+    push_test_wasm_leb_u32(&mut type_sec, 6);
+    push_test_wasm_func_type(&mut type_sec, &[], &[0x7f]);
+    push_test_wasm_func_type(&mut type_sec, &[0x7f, 0x7f], &[0x7f]);
+    push_test_wasm_func_type(&mut type_sec, &[0x7f, 0x7f, 0x7f], &[]);
+    push_test_wasm_func_type(&mut type_sec, &[0x7e, 0x7e], &[0x7e]);
+    push_test_wasm_func_type(&mut type_sec, &[0x7d, 0x7d, 0x7d, 0x7f, 0x7f], &[0x7f]);
+    push_test_wasm_func_type(&mut type_sec, &[], &[]);
+    push_test_wasm_section(&mut module, 1, &type_sec);
+    let func_types: [u8; 10] = [0, 1, 2, 1, 1, 3, 4, 1, 1, 5];
+    let mut func_sec: Vec<u8> = Vec::new();
+    push_test_wasm_leb_u32(&mut func_sec, func_types.len() as u32);
+    func_sec.extend_from_slice(&func_types);
+    push_test_wasm_section(&mut module, 3, &func_sec);
+    let mem_sec: [u8; 3] = [0x01, 0x00, 0x01];
+    push_test_wasm_section(&mut module, 5, &mem_sec);
+    let export_count: u32 = if omit_shutdown { 10 } else { 11 };
+    let mut exp_sec: Vec<u8> = Vec::new();
+    push_test_wasm_leb_u32(&mut exp_sec, export_count);
+    push_test_wasm_export(&mut exp_sec, GUEST_EXPORT_MEMORY, 0x02, 0);
+    push_test_wasm_export(&mut exp_sec, GUEST_EXPORT_ABI_VERSION, 0x00, 0);
+    push_test_wasm_export(&mut exp_sec, GUEST_EXPORT_ALLOC, 0x00, 1);
+    push_test_wasm_export(&mut exp_sec, GUEST_EXPORT_DEALLOC, 0x00, 2);
+    push_test_wasm_export(&mut exp_sec, GUEST_EXPORT_INIT, 0x00, 3);
+    push_test_wasm_export(&mut exp_sec, GUEST_EXPORT_HANDLE_EVENT, 0x00, 4);
+    push_test_wasm_export(&mut exp_sec, GUEST_EXPORT_TICK, 0x00, 5);
+    push_test_wasm_export(&mut exp_sec, GUEST_EXPORT_RENDER, 0x00, 6);
+    push_test_wasm_export(&mut exp_sec, GUEST_EXPORT_SNAPSHOT_STATE, 0x00, 7);
+    push_test_wasm_export(&mut exp_sec, GUEST_EXPORT_RESTORE_STATE, 0x00, 8);
+    if !omit_shutdown {
+        push_test_wasm_export(&mut exp_sec, GUEST_EXPORT_SHUTDOWN, 0x00, 9);
+    }
+    push_test_wasm_section(&mut module, 7, &exp_sec);
+    let mut code_sec: Vec<u8> = Vec::new();
+    push_test_wasm_leb_u32(&mut code_sec, 10);
+    push_test_wasm_body(&mut code_sec, &[0x41, abi_version]);
+    push_test_wasm_body(&mut code_sec, &[0x41, 0xc0, 0x00]);
+    push_test_wasm_body(&mut code_sec, &[]);
+    push_test_wasm_body(&mut code_sec, &[0x41, 0x00]);
+    push_test_wasm_body(&mut code_sec, &[0x41, 0x00]);
+    push_test_wasm_body(&mut code_sec, &[0x42, 0x00]);
+    push_test_wasm_body(&mut code_sec, &[0x41, 0x01]);
+    push_test_wasm_body(&mut code_sec, &[0x41, 0x00]);
+    push_test_wasm_body(&mut code_sec, &[0x41, 0x00]);
+    push_test_wasm_body(&mut code_sec, &[]);
+    push_test_wasm_section(&mut module, 10, &code_sec);
+    module
+}
+
+#[test]
+fn euv_update_build_guest_plan_verifies_abi_v2_gzip_and_rejects_invalid_modules() {
+    let temp_dir: PathBuf = make_temp_test_dir("build-guest");
+    let plan_cli: Cli = Cli::try_parse_from([
+        "euv",
+        "update",
+        "build-guest",
+        "--package",
+        "euv-example",
+        "--version",
+        "v0.74.0",
+        "--features",
+        "extra-feat",
+        "--gzip",
+        "--plan",
+    ])
+    .unwrap();
+    let plan_json: String = execute_cli(&plan_cli).unwrap();
+    let plan_report: GuestWasmBuildReport = from_str(&plan_json).unwrap();
+    assert_eq!(plan_report.get_version(), "0.74.0");
+    assert_eq!(plan_report.get_abi_version(), GUEST_APP_ABI_VERSION);
+    let args: &Vec<String> = plan_report.get_cargo_args();
+    assert!(args.iter().any(|a: &String| a == "wasm32-unknown-unknown"));
+    assert!(args.iter().any(|a: &String| a == "--no-default-features"));
+    assert!(args.iter().any(|a: &String| a == "guest-wasm,extra-feat"));
+    assert!(args.iter().any(|a: &String| a == "--release"));
+    assert!(args.iter().any(|a: &String| a == "euv-example"));
+    let debug_cli: Cli = Cli::try_parse_from([
+        "euv",
+        "update",
+        "build-guest",
+        "--default-features",
+        "--debug",
+        "--plan",
+    ])
+    .unwrap();
+    let debug_report: GuestWasmBuildReport = from_str(&execute_cli(&debug_cli).unwrap()).unwrap();
+    assert!(
+        !debug_report
+            .get_cargo_args()
+            .iter()
+            .any(|a: &String| a == "--no-default-features")
+    );
+    assert!(
+        !debug_report
+            .get_cargo_args()
+            .iter()
+            .any(|a: &String| a == "--release")
+    );
+    let valid_wasm_bytes: Vec<u8> =
+        build_minimal_guest_abi_wasm(GUEST_APP_ABI_VERSION as u8, false);
+    let input_path: PathBuf = temp_dir.join("input-guest.wasm");
+    fs::write(&input_path, &valid_wasm_bytes).unwrap();
+    let out_path: PathBuf = temp_dir.join("out").join("euv-0.74.0-guest.wasm");
+    let input_str: String = input_path.to_string_lossy().into_owned();
+    let out_str: String = out_path.to_string_lossy().into_owned();
+    let run_cli: Cli = Cli::try_parse_from([
+        "euv",
+        "update",
+        "build-guest",
+        "--input-wasm",
+        input_str.as_str(),
+        "--out",
+        out_str.as_str(),
+        "--version",
+        "0.74.0",
+        "--skip-wasm-opt",
+        "--gzip",
+        "--json",
+    ])
+    .unwrap();
+    let report_json: String = execute_cli(&run_cli).unwrap();
+    let report: GuestWasmBuildReport = from_str(&report_json).unwrap();
+    assert_eq!(report.get_abi_version(), GUEST_APP_ABI_VERSION);
+    assert_eq!(report.get_version(), "0.74.0");
+    assert_eq!(report.get_byte_length(), valid_wasm_bytes.len());
+    assert_eq!(
+        *report.get_sha256(),
+        DynamicCrypto::sha256_hex(&valid_wasm_bytes)
+    );
+    assert_eq!(report.get_verified_exports().len(), 11);
+    assert!(!report.get_wasm_opt_applied());
+    let gz_path_str: &str = report
+        .try_get_gzip_path()
+        .as_deref()
+        .expect("gzip output path must be populated");
+    let gz_bytes: Vec<u8> = fs::read(gz_path_str).unwrap();
+    assert_eq!(report.get_gzip_byte_length(), Some(gz_bytes.len()));
+    assert_eq!(
+        report.try_get_gzip_sha256().as_deref(),
+        Some(DynamicCrypto::sha256_hex(&gz_bytes).as_str())
+    );
+    let roundtrip_wasm: Vec<u8> = Cli::gzip_decompress(&gz_bytes).unwrap();
+    assert_eq!(roundtrip_wasm, valid_wasm_bytes);
+    let plain_cli: Cli = Cli::try_parse_from([
+        "euv",
+        "update",
+        "build-guest",
+        "--input-wasm",
+        input_str.as_str(),
+        "--path",
+        temp_dir.to_string_lossy().as_ref(),
+        "--package",
+        "euv-example",
+        "--version",
+        "0.74.0",
+        "--skip-wasm-opt",
+    ])
+    .unwrap();
+    let plain_summary: String = execute_cli(&plain_cli).unwrap();
+    assert!(plain_summary.contains("Wrote verified guest .wasm v0.74.0"));
+    assert!(plain_summary.contains("abi=2"));
+    let bad_abi_bytes: Vec<u8> = build_minimal_guest_abi_wasm(1, false);
+    let bad_abi_err: io::Error = validate_guest_wasm_bytes(&bad_abi_bytes, "0.74.0").unwrap_err();
+    assert_eq!(bad_abi_err.kind(), ErrorKind::InvalidData);
+    let missing_exp_bytes: Vec<u8> =
+        build_minimal_guest_abi_wasm(GUEST_APP_ABI_VERSION as u8, true);
+    let missing_exp_err: io::Error =
+        validate_guest_wasm_bytes(&missing_exp_bytes, "0.74.0").unwrap_err();
+    assert_eq!(missing_exp_err.kind(), ErrorKind::InvalidData);
+    let corrupt_err: io::Error = validate_guest_wasm_bytes(b"not-wasm", "0.74.0").unwrap_err();
+    assert_eq!(corrupt_err.kind(), ErrorKind::InvalidData);
+    let _: io::Result<()> = fs::remove_dir_all(&temp_dir);
+}
+
+fn build_trapping_guest_abi_wasm(trap_on_start: bool, trap_on_abi: bool) -> Vec<u8> {
+    let mut module: Vec<u8> = vec![0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
+    let mut type_sec: Vec<u8> = Vec::new();
+    push_test_wasm_leb_u32(&mut type_sec, 6);
+    push_test_wasm_func_type(&mut type_sec, &[], &[0x7f]);
+    push_test_wasm_func_type(&mut type_sec, &[0x7f, 0x7f], &[0x7f]);
+    push_test_wasm_func_type(&mut type_sec, &[0x7f, 0x7f, 0x7f], &[]);
+    push_test_wasm_func_type(&mut type_sec, &[0x7e, 0x7e], &[0x7e]);
+    push_test_wasm_func_type(&mut type_sec, &[0x7d, 0x7d, 0x7d, 0x7f, 0x7f], &[0x7f]);
+    push_test_wasm_func_type(&mut type_sec, &[], &[]);
+    push_test_wasm_section(&mut module, 1, &type_sec);
+    let func_types: [u8; 10] = [0, 1, 2, 1, 1, 3, 4, 1, 1, 5];
+    let mut func_sec: Vec<u8> = Vec::new();
+    push_test_wasm_leb_u32(&mut func_sec, func_types.len() as u32);
+    func_sec.extend_from_slice(&func_types);
+    push_test_wasm_section(&mut module, 3, &func_sec);
+    let mem_sec: [u8; 3] = [0x01, 0x00, 0x01];
+    push_test_wasm_section(&mut module, 5, &mem_sec);
+    let mut exp_sec: Vec<u8> = Vec::new();
+    push_test_wasm_leb_u32(&mut exp_sec, 11);
+    push_test_wasm_export(&mut exp_sec, GUEST_EXPORT_MEMORY, 0x02, 0);
+    push_test_wasm_export(&mut exp_sec, GUEST_EXPORT_ABI_VERSION, 0x00, 0);
+    push_test_wasm_export(&mut exp_sec, GUEST_EXPORT_ALLOC, 0x00, 1);
+    push_test_wasm_export(&mut exp_sec, GUEST_EXPORT_DEALLOC, 0x00, 2);
+    push_test_wasm_export(&mut exp_sec, GUEST_EXPORT_INIT, 0x00, 3);
+    push_test_wasm_export(&mut exp_sec, GUEST_EXPORT_HANDLE_EVENT, 0x00, 4);
+    push_test_wasm_export(&mut exp_sec, GUEST_EXPORT_TICK, 0x00, 5);
+    push_test_wasm_export(&mut exp_sec, GUEST_EXPORT_RENDER, 0x00, 6);
+    push_test_wasm_export(&mut exp_sec, GUEST_EXPORT_SNAPSHOT_STATE, 0x00, 7);
+    push_test_wasm_export(&mut exp_sec, GUEST_EXPORT_RESTORE_STATE, 0x00, 8);
+    push_test_wasm_export(&mut exp_sec, GUEST_EXPORT_SHUTDOWN, 0x00, 9);
+    push_test_wasm_section(&mut module, 7, &exp_sec);
+    if trap_on_start {
+        let mut start_sec: Vec<u8> = Vec::new();
+        push_test_wasm_leb_u32(&mut start_sec, 9);
+        push_test_wasm_section(&mut module, 8, &start_sec);
+    }
+    let mut code_sec: Vec<u8> = Vec::new();
+    push_test_wasm_leb_u32(&mut code_sec, 10);
+    if trap_on_abi {
+        push_test_wasm_body(&mut code_sec, &[0x00]);
+    } else {
+        push_test_wasm_body(&mut code_sec, &[0x41, GUEST_APP_ABI_VERSION as u8]);
+    }
+    push_test_wasm_body(&mut code_sec, &[0x41, 0xc0, 0x00]);
+    push_test_wasm_body(&mut code_sec, &[]);
+    push_test_wasm_body(&mut code_sec, &[0x41, 0x00]);
+    push_test_wasm_body(&mut code_sec, &[0x41, 0x00]);
+    push_test_wasm_body(&mut code_sec, &[0x42, 0x00]);
+    push_test_wasm_body(&mut code_sec, &[0x41, 0x01]);
+    push_test_wasm_body(&mut code_sec, &[0x41, 0x00]);
+    push_test_wasm_body(&mut code_sec, &[0x41, 0x00]);
+    if trap_on_start {
+        push_test_wasm_body(&mut code_sec, &[0x00]);
+    } else {
+        push_test_wasm_body(&mut code_sec, &[]);
+    }
+    push_test_wasm_section(&mut module, 10, &code_sec);
+    module
+}
+
+#[test]
+fn euv_update_build_guest_error_paths_dedup_features_and_wasm_opt_probe() {
+    let temp_dir: PathBuf = make_temp_test_dir("build-guest-edges");
+    let mut cfg_args: GuestWasmBuildConfig = GuestWasmBuildConfig::default();
+    let _: &mut GuestWasmBuildConfig = cfg_args
+        .set_manifest_dir(temp_dir.clone())
+        .set_version("v0.74.0".to_string())
+        .set_extra_features(vec![
+            "   ".to_string(),
+            "guest-wasm".to_string(),
+            "alpha".to_string(),
+            "alpha".to_string(),
+            " beta ".to_string(),
+        ])
+        .set_no_default_features(false)
+        .set_release(false);
+    let resolved_args: Vec<String> = resolve_guest_wasm_cargo_args(&cfg_args);
+    assert!(
+        resolved_args
+            .iter()
+            .any(|arg: &String| arg == "guest-wasm,alpha,beta")
+    );
+    assert!(!resolved_args.iter().any(|arg: &String| arg == "--release"));
+    assert!(!resolved_args.iter().any(|arg: &String| arg == "-p"));
+    let start_trap_bytes: Vec<u8> = build_trapping_guest_abi_wasm(true, false);
+    let start_trap_err: io::Error =
+        validate_guest_wasm_bytes(&start_trap_bytes, "0.74.0").unwrap_err();
+    assert_eq!(start_trap_err.kind(), ErrorKind::InvalidData);
+    let abi_trap_bytes: Vec<u8> = build_trapping_guest_abi_wasm(false, true);
+    let abi_trap_err: io::Error = validate_guest_wasm_bytes(&abi_trap_bytes, "0.74.0").unwrap_err();
+    assert_eq!(abi_trap_err.kind(), ErrorKind::InvalidData);
+    let mut missing_cargo_cfg: GuestWasmBuildConfig = GuestWasmBuildConfig::default();
+    let _: &mut GuestWasmBuildConfig = missing_cargo_cfg
+        .set_manifest_dir(temp_dir.clone())
+        .set_version("0.74.0".to_string())
+        .set_skip_wasm_opt(true);
+    let cargo_fail_err: io::Error = build_guest_wasm_app(&missing_cargo_cfg).unwrap_err();
+    assert_eq!(cargo_fail_err.kind(), ErrorKind::Other);
+    let mut missing_input_cfg: GuestWasmBuildConfig = GuestWasmBuildConfig::default();
+    let _: &mut GuestWasmBuildConfig = missing_input_cfg
+        .set_manifest_dir(temp_dir.clone())
+        .set_input_wasm(Some(temp_dir.join("does-not-exist.wasm")))
+        .set_version("0.74.0".to_string())
+        .set_skip_wasm_opt(true);
+    let missing_input_err: io::Error = build_guest_wasm_app(&missing_input_cfg).unwrap_err();
+    assert_eq!(missing_input_err.kind(), ErrorKind::NotFound);
+    let valid_wasm_bytes: Vec<u8> =
+        build_minimal_guest_abi_wasm(GUEST_APP_ABI_VERSION as u8, false);
+    let input_path: PathBuf = temp_dir.join("valid-opt-input.wasm");
+    fs::write(&input_path, &valid_wasm_bytes).unwrap();
+    let mut default_out_cfg: GuestWasmBuildConfig = GuestWasmBuildConfig::default();
+    let _: &mut GuestWasmBuildConfig = default_out_cfg
+        .set_manifest_dir(temp_dir.clone())
+        .set_input_wasm(Some(input_path.clone()))
+        .set_version("V0.74.0".to_string())
+        .set_skip_wasm_opt(false)
+        .set_emit_gzip(false);
+    let report: GuestWasmBuildReport = build_guest_wasm_app(&default_out_cfg).unwrap();
+    assert_eq!(report.get_version(), "0.74.0");
+    assert_eq!(report.get_abi_version(), GUEST_APP_ABI_VERSION);
+    assert!(
+        report
+            .get_out_path()
+            .ends_with(GUEST_BUILD_DEFAULT_FILENAME)
+    );
+    assert!(report.try_get_gzip_path().is_none());
+    assert!(report.get_gzip_byte_length().is_none());
+    assert!(report.try_get_gzip_sha256().is_none());
+    let _: io::Result<()> = fs::remove_dir_all(&temp_dir);
+}

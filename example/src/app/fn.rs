@@ -162,6 +162,26 @@ fn host_platform_matrix_index(platform: PlatformKind) -> usize {
     }
 }
 
+/// Wires `GuestHotSwapManager` and native `ShowcaseHotSwapStateV1` snapshot/restore hooks onto `app`.
+///
+/// # Arguments
+///
+/// - `&mut App` - Showcase application host.
+/// - `&ShowcaseState` - Reactive showcase state owning the shared hot-swap manager.
+pub(crate) fn wire_showcase_guest_hot_swap(app: &mut App, state: &ShowcaseState) {
+    app.enable_guest_hot_swap(Rc::clone(state.get_guest_hot_swap()));
+    let state_snap: ShowcaseState = state.clone();
+    let state_restore: ShowcaseState = state.clone();
+    app.set_native_state_hooks(
+        Rc::new(move || -> GuestSwapEnvelope { state_snap.snapshot_hot_swap_envelope() }),
+        Rc::new(
+            move |envelope: GuestSwapEnvelope| -> Result<(), GuestAbiError> {
+                state_restore.restore_hot_swap_envelope(&envelope)
+            },
+        ),
+    );
+}
+
 /// Builds an `App` and reactive `ShowcaseState` configured with explicit initial logical viewport dimensions and DPR scale.
 ///
 /// # Arguments
@@ -236,6 +256,7 @@ pub(crate) fn create_showcase_app_with_viewport(
     app.attach_game_host(state.get_game3d_host().clone());
     app.attach_game_host(state.get_water_host().clone());
     app.attach_game_host(state.get_blender_host().clone());
+    wire_showcase_guest_hot_swap(&mut app, &state);
     let mount_state: ShowcaseState = state.clone();
     let _: NodeId = app.mount(move || mount_showcase_root(&mount_state));
     state.sync_adaptive_from_app(&mut app);
@@ -312,6 +333,7 @@ pub(crate) fn create_showcase_app_with_storage(
     app.attach_game_host(state.get_game3d_host().clone());
     app.attach_game_host(state.get_water_host().clone());
     app.attach_game_host(state.get_blender_host().clone());
+    wire_showcase_guest_hot_swap(&mut app, &state);
     let mount_state: ShowcaseState = state.clone();
     let _: NodeId = app.mount(move || mount_showcase_root(&mount_state));
     state.sync_adaptive_from_app(&mut app);
@@ -414,6 +436,7 @@ pub(crate) fn create_showcase_app_for_platform_with_viewport(
     app.attach_game_host(state.get_game3d_host().clone());
     app.attach_game_host(state.get_water_host().clone());
     app.attach_game_host(state.get_blender_host().clone());
+    wire_showcase_guest_hot_swap(&mut app, &state);
     let mount_state: ShowcaseState = state.clone();
     let _: NodeId = app.mount(move || mount_showcase_root(&mount_state));
     state.sync_adaptive_from_app(&mut app);
@@ -526,6 +549,7 @@ pub(crate) fn capture_showcase_screenshots(out_dir: &Path) -> Result<usize, Plat
     app.attach_game_host(state.get_game3d_host().clone());
     app.attach_game_host(state.get_water_host().clone());
     app.attach_game_host(state.get_blender_host().clone());
+    wire_showcase_guest_hot_swap(&mut app, &state);
     let mount_state: ShowcaseState = state.clone();
     let _: NodeId = app.mount(move || mount_showcase_root(&mount_state));
     app.get_mut_renderer()

@@ -474,6 +474,50 @@ pub struct App {
     #[get_mut(pub(crate))]
     #[set(skip)]
     pub(crate) frame_budget_stabilizer: Box<FrameBudgetStabilizer>,
+    /// Optional Full-App Dynamic WASM hot-swap orchestrator bound to this application host.
+    #[debug(skip)]
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) guest_hot_swap: Option<Rc<RefCell<GuestHotSwapManager>>>,
+    /// Optional callback capturing built-in native UI state before transitioning to a hot-loaded guest module.
+    #[debug(skip)]
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) native_state_snapshot: Option<NativeStateSnapshotHook>,
+    /// Optional callback restoring state back into the built-in native UI when rolling back from a guest module.
+    #[debug(skip)]
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) native_state_restore: Option<NativeStateRestoreHook>,
+    /// Last verified state envelope captured from native or guest runtime for instant fallback restoration.
+    #[debug(skip)]
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) last_guest_envelope: Option<GuestSwapEnvelope>,
+    /// True when a newly delivered event or swap requires invoking `GuestHotSwapManager::render_into` on the next frame.
+    #[get(type(copy))]
+    pub(crate) guest_needs_redraw: bool,
+}
+
+/// Native host capability bridge connecting `"euv_host"` WebAssembly guest imports to `App` platform services.
+#[derive(Clone, Debug)]
+pub struct AppGuestHostBridge {
+    /// Monotonic handle allocator for guest-registered RGBA8 textures.
+    pub(crate) next_image_id: u64,
+    /// Registered RGBA8 image textures keyed by `HostImageId` for zero-copy per-frame `DisplayList` decoding.
+    pub(crate) images: HashMap<u64, ImageBuffer>,
+    /// Stateful PRNG accumulator backing `random_fill`.
+    pub(crate) prng_state: u64,
+    /// Monotonic host start instant used to compute nanosecond timestamps on native targets.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) started_at: Instant,
+    /// Monotonic nanosecond counter fallback on `wasm32` hosts.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) monotonic_ns: u64,
 }
 
 /// Persistent reusable scratch vectors owned by `App` so steady-state frames allocate zero heap buffers.

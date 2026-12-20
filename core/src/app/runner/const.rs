@@ -85,3 +85,48 @@ pub(crate) const RUNNER_MAX_CONSECUTIVE_SURFACE_ERRORS: u32 = 16;
 /// Short event-wait backoff in milliseconds used by `App::run_frames` between transient `SurfaceError` retries.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const RUNNER_SURFACE_RETRY_BACKOFF_MS: u32 = 16;
+
+/// Default host locale tag provided to Guest ABI v2 modules during `euv_app_init`.
+pub(crate) const GUEST_HOST_DEFAULT_LOCALE: &str = "en-US";
+
+/// Host runtime semantic version reported to Guest ABI v2 modules during `euv_app_init`.
+pub(crate) const GUEST_HOST_RUNTIME_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Normalized platform identifier `"macos"` passed inside `GuestHostInit`.
+pub(crate) const GUEST_PLAT_MACOS: &str = "macos";
+
+/// Normalized platform identifier `"windows"` passed inside `GuestHostInit`.
+pub(crate) const GUEST_PLAT_WINDOWS: &str = "windows";
+
+/// Normalized platform identifier `"linux"` passed inside `GuestHostInit`.
+pub(crate) const GUEST_PLAT_LINUX: &str = "linux";
+
+/// Normalized platform identifier `"android"` passed inside `GuestHostInit`.
+pub(crate) const GUEST_PLAT_ANDROID: &str = "android";
+
+/// Normalized platform identifier `"ios"` passed inside `GuestHostInit`.
+pub(crate) const GUEST_PLAT_IOS: &str = "ios";
+
+/// Normalized platform identifier `"ipados"` passed inside `GuestHostInit`.
+pub(crate) const GUEST_PLAT_IPADOS: &str = "ipados";
+
+/// Normalized platform identifier `"web"` passed inside `GuestHostInit`.
+pub(crate) const GUEST_PLAT_WEB: &str = "web";
+
+/// Normalized platform identifier `"harmonyos"` passed inside `GuestHostInit`.
+pub(crate) const GUEST_PLAT_HARMONYOS: &str = "harmonyos";
+
+/// Normalized platform identifier `"wearable"` passed inside `GuestHostInit`.
+pub(crate) const GUEST_PLAT_WEARABLE: &str = "wearable";
+
+/// Normalized platform identifier `"headless"` passed inside `GuestHostInit`.
+pub(crate) const GUEST_PLAT_HEADLESS: &str = "headless";
+
+/// Normalized platform identifier `"other"` passed inside `GuestHostInit`.
+pub(crate) const GUEST_PLAT_OTHER: &str = "other";
+
+/// Default PRNG seed for `AppGuestHostBridge::random_fill`.
+pub(crate) const APP_GUEST_BRIDGE_PRNG_SEED: u64 = 0x517c_c1b7_2722_0a95u64;
+
+/// Default rollback diagnostic when a guest frame traps with no LKG snapshot available.
+pub(crate) const GUEST_FALLBACK_REASON_TRAP: &str = "guest runtime trap triggered native fallback";

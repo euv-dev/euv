@@ -21,6 +21,7 @@ path = "src/main.rs"
 
 [features]
 default = []
+guest-wasm = ["euv/guest-wasm", "euv-ui/guest-wasm"]
 devtools = ["euv/devtools", "euv-automation/devtools"]
 
 [dependencies]

@@ -149,6 +149,8 @@ use {
     tokio::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard, oneshot},
 };
 
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+use js_sys::WebAssembly;
 #[cfg(target_arch = "wasm32")]
 use {
     js_sys::{Array, ArrayBuffer, Function, Object, Promise, Reflect, Uint8Array, global},

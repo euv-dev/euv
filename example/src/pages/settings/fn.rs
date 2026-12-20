@@ -734,14 +734,18 @@ fn build_settings_update_body(
     snap: &ReleaseUpdateSnapshot,
 ) -> NodeId {
     let palette: ThemePalette = tokens.get_palette();
-    let cur_label: String = format!("v{}", snap.get_current_version().trim_start_matches('v'));
+    let effective_ver: &str = snap.effective_version().trim_start_matches('v');
+    let cur_label: String = format!("v{effective_ver}");
     let target_label: String = ReleaseTarget::current().label();
     let latest_label: String = if snap.get_latest_version().is_empty() {
         SETTINGS_UPD_NOT_CHECKED.to_string()
     } else {
         format!("v{}", snap.get_latest_version().trim_start_matches('v'))
     };
-    let wasm_label: String = if snap.get_wasm_version() == 0 {
+    let full_app_active: bool = snap.get_full_app_wasm_active();
+    let wasm_label: String = if full_app_active {
+        format!("v{effective_ver} · {SETTINGS_UPD_FULL_APP_ACTIVE}")
+    } else if snap.get_wasm_version() == 0 {
         SETTINGS_UPD_BUILTIN.to_string()
     } else {
         format!(
@@ -777,6 +781,24 @@ fn build_settings_update_body(
         base_summary.to_string()
     };
     let mut status_nodes: Vec<NodeId> = Vec::new();
+    if full_app_active {
+        let active_badge_row_style: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Flex::AlignItems(AlignItems::Center)
+            Flex::Wrap(FlexWrap::Wrap)
+            Space::Gap(Length::Number(SPACE_XS))
+        };
+        status_nodes.push(view! {
+            row {
+                style: active_badge_row_style
+                EuvBadge {
+                    label: SETTINGS_UPD_FULL_APP_ACTIVE.to_string()
+                    tone: EuvTone::Success
+                    tokens: tokens
+                }
+            }
+        });
+    }
     if !summary_text.is_empty() {
         let summary_style: Style = style! {
             Text::Size(Length::Number(13.0))
@@ -961,7 +983,21 @@ fn build_settings_update_body(
             }
         });
     }
-    if snap.get_wasm_version() > 0 {
+    if full_app_active {
+        let st_rollback: ShowcaseState = state.clone();
+        let on_rollback = move |_: &Event| {
+            st_rollback.rollback_release_app_wasm();
+        };
+        action_buttons.push(view! {
+            EuvButton {
+                label: SETTINGS_UPD_BTN_ROLLBACK_LKG.to_string()
+                tokens: tokens
+                secondary()
+                on_click: on_rollback
+            }
+        });
+    }
+    if snap.get_wasm_version() > 0 || full_app_active {
         let st_restore: ShowcaseState = state.clone();
         let on_restore = move |_: &Event| {
             st_restore.restore_release_wasm();

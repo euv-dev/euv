@@ -28,3 +28,9 @@ pub(crate) type InputEscapeOutcome = (
 
 /// Key-down scene mutation outcome `(callbacks, next_caret_goal_x)`.
 pub(crate) type KeyDownInputOutcome = (Vec<(EventHandler, Event)>, Option<Option<(NodeId, f32)>>);
+
+/// Callback capturing native application state into a `GuestSwapEnvelope` before transitioning to a Full-App WASM guest.
+pub type NativeStateSnapshotHook = Rc<dyn Fn() -> GuestSwapEnvelope>;
+
+/// Callback restoring a `GuestSwapEnvelope` back into the compiled-in native shell after guest rollback or unload.
+pub type NativeStateRestoreHook = Rc<dyn Fn(GuestSwapEnvelope) -> Result<(), GuestAbiError>>;

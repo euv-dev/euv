@@ -581,6 +581,8 @@ class EuvGitHooksTests(unittest.TestCase):
             f"{repo}-1.2.3-linux-aarch64.tar.gz",
             f"{repo}-1.2.3-web-wasm.tar.gz",
             f"{repo}-1.2.3-dynamic.wasm",
+            f"{repo}-1.2.3-guest.wasm",
+            f"{repo}-1.2.3-guest.wasm.gz",
             f"{repo}-1.2.3.tar.gz",
         ]
         uploaded_assets = [*assets, "SHA256SUMS.txt"]
@@ -1495,6 +1497,14 @@ class EuvGitHooksTests(unittest.TestCase):
         self.assertIn("x86_64-unknown-linux-gnu", e2e_text)
         self.assertIn("x86_64-pc-windows-msvc", e2e_text)
         self.assertIn("--stress-matrix", e2e_text)
+
+    def test_package_web_wasm_builds_and_uploads_full_app_guest_wasm(self) -> None:
+        rust_wf = RUST_WORKFLOW.read_text(encoding="utf-8")
+        pkg_web = rust_wf.split("\n  package-web-wasm:\n", 1)[1].split("\n  package-macos:\n", 1)[0]
+        self.assertIn("update build-guest", pkg_web)
+        self.assertIn("--package euv-example", pkg_web)
+        self.assertIn("-guest.wasm", pkg_web)
+        self.assertIn("-guest.wasm.gz", pkg_web)
 
 
 if __name__ == "__main__":

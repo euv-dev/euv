@@ -57,7 +57,7 @@ locales:
 
 ## Overview
 
-The `euv` command scaffolds projects, checks SDK availability, builds desktop applications with native installers (`.dmg` on macOS, graphical `-setup.exe` on Windows, `.deb` on Linux), packages mobile and web bundles, generates documentation, formats Rust UI macros, and runs verification. The 36 targets include build variants such as simulators, not 36 independent operating systems.
+The `euv` command scaffolds projects, checks SDK availability, builds desktop applications with native installers (`.dmg` on macOS, graphical `-setup.exe` on Windows, `.deb` on Linux), packages mobile and web bundles, builds and ABI-verifies Full-App Dynamic WASM guest updates (`euv update build-guest`), generates documentation, formats Rust UI macros, and runs verification. The 36 targets include build variants such as simulators, not 36 independent operating systems.
 
 ## Installation
 
@@ -85,6 +85,7 @@ euv build --target web --release
 euv build --target macos --release --installer --app-name "My App" --bundle-id dev.example.myapp
 euv build --target linux --release --installer --app-name "My App" --bundle-id dev.example.myapp
 euv build --target windows --release --installer --app-name "My App" --bundle-id dev.example.myapp
+euv update build-guest --package euv-example --version 0.74.0 --out dist/euv-0.74.0-guest.wasm --gzip --json
 ```
 
 Pass `--no-installer` to produce only the standalone binary, or `--rust-target <triple>` when cross-compiling desktop binaries. To run the CLI from the workspace without installing it, use `cargo run -p euv-cli -- targets --target all`.

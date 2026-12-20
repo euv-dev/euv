@@ -29,6 +29,7 @@ pub(crate) const STRESS_INPUT_THEME_SWITCH_240HZ_NAME: &str =
     "stress_input_trailing_and_theme_switch_240hz";
 pub(crate) const STRESS_CHAT_STREAM_240HZ_NAME: &str = "stress_chat_stream_markdown_240hz";
 pub(crate) const STRESS_RESOURCE_POOL_240HZ_NAME: &str = "stress_resource_pool_ui_isolation_240hz";
+pub(crate) const STRESS_GUEST_WASM_HOT_SWAP_240HZ_NAME: &str = "stress_guest_wasm_hot_swap_240hz";
 pub(crate) const BUDGET_144HZ_US: f64 = 6_944.444_444_444_444;
 pub(crate) const BUDGET_60HZ_US: f64 = 16_666.666_666_666_668;
 pub(crate) const STRESS_PERIOD_480HZ_NS: u64 = 2_083_333;
@@ -54,6 +55,9 @@ pub(crate) const STRESS_ECHART_CLIPPED_DEFAULT_ITERS: usize = 96;
 pub(crate) const STRESS_INPUT_THEME_SWITCH_DEFAULT_ITERS: usize = 96;
 pub(crate) const STRESS_CHAT_STREAM_DEFAULT_ITERS: usize = 96;
 pub(crate) const STRESS_RESOURCE_POOL_DEFAULT_ITERS: usize = 120;
+pub(crate) const STRESS_GUEST_WASM_HOT_SWAP_DEFAULT_ITERS: usize = 96;
+pub(crate) const STRESS_GUEST_WASM_VER_A: &str = "0.74.1";
+pub(crate) const STRESS_GUEST_WASM_VER_B: &str = "0.74.2";
 pub(crate) const STRESS_PORTAL_TITLE: &str = "240Hz Floating Portal Overlay Matrix";
 pub(crate) const STRESS_PORTAL_OPT_A: &str = "Shadcn";
 pub(crate) const STRESS_PORTAL_OPT_B: &str = "Cupertino";

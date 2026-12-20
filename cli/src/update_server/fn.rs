@@ -930,7 +930,7 @@ pub(crate) fn build_dynamic_wasm_widget(config: &OtaBuildConfig) -> io::Result<O
 /// # Returns
 ///
 /// - `io::Result<PathBuf>` - Resolved `.wasm` file path or `NotFound`.
-fn locate_built_wasm_artifact(
+pub(crate) fn locate_built_wasm_artifact(
     manifest_dir: &Path,
     package: Option<&str>,
     release: bool,

@@ -71,3 +71,63 @@ pub struct DynamicWasmArtifactReport {
     #[get(type(copy))]
     pub(crate) exports_render: bool,
 }
+
+/// Configuration for compiling, optimizing, and ABI-verifying a Full-App Dynamic WASM guest module.
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct GuestWasmBuildConfig {
+    /// Crate or workspace root directory.
+    pub(crate) manifest_dir: PathBuf,
+    /// Optional Cargo package name to compile.
+    pub(crate) package: Option<String>,
+    /// Optional explicit output `.wasm` destination path.
+    pub(crate) out_path: Option<PathBuf>,
+    /// Optional pre-compiled `.wasm` input path bypassing `cargo build`.
+    pub(crate) input_wasm: Option<PathBuf>,
+    /// Semantic application version string attached to verification metadata.
+    pub(crate) version: String,
+    /// Extra Cargo feature names merged alongside `guest-wasm`.
+    pub(crate) extra_features: Vec<String>,
+    /// Whether `--no-default-features` should be passed to Cargo.
+    #[get(type(copy))]
+    pub(crate) no_default_features: bool,
+    /// Whether `--release` should be passed to Cargo.
+    #[get(type(copy))]
+    pub(crate) release: bool,
+    /// Whether optional binaryen `wasm-opt -Oz` optimization should be skipped.
+    #[get(type(copy))]
+    pub(crate) skip_wasm_opt: bool,
+    /// Whether a companion `.wasm.gz` compressed artifact should be emitted.
+    #[get(type(copy))]
+    pub(crate) emit_gzip: bool,
+}
+
+/// Verification and artifact summary returned by `euv update build-guest`.
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct GuestWasmBuildReport {
+    /// Output filesystem path of the verified `.wasm` guest bundle.
+    pub(crate) out_path: String,
+    /// Optional output filesystem path of the companion `.wasm.gz` bundle.
+    pub(crate) gzip_path: Option<String>,
+    /// Normalized semantic version string.
+    pub(crate) version: String,
+    /// Verified ABI version returned by `euv_app_abi_version()` (`2`).
+    #[get(type(copy))]
+    pub(crate) abi_version: u32,
+    /// Exact byte length of the verified `.wasm` binary.
+    #[get(type(copy))]
+    pub(crate) byte_length: usize,
+    /// Optional byte length of the companion `.wasm.gz` file.
+    #[get(type(copy))]
+    pub(crate) gzip_byte_length: Option<usize>,
+    /// Lowercase SHA-256 hex digest of the verified `.wasm` binary.
+    pub(crate) sha256: String,
+    /// Optional lowercase SHA-256 hex digest of the companion `.wasm.gz` file.
+    pub(crate) gzip_sha256: Option<String>,
+    /// Whether binaryen `wasm-opt -Oz` optimized the `.wasm` artifact.
+    #[get(type(copy))]
+    pub(crate) wasm_opt_applied: bool,
+    /// All mandatory ABI v2 exports verified via `euv-core`.
+    pub(crate) verified_exports: Vec<String>,
+    /// Exact Cargo arguments resolved for the guest WASM build.
+    pub(crate) cargo_args: Vec<String>,
+}

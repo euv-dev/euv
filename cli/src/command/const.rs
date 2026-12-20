@@ -123,3 +123,26 @@ pub(crate) const ERR_DYNAMIC_WASM_INVALID_ACCENT: &str =
 /// Error returned when a generated dynamic `.wasm` binary fails ABI or sandbox self-verification.
 pub(crate) const ERR_DYNAMIC_WASM_VERIFY_FAILED: &str =
     "generated dynamic .wasm artifact failed euv_render ABI verification";
+/// Feature flag enabling Full-App Dynamic WASM ABI v2 guest exports.
+pub(crate) const GUEST_BUILD_FEATURE_NAME: &str = "guest-wasm";
+/// Cargo flag disabling crate default features when compiling guest WASM modules.
+pub(crate) const GUEST_BUILD_ARG_NO_DEFAULT_FEATURES: &str = "--no-default-features";
+/// Cargo flag specifying explicit comma-separated features.
+pub(crate) const GUEST_BUILD_ARG_FEATURES: &str = "--features";
+/// Default output directory for compiled Full-App Dynamic WASM guest bundles.
+pub(crate) const GUEST_BUILD_OUT_SUBDIR: &str = "dist/guest";
+/// Default output filename when building a guest WASM module without `--out`.
+pub(crate) const GUEST_BUILD_DEFAULT_FILENAME: &str = "app-guest.wasm";
+/// Suffix appended to companion gzip-compressed guest WASM artifacts.
+pub(crate) const GUEST_BUILD_GZ_SUFFIX: &str = ".gz";
+/// Suffix appended to temporary files produced by `wasm-opt -Oz`.
+pub(crate) const GUEST_BUILD_WASM_OPT_TMP_SUFFIX: &str = ".opt.tmp";
+/// Error message returned when Cargo fails to build a guest WASM crate.
+pub(crate) const GUEST_BUILD_ERR_CARGO_FAILED: &str =
+    "cargo build for full-app guest-wasm module failed";
+/// Error message returned when a compiled guest `.wasm` module fails ABI v2 verification.
+pub(crate) const GUEST_BUILD_ERR_VERIFY_FAILED: &str =
+    "full-app guest .wasm artifact failed ABI v2 verification";
+/// Error message returned when `euv_app_abi_version` does not match `GUEST_APP_ABI_VERSION`.
+pub(crate) const GUEST_BUILD_ERR_ABI_MISMATCH: &str =
+    "full-app guest .wasm reported an unsupported ABI version";

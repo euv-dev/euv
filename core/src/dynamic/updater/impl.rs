@@ -233,6 +233,26 @@ impl ReleaseUpdateSnapshot {
         *active_kind
     }
 
+    /// Returns the currently active effective semantic version (the hot-applied version when active, otherwise `current_version`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Snapshot reference.
+    ///
+    /// # Returns
+    ///
+    /// - `&str` - Active effective semantic version string.
+    #[must_use]
+    pub fn effective_version(&self) -> &str {
+        if (self.get_full_app_wasm_active() || self.get_phase() == ReleaseUpdatePhase::AppliedWasm)
+            && !self.get_latest_version().is_empty()
+        {
+            self.get_latest_version().as_str()
+        } else {
+            self.get_current_version().as_str()
+        }
+    }
+
     /// Returns normalized download progress in `0.0..=1.0`, or `0.0` when total size is unknown.
     ///
     /// # Returns
@@ -350,6 +370,7 @@ impl ReleaseUpdateController {
             last_notify_ms: 0,
             #[cfg(target_arch = "wasm32")]
             generation: 0,
+            guest_hot_swap: None,
         }
     }
 
@@ -369,8 +390,219 @@ impl ReleaseUpdateController {
     ///
     /// - `PathBuf` - Directory storing downloaded packages and staged `.wasm` updates.
     pub fn set_download_dir(&mut self, dir: PathBuf) {
-        let Self { download_dir, .. } = self;
-        *download_dir = dir;
+        let Self {
+            download_dir,
+            guest_hot_swap,
+            ..
+        } = self;
+        *download_dir = dir.clone();
+        if let Some(mgr_rc) = guest_hot_swap.as_ref()
+            && let Ok(mut mgr) = mgr_rc.try_borrow_mut()
+        {
+            mgr.persistence = Some(GuestPersistenceStore::new(dir));
+        }
+    }
+
+    /// Binds a shared `GuestHotSwapManager` so downloaded ABI v2 Full-App `.wasm` updates stage off-thread and swap atomically.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable updater controller reference.
+    /// - `Rc<RefCell<GuestHotSwapManager>>` - Shared Full-App WASM hot-swap manager.
+    pub fn bind_guest_hot_swap(&mut self, manager: Rc<RefCell<GuestHotSwapManager>>) {
+        let Self {
+            download_dir,
+            guest_hot_swap,
+            ..
+        } = self;
+        if let Ok(mut mgr) = manager.try_borrow_mut()
+            && mgr.persistence.is_none()
+        {
+            mgr.persistence = Some(GuestPersistenceStore::new(download_dir.clone()));
+        }
+        *guest_hot_swap = Some(manager);
+    }
+
+    /// Restores and stages a previously persisted ABI v2 Full-App `.wasm` update on cold start (honoring crash-loop quarantine and built-in semver auto-retire).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable updater controller reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<ReleaseUpdateSnapshot>` - Updated `AppliedWasm` snapshot when a verified persisted app was staged, or `None` when booting built-in native.
+    pub fn restore_persisted_app_wasm(&mut self) -> Option<ReleaseUpdateSnapshot> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _: &Self = self;
+            None
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let (download_dir, current_ver, mgr_rc): (
+                PathBuf,
+                String,
+                Rc<RefCell<GuestHotSwapManager>>,
+            ) = {
+                let Self {
+                    download_dir,
+                    current_version,
+                    guest_hot_swap,
+                    ..
+                } = self;
+                (
+                    download_dir.clone(),
+                    current_version.clone(),
+                    guest_hot_swap.clone()?,
+                )
+            };
+            let store: GuestPersistenceStore = GuestPersistenceStore::new(download_dir);
+            let verify_key: Option<Vec<u8>> = mgr_rc
+                .try_borrow()
+                .ok()
+                .and_then(|mgr: Ref<'_, GuestHotSwapManager>| mgr.signature_key.clone());
+            let decision: GuestBootDecision = store
+                .prepare_cold_start(&current_ver, verify_key.as_deref())
+                .ok()?;
+            let (version, sha256, wasm_bytes, from_lkg): (String, String, Vec<u8>, bool) =
+                match decision {
+                    GuestBootDecision::UseBuiltin => return None,
+                    GuestBootDecision::LoadActive {
+                        version,
+                        sha256,
+                        wasm_bytes,
+                    } => (version, sha256, wasm_bytes, false),
+                    GuestBootDecision::LoadLkg {
+                        version,
+                        sha256,
+                        wasm_bytes,
+                        ..
+                    } => (version, sha256, wasm_bytes, true),
+                };
+            let byte_label: String = format_byte_size(wasm_bytes.len() as u64);
+            let local_path: String = if from_lkg {
+                store.lkg_wasm_path().to_string_lossy().into_owned()
+            } else {
+                store.active_wasm_path().to_string_lossy().into_owned()
+            };
+            let staged_ok: bool = if let Ok(mut mgr) = mgr_rc.try_borrow_mut() {
+                if mgr.persistence.is_none() {
+                    mgr.persistence = Some(store);
+                }
+                mgr.stage_wasm_bytes_async(wasm_bytes, version.clone(), Some(sha256), None)
+                    .is_ok()
+            } else {
+                false
+            };
+            if !staged_ok {
+                return None;
+            }
+            let ver_u64: u64 = semver_to_u64(&version);
+            let detail: String = if from_lkg {
+                format!("Restored LKG full-app .wasm v{version} ({byte_label})")
+            } else {
+                format!("Restored persisted full-app .wasm v{version} ({byte_label})")
+            };
+            {
+                let Self { snapshot, .. } = self;
+                snapshot.set_phase(ReleaseUpdatePhase::AppliedWasm);
+                snapshot.set_latest_version(version);
+                snapshot.set_active_kind(Some(ReleaseUpdateKind::WasmDynamic));
+                snapshot.set_local_path(local_path);
+                snapshot.set_sha256_verified(true);
+                snapshot.set_wasm_version(ver_u64);
+                snapshot.set_full_app_wasm_active(true);
+                snapshot.set_detail(detail);
+                snapshot.set_error(String::new());
+            }
+            Some(self.snapshot())
+        }
+    }
+
+    /// Rolls back the active Full-App `.wasm` update to the previous warm LKG version (or restores built-in native when no LKG remains).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable updater controller reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<ReleaseUpdateSnapshot>` - Updated snapshot after rollback, or `None` when no guest was active.
+    pub fn rollback_app_wasm(&mut self) -> Option<ReleaseUpdateSnapshot> {
+        let mgr_rc: Rc<RefCell<GuestHotSwapManager>> = {
+            let Self { guest_hot_swap, .. } = self;
+            guest_hot_swap.clone()?
+        };
+        let (rolled_to_lkg, had_active): (Option<String>, bool) =
+            if let Ok(mut mgr) = mgr_rc.try_borrow_mut() {
+                let had: bool = mgr.active_runtime().is_some();
+                if mgr.rollback_to_lkg(UPDATER_ROLLBACK_REASON_USER).is_ok() {
+                    let active_ver: Option<String> = mgr
+                        .active_runtime()
+                        .map(|rt: &GuestAppRuntime| rt.get_version().to_string());
+                    (active_ver, had)
+                } else {
+                    (None, had)
+                }
+            } else {
+                (None, false)
+            };
+        if let Some(lkg_ver) = rolled_to_lkg {
+            let ver_u64: u64 = semver_to_u64(&lkg_ver);
+            {
+                let Self { snapshot, .. } = self;
+                snapshot.set_phase(ReleaseUpdatePhase::AppliedWasm);
+                snapshot.set_latest_version(lkg_ver.clone());
+                snapshot.set_wasm_version(ver_u64);
+                snapshot.set_full_app_wasm_active(true);
+                snapshot.set_detail(format!("Rolled back full-app .wasm to LKG v{lkg_ver}"));
+                snapshot.set_error(String::new());
+            }
+            notify_frame_needed();
+            return Some(self.snapshot());
+        }
+        if had_active || self.snapshot().get_full_app_wasm_active() {
+            self.clear_app_wasm();
+            return Some(self.snapshot());
+        }
+        None
+    }
+
+    /// Shuts down any active/staged Full-App `.wasm` update, removes persisted hot-app files, and restores the compiled-in native shell.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable updater controller reference.
+    pub fn clear_app_wasm(&mut self) {
+        let mgr_opt: Option<Rc<RefCell<GuestHotSwapManager>>> = {
+            let Self { guest_hot_swap, .. } = self;
+            guest_hot_swap.clone()
+        };
+        if let Some(mgr_rc) = mgr_opt
+            && let Ok(mut mgr) = mgr_rc.try_borrow_mut()
+        {
+            if let Some(mut active) = mgr.active.take() {
+                active.shutdown();
+            }
+            while let Some(mut prev) = mgr.lkg_stack.pop_front() {
+                prev.shutdown();
+            }
+            let _: Option<StagedGuestModule> = mgr.staged.take();
+            mgr.healthy_frames = 0;
+            mgr.health_confirmed = false;
+            mgr.state = GuestHotSwapState::Idle;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let Self { download_dir, .. } = self;
+            clear_persisted_hot_app_files(download_dir);
+        }
+        self.clear_wasm_update();
+        let Self { snapshot, .. } = self;
+        snapshot.set_full_app_wasm_active(false);
+        snapshot.set_detail(UPDATER_DETAIL_RESTORED_BUILTIN.to_string());
+        notify_frame_needed();
     }
 
     /// Overrides the target platform descriptor used when selecting installer assets.
@@ -1150,6 +1382,65 @@ impl ReleaseUpdateController {
             } => {
                 let ver_u64: u64 = semver_to_u64(&version);
                 let byte_label: String = format_byte_size(wasm_bytes.len() as u64);
+                let is_full_app_abi: bool =
+                    wasm_exports_symbol(&wasm_bytes, GUEST_EXPORT_ABI_VERSION);
+                let guest_mgr_opt: Option<Rc<RefCell<GuestHotSwapManager>>> = {
+                    let Self { guest_hot_swap, .. } = self;
+                    guest_hot_swap.clone()
+                };
+                if is_full_app_abi && let Some(mgr_rc) = guest_mgr_opt {
+                    let sha256: String = DynamicCrypto::sha256_hex(&wasm_bytes);
+                    let stage_res: Result<(), String> = if let Ok(mut mgr) = mgr_rc.try_borrow_mut()
+                    {
+                        mgr.stage_wasm_bytes_async(wasm_bytes, version.clone(), Some(sha256), None)
+                            .map_err(|err: GuestRuntimeError| {
+                                format!("{UPDATER_ERR_GUEST_STAGE_FAILED}: {err}")
+                            })
+                    } else {
+                        Err(UPDATER_ERR_GUEST_STAGE_FAILED.to_string())
+                    };
+                    match stage_res {
+                        Ok(()) => {
+                            let detail: String = format!(
+                                "Hot-staged full-app .wasm v{version} ({byte_label}, zero restart)"
+                            );
+                            {
+                                let Self { snapshot, .. } = self;
+                                snapshot.set_phase(ReleaseUpdatePhase::AppliedWasm);
+                                snapshot.set_latest_version(version);
+                                snapshot.set_asset_name(asset_name);
+                                snapshot.set_local_path(local_path);
+                                snapshot.set_sha256_verified(sha256_verified);
+                                snapshot.set_wasm_version(ver_u64);
+                                snapshot.set_full_app_wasm_active(true);
+                                snapshot.set_detail(detail.clone());
+                                snapshot.set_error(String::new());
+                            }
+                            self.emit_notification(
+                                UPDATER_NOTIF_TITLE_READY,
+                                &detail,
+                                Some(100),
+                                false,
+                                true,
+                            );
+                        }
+                        Err(message) => {
+                            {
+                                let Self { snapshot, .. } = self;
+                                snapshot.set_phase(ReleaseUpdatePhase::Failed);
+                                snapshot.set_error(message.clone());
+                            }
+                            self.emit_notification(
+                                UPDATER_NOTIF_TITLE_FAILED,
+                                &message,
+                                None,
+                                false,
+                                true,
+                            );
+                        }
+                    }
+                    return;
+                }
                 match apply_wasm_bytes(
                     wasm_mgr,
                     slot_id,

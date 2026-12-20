@@ -420,6 +420,7 @@ fn showcase_updater_phases_actions_topbar_click_and_fallback_route() {
         let mut ctrl: RefMut<'_, ReleaseUpdateController> =
             state.get_release_updater().borrow_mut();
         *ctrl = ReleaseUpdateController::new("../invalid/repo".to_string(), "0.73.25".to_string());
+        let _: bool = state.get_release_update_snapshot().set(ctrl.snapshot());
     }
     let st_mount: ShowcaseState = state.clone();
     let tokens: ThemeTokens = ReactiveRuntime::untracked(|| state.get_theme().get_tokens().get());
@@ -1020,4 +1021,480 @@ fn showcase_wasm_hot_update_restores_persisted_module_and_routes_slot_interact()
         "expected restored cold-start slot to respond to wasm_interact, got: {cold_status}"
     );
     drop(fs::remove_dir_all(&temp_dir));
+}
+
+#[test]
+fn showcase_hot_swap_state_v1_roundtrip_validation_and_state_restore() {
+    ReactiveRuntime::reset();
+    let state_a: ShowcaseState = ShowcaseState::new_with_hub(DynamicUpdateHub::default(), false);
+    let _: bool = state_a.get_route().set(ROUTE_FORMS.to_string());
+    let _: bool = state_a.get_locale().set("ja-JP".to_string());
+    let _: bool = state_a.get_theme().get_scheme().set(DesignScheme::Material);
+    state_a.set_theme_mode_preference(ThemeModePreference::Dark, true);
+    let _: bool = state_a.get_counter().set(42);
+    let _: bool = state_a.get_sibling_counter().set(17);
+    let _: bool = state_a.get_username().set("hot-swap-user".to_string());
+    let _: bool = state_a.get_bio().set("Seamless ABI v2 swap".to_string());
+    let _: bool = state_a.get_stepper_value().set(99);
+    let _: bool = state_a.get_list_scroll_y().set(1234.5);
+    let _: bool = state_a.get_auto_hide_chrome().set(false);
+    let _: bool = state_a.get_show_fps_hud().set(false);
+    let _: bool = state_a.get_swipe_routing().set(false);
+    let _: bool = state_a.get_reduced_motion().set(true);
+    let _: bool = state_a.get_adaptive_auto_switch().set(true);
+    let captured: ShowcaseHotSwapStateV1 = state_a.capture_hot_swap_state();
+    let encoded: Vec<u8> = captured.encode_bytes();
+    let decoded: ShowcaseHotSwapStateV1 = ShowcaseHotSwapStateV1::decode_bytes(&encoded).unwrap();
+    assert_eq!(decoded, captured);
+    assert_eq!(decoded.get_route(), ROUTE_FORMS);
+    assert_eq!(decoded.get_locale(), "ja-JP");
+    assert_eq!(decoded.get_reactive_counter(), 42);
+    assert_eq!(decoded.get_sibling_counter(), 17);
+    assert_eq!(decoded.get_forms_username(), "hot-swap-user");
+    assert_eq!(decoded.get_forms_bio(), "Seamless ABI v2 swap");
+    assert_eq!(decoded.get_forms_stepper(), 99);
+    assert!((decoded.get_list_scroll_y() - 1234.5).abs() < 0.01);
+    assert!(!decoded.get_auto_hide_chrome());
+    assert!(decoded.get_reduced_motion());
+    assert!(decoded.get_adaptive_auto_switch());
+    let envelope: GuestSwapEnvelope = state_a.snapshot_hot_swap_envelope();
+    assert_eq!(envelope.get_schema_version(), SHOWCASE_HOT_SWAP_SCHEMA_V1);
+    let state_b: ShowcaseState = ShowcaseState::new_with_hub(DynamicUpdateHub::default(), false);
+    state_b.restore_hot_swap_envelope(&envelope).unwrap();
+    assert_eq!(state_b.get_route().get_untracked(), ROUTE_FORMS);
+    assert_eq!(state_b.get_locale().get_untracked(), "ja-JP");
+    assert_eq!(
+        state_b.get_theme().get_scheme().get_untracked(),
+        DesignScheme::Material
+    );
+    assert_eq!(
+        state_b.get_theme().get_mode_preference().get_untracked(),
+        ThemeModePreference::Dark
+    );
+    assert_eq!(state_b.get_counter().get_untracked(), 42);
+    assert_eq!(state_b.get_sibling_counter().get_untracked(), 17);
+    assert_eq!(state_b.get_username().get_untracked(), "hot-swap-user");
+    assert_eq!(state_b.get_bio().get_untracked(), "Seamless ABI v2 swap");
+    assert_eq!(state_b.get_stepper_value().get_untracked(), 99);
+    assert!((state_b.get_list_scroll_y().get_untracked() - 1234.5).abs() < 0.01);
+    assert!(!state_b.get_auto_hide_chrome().get_untracked());
+    assert!(state_b.get_reduced_motion().get_untracked());
+    assert!(state_b.get_adaptive_auto_switch().get_untracked());
+    assert_eq!(
+        ShowcaseHotSwapStateV1::decode_bytes(b"BAD!"),
+        Err(GuestAbiError::InvalidMagic)
+    );
+    let mut bad_ver: Vec<u8> = encoded.clone();
+    bad_ver[4..8].copy_from_slice(&99_u32.to_le_bytes());
+    assert_eq!(
+        ShowcaseHotSwapStateV1::decode_bytes(&bad_ver),
+        Err(GuestAbiError::UnsupportedVersion(99))
+    );
+    let mut trailing: Vec<u8> = encoded.clone();
+    trailing.push(0xAA);
+    assert_eq!(
+        ShowcaseHotSwapStateV1::decode_bytes(&trailing),
+        Err(GuestAbiError::TrailingBytes(1))
+    );
+    assert_eq!(
+        ShowcaseHotSwapStateV1::decode_bytes(&encoded[..10]),
+        Err(GuestAbiError::UnexpectedEof)
+    );
+    let mut bad_scroll: Vec<u8> = encoded.clone();
+    let scroll_off: usize = bad_scroll.len() - 5;
+    bad_scroll[scroll_off..scroll_off + 4].copy_from_slice(&f32::NAN.to_le_bytes());
+    assert!(matches!(
+        ShowcaseHotSwapStateV1::decode_bytes(&bad_scroll),
+        Err(GuestAbiError::NonFiniteFloat(_))
+    ));
+    let mut bad_env: GuestSwapEnvelope = envelope;
+    let _: &mut GuestSwapEnvelope = bad_env.set_schema_version(9);
+    assert_eq!(
+        ShowcaseHotSwapStateV1::from_swap_envelope(&bad_env),
+        Err(GuestAbiError::UnsupportedVersion(9))
+    );
+    assert!(ShowcaseHotSwapStateV1::u8_to_mode_pref(7).is_err());
+    let mut nan_snap: ShowcaseHotSwapStateV1 = ShowcaseHotSwapStateV1::default();
+    let _: &mut ShowcaseHotSwapStateV1 = nan_snap.set_list_scroll_y(f32::INFINITY);
+    let cleaned: ShowcaseHotSwapStateV1 =
+        ShowcaseHotSwapStateV1::decode_bytes(&nan_snap.encode_bytes()).unwrap();
+    assert!(cleaned.get_list_scroll_y().is_finite());
+}
+
+#[test]
+fn example_guest_app_full_lifecycle_events_render_and_state_handoff() {
+    let mut init: GuestHostInit = GuestHostInit::default();
+    let _: &mut GuestHostInit = init
+        .set_viewport_width(1280.0)
+        .set_viewport_height(720.0)
+        .set_scale_factor(2.0)
+        .set_dark_mode(false)
+        .set_locale("en-US".to_string())
+        .set_app_version("0.74.0".to_string());
+    let mut guest_v1: ExampleGuestApp = ExampleGuestApp::init(init.clone());
+    let tick_dirty: GuestTickOutcome = guest_v1.tick(0.016, 1000.0);
+    assert!(tick_dirty.needs_render());
+    let mut dl: DisplayList = DisplayList::default();
+    assert!(guest_v1.render(1280.0, 720.0, 2.0, &mut dl));
+    assert!(!dl.is_empty());
+    assert!(!guest_v1.render(1280.0, 720.0, 2.0, &mut dl));
+    let tick_idle: GuestTickOutcome = guest_v1.tick(0.016, 1016.0);
+    assert!(!tick_idle.needs_render());
+    guest_v1.handle_event(GuestHostEvent::Window(WindowEvent::PointerDown(
+        WindowId::default(),
+        PointerEvent::mouse(48.0, 110.0),
+    )));
+    assert_eq!(guest_v1.get_state().get_route(), "/reactive");
+    guest_v1.handle_event(GuestHostEvent::Custom {
+        channel: "increment_counter".to_string(),
+        payload: Vec::new(),
+    });
+    guest_v1.handle_event(GuestHostEvent::Custom {
+        channel: "toggle_theme".to_string(),
+        payload: Vec::new(),
+    });
+    guest_v1.handle_event(GuestHostEvent::Custom {
+        channel: "locale".to_string(),
+        payload: b"zh-CN".to_vec(),
+    });
+    guest_v1.handle_event(GuestHostEvent::Custom {
+        channel: "navigate".to_string(),
+        payload: b"/settings".to_vec(),
+    });
+    guest_v1.handle_event(GuestHostEvent::Window(WindowEvent::Scroll(
+        WindowId::default(),
+        Point::new(0.0, 120.0),
+    )));
+    guest_v1.handle_event(GuestHostEvent::System(SystemEvent::ThemeChanged(
+        ThemeMode::Dark,
+    )));
+    guest_v1.handle_event(GuestHostEvent::System(SystemEvent::LocaleChanged(
+        "fr-FR".to_string(),
+    )));
+    guest_v1.handle_event(GuestHostEvent::Window(WindowEvent::Resized(
+        WindowId::default(),
+        420,
+        840,
+        1.5,
+    )));
+    guest_v1.handle_event(GuestHostEvent::System(SystemEvent::Resize {
+        width: 900.0,
+        height: 600.0,
+        scale_factor: 1.0,
+    }));
+    guest_v1.handle_event(GuestHostEvent::Window(WindowEvent::RedrawRequested(
+        WindowId::default(),
+    )));
+    assert!(guest_v1.render(420.0, 840.0, 1.5, &mut dl));
+    assert!(guest_v1.get_frame_count() >= 2);
+    assert!(guest_v1.get_event_count() >= 10);
+    let snap: GuestSwapEnvelope = guest_v1.snapshot_state();
+    assert_eq!(snap.get_app_version(), "0.74.0");
+    let mut init_v2: GuestHostInit = init;
+    let _: &mut GuestHostInit = init_v2.set_app_version("0.75.0".to_string());
+    let mut guest_v2: ExampleGuestApp = ExampleGuestApp::init(init_v2);
+    guest_v2.restore_state(snap).unwrap();
+    assert_eq!(guest_v2.get_state().get_route(), "/settings");
+    assert_eq!(guest_v2.get_state().get_locale(), "fr-FR");
+    assert_eq!(guest_v2.get_state().get_reactive_counter(), 2);
+    assert!(guest_v2.render(1280.0, 720.0, 2.0, &mut dl));
+    let has_v2_header: bool = dl.get_commands().iter().any(|cmd: &DrawCommand| {
+        if let DrawCommand::TextRun { text, .. } = cmd {
+            text.contains("v0.75.0")
+        } else {
+            false
+        }
+    });
+    assert!(has_v2_header);
+}
+
+#[test]
+fn showcase_settings_full_app_hot_update_ui_and_app_wiring() {
+    ReactiveRuntime::reset();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app_with_viewport(true, RenderMode::Software, 1280, 4800, 1.0).unwrap();
+    assert!(app.guest_hot_swap_manager().is_some());
+    let _: bool = state.get_route().set(ROUTE_SETTINGS.to_string());
+    let mut hot_snap: ReleaseUpdateSnapshot = state.get_release_update_snapshot().get_untracked();
+    let _: &mut ReleaseUpdateSnapshot = hot_snap
+        .set_phase(ReleaseUpdatePhase::AppliedWasm)
+        .set_current_version("0.74.0".to_string())
+        .set_latest_version("0.75.0".to_string())
+        .set_wasm_version(ReleaseInfo::version_code("0.75.0"))
+        .set_full_app_wasm_active(true)
+        .set_sha256_verified(true);
+    let _: bool = state.get_release_update_snapshot().set(hot_snap);
+    let _: FrameStats = app.step_frame().unwrap();
+    let texts: Vec<String> = app.get_scene().with_read(example_collect_texts, Vec::new());
+    assert!(texts.iter().any(|t: &String| t == "v0.75.0"));
+    assert!(texts.iter().any(|t: &String| t == "v0.75.0 Hot"));
+    assert!(
+        texts
+            .iter()
+            .any(|t: &String| t == SETTINGS_UPD_FULL_APP_ACTIVE)
+    );
+    assert!(
+        texts
+            .iter()
+            .any(|t: &String| t == SETTINGS_UPD_BTN_ROLLBACK_LKG)
+    );
+    assert!(texts.iter().any(|t: &String| t == SETTINGS_UPD_BTN_RESTORE));
+    let wid: WindowId = app.get_window_state().get_id();
+    example_click_a11y_button(&mut app, wid, SETTINGS_UPD_BTN_ROLLBACK_LKG);
+    let mut hot_again: ReleaseUpdateSnapshot = state.get_release_update_snapshot().get_untracked();
+    let _: &mut ReleaseUpdateSnapshot = hot_again
+        .set_phase(ReleaseUpdatePhase::AppliedWasm)
+        .set_current_version("0.74.0".to_string())
+        .set_latest_version("0.75.0".to_string())
+        .set_wasm_version(ReleaseInfo::version_code("0.75.0"))
+        .set_full_app_wasm_active(true);
+    let _: bool = state.get_release_update_snapshot().set(hot_again);
+    let _: FrameStats = app.step_frame().unwrap();
+    example_click_a11y_button(&mut app, wid, SETTINGS_UPD_BTN_RESTORE);
+    let after_restore: ReleaseUpdateSnapshot = state.get_release_update_snapshot().get_untracked();
+    assert!(!after_restore.get_full_app_wasm_active());
+    assert_eq!(after_restore.get_wasm_version(), 0);
+}
+
+#[test]
+fn showcase_hot_swap_state_codec_modes_errors_and_lazy_signal_branches() {
+    ReactiveRuntime::reset();
+    assert_eq!(
+        ShowcaseHotSwapStateV1::mode_pref_to_u8(ThemeModePreference::Light),
+        0
+    );
+    assert_eq!(
+        ShowcaseHotSwapStateV1::mode_pref_to_u8(ThemeModePreference::Dark),
+        1
+    );
+    assert_eq!(
+        ShowcaseHotSwapStateV1::mode_pref_to_u8(ThemeModePreference::System),
+        2
+    );
+    assert_eq!(
+        ShowcaseHotSwapStateV1::u8_to_mode_pref(0),
+        Ok(ThemeModePreference::Light)
+    );
+    assert_eq!(
+        ShowcaseHotSwapStateV1::u8_to_mode_pref(1),
+        Ok(ThemeModePreference::Dark)
+    );
+    assert_eq!(
+        ShowcaseHotSwapStateV1::u8_to_mode_pref(2),
+        Ok(ThemeModePreference::System)
+    );
+    assert!(matches!(
+        ShowcaseHotSwapStateV1::u8_to_mode_pref(99),
+        Err(GuestAbiError::InvalidTag { tag: 99, .. })
+    ));
+    for scheme in DesignScheme::all().into_iter() {
+        let idx: usize = ShowcaseHotSwapStateV1::scheme_index(scheme);
+        assert_eq!(ShowcaseHotSwapStateV1::scheme_from_index(idx), scheme);
+    }
+    assert_eq!(
+        ShowcaseHotSwapStateV1::scheme_from_index(999),
+        DesignScheme::default()
+    );
+    let mut light_snap: ShowcaseHotSwapStateV1 = ShowcaseHotSwapStateV1::default();
+    let _: &mut ShowcaseHotSwapStateV1 = light_snap.set_theme_mode_pref(0);
+    assert_eq!(light_snap.resolve_tokens(true).get_mode(), ThemeMode::Light);
+    let mut dark_snap: ShowcaseHotSwapStateV1 = ShowcaseHotSwapStateV1::default();
+    let _: &mut ShowcaseHotSwapStateV1 = dark_snap.set_theme_mode_pref(1);
+    assert_eq!(dark_snap.resolve_tokens(false).get_mode(), ThemeMode::Dark);
+    let mut sys_snap: ShowcaseHotSwapStateV1 = ShowcaseHotSwapStateV1::default();
+    let _: &mut ShowcaseHotSwapStateV1 = sys_snap.set_theme_mode_pref(2);
+    assert_eq!(sys_snap.resolve_tokens(false).get_mode(), ThemeMode::Light);
+    assert_eq!(sys_snap.resolve_tokens(true).get_mode(), ThemeMode::Dark);
+    let encoded: Vec<u8> = sys_snap.encode_bytes();
+    for cut in 0..encoded.len() {
+        let err: GuestAbiError = ShowcaseHotSwapStateV1::decode_bytes(&encoded[..cut]).unwrap_err();
+        assert_eq!(err, GuestAbiError::UnexpectedEof);
+    }
+    let mut oversized: Vec<u8> = encoded.clone();
+    oversized[8..12].copy_from_slice(&65_537_u32.to_le_bytes());
+    assert!(matches!(
+        ShowcaseHotSwapStateV1::decode_bytes(&oversized),
+        Err(GuestAbiError::LimitExceeded { .. })
+    ));
+    let mut bad_utf8: Vec<u8> = Vec::new();
+    bad_utf8.extend_from_slice(&SHOWCASE_HOT_SWAP_MAGIC);
+    bad_utf8.extend_from_slice(&SHOWCASE_HOT_SWAP_SCHEMA_V1.to_le_bytes());
+    bad_utf8.extend_from_slice(&2_u32.to_le_bytes());
+    bad_utf8.extend_from_slice(&[0xFF, 0xFE]);
+    assert_eq!(
+        ShowcaseHotSwapStateV1::decode_bytes(&bad_utf8),
+        Err(GuestAbiError::InvalidUtf8)
+    );
+    let mut bad_mode_snap: ShowcaseHotSwapStateV1 = ShowcaseHotSwapStateV1::default();
+    let _: &mut ShowcaseHotSwapStateV1 = bad_mode_snap.set_theme_mode_pref(7);
+    assert!(matches!(
+        ShowcaseHotSwapStateV1::decode_bytes(&bad_mode_snap.encode_bytes()),
+        Err(GuestAbiError::InvalidTag { tag: 7, .. })
+    ));
+    let cold_state: ShowcaseState = ShowcaseState::new_with_hub(DynamicUpdateHub::default(), false);
+    let cold_cap: ShowcaseHotSwapStateV1 = cold_state.capture_hot_swap_state();
+    assert_eq!(cold_cap.get_route(), "/");
+    let mut empty_ver_rel: ReleaseUpdateSnapshot =
+        cold_state.get_release_update_snapshot().get_untracked();
+    let _: &mut ReleaseUpdateSnapshot = empty_ver_rel
+        .set_current_version(String::new())
+        .set_latest_version(String::new());
+    let _: bool = cold_state.get_release_update_snapshot().set(empty_ver_rel);
+    let env_fallback: GuestSwapEnvelope = cold_state.snapshot_hot_swap_envelope();
+    assert!(!env_fallback.get_app_version().is_empty());
+    let mut ver_rel: ReleaseUpdateSnapshot =
+        cold_state.get_release_update_snapshot().get_untracked();
+    let _: &mut ReleaseUpdateSnapshot = ver_rel.set_current_version("0.75.0".to_string());
+    let _: bool = cold_state.get_release_update_snapshot().set(ver_rel);
+    let env_explicit: GuestSwapEnvelope = cold_state.snapshot_hot_swap_envelope();
+    assert_eq!(env_explicit.get_app_version(), "0.75.0");
+    assert!(cold_state.restore_hot_swap_envelope(&env_explicit).is_ok());
+    let mut corrupt_env: GuestSwapEnvelope = env_explicit.clone();
+    let _: &mut GuestSwapEnvelope = corrupt_env.set_state_bytes(b"NOPE".to_vec());
+    assert!(cold_state.restore_hot_swap_envelope(&corrupt_env).is_err());
+    let mut noop_snap: ShowcaseHotSwapStateV1 = ShowcaseHotSwapStateV1::default();
+    let _: &mut ShowcaseHotSwapStateV1 = noop_snap
+        .set_route(String::new())
+        .set_locale(String::new())
+        .set_theme_mode_pref(99);
+    cold_state.apply_hot_swap_state(&noop_snap);
+    assert!(cold_state.get_reactive_signals().get().is_none());
+    assert!(cold_state.get_dynamic_signals().get().is_none());
+    assert!(cold_state.get_forms_signals().get().is_none());
+    assert!(cold_state.get_data_signals().get().is_none());
+    let state_bio: ShowcaseState = ShowcaseState::new_with_hub(DynamicUpdateHub::default(), false);
+    let mut bio_snap: ShowcaseHotSwapStateV1 = ShowcaseHotSwapStateV1::default();
+    let _: &mut ShowcaseHotSwapStateV1 = bio_snap.set_forms_bio("Only bio changed".to_string());
+    state_bio.apply_hot_swap_state(&bio_snap);
+    assert_eq!(state_bio.get_bio().get_untracked(), "Only bio changed");
+    let state_step: ShowcaseState = ShowcaseState::new_with_hub(DynamicUpdateHub::default(), false);
+    let mut step_snap: ShowcaseHotSwapStateV1 = ShowcaseHotSwapStateV1::default();
+    let _: &mut ShowcaseHotSwapStateV1 = step_snap.set_forms_stepper(42);
+    state_step.apply_hot_swap_state(&step_snap);
+    assert_eq!(state_step.get_stepper_value().get_untracked(), 42);
+    let state_mat: ShowcaseState = ShowcaseState::new_with_hub(DynamicUpdateHub::default(), false);
+    let _: i32 = state_mat.get_counter().get_untracked();
+    let _: i32 = state_mat.get_sibling_counter().get_untracked();
+    let _: String = state_mat.get_username().get_untracked();
+    let _: f32 = state_mat.get_list_scroll_y().get_untracked();
+    state_mat.apply_hot_swap_state(&ShowcaseHotSwapStateV1::default());
+    state_mat.rollback_release_app_wasm();
+    state_mat.restore_release_wasm();
+}
+
+#[test]
+fn example_guest_app_edge_inputs_nav_misses_and_clean_resize_branches() {
+    let mut fallback_init: GuestHostInit = GuestHostInit::default();
+    let _: &mut GuestHostInit = fallback_init
+        .set_viewport_width(10.0)
+        .set_viewport_height(10.0)
+        .set_scale_factor(f32::NAN)
+        .set_dark_mode(true)
+        .set_locale(String::new())
+        .set_app_version(String::new());
+    let mut guest: ExampleGuestApp = ExampleGuestApp::init(fallback_init);
+    assert!((guest.get_viewport_width() - 320.0).abs() < 0.01);
+    assert!((guest.get_viewport_height() - 240.0).abs() < 0.01);
+    assert!((guest.get_scale_factor() - 1.0).abs() < 0.01);
+    assert!(!guest.get_app_version().is_empty());
+    let _: GuestTickOutcome = guest.tick(-1.0, f64::NAN);
+    let _: GuestTickOutcome = guest.tick(f32::NAN, 50.0);
+    let mut dl: DisplayList = DisplayList::default();
+    assert!(guest.render(0.0, -5.0, f32::NAN, &mut dl));
+    assert!(!guest.render(320.0, 240.0, 1.0, &mut dl));
+    assert!(guest.render(1280.0, 240.0, 1.0, &mut dl));
+    assert!(guest.render(1280.0, 720.0, 1.0, &mut dl));
+    assert!(guest.render(1280.0, 720.0, 2.0, &mut dl));
+    assert!(!guest.render(1280.0, 720.0, 2.0, &mut dl));
+    guest.handle_event(GuestHostEvent::Window(WindowEvent::PointerDown(
+        WindowId::default(),
+        PointerEvent::mouse(400.0, 120.0),
+    )));
+    guest.handle_event(GuestHostEvent::Window(WindowEvent::PointerDown(
+        WindowId::default(),
+        PointerEvent::mouse(48.0, 10.0),
+    )));
+    guest.handle_event(GuestHostEvent::Window(WindowEvent::PointerDown(
+        WindowId::default(),
+        PointerEvent::mouse(48.0, 9999.0),
+    )));
+    assert_eq!(guest.get_state().get_route(), "/");
+    guest.handle_event(GuestHostEvent::Window(WindowEvent::Resized(
+        WindowId::default(),
+        400,
+        700,
+        0.0,
+    )));
+    assert!((guest.get_scale_factor() - 1.0).abs() < 0.01);
+    guest.handle_event(GuestHostEvent::Window(WindowEvent::PointerDown(
+        WindowId::default(),
+        PointerEvent::mouse(48.0, 110.0),
+    )));
+    assert_eq!(guest.get_state().get_route(), "/");
+    guest.handle_event(GuestHostEvent::Window(WindowEvent::Focused(
+        WindowId::default(),
+        true,
+    )));
+    guest.handle_event(GuestHostEvent::System(SystemEvent::ThemeChanged(
+        ThemeMode::Light,
+    )));
+    assert!(!guest.get_host_dark_mode());
+    guest.handle_event(GuestHostEvent::System(SystemEvent::LocaleChanged(
+        String::new(),
+    )));
+    guest.handle_event(GuestHostEvent::System(SystemEvent::Resize {
+        width: 1280.0,
+        height: 720.0,
+        scale_factor: f32::NAN,
+    }));
+    assert!((guest.get_scale_factor() - 1.0).abs() < 0.01);
+    guest.handle_event(GuestHostEvent::System(SystemEvent::Appear));
+    guest.handle_event(GuestHostEvent::Custom {
+        channel: "navigate".to_string(),
+        payload: Vec::new(),
+    });
+    guest.handle_event(GuestHostEvent::Custom {
+        channel: "navigate".to_string(),
+        payload: vec![0xFF],
+    });
+    guest.handle_event(GuestHostEvent::Custom {
+        channel: "navigate".to_string(),
+        payload: b"/custom-unlisted".to_vec(),
+    });
+    assert_eq!(guest.get_state().get_route(), "/custom-unlisted");
+    guest.handle_event(GuestHostEvent::Custom {
+        channel: "locale".to_string(),
+        payload: Vec::new(),
+    });
+    guest.handle_event(GuestHostEvent::Custom {
+        channel: "locale".to_string(),
+        payload: vec![0xFF],
+    });
+    guest.handle_event(GuestHostEvent::Custom {
+        channel: "toggle_theme".to_string(),
+        payload: Vec::new(),
+    });
+    let first_pref: u8 = guest.get_state().get_theme_mode_pref();
+    guest.handle_event(GuestHostEvent::Custom {
+        channel: "toggle_theme".to_string(),
+        payload: Vec::new(),
+    });
+    assert_ne!(guest.get_state().get_theme_mode_pref(), first_pref);
+    guest.handle_event(GuestHostEvent::Custom {
+        channel: "unknown_channel".to_string(),
+        payload: Vec::new(),
+    });
+    guest.handle_event(GuestHostEvent::HttpError {
+        request_id: 1,
+        message: "noop".to_string(),
+    });
+    assert!(guest.render(1280.0, 720.0, 1.0, &mut dl));
+    let has_custom_route: bool = dl.get_commands().iter().any(|cmd: &DrawCommand| {
+        if let DrawCommand::TextRun { text, .. } = cmd {
+            text.contains("/custom-unlisted")
+        } else {
+            false
+        }
+    });
+    assert!(has_custom_route);
 }
