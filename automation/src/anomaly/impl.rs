@@ -1822,6 +1822,11 @@ impl UiAnomalyAuditor {
         font_provider: &NativeSystemFont,
         advance_cache: &mut HashMap<(char, u16, bool, bool, bool), f32>,
     ) -> f32 {
+        if let Some(shaped_w) =
+            SystemFontInfo::measure_complex_shaped_line_width(line_text, style, scale, use_native)
+        {
+            return shaped_w;
+        }
         let phys_fs: f32 = style.get_font_size() * scale;
         let size_tenths: u16 = (phys_fs.clamp(6.0, 256.0) * 10.0 + 0.5) as u16;
         let bold: bool = style.get_weight().is_bold();

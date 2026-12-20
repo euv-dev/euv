@@ -782,6 +782,48 @@ impl SystemFontInfo {
     pub fn measure_effective_glyph_advance_phys(ch: char, style: TextStyle, scale: f32) -> f32 {
         measure_effective_glyph_advance_phys(ch, style, scale)
     }
+
+    /// Measures a single BiDi or complex-script line using the same UAX #9 run decomposition and whole-run native shaping as the core text measurer and renderers.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Wrapped single-line text slice.
+    /// - `TextStyle` - Active typography style.
+    /// - `f32` - Physical DPI scale factor.
+    /// - `bool` - Whether native OS font shaping metrics are active (`false` uses deterministic metrics).
+    ///
+    /// # Returns
+    ///
+    /// - `Option<f32>` - Logical shaped line width when `line_text` contains BiDi or complex scripts, or `None` for simple LTR/CJK text.
+    #[must_use]
+    pub fn measure_complex_shaped_line_width(
+        line_text: &str,
+        style: TextStyle,
+        scale: f32,
+        use_native: bool,
+    ) -> Option<f32> {
+        if !text_has_bidi_or_complex(line_text) {
+            return None;
+        }
+        let width: f32 = Self::with_native_text_metrics(use_native, scale, || {
+            let (_, _, runs): (bool, Vec<u8>, Vec<BidiVisualRun>) =
+                compute_bidi_levels(line_text, None);
+            let mut total_w: f32 = 0.0;
+            for run in runs.iter() {
+                let run_slice: &str = &line_text[run.get_byte_start()..run.get_byte_end()];
+                with_shaped_native_line(
+                    run_slice,
+                    style,
+                    run.get_is_rtl(),
+                    |shaped: &ShapedGlyphRun| {
+                        total_w += shaped.get_total_width();
+                    },
+                );
+            }
+            total_w
+        });
+        Some(width)
+    }
 }
 
 /// Extended static associated API wrappers on `SystemFontInfo`.
