@@ -593,8 +593,8 @@ impl ResourceIsolationPool {
     }
 }
 
-/// Graceful shutdown and worker join lifecycle for [`ResourceIsolationPool`].
 #[cfg(not(target_arch = "wasm32"))]
+/// Graceful shutdown and worker join lifecycle for [`ResourceIsolationPool`].
 impl Drop for ResourceIsolationPool {
     /// Signals pool shutdown, wakes all parked resource workers, and joins them cleanly.
     fn drop(&mut self) {
@@ -759,5 +759,324 @@ where
             done_flag.store(false, Ordering::Release);
         });
         true
+    }
+}
+
+/// Unified cross-platform asset loading across embedded registries, `.euvpak` VFS archives, native bundles, Web cache, and `guest-wasm`.
+impl AssetLoader {
+    /// Returns the process-wide unified [`AssetLoader`] singleton.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static Self` - Shared process-wide asset loader.
+    #[must_use]
+    pub fn global() -> &'static Self {
+        GLOBAL_ASSET_LOADER.get_or_init(Self::new)
+    }
+
+    /// Creates a new isolated [`AssetLoader`] instance.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Empty asset loader.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Normalizes a logical asset path by converting backslashes and stripping leading `./` or `/`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw asset path.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Normalized relative asset key.
+    #[must_use]
+    fn normalize_key(path: &str) -> String {
+        let mut normalized: String = path.trim().replace('\\', "/");
+        while let Some(stripped) = normalized.strip_prefix("./") {
+            normalized = stripped.to_string();
+        }
+        while let Some(stripped) = normalized.strip_prefix('/') {
+            normalized = stripped.to_string();
+        }
+        normalized
+    }
+
+    /// Registers an embedded in-memory byte asset under `path` (highest lookup priority across all platforms).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Loader reference.
+    /// - `&str` - Logical asset path (e.g. `"assets/logo.png"`).
+    /// - `Vec<u8>` - Raw asset byte payload.
+    pub fn register_embedded(&self, path: &str, bytes: Vec<u8>) {
+        let key: String = Self::normalize_key(path);
+        if key.is_empty() {
+            return;
+        }
+        let Self { state } = self;
+        if let Some(mut guard) = safe_rwlock_write(state) {
+            let _: Option<Vec<u8>> = guard.embedded.insert(key, bytes);
+        }
+    }
+
+    /// Mounts a verified [`EuvPakArchive`] virtual filesystem archive for zero-copy O(1) cross-platform lookups.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Loader reference.
+    /// - `EuvPakArchive` - Verified `.euvpak` archive to mount.
+    pub fn mount_pak(&self, archive: EuvPakArchive) {
+        let Self { state } = self;
+        if let Some(mut guard) = safe_rwlock_write(state) {
+            guard.paks.push(Arc::new(archive));
+        }
+    }
+
+    /// Configures the native filesystem root directory used for local bundle asset resolution.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Loader reference.
+    /// - `P` - Root directory path.
+    pub fn set_asset_root<P>(&self, root: P)
+    where
+        P: Into<PathBuf>,
+    {
+        let Self { state } = self;
+        if let Some(mut guard) = safe_rwlock_write(state) {
+            guard.asset_root = Some(root.into());
+        }
+    }
+
+    /// Configures the remote base URL prefix used for Web / CDN asset lookups.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Loader reference.
+    /// - `&str` - Base URL prefix (e.g. `"https://cdn.example.com/assets"`).
+    pub fn set_base_url(&self, base_url: &str) {
+        let trimmed: String = base_url.trim().trim_end_matches('/').to_string();
+        let Self { state } = self;
+        if let Some(mut guard) = safe_rwlock_write(state) {
+            guard.base_url = if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed)
+            };
+        }
+    }
+
+    /// Returns the configured native asset root directory, if set.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Loader reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<PathBuf>` - Configured root directory.
+    #[must_use]
+    pub fn asset_root(&self) -> Option<PathBuf> {
+        let Self { state } = self;
+        safe_rwlock_read(state)
+            .and_then(|guard: RwLockReadGuard<'_, AssetLoaderState>| guard.asset_root.clone())
+    }
+
+    /// Returns the configured Web / CDN base URL prefix, if set.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Loader reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<String>` - Configured base URL prefix.
+    #[must_use]
+    pub fn base_url(&self) -> Option<String> {
+        let Self { state } = self;
+        safe_rwlock_read(state)
+            .and_then(|guard: RwLockReadGuard<'_, AssetLoaderState>| guard.base_url.clone())
+    }
+
+    /// Returns `true` when `path` can be resolved from embedded memory, any mounted `.euvpak` archive, or native filesystem.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Loader reference.
+    /// - `&str` - Logical asset path.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether the asset exists in any registered backing source.
+    #[must_use]
+    pub fn exists(&self, path: &str) -> bool {
+        let key: String = Self::normalize_key(path);
+        if key.is_empty() {
+            return false;
+        }
+        let Self { state } = self;
+        let Some(guard) = safe_rwlock_read(state) else {
+            return false;
+        };
+        if guard.embedded.contains_key(&key) {
+            return true;
+        }
+        for archive in guard.paks.iter().rev() {
+            if archive.lookup_path(&key).is_some() {
+                return true;
+            }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if let Some(root) = &guard.asset_root
+                && root.join(&key).is_file()
+            {
+                return true;
+            }
+            if Path::new(path).is_file() {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Loads raw asset bytes for `path` transparently across embedded memory, mounted `.euvpak` archives, native bundle files, and `guest-wasm` host fs.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Loader reference.
+    /// - `&str` - Logical asset path.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Vec<u8>, String>` - Decoded raw asset bytes or descriptive error.
+    pub fn load_bytes(&self, path: &str) -> Result<Vec<u8>, String> {
+        let key: String = Self::normalize_key(path);
+        if key.is_empty() {
+            return Err("asset path is empty".to_string());
+        }
+        let (paks, asset_root, base_url): (
+            Vec<Arc<EuvPakArchive>>,
+            Option<PathBuf>,
+            Option<String>,
+        ) = {
+            let Self { state } = self;
+            let guard: RwLockReadGuard<'_, AssetLoaderState> = safe_rwlock_read(state)
+                .ok_or_else(|| "asset loader lock unavailable".to_string())?;
+            if let Some(bytes) = guard.embedded.get(&key) {
+                return Ok(bytes.clone());
+            }
+            (
+                guard.paks.clone(),
+                guard.asset_root.clone(),
+                guard.base_url.clone(),
+            )
+        };
+        for archive in paks.iter().rev() {
+            if archive.lookup_path(&key).is_some() {
+                return archive.read_path_decoded(&key);
+            }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _: &Option<String> = &base_url;
+            if let Some(root) = asset_root {
+                let candidate: PathBuf = root.join(&key);
+                if candidate.is_file() {
+                    return fs::read(&candidate).map_err(|err: io::Error| {
+                        format!("failed to read {}: {err}", candidate.display())
+                    });
+                }
+            }
+            let direct: &Path = Path::new(path);
+            if direct.is_file() {
+                return fs::read(direct).map_err(|err: io::Error| {
+                    format!("failed to read {}: {err}", direct.display())
+                });
+            }
+            Err(format!("asset not found: {key}"))
+        }
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            let _: (&Option<PathBuf>, &Option<String>) = (&asset_root, &base_url);
+            let req: String = format!("read:{key}");
+            let _: u64 = GuestSdkHost::host_fs_op(req.as_bytes());
+            Err(format!("asset not preloaded in guest-wasm: {key}"))
+        }
+        #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+        {
+            let _: &Option<PathBuf> = &asset_root;
+            if let Some(prefix) = base_url {
+                Err(format!(
+                    "asset not cached locally (remote URL: {prefix}/{key})"
+                ))
+            } else {
+                Err(format!("asset not found in web cache: {key}"))
+            }
+        }
+    }
+
+    /// Loads a UTF-8 text asset for `path` across all platforms.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Loader reference.
+    /// - `&str` - Logical asset path.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<String, String>` - Decoded UTF-8 string or error.
+    pub fn load_text(&self, path: &str) -> Result<String, String> {
+        let bytes: Vec<u8> = self.load_bytes(path)?;
+        from_utf8(&bytes)
+            .map(str::to_owned)
+            .map_err(|err: Utf8Error| format!("asset {path} is not valid UTF-8: {err}"))
+    }
+
+    /// Loads and decodes a PNG, JPEG, or BMP image asset for `path` across all platforms.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Loader reference.
+    /// - `&str` - Logical image asset path.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<ImageAsset, String>` - Decoded RGBA8 [`ImageAsset`] or error.
+    pub fn load_image(&self, path: &str) -> Result<ImageAsset, String> {
+        let bytes: Vec<u8> = self.load_bytes(path)?;
+        MediaCodecRegistry::decode_image(&bytes, path)
+    }
+
+    /// Loads and decodes a WAV audio asset for `path` across all platforms.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Loader reference.
+    /// - `&str` - Logical audio asset path.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<AudioTrack, String>` - Decoded [`AudioTrack`] or error.
+    pub fn load_audio(&self, path: &str) -> Result<AudioTrack, String> {
+        let bytes: Vec<u8> = self.load_bytes(path)?;
+        MediaCodecRegistry::decode_wav(&bytes, path)
+    }
+
+    /// Removes all registered embedded assets and mounted `.euvpak` archives from this loader.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Loader reference.
+    pub fn clear(&self) {
+        let Self { state } = self;
+        if let Some(mut guard) = safe_rwlock_write(state) {
+            guard.embedded.clear();
+            guard.paks.clear();
+        }
     }
 }

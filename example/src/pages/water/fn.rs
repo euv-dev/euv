@@ -571,7 +571,6 @@ fn mount_water_fullscreen_portal(
             Paint::Radius(Length::Number(live_geometry.get_radius_sm()))
             Paint::Background(chip_surface.get_bg())
             Paint::Border(Border::new(live_geometry.get_border_width(), chip_surface.get_border()))
-            Paint::Shadow(live_geometry.get_shadow_xs())
             Flex::AlignItems(AlignItems::Center)
             Layout::Overflow(Overflow::Hidden)
             Interact::PointerEvents(PointerEvents::None)

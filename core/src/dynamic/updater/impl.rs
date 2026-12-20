@@ -625,16 +625,27 @@ impl ReleaseUpdateController {
         *auto_install = enabled;
     }
 
-    /// Registers a process-wide custom native HTTPS transport handler (for mobile hosts, downstream apps, or tests).
+    /// Registers a process-wide custom HTTPS transport handler across native, Web, and `guest-wasm` hosts.
     ///
     /// # Arguments
     ///
-    /// - `Option<ReleaseHttpHandler>` - Handler to install, or `None` to restore the built-in desktop `curl` transport.
-    #[cfg(not(target_arch = "wasm32"))]
+    /// - `Option<ReleaseHttpHandler>` - Handler to install, or `None` to restore the default transport.
     pub fn register_http_handler(handler: Option<ReleaseHttpHandler>) {
         if let Some(mut guard) = safe_rwlock_write(&EXTERNAL_RELEASE_HTTP_HANDLER) {
             *guard = handler;
         }
+    }
+
+    /// Returns `true` when a custom process-wide HTTPS transport handler is currently registered.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether a custom HTTP handler is active.
+    #[must_use]
+    pub fn has_http_handler() -> bool {
+        safe_rwlock_read(&EXTERNAL_RELEASE_HTTP_HANDLER)
+            .map(|guard: RwLockReadGuard<'_, Option<ReleaseHttpHandler>>| guard.is_some())
+            .unwrap_or(false)
     }
 
     /// Returns a cloned copy of the latest immutable updater snapshot.

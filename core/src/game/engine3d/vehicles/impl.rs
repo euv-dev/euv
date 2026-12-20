@@ -818,30 +818,61 @@ impl VehicleMeshBuilder {
             seg_start = seg_end;
         }
         let mut floor_grid: Vec<Vec<Vec3>> = Vec::with_capacity(sampled.len());
+        let mut left_collar: Vec<Vec<Vec3>> = Vec::with_capacity(sampled.len());
+        let mut right_collar: Vec<Vec<Vec3>> = Vec::with_capacity(sampled.len());
         for st in sampled.iter() {
             let z: f32 = st.get_z();
             let yb: f32 = st.get_y_base();
             let hwb: f32 = st.get_half_w_base();
+            let skirt_y: f32 = yb - 0.045;
             floor_grid.push(vec![
-                Vec3::new(hwb, yb, z),
-                Vec3::new(0.0, yb - 0.02, z),
-                Vec3::new(-hwb, yb, z),
+                Vec3::new(hwb, skirt_y, z),
+                Vec3::new(0.0, skirt_y - 0.02, z),
+                Vec3::new(-hwb, skirt_y, z),
             ]);
+            left_collar.push(vec![Vec3::new(-hwb, skirt_y, z), Vec3::new(-hwb, yb, z)]);
+            right_collar.push(vec![Vec3::new(hwb, yb, z), Vec3::new(hwb, skirt_y, z)]);
         }
+        self.push_smooth_grid(left_collar.as_slice(), closure_slot);
+        self.push_smooth_grid(right_collar.as_slice(), closure_slot);
         self.push_smooth_grid(floor_grid.as_slice(), closure_slot);
         let front_arch: Vec<Vec3> = Self::sample_canopy_full_arch(&sampled[0]);
-        let front_center: Vec3 = Self::ring_centroid(front_arch.as_slice());
+        let mut front_closed: Vec<Vec3> = Vec::with_capacity(front_arch.len() + 2);
+        front_closed.extend_from_slice(front_arch.as_slice());
+        front_closed.push(Vec3::new(
+            sampled[0].get_half_w_base(),
+            sampled[0].get_y_base() - 0.045,
+            sampled[0].get_z(),
+        ));
+        front_closed.push(Vec3::new(
+            -sampled[0].get_half_w_base(),
+            sampled[0].get_y_base() - 0.045,
+            sampled[0].get_z(),
+        ));
+        let front_center: Vec3 = Self::ring_centroid(front_closed.as_slice());
         self.push_domed_cap(
-            front_arch.as_slice(),
+            front_closed.as_slice(),
             front_center,
             Vec3::new(0.0, 0.0, -1.0),
             sampled[0].get_top_slot(),
         );
         let last_st: &CanopyStation = &sampled[sampled.len() - 1];
         let rear_arch: Vec<Vec3> = Self::sample_canopy_full_arch(last_st);
-        let rear_center: Vec3 = Self::ring_centroid(rear_arch.as_slice());
+        let mut rear_closed: Vec<Vec3> = Vec::with_capacity(rear_arch.len() + 2);
+        rear_closed.extend_from_slice(rear_arch.as_slice());
+        rear_closed.push(Vec3::new(
+            last_st.get_half_w_base(),
+            last_st.get_y_base() - 0.045,
+            last_st.get_z(),
+        ));
+        rear_closed.push(Vec3::new(
+            -last_st.get_half_w_base(),
+            last_st.get_y_base() - 0.045,
+            last_st.get_z(),
+        ));
+        let rear_center: Vec3 = Self::ring_centroid(rear_closed.as_slice());
         self.push_domed_cap(
-            rear_arch.as_slice(),
+            rear_closed.as_slice(),
             rear_center,
             Vec3::new(0.0, 0.0, 1.0),
             last_st.get_top_slot(),
@@ -1112,7 +1143,7 @@ impl VehicleMeshBuilder {
             Vec3::new(side, 0.0, 0.0),
             4,
             body_slot,
-            false,
+            true,
         );
         let r_liner: f32 = arch.get_tire_radius() + arch.get_arch_clearance() * 0.72;
         let inner_x: f32 = side * (arch.get_center_x() - arch.get_tire_width() * 0.56);
@@ -1122,6 +1153,7 @@ impl VehicleMeshBuilder {
         let mut liner_grid: Vec<Vec<Vec3>> = Vec::with_capacity(2);
         let mut row_a: Vec<Vec3> = Vec::with_capacity(segs + 1);
         let mut row_b: Vec<Vec3> = Vec::with_capacity(segs + 1);
+        let mut bulkhead_ring: Vec<Vec3> = Vec::with_capacity(segs + 2);
         for idx in 0..=segs {
             let u: f32 = (idx as f32) / (segs as f32);
             let phi: f32 = -1.46 + u * 2.92;
@@ -1130,10 +1162,19 @@ impl VehicleMeshBuilder {
             let lz: f32 = cz + r_liner * sp;
             row_a.push(Vec3::new(x_lo, ly, lz));
             row_b.push(Vec3::new(x_hi, ly, lz));
+            bulkhead_ring.push(Vec3::new(inner_x, ly, lz));
         }
+        bulkhead_ring.push(Vec3::new(inner_x, 0.14, cz));
         liner_grid.push(row_a);
         liner_grid.push(row_b);
         self.push_smooth_grid(liner_grid.as_slice(), liner_slot);
+        let bulkhead_center: Vec3 = Vec3::new(inner_x, cy.max(0.16), cz);
+        self.push_domed_cap(
+            bulkhead_ring.as_slice(),
+            bulkhead_center,
+            Vec3::new(side, 0.0, 0.0),
+            liner_slot,
+        );
     }
 
     /// Appends a complete smooth-shaded multi-part wheel assembly with rounded toroidal-profile rubber tire, deep-dish concave alloy barrel, drilled steel brake rotor, curved 6-piston brake caliper, and sculpted 3D spokes.
@@ -1301,7 +1342,7 @@ impl VehicleMeshBuilder {
                         Vec3::new(outer_sign, 0.0, 0.0),
                         4,
                         rim_slot,
-                        false,
+                        true,
                     );
                     for branch in [-0.23_f32, 0.23_f32] {
                         let ba: f32 = base_a + branch;
@@ -1317,7 +1358,7 @@ impl VehicleMeshBuilder {
                             Vec3::new(outer_sign, 0.0, 0.0),
                             4,
                             rim_slot,
-                            false,
+                            true,
                         );
                     }
                 }
@@ -1343,7 +1384,7 @@ impl VehicleMeshBuilder {
                             Vec3::new(outer_sign, 0.0, 0.0),
                             4,
                             rim_slot,
-                            false,
+                            true,
                         );
                     }
                 }
@@ -1365,7 +1406,7 @@ impl VehicleMeshBuilder {
                         Vec3::new(outer_sign, 0.0, 0.0),
                         4,
                         rim_slot,
-                        false,
+                        true,
                     );
                 }
             }
@@ -1499,6 +1540,19 @@ impl VehicleMeshBuilder {
                 ]
             };
             self.push_x_revolved_strip(Vec3::zero(), &barrel_profile, segs, barrel_slot);
+            let inner_hub_r: f32 = rim_r * 0.23;
+            let mut inner_hub_ring: Vec<Vec3> = Vec::with_capacity(segs);
+            for idx in 0..segs {
+                let a: f32 = ((idx as f32) / (segs as f32)) * TAU;
+                let (sa, ca): (f32, f32) = a.sin_cos();
+                inner_hub_ring.push(Vec3::new(dish_x, inner_hub_r * ca, inner_hub_r * sa));
+            }
+            self.push_domed_cap(
+                inner_hub_ring.as_slice(),
+                Vec3::new(dish_x, 0.0, 0.0),
+                Vec3::new(outer_sign, 0.0, 0.0),
+                barrel_slot,
+            );
             let rotor_x: f32 = outer_sign * (half_w * 0.94 - dish_depth * 0.72);
             let rotor_r: f32 = rim_r * 0.76;
             let mut rotor_ring: Vec<Vec3> = Vec::with_capacity(segs);
@@ -1603,7 +1657,7 @@ impl VehicleMeshBuilder {
                         Vec3::new(outer_sign, 0.0, 0.0),
                         4,
                         rim_slot,
-                        false,
+                        true,
                     );
                     for branch in [-0.23_f32, 0.23_f32] {
                         let ba: f32 = base_a + branch;
@@ -1619,7 +1673,7 @@ impl VehicleMeshBuilder {
                             Vec3::new(outer_sign, 0.0, 0.0),
                             4,
                             rim_slot,
-                            false,
+                            true,
                         );
                     }
                 }
@@ -1645,7 +1699,7 @@ impl VehicleMeshBuilder {
                             Vec3::new(outer_sign, 0.0, 0.0),
                             4,
                             rim_slot,
-                            false,
+                            true,
                         );
                     }
                 }
@@ -1667,7 +1721,7 @@ impl VehicleMeshBuilder {
                         Vec3::new(outer_sign, 0.0, 0.0),
                         4,
                         rim_slot,
-                        false,
+                        true,
                     );
                 }
             }

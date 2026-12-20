@@ -1146,7 +1146,6 @@ pub(crate) fn mount_topbar_scheme_dropdown_portal(
         Paint::Background(card_s.get_bg())
         Paint::Border(Border::new(geometry.get_border_width(), card_s.get_border()))
         Paint::Radius(Length::Number(menu_r))
-        Paint::Shadow(geometry.get_shadow_lg())
         Layout::Overflow(Overflow::Hidden)
         Interact::StopEvent(Toggle::On)
     };
@@ -1327,7 +1326,7 @@ pub(crate) fn mount_topbar_scheme_dropdown_portal(
                         .get_mut_paint()
                         .set_background(Some(cs.get_bg()))
                         .set_border(Border::new(lg.get_border_width(), cs.get_border()))
-                        .set_shadow(Some(lg.get_shadow_lg()));
+                        .set_shadow(None);
                     tree.mark_dirty(card, DIRTY_PAINT);
                 }
                 for (idx, &(sc_item, [rid, did, tid, cid])) in handles_ref.iter().enumerate() {

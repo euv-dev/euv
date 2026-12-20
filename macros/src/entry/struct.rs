@@ -14,6 +14,8 @@ pub(crate) struct EuvAttrArgs {
     pub(crate) headless: Option<LitBool>,
     /// Optional borderless fullscreen presentation flag.
     pub(crate) fullscreen: Option<LitBool>,
+    /// Optional pure ABI v2 guest-wasm flag suppressing `wasm_bindgen(start)` emission.
+    pub(crate) guest: Option<LitBool>,
     /// Span of the first provided window/runtime option for diagnostics.
     pub(crate) first_opt_span: Option<Span>,
 }

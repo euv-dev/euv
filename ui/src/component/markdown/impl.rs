@@ -589,8 +589,315 @@ impl EuvCodeBlockAction {
     }
 }
 
+/// Line-offset and 64-line tokenizer-checkpoint indexing methods for `CodeBlockVirtualIndex`.
+impl CodeBlockVirtualIndex {
+    /// Scans `code` once in O(N) bytes to record exact line byte ranges and maximum column width without creating any `SceneNode`s.
+    ///
+    /// # Arguments
+    ///
+    /// - `Rc<str>` - Immutable source code buffer.
+    /// - `CodeLang` - Pre-resolved syntax highlighting language.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Indexed virtual code table with initial checkpoint at line `0`.
+    #[must_use]
+    pub fn new(code: Rc<str>, lang: CodeLang) -> Self {
+        let bytes: &[u8] = code.as_bytes();
+        let est_lines: usize = (bytes.len() / 32).max(1);
+        let mut line_ranges: Vec<(usize, usize)> = Vec::with_capacity(est_lines);
+        let mut max_cols: usize = 0;
+        let mut line_start: usize = 0;
+        let mut idx: usize = 0;
+        while idx < bytes.len() {
+            if bytes[idx] == b'\n' {
+                let mut line_end: usize = idx;
+                if line_end > line_start && bytes[line_end - 1] == b'\r' {
+                    line_end -= 1;
+                }
+                let slice: &str = &code[line_start..line_end];
+                let cols: usize = Self::measure_line_cols(slice);
+                if cols > max_cols {
+                    max_cols = cols;
+                }
+                line_ranges.push((line_start, line_end));
+                line_start = idx + 1;
+            }
+            idx += 1;
+        }
+        if line_start < bytes.len() || line_ranges.is_empty() {
+            let mut line_end: usize = bytes.len();
+            if line_end > line_start && bytes[line_end - 1] == b'\r' {
+                line_end -= 1;
+            }
+            let slice: &str = &code[line_start..line_end];
+            let cols: usize = Self::measure_line_cols(slice);
+            if cols > max_cols {
+                max_cols = cols;
+            }
+            line_ranges.push((line_start, line_end));
+        }
+        Self {
+            code,
+            lang,
+            line_ranges,
+            max_cols,
+            checkpoints: RefCell::new(vec![CodeTokenizerState::default()]),
+        }
+    }
+
+    /// Estimates monospace visual column count for a single line (counting tabs as 2 spaces).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Source code line slice.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Visual column width.
+    #[must_use]
+    fn measure_line_cols(line: &str) -> usize {
+        if line.is_ascii() {
+            let mut cols: usize = line.len();
+            for byte_val in line.bytes() {
+                if byte_val == b'\t' {
+                    cols += 1;
+                }
+            }
+            cols
+        } else {
+            line.chars()
+                .map(|ch: char| {
+                    if ch == '\t' {
+                        2
+                    } else if ch.is_ascii() {
+                        1
+                    } else {
+                        2
+                    }
+                })
+                .sum()
+        }
+    }
+
+    /// Returns total logical line count in the indexed source buffer.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Index reference.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Total line count (`>= 1`).
+    #[must_use]
+    pub fn line_count(&self) -> usize {
+        let Self { line_ranges, .. } = self;
+        line_ranges.len()
+    }
+
+    /// Returns the maximum monospace column width observed across all lines.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Index reference.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Maximum line width in monospace columns.
+    #[must_use]
+    pub fn max_cols(&self) -> usize {
+        let Self { max_cols, .. } = self;
+        *max_cols
+    }
+
+    /// Returns the number of cached 64-line tokenizer state checkpoints materialized so far.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Index reference.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Cached checkpoint count (`>= 1`).
+    #[must_use]
+    pub fn checkpoint_count(&self) -> usize {
+        let Self { checkpoints, .. } = self;
+        checkpoints
+            .try_borrow()
+            .map(|guard: Ref<'_, Vec<CodeTokenizerState>>| guard.len())
+            .unwrap_or(0)
+    }
+
+    /// Returns the borrowed source text for 0-based `line_idx` (or `""` if out of range).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Index reference.
+    /// - `usize` - 0-based line index.
+    ///
+    /// # Returns
+    ///
+    /// - `&str` - Borrowed line slice.
+    #[must_use]
+    pub fn line_text(&self, line_idx: usize) -> &str {
+        let Self {
+            code, line_ranges, ..
+        } = self;
+        let Some(&(start, end)) = line_ranges.get(line_idx) else {
+            return "";
+        };
+        &code[start..end]
+    }
+
+    /// Computes the exact cross-line `CodeTokenizerState` entering 0-based `line_idx` using lazily cached 64-line checkpoints.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Index reference.
+    /// - `usize` - Target 0-based line index.
+    ///
+    /// # Returns
+    ///
+    /// - `CodeTokenizerState` - Exact tokenizer state entering `line_idx`.
+    #[must_use]
+    pub fn state_at_line(&self, line_idx: usize) -> CodeTokenizerState {
+        let clamped_idx: usize = line_idx.min(self.line_count());
+        let target_cp: usize = clamped_idx / CODE_TOKENIZER_CHECKPOINT_STRIDE;
+        let base_state: CodeTokenizerState = {
+            let Self {
+                lang, checkpoints, ..
+            } = self;
+            if let Ok(mut guard) = checkpoints.try_borrow_mut() {
+                if guard.is_empty() {
+                    guard.push(CodeTokenizerState::default());
+                }
+                while guard.len() <= target_cp {
+                    let prev_cp: usize = guard.len() - 1;
+                    let mut st: CodeTokenizerState = guard[prev_cp];
+                    let start_line: usize = prev_cp * CODE_TOKENIZER_CHECKPOINT_STRIDE;
+                    let end_line: usize =
+                        (start_line + CODE_TOKENIZER_CHECKPOINT_STRIDE).min(self.line_count());
+                    for row_i in start_line..end_line {
+                        let raw_line: &str = self.line_text(row_i);
+                        let trimmed: &str = raw_line.trim_start_matches([' ', '\t']);
+                        if !trimmed.is_empty() && trimmed.len() <= 2_048 {
+                            scan_code_line_ranges_stateful(
+                                trimmed,
+                                *lang,
+                                &mut st,
+                                |_s: usize, _e: usize, _k: CodeTokenKind| {},
+                            );
+                        }
+                    }
+                    guard.push(st);
+                }
+                guard[target_cp]
+            } else {
+                CodeTokenizerState::default()
+            }
+        };
+        let Self { lang, .. } = self;
+        let mut cur_state: CodeTokenizerState = base_state;
+        let cp_start: usize = target_cp * CODE_TOKENIZER_CHECKPOINT_STRIDE;
+        for row_i in cp_start..clamped_idx {
+            let raw_line: &str = self.line_text(row_i);
+            let trimmed: &str = raw_line.trim_start_matches([' ', '\t']);
+            if !trimmed.is_empty() && trimmed.len() <= 2_048 {
+                scan_code_line_ranges_stateful(
+                    trimmed,
+                    *lang,
+                    &mut cur_state,
+                    |_s: usize, _e: usize, _k: CodeTokenKind| {},
+                );
+            }
+        }
+        cur_state
+    }
+
+    /// Tokenizes lines `[start_line..end_line)` using cached 64-line checkpoints, producing spans identical to full-file sequential highlighting.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Index reference.
+    /// - `usize` - Inclusive 0-based start line index.
+    /// - `usize` - Exclusive 0-based end line index.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<(usize, Vec<CodeSpan>)>` - Highlighted `(line_index, spans)` pairs for the requested window.
+    #[must_use]
+    pub fn tokenize_window(
+        &self,
+        start_line: usize,
+        end_line: usize,
+    ) -> Vec<(usize, Vec<CodeSpan>)> {
+        let end_clamped: usize = end_line.min(self.line_count());
+        if start_line >= end_clamped {
+            return Vec::new();
+        }
+        let Self { lang, .. } = self;
+        let mut st: CodeTokenizerState = self.state_at_line(start_line);
+        let mut out: Vec<(usize, Vec<CodeSpan>)> = Vec::with_capacity(end_clamped - start_line);
+        for row_i in start_line..end_clamped {
+            let spans: Vec<CodeSpan> =
+                tokenize_code_line_stateful(self.line_text(row_i), *lang, &mut st);
+            out.push((row_i, spans));
+        }
+        out
+    }
+
+    /// Computes the overscanned visible 0-based line range `[start..end)` for a given scroll offset and viewport height.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Index reference.
+    /// - `f32` - Current vertical scroll offset in logical pixels.
+    /// - `f32` - Visible scroll viewport height in logical pixels.
+    /// - `f32` - Uniform row stride (`line_height + row_gap`) in logical pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `(usize, usize)` - Half-open `[start, end)` line range to materialize.
+    #[must_use]
+    pub fn visible_range(&self, scroll_y: f32, viewport_h: f32, row_stride: f32) -> (usize, usize) {
+        let total: usize = self.line_count();
+        if total == 0 {
+            return (0, 0);
+        }
+        let safe_stride: f32 = row_stride.max(1.0);
+        let first_vis: usize = (scroll_y.max(0.0) / safe_stride).floor() as usize;
+        let vis_count: usize = if viewport_h > 1.0 {
+            (viewport_h / safe_stride).ceil() as usize
+        } else {
+            CODE_VIRTUAL_DEFAULT_VISIBLE_LINES
+        };
+        let start: usize = first_vis.saturating_sub(CODE_VIRTUAL_OVERSCAN_LINES);
+        let end: usize = (first_vis + vis_count + CODE_VIRTUAL_OVERSCAN_LINES).min(total);
+        (start.min(end), end)
+    }
+}
+
 /// Fluent builder helpers for `EuvCodeBlock`.
 impl EuvCodeBlock {
+    /// Builds a standalone `CodeBlockVirtualIndex` for this code block's source and resolved language.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Code block reference.
+    ///
+    /// # Returns
+    ///
+    /// - `CodeBlockVirtualIndex` - Indexed virtual line table with 64-line tokenizer checkpoints.
+    #[must_use]
+    pub fn build_virtual_index(&self) -> CodeBlockVirtualIndex {
+        let Self { code, language, .. } = self;
+        let code_lang: CodeLang = if language.is_auto() {
+            CodeLang::from_name(infer_code_language(code))
+        } else {
+            language.to_code_lang()
+        };
+        CodeBlockVirtualIndex::new(Rc::from(code.as_str()), code_lang)
+    }
     /// Sets the syntax-highlighting language using `EuvCodeLanguage` (e.g. `EuvCodeLanguage::Rust`, `EuvCodeLanguage::Custom("my-dsl".into())`, or any string convertible via `Into<EuvCodeLanguage>`).
     ///
     /// # Arguments
@@ -1380,13 +1687,47 @@ impl EuvCodeBlock {
         };
         let code_rc: Rc<str> = Rc::from(code.as_str());
         let show_nums: bool = *show_line_numbers || code.lines().nth(1).is_some();
-        let (natural_w, gutter_w, _, gutter_nodes, code_nodes): (
-            f32,
-            f32,
-            usize,
-            Vec<NodeId>,
-            Vec<NodeId>,
-        ) = build_code_split_nodes_in_tree(tree, code, code_lang, eva, show_nums, CODE_FONT_SIZE);
+        let quick_line_est: usize = code
+            .bytes()
+            .filter(|byte_val: &u8| *byte_val == b'\n')
+            .count()
+            + 1;
+        let use_virtualized: bool = quick_line_est > CODE_VIRTUAL_THRESHOLD_LINES
+            && (fill_parent_height || constrain_height);
+        let natural_w: f32;
+        let gutter_w: f32;
+        let mut virtual_index_opt: Option<Rc<CodeBlockVirtualIndex>> = None;
+        let mut eager_rows_opt: Option<(Vec<NodeId>, Vec<NodeId>)> = None;
+        if use_virtualized {
+            let v_index: CodeBlockVirtualIndex =
+                CodeBlockVirtualIndex::new(Rc::clone(&code_rc), code_lang);
+            let line_count: usize = v_index.line_count();
+            let g_w: f32 = if show_nums {
+                compute_code_gutter_width(line_count, CODE_FONT_SIZE)
+            } else {
+                0.0
+            };
+            let mono_cell_w: f32 = CODE_FONT_SIZE * MONOSPACE_ADVANCE_RATIO;
+            natural_w = g_w
+                + (if show_nums { 1.0 } else { 0.0 })
+                + (v_index.max_cols() as f32) * mono_cell_w
+                + CODE_BODY_PAD_X * 2.0;
+            gutter_w = g_w;
+            virtual_index_opt = Some(Rc::new(v_index));
+        } else {
+            let (nat_w, g_w, _, g_nodes, c_nodes): (f32, f32, usize, Vec<NodeId>, Vec<NodeId>) =
+                build_code_split_nodes_in_tree(
+                    tree,
+                    code,
+                    code_lang,
+                    eva,
+                    show_nums,
+                    CODE_FONT_SIZE,
+                );
+            natural_w = nat_w;
+            gutter_w = g_w;
+            eager_rows_opt = Some((g_nodes, c_nodes));
+        }
         let copied_cell: Rc<Cell<bool>> = Rc::new(Cell::new(false));
         let copy_timer_slot: Rc<Cell<u64>> = Rc::new(Cell::new(0));
         let modal_copy_slot: Rc<Cell<(NodeId, NodeId)>> =
@@ -1717,12 +2058,37 @@ impl EuvCodeBlock {
             tree.create_view(scroll_st)
         };
         let (body_row, code_h_scroll, code_col): (NodeId, NodeId, NodeId) =
-            mount_code_split_body_in_tree(
-                tree,
-                eva,
-                (gutter_w, show_nums, select_mode, fill_parent_height),
-                (gutter_nodes, code_nodes),
-            );
+            if let Some(v_index) = virtual_index_opt {
+                let est_vp_h: f32 = if constrain_height {
+                    inline_max_h
+                } else {
+                    CODE_DEFAULT_MAX_HEIGHT * 2.0
+                };
+                mount_code_virtual_body_in_tree(
+                    tree,
+                    ctx,
+                    scroll_node,
+                    v_index,
+                    eva,
+                    (
+                        gutter_w,
+                        show_nums,
+                        select_mode,
+                        fill_parent_height,
+                        CODE_FONT_SIZE,
+                        est_vp_h,
+                    ),
+                )
+            } else {
+                let (gutter_nodes, code_nodes): (Vec<NodeId>, Vec<NodeId>) =
+                    eager_rows_opt.unwrap_or_default();
+                mount_code_split_body_in_tree(
+                    tree,
+                    eva,
+                    (gutter_w, show_nums, select_mode, fill_parent_height),
+                    (gutter_nodes, code_nodes),
+                )
+            };
         if let Some(h_scroll_node) = tree.get_node_mut(code_h_scroll) {
             let _: &mut LayoutStyle = h_scroll_node
                 .get_mut_style()

@@ -4259,3 +4259,624 @@ fn guest_sdk_host_cache_eviction_arena_bounds_type_mismatch_and_publish_errors()
     GuestSdkHost::shutdown::<DemoGuestSdkApp>();
     GuestSdkHost::native_reset();
 }
+
+#[test]
+fn platform_kind_is_mobile_is_desktop_is_web_exhaustive_matrix() {
+    let cases: [(PlatformKind, bool, bool, bool); 14] = [
+        (PlatformKind::Ios, true, false, false),
+        (PlatformKind::IpadOs, true, false, false),
+        (PlatformKind::Android, true, false, false),
+        (PlatformKind::HarmonyOs, true, false, false),
+        (PlatformKind::Wearable, true, false, false),
+        (PlatformKind::MacOs, false, true, false),
+        (PlatformKind::Windows, false, true, false),
+        (PlatformKind::Linux, false, true, false),
+        (PlatformKind::Web, false, false, true),
+        (PlatformKind::MiniApp, false, false, true),
+        (PlatformKind::QuickApp, false, false, true),
+        (PlatformKind::Terminal, false, false, false),
+        (PlatformKind::TerminalCli, false, false, false),
+        (PlatformKind::Headless, false, false, false),
+    ];
+    for (kind, exp_mobile, exp_desktop, exp_web) in cases {
+        assert_eq!(kind.is_mobile(), exp_mobile);
+        assert_eq!(kind.is_desktop(), exp_desktop);
+        assert_eq!(kind.is_web(), exp_web);
+    }
+}
+
+#[test]
+fn system_back_focused_input_and_single_emit_across_harmony_wearable_quickapp() {
+    reset_reactive_runtime();
+    let (mut app, wid): (App, WindowId) = headless_test_app();
+    let input_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let input_slot: Rc<Cell<NodeId>> = Rc::clone(&input_cell);
+    let custom_key_hits: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+    let custom_key_flag: Rc<Cell<u32>> = Rc::clone(&custom_key_hits);
+    let guarded_input_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let guarded_input_slot: Rc<Cell<NodeId>> = Rc::clone(&guarded_input_cell);
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = current_context();
+        let root: NodeId = ctx.view(
+            Style::default()
+                .column()
+                .width(Length::Number(320.0))
+                .height(Length::Number(200.0)),
+        );
+        let inp: NodeId = ctx.input(
+            InputNodeState::new(
+                "hello world".to_string(),
+                "type...".to_string(),
+                11,
+                false,
+                false,
+                false,
+            ),
+            Style::default(),
+        );
+        input_slot.set(inp);
+        ctx.append(root, inp);
+        let guarded: NodeId = ctx.input(
+            InputNodeState::new(
+                "guarded".to_string(),
+                "type...".to_string(),
+                7,
+                false,
+                false,
+                false,
+            ),
+            Style::default(),
+        );
+        ctx.on_key(guarded, move |ev: &Event| {
+            if matches!(ev.get_kind(), EventKind::KeyDown(KeyCode::Escape, _)) {
+                custom_key_flag.set(custom_key_flag.get().saturating_add(1));
+            }
+        });
+        guarded_input_slot.set(guarded);
+        ctx.append(root, guarded);
+        root
+    });
+    let _: FrameStats = app.step_frame().expect("mount input frame");
+    let inp_id: NodeId = input_cell.get();
+    let guarded_id: NodeId = guarded_input_cell.get();
+    let back_sig: Signal<u64> = app.get_context().get_system_back();
+    let base_back: u64 = back_sig.get_untracked();
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            drop(tree.update_focus(Some(inp_id)));
+            if let Some(node) = tree.get_node_mut(inp_id)
+                && let NodeKind::Input(st) = node.get_mut_kind()
+            {
+                let _: &mut InputNodeState = st.set_preedit("ni".to_string());
+            }
+        },
+        (),
+    );
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Back, Modifiers::default(), false),
+    ));
+    assert_eq!(back_sig.get_untracked(), base_back);
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            if let Some(node) = tree.get_node_mut(inp_id)
+                && let NodeKind::Input(st) = node.get_mut_kind()
+            {
+                st.select_all();
+            }
+        },
+        (),
+    );
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Escape, Modifiers::default(), false),
+    ));
+    assert_eq!(back_sig.get_untracked(), base_back);
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Back, Modifiers::default(), false),
+    ));
+    assert_eq!(back_sig.get_untracked(), base_back + 1);
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            drop(tree.update_focus(Some(inp_id)));
+        },
+        (),
+    );
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Escape, Modifiers::default(), false),
+    ));
+    assert_eq!(back_sig.get_untracked(), base_back + 2);
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            drop(tree.update_focus(Some(guarded_id)));
+        },
+        (),
+    );
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Escape, Modifiers::default(), false),
+    ));
+    assert_eq!(custom_key_hits.get(), 1);
+    assert_eq!(back_sig.get_untracked(), base_back + 2);
+    let mut harmony: HarmonyPlatform = HarmonyPlatform::default();
+    let _: WindowState = harmony
+        .create_window(&WindowConfig::default())
+        .expect("harmony window");
+    let h_evs: Vec<WindowEvent> = harmony.handle_lifecycle_hook(HarmonyLifecycleHook::OnBackPress);
+    assert_eq!(h_evs.len(), 1);
+    assert!(matches!(
+        h_evs[0],
+        WindowEvent::System(SystemEvent::BackPressed)
+    ));
+    let mut watch: WearablePlatform = WearablePlatform::default();
+    let _: WindowState = watch
+        .create_window(&WindowConfig::default())
+        .expect("watch window");
+    let w_evs: Vec<WindowEvent> =
+        watch.handle_hardware_gesture(WearableHardwareGesture::SideButtonPress);
+    assert_eq!(w_evs.len(), 1);
+    assert!(matches!(
+        w_evs[0],
+        WindowEvent::System(SystemEvent::BackPressed)
+    ));
+    let mut quickapp: QuickAppPlatform = QuickAppPlatform::default();
+    let _: WindowState = quickapp
+        .create_window(&WindowConfig::default())
+        .expect("quickapp window");
+    let q_evs: Vec<WindowEvent> =
+        quickapp.handle_lifecycle_hook(QuickAppLifecycleHook::OnBackPress);
+    assert_eq!(q_evs.len(), 1);
+    assert!(matches!(
+        q_evs[0],
+        WindowEvent::System(SystemEvent::BackPressed)
+    ));
+    reset_reactive_runtime();
+}
+
+#[test]
+fn stress_uncapped_fps_ceiling_and_immediate_zero_cpu_idle() {
+    reset_reactive_runtime();
+    let mut win: WindowConfig = WindowConfig::default();
+    let mut rcfg: RenderConfig = RenderConfig::software();
+    let _: &mut RenderConfig = rcfg.set_present_mode(PresentMode::Immediate);
+    win.set_size(320, 200).set_render(rcfg.with_max_fps(None));
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let backend: HeadlessPlatform =
+        HeadlessPlatform::emulating(PlatformKind::MacOs, 1.0, SafeAreaInsets::default())
+            .with_refresh_rate_hz(120.0);
+    let mut app: App = App::with_platform(cfg, Box::new(backend)).expect("uncapped macos app");
+    let tick_sig: Signal<u32> = Signal::new(0);
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = current_context();
+        let root: NodeId = ctx.view(
+            Style::default()
+                .column()
+                .width(Length::Number(320.0))
+                .height(Length::Number(200.0)),
+        );
+        let box_node: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Number(80.0))
+                .height(Length::Number(40.0))
+                .background(Color::rgb(40, 120, 220)),
+        );
+        ctx.append(root, box_node);
+        let ctx_eff: Context = ctx.clone();
+        let _: Effect = Effect::new(move || {
+            let v: u32 = tick_sig.get();
+            ctx_eff.get_scene().with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(n) = tree.get_node_mut(box_node) {
+                        let c: u8 = ((v * 7) % 250) as u8;
+                        let _: &mut PaintStyle = n
+                            .get_mut_style()
+                            .get_mut_paint()
+                            .set_background(Some(Color::rgb(c, 120, 220)));
+                        tree.mark_dirty(box_node, DIRTY_PAINT);
+                    }
+                },
+                (),
+            );
+        });
+        root
+    });
+    let wid: WindowId = app.get_window_state().get_id();
+    app.get_mut_command_queue()
+        .push(WindowCommand::SetTitle(wid, "Uncapped".to_string()));
+    let _: FrameStats = app.step_frame().expect("warmup frame");
+    let mut submitted_count: u32 = 0;
+    for step in 1..=60u32 {
+        let _: bool = tick_sig.set(step);
+        let stats: FrameStats = app.step_frame().expect("uncapped animated frame");
+        if stats.get_submit_outcome() == FrameSubmitOutcome::Submitted {
+            submitted_count += 1;
+        }
+    }
+    assert!(submitted_count >= 55);
+    let idle_stats: FrameStats = app.step_frame().expect("idle settle frame");
+    assert_eq!(
+        idle_stats.get_submit_outcome(),
+        FrameSubmitOutcome::SkippedNoDamage
+    );
+    app.set_present_mode(PresentMode::VSync);
+    let _: bool = tick_sig.set(61);
+    let vsync_stats: FrameStats = app.step_frame().expect("vsync frame");
+    assert_eq!(
+        vsync_stats.get_submit_outcome(),
+        FrameSubmitOutcome::Submitted
+    );
+    let mut driver: NativeGpuDriver = NativeGpuDriver::probe(GraphicsBackend::Headless);
+    assert!(!driver.should_attach_presented_handler());
+    assert!(!driver.needs_drawable_resize(0, 200));
+    assert!(driver.needs_drawable_resize(320, 200));
+    driver.cached_drawable_dims = (320, 200);
+    assert!(!driver.needs_drawable_resize(320, 200));
+    assert!(driver.needs_drawable_resize(640, 400));
+    driver.set_display_sync_enabled(true);
+    assert!(driver.should_attach_presented_handler());
+    driver.set_display_sync_enabled(false);
+    assert!(!driver.should_attach_presented_handler());
+    driver.set_present_with_transaction(true);
+    assert!(driver.should_attach_presented_handler());
+    driver.attach_metal_layer(0);
+    assert_eq!(driver.get_cached_drawable_dims(), (0, 0));
+    reset_reactive_runtime();
+}
+
+#[test]
+fn software_vs_gpu_option_s_direct_blend_and_5tap_fxaa_parity() {
+    let mut fb: Framebuffer = Framebuffer::allocate(16, 4);
+    fb.clear(Color::rgb(0, 0, 0));
+    fb.fill_span_linear(0, 8, 0, Color::rgba(255, 255, 255, 128));
+    let span_px: Color = fb.get_pixel(2, 0).expect("span pixel");
+    assert!(span_px.get_red().abs_diff(128) <= 1);
+    assert!(span_px.get_green().abs_diff(128) <= 1);
+    assert!(span_px.get_blue().abs_diff(128) <= 1);
+    fb.blend_pixel_linear_dithered(1, 1, Color::rgba(255, 255, 255, 128), 0.0);
+    let d_px: Color = fb.get_pixel(1, 1).expect("dithered pixel");
+    assert!(d_px.get_red().abs_diff(128) <= 1);
+    fb.blend_pixel_f32_dithered(2, 1, Color::rgb(255, 255, 255), 0.5, 0.0);
+    let f_px: Color = fb.get_pixel(2, 1).expect("f32 dithered pixel");
+    assert!(f_px.get_red().abs_diff(128) <= 1);
+    let mut band_pixels: Vec<u8> = vec![0u8; 8 * 4 * 4];
+    for px in band_pixels.as_chunks_mut::<4>().0.iter_mut() {
+        px[3] = 255;
+    }
+    let mut band: PixelBand<'_> = PixelBand {
+        pixels: band_pixels.as_mut_slice(),
+        width: 8,
+        y_offset: 0,
+        height: 4,
+    };
+    band.blend_pixel_linear_dithered(1, 0, Color::rgba(255, 255, 255, 128), 0.0);
+    assert!(band.pixels[4].abs_diff(128) <= 1);
+    band.blend_pixel_f32_dithered(2, 0, Color::rgb(255, 255, 255), 0.5, 0.0);
+    assert!(band.pixels[8].abs_diff(128) <= 1);
+    band.pixels[12] = 255;
+    band.pixels[13] = 255;
+    band.pixels[14] = 255;
+    band.lerp_pixel_from_saved_linear(3, 0, [0, 0, 0, 255], 0.5);
+    assert!(band.pixels[12].abs_diff(128) <= 1);
+    let mut slice_px: [u8; 4] = [255, 255, 255, 255];
+    lerp_pixel_slice_from_saved_linear(&mut slice_px, [0, 0, 0, 255], 0.5);
+    assert!(slice_px[0].abs_diff(128) <= 1);
+    let fb_mix: Color = SoftwareRenderer::composite_fill_and_border(
+        Color::rgb(255, 255, 255),
+        Color::rgb(0, 0, 0),
+        1.0,
+        0.5,
+    );
+    assert!(fb_mix.get_red().abs_diff(128) <= 1);
+    let small: Vec<u8> = vec![120u8; 32 * 32 * 4];
+    assert_eq!(
+        SoftwareRenderer::apply_fxaa_5tap_srgb(&small, 32, 32),
+        small
+    );
+    assert_eq!(
+        SoftwareRenderer::apply_fxaa_5tap_srgb(&small, 64, 64),
+        small
+    );
+    let w: u32 = 64;
+    let h: u32 = 64;
+    let flat: Vec<u8> = vec![90u8; (w * h * 4) as usize];
+    assert_eq!(SoftwareRenderer::apply_fxaa_5tap_srgb(&flat, w, h), flat);
+    let mut diag: Vec<u8> = vec![0u8; (w * h * 4) as usize];
+    for py in 0..h {
+        for px in 0..w {
+            let off: usize = ((py * w + px) as usize) * 4;
+            let val: u8 = if px >= py { 255 } else { 0 };
+            diag[off] = val;
+            diag[off + 1] = val;
+            diag[off + 2] = val;
+            diag[off + 3] = 255;
+        }
+    }
+    let spike_off: usize = ((10 * w + 50) as usize) * 4;
+    diag[spike_off] = 0;
+    diag[spike_off + 1] = 0;
+    diag[spike_off + 2] = 0;
+    let fxaa_out: Vec<u8> = SoftwareRenderer::apply_fxaa_5tap_srgb(&diag, w, h);
+    assert_eq!(fxaa_out.len(), diag.len());
+    let flat_black: usize = ((40 * w + 10) as usize) * 4;
+    let flat_white: usize = ((10 * w + 40) as usize) * 4;
+    assert_eq!(fxaa_out[flat_black], 0);
+    assert_eq!(fxaa_out[flat_white], 255);
+    let edge_off: usize = ((32 * w + 32) as usize) * 4;
+    assert!(fxaa_out[edge_off] > 0 && fxaa_out[edge_off] < 255);
+}
+
+#[test]
+fn platform_audio_bridge_telemetry_storage_kind_and_tui_unified_api_coverage() {
+    let cur_plat: PlatformKind = PlatformKind::current();
+    assert!(!cur_plat.storage_root_label().is_empty());
+    assert!(cur_plat.default_gpu_pixel_budget(1280.0) > 0);
+    for kind in [
+        PlatformKind::MacOs,
+        PlatformKind::Windows,
+        PlatformKind::Linux,
+        PlatformKind::Ios,
+        PlatformKind::IpadOs,
+        PlatformKind::Android,
+        PlatformKind::HarmonyOs,
+        PlatformKind::Wearable,
+        PlatformKind::Web,
+        PlatformKind::MiniApp,
+        PlatformKind::QuickApp,
+        PlatformKind::Terminal,
+        PlatformKind::TerminalCli,
+        PlatformKind::Headless,
+    ] {
+        assert!(!kind.storage_root_label().is_empty());
+        let wide_budget: u64 = kind.default_gpu_pixel_budget(1280.0);
+        let narrow_budget: u64 = kind.default_gpu_pixel_budget(390.0);
+        assert_eq!(wide_budget, PLATFORM_UNIFORM_GPU_PIXEL_BUDGET);
+        assert_eq!(narrow_budget, PLATFORM_UNIFORM_GPU_PIXEL_BUDGET);
+    }
+    let bad_cfg: AudioInputConfig = AudioInputConfig::new(100, 0, 1, false);
+    assert_eq!(
+        bad_cfg.sanitized().get_sample_rate_hz(),
+        AUDIO_MIN_SAMPLE_RATE_HZ
+    );
+    assert_eq!(bad_cfg.sanitized().get_channels(), 1);
+    assert_eq!(bad_cfg.sanitized().get_frame_ms(), AUDIO_MIN_FRAME_MS);
+    let hi_cfg: AudioInputConfig = AudioInputConfig::new(999_999, 8, 999, true);
+    assert_eq!(
+        hi_cfg.sanitized().get_sample_rate_hz(),
+        AUDIO_MAX_SAMPLE_RATE_HZ
+    );
+    assert_eq!(hi_cfg.sanitized().get_channels(), AUDIO_MAX_CHANNELS);
+    assert_eq!(hi_cfg.sanitized().get_frame_ms(), AUDIO_MAX_FRAME_MS);
+    let def_cfg: AudioInputConfig = AudioInputConfig::default();
+    assert_eq!(def_cfg.expected_frame_samples(), 320);
+    for (route, alias) in [
+        (AudioRouteKind::SystemDefault, "default"),
+        (AudioRouteKind::BuiltInSpeaker, "speaker"),
+        (AudioRouteKind::Earpiece, "earpiece"),
+        (AudioRouteKind::Bluetooth, "bt"),
+        (AudioRouteKind::WiredHeadset, "wired"),
+        (AudioRouteKind::UsbAudio, "usb"),
+    ] {
+        assert_eq!(AudioRouteKind::from_str_id(route.as_str()), Some(route));
+        assert_eq!(AudioRouteKind::from_str_id(alias), Some(route));
+    }
+    assert_eq!(AudioRouteKind::from_str_id("unknown"), None);
+    PlatformAudioBridge::clear_hooks();
+    assert_eq!(
+        PlatformAudioBridge::audio_route_current(),
+        AudioRouteKind::SystemDefault
+    );
+    assert!(PlatformAudioBridge::audio_route_respects_external_headset());
+    assert_eq!(
+        PlatformAudioBridge::audio_route_set(AudioRouteKind::Bluetooth),
+        AudioRouteKind::Bluetooth
+    );
+    assert!(PlatformAudioBridge::audio_route_respects_external_headset());
+    assert_eq!(
+        PlatformAudioBridge::audio_route_set(AudioRouteKind::BuiltInSpeaker),
+        AudioRouteKind::Bluetooth
+    );
+    assert_eq!(
+        PlatformAudioBridge::audio_route_set_force(AudioRouteKind::BuiltInSpeaker),
+        AudioRouteKind::BuiltInSpeaker
+    );
+    assert!(!PlatformAudioBridge::audio_route_respects_external_headset());
+    let hook_route: Arc<RwLock<AudioRouteKind>> =
+        Arc::new(RwLock::new(AudioRouteKind::WiredHeadset));
+    let hook_route_q: Arc<RwLock<AudioRouteKind>> = Arc::clone(&hook_route);
+    let hook_route_s: Arc<RwLock<AudioRouteKind>> = Arc::clone(&hook_route);
+    PlatformAudioBridge::register_route_hooks(
+        Some(Arc::new(move || -> AudioRouteKind {
+            safe_rwlock_read(&hook_route_q).map_or(
+                AudioRouteKind::SystemDefault,
+                |g: RwLockReadGuard<'_, AudioRouteKind>| *g,
+            )
+        })),
+        Some(Arc::new(move |target: AudioRouteKind| -> bool {
+            if let Some(mut g) = safe_rwlock_write(&hook_route_s) {
+                *g = target;
+                true
+            } else {
+                false
+            }
+        })),
+    );
+    assert_eq!(
+        PlatformAudioBridge::audio_route_current(),
+        AudioRouteKind::WiredHeadset
+    );
+    assert_eq!(
+        PlatformAudioBridge::audio_route_set(AudioRouteKind::Earpiece),
+        AudioRouteKind::WiredHeadset
+    );
+    assert_eq!(
+        PlatformAudioBridge::audio_route_set_force(AudioRouteKind::Earpiece),
+        AudioRouteKind::Earpiece
+    );
+    assert!(PlatformAudioBridge::audio_capture_read_pcm(160).is_none());
+    assert!(PlatformAudioBridge::audio_capture_start(def_cfg));
+    assert!(PlatformAudioBridge::audio_capture_is_active());
+    assert_eq!(PlatformAudioBridge::audio_capture_config(), Some(def_cfg));
+    for idx in 0..70u64 {
+        PlatformAudioBridge::audio_capture_push_fallback_frame(AudioCaptureFrame::new(
+            16_000,
+            1,
+            vec![idx as i16; 400],
+            idx,
+        ));
+    }
+    let popped: AudioCaptureFrame = PlatformAudioBridge::audio_capture_read_pcm(0).expect("frame");
+    assert_eq!(popped.get_samples_i16().len(), 320);
+    let popped_short: AudioCaptureFrame =
+        PlatformAudioBridge::audio_capture_read_pcm(64).expect("short frame");
+    assert_eq!(popped_short.get_samples_i16().len(), 64);
+    let stop_flag: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+    let stop_flag_cb: Arc<AtomicBool> = Arc::clone(&stop_flag);
+    PlatformAudioBridge::register_capture_hooks(
+        Some(Arc::new(|_cfg: &AudioInputConfig| -> bool { true })),
+        Some(Arc::new(|limit: usize| -> Option<AudioCaptureFrame> {
+            Some(AudioCaptureFrame::new(16_000, 1, vec![7i16; limit], 99))
+        })),
+        Some(Arc::new(move || {
+            stop_flag_cb.store(true, Ordering::Release);
+        })),
+    );
+    assert!(PlatformAudioBridge::audio_capture_start(def_cfg));
+    let hooked_frame: AudioCaptureFrame =
+        PlatformAudioBridge::audio_capture_read_pcm(16).expect("hooked frame");
+    assert_eq!(hooked_frame.get_samples_i16().len(), 16);
+    PlatformAudioBridge::audio_capture_stop();
+    assert!(!PlatformAudioBridge::audio_capture_is_active());
+    assert!(stop_flag.load(Ordering::Acquire));
+    PlatformAudioBridge::clear_hooks();
+    let mut metrics: AdaptiveFrameMetrics = AdaptiveFrameMetrics::default();
+    let mut plat_tel: PlatformPresentTelemetry = PlatformPresentTelemetry::default();
+    let _: &mut PlatformPresentTelemetry = plat_tel
+        .set_timing_source(PresentTimingSource::CompositorMeasured)
+        .set_upload_strategy(UploadStrategy::DirectGpu)
+        .set_cpu_mirror_active(false)
+        .set_upload_bytes(0)
+        .set_presented_frames(12)
+        .set_failed_frames(0)
+        .set_gpu_exec_ns(1_500_000)
+        .set_frame_callback_count(12)
+        .set_skipped_unchanged(false);
+    metrics.apply_platform_telemetry(&plat_tel);
+    assert_eq!(
+        metrics.get_present_outcome(),
+        SurfacePresentOutcome::Submitted
+    );
+    assert!(metrics.get_actual_presented_new_frames().is_measured());
+    assert!(metrics.get_gpu_exec_ms().is_measured());
+    let mut skip_tel: PlatformPresentTelemetry = PlatformPresentTelemetry::default();
+    let _: &mut PlatformPresentTelemetry = skip_tel
+        .set_timing_source(PresentTimingSource::SubmissionProxy)
+        .set_presented_frames(1)
+        .set_skipped_unchanged(true);
+    metrics.apply_platform_telemetry(&skip_tel);
+    assert_eq!(
+        metrics.get_present_outcome(),
+        SurfacePresentOutcome::SkippedUnchanged
+    );
+    assert!(metrics.get_actual_presented_new_frames().is_proxy());
+    let mut fail_tel: PlatformPresentTelemetry = PlatformPresentTelemetry::default();
+    let _: &mut PlatformPresentTelemetry = fail_tel
+        .set_timing_source(PresentTimingSource::Unobservable)
+        .set_failed_frames(2);
+    metrics.apply_platform_telemetry(&fail_tel);
+    assert_eq!(metrics.get_present_outcome(), SurfacePresentOutcome::Failed);
+    let _def_store: PlatformStorageHandle = PlatformStorageHandle::platform_default();
+    let _ns_store: PlatformStorageHandle = PlatformStorageHandle::persistent("euv/unit test");
+    let _empty_ns: PlatformStorageHandle = PlatformStorageHandle::persistent("   ");
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let stamp: u128 = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d: Duration| d.as_nanos())
+            .unwrap_or(1);
+        let p_path: PathBuf = env::temp_dir().join(format!("euv-plat-kv-{stamp}.json"));
+        let handle: PlatformStorageHandle = PlatformStorageHandle::persistent_at(p_path.clone());
+        assert!(handle.set("k", "v").is_ok());
+        assert_eq!(handle.get("k").as_deref(), Some("v"));
+        let _: io::Result<()> = fs::remove_file(&p_path);
+    }
+    let mut tui_renderer: TerminalRenderer = TerminalRenderer::default();
+    tui_renderer.record_input_received();
+    let mut tree: SceneTree = SceneTree::default();
+    let root: NodeId = tree.create_view(Style::default());
+    let lbl: NodeId = tree.create_text("hello".to_string(), Style::default());
+    tree.append_child(root, lbl);
+    let mut out_buf: Vec<u8> = Vec::new();
+    let write_res: TerminalWriteResult = tui_renderer.render_tree_to_writer(
+        &tree,
+        40,
+        10,
+        TerminalRenderMode::InteractiveTui,
+        &mut out_buf,
+    );
+    assert_eq!(write_res.get_status(), CliWriteStatus::Written);
+    let mut cli_out: Vec<u8> = Vec::new();
+    let mut cli_err: Vec<u8> = Vec::new();
+    assert_eq!(
+        TerminalCellGrid::write_cli_streams(
+            &tree,
+            40,
+            10,
+            Some("diag"),
+            &mut cli_out,
+            &mut cli_err,
+        ),
+        CliWriteStatus::Written
+    );
+    let mut batch_out: Vec<u8> = Vec::new();
+    let batch_res: TerminalWriteResult =
+        TerminalCellGrid::write_cli_batched_output(&mut batch_out, &["alpha", "beta"], 4);
+    assert_eq!(batch_res.get_status(), CliWriteStatus::Written);
+}
+
+#[test]
+fn zero_quality_downgrade_invariance_under_sustained_load_and_fallback() {
+    assert!((FRAME_BUDGET_MIN_SCALE_GPU - 1.0).abs() < 1.0e-6);
+    assert!((FRAME_BUDGET_MIN_SCALE_SOFTWARE - 1.0).abs() < 1.0e-6);
+    let mut stab: FrameBudgetStabilizer = FrameBudgetStabilizer::with_min_scale(0.35);
+    assert!((stab.get_min_scale() - 1.0).abs() < 1.0e-6);
+    assert!((stab.get_workload_scale() - 1.0).abs() < 1.0e-6);
+    for _ in 0..80_usize {
+        let scale: f32 = stab.record_frame(33.3, 28.0, 120.0);
+        assert!((scale - 1.0).abs() < 1.0e-6);
+        assert!((stab.get_workload_scale() - 1.0).abs() < 1.0e-6);
+    }
+    assert!(stab.get_over_budget_streak() >= 80);
+    assert!(stab.get_p95_frame_ms() > 30.0);
+    for _ in 0..70_usize {
+        let scale: f32 = stab.record_frame(4.0, 2.0, 120.0);
+        assert!((scale - 1.0).abs() < 1.0e-6);
+    }
+    assert!(stab.get_under_budget_streak() > 0);
+    let _mid: f32 = stab.record_frame(8.5, 6.9, 120.0);
+    assert!((stab.get_workload_scale() - 1.0).abs() < 1.0e-6);
+    let baseline: RenderSemanticsContract =
+        RenderSemanticsContract::from_render_config(RenderConfig::software(), 0.5);
+    assert!((baseline.get_resolution_scale() - 1.0).abs() < 1.0e-6);
+    let nan_contract: RenderSemanticsContract =
+        RenderSemanticsContract::from_render_config(RenderConfig::software(), f32::NAN);
+    assert!((nan_contract.get_resolution_scale() - 1.0).abs() < 1.0e-6);
+    assert!(baseline.matches_visual_fidelity(&nan_contract));
+    let mut fallback: FallbackPolicyEngine = FallbackPolicyEngine::with_display_hz(120.0, baseline);
+    for step in 0..20_u64 {
+        let _: FallbackAction = fallback.record_frame_duration_ms(30.0, step * 500);
+        assert!(fallback.verify_no_visual_degradation(&baseline));
+    }
+    let (app, _wid): (App, WindowId) = headless_test_app();
+    assert!((app.scene_workload_scale() - 1.0).abs() < 1.0e-6);
+    assert_eq!(
+        PlatformKind::Ios.default_gpu_pixel_budget(390.0),
+        PlatformKind::MacOs.default_gpu_pixel_budget(2560.0)
+    );
+    assert_eq!(
+        PlatformKind::Wearable.default_gpu_pixel_budget(200.0),
+        PLATFORM_UNIFORM_GPU_PIXEL_BUDGET
+    );
+}

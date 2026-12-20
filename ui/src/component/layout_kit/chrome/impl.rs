@@ -150,15 +150,13 @@ impl EuvToolbar {
                     .get_mut_paint()
                     .set_background(Some(card_s.get_bg()))
                     .set_border(Border::new(geo.get_border_width(), card_s.get_border()))
-                    .set_radius(CornerRadius::all(geo.get_radius_md()))
-                    .set_shadow(Some(geo.get_shadow_xs()));
+                    .set_radius(CornerRadius::all(geo.get_radius_md()));
             }
             if sticky_on {
                 let _: &mut LayoutStyle = st
                     .get_mut_layout()
                     .set_position(Position::Relative)
                     .set_z_index(Z_INDEX_CHROME);
-                let _: &mut PaintStyle = st.get_mut_paint().set_shadow(Some(geo.get_shadow_sm()));
             }
             st.with_overrides(opt_style)
         };
@@ -519,7 +517,6 @@ impl EuvBackToTop {
                 Paint::Radius(Length::Number(RADIUS_PILL))
                 Paint::Background(surface.get_bg())
                 Paint::Border(Border::new(geo.get_border_width(), surface.get_border()))
-                Paint::Shadow(geo.get_shadow_md())
                 Interact::Cursor(CursorIcon::Pointer)
                 Layout::ZIndex(ZIndex::Layer(Z_INDEX_CHROME))
                 Layout::Display(if visible { Display::Flex } else { Display::None })
@@ -934,7 +931,7 @@ impl EuvAffix {
                 let _: &mut PaintStyle = st
                     .get_mut_paint()
                     .set_background(Some(card_s.get_bg()))
-                    .set_shadow(Some(geo.get_shadow_sm()));
+                    .set_border(Border::new(geo.get_border_width(), card_s.get_border()));
                 let _: &mut LayoutStyle = st.get_mut_layout().set_top(Some(offset_top));
             }
             st.with_overrides(opt_style)

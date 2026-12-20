@@ -800,7 +800,8 @@ pub(crate) fn collect_acquired_permission_info(
             gpu_info.get_device_name()
         ),
         SystemPermission::Microphone => format!(
-            "Acquired: PCM audio input ready (48kHz mono) · Platform: {platform:?} · Key: {native_key}"
+            "Acquired: PCM audio input ready (48kHz mono) · Route: {} · Platform: {platform:?} · Key: {native_key}",
+            PlatformAudioBridge::audio_route_current().as_str()
         ),
         SystemPermission::LocationWhenInUse => format!(
             "Acquired: Foreground geolocation ready · Locale: {locale} · Orientation: {orient:?}"
@@ -832,16 +833,7 @@ pub(crate) fn collect_acquired_permission_info(
             hub.biometric_kind()
         ),
         SystemPermission::FileStorage => {
-            #[cfg(not(target_arch = "wasm32"))]
-            let dir_label: String = env::current_dir()
-                .ok()
-                .and_then(|p: PathBuf| {
-                    p.file_name()
-                        .map(|n: &OsStr| n.to_string_lossy().into_owned())
-                })
-                .unwrap_or_else(|| "sandbox".to_string());
-            #[cfg(target_arch = "wasm32")]
-            let dir_label: String = "OPFS/IndexedDB".to_string();
+            let dir_label: &str = platform.storage_root_label();
             format!(
                 "Acquired: Storage root '{dir_label}' · Font: {} · Key: {native_key}",
                 font_info.get_family_name()

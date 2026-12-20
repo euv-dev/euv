@@ -995,16 +995,21 @@ public final class EuvActivity extends Activity {
                 synchronized (moveLock) {
                     moreMoves = hasPendingMove;
                 }
+                int needsFrameCode = (handle != 0) ? EuvNativeBridge.nativeNeedsFrame(handle) : 0;
                 boolean needsNext = (presented < 0)
                     || pendingForcePresent
                     || moreMoves
-                    || (handle != 0 && EuvNativeBridge.nativeNeedsFrame(handle) != 0);
+                    || (needsFrameCode != 0);
                 if (needsNext) {
                     renderHandler.removeCallbacks(idleSettleRunnable);
                     pumpActive = true;
                     ensureSurfaceFrameRateLocked(true);
                     choreographerArmed = true;
-                    Choreographer.getInstance().postFrameCallback(this);
+                    if (needsFrameCode == 2) {
+                        renderHandler.post(immediatePumpRunnable);
+                    } else {
+                        Choreographer.getInstance().postFrameCallback(this);
+                    }
                 } else {
                     pumpActive = false;
                     lastNanos = 0;
@@ -1021,6 +1026,7 @@ public final class EuvActivity extends Activity {
         };
 
         private final Runnable idleSettleRunnable = this::runIdleSettleOnRenderThread;
+        private final Runnable immediatePumpRunnable = () -> renderFrameCallback.doFrame(System.nanoTime());
 
         private void runIdleSettleOnRenderThread() {
             if (!running || destroyed || !activityResumed || !surfaceReady || handle == 0) {
@@ -2000,6 +2006,7 @@ public final class EuvActivity extends Activity {
             pumpActive = false;
             choreographerArmed = false;
             renderHandler.removeCallbacks(idleSettleRunnable);
+            renderHandler.removeCallbacks(immediatePumpRunnable);
             ensureSurfaceFrameRateLocked(false);
             Choreographer.getInstance().removeFrameCallback(renderFrameCallback);
         }

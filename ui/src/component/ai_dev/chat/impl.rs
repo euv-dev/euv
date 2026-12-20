@@ -1550,7 +1550,6 @@ impl EuvChatComposer {
             Paint::Background(card_surf.get_bg())
             Paint::Border(Border::new(geom.get_border_width(), card_surf.get_border()))
             Paint::Radius(Length::Number(geom.get_radius_xl().max(16.0)))
-            Paint::Shadow(geom.get_shadow_sm())
         }
         .with_overrides(*style);
         let input_st: Style = style! {

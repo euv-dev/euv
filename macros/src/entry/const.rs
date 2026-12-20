@@ -16,6 +16,9 @@ pub(crate) const EUV_ATTR_HEADLESS: &str = "headless";
 /// Attribute key enabling borderless fullscreen presentation (`fullscreen = true`).
 pub(crate) const EUV_ATTR_FULLSCREEN: &str = "fullscreen";
 
+/// Attribute key omitting browser `wasm_bindgen(start)` export for pure ABI v2 `guest-wasm` builds (`guest = true`).
+pub(crate) const EUV_ATTR_GUEST: &str = "guest";
+
 /// Render mode keyword for automatic backend selection.
 pub(crate) const EUV_RENDER_AUTO: &str = "auto";
 
@@ -65,7 +68,7 @@ pub(crate) const CFG_OS_NUTTX: &str = "nuttx";
 pub(crate) const CFG_ENV_OHOS: &str = "ohos";
 
 /// Error message when an unsupported key is passed inside `#[euv(...)]`.
-pub(crate) const ERR_EUV_UNKNOWN_ATTR: &str = "unknown `#[euv]` attribute — supported keys are `title`, `width`, `height`, `render`, `headless`, `fullscreen`";
+pub(crate) const ERR_EUV_UNKNOWN_ATTR: &str = "unknown `#[euv]` attribute — supported keys are `title`, `width`, `height`, `render`, `headless`, `fullscreen`, `guest`";
 
 /// Error message when an invalid render mode is passed to `#[euv(render = ...)]`.
 pub(crate) const ERR_EUV_INVALID_RENDER: &str =

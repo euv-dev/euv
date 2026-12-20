@@ -2067,3 +2067,7 @@ pub(crate) const GTK_PREFER_DARK_KEY: &str = "gtk-application-prefer-dark-theme"
     target_os = "linux"
 ))]
 pub(crate) const ERR_SURFACE_LOCK_CONTENDED: &str = "platform surface lock contended";
+
+/// Fallback namespace identifier used by `PlatformStorageHandle::persistent` when the caller passes an empty string.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const STORAGE_DEFAULT_NAMESPACE: &str = "default";

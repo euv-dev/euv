@@ -112,7 +112,6 @@ impl EuvAlertDialog {
             Paint::Border(Border::new(geometry.get_border_width(), theme_palette.get_border()))
             Paint::Radius(Length::Number(geometry.get_radius_lg()))
             Layout::Overflow(Overflow::Hidden)
-            Paint::Shadow(geometry.get_shadow_lg())
             Interact::StopEvent(Toggle::On)
         };
         let text_fifteenth_style: Style = style! {
@@ -698,7 +697,7 @@ impl EuvToggleGroup {
                 surf.get_bg(),
                 surf.get_fg(),
                 Border::new(border_width, surf.get_border()),
-                Some(geometry.get_shadow_xs()),
+                None,
             )
         } else {
             let muted: SurfaceColors = theme_palette.surface(SurfaceRole::Muted);
@@ -1220,7 +1219,6 @@ impl EuvCommand {
                 Paint::Background(theme_palette.get_card())
                 Paint::Border(Border::new(geometry.get_border_width(), theme_palette.get_border()))
                 Paint::Radius(Length::Number(geometry.get_radius_lg()))
-                Paint::Shadow(geometry.get_shadow_md())
             }
         };
         let scroll_style: Style = style! {
@@ -1269,8 +1267,7 @@ impl EuvCommand {
                                         live_g.get_border_width(),
                                         live_p.get_border(),
                                     ))
-                                    .set_radius(CornerRadius::all(live_g.get_radius_lg()))
-                                    .set_shadow(Some(live_g.get_shadow_md()));
+                                    .set_radius(CornerRadius::all(live_g.get_radius_lg()));
                                 tree.mark_dirty(root, DIRTY_PAINT);
                             }
                         },
@@ -1395,7 +1392,6 @@ impl EuvHoverCard {
             Paint::Border(Border::new(geometry.get_border_width(), theme_palette.get_border()))
             Paint::Radius(Length::Number(geometry.get_radius_lg()))
             Layout::Overflow(Overflow::Hidden)
-            Paint::Shadow(geometry.get_shadow_lg())
             Interact::PointerEvents(if init_open { PointerEvents::Auto } else { PointerEvents::None })
             Interact::StopEvent(Toggle::On)
             Interact::StopScroll(Toggle::On)
@@ -1465,8 +1461,10 @@ impl EuvHoverCard {
                             .get_mut_style()
                             .get_mut_paint()
                             .set_background(Some(live_p.get_card()))
-                            .set_border(Border::new(live_g.get_border_width(), live_p.get_border()))
-                            .set_shadow(Some(live_g.get_shadow_lg()));
+                            .set_border(Border::new(
+                                live_g.get_border_width(),
+                                live_p.get_border(),
+                            ));
                         tree.mark_dirty(popup, DIRTY_PAINT);
                     }
                     if let Some(t_node) = tree.get_node_mut(title_node) {

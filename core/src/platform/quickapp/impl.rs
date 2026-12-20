@@ -474,10 +474,6 @@ impl QuickAppPlatform {
                 emitted.push(WindowEvent::System(SystemEvent::Terminate));
             }
             QuickAppLifecycleHook::OnBackPress => {
-                emitted.push(WindowEvent::KeyDown(
-                    wid,
-                    KeyEvent::new(KeyCode::Back, Modifiers::default(), false),
-                ));
                 emitted.push(WindowEvent::System(SystemEvent::BackPressed));
             }
             QuickAppLifecycleHook::OnConfigurationChanged { theme, locale } => {

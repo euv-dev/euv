@@ -18,13 +18,14 @@ impl Parse for EuvAttrArgs {
         let mut render: Option<EntryRenderMode> = None;
         let mut headless: Option<LitBool> = None;
         let mut fullscreen: Option<LitBool> = None;
+        let mut guest: Option<LitBool> = None;
         let mut first_opt_span: Option<Span> = None;
         while !input.is_empty() {
             let key: Ident = input.parse()?;
             let kspan: Span = key.span();
             let kname: String = key.to_string();
             let _: Token![=] = input.parse()?;
-            if first_opt_span.is_none() {
+            if kname.as_str() != EUV_ATTR_GUEST && first_opt_span.is_none() {
                 first_opt_span = Some(kspan);
             }
             match kname.as_str() {
@@ -73,6 +74,12 @@ impl Parse for EuvAttrArgs {
                     }
                     fullscreen = Some(input.parse()?);
                 }
+                EUV_ATTR_GUEST => {
+                    if guest.is_some() {
+                        return Err(Error::new(kspan, ERR_EUV_DUPLICATE_ATTR));
+                    }
+                    guest = Some(input.parse()?);
+                }
                 _ => return Err(Error::new(kspan, ERR_EUV_UNKNOWN_ATTR)),
             }
             let _: Option<Token![,]> = input.parse()?;
@@ -84,6 +91,7 @@ impl Parse for EuvAttrArgs {
             render,
             headless,
             fullscreen,
+            guest,
             first_opt_span,
         })
     }

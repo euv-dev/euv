@@ -480,7 +480,6 @@ impl EuvKanbanBoard {
                             Paint::Background(card_surface.get_bg())
                             Paint::Border(Border::new(border_w, border_col))
                             Paint::Radius(Length::Number(geo.get_radius_md()))
-                            Paint::Shadow(geo.get_shadow_xs())
                             Interact::Cursor(CursorIcon::Pointer)
                         };
                         let card_title_style: Style = style! {

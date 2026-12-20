@@ -3,10 +3,15 @@ use super::*;
 /// Target execution scope for a dynamically downloaded `.wasm` module.
 #[derive(Clone, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize)]
 pub enum WasmDynamicScope {
-    /// Scoped partial slot replacing only a single named component subtree without disturbing siblings.
+    /// Scoped component slot replacing only a single named component subtree without disturbing siblings.
     Partial {
         /// Unique target slot identifier (e.g. `"wasm_promo_slot"`).
         slot_id: String,
+    },
+    /// Scoped page route replacing a single route tree with independent LKG rollback and zero impact on sibling routes.
+    Page {
+        /// Normalized target route path (e.g. `"/promo-live"`).
+        route: String,
     },
     /// Global full-application bundle atomically taking over the root shell and route table with LKG rollback.
     #[default]

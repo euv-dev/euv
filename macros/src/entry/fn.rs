@@ -142,6 +142,7 @@ pub(crate) fn expand_euv_attr(args: EuvAttrArgs, mut func: ItemFn) -> proc_macro
             }
         }
     };
+    let is_guest_wasm: bool = args.guest.map(|lit: LitBool| lit.value()).unwrap_or(false);
     let arch_wasm32: &str = CFG_ARCH_WASM32;
     let os_wasi: &str = CFG_OS_WASI;
     let os_android: &str = CFG_OS_ANDROID;
@@ -151,13 +152,24 @@ pub(crate) fn expand_euv_attr(args: EuvAttrArgs, mut func: ItemFn) -> proc_macro
     let os_visionos: &str = CFG_OS_VISIONOS;
     let os_nuttx: &str = CFG_OS_NUTTX;
     let env_ohos: &str = CFG_ENV_OHOS;
+    let web_start_item: proc_macro2::TokenStream = if is_guest_wasm {
+        quote! {}
+    } else {
+        quote! {
+            /// WebAssembly browser application entry point.
+            #[cfg(all(target_arch = #arch_wasm32, not(target_os = #os_wasi)))]
+            #[::wasm_bindgen::prelude::wasm_bindgen(start)]
+            pub fn euv_web_start() {
+                __euv_launch();
+            }
+        }
+    };
     quote! {
         #func
         /// Launches the `#[euv]` application across the active platform runtime.
         fn __euv_launch() {
             #launch_body
         }
-        /// Native desktop and TUI/CLI entry point.
         #[cfg(not(any(
             target_arch = #arch_wasm32,
             target_os = #os_android,
@@ -168,15 +180,11 @@ pub(crate) fn expand_euv_attr(args: EuvAttrArgs, mut func: ItemFn) -> proc_macro
             target_os = #os_nuttx,
             target_env = #env_ohos
         )))]
+        /// Native desktop and TUI/CLI entry point.
         fn main() {
             __euv_launch();
         }
-        /// WebAssembly browser application entry point.
-        #[cfg(all(target_arch = #arch_wasm32, not(target_os = #os_wasi)))]
-        #[::wasm_bindgen::prelude::wasm_bindgen(start)]
-        pub fn euv_web_start() {
-            __euv_launch();
-        }
+        #web_start_item
         /// WebAssembly MiniApp and QuickApp host entry point.
         #[cfg(target_arch = #arch_wasm32)]
         #[unsafe(no_mangle)]

@@ -8,8 +8,8 @@ unsafe impl Send for EuvPakOsMap {}
 #[cfg(any(unix, windows))]
 unsafe impl Sync for EuvPakOsMap {}
 
-/// Deterministic RAII unmapping when the last `Arc<EuvPakOsMap>` drops.
 #[cfg(any(unix, windows))]
+/// Deterministic RAII unmapping when the last `Arc<EuvPakOsMap>` drops.
 impl Drop for EuvPakOsMap {
     /// Releases the underlying OS virtual memory mapping without leaking descriptors or pages.
     fn drop(&mut self) {
@@ -205,12 +205,11 @@ impl EuvPakMapping {
         }
     }
 
-    /// Returns the non-null base pointer of the backing byte buffer on native targets when non-empty.
+    /// Returns the non-null base pointer of the backing byte buffer when non-empty across all targets.
     ///
     /// # Returns
     ///
     /// - `Option<NonNull<u8>>` - Non-null pointer to the first byte or `None` when empty.
-    #[cfg(any(unix, windows))]
     #[must_use]
     pub fn base_non_null(&self) -> Option<NonNull<u8>> {
         let Self { backing } = self;
@@ -222,6 +221,7 @@ impl EuvPakMapping {
                     NonNull::new(bytes.as_ptr().cast_mut())
                 }
             }
+            #[cfg(any(unix, windows))]
             EuvPakBacking::OsMapped(os_map) => Some(os_map.ptr),
         }
     }

@@ -6,6 +6,7 @@
 //! backends for Web, Android, iOS, iPadOS, macOS, Windows, and Linux.
 
 mod app;
+mod concurrency;
 mod dynamic;
 mod font;
 mod game;
@@ -19,9 +20,11 @@ mod render;
 mod resource;
 mod runtime;
 mod scene;
+mod storage;
 mod style;
 mod sync_lock;
 mod system;
+mod time;
 mod window;
 
 #[cfg(test)]
@@ -29,9 +32,9 @@ mod window;
 mod tests;
 
 pub use {
-    app::*, dynamic::*, font::*, game::*, layout::*, media::*, panic_forensics::*, parallel::*,
-    platform::*, reactive::*, render::*, resource::*, runtime::*, scene::*, style::*, sync_lock::*,
-    system::*, window::*,
+    app::*, concurrency::*, dynamic::*, font::*, game::*, layout::*, media::*, panic_forensics::*,
+    parallel::*, platform::*, reactive::*, render::*, resource::*, runtime::*, scene::*,
+    storage::*, style::*, sync_lock::*, system::*, time::*, window::*,
 };
 
 #[cfg(all(test, target_os = "linux"))]
@@ -63,6 +66,8 @@ use std::ffi::CStr;
 use std::ffi::CString;
 #[cfg(all(unix, not(target_os = "watchos")))]
 use std::ffi::c_char;
+#[cfg(any(unix, windows))]
+use std::ffi::c_void;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 use std::mem::size_of_val;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -93,28 +98,28 @@ use std::{
     f32::consts::{FRAC_PI_2, FRAC_PI_3, PI, SQRT_2, TAU},
     fmt::{self, Formatter},
     hash::{Hash, Hasher},
+    io::{self, ErrorKind, Write},
     marker::PhantomData,
     mem::{MaybeUninit, align_of, replace, size_of, swap, take, transmute},
     ops::{Add, Mul, Sub},
     panic::{AssertUnwindSafe, PanicHookInfo, catch_unwind, set_hook, take_hook},
     path::{Path, PathBuf},
-    ptr::null_mut,
+    ptr::{NonNull, null_mut},
     rc::{Rc, Weak},
     slice::{from_raw_parts, from_raw_parts_mut},
-    str::{Chars, from_utf8},
+    str::{Chars, Utf8Error, from_utf8},
     sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering},
     thread::panicking,
+    time::Duration,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use std::{
     backtrace::Backtrace,
     env,
+    ffi::OsStr,
     fs::{self, File},
     hint::spin_loop,
-    io::{
-        self, BufRead, BufReader, ErrorKind, IsTerminal, Read, Seek, SeekFrom, Write, stderr,
-        stdout,
-    },
+    io::{BufRead, BufReader, IsTerminal, Read, Seek, SeekFrom, stderr, stdout},
     net::{SocketAddr, TcpStream, ToSocketAddrs},
     panic::resume_unwind,
     str::Lines,
@@ -123,10 +128,8 @@ use std::{
         Builder, JoinHandle, Thread, available_parallelism, current, park, park_timeout, sleep,
         spawn, yield_now,
     },
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Instant, SystemTime, UNIX_EPOCH},
 };
-#[cfg(any(unix, windows))]
-use std::{ffi::c_void, ptr::NonNull};
 #[cfg(unix)]
 use std::{mem::zeroed, os::unix::io::AsRawFd, sync::atomic::AtomicI32};
 #[cfg(any(test, windows, target_os = "android", target_os = "linux"))]
@@ -143,14 +146,13 @@ use {
     raw_ptr_cast::{RawAddr, RawPtr, StackBuf},
     serde::{
         Deserialize, Serialize,
+        de::DeserializeOwned,
         ser::{SerializeStruct, Serializer},
     },
     serde_json::{Value, from_str, to_string, to_string_pretty},
     tokio::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard, oneshot},
 };
 
-#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
-use js_sys::WebAssembly;
 #[cfg(target_arch = "wasm32")]
 use {
     js_sys::{Array, ArrayBuffer, Function, Object, Promise, Reflect, Uint8Array, global},
@@ -161,4 +163,9 @@ use {
         WebGlBuffer, WebGlFramebuffer, WebGlProgram, WebGlRenderbuffer, WebGlShader, WebGlTexture,
         WebGlUniformLocation, WebGlVertexArrayObject, Window, window,
     },
+};
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+use {
+    js_sys::{Date, WebAssembly},
+    web_sys::Storage,
 };

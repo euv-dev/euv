@@ -1972,8 +1972,9 @@ impl PlatformBackend for LinuxPlatform {
         for rec in self.get_mut_windows().values_mut() {
             let LinuxWindowRecord { egl_gles, .. } = rec;
             if let Some(surf_arc) = egl_gles.as_ref()
-                && let Ok(surf) = surf_arc.try_write()
+                && let Ok(mut surf) = surf_arc.try_write()
             {
+                surf.set_vsync_enabled(interval != 0);
                 linux_egl_set_swap_interval(&surf, interval);
             }
         }

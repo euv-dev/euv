@@ -637,7 +637,6 @@ pub(crate) fn mount_overview_page(state: &ShowcaseState, tokens: ThemeTokens) ->
             Paint::Background(live_p.get_card())
             Paint::Border(Border::new(live_g.get_border_width().max(1.0), live_p.get_primary().with_alpha(96)))
             Paint::Radius(Length::Number(live_g.get_radius_xl()))
-            Paint::Shadow(live_g.get_shadow_sm())
         }
     };
     let headline_style = move || -> Style {

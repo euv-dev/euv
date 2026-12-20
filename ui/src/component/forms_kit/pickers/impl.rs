@@ -450,7 +450,6 @@ impl EuvDateRangePicker {
             Paint::Background(card_surface.get_bg())
             Paint::Border(Border::new(init_geometry.get_border_width(), card_surface.get_border()))
             Paint::Radius(Length::Number(init_geometry.get_radius_lg()))
-            Paint::Shadow(init_geometry.get_shadow_md())
             Layout::Overflow(Overflow::Scroll)
             Interact::StopEvent(Toggle::On)
             Interact::StopScroll(Toggle::On)

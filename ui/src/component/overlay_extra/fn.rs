@@ -574,11 +574,7 @@ pub(crate) fn bind_overlay_card_theme_effect(
             let live_p: ThemePalette = tok.get_palette();
             let live_g: ThemeGeometry = tok.get_geometry();
             let live_card: SurfaceColors = live_p.surface(SurfaceRole::Card);
-            let live_shadow: Shadow = if large_shadow {
-                live_g.get_shadow_lg()
-            } else {
-                live_g.get_shadow_md()
-            };
+            let _: bool = large_shadow;
             if let Some(scrim_id) = scrim_opt
                 && let Some(scrim_node) = tree.get_node_mut(scrim_id)
             {
@@ -596,8 +592,7 @@ pub(crate) fn bind_overlay_card_theme_effect(
                     .set_border(Border::new(
                         live_g.get_border_width(),
                         live_card.get_border(),
-                    ))
-                    .set_shadow(Some(live_shadow));
+                    ));
                 tree.mark_dirty(card, DIRTY_PAINT);
             }
             if let Some(pill_id) = pill_opt
@@ -1112,7 +1107,6 @@ pub(crate) fn render_sliding_overlay(
         Flex::Direction(axis_dir)
         Paint::Background(card_s.get_bg())
         Paint::Border(Border::new(geometry.get_border_width(), card_s.get_border()))
-        Paint::Shadow(geometry.get_shadow_lg())
         Layout::Overflow(Overflow::Hidden)
         Interact::StopEvent(Toggle::On)
     };

@@ -2902,7 +2902,7 @@ impl Mesh3D {
         proxy
     }
 
-    /// Produces a mid-detail decimated mesh by retaining dominant triangles while preserving bounding silhouette.
+    /// Produces a watertight mid-detail decimated mesh using material-boundary-preserving vertex-grid clustering so curved panels and sub-material seams never develop holes.
     ///
     /// # Arguments
     ///
@@ -2911,55 +2911,135 @@ impl Mesh3D {
     ///
     /// # Returns
     ///
-    /// - `Self` - Decimated intermediate LOD mesh.
+    /// - `Self` - Watertight decimated intermediate LOD mesh.
     #[must_use]
     pub fn build_mid_lod(&self, suffix: &str) -> Self {
         let verts: &[Vertex3D] = self.get_vertices().as_slice();
         let tris: &[[u32; 3]] = self.get_indices().as_slice();
-        if tris.len() <= 24 {
+        if tris.len() <= 24 || verts.is_empty() {
             return self.build_lod_proxy(suffix);
         }
-        let mut scored: Vec<(f32, [u32; 3], u16)> = Vec::with_capacity(tris.len());
-        let default_mat: PbrMaterial = self.get_material();
-        for (tri_idx, tri) in tris.iter().copied().enumerate() {
-            let (i0, i1, i2): (usize, usize, usize) =
-                (tri[0] as usize, tri[1] as usize, tri[2] as usize);
-            if i0 < verts.len() && i1 < verts.len() && i2 < verts.len() {
-                let p0: Vec3 = verts[i0].get_position();
-                let p1: Vec3 = verts[i1].get_position();
-                let p2: Vec3 = verts[i2].get_position();
-                let area2: f32 = p1.sub(p0).cross(p2.sub(p0)).length_sq();
-                let (resolved_mat, slot): (PbrMaterial, u16) =
-                    self.resolve_triangle_material(tri_idx, default_mat);
-                let emissive_boost: f32 = if resolved_mat.get_emissive().length_sq() > 0.25 {
-                    8.0
-                } else {
-                    1.0
-                };
-                scored.push((area2 * emissive_boost, tri, slot));
+        let tri_mats: &[u16] = self.get_tri_materials().as_slice();
+        let has_tri_mats: bool =
+            tri_mats.len() == tris.len() && !self.get_sub_materials().is_empty();
+        let bounds: AxisAlignedBox3D = self.get_bounds();
+        let bmin: Vec3 = bounds.get_min();
+        let ext: Vec3 = bounds.get_max().sub(bmin);
+        let max_axis: f32 = ext.get_x().max(ext.get_y()).max(ext.get_z()).max(1.0e-4);
+        let grid_bins: f32 = if tris.len() > 2000 { 26.0 } else { 18.0 };
+        let inv_cell: f32 = grid_bins / max_axis;
+        let mut vert_primary_slot: Vec<u16> = vec![u16::MAX; verts.len()];
+        let mut vert_is_boundary: Vec<bool> = vec![false; verts.len()];
+        if has_tri_mats {
+            for (tri_idx, tri) in tris.iter().enumerate() {
+                let slot: u16 = tri_mats[tri_idx];
+                for &vi_u32 in tri.iter() {
+                    let vi: usize = vi_u32 as usize;
+                    if vi < verts.len() {
+                        let cur: u16 = vert_primary_slot[vi];
+                        if cur == u16::MAX {
+                            vert_primary_slot[vi] = slot;
+                        } else if cur != slot {
+                            vert_is_boundary[vi] = true;
+                        }
+                    }
+                }
             }
         }
-        scored.sort_unstable_by(
-            |alpha_val: &(f32, [u32; 3], u16), blue_val: &(f32, [u32; 3], u16)| {
-                blue_val.0.total_cmp(&alpha_val.0)
-            },
-        );
-        let keep: usize = (scored.len() / 2).max(12);
-        let mut reduced: Vec<[u32; 3]> = Vec::with_capacity(keep);
-        let mut reduced_slots: Vec<u16> = if self.get_tri_materials().is_empty() {
-            Vec::new()
+        let mut cluster_map: HashMap<(i32, i32, i32, u16, u8), u32> =
+            HashMap::with_capacity(verts.len() / 2);
+        let mut accum_pos: Vec<Vec3> = Vec::with_capacity(verts.len() / 2);
+        let mut accum_uv0: Vec<[f32; 2]> = Vec::with_capacity(verts.len() / 2);
+        let mut accum_cnt: Vec<u32> = Vec::with_capacity(verts.len() / 2);
+        let mut sample_verts: Vec<Vertex3D> = Vec::with_capacity(verts.len() / 2);
+        let mut remap: Vec<u32> = vec![0; verts.len()];
+        for (vi, v) in verts.iter().enumerate() {
+            let rel: Vec3 = v.get_position().sub(bmin);
+            let qx: i32 = (rel.get_x() * inv_cell).round() as i32;
+            let qy: i32 = (rel.get_y() * inv_cell).round() as i32;
+            let qz: i32 = (rel.get_z() * inv_cell).round() as i32;
+            let slot_key: u16 = if has_tri_mats {
+                let s: u16 = vert_primary_slot[vi];
+                if s == u16::MAX { 0 } else { s }
+            } else {
+                0
+            };
+            let bnd_key: u8 = u8::from(vert_is_boundary[vi]);
+            let key: (i32, i32, i32, u16, u8) = (qx, qy, qz, slot_key, bnd_key);
+            if let Some(&cid) = cluster_map.get(&key) {
+                let ci: usize = cid as usize;
+                accum_pos[ci] = accum_pos[ci].add(v.get_position());
+                let uv: [f32; 2] = v.get_uv0();
+                accum_uv0[ci][0] += uv[0];
+                accum_uv0[ci][1] += uv[1];
+                accum_cnt[ci] = accum_cnt[ci].saturating_add(1);
+                remap[vi] = cid;
+            } else {
+                let cid: u32 = sample_verts.len() as u32;
+                let _: Option<u32> = cluster_map.insert(key, cid);
+                accum_pos.push(v.get_position());
+                accum_uv0.push(v.get_uv0());
+                accum_cnt.push(1);
+                sample_verts.push(*v);
+                remap[vi] = cid;
+            }
+        }
+        let mut clustered_verts: Vec<Vertex3D> = Vec::with_capacity(sample_verts.len());
+        for (ci, mut v) in sample_verts.into_iter().enumerate() {
+            let inv_n: f32 = 1.0 / (accum_cnt[ci].max(1) as f32);
+            let avg_p: Vec3 = accum_pos[ci].scale(inv_n);
+            let avg_uv: [f32; 2] = [accum_uv0[ci][0] * inv_n, accum_uv0[ci][1] * inv_n];
+            v.set_position(avg_p);
+            v.set_uv0(avg_uv);
+            clustered_verts.push(v);
+        }
+        let mut reduced: Vec<[u32; 3]> = Vec::with_capacity(tris.len());
+        let mut reduced_slots: Vec<u16> = if has_tri_mats {
+            Vec::with_capacity(tris.len())
         } else {
-            Vec::with_capacity(keep)
+            Vec::new()
         };
-        for (_, tri, slot) in scored.into_iter().take(keep) {
-            reduced.push(tri);
-            if !self.get_tri_materials().is_empty() {
-                reduced_slots.push(slot);
+        let mut norm_accum: Vec<Vec3> = vec![Vec3::zero(); clustered_verts.len()];
+        for (tri_idx, tri) in tris.iter().copied().enumerate() {
+            let (o0, o1, o2): (usize, usize, usize) =
+                (tri[0] as usize, tri[1] as usize, tri[2] as usize);
+            if o0 >= verts.len() || o1 >= verts.len() || o2 >= verts.len() {
+                continue;
+            }
+            let c0: u32 = remap[o0];
+            let c1: u32 = remap[o1];
+            let c2: u32 = remap[o2];
+            if c0 == c1 || c1 == c2 || c2 == c0 {
+                continue;
+            }
+            let p0: Vec3 = clustered_verts[c0 as usize].get_position();
+            let p1: Vec3 = clustered_verts[c1 as usize].get_position();
+            let p2: Vec3 = clustered_verts[c2 as usize].get_position();
+            let cross_n: Vec3 = p1.sub(p0).cross(p2.sub(p0));
+            if cross_n.length_sq() <= 1.0e-12 {
+                continue;
+            }
+            norm_accum[c0 as usize] = norm_accum[c0 as usize].add(cross_n);
+            norm_accum[c1 as usize] = norm_accum[c1 as usize].add(cross_n);
+            norm_accum[c2 as usize] = norm_accum[c2 as usize].add(cross_n);
+            reduced.push([c0, c1, c2]);
+            if has_tri_mats {
+                reduced_slots.push(tri_mats[tri_idx]);
+            }
+        }
+        if reduced.len() < 12 {
+            let mut full_clone: Self = self.clone();
+            full_clone.set_name(format!("{}_{suffix}", self.get_name()));
+            return full_clone;
+        }
+        for (ci, sum_n) in norm_accum.into_iter().enumerate() {
+            if sum_n.length_sq() > 1.0e-12 {
+                clustered_verts[ci].set_normal(sum_n.normalize());
             }
         }
         let mut mid_mesh: Self = Self::from_parts(
             format!("{}_{suffix}", self.get_name()),
-            self.get_vertices().clone(),
+            clustered_verts,
             reduced,
             self.get_material(),
         );

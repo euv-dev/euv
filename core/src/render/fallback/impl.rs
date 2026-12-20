@@ -34,6 +34,11 @@ impl RenderSemanticsContract {
     /// - `Self` - Captured visual fidelity contract.
     #[must_use]
     pub fn from_render_config(config: RenderConfig, scale_factor: f32) -> Self {
+        let clamped_scale: f32 = if scale_factor.is_finite() {
+            scale_factor.max(1.0)
+        } else {
+            1.0
+        };
         Self {
             color_space: config.get_color_space(),
             antialiasing: config.get_antialiasing(),
@@ -41,7 +46,7 @@ impl RenderSemanticsContract {
             shadows_enabled: true,
             backdrop_blur_enabled: true,
             clipping_enabled: true,
-            resolution_scale: scale_factor.max(0.5),
+            resolution_scale: clamped_scale,
         }
     }
 

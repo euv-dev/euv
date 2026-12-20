@@ -2191,7 +2191,7 @@ pub(crate) fn win32_d3d11_create_swapchain(
             swapchain_state.set_swap_chain2(sc2 as usize);
             let set_lat: Win32DxgiSetMaximumFrameLatencyVtableFn =
                 transmute(win32_com_vtable_slot(sc2, 31));
-            let _: i32 = set_lat(sc2, 2);
+            let _: i32 = set_lat(sc2, 3);
             let get_waitable: Win32DxgiGetFrameLatencyWaitableVtableFn =
                 transmute(win32_com_vtable_slot(sc2, 33));
             swapchain_state.set_waitable_handle(get_waitable(sc2));
@@ -2818,6 +2818,9 @@ pub(crate) fn win32_d3d11_present_batch(
         };
         if pres_hr < 0 {
             return Err(win32_d3d11_hr_error(pres_hr));
+        }
+        if swapchain.get_present_mode() == PresentMode::Immediate {
+            return Ok((0, 0));
         }
         let mut stats: DxgiFrameStatistics = DxgiFrameStatistics::default();
         let get_stats: Win32DxgiGetFrameStatisticsVtableFn =
@@ -5561,6 +5564,9 @@ pub(crate) fn win32_d3d11_present_submission(
         };
         if pres_hr < 0 {
             return Err(win32_d3d11_hr_error(pres_hr));
+        }
+        if swapchain.get_present_mode() == PresentMode::Immediate {
+            return Ok((0, 0, range_count.max(1), prim_count));
         }
         let mut stats: DxgiFrameStatistics = DxgiFrameStatistics::default();
         let get_stats: Win32DxgiGetFrameStatisticsVtableFn =

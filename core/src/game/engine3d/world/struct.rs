@@ -527,6 +527,17 @@ pub(crate) struct World3dGpuPassScratch {
     pub(crate) visible_object_indices: Vec<u32>,
 }
 
+/// Contiguous triangle-index sub-range bound to a single mesh sub-material slot inside `GpuPbrMeshBuffer::indices`.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct CachedPbrSubRange {
+    /// Mesh-local material slot (`0` = primary instance material, `k > 0` = `mesh.sub_materials[k - 1]`).
+    pub(crate) mat_slot: u16,
+    /// Starting index inside `GpuPbrMeshBuffer::indices`.
+    pub(crate) index_start: u32,
+    /// Number of triangle indices belonging to `mat_slot`.
+    pub(crate) index_count: u32,
+}
+
 /// Per-LOD quantized index range and quantization bounds cached inside `World3dPbrPassScratch`.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct CachedPbrLodRange {
@@ -540,6 +551,10 @@ pub(crate) struct CachedPbrLodRange {
     pub(crate) bounds_extent: [f32; 4],
     /// Whether this LOD level contains morph target deltas.
     pub(crate) has_morphs: bool,
+    /// Starting offset into `World3dPbrPassScratch::cached_sub_ranges`.
+    pub(crate) sub_range_start: u32,
+    /// Number of multi-material sub-ranges (`0` when single-material fast path applies).
+    pub(crate) sub_range_count: u16,
 }
 
 /// Persistent quantized mesh cache and reusable sorting scratch enabling zero-allocation `World3D::build_gpu_pbr_scene_pass_into`.
@@ -551,6 +566,8 @@ pub(crate) struct World3dPbrPassScratch {
     pub(crate) cached_signature: (usize, usize, usize),
     /// Cached `LOD0..LOD3` index ranges and quantization bounds indexed by `mesh_id`.
     pub(crate) cached_lod_ranges: Vec<[CachedPbrLodRange; 4]>,
+    /// Flat cache of per-material-slot index sub-ranges referenced by `CachedPbrLodRange::{sub_range_start, sub_range_count}`.
+    pub(crate) cached_sub_ranges: Vec<CachedPbrSubRange>,
     /// Reusable 64-bit sort and hardware instancing coalescer arena.
     pub(crate) batcher: GpuPbrBatcherScratch3D,
     /// Lowest uploaded mipmap level (`0 = FullRes`, `u8::MAX = Unloaded`) per `World3D::textures` slot.

@@ -333,10 +333,12 @@ impl EuvGifPlayer {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     pub fn render(&self) -> NodeId {
+        let ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
         let init_p: ThemePalette = init_tok.get_palette();
         let init_g: ThemeGeometry = init_tok.get_geometry();
+        let inner_radius: f32 = concentric_radius(init_g.get_radius_lg(), SPACE_MD);
         let sig: Signal<GifAnimation> = self.get_state();
         let h_px: f32 = match self
             .get_style()
@@ -345,109 +347,112 @@ impl EuvGifPlayer {
             Some(Length::Number(px)) if px > 0.0 => px.max(48.0),
             _ => 150.0,
         };
-        let build_gif_children = move || -> Vec<NodeId> {
-            let live_tok: ThemeTokens = use_live_tokens(base_tokens);
-            let live_p: ThemePalette = live_tok.get_palette();
-            let live_g: ThemeGeometry = live_tok.get_geometry();
-            let inner_radius: f32 = concentric_radius(live_g.get_radius_lg(), SPACE_MD);
-            let anim: GifAnimation = sig.get();
-            let total_f: usize = anim.get_frames().len().max(1);
-            let cur_f: usize = (anim.get_current_frame() % total_f) + 1;
-            let is_playing: bool = anim.get_playing();
-            let gif_buf: ImageBuffer = anim.active_image();
-            let gif_aspect: f32 =
-                (gif_buf.get_width().max(1) as f32) / (gif_buf.get_height().max(1) as f32);
-            let gif_fit_w: f32 = (h_px * gif_aspect).round().max(48.0);
-            let on_toggle_gif = move |_: &Event| {
-                let mut next: GifAnimation = sig.get_untracked();
-                let cur_p: bool = next.get_playing();
-                next.set_playing(!cur_p);
-                let _: bool = sig.set(next);
-            };
-            let on_next_frame = move |_: &Event| {
-                let mut next: GifAnimation = sig.get_untracked();
-                next.next_frame();
-                let _: bool = sig.set(next);
-            };
-            vec![
-                {
-                    let row_eighth_style: Style = style! {
-                        Flex::Wrap(FlexWrap::Wrap)
-                        Width::Size(Length::Percent(100.0))
-                        Flex::JustifyContent(JustifyContent::SpaceBetween)
-                        Flex::AlignItems(AlignItems::Center)
-                        Space::Gap(Length::Number(SPACE_SM))
-                    };
-                    let text_fifteenth_style: Style = style! {
-                        Flex::Shrink(FlexFactor::One)
-                        Width::Min(Length::Number(0.0))
-                        Text::Size(Length::Number(live_g.get_font_body()))
-                        Text::Weight(FontWeight::SemiBold)
-                        Text::Color(live_p.get_card_foreground())
-                    };
-                    view! {
-                        row {
-                            style: row_eighth_style
-                            text {
-                                style: text_fifteenth_style
-                                { anim.get_metadata().get_title().clone() }
-                            }
-                            EuvBadge {
-                                label: format!("GIF · Frame {cur_f}/{total_f}")
-                                tone: if is_playing { EuvTone::Success } else { EuvTone::Neutral }
-                                tokens: live_tok
-                            }
-                        }
-                    }
-                },
-                {
-                    let row_seventh_style: Style = style! {
-                        Width::Size(Length::Percent(100.0))
-                        Height::Size(Length::Number(h_px))
-                        Flex::JustifyContent(JustifyContent::Center)
-                        Flex::AlignItems(AlignItems::Center)
-                        Paint::Background(live_p.get_media_surface())
-                        Paint::Radius(Length::Number(inner_radius))
-                        Paint::Border(Border::new(live_g.get_border_width(), live_p.get_border()))
-                        Layout::Overflow(Overflow::Hidden)
-                    };
-                    let image_tertiary_style: Style = style! {
-                        Width::Size(Length::Number(gif_fit_w))
-                        Width::Max(Length::Percent(100.0))
-                        Height::Size(Length::Number(h_px))
-                    };
-                    view! {
-                        row {
-                            style: row_seventh_style
-                            image {
-                                source: gif_buf
-                                style: image_tertiary_style
-                            }
-                        }
-                    }
-                },
-                view! {
-                    EuvActionRow {
-                        EuvButton {
-                            label: if is_playing {
-                                LABEL_PAUSE_GIF.to_string()
-                            } else {
-                                LABEL_PLAY_GIF.to_string()
-                            }
-                            tokens: live_tok
-                            small()
-                            on_click: on_toggle_gif
-                        }
-                        EuvButton {
-                            label: LABEL_NEXT_FRAME.to_string()
-                            tokens: live_tok
-                            secondary()
-                            small()
-                            on_click: on_next_frame
-                        }
-                    }
-                },
-            ]
+        let init_anim: GifAnimation = sig.get_untracked();
+        let init_total: usize = init_anim.get_frames().len().max(1);
+        let init_cur: usize = (init_anim.get_current_frame() % init_total) + 1;
+        let init_playing: bool = init_anim.get_playing();
+        let init_buf: ImageBuffer = init_anim.active_image();
+        let init_aspect: f32 =
+            (init_buf.get_width().max(1) as f32) / (init_buf.get_height().max(1) as f32);
+        let init_fit_w: f32 = (h_px * init_aspect).round().max(48.0);
+        let on_toggle_gif = move |_: &Event| {
+            let mut next: GifAnimation = sig.get_untracked();
+            let cur_p: bool = next.get_playing();
+            next.set_playing(!cur_p);
+            let _: bool = sig.set(next);
+        };
+        let on_next_frame = move |_: &Event| {
+            let mut next: GifAnimation = sig.get_untracked();
+            next.next_frame();
+            let _: bool = sig.set(next);
+        };
+        let text_title_style: Style = style! {
+            Flex::Shrink(FlexFactor::One)
+            Width::Min(Length::Number(0.0))
+            Text::Size(Length::Number(init_g.get_font_body()))
+            Text::Weight(FontWeight::SemiBold)
+            Text::Color(init_p.get_card_foreground())
+        };
+        let title_node: NodeId = view! {
+            text {
+                style: text_title_style
+                { init_anim.get_metadata().get_title().clone() }
+            }
+        };
+        let badge_node: NodeId = view! {
+            EuvBadge {
+                label: format!("GIF · Frame {init_cur}/{init_total}")
+                tone: if init_playing { EuvTone::Success } else { EuvTone::Neutral }
+                tokens: init_tok
+            }
+        };
+        let row_hdr_style: Style = style! {
+            Flex::Wrap(FlexWrap::Wrap)
+            Width::Size(Length::Percent(100.0))
+            Flex::JustifyContent(JustifyContent::SpaceBetween)
+            Flex::AlignItems(AlignItems::Center)
+            Space::Gap(Length::Number(SPACE_SM))
+        };
+        let header_row: NodeId = view! {
+            row {
+                style: row_hdr_style
+                { title_node }
+                { badge_node }
+            }
+        };
+        let image_style: Style = style! {
+            Width::Size(Length::Number(init_fit_w))
+            Width::Max(Length::Percent(100.0))
+            Height::Size(Length::Number(h_px))
+        };
+        let image_node: NodeId = view! {
+            image {
+                source: init_buf
+                style: image_style
+            }
+        };
+        let viewport_style: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Number(h_px))
+            Flex::JustifyContent(JustifyContent::Center)
+            Flex::AlignItems(AlignItems::Center)
+            Paint::Background(init_p.get_media_surface())
+            Paint::Radius(Length::Number(inner_radius))
+            Paint::Border(Border::new(init_g.get_border_width(), init_p.get_border()))
+            Layout::Overflow(Overflow::Hidden)
+        };
+        let viewport_row: NodeId = view! {
+            row {
+                style: viewport_style
+                { image_node }
+            }
+        };
+        let toggle_btn: NodeId = view! {
+            EuvButton {
+                label: if init_playing {
+                    LABEL_PAUSE_GIF.to_string()
+                } else {
+                    LABEL_PLAY_GIF.to_string()
+                }
+                tokens: init_tok
+                small()
+                on_click: on_toggle_gif
+            }
+        };
+        let next_btn: NodeId = view! {
+            EuvButton {
+                label: LABEL_NEXT_FRAME.to_string()
+                tokens: init_tok
+                secondary()
+                small()
+                on_click: on_next_frame
+            }
+        };
+        let controls_row: NodeId = view! {
+            EuvActionRow {
+                { toggle_btn }
+                { next_btn }
+            }
         };
         let column_tenth_style: Style = style! {
             Width::Size(Length::Percent(100.0))
@@ -458,12 +463,73 @@ impl EuvGifPlayer {
             Paint::Radius(Length::Number(init_g.get_radius_lg()))
             Layout::Overflow(Overflow::Hidden)
         };
-        view! {
+        let root: NodeId = view! {
             column {
                 style: column_tenth_style
-                bind_children: build_gif_children
+                { header_row }
+                { viewport_row }
+                { controls_row }
             }
-        }
+        };
+        let scene_gif: SceneHandle = ctx.get_scene().clone();
+        let first_run: Cell<bool> = Cell::new(true);
+        let prev_playing: Cell<bool> = Cell::new(init_playing);
+        let (gif_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+            Effect::new(move || {
+                let live_tok: ThemeTokens = use_live_tokens(base_tokens);
+                let anim: GifAnimation = sig.get();
+                if first_run.replace(false) {
+                    return;
+                }
+                let live_p: ThemePalette = live_tok.get_palette();
+                let total_f: usize = anim.get_frames().len().max(1);
+                let cur_f: usize = (anim.get_current_frame() % total_f) + 1;
+                let is_playing: bool = anim.get_playing();
+                let gif_buf: ImageBuffer = anim.active_image();
+                let gif_aspect: f32 =
+                    (gif_buf.get_width().max(1) as f32) / (gif_buf.get_height().max(1) as f32);
+                let gif_fit_w: f32 = (h_px * gif_aspect).round().max(48.0);
+                let title_str: String = anim.get_metadata().get_title().clone();
+                let badge_lbl: String = format!("GIF · Frame {cur_f}/{total_f}");
+                let badge_tone: EuvTone = if is_playing {
+                    EuvTone::Success
+                } else {
+                    EuvTone::Neutral
+                };
+                let playing_changed: bool = prev_playing.replace(is_playing) != is_playing;
+                scene_gif.with_write(
+                    |tree: &mut SceneTree| {
+                        tree.set_text(title_node, title_str);
+                        update_media_badge_in_tree(tree, badge_node, badge_lbl, badge_tone, live_p);
+                        tree.set_image(image_node, gif_buf);
+                        if let Some(img_n) = tree.get_node_mut(image_node) {
+                            let _: &mut LayoutStyle = img_n
+                                .get_mut_style()
+                                .get_mut_layout()
+                                .set_width(Length::Number(gif_fit_w));
+                            tree.mark_dirty(image_node, DIRTY_LAYOUT | DIRTY_PAINT);
+                        }
+                        if playing_changed {
+                            update_media_button_label_in_tree(
+                                tree,
+                                toggle_btn,
+                                if is_playing {
+                                    LABEL_PAUSE_GIF
+                                } else {
+                                    LABEL_PLAY_GIF
+                                },
+                            );
+                        }
+                    },
+                    (),
+                );
+            })
+        });
+        ctx.get_scene().with_write(
+            |tree: &mut SceneTree| tree.attach_scope(root, gif_scope),
+            (),
+        );
+        root
     }
 }
 
@@ -804,10 +870,12 @@ impl EuvVideoPlayer {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     pub fn render(&self) -> NodeId {
+        let ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
         let init_p: ThemePalette = init_tok.get_palette();
         let init_g: ThemeGeometry = init_tok.get_geometry();
+        let inner_radius: f32 = concentric_radius(init_g.get_radius_lg(), SPACE_MD);
         let sig: Signal<VideoTrack> = self.get_state();
         let h_px: f32 = match self
             .get_style()
@@ -816,191 +884,214 @@ impl EuvVideoPlayer {
             Some(Length::Number(px)) if px > 0.0 => px.max(48.0),
             _ => 184.0,
         };
-        let build_video_children = move || -> Vec<NodeId> {
-            let live_tok: ThemeTokens = use_live_tokens(base_tokens);
-            let live_p: ThemePalette = live_tok.get_palette();
-            let live_g: ThemeGeometry = live_tok.get_geometry();
-            let inner_radius: f32 = concentric_radius(live_g.get_radius_lg(), SPACE_MD);
-            let track: VideoTrack = sig.get();
-            let playing: bool = track.get_state() == PlaybackState::Playing;
-            let dur: f32 = track.get_metadata().get_duration_secs().max(0.1);
-            let cur: f32 = track.get_current_time_secs();
-            let rate: f32 = track.get_playback_rate();
-            let muted: bool = track.get_muted();
-            let vid_buf: ImageBuffer = track.active_frame();
-            let vid_aspect: f32 =
-                (vid_buf.get_width().max(1) as f32) / (vid_buf.get_height().max(1) as f32);
-            let vid_fit_w: f32 = (h_px * vid_aspect).round().max(48.0);
-            let caption_text: String = format!(
-                "CC: {}  [{:02}:{:02} / {:02}:{:02}]",
-                track.active_caption(),
-                (cur as u32) / 60,
-                (cur as u32) % 60,
-                (dur as u32) / 60,
-                (dur as u32) % 60
-            );
-            let on_toggle_play = move |_: &Event| {
-                let mut next: VideoTrack = sig.get_untracked();
-                next.toggle_play();
-                if next.get_state() == PlaybackState::Playing {
-                    next.step(1.0);
-                }
-                let _: bool = sig.set(next);
+        let init_track: VideoTrack = sig.get_untracked();
+        let init_playing: bool = init_track.get_state() == PlaybackState::Playing;
+        let init_dur: f32 = init_track.get_metadata().get_duration_secs().max(0.1);
+        let init_cur: f32 = init_track.get_current_time_secs();
+        let init_rate: f32 = init_track.get_playback_rate();
+        let init_muted: bool = init_track.get_muted();
+        let init_buf: ImageBuffer = init_track.active_frame();
+        let init_aspect: f32 =
+            (init_buf.get_width().max(1) as f32) / (init_buf.get_height().max(1) as f32);
+        let init_fit_w: f32 = (h_px * init_aspect).round().max(48.0);
+        let init_caption: String = format!(
+            "CC: {}  [{:02}:{:02} / {:02}:{:02}]",
+            init_track.active_caption(),
+            (init_cur as u32) / 60,
+            (init_cur as u32) % 60,
+            (init_dur as u32) / 60,
+            (init_dur as u32) % 60
+        );
+        let progress_cell: Rc<Cell<f32>> =
+            Rc::new(Cell::new((init_cur / init_dur).clamp(0.0, 1.0)));
+        let progress_for_paint: Rc<Cell<f32>> = Rc::clone(&progress_cell);
+        let paint_vid_progress = move |bounds: Rect, list: &mut DisplayList| {
+            let cur_p: ThemePalette = live_tokens_untracked(base_tokens).get_palette();
+            paint_media_progress_bar(bounds, list, progress_for_paint.get(), cur_p);
+        };
+        let on_toggle_play = move |_: &Event| {
+            let mut next: VideoTrack = sig.get_untracked();
+            next.toggle_play();
+            if next.get_state() == PlaybackState::Playing {
+                next.step(1.0);
+            }
+            let _: bool = sig.set(next);
+        };
+        let on_seek_back = move |_: &Event| {
+            let mut next: VideoTrack = sig.get_untracked();
+            let cur_t: f32 = next.get_current_time_secs();
+            next.seek(cur_t - 3.0);
+            let _: bool = sig.set(next);
+        };
+        let on_seek_fwd = move |_: &Event| {
+            let mut next: VideoTrack = sig.get_untracked();
+            let cur_t: f32 = next.get_current_time_secs();
+            next.seek(cur_t + 3.0);
+            let _: bool = sig.set(next);
+        };
+        let on_cycle_rate = move |_: &Event| {
+            let mut next: VideoTrack = sig.get_untracked();
+            let cur_r: f32 = next.get_playback_rate();
+            let next_r: f32 = if cur_r < 1.25 {
+                1.5
+            } else if cur_r < 1.75 {
+                2.0
+            } else {
+                1.0
             };
-            let on_seek_back = move |_: &Event| {
-                let mut next: VideoTrack = sig.get_untracked();
-                let blend_factor: f32 = next.get_current_time_secs();
-                next.seek(blend_factor - 3.0);
-                let _: bool = sig.set(next);
-            };
-            let on_seek_fwd = move |_: &Event| {
-                let mut next: VideoTrack = sig.get_untracked();
-                let time_step: f32 = next.get_current_time_secs();
-                next.seek(time_step + 3.0);
-                let _: bool = sig.set(next);
-            };
-            let on_cycle_rate = move |_: &Event| {
-                let mut next: VideoTrack = sig.get_untracked();
-                let cur_r: f32 = next.get_playback_rate();
-                let next_r: f32 = if cur_r < 1.25 {
-                    1.5
-                } else if cur_r < 1.75 {
-                    2.0
+            next.set_playback_rate(next_r);
+            let _: bool = sig.set(next);
+        };
+        let on_toggle_mute = move |_: &Event| {
+            let mut next: VideoTrack = sig.get_untracked();
+            let cur_m: bool = next.get_muted();
+            next.set_muted(!cur_m);
+            let _: bool = sig.set(next);
+        };
+        let title_style: Style = style! {
+            Flex::Shrink(FlexFactor::One)
+            Width::Min(Length::Number(0.0))
+            Text::Size(Length::Number(init_g.get_font_body()))
+            Text::Weight(FontWeight::SemiBold)
+            Text::Color(init_p.get_card_foreground())
+        };
+        let title_node: NodeId = view! {
+            text {
+                style: title_style
+                { init_track.get_metadata().get_title().clone() }
+            }
+        };
+        let badge_node: NodeId = view! {
+            EuvBadge {
+                label: init_track.get_metadata().get_format_label().clone()
+                tone: if init_playing { EuvTone::Success } else { EuvTone::Primary }
+                tokens: init_tok
+            }
+        };
+        let header_style: Style = style! {
+            Flex::Wrap(FlexWrap::Wrap)
+            Width::Size(Length::Percent(100.0))
+            Flex::JustifyContent(JustifyContent::SpaceBetween)
+            Flex::AlignItems(AlignItems::Center)
+            Space::Gap(Length::Number(SPACE_SM))
+        };
+        let header_row: NodeId = view! {
+            row {
+                style: header_style
+                { title_node }
+                { badge_node }
+            }
+        };
+        let image_style: Style = style! {
+            Width::Size(Length::Number(init_fit_w))
+            Width::Max(Length::Percent(100.0))
+            Height::Size(Length::Number(h_px))
+        };
+        let image_node: NodeId = view! {
+            image {
+                source: init_buf
+                style: image_style
+            }
+        };
+        let viewport_style: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Number(h_px))
+            Flex::JustifyContent(JustifyContent::Center)
+            Flex::AlignItems(AlignItems::Center)
+            Paint::Background(init_p.get_media_surface())
+            Paint::Radius(Length::Number(inner_radius))
+            Paint::Border(Border::new(init_g.get_border_width(), init_p.get_border()))
+            Layout::Overflow(Overflow::Hidden)
+        };
+        let viewport_row: NodeId = view! {
+            row {
+                style: viewport_style
+                { image_node }
+            }
+        };
+        let caption_style: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Text::Size(Length::Number(12.0))
+            Text::Color(init_p.get_muted_foreground())
+        };
+        let caption_node: NodeId = view! {
+            text {
+                style: caption_style
+                { init_caption }
+            }
+        };
+        let progress_style: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Number(8.0))
+            Paint::Radius(Length::Number(RADIUS_PILL))
+            Layout::Overflow(Overflow::Hidden)
+        };
+        let progress_canvas: NodeId = view! {
+            canvas {
+                style: progress_style
+                painter: paint_vid_progress
+            }
+        };
+        let play_btn: NodeId = view! {
+            EuvButton {
+                label: if init_playing {
+                    LABEL_PAUSE_VIDEO.to_string()
                 } else {
-                    1.0
-                };
-                next.set_playback_rate(next_r);
-                let _: bool = sig.set(next);
-            };
-            let on_toggle_mute = move |_: &Event| {
-                let mut next: VideoTrack = sig.get_untracked();
-                let cur_m: bool = next.get_muted();
-                next.set_muted(!cur_m);
-                let _: bool = sig.set(next);
-            };
-            vec![
-                {
-                    let row_fifth_style: Style = style! {
-                        Flex::Wrap(FlexWrap::Wrap)
-                        Width::Size(Length::Percent(100.0))
-                        Flex::JustifyContent(JustifyContent::SpaceBetween)
-                        Flex::AlignItems(AlignItems::Center)
-                        Space::Gap(Length::Number(SPACE_SM))
-                    };
-                    let text_thirteenth_style: Style = style! {
-                        Flex::Shrink(FlexFactor::One)
-                        Width::Min(Length::Number(0.0))
-                        Text::Size(Length::Number(live_g.get_font_body()))
-                        Text::Weight(FontWeight::SemiBold)
-                        Text::Color(live_p.get_card_foreground())
-                    };
-                    view! {
-                        row {
-                            style: row_fifth_style
-                            text {
-                                style: text_thirteenth_style
-                                { track.get_metadata().get_title().clone() }
-                            }
-                            EuvBadge {
-                                label: track.get_metadata().get_format_label().clone()
-                                tone: if playing { EuvTone::Success } else { EuvTone::Primary }
-                                tokens: live_tok
-                            }
-                        }
-                    }
-                },
-                {
-                    let row_quaternary_style: Style = style! {
-                        Width::Size(Length::Percent(100.0))
-                        Height::Size(Length::Number(h_px))
-                        Flex::JustifyContent(JustifyContent::Center)
-                        Flex::AlignItems(AlignItems::Center)
-                        Paint::Background(live_p.get_media_surface())
-                        Paint::Radius(Length::Number(inner_radius))
-                        Paint::Border(Border::new(live_g.get_border_width(), live_p.get_border()))
-                        Layout::Overflow(Overflow::Hidden)
-                    };
-                    let image_style: Style = style! {
-                        Width::Size(Length::Number(vid_fit_w))
-                        Width::Max(Length::Percent(100.0))
-                        Height::Size(Length::Number(h_px))
-                    };
-                    view! {
-                        row {
-                            style: row_quaternary_style
-                            image {
-                                source: vid_buf
-                                style: image_style
-                            }
-                        }
-                    }
-                },
-                {
-                    let text_twelfth_style: Style = style! {
-                        Width::Size(Length::Percent(100.0))
-                        Text::Size(Length::Number(12.0))
-                        Text::Color(live_p.get_muted_foreground())
-                    };
-                    view! {
-                        text {
-                            style: text_twelfth_style
-                            { caption_text }
-                        }
-                    }
-                },
-                view! {
-                    EuvProgress {
-                        value: (cur / dur).clamp(0.0, 1.0)
-                        tokens: live_tok
-                    }
-                },
-                view! {
-                    EuvActionRow {
-                        EuvButton {
-                            label: if playing {
-                                LABEL_PAUSE_VIDEO.to_string()
-                            } else {
-                                LABEL_PLAY_VIDEO.to_string()
-                            }
-                            tokens: live_tok
-                            small()
-                            on_click: on_toggle_play
-                        }
-                        EuvButton {
-                            label: LABEL_SEEK_BACK_3S.to_string()
-                            tokens: live_tok
-                            secondary()
-                            small()
-                            on_click: on_seek_back
-                        }
-                        EuvButton {
-                            label: LABEL_SEEK_FWD_3S.to_string()
-                            tokens: live_tok
-                            secondary()
-                            small()
-                            on_click: on_seek_fwd
-                        }
-                        EuvButton {
-                            label: format!("{rate:.1}x")
-                            tokens: live_tok
-                            outline()
-                            small()
-                            on_click: on_cycle_rate
-                        }
-                        EuvButton {
-                            label: if muted {
-                                LABEL_UNMUTE.to_string()
-                            } else {
-                                LABEL_MUTE.to_string()
-                            }
-                            tokens: live_tok
-                            ghost()
-                            small()
-                            on_click: on_toggle_mute
-                        }
-                    }
-                },
-            ]
+                    LABEL_PLAY_VIDEO.to_string()
+                }
+                tokens: init_tok
+                small()
+                on_click: on_toggle_play
+            }
+        };
+        let seek_back_btn: NodeId = view! {
+            EuvButton {
+                label: LABEL_SEEK_BACK_3S.to_string()
+                tokens: init_tok
+                secondary()
+                small()
+                on_click: on_seek_back
+            }
+        };
+        let seek_fwd_btn: NodeId = view! {
+            EuvButton {
+                label: LABEL_SEEK_FWD_3S.to_string()
+                tokens: init_tok
+                secondary()
+                small()
+                on_click: on_seek_fwd
+            }
+        };
+        let rate_btn: NodeId = view! {
+            EuvButton {
+                label: format!("{init_rate:.1}x")
+                tokens: init_tok
+                outline()
+                small()
+                on_click: on_cycle_rate
+            }
+        };
+        let mute_btn: NodeId = view! {
+            EuvButton {
+                label: if init_muted {
+                    LABEL_UNMUTE.to_string()
+                } else {
+                    LABEL_MUTE.to_string()
+                }
+                tokens: init_tok
+                ghost()
+                small()
+                on_click: on_toggle_mute
+            }
+        };
+        let controls_row: NodeId = view! {
+            EuvActionRow {
+                { play_btn }
+                { seek_back_btn }
+                { seek_fwd_btn }
+                { rate_btn }
+                { mute_btn }
+            }
         };
         let column_seventh_style: Style = style! {
             Width::Size(Length::Percent(100.0))
@@ -1011,12 +1102,107 @@ impl EuvVideoPlayer {
             Paint::Radius(Length::Number(init_g.get_radius_lg()))
             Layout::Overflow(Overflow::Hidden)
         };
-        view! {
+        let root: NodeId = view! {
             column {
                 style: column_seventh_style
-                bind_children: build_video_children
+                { header_row }
+                { viewport_row }
+                { caption_node }
+                { progress_canvas }
+                { controls_row }
             }
-        }
+        };
+        let scene_vid: SceneHandle = ctx.get_scene().clone();
+        let first_run: Cell<bool> = Cell::new(true);
+        let prev_playing: Cell<bool> = Cell::new(init_playing);
+        let prev_rate_tenths: Cell<u32> = Cell::new((init_rate * 10.0).round() as u32);
+        let prev_muted: Cell<bool> = Cell::new(init_muted);
+        let (vid_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+            Effect::new(move || {
+                let live_tok: ThemeTokens = use_live_tokens(base_tokens);
+                let track: VideoTrack = sig.get();
+                if first_run.replace(false) {
+                    return;
+                }
+                let live_p: ThemePalette = live_tok.get_palette();
+                let playing: bool = track.get_state() == PlaybackState::Playing;
+                let dur: f32 = track.get_metadata().get_duration_secs().max(0.1);
+                let cur: f32 = track.get_current_time_secs();
+                let rate: f32 = track.get_playback_rate();
+                let rate_tenths: u32 = (rate * 10.0).round() as u32;
+                let muted: bool = track.get_muted();
+                let vid_buf: ImageBuffer = track.active_frame();
+                let vid_aspect: f32 =
+                    (vid_buf.get_width().max(1) as f32) / (vid_buf.get_height().max(1) as f32);
+                let vid_fit_w: f32 = (h_px * vid_aspect).round().max(48.0);
+                let caption_text: String = format!(
+                    "CC: {}  [{:02}:{:02} / {:02}:{:02}]",
+                    track.active_caption(),
+                    (cur as u32) / 60,
+                    (cur as u32) % 60,
+                    (dur as u32) / 60,
+                    (dur as u32) % 60
+                );
+                progress_cell.set((cur / dur).clamp(0.0, 1.0));
+                let title_str: String = track.get_metadata().get_title().clone();
+                let fmt_lbl: String = track.get_metadata().get_format_label().clone();
+                let badge_tone: EuvTone = if playing {
+                    EuvTone::Success
+                } else {
+                    EuvTone::Primary
+                };
+                let play_changed: bool = prev_playing.replace(playing) != playing;
+                let rate_changed: bool = prev_rate_tenths.replace(rate_tenths) != rate_tenths;
+                let mute_changed: bool = prev_muted.replace(muted) != muted;
+                scene_vid.with_write(
+                    |tree: &mut SceneTree| {
+                        tree.set_text(title_node, title_str);
+                        update_media_badge_in_tree(tree, badge_node, fmt_lbl, badge_tone, live_p);
+                        tree.set_image(image_node, vid_buf);
+                        if let Some(img_n) = tree.get_node_mut(image_node) {
+                            let _: &mut LayoutStyle = img_n
+                                .get_mut_style()
+                                .get_mut_layout()
+                                .set_width(Length::Number(vid_fit_w));
+                            tree.mark_dirty(image_node, DIRTY_LAYOUT | DIRTY_PAINT);
+                        }
+                        tree.set_text(caption_node, caption_text);
+                        tree.mark_dirty(progress_canvas, DIRTY_PAINT);
+                        if play_changed {
+                            update_media_button_label_in_tree(
+                                tree,
+                                play_btn,
+                                if playing {
+                                    LABEL_PAUSE_VIDEO
+                                } else {
+                                    LABEL_PLAY_VIDEO
+                                },
+                            );
+                        }
+                        if rate_changed {
+                            update_media_button_label_in_tree(
+                                tree,
+                                rate_btn,
+                                &format!("{rate:.1}x"),
+                            );
+                        }
+                        if mute_changed {
+                            update_media_button_label_in_tree(
+                                tree,
+                                mute_btn,
+                                if muted { LABEL_UNMUTE } else { LABEL_MUTE },
+                            );
+                        }
+                    },
+                    (),
+                );
+            })
+        });
+        ctx.get_scene().with_write(
+            |tree: &mut SceneTree| tree.attach_scope(root, vid_scope),
+            (),
+        );
+        root
     }
 }
 
@@ -1050,197 +1236,218 @@ impl EuvAudioPlayer {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     pub fn render(&self) -> NodeId {
+        let ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
         let init_p: ThemePalette = init_tok.get_palette();
         let init_g: ThemeGeometry = init_tok.get_geometry();
+        let inner_radius: f32 = concentric_radius(init_g.get_radius_lg(), SPACE_MD);
         let sig: Signal<AudioTrack> = self.get_state();
-        let build_audio_children = move || -> Vec<NodeId> {
-            let live_tok: ThemeTokens = use_live_tokens(base_tokens);
-            let live_p: ThemePalette = live_tok.get_palette();
-            let live_g: ThemeGeometry = live_tok.get_geometry();
-            let inner_radius: f32 = concentric_radius(live_g.get_radius_lg(), SPACE_MD);
-            let track: AudioTrack = sig.get();
-            let playing: bool = track.get_state() == PlaybackState::Playing;
+        let init_track: AudioTrack = sig.get_untracked();
+        let init_playing: bool = init_track.get_state() == PlaybackState::Playing;
+        let init_dur: f32 = init_track.get_metadata().get_duration_secs().max(0.1);
+        let init_cur: f32 = init_track.get_current_time_secs();
+        let init_frac: f32 = (init_cur / init_dur).clamp(0.0, 1.0);
+        let init_muted: bool = init_track.get_muted();
+        let progress_cell: Rc<Cell<f32>> = Rc::new(Cell::new(init_frac));
+        let progress_for_paint: Rc<Cell<f32>> = Rc::clone(&progress_cell);
+        let paint_waveform = move |bounds: Rect, list: &mut DisplayList| {
+            let cur_tok: ThemeTokens = live_tokens_untracked(base_tokens);
+            let cur_p: ThemePalette = cur_tok.get_palette();
+            let cur_g: ThemeGeometry = cur_tok.get_geometry();
+            let box_radius: f32 = concentric_radius(cur_g.get_radius_lg(), SPACE_MD);
+            let track: AudioTrack = sig.get_untracked();
             let dur: f32 = track.get_metadata().get_duration_secs().max(0.1);
-            let cur: f32 = track.get_current_time_secs();
-            let frac: f32 = (cur / dur).clamp(0.0, 1.0);
-            let muted: bool = track.get_muted();
-            let peaks: Vec<f32> = track.get_waveform_peaks().clone();
-            let paint_waveform = move |bounds: Rect, list: &mut DisplayList| {
-                let cur_tok: ThemeTokens = live_tokens_untracked(base_tokens);
-                let cur_p: ThemePalette = cur_tok.get_palette();
-                let cur_g: ThemeGeometry = cur_tok.get_geometry();
-                let box_radius: f32 = concentric_radius(cur_g.get_radius_lg(), SPACE_MD);
+            let frac: f32 = (track.get_current_time_secs() / dur).clamp(0.0, 1.0);
+            let peaks: &[f32] = track.get_waveform_peaks();
+            list.push(DrawCommand::FillRoundedRect {
+                rect: bounds,
+                color: cur_p.get_muted(),
+                radius: CornerRadius::all(box_radius),
+                border: Border::default(),
+            });
+            let bar_count: usize = peaks.len().max(1);
+            let pad_x: f32 = 8.0;
+            let usable_w: f32 = (bounds.get_width() - pad_x * 2.0).max(16.0);
+            let slot_w: f32 = usable_w / (bar_count as f32);
+            let bar_w: f32 = (slot_w * 0.62).max(2.0);
+            let max_h: f32 = (bounds.get_height() - 12.0).max(8.0);
+            let played_idx: usize = ((bar_count as f32) * frac).round() as usize;
+            let wave_active: Color = cur_p.get_primary();
+            let wave_idle: Color = cur_p.get_border();
+            for (idx, amp) in peaks.iter().copied().enumerate() {
+                let bh: f32 = (amp.clamp(0.1, 1.0) * max_h).max(4.0);
+                let bx: f32 = bounds.get_x() + pad_x + (idx as f32) * slot_w;
+                let by: f32 = bounds.get_y() + (bounds.get_height() - bh) * 0.5;
                 list.push(DrawCommand::FillRoundedRect {
-                    rect: bounds,
-                    color: cur_p.get_muted(),
-                    radius: CornerRadius::all(box_radius),
+                    rect: Rect::new(bx, by, bar_w, bh),
+                    color: if idx <= played_idx {
+                        wave_active
+                    } else {
+                        wave_idle
+                    },
+                    radius: CornerRadius::all(RADIUS_PILL),
                     border: Border::default(),
                 });
-                let bar_count: usize = peaks.len().max(1);
-                let pad_x: f32 = 8.0;
-                let usable_w: f32 = (bounds.get_width() - pad_x * 2.0).max(16.0);
-                let slot_w: f32 = usable_w / (bar_count as f32);
-                let bar_w: f32 = (slot_w * 0.62).max(2.0);
-                let max_h: f32 = (bounds.get_height() - 12.0).max(8.0);
-                let played_idx: usize = ((bar_count as f32) * frac).round() as usize;
-                let wave_active: Color = cur_p.get_primary();
-                let wave_idle: Color = cur_p.get_border();
-                for (idx, amp) in peaks.iter().copied().enumerate() {
-                    let bh: f32 = (amp.clamp(0.1, 1.0) * max_h).max(4.0);
-                    let bx: f32 = bounds.get_x() + pad_x + (idx as f32) * slot_w;
-                    let by: f32 = bounds.get_y() + (bounds.get_height() - bh) * 0.5;
-                    list.push(DrawCommand::FillRoundedRect {
-                        rect: Rect::new(bx, by, bar_w, bh),
-                        color: if idx <= played_idx {
-                            wave_active
-                        } else {
-                            wave_idle
-                        },
-                        radius: CornerRadius::all(RADIUS_PILL),
-                        border: Border::default(),
-                    });
+            }
+        };
+        let paint_audio_progress = move |bounds: Rect, list: &mut DisplayList| {
+            let cur_p: ThemePalette = live_tokens_untracked(base_tokens).get_palette();
+            paint_media_progress_bar(bounds, list, progress_for_paint.get(), cur_p);
+        };
+        let on_toggle_play = move |_: &Event| {
+            let mut next: AudioTrack = sig.get_untracked();
+            next.toggle_play();
+            if next.get_state() == PlaybackState::Playing {
+                next.step(1.5);
+            }
+            let _: bool = sig.set(next);
+        };
+        let on_seek_back = move |_: &Event| {
+            let mut next: AudioTrack = sig.get_untracked();
+            let cur_t: f32 = next.get_current_time_secs();
+            next.seek(cur_t - 2.0);
+            let _: bool = sig.set(next);
+        };
+        let on_seek_fwd = move |_: &Event| {
+            let mut next: AudioTrack = sig.get_untracked();
+            let cur_t: f32 = next.get_current_time_secs();
+            next.seek(cur_t + 2.0);
+            let _: bool = sig.set(next);
+        };
+        let on_toggle_mute = move |_: &Event| {
+            let mut next: AudioTrack = sig.get_untracked();
+            let cur_m: bool = next.get_muted();
+            next.set_muted(!cur_m);
+            let _: bool = sig.set(next);
+        };
+        let title_style: Style = style! {
+            Flex::Shrink(FlexFactor::One)
+            Width::Min(Length::Number(0.0))
+            Text::Size(Length::Number(init_g.get_font_body()))
+            Text::Weight(FontWeight::SemiBold)
+            Text::Color(init_p.get_card_foreground())
+        };
+        let title_node: NodeId = view! {
+            text {
+                style: title_style
+                { init_track.get_metadata().get_title().clone() }
+            }
+        };
+        let badge_node: NodeId = view! {
+            EuvBadge {
+                label: init_track.get_metadata().get_format_label().clone()
+                tone: EuvTone::Primary
+                tokens: init_tok
+            }
+        };
+        let header_style: Style = style! {
+            Flex::Wrap(FlexWrap::Wrap)
+            Width::Size(Length::Percent(100.0))
+            Flex::JustifyContent(JustifyContent::SpaceBetween)
+            Flex::AlignItems(AlignItems::Center)
+            Space::Gap(Length::Number(SPACE_SM))
+        };
+        let header_row: NodeId = view! {
+            row {
+                style: header_style
+                { title_node }
+                { badge_node }
+            }
+        };
+        let canvas_style: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Number(56.0))
+            Paint::Radius(Length::Number(inner_radius))
+            Paint::Border(Border::new(init_g.get_border_width(), init_p.get_border()))
+            Layout::Overflow(Overflow::Hidden)
+        };
+        let wave_canvas: NodeId = view! {
+            canvas {
+                style: canvas_style
+                painter: paint_waveform
+            }
+        };
+        let progress_style: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Number(8.0))
+            Paint::Radius(Length::Number(RADIUS_PILL))
+            Layout::Overflow(Overflow::Hidden)
+        };
+        let progress_canvas: NodeId = view! {
+            canvas {
+                style: progress_style
+                painter: paint_audio_progress
+            }
+        };
+        let time_style: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Text::Size(Length::Number(12.0))
+            Text::Color(init_p.get_muted_foreground())
+        };
+        let time_node: NodeId = view! {
+            text {
+                style: time_style
+                { format!(
+                    "{:02}:{:02} / {:02}:{:02} · {} samples",
+                    (init_cur as u32) / 60,
+                    (init_cur as u32) % 60,
+                    (init_dur as u32) / 60,
+                    (init_dur as u32) % 60,
+                    init_track.get_samples().len()
+                ) }
+            }
+        };
+        let play_btn: NodeId = view! {
+            EuvButton {
+                label: if init_playing {
+                    LABEL_PAUSE_AUDIO.to_string()
+                } else {
+                    LABEL_PLAY_AUDIO.to_string()
                 }
-            };
-            let on_toggle_play = move |_: &Event| {
-                let mut next: AudioTrack = sig.get_untracked();
-                next.toggle_play();
-                if next.get_state() == PlaybackState::Playing {
-                    next.step(1.5);
+                tokens: init_tok
+                small()
+                on_click: on_toggle_play
+            }
+        };
+        let seek_back_btn: NodeId = view! {
+            EuvButton {
+                label: LABEL_SEEK_BACK_2S.to_string()
+                tokens: init_tok
+                secondary()
+                small()
+                on_click: on_seek_back
+            }
+        };
+        let seek_fwd_btn: NodeId = view! {
+            EuvButton {
+                label: LABEL_SEEK_FWD_2S.to_string()
+                tokens: init_tok
+                secondary()
+                small()
+                on_click: on_seek_fwd
+            }
+        };
+        let mute_btn: NodeId = view! {
+            EuvButton {
+                label: if init_muted {
+                    LABEL_UNMUTE_AUDIO.to_string()
+                } else {
+                    LABEL_MUTE_AUDIO.to_string()
                 }
-                let _: bool = sig.set(next);
-            };
-            let on_seek_back = move |_: &Event| {
-                let mut next: AudioTrack = sig.get_untracked();
-                let blend_factor: f32 = next.get_current_time_secs();
-                next.seek(blend_factor - 2.0);
-                let _: bool = sig.set(next);
-            };
-            let on_seek_fwd = move |_: &Event| {
-                let mut next: AudioTrack = sig.get_untracked();
-                let time_step: f32 = next.get_current_time_secs();
-                next.seek(time_step + 2.0);
-                let _: bool = sig.set(next);
-            };
-            let on_toggle_mute = move |_: &Event| {
-                let mut next: AudioTrack = sig.get_untracked();
-                let cur_m: bool = next.get_muted();
-                next.set_muted(!cur_m);
-                let _: bool = sig.set(next);
-            };
-            vec![
-                {
-                    let row_tertiary_style: Style = style! {
-                        Flex::Wrap(FlexWrap::Wrap)
-                        Width::Size(Length::Percent(100.0))
-                        Flex::JustifyContent(JustifyContent::SpaceBetween)
-                        Flex::AlignItems(AlignItems::Center)
-                        Space::Gap(Length::Number(SPACE_SM))
-                    };
-                    let text_eleventh_style: Style = style! {
-                        Flex::Shrink(FlexFactor::One)
-                        Width::Min(Length::Number(0.0))
-                        Text::Size(Length::Number(live_g.get_font_body()))
-                        Text::Weight(FontWeight::SemiBold)
-                        Text::Color(live_p.get_card_foreground())
-                    };
-                    view! {
-                        row {
-                            style: row_tertiary_style
-                            text {
-                                style: text_eleventh_style
-                                { track.get_metadata().get_title().clone() }
-                            }
-                            EuvBadge {
-                                label: track.get_metadata().get_format_label().clone()
-                                tone: EuvTone::Primary
-                                tokens: live_tok
-                            }
-                        }
-                    }
-                },
-                {
-                    let canvas_style: Style = style! {
-                        Width::Size(Length::Percent(100.0))
-                        Height::Size(Length::Number(56.0))
-                        Paint::Radius(Length::Number(inner_radius))
-                        Paint::Border(Border::new(live_g.get_border_width(), live_p.get_border()))
-                        Layout::Overflow(Overflow::Hidden)
-                    };
-                    view! {
-                        canvas {
-                            style: canvas_style
-                            painter: paint_waveform
-                        }
-                    }
-                },
-                view! {
-                    EuvProgress {
-                        value: frac
-                        tokens: live_tok
-                    }
-                },
-                {
-                    let text_tenth_style: Style = style! {
-                        Width::Size(Length::Percent(100.0))
-                        Text::Size(Length::Number(12.0))
-                        Text::Color(live_p.get_muted_foreground())
-                    };
-                    view! {
-                        text {
-                            style: text_tenth_style
-                            { format!(
-                                "{:02}:{:02} / {:02}:{:02} · {} samples",
-                                (cur as u32) / 60,
-                                (cur as u32) % 60,
-                                (dur as u32) / 60,
-                                (dur as u32) % 60,
-                                track.get_samples().len()
-                            ) }
-                        }
-                    }
-                },
-                view! {
-                    EuvActionRow {
-                        EuvButton {
-                            label: if playing {
-                                LABEL_PAUSE_AUDIO.to_string()
-                            } else {
-                                LABEL_PLAY_AUDIO.to_string()
-                            }
-                            tokens: live_tok
-                            small()
-                            on_click: on_toggle_play
-                        }
-                        EuvButton {
-                            label: LABEL_SEEK_BACK_2S.to_string()
-                            tokens: live_tok
-                            secondary()
-                            small()
-                            on_click: on_seek_back
-                        }
-                        EuvButton {
-                            label: LABEL_SEEK_FWD_2S.to_string()
-                            tokens: live_tok
-                            secondary()
-                            small()
-                            on_click: on_seek_fwd
-                        }
-                        EuvButton {
-                            label: if muted {
-                                LABEL_UNMUTE_AUDIO.to_string()
-                            } else {
-                                LABEL_MUTE_AUDIO.to_string()
-                            }
-                            tokens: live_tok
-                            outline()
-                            small()
-                            on_click: on_toggle_mute
-                        }
-                    }
-                },
-            ]
+                tokens: init_tok
+                outline()
+                small()
+                on_click: on_toggle_mute
+            }
+        };
+        let controls_row: NodeId = view! {
+            EuvActionRow {
+                { play_btn }
+                { seek_back_btn }
+                { seek_fwd_btn }
+                { mute_btn }
+            }
         };
         let column_sixth_style: Style = style! {
             Width::Size(Length::Percent(100.0))
@@ -1251,12 +1458,90 @@ impl EuvAudioPlayer {
             Paint::Radius(Length::Number(init_g.get_radius_lg()))
             Layout::Overflow(Overflow::Hidden)
         };
-        view! {
+        let root: NodeId = view! {
             column {
                 style: column_sixth_style
-                bind_children: build_audio_children
+                { header_row }
+                { wave_canvas }
+                { progress_canvas }
+                { time_node }
+                { controls_row }
             }
-        }
+        };
+        let scene_audio: SceneHandle = ctx.get_scene().clone();
+        let first_run: Cell<bool> = Cell::new(true);
+        let prev_playing: Cell<bool> = Cell::new(init_playing);
+        let prev_muted: Cell<bool> = Cell::new(init_muted);
+        let (audio_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+            Effect::new(move || {
+                let live_tok: ThemeTokens = use_live_tokens(base_tokens);
+                let track: AudioTrack = sig.get();
+                if first_run.replace(false) {
+                    return;
+                }
+                let live_p: ThemePalette = live_tok.get_palette();
+                let playing: bool = track.get_state() == PlaybackState::Playing;
+                let dur: f32 = track.get_metadata().get_duration_secs().max(0.1);
+                let cur: f32 = track.get_current_time_secs();
+                let muted: bool = track.get_muted();
+                progress_cell.set((cur / dur).clamp(0.0, 1.0));
+                let title_str: String = track.get_metadata().get_title().clone();
+                let fmt_lbl: String = track.get_metadata().get_format_label().clone();
+                let time_str: String = format!(
+                    "{:02}:{:02} / {:02}:{:02} · {} samples",
+                    (cur as u32) / 60,
+                    (cur as u32) % 60,
+                    (dur as u32) / 60,
+                    (dur as u32) % 60,
+                    track.get_samples().len()
+                );
+                let play_changed: bool = prev_playing.replace(playing) != playing;
+                let mute_changed: bool = prev_muted.replace(muted) != muted;
+                scene_audio.with_write(
+                    |tree: &mut SceneTree| {
+                        tree.set_text(title_node, title_str);
+                        update_media_badge_in_tree(
+                            tree,
+                            badge_node,
+                            fmt_lbl,
+                            EuvTone::Primary,
+                            live_p,
+                        );
+                        tree.mark_dirty(wave_canvas, DIRTY_PAINT);
+                        tree.mark_dirty(progress_canvas, DIRTY_PAINT);
+                        tree.set_text(time_node, time_str);
+                        if play_changed {
+                            update_media_button_label_in_tree(
+                                tree,
+                                play_btn,
+                                if playing {
+                                    LABEL_PAUSE_AUDIO
+                                } else {
+                                    LABEL_PLAY_AUDIO
+                                },
+                            );
+                        }
+                        if mute_changed {
+                            update_media_button_label_in_tree(
+                                tree,
+                                mute_btn,
+                                if muted {
+                                    LABEL_UNMUTE_AUDIO
+                                } else {
+                                    LABEL_MUTE_AUDIO
+                                },
+                            );
+                        }
+                    },
+                    (),
+                );
+            })
+        });
+        ctx.get_scene().with_write(
+            |tree: &mut SceneTree| tree.attach_scope(root, audio_scope),
+            (),
+        );
+        root
     }
 }
 
@@ -1295,160 +1580,118 @@ impl EuvPdfViewer {
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
         let init_p: ThemePalette = init_tok.get_palette();
         let init_g: ThemeGeometry = init_tok.get_geometry();
+        let inner_radius: f32 = concentric_radius(init_g.get_radius_lg(), SPACE_MD);
         let sig: Signal<PdfDocument> = self.get_state();
         let gesture_sig: Signal<Option<GestureEvent>> = ctx.get_gesture();
-        let build_pdf_children = move || -> Vec<NodeId> {
-            let live_tok: ThemeTokens = use_live_tokens(base_tokens);
-            let live_p: ThemePalette = live_tok.get_palette();
-            let live_g: ThemeGeometry = live_tok.get_geometry();
-            let inner_radius: f32 = concentric_radius(live_g.get_radius_lg(), SPACE_MD);
-            let doc: PdfDocument = sig.get();
-            let total_pages: usize = doc.get_pages().len().max(1);
-            let cur_page: usize = doc.get_current_page().min(total_pages - 1);
-            let zoom_pct: u32 = (doc.get_zoom() * 100.0).round() as u32;
-            let heading_size: f32 = (15.0 * doc.get_zoom()).clamp(13.0, 22.0);
-            let body_size: f32 = (13.0 * doc.get_zoom()).clamp(11.0, 18.0);
-            let pdf_heading_block_style: Style = style! {
-                Width::Size(Length::Percent(100.0))
-                Text::Size(Length::Number(heading_size))
-                Text::Weight(FontWeight::Bold)
-                Text::Color(live_p.get_foreground())
-            };
-            let pdf_body_block_style: Style = style! {
-                Width::Size(Length::Percent(100.0))
-                Text::Size(Length::Number(body_size))
-                Text::Weight(FontWeight::Normal)
-                Text::Color(live_p.get_muted_foreground())
-            };
-            let page_blocks: Vec<String> = doc
-                .active_page()
-                .map(|pg: &PdfPage| pg.get_text_blocks().clone())
-                .unwrap_or_default();
-            let on_prev_page = move |_: &Event| {
-                let mut next: PdfDocument = sig.get_untracked();
-                next.prev_page();
-                let _: bool = sig.set(next);
-            };
-            let on_next_page = move |_: &Event| {
-                let mut next: PdfDocument = sig.get_untracked();
-                next.next_page();
-                let _: bool = sig.set(next);
-            };
-            let on_zoom_out = move |_: &Event| {
-                let mut next: PdfDocument = sig.get_untracked();
-                next.adjust_zoom(-0.25);
-                let _: bool = sig.set(next);
-            };
-            let on_zoom_in = move |_: &Event| {
-                let mut next: PdfDocument = sig.get_untracked();
-                next.adjust_zoom(0.25);
-                let _: bool = sig.set(next);
-            };
-            vec![
-                {
-                    let row_secondary_style: Style = style! {
-                        Flex::Wrap(FlexWrap::Wrap)
-                        Width::Size(Length::Percent(100.0))
-                        Flex::JustifyContent(JustifyContent::SpaceBetween)
-                        Flex::AlignItems(AlignItems::Center)
-                        Space::Gap(Length::Number(SPACE_SM))
-                    };
-                    let text_ninth_style: Style = style! {
-                        Flex::Shrink(FlexFactor::One)
-                        Width::Min(Length::Number(0.0))
-                        Text::Size(Length::Number(live_g.get_font_body()))
-                        Text::Weight(FontWeight::SemiBold)
-                        Text::Color(live_p.get_card_foreground())
-                    };
-                    view! {
-                        row {
-                            style: row_secondary_style
-                            text {
-                                style: text_ninth_style
-                                { doc.get_title().clone() }
-                            }
-                            EuvBadge {
-                                label: format!(
-                                    "PDF {} · Page {}/{} · {}%",
-                                    doc.get_version(),
-                                    cur_page + 1,
-                                    total_pages,
-                                    zoom_pct
-                                )
-                                tone: EuvTone::Destructive
-                                tokens: live_tok
-                            }
-                        }
-                    }
-                },
-                view! {
-                    EuvActionRow {
-                        EuvButton {
-                            label: LABEL_PREV_PAGE.to_string()
-                            tokens: live_tok
-                            secondary()
-                            small()
-                            on_click: on_prev_page
-                        }
-                        EuvButton {
-                            label: LABEL_NEXT_PAGE.to_string()
-                            tokens: live_tok
-                            secondary()
-                            small()
-                            on_click: on_next_page
-                        }
-                        EuvButton {
-                            label: LABEL_ZOOM_OUT.to_string()
-                            tokens: live_tok
-                            outline()
-                            small()
-                            on_click: on_zoom_out
-                        }
-                        EuvButton {
-                            label: LABEL_ZOOM_IN.to_string()
-                            tokens: live_tok
-                            outline()
-                            small()
-                            on_click: on_zoom_in
-                        }
-                    }
-                },
-                {
-                    let column_fifth_style: Style = style! {
-                        Width::Size(Length::Percent(100.0))
-                        Space::Padding(Edges::all(SPACE_LG))
-                        Space::Gap(Length::Number(SPACE_SM))
-                        Paint::Background(live_p.get_muted())
-                        Paint::Border(Border::new(live_g.get_border_width(), live_p.get_border()))
-                        Paint::Radius(Length::Number(inner_radius))
-                        Layout::Overflow(Overflow::Hidden)
-                    };
-                    let text_eighth_style: Style = style! {
-                        Width::Size(Length::Percent(100.0))
-                        Text::Size(Length::Number(12.0))
-                        Text::Color(live_p.get_muted_foreground())
-                    };
-                    view! {
-                        column {
-                            style: column_fifth_style
-                            for (b_idx, block) in page_blocks.into_iter().enumerate() {
-                                text {
-                                    style: if b_idx == 0 {
-                                        pdf_heading_block_style
-                                    } else {
-                                        pdf_body_block_style
-                                    }
-                                    { block }
-                                }
-                            }
-                            text {
-                                style: text_eighth_style
-                                { format!("Author: {} · A4 (595×842 pt)", doc.get_author()) }
-                            }
-                        }
-                    }
-                },
-            ]
+        let init_doc: PdfDocument = sig.get_untracked();
+        let init_total: usize = init_doc.get_pages().len().max(1);
+        let init_page: usize = init_doc.get_current_page().min(init_total - 1);
+        let init_zoom_pct: u32 = (init_doc.get_zoom() * 100.0).round() as u32;
+        let on_prev_page = move |_: &Event| {
+            let mut next: PdfDocument = sig.get_untracked();
+            next.prev_page();
+            let _: bool = sig.set(next);
+        };
+        let on_next_page = move |_: &Event| {
+            let mut next: PdfDocument = sig.get_untracked();
+            next.next_page();
+            let _: bool = sig.set(next);
+        };
+        let on_zoom_out = move |_: &Event| {
+            let mut next: PdfDocument = sig.get_untracked();
+            next.adjust_zoom(-0.25);
+            let _: bool = sig.set(next);
+        };
+        let on_zoom_in = move |_: &Event| {
+            let mut next: PdfDocument = sig.get_untracked();
+            next.adjust_zoom(0.25);
+            let _: bool = sig.set(next);
+        };
+        let title_style: Style = style! {
+            Flex::Shrink(FlexFactor::One)
+            Width::Min(Length::Number(0.0))
+            Text::Size(Length::Number(init_g.get_font_body()))
+            Text::Weight(FontWeight::SemiBold)
+            Text::Color(init_p.get_card_foreground())
+        };
+        let title_node: NodeId = view! {
+            text {
+                style: title_style
+                { init_doc.get_title().clone() }
+            }
+        };
+        let badge_node: NodeId = view! {
+            EuvBadge {
+                label: format!(
+                    "PDF {} · Page {}/{} · {}%",
+                    init_doc.get_version(),
+                    init_page + 1,
+                    init_total,
+                    init_zoom_pct
+                )
+                tone: EuvTone::Destructive
+                tokens: init_tok
+            }
+        };
+        let header_style: Style = style! {
+            Flex::Wrap(FlexWrap::Wrap)
+            Width::Size(Length::Percent(100.0))
+            Flex::JustifyContent(JustifyContent::SpaceBetween)
+            Flex::AlignItems(AlignItems::Center)
+            Space::Gap(Length::Number(SPACE_SM))
+        };
+        let header_row: NodeId = view! {
+            row {
+                style: header_style
+                { title_node }
+                { badge_node }
+            }
+        };
+        let controls_row: NodeId = view! {
+            EuvActionRow {
+                EuvButton {
+                    label: LABEL_PREV_PAGE.to_string()
+                    tokens: init_tok
+                    secondary()
+                    small()
+                    on_click: on_prev_page
+                }
+                EuvButton {
+                    label: LABEL_NEXT_PAGE.to_string()
+                    tokens: init_tok
+                    secondary()
+                    small()
+                    on_click: on_next_page
+                }
+                EuvButton {
+                    label: LABEL_ZOOM_OUT.to_string()
+                    tokens: init_tok
+                    outline()
+                    small()
+                    on_click: on_zoom_out
+                }
+                EuvButton {
+                    label: LABEL_ZOOM_IN.to_string()
+                    tokens: init_tok
+                    outline()
+                    small()
+                    on_click: on_zoom_in
+                }
+            }
+        };
+        let page_surface_style: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Space::Padding(Edges::all(SPACE_LG))
+            Space::Gap(Length::Number(SPACE_SM))
+            Paint::Background(init_p.get_muted())
+            Paint::Border(Border::new(init_g.get_border_width(), init_p.get_border()))
+            Paint::Radius(Length::Number(inner_radius))
+            Layout::Overflow(Overflow::Hidden)
+        };
+        let page_surface: NodeId = view! {
+            column {
+                style: page_surface_style
+            }
         };
         let column_quaternary_style: Style = style! {
             Width::Size(Length::Percent(100.0))
@@ -1462,9 +1705,82 @@ impl EuvPdfViewer {
         let host: NodeId = view! {
             column {
                 style: column_quaternary_style
-                bind_children: build_pdf_children
+                { header_row }
+                { controls_row }
+                { page_surface }
             }
         };
+        let scene_pdf_content: SceneHandle = ctx.get_scene().clone();
+        let (pdf_content_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+            Effect::new(move || {
+                let live_tok: ThemeTokens = use_live_tokens(base_tokens);
+                let live_p: ThemePalette = live_tok.get_palette();
+                let doc: PdfDocument = sig.get();
+                let total_pages: usize = doc.get_pages().len().max(1);
+                let cur_page: usize = doc.get_current_page().min(total_pages - 1);
+                let zoom_pct: u32 = (doc.get_zoom() * 100.0).round() as u32;
+                let heading_size: f32 = (15.0 * doc.get_zoom()).clamp(13.0, 22.0);
+                let body_size: f32 = (13.0 * doc.get_zoom()).clamp(11.0, 18.0);
+                let pdf_heading_block_style: Style = style! {
+                    Width::Size(Length::Percent(100.0))
+                    Text::Size(Length::Number(heading_size))
+                    Text::Weight(FontWeight::Bold)
+                    Text::Color(live_p.get_foreground())
+                };
+                let pdf_body_block_style: Style = style! {
+                    Width::Size(Length::Percent(100.0))
+                    Text::Size(Length::Number(body_size))
+                    Text::Weight(FontWeight::Normal)
+                    Text::Color(live_p.get_muted_foreground())
+                };
+                let footer_style: Style = style! {
+                    Width::Size(Length::Percent(100.0))
+                    Text::Size(Length::Number(12.0))
+                    Text::Color(live_p.get_muted_foreground())
+                };
+                let page_blocks: Vec<String> = doc
+                    .active_page()
+                    .map(|pg: &PdfPage| pg.get_text_blocks().clone())
+                    .unwrap_or_default();
+                let badge_lbl: String = format!(
+                    "PDF {} · Page {}/{} · {}%",
+                    doc.get_version(),
+                    cur_page + 1,
+                    total_pages,
+                    zoom_pct
+                );
+                let title_str: String = doc.get_title().clone();
+                let author_str: String = format!("Author: {} · A4 (595×842 pt)", doc.get_author());
+                scene_pdf_content.with_write(
+                    |tree: &mut SceneTree| {
+                        tree.set_text(title_node, title_str);
+                        update_media_badge_in_tree(
+                            tree,
+                            badge_node,
+                            badge_lbl,
+                            EuvTone::Destructive,
+                            live_p,
+                        );
+                        let mut kids: Vec<NodeId> = Vec::with_capacity(page_blocks.len() + 1);
+                        for (b_idx, block) in page_blocks.into_iter().enumerate() {
+                            let st: Style = if b_idx == 0 {
+                                pdf_heading_block_style
+                            } else {
+                                pdf_body_block_style
+                            };
+                            kids.push(tree.create_text(block, st));
+                        }
+                        kids.push(tree.create_text(author_str, footer_style));
+                        tree.replace_children(page_surface, kids);
+                    },
+                    (),
+                );
+            })
+        });
+        ctx.get_scene().with_write(
+            |tree: &mut SceneTree| tree.attach_scope(host, pdf_content_scope),
+            (),
+        );
         let scene_pdf: SceneHandle = ctx.get_scene().clone();
         let (pdf_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             let last_seq: Rc<Cell<u64>> = Rc::new(Cell::new(

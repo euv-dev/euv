@@ -881,7 +881,6 @@ impl EuvSwitch {
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
         let theme_palette: ThemePalette = init_tok.get_palette();
-        let theme_geometry: ThemeGeometry = init_tok.get_geometry();
         let checked: Signal<bool> = self.get_checked();
         let Self { label, .. } = self;
         let init_on: bool = checked.get_untracked();
@@ -902,7 +901,6 @@ impl EuvSwitch {
             Height::Size(Length::Number(SWITCH_THUMB_SIZE))
             Paint::Radius(Length::Number(RADIUS_PILL))
             Paint::Background(init_thumb)
-            Paint::Shadow(theme_geometry.get_shadow_xs())
         };
         let track: NodeId = view! {
             row {
@@ -923,7 +921,6 @@ impl EuvSwitch {
             move |tree: &mut SceneTree, is_on: bool, prev_on: bool, tok: ThemeTokens| {
                 let (track_bg, thumb_bg): (Color, Color) =
                     Self::state_colors(tok.get_palette(), is_on);
-                let thumb_shadow: Shadow = tok.get_geometry().get_shadow_xs();
                 if let Some(track_node) = tree.get_node_mut(track) {
                     let computed_style: &mut Style = track_node.get_mut_style();
                     let _: &mut LayoutStyle =
@@ -950,7 +947,7 @@ impl EuvSwitch {
                         .get_mut_style()
                         .get_mut_paint()
                         .set_background(Some(thumb_bg))
-                        .set_shadow(Some(thumb_shadow));
+                        .set_shadow(None);
                     tree.mark_dirty(thumb, DIRTY_PAINT);
                 }
             },
@@ -1402,11 +1399,7 @@ impl EuvSegmented {
                 geometry.get_border_width(),
                 surface.get_border(),
             ))
-            .set_shadow(if active {
-                Some(geometry.get_shadow_xs())
-            } else {
-                None
-            });
+            .set_shadow(None);
     }
 
     /// Returns the subtle hover paint applied to inactive segments (preserving the uniform `CONTROL_INSET` gap next to the active pill).

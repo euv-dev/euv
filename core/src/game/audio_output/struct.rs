@@ -53,6 +53,9 @@ pub struct AudioOutputMetrics {
     /// Peak post-limiter absolute sample amplitude observed (`<= 1.0`).
     #[get(type(copy))]
     pub(crate) peak_amplitude: f32,
+    /// Active system audio output route reported by `PlatformAudioBridge`.
+    #[get(type(copy))]
+    pub(crate) active_route: AudioRouteKind,
 }
 
 /// Active synthesized stereo voice generated from one `AudioCommand`.

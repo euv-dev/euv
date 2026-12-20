@@ -597,113 +597,31 @@ impl AdaptiveFrameMetrics {
         self.set_present_outcome(outcome);
     }
 
-    /// Ingests Android Choreographer & EGL presentation telemetry truthfully into this unified snapshot.
+    /// Ingests unified cross-platform presentation telemetry truthfully into this snapshot across all targets with zero platform `#[cfg]` branches.
     ///
     /// # Arguments
     ///
     /// - `&Self` - Mutable unified metrics snapshot.
-    /// - `&AndroidPresentTelemetry` - Android presentation telemetry record.
-    #[cfg(target_os = "android")]
-    pub fn apply_android_telemetry(&mut self, telemetry: &AndroidPresentTelemetry) {
-        let base: MobilePresentTelemetry = telemetry.get_base();
-        self.apply_mobile_telemetry(&base);
-        let swap_us: u64 = telemetry.get_egl_swap_duration_us();
-        if swap_us > 0 {
-            self.set_gpu_exec_ms(ObservableMetric::Proxy((swap_us as f64) / 1_000.0));
-        }
-    }
-
-    /// Ingests iOS/iPadOS `CADisplayLink` & `MTLDrawable.presentedTime` telemetry truthfully into this unified snapshot.
-    ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Mutable unified metrics snapshot.
-    /// - `&IosPresentTelemetry` - iOS presentation telemetry record.
-    #[cfg(target_os = "ios")]
-    pub fn apply_ios_telemetry(&mut self, telemetry: &IosPresentTelemetry) {
-        let base: MobilePresentTelemetry = telemetry.get_base();
-        self.apply_mobile_telemetry(&base);
-        let gpu_us: u64 = telemetry.get_metal_gpu_exec_us();
-        if !telemetry.get_is_simulator() && gpu_us > 0 {
-            self.set_gpu_exec_ms(ObservableMetric::Measured((gpu_us as f64) / 1_000.0));
-        } else if telemetry.get_is_simulator() {
-            self.set_gpu_exec_ms(ObservableMetric::Unobservable(
-                UNOBSERVABLE_SIMULATOR_NO_COMPOSITOR,
-            ));
-        }
-    }
-
-    /// Ingests Linux Wayland `wl_shm`, X11 multi-rect, or Vulkan direct-GPU telemetry truthfully into this unified snapshot.
-    ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Mutable unified metrics snapshot.
-    /// - `&LinuxPresentTelemetry` - Linux presentation telemetry record.
-    #[cfg(target_os = "linux")]
-    pub fn apply_linux_telemetry(&mut self, telemetry: &LinuxPresentTelemetry) {
-        let outcome: SurfacePresentOutcome = match telemetry.get_outcome() {
-            LinuxPresentOutcome::Submitted => SurfacePresentOutcome::Submitted,
-            LinuxPresentOutcome::SkippedUnchanged => SurfacePresentOutcome::SkippedUnchanged,
-            LinuxPresentOutcome::Failed => SurfacePresentOutcome::Failed,
-        };
-        let strategy: UploadStrategy = match telemetry.get_mode() {
-            LinuxPresentationMode::GpuDirect => UploadStrategy::DirectGpu,
-            LinuxPresentationMode::WaylandShmSoftware | LinuxPresentationMode::X11Software => {
-                if telemetry.get_dirty_rect_count() > 1 {
-                    UploadStrategy::MultiRect
-                } else if telemetry.get_upload_bytes() > 0 {
-                    UploadStrategy::FullFrame
-                } else {
-                    UploadStrategy::None
-                }
-            }
-        };
-        self.set_present_outcome(outcome);
+    /// - `&PlatformPresentTelemetry` - Platform-agnostic presentation telemetry record.
+    pub fn apply_platform_telemetry(&mut self, telemetry: &PlatformPresentTelemetry) {
+        let timing_src: PresentTimingSource = telemetry.get_timing_source();
+        let total_frames: u64 = telemetry.get_presented_frames();
         self.set_cpu_mirror_active(telemetry.get_cpu_mirror_active());
-        self.set_texture_upload_bytes(telemetry.get_upload_bytes());
-        self.set_upload_strategy(strategy);
-        self.set_present_failures(telemetry.get_failed_frames());
-        self.set_present_timing_source(PresentTimingSource::SubmissionProxy);
-        self.set_actual_presented_new_frames(ObservableMetric::Proxy(
-            telemetry.get_submitted_frames(),
-        ));
-    }
-
-    /// Ingests macOS direct Metal drawable or `CGImage` software fallback telemetry truthfully into this unified snapshot.
-    ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Mutable unified metrics snapshot.
-    /// - `&MacOsPresentTelemetry` - macOS presentation telemetry record.
-    #[cfg(target_os = "macos")]
-    pub fn apply_macos_telemetry(&mut self, telemetry: &MacOsPresentTelemetry) {
-        let timing_src: PresentTimingSource = match telemetry.get_timing_source() {
-            MacOsPresentTimingSource::CompositorMeasured => PresentTimingSource::CompositorMeasured,
-            MacOsPresentTimingSource::SubmissionProxy => PresentTimingSource::SubmissionProxy,
-            MacOsPresentTimingSource::Unobservable => PresentTimingSource::Unobservable,
-        };
-        let strategy: UploadStrategy = match telemetry.get_path() {
-            MacOsPresentationPath::GpuDirect => UploadStrategy::DirectGpu,
-            MacOsPresentationPath::SoftwareCgImage => {
-                if telemetry.get_upload_bytes() > 0 {
-                    UploadStrategy::FullFrame
-                } else {
-                    UploadStrategy::None
-                }
-            }
-        };
-        let total_frames: u64 = telemetry
-            .get_direct_gpu_frames()
-            .saturating_add(telemetry.get_software_fallback_frames());
-        self.set_cpu_mirror_active(telemetry.get_cpu_mirror_active());
-        self.set_upload_strategy(strategy);
+        self.set_upload_strategy(telemetry.get_upload_strategy());
         self.set_texture_upload_bytes(telemetry.get_upload_bytes());
         self.set_present_timing_source(timing_src);
         self.set_present_failures(telemetry.get_failed_frames());
-        if timing_src == PresentTimingSource::CompositorMeasured {
-            self.set_actual_presented_new_frames(ObservableMetric::Measured(total_frames));
-        } else if timing_src == PresentTimingSource::SubmissionProxy {
-            self.set_actual_presented_new_frames(ObservableMetric::Proxy(total_frames));
+        if telemetry.get_frame_callback_count() > 0 {
+            self.set_frame_callback_count(telemetry.get_frame_callback_count());
+        }
+        match timing_src {
+            PresentTimingSource::CompositorMeasured => {
+                self.set_actual_presented_new_frames(ObservableMetric::Measured(total_frames));
+            }
+            PresentTimingSource::SubmissionProxy => {
+                self.set_actual_presented_new_frames(ObservableMetric::Proxy(total_frames));
+            }
+            PresentTimingSource::Unobservable => {}
         }
         let gpu_ns: u64 = telemetry.get_gpu_exec_ns();
         if gpu_ns > 0 {
@@ -711,84 +629,11 @@ impl AdaptiveFrameMetrics {
         }
         if telemetry.get_failed_frames() > 0 {
             self.set_present_outcome(SurfacePresentOutcome::Failed);
+        } else if telemetry.get_skipped_unchanged() {
+            self.set_present_outcome(SurfacePresentOutcome::SkippedUnchanged);
         } else if total_frames > 0 {
             self.set_present_outcome(SurfacePresentOutcome::Submitted);
         }
-    }
-
-    /// Ingests Windows DXGI direct swapchain or GDI software fallback telemetry truthfully into this unified snapshot.
-    ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Mutable unified metrics snapshot.
-    /// - `&WindowsPresentTelemetry` - Windows presentation telemetry record.
-    #[cfg(target_os = "windows")]
-    pub fn apply_windows_telemetry(&mut self, telemetry: &WindowsPresentTelemetry) {
-        let timing_src: PresentTimingSource = match telemetry.get_timing_source() {
-            WindowsPresentTimingSource::DxgiFrameStatistics => {
-                PresentTimingSource::CompositorMeasured
-            }
-            WindowsPresentTimingSource::SubmissionProxy => PresentTimingSource::SubmissionProxy,
-            WindowsPresentTimingSource::Unobservable => PresentTimingSource::Unobservable,
-        };
-        let strategy: UploadStrategy = match telemetry.get_path() {
-            WindowsPresentationPath::GpuDirect => UploadStrategy::DirectGpu,
-            WindowsPresentationPath::SoftwareGdi => {
-                if telemetry.get_dirty_rect_count() > 1 {
-                    UploadStrategy::MultiRect
-                } else if telemetry.get_upload_bytes() > 0 {
-                    UploadStrategy::FullFrame
-                } else {
-                    UploadStrategy::None
-                }
-            }
-        };
-        let total_frames: u64 = telemetry
-            .get_direct_gpu_frames()
-            .saturating_add(telemetry.get_software_fallback_frames());
-        self.set_cpu_mirror_active(telemetry.get_cpu_mirror_active());
-        self.set_upload_strategy(strategy);
-        self.set_texture_upload_bytes(telemetry.get_upload_bytes());
-        self.set_present_timing_source(timing_src);
-        self.set_present_failures(telemetry.get_failed_frames());
-        if timing_src == PresentTimingSource::CompositorMeasured {
-            self.set_actual_presented_new_frames(ObservableMetric::Measured(total_frames));
-        } else if timing_src == PresentTimingSource::SubmissionProxy {
-            self.set_actual_presented_new_frames(ObservableMetric::Proxy(total_frames));
-        }
-        if telemetry.get_failed_frames() > 0 {
-            self.set_present_outcome(SurfacePresentOutcome::Failed);
-        } else if total_frames > 0 {
-            self.set_present_outcome(SurfacePresentOutcome::Submitted);
-        }
-    }
-
-    /// Ingests browser WebGL2/WebGPU/Canvas2D telemetry truthfully into this unified snapshot (rAF always remains `SubmissionProxy`).
-    ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Mutable unified metrics snapshot.
-    /// - `&WebPresentTelemetry` - Browser presentation telemetry record.
-    #[cfg(target_arch = "wasm32")]
-    pub fn apply_web_telemetry(&mut self, telemetry: &WebPresentTelemetry) {
-        let timing_src: PresentTimingSource = match telemetry.get_present_timing_source() {
-            WebPresentTimingSource::SubmissionProxy => PresentTimingSource::SubmissionProxy,
-            WebPresentTimingSource::Unobservable => PresentTimingSource::Unobservable,
-        };
-        let strategy: UploadStrategy = match telemetry.get_mode() {
-            WebPresentationMode::GpuDirect => UploadStrategy::DirectGpu,
-            WebPresentationMode::GpuUpload => UploadStrategy::MultiRect,
-            WebPresentationMode::Software => UploadStrategy::FullFrame,
-        };
-        self.set_cpu_mirror_active(telemetry.get_cpu_mirror_active());
-        self.set_upload_strategy(strategy);
-        self.set_texture_upload_bytes(telemetry.get_upload_bytes());
-        self.set_present_timing_source(timing_src);
-        self.set_frame_callback_count(telemetry.get_raf_callback_count());
-        self.set_actual_presented_new_frames(ObservableMetric::Proxy(
-            telemetry.get_raf_callback_count(),
-        ));
-        self.set_present_outcome(SurfacePresentOutcome::Submitted);
     }
 
     /// Ingests non-GPU, non-Hz TUI/CLI telemetry truthfully into this unified snapshot without applying screen refresh Hz.

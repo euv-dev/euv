@@ -534,7 +534,7 @@ fn all_game_pages_have_only_single_fullscreen_button_screen_keyboard_and_max_def
     assert_eq!(q3d.get_preset(), QualityPreset::Cinematic);
     assert_eq!(q3d.get_resolution_preset(), ResolutionPreset::Uhd4k);
     assert!((q3d.get_resolution_scale() - 1.0).abs() < 0.001);
-    assert!(q3d.get_dynamic_resolution());
+    assert!(!q3d.get_dynamic_resolution());
     assert!((q3d.get_target_fps() - 60.0).abs() < 0.1);
     assert_eq!(q3d.get_ray_tracing(), RayTracingMode::FullPathTracedGi);
     assert_eq!(q3d.get_reflection_bounces(), 3);
@@ -876,10 +876,16 @@ fn game3d_software_fallback_avoids_double_scaling_and_raises_static_resolution_b
         });
     let (full_w, full_h, rect_w, rect_h): (u32, u32, f32, f32) =
         full_frame.expect("static 3D frame must emit rendered image command");
-    let full_pixels: u64 = u64::from(full_w).saturating_mul(u64::from(full_h));
-    assert!(
-        full_pixels > 500_000 && full_pixels <= 786_432,
-        "static software 3D frame must use crisp static budget (>500K, <=786432), got {full_w}x{full_h} ({full_pixels} px) for rect {rect_w}x{rect_h}"
+    let expected_w: u32 =
+        ViewportMetrics::compute_lossless_physical_dim(f64::from(rect_w.max(64.0)), 2.0)
+            .clamp(160, 16_384);
+    let expected_h: u32 =
+        ViewportMetrics::compute_lossless_physical_dim(f64::from(rect_h.max(64.0)), 2.0)
+            .clamp(160, 16_384);
+    assert_eq!(
+        (full_w, full_h),
+        (expected_w, expected_h),
+        "software 3D frame must render exact 1:1 physical dimensions without silent pixel caps, got {full_w}x{full_h} for rect {rect_w}x{rect_h}"
     );
     let _: bool = state.get_engine3d_tsr_idx().set_if_changed(0);
     let _: bool = state.get_engine3d_res_scale().set_if_changed(67.0);

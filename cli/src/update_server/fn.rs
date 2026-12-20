@@ -271,7 +271,9 @@ pub(crate) fn start_update_server(config: UpdateServerConfig) -> io::Result<Upda
         .with_retry_ms(config.get_retry_ms())
         .with_replay_capacity(config.get_replay_capacity());
     let state: Arc<UpdateServerState> = Arc::new(
-        UpdateServerState::new(store, sse_config).with_proxy_base(config.get_proxy_base().clone()),
+        UpdateServerState::new(store, sse_config)
+            .with_proxy_base(config.get_proxy_base().clone())
+            .with_default_scope(config.get_default_scope()),
     );
     state.sync_store_events_to_sse();
     let runtime_ref: runtime::Runtime = runtime::Builder::new_multi_thread()
@@ -831,6 +833,159 @@ pub(crate) fn validate_dynamic_wasm_bytes(wasm_bytes: &[u8]) -> io::Result<Dynam
     ))
 }
 
+/// Validates a `.wasm` payload for the requested 3-tier update scope (`component`/`page` ABI v1 or `app` ABI v2, auto-detecting when `scope` is `None`).
+///
+/// # Arguments
+///
+/// - `&[u8]` - Raw WebAssembly module bytes.
+/// - `Option<UpdateScopeArg>` - Optional explicit 3-tier update scope.
+///
+/// # Returns
+///
+/// - `io::Result<DynamicWasmValidation>` - Verified ABI version (`1` or `2`), exports, SHA-256 digest, and byte length.
+pub(crate) fn validate_scoped_wasm_bytes(
+    wasm_bytes: &[u8],
+    scope: Option<UpdateScopeArg>,
+) -> io::Result<DynamicWasmValidation> {
+    if !wasm_bytes.starts_with(WASM_BINARY_MAGIC) {
+        return Err(Error::new(
+            ErrorKind::InvalidData,
+            ERR_PUSH_INVALID_WASM.to_string(),
+        ));
+    }
+    if (wasm_bytes.len() as u64) > DEFAULT_MAX_ARTIFACT_BYTES {
+        return Err(Error::new(
+            ErrorKind::InvalidData,
+            format!("{ERR_PUSH_INVALID_WASM}: exceeds max artifact byte budget"),
+        ));
+    }
+    match scope {
+        Some(UpdateScopeArg::App) => {
+            let (abi_ver, sha256, mut exports): (u32, String, Vec<String>) =
+                validate_guest_wasm_bytes(wasm_bytes, DEFAULT_GUEST_BUILD_VERSION).map_err(
+                    |err: Error| {
+                        Error::new(
+                            ErrorKind::InvalidData,
+                            format!("{ERR_SCOPE_APP_ABI_MISMATCH}: {err}"),
+                        )
+                    },
+                )?;
+            exports.sort();
+            Ok(DynamicWasmValidation::new(
+                abi_ver,
+                exports,
+                sha256,
+                wasm_bytes.len() as u64,
+            ))
+        }
+        Some(UpdateScopeArg::Component | UpdateScopeArg::Page) => {
+            validate_dynamic_wasm_bytes(wasm_bytes).map_err(|err: Error| {
+                Error::new(
+                    ErrorKind::InvalidData,
+                    format!("{ERR_SCOPE_WIDGET_ABI_MISMATCH}: {err}"),
+                )
+            })
+        }
+        None => match validate_dynamic_wasm_bytes(wasm_bytes) {
+            Ok(v1) => Ok(v1),
+            Err(v1_err) => {
+                if let Ok((abi_ver, sha256, mut exports)) =
+                    validate_guest_wasm_bytes(wasm_bytes, DEFAULT_GUEST_BUILD_VERSION)
+                {
+                    exports.sort();
+                    return Ok(DynamicWasmValidation::new(
+                        abi_ver,
+                        exports,
+                        sha256,
+                        wasm_bytes.len() as u64,
+                    ));
+                }
+                Err(v1_err)
+            }
+        },
+    }
+}
+
+/// Resolves the requested 3-tier update scope and negotiated host ABI from HTTP query parameters and server defaults.
+///
+/// # Arguments
+///
+/// - `Option<&str>` - Raw `?scope=` query parameter value.
+/// - `Option<&str>` - Raw `?abi=` query parameter value.
+/// - `Option<UpdateScopeArg>` - Optional server default scope configured via `euv update serve --scope`.
+///
+/// # Returns
+///
+/// - `Result<(Option<UpdateScopeArg>, u32), String>` - Resolved `(scope, host_abi)` or a descriptive `409 Conflict` reason.
+pub(crate) fn resolve_manifest_scope_abi(
+    scope_raw: Option<&str>,
+    abi_raw: Option<&str>,
+    default_scope: Option<UpdateScopeArg>,
+) -> Result<(Option<UpdateScopeArg>, u32), String> {
+    let parsed_scope: Option<UpdateScopeArg> = match scope_raw.map(str::trim) {
+        Some(tok) if !tok.is_empty() => match UpdateScopeArg::parse_token(tok) {
+            Some(scope) => Some(scope),
+            None => return Err(format!("{ERR_INVALID_SCOPE_TOKEN}: `{tok}`")),
+        },
+        _ => None,
+    };
+    let parsed_abi: Option<u32> = abi_raw
+        .map(str::trim)
+        .filter(|raw: &&str| !raw.is_empty())
+        .and_then(|raw: &str| raw.parse::<u32>().ok());
+    if let (Some(req_scope), Some(req_abi)) = (parsed_scope, parsed_abi)
+        && req_abi != req_scope.required_host_abi()
+    {
+        return Err(format!(
+            "{ERR_SCOPE_ABI_MISMATCH}: scope `{}` requires ABI v{}, got ABI v{req_abi}",
+            req_scope.as_str(),
+            req_scope.required_host_abi()
+        ));
+    }
+    let effective_scope: Option<UpdateScopeArg> = parsed_scope.or(default_scope);
+    let host_abi: u32 = parsed_abi.unwrap_or_else(|| {
+        effective_scope.map_or(DYNAMIC_HOST_ABI_V1, UpdateScopeArg::required_host_abi)
+    });
+    Ok((effective_scope, host_abi))
+}
+
+/// Infers the canonical 3-tier update scope label (`"component"`, `"page"`, or `"app"`) for a served `ReleaseManifest`.
+///
+/// # Arguments
+///
+/// - `&ReleaseManifest` - Signed release manifest being published or served.
+/// - `Option<UpdateScopeArg>` - Optional client-requested scope hint.
+///
+/// # Returns
+///
+/// - `&'static str` - Canonical lowercase scope label.
+#[must_use]
+pub(crate) fn infer_manifest_scope(
+    manifest: &ReleaseManifest,
+    requested_scope: Option<UpdateScopeArg>,
+) -> &'static str {
+    if manifest.get_min_host_abi() >= GUEST_APP_ABI_VERSION
+        || manifest.get_max_host_abi() >= GUEST_APP_ABI_VERSION
+    {
+        return UPDATE_SCOPE_APP;
+    }
+    if let Some(req) = requested_scope {
+        return req.as_str();
+    }
+    if let Some(route_manifest) = manifest.get_routes().values().next() {
+        if route_manifest
+            .get_entry_module()
+            .starts_with(SLOT_CONTAINER_MODULE_ID)
+        {
+            return UPDATE_SCOPE_COMPONENT;
+        }
+        if route_manifest.get_slot_bindings().is_empty() {
+            return UPDATE_SCOPE_PAGE;
+        }
+    }
+    UPDATE_SCOPE_COMPONENT
+}
+
 /// Compiles a Rust dynamic widget crate targeting `wasm32-unknown-unknown`, validates its host ABI and sandbox constraints, writes the `.wasm` artifact, and optionally publishes it to a local `UpdateStore`.
 ///
 /// # Arguments
@@ -869,7 +1024,8 @@ pub(crate) fn build_dynamic_wasm_widget(config: &OtaBuildConfig) -> io::Result<O
         config.get_release(),
     )?;
     let wasm_bytes: Vec<u8> = fs::read(&built_wasm)?;
-    let validated: DynamicWasmValidation = validate_dynamic_wasm_bytes(&wasm_bytes)?;
+    let validated: DynamicWasmValidation =
+        validate_scoped_wasm_bytes(&wasm_bytes, config.get_scope())?;
     let out_path: PathBuf = match config.try_get_out_path() {
         Some(explicit) => explicit.clone(),
         None => {
@@ -896,11 +1052,14 @@ pub(crate) fn build_dynamic_wasm_widget(config: &OtaBuildConfig) -> io::Result<O
         };
         let mut store: UpdateStore = UpdateStore::new(config.get_store_root().clone());
         let _: &mut UpdateStore = store.set_max_artifact_bytes(DEFAULT_MAX_ARTIFACT_BYTES);
-        let pub_report: PublishReport = store.publish_artifact_direct(
+        let pub_report: PublishReport = store.publish_artifact_scoped(
             config.get_project(),
             config.get_channel(),
-            config.try_get_route().as_deref(),
-            config.try_get_slot().as_deref(),
+            (
+                config.try_get_route().as_deref(),
+                config.try_get_slot().as_deref(),
+                config.get_scope(),
+            ),
             &wasm_bytes,
             signing_key.as_bytes(),
         )?;
@@ -1035,6 +1194,7 @@ pub(crate) fn run_ota_dev_blocking(config: OtaDevConfig) -> io::Result<OtaDevRep
                     (
                         config.try_get_route().as_deref(),
                         config.try_get_slot().as_deref(),
+                        config.get_scope(),
                     ),
                     config.try_get_package().as_deref(),
                     signing_key.as_bytes(),
@@ -1051,6 +1211,7 @@ pub(crate) fn run_ota_dev_blocking(config: OtaDevConfig) -> io::Result<OtaDevRep
         .set_host(config.get_host().clone())
         .set_port(config.get_port())
         .set_proxy_base(config.get_proxy_base().clone())
+        .set_default_scope(config.get_scope())
         .set_heartbeat_ms(config.get_heartbeat_ms())
         .set_watch_poll_ms(config.get_poll_ms().clamp(25, 2000))
         .set_once(false);
@@ -1121,6 +1282,7 @@ pub(crate) fn run_ota_dev_blocking(config: OtaDevConfig) -> io::Result<OtaDevRep
                     (
                         config.try_get_route().as_deref(),
                         config.try_get_slot().as_deref(),
+                        config.get_scope(),
                     ),
                     config.try_get_package().as_deref(),
                     signing_key.as_bytes(),
@@ -1167,7 +1329,7 @@ pub(crate) fn run_ota_dev_blocking(_config: OtaDevConfig) -> io::Result<OtaDevRe
 /// - `&UpdateStore` - Target local update store.
 /// - `&Path` - Path to `.json`, `.wasm`, `Cargo.toml`, or crate root directory.
 /// - `(&str, &str)` - Target `(project, channel)` pair.
-/// - `(Option<&str>, Option<&str>)` - Optional `(route, slot)` overrides.
+/// - `(Option<&str>, Option<&str>, Option<UpdateScopeArg>)` - Optional `(route, slot, scope)` overrides.
 /// - `Option<&str>` - Optional Cargo package name when compiling a crate.
 /// - `&[u8]` - Signing secret key bytes.
 ///
@@ -1178,12 +1340,12 @@ pub(crate) fn push_watched_ota_source(
     store: &UpdateStore,
     watch_path: &Path,
     project_channel: (&str, &str),
-    route_slot: (Option<&str>, Option<&str>),
+    target: (Option<&str>, Option<&str>, Option<UpdateScopeArg>),
     package: Option<&str>,
     signing_key: &[u8],
 ) -> io::Result<PublishReport> {
     let (project, channel): (&str, &str) = project_channel;
-    let (route, slot): (Option<&str>, Option<&str>) = route_slot;
+    let (route, slot, scope): (Option<&str>, Option<&str>, Option<UpdateScopeArg>) = target;
     let is_cargo_crate: bool = watch_path.is_dir()
         || watch_path
             .file_name()
@@ -1202,21 +1364,27 @@ pub(crate) fn push_watched_ota_source(
         let _: &mut OtaBuildConfig = build_cfg
             .set_manifest_dir(crate_dir)
             .set_package(package.map(str::to_string))
+            .set_scope(scope)
             .set_release(true)
             .set_push(false);
         let built: OtaBuildReport = build_dynamic_wasm_widget(&build_cfg)?;
         let wasm_bytes: Vec<u8> = fs::read(built.get_wasm_path())?;
-        return store.publish_artifact_direct(
+        return store.publish_artifact_scoped(
             project,
             channel,
-            route,
-            slot,
+            (route, slot, scope),
             &wasm_bytes,
             signing_key,
         );
     }
     let raw_bytes: Vec<u8> = fs::read(watch_path)?;
-    store.publish_artifact_direct(project, channel, route, slot, &raw_bytes, signing_key)
+    store.publish_artifact_scoped(
+        project,
+        channel,
+        (route, slot, scope),
+        &raw_bytes,
+        signing_key,
+    )
 }
 
 /// Computes a deterministic SHA-256 fingerprint for a watched file or crate directory.
@@ -1557,10 +1725,24 @@ pub(crate) fn handle_embedded_v1_ota_request(
                 .get(OTA_HTTP_QUERY_PROTOCOL)
                 .and_then(|val: &String| val.parse::<u32>().ok())
                 .unwrap_or(DYNAMIC_PROTOCOL_VERSION_V1);
-            let host_abi: u32 = query_map
-                .get(OTA_HTTP_QUERY_ABI)
-                .and_then(|val: &String| val.parse::<u32>().ok())
-                .unwrap_or(DYNAMIC_HOST_ABI_V1);
+            let (requested_scope, host_abi): (Option<UpdateScopeArg>, u32) =
+                match resolve_manifest_scope_abi(
+                    query_map.get(OTA_HTTP_QUERY_SCOPE).map(String::as_str),
+                    query_map.get(OTA_HTTP_QUERY_ABI).map(String::as_str),
+                    None,
+                ) {
+                    Ok(pair) => pair,
+                    Err(reason) => {
+                        return Some(EmbeddedOtaResponse::new(
+                            409,
+                            OTA_HTTP_STATUS_CONFLICT,
+                            OTA_HTTP_MIME_JSON,
+                            Vec::new(),
+                            format!("{{\"error\":\"incompatible\",\"detail\":\"{reason}\"}}")
+                                .into_bytes(),
+                        ));
+                    }
+                };
             let mode: DeliveryChannelMode = match query_map
                 .get(OTA_HTTP_QUERY_MODE)
                 .map(|val: &String| val.trim())
@@ -1579,12 +1761,18 @@ pub(crate) fn handle_embedded_v1_ota_request(
             return match store.read_compatible_manifest(project, channel, &neg) {
                 Ok(Ok(manifest)) => {
                     let etag: String = manifest.manifest_sha256().unwrap_or_default();
+                    let resolved_scope: &str = infer_manifest_scope(&manifest, requested_scope);
                     let headers: Vec<(String, String)> = vec![
                         (
                             OTA_HDR_CACHE_CONTROL_TITLE.to_string(),
                             OTA_HTTP_CACHE_NO_CACHE.to_string(),
                         ),
                         (OTA_HDR_ETAG_TITLE.to_string(), format!("\"{etag}\"")),
+                        (
+                            OTA_HDR_X_UPDATE_SCOPE_TITLE.to_string(),
+                            resolved_scope.to_string(),
+                        ),
+                        (OTA_HDR_X_HOST_ABI_TITLE.to_string(), host_abi.to_string()),
                     ];
                     if etag_matches_if_none_match(if_none_match, &etag) {
                         return Some(EmbeddedOtaResponse::new(

@@ -51,7 +51,6 @@ impl EuvModal {
             Paint::Border(Border::new(geometry.get_border_width(), card_s.get_border()))
             Paint::Radius(Length::Number(geometry.get_radius_xl()))
             Layout::Overflow(Overflow::Hidden)
-            Paint::Shadow(geometry.get_shadow_lg())
             Interact::StopEvent(Toggle::On)
         };
         let text_secondary_style: Style = style! {
@@ -180,7 +179,6 @@ impl EuvToast {
             Paint::Background(init_surface.get_bg())
             Paint::Radius(Length::Number(geometry.get_radius_md()))
             Layout::Overflow(Overflow::Hidden)
-            Paint::Shadow(geometry.get_shadow_md())
             Interact::PointerEvents(PointerEvents::None)
             Layout::ZIndex(ZIndex::Layer(Z_INDEX_TOAST))
         };
@@ -213,13 +211,12 @@ impl EuvToast {
                 handle_theme,
                 move |tree: &mut SceneTree, tok: ThemeTokens| {
                     let live_surface: SurfaceColors = Self::surface_colors(tok.get_palette(), tone);
-                    let live_shadow: Shadow = tok.get_geometry().get_shadow_md();
                     if let Some(item_count) = tree.get_node_mut(toast) {
                         let _: &mut PaintStyle = item_count
                             .get_mut_style()
                             .get_mut_paint()
                             .set_background(Some(live_surface.get_bg()))
-                            .set_shadow(Some(live_shadow));
+                            .set_shadow(None);
                         tree.mark_dirty(toast, DIRTY_PAINT);
                     }
                     if let Some(node_entry) = tree.get_node_mut(msg_node) {

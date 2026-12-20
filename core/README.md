@@ -4,7 +4,7 @@
 
 # euv-core
 
-**Native UI runtime, rendering, input and game audio**
+**Unified cross-platform UI runtime, PBR rendering, audio, storage, assets, and 3-tier WASM hot updates**
 
 [![Crates.io Version](https://flat.badgen.net/crates/v/euv-core)](https://crates.io/crates/euv-core)
 [![Docs.rs](https://img.shields.io/docsrs/euv-core?style=flat-square)](https://docs.rs/euv-core)

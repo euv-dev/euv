@@ -1,9 +1,8 @@
 use super::*;
 
-/// Pluggable blocking HTTPS/HTTP fetch callback invoked on background updater threads.
+/// Pluggable blocking HTTPS/HTTP fetch callback invoked on updater transports across all platforms.
 ///
 /// Arguments: `(url, optional_dest_file, on_progress(downloaded, total), cancel_flag)`.
-#[cfg(not(target_arch = "wasm32"))]
 pub type ReleaseHttpHandler = Arc<
     dyn Fn(&str, Option<&Path>, &dyn Fn(u64, u64), &AtomicBool) -> Result<Vec<u8>, String>
         + Send

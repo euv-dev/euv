@@ -783,6 +783,7 @@ fn execute_update_action(action: &UpdateAction) -> io::Result<String> {
             host,
             port,
             proxy_base,
+            scope,
             heartbeat_ms,
             poll_ms,
             once,
@@ -794,6 +795,7 @@ fn execute_update_action(action: &UpdateAction) -> io::Result<String> {
                 .set_host(host.clone())
                 .set_port(*port)
                 .set_proxy_base(proxy_base.clone().unwrap_or_default())
+                .set_default_scope(*scope)
                 .set_heartbeat_ms(*heartbeat_ms)
                 .set_watch_poll_ms(*poll_ms)
                 .set_once(*once);
@@ -868,6 +870,7 @@ fn execute_update_action(action: &UpdateAction) -> io::Result<String> {
             channel,
             route,
             slot,
+            scope,
             file,
             title,
             body,
@@ -886,11 +889,10 @@ fn execute_update_action(action: &UpdateAction) -> io::Result<String> {
             )?;
             let mut update_store: UpdateStore = UpdateStore::new(store.clone());
             update_store.set_max_artifact_bytes(DEFAULT_MAX_ARTIFACT_BYTES);
-            let report: PublishReport = update_store.publish_artifact_direct(
+            let report: PublishReport = update_store.publish_artifact_scoped(
                 project,
                 channel,
-                route.as_deref(),
-                slot.as_deref(),
+                (route.as_deref(), slot.as_deref(), *scope),
                 &artifact_bytes,
                 secret.as_bytes(),
             )?;
@@ -902,6 +904,7 @@ fn execute_update_action(action: &UpdateAction) -> io::Result<String> {
             channel,
             route,
             slot,
+            scope,
             file,
             poll_ms,
             once,
@@ -913,11 +916,10 @@ fn execute_update_action(action: &UpdateAction) -> io::Result<String> {
             update_store.set_max_artifact_bytes(DEFAULT_MAX_ARTIFACT_BYTES);
             let initial_bytes: Vec<u8> = fs::read(file)?;
             let mut last_sha: String = DynamicCrypto::sha256_hex(&initial_bytes);
-            let initial_report: PublishReport = update_store.publish_artifact_direct(
+            let initial_report: PublishReport = update_store.publish_artifact_scoped(
                 project,
                 channel,
-                route.as_deref(),
-                slot.as_deref(),
+                (route.as_deref(), slot.as_deref(), *scope),
                 &initial_bytes,
                 secret.as_bytes(),
             )?;
@@ -936,11 +938,10 @@ fn execute_update_action(action: &UpdateAction) -> io::Result<String> {
                 if next_sha == last_sha {
                     continue;
                 }
-                match update_store.publish_artifact_direct(
+                match update_store.publish_artifact_scoped(
                     project,
                     channel,
-                    route.as_deref(),
-                    slot.as_deref(),
+                    (route.as_deref(), slot.as_deref(), *scope),
                     &next_bytes,
                     secret.as_bytes(),
                 ) {
@@ -1025,6 +1026,7 @@ fn execute_update_action(action: &UpdateAction) -> io::Result<String> {
             channel,
             route,
             slot,
+            scope,
             signing_key,
             signing_key_env,
             release,
@@ -1054,6 +1056,7 @@ fn execute_update_action(action: &UpdateAction) -> io::Result<String> {
                 .set_channel(channel.clone())
                 .set_route(route.clone())
                 .set_slot(slot.clone())
+                .set_scope(Some(*scope))
                 .set_signing_key(resolved_key);
             let report: OtaBuildReport = build_dynamic_wasm_widget(&build_cfg)?;
             let _: bool = *json;
@@ -1068,6 +1071,7 @@ fn execute_update_action(action: &UpdateAction) -> io::Result<String> {
             channel,
             route,
             slot,
+            scope,
             file,
             poll_ms,
             heartbeat_ms,
@@ -1095,6 +1099,7 @@ fn execute_update_action(action: &UpdateAction) -> io::Result<String> {
                 .set_channel(channel.clone())
                 .set_route(route.clone())
                 .set_slot(slot.clone())
+                .set_scope(*scope)
                 .set_watch_path(file.clone())
                 .set_signing_key(resolved_key)
                 .set_heartbeat_ms(*heartbeat_ms)
@@ -1189,6 +1194,7 @@ fn execute_update_action(action: &UpdateAction) -> io::Result<String> {
             out,
             input_wasm,
             version,
+            scope,
             features,
             default_features,
             debug,
@@ -1197,6 +1203,15 @@ fn execute_update_action(action: &UpdateAction) -> io::Result<String> {
             plan,
             json,
         } => {
+            if *scope != UpdateScopeArg::App {
+                return Err(Error::new(
+                    ErrorKind::InvalidInput,
+                    format!(
+                        "euv update build-guest builds Full-App ABI v2 bundles (`--scope app`); use `euv update build --scope {}` for ABI v1 updates",
+                        scope.as_str()
+                    ),
+                ));
+            }
             let manifest_dir: PathBuf = match path {
                 Some(dir) => dir.clone(),
                 None => env::current_dir()?,
@@ -1208,6 +1223,7 @@ fn execute_update_action(action: &UpdateAction) -> io::Result<String> {
                 .set_out_path(out.clone())
                 .set_input_wasm(input_wasm.clone())
                 .set_version(version.clone())
+                .set_scope(scope.as_str().to_string())
                 .set_extra_features(features.clone())
                 .set_no_default_features(!*default_features)
                 .set_release(!*debug)
@@ -1218,6 +1234,7 @@ fn execute_update_action(action: &UpdateAction) -> io::Result<String> {
                 let mut planned: GuestWasmBuildReport = GuestWasmBuildReport::default();
                 let _: &mut GuestWasmBuildReport = planned
                     .set_version(build_cfg.get_version().trim_start_matches('v').to_string())
+                    .set_scope(scope.as_str().to_string())
                     .set_abi_version(GUEST_APP_ABI_VERSION)
                     .set_cargo_args(cargo_args);
                 return serialize_json(&planned);
@@ -2103,10 +2120,16 @@ pub(crate) fn build_guest_wasm_app(
         (None, None, None)
     };
     let mut report: GuestWasmBuildReport = GuestWasmBuildReport::default();
+    let scope_label: String = if config.get_scope().trim().is_empty() {
+        UPDATE_SCOPE_APP.to_string()
+    } else {
+        config.get_scope().clone()
+    };
     let _: &mut GuestWasmBuildReport = report
         .set_out_path(out_path.to_string_lossy().into_owned())
         .set_gzip_path(gzip_path)
         .set_version(normalized_ver)
+        .set_scope(scope_label)
         .set_abi_version(abi_version)
         .set_byte_length(final_bytes.len())
         .set_gzip_byte_length(gzip_byte_length)

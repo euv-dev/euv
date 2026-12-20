@@ -1,6 +1,6 @@
 use super::*;
 
-/// Measures the wall-clock execution duration of `work` in milliseconds on native targets.
+/// Measures the wall-clock execution duration of `work` in milliseconds across all platforms via `MonotonicInstant`.
 ///
 /// # Arguments
 ///
@@ -9,35 +9,13 @@ use super::*;
 /// # Returns
 ///
 /// - `f64` - Elapsed duration in milliseconds.
-#[cfg(not(target_arch = "wasm32"))]
 fn measure_ms<CallbackFn>(work: CallbackFn) -> f64
 where
     CallbackFn: FnOnce(),
 {
-    let start: Instant = Instant::now();
+    let start: MonotonicInstant = MonotonicInstant::now();
     work();
-    start.elapsed().as_secs_f64() * 1000.0
-}
-
-/// Measures the wall-clock execution duration of `work` in milliseconds in WebAssembly via `Performance.now()`.
-///
-/// # Arguments
-///
-/// - `CallbackFn` - Closure executing the benchmarked workload.
-///
-/// # Returns
-///
-/// - `f64` - Elapsed duration in milliseconds.
-#[cfg(target_arch = "wasm32")]
-fn measure_ms<CallbackFn>(work: CallbackFn) -> f64
-where
-    CallbackFn: FnOnce(),
-{
-    let perf: Option<Performance> = window().and_then(|width_val: Window| width_val.performance());
-    let t0: f64 = perf.as_ref().map(Performance::now).unwrap_or(0.0);
-    work();
-    let t1: f64 = perf.as_ref().map(Performance::now).unwrap_or(t0);
-    (t1 - t0).max(0.0)
+    start.elapsed_ms()
 }
 
 /// Computes `(avg_ms, p95_ms, max_ms)` from a slice of per-iteration millisecond timings.

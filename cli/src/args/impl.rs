@@ -96,6 +96,65 @@ impl ProjectTemplateArg {
     }
 }
 
+/// Wire token and host ABI helpers for 3-tier `UpdateScopeArg`.
+impl UpdateScopeArg {
+    /// Returns the canonical lowercase CLI and HTTP header token for this update tier.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - `"component"`, `"page"`, or `"app"`.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Component => UPDATE_SCOPE_COMPONENT,
+            Self::Page => UPDATE_SCOPE_PAGE,
+            Self::App => UPDATE_SCOPE_APP,
+        }
+    }
+
+    /// Returns the required dynamic host ABI version for this update tier (`1` for component/page, `2` for full app).
+    ///
+    /// # Returns
+    ///
+    /// - `u32` - Required host ABI version (`DYNAMIC_HOST_ABI_V1` or `GUEST_APP_ABI_VERSION`).
+    #[must_use]
+    pub const fn required_host_abi(self) -> u32 {
+        match self {
+            Self::Component | Self::Page => DYNAMIC_HOST_ABI_V1,
+            Self::App => GUEST_APP_ABI_VERSION,
+        }
+    }
+
+    /// Parses a case-insensitive scope token (`component`/`partial`, `page`/`route`, or `app`/`global`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Raw CLI flag or HTTP query scope token.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Self>` - Parsed 3-tier scope or `None` when unrecognized.
+    #[must_use]
+    pub fn parse_token(raw: &str) -> Option<Self> {
+        let trimmed: &str = raw.trim();
+        if trimmed.eq_ignore_ascii_case(UPDATE_SCOPE_COMPONENT)
+            || trimmed.eq_ignore_ascii_case("partial")
+        {
+            Some(Self::Component)
+        } else if trimmed.eq_ignore_ascii_case(UPDATE_SCOPE_PAGE)
+            || trimmed.eq_ignore_ascii_case("route")
+        {
+            Some(Self::Page)
+        } else if trimmed.eq_ignore_ascii_case(UPDATE_SCOPE_APP)
+            || trimmed.eq_ignore_ascii_case("global")
+        {
+            Some(Self::App)
+        } else {
+            None
+        }
+    }
+}
+
 /// Root CLI command dispatcher and programmatic toolchain APIs on `Cli`.
 impl Cli {
     /// Executes the parsed CLI subcommand and returns formatted text or JSON output.

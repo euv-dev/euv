@@ -18,12 +18,24 @@ impl EuvChart {
         let geometry: ThemeGeometry = init_tok.get_geometry();
         let kind: EuvChartKind = self.get_kind();
         let Self { title, data, .. } = self.clone();
-        let plot_data: Vec<EuvChartPoint> = data;
+        let max_val: f32 = data
+            .iter()
+            .map(EuvChartPoint::get_value)
+            .fold(1.0_f32, f32::max);
+        let precomputed_pts: Vec<(f32, String)> = data
+            .into_iter()
+            .map(|pt: EuvChartPoint| {
+                let frac: f32 = (pt.get_value() / max_val).clamp(0.0, 1.0);
+                (frac, pt.get_label().clone())
+            })
+            .collect();
+        let cache_key: Cell<(Rect, [Color; 3], u32)> =
+            Cell::new((Rect::default(), [COLOR_TRANSPARENT; 3], 0));
+        let cache_cmds: RefCell<Vec<DrawCommand>> = RefCell::new(Vec::new());
         let paint_chart = move |bounds: Rect, display_list: &mut DisplayList| {
-            if plot_data.is_empty() || bounds.get_width().min(bounds.get_height()) < 4.0 {
+            if precomputed_pts.is_empty() || bounds.get_width().min(bounds.get_height()) < 4.0 {
                 return;
             }
-            display_list.push(DrawCommand::PushClip(bounds));
             let live_tok: ThemeTokens = live_tokens_untracked(base_tokens);
             let live_p: ThemePalette = live_tok.get_palette();
             let live_g: ThemeGeometry = live_tok.get_geometry();
@@ -31,41 +43,53 @@ impl EuvChart {
             let grid_color: Color = live_p.get_border();
             let label_color: Color = live_p.get_muted_foreground();
             let radius_sm: f32 = live_g.get_radius_sm();
-            let max_val: f32 = plot_data
-                .iter()
-                .map(EuvChartPoint::get_value)
-                .fold(1.0_f32, f32::max);
+            let radius_bits: u32 = radius_sm.to_bits();
+            let cur_key: (Rect, [Color; 3], u32) =
+                (bounds, [bar_color, grid_color, label_color], radius_bits);
+            if let Ok(guard) = cache_cmds.try_borrow()
+                && !guard.is_empty()
+                && cache_key.get() == cur_key
+            {
+                display_list.extend_commands(guard.as_slice());
+                return;
+            }
+            let mut cmds: Vec<DrawCommand> = Vec::with_capacity(precomputed_pts.len() * 3 + 8);
+            cmds.push(DrawCommand::PushClip(bounds));
             let pad_x: f32 = 12.0_f32.min(bounds.get_width() * 0.15);
             let pad_top: f32 = 10.0;
             let pad_bottom: f32 = 24.0;
             let plot_w: f32 = (bounds.get_width() - pad_x * 2.0).max(1.0);
             let plot_h: f32 = (bounds.get_height() - pad_top - pad_bottom).max(1.0);
+            let grid_stroke: Color = grid_color.multiply_alpha(0.6);
             for step in 0..=3 {
                 let gy: f32 = bounds.get_y() + pad_top + plot_h * (step as f32) / 3.0;
-                display_list.push(DrawCommand::Line {
+                cmds.push(DrawCommand::Line {
                     from: Point::new(bounds.get_x() + pad_x, gy),
                     to: Point::new(bounds.get_x() + pad_x + plot_w, gy),
-                    color: grid_color.multiply_alpha(0.6),
+                    color: grid_stroke,
                     width: 1.0,
                 });
             }
-            let count: usize = plot_data.len();
+            let count: usize = precomputed_pts.len();
             let slot_w: f32 = plot_w / (count as f32);
             let label_stride: usize = ((36.0 / slot_w.max(1.0)).ceil() as usize).max(1);
+            let base_y: f32 = bounds.get_y() + pad_top + plot_h;
+            let area_col: Color = bar_color.multiply_alpha(0.22);
+            let bar_radius: CornerRadius = CornerRadius::new(radius_sm, radius_sm, 0.0, 0.0);
+            let mut lbl_st: TextStyle = TextStyle::default();
+            lbl_st.set_font_size(10.0).set_color(label_color);
             let mut prev_pt: Option<Point> = None;
-            for (item_index, sample_point) in plot_data.iter().enumerate() {
-                let frac: f32 = (sample_point.get_value() / max_val).clamp(0.0, 1.0);
+            for (item_index, (frac, label_str)) in precomputed_pts.iter().enumerate() {
                 let cx: f32 = bounds.get_x() + pad_x + slot_w * ((item_index as f32) + 0.5);
-                let cy: f32 = bounds.get_y() + pad_top + plot_h * (1.0 - frac);
-                let base_y: f32 = bounds.get_y() + pad_top + plot_h;
+                let cy: f32 = bounds.get_y() + pad_top + plot_h * (1.0 - *frac);
                 match kind {
                     EuvChartKind::Bar => {
                         let bar_w: f32 = (slot_w * 0.56).clamp(2.0, 36.0).min(slot_w.max(2.0));
                         let bh: f32 = (base_y - cy).max(3.0);
-                        display_list.push(DrawCommand::FillRoundedRect {
+                        cmds.push(DrawCommand::FillRoundedRect {
                             rect: Rect::new(cx - bar_w * 0.5, cy, bar_w, bh),
                             color: bar_color,
-                            radius: CornerRadius::new(radius_sm, radius_sm, 0.0, 0.0),
+                            radius: bar_radius,
                             border: Border::default(),
                         });
                     }
@@ -73,28 +97,27 @@ impl EuvChart {
                         let cur: Point = Point::new(cx, cy);
                         if let Some(prev) = prev_pt {
                             if kind == EuvChartKind::Area {
-                                let area_col: Color = bar_color.multiply_alpha(0.22);
-                                display_list.push(DrawCommand::Triangle {
+                                cmds.push(DrawCommand::Triangle {
                                     p0: prev,
                                     p1: cur,
                                     p2: Point::new(cur.get_x(), base_y),
                                     color: area_col,
                                 });
-                                display_list.push(DrawCommand::Triangle {
+                                cmds.push(DrawCommand::Triangle {
                                     p0: prev,
                                     p1: Point::new(cur.get_x(), base_y),
                                     p2: Point::new(prev.get_x(), base_y),
                                     color: area_col,
                                 });
                             }
-                            display_list.push(DrawCommand::Line {
+                            cmds.push(DrawCommand::Line {
                                 from: prev,
                                 to: cur,
                                 color: bar_color,
                                 width: 2.5,
                             });
                         }
-                        display_list.push(DrawCommand::Circle {
+                        cmds.push(DrawCommand::Circle {
                             center: cur,
                             radius: 3.5,
                             color: bar_color,
@@ -103,20 +126,23 @@ impl EuvChart {
                     }
                 }
                 if item_index % label_stride == 0 {
-                    let mut lbl_st: TextStyle = TextStyle::default();
-                    lbl_st.set_font_size(10.0).set_color(label_color);
                     let lbl_w: f32 = (slot_w * (label_stride as f32) * 0.92).clamp(16.0, plot_w);
                     let lbl_x: f32 = (cx - lbl_w * 0.5)
                         .max(bounds.get_x())
                         .min((bounds.right() - lbl_w).max(bounds.get_x()));
-                    display_list.push(DrawCommand::TextRun {
+                    cmds.push(DrawCommand::TextRun {
                         rect: Rect::new(lbl_x, base_y + 6.0, lbl_w, 14.0),
-                        text: sample_point.get_label().clone(),
+                        text: label_str.clone(),
                         style: lbl_st,
                     });
                 }
             }
-            display_list.push(DrawCommand::PopClip);
+            cmds.push(DrawCommand::PopClip);
+            display_list.extend_commands(cmds.as_slice());
+            if let Ok(mut guard) = cache_cmds.try_borrow_mut() {
+                cache_key.set(cur_key);
+                *guard = cmds;
+            }
         };
         let column_group_beta_style: Style = style! {
             Width::Size(Length::Percent(100.0))
@@ -442,7 +468,6 @@ impl EuvCombobox {
             Paint::Background(palette.get_card())
             Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
             Paint::Radius(Length::Number(geometry.get_radius_lg()))
-            Paint::Shadow(geometry.get_shadow_md())
             Layout::Overflow(Overflow::Hidden)
             Interact::StopEvent(Toggle::On)
             Interact::StopScroll(Toggle::On)
@@ -640,7 +665,6 @@ impl EuvCombobox {
                                     live_g.get_border_width(),
                                     live_p.get_border(),
                                 ))
-                                .set_shadow(Some(live_g.get_shadow_md()))
                                 .set_radius(CornerRadius::all(live_g.get_radius_lg()));
                             tree.mark_dirty(panel, DIRTY_PAINT);
                         }
@@ -2069,7 +2093,6 @@ impl EuvNavigationMenu {
             CornerRadius::all(concentric_radius(init_g.get_radius_lg(), CONTROL_INSET));
         let init_rad_md: CornerRadius = CornerRadius::all(init_g.get_radius_md());
         let init_ctrl_h: f32 = init_g.get_control_sm();
-        let init_shadow_xs: Shadow = init_g.get_shadow_xs();
         let init_primary: SurfaceColors = init_p.surface(SurfaceRole::Primary);
         let init_muted: SurfaceColors = init_p.surface(SurfaceRole::Muted);
         let init_summary: String = init_active
@@ -2125,11 +2148,6 @@ impl EuvNavigationMenu {
                         .set_background(Some(tab_surf.get_bg()))
                         .set_border(Border::new(init_bw, tab_surf.get_border()))
                         .set_radius(init_tab_rad)
-                        .set_shadow(if is_active {
-                            Some(init_shadow_xs)
-                        } else {
-                            None
-                        })
                         .set_cursor(CursorIcon::Pointer);
                     let tab_id: NodeId = tree.create_view(tab_st);
                     let click_cb: EventHandler = Rc::new(RefCell::new(move |_: &Event| {
@@ -2183,7 +2201,6 @@ impl EuvNavigationMenu {
                     .set_background(Some(init_muted.get_bg()))
                     .set_border(Border::new(init_bw, init_muted.get_border()))
                     .set_radius(init_rad_md)
-                    .set_shadow(Some(init_g.get_shadow_md()))
                     .set_pointer_events(if init_open {
                         PointerEvents::Auto
                     } else {
@@ -2265,7 +2282,6 @@ impl EuvNavigationMenu {
                     CornerRadius::all(concentric_radius(live_g.get_radius_lg(), CONTROL_INSET));
                 let rad_md: CornerRadius = CornerRadius::all(live_g.get_radius_md());
                 let ctrl_h: Length = Length::Number(live_g.get_control_sm());
-                let shadow_xs: Shadow = live_g.get_shadow_xs();
                 let summary_str: String = next_active
                     .and_then(|outer_index: usize| summaries.get(outer_index).cloned())
                     .unwrap_or_default();
@@ -2293,7 +2309,7 @@ impl EuvNavigationMenu {
                                     .set_background(Some(tab_surf.get_bg()))
                                     .set_border(Border::new(border_width, tab_surf.get_border()))
                                     .set_radius(tab_rad)
-                                    .set_shadow(if is_active { Some(shadow_xs) } else { None });
+                                    .set_shadow(None);
                                 let mut a11y: A11yProps =
                                     A11yProps::new(A11yRole::Tab, label.clone());
                                 a11y.set_checked(Some(is_active));
@@ -2629,7 +2645,6 @@ impl EuvSonner {
                         Paint::Background(live_p.get_card())
                         Paint::Border(Border::new(live_g.get_border_width(), live_p.get_border()))
                         Paint::Radius(Length::Number(live_g.get_radius_md()))
-                        Paint::Shadow(live_g.get_shadow_md())
                         Layout::Overflow(Overflow::Hidden)
                     };
                     let column_tenth_style: Style = style! {
@@ -3473,7 +3488,6 @@ impl EuvContextMenu {
             Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
             Paint::Radius(Length::Number(menu_radius))
             Layout::Overflow(Overflow::Hidden)
-            Paint::Shadow(geometry.get_shadow_md())
             Interact::StopEvent(Toggle::On)
             Interact::StopScroll(Toggle::On)
             Layout::ZIndex(ZIndex::Layer(Z_INDEX_DRAWER - 10))

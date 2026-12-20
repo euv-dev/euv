@@ -85,7 +85,9 @@ euv build --target web --release
 euv build --target macos --release --installer --app-name "My App" --bundle-id dev.example.myapp
 euv build --target linux --release --installer --app-name "My App" --bundle-id dev.example.myapp
 euv build --target windows --release --installer --app-name "My App" --bundle-id dev.example.myapp
-euv update build-guest --package euv-example --version 0.74.0 --out dist/euv-0.74.0-guest.wasm --gzip --json
+euv update push --scope component --slot promo_banner --title "Hot Patch" --wasm-widget
+euv update push --scope page --route /dynamic-panel --file dist/page.wasm
+euv update build-guest --scope app --package euv-example --version 0.74.1 --out dist/euv-0.74.1-guest.wasm --gzip --json
 ```
 
 Pass `--no-installer` to produce only the standalone binary, or `--rust-target <triple>` when cross-compiling desktop binaries. To run the CLI from the workspace without installing it, use `cargo run -p euv-cli -- targets --target all`.

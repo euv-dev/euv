@@ -223,6 +223,22 @@ pub enum ShellKindArg {
     Powershell,
 }
 
+/// Hot-update granularity tier selector for `euv update` commands (`component`, `page`, or `app`).
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize, ValueEnum)]
+#[serde(rename_all = "lowercase")]
+pub enum UpdateScopeArg {
+    /// Partial component-level ABI v1 hot update targeting a named widget slot.
+    #[default]
+    #[value(name = "component", alias = "partial")]
+    Component,
+    /// Full page-level ABI v1 hot update targeting a route path.
+    #[value(name = "page", alias = "route")]
+    Page,
+    /// Full-application ABI v2 guest `.wasm` hot update replacing the entire runtime shell.
+    #[value(name = "app", alias = "global")]
+    App,
+}
+
 /// Subcommands under `euv docs` for building or live-serving project Markdown documentation.
 #[derive(Clone, Debug, Eq, PartialEq, Subcommand)]
 pub enum DocsAction {
@@ -260,6 +276,9 @@ pub enum UpdateAction {
         /// Optional external reverse-proxy base URL (e.g. `https://ota.example.com/euv`).
         #[arg(long)]
         proxy_base: Option<String>,
+        /// Optional default 3-tier update scope advertised and negotiated when clients omit `?scope=` (`component`, `page`, or `app`).
+        #[arg(long, value_enum)]
+        scope: Option<UpdateScopeArg>,
         /// SSE keep-alive heartbeat interval in milliseconds.
         #[arg(long, default_value_t = DEFAULT_UPDATE_HEARTBEAT_MS)]
         heartbeat_ms: u64,
@@ -365,6 +384,9 @@ pub enum UpdateAction {
         /// Optional component slot identifier to update (defaults to `"promo_banner"` when neither `--route` nor `--slot` is specified).
         #[arg(long)]
         slot: Option<String>,
+        /// Optional explicit 3-tier update scope (`component`, `page`, or `app`; auto-detects ABI v1/v2 when omitted).
+        #[arg(long, value_enum)]
+        scope: Option<UpdateScopeArg>,
         /// Path to a JSON `DynamicNodeSpec` or compiled `.wasm` artifact file.
         #[arg(long)]
         file: Option<PathBuf>,
@@ -404,6 +426,9 @@ pub enum UpdateAction {
         /// Optional component slot identifier to update.
         #[arg(long)]
         slot: Option<String>,
+        /// Optional explicit 3-tier update scope (`component`, `page`, or `app`; auto-detects ABI v1/v2 when omitted).
+        #[arg(long, value_enum)]
+        scope: Option<UpdateScopeArg>,
         /// Watched `.json` UI spec or `.wasm` binary file path.
         #[arg(long)]
         file: PathBuf,
@@ -476,6 +501,9 @@ pub enum UpdateAction {
         /// Optional target slot identifier when `--push` is set.
         #[arg(long)]
         slot: Option<String>,
+        /// Target 3-tier hot-update scope (`component`, `page`, or `app`; selects ABI v1 widget vs ABI v2 full-app validation).
+        #[arg(long, value_enum, default_value_t = UpdateScopeArg::Component)]
+        scope: UpdateScopeArg,
         /// Offline HMAC-SHA256 signing secret (or provide `--signing-key-env`).
         #[arg(long)]
         signing_key: Option<String>,
@@ -515,6 +543,9 @@ pub enum UpdateAction {
         /// Optional component slot identifier.
         #[arg(long)]
         slot: Option<String>,
+        /// Optional explicit 3-tier update scope (`component`, `page`, or `app`).
+        #[arg(long, value_enum)]
+        scope: Option<UpdateScopeArg>,
         /// Optional `.json` spec or `.wasm` artifact file watched for automatic live pushes.
         #[arg(long)]
         file: Option<PathBuf>,
@@ -633,6 +664,9 @@ pub enum UpdateAction {
         /// Semantic application version string embedded in verification metadata.
         #[arg(long, default_value = DEFAULT_GUEST_BUILD_VERSION)]
         version: String,
+        /// Target 3-tier update scope (`app` for Full-App Dynamic WASM ABI v2 guest bundles).
+        #[arg(long, value_enum, default_value_t = UpdateScopeArg::App)]
+        scope: UpdateScopeArg,
         /// Extra Cargo feature names passed alongside `guest-wasm`.
         #[arg(long)]
         features: Vec<String>,

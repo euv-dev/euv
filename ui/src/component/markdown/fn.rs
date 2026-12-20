@@ -225,7 +225,7 @@ fn push_merged_code_span(
 /// - `&mut CodeTokenizerState` - Mutable cross-line block comment and bracket nesting state.
 /// - `CallbackFn` - Visitor invoked with `(start, end, kind)` for each contiguous token range.
 #[inline(always)]
-fn scan_code_line_ranges_stateful<CallbackFn>(
+pub(crate) fn scan_code_line_ranges_stateful<CallbackFn>(
     line: &str,
     lang: CodeLang,
     state: &mut CodeTokenizerState,
@@ -1035,6 +1035,422 @@ pub(crate) fn mount_code_split_body_in_tree(
         tree.append_children(body_row, &[gutter_col, gutter_div, code_h_scroll]);
     } else {
         tree.append_child(body_row, code_h_scroll);
+    }
+    (body_row, code_h_scroll, code_col)
+}
+
+/// Materializes syntax-highlighted code rows and optional line-number gutter rows for `[start_line..end_line)` using `index`'s 64-line tokenizer checkpoints.
+///
+/// # Arguments
+///
+/// - `&mut SceneTree` - Mutable retained scene tree.
+/// - `&CodeBlockVirtualIndex` - Indexed source code and lazy tokenizer checkpoint table.
+/// - `CodeThemePalette` - Resolved Eva Light/Dark Bold palette.
+/// - `(bool, f32, usize, usize)` - Tuple of `(show_nums, code_font_size, start_line, end_line)`.
+///
+/// # Returns
+///
+/// - `(Vec<NodeId>, Vec<NodeId>)` - Parallel `(gutter_nodes, code_nodes)` for the requested visible slice.
+pub(crate) fn build_code_virtual_window_in_tree(
+    tree: &mut SceneTree,
+    index: &CodeBlockVirtualIndex,
+    eva: CodeThemePalette,
+    opts: (bool, f32, usize, usize),
+) -> (Vec<NodeId>, Vec<NodeId>) {
+    let (show_nums, code_font_size, start_line, raw_end): (bool, f32, usize, usize) = opts;
+    let total_lines: usize = index.line_count();
+    let end_line: usize = raw_end.min(total_lines);
+    if start_line >= end_line {
+        return (Vec::new(), Vec::new());
+    }
+    let mono_cell_w: f32 = code_font_size * MONOSPACE_ADVANCE_RATIO;
+    let line_h: f32 = (code_font_size * 1.62).max(20.0);
+    let mut base_span_style: Style = Style::default();
+    base_span_style.get_mut_layout().set_flex_shrink(0.0);
+    base_span_style
+        .get_mut_text()
+        .set_font_size(code_font_size)
+        .set_line_height(1.62)
+        .set_family(FontFamily::Monospace)
+        .set_overflow(TextOverflow::Clip);
+    let mut base_gutter_row_style: Style = style! {
+        Text::SelectMode(TextSelectMode::None)
+    };
+    base_gutter_row_style
+        .get_mut_layout()
+        .set_flex_direction(FlexDirection::Row)
+        .set_width(Length::Percent(100.0))
+        .set_height(Length::Number(line_h))
+        .set_flex_shrink(0.0)
+        .set_padding(Edges::new(
+            0.0,
+            CODE_GUTTER_PAD_RIGHT,
+            0.0,
+            CODE_GUTTER_PAD_LEFT,
+        ))
+        .set_justify_content(JustifyContent::End)
+        .set_align_items(AlignItems::Center);
+    base_gutter_row_style
+        .get_mut_paint()
+        .set_background(Some(COLOR_TRANSPARENT));
+    let mut base_gutter_text_style: Style = style! {
+        Text::SelectMode(TextSelectMode::None)
+    };
+    base_gutter_text_style
+        .get_mut_text()
+        .set_font_size((code_font_size - 1.0).max(10.5))
+        .set_family(FontFamily::Monospace)
+        .set_color(eva.get_line_number())
+        .set_overflow(TextOverflow::Clip);
+    let mut base_code_row_style: Style = Style::default();
+    base_code_row_style
+        .get_mut_layout()
+        .set_flex_direction(FlexDirection::Row)
+        .set_min_width(Length::Percent(100.0))
+        .set_height(Length::Number(line_h))
+        .set_flex_shrink(0.0)
+        .set_align_items(AlignItems::Center);
+    base_code_row_style
+        .get_mut_paint()
+        .set_background(Some(COLOR_TRANSPARENT));
+    let plain_fg: Color = eva.get_foreground();
+    let count: usize = end_line - start_line;
+    let mut gutter_nodes: Vec<NodeId> = if show_nums {
+        Vec::with_capacity(count)
+    } else {
+        Vec::new()
+    };
+    let mut code_nodes: Vec<NodeId> = Vec::with_capacity(count);
+    let mut span_nodes: Vec<NodeId> = Vec::with_capacity(16);
+    let mut tok_state: CodeTokenizerState = index.state_at_line(start_line);
+    let code_lang: CodeLang = index.lang;
+    for line_idx in start_line..end_line {
+        let line_no: usize = line_idx + 1;
+        let line_text: &str = index.line_text(line_idx);
+        let expanded_opt: Option<String> = if line_text.as_bytes().contains(&b'\t') {
+            Some(line_text.replace('\t', "  "))
+        } else {
+            None
+        };
+        let expanded_line: &str = expanded_opt.as_deref().unwrap_or(line_text);
+        let leading_spaces: usize = expanded_line
+            .bytes()
+            .take_while(|byte_val: &u8| *byte_val == CODE_BYTE_SPACE)
+            .count();
+        let trimmed_line: &str = &expanded_line[leading_spaces..];
+        let indent_px: f32 = (leading_spaces as f32) * mono_cell_w;
+        span_nodes.clear();
+        if trimmed_line.is_empty() {
+            let mut sp_style: Style = base_span_style;
+            sp_style.get_mut_text().set_color(plain_fg);
+            span_nodes.push(tree.create_node(NodeKind::Text(" ".to_string()), sp_style));
+        } else if trimmed_line.len() > 2_048 {
+            let mut sp_style: Style = base_span_style;
+            sp_style.get_mut_text().set_color(plain_fg);
+            span_nodes.push(tree.create_node(NodeKind::Text(trimmed_line.to_string()), sp_style));
+        } else {
+            let mut pending: Option<(usize, usize, Color, FontWeight, bool)> = None;
+            scan_code_line_ranges_stateful(
+                trimmed_line,
+                code_lang,
+                &mut tok_state,
+                |start: usize, end: usize, kind: CodeTokenKind| {
+                    let (fg, weight): (Color, FontWeight) = eva.token_style(kind);
+                    let is_italic: bool = CodeThemePalette::token_is_italic(kind);
+                    if let Some((p_start, p_end, p_fg, p_weight, p_italic)) = pending {
+                        if p_fg == fg
+                            && p_weight == weight
+                            && p_italic == is_italic
+                            && p_end == start
+                        {
+                            pending = Some((p_start, end, p_fg, p_weight, p_italic));
+                            return;
+                        }
+                        let mut sp_style: Style = base_span_style;
+                        sp_style
+                            .get_mut_text()
+                            .set_weight(p_weight)
+                            .set_italic(p_italic)
+                            .set_color(p_fg);
+                        span_nodes.push(tree.create_node(
+                            NodeKind::Text(trimmed_line[p_start..p_end].to_string()),
+                            sp_style,
+                        ));
+                    }
+                    pending = Some((start, end, fg, weight, is_italic));
+                },
+            );
+            if let Some((p_start, p_end, p_fg, p_weight, p_italic)) = pending {
+                let mut sp_style: Style = base_span_style;
+                sp_style
+                    .get_mut_text()
+                    .set_weight(p_weight)
+                    .set_italic(p_italic)
+                    .set_color(p_fg);
+                span_nodes.push(tree.create_node(
+                    NodeKind::Text(trimmed_line[p_start..p_end].to_string()),
+                    sp_style,
+                ));
+            }
+        }
+        let mut code_row_style: Style = base_code_row_style;
+        code_row_style.get_mut_layout().set_padding(Edges::new(
+            0.0,
+            CODE_BODY_PAD_X,
+            0.0,
+            CODE_BODY_PAD_X + indent_px,
+        ));
+        let code_row: NodeId = tree.create_node(NodeKind::View, code_row_style);
+        tree.append_children(code_row, &span_nodes);
+        code_nodes.push(code_row);
+        if show_nums {
+            let gutter_row: NodeId = tree.create_node(NodeKind::View, base_gutter_row_style);
+            let gutter_text: NodeId = tree.create_node(
+                NodeKind::Text(format_usize_fast(line_no)),
+                base_gutter_text_style,
+            );
+            tree.append_child(gutter_row, gutter_text);
+            gutter_nodes.push(gutter_row);
+        }
+    }
+    (gutter_nodes, code_nodes)
+}
+
+/// Mounts a virtualized VS Code-style split code body backed by `CodeBlockVirtualIndex` so multi-thousand-line files mount in `<2ms`.
+///
+/// # Arguments
+///
+/// - `&mut SceneTree` - Mutable retained scene tree.
+/// - `&Context` - Active UI context for scroll-event scene updates.
+/// - `NodeId` - Enclosing vertical `ScrollView` handle receiving scroll events.
+/// - `Rc<CodeBlockVirtualIndex>` - Shared virtual line index and 64-line tokenizer checkpoints.
+/// - `CodeThemePalette` - Resolved Eva palette.
+/// - `(f32, bool, TextSelectMode, bool, f32, f32)` - Tuple of `(gutter_w, show_nums, select_mode, fill_height, code_font_size, viewport_h)`.
+///
+/// # Returns
+///
+/// - `(NodeId, NodeId, NodeId)` - Mounted `(body_row, code_h_scroll, code_col)` handles.
+pub(crate) fn mount_code_virtual_body_in_tree(
+    tree: &mut SceneTree,
+    ctx: &Context,
+    scroll_node: NodeId,
+    index: Rc<CodeBlockVirtualIndex>,
+    eva: CodeThemePalette,
+    opts: (f32, bool, TextSelectMode, bool, f32, f32),
+) -> (NodeId, NodeId, NodeId) {
+    let (gutter_w, show_nums, select_mode, fill_height, code_font_size, viewport_h): (
+        f32,
+        bool,
+        TextSelectMode,
+        bool,
+        f32,
+        f32,
+    ) = opts;
+    let line_h: f32 = (code_font_size * 1.62).max(20.0);
+    let row_stride: f32 = line_h + CODE_LINE_GAP;
+    let total_lines: usize = index.line_count();
+    let (init_start, init_end): (usize, usize) = index.visible_range(0.0, viewport_h, row_stride);
+    let (init_gutter_nodes, init_code_nodes): (Vec<NodeId>, Vec<NodeId>) =
+        build_code_virtual_window_in_tree(
+            tree,
+            &index,
+            eva,
+            (show_nums, code_font_size, init_start, init_end),
+        );
+    let top_h: f32 = (init_start as f32) * row_stride;
+    let bot_h: f32 = (total_lines.saturating_sub(init_end) as f32) * row_stride;
+    let make_spacer: fn(&mut SceneTree, f32) -> NodeId =
+        |tree_ref: &mut SceneTree, height_px: f32| -> NodeId {
+            let mut st: Style = Style::default();
+            st.get_mut_layout()
+                .set_width(Length::Percent(100.0))
+                .set_height(Length::Number(height_px))
+                .set_flex_shrink(0.0);
+            tree_ref.create_view(st)
+        };
+    let mut body_row_st: Style = Style::default();
+    body_row_st
+        .get_mut_layout()
+        .set_flex_direction(FlexDirection::Row)
+        .set_width(Length::Percent(100.0))
+        .set_flex_shrink(0.0)
+        .set_align_items(AlignItems::Stretch);
+    if fill_height {
+        body_row_st
+            .get_mut_layout()
+            .set_min_height(Length::Percent(100.0));
+    }
+    let body_row: NodeId = tree.create_view(body_row_st);
+    let mut code_h_st: Style = style! {
+        Text::SelectMode(select_mode)
+    };
+    code_h_st
+        .get_mut_layout()
+        .set_flex_direction(FlexDirection::Column)
+        .set_flex_grow(1.0)
+        .set_flex_shrink(1.0)
+        .set_min_width(Length::Number(0.0))
+        .set_align_items(AlignItems::Start)
+        .set_padding(Edges::new(CODE_BODY_PAD_Y, 0.0, CODE_BODY_PAD_Y, 0.0));
+    if fill_height {
+        code_h_st
+            .get_mut_layout()
+            .set_min_height(Length::Percent(100.0));
+    }
+    let code_h_scroll: NodeId = tree.create_scroll_view(code_h_st);
+    let mut code_col_st: Style = style! {
+        Text::SelectMode(select_mode)
+    };
+    code_col_st
+        .get_mut_layout()
+        .set_flex_direction(FlexDirection::Column)
+        .set_min_width(Length::Percent(100.0))
+        .set_align_items(AlignItems::Stretch)
+        .set_flex_shrink(0.0)
+        .set_row_gap(0.0)
+        .set_column_gap(0.0);
+    let code_col: NodeId = tree.create_view(code_col_st);
+    let code_top_spacer: NodeId = make_spacer(tree, top_h);
+    let mut code_win_st: Style = style! {
+        Text::SelectMode(select_mode)
+    };
+    code_win_st
+        .get_mut_layout()
+        .set_flex_direction(FlexDirection::Column)
+        .set_min_width(Length::Percent(100.0))
+        .set_align_items(AlignItems::Stretch)
+        .set_flex_shrink(0.0)
+        .set_row_gap(CODE_LINE_GAP)
+        .set_column_gap(0.0);
+    let code_win_host: NodeId = tree.create_view(code_win_st);
+    if !init_code_nodes.is_empty() {
+        tree.append_children(code_win_host, &init_code_nodes);
+    }
+    let code_bot_spacer: NodeId = make_spacer(tree, bot_h);
+    tree.append_children(code_col, &[code_top_spacer, code_win_host, code_bot_spacer]);
+    tree.append_child(code_h_scroll, code_col);
+    let gutter_slots: Option<(NodeId, NodeId, NodeId)> = if show_nums {
+        let mut gutter_col_st: Style = style! {
+            Text::SelectMode(TextSelectMode::None)
+        };
+        gutter_col_st
+            .get_mut_layout()
+            .set_flex_direction(FlexDirection::Column)
+            .set_width(Length::Number(gutter_w))
+            .set_flex_shrink(0.0)
+            .set_padding(Edges::new(CODE_BODY_PAD_Y, 0.0, CODE_BODY_PAD_Y, 0.0))
+            .set_row_gap(0.0)
+            .set_column_gap(0.0);
+        let gutter_col: NodeId = tree.create_view(gutter_col_st);
+        let gutter_top_spacer: NodeId = make_spacer(tree, top_h);
+        let mut gutter_win_st: Style = style! {
+            Text::SelectMode(TextSelectMode::None)
+        };
+        gutter_win_st
+            .get_mut_layout()
+            .set_flex_direction(FlexDirection::Column)
+            .set_width(Length::Percent(100.0))
+            .set_flex_shrink(0.0)
+            .set_row_gap(CODE_LINE_GAP)
+            .set_column_gap(0.0);
+        let gutter_win_host: NodeId = tree.create_view(gutter_win_st);
+        if !init_gutter_nodes.is_empty() {
+            tree.append_children(gutter_win_host, &init_gutter_nodes);
+        }
+        let gutter_bot_spacer: NodeId = make_spacer(tree, bot_h);
+        tree.append_children(
+            gutter_col,
+            &[gutter_top_spacer, gutter_win_host, gutter_bot_spacer],
+        );
+        let mut div_st: Style = style! {
+            Text::SelectMode(TextSelectMode::None)
+        };
+        div_st
+            .get_mut_layout()
+            .set_width(Length::Number(1.0))
+            .set_flex_shrink(0.0);
+        div_st
+            .get_mut_paint()
+            .set_background(Some(eva.get_border().with_alpha(140)));
+        let gutter_div: NodeId = tree.create_view(div_st);
+        tree.append_children(body_row, &[gutter_col, gutter_div, code_h_scroll]);
+        Some((gutter_top_spacer, gutter_win_host, gutter_bot_spacer))
+    } else {
+        tree.append_child(body_row, code_h_scroll);
+        None
+    };
+    let active_range: Rc<Cell<(usize, usize)>> = Rc::new(Cell::new((init_start, init_end)));
+    let scroll_scene: SceneHandle = ctx.get_scene().clone();
+    let scroll_index: Rc<CodeBlockVirtualIndex> = index;
+    let on_virtual_scroll: EventHandler = Rc::new(RefCell::new(move |_ev: &Event| {
+        scroll_scene.with_write(
+            |scene_tree: &mut SceneTree| {
+                let (scroll_y, measured_h): (f32, f32) = scene_tree
+                    .get_node(scroll_node)
+                    .map(|sn: &SceneNode| {
+                        let lb: LayoutBox = sn.get_layout_box();
+                        let h: f32 = lb.get_bounds().get_height();
+                        (
+                            lb.get_scroll_offset().get_y().max(0.0),
+                            if h > 1.0 { h } else { viewport_h },
+                        )
+                    })
+                    .unwrap_or((0.0, viewport_h));
+                let (next_start, next_end): (usize, usize) =
+                    scroll_index.visible_range(scroll_y, measured_h, row_stride);
+                let (cur_start, cur_end): (usize, usize) = active_range.get();
+                if next_start == cur_start && next_end == cur_end {
+                    return;
+                }
+                active_range.set((next_start, next_end));
+                let next_top_h: f32 = (next_start as f32) * row_stride;
+                let next_bot_h: f32 =
+                    (scroll_index.line_count().saturating_sub(next_end) as f32) * row_stride;
+                let (new_gutters, new_codes): (Vec<NodeId>, Vec<NodeId>) =
+                    build_code_virtual_window_in_tree(
+                        scene_tree,
+                        &scroll_index,
+                        eva,
+                        (show_nums, code_font_size, next_start, next_end),
+                    );
+                if let Some(sp) = scene_tree.get_node_mut(code_top_spacer) {
+                    let _: &mut LayoutStyle = sp
+                        .get_mut_style()
+                        .get_mut_layout()
+                        .set_height(Length::Number(next_top_h));
+                    scene_tree.mark_dirty(code_top_spacer, DIRTY_LAYOUT);
+                }
+                if let Some(sp) = scene_tree.get_node_mut(code_bot_spacer) {
+                    let _: &mut LayoutStyle = sp
+                        .get_mut_style()
+                        .get_mut_layout()
+                        .set_height(Length::Number(next_bot_h));
+                    scene_tree.mark_dirty(code_bot_spacer, DIRTY_LAYOUT);
+                }
+                scene_tree.replace_children(code_win_host, new_codes);
+                if let Some((g_top, g_host, g_bot)) = gutter_slots {
+                    if let Some(sp) = scene_tree.get_node_mut(g_top) {
+                        let _: &mut LayoutStyle = sp
+                            .get_mut_style()
+                            .get_mut_layout()
+                            .set_height(Length::Number(next_top_h));
+                        scene_tree.mark_dirty(g_top, DIRTY_LAYOUT);
+                    }
+                    if let Some(sp) = scene_tree.get_node_mut(g_bot) {
+                        let _: &mut LayoutStyle = sp
+                            .get_mut_style()
+                            .get_mut_layout()
+                            .set_height(Length::Number(next_bot_h));
+                        scene_tree.mark_dirty(g_bot, DIRTY_LAYOUT);
+                    }
+                    scene_tree.replace_children(g_host, new_gutters);
+                }
+            },
+            (),
+        );
+    }));
+    if let Some(sn) = tree.get_node_mut(scroll_node) {
+        sn.get_mut_handlers().set_on_scroll(Some(on_virtual_scroll));
     }
     (body_row, code_h_scroll, code_col)
 }
@@ -5723,7 +6139,6 @@ pub(crate) fn attach_image_lightbox_trigger(
                             Color::hex(MD_LIGHTBOX_FG_RGB).with_alpha(MD_LIGHTBOX_BORDER_ALPHA),
                         ))
                         .set_radius(CornerRadius::all(RADIUS_PILL))
-                        .set_shadow(Some(live_g.get_shadow_lg()))
                         .set_pointer_events(PointerEvents::Auto)
                         .set_stop_event_propagation(true)
                         .set_stop_scroll_propagation(true);

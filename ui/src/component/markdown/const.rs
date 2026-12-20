@@ -1,5 +1,11 @@
 use super::*;
 
+/// Minimum line count above which scrollable `EuvCodeBlock` views activate viewport virtualization.
+pub const CODE_VIRTUAL_THRESHOLD_LINES: usize = 128;
+
+/// Line stride between cached `CodeTokenizerState` checkpoints inside `CodeBlockVirtualIndex`.
+pub const CODE_TOKENIZER_CHECKPOINT_STRIDE: usize = 64;
+
 /// Exact VS Code `Eva Light Bold` editor background (`#EBEEF5`).
 pub const EVA_LIGHT_BG: u32 = 0xEBEEF5;
 /// Exact VS Code `Eva Light Bold` header / tab strip background (`#E1E4EB`).
@@ -911,3 +917,7 @@ pub(crate) const MD_ESCAPABLE_BYTE_LUT: [bool; 256] = {
     lut[b'>' as usize] = true;
     lut
 };
+/// Extra lines rendered above and below the visible scroll window for smooth scrolling.
+pub(crate) const CODE_VIRTUAL_OVERSCAN_LINES: usize = 12;
+/// Fallback visible line count assumed before initial layout measurement completes.
+pub(crate) const CODE_VIRTUAL_DEFAULT_VISIBLE_LINES: usize = 36;

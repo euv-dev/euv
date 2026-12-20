@@ -411,7 +411,6 @@ pub(crate) fn render_static_plain_text(tree: &SceneTree, cols: u16, rows: u16) -
 /// # Returns
 ///
 /// - `CliWriteStatus` - `Written`, `BrokenPipe`, or `IoError`.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn write_cli_streams<WOut, WErr>(
     tree: &SceneTree,
     cols: u16,
@@ -458,7 +457,6 @@ where
 /// # Returns
 ///
 /// - `CliWriteStatus` - Classified write failure status.
-#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
 pub(crate) fn classify_io_error(err: &io::Error) -> CliWriteStatus {
     if err.kind() == io::ErrorKind::BrokenPipe {
@@ -791,7 +789,6 @@ pub(crate) fn hash_terminal_row(cells: &[TerminalCell]) -> u64 {
 /// # Returns
 ///
 /// - `Result<(u64, u64), (io::Error, u64, u64)>` - `Ok((bytes_written, backpressure_events))` or `Err((error, bytes_written, backpressure_events))`.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn write_all_with_backpressure<WriterType>(
     writer: &mut WriterType,
     payload: &[u8],
@@ -860,7 +857,6 @@ where
 /// # Returns
 ///
 /// - `TerminalWriteResult` - Write status and explicit non-GPU, non-Hz telemetry (`flush_latency_ms`, `bytes_written`, `backpressure_events`, `batched_flush_count`).
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn write_cli_batched_output<WriterType>(
     writer: &mut WriterType,
     chunks: &[&str],
@@ -875,7 +871,7 @@ where
     let mut total_written: u64 = 0;
     let mut total_bp: u64 = 0;
     let mut flush_count: u64 = 0;
-    let start: Instant = Instant::now();
+    let start: MonotonicInstant = MonotonicInstant::now();
     for chunk in chunks.iter() {
         let bytes: &[u8] = chunk.as_bytes();
         if bytes.is_empty() {
@@ -889,7 +885,7 @@ where
                     flush_count = flush_count.saturating_add(1);
                 }
                 Err((err, written, active_breakpoint)) => {
-                    let elapsed_ms: f64 = start.elapsed().as_secs_f64() * 1000.0;
+                    let elapsed_ms: f64 = start.elapsed_ms();
                     total_written = total_written.saturating_add(written);
                     total_bp = total_bp.saturating_add(active_breakpoint).saturating_add(1);
                     let status: CliWriteStatus = classify_io_error(&err);
@@ -926,7 +922,7 @@ where
                         flush_count = flush_count.saturating_add(1);
                     }
                     Err((err, written, breakpoint_tier_secondary)) => {
-                        let elapsed_ms: f64 = start.elapsed().as_secs_f64() * 1000.0;
+                        let elapsed_ms: f64 = start.elapsed_ms();
                         total_written = total_written.saturating_add(written);
                         total_bp = total_bp
                             .saturating_add(breakpoint_tier_secondary)
@@ -973,7 +969,7 @@ where
                 flush_count = flush_count.saturating_add(1);
             }
             Err((err, written, breakpoint_tier_alt)) => {
-                let elapsed_ms: f64 = start.elapsed().as_secs_f64() * 1000.0;
+                let elapsed_ms: f64 = start.elapsed_ms();
                 total_written = total_written.saturating_add(written);
                 total_bp = total_bp
                     .saturating_add(breakpoint_tier_alt)
@@ -1002,7 +998,7 @@ where
             }
         }
     }
-    let elapsed_ms: f64 = start.elapsed().as_secs_f64() * 1000.0;
+    let elapsed_ms: f64 = start.elapsed_ms();
     let telemetry: TerminalNonGpuTelemetry = TerminalNonGpuTelemetry {
         mode: TerminalRenderMode::StaticPlainText,
         gpu_routing_opted_out: true,

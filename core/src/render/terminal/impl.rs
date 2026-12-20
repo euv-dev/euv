@@ -1028,7 +1028,6 @@ impl Default for TerminalRenderer {
             last_projected_rows: 0,
             sync_output_mode: true,
             exit_requested: false,
-            #[cfg(not(target_arch = "wasm32"))]
             last_input_at: None,
             total_bytes_written: 0,
             backpressure_events: 0,
@@ -1253,7 +1252,6 @@ impl TerminalRenderer {
     /// # Returns
     ///
     /// - `TerminalWriteResult` - Write status, diff stats, and whether double-buffer ownership was swapped.
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn render_tree_to_writer<WriterType>(
         &mut self,
         tree: &SceneTree,
@@ -1308,16 +1306,16 @@ impl TerminalRenderer {
         let mut bp_delta: u64 = 0;
         let mut flushed_batch: bool = false;
         if !payload_bytes.is_empty() {
-            let flush_start: Instant = Instant::now();
+            let flush_start: MonotonicInstant = MonotonicInstant::now();
             match write_all_with_backpressure(writer, payload_bytes) {
                 Ok((written, bp_events)) => {
-                    flush_latency_ms = flush_start.elapsed().as_secs_f64() * 1000.0;
+                    flush_latency_ms = flush_start.elapsed_ms();
                     bytes_written = written;
                     bp_delta = bp_events;
                     flushed_batch = true;
                 }
                 Err((err, written, bp_events)) => {
-                    flush_latency_ms = flush_start.elapsed().as_secs_f64() * 1000.0;
+                    flush_latency_ms = flush_start.elapsed_ms();
                     let status: CliWriteStatus = classify_io_error(&err);
                     let next_total: u64 = self.get_total_bytes_written().saturating_add(written);
                     let next_bp: u64 = self
@@ -2437,10 +2435,9 @@ impl TerminalRenderer {
     }
 
     /// Records the arrival timestamp of a terminal input event for subsequent `input_to_output_ms` measurement.
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn record_input_received(&mut self) {
         let Self { last_input_at, .. } = self;
-        *last_input_at = Some(Instant::now());
+        *last_input_at = Some(MonotonicInstant::now());
     }
 
     /// Consumes the pending input timestamp and returns elapsed `input_to_output_ms` (`None` when unobservable).
@@ -2448,12 +2445,11 @@ impl TerminalRenderer {
     /// # Returns
     ///
     /// - `Option<f64>` - Elapsed milliseconds since the recorded input event.
-    #[cfg(not(target_arch = "wasm32"))]
     fn take_input_to_output_ms(&mut self) -> Option<f64> {
         let Self { last_input_at, .. } = self;
         last_input_at
             .take()
-            .map(|timestamp_val: Instant| timestamp_val.elapsed().as_secs_f64() * 1000.0)
+            .map(|timestamp_val: MonotonicInstant| timestamp_val.elapsed_ms())
     }
 
     /// Returns the most recent non-GPU, non-Hz TUI/CLI telemetry snapshot.
@@ -2564,7 +2560,6 @@ impl TerminalCellGrid {
     /// # Returns
     ///
     /// - `CliWriteStatus` - `Written`, `BrokenPipe`, or `IoError`.
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn write_cli_streams<WOut, WErr>(
         tree: &SceneTree,
         cols: u16,
@@ -2591,7 +2586,6 @@ impl TerminalCellGrid {
     /// # Returns
     ///
     /// - `TerminalWriteResult` - Write status and explicit non-GPU, non-Hz telemetry (`flush_latency_ms`, `bytes_written`, `backpressure_events`, `batched_flush_count`).
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn write_cli_batched_output<WriterType>(
         writer: &mut WriterType,
         chunks: &[&str],

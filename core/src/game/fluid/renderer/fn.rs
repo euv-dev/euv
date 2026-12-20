@@ -2764,7 +2764,6 @@ pub(crate) fn tonemap_ocean_scanline(
     let brow0: usize = by0 * bw;
     let brow1: usize = by1 * bw;
     let max_bx: usize = bw.saturating_sub(1);
-    let max_bx_f: f32 = max_bx as f32;
     let row_has_bloom: bool = has_bloom
         && (bloom[brow0..(brow0 + bw)]
             .iter()
@@ -2777,38 +2776,43 @@ pub(crate) fn tonemap_ocean_scanline(
     let inv_w: f32 = 1.0 / (out_w.max(1) as f32);
     let y_ign_base: f32 = (pos_y as f32) * 0.005_837_15;
     if row_has_bloom {
-        for pos_x in 0..out_w {
-            let src: usize = pos_x * 3;
-            let bx_f: f32 = ((pos_x as f32) * 0.25).clamp(0.0, max_bx_f);
-            let bx0: usize = bx_f as usize;
+        let mut base_x: usize = 0;
+        while base_x < out_w {
+            let bx0: usize = (base_x >> 2).min(max_bx);
             let bx1: usize = (bx0 + 1).min(max_bx);
-            let tx: f32 = bx_f - (bx0 as f32);
-            let omtx: f32 = 1.0 - tx;
-            let w00: f32 = omtx * omty;
-            let w10: f32 = tx * omty;
-            let w01: f32 = omtx * ty;
-            let w11: f32 = tx * ty;
             let c00: [f32; 3] = bloom[brow0 + bx0];
             let c10: [f32; 3] = bloom[brow0 + bx1];
             let c01: [f32; 3] = bloom[brow1 + bx0];
             let c11: [f32; 3] = bloom[brow1 + bx1];
-            let r_val: f32 =
-                hdr_row[src] + (c00[0] * w00 + c10[0] * w10 + c01[0] * w01 + c11[0] * w11) * 0.19;
-            let g_val: f32 = hdr_row[src + 1]
-                + (c00[1] * w00 + c10[1] * w10 + c01[1] * w01 + c11[1] * w11) * 0.19;
-            let b_val: f32 = hdr_row[src + 2]
-                + (c00[2] * w00 + c10[2] * w10 + c01[2] * w01 + c11[2] * w11) * 0.19;
-            let u_vig: f32 = (((pos_x as f32) + 0.5) * inv_w) - 0.5;
-            let vig: f32 = (1.0 - (u_vig * u_vig + v_vig_sq) * 0.34).clamp(0.76, 1.0);
-            let ign_a: f32 = (pos_x as f32) * 0.067_110_56 + y_ign_base;
-            let ign_b: f32 = 52.982_918 * (ign_a - (ign_a as u32 as f32));
-            let ign_hash: f32 = ign_b - (ign_b as u32 as f32);
-            let ocean_dither: f32 = (ign_hash - 0.5) * (1.0 / 255.0);
-            let dst: usize = pos_x * 4;
-            rgba_row[dst] = lut_aces_to_u8(aces_lut, (r_val * vig + ocean_dither).max(0.0));
-            rgba_row[dst + 1] = lut_aces_to_u8(aces_lut, (g_val * vig + ocean_dither).max(0.0));
-            rgba_row[dst + 2] = lut_aces_to_u8(aces_lut, (b_val * vig + ocean_dither).max(0.0));
-            rgba_row[dst + 3] = 255;
+            let v0_r: f32 = (c00[0] * omty + c01[0] * ty) * 0.19;
+            let v0_g: f32 = (c00[1] * omty + c01[1] * ty) * 0.19;
+            let v0_b: f32 = (c00[2] * omty + c01[2] * ty) * 0.19;
+            let v1_r: f32 = (c10[0] * omty + c11[0] * ty) * 0.19;
+            let v1_g: f32 = (c10[1] * omty + c11[1] * ty) * 0.19;
+            let v1_b: f32 = (c10[2] * omty + c11[2] * ty) * 0.19;
+            let dv_r: f32 = (v1_r - v0_r) * 0.25;
+            let dv_g: f32 = (v1_g - v0_g) * 0.25;
+            let dv_b: f32 = (v1_b - v0_b) * 0.25;
+            let lane_end: usize = (base_x + 4).min(out_w);
+            for pos_x in base_x..lane_end {
+                let lane_f: f32 = (pos_x - base_x) as f32;
+                let src: usize = pos_x * 3;
+                let r_val: f32 = hdr_row[src] + v0_r + dv_r * lane_f;
+                let g_val: f32 = hdr_row[src + 1] + v0_g + dv_g * lane_f;
+                let b_val: f32 = hdr_row[src + 2] + v0_b + dv_b * lane_f;
+                let u_vig: f32 = (((pos_x as f32) + 0.5) * inv_w) - 0.5;
+                let vig: f32 = (1.0 - (u_vig * u_vig + v_vig_sq) * 0.34).clamp(0.76, 1.0);
+                let ign_a: f32 = (pos_x as f32) * 0.067_110_56 + y_ign_base;
+                let ign_b: f32 = 52.982_918 * (ign_a - (ign_a as u32 as f32));
+                let ign_hash: f32 = ign_b - (ign_b as u32 as f32);
+                let ocean_dither: f32 = (ign_hash - 0.5) * (1.0 / 255.0);
+                let dst: usize = pos_x * 4;
+                rgba_row[dst] = lut_aces_to_u8(aces_lut, (r_val * vig + ocean_dither).max(0.0));
+                rgba_row[dst + 1] = lut_aces_to_u8(aces_lut, (g_val * vig + ocean_dither).max(0.0));
+                rgba_row[dst + 2] = lut_aces_to_u8(aces_lut, (b_val * vig + ocean_dither).max(0.0));
+                rgba_row[dst + 3] = 255;
+            }
+            base_x += 4;
         }
     } else {
         let max_idx: usize = ACES_LUT_SIZE - 1;
