@@ -1505,7 +1505,503 @@ pub(crate) fn validate_guest_wasm_bytes(
     Ok((abi_ver, staged.get_sha256().to_string(), verified_exports))
 }
 
-/// Compiles (or loads via `input_wasm`), optionally optimizes with `wasm-opt -Oz`, ABI-v2 verifies, and writes a Full-App Dynamic WASM bundle.
+/// Decodes one unsigned LEB128 `u32` from `bytes` at `*pos` and advances `*pos`.
+///
+/// # Arguments
+///
+/// - `&[u8]` - Source WebAssembly binary slice.
+/// - `&mut usize` - Mutable cursor offset into `bytes`.
+///
+/// # Returns
+///
+/// - `Option<u32>` - Decoded integer or `None` on truncation/overflow.
+fn read_wasm_leb_u32(bytes: &[u8], pos: &mut usize) -> Option<u32> {
+    let mut result: u32 = 0;
+    let mut shift: u32 = 0;
+    while shift < 35 {
+        let byte_val: u8 = *bytes.get(*pos)?;
+        *pos += 1;
+        result |= u32::from(byte_val & 0x7f) << shift;
+        if (byte_val & 0x80) == 0 {
+            return Some(result);
+        }
+        shift += 7;
+    }
+    None
+}
+
+/// Skips one signed LEB128 integer in `bytes` starting at `*pos`.
+///
+/// # Arguments
+///
+/// - `&[u8]` - Source WebAssembly binary slice.
+/// - `&mut usize` - Mutable cursor offset into `bytes`.
+///
+/// # Returns
+///
+/// - `bool` - `true` when a terminated signed LEB128 integer was consumed.
+fn skip_wasm_sleb(bytes: &[u8], pos: &mut usize) -> bool {
+    let mut count: usize = 0;
+    while count < 10 {
+        let Some(&byte_val) = bytes.get(*pos) else {
+            return false;
+        };
+        *pos += 1;
+        if (byte_val & 0x80) == 0 {
+            return true;
+        }
+        count += 1;
+    }
+    false
+}
+
+/// Appends one unsigned LEB128 `u32` into `out`.
+///
+/// # Arguments
+///
+/// - `&mut Vec<u8>` - Destination binary buffer.
+/// - `u32` - Integer value to encode.
+fn push_wasm_leb_u32(out: &mut Vec<u8>, mut value: u32) {
+    loop {
+        let mut byte_val: u8 = (value & 0x7f) as u8;
+        value >>= 7;
+        if value != 0 {
+            byte_val |= 0x80;
+        }
+        out.push(byte_val);
+        if value == 0 {
+            break;
+        }
+    }
+}
+
+/// Decodes a WebAssembly function body instruction-by-instruction and reports whether it references any function index in `targets`.
+///
+/// # Arguments
+///
+/// - `&[u8]` - Raw WebAssembly function body bytes (local declarations followed by expression bytecode).
+/// - `&HashSet<u32>` - Target function indices (e.g. dead `__wbindgen_*` imports).
+///
+/// # Returns
+///
+/// - `bool` - `true` only when an actual `call`, `return_call`, or `ref.func` instruction targets `targets`.
+pub(crate) fn wasm_body_calls_any_func(body: &[u8], targets: &HashSet<u32>) -> bool {
+    let mut pos: usize = 0;
+    let Some(local_groups) = read_wasm_leb_u32(body, &mut pos) else {
+        return false;
+    };
+    for _ in 0..local_groups {
+        if read_wasm_leb_u32(body, &mut pos).is_none() || pos >= body.len() {
+            return false;
+        }
+        pos += 1;
+    }
+    while let Some(&op) = body.get(pos) {
+        pos += 1;
+        match op {
+            0x02..=0x04 => {
+                let Some(&bt) = body.get(pos) else {
+                    return false;
+                };
+                if [0x40, 0x7f, 0x7e, 0x7d, 0x7c, 0x7b, 0x70, 0x6f].contains(&bt) {
+                    pos += 1;
+                } else if !skip_wasm_sleb(body, &mut pos) {
+                    return false;
+                }
+            }
+            0x0c..=0x0d | 0x3f..=0x40 => {
+                if read_wasm_leb_u32(body, &mut pos).is_none() {
+                    return false;
+                }
+            }
+            0x20..=0x26 => {
+                if read_wasm_leb_u32(body, &mut pos).is_none() {
+                    return false;
+                }
+            }
+            0x0e => {
+                let Some(cnt) = read_wasm_leb_u32(body, &mut pos) else {
+                    return false;
+                };
+                for _ in 0..=cnt {
+                    if read_wasm_leb_u32(body, &mut pos).is_none() {
+                        return false;
+                    }
+                }
+            }
+            0x10 | 0x12 | 0xd2 => {
+                let Some(func_idx) = read_wasm_leb_u32(body, &mut pos) else {
+                    return false;
+                };
+                if targets.contains(&func_idx) {
+                    return true;
+                }
+            }
+            0x11 | 0x13 => {
+                if read_wasm_leb_u32(body, &mut pos).is_none()
+                    || read_wasm_leb_u32(body, &mut pos).is_none()
+                {
+                    return false;
+                }
+            }
+            0x28..=0x3e => {
+                if read_wasm_leb_u32(body, &mut pos).is_none()
+                    || read_wasm_leb_u32(body, &mut pos).is_none()
+                {
+                    return false;
+                }
+            }
+            0x1c => {
+                let Some(cnt) = read_wasm_leb_u32(body, &mut pos) else {
+                    return false;
+                };
+                pos = pos.saturating_add(cnt as usize);
+            }
+            0x41 | 0x42 => {
+                if !skip_wasm_sleb(body, &mut pos) {
+                    return false;
+                }
+            }
+            0x43 => pos = pos.saturating_add(4),
+            0x44 => pos = pos.saturating_add(8),
+            0xd0 => pos = pos.saturating_add(1),
+            0xfc => {
+                let Some(sub) = read_wasm_leb_u32(body, &mut pos) else {
+                    return false;
+                };
+                if [8, 10, 12, 14].contains(&sub) {
+                    if read_wasm_leb_u32(body, &mut pos).is_none()
+                        || read_wasm_leb_u32(body, &mut pos).is_none()
+                    {
+                        return false;
+                    }
+                } else if [9, 11, 13, 15, 16, 17].contains(&sub)
+                    && read_wasm_leb_u32(body, &mut pos).is_none()
+                {
+                    return false;
+                }
+            }
+            0xfd => {
+                let Some(sub) = read_wasm_leb_u32(body, &mut pos) else {
+                    return false;
+                };
+                if sub <= 11 || (0x54..=0x5d).contains(&sub) {
+                    if read_wasm_leb_u32(body, &mut pos).is_none()
+                        || read_wasm_leb_u32(body, &mut pos).is_none()
+                    {
+                        return false;
+                    }
+                    if (0x54..=0x5d).contains(&sub) {
+                        pos = pos.saturating_add(1);
+                    }
+                } else if sub == 12 || sub == 13 {
+                    pos = pos.saturating_add(16);
+                } else if (0x15..=0x22).contains(&sub) {
+                    pos = pos.saturating_add(1);
+                }
+            }
+            0xfe => {
+                let Some(sub) = read_wasm_leb_u32(body, &mut pos) else {
+                    return false;
+                };
+                if sub == 3 {
+                    pos = pos.saturating_add(1);
+                } else if read_wasm_leb_u32(body, &mut pos).is_none()
+                    || read_wasm_leb_u32(body, &mut pos).is_none()
+                {
+                    return false;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// Filters a guest `.wasm` Export section to retain only `memory` and `euv_app_*` ABI v2 exports, removing dead `wasm-bindgen` exports.
+///
+/// # Arguments
+///
+/// - `&[u8]` - Raw compiled guest `.wasm` bytes.
+///
+/// # Returns
+///
+/// - `(Vec<u8>, bool)` - Sanitized `.wasm` bytes and `true` when at least one non-ABI export was stripped.
+pub(crate) fn strip_non_abi_guest_wasm_exports(wasm_bytes: &[u8]) -> (Vec<u8>, bool) {
+    if wasm_bytes.len() < GUEST_WASM_MAGIC_HEADER.len()
+        || wasm_bytes[..GUEST_WASM_MAGIC_HEADER.len()] != GUEST_WASM_MAGIC_HEADER
+    {
+        return (wasm_bytes.to_vec(), false);
+    }
+    let mut out: Vec<u8> = Vec::with_capacity(wasm_bytes.len());
+    out.extend_from_slice(&GUEST_WASM_MAGIC_HEADER);
+    let mut pos: usize = GUEST_WASM_MAGIC_HEADER.len();
+    let mut stripped_any: bool = false;
+    while pos < wasm_bytes.len() {
+        let section_id: u8 = wasm_bytes[pos];
+        pos += 1;
+        let Some(section_len) = read_wasm_leb_u32(wasm_bytes, &mut pos) else {
+            return (wasm_bytes.to_vec(), false);
+        };
+        let end: usize = pos.saturating_add(section_len as usize);
+        if end > wasm_bytes.len() {
+            return (wasm_bytes.to_vec(), false);
+        }
+        let payload: &[u8] = &wasm_bytes[pos..end];
+        pos = end;
+        if section_id == GUEST_WASM_SECTION_EXPORT {
+            let mut cursor: usize = 0;
+            let Some(export_count) = read_wasm_leb_u32(payload, &mut cursor) else {
+                return (wasm_bytes.to_vec(), false);
+            };
+            let mut kept_entries: Vec<&[u8]> = Vec::with_capacity(export_count as usize);
+            for _ in 0..export_count {
+                let entry_start: usize = cursor;
+                let Some(name_len) = read_wasm_leb_u32(payload, &mut cursor) else {
+                    return (wasm_bytes.to_vec(), false);
+                };
+                let name_end: usize = cursor.saturating_add(name_len as usize);
+                if name_end >= payload.len() {
+                    return (wasm_bytes.to_vec(), false);
+                }
+                let name_str: &str = from_utf8(&payload[cursor..name_end]).unwrap_or("");
+                cursor = name_end + 1;
+                if read_wasm_leb_u32(payload, &mut cursor).is_none() {
+                    return (wasm_bytes.to_vec(), false);
+                }
+                if name_str == GUEST_EXPORT_MEMORY || name_str.starts_with(GUEST_WASM_EXPORT_PREFIX)
+                {
+                    kept_entries.push(&payload[entry_start..cursor]);
+                } else {
+                    stripped_any = true;
+                }
+            }
+            let mut new_payload: Vec<u8> = Vec::with_capacity(payload.len());
+            push_wasm_leb_u32(&mut new_payload, kept_entries.len() as u32);
+            for entry in kept_entries.into_iter() {
+                new_payload.extend_from_slice(entry);
+            }
+            out.push(section_id);
+            push_wasm_leb_u32(&mut out, new_payload.len() as u32);
+            out.extend_from_slice(&new_payload);
+        } else {
+            out.push(section_id);
+            push_wasm_leb_u32(&mut out, payload.len() as u32);
+            out.extend_from_slice(payload);
+        }
+    }
+    if stripped_any {
+        (out, true)
+    } else {
+        (wasm_bytes.to_vec(), false)
+    }
+}
+
+/// Replaces non-exported internal functions that directly reference dead `__wbindgen_*` imports with `unreachable` so `wasm-opt` can eliminate the dead imports.
+///
+/// # Arguments
+///
+/// - `&[u8]` - Guest `.wasm` binary bytes after export filtering and initial DCE.
+///
+/// # Returns
+///
+/// - `(Vec<u8>, bool)` - Updated `.wasm` bytes and `true` when at least one dead `__wbindgen_*` caller was neutralized.
+pub(crate) fn stub_dead_wasm_bindgen_callers(wasm_bytes: &[u8]) -> (Vec<u8>, bool) {
+    if wasm_bytes.len() < GUEST_WASM_MAGIC_HEADER.len()
+        || wasm_bytes[..GUEST_WASM_MAGIC_HEADER.len()] != GUEST_WASM_MAGIC_HEADER
+    {
+        return (wasm_bytes.to_vec(), false);
+    }
+    let mut pos: usize = GUEST_WASM_MAGIC_HEADER.len();
+    let mut sections: Vec<(u8, &[u8])> = Vec::new();
+    let mut dead_func_imports: HashSet<u32> = HashSet::new();
+    let mut total_func_imports: u32 = 0;
+    let mut exported_funcs: HashSet<u32> = HashSet::new();
+    while pos < wasm_bytes.len() {
+        let section_id: u8 = wasm_bytes[pos];
+        pos += 1;
+        let Some(section_len) = read_wasm_leb_u32(wasm_bytes, &mut pos) else {
+            return (wasm_bytes.to_vec(), false);
+        };
+        let end: usize = pos.saturating_add(section_len as usize);
+        if end > wasm_bytes.len() {
+            return (wasm_bytes.to_vec(), false);
+        }
+        let payload: &[u8] = &wasm_bytes[pos..end];
+        pos = end;
+        sections.push((section_id, payload));
+        if section_id == GUEST_WASM_SECTION_IMPORT {
+            let mut cursor: usize = 0;
+            let Some(import_count) = read_wasm_leb_u32(payload, &mut cursor) else {
+                return (wasm_bytes.to_vec(), false);
+            };
+            for _ in 0..import_count {
+                let Some(mod_len) = read_wasm_leb_u32(payload, &mut cursor) else {
+                    return (wasm_bytes.to_vec(), false);
+                };
+                let mod_end: usize = cursor.saturating_add(mod_len as usize);
+                if mod_end > payload.len() {
+                    return (wasm_bytes.to_vec(), false);
+                }
+                let mod_str: &str = from_utf8(&payload[cursor..mod_end]).unwrap_or("");
+                cursor = mod_end;
+                let Some(name_len) = read_wasm_leb_u32(payload, &mut cursor) else {
+                    return (wasm_bytes.to_vec(), false);
+                };
+                cursor = cursor.saturating_add(name_len as usize);
+                let Some(&kind) = payload.get(cursor) else {
+                    return (wasm_bytes.to_vec(), false);
+                };
+                cursor += 1;
+                match kind {
+                    0 => {
+                        if read_wasm_leb_u32(payload, &mut cursor).is_none() {
+                            return (wasm_bytes.to_vec(), false);
+                        }
+                        if mod_str.starts_with(GUEST_WASM_DEAD_BINDGEN_MODULE_PREFIX) {
+                            let _: bool = dead_func_imports.insert(total_func_imports);
+                        }
+                        total_func_imports = total_func_imports.saturating_add(1);
+                    }
+                    1 => {
+                        cursor = cursor.saturating_add(1);
+                        let Some(flags) = read_wasm_leb_u32(payload, &mut cursor) else {
+                            return (wasm_bytes.to_vec(), false);
+                        };
+                        if read_wasm_leb_u32(payload, &mut cursor).is_none() {
+                            return (wasm_bytes.to_vec(), false);
+                        }
+                        if (flags & 1) != 0 && read_wasm_leb_u32(payload, &mut cursor).is_none() {
+                            return (wasm_bytes.to_vec(), false);
+                        }
+                    }
+                    2 => {
+                        let Some(flags) = read_wasm_leb_u32(payload, &mut cursor) else {
+                            return (wasm_bytes.to_vec(), false);
+                        };
+                        if read_wasm_leb_u32(payload, &mut cursor).is_none() {
+                            return (wasm_bytes.to_vec(), false);
+                        }
+                        if (flags & 1) != 0 && read_wasm_leb_u32(payload, &mut cursor).is_none() {
+                            return (wasm_bytes.to_vec(), false);
+                        }
+                    }
+                    3 => {
+                        cursor = cursor.saturating_add(2);
+                    }
+                    _ => return (wasm_bytes.to_vec(), false),
+                }
+            }
+        } else if section_id == GUEST_WASM_SECTION_EXPORT {
+            let mut cursor: usize = 0;
+            let Some(export_count) = read_wasm_leb_u32(payload, &mut cursor) else {
+                return (wasm_bytes.to_vec(), false);
+            };
+            for _ in 0..export_count {
+                let Some(name_len) = read_wasm_leb_u32(payload, &mut cursor) else {
+                    return (wasm_bytes.to_vec(), false);
+                };
+                cursor = cursor.saturating_add(name_len as usize);
+                let Some(&kind) = payload.get(cursor) else {
+                    return (wasm_bytes.to_vec(), false);
+                };
+                cursor += 1;
+                let Some(idx) = read_wasm_leb_u32(payload, &mut cursor) else {
+                    return (wasm_bytes.to_vec(), false);
+                };
+                if kind == 0 {
+                    let _: bool = exported_funcs.insert(idx);
+                }
+            }
+        }
+    }
+    if dead_func_imports.is_empty() {
+        return (wasm_bytes.to_vec(), false);
+    }
+    let mut out: Vec<u8> = Vec::with_capacity(wasm_bytes.len());
+    out.extend_from_slice(&GUEST_WASM_MAGIC_HEADER);
+    let mut stubbed_any: bool = false;
+    for (section_id, payload) in sections.into_iter() {
+        if section_id == GUEST_WASM_SECTION_CODE {
+            let mut cursor: usize = 0;
+            let Some(body_count) = read_wasm_leb_u32(payload, &mut cursor) else {
+                return (wasm_bytes.to_vec(), false);
+            };
+            let mut new_payload: Vec<u8> = Vec::with_capacity(payload.len());
+            push_wasm_leb_u32(&mut new_payload, body_count);
+            for local_idx in 0..body_count {
+                let Some(body_len) = read_wasm_leb_u32(payload, &mut cursor) else {
+                    return (wasm_bytes.to_vec(), false);
+                };
+                let body_end: usize = cursor.saturating_add(body_len as usize);
+                if body_end > payload.len() {
+                    return (wasm_bytes.to_vec(), false);
+                }
+                let body: &[u8] = &payload[cursor..body_end];
+                cursor = body_end;
+                let func_idx: u32 = total_func_imports.saturating_add(local_idx);
+                if !exported_funcs.contains(&func_idx)
+                    && wasm_body_calls_any_func(body, &dead_func_imports)
+                {
+                    stubbed_any = true;
+                    push_wasm_leb_u32(&mut new_payload, GUEST_WASM_UNREACHABLE_BODY.len() as u32);
+                    new_payload.extend_from_slice(&GUEST_WASM_UNREACHABLE_BODY);
+                } else {
+                    push_wasm_leb_u32(&mut new_payload, body.len() as u32);
+                    new_payload.extend_from_slice(body);
+                }
+            }
+            out.push(section_id);
+            push_wasm_leb_u32(&mut out, new_payload.len() as u32);
+            out.extend_from_slice(&new_payload);
+        } else {
+            out.push(section_id);
+            push_wasm_leb_u32(&mut out, payload.len() as u32);
+            out.extend_from_slice(payload);
+        }
+    }
+    if stubbed_any {
+        (out, true)
+    } else {
+        (wasm_bytes.to_vec(), false)
+    }
+}
+
+/// Runs binaryen `wasm-opt` dead-code elimination (and optional `-Oz` size optimization) on a guest `.wasm` file atomically.
+///
+/// # Arguments
+///
+/// - `&Path` - Target `.wasm` binary path to update in place.
+/// - `&Path` - Temporary output file path used for atomic rename.
+/// - `bool` - When `true`, enables `-Oz` size optimization in addition to dead-module-element removal.
+///
+/// # Returns
+///
+/// - `bool` - `true` when `wasm-opt` succeeded and replaced `wasm_path`.
+fn run_guest_wasm_opt_dce(wasm_path: &Path, opt_tmp_path: &Path, optimize_size: bool) -> bool {
+    let mut cmd: Command = Command::new(BIN_WASM_OPT);
+    let _: &mut Command = cmd.args(GUEST_WASM_OPT_DCE_FLAGS);
+    if optimize_size {
+        let _: &mut Command = cmd.arg(GUEST_WASM_OPT_ARG_OZ);
+    }
+    let status: io::Result<ExitStatus> = cmd
+        .arg(wasm_path)
+        .arg(GUEST_WASM_OPT_ARG_OUTPUT)
+        .arg(opt_tmp_path)
+        .status();
+    if status
+        .map(|code: ExitStatus| code.success())
+        .unwrap_or(false)
+        && fs::rename(opt_tmp_path, wasm_path).is_ok()
+    {
+        true
+    } else {
+        let _: io::Result<()> = fs::remove_file(opt_tmp_path);
+        false
+    }
+}
+
+/// Compiles (or loads via `input_wasm`), strips dead `wasm-bindgen` exports/imports, optionally optimizes with `wasm-opt -Oz`, ABI-v2 verifies, and writes a Full-App Dynamic WASM bundle.
 ///
 /// # Arguments
 ///
@@ -1544,8 +2040,8 @@ pub(crate) fn build_guest_wasm_app(
         }
     };
     let initial_bytes: Vec<u8> = fs::read(&source_wasm)?;
-    let (mut abi_version, mut sha256, mut verified_exports): (u32, String, Vec<String>) =
-        validate_guest_wasm_bytes(&initial_bytes, &normalized_ver)?;
+    let (sanitized_bytes, stripped_exports): (Vec<u8>, bool) =
+        strip_non_abi_guest_wasm_exports(&initial_bytes);
     let out_path: PathBuf = match config.try_get_out_path() {
         Some(explicit) => explicit.clone(),
         None => {
@@ -1560,25 +2056,34 @@ pub(crate) fn build_guest_wasm_app(
                 .join(file_name)
         }
     };
-    atomic_write_synced(&out_path, &initial_bytes)?;
-    let mut final_bytes: Vec<u8> = initial_bytes;
+    atomic_write_synced(&out_path, &sanitized_bytes)?;
+    let mut final_bytes: Vec<u8> = sanitized_bytes;
     let mut wasm_opt_applied: bool = false;
-    if !config.get_skip_wasm_opt() {
-        let opt_tmp: PathBuf = PathBuf::from(format!(
-            "{}{GUEST_BUILD_WASM_OPT_TMP_SUFFIX}",
-            out_path.display()
-        ));
-        if run_optional_wasm_opt(&out_path, &opt_tmp) {
-            let optimized_bytes: Vec<u8> = fs::read(&out_path)?;
-            let (opt_abi, opt_sha, opt_exports): (u32, String, Vec<String>) =
-                validate_guest_wasm_bytes(&optimized_bytes, &normalized_ver)?;
-            abi_version = opt_abi;
-            sha256 = opt_sha;
-            verified_exports = opt_exports;
-            final_bytes = optimized_bytes;
-            wasm_opt_applied = true;
+    let optimize_size: bool = !config.get_skip_wasm_opt();
+    let opt_tmp: PathBuf = PathBuf::from(format!(
+        "{}{GUEST_BUILD_WASM_OPT_TMP_SUFFIX}",
+        out_path.display()
+    ));
+    if (optimize_size || stripped_exports)
+        && run_guest_wasm_opt_dce(&out_path, &opt_tmp, optimize_size)
+    {
+        final_bytes = fs::read(&out_path)?;
+        wasm_opt_applied = optimize_size;
+    }
+    let (stubbed_bytes, stubbed_dead_callers): (Vec<u8>, bool) =
+        stub_dead_wasm_bindgen_callers(&final_bytes);
+    if stubbed_dead_callers {
+        atomic_write_synced(&out_path, &stubbed_bytes)?;
+        final_bytes = stubbed_bytes;
+        if run_guest_wasm_opt_dce(&out_path, &opt_tmp, optimize_size) {
+            final_bytes = fs::read(&out_path)?;
+            if optimize_size {
+                wasm_opt_applied = true;
+            }
         }
     }
+    let (abi_version, sha256, verified_exports): (u32, String, Vec<String>) =
+        validate_guest_wasm_bytes(&final_bytes, &normalized_ver)?;
     let (gzip_path, gzip_byte_length, gzip_sha256): (
         Option<String>,
         Option<usize>,
