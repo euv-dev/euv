@@ -2,6 +2,7 @@
 """Run the staged tree through the same gates as the rust PR workflow."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -13,6 +14,10 @@ import time
 
 ANDROID_TARGETS = (
     "aarch64-linux-android",
+    "armv7-linux-androideabi",
+    "x86_64-linux-android",
+)
+EXTRA_ANDROID_TARGETS = (
     "armv7-linux-androideabi",
     "x86_64-linux-android",
 )
@@ -87,6 +92,40 @@ def python_gate(label: str, script: str, cwd: Path, env: dict[str, str]) -> None
     run_gate(label, [sys.executable, "-B", script], cwd, env)
 
 
+def run_gates_parallel(
+    tasks: list[tuple[str, list[str], Path, dict[str, str]]],
+) -> None:
+    if len(tasks) <= 1:
+        for label, argv, cwd, env in tasks:
+            run_gate(label, argv, cwd, env)
+        return
+
+    def execute(item: tuple[str, list[str], Path, dict[str, str]]) -> tuple[str, list[str], int, int]:
+        label, argv, cwd, env = item
+        started = time.monotonic_ns()
+        result = subprocess.run(argv, cwd=str(cwd), env=env, check=False)
+        elapsed_ms = (time.monotonic_ns() - started) // 1_000_000
+        return label, argv, result.returncode, elapsed_ms
+
+    for label, argv, _, _ in tasks:
+        print(f"pre-commit ({label}): {shlex.join(argv)}", flush=True)
+    with ThreadPoolExecutor(max_workers=min(len(tasks), os.cpu_count() or 1)) as pool:
+        outcomes = list(pool.map(execute, tasks))
+    first_failure: tuple[str, int] | None = None
+    for label, _, returncode, elapsed_ms in outcomes:
+        print(f"gate-time {label} {elapsed_ms}ms exit={returncode}", flush=True)
+        if returncode != 0 and first_failure is None:
+            first_failure = (label, returncode)
+    if first_failure is not None:
+        raise GateFailure(f"gate failed: {first_failure[0]}", first_failure[1])
+
+
+def ensure_cli_binary(snapshot: Path, env: dict[str, str]) -> Path:
+    run_gate("ci build", ["cargo", "build", "--profile", "cli-fast", "-p", "euv-cli"], snapshot, env)
+    exe_suffix = ".exe" if os.name == "nt" else ""
+    return Path(env["CARGO_TARGET_DIR"]) / "cli-fast" / f"euv{exe_suffix}"
+
+
 def is_relevant(path: str) -> bool:
     return (
         path.endswith((".rs", ".toml", ".lock"))
@@ -119,7 +158,7 @@ def index_modes(repo: Path, env: dict[str, str]) -> dict[str, str]:
     return modes
 
 
-def format_and_stage(repo: Path, snapshot: Path, env: dict[str, str], staged: list[str], dirty: set[str], original_tree: str, index_env: dict[str, str]) -> str:
+def format_and_stage(repo: Path, snapshot: Path, env: dict[str, str], staged: list[str], dirty: set[str], original_tree: str, index_env: dict[str, str], cli: Path) -> str:
     format_scope = {path for path in staged if is_format_source(path)}
     if not format_scope:
         return original_tree
@@ -129,7 +168,7 @@ def format_and_stage(repo: Path, snapshot: Path, env: dict[str, str], staged: li
     print("pre-commit (euv): formatting staged snapshot (crate fmt + euv fmt, double-pass) ...", flush=True)
     for _ in range(2):
         run_gate("euv format", ["crate", "fmt"], snapshot, env)
-        run_gate("euv format", ["cargo", "run", "--profile", "cli-fast", "-p", "euv-cli", "--", "fmt"], snapshot, env)
+        run_gate("euv format", [str(cli), "fmt"], snapshot, env)
     run_gate("euv format", ["cargo", "fmt", "--all"], snapshot, env)
     modified = set(git_paths(snapshot, env, "diff", "--name-only", "-z"))
     to_stage = sorted(modified & format_scope)
@@ -209,10 +248,10 @@ def run_global_rust_gates(snapshot: Path, env: dict[str, str]) -> None:
         run_gate("rust staged standards", [sys.executable, "-B", str(staged_gate), str(snapshot), "--staged"], snapshot, env)
 
 
-def run_euv_gates(snapshot: Path, env: dict[str, str], base: str, artifacts: Path) -> None:
+def run_euv_gates(snapshot: Path, env: dict[str, str], base: str, artifacts: Path, cli: Path) -> None:
     print("pre-commit (euv): [ci check] verifying formatting ...", flush=True)
     run_gate("ci check", ["crate", "fmt", "--check"], snapshot, env)
-    run_gate("ci check", ["cargo", "run", "--profile", "cli-fast", "-p", "euv-cli", "--", "fmt", "--check"], snapshot, env)
+    run_gate("ci check", [str(cli), "fmt", "--check"], snapshot, env)
     run_gate("ci check", ["cargo", "fmt", "--all", "--", "--check"], snapshot, env)
     python_gate("package versions", "scripts/package_version.py", snapshot, env)
 
@@ -222,14 +261,17 @@ def run_euv_gates(snapshot: Path, env: dict[str, str], base: str, artifacts: Pat
     run_gate("ci clippy", ["cargo", "clippy", "--manifest-path", "performance/Cargo.toml", "--all-targets", "--no-default-features", "--", "-D", "warnings"], snapshot, env)
 
     print("pre-commit (euv): [ci build] checking platform targets ...", flush=True)
-    run_gate("ci build", ["cargo", "build", "--profile", "cli-fast", "-p", "euv-cli"], snapshot, env)
-    cli = Path(env["CARGO_TARGET_DIR"]) / "cli-fast" / "euv"
     run_gate("ci build", [str(cli), "check", "--target", "macos,ios,ios-sim,android,web,windows,linux", "-p", "euv-core", "-p", "euv", "-p", "euv-ui", "--deny-warnings"], snapshot, env)
-    for target in ANDROID_TARGETS:
+    for target in EXTRA_ANDROID_TARGETS:
         android_env = dict(env)
         android_env["RUSTFLAGS"] = "-D warnings"
         run_gate("ci android", ["cargo", "check", "-p", "euv-core", "-p", "euv", "-p", "euv-ui", "--lib", "--target", target], snapshot, android_env)
-    for target in ("x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"):
+    desktop_test_targets = (
+        ("x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc")
+        if sys.platform.startswith("linux")
+        else ("x86_64-pc-windows-msvc",)
+    )
+    for target in desktop_test_targets:
         test_target_env = dict(env)
         test_target_env["RUSTFLAGS"] = "-D warnings"
         run_gate("ci test targets", ["cargo", "check", "-p", "euv-core", "-p", "euv-ui", "--all-features", "--lib", "--tests", "--target", target], snapshot, test_target_env)
@@ -241,37 +283,49 @@ def run_euv_gates(snapshot: Path, env: dict[str, str], base: str, artifacts: Pat
     run_gate("ci smoke", ["cargo", "run", "--profile", "cli-fast", "-p", "euv-docs", "--", "--headless"], snapshot, env)
     run_gate("ci doctor", [str(cli), "doctor"], snapshot, env)
     run_gate("ci build plan", [str(cli), "build", "--target", "all", "--plan"], snapshot, env)
-    run_gate("ci stress", ["bash", str(snapshot / "scripts" / "bench" / "stress-bench.sh")], snapshot, env)
     stress_json = artifacts / "stress-report.json"
-    with stress_json.open("w", encoding="utf-8") as output:
-        result = subprocess.run(["cargo", "run", "--release", "-p", "euv-performance", "--", "--json"], cwd=str(snapshot), env=env, stdout=output, check=False)
-    if result.returncode != 0:
-        raise GateFailure("gate failed: stress benchmark", result.returncode)
-    if not json.loads(stress_json.read_text(encoding="utf-8")):
+    run_gate(
+        "ci stress",
+        ["bash", str(snapshot / "scripts" / "bench" / "stress-bench.sh"), "--json-out", str(stress_json)],
+        snapshot,
+        env,
+    )
+    if not stress_json.is_file() or not json.loads(stress_json.read_text(encoding="utf-8")):
         raise GateFailure("stress-report.json payload is empty")
 
     print("pre-commit (euv): [ci tests] verifying hook fixtures ...", flush=True)
     test_env = dict(env)
     test_env["EUV_GITHOOKS_SELF_TEST_ACTIVE"] = "1"
-    run_gate("hook fixtures", [sys.executable, "-B", "scripts/test/test-githooks.py"], snapshot, test_env)
-    for fixture in ("test-cache-cargo.py", "test-staged-snapshot.py", "test-workspace-tests.py", "test-coverage-runner.py"):
-        python_gate(fixture, f"scripts/test/{fixture}", snapshot, test_env)
-    python_gate("UI verification fixtures", "scripts/test/test-ui-verify.py", snapshot, test_env)
+    fixture_tasks: list[tuple[str, list[str], Path, dict[str, str]]] = [
+        ("hook fixtures", [sys.executable, "-B", "scripts/test/test-githooks.py"], snapshot, test_env),
+        *[
+            (fixture, [sys.executable, "-B", f"scripts/test/{fixture}"], snapshot, test_env)
+            for fixture in (
+                "test-cache-cargo.py",
+                "test-staged-snapshot.py",
+                "test-workspace-tests.py",
+                "test-coverage-runner.py",
+            )
+        ],
+        ("UI verification fixtures", [sys.executable, "-B", "scripts/test/test-ui-verify.py"], snapshot, test_env),
+    ]
+    parity_guard = snapshot / "scripts" / "test" / "ci-parity-guard.py"
+    if parity_guard.is_file():
+        for check in ("headless-linux-tests", "simd-parity"):
+            fixture_tasks.append(
+                (
+                    "ci parity",
+                    [sys.executable, "-B", str(parity_guard), "--repo", str(snapshot), "--base-ref", base, "--staged", "--check", check],
+                    snapshot,
+                    env,
+                )
+            )
+    run_gates_parallel(fixture_tasks)
     run_gate(
         "UI interactions",
         [sys.executable, "-B", "scripts/test/ui_verify.py", "example", "--suite", "quick", "--json-out", str(artifacts / "quick.json"), "--timeout", "900"],
         snapshot, env,
     )
-
-    parity_guard = snapshot / "scripts" / "test" / "ci-parity-guard.py"
-    if parity_guard.is_file():
-        for check in ("headless-linux-tests", "simd-parity"):
-            run_gate(
-                "ci parity",
-                [sys.executable, "-B", str(parity_guard), "--repo", str(snapshot), "--base-ref", base, "--staged", "--check", check],
-                snapshot,
-                env,
-            )
 
     print("pre-commit (euv): [ci tests] running workspace tests ...", flush=True)
     run_gate("ci tests", [sys.executable, "-B", "scripts/test/workspace_tests.py", "cli-fast"], snapshot, env)
@@ -335,10 +389,14 @@ def main() -> int:
     try:
         artifacts = Path(temporary.name) / "artifacts"
         artifacts.mkdir()
-        new_tree = format_and_stage(root, snapshot, env, staged, dirty, original_tree, index_env)
-        git(snapshot, env, "read-tree", "--reset", "-u", new_tree)
+        if shutil.which("crate", path=env["PATH"]) is None:
+            raise GateFailure("'crate' not found on PATH. Install with: cargo install --force crate-cli")
+        cli = ensure_cli_binary(snapshot, env)
+        new_tree = format_and_stage(root, snapshot, env, staged, dirty, original_tree, index_env, cli)
+        if new_tree != original_tree:
+            git(snapshot, env, "read-tree", "--reset", "-u", new_tree)
         run_global_rust_gates(snapshot, env)
-        run_euv_gates(snapshot, env, base, artifacts)
+        run_euv_gates(snapshot, env, base, artifacts, cli)
         if git_text(root, index_env, "write-tree") != new_tree:
             raise GateFailure("the index changed during validation; rerun the commit")
     finally:

@@ -317,8 +317,16 @@ class EuvGitHooksTests(unittest.TestCase):
             self.repo / "scripts/bench/stress-bench.sh",
             "#!/usr/bin/env bash\n"
             "set -euo pipefail\n"
-            "printf 'stress-bench.sh\\n' >> \"$STUB_LOG\"\n"
-            "if [[ \"${FAIL_PATTERN:-}\" == 'stress-bench.sh' ]]; then exit 1; fi\n",
+            "printf 'stress-bench.sh %s\\n' \"$*\" >> \"$STUB_LOG\"\n"
+            "if [[ \"${FAIL_PATTERN:-}\" == 'stress-bench.sh' ]]; then exit 1; fi\n"
+            "prev=\"\"\n"
+            "for arg in \"$@\"; do\n"
+            "    if [[ \"$prev\" == \"--json-out\" ]]; then\n"
+            "        mkdir -p \"$(dirname \"$arg\")\"\n"
+            "        printf '{\"metrics\":[{\"name\":\"smoke\"}]}\\n' > \"$arg\"\n"
+            "    fi\n"
+            "    prev=\"$arg\"\n"
+            "done\n",
         )
         make_executable(
             self.repo / "scripts/test/test-githooks.py",
@@ -703,7 +711,7 @@ class EuvGitHooksTests(unittest.TestCase):
 
         expected_fragments = (
             "crate fmt --check",
-            "cargo run --profile cli-fast -p euv-cli -- fmt --check",
+            "euv-cli-fast fmt --check",
             "cargo fmt --all -- --check",
             "package_version.py",
             "test-githooks.py",
@@ -725,19 +733,18 @@ class EuvGitHooksTests(unittest.TestCase):
             "cargo build --profile cli-fast -p euv-cli",
             "euv-cli-fast check --target macos,ios,ios-sim,android,web,windows,linux -p euv-core -p euv -p euv-ui --deny-warnings",
             "cargo check -p euv-core -p euv -p euv-ui --lib --target armv7-linux-androideabi",
-            "cargo check -p euv-core -p euv-ui --all-features --lib --tests --target x86_64-unknown-linux-gnu",
+            "cargo check -p euv-core -p euv -p euv-ui --lib --target x86_64-linux-android",
             "cargo check -p euv-core -p euv-ui --all-features --lib --tests --target x86_64-pc-windows-msvc",
             *(
                 ("cargo clippy --target x86_64-unknown-linux-gnu -p euv-core -p euv-ui --all-features --lib --tests -- -D warnings",)
                 if not sys.platform.startswith("linux")
-                else ()
+                else ("cargo check -p euv-core -p euv-ui --all-features --lib --tests --target x86_64-unknown-linux-gnu",)
             ),
             "cargo run --profile cli-fast -p euv-example -- --headless --software",
             "cargo run --profile cli-fast -p euv-docs -- --headless",
             "euv-cli-fast doctor",
             "euv-cli-fast build --target all --plan",
-            "stress-bench.sh",
-            "cargo run --release -p euv-performance -- --json",
+            "stress-bench.sh --json-out",
         )
         for fragment in expected_fragments:
             self.assertTrue(
@@ -754,7 +761,7 @@ class EuvGitHooksTests(unittest.TestCase):
 
         for pattern in (
             "crate fmt --check",
-            "cargo run --profile cli-fast -p euv-cli -- fmt --check",
+            "euv-cli-fast fmt --check",
             "cargo fmt --all -- --check",
             "package_version.py",
             "test-githooks.py",
@@ -769,19 +776,18 @@ class EuvGitHooksTests(unittest.TestCase):
             "crate coverage",
             "euv-cli-fast check --target macos,ios,ios-sim,android,web,windows,linux",
             "cargo check -p euv-core -p euv -p euv-ui --lib --target armv7-linux-androideabi",
-            "cargo check -p euv-core -p euv-ui --all-features --lib --tests --target x86_64-unknown-linux-gnu",
+            "cargo check -p euv-core -p euv -p euv-ui --lib --target x86_64-linux-android",
             "cargo check -p euv-core -p euv-ui --all-features --lib --tests --target x86_64-pc-windows-msvc",
             *(
                 ("cargo clippy --target x86_64-unknown-linux-gnu",)
                 if not sys.platform.startswith("linux")
-                else ()
+                else ("cargo check -p euv-core -p euv-ui --all-features --lib --tests --target x86_64-unknown-linux-gnu",)
             ),
             "cargo run --profile cli-fast -p euv-example -- --headless --software",
             "cargo run --profile cli-fast -p euv-docs -- --headless",
             "euv-cli-fast doctor",
             "euv-cli-fast build --target all --plan",
             "stress-bench.sh",
-            "cargo run --release -p euv-performance -- --json",
         ):
             with self.subTest(fail_pattern=pattern):
                 res = self.run_pre_commit({"FAIL_PATTERN": pattern})
@@ -834,7 +840,7 @@ class EuvGitHooksTests(unittest.TestCase):
         self.git("add", "core/src/lib.rs")
         for fixture in ("test-cache-cargo.py", "test-staged-snapshot.py", "test-workspace-tests.py", "test-coverage-runner.py"):
             with self.subTest(fixture=fixture):
-                self.assertIn(f"python3 -B scripts/test/{fixture}", workflow)
+                self.assertIn(f"scripts/test/{fixture}", workflow)
                 failed = self.run_pre_commit({"FAIL_PATTERN": fixture})
                 self.assertNotEqual(failed.returncode, 0, fixture)
                 self.assertIn(fixture, self.logged_commands())
@@ -871,7 +877,15 @@ class EuvGitHooksTests(unittest.TestCase):
 
     def test_rust_build_cache_is_scoped_and_not_used_to_skip_checks(self) -> None:
         workflow = RUST_WORKFLOW.read_text(encoding="utf-8")
-        lanes = {'check': 'ci-format', 'tests': 'ci-tests', 'coverage': 'ci-coverage', 'clippy': 'ci-clippy', 'platform-checks': 'ci-platforms', 'smoke': 'ci-smoke', 'stress': 'ci-stress'}
+        lanes = {
+            "check": "ci-format",
+            "tests": "ci-tests",
+            "coverage": "ci-coverage",
+            "clippy": "ci-clippy",
+            "platform-checks": "ci-platforms-${{ matrix.group }}",
+            "smoke": "ci-smoke",
+            "stress": "ci-stress",
+        }
         for key, lane in lanes.items():
             section = workflow.split(f"\n  {key}:\n", 1)[1]
             job = re.split(r"^  [a-z0-9-]+:$", section, maxsplit=1, flags=re.MULTILINE)[0]
@@ -893,15 +907,15 @@ class EuvGitHooksTests(unittest.TestCase):
         for wf in sorted((REPO_ROOT / ".github" / "workflows").glob("*.yml")):
             wf_text = wf.read_text(encoding="utf-8")
             self.assertNotIn("fail-fast: false", wf_text, f"{wf.name} must enable fail-fast: true")
-        self.assertIn("--target macos,ios,ios-sim,android,web,windows,linux", job("platform-checks"))
+        self.assertIn("cli_targets: macos,ios,ios-sim,android,web", job("platform-checks"))
+        self.assertIn("cli_targets: windows,linux", job("platform-checks"))
         self.assertIn("--all-features --lib --tests", job("platform-checks"))
         self.assertIn("cargo run --profile cli-fast -p euv-cli -- fmt --check", job("check"))
         self.assertIn("cargo run --profile cli-fast -p euv-example -- --headless --software", job("smoke"))
         self.assertIn("cargo run --profile cli-fast -p euv-docs -- --headless", job("smoke"))
         self.assertIn("euv doctor", job("smoke"))
         self.assertIn("euv build --target all --plan", job("smoke"))
-        self.assertIn("bash scripts/bench/stress-bench.sh", job("stress"))
-        self.assertIn("cargo run --release -p euv-performance -- --json", job("stress"))
+        self.assertIn("bash scripts/bench/stress-bench.sh --json-out dist/bench/stress-report.json", job("stress"))
         self.assertIn("needs: [platform-checks, smoke, stress]", job("build"))
         self.assertIn("if: always()", job("build"))
         for key in ("platform-checks", "smoke", "stress"):
@@ -956,8 +970,8 @@ class EuvGitHooksTests(unittest.TestCase):
                 hook_text,
                 f".githooks/pre-commit missing coverage threshold `{threshold}`",
             )
-        self.assertIn("python3 -B scripts/test/test-githooks.py", workflow_text)
-        self.assertIn("python3 -B scripts/test/test-ui-verify.py", workflow_text)
+        self.assertIn("scripts/test/test-githooks.py", workflow_text)
+        self.assertIn("scripts/test/test-ui-verify.py", workflow_text)
         self.assertIn("python3 -B scripts/test/ui_verify.py example --suite quick --json-out", workflow_text)
         self.assertIn("path: target/ui/quick.json", workflow_text)
         self.assertIn("--json-out target/ui/quick.json --timeout 900", workflow_text)
@@ -969,7 +983,7 @@ class EuvGitHooksTests(unittest.TestCase):
         self.assertIn("python3 -B scripts/test/workspace_tests.py cli-fast", workflow_text)
         self.assertIn('"scripts/test/workspace_tests.py", "cli-fast"', hook_text)
         self.assertIn(
-            "for target in aarch64-linux-android armv7-linux-androideabi x86_64-linux-android",
+            "for target in armv7-linux-androideabi x86_64-linux-android",
             workflow_text,
         )
         self.assertIn(
@@ -1468,7 +1482,7 @@ class EuvGitHooksTests(unittest.TestCase):
             self.assertIn("\n    timeout-minutes:", body, f"rust.yml job {name} missing timeout-minutes")
         self.assertIn("for attempt in 1 2 3; do", rust_wf)
         self.assertIn("retry checkout after transient failure", rust_wf)
-        self.assertIn("python3 -B scripts/test/test-githooks.py", rust_wf)
+        self.assertIn("scripts/test/test-githooks.py", rust_wf)
         pages_wf = (RUST_WORKFLOW.parent / "pages.yml").read_text(encoding="utf-8")
         self.assertIn("wait for github pages artifact index visibility", pages_wf)
         self.assertIn("retry deploy to github pages", pages_wf)

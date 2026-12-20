@@ -149,7 +149,38 @@ class CacheActionTests(unittest.TestCase):
                 git(repo, "add", "ui/Cargo.toml")
                 git(repo, "commit", "-qm", "manifest fixture")
                 self.assertEqual(invoke().returncode, 0)
-                self.assertNotEqual(output.read_text(encoding="utf-8"), key)
+                with_member = output.read_text(encoding="utf-8")
+                self.assertNotEqual(with_member, key)
+                (repo / "Cargo.toml").write_text(
+                    '[workspace]\nmembers = ["ui"]\nresolver = "3"\n\n'
+                    '[workspace.package]\nversion = "0.73.34"\n\n'
+                    '[workspace.dependencies]\neuv-ui = { path = "ui", version = "0.73.34" }\nserde = "1.0.0"\n',
+                    encoding="utf-8",
+                )
+                git(repo, "add", "Cargo.toml")
+                git(repo, "commit", "-qm", "version baseline")
+                self.assertEqual(invoke().returncode, 0)
+                v1_key = output.read_text(encoding="utf-8")
+                (repo / "Cargo.toml").write_text(
+                    '[workspace]\nmembers = ["ui"]\nresolver = "3"\n\n'
+                    '[workspace.package]\nversion = "0.73.35"\n\n'
+                    '[workspace.dependencies]\neuv-ui = { path = "ui", version = "0.73.35" }\nserde = "1.0.0"\n',
+                    encoding="utf-8",
+                )
+                git(repo, "add", "Cargo.toml")
+                git(repo, "commit", "-qm", "version bump only")
+                self.assertEqual(invoke().returncode, 0)
+                self.assertEqual(output.read_text(encoding="utf-8"), v1_key, "workspace version bump must preserve dependency cache key")
+                (repo / "Cargo.toml").write_text(
+                    '[workspace]\nmembers = ["ui"]\nresolver = "3"\n\n'
+                    '[workspace.package]\nversion = "0.73.35"\n\n'
+                    '[workspace.dependencies]\neuv-ui = { path = "ui", version = "0.73.35" }\nserde = "1.0.1"\n',
+                    encoding="utf-8",
+                )
+                git(repo, "add", "Cargo.toml")
+                git(repo, "commit", "-qm", "external dep bump")
+                self.assertEqual(invoke().returncode, 0)
+                self.assertNotEqual(output.read_text(encoding="utf-8"), v1_key, "external dependency change must bust cache key")
             original_action = action_dir
             action_dir = repo / "nested/.github/actions/cache-cargo"
             action_dir.mkdir(parents=True)
@@ -208,8 +239,8 @@ class CacheWorkflowTests(unittest.TestCase):
         lanes = [match[1].strip() for match in lane_matches if match is not None]
         self.assertTrue(any("matrix.target" in lane and "release" in lane for lane in lanes))
         self.assertTrue(any("wasm32-unknown-unknown" in lane and "release" in lane for lane in lanes))
-        self.assertIn("clients-native-macos-release", lanes)
-        self.assertIn("clients-ios-release", lanes)
+        self.assertIn("clients-native-macos-${{ matrix.arch }}-release", lanes)
+        self.assertIn("clients-ios-${{ matrix.variant }}-release", lanes)
         android_lane_match = re.search(r"lane: (.+)", cache_steps(apk)[0])
         assert android_lane_match is not None
         android_lane = android_lane_match[1]
@@ -245,6 +276,11 @@ class CacheWorkflowTests(unittest.TestCase):
                 "aarch64-unknown-linux-gnu",
                 "x86_64-pc-windows-msvc",
                 "aarch64-pc-windows-msvc",
+                "aarch64-apple-darwin",
+                "x86_64-apple-darwin",
+                "aarch64-apple-ios-sim",
+                "aarch64-apple-ios",
+                "x86_64-apple-ios",
             ],
         )
         for apple_target in (

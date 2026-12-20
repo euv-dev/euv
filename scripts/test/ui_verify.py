@@ -395,7 +395,10 @@ def replay(crate, report):
 
 def build(root, profile, packages, timeout, deadline=None):
     # Cargo rechecks fingerprints on every run; never glob a stale executable.
-    args = [*cargo_test_command(packages), "--no-run", "--profile", profile, "--lib", "--message-format=json"]
+    args = [*cargo_test_command(packages), "--no-run", "--profile", profile]
+    if "euv-agent-app" not in packages:
+        args.append("--all-features")
+    args.extend(["--lib", "--message-format=json"])
     for package in packages:
         args.extend(["-p", package])
     proc = invoke(args, root, _remaining(deadline, timeout), deadline=deadline)
@@ -459,15 +462,40 @@ def test_batch(exe, cwd, crate, lane, names, timeout, deadline=None):
     start = time.perf_counter()
     try:
         with tempfile.TemporaryDirectory(prefix="euv-ui-batch-") as temp_dir:
+            batch_home = Path(temp_dir) / "home"
+            xdg_config = batch_home / ".config"
+            xdg_data = batch_home / ".local" / "share"
+            xdg_config.mkdir(parents=True, exist_ok=True)
+            xdg_data.mkdir(parents=True, exist_ok=True)
             proc = invoke(
                 cmd, cwd, _remaining(deadline, timeout), deadline=deadline,
-                env={"TMPDIR": temp_dir, "TEMP": temp_dir, "TMP": temp_dir},
+                env={
+                    "TMPDIR": temp_dir,
+                    "TEMP": temp_dir,
+                    "TMP": temp_dir,
+                    "HOME": str(batch_home),
+                    "EUV_AGENT_HOME": str(batch_home),
+                    "XDG_CONFIG_HOME": str(xdg_config),
+                    "XDG_DATA_HOME": str(xdg_data),
+                    "USERPROFILE": str(batch_home),
+                    "APPDATA": str(xdg_config),
+                    "LOCALAPPDATA": str(xdg_data),
+                },
             )
             data = results(names, proc.stdout, proc.returncode)
             if not data["passed"]:
-                detail = (proc.stdout + "\n" + proc.stderr)[-5000:]
+                header_lines = []
+                if data["failed"]:
+                    header_lines.append("failed tests: " + ", ".join(data["failed"]))
+                if data["missing"]:
+                    header_lines.append("missing tests: " + ", ".join(data["missing"]))
                 if data["ignored"]:
-                    detail = f"ignored tests are not allowed: {', '.join(data['ignored'])}\n{detail}"
+                    header_lines.append("ignored tests are not allowed: " + ", ".join(data["ignored"]))
+                failures_idx = proc.stdout.find("\nfailures:\n")
+                if failures_idx != -1:
+                    header_lines.append(proc.stdout[failures_idx + 1 : failures_idx + 2001])
+                tail = (proc.stdout + "\n" + proc.stderr)[-5000:]
+                detail = ("\n".join(header_lines) + "\n" + tail) if header_lines else tail
                 data["error"] = detail
     except subprocess.TimeoutExpired as exc:
         data = results(names, "", 124)

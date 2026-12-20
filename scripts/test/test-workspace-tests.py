@@ -797,10 +797,15 @@ class WorkspaceSchedulerTests(unittest.TestCase):
             "--test-threads=1 tests::video_worker_wake:: test_blend_50k_triangle_performance_budget",
             scheduled.stdout,
         )
+        self.assertIn("clipboard _copy _paste _cut webview_sheet external_url", scheduled.stdout)
         self.assertIn("-p euv-performance", scheduled.stdout)
         self.assertIn("--workspace --exclude euv-performance", scheduled.stdout)
         self.assertIn(
             "--test-threads=3 --skip tests::video_worker_wake:: --skip test_blend_50k_triangle_performance_budget",
+            scheduled.stdout,
+        )
+        self.assertIn(
+            "--skip clipboard --skip _copy --skip _paste --skip _cut --skip webview_sheet --skip external_url",
             scheduled.stdout,
         )
         self.assertFalse((self.root / "target").exists())
