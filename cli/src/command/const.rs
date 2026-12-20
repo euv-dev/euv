@@ -146,3 +146,34 @@ pub(crate) const GUEST_BUILD_ERR_VERIFY_FAILED: &str =
 /// Error message returned when `euv_app_abi_version` does not match `GUEST_APP_ABI_VERSION`.
 pub(crate) const GUEST_BUILD_ERR_ABI_MISMATCH: &str =
     "full-app guest .wasm reported an unsupported ABI version";
+/// Canonical 8-byte WebAssembly binary magic and version 1 header.
+pub(crate) const GUEST_WASM_MAGIC_HEADER: [u8; 8] =
+    [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
+/// WebAssembly binary section ID for the Import section.
+pub(crate) const GUEST_WASM_SECTION_IMPORT: u8 = 2;
+/// WebAssembly binary section ID for the Export section.
+pub(crate) const GUEST_WASM_SECTION_EXPORT: u8 = 7;
+/// WebAssembly binary section ID for the Code section.
+pub(crate) const GUEST_WASM_SECTION_CODE: u8 = 10;
+/// Export name prefix preserved for Full-App Dynamic WASM ABI v2 guest entrypoints.
+pub(crate) const GUEST_WASM_EXPORT_PREFIX: &str = "euv_app_";
+/// Import module prefix identifying dead `wasm-bindgen` glue that has no browser host in `guest-wasm`.
+pub(crate) const GUEST_WASM_DEAD_BINDGEN_MODULE_PREFIX: &str = "__wbindgen_";
+/// Minimal valid WebAssembly function body (`0` locals, `unreachable`, `end`) used to neutralize dead `wasm-bindgen` callers.
+pub(crate) const GUEST_WASM_UNREACHABLE_BODY: [u8; 3] = [0x00, 0x00, 0x0b];
+/// Binaryen `wasm-opt` dead-code-elimination flags preserving SIMD, bulk memory, reference types, and multivalue.
+pub(crate) const GUEST_WASM_OPT_DCE_FLAGS: [&str; 9] = [
+    "--dce",
+    "--remove-unused-module-elements",
+    "--enable-simd",
+    "--enable-bulk-memory",
+    "--enable-nontrapping-float-to-int",
+    "--enable-sign-ext",
+    "--enable-mutable-globals",
+    "--enable-reference-types",
+    "--enable-multivalue",
+];
+/// Binaryen `wasm-opt` size optimization flag appended when `--skip-wasm-opt` is not set.
+pub(crate) const GUEST_WASM_OPT_ARG_OZ: &str = "-Oz";
+/// Binaryen `wasm-opt` output path flag.
+pub(crate) const GUEST_WASM_OPT_ARG_OUTPUT: &str = "-o";

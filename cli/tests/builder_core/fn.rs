@@ -1736,3 +1736,385 @@ fn euv_update_build_guest_error_paths_dedup_features_and_wasm_opt_probe() {
     assert!(report.try_get_gzip_sha256().is_none());
     let _: io::Result<()> = fs::remove_dir_all(&temp_dir);
 }
+
+fn push_test_wasm_import_func(out: &mut Vec<u8>, module: &str, name: &str, type_idx: u32) {
+    push_test_wasm_leb_u32(out, module.len() as u32);
+    out.extend_from_slice(module.as_bytes());
+    push_test_wasm_leb_u32(out, name.len() as u32);
+    out.extend_from_slice(name.as_bytes());
+    out.push(0x00);
+    push_test_wasm_leb_u32(out, type_idx);
+}
+
+fn build_polluted_bindgen_guest_wasm() -> Vec<u8> {
+    let mut module: Vec<u8> = vec![0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
+    let mut type_sec: Vec<u8> = Vec::new();
+    push_test_wasm_leb_u32(&mut type_sec, 6);
+    push_test_wasm_func_type(&mut type_sec, &[], &[0x7f]);
+    push_test_wasm_func_type(&mut type_sec, &[0x7f, 0x7f], &[0x7f]);
+    push_test_wasm_func_type(&mut type_sec, &[0x7f, 0x7f, 0x7f], &[]);
+    push_test_wasm_func_type(&mut type_sec, &[0x7e, 0x7e], &[0x7e]);
+    push_test_wasm_func_type(&mut type_sec, &[0x7d, 0x7d, 0x7d, 0x7f, 0x7f], &[0x7f]);
+    push_test_wasm_func_type(&mut type_sec, &[], &[]);
+    push_test_wasm_section(&mut module, 1, &type_sec);
+
+    let mut imp_sec: Vec<u8> = Vec::new();
+    push_test_wasm_leb_u32(&mut imp_sec, 1);
+    push_test_wasm_import_func(
+        &mut imp_sec,
+        "__wbindgen_externref_xform__",
+        "__wbindgen_externref_statics_end",
+        0,
+    );
+    push_test_wasm_section(&mut module, 2, &imp_sec);
+
+    let func_types: [u8; 12] = [0, 1, 2, 1, 1, 3, 4, 1, 1, 5, 0, 0];
+    let mut func_sec: Vec<u8> = Vec::new();
+    push_test_wasm_leb_u32(&mut func_sec, func_types.len() as u32);
+    func_sec.extend_from_slice(&func_types);
+    push_test_wasm_section(&mut module, 3, &func_sec);
+
+    let table_sec: [u8; 4] = [0x01, 0x70, 0x00, 0x02];
+    push_test_wasm_section(&mut module, 4, &table_sec);
+
+    let mem_sec: [u8; 3] = [0x01, 0x00, 0x01];
+    push_test_wasm_section(&mut module, 5, &mem_sec);
+
+    let mut exp_sec: Vec<u8> = Vec::new();
+    push_test_wasm_leb_u32(&mut exp_sec, 12);
+    push_test_wasm_export(&mut exp_sec, GUEST_EXPORT_MEMORY, 0x02, 0);
+    push_test_wasm_export(&mut exp_sec, GUEST_EXPORT_ABI_VERSION, 0x00, 1);
+    push_test_wasm_export(&mut exp_sec, GUEST_EXPORT_ALLOC, 0x00, 2);
+    push_test_wasm_export(&mut exp_sec, GUEST_EXPORT_DEALLOC, 0x00, 3);
+    push_test_wasm_export(&mut exp_sec, GUEST_EXPORT_INIT, 0x00, 4);
+    push_test_wasm_export(&mut exp_sec, GUEST_EXPORT_HANDLE_EVENT, 0x00, 5);
+    push_test_wasm_export(&mut exp_sec, GUEST_EXPORT_TICK, 0x00, 6);
+    push_test_wasm_export(&mut exp_sec, GUEST_EXPORT_RENDER, 0x00, 7);
+    push_test_wasm_export(&mut exp_sec, GUEST_EXPORT_SNAPSHOT_STATE, 0x00, 8);
+    push_test_wasm_export(&mut exp_sec, GUEST_EXPORT_RESTORE_STATE, 0x00, 9);
+    push_test_wasm_export(&mut exp_sec, GUEST_EXPORT_SHUTDOWN, 0x00, 10);
+    push_test_wasm_export(&mut exp_sec, "__externref_table_dealloc", 0x00, 11);
+    push_test_wasm_section(&mut module, 7, &exp_sec);
+
+    let elem_sec: [u8; 7] = [0x01, 0x00, 0x41, 0x00, 0x0b, 0x01, 11];
+    push_test_wasm_section(&mut module, 9, &elem_sec);
+
+    let mut code_sec: Vec<u8> = Vec::new();
+    push_test_wasm_leb_u32(&mut code_sec, 12);
+    push_test_wasm_body(&mut code_sec, &[0x41, GUEST_APP_ABI_VERSION as u8]);
+    push_test_wasm_body(&mut code_sec, &[0x41, 0xc0, 0x00]);
+    push_test_wasm_body(&mut code_sec, &[]);
+    push_test_wasm_body(&mut code_sec, &[0x41, 0x00]);
+    push_test_wasm_body(&mut code_sec, &[0x41, 0x00]);
+    push_test_wasm_body(&mut code_sec, &[0x42, 0x00]);
+    push_test_wasm_body(&mut code_sec, &[0x41, 0x01]);
+    push_test_wasm_body(&mut code_sec, &[0x41, 0x00]);
+    push_test_wasm_body(&mut code_sec, &[0x41, 0x00]);
+    push_test_wasm_body(&mut code_sec, &[]);
+    push_test_wasm_body(&mut code_sec, &[0x10, 0x00]);
+    push_test_wasm_body(
+        &mut code_sec,
+        &[0x43, 0x10, 0x00, 0x00, 0x00, 0x1a, 0x41, 0x07],
+    );
+    push_test_wasm_section(&mut module, 10, &code_sec);
+    module
+}
+
+#[test]
+fn guest_wasm_sanitizer_strips_dead_bindgen_exports_and_stubs_only_exact_callers() {
+    let polluted: Vec<u8> = build_polluted_bindgen_guest_wasm();
+    assert!(validate_guest_wasm_bytes(&polluted, "0.74.0").is_err());
+
+    let (stripped, changed_exp): (Vec<u8>, bool) = strip_non_abi_guest_wasm_exports(&polluted);
+    assert!(changed_exp);
+    let (_, changed_again): (Vec<u8>, bool) = strip_non_abi_guest_wasm_exports(&stripped);
+    assert!(!changed_again);
+
+    let (stubbed, changed_stub): (Vec<u8>, bool) = stub_dead_wasm_bindgen_callers(&stripped);
+    assert!(changed_stub);
+    let (_, stub_again): (Vec<u8>, bool) = stub_dead_wasm_bindgen_callers(&stubbed);
+    assert!(!stub_again);
+    assert!(
+        stubbed
+            .windows(8)
+            .any(|w: &[u8]| w == [0x43, 0x10, 0x00, 0x00, 0x00, 0x1a, 0x41, 0x07]),
+        "live function with 0x10 0x00 inside f32.const immediate must not be stubbed"
+    );
+
+    let (bad_out, bad_changed): (Vec<u8>, bool) = strip_non_abi_guest_wasm_exports(&[0x00, 0x01]);
+    assert!(!bad_changed && bad_out == vec![0x00, 0x01]);
+    let (_, bad_stub): (Vec<u8>, bool) = stub_dead_wasm_bindgen_callers(&[0x00, 0x01]);
+    assert!(!bad_stub);
+
+    let has_wasm_opt: bool = Command::new(BIN_WASM_OPT)
+        .arg("--version")
+        .output()
+        .map(|o: Output| o.status.success())
+        .unwrap_or(false);
+    if has_wasm_opt {
+        let temp_dir: PathBuf = make_temp_test_dir("guest-bindgen-sanitize");
+        let polluted_path: PathBuf = temp_dir.join("polluted.wasm");
+        let out_path: PathBuf = temp_dir.join("clean-guest.wasm");
+        fs::write(&polluted_path, &polluted).unwrap();
+        let mut cfg: GuestWasmBuildConfig = GuestWasmBuildConfig::default();
+        let _: &mut GuestWasmBuildConfig = cfg
+            .set_manifest_dir(temp_dir.clone())
+            .set_input_wasm(Some(polluted_path))
+            .set_out_path(Some(out_path.clone()))
+            .set_version("0.74.0".to_string())
+            .set_skip_wasm_opt(false);
+        let report: GuestWasmBuildReport =
+            build_guest_wasm_app(&cfg).expect("sanitizer + wasm-opt must yield valid ABI v2 wasm");
+        assert_eq!(report.get_abi_version(), GUEST_APP_ABI_VERSION);
+        assert!(out_path.is_file());
+        let _: io::Result<()> = fs::remove_dir_all(&temp_dir);
+    }
+
+    let mut targets: HashSet<u32> = HashSet::new();
+    let _: bool = targets.insert(3);
+    let complex_no_hit: Vec<u8> = vec![
+        0x01, 0x02, 0x7f, 0x02, 0x40, 0x03, 0x00, 0x0c, 0x00, 0x0e, 0x01, 0x00, 0x00, 0x11, 0x00,
+        0x00, 0x1c, 0x01, 0x7f, 0x20, 0x00, 0x28, 0x02, 0x00, 0x3f, 0x00, 0x41, 0x80, 0x01, 0x42,
+        0x00, 0x43, 0x10, 0x03, 0x00, 0x00, 0x44, 0x10, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0xd0, 0x70, 0xfc, 0x08, 0x00, 0x00, 0xfc, 0x09, 0x00, 0xfc, 0x00, 0xfd, 0x00, 0x02, 0x00,
+        0xfd, 0x54, 0x02, 0x00, 0x00, 0xfd, 0x0c, 0x10, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xfd, 0x15, 0x00, 0xfd, 0x0f, 0xfe, 0x03,
+        0x00, 0xfe, 0x10, 0x02, 0x00, 0x10, 0x01, 0x0b,
+    ];
+    assert!(!wasm_body_calls_any_func(&complex_no_hit, &targets));
+    assert!(wasm_body_calls_any_func(
+        &[0x00, 0x10, 0x03, 0x0b],
+        &targets
+    ));
+    assert!(wasm_body_calls_any_func(
+        &[0x00, 0xd2, 0x03, 0x0b],
+        &targets
+    ));
+    assert!(!wasm_body_calls_any_func(&[], &targets));
+    assert!(!wasm_body_calls_any_func(&[0x00, 0x02], &targets));
+    assert!(!wasm_body_calls_any_func(&[0x00, 0x10], &targets));
+    assert!(!wasm_body_calls_any_func(&[0x00, 0x0e], &targets));
+    assert!(!wasm_body_calls_any_func(&[0x00, 0x11, 0x00], &targets));
+    assert!(!wasm_body_calls_any_func(&[0x00, 0x1c], &targets));
+    assert!(!wasm_body_calls_any_func(&[0x00, 0x41, 0x80], &targets));
+    assert!(!wasm_body_calls_any_func(&[0x00, 0xfc], &targets));
+    assert!(!wasm_body_calls_any_func(&[0x00, 0xfd], &targets));
+    assert!(!wasm_body_calls_any_func(&[0x00, 0xfe], &targets));
+
+    let extra_trunc_bodies: [&[u8]; 14] = [
+        &[0x01, 0x01],
+        &[0x00, 0x02, 0x80],
+        &[0x00, 0x0c],
+        &[0x00, 0x20],
+        &[0x00, 0x0e, 0x01, 0x00],
+        &[0x00, 0x28, 0x00],
+        &[0x00, 0xfc, 0x08, 0x00],
+        &[0x00, 0xfc, 0x09],
+        &[0x00, 0xfd, 0x00, 0x00],
+        &[0x00, 0xfe, 0x10, 0x00],
+        &[0x80, 0x80, 0x80, 0x80, 0x80, 0x00],
+        &[
+            0x00, 0x41, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x00,
+        ],
+        &[
+            0x00, 0x02, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x00,
+        ],
+        &[0x00, 0x28],
+    ];
+    for sample in extra_trunc_bodies.into_iter() {
+        assert!(!wasm_body_calls_any_func(sample, &targets));
+    }
+
+    let hdr: [u8; 8] = [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
+    let bad_export_payloads: [&[u8]; 6] = [
+        &[0x07],
+        &[0x07, 0x05, 0x00],
+        &[0x07, 0x00],
+        &[0x07, 0x01, 0x01],
+        &[0x07, 0x03, 0x01, 0x05, b'a'],
+        &[0x07, 0x04, 0x01, 0x01, b'a', 0x00],
+    ];
+    for tail in bad_export_payloads.into_iter() {
+        let mut buf: Vec<u8> = hdr.to_vec();
+        buf.extend_from_slice(tail);
+        let (_, ch_e): (Vec<u8>, bool) = strip_non_abi_guest_wasm_exports(&buf);
+        assert!(!ch_e);
+        let (_, ch_s): (Vec<u8>, bool) = stub_dead_wasm_bindgen_callers(&buf);
+        assert!(!ch_s);
+    }
+
+    let mut multi_imp_mod: Vec<u8> = hdr.to_vec();
+    let mut imp_all: Vec<u8> = Vec::new();
+    push_test_wasm_leb_u32(&mut imp_all, 6);
+    push_test_wasm_import_func(&mut imp_all, "euv_host", "ping", 0);
+    push_test_wasm_import_func(&mut imp_all, "__wbindgen_placeholder__", "drop", 0);
+    imp_all.extend_from_slice(&[1, b'm', 1, b't', 0x01, 0x70, 0x01, 0x01, 0x04]);
+    imp_all.extend_from_slice(&[1, b'm', 1, b'u', 0x01, 0x70, 0x00, 0x01]);
+    imp_all.extend_from_slice(&[1, b'm', 1, b'p', 0x02, 0x01, 0x01, 0x02]);
+    imp_all.extend_from_slice(&[1, b'm', 1, b'g', 0x03, 0x7f, 0x00]);
+    push_test_wasm_section(&mut multi_imp_mod, 2, &imp_all);
+    let mut code_ok: Vec<u8> = Vec::new();
+    push_test_wasm_leb_u32(&mut code_ok, 1);
+    push_test_wasm_body(&mut code_ok, &[0x10, 0x01]);
+    push_test_wasm_section(&mut multi_imp_mod, 10, &code_ok);
+    let (_, multi_stubbed): (Vec<u8>, bool) = stub_dead_wasm_bindgen_callers(&multi_imp_mod);
+    assert!(multi_stubbed);
+
+    let bad_import_and_code_tails: [Vec<u8>; 15] = [
+        vec![0x02, 0x00],
+        vec![0x02, 0x01, 0x01],
+        vec![0x02, 0x03, 0x01, 0x05, b'a'],
+        vec![0x02, 0x03, 0x01, 0x01, b'a'],
+        vec![0x02, 0x05, 0x01, 0x01, b'a', 0x01, b'b'],
+        vec![0x02, 0x06, 0x01, 0x01, b'a', 0x01, b'b', 0x00],
+        vec![0x02, 0x07, 0x01, 0x01, b'a', 0x01, b'b', 0x01, 0x70],
+        vec![0x02, 0x08, 0x01, 0x01, b'a', 0x01, b'b', 0x01, 0x70, 0x00],
+        vec![
+            0x02, 0x09, 0x01, 0x01, b'a', 0x01, b'b', 0x01, 0x70, 0x01, 0x01,
+        ],
+        vec![0x02, 0x06, 0x01, 0x01, b'a', 0x01, b'b', 0x02],
+        vec![0x02, 0x07, 0x01, 0x01, b'a', 0x01, b'b', 0x02, 0x00],
+        vec![0x02, 0x08, 0x01, 0x01, b'a', 0x01, b'b', 0x02, 0x01, 0x01],
+        vec![0x02, 0x06, 0x01, 0x01, b'a', 0x01, b'b', 0x09],
+        {
+            let mut m: Vec<u8> = Vec::new();
+            let mut im: Vec<u8> = Vec::new();
+            push_test_wasm_leb_u32(&mut im, 1);
+            push_test_wasm_import_func(&mut im, "__wbindgen_placeholder__", "x", 0);
+            push_test_wasm_section(&mut m, 2, &im);
+            m.extend_from_slice(&[0x0a, 0x00]);
+            m
+        },
+        {
+            let mut m: Vec<u8> = Vec::new();
+            let mut im: Vec<u8> = Vec::new();
+            push_test_wasm_leb_u32(&mut im, 1);
+            push_test_wasm_import_func(&mut im, "__wbindgen_placeholder__", "x", 0);
+            push_test_wasm_section(&mut m, 2, &im);
+            m.extend_from_slice(&[0x0a, 0x01, 0x01]);
+            m
+        },
+    ];
+    for tail in bad_import_and_code_tails.iter() {
+        let mut buf: Vec<u8> = hdr.to_vec();
+        buf.extend_from_slice(tail);
+        let (_, ch): (Vec<u8>, bool) = stub_dead_wasm_bindgen_callers(&buf);
+        assert!(!ch);
+    }
+    let mut bad_code_oob: Vec<u8> = hdr.to_vec();
+    let mut im_oob: Vec<u8> = Vec::new();
+    push_test_wasm_leb_u32(&mut im_oob, 1);
+    push_test_wasm_import_func(&mut im_oob, "__wbindgen_placeholder__", "x", 0);
+    push_test_wasm_section(&mut bad_code_oob, 2, &im_oob);
+    bad_code_oob.extend_from_slice(&[0x0a, 0x03, 0x01, 0x05, 0x00]);
+    assert!(!stub_dead_wasm_bindgen_callers(&bad_code_oob).1);
+
+    if has_wasm_opt {
+        let temp_dir: PathBuf = make_temp_test_dir("guest-bindgen-skip-opt");
+        let polluted_skip: PathBuf = temp_dir.join("polluted-skip.wasm");
+        let out_skip: PathBuf = temp_dir.join("clean-skip.wasm");
+        let mut call_ind_mod: Vec<u8> = vec![0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
+        let mut type_sec: Vec<u8> = Vec::new();
+        push_test_wasm_leb_u32(&mut type_sec, 6);
+        push_test_wasm_func_type(&mut type_sec, &[], &[0x7f]);
+        push_test_wasm_func_type(&mut type_sec, &[0x7f, 0x7f], &[0x7f]);
+        push_test_wasm_func_type(&mut type_sec, &[0x7f, 0x7f, 0x7f], &[]);
+        push_test_wasm_func_type(&mut type_sec, &[0x7e, 0x7e], &[0x7e]);
+        push_test_wasm_func_type(&mut type_sec, &[0x7d, 0x7d, 0x7d, 0x7f, 0x7f], &[0x7f]);
+        push_test_wasm_func_type(&mut type_sec, &[], &[]);
+        push_test_wasm_section(&mut call_ind_mod, 1, &type_sec);
+        let mut imp_sec: Vec<u8> = Vec::new();
+        push_test_wasm_leb_u32(&mut imp_sec, 1);
+        push_test_wasm_import_func(
+            &mut imp_sec,
+            "__wbindgen_externref_xform__",
+            "__wbindgen_externref_statics_end",
+            0,
+        );
+        push_test_wasm_section(&mut call_ind_mod, 2, &imp_sec);
+        let func_types: [u8; 11] = [0, 1, 2, 1, 1, 3, 4, 1, 1, 5, 0];
+        let mut func_sec: Vec<u8> = Vec::new();
+        push_test_wasm_leb_u32(&mut func_sec, func_types.len() as u32);
+        func_sec.extend_from_slice(&func_types);
+        push_test_wasm_section(&mut call_ind_mod, 3, &func_sec);
+        push_test_wasm_section(&mut call_ind_mod, 4, &[0x01, 0x70, 0x00, 0x02]);
+        push_test_wasm_section(&mut call_ind_mod, 5, &[0x01, 0x00, 0x01]);
+        let mut exp_sec: Vec<u8> = Vec::new();
+        push_test_wasm_leb_u32(&mut exp_sec, 12);
+        push_test_wasm_export(&mut exp_sec, GUEST_EXPORT_MEMORY, 0x02, 0);
+        push_test_wasm_export(&mut exp_sec, GUEST_EXPORT_ABI_VERSION, 0x00, 1);
+        push_test_wasm_export(&mut exp_sec, GUEST_EXPORT_ALLOC, 0x00, 2);
+        push_test_wasm_export(&mut exp_sec, GUEST_EXPORT_DEALLOC, 0x00, 3);
+        push_test_wasm_export(&mut exp_sec, GUEST_EXPORT_INIT, 0x00, 4);
+        push_test_wasm_export(&mut exp_sec, GUEST_EXPORT_HANDLE_EVENT, 0x00, 5);
+        push_test_wasm_export(&mut exp_sec, GUEST_EXPORT_TICK, 0x00, 6);
+        push_test_wasm_export(&mut exp_sec, GUEST_EXPORT_RENDER, 0x00, 7);
+        push_test_wasm_export(&mut exp_sec, GUEST_EXPORT_SNAPSHOT_STATE, 0x00, 8);
+        push_test_wasm_export(&mut exp_sec, GUEST_EXPORT_RESTORE_STATE, 0x00, 9);
+        push_test_wasm_export(&mut exp_sec, GUEST_EXPORT_SHUTDOWN, 0x00, 10);
+        push_test_wasm_export(&mut exp_sec, "__externref_table_dealloc", 0x00, 11);
+        push_test_wasm_section(&mut call_ind_mod, 7, &exp_sec);
+        push_test_wasm_section(
+            &mut call_ind_mod,
+            9,
+            &[0x01, 0x00, 0x41, 0x00, 0x0b, 0x01, 11],
+        );
+        let mut code_sec: Vec<u8> = Vec::new();
+        push_test_wasm_leb_u32(&mut code_sec, 11);
+        push_test_wasm_body(&mut code_sec, &[0x41, GUEST_APP_ABI_VERSION as u8]);
+        push_test_wasm_body(
+            &mut code_sec,
+            &[
+                0x20, 0x00, 0x45, 0x04, 0x40, 0x41, 0x00, 0x11, 0x00, 0x00, 0x1a, 0x0b, 0x41, 0xc0,
+                0x00,
+            ],
+        );
+        push_test_wasm_body(&mut code_sec, &[]);
+        push_test_wasm_body(&mut code_sec, &[0x41, 0x00]);
+        push_test_wasm_body(&mut code_sec, &[0x41, 0x00]);
+        push_test_wasm_body(&mut code_sec, &[0x42, 0x00]);
+        push_test_wasm_body(&mut code_sec, &[0x41, 0x01]);
+        push_test_wasm_body(&mut code_sec, &[0x41, 0x00]);
+        push_test_wasm_body(&mut code_sec, &[0x41, 0x00]);
+        push_test_wasm_body(&mut code_sec, &[]);
+        push_test_wasm_body(&mut code_sec, &[0x10, 0x00]);
+        push_test_wasm_section(&mut call_ind_mod, 10, &code_sec);
+
+        fs::write(&polluted_skip, &call_ind_mod).unwrap();
+        let mut skip_cfg: GuestWasmBuildConfig = GuestWasmBuildConfig::default();
+        let _: &mut GuestWasmBuildConfig = skip_cfg
+            .set_manifest_dir(temp_dir.clone())
+            .set_input_wasm(Some(polluted_skip.clone()))
+            .set_out_path(Some(out_skip.clone()))
+            .set_version("0.74.0".to_string())
+            .set_skip_wasm_opt(true);
+        let skip_rep: GuestWasmBuildReport =
+            build_guest_wasm_app(&skip_cfg).expect("skip-opt DCE + pass 2 stubbing must succeed");
+        assert_eq!(skip_rep.get_abi_version(), GUEST_APP_ABI_VERSION);
+        assert!(!skip_rep.get_wasm_opt_applied());
+
+        let out_opt2: PathBuf = temp_dir.join("clean-opt2.wasm");
+        let mut opt2_cfg: GuestWasmBuildConfig = GuestWasmBuildConfig::default();
+        let _: &mut GuestWasmBuildConfig = opt2_cfg
+            .set_manifest_dir(temp_dir.clone())
+            .set_input_wasm(Some(polluted_skip))
+            .set_out_path(Some(out_opt2))
+            .set_version("0.74.0".to_string())
+            .set_skip_wasm_opt(false);
+        let opt2_rep: GuestWasmBuildReport =
+            build_guest_wasm_app(&opt2_cfg).expect("pass 2 stubbing with -Oz must succeed");
+        assert!(opt2_rep.get_wasm_opt_applied());
+
+        let broken_wasm: PathBuf = temp_dir.join("broken.wasm");
+        fs::write(&broken_wasm, b"not-wasm").unwrap();
+        let mut broken_cfg: GuestWasmBuildConfig = GuestWasmBuildConfig::default();
+        let _: &mut GuestWasmBuildConfig = broken_cfg
+            .set_manifest_dir(temp_dir.clone())
+            .set_input_wasm(Some(broken_wasm))
+            .set_out_path(Some(temp_dir.join("broken-out.wasm")))
+            .set_version("0.74.0".to_string())
+            .set_skip_wasm_opt(false);
+        assert!(build_guest_wasm_app(&broken_cfg).is_err());
+        let _: io::Result<()> = fs::remove_dir_all(&temp_dir);
+    }
+}

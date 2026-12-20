@@ -696,6 +696,8 @@ jobs:
           CARGO_PROFILE_RELEASE_PANIC: abort
         with:
           lane: clients-web-wasm32-unknown-unknown-release
+      - name: install binaryen (wasm-opt)
+        run: sudo apt-get update && sudo apt-get install -y binaryen && wasm-opt --version
       - name: build and archive release web wasm package
         run: |
           set -euo pipefail
