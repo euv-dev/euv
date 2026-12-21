@@ -90,7 +90,7 @@ impl Default for GuestRuntimeConfig {
     ///
     /// # Returns
     ///
-    /// - `Self` - Default configuration (`32 MiB` max binary, `128 MiB` linear memory cap, fuel budgets enabled).
+    /// - `Self` - Default configuration (`64 MiB` max binary, `256 MiB` linear memory cap, full-app fuel budgets enabled).
     fn default() -> Self {
         Self {
             max_wasm_bytes: GUEST_DEFAULT_MAX_WASM_BYTES,

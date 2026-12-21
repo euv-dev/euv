@@ -16,19 +16,26 @@ pub(crate) fn automation_protocol_label() -> &'static str {
     }
 }
 
-/// Returns the active AI Schema v1 compatibility identifier (`euv.ai.schema.v1` under `devtools`, `stripped-in-release` in default production builds).
+/// Returns the active AI Schema v1 compatibility identifier (`euv.ai.schema.v1` under `devtools`, `stripped-in-release` in default production or `guest-wasm` builds).
 ///
 /// # Returns
 ///
 /// - `&'static str` - Protocol v1 compatibility string.
 pub(crate) fn automation_compat_protocol_label() -> &'static str {
-    #[cfg(any(debug_assertions, feature = "devtools"))]
-    {
-        AI_SCHEMA_PROTOCOL_VERSION
-    }
-    #[cfg(not(any(debug_assertions, feature = "devtools")))]
+    #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
     {
         AUTOMATION_SCHEMA_STRIPPED
+    }
+    #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+    {
+        #[cfg(any(debug_assertions, feature = "devtools"))]
+        {
+            AI_SCHEMA_PROTOCOL_VERSION
+        }
+        #[cfg(not(any(debug_assertions, feature = "devtools")))]
+        {
+            AUTOMATION_SCHEMA_STRIPPED
+        }
     }
 }
 
@@ -38,7 +45,11 @@ pub(crate) fn automation_compat_protocol_label() -> &'static str {
 ///
 /// - `&'static str` - Bridge status label.
 pub(crate) fn automation_bridge_label() -> &'static str {
-    if DevAutomationBridge::is_enabled() {
+    #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+    let enabled: bool = DevAutomationBridge::is_enabled();
+    #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+    let enabled: bool = false;
+    if enabled {
         AUTOMATION_BRIDGE_ACTIVE
     } else {
         AUTOMATION_BRIDGE_OFF
@@ -527,7 +538,10 @@ pub(crate) fn mount_automation_anomaly_card(tokens: ThemeTokens) -> NodeId {
 /// - `NodeId` - Mounted DevBridge status card node.
 pub(crate) fn mount_automation_bridge_card(tokens: ThemeTokens) -> NodeId {
     let palette: ThemePalette = tokens.get_palette();
+    #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
     let bridge_enabled: bool = DevAutomationBridge::is_enabled();
+    #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+    let bridge_enabled: bool = false;
     let badge_tone: EuvTone = if bridge_enabled {
         EuvTone::Success
     } else {

@@ -1019,11 +1019,13 @@ fn windows_dxgi_direct_and_cpu_mirror_telemetry_contract() {
 }
 
 #[test]
-fn headless_platform_present_mode_defaults_to_immediate_and_switches_cleanly() {
+fn headless_platform_present_mode_defaults_to_vsync_and_switches_cleanly() {
     let mut headless: HeadlessPlatform = HeadlessPlatform::default();
-    assert_eq!(headless.present_mode(), PresentMode::Immediate);
+    assert_eq!(headless.present_mode(), PresentMode::VSync);
     headless.set_present_mode(PresentMode::Mailbox);
     assert_eq!(headless.present_mode(), PresentMode::Mailbox);
+    headless.set_present_mode(PresentMode::Immediate);
+    assert_eq!(headless.present_mode(), PresentMode::Immediate);
     headless.set_present_mode(PresentMode::VSync);
     assert_eq!(headless.present_mode(), PresentMode::VSync);
 }
@@ -1076,9 +1078,9 @@ fn wayland_triple_buffered_shm_swapchain_sustains_uncapped_burst() {
 
 #[cfg(target_os = "macos")]
 #[test]
-fn macos_uncapped_present_mode_defaults_to_non_blocking_display_sync_off() {
+fn macos_present_mode_defaults_to_vsync_and_supports_immediate_opt_in() {
     let mut plat: MacOsPlatform = MacOsPlatform::default();
-    assert_eq!(plat.present_mode(), PresentMode::Immediate);
+    assert_eq!(plat.present_mode(), PresentMode::VSync);
     assert!(!metal_preferred_display_sync_enabled_for_mode(
         PresentMode::Immediate
     ));
@@ -1088,6 +1090,8 @@ fn macos_uncapped_present_mode_defaults_to_non_blocking_display_sync_off() {
     assert!(metal_preferred_display_sync_enabled_for_mode(
         PresentMode::VSync
     ));
+    plat.set_present_mode(PresentMode::Immediate);
+    assert_eq!(plat.present_mode(), PresentMode::Immediate);
     plat.set_present_mode(PresentMode::VSync);
     assert_eq!(plat.present_mode(), PresentMode::VSync);
 }

@@ -265,7 +265,7 @@ pub struct MacOsPlatform {
     #[get(pub(crate), type(copy))]
     #[set(pub(crate))]
     pub(crate) cached_refresh_hz: f32,
-    /// Active swapchain presentation synchronization policy (`PresentMode::Immediate` uncapped default).
+    /// Active swapchain presentation synchronization policy (`PresentMode::VSync` device-max-refresh default).
     #[get(pub(crate), type(copy))]
     #[set(pub(crate))]
     pub(crate) active_present_mode: PresentMode,

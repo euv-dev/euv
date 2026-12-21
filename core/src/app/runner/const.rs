@@ -130,3 +130,69 @@ pub(crate) const APP_GUEST_BRIDGE_PRNG_SEED: u64 = 0x517c_c1b7_2722_0a95u64;
 
 /// Default rollback diagnostic when a guest frame traps with no LKG snapshot available.
 pub(crate) const GUEST_FALLBACK_REASON_TRAP: &str = "guest runtime trap triggered native fallback";
+
+/// Binary opcode for guest host persistent storage `GET` operations.
+pub(crate) const APP_GUEST_STORAGE_OP_GET: u8 = 1;
+
+/// Binary opcode for guest host persistent storage `SET` operations.
+pub(crate) const APP_GUEST_STORAGE_OP_SET: u8 = 2;
+
+/// Binary opcode for guest host persistent storage `REMOVE` operations.
+pub(crate) const APP_GUEST_STORAGE_OP_REMOVE: u8 = 3;
+
+/// Binary opcode for guest host persistent storage `CLEAR` operations.
+pub(crate) const APP_GUEST_STORAGE_OP_CLEAR: u8 = 4;
+
+/// Text-protocol prefix for guest host persistent storage `GET` operations.
+pub(crate) const APP_GUEST_STORAGE_CMD_GET: &str = "GET";
+
+/// Text-protocol prefix for guest host persistent storage `SET` operations.
+pub(crate) const APP_GUEST_STORAGE_CMD_SET: &str = "SET";
+
+/// Text-protocol prefix for guest host persistent storage `DEL` operations.
+pub(crate) const APP_GUEST_STORAGE_CMD_DEL: &str = "DEL";
+
+/// Text-protocol prefix for guest host persistent storage `CLEAR` operations.
+pub(crate) const APP_GUEST_STORAGE_CMD_CLEAR: &str = "CLEAR";
+
+/// Permitted plaintext HTTP URL prefix for guest host HTTP forwarding.
+pub(crate) const APP_GUEST_HTTP_PREFIX_HTTP: &str = "http://";
+
+/// Permitted TLS HTTPS URL prefix for guest host HTTP forwarding.
+pub(crate) const APP_GUEST_HTTP_PREFIX_HTTPS: &str = "https://";
+
+/// JSON field name scanned when decoding JSON-encoded guest HTTP request descriptors.
+pub(crate) const APP_GUEST_HTTP_JSON_URL_KEY: &str = "\"url\"";
+
+/// Diagnostic returned when a guest HTTP request descriptor contains an invalid or unsupported URL.
+pub(crate) const APP_GUEST_HTTP_ERR_INVALID_URL: &str = "invalid guest HTTP request URL";
+
+/// Diagnostic returned when a guest HTTP request was cancelled before completion.
+pub(crate) const APP_GUEST_HTTP_ERR_CANCELLED: &str = "guest HTTP request cancelled";
+
+/// Diagnostic returned when no native or custom HTTP transport handler is available for a guest HTTP request.
+#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+pub(crate) const APP_GUEST_HTTP_ERR_NO_HANDLER: &str = "no host HTTP transport available";
+
+/// Desktop `curl` binary invoked by `AppGuestHostBridge::http_start` when no custom `ReleaseHttpHandler` is installed.
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+pub(crate) const APP_GUEST_HTTP_CURL_BIN: &str = "curl";
+
+/// Silent fail-on-HTTP-error redirect-following flags passed to desktop `curl` for guest HTTP forwarding.
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+pub(crate) const APP_GUEST_HTTP_CURL_FLAG_SILENT_FAIL: &str = "-fsSL";
+
+/// Timeout flag name passed to desktop `curl` for guest HTTP forwarding.
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+pub(crate) const APP_GUEST_HTTP_CURL_FLAG_MAX_TIME: &str = "--max-time";
+
+/// Maximum request timeout in seconds passed to desktop `curl` for guest HTTP forwarding.
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+pub(crate) const APP_GUEST_HTTP_CURL_MAX_TIME_SECS: &str = "15";
+
+/// Diagnostic returned when desktop `curl` exits with a non-zero status during guest HTTP forwarding.
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+pub(crate) const APP_GUEST_HTTP_ERR_CURL_STATUS: &str = "host HTTP fetch returned non-zero status";
+
+/// Minimum step magnitude in logical pixels required before a non-moving scroll dispatch is treated as an actual boundary clamp (preventing sub-pixel / zero-dt inertia kills).
+pub(crate) const SCROLL_INERTIA_MIN_CLAMP_STEP_DP: f32 = 0.05;

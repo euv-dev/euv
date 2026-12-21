@@ -409,77 +409,55 @@ impl ShowcaseHotSwapStateV1 {
     }
 }
 
-/// Internal UI layout and typography helpers for `ExampleGuestApp`.
+/// Live reactive state synchronization helpers for `ExampleGuestApp`.
 impl ExampleGuestApp {
-    /// Builds a `TextStyle` with the given font size, weight, and foreground color.
+    /// Synchronizes `self.state` from the live mounted `ShowcaseState` while preserving the guest locale tag.
     ///
     /// # Arguments
     ///
-    /// - `f32` - Font size in logical pixels.
-    /// - `FontWeight` - Font weight.
-    /// - `Color` - Text foreground color.
-    ///
-    /// # Returns
-    ///
-    /// - `TextStyle` - Configured text style.
-    #[must_use]
-    fn make_text_style(size: f32, weight: FontWeight, color: Color) -> TextStyle {
-        let mut style: TextStyle = TextStyle::default();
-        let _: &mut TextStyle = style
-            .set_font_size(size)
-            .set_weight(weight)
-            .set_color(color);
-        style
+    /// - `&Self` - Mutable guest application reference.
+    fn sync_state_from_showcase(&mut self) {
+        let locale: String = self.get_state().get_locale().clone();
+        let captured_opt: Option<ShowcaseHotSwapStateV1> = {
+            let Self { showcase_state, .. } = self;
+            showcase_state.as_ref().map(|st: &ShowcaseState| {
+                let mut snap: ShowcaseHotSwapStateV1 = st.capture_hot_swap_state();
+                let _: &mut ShowcaseHotSwapStateV1 = snap.set_locale(locale);
+                snap
+            })
+        };
+        if let Some(captured) = captured_opt {
+            let _: &mut Self = self.set_state(captured);
+        }
     }
 
-    /// Returns the display label for the currently active route path.
+    /// Synchronizes `release_update_snapshot` on the mounted `ShowcaseState` with the active guest `app_version`.
     ///
     /// # Arguments
     ///
-    /// - `&str` - Active route path.
-    ///
-    /// # Returns
-    ///
-    /// - `&str` - Human-readable page title.
-    #[must_use]
-    fn route_display_label(route: &str) -> &str {
-        for &(path, label) in GUEST_NAV_ROUTES.iter() {
-            if path == route {
-                return label;
-            }
+    /// - `&Self` - Guest application reference.
+    fn sync_effective_version_to_showcase(&self) {
+        let ver: &str = self.get_app_version().trim().trim_start_matches('v');
+        let resolved: &str = if ver.is_empty() {
+            SHOWCASE_RELEASE_VERSION.trim_start_matches('v')
+        } else {
+            ver
+        };
+        let Self { showcase_state, .. } = self;
+        if let Some(st) = showcase_state.as_ref() {
+            let mut rel: ReleaseUpdateSnapshot = st.get_release_update_snapshot().get_untracked();
+            let _: &mut ReleaseUpdateSnapshot = rel
+                .set_current_version(resolved.to_string())
+                .set_latest_version(resolved.to_string())
+                .set_full_app_wasm_active(true);
+            let _: bool = st.get_release_update_snapshot().set(rel);
         }
-        route
-    }
-
-    /// Hit-tests sidebar navigation items at `pt` on desktop viewports.
-    ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Guest app reference.
-    /// - `Point` - Logical pointer position.
-    ///
-    /// # Returns
-    ///
-    /// - `Option<&'static str>` - Matched route path when pointer falls inside a nav item.
-    #[must_use]
-    fn hit_test_nav_route(&self, pt: Point) -> Option<&'static str> {
-        if self.get_viewport_width() < GUEST_UI_DESKTOP_BREAKPOINT {
-            return None;
-        }
-        if pt.get_x() > GUEST_UI_SIDEBAR_WIDTH || pt.get_y() < GUEST_UI_TOPBAR_HEIGHT + 12.0 {
-            return None;
-        }
-        let rel_y: f32 = pt.get_y() - (GUEST_UI_TOPBAR_HEIGHT + 12.0);
-        let idx: usize = (rel_y / 38.0) as usize;
-        GUEST_NAV_ROUTES
-            .get(idx)
-            .map(|&(path, _): &(&'static str, &'static str)| path)
     }
 }
 
 /// `GuestApp` ABI v2 lifecycle, event dispatch, display-list rendering, and state handoff implementation for `ExampleGuestApp`.
 impl GuestApp for ExampleGuestApp {
-    /// Initializes `ExampleGuestApp` from the host environment descriptor.
+    /// Initializes `ExampleGuestApp` by mounting the full real `euv-example` `App` and all 27 interactive routes from `GuestHostInit`.
     ///
     /// # Arguments
     ///
@@ -487,19 +465,27 @@ impl GuestApp for ExampleGuestApp {
     ///
     /// # Returns
     ///
-    /// - `Self` - Ready-to-render guest showcase application instance.
+    /// - `Self` - Ready-to-render real showcase guest application instance.
     fn init(init: GuestHostInit) -> Self {
         let mut state: ShowcaseHotSwapStateV1 = ShowcaseHotSwapStateV1::default();
         if !init.get_locale().is_empty() {
             let _: &mut ShowcaseHotSwapStateV1 = state.set_locale(init.get_locale().clone());
         }
-        let version: String = if init.get_app_version().is_empty() {
-            env!("CARGO_PKG_VERSION").to_string()
+        let version: String = if init.get_app_version().trim().is_empty() {
+            SHOWCASE_RELEASE_VERSION.to_string()
         } else {
-            init.get_app_version().clone()
+            init.get_app_version().trim().to_string()
         };
-        let width: f32 = init.get_viewport_width().max(320.0);
-        let height: f32 = init.get_viewport_height().max(240.0);
+        let width: f32 = if init.get_viewport_width().is_finite() {
+            init.get_viewport_width().max(320.0)
+        } else {
+            SHOWCASE_WINDOW_WIDTH as f32
+        };
+        let height: f32 = if init.get_viewport_height().is_finite() {
+            init.get_viewport_height().max(240.0)
+        } else {
+            SHOWCASE_WINDOW_HEIGHT as f32
+        };
         let scale: f32 = if init.get_scale_factor().is_finite() && init.get_scale_factor() > 0.0 {
             init.get_scale_factor()
         } else {
@@ -507,7 +493,20 @@ impl GuestApp for ExampleGuestApp {
         };
         let dark: bool = init.get_dark_mode();
         let now_ms: f64 = init.get_unix_time_ms() as f64;
-        Self {
+        let mut norm_init: GuestHostInit = init.clone();
+        let _: &mut GuestHostInit = norm_init
+            .set_viewport_width(width)
+            .set_viewport_height(height)
+            .set_scale_factor(scale)
+            .set_app_version(version.clone());
+        let (mounted_app, mounted_state): (Option<Box<App>>, Option<ShowcaseState>) =
+            match create_showcase_guest_app(&norm_init) {
+                Ok((real_app, real_state)) => (Some(Box::new(real_app)), Some(real_state)),
+                Err(_) => (None, None),
+            };
+        let mut guest: Self = Self {
+            app: mounted_app,
+            showcase_state: mounted_state,
             state,
             host_init: init,
             app_version: version,
@@ -520,10 +519,13 @@ impl GuestApp for ExampleGuestApp {
             now_ms,
             event_count: 0,
             frame_count: 0,
-        }
+        };
+        guest.sync_effective_version_to_showcase();
+        guest.sync_state_from_showcase();
+        guest
     }
 
-    /// Processes a host window, system, or custom event and marks the frame dirty when observable state changes.
+    /// Processes a host window, system, or custom event directly through the mounted real `euv::App` and `ShowcaseState`.
     ///
     /// # Arguments
     ///
@@ -532,52 +534,39 @@ impl GuestApp for ExampleGuestApp {
     fn handle_event(&mut self, event: GuestHostEvent) {
         let next_events: u64 = self.get_event_count().saturating_add(1);
         let _: &mut Self = self.set_event_count(next_events);
-        match event {
+        let mut force_dirty: bool = false;
+        match &event {
             GuestHostEvent::Window(win_ev) => match win_ev {
                 WindowEvent::Resized(_, width, height, scale) => {
-                    let next_w: f32 = (width as f32).max(1.0);
-                    let next_h: f32 = (height as f32).max(1.0);
-                    let next_scale: f32 = if scale.is_finite() && scale > 0.0 {
-                        scale
+                    let next_w: f32 = (*width as f32).max(1.0);
+                    let next_h: f32 = (*height as f32).max(1.0);
+                    let next_scale: f32 = if scale.is_finite() && *scale > 0.0 {
+                        *scale
                     } else {
                         1.0
                     };
                     let _: &mut Self = self
                         .set_viewport_width(next_w)
                         .set_viewport_height(next_h)
-                        .set_scale_factor(next_scale)
-                        .set_dirty(true);
-                }
-                WindowEvent::PointerDown(_, pointer) => {
-                    let ev_ptr: PointerEvent = pointer;
-                    if let Some(target_route) = self.hit_test_nav_route(ev_ptr.get_position()) {
-                        let _: &mut ShowcaseHotSwapStateV1 =
-                            self.get_mut_state().set_route(target_route.to_string());
-                        let _: &mut Self = self.set_dirty(true);
-                    }
-                }
-                WindowEvent::Scroll(_, delta) => {
-                    let cur: f32 = self.get_state().get_list_scroll_y();
-                    let next_scroll: f32 = (cur + delta.get_y()).clamp(0.0, 200_000.0);
-                    let _: &mut ShowcaseHotSwapStateV1 =
-                        self.get_mut_state().set_list_scroll_y(next_scroll);
-                    let _: &mut Self = self.set_dirty(true);
+                        .set_scale_factor(next_scale);
+                    force_dirty = true;
                 }
                 WindowEvent::RedrawRequested(_) => {
-                    let _: &mut Self = self.set_dirty(true);
+                    force_dirty = true;
                 }
                 _ => {}
             },
             GuestHostEvent::System(sys_ev) => match sys_ev {
                 SystemEvent::ThemeChanged(mode) => {
                     let is_dark: bool = matches!(mode, ThemeMode::Dark);
-                    let _: &mut Self = self.set_host_dark_mode(is_dark).set_dirty(true);
+                    let _: &mut Self = self.set_host_dark_mode(is_dark);
+                    force_dirty = true;
                 }
                 SystemEvent::LocaleChanged(locale) => {
                     if !locale.is_empty() {
                         let _: &mut ShowcaseHotSwapStateV1 =
-                            self.get_mut_state().set_locale(locale);
-                        let _: &mut Self = self.set_dirty(true);
+                            self.get_mut_state().set_locale(locale.clone());
+                        force_dirty = true;
                     }
                 }
                 SystemEvent::Resize {
@@ -587,57 +576,84 @@ impl GuestApp for ExampleGuestApp {
                 } => {
                     let next_w: f32 = width.max(1.0);
                     let next_h: f32 = height.max(1.0);
-                    let next_scale: f32 = if scale_factor.is_finite() && scale_factor > 0.0 {
-                        scale_factor
+                    let next_scale: f32 = if scale_factor.is_finite() && *scale_factor > 0.0 {
+                        *scale_factor
                     } else {
                         1.0
                     };
                     let _: &mut Self = self
                         .set_viewport_width(next_w)
                         .set_viewport_height(next_h)
-                        .set_scale_factor(next_scale)
-                        .set_dirty(true);
+                        .set_scale_factor(next_scale);
+                    force_dirty = true;
                 }
                 _ => {}
             },
             GuestHostEvent::Custom { channel, payload } => {
+                let Self {
+                    showcase_state,
+                    state,
+                    host_dark_mode,
+                    ..
+                } = self;
                 if channel == GUEST_CHANNEL_NAVIGATE {
-                    if let Ok(path) = from_utf8(&payload)
+                    if let Ok(path) = from_utf8(payload)
                         && !path.is_empty()
                     {
-                        let _: &mut ShowcaseHotSwapStateV1 =
-                            self.get_mut_state().set_route(path.to_string());
-                        let _: &mut Self = self.set_dirty(true);
+                        if let Some(st) = showcase_state.as_ref() {
+                            let _: bool = st.get_route().set_if_changed(path.to_string());
+                        }
+                        let _: &mut ShowcaseHotSwapStateV1 = state.set_route(path.to_string());
+                        force_dirty = true;
                     }
                 } else if channel == GUEST_CHANNEL_LOCALE {
-                    if let Ok(tag) = from_utf8(&payload)
+                    if let Ok(tag) = from_utf8(payload)
                         && !tag.is_empty()
                     {
-                        let _: &mut ShowcaseHotSwapStateV1 =
-                            self.get_mut_state().set_locale(tag.to_string());
-                        let _: &mut Self = self.set_dirty(true);
+                        let _: &mut ShowcaseHotSwapStateV1 = state.set_locale(tag.to_string());
+                        force_dirty = true;
                     }
                 } else if channel == GUEST_CHANNEL_TOGGLE_THEME {
-                    let next_pref: u8 = if self.get_state().get_theme_mode_pref() == 1 {
+                    let next_pref: u8 = if state.get_theme_mode_pref() == 1 {
                         0
                     } else {
                         1
                     };
-                    let _: &mut ShowcaseHotSwapStateV1 =
-                        self.get_mut_state().set_theme_mode_pref(next_pref);
-                    let _: &mut Self = self.set_dirty(true);
+                    if let Some(st) = showcase_state.as_ref() {
+                        let pref_enum: ThemeModePreference = if next_pref == 1 {
+                            ThemeModePreference::Dark
+                        } else {
+                            ThemeModePreference::Light
+                        };
+                        st.get_theme()
+                            .set_mode_preference(pref_enum, *host_dark_mode);
+                    }
+                    let _: &mut ShowcaseHotSwapStateV1 = state.set_theme_mode_pref(next_pref);
+                    force_dirty = true;
                 } else if channel == GUEST_CHANNEL_INC_COUNTER {
-                    let next_count: i32 = self.get_state().get_reactive_counter().saturating_add(1);
-                    let _: &mut ShowcaseHotSwapStateV1 =
-                        self.get_mut_state().set_reactive_counter(next_count);
-                    let _: &mut Self = self.set_dirty(true);
+                    if let Some(st) = showcase_state.as_ref() {
+                        let cur: i32 = st.get_counter().get_untracked();
+                        let _: bool = st.get_counter().set(cur.saturating_add(1));
+                    }
+                    let next_count: i32 = state.get_reactive_counter().saturating_add(1);
+                    let _: &mut ShowcaseHotSwapStateV1 = state.set_reactive_counter(next_count);
+                    force_dirty = true;
                 }
             }
             _ => {}
         }
+        let dispatched_dirty: bool = {
+            let Self { app, .. } = self;
+            app.as_mut()
+                .is_some_and(|real_app: &mut Box<App>| real_app.dispatch_guest_host_event(&event))
+        };
+        if force_dirty || dispatched_dirty {
+            let _: &mut Self = self.set_dirty(true);
+        }
+        self.sync_state_from_showcase();
     }
 
-    /// Advances simulation clocks and reports whether a fresh frame render is needed.
+    /// Advances simulation clocks and reports whether the mounted real `App` requires a fresh frame render.
     ///
     /// # Arguments
     ///
@@ -656,14 +672,20 @@ impl GuestApp for ExampleGuestApp {
         if now_ms.is_finite() {
             let _: &mut Self = self.set_now_ms(now_ms);
         }
-        if self.get_dirty() {
+        let app_needs_render: bool = {
+            let Self { app, .. } = self;
+            app.as_deref().is_some_and(|real_app: &App| {
+                real_app.has_active_animations() || real_app.has_pending_work()
+            })
+        };
+        if self.get_dirty() || app_needs_render {
             GuestTickOutcome::new(0, GUEST_TICK_FLAG_NEEDS_RENDER)
         } else {
             GuestTickOutcome::new(u32::MAX, 0)
         }
     }
 
-    /// Emits the complete themed showcase shell `DisplayList` into `out` when dirty or resized.
+    /// Renders the real mounted `euv-example` `App` into `out` via `App::render_guest_display_list` whenever dirty, resized, or animating.
     ///
     /// # Arguments
     ///
@@ -701,7 +723,13 @@ impl GuestApp for ExampleGuestApp {
         let resized: bool = (self.get_viewport_width() - safe_w).abs() > 0.5
             || (self.get_viewport_height() - safe_h).abs() > 0.5
             || (self.get_scale_factor() - safe_scale).abs() > 0.01;
-        if !self.get_dirty() && !resized {
+        let app_pending: bool = {
+            let Self { app, .. } = self;
+            app.as_deref().is_some_and(|real_app: &App| {
+                real_app.has_active_animations() || real_app.has_pending_work()
+            })
+        };
+        if !self.get_dirty() && !resized && !app_pending {
             return false;
         }
         let _: &mut Self = self
@@ -711,130 +739,24 @@ impl GuestApp for ExampleGuestApp {
             .set_dirty(false);
         let next_frames: u64 = self.get_frame_count().saturating_add(1);
         let _: &mut Self = self.set_frame_count(next_frames);
-        let tokens: ThemeTokens = self.get_state().resolve_tokens(self.get_host_dark_mode());
-        let palette: ThemePalette = tokens.get_palette();
-        let geometry: ThemeGeometry = tokens.get_geometry();
-        out.reset(Size::new(safe_w, safe_h), safe_scale);
-        out.push(DrawCommand::Clear(palette.get_background()));
-        out.push(DrawCommand::FillRoundedRect {
-            rect: Rect::new(0.0, 0.0, safe_w, GUEST_UI_TOPBAR_HEIGHT),
-            color: palette.get_card(),
-            radius: CornerRadius::default(),
-            border: Border::new(geometry.get_border_width(), palette.get_border()),
-        });
-        let ver_trimmed: &str = self.get_app_version().trim_start_matches('v');
-        let brand_title: String = format!("{GUEST_UI_BRAND} · v{ver_trimmed}");
-        out.push(DrawCommand::TextRun {
-            rect: Rect::new(16.0, 14.0, (safe_w * 0.5).max(160.0), 24.0),
-            text: brand_title,
-            style: Self::make_text_style(16.0, FontWeight::SemiBold, palette.get_foreground()),
-        });
-        let badge_w: f32 = 196.0_f32.min((safe_w - 32.0).max(80.0));
-        let badge_x: f32 = (safe_w - badge_w - 16.0).max(16.0);
-        out.push(DrawCommand::FillRoundedRect {
-            rect: Rect::new(badge_x, 12.0, badge_w, 28.0),
-            color: palette.get_primary(),
-            radius: CornerRadius::all(14.0),
-            border: Border::default(),
-        });
-        out.push(DrawCommand::TextRun {
-            rect: Rect::new(badge_x + 10.0, 18.0, (badge_w - 20.0).max(40.0), 16.0),
-            text: GUEST_UI_BADGE_ACTIVE.to_string(),
-            style: Self::make_text_style(
-                11.5,
-                FontWeight::SemiBold,
-                palette.get_primary_foreground(),
-            ),
-        });
-        let active_route: String = self.get_state().get_route().clone();
-        let desktop: bool = safe_w >= GUEST_UI_DESKTOP_BREAKPOINT;
-        let content_x: f32 = if desktop {
-            out.push(DrawCommand::FillRoundedRect {
-                rect: Rect::new(
-                    0.0,
-                    GUEST_UI_TOPBAR_HEIGHT,
-                    GUEST_UI_SIDEBAR_WIDTH,
-                    (safe_h - GUEST_UI_TOPBAR_HEIGHT).max(0.0),
-                ),
-                color: palette.get_card(),
-                radius: CornerRadius::default(),
-                border: Border::new(geometry.get_border_width(), palette.get_border()),
-            });
-            for (idx, &(path, label)) in GUEST_NAV_ROUTES.iter().enumerate() {
-                let item_y: f32 = GUEST_UI_TOPBAR_HEIGHT + 12.0 + (idx as f32) * 38.0;
-                let selected: bool = path == active_route.as_str();
-                let item_bg: Color = if selected {
-                    palette.get_primary()
-                } else {
-                    palette.get_background()
-                };
-                let item_fg: Color = if selected {
-                    palette.get_primary_foreground()
-                } else {
-                    palette.get_foreground()
-                };
-                out.push(DrawCommand::FillRoundedRect {
-                    rect: Rect::new(12.0, item_y, GUEST_UI_SIDEBAR_WIDTH - 24.0, 32.0),
-                    color: item_bg,
-                    radius: CornerRadius::all(geometry.get_radius_md()),
-                    border: Border::new(geometry.get_border_width(), palette.get_border()),
-                });
-                out.push(DrawCommand::TextRun {
-                    rect: Rect::new(22.0, item_y + 7.0, GUEST_UI_SIDEBAR_WIDTH - 44.0, 18.0),
-                    text: label.to_string(),
-                    style: Self::make_text_style(13.0, FontWeight::Medium, item_fg),
-                });
-            }
-            GUEST_UI_SIDEBAR_WIDTH + 20.0
-        } else {
-            16.0
+        let rendered_dl: Option<DisplayList> = {
+            let Self { app, .. } = self;
+            app.as_mut().map(|real_app: &mut Box<App>| {
+                real_app
+                    .render_guest_display_list(Size::new(safe_w, safe_h), safe_scale)
+                    .clone()
+            })
         };
-        let card_w: f32 = (safe_w - content_x - 20.0).max(200.0);
-        let card_h: f32 = (safe_h - GUEST_UI_TOPBAR_HEIGHT - 40.0).clamp(160.0, 320.0);
-        let card_y: f32 = GUEST_UI_TOPBAR_HEIGHT + 20.0;
-        out.push(DrawCommand::FillRoundedRect {
-            rect: Rect::new(content_x, card_y, card_w, card_h),
-            color: palette.get_card(),
-            radius: CornerRadius::all(geometry.get_radius_lg()),
-            border: Border::new(geometry.get_border_width(), palette.get_border()),
-        });
-        let heading: String = format!(
-            "{} ({})",
-            Self::route_display_label(&active_route),
-            active_route
-        );
-        out.push(DrawCommand::TextRun {
-            rect: Rect::new(content_x + 20.0, card_y + 20.0, card_w - 40.0, 26.0),
-            text: heading,
-            style: Self::make_text_style(20.0, FontWeight::Bold, palette.get_foreground()),
-        });
-        let summary_line: String = format!(
-            "Locale: {} · Counter: {} · Sibling: {} · ScrollY: {:.0}",
-            self.get_state().get_locale(),
-            self.get_state().get_reactive_counter(),
-            self.get_state().get_sibling_counter(),
-            self.get_state().get_list_scroll_y(),
-        );
-        out.push(DrawCommand::TextRun {
-            rect: Rect::new(content_x + 20.0, card_y + 58.0, card_w - 40.0, 22.0),
-            text: summary_line,
-            style: Self::make_text_style(13.5, FontWeight::Normal, palette.get_muted_foreground()),
-        });
-        let forms_line: String = format!(
-            "User: {} · Stepper: {} · Bio: {}",
-            self.get_state().get_forms_username(),
-            self.get_state().get_forms_stepper(),
-            self.get_state().get_forms_bio(),
-        );
-        out.push(DrawCommand::TextRun {
-            rect: Rect::new(content_x + 20.0, card_y + 90.0, card_w - 40.0, 22.0),
-            text: forms_line,
-            style: Self::make_text_style(13.0, FontWeight::Normal, palette.get_foreground()),
-        });
+        if let Some(real_dl) = rendered_dl {
+            *out = real_dl;
+        } else {
+            out.reset(Size::new(safe_w, safe_h), safe_scale);
+        }
+        self.sync_state_from_showcase();
         true
     }
 
-    /// Captures the live `ShowcaseHotSwapStateV1` inside a versioned `GuestSwapEnvelope`.
+    /// Captures the live `ShowcaseHotSwapStateV1` from the mounted `ShowcaseState` inside a versioned `GuestSwapEnvelope`.
     ///
     /// # Arguments
     ///
@@ -844,10 +766,20 @@ impl GuestApp for ExampleGuestApp {
     ///
     /// - `GuestSwapEnvelope` - Serialized state handoff envelope.
     fn snapshot_state(&self) -> GuestSwapEnvelope {
-        self.get_state().to_swap_envelope(self.get_app_version())
+        let locale: String = self.get_state().get_locale().clone();
+        let Self { showcase_state, .. } = self;
+        let live_snap: ShowcaseHotSwapStateV1 = match showcase_state.as_ref() {
+            Some(st) => {
+                let mut captured: ShowcaseHotSwapStateV1 = st.capture_hot_swap_state();
+                let _: &mut ShowcaseHotSwapStateV1 = captured.set_locale(locale);
+                captured
+            }
+            None => self.get_state().clone(),
+        };
+        live_snap.to_swap_envelope(self.get_app_version())
     }
 
-    /// Restores a previously captured `GuestSwapEnvelope` into this guest application instance.
+    /// Restores a previously captured `GuestSwapEnvelope` directly into the mounted real `ShowcaseState`.
     ///
     /// # Arguments
     ///
@@ -860,7 +792,14 @@ impl GuestApp for ExampleGuestApp {
     fn restore_state(&mut self, envelope: GuestSwapEnvelope) -> Result<(), GuestAbiError> {
         let restored: ShowcaseHotSwapStateV1 =
             ShowcaseHotSwapStateV1::from_swap_envelope(&envelope)?;
+        {
+            let Self { showcase_state, .. } = self;
+            if let Some(st) = showcase_state.as_ref() {
+                st.apply_hot_swap_state(&restored);
+            }
+        }
         let _: &mut Self = self.set_state(restored).set_dirty(true);
+        self.sync_effective_version_to_showcase();
         Ok(())
     }
 }

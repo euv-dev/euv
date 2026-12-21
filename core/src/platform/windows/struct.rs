@@ -1092,7 +1092,7 @@ pub(crate) struct Win32D3d11SwapChain {
     /// Active `IDXGISwapChain::Present` flags.
     #[get(type(copy))]
     pub(crate) present_flags: u32,
-    /// Active swapchain presentation synchronization policy (`PresentMode::Immediate` uncapped default).
+    /// Active swapchain presentation synchronization policy (`PresentMode::VSync` device-max-refresh default).
     #[get(type(copy))]
     pub(crate) present_mode: PresentMode,
     /// Lazily initialized offscreen D3D11 scene pipeline (`OceanFluid` + `World3d`).
@@ -1189,7 +1189,7 @@ pub struct WindowsPlatform {
     #[get(pub(crate), type(copy))]
     #[set(pub(crate))]
     pub(crate) wake_event: isize,
-    /// Active Win32 DXGI presentation synchronization policy (`PresentMode::Immediate` uncapped default).
+    /// Active Win32 DXGI presentation synchronization policy (`PresentMode::VSync` device-max-refresh default).
     #[get(pub(crate), type(copy))]
     #[set(pub(crate))]
     pub(crate) active_present_mode: PresentMode,

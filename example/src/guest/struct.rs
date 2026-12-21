@@ -49,10 +49,20 @@ pub struct ShowcaseHotSwapStateV1 {
     pub(crate) adaptive_auto_switch: bool,
 }
 
-/// Full-App Dynamic WASM ABI v2 guest implementation for the `euv-example` showcase.
-#[derive(Clone, Data, Debug)]
+/// Full-App Dynamic WASM ABI v2 guest implementation running the real mounted `euv-example` `App` and all 27 interactive showcase routes.
+#[derive(Data)]
 pub struct ExampleGuestApp {
-    /// Captured and live-mutated showcase state transferred across hot-swaps.
+    /// Mounted real `euv::App` executing `SceneTree`, `Taffy`, and `PaintPass` inside the guest sandbox.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) app: Option<Box<App>>,
+    /// Live reactive `ShowcaseState` backing all 27 interactive showcase pages inside the guest sandbox.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) showcase_state: Option<ShowcaseState>,
+    /// Synchronized showcase state snapshot transferred across hot-swaps.
     pub(crate) state: ShowcaseHotSwapStateV1,
     /// Initial host environment metadata delivered via `euv_app_init`.
     pub(crate) host_init: GuestHostInit,

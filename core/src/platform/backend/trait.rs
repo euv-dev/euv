@@ -313,7 +313,7 @@ pub trait PlatformBackend: WindowController {
     /// - `PresentMode` - Desired presentation synchronization policy.
     fn set_present_mode(&mut self, _mode: PresentMode) {}
 
-    /// Returns the active swapchain presentation synchronization mode (`PresentMode::Immediate` by default).
+    /// Returns the active swapchain presentation synchronization mode (`PresentMode::VSync` by default).
     ///
     /// # Arguments
     ///
@@ -323,7 +323,7 @@ pub trait PlatformBackend: WindowController {
     ///
     /// - `PresentMode` - Active presentation synchronization policy.
     fn present_mode(&self) -> PresentMode {
-        PresentMode::Immediate
+        PresentMode::VSync
     }
 
     /// Hints whether window `id` is currently undergoing an interactive OS live resize so compositors can lock presentation transactions temporarily.

@@ -48,28 +48,3 @@ pub(crate) const GUEST_CHANNEL_TOGGLE_THEME: &str = "toggle_theme";
 
 /// Custom event channel incrementing the reactive demo counter inside `ExampleGuestApp`.
 pub(crate) const GUEST_CHANNEL_INC_COUNTER: &str = "increment_counter";
-
-/// Header brand prefix rendered by `ExampleGuestApp`.
-pub(crate) const GUEST_UI_BRAND: &str = "Euv Studio";
-
-/// Status badge text rendered in the `ExampleGuestApp` topbar.
-pub(crate) const GUEST_UI_BADGE_ACTIVE: &str = "Full-App Hot Update Active";
-
-/// Topbar height in logical pixels for the guest display-list shell.
-pub(crate) const GUEST_UI_TOPBAR_HEIGHT: f32 = 52.0;
-
-/// Sidebar width in logical pixels on desktop viewports.
-pub(crate) const GUEST_UI_SIDEBAR_WIDTH: f32 = 220.0;
-
-/// Breakpoint width in logical pixels above which `ExampleGuestApp` renders its sidebar.
-pub(crate) const GUEST_UI_DESKTOP_BREAKPOINT: f32 = 768.0;
-
-/// Ordered route navigation tabs rendered by `ExampleGuestApp`.
-pub(crate) const GUEST_NAV_ROUTES: [(&str, &str); 6] = [
-    ("/", "Overview"),
-    ("/reactive", "Reactivity"),
-    ("/forms", "Forms"),
-    ("/data", "Data List"),
-    ("/dynamic", "Dynamic OTA"),
-    ("/settings", "Settings"),
-];

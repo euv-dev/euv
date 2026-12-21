@@ -504,6 +504,22 @@ impl EuvAppShell {
         self
     }
 
+    /// Binds an external reactive signal synchronized with the shell's scroll-driven chrome auto-hide state (`true` while mobile top/bottom chrome is hidden).
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source app shell.
+    /// - `Signal<bool>` - Reactive output signal updated whenever chrome auto-hide state changes.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated app shell.
+    #[must_use]
+    pub fn chrome_hidden_signal(mut self, hidden: Signal<bool>) -> Self {
+        self.set_chrome_hidden_signal(Some(hidden));
+        self
+    }
+
     /// Binds a reactive signal that toggles visibility of the live FPS telemetry pill in the top navigation bar.
     ///
     /// # Arguments
@@ -1650,6 +1666,7 @@ impl EuvAppShell {
             theme,
             page_padding,
             auto_hide_chrome_signal,
+            chrome_hidden_signal,
             brand_url,
             on_brand_click,
             brand_logo,
@@ -1674,6 +1691,7 @@ impl EuvAppShell {
         let swipe_routes_enabled: Option<Signal<bool>> = *swipe_routes_enabled;
         let show_fps_signal: Option<Signal<bool>> = *show_fps_signal;
         let auto_hide_chrome_signal: Option<Signal<bool>> = *auto_hide_chrome_signal;
+        let chrome_hidden_signal_opt: Option<Signal<bool>> = *chrome_hidden_signal;
         let brand_url_opt: Option<String> = brand_url.clone();
         let on_brand_click_opt: Option<ShellBrandClickHandler> = on_brand_click.clone();
         let brand_logo_ref: Option<&ImageBuffer> = brand_logo.as_ref();
@@ -1748,7 +1766,9 @@ impl EuvAppShell {
             let _: bool = menu_open.set_if_changed(false);
         }
         let drawer_expanded: Signal<bool> = Signal::new(false);
-        let chrome_hidden: Signal<bool> = Signal::new(false);
+        let chrome_hidden: Signal<bool> =
+            chrome_hidden_signal_opt.unwrap_or_else(|| Signal::new(false));
+        let _: bool = chrome_hidden.set_if_changed(false);
         let scroll_hide_state: Rc<Cell<ChromeScrollAutoHideState>> =
             Rc::new(Cell::new(ChromeScrollAutoHideState::default()));
         let hooked_scroll_nodes: Rc<RefCell<Vec<NodeId>>> = Rc::new(RefCell::new(Vec::new()));
@@ -3664,87 +3684,40 @@ impl EuvAppShell {
                                 tree.mark_dirty(bottom_bar_host, mask_all);
                             }
                         } else if dock_hidden {
-                            if dock_toggled {
-                                tree.cancel_node_transitions(bottom_bar_host);
-                                if let Some(item_count_22) = tree.get_node_mut(bottom_bar_host) {
-                                    let computed_style_cur: &mut Style =
-                                        item_count_22.get_mut_style();
-                                    computed_style_cur
-                                        .get_mut_layout()
-                                        .set_display(Display::Flex)
-                                        .set_width(Length::Number(dock_w))
-                                        .set_height(Length::Number(dock_h))
-                                        .set_left(Some(dock_left))
-                                        .set_bottom(dock_bottom)
-                                        .set_right(None)
-                                        .set_top(dock_top);
-                                    Self::apply_dock_host_surface(
-                                        computed_style_cur,
-                                        dock_frameless,
-                                        dock_host_pad,
-                                        live_layout_tok,
-                                    );
-                                    computed_style_cur
-                                        .get_mut_paint()
-                                        .set_pointer_events(PointerEvents::None)
-                                        .set_opacity(1.0)
-                                        .set_transform(Transform2D::default());
-                                }
-                                tree.mark_dirty(bottom_bar_host, mask_all);
-                                tree.start_transition(
-                                    NodeTransition::slide_fade(
-                                        bottom_bar_host,
-                                        Point::new(0.0, 0.0),
-                                        Point::new(dock_hide_dx, dock_hide_dy),
-                                        1.0,
-                                        0.0,
-                                        motion_duration(MOTION_EMPHASIZED_SECS),
-                                        true,
-                                    )
-                                    .with_easing(MOTION_EASE_EXIT),
+                            tree.cancel_node_transitions(bottom_bar_host);
+                            let mut dock_changed: bool = false;
+                            if let Some(item_count_23) = tree.get_node_mut(bottom_bar_host) {
+                                let computed_style_slot: &mut Style = item_count_23.get_mut_style();
+                                let was_hidden: bool =
+                                    computed_style_slot.get_layout().get_display() == Display::None
+                                        && computed_style_slot.get_layout().get_height()
+                                            == Length::Number(0.0)
+                                        && computed_style_slot.get_paint().get_pointer_events()
+                                            == PointerEvents::None;
+                                computed_style_slot
+                                    .get_mut_layout()
+                                    .set_display(Display::None)
+                                    .set_width(Length::Number(dock_w))
+                                    .set_height(Length::Number(0.0))
+                                    .set_left(Some(dock_left))
+                                    .set_bottom(dock_bottom)
+                                    .set_right(None)
+                                    .set_top(dock_top);
+                                Self::apply_dock_host_surface(
+                                    computed_style_slot,
+                                    dock_frameless,
+                                    dock_host_pad,
+                                    live_layout_tok,
                                 );
-                            } else {
-                                tree.cancel_node_transitions(bottom_bar_host);
-                                let mut dock_changed: bool = false;
-                                if let Some(item_count_23) = tree.get_node_mut(bottom_bar_host) {
-                                    let computed_style_slot: &mut Style =
-                                        item_count_23.get_mut_style();
-                                    let was_hidden: bool =
-                                        computed_style_slot.get_layout().get_display()
-                                            == Display::None
-                                            && computed_style_slot.get_paint().get_pointer_events()
-                                                == PointerEvents::None;
-                                    computed_style_slot
-                                        .get_mut_layout()
-                                        .set_display(Display::None)
-                                        .set_width(Length::Number(dock_w))
-                                        .set_height(Length::Number(dock_h))
-                                        .set_left(Some(dock_left))
-                                        .set_bottom(dock_bottom)
-                                        .set_right(None)
-                                        .set_top(dock_top);
-                                    Self::apply_dock_host_surface(
-                                        computed_style_slot,
-                                        dock_frameless,
-                                        dock_host_pad,
-                                        live_layout_tok,
-                                    );
-                                    computed_style_slot
-                                        .get_mut_paint()
-                                        .set_pointer_events(PointerEvents::None)
-                                        .set_opacity(0.0)
-                                        .set_transform(Transform2D::new(
-                                            dock_hide_dx,
-                                            dock_hide_dy,
-                                            1.0,
-                                            1.0,
-                                            0.0,
-                                        ));
-                                    dock_changed = !was_hidden;
-                                }
-                                if dock_changed {
-                                    tree.mark_dirty(bottom_bar_host, mask_all);
-                                }
+                                computed_style_slot
+                                    .get_mut_paint()
+                                    .set_pointer_events(PointerEvents::None)
+                                    .set_opacity(0.0)
+                                    .set_transform(Transform2D::default());
+                                dock_changed = !was_hidden;
+                            }
+                            if dock_changed {
+                                tree.mark_dirty(bottom_bar_host, mask_all);
                             }
                         } else {
                             tree.cancel_node_transitions(bottom_bar_host);

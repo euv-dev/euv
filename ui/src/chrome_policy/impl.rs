@@ -183,7 +183,7 @@ impl ChromeLayoutStrategy for WatchCompactStrategy {
         } else {
             (right_raw * 0.55).max(8.0)
         };
-        let extra_bottom: f32 = if show_dock {
+        let extra_bottom: f32 = if show_dock && !metrics.get_is_chrome_hidden() {
             dock_h + dock_bottom + 8.0
         } else {
             bottom_raw

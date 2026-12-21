@@ -57,7 +57,7 @@ impl Default for WindowsPlatform {
             clipboard_cache: None,
             pump_paused: false,
             wake_event: win32_create_wake_event(),
-            active_present_mode: PresentMode::Immediate,
+            active_present_mode: PresentMode::VSync,
         }
     }
 }

@@ -17,7 +17,7 @@ pub const GUEST_SDK_STATUS_ENCODE_ERROR: i32 = 5;
 pub const GUEST_SDK_STATUS_RESTORE_ERROR: i32 = 6;
 
 /// Maximum cached entries stored in the guest-side text measurement LRU cache.
-pub const GUEST_SDK_TEXT_CACHE_CAPACITY: usize = 1_024;
+pub const GUEST_SDK_TEXT_CACHE_CAPACITY: usize = 8_192;
 
 /// Initial non-zero byte offset reserved at the start of the native test linear-memory arena.
 #[cfg(not(target_arch = "wasm32"))]
@@ -27,7 +27,7 @@ pub(crate) const GUEST_SDK_NATIVE_ARENA_BASE: usize = 8;
 pub(crate) const GUEST_SDK_MAX_ALIGN: usize = 64;
 
 /// Initial reserved byte capacity for reusable guest DisplayList wire output buffers.
-pub(crate) const GUEST_SDK_RENDER_BUF_INIT_CAP: usize = 4_096;
+pub(crate) const GUEST_SDK_RENDER_BUF_INIT_CAP: usize = 65_536;
 
 /// Initial reserved byte capacity for reusable guest snapshot wire output buffers.
-pub(crate) const GUEST_SDK_SNAPSHOT_BUF_INIT_CAP: usize = 1_024;
+pub(crate) const GUEST_SDK_SNAPSHOT_BUF_INIT_CAP: usize = 8_192;

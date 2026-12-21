@@ -114,7 +114,7 @@ pub struct ShowcaseAdaptiveSyncKey {
 }
 
 /// Persistent zero-DOM WebAssembly canvas host runtime backing Mini-Programs, QuickApps, and WASM Wearables.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 #[derive(Data)]
 pub struct HostCanvasRuntime {
     /// Active EUV application instance rendering into the software RGBA8 framebuffer.

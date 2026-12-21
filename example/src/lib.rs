@@ -4,27 +4,24 @@
 //! demonstrating fine-grained reactivity, multi-mode rendering, window settings,
 //! 17 design schemes, virtualized lists, and overlays.
 
-#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 mod app;
 mod guest;
-#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 mod pages;
-#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 mod state;
 
 #[cfg(all(test, not(all(target_arch = "wasm32", feature = "guest-wasm"))))]
 #[path = "../tests/mod.rs"]
 mod tests;
 
-pub use guest::*;
-#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
-pub use {app::*, pages::*, state::*};
+pub use {app::*, guest::*, pages::*, state::*};
 
 #[cfg(all(
     any(debug_assertions, feature = "devtools"),
     not(all(target_arch = "wasm32", feature = "guest-wasm"))
 ))]
 use euv_automation::AI_SCHEMA_PROTOCOL_VERSION;
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+use euv_automation::DevAutomationBridge;
 #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 use euv_automation::VerifyProtocolReportV1;
 #[cfg(all(test, not(all(target_arch = "wasm32", feature = "guest-wasm"))))]
@@ -35,10 +32,8 @@ use euv_automation::{
 };
 #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 use euv_automation::{AiAppHooks, AiSchemaProtocol, Value};
-use std::str::{Utf8Error, from_utf8};
 #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 use std::{cell::Ref, collections::BTreeMap, mem::take};
-#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 use std::{
     cell::{Cell, RefCell, RefMut},
     collections::{BTreeSet, VecDeque},
@@ -46,6 +41,7 @@ use std::{
     panic::panic_any,
     path::{Path, PathBuf},
     rc::Rc,
+    str::{Utf8Error, from_utf8},
     sync::{
         Arc, OnceLock,
         atomic::{AtomicUsize, Ordering},
@@ -69,12 +65,7 @@ use tokio::runtime;
 use {
     euv::{PointerEvent, *},
     euv_ui::*,
-    lombok_macros::Data,
-};
-#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
-use {
-    euv_automation::DevAutomationBridge,
-    lombok_macros::Getter,
+    lombok_macros::{Data, Getter},
     tokio::sync::{RwLock, RwLockWriteGuard},
 };
 #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]

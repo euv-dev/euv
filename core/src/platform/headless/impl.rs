@@ -21,7 +21,7 @@ impl Default for HeadlessPlatform {
             pump_paused: false,
             wait_calls: 0,
             capture_last_frame: false,
-            active_present_mode: PresentMode::Immediate,
+            active_present_mode: PresentMode::VSync,
             storage: PlatformStorageHandle::in_memory(),
         }
     }

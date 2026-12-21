@@ -2669,12 +2669,16 @@ pub(crate) fn macos_translate_single_event(
                         } else {
                             (raw_dx, raw_dy)
                         };
-                    if let Some(WindowEvent::Scroll(prev_wid, prev_delta)) = out_events.last_mut()
-                        && *prev_wid == wid
-                    {
-                        *prev_delta = Point::new(prev_delta.get_x() + dx, prev_delta.get_y() + dy);
-                    } else {
-                        out_events.push(WindowEvent::Scroll(wid, Point::new(dx, dy)));
+                    if dx.abs() > 1.0e-5 || dy.abs() > 1.0e-5 {
+                        if let Some(WindowEvent::Scroll(prev_wid, prev_delta)) =
+                            out_events.last_mut()
+                            && *prev_wid == wid
+                        {
+                            *prev_delta =
+                                Point::new(prev_delta.get_x() + dx, prev_delta.get_y() + dy);
+                        } else {
+                            out_events.push(WindowEvent::Scroll(wid, Point::new(dx, dy)));
+                        }
                     }
                 }
             }

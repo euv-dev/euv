@@ -331,7 +331,7 @@ pub struct App {
     /// Detected native hardware display refresh rate in Hertz (`60.0` fallback, `120.0`/`144.0`/`180.0`+ on high-refresh screens).
     #[get(type(copy))]
     pub(crate) display_refresh_rate_hz: f32,
-    /// Active swapchain presentation synchronization policy (`PresentMode::Immediate` uncapped default).
+    /// Active swapchain presentation synchronization policy (`PresentMode::VSync` device-max-refresh default).
     #[get(type(copy))]
     pub(crate) active_present_mode: PresentMode,
     /// Whether motion animations, smooth scrolling, inertia, or active games were running on the previous frame.
@@ -504,10 +504,16 @@ pub struct App {
     /// True when a newly delivered event or swap requires invoking `GuestHotSwapManager::render_into` on the next frame.
     #[get(type(copy))]
     pub(crate) guest_needs_redraw: bool,
+    /// Optional custom host HTTP callback forwarded into every `AppGuestHostBridge` created for active WASM guests.
+    #[debug(skip)]
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) guest_http_handler: Option<ReleaseHttpHandler>,
 }
 
 /// Native host capability bridge connecting `"euv_host"` WebAssembly guest imports to `App` platform services.
-#[derive(Clone, Debug)]
+#[derive(Clone, CustomDebug)]
 pub struct AppGuestHostBridge {
     /// Monotonic handle allocator for guest-registered RGBA8 textures.
     pub(crate) next_image_id: u64,
@@ -521,6 +527,21 @@ pub struct AppGuestHostBridge {
     /// Monotonic nanosecond counter fallback on `wasm32` hosts.
     #[cfg(target_arch = "wasm32")]
     pub(crate) monotonic_ns: u64,
+    /// Whether `measure_text` delegates to real host `NativeSystemFont` metrics via `with_native_text_metrics`.
+    pub(crate) use_native_text_metrics: bool,
+    /// Active DPI scale factor forwarded to `with_native_text_metrics` during `measure_text`.
+    pub(crate) scale_factor: f32,
+    /// Shared host persistent key-value storage handle backing `storage_op`.
+    pub(crate) storage: PlatformStorageHandle,
+    /// Monotonic handle allocator for asynchronous host storage and HTTP operations.
+    pub(crate) next_async_op_id: u64,
+    /// Active HTTP request cooperative cancellation flags keyed by `request_id`.
+    pub(crate) active_http_requests: HashMap<u64, Arc<AtomicBool>>,
+    /// Completed asynchronous host events (`StorageResult`, `HttpChunk`, `HttpError`) queued for host/guest delivery.
+    pub(crate) pending_host_events: Arc<RwLock<Vec<GuestHostEvent>>>,
+    /// Optional custom host HTTP transport callback invoked by `http_start` before falling back to native desktop `curl`.
+    #[debug(skip)]
+    pub(crate) http_handler: Option<ReleaseHttpHandler>,
 }
 
 /// Persistent reusable scratch vectors owned by `App` so steady-state frames allocate zero heap buffers.

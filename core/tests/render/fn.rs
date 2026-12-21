@@ -6817,13 +6817,13 @@ fn translucent_portal_lightbox_pointer_sweep_zero_drift_and_zero_spurious_invali
 fn uncapped_fps_default_present_mode_plumbing_and_sub_ms_transition_accuracy() {
     reset_reactive_runtime();
     let default_cfg: RenderConfig = RenderConfig::default();
-    assert_eq!(default_cfg.get_present_mode(), PresentMode::Immediate);
+    assert_eq!(default_cfg.get_present_mode(), PresentMode::VSync);
     assert_eq!(default_cfg.max_fps_limit(), None);
-    let vsync_cfg: RenderConfig = default_cfg
-        .with_present_mode(PresentMode::VSync)
+    let immediate_cfg: RenderConfig = default_cfg
+        .with_present_mode(PresentMode::Immediate)
         .with_max_fps(Some(240));
-    assert_eq!(vsync_cfg.get_present_mode(), PresentMode::VSync);
-    assert_eq!(vsync_cfg.max_fps_limit(), Some(240));
+    assert_eq!(immediate_cfg.get_present_mode(), PresentMode::Immediate);
+    assert_eq!(immediate_cfg.max_fps_limit(), Some(240));
     let mut win_cfg: WindowConfig = WindowConfig::default();
     win_cfg
         .set_size(320, 240)
@@ -6831,9 +6831,12 @@ fn uncapped_fps_default_present_mode_plumbing_and_sub_ms_transition_accuracy() {
     let mut app_cfg: AppConfig = AppConfig::default();
     app_cfg.set_window(win_cfg);
     let mut app: App = App::headless(app_cfg).unwrap();
-    assert_eq!(app.present_mode(), PresentMode::Immediate);
+    assert_eq!(app.present_mode(), PresentMode::VSync);
     assert_eq!(app.fps_limit(), Some(1440));
     app.update_display_refresh_rate_hz(60.0);
+    assert!((app.target_hz() - 60.0).abs() < 0.01);
+    app.set_present_mode(PresentMode::Immediate);
+    assert_eq!(app.present_mode(), PresentMode::Immediate);
     assert!((app.target_hz() - 1440.0).abs() < 0.01);
     app.set_present_mode(PresentMode::VSync);
     assert_eq!(app.present_mode(), PresentMode::VSync);
@@ -6842,6 +6845,7 @@ fn uncapped_fps_default_present_mode_plumbing_and_sub_ms_transition_accuracy() {
     app.set_fps_limit(Some(0));
     assert_eq!(app.fps_limit(), None);
     assert!((app.target_hz() - 60.0).abs() < 0.01);
+    assert_eq!(app.min_frame_interval_secs(), 0.0);
     app.set_fps_limit(Some(2400));
     assert_eq!(app.fps_limit(), Some(2400));
     assert!((app.target_hz() - 2400.0).abs() < 0.01);
@@ -7146,6 +7150,8 @@ fn live_resize_trampoline_lifecycle_reentrancy_unwind_and_app_modal_dispatch() {
     }));
 
     let mut plain_headless: HeadlessPlatform = HeadlessPlatform::default();
+    assert_eq!(plain_headless.present_mode(), PresentMode::VSync);
+    plain_headless.set_present_mode(PresentMode::Immediate);
     assert_eq!(plain_headless.present_mode(), PresentMode::Immediate);
     plain_headless.set_present_mode(PresentMode::VSync);
     assert_eq!(plain_headless.present_mode(), PresentMode::VSync);
@@ -7172,7 +7178,7 @@ fn live_resize_trampoline_lifecycle_reentrancy_unwind_and_app_modal_dispatch() {
     let mut app_cfg: AppConfig = AppConfig::default();
     app_cfg.set_window(win_cfg);
     let mut app: App = App::with_platform(app_cfg, platform).unwrap();
-    assert_eq!(app.present_mode(), PresentMode::Immediate);
+    assert_eq!(app.present_mode(), PresentMode::VSync);
     let _: NodeId = app.mount(|| current_context().view(Style::default()));
     let _: FrameStats = app.step_frame().unwrap();
     assert_eq!(finish_calls.get(), 1);
@@ -7283,7 +7289,7 @@ fn macos_headless_metal_layer_delegate_and_platform_live_resize_contracts() {
         env::remove_var(ENV_UNCAPPED_PRESENT);
         env::remove_var(ENV_METAL_DISPLAY_SYNC);
     }
-    assert!(!metal_preferred_display_sync_enabled());
+    assert!(metal_preferred_display_sync_enabled());
     assert!(!metal_preferred_display_sync_enabled_for_mode(
         PresentMode::Immediate
     ));
@@ -7453,7 +7459,7 @@ fn macos_headless_metal_layer_delegate_and_platform_live_resize_contracts() {
     }
 
     let mut mac_plat: MacOsPlatform = MacOsPlatform::default();
-    assert_eq!(mac_plat.present_mode(), PresentMode::Immediate);
+    assert_eq!(mac_plat.present_mode(), PresentMode::VSync);
     macos_dispatch_retained_modal_events(&[]);
     let wid: WindowId = WindowId::new(99);
     let mut w_cfg: WindowConfig = WindowConfig::default();
@@ -7627,7 +7633,7 @@ fn linux_headless_wayland_xdg_shm_and_present_mode_contracts() {
     linux_wayland_set_title(0, "Headless Wayland");
 
     let mut linux_plat: LinuxPlatform = LinuxPlatform::default();
-    assert_eq!(linux_plat.present_mode(), PresentMode::Immediate);
+    assert_eq!(linux_plat.present_mode(), PresentMode::VSync);
     linux_plat.set_present_mode(PresentMode::VSync);
     assert_eq!(linux_plat.present_mode(), PresentMode::VSync);
     linux_plat.set_present_mode(PresentMode::Immediate);

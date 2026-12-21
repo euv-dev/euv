@@ -38,7 +38,7 @@ impl Default for MacOsPlatform {
                 pump_paused: false,
                 display_link: 0,
                 cached_refresh_hz: initial_hz,
-                active_present_mode: PresentMode::Immediate,
+                active_present_mode: PresentMode::VSync,
                 last_system_poll: Instant::now(),
             }
         })
