@@ -304,91 +304,7 @@ pub(crate) fn mount_showcase_root(state: &ShowcaseState) -> NodeId {
     root_node
 }
 
-/// Mounts a flush full-width opaque bottom dock backing surface with a `1px` top border extending cleanly through `safe_area.bottom` on mobile/tablet portrait viewports so scrolled cards never peek underneath the bottom navigation bar, collapsing automatically whenever scroll auto-hide hides the chrome bar.
-///
-/// # Arguments
-///
-/// - `&ShowcaseState` - Shared showcase state providing reactive theme tokens.
-/// - `Signal<bool>` - Reactive shell chrome-hidden signal synchronized with `EuvAppShell`.
-/// - `ThemeTokens` - Initial design tokens.
-///
-/// # Returns
-///
-/// - `NodeId` - Mounted flush bottom dock backing surface node.
-#[must_use]
-fn mount_mobile_bottom_dock_skirt(
-    state_shell: &ShowcaseState,
-    chrome_hidden_sig: Signal<bool>,
-    tokens: ThemeTokens,
-) -> NodeId {
-    let ctx: Context = Context::current();
-    let vp_sig: Signal<Size> = ctx.get_viewport_size();
-    let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
-    let kb_sig: Signal<bool> = ctx.get_keyboard_visible();
-    let fs_sig: Signal<bool> = EuvFullscreenContext::use_active();
-    let theme_state: UiThemeState = state_shell.get_theme().clone();
-    let theme_border: UiThemeState = state_shell.get_theme().clone();
-    let skirt_style = move || -> Style {
-        let vp: Size = vp_sig.get();
-        let vp_w: f32 = vp.get_width();
-        let vp_h: f32 = vp.get_height();
-        let safe: SafeAreaInsets = safe_sig.get();
-        let live: ThemeTokens = theme_state.get_tokens().get();
-        let is_mobile_bottom_band: bool = vp_w < DESKTOP_LAYOUT_BREAKPOINT
-            && !(vp_w > vp_h && vp_h < MOBILE_BOTTOM_DOCK_LANDSCAPE_RAIL_MAX_H);
-        let visible: bool =
-            is_mobile_bottom_band && !fs_sig.get() && !kb_sig.get() && !chrome_hidden_sig.get();
-        if !visible {
-            return style! {
-                Layout::Display(Display::None)
-                Interact::PointerEvents(PointerEvents::None)
-            };
-        }
-        let float_gap: f32 = if vp_w < MOBILE_BOTTOM_DOCK_COMPACT_MAX_W {
-            MOBILE_BOTTOM_DOCK_FLOAT_COMPACT
-        } else {
-            MOBILE_BOTTOM_DOCK_FLOAT_WIDE
-        };
-        let dock_h: f32 = MOBILE_BOTTOM_DOCK_HEIGHT
-            + float_gap
-            + safe.get_bottom().max(0.0)
-            + MOBILE_BOTTOM_DOCK_TOP_BLEED;
-        style! {
-            Layout::Display(Display::Flex)
-            Flex::Direction(FlexDirection::Column)
-            Layout::Position(Position::Fixed)
-            Space::Inset(Inset::new(None, Some(0.0), Some(0.0), Some(0.0)))
-            Width::Size(Length::Percent(100.0))
-            Height::Size(Length::Number(dock_h))
-            Paint::Background(live.get_palette().get_card())
-            Interact::PointerEvents(PointerEvents::None)
-            Layout::ZIndex(ZIndex::Layer(Z_INDEX_CHROME - 1))
-        }
-    };
-    let top_border_style = move || -> Style {
-        let live: ThemeTokens = theme_border.get_tokens().get();
-        let border_w: f32 = live.get_geometry().get_border_width().max(1.0);
-        style! {
-            Width::Size(Length::Percent(100.0))
-            Height::Size(Length::Number(border_w))
-            Flex::Shrink(FlexFactor::None)
-            Paint::Background(live.get_palette().get_border())
-            Interact::PointerEvents(PointerEvents::None)
-        }
-    };
-    let _: ThemeTokens = tokens;
-    view! {
-        column {
-            bind_style: skirt_style
-            a11y_label: MOBILE_BOTTOM_DOCK_A11Y
-            view {
-                bind_style: top_border_style
-            }
-        }
-    }
-}
-
-/// Mounts the native dual-mode `EuvAppShell` (Desktop `>= 960px`: full-width topbar + permanent left sidebar + zero bottom nav; Mobile `< 960px`: compact topbar + overlay drawer + flush bottom navigation dock).
+/// Mounts the native dual-mode `EuvAppShell` (Desktop `>= 960px`: full-width topbar + permanent left sidebar + zero bottom nav; Mobile `< 960px`: compact topbar + overlay drawer + centered floating pill bottom navigation bar).
 ///
 /// # Arguments
 ///
@@ -586,7 +502,6 @@ pub(crate) fn mount_native_app_shell(
             let _: bool = effective_auto_hide_sig.set_if_changed(next_effective);
         })
     });
-    let chrome_hidden_sig: Signal<bool> = Signal::new(false);
     let shell_node: NodeId = view! {
         EuvAppShell {
             brand: SHOWCASE_BRAND.to_string()
@@ -607,7 +522,6 @@ pub(crate) fn mount_native_app_shell(
             show_fps_signal: state_shell.get_show_fps_hud()
             auto_hide_chrome_on_scroll: init_auto_hide_effective
             auto_hide_chrome_signal: effective_auto_hide_sig
-            chrome_hidden_signal: chrome_hidden_sig
         }
     };
     ui_context.get_scene().with_write(
@@ -616,8 +530,6 @@ pub(crate) fn mount_native_app_shell(
         },
         (),
     );
-    let mobile_bottom_dock_skirt: NodeId =
-        mount_mobile_bottom_dock_skirt(state_shell, chrome_hidden_sig, tokens);
     let scheme_portal: NodeId = mount_topbar_scheme_dropdown_portal(
         state_shell,
         scheme_menu_open,
@@ -634,7 +546,6 @@ pub(crate) fn mount_native_app_shell(
             node_ref: root_node
             style: column_secondary_style
             { shell_node }
-            { mobile_bottom_dock_skirt }
             { scheme_portal }
         }
     };
