@@ -4919,3 +4919,113 @@ fn builtin_bitmap_fallback_renders_common_unicode_punctuation_without_tofu() {
     assert!(measure_char_advance('\u{00B7}', mono_style) > 0.0);
     assert_eq!(glyph_bitmap_rows('\u{2603}'), FALLBACK_GLYPH_ROWS);
 }
+
+#[test]
+fn headless_system_font_layout_matches_rasterizer_metrics_without_premature_truncation() {
+    reset_reactive_runtime();
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(640, 240).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let backend: HeadlessPlatform =
+        HeadlessPlatform::emulating(PlatformKind::Headless, 2.0, SafeAreaInsets::default());
+    let mut app: App = App::with_platform(cfg, Box::new(backend)).expect("headless app");
+    assert!(!app.uses_native_text_metrics());
+    let label_nodes: Rc<RefCell<Vec<NodeId>>> = Rc::new(RefCell::new(Vec::new()));
+    let label_slot: Rc<RefCell<Vec<NodeId>>> = Rc::clone(&label_nodes);
+    let samples: [&str; 4] = ["Euv 0.74.3", "Boats", "Camera", "START"];
+    let mut text_style: TextStyle = TextStyle::default();
+    let _: &mut TextStyle = text_style.set_font_size(14.0);
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = current_context();
+        let root: NodeId = ctx.view(
+            Style::default()
+                .row()
+                .width(Length::Number(640.0))
+                .height(Length::Number(240.0)),
+        );
+        for sample in samples {
+            let mut st: Style = Style::default();
+            let _: &mut TextStyle = st.get_mut_text().set_font_size(14.0);
+            let nid: NodeId = ctx.text(sample.to_string(), st);
+            label_slot.borrow_mut().push(nid);
+            ctx.append(root, nid);
+        }
+        root
+    });
+    let _: FrameStats = app.step_frame().expect("deterministic frame");
+    let nodes: Vec<NodeId> = label_nodes.borrow().clone();
+    for (sample, &nid) in samples.iter().zip(nodes.iter()) {
+        let det_expected: f32 = with_native_text_metrics(false, 2.0, || {
+            DeterministicTextMeasurer
+                .measure(sample, text_style, None)
+                .get_size()
+                .get_width()
+        });
+        let box_w: f32 = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                tree.get_node(nid).map_or(0.0, |n: &SceneNode| {
+                    n.get_layout_box().get_bounds().get_width()
+                })
+            },
+            0.0,
+        );
+        assert!((box_w - det_expected).abs() <= 1.5);
+    }
+    app.get_mut_renderer()
+        .get_mut_software()
+        .set_font_provider(NativeSystemFont::system());
+    assert!(app.uses_native_text_metrics());
+    assert!(app.has_pending_work());
+    let _: FrameStats = app.step_frame().expect("native system font frame");
+    for (sample, &nid) in samples.iter().zip(nodes.iter()) {
+        let native_expected: f32 = with_native_text_metrics(true, 2.0, || {
+            DeterministicTextMeasurer
+                .measure(sample, text_style, None)
+                .get_size()
+                .get_width()
+        });
+        let box_w: f32 = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                tree.get_node(nid).map_or(0.0, |n: &SceneNode| {
+                    n.get_layout_box().get_bounds().get_width()
+                })
+            },
+            0.0,
+        );
+        assert!((box_w - native_expected).abs() <= 1.5);
+    }
+    let hyb_det: Renderer = Renderer::new(
+        PlatformKind::Headless,
+        PlatformCapabilities::for_platform(PlatformKind::Headless),
+        320,
+        200,
+        RenderConfig::hybrid(),
+    );
+    assert!(!hyb_det.uses_native_text_metrics());
+    let hyb_sys: Renderer = Renderer::new(
+        PlatformKind::MacOs,
+        PlatformCapabilities::for_platform(PlatformKind::MacOs),
+        320,
+        200,
+        RenderConfig::hybrid(),
+    );
+    assert!(hyb_sys.uses_native_text_metrics());
+    let hw_det: Renderer = Renderer::new(
+        PlatformKind::Headless,
+        PlatformCapabilities::for_platform(PlatformKind::Headless),
+        320,
+        200,
+        RenderConfig::hardware(),
+    );
+    assert!(!hw_det.uses_native_text_metrics());
+    let hw_sys: Renderer = Renderer::new(
+        PlatformKind::MacOs,
+        PlatformCapabilities::for_platform(PlatformKind::MacOs),
+        320,
+        200,
+        RenderConfig::hardware(),
+    );
+    assert!(hw_sys.uses_native_text_metrics());
+    reset_reactive_runtime();
+}

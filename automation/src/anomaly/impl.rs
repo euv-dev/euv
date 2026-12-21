@@ -876,7 +876,7 @@ impl UiAnomalyAuditor {
             Self::effective_viewport_and_safe_area(app);
         let clear_color: Color = app.get_config().get_clear_color();
         let frame_id: u64 = app.get_renderer().get_frame_index();
-        let use_native: bool = app.platform_kind() != PlatformKind::Headless;
+        let use_native: bool = app.uses_native_text_metrics();
         let window_scale: f32 = ws.get_scale_factor();
         let (scene_rev, nodes_scanned, mut findings): (u64, usize, Vec<UiAnomalyFinding>) =
             SystemFontInfo::with_native_text_metrics(use_native, window_scale, || {
@@ -4256,7 +4256,7 @@ impl UiAnomalyAuditor {
         };
         let viewport: Size = Size::new(ws.get_logical_width(), ws.get_logical_height());
         let clear_color: Color = app.get_config().get_clear_color();
-        let use_native: bool = app.platform_kind() != PlatformKind::Headless;
+        let use_native: bool = app.uses_native_text_metrics();
         let mut sw_cfg: RenderConfig = app.get_renderer().get_config();
         let _: &mut RenderConfig = sw_cfg
             .set_mode(RenderMode::Software)
