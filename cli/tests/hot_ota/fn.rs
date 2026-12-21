@@ -793,6 +793,29 @@ fn hyperlane_ota_proxy_serves_both_abi_v1_and_abi_v2_scopes() {
         exp_sec.push(idx);
     }
     push_v2_wasm_section(&mut v2_wasm, 7, &exp_sec);
+    let mut dl: DisplayList = DisplayList::default();
+    dl.set_viewport(Size::new(1280.0, 800.0));
+    dl.set_scale_factor(1.0);
+    dl.push(DrawCommand::Clear(Color::rgba(16, 24, 39, 255)));
+    let mut dl_bytes: Vec<u8> = Vec::new();
+    let _: Result<(), GuestAbiError> = DisplayListWireCodec::encode(&dl, &mut dl_bytes);
+    let mut render_body: Vec<u8> = vec![
+        0x20, 0x03, 0x41, 0x80, 0x20, 0x36, 0x02, 0x00, 0x20, 0x04, 0x41,
+    ];
+    let mut rem_len: i32 = dl_bytes.len() as i32;
+    loop {
+        let mut b: u8 = (rem_len & 0x7f) as u8;
+        rem_len >>= 7;
+        let done: bool = (rem_len == 0 && (b & 0x40) == 0) || (rem_len == -1 && (b & 0x40) != 0);
+        if !done {
+            b |= 0x80;
+        }
+        render_body.push(b);
+        if done {
+            break;
+        }
+    }
+    render_body.extend_from_slice(&[0x36, 0x02, 0x00, 0x41, 0x00]);
     let mut code_sec: Vec<u8> = vec![10];
     let bodies: [&[u8]; 10] = [
         &[0x41, GUEST_APP_ABI_VERSION as u8],
@@ -801,7 +824,7 @@ fn hyperlane_ota_proxy_serves_both_abi_v1_and_abi_v2_scopes() {
         &[0x41, 0x00],
         &[0x41, 0x00],
         &[0x42, 0x00],
-        &[0x41, 0x01],
+        render_body.as_slice(),
         &[0x41, 0x00],
         &[0x41, 0x00],
         &[],
@@ -814,6 +837,21 @@ fn hyperlane_ota_proxy_serves_both_abi_v1_and_abi_v2_scopes() {
         code_sec.push(0x0b);
     }
     push_v2_wasm_section(&mut v2_wasm, 10, &code_sec);
+    let mut data_sec: Vec<u8> = vec![1, 0x00, 0x41, 0x80, 0x20, 0x0b];
+    let mut rem_dlen: u32 = dl_bytes.len() as u32;
+    loop {
+        let mut b: u8 = (rem_dlen & 0x7f) as u8;
+        rem_dlen >>= 7;
+        if rem_dlen != 0 {
+            b |= 0x80;
+        }
+        data_sec.push(b);
+        if rem_dlen == 0 {
+            break;
+        }
+    }
+    data_sec.extend_from_slice(&dl_bytes);
+    push_v2_wasm_section(&mut v2_wasm, 11, &data_sec);
     let v1_rep: PublishReport = store
         .publish_artifact_scoped(
             "demo",

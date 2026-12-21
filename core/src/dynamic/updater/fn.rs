@@ -1138,7 +1138,7 @@ fn curl_download_native(
     Ok(Vec::new())
 }
 
-/// Fetches a release URL asynchronously in the browser via `window.fetch` and delivers bytes to `on_done`.
+/// Fetches a release URL asynchronously in the browser via `window.fetch` and delivers bytes to `on_done` (no-op under `guest-wasm` where the host manages update downloads).
 ///
 /// # Arguments
 ///
@@ -1155,74 +1155,82 @@ pub(crate) fn web_fetch_bytes<DoneFn>(
 ) where
     DoneFn: FnOnce(Vec<u8>, &WebUpdateEventQueue) + 'static,
 {
-    let Some(win) = window() else {
-        if let Ok(mut guard) = queue.try_borrow_mut() {
-            guard.push(ReleaseUpdateEvent::Failed(
-                UPDATER_ERR_INVALID_URL.to_string(),
-            ));
-        }
-        return;
-    };
-    let promise: Promise = win.fetch_with_str(&url);
-    let q_ok: WebUpdateEventQueue = Rc::clone(&queue);
-    let c_ok: Arc<AtomicBool> = Arc::clone(&cancel);
-    let on_resp: JsValue = Closure::once_into_js(move |resp_val: JsValue| {
-        if c_ok.load(Ordering::Acquire) {
-            return;
-        }
-        let Ok(resp) = resp_val.dyn_into::<Response>() else {
-            if let Ok(mut guard) = q_ok.try_borrow_mut() {
+    #[cfg(feature = "guest-wasm")]
+    {
+        let _: (String, WebUpdateEventQueue, Arc<AtomicBool>, DoneFn) =
+            (url, queue, cancel, on_done);
+    }
+    #[cfg(not(feature = "guest-wasm"))]
+    {
+        let Some(win) = window() else {
+            if let Ok(mut guard) = queue.try_borrow_mut() {
                 guard.push(ReleaseUpdateEvent::Failed(
                     UPDATER_ERR_INVALID_URL.to_string(),
                 ));
             }
-            notify_frame_needed();
             return;
         };
-        if !resp.ok() {
-            let status: u16 = resp.status();
-            if let Ok(mut guard) = q_ok.try_borrow_mut() {
-                guard.push(ReleaseUpdateEvent::Failed(format!("HTTP {status}")));
-            }
-            notify_frame_needed();
-            return;
-        }
-        let Ok(buf_promise) = resp.array_buffer() else {
-            notify_frame_needed();
-            return;
-        };
-        let q_buf: WebUpdateEventQueue = Rc::clone(&q_ok);
-        let c_buf: Arc<AtomicBool> = Arc::clone(&c_ok);
-        let on_buf: JsValue = Closure::once_into_js(move |ab_val: JsValue| {
-            if c_buf.load(Ordering::Acquire) {
+        let promise: Promise = win.fetch_with_str(&url);
+        let q_ok: WebUpdateEventQueue = Rc::clone(&queue);
+        let c_ok: Arc<AtomicBool> = Arc::clone(&cancel);
+        let on_resp: JsValue = Closure::once_into_js(move |resp_val: JsValue| {
+            if c_ok.load(Ordering::Acquire) {
                 return;
             }
-            let bytes: Vec<u8> = match ab_val.dyn_into::<ArrayBuffer>() {
-                Ok(ab) => Uint8Array::new(&ab).to_vec(),
-                Err(_) => Vec::new(),
+            let Ok(resp) = resp_val.dyn_into::<Response>() else {
+                if let Ok(mut guard) = q_ok.try_borrow_mut() {
+                    guard.push(ReleaseUpdateEvent::Failed(
+                        UPDATER_ERR_INVALID_URL.to_string(),
+                    ));
+                }
+                notify_frame_needed();
+                return;
             };
-            on_done(bytes, &q_buf);
-            notify_frame_needed();
+            if !resp.ok() {
+                let status: u16 = resp.status();
+                if let Ok(mut guard) = q_ok.try_borrow_mut() {
+                    guard.push(ReleaseUpdateEvent::Failed(format!("HTTP {status}")));
+                }
+                notify_frame_needed();
+                return;
+            }
+            let Ok(buf_promise) = resp.array_buffer() else {
+                notify_frame_needed();
+                return;
+            };
+            let q_buf: WebUpdateEventQueue = Rc::clone(&q_ok);
+            let c_buf: Arc<AtomicBool> = Arc::clone(&c_ok);
+            let on_buf: JsValue = Closure::once_into_js(move |ab_val: JsValue| {
+                if c_buf.load(Ordering::Acquire) {
+                    return;
+                }
+                let bytes: Vec<u8> = match ab_val.dyn_into::<ArrayBuffer>() {
+                    Ok(ab) => Uint8Array::new(&ab).to_vec(),
+                    Err(_) => Vec::new(),
+                };
+                on_done(bytes, &q_buf);
+                notify_frame_needed();
+            });
+            let q_berr: WebUpdateEventQueue = Rc::clone(&q_ok);
+            let on_berr: JsValue = Closure::once_into_js(move |err_val: JsValue| {
+                if let Ok(mut guard) = q_berr.try_borrow_mut() {
+                    guard.push(ReleaseUpdateEvent::Failed(format!("{err_val:?}")));
+                }
+                notify_frame_needed();
+            });
+            web_attach_promise_then2(&buf_promise, &on_buf, &on_berr);
         });
-        let q_berr: WebUpdateEventQueue = Rc::clone(&q_ok);
-        let on_berr: JsValue = Closure::once_into_js(move |err_val: JsValue| {
-            if let Ok(mut guard) = q_berr.try_borrow_mut() {
+        let on_err: JsValue = Closure::once_into_js(move |err_val: JsValue| {
+            if cancel.load(Ordering::Acquire) {
+                return;
+            }
+            if let Ok(mut guard) = queue.try_borrow_mut() {
                 guard.push(ReleaseUpdateEvent::Failed(format!("{err_val:?}")));
             }
             notify_frame_needed();
         });
-        web_attach_promise_then2(&buf_promise, &on_buf, &on_berr);
-    });
-    let on_err: JsValue = Closure::once_into_js(move |err_val: JsValue| {
-        if cancel.load(Ordering::Acquire) {
-            return;
-        }
-        if let Ok(mut guard) = queue.try_borrow_mut() {
-            guard.push(ReleaseUpdateEvent::Failed(format!("{err_val:?}")));
-        }
-        notify_frame_needed();
-    });
-    web_attach_promise_then2(&promise, &on_resp, &on_err);
+        web_attach_promise_then2(&promise, &on_resp, &on_err);
+    }
 }
 
 /// Attaches one-shot JavaScript `resolve` and `reject` callbacks to a browser `Promise` via `Promise.prototype.then`.
@@ -1232,7 +1240,7 @@ pub(crate) fn web_fetch_bytes<DoneFn>(
 /// - `&Promise` - Browser `Promise` handle.
 /// - `&JsValue` - One-shot fulfillment callback value.
 /// - `&JsValue` - One-shot rejection callback value.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn web_attach_promise_then2(promise: &Promise, on_ok: &JsValue, on_err: &JsValue) {
     let promise_ref: &JsValue = promise.as_ref();
     if let Ok(then_val) = Reflect::get(promise_ref, &JsValue::from_str(UPDATER_JS_METHOD_THEN))

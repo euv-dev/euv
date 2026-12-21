@@ -16,7 +16,7 @@ mod quickapp;
 mod terminal;
 pub mod viewport;
 mod wearable;
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 mod web;
 #[cfg(target_os = "windows")]
 mod windows;
@@ -29,7 +29,7 @@ pub use ios::*;
 pub use linux::*;
 #[cfg(target_os = "macos")]
 pub use macos::*;
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub use web::*;
 #[cfg(target_os = "windows")]
 pub use windows::*;

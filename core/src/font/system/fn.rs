@@ -462,13 +462,22 @@ pub(crate) fn probe_system_font() -> SystemFontInfo {
             )
         }
     }
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
     {
         SystemFontInfo::new(
             FontRenderBackend::WebCanvas,
             FONT_FAMILY_WEB_SYSTEM.to_string(),
             true,
             true,
+        )
+    }
+    #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+    {
+        SystemFontInfo::new(
+            FontRenderBackend::DeterministicBitmap,
+            FONT_FAMILY_DETERMINISTIC.to_string(),
+            true,
+            false,
         )
     }
     #[cfg(not(any(target_arch = "wasm32", unix, windows)))]
@@ -554,6 +563,7 @@ fn try_external_glyph_rasterizer(key: GlyphKey) -> Option<RasterizedGlyph> {
 }
 
 /// Increments the per-thread counter tracking lazy primary OS font face binds.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) fn record_primary_font_bind() {
     THREAD_PRIMARY_FONT_BINDS.with(|counter: &Cell<usize>| {
         counter.set(counter.get().saturating_add(1));
@@ -596,9 +606,24 @@ pub(crate) fn rasterize_native_cluster(
     {
         rasterize_coretext_cluster(cluster, q_size, style)
     }
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
     {
         rasterize_web_canvas_cluster(cluster, q_size, style)
+    }
+    #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+    {
+        let _: TextStyle = style;
+        if is_emoji_presentation_cluster(cluster) {
+            return Some(rasterize_emoji_deterministic(cluster, q_size));
+        }
+        if cluster
+            .chars()
+            .any(|ch: char| !is_zero_width_or_combining(ch))
+        {
+            None
+        } else {
+            Some(RasterizedGlyph::new(0, 0, 0, Vec::new()))
+        }
     }
     #[cfg(not(any(
         target_os = "macos",
@@ -788,9 +813,14 @@ pub(crate) fn rasterize_native_glyph(key: GlyphKey) -> Option<RasterizedGlyph> {
                 {
                     rasterize_win32_gdi_glyph(key)
                 }
-                #[cfg(target_arch = "wasm32")]
+                #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
                 {
                     rasterize_web_canvas_glyph(key)
+                }
+                #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+                {
+                    let _: GlyphKey = key;
+                    None
                 }
                 #[cfg(target_os = "linux")]
                 {
@@ -868,7 +898,7 @@ pub(crate) fn rasterize_native_glyph_into(
                 {
                     rasterize_freetype_glyph_into(key, dst)
                 }
-                #[cfg(target_arch = "wasm32")]
+                #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
                 {
                     if let Some(web_glyph) = rasterize_web_canvas_glyph(key) {
                         dst.clear();
@@ -881,6 +911,11 @@ pub(crate) fn rasterize_native_glyph_into(
                     } else {
                         None
                     }
+                }
+                #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+                {
+                    let _: (GlyphKey, &mut Vec<u8>) = (key, dst);
+                    None
                 }
                 #[cfg(not(any(target_arch = "wasm32", unix, windows)))]
                 {
@@ -959,9 +994,13 @@ pub(crate) fn rasterize_native_glyph_batch(keys: &[GlyphKey]) -> Vec<Option<Rast
             {
                 rasterize_freetype_batch(keys)
             }
-            #[cfg(target_arch = "wasm32")]
+            #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
             {
                 rasterize_web_canvas_batch(keys)
+            }
+            #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+            {
+                vec![None; keys.len()]
             }
             #[cfg(not(any(target_arch = "wasm32", unix, windows)))]
             {
@@ -7250,7 +7289,7 @@ fn rasterize_freetype_batch(keys: &[GlyphKey]) -> Vec<Option<RasterizedGlyph>> {
 /// # Returns
 ///
 /// - `Option<()>` - `Some(())` once the selected canvas and 2D context are ready.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn ensure_web_surface(
     scratch: &mut WebFontScratch,
     need_dims: (u32, u32),
@@ -7356,7 +7395,7 @@ fn ensure_web_surface(
 /// - `&mut u32` - Cached last applied packed style signature.
 /// - `&mut WebCssFontCache` - Bounded pre-cached CSS font string table.
 /// - `GlyphKey` - Quantized glyph descriptor.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 #[inline]
 fn apply_web_css_font(
     ctx2d: &CanvasRenderingContext2d,
@@ -7389,7 +7428,7 @@ fn apply_web_css_font(
 /// # Returns
 ///
 /// - `(u32, u32, u32, u32, i16, u16)` - Tuple `(cell_width, cell_height, advance, advance_q4, bearing_x, baseline_y)`.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn measure_web_text_box(
     ctx2d: &CanvasRenderingContext2d,
     text: &str,
@@ -7488,7 +7527,7 @@ fn measure_web_text_box(
 /// # Returns
 ///
 /// - `(u32, u32, u32, u32, i16, u16)` - Tuple `(cell_width, cell_height, advance, advance_q4, bearing_x, baseline_y)`.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn measure_web_glyph_cell(
     ctx2d: &CanvasRenderingContext2d,
     last_sig: &mut u32,
@@ -7511,7 +7550,7 @@ fn measure_web_glyph_cell(
 /// # Returns
 ///
 /// - `Option<(HtmlCanvasElement, WebGlyphStripBatch)>` - Ready GPU-uploadable strip canvas and non-overlapping UV placement batch.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 #[must_use]
 pub(crate) fn rasterize_web_glyph_strip_surface(
     keys: &[GlyphKey],
@@ -7598,7 +7637,7 @@ pub(crate) fn rasterize_web_glyph_strip_surface(
 /// # Returns
 ///
 /// - `u64` - Total batched readbacks performed on this thread.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 #[must_use]
 pub(crate) fn web_font_readback_count() -> u64 {
     WEB_FONT_SCRATCH.with(|cell: &RefCell<WebFontScratch>| {
@@ -7613,7 +7652,7 @@ pub(crate) fn web_font_readback_count() -> u64 {
 /// # Returns
 ///
 /// - `u64` - Total GPU strip batches rendered on this thread.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 #[must_use]
 pub(crate) fn web_font_gpu_strip_batch_count() -> u64 {
     WEB_FONT_SCRATCH.with(|cell: &RefCell<WebFontScratch>| {
@@ -7632,7 +7671,7 @@ pub(crate) fn web_font_gpu_strip_batch_count() -> u64 {
 /// # Returns
 ///
 /// - `Vec<Option<RasterizedGlyph>>` - Rasterized coverage bitmaps aligned 1:1 with `keys`.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn rasterize_web_canvas_batch(keys: &[GlyphKey]) -> Vec<Option<RasterizedGlyph>> {
     if keys.is_empty() {
         return Vec::new();
@@ -7832,7 +7871,7 @@ fn rasterize_web_canvas_batch(keys: &[GlyphKey]) -> Vec<Option<RasterizedGlyph>>
 /// # Returns
 ///
 /// - `Option<RasterizedGlyph>` - Native browser Canvas 2D rasterized cluster bitmap.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn rasterize_web_canvas_cluster(
     cluster: &str,
     physical_size: f32,
@@ -7917,7 +7956,7 @@ fn rasterize_web_canvas_cluster(
 /// # Returns
 ///
 /// - `Option<RasterizedGlyph>` - Anti-aliased coverage bitmap extracted from Canvas alpha channel.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn rasterize_web_canvas_glyph(key: GlyphKey) -> Option<RasterizedGlyph> {
     let single: [GlyphKey; 1] = [key];
     let mut batch: Vec<Option<RasterizedGlyph>> = rasterize_web_canvas_batch(&single);

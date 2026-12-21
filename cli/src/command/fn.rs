@@ -1503,6 +1503,40 @@ pub(crate) fn validate_guest_wasm_bytes(
             format!("{GUEST_BUILD_ERR_ABI_MISMATCH}: {abi_ver}"),
         ));
     }
+    let mut dry_init: GuestHostInit = GuestHostInit::default();
+    let _: &mut GuestHostInit = dry_init
+        .set_viewport_width(GUEST_DRY_RUN_WIDTH)
+        .set_viewport_height(GUEST_DRY_RUN_HEIGHT)
+        .set_scale_factor(GUEST_DRY_RUN_SCALE)
+        .set_platform_name(GUEST_DRY_RUN_PLATFORM.to_string())
+        .set_locale(GUEST_DRY_RUN_LOCALE.to_string())
+        .set_app_version(version.to_string());
+    runtime.init(&dry_init).map_err(|err: GuestRuntimeError| {
+        Error::new(
+            ErrorKind::InvalidData,
+            format!("{GUEST_BUILD_ERR_VERIFY_FAILED}: {err}"),
+        )
+    })?;
+    let mut dry_list: DisplayList = DisplayList::default();
+    let rendered: bool = runtime
+        .render_into(
+            Size::new(GUEST_DRY_RUN_WIDTH, GUEST_DRY_RUN_HEIGHT),
+            GUEST_DRY_RUN_SCALE,
+            &mut dry_list,
+        )
+        .map_err(|err: GuestRuntimeError| {
+            Error::new(
+                ErrorKind::InvalidData,
+                format!("{GUEST_BUILD_ERR_VERIFY_FAILED}: {err}"),
+            )
+        })?;
+    runtime.shutdown();
+    if !rendered || dry_list.get_commands().is_empty() {
+        return Err(Error::new(
+            ErrorKind::InvalidData,
+            GUEST_BUILD_ERR_EMPTY_RENDER,
+        ));
+    }
     let verified_exports: Vec<String> = [
         GUEST_EXPORT_MEMORY,
         GUEST_EXPORT_ABI_VERSION,

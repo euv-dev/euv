@@ -637,11 +637,11 @@ pub(crate) fn use_device_motion() -> Signal<DeviceMotionSample> {
 /// - `bool` - `true` when browser permission was requested/granted or sensors are natively managed.
 #[must_use]
 pub(crate) fn request_web_motion_permission() -> bool {
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
     {
         web_request_motion_permission_impl()
     }
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(any(not(target_arch = "wasm32"), feature = "guest-wasm"))]
     {
         true
     }

@@ -1504,7 +1504,7 @@ pub(crate) const GPU_BLUR_UNIFORM_MODE_CSTR: &[u8] = b"u_blur_pass_mode\0";
 pub(crate) const GPU_BLUR_UNIFORM_CLIP_UV_CSTR: &[u8] = b"u_clip_uv\0";
 
 /// GLSL ES 3.0 / WebGL 2 uniform name carrying normalized active clip UV bounds.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const GPU_BLUR_UNIFORM_CLIP_UV_STR: &str = "u_clip_uv";
 
 /// Null-terminated dynamic GLES symbol name for `glUniform1f`.

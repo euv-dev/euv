@@ -139,9 +139,13 @@ impl PlatformKind {
     /// - `Self` - Active compiled host platform kind.
     #[must_use]
     pub const fn current() -> Self {
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
         {
             Self::Web
+        }
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            Self::Headless
         }
         #[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
         {

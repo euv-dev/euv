@@ -437,6 +437,7 @@ impl NativeAudioDriverSlot {
         #[cfg(not(any(windows, target_os = "android", target_os = "linux")))]
         {
             #[cfg(target_arch = "wasm32")]
+            #[cfg(not(feature = "guest-wasm"))]
             web_audio_silence();
             self.set_active(false);
         }
@@ -509,7 +510,7 @@ impl AudioOutputBackend {
             driver_kind: AudioDriverKind::PullMixer,
             state: AudioOutputState::Running,
             native_slot: NativeAudioDriverSlot::default(),
-            #[cfg(target_arch = "wasm32")]
+            #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
             pump_scratch: Vec::new(),
         }
     }
@@ -591,6 +592,7 @@ impl AudioOutputBackend {
             })
         }
         #[cfg(target_arch = "wasm32")]
+        #[cfg(not(feature = "guest-wasm"))]
         {
             let core: Arc<RwLock<AudioMixerCore>> =
                 Arc::new(RwLock::new(AudioMixerCore::from_config(clean)));
@@ -611,7 +613,7 @@ impl AudioOutputBackend {
         }
         #[cfg(not(any(target_os = "macos", target_os = "ios")))]
         #[cfg(not(any(windows, target_os = "android", target_os = "linux")))]
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
         {
             let _: AudioOutputConfig = clean;
             Err(AudioOutputError::DriverUnavailable)
@@ -672,6 +674,7 @@ impl AudioOutputBackend {
             worker.flush();
         }
         #[cfg(target_arch = "wasm32")]
+        #[cfg(not(feature = "guest-wasm"))]
         if self.get_driver_kind() == AudioDriverKind::WebAudio {
             web_audio_silence();
         }
@@ -684,13 +687,14 @@ impl AudioOutputBackend {
     /// - `bool` - `true` when unlocked or already native.
     pub fn unlock_user_gesture(&mut self) -> bool {
         #[cfg(target_arch = "wasm32")]
+        #[cfg(not(feature = "guest-wasm"))]
         {
             if self.get_driver_kind() == AudioDriverKind::WebAudio {
                 return web_audio_unlock_gesture();
             }
             false
         }
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
         {
             true
         }
@@ -707,6 +711,7 @@ impl AudioOutputBackend {
     /// - `usize` - Number of stereo frames submitted to Web Audio (`0` on native pull drivers).
     pub fn pump_web_audio_frame(&mut self, dt_secs: f32) -> usize {
         #[cfg(target_arch = "wasm32")]
+        #[cfg(not(feature = "guest-wasm"))]
         {
             if self.get_driver_kind() != AudioDriverKind::WebAudio
                 || self.get_state() != AudioOutputState::Running
@@ -755,7 +760,7 @@ impl AudioOutputBackend {
                 0
             }
         }
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
         {
             let _: f32 = dt_secs;
             0
@@ -792,6 +797,7 @@ impl AudioOutputBackend {
         }
         drop(guard);
         #[cfg(target_arch = "wasm32")]
+        #[cfg(not(feature = "guest-wasm"))]
         if mute_changed && bus_muted && self.get_driver_kind() == AudioDriverKind::WebAudio {
             web_audio_silence();
         }
@@ -882,6 +888,7 @@ impl AudioOutputBackend {
         let mut next: AudioOutputConfig = config.sanitized();
         let rate_changed: bool;
         #[cfg(target_arch = "wasm32")]
+        #[cfg(not(feature = "guest-wasm"))]
         let silence: bool;
         {
             let Self {
@@ -907,6 +914,7 @@ impl AudioOutputBackend {
                 mixer.set_rate_epoch(next_epoch);
             }
             #[cfg(target_arch = "wasm32")]
+            #[cfg(not(feature = "guest-wasm"))]
             {
                 silence = *driver_kind == AudioDriverKind::WebAudio
                     && (rate_changed
@@ -916,6 +924,7 @@ impl AudioOutputBackend {
             *config = next;
         }
         #[cfg(target_arch = "wasm32")]
+        #[cfg(not(feature = "guest-wasm"))]
         if silence {
             web_audio_silence();
         }
@@ -964,6 +973,7 @@ impl AudioOutputBackend {
         }
         drop(guard);
         #[cfg(target_arch = "wasm32")]
+        #[cfg(not(feature = "guest-wasm"))]
         if self.get_driver_kind() == AudioDriverKind::WebAudio {
             if muted {
                 web_audio_silence();
@@ -982,6 +992,7 @@ impl AudioOutputBackend {
         if self.get_state() == AudioOutputState::Running {
             self.set_state(AudioOutputState::Paused);
             #[cfg(target_arch = "wasm32")]
+            #[cfg(not(feature = "guest-wasm"))]
             if self.get_driver_kind() == AudioDriverKind::WebAudio {
                 web_audio_silence();
             }
@@ -997,6 +1008,7 @@ impl AudioOutputBackend {
         if self.get_state() == AudioOutputState::Paused {
             self.set_state(AudioOutputState::Running);
             #[cfg(target_arch = "wasm32")]
+            #[cfg(not(feature = "guest-wasm"))]
             if self.get_driver_kind() == AudioDriverKind::WebAudio {
                 let _: bool = web_audio_unlock_gesture();
             }
@@ -1193,6 +1205,7 @@ impl GameAudioSession {
                 let _: bool = backend.unlock_user_gesture();
             } else if !guard.headless {
                 #[cfg(target_arch = "wasm32")]
+                #[cfg(not(feature = "guest-wasm"))]
                 {
                     let _: bool = web_audio_unlock_gesture();
                 }
@@ -1233,6 +1246,7 @@ impl GameAudioSession {
                 }
             } else if !muted && !effective_mute && !guard.headless {
                 #[cfg(target_arch = "wasm32")]
+                #[cfg(not(feature = "guest-wasm"))]
                 {
                     let _: bool = web_audio_unlock_gesture();
                 }
