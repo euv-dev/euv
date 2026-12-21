@@ -314,8 +314,10 @@ impl EuvTooltip {
                     }
                 },
             );
+            let prev_open: Cell<bool> = Cell::new(pinned);
             let cursor_eff_fn = move || {
                 let is_open: bool = hovered.get();
+                let was_open: bool = prev_open.replace(is_open);
                 let pos_opt: Option<Point> = cursor_pos.get();
                 let vp: Size = vp_sig.get();
                 let safe: SafeAreaInsets = safe_sig.get();
@@ -330,19 +332,25 @@ impl EuvTooltip {
                 if !is_open {
                     handle_cursor.with_write(
                         |tree: &mut SceneTree| {
+                            if is_node_hidden(tree, tip) {
+                                tree.cancel_subtree_transitions(tip);
+                                tree.clear_subtree_hover(tip);
+                                return;
+                            }
+                            let (cur_op, _, _, _): (f32, f32, f32, f32) =
+                                read_node_paint_state(tree, tip, (1.0, 0.0, 0.0, 1.0));
                             tree.cancel_subtree_transitions(tip);
                             tree.clear_subtree_hover(tip);
-                            if let Some(node) = tree.get_node_mut(tip) {
-                                let style: &mut Style = node.get_mut_style();
-                                let _: &mut LayoutStyle =
-                                    style.get_mut_layout().set_display(Display::None);
-                                let _: &mut PaintStyle = style
-                                    .get_mut_paint()
-                                    .set_opacity(1.0)
-                                    .set_transform(Transform2D::default());
-                                let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
-                                tree.mark_dirty(tip, dirty_l | DIRTY_PAINT);
-                            }
+                            tree.start_transition(
+                                NodeTransition::fade(
+                                    tip,
+                                    cur_op,
+                                    0.0,
+                                    motion_duration(MOTION_MICRO_SECS),
+                                    true,
+                                )
+                                .with_easing(MOTION_EASE_EXIT),
+                            );
                         },
                         (),
                     );
@@ -395,8 +403,40 @@ impl EuvTooltip {
                             top_y = (pt.get_y() - tip_h - 10.0).max(min_y);
                         }
                         top_y = top_y.clamp(min_y, (max_bottom - tip_h).max(min_y));
-                        tree.cancel_subtree_transitions(tip);
-                        if let Some(node) = tree.get_node_mut(tip) {
+                        let was_hidden: bool = is_node_hidden(tree, tip);
+                        if !was_open || was_hidden {
+                            let (cur_op, _, _, _): (f32, f32, f32, f32) =
+                                read_node_paint_state(tree, tip, (0.0, 0.0, 0.0, 1.0));
+                            let start_op: f32 = if was_hidden { 0.0 } else { cur_op };
+                            tree.cancel_subtree_transitions(tip);
+                            if let Some(node) = tree.get_node_mut(tip) {
+                                let style: &mut Style = node.get_mut_style();
+                                let _: &mut LayoutStyle = style
+                                    .get_mut_layout()
+                                    .set_display(Display::Flex)
+                                    .set_position(Position::Fixed)
+                                    .set_left(Some(left_x))
+                                    .set_top(Some(top_y))
+                                    .set_right(None)
+                                    .set_bottom(None);
+                                let _: &mut PaintStyle = style
+                                    .get_mut_paint()
+                                    .set_opacity(start_op)
+                                    .set_transform(Transform2D::default());
+                                let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                                tree.mark_dirty(tip, dirty_l | DIRTY_PAINT);
+                            }
+                            tree.start_transition(
+                                NodeTransition::fade(
+                                    tip,
+                                    start_op,
+                                    1.0,
+                                    motion_duration(MOTION_MICRO_SECS),
+                                    false,
+                                )
+                                .with_easing(MOTION_EASE_ENTER),
+                            );
+                        } else if let Some(node) = tree.get_node_mut(tip) {
                             let style: &mut Style = node.get_mut_style();
                             let _: &mut LayoutStyle = style
                                 .get_mut_layout()
@@ -406,10 +446,6 @@ impl EuvTooltip {
                                 .set_top(Some(top_y))
                                 .set_right(None)
                                 .set_bottom(None);
-                            let _: &mut PaintStyle = style
-                                .get_mut_paint()
-                                .set_opacity(1.0)
-                                .set_transform(Transform2D::default());
                             let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                             tree.mark_dirty(tip, dirty_l | DIRTY_PAINT);
                         }

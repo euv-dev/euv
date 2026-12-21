@@ -1143,7 +1143,9 @@ where
     };
     let header_style: Style = style! {
         Flex::Direction(FlexDirection::Row)
+        Flex::Wrap(FlexWrap::Wrap)
         Width::Size(Length::Percent(100.0))
+        Width::Min(Length::Number(0.0))
         Flex::JustifyContent(JustifyContent::SpaceBetween)
         Flex::AlignItems(AlignItems::Center)
         Space::Gap(Length::Number(SPACE_SM))

@@ -880,7 +880,7 @@ public final class EuvActivity extends Activity {
         private final Handler renderHandler;
         private final Object moveLock = new Object();
         private final Object safeLock = new Object();
-        private static final int TOUCH_BATCH_CAP = 32;
+        private static final int TOUCH_BATCH_CAP = 64;
         private static final int TOUCH_RECORD_BYTES = 20;
         private boolean hasPendingMove = false;
         private int pendingMoveCount = 0;
@@ -969,7 +969,9 @@ public final class EuvActivity extends Activity {
             public void doFrame(long frameTimeNanos) {
                 choreographerArmed = false;
                 if (!running || destroyed) {
-                    pumpActive = false;
+                    synchronized (moveLock) {
+                        pumpActive = false;
+                    }
                     return;
                 }
                 long gen = activeLoopGen;
@@ -981,29 +983,32 @@ public final class EuvActivity extends Activity {
                 lastNanos = frameTimeNanos;
                 flushPendingMovesOnRenderThread();
                 if (!running || destroyed || activeLoopGen != gen) {
-                    pumpActive = false;
+                    synchronized (moveLock) {
+                        pumpActive = false;
+                    }
                     return;
                 }
                 boolean forceNow = pendingForcePresent;
                 pendingForcePresent = false;
                 int presented = stepAndPresentOnRenderThread(dt, forceNow, frameTimeNanos);
                 if (!running || destroyed || activeLoopGen != gen) {
-                    pumpActive = false;
+                    synchronized (moveLock) {
+                        pumpActive = false;
+                    }
                     return;
                 }
-                boolean moreMoves;
-                synchronized (moveLock) {
-                    moreMoves = hasPendingMove;
-                }
                 int needsFrameCode = (handle != 0) ? EuvNativeBridge.nativeNeedsFrame(handle) : 0;
-                boolean needsNext = (presented < 0)
-                    || pendingForcePresent
-                    || moreMoves
-                    || (needsFrameCode != 0);
+                boolean needsNext;
+                synchronized (moveLock) {
+                    boolean moreMoves = hasPendingMove;
+                    needsNext = (presented < 0)
+                        || pendingForcePresent
+                        || moreMoves
+                        || (needsFrameCode != 0);
+                    pumpActive = needsNext;
+                }
                 if (needsNext) {
                     renderHandler.removeCallbacks(idleSettleRunnable);
-                    pumpActive = true;
-                    ensureSurfaceFrameRateLocked(true);
                     choreographerArmed = true;
                     if (needsFrameCode == 2) {
                         renderHandler.post(immediatePumpRunnable);
@@ -1011,9 +1016,7 @@ public final class EuvActivity extends Activity {
                         Choreographer.getInstance().postFrameCallback(this);
                     }
                 } else {
-                    pumpActive = false;
                     lastNanos = 0;
-                    ensureSurfaceFrameRateLocked(false);
                     if (handle != 0) {
                         int settleMs = EuvNativeBridge.nativeIdleSettleDelayMs(handle);
                         renderHandler.removeCallbacks(idleSettleRunnable);
@@ -1065,8 +1068,9 @@ public final class EuvActivity extends Activity {
                 if (!running) {
                     startLoopOnRenderThread();
                 } else if (!choreographerArmed) {
-                    pumpActive = true;
-                    ensureSurfaceFrameRateLocked(true);
+                    synchronized (moveLock) {
+                        pumpActive = true;
+                    }
                     choreographerArmed = true;
                     lastNanos = 0;
                     Choreographer.getInstance().postFrameCallback(renderFrameCallback);
@@ -1991,7 +1995,9 @@ public final class EuvActivity extends Activity {
             if (destroyed || !activityResumed || !surfaceReady || handle == 0) return;
             activeLoopGen += 1L;
             running = true;
-            pumpActive = true;
+            synchronized (moveLock) {
+                pumpActive = true;
+            }
             ensureSurfaceFrameRateLocked(true);
             choreographerArmed = true;
             lastNanos = 0;
@@ -2003,7 +2009,9 @@ public final class EuvActivity extends Activity {
         private void stopLoopOnRenderThread() {
             activeLoopGen += 1L;
             running = false;
-            pumpActive = false;
+            synchronized (moveLock) {
+                pumpActive = false;
+            }
             choreographerArmed = false;
             renderHandler.removeCallbacks(idleSettleRunnable);
             renderHandler.removeCallbacks(immediatePumpRunnable);
@@ -2295,22 +2303,47 @@ public final class EuvActivity extends Activity {
                     return true;
                 }
                 case MotionEvent.ACTION_MOVE: {
-                    int count = Math.min(TOUCH_BATCH_CAP, event.getPointerCount());
+                    int pointerCount = Math.min(TOUCH_BATCH_CAP, event.getPointerCount());
+                    int historySize = event.getHistorySize();
                     long mask = buildActiveTouchMask(event, -1);
                     boolean needsWake;
                     synchronized (moveLock) {
-                        touchRingStaging.clear();
-                        for (int i = 0; i < count; i++) {
+                        int existing = hasPendingMove ? pendingMoveCount : 0;
+                        int maxHistorySteps = (pointerCount > 0)
+                            ? Math.max(0, (TOUCH_BATCH_CAP / pointerCount) - 1)
+                            : 0;
+                        int startHist = Math.max(0, historySize - maxHistorySteps);
+                        int needed = pointerCount * ((historySize - startHist) + 1);
+                        if (existing + needed > TOUCH_BATCH_CAP) {
+                            touchRingStaging.clear();
+                            existing = 0;
+                        } else if (!hasPendingMove) {
+                            touchRingStaging.clear();
+                            existing = 0;
+                        }
+                        int written = existing;
+                        for (int h = startHist; h < historySize && written + pointerCount <= TOUCH_BATCH_CAP; h++) {
+                            for (int i = 0; i < pointerCount; i++) {
+                                touchRingStaging.putInt(MotionEvent.ACTION_MOVE);
+                                touchRingStaging.putInt(i);
+                                touchRingStaging.putInt(event.getPointerId(i));
+                                touchRingStaging.putFloat(event.getHistoricalX(i, h) / d);
+                                touchRingStaging.putFloat(event.getHistoricalY(i, h) / d);
+                                written++;
+                            }
+                        }
+                        for (int i = 0; i < pointerCount && written < TOUCH_BATCH_CAP; i++) {
                             touchRingStaging.putInt(MotionEvent.ACTION_MOVE);
                             touchRingStaging.putInt(i);
                             touchRingStaging.putInt(event.getPointerId(i));
                             touchRingStaging.putFloat(event.getX(i) / d);
                             touchRingStaging.putFloat(event.getY(i) / d);
+                            written++;
                         }
-                        pendingMoveCount = count;
+                        pendingMoveCount = written;
                         pendingMoveMask = mask;
                         needsWake = !hasPendingMove && !pumpActive;
-                        hasPendingMove = true;
+                        hasPendingMove = written > 0;
                     }
                     if (needsWake) {
                         renderHandler.post(() -> {

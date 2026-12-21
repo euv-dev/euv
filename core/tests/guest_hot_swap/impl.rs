@@ -381,3 +381,68 @@ impl GuestApp for RealMountedAppGuest {
         Ok(())
     }
 }
+
+impl GuestApp for ReentrantMeasureGuest {
+    fn init(_init: GuestHostInit) -> Self {
+        let style: TextStyle = TextStyle::default();
+        let _: Size = GuestSdkHost::host_measure_text("init-probe", &style, 0.0);
+        Self { measured_calls: 1 }
+    }
+
+    fn handle_event(&mut self, _event: GuestHostEvent) {
+        let style: TextStyle = TextStyle::default();
+        let _: Size = GuestSdkHost::host_measure_text("event-probe", &style, 0.0);
+        let ptr: i32 = GuestSdkHost::alloc(16, 4);
+        GuestSdkHost::dealloc(ptr, 16, 4);
+        self.measured_calls = self.measured_calls.saturating_add(1);
+    }
+
+    fn tick(&mut self, _dt_secs: f32, _now_ms: f64) -> GuestTickOutcome {
+        let style: TextStyle = TextStyle::default();
+        let _: Size = GuestSdkHost::host_measure_text("tick-probe", &style, 0.0);
+        self.measured_calls = self.measured_calls.saturating_add(1);
+        GuestTickOutcome::new(1, 0)
+    }
+
+    fn render(&mut self, width: f32, height: f32, _scale: f32, out: &mut DisplayList) -> bool {
+        let style: TextStyle = TextStyle::default();
+        let sz: Size = GuestSdkHost::host_measure_text("render-probe", &style, width);
+        let ptr: i32 = GuestSdkHost::alloc(32, 8);
+        GuestSdkHost::dealloc(ptr, 32, 8);
+        self.measured_calls = self.measured_calls.saturating_add(1);
+        out.push(DrawCommand::Clear(Color::new(255, 255, 255, 255)));
+        out.push(DrawCommand::FillRoundedRect {
+            rect: Rect::new(
+                0.0,
+                0.0,
+                sz.get_width().min(width),
+                sz.get_height().min(height),
+            ),
+            color: Color::new(16, 24, 40, 255),
+            radius: CornerRadius::default(),
+            border: Border::default(),
+        });
+        true
+    }
+
+    fn snapshot_state(&self) -> GuestSwapEnvelope {
+        let style: TextStyle = TextStyle::default();
+        let _: Size = GuestSdkHost::host_measure_text("snap-probe", &style, 0.0);
+        GuestSwapEnvelope::new(
+            1,
+            "0.75.3".to_string(),
+            self.measured_calls.to_le_bytes().to_vec(),
+            Vec::new(),
+        )
+    }
+
+    fn restore_state(&mut self, envelope: GuestSwapEnvelope) -> Result<(), GuestAbiError> {
+        let style: TextStyle = TextStyle::default();
+        let _: Size = GuestSdkHost::host_measure_text("restore-probe", &style, 0.0);
+        let bytes: &[u8] = envelope.get_state_bytes();
+        if bytes.len() >= 4 {
+            self.measured_calls = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+        }
+        Ok(())
+    }
+}

@@ -29,6 +29,9 @@ thread_local! {
     /// UI-thread cache of the most recently observed embedded WebView viewport `(bounds, opacity)` frame.
     pub(crate) static LAST_WEBVIEW_FRAME: RefCell<Option<(Rect, f32)>> =
         const { RefCell::new(None) };
+    /// Pending asynchronous `guest-wasm` clipboard read callbacks keyed by host `request_id`.
+    pub(crate) static PENDING_GUEST_CLIPBOARD_CALLBACKS: RefCell<Vec<(u64, ClipboardReadCallback)>> =
+        const { RefCell::new(Vec::new()) };
     /// UI-thread native WebView attach lifecycle and dispatch-deduplication state decoupled from Frame 0 sheet mount.
     pub(crate) static WEBVIEW_NATIVE_STATE: RefCell<WebViewNativeLifecycle> =
         const {

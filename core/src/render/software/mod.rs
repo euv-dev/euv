@@ -9,7 +9,6 @@ mod r#struct;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod r#type;
 
-#[cfg(not(target_arch = "wasm32"))]
 pub use r#const::BAND_WORKER_SPIN_LIMIT_ACTIVE;
 pub use r#struct::*;
 

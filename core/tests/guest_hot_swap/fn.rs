@@ -3281,3 +3281,353 @@ fn full_app_guest_multi_viewport_resize_and_text_cache_e2e() {
     GuestSdkHost::native_reset();
     ReactiveRuntime::reset();
 }
+
+#[test]
+fn guest_bridge_storage_protocol_window_commands_clipboard_and_unconditional_apis() {
+    let storage: PlatformStorageHandle = PlatformStorageHandle::in_memory();
+    let mut bridge: AppGuestHostBridge =
+        AppGuestHostBridge::with_host_services(storage.clone(), false, 2.0);
+    assert!(bridge.now_unix_ms() > 0);
+    let t1: u64 = bridge.now_monotonic_ns();
+    let t2: u64 = bridge.now_monotonic_ns();
+    assert!(t2 >= t1);
+
+    let set_wire: Vec<u8> = crate::storage::encode_guest_storage_op(
+        crate::storage::KV_GUEST_STORAGE_OP_SET,
+        "prefs:theme",
+        "dark",
+    );
+    let set_id: u64 = bridge.storage_op(&set_wire);
+    assert!(set_id > 0);
+    assert_eq!(storage.get("prefs:theme").as_deref(), Some("dark"));
+
+    let get_wire: Vec<u8> = crate::storage::encode_guest_storage_op(
+        crate::storage::KV_GUEST_STORAGE_OP_GET,
+        "prefs:theme",
+        "",
+    );
+    let get_id: u64 = bridge.storage_op(&get_wire);
+    assert!(get_id > set_id);
+
+    let del_wire: Vec<u8> = crate::storage::encode_guest_storage_op(
+        crate::storage::KV_GUEST_STORAGE_OP_REMOVE,
+        "prefs:theme",
+        "",
+    );
+    let del_id: u64 = bridge.storage_op(&del_wire);
+    assert!(del_id > get_id);
+    assert!(storage.get("prefs:theme").is_none());
+
+    let _: Result<(), PlatformError> = storage.set("prefs:k2", "v2");
+    let clr_wire: Vec<u8> = crate::storage::encode_guest_storage_op(
+        crate::storage::KV_GUEST_STORAGE_OP_CLEAR,
+        "prefs:",
+        "",
+    );
+    let clr_id: u64 = bridge.storage_op(&clr_wire);
+    assert!(clr_id > del_id);
+    assert!(storage.get("prefs:k2").is_none());
+
+    bridge.log(0, "guest-trace");
+    bridge.log(1, "guest-debug");
+    bridge.log(2, "guest-parity-log");
+    bridge.log(3, "guest-warn");
+    bridge.log(99, "guest-error");
+    let all_cursors: [CursorIcon; 14] = [
+        CursorIcon::Default,
+        CursorIcon::Pointer,
+        CursorIcon::Text,
+        CursorIcon::Crosshair,
+        CursorIcon::Move,
+        CursorIcon::NotAllowed,
+        CursorIcon::EwResize,
+        CursorIcon::NsResize,
+        CursorIcon::ColResize,
+        CursorIcon::RowResize,
+        CursorIcon::EResize,
+        CursorIcon::WResize,
+        CursorIcon::Grab,
+        CursorIcon::Grabbing,
+    ];
+    for icon in all_cursors.into_iter() {
+        let code: u32 = AppGuestHostBridge::cursor_icon_to_code(icon);
+        assert_eq!(AppGuestHostBridge::cursor_code_to_icon(code), icon);
+    }
+    assert_eq!(
+        AppGuestHostBridge::cursor_code_to_icon(999),
+        CursorIcon::Default
+    );
+    bridge.set_cursor(AppGuestHostBridge::cursor_icon_to_code(CursorIcon::Pointer));
+    bridge.set_ime_rect(Rect::new(12.0, 24.0, 140.0, 32.0));
+    let title_cmd: Vec<u8> = AppGuestHostBridge::encode_window_command(&WindowCommand::SetTitle(
+        WindowId::new(1),
+        "Guest Window".to_string(),
+    ))
+    .expect("encode title");
+    assert_eq!(bridge.push_window_command(&title_cmd), 0);
+    let size_cmd: Vec<u8> = AppGuestHostBridge::encode_window_command(&WindowCommand::SetSize(
+        WindowId::new(1),
+        800,
+        600,
+    ))
+    .expect("encode size");
+    assert_eq!(bridge.push_window_command(&size_cmd), 0);
+    let fs_cmd: Vec<u8> = AppGuestHostBridge::encode_window_command(&WindowCommand::SetFullscreen(
+        WindowId::new(1),
+        FullscreenMode::Borderless,
+    ))
+    .expect("encode fullscreen");
+    assert_eq!(bridge.push_window_command(&fs_cmd), 0);
+    let fs_win_cmd: Vec<u8> = AppGuestHostBridge::encode_window_command(
+        &WindowCommand::SetFullscreen(WindowId::new(1), FullscreenMode::Windowed),
+    )
+    .expect("encode fullscreen windowed");
+    assert_eq!(bridge.push_window_command(&fs_win_cmd), 0);
+    let fs_excl_cmd: Vec<u8> = AppGuestHostBridge::encode_window_command(
+        &WindowCommand::SetFullscreen(WindowId::new(1), FullscreenMode::Exclusive),
+    )
+    .expect("encode fullscreen exclusive");
+    assert_eq!(bridge.push_window_command(&fs_excl_cmd), 0);
+    let max_cmd: Vec<u8> =
+        AppGuestHostBridge::encode_window_command(&WindowCommand::ToggleMaximize(WindowId::new(1)))
+            .expect("encode toggle maximize");
+    assert_eq!(bridge.push_window_command(&max_cmd), 0);
+    let close_cmd: Vec<u8> =
+        AppGuestHostBridge::encode_window_command(&WindowCommand::Close(WindowId::new(1)))
+            .expect("encode close");
+    assert_eq!(bridge.push_window_command(&close_cmd), 0);
+    let redraw_cmd: Vec<u8> =
+        AppGuestHostBridge::encode_window_command(&WindowCommand::RequestRedraw(WindowId::new(1)))
+            .expect("encode redraw");
+    assert_eq!(bridge.push_window_command(&redraw_cmd), 0);
+    assert!(
+        AppGuestHostBridge::encode_window_command(&WindowCommand::SetVisible(
+            WindowId::new(1),
+            true
+        ))
+        .is_none()
+    );
+    assert_eq!(bridge.push_window_command(&[]), 1);
+    assert_eq!(bridge.push_window_command(&[1, 0]), 1);
+    assert_eq!(bridge.push_window_command(&[1, 5, 0, 0, 0, b'a']), 1);
+    assert_eq!(bridge.push_window_command(&[2, 1, 2]), 1);
+    assert_eq!(bridge.push_window_command(&[3]), 1);
+    assert_eq!(bridge.push_window_command(&[99]), 1);
+
+    let cmds: Vec<WindowCommand> = bridge.drain_pending_window_commands();
+    assert_eq!(cmds.len(), 10);
+    assert!(matches!(
+        cmds[0],
+        WindowCommand::SetCursor(_, CursorIcon::Pointer)
+    ));
+    assert!(matches!(cmds[1], WindowCommand::SetIme(_, true, _)));
+    assert!(matches!(&cmds[2], WindowCommand::SetTitle(_, title) if title == "Guest Window"));
+    assert!(matches!(cmds[3], WindowCommand::SetSize(_, 800, 600)));
+    assert!(matches!(
+        cmds[4],
+        WindowCommand::SetFullscreen(_, FullscreenMode::Borderless)
+    ));
+    assert!(matches!(
+        cmds[5],
+        WindowCommand::SetFullscreen(_, FullscreenMode::Windowed)
+    ));
+    assert!(matches!(
+        cmds[6],
+        WindowCommand::SetFullscreen(_, FullscreenMode::Exclusive)
+    ));
+    assert!(matches!(cmds[7], WindowCommand::ToggleMaximize(_)));
+    assert!(matches!(cmds[8], WindowCommand::Close(_)));
+    assert!(matches!(cmds[9], WindowCommand::RequestRedraw(_)));
+
+    let host_wid: WindowId = WindowId::new(42);
+    let rebind_cases: Vec<WindowCommand> = vec![
+        WindowCommand::SetTitle(WindowId::new(1), "T".to_string()),
+        WindowCommand::SetSize(WindowId::new(1), 640, 480),
+        WindowCommand::SetPosition(WindowId::new(1), 10, 20),
+        WindowCommand::SetResizable(WindowId::new(1), true),
+        WindowCommand::SetDecorations(WindowId::new(1), false),
+        WindowCommand::SetAlwaysOnTop(WindowId::new(1), true),
+        WindowCommand::SetFullscreen(WindowId::new(1), FullscreenMode::Borderless),
+        WindowCommand::ToggleMaximize(WindowId::new(1)),
+        WindowCommand::SetVisible(WindowId::new(1), true),
+        WindowCommand::SetCursor(WindowId::new(1), CursorIcon::Grab),
+        WindowCommand::SetIme(WindowId::new(1), true, Rect::new(1.0, 2.0, 30.0, 12.0)),
+        WindowCommand::SetStatusBarStyle(WindowId::new(1), StatusBarStyle::default()),
+        WindowCommand::RequestRedraw(WindowId::new(1)),
+        WindowCommand::SetRenderMode(WindowId::new(1), RenderMode::default()),
+        WindowCommand::Close(WindowId::new(1)),
+    ];
+    for cmd in rebind_cases.into_iter() {
+        let rebound: WindowCommand = App::rebind_window_command_id(cmd, host_wid);
+        match rebound {
+            WindowCommand::SetTitle(id, _)
+            | WindowCommand::SetSize(id, _, _)
+            | WindowCommand::SetPosition(id, _, _)
+            | WindowCommand::SetResizable(id, _)
+            | WindowCommand::SetDecorations(id, _)
+            | WindowCommand::SetAlwaysOnTop(id, _)
+            | WindowCommand::SetFullscreen(id, _)
+            | WindowCommand::ToggleMaximize(id)
+            | WindowCommand::SetVisible(id, _)
+            | WindowCommand::SetCursor(id, _)
+            | WindowCommand::SetIme(id, _, _)
+            | WindowCommand::SetStatusBarStyle(id, _)
+            | WindowCommand::RequestRedraw(id)
+            | WindowCommand::SetRenderMode(id, _)
+            | WindowCommand::Close(id) => assert_eq!(id, host_wid),
+        }
+    }
+
+    SystemCapabilities::cache_clipboard_text("clipboard-parity");
+    let clip_id: u64 = bridge.clipboard_read();
+    assert!(clip_id > 0);
+    let aud_id: u64 = bridge.audio_op(&[1, 2, 3]);
+    assert!(aud_id > 0);
+    assert_eq!(bridge.audio_op(&[]), 0);
+    assert_eq!(bridge.notify(b"Alert\0Body"), 0);
+    assert_eq!(bridge.notify(b"PlainAlert"), 0);
+    assert_eq!(bridge.notify(&[0xff, 0xfe]), 1);
+    assert_eq!(bridge.notify(&[]), 1);
+    for haptic_code in 0..=7u32 {
+        bridge.haptic(haptic_code);
+    }
+    bridge.set_scale_factor(3.0);
+    assert_eq!(bridge.register_image(0, 1, vec![0; 4]), 0);
+    let img_id: u64 = bridge.register_image(1, 1, vec![255, 0, 0, 255]);
+    assert!(img_id > 0);
+    assert_eq!(bridge.storage_op(&[4]), bridge.storage_op(&[4]) - 1);
+    assert_eq!(bridge.storage_op(&[4, 2, 0]), 0);
+    assert_eq!(bridge.storage_op(&[4, 10, 0, 0, 0, b'a']), 0);
+    assert_eq!(bridge.storage_op(&[1, 1]), 0);
+    assert_eq!(bridge.storage_op(&[2, 1, 0, 0, 0, b'k', 1, 0]), 0);
+    assert_eq!(
+        crate::storage::encode_guest_storage_op(99, "k", "v"),
+        Vec::<u8>::new()
+    );
+    assert_eq!(
+        crate::storage::encode_guest_storage_op(crate::storage::KV_GUEST_STORAGE_OP_CLEAR, "", ""),
+        vec![crate::storage::KV_GUEST_STORAGE_OP_CLEAR]
+    );
+
+    let all_platforms: [PlatformKind; 14] = [
+        PlatformKind::Web,
+        PlatformKind::Android,
+        PlatformKind::Ios,
+        PlatformKind::IpadOs,
+        PlatformKind::MacOs,
+        PlatformKind::Windows,
+        PlatformKind::Linux,
+        PlatformKind::HarmonyOs,
+        PlatformKind::Wearable,
+        PlatformKind::MiniApp,
+        PlatformKind::QuickApp,
+        PlatformKind::Terminal,
+        PlatformKind::TerminalCli,
+        PlatformKind::Headless,
+    ];
+    for kind in all_platforms.into_iter() {
+        PlatformKind::set_guest_host_platform(kind);
+        assert_eq!(PlatformKind::current(), kind);
+        let _: bool = kind.is_mobile();
+        let _: bool = kind.is_desktop();
+        let _: bool = kind.is_web();
+    }
+    PlatformKind::clear_guest_host_platform();
+
+    let kv_dir: PathBuf = make_temp_persistence_dir("kv_native_parity");
+    let kv: KeyValueStore = KeyValueStore::with_dir("parity/ns..test", kv_dir.clone());
+    assert!(kv.set("alpha", "123"));
+    assert_eq!(kv.get("alpha").as_deref(), Some("123"));
+    assert_eq!(kv.remove("alpha").as_deref(), Some("123"));
+    assert!(kv.get("alpha").is_none());
+    assert!(kv.set("beta", "456"));
+    kv.clear();
+    assert!(kv.get("beta").is_none());
+    let kv_mem: KeyValueStore = KeyValueStore::in_memory("mem-parity");
+    assert!(kv_mem.set("m1", "v1"));
+    assert_eq!(kv_mem.get("m1").as_deref(), Some("v1"));
+    assert_eq!(kv_mem.remove("m1").as_deref(), Some("v1"));
+    kv_mem.clear();
+    let kv_default_ns: KeyValueStore = KeyValueStore::with_dir("...", kv_dir.clone());
+    assert!(kv_default_ns.set("k", "v"));
+    let bad_path: PathBuf = kv_dir.join("corrupt.json");
+    let _: Result<(), io::Error> = fs::write(&bad_path, "{not-valid-json");
+    assert!(crate::storage::load_kv_entries_from_file(&bad_path).is_empty());
+    let _: PathBuf = crate::storage::resolve_platform_kv_dir();
+    let _: Result<(), io::Error> = fs::remove_dir_all(&kv_dir);
+    let _: String = App::resolve_guest_host_locale("");
+    let _: String = App::resolve_guest_host_locale("en_US");
+
+    let events: Vec<GuestHostEvent> = bridge.drain_pending_host_events();
+    assert!(events.iter().any(|ev: &GuestHostEvent| matches!(
+        ev,
+        GuestHostEvent::StorageResult { op_id, ok: true, payload }
+            if *op_id == get_id && payload.as_slice() == b"dark"
+    )));
+    assert!(events.iter().any(|ev: &GuestHostEvent| matches!(
+        ev,
+        GuestHostEvent::ClipboardData { request_id, .. } if *request_id == clip_id
+    )));
+    assert!(events.iter().any(|ev: &GuestHostEvent| matches!(
+        ev,
+        GuestHostEvent::AudioEvent { handle, kind: 1, .. } if *handle == aud_id
+    )));
+
+    let _: &ResourceIsolationPool = ResourceIsolationPool::global();
+    assert_eq!(SystemFontInfo::web_font_readback_count(), 0);
+    assert_eq!(SystemFontInfo::web_font_gpu_strip_batch_count(), 0);
+    let _: ThemeMode = GpuFrameSubmission::detect_linux_system_theme();
+    let _: u32 = BAND_WORKER_SPIN_LIMIT_ACTIVE;
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn guest_sdk_host_render_reentrant_host_measure_text_and_alloc_never_panics() {
+    GuestSdkHost::native_reset();
+    let init: GuestHostInit = sample_host_init("0.75.3");
+    let init_json: Vec<u8> = init.encode_json().expect("init json");
+    let init_ptr: i32 = GuestSdkHost::alloc(init_json.len() as i32, 4);
+    assert!(GuestSdkHost::native_write_bytes(init_ptr, &init_json));
+    assert_eq!(
+        GuestSdkHost::init_app::<ReentrantMeasureGuest>(init_ptr, init_json.len() as i32),
+        GUEST_SDK_STATUS_OK
+    );
+
+    let ev: GuestHostEvent =
+        GuestHostEvent::System(SystemEvent::LocaleChanged("zh-CN".to_string()));
+    let mut ev_wire: Vec<u8> = Vec::new();
+    GuestHostEventCodec::encode(&ev, &mut ev_wire).expect("encode event");
+    let ev_ptr: i32 = GuestSdkHost::alloc(ev_wire.len() as i32, 4);
+    assert!(GuestSdkHost::native_write_bytes(ev_ptr, &ev_wire));
+    assert_eq!(
+        GuestSdkHost::handle_event::<ReentrantMeasureGuest>(ev_ptr, ev_wire.len() as i32),
+        GUEST_SDK_STATUS_OK
+    );
+
+    let _: u64 = GuestSdkHost::tick::<ReentrantMeasureGuest>(1.0 / 60.0, 16.0, 0);
+
+    let slot_ptr: i32 = GuestSdkHost::alloc(8, 4);
+    assert_eq!(
+        GuestSdkHost::render::<ReentrantMeasureGuest>(390.0, 844.0, 2.0, slot_ptr, slot_ptr + 4),
+        GUEST_RENDER_STATUS_OK as i32
+    );
+
+    let snap_slot: i32 = GuestSdkHost::alloc(8, 4);
+    assert_eq!(
+        GuestSdkHost::snapshot_state::<ReentrantMeasureGuest>(snap_slot, snap_slot + 4),
+        GUEST_SDK_STATUS_OK
+    );
+    let snap_ptr: u32 = GuestSdkHost::native_read_u32(snap_slot).expect("snap ptr");
+    let snap_len: u32 = GuestSdkHost::native_read_u32(snap_slot + 4).expect("snap len");
+    assert!(snap_len > 0);
+    assert_eq!(
+        GuestSdkHost::restore_state::<ReentrantMeasureGuest>(snap_ptr as i32, snap_len as i32),
+        GUEST_SDK_STATUS_OK
+    );
+
+    let (entries, _, misses): (usize, u64, u64) = GuestSdkHost::text_measure_cache_stats();
+    assert!(entries >= 5);
+    assert!(misses >= 5);
+    GuestSdkHost::shutdown::<ReentrantMeasureGuest>();
+    GuestSdkHost::native_reset();
+}

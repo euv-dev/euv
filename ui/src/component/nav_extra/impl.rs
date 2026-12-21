@@ -93,6 +93,9 @@ impl EuvBreadcrumb {
                 };
                 let row_ninth_style: Style = style! {
                     Height::Min(Length::Number(26.0))
+                    Width::Min(Length::Number(0.0))
+                    Width::Max(Length::Percent(100.0))
+                    Flex::Shrink(FlexFactor::One)
                     Flex::AlignItems(AlignItems::Center)
                     Space::Padding(Edges::symmetric(SPACE_XS, SPACE_SM))
                     Paint::Radius(Length::Number(geometry.get_radius_sm()))
@@ -102,8 +105,13 @@ impl EuvBreadcrumb {
                 };
                 let text_tenth_style: Style = style! {
                     Flex::AlignSelf(AlignSelf::Center)
+                    Flex::Shrink(FlexFactor::One)
+                    Width::Min(Length::Number(0.0))
+                    Width::Max(Length::Percent(100.0))
+                    Layout::Overflow(Overflow::Hidden)
                     Text::Size(Length::Number(13.0))
                     Text::Weight(if is_cur { FontWeight::SemiBold } else { FontWeight::Normal })
+                    Text::Overflow(TextOverflow::Ellipsis)
                     Text::Color(init_fg)
                 };
                 let item: NodeId = view! {
@@ -403,6 +411,9 @@ impl EuvSteps {
             };
             let row_quaternary_style: Style = style! {
                 Flex::AlignItems(AlignItems::Center)
+                Width::Min(Length::Number(0.0))
+                Width::Max(Length::Percent(100.0))
+                Flex::Shrink(FlexFactor::One)
                 Space::Padding(Edges::symmetric(SPACE_XS, SPACE_SM))
                 Paint::Radius(Length::Number(init_tok.get_geometry().get_radius_md()))
                 Space::Gap(Length::Number(SPACE_SM))
@@ -425,8 +436,11 @@ impl EuvSteps {
                 Text::Color(init_fg)
             };
             let text_sixth_style: Style = style! {
+                Flex::Shrink(FlexFactor::One)
+                Width::Min(Length::Number(0.0))
                 Text::Size(Length::Number(13.0))
                 Text::Weight(FontWeight::Medium)
+                Text::Overflow(TextOverflow::Wrap)
                 Text::Color(theme_palette.get_foreground())
             };
             let item: NodeId = view! {
@@ -713,11 +727,12 @@ impl EuvAccordion {
                         if let Some(old_idx) = old_open
                             && let Some(&(_, _, old_chev, old_body)) = entries_slice.get(old_idx)
                         {
+                            tree.cancel_subtree_transitions(old_body);
                             if let Some(item_count) = tree.get_node_mut(old_body) {
-                                item_count
-                                    .get_mut_style()
-                                    .get_mut_layout()
-                                    .set_display(Display::None);
+                                let st: &mut Style = item_count.get_mut_style();
+                                let _: &mut LayoutStyle =
+                                    st.get_mut_layout().set_display(Display::None);
+                                let _: &mut PaintStyle = st.get_mut_paint().set_opacity(1.0);
                                 tree.mark_dirty(old_body, dirty_l | DIRTY_PAINT);
                             }
                             tree.mark_dirty(old_chev, DIRTY_PAINT);
@@ -725,13 +740,24 @@ impl EuvAccordion {
                         if let Some(new_idx) = next_open
                             && let Some(&(_, _, new_chev, new_body)) = entries_slice.get(new_idx)
                         {
+                            tree.cancel_subtree_transitions(new_body);
                             if let Some(node_entry) = tree.get_node_mut(new_body) {
-                                node_entry
-                                    .get_mut_style()
-                                    .get_mut_layout()
-                                    .set_display(Display::Flex);
+                                let st: &mut Style = node_entry.get_mut_style();
+                                let _: &mut LayoutStyle =
+                                    st.get_mut_layout().set_display(Display::Flex);
+                                let _: &mut PaintStyle = st.get_mut_paint().set_opacity(0.0);
                                 tree.mark_dirty(new_body, dirty_l | DIRTY_PAINT);
                             }
+                            tree.start_transition(
+                                NodeTransition::fade(
+                                    new_body,
+                                    0.0,
+                                    1.0,
+                                    motion_duration(MOTION_MICRO_SECS),
+                                    false,
+                                )
+                                .with_easing(MOTION_EASE_ENTER),
+                            );
                             tree.mark_dirty(new_chev, DIRTY_PAINT);
                         }
                     }

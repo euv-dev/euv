@@ -459,18 +459,32 @@ impl EuvCollapsible {
                 let write_open = move |tree: &mut SceneTree| {
                     let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                     if let Some(item_count) = tree.get_node_mut(divider) {
-                        item_count
+                        let _: &mut LayoutStyle = item_count
                             .get_mut_style()
                             .get_mut_layout()
                             .set_display(next_disp);
                         tree.mark_dirty(divider, dirty_l | DIRTY_PAINT);
                     }
+                    tree.cancel_subtree_transitions(body);
                     if let Some(node_entry) = tree.get_node_mut(body) {
-                        node_entry
-                            .get_mut_style()
-                            .get_mut_layout()
-                            .set_display(next_disp);
+                        let st: &mut Style = node_entry.get_mut_style();
+                        let _: &mut LayoutStyle = st.get_mut_layout().set_display(next_disp);
+                        let _: &mut PaintStyle =
+                            st.get_mut_paint()
+                                .set_opacity(if is_open { 0.0 } else { 1.0 });
                         tree.mark_dirty(body, dirty_l | DIRTY_PAINT);
+                    }
+                    if is_open {
+                        tree.start_transition(
+                            NodeTransition::fade(
+                                body,
+                                0.0,
+                                1.0,
+                                motion_duration(MOTION_MICRO_SECS),
+                                false,
+                            )
+                            .with_easing(MOTION_EASE_ENTER),
+                        );
                     }
                 };
                 handle.with_write(write_open, ());

@@ -67,15 +67,12 @@ fn resource_budgeted_channel_enforces_item_and_time_budgets() {
     assert_eq!(batch3, vec![3, 4]);
     assert_eq!(r3.get_drained_count(), 2);
     assert!(!r3.get_deferred_by_budget());
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let tx: Sender<u32> = ch.sender();
-        assert!(tx.send(99).is_ok());
-        let mut out: Vec<u32> = Vec::new();
-        let r4: ResourceDrainReceipt = ch.drain_within_budget(4, 0, |v: u32| out.push(v));
-        assert_eq!(out, vec![99]);
-        assert_eq!(r4.get_drained_count(), 1);
-    }
+    let tx: ResourceEventSender<u32> = ch.sender();
+    assert!(tx.send(99).is_ok());
+    let mut out: Vec<u32> = Vec::new();
+    let r4: ResourceDrainReceipt = ch.drain_within_budget(4, 0, |v: u32| out.push(v));
+    assert_eq!(out, vec![99]);
+    assert_eq!(r4.get_drained_count(), 1);
 }
 
 #[test]

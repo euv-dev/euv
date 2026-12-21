@@ -280,6 +280,41 @@ impl<'a> GameRenderContext<'a> {
         });
     }
 
+    /// Draws an outlined rectangle with uniform rounded corners in viewport-local coordinates.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable render context.
+    /// - `Rect` - Local rectangle bounds.
+    /// - `f32` - Stroke thickness in logical pixels.
+    /// - `Color` - Stroke color.
+    /// - `f32` - Uniform corner radius in logical pixels.
+    pub fn stroke_rounded_rect(
+        &mut self,
+        rect: Rect,
+        stroke_width: f32,
+        color: Color,
+        radius: f32,
+    ) {
+        let Self {
+            bounds,
+            display_list,
+            ..
+        } = self;
+        let world: Rect = Rect::new(
+            bounds.get_x() + rect.get_x(),
+            bounds.get_y() + rect.get_y(),
+            rect.get_width(),
+            rect.get_height(),
+        );
+        display_list.push(DrawCommand::FillRoundedRect {
+            rect: world,
+            color: COLOR_TRANSPARENT,
+            radius: CornerRadius::all(radius.max(0.0)),
+            border: Border::new(stroke_width, color),
+        });
+    }
+
     /// Draws an outlined rectangle in viewport-local coordinates.
     ///
     /// # Arguments
@@ -411,6 +446,48 @@ impl<'a> GameRenderContext<'a> {
             text,
             style,
         });
+    }
+
+    /// Draws clipped HUD or debug text constrained strictly inside `rect` with explicit overflow policy.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable render context.
+    /// - `Rect` - Local text bounding and clip rectangle.
+    /// - `String` - Text string.
+    /// - `f32` - Font size in logical pixels.
+    /// - `Color` - Foreground color.
+    /// - `TextOverflow` - Wrapping or ellipsis overflow policy.
+    pub fn draw_text_in_rect(
+        &mut self,
+        rect: Rect,
+        text: String,
+        font_size: f32,
+        color: Color,
+        overflow: TextOverflow,
+    ) {
+        let Self {
+            bounds,
+            display_list,
+            ..
+        } = self;
+        let world: Rect = Rect::new(
+            bounds.get_x() + rect.get_x(),
+            bounds.get_y() + rect.get_y(),
+            rect.get_width().max(0.0),
+            rect.get_height().max(0.0),
+        );
+        let mut style: TextStyle = TextStyle::default();
+        style.set_font_size(font_size);
+        style.set_color(color);
+        style.set_overflow(overflow);
+        display_list.push(DrawCommand::PushClip(world));
+        display_list.push(DrawCommand::TextRun {
+            rect: world,
+            text,
+            style,
+        });
+        display_list.push(DrawCommand::PopClip);
     }
 
     /// Draws HUD or debug text from a borrowed slice using the display list's recycled string pool for zero steady-state allocations.
@@ -624,7 +701,12 @@ impl<'a> GameRenderContext<'a> {
                 );
                 self.fill_rounded_rect(rect, sp.get_color(), sp.get_corner_radius() * zoom);
                 if sp.get_accent().get_alpha() > 0 {
-                    self.stroke_rect(rect, 1.5, sp.get_accent());
+                    self.stroke_rounded_rect(
+                        rect,
+                        1.5,
+                        sp.get_accent(),
+                        sp.get_corner_radius() * zoom,
+                    );
                 }
             }
             EntityVisualShape::Circle => {

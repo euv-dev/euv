@@ -794,15 +794,21 @@ impl GpuFrameSubmission {
         parse_windows_light_theme_registry(reg_value)
     }
 
-    /// Detects active Linux desktop light/dark appearance via fast non-blocking environment and GTK config inspection.
+    /// Detects active Linux desktop light/dark appearance via fast non-blocking environment and GTK config inspection (`ThemeMode::Light` fallback on WebAssembly).
     ///
     /// # Returns
     ///
     /// - `ThemeMode` - Detected Linux appearance mode.
-    #[cfg(not(target_arch = "wasm32"))]
     #[must_use]
     pub fn detect_linux_system_theme() -> ThemeMode {
-        detect_linux_system_theme()
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            detect_linux_system_theme()
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            ThemeMode::Light
+        }
     }
 
     /// Decodes one Win32 `WM_CHAR` UTF-16 code unit into a Unicode scalar, buffering high surrogates (`0xD800..=0xDBFF`) until the matching low surrogate (`0xDC00..=0xDFFF`) arrives.

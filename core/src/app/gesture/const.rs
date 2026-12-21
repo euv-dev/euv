@@ -1,8 +1,8 @@
 /// Minimum logical touch displacement in pixels before gesture disambiguation resolves out of `Pending`.
-pub(crate) const GESTURE_TOUCH_SLOP_DP: f32 = 10.0;
+pub(crate) const GESTURE_TOUCH_SLOP_DP: f32 = 6.0;
 
 /// Fallback logical touch displacement in pixels at which ambiguous 45-degree motion commits to the larger axis.
-pub(crate) const GESTURE_DIAGONAL_RESOLVE_DP: f32 = 15.0;
+pub(crate) const GESTURE_DIAGONAL_RESOLVE_DP: f32 = 10.0;
 
 /// Minimum dominant-to-cross-axis displacement ratio required for clean axis-locked gesture disambiguation.
 pub(crate) const GESTURE_AXIS_HYSTERESIS_RATIO: f32 = 1.25;

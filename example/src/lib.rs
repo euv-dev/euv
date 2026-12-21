@@ -76,6 +76,6 @@ use {
     web_sys::{
         self, Document, DomRect, Element, EventSource, EventTarget, HtmlCanvasElement, HtmlElement,
         KeyboardEvent, MediaQueryList, MessageEvent, Performance, RequestInit, RequestMode,
-        Response, Storage, WheelEvent, Window, window,
+        Response, WheelEvent, Window, window,
     },
 };

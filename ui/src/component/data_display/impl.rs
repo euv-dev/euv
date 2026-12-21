@@ -28,8 +28,10 @@ impl EuvTag {
         row_st
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Row)
-            .set_flex_shrink(0.0)
+            .set_flex_shrink(1.0)
             .set_width(Length::FitContent)
+            .set_min_width(Length::Number(0.0))
+            .set_max_width(Length::Percent(100.0))
             .set_height(Length::Number(24.0))
             .set_justify_content(JustifyContent::Center)
             .set_align_items(AlignItems::Center)
@@ -44,6 +46,12 @@ impl EuvTag {
             ))
             .set_radius(CornerRadius::all(RADIUS_PILL));
         let mut txt_st: Style = Style::default();
+        txt_st
+            .get_mut_layout()
+            .set_flex_shrink(1.0)
+            .set_min_width(Length::Number(0.0))
+            .set_max_width(Length::Percent(100.0))
+            .set_overflow(Overflow::Hidden);
         txt_st
             .get_mut_text()
             .set_font_size(12.0)
@@ -513,6 +521,7 @@ impl EuvTimeline {
         let timeline_row_style: Style = style! {
             Flex::Direction(FlexDirection::Row)
             Width::Size(Length::Percent(100.0))
+            Width::Min(Length::Number(0.0))
             Flex::AlignItems(AlignItems::Start)
             Space::Gap(Length::Number(SPACE_MD))
         };
@@ -532,18 +541,24 @@ impl EuvTimeline {
         };
         let text_quaternary_style: Style = style! {
             Width::Size(Length::Percent(100.0))
+            Width::Min(Length::Number(0.0))
             Text::Size(Length::Number(14.0))
             Text::Weight(FontWeight::SemiBold)
+            Text::Overflow(TextOverflow::Wrap)
             Text::Color(theme_palette.get_foreground())
         };
         let text_fifth_style: Style = style! {
             Width::Size(Length::Percent(100.0))
+            Width::Min(Length::Number(0.0))
             Text::Size(Length::Number(11.0))
+            Text::Overflow(TextOverflow::Wrap)
             Text::Color(theme_palette.get_muted_foreground())
         };
         let text_sixth_style: Style = style! {
             Width::Size(Length::Percent(100.0))
+            Width::Min(Length::Number(0.0))
             Text::Size(Length::Number(13.0))
+            Text::Overflow(TextOverflow::Wrap)
             Text::Color(theme_palette.get_muted_foreground())
         };
         view! {

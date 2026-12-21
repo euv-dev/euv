@@ -153,6 +153,8 @@ impl EuvSidebarNav {
                             .get_mut_layout()
                             .set_flex_direction(FlexDirection::Row)
                             .set_width(Length::Percent(100.0))
+                            .set_min_width(Length::Number(0.0))
+                            .set_overflow(Overflow::Hidden)
                             .set_padding(Edges::new(top_pad, SPACE_SM, 4.0, SPACE_SM));
                         let sec_row: NodeId = tree.create_view(sec_row_st);
                         let sec_txt: NodeId = tree.create_text(sec.to_string(), base_sec_txt_st);
@@ -373,10 +375,17 @@ impl EuvTabs {
             SPACE_SM
         };
         let tab_font_size: f32 = if labels.len() >= 6 { 11.5 } else { 13.0 };
+        let bar_wrap: FlexWrap = if labels.len() >= 5 {
+            FlexWrap::Wrap
+        } else {
+            FlexWrap::NoWrap
+        };
+        let tab_min_w: f32 = if labels.len() >= 5 { 68.0 } else { 0.0 };
         let bar_st: Style = style! {
             Flex::Direction(FlexDirection::Row)
-            Flex::Wrap(FlexWrap::NoWrap)
+            Flex::Wrap(bar_wrap)
             Width::Size(Length::Percent(100.0))
+            Width::Min(Length::Number(0.0))
             Space::Gap(Length::Number(CONTROL_INSET))
             Space::Padding(Edges::all(CONTROL_INSET))
             Layout::Overflow(Overflow::Hidden)
@@ -388,7 +397,7 @@ impl EuvTabs {
             Flex::Grow(FlexFactor::One)
             Flex::Shrink(FlexFactor::One)
             Flex::Basis(Length::Number(0.0))
-            Width::Min(Length::Number(0.0))
+            Width::Min(Length::Number(tab_min_w))
             Height::Size(Length::Number(init_g.get_control_sm()))
             Flex::JustifyContent(JustifyContent::Center)
             Flex::AlignItems(AlignItems::Center)

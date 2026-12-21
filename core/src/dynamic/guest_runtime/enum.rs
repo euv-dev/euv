@@ -122,6 +122,8 @@ pub enum GuestBootDecision {
         version: String,
         /// Verified SHA-256 digest.
         sha256: String,
+        /// Optional verified release HMAC-SHA256 signature.
+        signature: String,
         /// Raw WebAssembly binary bytes.
         wasm_bytes: Vec<u8>,
     },
@@ -131,6 +133,8 @@ pub enum GuestBootDecision {
         version: String,
         /// Verified LKG SHA-256 digest.
         sha256: String,
+        /// Optional verified release HMAC-SHA256 signature.
+        signature: String,
         /// Raw LKG WebAssembly binary bytes.
         wasm_bytes: Vec<u8>,
         /// Quarantined active SHA-256 digest, if an active module was retired on crash loop.

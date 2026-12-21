@@ -244,6 +244,76 @@ impl FramePollPacer {
     }
 }
 
+/// Clone implementation for [`ResourceEventSender`] without requiring `T: Clone`.
+impl<T> Clone for ResourceEventSender<T> {
+    /// Clones this producer handle while referencing the same underlying event channel.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Existing producer handle.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Cloned producer handle.
+    fn clone(&self) -> Self {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let Self { sender } = self;
+            Self {
+                sender: sender.clone(),
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let Self { queue } = self;
+            Self {
+                queue: Rc::clone(queue),
+            }
+        }
+    }
+}
+
+/// Non-blocking enqueue operations for [`ResourceEventSender`].
+impl<T> ResourceEventSender<T> {
+    /// Enqueues `event` into the associated [`BudgetedEventChannel`] without blocking.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Producer handle reference.
+    /// - `T` - Completion event payload.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), T>` - `Ok(())` when accepted, or `Err(event)` if the native receiver was dropped.
+    pub fn send(&self, event: T) -> Result<(), T> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let Self { sender } = self;
+            sender.send(event).map_err(|err: SendError<T>| err.0)
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let Self { queue } = self;
+            queue.borrow_mut().push_back(event);
+            Ok(())
+        }
+    }
+
+    /// Enqueues `event` into the associated [`BudgetedEventChannel`], returning `true` when accepted.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Producer handle reference.
+    /// - `T` - Completion event payload.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when enqueued cleanly.
+    pub fn push(&self, event: T) -> bool {
+        self.send(event).is_ok()
+    }
+}
+
 /// Default construction for [`BudgetedEventChannel`].
 impl<T> Default for BudgetedEventChannel<T> {
     /// Creates an empty [`BudgetedEventChannel`].
@@ -301,16 +371,31 @@ impl<T> BudgetedEventChannel<T> {
         }
     }
 
-    /// Clones a thread-safe `Sender<T>` handle for background workers on native targets.
+    /// Clones a cross-platform non-blocking [`ResourceEventSender`] handle for producers.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Channel reference.
     ///
     /// # Returns
     ///
-    /// - `Sender<T>` - Cloned non-blocking sender handle.
-    #[cfg(not(target_arch = "wasm32"))]
+    /// - `ResourceEventSender<T>` - Cloned non-blocking sender handle.
     #[must_use]
-    pub fn sender(&self) -> Sender<T> {
-        let Self { sender, .. } = self;
-        sender.clone()
+    pub fn sender(&self) -> ResourceEventSender<T> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let Self { sender, .. } = self;
+            ResourceEventSender {
+                sender: sender.clone(),
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let Self { queue } = self;
+            ResourceEventSender {
+                queue: Rc::clone(queue),
+            }
+        }
     }
 
     /// Drains queued events on the UI thread until empty, `max_items` reached, or `budget_us` elapsed.
@@ -334,12 +419,10 @@ impl<T> BudgetedEventChannel<T> {
         F: FnMut(T),
     {
         let limit: usize = max_items.max(1);
-        #[cfg(not(target_arch = "wasm32"))]
-        let started: Instant = Instant::now();
+        let started: MonotonicInstant = MonotonicInstant::now();
         let mut drained_count: usize = 0;
         let mut deferred_by_budget: bool = false;
         while drained_count < limit {
-            #[cfg(not(target_arch = "wasm32"))]
             if budget_us > 0
                 && drained_count > 0
                 && (started.elapsed().as_micros() as u64) >= budget_us
@@ -347,8 +430,6 @@ impl<T> BudgetedEventChannel<T> {
                 deferred_by_budget = true;
                 break;
             }
-            #[cfg(target_arch = "wasm32")]
-            let _: u64 = budget_us;
             let next_event: Option<T> = {
                 #[cfg(not(target_arch = "wasm32"))]
                 {
@@ -400,7 +481,6 @@ impl ResourceIsolationPool {
     /// # Returns
     ///
     /// - `&'static Self` - Global isolated resource worker pool.
-    #[cfg(not(target_arch = "wasm32"))]
     #[must_use]
     pub fn global() -> &'static Self {
         RESOURCE_ISOLATION_GLOBAL.get_or_init(Self::default)

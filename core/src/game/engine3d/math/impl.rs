@@ -475,7 +475,7 @@ impl Vec3 {
     #[cfg(target_arch = "aarch64")]
     #[inline(always)]
     #[must_use]
-    pub unsafe fn aces_rgba8_luma_4x_neon(
+    pub(crate) unsafe fn aces_rgba8_luma_4x_neon(
         red_v: core::arch::aarch64::float32x4_t,
         green_v: core::arch::aarch64::float32x4_t,
         blue_v: core::arch::aarch64::float32x4_t,
@@ -621,86 +621,6 @@ impl Vec3 {
         (rgba, luma)
     }
 
-    /// Maps eight HDR scalar values through the ACES filmic tone curve into 12-bit LUT indices `[0..=4096]` using bit-exact unfused AVX2 IEEE-754 arithmetic.
-    ///
-    /// # Arguments
-    ///
-    /// - `[f32; 8]` - Eight linear HDR channel scalars.
-    ///
-    /// # Returns
-    ///
-    /// - `[u32; 8]` - Clamped LUT indices into `LINEAR_TO_SRGB_LUT` bit-identical to two `aces_indices_4x` calls.
-    ///
-    /// # Safety
-    ///
-    /// - Caller must verify x86_64 AVX2 hardware and OS support before invoking this function.
-    #[cfg(target_arch = "x86_64")]
-    #[target_feature(enable = "avx2")]
-    #[must_use]
-    pub unsafe fn aces_indices_8x_avx2(vals: [f32; 8]) -> [u32; 8] {
-        let mut out: [i32; 8] = [0; 8];
-        // SAFETY: `vals` and `out` are valid 32-byte stack arrays and caller guarantees AVX2 support.
-        unsafe {
-            let zero: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_set1_ps(0.0);
-            let one: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_set1_ps(1.0);
-            let coord_x: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_max_ps(
-                core::arch::x86_64::_mm256_loadu_ps(vals.as_ptr()),
-                zero,
-            );
-            let num: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_mul_ps(
-                coord_x,
-                core::arch::x86_64::_mm256_add_ps(
-                    core::arch::x86_64::_mm256_mul_ps(
-                        coord_x,
-                        core::arch::x86_64::_mm256_set1_ps(2.51),
-                    ),
-                    core::arch::x86_64::_mm256_set1_ps(0.03),
-                ),
-            );
-            let den: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_add_ps(
-                core::arch::x86_64::_mm256_mul_ps(
-                    coord_x,
-                    core::arch::x86_64::_mm256_add_ps(
-                        core::arch::x86_64::_mm256_mul_ps(
-                            coord_x,
-                            core::arch::x86_64::_mm256_set1_ps(2.43),
-                        ),
-                        core::arch::x86_64::_mm256_set1_ps(0.59),
-                    ),
-                ),
-                core::arch::x86_64::_mm256_set1_ps(0.14),
-            );
-            let mapped: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_min_ps(
-                core::arch::x86_64::_mm256_max_ps(
-                    core::arch::x86_64::_mm256_div_ps(num, den),
-                    zero,
-                ),
-                one,
-            );
-            let scaled: core::arch::x86_64::__m256 = core::arch::x86_64::_mm256_add_ps(
-                core::arch::x86_64::_mm256_mul_ps(
-                    mapped,
-                    core::arch::x86_64::_mm256_set1_ps(4096.0),
-                ),
-                core::arch::x86_64::_mm256_set1_ps(0.5),
-            );
-            core::arch::x86_64::_mm256_storeu_si256(
-                out.as_mut_ptr().cast::<core::arch::x86_64::__m256i>(),
-                core::arch::x86_64::_mm256_cvttps_epi32(scaled),
-            );
-        }
-        [
-            out[0].clamp(0, 4096) as u32,
-            out[1].clamp(0, 4096) as u32,
-            out[2].clamp(0, 4096) as u32,
-            out[3].clamp(0, 4096) as u32,
-            out[4].clamp(0, 4096) as u32,
-            out[5].clamp(0, 4096) as u32,
-            out[6].clamp(0, 4096) as u32,
-            out[7].clamp(0, 4096) as u32,
-        ]
-    }
-
     /// Zero-spill x86_64 AVX2 8-pixel ACES filmic tone mapper operating directly on `__m256` HDR RGB registers with bit-exact unfused IEEE-754 arithmetic.
     ///
     /// # Arguments
@@ -719,7 +639,7 @@ impl Vec3 {
     #[cfg(target_arch = "x86_64")]
     #[target_feature(enable = "avx2")]
     #[must_use]
-    pub unsafe fn aces_rgba8_luma_8x_avx2(
+    pub(crate) unsafe fn aces_rgba8_luma_8x_avx2(
         red_v: core::arch::x86_64::__m256,
         green_v: core::arch::x86_64::__m256,
         blue_v: core::arch::x86_64::__m256,

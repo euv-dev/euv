@@ -1006,6 +1006,8 @@ pub(crate) fn mount_window_permissions_card(
                 style! {
                     Flex::Grow(FlexFactor::One)
                     Flex::Shrink(FlexFactor::One)
+                    Width::Min(Length::Number(0.0))
+                    Layout::Overflow(Overflow::Hidden)
                     Text::Size(Length::Number(13.0))
                     Text::Weight(FontWeight::SemiBold)
                     Text::Color(cur.get_palette().get_card_foreground())

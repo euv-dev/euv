@@ -228,30 +228,50 @@ impl ChromeScrollObserver {
             EventKind::Scroll(delta) => delta.get_y(),
             _ => 0.0,
         };
-        let (visible, scroll_y): (bool, f32) = self.get_scene().with_read(
+        let (visible, scroll_y, max_scroll_y): (bool, f32, f32) = self.get_scene().with_read(
             |tree: &SceneTree| {
                 tree.get_node(scroll_node)
                     .map(|scene_node: &SceneNode| {
                         let vis: bool =
                             scene_node.get_alive() && tree.is_node_interactive(scroll_node);
-                        (vis, scene_node.get_layout_box().get_scroll_offset().get_y())
+                        let view_h: f32 = scene_node
+                            .layout_box_ref()
+                            .get_content_bounds()
+                            .get_height()
+                            .max(0.0);
+                        let total_h: f32 = scene_node
+                            .virtual_scroll_metrics()
+                            .map(|(_, vh): (f32, f32)| vh)
+                            .unwrap_or_else(|| {
+                                scene_node.layout_box_ref().get_content_size().get_height()
+                            });
+                        let max_y: f32 = if total_h.is_finite() && view_h.is_finite() {
+                            (total_h - view_h).max(0.0)
+                        } else {
+                            0.0
+                        };
+                        (
+                            vis,
+                            scene_node.layout_box_ref().get_scroll_offset().get_y(),
+                            max_y,
+                        )
                     })
-                    .unwrap_or((false, 0.0))
+                    .unwrap_or((false, 0.0, 0.0))
             },
-            (false, 0.0),
+            (false, 0.0, 0.0),
         );
         if !visible {
             return;
         }
+        let currently_hidden: bool = self.get_chrome_hidden().get_untracked();
         let mut tracker: ChromeScrollAutoHideState = self.get_state().get();
-        let next_opt: Option<bool> = tracker.on_scroll(
-            scroll_node,
-            scroll_y,
-            event_dy,
-            self.get_chrome_hidden().get_untracked(),
-        );
+        let next_opt: Option<bool> =
+            tracker.on_scroll(scroll_node, scroll_y, event_dy, currently_hidden);
         self.get_state().set(tracker);
         if let Some(next_hidden) = next_opt {
+            if next_hidden && max_scroll_y < SHELL_AUTO_HIDE_MIN_OVERFLOW_Y {
+                return;
+            }
             let _: bool = self.get_chrome_hidden().set_if_changed(next_hidden);
         }
     }
@@ -1800,6 +1820,7 @@ impl EuvAppShell {
         let mut crumb_txt: NodeId = NodeId::default();
         let mut crumb_trail_row: NodeId = NodeId::default();
         let mut main_area: NodeId = NodeId::default();
+        let mut side_rail_divider: NodeId = NodeId::default();
         let mut bottom_bar_host: NodeId = NodeId::default();
         let mut drawer_portal: NodeId = NodeId::default();
         let mut drawer_panel: NodeId = NodeId::default();
@@ -2324,6 +2345,16 @@ impl EuvAppShell {
             Paint::Radius(Length::Number(RADIUS_PILL))
             Paint::Background(palette.get_muted_foreground().with_alpha(128))
         };
+        let side_rail_divider_style: Style = style! {
+            Layout::Display(Display::None)
+            Layout::Position(Position::Fixed)
+            Space::Inset(Inset::new(Some(0.0), None, None, Some(0.0)))
+            Width::Size(Length::Number(div_h))
+            Height::Size(Length::Percent(100.0))
+            Paint::Background(palette.get_border())
+            Interact::PointerEvents(PointerEvents::None)
+            Layout::ZIndex(ZIndex::Layer(Z_INDEX_CHROME))
+        };
         let root: NodeId = view! {
             column {
                 style: column_style
@@ -2453,6 +2484,10 @@ impl EuvAppShell {
                 portal {
                     node_ref: top_chrome_portal
                     style: top_chrome_portal_style
+                }
+                view {
+                    node_ref: side_rail_divider
+                    style: side_rail_divider_style
                 }
                 row {
                     node_ref: bottom_bar_host
@@ -3217,6 +3252,8 @@ impl EuvAppShell {
             let drawer_portal_left_layout: Rc<Cell<f32>> = Rc::clone(&drawer_portal_left_cell);
             let drawer_logo_anchor_layout: Rc<Cell<(f32, f32, f32, f32)>> =
                 Rc::clone(&drawer_logo_anchor_cell);
+            let prev_structural_key: Rc<Cell<Option<ShellStructuralLayoutKey>>> =
+                Rc::new(Cell::new(None));
             let _: Effect = Effect::new(move || {
                 let breakpoint_tier: Breakpoint = bp_sig.get();
                 let box_size: Size = vp_sig.get();
@@ -3375,7 +3412,8 @@ impl EuvAppShell {
                 let drawer_max_w: f32 = (drawer_avail_w * 0.88)
                     .clamp(drawer_def_w + 40.0, 380.0)
                     .min(drawer_portal_w);
-                let drawer_target_w: f32 = if drawer_expanded.get() {
+                let is_drawer_expanded: bool = drawer_expanded.get();
+                let drawer_target_w: f32 = if is_drawer_expanded {
                     drawer_max_w
                 } else {
                     drawer_def_w
@@ -3383,6 +3421,22 @@ impl EuvAppShell {
                 let show_desktop_sidebar: bool = !is_fullscreen
                     && !is_mobile
                     && sidebar_visible_opt.is_none_or(|sig: Signal<bool>| sig.get());
+                let structural_key: ShellStructuralLayoutKey = (
+                    breakpoint_tier,
+                    box_size.get_width().to_bits(),
+                    box_size.get_height().to_bits(),
+                    safe.get_top().to_bits(),
+                    safe.get_right().to_bits(),
+                    safe.get_bottom().to_bits(),
+                    safe.get_left().to_bits(),
+                    is_keyboard_visible,
+                    is_fullscreen,
+                    auto_hide_active,
+                    is_drawer_expanded,
+                    show_desktop_sidebar,
+                );
+                let chrome_only_toggle: bool =
+                    prev_structural_key.replace(Some(structural_key)) == Some(structural_key);
                 let desktop_disp: Display = if show_desktop_sidebar {
                     Display::Flex
                 } else {
@@ -3391,522 +3445,650 @@ impl EuvAppShell {
                 let mut deferred_page_edges: Option<Edges> = None;
                 handle_layout.with_write(
                     |tree: &mut SceneTree| {
-                        let target_sidebar_parent: NodeId =
-                            if is_mobile { drawer_scroll } else { nav_rail };
-                        let cur_parent: Option<NodeId> =
-                            tree.get_node(sidebar).and_then(SceneNode::parent_id);
-                        let reparented_sidebar: bool = cur_parent != Some(target_sidebar_parent);
-                        if reparented_sidebar {
-                            tree.append_child(target_sidebar_parent, sidebar);
-                        }
-                        if let Some(sn) = tree.get_node_mut(sidebar) {
-                            sn.get_mut_style().get_mut_layout().set_flex_shrink(0.0);
-                        }
-                        if let Some(footer_id) = sidebar_footer {
-                            let cur_f: Option<NodeId> =
-                                tree.get_node(footer_id).and_then(SceneNode::parent_id);
-                            if cur_f != Some(target_sidebar_parent) || reparented_sidebar {
-                                tree.append_child(target_sidebar_parent, footer_id);
-                            }
-                            if let Some(fn_node) = tree.get_node_mut(footer_id) {
-                                fn_node
-                                    .get_mut_style()
-                                    .get_mut_layout()
-                                    .set_flex_shrink(0.0);
-                            }
-                        }
                         let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                         let mask_all: u16 = dirty_l | DIRTY_PAINT;
-                        tree.mark_dirty(sidebar, mask_all);
-                        scratch_children.clear();
-                        if tree.get_node(sidebar).is_some() {
-                            scratch_children.extend(tree.children_iter(sidebar));
-                        }
-                        for child_id in scratch_children.iter().copied() {
-                            tree.mark_dirty(child_id, mask_all);
-                        }
-                        if let Some(item_count_4) = tree.get_node_mut(top_bar) {
-                            item_count_4
-                                .get_mut_style()
-                                .get_mut_layout()
-                                .set_display(Display::Flex)
-                                .set_height(Length::Number(mobile_bar_h))
-                                .set_padding(mobile_bar_pad);
-                            tree.mark_dirty(top_bar, mask_all);
-                        }
-                        if let Some(item_count_5) = tree.get_node_mut(top_bar_divider) {
-                            let div_l: f32 = chrome.get_top_divider_left_inset();
-                            let div_r: f32 = chrome.get_top_divider_right_inset();
-                            item_count_5
-                                .get_mut_style()
-                                .get_mut_layout()
-                                .set_display(Display::Flex)
-                                .set_width(Length::Number((vp_w - div_l - div_r).max(0.0)))
-                                .set_margin(Edges::new(0.0, div_r, 0.0, div_l));
-                            tree.mark_dirty(top_bar_divider, mask_all);
-                        }
-                        if let Some(item_count_6) = tree.get_node_mut(desktop_top_bar) {
-                            item_count_6
-                                .get_mut_style()
-                                .get_mut_layout()
-                                .set_display(Display::Flex)
-                                .set_height(Length::Number(desktop_bar_h))
-                                .set_padding(desktop_bar_pad);
-                            tree.mark_dirty(desktop_top_bar, mask_all);
-                        }
-                        if let Some(item_count_7) = tree.get_node_mut(desktop_top_divider) {
-                            item_count_7
-                                .get_mut_style()
-                                .get_mut_layout()
-                                .set_display(Display::Flex);
-                            tree.mark_dirty(desktop_top_divider, mask_all);
-                        }
-                        let target_top_host: NodeId = if overlay_top_bar {
-                            top_chrome_portal
-                        } else {
-                            top_chrome_inflow_slot
-                        };
-                        for bar_chrome in [top_bar_chrome, desktop_top_chrome].into_iter() {
-                            let cur_top_parent: Option<NodeId> =
-                                tree.get_node(bar_chrome).and_then(SceneNode::parent_id);
-                            if cur_top_parent != Some(target_top_host) {
-                                tree.append_child(target_top_host, bar_chrome);
+                        if !chrome_only_toggle {
+                            let target_sidebar_parent: NodeId =
+                                if is_mobile { drawer_scroll } else { nav_rail };
+                            let cur_parent: Option<NodeId> =
+                                tree.get_node(sidebar).and_then(SceneNode::parent_id);
+                            let reparented_sidebar: bool =
+                                cur_parent != Some(target_sidebar_parent);
+                            if reparented_sidebar {
+                                tree.append_child(target_sidebar_parent, sidebar);
                             }
-                        }
-                        if let Some(inflow_node) = tree.get_node_mut(top_chrome_inflow_slot) {
-                            inflow_node.get_mut_style().get_mut_layout().set_display(
-                                if is_fullscreen || overlay_top_bar {
-                                    Display::None
-                                } else {
-                                    Display::Flex
-                                },
-                            );
-                            tree.mark_dirty(top_chrome_inflow_slot, mask_all);
-                        }
-                        if let Some(portal_node) = tree.get_node_mut(top_chrome_portal) {
-                            let portal_st: &mut Style = portal_node.get_mut_style();
-                            let show_top_portal: bool =
-                                overlay_top_bar && (!top_hidden || top_toggled);
-                            let was_portal_hidden: bool = portal_st.get_layout().get_display()
-                                == Display::None
-                                && portal_st.get_paint().get_pointer_events()
-                                    == PointerEvents::None;
-                            if show_top_portal {
-                                portal_st
+                            if let Some(sn) = tree.get_node_mut(sidebar) {
+                                sn.get_mut_style().get_mut_layout().set_flex_shrink(0.0);
+                            }
+                            if let Some(footer_id) = sidebar_footer {
+                                let cur_f: Option<NodeId> =
+                                    tree.get_node(footer_id).and_then(SceneNode::parent_id);
+                                if cur_f != Some(target_sidebar_parent) || reparented_sidebar {
+                                    tree.append_child(target_sidebar_parent, footer_id);
+                                }
+                                if let Some(fn_node) = tree.get_node_mut(footer_id) {
+                                    fn_node
+                                        .get_mut_style()
+                                        .get_mut_layout()
+                                        .set_flex_shrink(0.0);
+                                }
+                            }
+                            tree.mark_dirty(sidebar, mask_all);
+                            scratch_children.clear();
+                            if tree.get_node(sidebar).is_some() {
+                                scratch_children.extend(tree.children_iter(sidebar));
+                            }
+                            for child_id in scratch_children.iter().copied() {
+                                tree.mark_dirty(child_id, mask_all);
+                            }
+                            if let Some(item_count_4) = tree.get_node_mut(top_bar) {
+                                item_count_4
+                                    .get_mut_style()
                                     .get_mut_layout()
                                     .set_display(Display::Flex)
-                                    .set_width(Length::Number(vp_w))
-                                    .set_height(Length::Number(active_top_h + div_h));
-                                portal_st
-                                    .get_mut_paint()
-                                    .set_pointer_events(if !top_hidden {
-                                        PointerEvents::Auto
-                                    } else {
-                                        PointerEvents::None
-                                    });
-                                tree.mark_dirty(top_chrome_portal, mask_all);
-                            } else if !was_portal_hidden {
-                                portal_st
+                                    .set_height(Length::Number(mobile_bar_h))
+                                    .set_padding(mobile_bar_pad);
+                                tree.mark_dirty(top_bar, mask_all);
+                            }
+                            if let Some(item_count_5) = tree.get_node_mut(top_bar_divider) {
+                                let div_l: f32 = chrome.get_top_divider_left_inset();
+                                let div_r: f32 = chrome.get_top_divider_right_inset();
+                                item_count_5
+                                    .get_mut_style()
                                     .get_mut_layout()
-                                    .set_display(Display::None)
-                                    .set_width(Length::Number(0.0))
-                                    .set_height(Length::Number(0.0));
-                                portal_st
-                                    .get_mut_paint()
-                                    .set_pointer_events(PointerEvents::None);
-                                tree.mark_dirty(top_chrome_portal, mask_all);
+                                    .set_display(Display::Flex)
+                                    .set_width(Length::Number((vp_w - div_l - div_r).max(0.0)))
+                                    .set_margin(Edges::new(0.0, div_r, 0.0, div_l));
+                                tree.mark_dirty(top_bar_divider, mask_all);
+                            }
+                            if let Some(item_count_6) = tree.get_node_mut(desktop_top_bar) {
+                                item_count_6
+                                    .get_mut_style()
+                                    .get_mut_layout()
+                                    .set_display(Display::Flex)
+                                    .set_height(Length::Number(desktop_bar_h))
+                                    .set_padding(desktop_bar_pad);
+                                tree.mark_dirty(desktop_top_bar, mask_all);
+                            }
+                            if let Some(item_count_7) = tree.get_node_mut(desktop_top_divider) {
+                                item_count_7
+                                    .get_mut_style()
+                                    .get_mut_layout()
+                                    .set_display(Display::Flex);
+                                tree.mark_dirty(desktop_top_divider, mask_all);
+                            }
+                            let target_top_host: NodeId = if overlay_top_bar {
+                                top_chrome_portal
+                            } else {
+                                top_chrome_inflow_slot
+                            };
+                            for bar_chrome in [top_bar_chrome, desktop_top_chrome].into_iter() {
+                                let cur_top_parent: Option<NodeId> =
+                                    tree.get_node(bar_chrome).and_then(SceneNode::parent_id);
+                                if cur_top_parent != Some(target_top_host) {
+                                    tree.append_child(target_top_host, bar_chrome);
+                                }
+                            }
+                            if let Some(inflow_node) = tree.get_node_mut(top_chrome_inflow_slot) {
+                                inflow_node.get_mut_style().get_mut_layout().set_display(
+                                    if is_fullscreen || overlay_top_bar {
+                                        Display::None
+                                    } else {
+                                        Display::Flex
+                                    },
+                                );
+                                tree.mark_dirty(top_chrome_inflow_slot, mask_all);
                             }
                         }
-                        let mobile_chrome_active: bool = !is_fullscreen && is_mobile;
-                        Self::sync_top_chrome_bar(
-                            tree,
-                            top_bar_chrome,
-                            mobile_chrome_active,
-                            top_hidden,
-                            top_toggled,
-                            mobile_bar_h + div_h,
-                        );
-                        let desktop_chrome_active: bool = !is_fullscreen && is_desktop;
-                        Self::sync_top_chrome_bar(
-                            tree,
-                            desktop_top_chrome,
-                            desktop_chrome_active,
-                            top_hidden,
-                            top_toggled,
-                            desktop_bar_h + div_h,
-                        );
-                        if let Some(item_count_16) = tree.get_node_mut(body_row) {
-                            item_count_16
-                                .get_mut_style()
-                                .get_mut_layout()
-                                .set_height(Length::Number(body_h));
-                            tree.mark_dirty(body_row, mask_all);
+                        if !chrome_only_toggle || top_toggled {
+                            if let Some(portal_node) = tree.get_node_mut(top_chrome_portal) {
+                                let portal_st: &mut Style = portal_node.get_mut_style();
+                                let show_top_portal: bool =
+                                    overlay_top_bar && (!top_hidden || top_toggled);
+                                let was_portal_hidden: bool = portal_st.get_layout().get_display()
+                                    == Display::None
+                                    && portal_st.get_paint().get_pointer_events()
+                                        == PointerEvents::None;
+                                if show_top_portal {
+                                    portal_st
+                                        .get_mut_layout()
+                                        .set_display(Display::Flex)
+                                        .set_width(Length::Number(vp_w))
+                                        .set_height(Length::Number(active_top_h + div_h));
+                                    portal_st
+                                        .get_mut_paint()
+                                        .set_pointer_events(if !top_hidden {
+                                            PointerEvents::Auto
+                                        } else {
+                                            PointerEvents::None
+                                        });
+                                    tree.mark_dirty(top_chrome_portal, mask_all);
+                                } else if !was_portal_hidden {
+                                    portal_st
+                                        .get_mut_layout()
+                                        .set_display(Display::None)
+                                        .set_width(Length::Number(0.0))
+                                        .set_height(Length::Number(0.0));
+                                    portal_st
+                                        .get_mut_paint()
+                                        .set_pointer_events(PointerEvents::None);
+                                    tree.mark_dirty(top_chrome_portal, mask_all);
+                                }
+                            }
+                            let mobile_chrome_active: bool = !is_fullscreen && is_mobile;
+                            Self::sync_top_chrome_bar(
+                                tree,
+                                top_bar_chrome,
+                                mobile_chrome_active,
+                                top_hidden,
+                                top_toggled,
+                                mobile_bar_h + div_h,
+                            );
+                            let desktop_chrome_active: bool = !is_fullscreen && is_desktop;
+                            Self::sync_top_chrome_bar(
+                                tree,
+                                desktop_top_chrome,
+                                desktop_chrome_active,
+                                top_hidden,
+                                top_toggled,
+                                desktop_bar_h + div_h,
+                            );
                         }
-                        if let Some(item_count_17) = tree.get_node_mut(content_column) {
-                            let computed_style_inner: &mut Style = item_count_17.get_mut_style();
-                            computed_style_inner
-                                .get_mut_layout()
-                                .set_height(Length::Number(body_h));
-                            computed_style_inner
-                                .get_mut_paint()
-                                .set_stop_scroll_propagation(is_chrome_hidden);
-                            tree.mark_dirty(content_column, mask_all);
-                        }
-                        if let Some(item_count_18) = tree.get_node_mut(nav_divider) {
-                            item_count_18
-                                .get_mut_style()
-                                .get_mut_layout()
-                                .set_display(desktop_disp)
-                                .set_margin(Edges::all(0.0))
-                                .set_height(Length::Number(body_h));
-                            tree.mark_dirty(nav_divider, mask_all);
-                        }
-                        if let Some(item_count_19) = tree.get_node_mut(nav_rail) {
-                            let rail_top_pad: f32 = if overlay_top_bar {
-                                SPACE_MD + desktop_bar_h + div_h
+                        if chrome_only_toggle {
+                            if let Some(item_count_17) = tree.get_node_mut(content_column) {
+                                let computed_style_inner: &mut Style =
+                                    item_count_17.get_mut_style();
+                                if computed_style_inner
+                                    .get_paint()
+                                    .get_stop_scroll_propagation()
+                                    != is_chrome_hidden
+                                {
+                                    computed_style_inner
+                                        .get_mut_paint()
+                                        .set_stop_scroll_propagation(is_chrome_hidden);
+                                }
+                            }
+                        } else {
+                            if let Some(item_count_16) = tree.get_node_mut(body_row) {
+                                item_count_16
+                                    .get_mut_style()
+                                    .get_mut_layout()
+                                    .set_height(Length::Number(body_h));
+                                tree.mark_dirty(body_row, mask_all);
+                            }
+                            if let Some(item_count_17) = tree.get_node_mut(content_column) {
+                                let computed_style_inner: &mut Style =
+                                    item_count_17.get_mut_style();
+                                computed_style_inner
+                                    .get_mut_layout()
+                                    .set_height(Length::Number(body_h));
+                                computed_style_inner
+                                    .get_mut_paint()
+                                    .set_stop_scroll_propagation(is_chrome_hidden);
+                                tree.mark_dirty(content_column, mask_all);
+                            }
+                            if let Some(item_count_18) = tree.get_node_mut(nav_divider) {
+                                item_count_18
+                                    .get_mut_style()
+                                    .get_mut_layout()
+                                    .set_display(desktop_disp)
+                                    .set_margin(Edges::all(0.0))
+                                    .set_height(Length::Number(body_h));
+                                tree.mark_dirty(nav_divider, mask_all);
+                            }
+                            if let Some(item_count_19) = tree.get_node_mut(nav_rail) {
+                                let rail_top_pad: f32 = if overlay_top_bar {
+                                    SPACE_MD + desktop_bar_h + div_h
+                                } else {
+                                    SPACE_MD
+                                };
+                                let rail_left_pad: f32 =
+                                    (SPACE_SM + left_inset).max(mobile_bar_pad.get_left());
+                                let rail_bottom_pad: f32 =
+                                    Self::resolve_sidebar_bottom_padding(bottom_inset);
+                                item_count_19
+                                    .get_mut_style()
+                                    .get_mut_layout()
+                                    .set_display(desktop_disp)
+                                    .set_width(Length::Number(SHELL_DESKTOP_SIDEBAR_WIDTH))
+                                    .set_margin(Edges::all(0.0))
+                                    .set_height(Length::Number(body_h))
+                                    .set_padding(Edges::new(
+                                        rail_top_pad,
+                                        SPACE_SM,
+                                        rail_bottom_pad,
+                                        rail_left_pad,
+                                    ));
+                                tree.mark_dirty(nav_rail, mask_all);
+                            }
+                            let main_pad: f32 = if is_desktop {
+                                SPACE_MD
+                            } else if breakpoint_tier.is_compact() {
+                                SPACE_SM
                             } else {
                                 SPACE_MD
                             };
-                            let rail_left_pad: f32 =
-                                (SPACE_SM + left_inset).max(mobile_bar_pad.get_left());
-                            let rail_bottom_pad: f32 =
-                                Self::resolve_sidebar_bottom_padding(bottom_inset);
-                            item_count_19
-                                .get_mut_style()
-                                .get_mut_layout()
-                                .set_display(desktop_disp)
-                                .set_width(Length::Number(SHELL_DESKTOP_SIDEBAR_WIDTH))
-                                .set_margin(Edges::all(0.0))
-                                .set_height(Length::Number(body_h))
-                                .set_padding(Edges::new(
-                                    rail_top_pad,
-                                    SPACE_SM,
-                                    rail_bottom_pad,
-                                    rail_left_pad,
-                                ));
-                            tree.mark_dirty(nav_rail, mask_all);
-                        }
-                        let main_pad: f32 = if is_desktop {
-                            SPACE_MD
-                        } else if breakpoint_tier.is_compact() {
-                            SPACE_SM
-                        } else {
-                            SPACE_MD
-                        };
-                        let overlay_top_pad: f32 = if overlay_top_bar {
-                            (active_top_h + div_h - route_stage_insets.get_top()).max(0.0)
-                        } else {
-                            0.0
-                        };
-                        let page_top_pad: f32 = main_pad + overlay_top_pad;
-                        let main_bottom_pad: f32 = main_pad + chrome.get_content_extra_bottom_pad();
-                        let extra_stage_left: f32 = if show_desktop_sidebar || is_fullscreen {
-                            0.0
-                        } else {
-                            (left_inset - route_stage_insets.get_left()).max(0.0)
-                        };
-                        let extra_stage_right: f32 = if is_fullscreen {
-                            0.0
-                        } else {
-                            (right_inset - route_stage_insets.get_right()).max(0.0)
-                        };
-                        let page_edges: Edges = Edges::new(
-                            page_top_pad,
-                            main_pad + extra_stage_right,
-                            main_bottom_pad,
-                            main_pad + extra_stage_left,
-                        );
-                        deferred_page_edges = Some(page_edges);
-                        if let Some(cn) = tree.get_node_mut(content_column) {
-                            cn.get_mut_style()
-                                .get_mut_layout()
-                                .set_padding(route_stage_insets)
-                                .set_overflow(Overflow::Hidden);
-                            tree.mark_dirty(content_column, mask_all);
-                        }
-                        if let Some(item_count_20) = tree.get_node_mut(main_area) {
-                            let lay: &mut LayoutStyle =
-                                item_count_20.get_mut_style().get_mut_layout();
-                            lay.set_height(Length::Number(main_h));
-                            if has_managed_outlet {
-                                lay.set_padding(Edges::all(0.0))
-                                    .set_overflow(Overflow::Hidden)
-                                    .set_row_gap(0.0)
-                                    .set_column_gap(0.0);
+                            let overlay_top_pad: f32 = if overlay_top_bar {
+                                (active_top_h + div_h - route_stage_insets.get_top()).max(0.0)
                             } else {
-                                let main_gap: f32 = if is_mobile && breakpoint_tier.is_compact() {
-                                    SPACE_MD
+                                0.0
+                            };
+                            let page_top_pad: f32 = main_pad + overlay_top_pad;
+                            let main_bottom_pad: f32 =
+                                main_pad + chrome.get_content_extra_bottom_pad();
+                            let extra_stage_left: f32 = if show_desktop_sidebar || is_fullscreen {
+                                0.0
+                            } else {
+                                (left_inset - route_stage_insets.get_left()).max(0.0)
+                            };
+                            let extra_stage_right: f32 = if is_fullscreen {
+                                0.0
+                            } else {
+                                (right_inset - route_stage_insets.get_right()).max(0.0)
+                            };
+                            let page_edges: Edges = Edges::new(
+                                page_top_pad,
+                                main_pad + extra_stage_right,
+                                main_bottom_pad,
+                                main_pad + extra_stage_left,
+                            );
+                            deferred_page_edges = Some(page_edges);
+                            if let Some(cn) = tree.get_node_mut(content_column) {
+                                cn.get_mut_style()
+                                    .get_mut_layout()
+                                    .set_padding(route_stage_insets)
+                                    .set_overflow(Overflow::Hidden);
+                                tree.mark_dirty(content_column, mask_all);
+                            }
+                            if let Some(item_count_20) = tree.get_node_mut(main_area) {
+                                let lay: &mut LayoutStyle =
+                                    item_count_20.get_mut_style().get_mut_layout();
+                                lay.set_height(Length::Number(main_h));
+                                if has_managed_outlet {
+                                    lay.set_padding(Edges::all(0.0))
+                                        .set_overflow(Overflow::Hidden)
+                                        .set_row_gap(0.0)
+                                        .set_column_gap(0.0);
                                 } else {
-                                    SPACE_LG
-                                };
-                                lay.set_padding(page_edges)
-                                    .set_row_gap(main_gap)
-                                    .set_column_gap(main_gap);
+                                    let main_gap: f32 = if is_mobile && breakpoint_tier.is_compact()
+                                    {
+                                        SPACE_MD
+                                    } else {
+                                        SPACE_LG
+                                    };
+                                    lay.set_padding(page_edges)
+                                        .set_row_gap(main_gap)
+                                        .set_column_gap(main_gap);
+                                }
+                                tree.mark_dirty(main_area, mask_all);
                             }
-                            tree.mark_dirty(main_area, mask_all);
-                        }
-                        if has_managed_outlet && page_padding.is_none() {
-                            scratch_children.clear();
-                            if tree.get_node(main_content).is_some() {
-                                scratch_children.extend(tree.children_iter(main_content));
-                            }
-                            for kid in scratch_children.iter().copied() {
-                                if let Some(kn) = tree.get_node_mut(kid)
-                                    && matches!(kn.get_kind(), NodeKind::ScrollView)
-                                {
-                                    kn.get_mut_style().get_mut_layout().set_padding(page_edges);
-                                    tree.mark_dirty(kid, mask_all);
+                            if has_managed_outlet && page_padding.is_none() {
+                                scratch_children.clear();
+                                if tree.get_node(main_content).is_some() {
+                                    scratch_children.extend(tree.children_iter(main_content));
+                                }
+                                for kid in scratch_children.iter().copied() {
+                                    if let Some(kn) = tree.get_node_mut(kid)
+                                        && matches!(kn.get_kind(), NodeKind::ScrollView)
+                                    {
+                                        kn.get_mut_style().get_mut_layout().set_padding(page_edges);
+                                        tree.mark_dirty(kid, mask_all);
+                                    }
                                 }
                             }
+                            let dock_placement: NavDockPlacement = chrome.get_dock_placement();
+                            if let Some(side_div_node) = tree.get_node_mut(side_rail_divider) {
+                                let div_st: &mut Style = side_div_node.get_mut_style();
+                                let side_div_left: Option<f32> = if !is_fullscreen {
+                                    match dock_placement {
+                                        NavDockPlacement::RightSafeRail => {
+                                            Some((vp_w - right_inset).max(0.0))
+                                        }
+                                        NavDockPlacement::LeftSafeRail => {
+                                            Some((left_inset - div_h).max(0.0))
+                                        }
+                                        _ => None,
+                                    }
+                                } else {
+                                    None
+                                };
+                                if let Some(div_x) = side_div_left {
+                                    div_st
+                                        .get_mut_layout()
+                                        .set_display(Display::Flex)
+                                        .set_left(Some(div_x))
+                                        .set_top(Some(0.0))
+                                        .set_width(Length::Number(div_h))
+                                        .set_height(Length::Number(vp_h));
+                                    div_st.get_mut_paint().set_background(Some(
+                                        live_layout_tok.get_palette().get_border(),
+                                    ));
+                                } else {
+                                    div_st.get_mut_layout().set_display(Display::None);
+                                }
+                                tree.mark_dirty(side_rail_divider, mask_all);
+                            }
                         }
-                        if !show_bottom_nav {
-                            tree.cancel_node_transitions(bottom_bar_host);
-                            let mut dock_changed: bool = false;
-                            if let Some(item_count_21) = tree.get_node_mut(bottom_bar_host) {
-                                let computed_style_local: &mut Style =
-                                    item_count_21.get_mut_style();
-                                let was_hidden: bool =
-                                    computed_style_local.get_layout().get_display()
+                        if !chrome_only_toggle || dock_toggled {
+                            if !show_bottom_nav {
+                                tree.cancel_node_transitions(bottom_bar_host);
+                                let mut dock_changed: bool = false;
+                                if let Some(item_count_21) = tree.get_node_mut(bottom_bar_host) {
+                                    let computed_style_local: &mut Style =
+                                        item_count_21.get_mut_style();
+                                    let was_hidden: bool = computed_style_local
+                                        .get_layout()
+                                        .get_display()
                                         == Display::None
                                         && computed_style_local.get_paint().get_pointer_events()
                                             == PointerEvents::None;
-                                computed_style_local
-                                    .get_mut_layout()
-                                    .set_display(Display::None);
-                                computed_style_local
-                                    .get_mut_paint()
-                                    .set_pointer_events(PointerEvents::None)
-                                    .set_opacity(1.0)
-                                    .set_transform(Transform2D::default());
-                                dock_changed = !was_hidden;
-                            }
-                            if dock_changed {
-                                tree.mark_dirty(bottom_bar_host, mask_all);
-                            }
-                        } else if dock_hidden {
-                            tree.cancel_node_transitions(bottom_bar_host);
-                            let mut dock_changed: bool = false;
-                            if let Some(item_count_23) = tree.get_node_mut(bottom_bar_host) {
-                                let computed_style_slot: &mut Style = item_count_23.get_mut_style();
-                                let was_hidden: bool =
-                                    computed_style_slot.get_layout().get_display() == Display::None
-                                        && computed_style_slot.get_layout().get_height()
-                                            == Length::Number(0.0)
-                                        && computed_style_slot.get_paint().get_pointer_events()
-                                            == PointerEvents::None;
-                                computed_style_slot
-                                    .get_mut_layout()
-                                    .set_display(Display::None)
-                                    .set_width(Length::Number(dock_w))
-                                    .set_height(Length::Number(0.0))
-                                    .set_left(Some(dock_left))
-                                    .set_bottom(dock_bottom)
-                                    .set_right(None)
-                                    .set_top(dock_top);
-                                Self::apply_dock_host_surface(
-                                    computed_style_slot,
-                                    dock_frameless,
-                                    dock_host_pad,
-                                    live_layout_tok,
-                                );
-                                computed_style_slot
-                                    .get_mut_paint()
-                                    .set_pointer_events(PointerEvents::None)
-                                    .set_opacity(0.0)
-                                    .set_transform(Transform2D::default());
-                                dock_changed = !was_hidden;
-                            }
-                            if dock_changed {
-                                tree.mark_dirty(bottom_bar_host, mask_all);
-                            }
-                        } else {
-                            tree.cancel_node_transitions(bottom_bar_host);
-                            if let Some(item_count_24) = tree.get_node_mut(bottom_bar_host) {
-                                let computed_style_2: &mut Style = item_count_24.get_mut_style();
-                                computed_style_2
-                                    .get_mut_layout()
-                                    .set_display(Display::Flex)
-                                    .set_width(Length::Number(dock_w))
-                                    .set_height(Length::Number(dock_h))
-                                    .set_left(Some(dock_left))
-                                    .set_bottom(dock_bottom)
-                                    .set_right(None)
-                                    .set_top(dock_top);
-                                Self::apply_dock_host_surface(
-                                    computed_style_2,
-                                    dock_frameless,
-                                    dock_host_pad,
-                                    live_layout_tok,
-                                );
-                                computed_style_2
-                                    .get_mut_paint()
-                                    .set_pointer_events(PointerEvents::Auto)
-                                    .set_opacity(if dock_toggled { 0.0 } else { 1.0 })
-                                    .set_transform(if dock_toggled {
-                                        Transform2D::new(dock_hide_dx, dock_hide_dy, 1.0, 1.0, 0.0)
-                                    } else {
-                                        Transform2D::default()
-                                    });
-                            }
-                            tree.mark_dirty(bottom_bar_host, mask_all);
-                            if let Some(bn_node) = bottom_nav {
-                                tree.mark_dirty(bn_node, mask_all);
-                            }
-                            if dock_toggled {
-                                tree.start_transition(
-                                    NodeTransition::slide_fade(
-                                        bottom_bar_host,
-                                        Point::new(dock_hide_dx, dock_hide_dy),
-                                        Point::new(0.0, 0.0),
-                                        0.0,
-                                        1.0,
-                                        motion_duration(MOTION_EMPHASIZED_SECS),
-                                        false,
-                                    )
-                                    .with_easing(MOTION_EASE_ENTER),
-                                );
-                            }
-                        }
-                        let top_logo_x: f32 = mobile_bar_pad.get_left() + SHELL_BRAND_PAD_H;
-                        let top_bar_inner_h: f32 =
-                            (mobile_bar_h - mobile_bar_pad.get_top() - mobile_bar_pad.get_bottom())
-                                .max(0.0);
-                        let top_brand_pad_v: f32 = ((top_bar_inner_h - SHELL_BRAND_BADGE_SIZE)
-                            * 0.5)
-                            .clamp(0.0, SHELL_BRAND_PAD_V);
-                        if let Some(brand_row_node) = tree.get_node_mut(top_brand_row) {
-                            brand_row_node
-                                .get_mut_style()
-                                .get_mut_layout()
-                                .set_height(Length::Number(
-                                    SHELL_BRAND_BADGE_SIZE + top_brand_pad_v * 2.0,
-                                ))
-                                .set_padding(Edges::symmetric(top_brand_pad_v, SHELL_BRAND_PAD_H));
-                            tree.mark_dirty(top_brand_row, mask_all);
-                        }
-                        let top_logo_y: f32 = mobile_bar_pad.get_top()
-                            + ((top_bar_inner_h - SHELL_BRAND_BADGE_SIZE) * 0.5).max(0.0);
-                        drawer_logo_anchor_layout.set((
-                            top_logo_x,
-                            top_logo_y,
-                            drawer_portal_left,
-                            bottom_inset,
-                        ));
-                        let drawer_open_now: bool = menu_open.get_untracked();
-                        let drawer_visible_now: bool = tree.get_node(drawer_portal).is_some_and(
-                            |scene_node_primary: &SceneNode| {
-                                scene_node_primary.style_ref().get_layout().get_display()
-                                    != Display::None
-                            },
-                        );
-                        let drawer_dirty_needed: bool = !(is_desktop || is_fullscreen)
-                            && (drawer_open_now || drawer_visible_now);
-                        if is_desktop || is_fullscreen {
-                            tree.cancel_subtree_transitions(drawer_portal);
-                            tree.cancel_subtree_transitions(drawer_panel);
-                            let mut drawer_changed: bool = false;
-                            if let Some(item_count_25) = tree.get_node_mut(drawer_portal) {
-                                let computed_style_3: &mut Style = item_count_25.get_mut_style();
-                                let was_hidden: bool = computed_style_3.get_layout().get_display()
-                                    == Display::None
-                                    && computed_style_3.get_paint().get_pointer_events()
-                                        == PointerEvents::None;
-                                computed_style_3.get_mut_layout().set_display(Display::None);
-                                computed_style_3
-                                    .get_mut_paint()
-                                    .set_pointer_events(PointerEvents::None)
-                                    .set_opacity(1.0)
-                                    .set_transform(Transform2D::default());
-                                drawer_changed = !was_hidden;
-                            }
-                            if let Some(item_count_26) = tree.get_node_mut(drawer_panel) {
-                                item_count_26
-                                    .get_mut_style()
-                                    .get_mut_paint()
-                                    .set_opacity(1.0)
-                                    .set_transform(Transform2D::default());
-                            }
-                            if drawer_changed {
-                                tree.mark_dirty(drawer_portal, mask_all);
-                            }
-                        }
-                        if let Some(item_count_27) = tree.get_node_mut(drawer_portal) {
-                            item_count_27
-                                .get_mut_style()
-                                .get_mut_layout()
-                                .set_left(Some(drawer_portal_left))
-                                .set_right(Some(0.0))
-                                .set_width(Length::Number(drawer_portal_w))
-                                .set_height(Length::Number(drawer_vp_h))
-                                .set_overflow(Overflow::Hidden);
-                            if drawer_dirty_needed {
-                                tree.mark_dirty(drawer_portal, mask_all);
-                            }
-                        }
-                        if let Some(item_count_28) = tree.get_node_mut(drawer_panel) {
-                            item_count_28
-                                .get_mut_style()
-                                .get_mut_layout()
-                                .set_height(Length::Number(drawer_vp_h));
-                            if drawer_dirty_needed {
-                                tree.mark_dirty(drawer_panel, mask_all);
-                            }
-                        }
-                        if let Some(item_count_29) = tree.get_node_mut(drawer_scroll) {
-                            let drawer_bw: f32 = live_layout_tok.get_geometry().get_border_width();
-                            let drawer_inner_h: f32 = (drawer_vp_h - drawer_bw * 2.0).max(0.0);
-                            let drawer_top_pad: f32 =
-                                (top_logo_y - drawer_bw - SHELL_BRAND_PAD_V).max(0.0);
-                            let drawer_left_pad: f32 =
-                                (top_logo_x - drawer_portal_left - drawer_bw - SHELL_BRAND_PAD_H)
-                                    .max(0.0);
-                            let drawer_bottom_pad: f32 =
-                                (Self::resolve_sidebar_bottom_padding(bottom_inset) - drawer_bw)
-                                    .max(0.0);
-                            item_count_29
-                                .get_mut_style()
-                                .get_mut_layout()
-                                .set_height(Length::Number(drawer_inner_h))
-                                .set_padding(Edges::new(
-                                    drawer_top_pad,
-                                    SPACE_SM,
-                                    drawer_bottom_pad,
-                                    drawer_left_pad,
-                                ));
-                            if drawer_dirty_needed {
-                                tree.mark_dirty(drawer_scroll, mask_all);
-                            }
-                        }
-                        let drawer_closing: bool = !drawer_open_now && drawer_visible_now;
-                        if !drawer_closing {
-                            let drawer_w_len: Length = Length::Number(drawer_target_w);
-                            let drawer_resized: bool =
-                                if let Some(item_count_30) = tree.get_node_mut(drawer_panel) {
-                                    let changed: bool =
-                                        item_count_30.style_ref().get_layout().get_width()
-                                            != drawer_w_len;
-                                    item_count_30
-                                        .get_mut_style()
+                                    computed_style_local
                                         .get_mut_layout()
-                                        .set_width(drawer_w_len);
-                                    if changed {
-                                        item_count_30
-                                            .get_mut_style()
+                                        .set_display(Display::None);
+                                    computed_style_local
+                                        .get_mut_paint()
+                                        .set_pointer_events(PointerEvents::None)
+                                        .set_opacity(1.0)
+                                        .set_transform(Transform2D::default());
+                                    dock_changed = !was_hidden;
+                                }
+                                if dock_changed {
+                                    tree.mark_dirty(bottom_bar_host, mask_all);
+                                }
+                            } else if dock_hidden {
+                                if dock_toggled {
+                                    tree.cancel_node_transitions(bottom_bar_host);
+                                    if let Some(item_count_22) = tree.get_node_mut(bottom_bar_host)
+                                    {
+                                        let computed_style_cur: &mut Style =
+                                            item_count_22.get_mut_style();
+                                        computed_style_cur
+                                            .get_mut_layout()
+                                            .set_display(Display::Flex)
+                                            .set_width(Length::Number(dock_w))
+                                            .set_height(Length::Number(dock_h))
+                                            .set_left(Some(dock_left))
+                                            .set_bottom(dock_bottom)
+                                            .set_right(None)
+                                            .set_top(dock_top);
+                                        Self::apply_dock_host_surface(
+                                            computed_style_cur,
+                                            dock_frameless,
+                                            dock_host_pad,
+                                            live_layout_tok,
+                                        );
+                                        computed_style_cur
                                             .get_mut_paint()
+                                            .set_pointer_events(PointerEvents::None)
+                                            .set_opacity(1.0)
                                             .set_transform(Transform2D::default());
                                     }
-                                    if drawer_dirty_needed {
-                                        tree.mark_dirty(drawer_panel, mask_all);
-                                    }
-                                    changed
+                                    tree.mark_dirty(bottom_bar_host, mask_all);
+                                    tree.start_transition(
+                                        NodeTransition::slide_fade(
+                                            bottom_bar_host,
+                                            Point::new(0.0, 0.0),
+                                            Point::new(dock_hide_dx, dock_hide_dy),
+                                            1.0,
+                                            0.0,
+                                            motion_duration(MOTION_EMPHASIZED_SECS),
+                                            true,
+                                        )
+                                        .with_easing(MOTION_EASE_EXIT),
+                                    );
                                 } else {
-                                    false
-                                };
-                            if drawer_resized && drawer_dirty_needed {
-                                tree.cancel_subtree_transitions(drawer_panel);
+                                    tree.cancel_node_transitions(bottom_bar_host);
+                                    let mut dock_changed: bool = false;
+                                    if let Some(item_count_23) = tree.get_node_mut(bottom_bar_host)
+                                    {
+                                        let computed_style_slot: &mut Style =
+                                            item_count_23.get_mut_style();
+                                        let was_hidden: bool = computed_style_slot
+                                            .get_layout()
+                                            .get_display()
+                                            == Display::None
+                                            && computed_style_slot.get_paint().get_pointer_events()
+                                                == PointerEvents::None;
+                                        computed_style_slot
+                                            .get_mut_layout()
+                                            .set_display(Display::None)
+                                            .set_width(Length::Number(dock_w))
+                                            .set_height(Length::Number(dock_h))
+                                            .set_left(Some(dock_left))
+                                            .set_bottom(dock_bottom)
+                                            .set_right(None)
+                                            .set_top(dock_top);
+                                        Self::apply_dock_host_surface(
+                                            computed_style_slot,
+                                            dock_frameless,
+                                            dock_host_pad,
+                                            live_layout_tok,
+                                        );
+                                        computed_style_slot
+                                            .get_mut_paint()
+                                            .set_pointer_events(PointerEvents::None)
+                                            .set_opacity(0.0)
+                                            .set_transform(Transform2D::new(
+                                                dock_hide_dx,
+                                                dock_hide_dy,
+                                                1.0,
+                                                1.0,
+                                                0.0,
+                                            ));
+                                        dock_changed = !was_hidden;
+                                    }
+                                    if dock_changed {
+                                        tree.mark_dirty(bottom_bar_host, mask_all);
+                                    }
+                                }
+                            } else {
+                                tree.cancel_node_transitions(bottom_bar_host);
+                                if let Some(item_count_24) = tree.get_node_mut(bottom_bar_host) {
+                                    let computed_style_2: &mut Style =
+                                        item_count_24.get_mut_style();
+                                    computed_style_2
+                                        .get_mut_layout()
+                                        .set_display(Display::Flex)
+                                        .set_width(Length::Number(dock_w))
+                                        .set_height(Length::Number(dock_h))
+                                        .set_left(Some(dock_left))
+                                        .set_bottom(dock_bottom)
+                                        .set_right(None)
+                                        .set_top(dock_top);
+                                    Self::apply_dock_host_surface(
+                                        computed_style_2,
+                                        dock_frameless,
+                                        dock_host_pad,
+                                        live_layout_tok,
+                                    );
+                                    computed_style_2
+                                        .get_mut_paint()
+                                        .set_pointer_events(PointerEvents::Auto)
+                                        .set_opacity(if dock_toggled { 0.0 } else { 1.0 })
+                                        .set_transform(if dock_toggled {
+                                            Transform2D::new(
+                                                dock_hide_dx,
+                                                dock_hide_dy,
+                                                1.0,
+                                                1.0,
+                                                0.0,
+                                            )
+                                        } else {
+                                            Transform2D::default()
+                                        });
+                                }
+                                tree.mark_dirty(bottom_bar_host, mask_all);
+                                if let Some(bn_node) = bottom_nav {
+                                    tree.mark_dirty(bn_node, mask_all);
+                                }
+                                if dock_toggled {
+                                    tree.start_transition(
+                                        NodeTransition::slide_fade(
+                                            bottom_bar_host,
+                                            Point::new(dock_hide_dx, dock_hide_dy),
+                                            Point::new(0.0, 0.0),
+                                            0.0,
+                                            1.0,
+                                            motion_duration(MOTION_EMPHASIZED_SECS),
+                                            false,
+                                        )
+                                        .with_easing(MOTION_EASE_ENTER),
+                                    );
+                                }
                             }
                         }
-                        tree.mark_dirty(root, mask_all);
+                        if !chrome_only_toggle {
+                            let top_logo_x: f32 = mobile_bar_pad.get_left() + SHELL_BRAND_PAD_H;
+                            let top_bar_inner_h: f32 = (mobile_bar_h
+                                - mobile_bar_pad.get_top()
+                                - mobile_bar_pad.get_bottom())
+                            .max(0.0);
+                            let top_brand_pad_v: f32 = ((top_bar_inner_h - SHELL_BRAND_BADGE_SIZE)
+                                * 0.5)
+                                .clamp(0.0, SHELL_BRAND_PAD_V);
+                            if let Some(brand_row_node) = tree.get_node_mut(top_brand_row) {
+                                brand_row_node
+                                    .get_mut_style()
+                                    .get_mut_layout()
+                                    .set_height(Length::Number(
+                                        SHELL_BRAND_BADGE_SIZE + top_brand_pad_v * 2.0,
+                                    ))
+                                    .set_padding(Edges::symmetric(
+                                        top_brand_pad_v,
+                                        SHELL_BRAND_PAD_H,
+                                    ));
+                                tree.mark_dirty(top_brand_row, mask_all);
+                            }
+                            let top_logo_y: f32 = mobile_bar_pad.get_top()
+                                + ((top_bar_inner_h - SHELL_BRAND_BADGE_SIZE) * 0.5).max(0.0);
+                            drawer_logo_anchor_layout.set((
+                                top_logo_x,
+                                top_logo_y,
+                                drawer_portal_left,
+                                bottom_inset,
+                            ));
+                            let drawer_open_now: bool = menu_open.get_untracked();
+                            let drawer_visible_now: bool = tree
+                                .get_node(drawer_portal)
+                                .is_some_and(|scene_node_primary: &SceneNode| {
+                                    scene_node_primary.style_ref().get_layout().get_display()
+                                        != Display::None
+                                });
+                            let drawer_dirty_needed: bool = !(is_desktop || is_fullscreen)
+                                && (drawer_open_now || drawer_visible_now);
+                            if is_desktop || is_fullscreen {
+                                tree.cancel_subtree_transitions(drawer_portal);
+                                tree.cancel_subtree_transitions(drawer_panel);
+                                let mut drawer_changed: bool = false;
+                                if let Some(item_count_25) = tree.get_node_mut(drawer_portal) {
+                                    let computed_style_3: &mut Style =
+                                        item_count_25.get_mut_style();
+                                    let was_hidden: bool =
+                                        computed_style_3.get_layout().get_display()
+                                            == Display::None
+                                            && computed_style_3.get_paint().get_pointer_events()
+                                                == PointerEvents::None;
+                                    computed_style_3.get_mut_layout().set_display(Display::None);
+                                    computed_style_3
+                                        .get_mut_paint()
+                                        .set_pointer_events(PointerEvents::None)
+                                        .set_opacity(1.0)
+                                        .set_transform(Transform2D::default());
+                                    drawer_changed = !was_hidden;
+                                }
+                                if let Some(item_count_26) = tree.get_node_mut(drawer_panel) {
+                                    item_count_26
+                                        .get_mut_style()
+                                        .get_mut_paint()
+                                        .set_opacity(1.0)
+                                        .set_transform(Transform2D::default());
+                                }
+                                if drawer_changed {
+                                    tree.mark_dirty(drawer_portal, mask_all);
+                                }
+                            }
+                            if let Some(item_count_27) = tree.get_node_mut(drawer_portal) {
+                                item_count_27
+                                    .get_mut_style()
+                                    .get_mut_layout()
+                                    .set_left(Some(drawer_portal_left))
+                                    .set_right(Some(0.0))
+                                    .set_width(Length::Number(drawer_portal_w))
+                                    .set_height(Length::Number(drawer_vp_h))
+                                    .set_overflow(Overflow::Hidden);
+                                if drawer_dirty_needed {
+                                    tree.mark_dirty(drawer_portal, mask_all);
+                                }
+                            }
+                            if let Some(item_count_28) = tree.get_node_mut(drawer_panel) {
+                                item_count_28
+                                    .get_mut_style()
+                                    .get_mut_layout()
+                                    .set_height(Length::Number(drawer_vp_h));
+                                if drawer_dirty_needed {
+                                    tree.mark_dirty(drawer_panel, mask_all);
+                                }
+                            }
+                            if let Some(item_count_29) = tree.get_node_mut(drawer_scroll) {
+                                let drawer_bw: f32 =
+                                    live_layout_tok.get_geometry().get_border_width();
+                                let drawer_inner_h: f32 = (drawer_vp_h - drawer_bw * 2.0).max(0.0);
+                                let drawer_top_pad: f32 =
+                                    (top_logo_y - drawer_bw - SHELL_BRAND_PAD_V).max(0.0);
+                                let drawer_left_pad: f32 = (top_logo_x
+                                    - drawer_portal_left
+                                    - drawer_bw
+                                    - SHELL_BRAND_PAD_H)
+                                    .max(0.0);
+                                let drawer_bottom_pad: f32 =
+                                    (Self::resolve_sidebar_bottom_padding(bottom_inset)
+                                        - drawer_bw)
+                                        .max(0.0);
+                                item_count_29
+                                    .get_mut_style()
+                                    .get_mut_layout()
+                                    .set_height(Length::Number(drawer_inner_h))
+                                    .set_padding(Edges::new(
+                                        drawer_top_pad,
+                                        SPACE_SM,
+                                        drawer_bottom_pad,
+                                        drawer_left_pad,
+                                    ));
+                                if drawer_dirty_needed {
+                                    tree.mark_dirty(drawer_scroll, mask_all);
+                                }
+                            }
+                            let drawer_closing: bool = !drawer_open_now && drawer_visible_now;
+                            if !drawer_closing {
+                                let drawer_w_len: Length = Length::Number(drawer_target_w);
+                                let drawer_resized: bool =
+                                    if let Some(item_count_30) = tree.get_node_mut(drawer_panel) {
+                                        let changed: bool =
+                                            item_count_30.style_ref().get_layout().get_width()
+                                                != drawer_w_len;
+                                        item_count_30
+                                            .get_mut_style()
+                                            .get_mut_layout()
+                                            .set_width(drawer_w_len);
+                                        if changed {
+                                            item_count_30
+                                                .get_mut_style()
+                                                .get_mut_paint()
+                                                .set_transform(Transform2D::default());
+                                        }
+                                        if drawer_dirty_needed {
+                                            tree.mark_dirty(drawer_panel, mask_all);
+                                        }
+                                        changed
+                                    } else {
+                                        false
+                                    };
+                                if drawer_resized && drawer_dirty_needed {
+                                    tree.cancel_subtree_transitions(drawer_panel);
+                                }
+                            }
+                            tree.mark_dirty(root, mask_all);
+                        }
                     },
                     (),
                 );
@@ -4334,6 +4516,16 @@ impl EuvAppShell {
                                 .get_mut_paint()
                                 .set_background(Some(next_p.get_border()));
                             tree.mark_dirty(nav_divider, DIRTY_LAYOUT | DIRTY_PAINT);
+                        }
+                        if let Some(side_div_theme) = tree.get_node_mut(side_rail_divider) {
+                            let side_div_st: &mut Style = side_div_theme.get_mut_style();
+                            side_div_st
+                                .get_mut_layout()
+                                .set_width(Length::Number(next_div_h));
+                            side_div_st
+                                .get_mut_paint()
+                                .set_background(Some(next_p.get_border()));
+                            tree.mark_dirty(side_rail_divider, DIRTY_LAYOUT | DIRTY_PAINT);
                         }
                         if let Some(item_count_53) = tree.get_node_mut(drawer_portal) {
                             item_count_53
@@ -4799,7 +4991,8 @@ impl EuvAppShell {
         });
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
-                let mut owned_dots: Vec<NodeId> = Vec::with_capacity(2);
+                let mut owned_dots: Vec<NodeId> = Vec::with_capacity(3);
+                owned_dots.push(side_rail_divider);
                 if let Some(dot) = mobile_fps_dot {
                     owned_dots.push(dot);
                 }
@@ -5045,6 +5238,7 @@ impl EuvActionRow {
         let Self { children } = self;
         let row_style: Style = style! {
             Width::Size(Length::Percent(100.0))
+            Width::Min(Length::Number(0.0))
             Flex::Wrap(FlexWrap::Wrap)
             Flex::AlignItems(AlignItems::Center)
             Space::Gap(Length::Number(SPACE_SM))

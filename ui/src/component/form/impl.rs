@@ -1221,6 +1221,7 @@ impl EuvSegmented {
         let row_style: Style = style! {
             Flex::Wrap(FlexWrap::NoWrap)
             Width::Size(Length::Percent(100.0))
+            Width::Min(Length::Number(0.0))
             Space::Padding(Edges::all(CONTROL_INSET))
             Space::Gap(Length::Number(CONTROL_INSET))
             Layout::Overflow(Overflow::Hidden)

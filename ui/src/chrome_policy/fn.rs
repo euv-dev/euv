@@ -243,7 +243,7 @@ pub(crate) fn resolve_bottom_floating_dock_box(
     let min_dock_w: f32 = 240.0_f32.min((usable_w - 16.0).max(160.0));
     let dock_w: f32 = (usable_w - side_margin * 2.0).clamp(min_dock_w, SHELL_BOTTOM_NAV_MAX_WIDTH);
     let dock_left: f32 = left_raw + ((usable_w - dock_w) * 0.5).max(8.0);
-    let content_extra_bottom_pad: f32 = if show_dock && !metrics.get_is_chrome_hidden() {
+    let content_extra_bottom_pad: f32 = if show_dock {
         dock_h + dock_bottom + 12.0
     } else {
         bottom_raw

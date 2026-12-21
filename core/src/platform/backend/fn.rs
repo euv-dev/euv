@@ -7,6 +7,9 @@ use super::*;
 /// - `PlatformKind` - Active platform kind (`iPadOS` is refined dynamically on iOS via `UIDevice`).
 #[must_use]
 pub(crate) fn detect_current_platform() -> PlatformKind {
+    if let Some(overridden) = PlatformKind::guest_host_override() {
+        return overridden;
+    }
     #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
     {
         PlatformKind::Web

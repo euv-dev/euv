@@ -120,7 +120,7 @@ pub unsafe extern "C" fn euv_watchos_step(
     if host.paused && force == 0 {
         return 0;
     }
-    let animating: bool = host.app.has_active_animations();
+    let animating: bool = host.app.has_active_animations() || host.app.has_pending_work();
     if !host.dirty && !animating && force == 0 {
         return 0;
     }

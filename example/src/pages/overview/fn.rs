@@ -171,8 +171,10 @@ pub(crate) fn mount_overview_uniform_grid(
     };
     let row_style: Style = style! {
         Flex::Direction(FlexDirection::Row)
+        Flex::Wrap(FlexWrap::Wrap)
         Flex::AlignItems(AlignItems::Stretch)
         Width::Size(Length::Percent(100.0))
+        Width::Min(Length::Number(0.0))
         Space::Gap(Length::Number(SPACE_MD))
     };
     let root_style: Style = style! {

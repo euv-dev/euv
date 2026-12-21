@@ -502,57 +502,63 @@ impl PriorityStreamQueue {
         self.pop_valid_from_guard(&mut guard, worker_index)
     }
 
-    /// Parks native background worker threads until work arrives or shutdown is requested.
+    /// Parks native background worker threads until work arrives or shutdown is requested (non-blocking `pop_or_steal` on WebAssembly).
     ///
     /// # Arguments
     ///
-    /// - `&Self` - Queue polled by the native worker.
+    /// - `&Self` - Queue polled by the worker.
     /// - `usize` - Worker thread index for work-stealing strategy.
     ///
     /// # Returns
     ///
     /// - `Option<StreamWorkItem>` - Live work item or `None` once shutdown is signaled and queues are drained.
-    #[cfg(not(target_arch = "wasm32"))]
     #[must_use]
     pub fn wait_pop_or_steal(&self, worker_index: usize) -> Option<StreamWorkItem> {
-        self.register_native_waiter(worker_index);
-        let Self {
-            inner,
-            non_empty_mask,
-            shutdown,
-            wake_generation,
-            ..
-        } = self;
-        let mut observed_generation: u64 = wake_generation.load(Ordering::Acquire);
-        loop {
-            if non_empty_mask.load(Ordering::Acquire) != 0 {
-                #[cfg(test)]
-                {
-                    let Self {
-                        wait_write_lock_checks,
-                        ..
-                    } = self;
-                    let _: usize = wait_write_lock_checks.fetch_add(1, Ordering::Relaxed);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.register_native_waiter(worker_index);
+            let Self {
+                inner,
+                non_empty_mask,
+                shutdown,
+                wake_generation,
+                ..
+            } = self;
+            let mut observed_generation: u64 = wake_generation.load(Ordering::Acquire);
+            loop {
+                if non_empty_mask.load(Ordering::Acquire) != 0 {
+                    #[cfg(test)]
+                    {
+                        let Self {
+                            wait_write_lock_checks,
+                            ..
+                        } = self;
+                        let _: usize = wait_write_lock_checks.fetch_add(1, Ordering::Relaxed);
+                    }
+                    let Some(mut guard): Option<RwLockWriteGuard<'_, PriorityQueueInner>> =
+                        safe_rwlock_write(inner)
+                    else {
+                        self.park_native_worker();
+                        continue;
+                    };
+                    if let Some(item) = self.pop_valid_from_guard(&mut guard, worker_index) {
+                        return Some(item);
+                    }
                 }
-                let Some(mut guard): Option<RwLockWriteGuard<'_, PriorityQueueInner>> =
-                    safe_rwlock_write(inner)
-                else {
-                    self.park_native_worker();
+                if shutdown.load(Ordering::Acquire) && non_empty_mask.load(Ordering::Acquire) == 0 {
+                    return None;
+                }
+                let current_generation: u64 = wake_generation.load(Ordering::Acquire);
+                if current_generation != observed_generation {
+                    observed_generation = current_generation;
                     continue;
-                };
-                if let Some(item) = self.pop_valid_from_guard(&mut guard, worker_index) {
-                    return Some(item);
                 }
+                self.park_native_worker();
             }
-            if shutdown.load(Ordering::Acquire) && non_empty_mask.load(Ordering::Acquire) == 0 {
-                return None;
-            }
-            let current_generation: u64 = wake_generation.load(Ordering::Acquire);
-            if current_generation != observed_generation {
-                observed_generation = current_generation;
-                continue;
-            }
-            self.park_native_worker();
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.pop_or_steal(worker_index)
         }
     }
 

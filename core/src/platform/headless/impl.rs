@@ -223,11 +223,27 @@ impl WindowController for HeadlessPlatform {
                 if self.get_mut_windows().remove(&id).is_none() {
                     return Err(PlatformError::WindowNotFound(id.get_value()));
                 }
+                #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+                {
+                    if let Some(encoded) =
+                        AppGuestHostBridge::encode_window_command(&WindowCommand::Close(id))
+                    {
+                        let _: bool = GuestSdkHost::host_push_window_command(&encoded);
+                    }
+                }
                 Ok(())
             }
             WindowCommand::RequestRedraw(_) => {
                 if !self.get_windows().contains_key(&id) {
                     return Err(PlatformError::WindowNotFound(id.get_value()));
+                }
+                #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+                {
+                    if let Some(encoded) =
+                        AppGuestHostBridge::encode_window_command(&WindowCommand::RequestRedraw(id))
+                    {
+                        let _: bool = GuestSdkHost::host_push_window_command(&encoded);
+                    }
                 }
                 self.push_event(WindowEvent::RedrawRequested(id));
                 Ok(())
@@ -238,6 +254,10 @@ impl WindowController for HeadlessPlatform {
                     .get_mut(&id)
                     .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
                 record.set_cursor(cursor);
+                #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+                {
+                    GuestSdkHost::host_set_cursor(AppGuestHostBridge::cursor_icon_to_code(cursor));
+                }
                 Ok(())
             }
             WindowCommand::SetIme(_, enabled, rect) => {
@@ -247,6 +267,11 @@ impl WindowController for HeadlessPlatform {
                     .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
                 record.set_ime_active(enabled);
                 record.set_ime_rect(rect);
+                #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+                {
+                    let wire_rect: Rect = if enabled { rect } else { Rect::default() };
+                    GuestSdkHost::host_set_ime_rect(wire_rect);
+                }
                 Ok(())
             }
             WindowCommand::SetStatusBarStyle(_, style) => {
@@ -258,6 +283,12 @@ impl WindowController for HeadlessPlatform {
                 Ok(())
             }
             other => {
+                #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+                {
+                    if let Some(encoded) = AppGuestHostBridge::encode_window_command(&other) {
+                        let _: bool = GuestSdkHost::host_push_window_command(&encoded);
+                    }
+                }
                 let resized_info: Option<(u32, u32, f32)> = {
                     let record: &mut HeadlessWindowRecord = self
                         .get_mut_windows()

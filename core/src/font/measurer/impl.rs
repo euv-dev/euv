@@ -52,6 +52,129 @@ impl DeterministicTextMeasurer {
         )
     }
 
+    /// Returns `true` when `ch` is a CJK kinsoku forbidden line-start punctuation mark that must never begin a wrapped line.
+    ///
+    /// # Arguments
+    ///
+    /// - `char` - Leading Unicode scalar of a grapheme cluster.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when `ch` must stay attached to the preceding character/word across line breaks.
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+    #[must_use]
+    pub(crate) fn is_kinsoku_line_start_forbidden(ch: char) -> bool {
+        matches!(
+            ch,
+            '、' | '，'
+                | '。'
+                | '）'
+                | '！'
+                | '？'
+                | '：'
+                | '；'
+                | '》'
+                | '”'
+                | '’'
+                | '】'
+                | '」'
+                | '』'
+                | '〉'
+                | '〕'
+                | '％'
+                | '…'
+        )
+    }
+
+    /// Returns `true` when `cluster` begins with a CJK kinsoku forbidden line-start punctuation scalar.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Extended grapheme cluster UTF-8 slice.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when line breaks before `cluster` are prohibited.
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+    #[must_use]
+    fn cluster_is_kinsoku_line_start(cluster: &str) -> bool {
+        cluster
+            .chars()
+            .next()
+            .is_some_and(Self::is_kinsoku_line_start_forbidden)
+    }
+
+    /// Computes the combined advance width of up to two consecutive kinsoku forbidden line-start punctuation clusters immediately starting at `start_byte`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Source newline-free line slice.
+    /// - `&[u8]` - UTF-8 bytes of `raw_line`.
+    /// - `usize` - Starting byte offset immediately after the current cluster.
+    /// - `(bool, f32, f32, f32, f32, f32, f32, f32)` - Precomputed style metrics tuple.
+    /// - `TextStyle` - Active typography style.
+    /// - `Option<&[f32; 128]>` - Optional cached native ASCII logical advance table.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Combined advance width of immediately trailing forbidden line-start punctuation (`0.0` when none).
+    #[must_use]
+    fn peek_kinsoku_tail_width(
+        raw_line: &str,
+        bytes: &[u8],
+        start_byte: usize,
+        metrics: (bool, f32, f32, f32, f32, f32, f32, f32),
+        style: TextStyle,
+        native_ascii: Option<&[f32; 128]>,
+    ) -> f32 {
+        let mut cur: usize = start_byte;
+        let mut total_w: f32 = 0.0;
+        let mut count: usize = 0;
+        while cur < bytes.len() && count < 2 {
+            let (next_end, next_w, _, _): (usize, f32, bool, bool) =
+                Self::next_cluster_metrics(raw_line, bytes, cur, metrics, style, native_ascii);
+            if !Self::cluster_is_kinsoku_line_start(&raw_line[cur..next_end]) {
+                break;
+            }
+            total_w += next_w;
+            cur = next_end;
+            count += 1;
+        }
+        total_w
+    }
+
+    /// Computes the combined advance width of up to two consecutive kinsoku forbidden line-start punctuation clusters in `clusters` starting at `start_idx`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Source newline-free line slice.
+    /// - `&[(usize, usize, f32, bool, bool)]` - Pre-shaped BiDi/complex cluster slice.
+    /// - `usize` - Index of the cluster immediately following the current cluster.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Combined advance width of immediately trailing forbidden line-start punctuation (`0.0` when none).
+    #[must_use]
+    fn shaped_kinsoku_tail_width(
+        raw_line: &str,
+        clusters: &[(usize, usize, f32, bool, bool)],
+        start_idx: usize,
+    ) -> f32 {
+        let mut idx: usize = start_idx;
+        let mut total_w: f32 = 0.0;
+        let mut count: usize = 0;
+        while idx < clusters.len() && count < 2 {
+            let (bs, be, adv, _, _): (usize, usize, f32, bool, bool) = clusters[idx];
+            if !Self::cluster_is_kinsoku_line_start(&raw_line[bs..be]) {
+                break;
+            }
+            total_w += adv;
+            idx += 1;
+            count += 1;
+        }
+        total_w
+    }
+
     /// Resolves the deterministic advance width for a wide Unicode scalar (`CJK` vs `emoji`).
     ///
     /// # Arguments
@@ -751,7 +874,11 @@ impl DeterministicTextMeasurer {
         } else if text_has_bidi_or_complex(raw_line) {
             let shaped_clusters: Vec<(usize, usize, f32, bool, bool)> =
                 Self::collect_shaped_complex_clusters(raw_line, style);
-            for (byte_idx, ch_end, char_width, is_space, wide) in shaped_clusters.into_iter() {
+            for (idx, &(byte_idx, ch_end, char_width, is_space, wide)) in
+                shaped_clusters.iter().enumerate()
+            {
+                let kinsoku_no_start: bool =
+                    Self::cluster_is_kinsoku_line_start(&raw_line[byte_idx..ch_end]);
                 if is_space {
                     if cur_state.0 && cur_state.4 + word_w > limit {
                         Self::flush_wrapped_line(raw_line, space_w, &mut cur_state, lines, true);
@@ -778,6 +905,18 @@ impl DeterministicTextMeasurer {
                             cur_state.6 = true;
                         }
                     }
+                } else if kinsoku_no_start {
+                    if word_has_chars {
+                        word_end = ch_end;
+                        word_w += char_width;
+                    } else {
+                        Self::append_wrapped_segment(
+                            raw_line,
+                            &mut cur_state,
+                            (byte_idx, ch_end, char_width),
+                            false,
+                        );
+                    }
                 } else if wide {
                     if word_has_chars {
                         if cur_state.0 && cur_state.4 + word_w > limit {
@@ -798,7 +937,9 @@ impl DeterministicTextMeasurer {
                         word_has_chars = false;
                         word_w = 0.0;
                     }
-                    if cur_state.0 && cur_state.4 + char_width > limit {
+                    let tail_w: f32 =
+                        Self::shaped_kinsoku_tail_width(raw_line, &shaped_clusters, idx + 1);
+                    if cur_state.0 && cur_state.4 + char_width + tail_w > limit {
                         Self::flush_wrapped_line(raw_line, space_w, &mut cur_state, lines, false);
                     }
                     Self::append_wrapped_segment(
@@ -843,6 +984,8 @@ impl DeterministicTextMeasurer {
                         style,
                         native_ascii,
                     );
+                let kinsoku_no_start: bool =
+                    Self::cluster_is_kinsoku_line_start(&raw_line[byte_idx..ch_end]);
                 if is_space {
                     if cur_state.0 && cur_state.4 + word_w > limit {
                         Self::flush_wrapped_line(raw_line, space_w, &mut cur_state, lines, true);
@@ -869,6 +1012,18 @@ impl DeterministicTextMeasurer {
                             cur_state.6 = true;
                         }
                     }
+                } else if kinsoku_no_start {
+                    if word_has_chars {
+                        word_end = ch_end;
+                        word_w += char_width;
+                    } else {
+                        Self::append_wrapped_segment(
+                            raw_line,
+                            &mut cur_state,
+                            (byte_idx, ch_end, char_width),
+                            false,
+                        );
+                    }
                 } else if wide {
                     if word_has_chars {
                         if cur_state.0 && cur_state.4 + word_w > limit {
@@ -889,7 +1044,15 @@ impl DeterministicTextMeasurer {
                         word_has_chars = false;
                         word_w = 0.0;
                     }
-                    if cur_state.0 && cur_state.4 + char_width > limit {
+                    let tail_w: f32 = Self::peek_kinsoku_tail_width(
+                        raw_line,
+                        bytes,
+                        ch_end,
+                        metrics,
+                        style,
+                        native_ascii,
+                    );
+                    if cur_state.0 && cur_state.4 + char_width + tail_w > limit {
                         Self::flush_wrapped_line(raw_line, space_w, &mut cur_state, lines, false);
                     }
                     Self::append_wrapped_segment(
@@ -1019,7 +1182,11 @@ impl DeterministicTextMeasurer {
         } else if text_has_bidi_or_complex(raw_line) {
             let shaped_clusters: Vec<(usize, usize, f32, bool, bool)> =
                 Self::collect_shaped_complex_clusters(raw_line, style);
-            for (_, _, char_width, is_space, wide) in shaped_clusters.into_iter() {
+            for (idx, &(byte_idx, ch_end, char_width, is_space, wide)) in
+                shaped_clusters.iter().enumerate()
+            {
+                let kinsoku_no_start: bool =
+                    Self::cluster_is_kinsoku_line_start(&raw_line[byte_idx..ch_end]);
                 if is_space {
                     if cur_state.0 && cur_state.1 + word_w > limit {
                         Self::flush_wrapped_size(
@@ -1041,6 +1208,14 @@ impl DeterministicTextMeasurer {
                         cur_state.1 += char_width;
                         cur_state.2 += 1;
                     }
+                } else if kinsoku_no_start {
+                    if word_has_chars {
+                        word_w += char_width;
+                    } else {
+                        cur_state.0 = true;
+                        cur_state.1 += char_width;
+                        cur_state.2 = 0;
+                    }
                 } else if wide {
                     if word_has_chars {
                         if cur_state.0 && cur_state.1 + word_w > limit {
@@ -1058,7 +1233,9 @@ impl DeterministicTextMeasurer {
                         word_has_chars = false;
                         word_w = 0.0;
                     }
-                    if cur_state.0 && cur_state.1 + char_width > limit {
+                    let tail_w: f32 =
+                        Self::shaped_kinsoku_tail_width(raw_line, &shaped_clusters, idx + 1);
+                    if cur_state.0 && cur_state.1 + char_width + tail_w > limit {
                         Self::flush_wrapped_size(
                             space_w,
                             &mut cur_state,
@@ -1107,6 +1284,8 @@ impl DeterministicTextMeasurer {
                         style,
                         native_ascii,
                     );
+                let kinsoku_no_start: bool =
+                    Self::cluster_is_kinsoku_line_start(&raw_line[byte_idx..ch_end]);
                 if is_space {
                     if cur_state.0 && cur_state.1 + word_w > limit {
                         Self::flush_wrapped_size(
@@ -1128,6 +1307,14 @@ impl DeterministicTextMeasurer {
                         cur_state.1 += char_width;
                         cur_state.2 += 1;
                     }
+                } else if kinsoku_no_start {
+                    if word_has_chars {
+                        word_w += char_width;
+                    } else {
+                        cur_state.0 = true;
+                        cur_state.1 += char_width;
+                        cur_state.2 = 0;
+                    }
                 } else if wide {
                     if word_has_chars {
                         if cur_state.0 && cur_state.1 + word_w > limit {
@@ -1145,7 +1332,15 @@ impl DeterministicTextMeasurer {
                         word_has_chars = false;
                         word_w = 0.0;
                     }
-                    if cur_state.0 && cur_state.1 + char_width > limit {
+                    let tail_w: f32 = Self::peek_kinsoku_tail_width(
+                        raw_line,
+                        bytes,
+                        ch_end,
+                        metrics,
+                        style,
+                        native_ascii,
+                    );
+                    if cur_state.0 && cur_state.1 + char_width + tail_w > limit {
                         Self::flush_wrapped_size(
                             space_w,
                             &mut cur_state,
@@ -1509,7 +1704,11 @@ impl DeterministicTextMeasurer {
         } else if text_has_bidi_or_complex(raw_line) {
             let shaped_clusters: Vec<(usize, usize, f32, bool, bool)> =
                 Self::collect_shaped_complex_clusters(raw_line, style);
-            for (byte_idx, ch_end, char_width, is_space, wide) in shaped_clusters.into_iter() {
+            for (idx, &(byte_idx, ch_end, char_width, is_space, wide)) in
+                shaped_clusters.iter().enumerate()
+            {
+                let kinsoku_no_start: bool =
+                    Self::cluster_is_kinsoku_line_start(&raw_line[byte_idx..ch_end]);
                 if is_space {
                     if cur_state.0 && cur_state.4 + word_w > limit {
                         Self::flush_wrapped_line_visit(
@@ -1542,6 +1741,18 @@ impl DeterministicTextMeasurer {
                             cur_state.6 = true;
                         }
                     }
+                } else if kinsoku_no_start {
+                    if word_has_chars {
+                        word_end = ch_end;
+                        word_w += char_width;
+                    } else {
+                        Self::append_wrapped_segment(
+                            raw_line,
+                            &mut cur_state,
+                            (byte_idx, ch_end, char_width),
+                            false,
+                        );
+                    }
                 } else if wide {
                     if word_has_chars {
                         if cur_state.0 && cur_state.4 + word_w > limit {
@@ -1562,7 +1773,9 @@ impl DeterministicTextMeasurer {
                         word_has_chars = false;
                         word_w = 0.0;
                     }
-                    if cur_state.0 && cur_state.4 + char_width > limit {
+                    let tail_w: f32 =
+                        Self::shaped_kinsoku_tail_width(raw_line, &shaped_clusters, idx + 1);
+                    if cur_state.0 && cur_state.4 + char_width + tail_w > limit {
                         Self::flush_wrapped_line_visit(
                             raw_line,
                             space_w,
@@ -1616,6 +1829,8 @@ impl DeterministicTextMeasurer {
                         style,
                         native_ascii,
                     );
+                let kinsoku_no_start: bool =
+                    Self::cluster_is_kinsoku_line_start(&raw_line[byte_idx..ch_end]);
                 if is_space {
                     if cur_state.0 && cur_state.4 + word_w > limit {
                         Self::flush_wrapped_line_visit(
@@ -1648,6 +1863,18 @@ impl DeterministicTextMeasurer {
                             cur_state.6 = true;
                         }
                     }
+                } else if kinsoku_no_start {
+                    if word_has_chars {
+                        word_end = ch_end;
+                        word_w += char_width;
+                    } else {
+                        Self::append_wrapped_segment(
+                            raw_line,
+                            &mut cur_state,
+                            (byte_idx, ch_end, char_width),
+                            false,
+                        );
+                    }
                 } else if wide {
                     if word_has_chars {
                         if cur_state.0 && cur_state.4 + word_w > limit {
@@ -1668,7 +1895,15 @@ impl DeterministicTextMeasurer {
                         word_has_chars = false;
                         word_w = 0.0;
                     }
-                    if cur_state.0 && cur_state.4 + char_width > limit {
+                    let tail_w: f32 = Self::peek_kinsoku_tail_width(
+                        raw_line,
+                        bytes,
+                        ch_end,
+                        metrics,
+                        style,
+                        native_ascii,
+                    );
+                    if cur_state.0 && cur_state.4 + char_width + tail_w > limit {
                         Self::flush_wrapped_line_visit(
                             raw_line,
                             space_w,
@@ -2029,7 +2264,11 @@ impl DeterministicTextMeasurer {
         } else if text_has_bidi_or_complex(raw_line) {
             let shaped_clusters: Vec<(usize, usize, f32, bool, bool)> =
                 Self::collect_shaped_complex_clusters(raw_line, style);
-            for (byte_idx, ch_end, char_width, is_space, wide) in shaped_clusters.into_iter() {
+            for (idx, &(byte_idx, ch_end, char_width, is_space, wide)) in
+                shaped_clusters.iter().enumerate()
+            {
+                let kinsoku_no_start: bool =
+                    Self::cluster_is_kinsoku_line_start(&raw_line[byte_idx..ch_end]);
                 if is_space {
                     if cur_state.0 && cur_state.3 + word_w > limit {
                         Self::flush_wrapped_span(
@@ -2056,6 +2295,17 @@ impl DeterministicTextMeasurer {
                             true,
                         );
                     }
+                } else if kinsoku_no_start {
+                    if word_has_chars {
+                        word_end = ch_end;
+                        word_w += char_width;
+                    } else {
+                        Self::append_wrapped_span(
+                            &mut cur_state,
+                            (byte_idx, ch_end, char_width),
+                            false,
+                        );
+                    }
                 } else if wide {
                     if word_has_chars {
                         if cur_state.0 && cur_state.3 + word_w > limit {
@@ -2075,7 +2325,9 @@ impl DeterministicTextMeasurer {
                         word_has_chars = false;
                         word_w = 0.0;
                     }
-                    if cur_state.0 && cur_state.3 + char_width > limit {
+                    let tail_w: f32 =
+                        Self::shaped_kinsoku_tail_width(raw_line, &shaped_clusters, idx + 1);
+                    if cur_state.0 && cur_state.3 + char_width + tail_w > limit {
                         Self::flush_wrapped_span(
                             base_offset,
                             space_w,
@@ -2132,6 +2384,8 @@ impl DeterministicTextMeasurer {
                         style,
                         native_ascii,
                     );
+                let kinsoku_no_start: bool =
+                    Self::cluster_is_kinsoku_line_start(&raw_line[byte_idx..ch_end]);
                 if is_space {
                     if cur_state.0 && cur_state.3 + word_w > limit {
                         Self::flush_wrapped_span(
@@ -2158,6 +2412,17 @@ impl DeterministicTextMeasurer {
                             true,
                         );
                     }
+                } else if kinsoku_no_start {
+                    if word_has_chars {
+                        word_end = ch_end;
+                        word_w += char_width;
+                    } else {
+                        Self::append_wrapped_span(
+                            &mut cur_state,
+                            (byte_idx, ch_end, char_width),
+                            false,
+                        );
+                    }
                 } else if wide {
                     if word_has_chars {
                         if cur_state.0 && cur_state.3 + word_w > limit {
@@ -2177,7 +2442,15 @@ impl DeterministicTextMeasurer {
                         word_has_chars = false;
                         word_w = 0.0;
                     }
-                    if cur_state.0 && cur_state.3 + char_width > limit {
+                    let tail_w: f32 = Self::peek_kinsoku_tail_width(
+                        raw_line,
+                        bytes,
+                        ch_end,
+                        metrics,
+                        style,
+                        native_ascii,
+                    );
+                    if cur_state.0 && cur_state.3 + char_width + tail_w > limit {
                         Self::flush_wrapped_span(
                             base_offset,
                             space_w,

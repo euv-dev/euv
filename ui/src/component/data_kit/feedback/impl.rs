@@ -137,6 +137,8 @@ impl EuvDescriptions {
                 let mut st: Style = style! {
                     Flex::Direction(FlexDirection::Column)
                     Width::Size(Length::Percent(100.0))
+                    Width::Min(Length::Number(0.0))
+                    Layout::Overflow(Overflow::Hidden)
                     Space::Padding(Edges::symmetric(SPACE_SM, SPACE_MD))
                     Space::Gap(Length::Number(SPACE_XS))
                 };
@@ -154,14 +156,17 @@ impl EuvDescriptions {
                 let live: ThemeTokens = use_live_tokens(base_tokens);
                 style! {
                     Width::Size(Length::Percent(100.0))
+                    Width::Min(Length::Number(0.0))
                     Text::Size(Length::Number(12.0))
                     Text::Weight(FontWeight::Medium)
+                    Text::Overflow(TextOverflow::Wrap)
                     Text::Color(live.get_palette().get_muted_foreground())
                 }
             };
             let val_row_style: Style = style! {
                 Flex::Direction(FlexDirection::Row)
                 Width::Size(Length::Percent(100.0))
+                Width::Min(Length::Number(0.0))
                 Flex::JustifyContent(JustifyContent::SpaceBetween)
                 Flex::AlignItems(AlignItems::Center)
                 Space::Gap(Length::Number(SPACE_SM))

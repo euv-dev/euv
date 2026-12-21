@@ -26,6 +26,7 @@ mod scene_studio;
 mod streaming_md;
 mod theme;
 mod touch_selection_ui_consistency;
+mod ui_standards_coverage;
 mod uitc_1;
 mod uitc_2;
 mod uitc_3;

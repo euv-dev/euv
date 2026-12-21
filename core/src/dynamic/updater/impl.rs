@@ -400,6 +400,7 @@ impl ReleaseUpdateController {
             && let Ok(mut mgr) = mgr_rc.try_borrow_mut()
         {
             mgr.persistence = Some(GuestPersistenceStore::new(dir));
+            mgr.merge_persistence_quarantine();
         }
     }
 
@@ -415,10 +416,11 @@ impl ReleaseUpdateController {
             guest_hot_swap,
             ..
         } = self;
-        if let Ok(mut mgr) = manager.try_borrow_mut()
-            && mgr.persistence.is_none()
-        {
-            mgr.persistence = Some(GuestPersistenceStore::new(download_dir.clone()));
+        if let Ok(mut mgr) = manager.try_borrow_mut() {
+            if mgr.persistence.is_none() {
+                mgr.persistence = Some(GuestPersistenceStore::new(download_dir.clone()));
+            }
+            mgr.merge_persistence_quarantine();
         }
         *guest_hot_swap = Some(manager);
     }
@@ -465,32 +467,41 @@ impl ReleaseUpdateController {
             let decision: GuestBootDecision = store
                 .prepare_cold_start(&current_ver, verify_key.as_deref())
                 .ok()?;
-            let (version, sha256, wasm_bytes, from_lkg): (String, String, Vec<u8>, bool) =
-                match decision {
-                    GuestBootDecision::UseBuiltin => return None,
-                    GuestBootDecision::LoadActive {
-                        version,
-                        sha256,
-                        wasm_bytes,
-                    } => (version, sha256, wasm_bytes, false),
-                    GuestBootDecision::LoadLkg {
-                        version,
-                        sha256,
-                        wasm_bytes,
-                        ..
-                    } => (version, sha256, wasm_bytes, true),
-                };
+            let (version, sha256, signature, wasm_bytes, from_lkg): (
+                String,
+                String,
+                String,
+                Vec<u8>,
+                bool,
+            ) = match decision {
+                GuestBootDecision::UseBuiltin => return None,
+                GuestBootDecision::LoadActive {
+                    version,
+                    sha256,
+                    signature,
+                    wasm_bytes,
+                } => (version, sha256, signature, wasm_bytes, false),
+                GuestBootDecision::LoadLkg {
+                    version,
+                    sha256,
+                    signature,
+                    wasm_bytes,
+                    ..
+                } => (version, sha256, signature, wasm_bytes, true),
+            };
             let byte_label: String = format_byte_size(wasm_bytes.len() as u64);
             let local_path: String = if from_lkg {
                 store.lkg_wasm_path().to_string_lossy().into_owned()
             } else {
                 store.active_wasm_path().to_string_lossy().into_owned()
             };
+            let sig_opt: Option<String> = (!signature.is_empty()).then_some(signature);
             let staged_ok: bool = if let Ok(mut mgr) = mgr_rc.try_borrow_mut() {
                 if mgr.persistence.is_none() {
                     mgr.persistence = Some(store);
+                    mgr.merge_persistence_quarantine();
                 }
-                mgr.stage_wasm_bytes_async(wasm_bytes, version.clone(), Some(sha256), None)
+                mgr.stage_wasm_bytes_async(wasm_bytes, version.clone(), Some(sha256), sig_opt)
                     .is_ok()
             } else {
                 false
@@ -1237,12 +1248,94 @@ impl ReleaseUpdateController {
             }
         }
         if events.is_empty() {
-            return None;
+            return if self.sync_guest_hot_swap_snapshot() {
+                Some(self.snapshot())
+            } else {
+                None
+            };
         }
         for event in events.into_iter() {
             self.apply_event(event, wasm_mgr, slot_id);
         }
+        let _: bool = self.sync_guest_hot_swap_snapshot();
         Some(self.snapshot())
+    }
+
+    /// Reconciles `snapshot` against the bound `GuestHotSwapManager` lifecycle state after atomic swaps or rollbacks.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable updater controller reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when `snapshot` changed to reflect a live guest state transition.
+    fn sync_guest_hot_swap_snapshot(&mut self) -> bool {
+        let Self {
+            guest_hot_swap,
+            snapshot,
+            ..
+        } = self;
+        let Some(mgr_rc) = guest_hot_swap.as_ref() else {
+            return false;
+        };
+        let Ok(mgr) = mgr_rc.try_borrow() else {
+            return false;
+        };
+        if mgr.is_staging() || mgr.has_staged_ready() {
+            return false;
+        }
+        match mgr.get_state() {
+            GuestHotSwapState::Active { version, .. } => {
+                let ver_u64: u64 = semver_to_u64(version);
+                let changed: bool = !snapshot.get_full_app_wasm_active()
+                    || snapshot.get_wasm_version() != ver_u64
+                    || snapshot.get_phase() != ReleaseUpdatePhase::AppliedWasm;
+                if changed {
+                    snapshot.set_phase(ReleaseUpdatePhase::AppliedWasm);
+                    snapshot.set_wasm_version(ver_u64);
+                    snapshot.set_full_app_wasm_active(true);
+                    snapshot.set_error(String::new());
+                }
+                changed
+            }
+            GuestHotSwapState::RolledBack {
+                version, reason, ..
+            } => {
+                let has_active_lkg: bool = mgr.active_runtime().is_some();
+                let next_ver_u64: u64 = if has_active_lkg {
+                    semver_to_u64(version)
+                } else {
+                    0
+                };
+                let next_phase: ReleaseUpdatePhase = if has_active_lkg {
+                    ReleaseUpdatePhase::AppliedWasm
+                } else {
+                    ReleaseUpdatePhase::Failed
+                };
+                let changed: bool = snapshot.get_full_app_wasm_active() != has_active_lkg
+                    || snapshot.get_wasm_version() != next_ver_u64
+                    || snapshot.get_phase() != next_phase
+                    || snapshot.get_error() != reason;
+                if changed {
+                    snapshot.set_phase(next_phase);
+                    snapshot.set_wasm_version(next_ver_u64);
+                    snapshot.set_full_app_wasm_active(has_active_lkg);
+                    snapshot.set_error(reason.clone());
+                }
+                changed
+            }
+            GuestHotSwapState::Idle => {
+                if snapshot.get_full_app_wasm_active() {
+                    snapshot.set_full_app_wasm_active(false);
+                    snapshot.set_wasm_version(0);
+                    true
+                } else {
+                    false
+                }
+            }
+            GuestHotSwapState::Staging | GuestHotSwapState::ReadyToCommit { .. } => false,
+        }
     }
 
     /// Applies one drained `ReleaseUpdateEvent` to the controller state machine.

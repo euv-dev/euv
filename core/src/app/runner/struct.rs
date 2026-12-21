@@ -521,12 +521,8 @@ pub struct AppGuestHostBridge {
     pub(crate) images: HashMap<u64, ImageBuffer>,
     /// Stateful PRNG accumulator backing `random_fill`.
     pub(crate) prng_state: u64,
-    /// Monotonic host start instant used to compute nanosecond timestamps on native targets.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) started_at: Instant,
-    /// Monotonic nanosecond counter fallback on `wasm32` hosts.
-    #[cfg(target_arch = "wasm32")]
-    pub(crate) monotonic_ns: u64,
+    /// Monotonic host start instant used to compute nanosecond timestamps across native and WebAssembly targets.
+    pub(crate) started_at: MonotonicInstant,
     /// Whether `measure_text` delegates to real host `NativeSystemFont` metrics via `with_native_text_metrics`.
     pub(crate) use_native_text_metrics: bool,
     /// Active DPI scale factor forwarded to `with_native_text_metrics` during `measure_text`.
@@ -537,8 +533,10 @@ pub struct AppGuestHostBridge {
     pub(crate) next_async_op_id: u64,
     /// Active HTTP request cooperative cancellation flags keyed by `request_id`.
     pub(crate) active_http_requests: HashMap<u64, Arc<AtomicBool>>,
-    /// Completed asynchronous host events (`StorageResult`, `HttpChunk`, `HttpError`) queued for host/guest delivery.
+    /// Completed asynchronous host events (`StorageResult`, `HttpChunk`, `HttpError`, `ClipboardData`, `AudioEvent`) queued for host/guest delivery.
     pub(crate) pending_host_events: Arc<RwLock<Vec<GuestHostEvent>>>,
+    /// Queued host `WindowCommand` entries emitted by guest `set_cursor`, `set_ime_rect`, and `push_window_command` imports.
+    pub(crate) pending_window_commands: Arc<RwLock<Vec<WindowCommand>>>,
     /// Optional custom host HTTP transport callback invoked by `http_start` before falling back to native desktop `curl`.
     #[debug(skip)]
     pub(crate) http_handler: Option<ReleaseHttpHandler>,

@@ -711,4 +711,14 @@ impl SystemCapabilities {
     pub fn query_system_theme_mode() -> ThemeMode {
         query_system_theme_mode()
     }
+
+    /// Delivers asynchronous `guest-wasm` clipboard data to any awaiting callback and updates the local clipboard cache.
+    ///
+    /// # Arguments
+    ///
+    /// - `u64` - Host clipboard request handle ID.
+    /// - `&str` - UTF-8 clipboard payload.
+    pub(crate) fn deliver_guest_clipboard_data(request_id: u64, text: &str) {
+        deliver_guest_clipboard_data(request_id, text);
+    }
 }

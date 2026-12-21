@@ -46,7 +46,6 @@ use std::{
     env::temp_dir,
     fs,
     path::{Path, PathBuf},
-    time::Instant,
 };
 #[cfg(not(target_arch = "wasm32"))]
 #[cfg(any(debug_assertions, feature = "devtools"))]
@@ -60,21 +59,22 @@ use std::{
     str::{Lines, SplitWhitespace},
     sync::mpsc::{Receiver, SyncSender, TryRecvError, TrySendError, sync_channel},
     thread::{self, JoinHandle, sleep},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 #[cfg(not(target_arch = "wasm32"))]
 #[cfg(any(debug_assertions, feature = "devtools"))]
 use tokio::sync::{RwLock, RwLockWriteGuard};
 
-#[cfg(target_arch = "wasm32")]
-use euv::web_sys::{Performance, Window, window};
-#[cfg(all(target_arch = "wasm32", any(debug_assertions, feature = "devtools")))]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+#[cfg(any(debug_assertions, feature = "devtools"))]
 use euv::{
     js_sys::{Object, Reflect},
     wasm_bindgen::{JsValue, closure::Closure},
+    web_sys::window,
 };
 #[cfg(any(test, debug_assertions, feature = "devtools"))]
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 use serde_json::from_value;
 #[cfg(test)]
 use serde_json::json;

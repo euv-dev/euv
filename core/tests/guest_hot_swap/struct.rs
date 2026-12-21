@@ -69,3 +69,8 @@ pub(crate) struct RealMountedAppGuest {
     pub(crate) clicks: Signal<u32>,
     pub(crate) dirty: bool,
 }
+
+#[derive(Default)]
+pub(crate) struct ReentrantMeasureGuest {
+    pub(crate) measured_calls: u32,
+}

@@ -4924,7 +4924,12 @@ fn mobile_bottom_nav_auto_hide_collapses_height_releases_scroll_padding_and_sync
         PlatformKind::Ios,
     );
     assert!(shown_policy.get_content_extra_bottom_pad() > 34.0 + SHELL_BOTTOM_NAV_HEIGHT);
-    assert!((hidden_policy.get_content_extra_bottom_pad() - 34.0).abs() <= 0.01);
+    assert!(
+        (hidden_policy.get_content_extra_bottom_pad()
+            - shown_policy.get_content_extra_bottom_pad())
+        .abs()
+            <= 0.01
+    );
 
     let safe_watch: SafeAreaInsets = SafeAreaInsets::new(10.0, 12.0, 14.0, 12.0);
     let watch_shown: ResolvedChromeLayout = EuvChromeLayoutPolicy::resolve_for_platform(
@@ -4936,7 +4941,11 @@ fn mobile_bottom_nav_auto_hide_collapses_height_releases_scroll_padding_and_sync
         PlatformKind::Wearable,
     );
     assert!(watch_shown.get_content_extra_bottom_pad() > 14.0);
-    assert!((watch_hidden.get_content_extra_bottom_pad() - 14.0).abs() <= 0.01);
+    assert!(
+        (watch_hidden.get_content_extra_bottom_pad() - watch_shown.get_content_extra_bottom_pad())
+            .abs()
+            <= 0.01
+    );
 
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let route_sig: Signal<String> = Signal::new("/".to_string());
@@ -4991,6 +5000,7 @@ fn mobile_bottom_nav_auto_hide_collapses_height_releases_scroll_padding_and_sync
                         let paint: PaintStyle = node.style_ref().get_paint();
                         if lay.get_z_index() == Z_INDEX_CHROME
                             && lay.get_position() == Position::Fixed
+                            && lay.bottom_offset().is_some()
                         {
                             return (
                                 lay.get_display(),
@@ -5021,16 +5031,19 @@ fn mobile_bottom_nav_auto_hide_collapses_height_releases_scroll_padding_and_sync
     let _: FrameStats = app.step_frame().unwrap();
 
     assert!(chrome_hidden_sig.get_untracked());
-    let (hid_disp, hid_h, hid_pe): (Display, Length, PointerEvents) = read_dock_state(&app);
-    assert_eq!(hid_disp, Display::None);
-    assert_eq!(hid_h, Length::Number(0.0));
+    let (_, _, hid_pe): (Display, Length, PointerEvents) = read_dock_state(&app);
     assert_eq!(hid_pe, PointerEvents::None);
+    for _ in 0..24 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let (settled_disp, _, settled_pe): (Display, Length, PointerEvents) = read_dock_state(&app);
+    assert_eq!(settled_disp, Display::None);
+    assert_eq!(settled_pe, PointerEvents::None);
     let hidden_bottom_pad: f32 = page_pad_sig.get_untracked().get_bottom();
     assert!(
-        (hidden_bottom_pad - (SPACE_SM + 34.0)).abs() <= 0.5,
-        "bottom scroll padding must collapse to main_pad + safe_area.bottom when nav auto-hides, got {hidden_bottom_pad}"
+        (hidden_bottom_pad - init_bottom_pad).abs() <= 0.5,
+        "bottom scroll padding must remain stable across scroll auto-hide to prevent mid-scroll relayout jank: init={init_bottom_pad}, hidden={hidden_bottom_pad}"
     );
-    assert!(init_bottom_pad - hidden_bottom_pad >= SHELL_BOTTOM_NAV_HEIGHT);
 
     app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, -48.0)));
     let _: FrameStats = app.step_frame().unwrap();
@@ -5376,7 +5389,7 @@ fn headless_euv_ui_full_component_e2e_matrix_across_mobile_and_desktop() {
             let _: FrameStats = app.step_frame().unwrap();
             assert!(chrome_hidden_sig.get_untracked());
             let hid_pad_b: f32 = page_pad_sig.get_untracked().get_bottom();
-            assert!(init_pad_b - hid_pad_b >= SHELL_BOTTOM_NAV_HEIGHT);
+            assert!((init_pad_b - hid_pad_b).abs() <= 0.5);
             let _: (usize, usize, usize) = audit_scene_and_dl(&app, label);
 
             app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, -48.0)));
@@ -5389,4 +5402,444 @@ fn headless_euv_ui_full_component_e2e_matrix_across_mobile_and_desktop() {
         EuvOverlayStack::clear();
         reset_fullscreen_state();
     }
+}
+
+#[test]
+fn narrow_mobile_320dp_wrapping_containment_and_iphone_duo_vertical_rail_divider() {
+    ReactiveRuntime::reset();
+    EuvOverlayStack::clear();
+    reset_fullscreen_state();
+    ThemeTokens::set_reduced_motion(true);
+
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let route_sig: Signal<String> = Signal::new("/home".to_string());
+    let tab_sig: Signal<usize> = Signal::new(0);
+    let step_sig: Signal<usize> = Signal::new(1);
+    let crumb_sig: Signal<usize> = Signal::new(2);
+    let toast_vis: Signal<bool> = Signal::new(true);
+    let modal_open: Signal<bool> = Signal::new(false);
+
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(320, 640).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let safe_sig: Signal<SafeAreaInsets> = app.safe_area_signal();
+    let _: bool = safe_sig.set(SafeAreaInsets::new(24.0, 0.0, 16.0, 0.0));
+
+    let _: NodeId = app.mount(move || {
+        let nav_items: Vec<EuvNavItem> = vec![
+            EuvNavItem::new("/home".to_string(), "Home".to_string()),
+            EuvNavItem::new("/docs".to_string(), "Docs".to_string()),
+            EuvNavItem::new("/cases".to_string(), "Cases".to_string()),
+        ];
+        let sidebar: NodeId = EuvSidebarNav::new(nav_items.clone(), route_sig, tokens).mount();
+        let bottom: NodeId = EuvBottomNav::new(nav_items, route_sig, tokens).mount();
+        let card: NodeId = EuvCard::new(
+            "超长移动端窄屏标题自动换行与容器溢出严格约束验证卡片".to_string(),
+            tokens,
+        )
+        .subtitle("Subtitle verifying zero horizontal overflow on 320dp viewports".to_string())
+        .child(
+            EuvTag::new(
+                "VeryLongMobileTagLabelThatMustClampWithin320dpContainer".to_string(),
+                EuvTone::Primary,
+                tokens,
+            )
+            .mount(),
+        )
+        .mount();
+        let stat: NodeId = EuvStatCard::new(
+            "Cumulative High-Throughput Tokens".to_string(),
+            "987,654,321,000".to_string(),
+            "Zero horizontal spill on narrow 320dp screens".to_string(),
+            tokens,
+        )
+        .mount();
+        let tabs: NodeId = EuvTabs::new(
+            vec![
+                "Overview".to_string(),
+                "Appearance".to_string(),
+                "Connections".to_string(),
+                "Permissions".to_string(),
+                "Diagnostics".to_string(),
+            ],
+            tab_sig,
+            tokens,
+        )
+        .mount();
+        let alert: NodeId = EuvAlert::new(
+            "Narrow Mobile Alert Wrapping Check".to_string(),
+            "This alert description wraps cleanly inside 320dp without clipping its border."
+                .to_string(),
+            EuvTone::Warning,
+            tokens,
+        )
+        .mount();
+        let desc: NodeId = EuvDescriptions::new(
+            vec![EuvDescriptionItem::new(
+                "Active Release Endpoint".to_string(),
+                "https://github.com/euv-dev/euv/releases/download/v0.75.3/euv-0.75.3-guest.wasm"
+                    .to_string(),
+            )],
+            tokens,
+        )
+        .columns(1)
+        .mount();
+        let timeline: NodeId = EuvTimeline::new(
+            vec![EuvTimelineItem::new(
+                "Atomic Hot-Swap Completed".to_string(),
+                "2026-12-21 21:30:00".to_string(),
+                "Verified guest module rendered with native host font metrics on 320dp."
+                    .to_string(),
+            )],
+            tokens,
+        )
+        .mount();
+        let crumbs: NodeId = EuvBreadcrumb::new(
+            vec![
+                "Workspace".to_string(),
+                "Packages".to_string(),
+                "VeryLongBreadcrumbSegmentTitleFor320dpContainment".to_string(),
+            ],
+            tokens,
+        )
+        .active(crumb_sig)
+        .mount();
+        let steps: NodeId = EuvSteps::new(
+            vec![
+                "Configure Provider".to_string(),
+                "Verify Narrow 320dp Wrapping".to_string(),
+                "Deploy Production Build".to_string(),
+            ],
+            step_sig,
+            tokens,
+        )
+        .mount();
+        let toast: NodeId = EuvToast::new(
+            toast_vis,
+            "Very long notification toast message that must wrap cleanly inside 92 percent of a 320dp screen"
+                .to_string(),
+            EuvTone::Primary,
+            tokens,
+        )
+        .mount();
+        let modal_body: NodeId = view! { text { "Compact modal body" } };
+        let modal: NodeId = EuvModal::new(
+            modal_open,
+            "Long Modal Title Checking Wrapping On Narrow Mobile".to_string(),
+            modal_body,
+            tokens,
+        )
+        .mount();
+        let body_st: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Width::Min(Length::Number(0.0))
+            Flex::Direction(FlexDirection::Column)
+            Space::Gap(Length::Number(SPACE_MD))
+        };
+        let body: NodeId = view! {
+            column {
+                style: body_st
+                { card }
+                { stat }
+                { tabs }
+                { alert }
+                { desc }
+                { timeline }
+                { crumbs }
+                { steps }
+                { toast }
+                { modal }
+            }
+        };
+        EuvAppShell::new("Euv".to_string(), sidebar, body, tokens)
+            .bottom_nav(bottom)
+            .route_signal(Some(route_sig))
+            .mount()
+    });
+
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: FrameStats = app.step_frame().unwrap();
+    let overflow_320: Vec<(u32, f32, f32)> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut bad: Vec<(u32, f32, f32)> = Vec::new();
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                if !tree.is_node_visible(nid) {
+                    continue;
+                }
+                if let Some(rect) = tree.node_screen_bounds(nid) {
+                    let right_edge: f32 = rect.get_x() + rect.get_width();
+                    if rect.get_width() > 0.5 && (rect.get_x() < -1.0 || right_edge > 321.5) {
+                        bad.push((idx as u32, rect.get_x(), right_edge));
+                    }
+                }
+            }
+            bad
+        },
+        Vec::new(),
+    );
+    assert!(
+        overflow_320.is_empty(),
+        "320dp narrow mobile components must stay strictly within viewport bounds, found overflows: {:?}",
+        overflow_320
+    );
+
+    let find_duo_divider: fn(&App) -> Option<Rect> = |app_ref: &App| -> Option<Rect> {
+        app_ref.get_scene().with_read(
+            |tree: &SceneTree| {
+                for node in tree.get_nodes().iter() {
+                    if !node.get_alive() {
+                        continue;
+                    }
+                    let lay: LayoutStyle = node.style_ref().get_layout();
+                    if lay.get_position() == Position::Fixed
+                        && lay.get_display() == Display::Flex
+                        && lay.get_z_index() == Z_INDEX_CHROME
+                        && matches!(lay.get_width(), Length::Number(w) if w > 0.5 && w <= 2.5)
+                        && matches!(lay.get_height(), Length::Number(h) if h >= 600.0)
+                    {
+                        return Some(node.get_layout_box().get_bounds());
+                    }
+                }
+                None
+            },
+            None,
+        )
+    };
+    assert!(
+        find_duo_divider(&app).is_none(),
+        "standard 320dp mobile must not show vertical side rail divider"
+    );
+
+    app.dispatch_window_event(WindowEvent::Resized(wid, 466, 678, 1.0));
+    let _: bool = safe_sig.set(SafeAreaInsets::new(0.0, 84.0, 34.0, 0.0));
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: FrameStats = app.step_frame().unwrap();
+    let duo_div: Rect = find_duo_divider(&app)
+        .expect("iPhone Duo RightSafeRail posture must render crisp 1px vertical rail divider");
+    assert!(
+        (duo_div.get_x() - 382.0).abs() <= 1.5,
+        "vertical rail divider must align cleanly with inner edge of 84dp right strip (x=382), got {:?}",
+        duo_div
+    );
+    assert!(
+        duo_div.get_height() >= 676.0,
+        "vertical rail divider must span full viewport height on iPhone Duo, got {:?}",
+        duo_div
+    );
+
+    ThemeTokens::set_reduced_motion(false);
+    ReactiveRuntime::reset();
+    EuvOverlayStack::clear();
+    reset_fullscreen_state();
+}
+
+#[test]
+fn mobile_scroll_auto_hide_chrome_toggle_never_oscillates_or_relayouts_short_pages() {
+    ReactiveRuntime::reset();
+    EuvOverlayStack::clear();
+    reset_fullscreen_state();
+    ThemeTokens::set_reduced_motion(false);
+
+    let safe_mobile: SafeAreaInsets = SafeAreaInsets::new(59.0, 0.0, 34.0, 0.0);
+    for &(label, content_h, expect_hide) in &[
+        ("short-overflow-55dp", 670.0_f32, false),
+        ("medium-overflow-95dp", 710.0_f32, true),
+        ("tall-overflow-1600dp", 2200.0_f32, true),
+    ] {
+        ReactiveRuntime::reset();
+        EuvOverlayStack::clear();
+        reset_fullscreen_state();
+        let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+        let route_sig: Signal<String> = Signal::new("/game3d".to_string());
+        let page_pad_sig: Signal<Edges> = Signal::new(Edges::all(0.0));
+        let chrome_hidden_sig: Signal<bool> = Signal::new(false);
+        let body_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+        let body_out: Rc<Cell<NodeId>> = Rc::clone(&body_cell);
+        let mut win: WindowConfig = WindowConfig::default();
+        let _: &mut WindowConfig = win.set_size(390, 844).set_render(RenderConfig::software());
+        let mut cfg: AppConfig = AppConfig::default();
+        let _: &mut AppConfig = cfg.set_window(win);
+        let backend: HeadlessPlatform =
+            HeadlessPlatform::emulating(PlatformKind::Ios, 3.0, safe_mobile);
+        let mut app: App = App::with_platform(cfg, Box::new(backend)).unwrap();
+        let wid: WindowId = app.get_window_state().get_id();
+        app.dispatch_window_event(WindowEvent::SafeAreaChanged(wid, safe_mobile));
+        let _: NodeId = app.mount(move || {
+            let items: Vec<EuvNavItem> = vec![
+                EuvNavItem::new("/".to_string(), "Home".to_string()),
+                EuvNavItem::new("/game3d".to_string(), "3D".to_string()),
+            ];
+            let sidebar: NodeId = EuvSidebarNav::new(items.clone(), route_sig, tokens).mount();
+            let bottom: NodeId = EuvBottomNav::new(items, route_sig, tokens).mount();
+            let body_st: Style = style! {
+                Width::Size(Length::Percent(100.0))
+                Height::Size(Length::Number(content_h))
+                Space::Gap(Length::Number(SPACE_MD))
+            };
+            let body: NodeId = view! {
+                column {
+                    style: body_st
+                    text { "Racing Viewport" }
+                }
+            };
+            body_out.set(body);
+            EuvAppShell::new("Euv".to_string(), sidebar, body, tokens)
+                .route(route_sig)
+                .bottom_nav(bottom)
+                .page_padding(page_pad_sig)
+                .auto_hide_chrome_on_scroll(true)
+                .chrome_hidden_signal(chrome_hidden_sig)
+                .mount()
+        });
+        let _: FrameStats = app.step_frame().unwrap();
+        let _: FrameStats = app.step_frame().unwrap();
+
+        let body_id: NodeId = body_cell.get();
+        let init_pad: Edges = page_pad_sig.get_untracked();
+        let init_body_rect: Rect = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                tree.get_node(body_id)
+                    .map(|n: &SceneNode| n.layout_box_ref().get_bounds())
+                    .unwrap_or_default()
+            },
+            Rect::default(),
+        );
+        let scroll_id: NodeId = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                tree.scroll_nodes()
+                    .iter()
+                    .copied()
+                    .find(|nid: &NodeId| {
+                        tree.is_node_visible(*nid) && tree.is_in_subtree(body_id, *nid)
+                    })
+                    .unwrap_or_default()
+            },
+            NodeId::default(),
+        );
+        assert_ne!(
+            scroll_id,
+            NodeId::default(),
+            "{label}: missing scroll container"
+        );
+
+        app.dispatch_window_event(WindowEvent::PointerMove(
+            wid,
+            PointerEvent::mouse(195.0, 500.0),
+        ));
+        let mut prev_y: f32 = 0.0;
+        let mut hide_flips: u32 = 0;
+        let mut prev_hidden: bool = chrome_hidden_sig.get_untracked();
+        for _ in 0..16u32 {
+            app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 24.0)));
+            let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+            let cur_y: f32 = app.get_scene().with_read(
+                |tree: &SceneTree| {
+                    tree.get_node(scroll_id)
+                        .map(|n: &SceneNode| n.layout_box_ref().get_scroll_offset().get_y())
+                        .unwrap_or(0.0)
+                },
+                0.0,
+            );
+            assert!(
+                cur_y + 0.5 >= prev_y,
+                "{label}: upward swipe must never snap scroll_y backward (prev={prev_y}, cur={cur_y})"
+            );
+            prev_y = cur_y;
+            let cur_pad: Edges = page_pad_sig.get_untracked();
+            assert!(
+                (cur_pad.get_bottom() - init_pad.get_bottom()).abs() <= 0.1
+                    && (cur_pad.get_top() - init_pad.get_top()).abs() <= 0.1,
+                "{label}: page padding shifted mid-scroll (init={:?}, cur={:?})",
+                init_pad,
+                cur_pad
+            );
+            let cur_body_rect: Rect = app.get_scene().with_read(
+                |tree: &SceneTree| {
+                    tree.get_node(body_id)
+                        .map(|n: &SceneNode| n.layout_box_ref().get_bounds())
+                        .unwrap_or_default()
+                },
+                Rect::default(),
+            );
+            assert!(
+                (cur_body_rect.get_height() - init_body_rect.get_height()).abs() <= 0.5
+                    && (cur_body_rect.get_y() - init_body_rect.get_y()).abs() <= 0.5,
+                "{label}: body layout shifted during upward scroll (init={:?}, cur={:?})",
+                init_body_rect,
+                cur_body_rect
+            );
+            let cur_hidden: bool = chrome_hidden_sig.get_untracked();
+            if cur_hidden != prev_hidden {
+                hide_flips = hide_flips.saturating_add(1);
+                prev_hidden = cur_hidden;
+            }
+        }
+        assert!(
+            hide_flips <= 1,
+            "{label}: chrome_hidden oscillated during sustained upward scroll ({hide_flips} flips)"
+        );
+        assert_eq!(
+            chrome_hidden_sig.get_untracked(),
+            expect_hide,
+            "{label}: unexpected settled chrome_hidden state"
+        );
+        for _ in 0..20u32 {
+            let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        }
+        assert_eq!(
+            chrome_hidden_sig.get_untracked(),
+            expect_hide,
+            "{label}: chrome_hidden drifted after settling frames"
+        );
+        let settled_y: f32 = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                tree.get_node(scroll_id)
+                    .map(|n: &SceneNode| n.layout_box_ref().get_scroll_offset().get_y())
+                    .unwrap_or(0.0)
+            },
+            0.0,
+        );
+        assert!(
+            settled_y >= prev_y - 0.5,
+            "{label}: scroll_y bounced backward while settling (prev={prev_y}, settled={settled_y})"
+        );
+        for _ in 0..10u32 {
+            let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        }
+        let final_settled_y: f32 = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                tree.get_node(scroll_id)
+                    .map(|n: &SceneNode| n.layout_box_ref().get_scroll_offset().get_y())
+                    .unwrap_or(0.0)
+            },
+            0.0,
+        );
+        assert!(
+            (final_settled_y - settled_y).abs() <= 0.5,
+            "{label}: scroll_y failed to converge after settling (settled={settled_y}, final={final_settled_y})"
+        );
+
+        for _ in 0..16u32 {
+            app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, -24.0)));
+            let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        }
+        for _ in 0..10u32 {
+            let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        }
+        assert!(
+            !chrome_hidden_sig.get_untracked(),
+            "{label}: scrolling back to top must reveal chrome cleanly"
+        );
+    }
+
+    ReactiveRuntime::reset();
+    EuvOverlayStack::clear();
+    reset_fullscreen_state();
 }

@@ -132,13 +132,99 @@ impl PlatformKind {
         matches!(*self, Self::Web | Self::MiniApp | Self::QuickApp)
     }
 
-    /// Returns the compile-time active host `PlatformKind` without requiring target `#[cfg]` code in downstream apps.
+    /// Encodes a `PlatformKind` variant into a non-zero atomic tag (`1..=14`) for guest host platform propagation.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Platform kind to encode.
     ///
     /// # Returns
     ///
-    /// - `Self` - Active compiled host platform kind.
+    /// - `u8` - Non-zero discriminant tag (`1..=14`).
     #[must_use]
-    pub const fn current() -> Self {
+    const fn to_guest_override_tag(self) -> u8 {
+        match self {
+            Self::Web => 1,
+            Self::Android => 2,
+            Self::Ios => 3,
+            Self::IpadOs => 4,
+            Self::MacOs => 5,
+            Self::Windows => 6,
+            Self::Linux => 7,
+            Self::HarmonyOs => 8,
+            Self::Wearable => 9,
+            Self::MiniApp => 10,
+            Self::QuickApp => 11,
+            Self::Terminal => 12,
+            Self::TerminalCli => 13,
+            Self::Headless => 14,
+        }
+    }
+
+    /// Decodes a non-zero atomic tag (`1..=14`) back into its `PlatformKind` variant.
+    ///
+    /// # Arguments
+    ///
+    /// - `u8` - Encoded override tag (`0` means unset).
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Self>` - Decoded `PlatformKind` when set.
+    #[must_use]
+    const fn from_guest_override_tag(tag: u8) -> Option<Self> {
+        match tag {
+            1 => Some(Self::Web),
+            2 => Some(Self::Android),
+            3 => Some(Self::Ios),
+            4 => Some(Self::IpadOs),
+            5 => Some(Self::MacOs),
+            6 => Some(Self::Windows),
+            7 => Some(Self::Linux),
+            8 => Some(Self::HarmonyOs),
+            9 => Some(Self::Wearable),
+            10 => Some(Self::MiniApp),
+            11 => Some(Self::QuickApp),
+            12 => Some(Self::Terminal),
+            13 => Some(Self::TerminalCli),
+            14 => Some(Self::Headless),
+            _ => None,
+        }
+    }
+
+    /// Installs the active host `PlatformKind` supplied via `GuestHostInit` so `PlatformKind::current()` inside `guest-wasm` matches the real native host (`Android`, `Ios`, `MacOs`, etc.) instead of `Headless`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Real host platform kind reported by the native shell.
+    pub fn set_guest_host_platform(platform: Self) {
+        GUEST_HOST_PLATFORM_OVERRIDE.store(platform.to_guest_override_tag(), Ordering::Release);
+    }
+
+    /// Clears any runtime guest host platform override so `PlatformKind::current()` reverts to compile-time host detection.
+    pub fn clear_guest_host_platform() {
+        GUEST_HOST_PLATFORM_OVERRIDE.store(0, Ordering::Release);
+    }
+
+    /// Returns any runtime guest host platform override previously installed via `PlatformKind::set_guest_host_platform`.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Self>` - Active runtime host platform override, or `None` when unset.
+    #[must_use]
+    pub(crate) fn guest_host_override() -> Option<Self> {
+        Self::from_guest_override_tag(GUEST_HOST_PLATFORM_OVERRIDE.load(Ordering::Acquire))
+    }
+
+    /// Returns the active host `PlatformKind` (honoring any runtime `GuestHostInit` override set via `PlatformKind::set_guest_host_platform`) without requiring target `#[cfg]` code in downstream apps.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Active host platform kind.
+    #[must_use]
+    pub fn current() -> Self {
+        if let Some(overridden) = Self::guest_host_override() {
+            return overridden;
+        }
         #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
         {
             Self::Web

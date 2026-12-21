@@ -239,6 +239,7 @@ final class ActivityHost {{
     float renderScale = 1.0f;
     float targetFps = 60.0f;
     boolean pendingForcePresent = false;
+    final Object moveLock = new Object();
     final Handler renderHandler = new Handler();
     final Runnable idleSettleRunnable = () -> {{}};
     final Choreographer.FrameCallback renderFrameCallback = frameTime -> {{}};

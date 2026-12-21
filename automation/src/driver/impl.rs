@@ -1995,8 +1995,7 @@ impl<'a> UiAutomator<'a> {
         let mut passed_steps: usize = 0;
         let mut failed_steps: usize = 0;
         for (idx, step) in script.get_steps().iter().enumerate() {
-            #[cfg(not(target_arch = "wasm32"))]
-            let started: Instant = Instant::now();
+            let started: MonotonicInstant = MonotonicInstant::now();
             let outcome: Result<(), AutomationError> = match step {
                 UiTestStep::Click { selector } => self.click(selector).map(|_: FrameStats| ()),
                 UiTestStep::ClickAt { x: pos_x, y: pos_y } => {
@@ -2162,10 +2161,7 @@ impl<'a> UiAutomator<'a> {
                     .capture_failure_screenshot(*failed, path.as_deref())
                     .map(|_: Option<String>| ()),
             };
-            #[cfg(not(target_arch = "wasm32"))]
             let elapsed_us: u64 = started.elapsed().as_micros() as u64;
-            #[cfg(target_arch = "wasm32")]
-            let elapsed_us: u64 = 0;
             let (ok, err_msg): (bool, Option<String>) = match outcome {
                 Ok(()) => {
                     passed_steps += 1;
