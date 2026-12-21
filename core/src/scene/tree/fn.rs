@@ -14,12 +14,16 @@ pub(crate) fn context_monotonic_wall_ms() -> u64 {
             .elapsed()
             .as_millis() as u64
     }
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
     {
         window()
             .and_then(|win: Window| win.performance())
             .map(|perf: Performance| perf.now().max(0.0) as u64)
             .unwrap_or(0)
+    }
+    #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+    {
+        GuestSdkHost::host_now_monotonic_ns() / 1_000_000
     }
 }
 
@@ -470,7 +474,7 @@ pub(crate) fn request_network_image(url: &str, on_ready: NetworkImageCallback) {
         on_ready(Some(hit));
         return;
     }
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
     {
         let should_fetch: bool = NETWORK_IMAGE_WAITERS
             .try_with(
@@ -493,7 +497,7 @@ pub(crate) fn request_network_image(url: &str, on_ready: NetworkImageCallback) {
             web_load_network_image(trimmed);
         }
     }
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(any(not(target_arch = "wasm32"), feature = "guest-wasm"))]
     {
         on_ready(None);
     }

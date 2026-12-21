@@ -490,7 +490,7 @@ impl Drop for FreeTypeRuntime {
 }
 
 /// Construction helpers for the thread-local Web offscreen glyph canvas scratchpad.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 /// Inherent implementation of [`WebFontScratch`].
 impl WebFontScratch {
     /// Creates an empty, zero-DOM-allocation Web font scratchpad.
@@ -971,7 +971,7 @@ impl SystemFontInfo {
     /// # Returns
     ///
     /// - `Option<(HtmlCanvasElement, WebGlyphStripBatch)>` - Ready GPU-uploadable strip canvas and placement batch.
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
     #[must_use]
     pub fn rasterize_web_glyph_strip_surface(
         keys: &[GlyphKey],
@@ -984,7 +984,7 @@ impl SystemFontInfo {
     /// # Returns
     ///
     /// - `u64` - Total batched readbacks performed on this thread.
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
     #[must_use]
     pub fn web_font_readback_count() -> u64 {
         web_font_readback_count()
@@ -995,7 +995,7 @@ impl SystemFontInfo {
     /// # Returns
     ///
     /// - `u64` - Total GPU strip batches rendered on this thread.
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
     #[must_use]
     pub fn web_font_gpu_strip_batch_count() -> u64 {
         web_font_gpu_strip_batch_count()

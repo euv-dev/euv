@@ -377,7 +377,7 @@ pub struct AudioOutputBackend {
     #[set(skip)]
     pub(crate) native_slot: NativeAudioDriverSlot,
     /// Reusable stereo PCM scratch buffer for zero-allocation WebAudio frame pumping.
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
     #[get(pub(crate))]
     #[get_mut(pub(crate))]
     #[set(skip)]

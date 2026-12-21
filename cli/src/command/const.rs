@@ -146,6 +146,19 @@ pub(crate) const GUEST_BUILD_ERR_VERIFY_FAILED: &str =
 /// Error message returned when `euv_app_abi_version` does not match `GUEST_APP_ABI_VERSION`.
 pub(crate) const GUEST_BUILD_ERR_ABI_MISMATCH: &str =
     "full-app guest .wasm reported an unsupported ABI version";
+/// Error message returned when the dry-run `euv_app_render` frame produces zero draw commands.
+pub(crate) const GUEST_BUILD_ERR_EMPTY_RENDER: &str =
+    "full-app guest .wasm dry-run render emitted zero draw commands";
+/// Dry-run logical viewport width used during `build-guest` runtime verification.
+pub(crate) const GUEST_DRY_RUN_WIDTH: f32 = 1280.0;
+/// Dry-run logical viewport height used during `build-guest` runtime verification.
+pub(crate) const GUEST_DRY_RUN_HEIGHT: f32 = 800.0;
+/// Dry-run display scale factor used during `build-guest` runtime verification.
+pub(crate) const GUEST_DRY_RUN_SCALE: f32 = 1.0;
+/// Dry-run platform label passed to `GuestHostInit` during `build-guest` runtime verification.
+pub(crate) const GUEST_DRY_RUN_PLATFORM: &str = "macos";
+/// Dry-run BCP-47 locale passed to `GuestHostInit` during `build-guest` runtime verification.
+pub(crate) const GUEST_DRY_RUN_LOCALE: &str = "en-US";
 /// Canonical 8-byte WebAssembly binary magic and version 1 header.
 pub(crate) const GUEST_WASM_MAGIC_HEADER: [u8; 8] =
     [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];

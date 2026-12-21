@@ -308,7 +308,7 @@ impl App {
         let _: bool = context.get_theme_mode().set(initial_system_theme);
         let _: bool = context.get_system_prefers_dark().set(initial_system_dark);
         context.set_storage(platform.persistent_storage());
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
         if config.get_retain_data_on_uninstall() {
             let _: bool = web_request_persistent_storage();
         }
@@ -963,7 +963,7 @@ impl App {
         if enabled { Some(Instant::now()) } else { None }
     }
 
-    /// Captures a starting phase timestamp via `performance.now()` on WASM when `enabled` is true.
+    /// Captures a starting phase timestamp via `performance.now()` on browser WASM when `enabled` is true.
     ///
     /// # Arguments
     ///
@@ -972,12 +972,30 @@ impl App {
     /// # Returns
     ///
     /// - `PhaseMark` - Active `performance.now()` timestamp in milliseconds or `None`.
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
     fn phase_start(enabled: bool) -> PhaseMark {
         if enabled {
             window()
                 .and_then(|win: Window| win.performance())
                 .map(|perf: Performance| perf.now())
+        } else {
+            None
+        }
+    }
+
+    /// Captures a starting phase timestamp via `GuestSdkHost::host_now_monotonic_ns()` under `guest-wasm` when `enabled` is true.
+    ///
+    /// # Arguments
+    ///
+    /// - `bool` - Whether active frame timing is enabled.
+    ///
+    /// # Returns
+    ///
+    /// - `PhaseMark` - Active host monotonic timestamp in milliseconds or `None`.
+    #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+    fn phase_start(enabled: bool) -> PhaseMark {
+        if enabled {
+            Some((GuestSdkHost::host_now_monotonic_ns() as f64) * 1.0e-6)
         } else {
             None
         }
@@ -1005,7 +1023,7 @@ impl App {
         }
     }
 
-    /// Measures elapsed microseconds via `performance.now()` on WASM targets and advances `mark`.
+    /// Measures elapsed microseconds via `performance.now()` on browser WASM targets and advances `mark`.
     ///
     /// # Arguments
     ///
@@ -1014,13 +1032,33 @@ impl App {
     /// # Returns
     ///
     /// - `u64` - Elapsed microseconds, or `0` when timing is disabled.
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
     fn phase_lap_us(mark: &mut PhaseMark) -> u64 {
         if let Some(prev_ms) = *mark {
             let now_ms: f64 = window()
                 .and_then(|win: Window| win.performance())
                 .map(|perf: Performance| perf.now())
                 .unwrap_or(prev_ms);
+            *mark = Some(now_ms);
+            ((now_ms - prev_ms).max(0.0) * 1_000.0).round() as u64
+        } else {
+            0
+        }
+    }
+
+    /// Measures elapsed microseconds via `GuestSdkHost::host_now_monotonic_ns()` under `guest-wasm` and advances `mark`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut PhaseMark` - Mutable phase marker.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Elapsed microseconds, or `0` when timing is disabled.
+    #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+    fn phase_lap_us(mark: &mut PhaseMark) -> u64 {
+        if let Some(prev_ms) = *mark {
+            let now_ms: f64 = (GuestSdkHost::host_now_monotonic_ns() as f64) * 1.0e-6;
             *mark = Some(now_ms);
             ((now_ms - prev_ms).max(0.0) * 1_000.0).round() as u64
         } else {

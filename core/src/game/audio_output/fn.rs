@@ -814,7 +814,7 @@ pub(crate) fn dispose_coreaudio_auhal(handle: &mut CoreAudioAuhalHandle) {
 /// # Returns
 ///
 /// - `Option<JsValue>` - Method return value when present and invocation succeeds.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn web_audio_call_method(target: &JsValue, method_name: &str, args: &[JsValue]) -> Option<JsValue> {
     let method_val: JsValue = Reflect::get(target, &JsValue::from_str(method_name)).ok()?;
     let method_fn: Function = method_val.dyn_into::<Function>().ok()?;
@@ -836,7 +836,7 @@ fn web_audio_call_method(target: &JsValue, method_name: &str, args: &[JsValue]) 
 /// # Returns
 ///
 /// - `bool` - `true` when the typed-array copy succeeded.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn web_audio_copy_channel(global_obj: &JsValue, dst_channel: &JsValue, samples: &[f32]) -> bool {
     let Ok(f32_ctor_val) = Reflect::get(global_obj, &JsValue::from_str(WEB_AUDIO_CTOR_F32_ARRAY))
     else {
@@ -877,7 +877,7 @@ fn web_audio_copy_channel(global_obj: &JsValue, dst_channel: &JsValue, samples: 
 /// # Returns
 ///
 /// - `Array` - JS array of `[source, end_time]` records.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn web_audio_sources(holder: &JsValue) -> Array {
     if let Ok(value) = Reflect::get(holder, &JsValue::from_str(WEB_AUDIO_PROP_SOURCES))
         && let Ok(sources) = value.dyn_into::<Array>()
@@ -901,7 +901,7 @@ fn web_audio_sources(holder: &JsValue) -> Array {
 /// - `&JsValue` - Started `AudioBufferSourceNode`.
 /// - `f64` - Scheduled source end timestamp in context seconds.
 /// - `f64` - Current context timestamp in seconds.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn web_audio_track_source(holder: &JsValue, source: &JsValue, end_time: f64, now: f64) {
     let sources: Array = web_audio_sources(holder);
     let mut index: usize = sources.length() as usize;
@@ -932,7 +932,7 @@ fn web_audio_track_source(holder: &JsValue, source: &JsValue, end_time: f64, now
 ///
 /// - `&JsValue` - Shared Web Audio state object.
 /// - `&JsValue` - Web Audio context owning the scheduled sources.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn web_audio_stop_scheduled_sources(holder: &JsValue, ctx_obj: &JsValue) {
     let now: f64 = Reflect::get(ctx_obj, &JsValue::from_str(WEB_AUDIO_PROP_CURRENT_TIME))
         .ok()
@@ -961,7 +961,7 @@ fn web_audio_stop_scheduled_sources(holder: &JsValue, ctx_obj: &JsValue) {
 /// # Returns
 ///
 /// - `bool` - `true` when `AudioContext.state == "running"`.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 #[must_use]
 pub(crate) fn web_audio_is_running() -> bool {
     let global_obj: JsValue = JsValue::from(global());
@@ -985,7 +985,7 @@ pub(crate) fn web_audio_is_running() -> bool {
 /// # Returns
 ///
 /// - `bool` - `true` when no further gesture unlock work is needed.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 #[must_use]
 pub(crate) fn web_audio_is_unlocked_and_running() -> bool {
     let global_obj: JsValue = JsValue::from(global());
@@ -1017,7 +1017,7 @@ pub(crate) fn web_audio_is_unlocked_and_running() -> bool {
 ///
 /// - `&JsValue` - Live `AudioContext` JS object.
 /// - `&JsValue` - Shared `__euvGameAudio` holder JS object.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn web_audio_prime_silent_buffer(ctx_obj: &JsValue, holder: &JsValue) {
     let Some(silent_buf) = web_audio_call_method(
         ctx_obj,
@@ -1058,7 +1058,7 @@ fn web_audio_prime_silent_buffer(ctx_obj: &JsValue, holder: &JsValue) {
 /// # Returns
 ///
 /// - `bool` - `true` when Web Audio is available and unlocked or scheduled to resume.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) fn web_audio_unlock_gesture() -> bool {
     if web_audio_is_unlocked_and_running() {
         return true;
@@ -1186,10 +1186,11 @@ pub(crate) fn web_audio_unlock_gesture() -> bool {
 /// - `bool` - `true` when audio is unlocked/running or running on a native platform.
 pub(crate) fn unlock_web_audio_from_user_gesture() -> bool {
     #[cfg(target_arch = "wasm32")]
+    #[cfg(not(feature = "guest-wasm"))]
     {
         web_audio_unlock_gesture()
     }
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
     {
         true
     }
@@ -1205,7 +1206,7 @@ pub(crate) fn unlock_web_audio_from_user_gesture() -> bool {
 /// # Returns
 ///
 /// - `bool` - `true` when the chunk was accepted by a running Web Audio context.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) fn web_audio_push_pcm(samples: &[f32], sample_rate_hz: u32) -> bool {
     let frames: usize = samples.len() / 2;
     if frames == 0 {
@@ -1323,7 +1324,7 @@ pub(crate) fn web_audio_push_pcm(samples: &[f32], sample_rate_hz: u32) -> bool {
 }
 
 /// Immediately stops scheduled browser Web Audio sources, silences output, and resets the lookahead schedule cursor purely via `Reflect` (zero `eval`).
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) fn web_audio_silence() {
     let global_obj: JsValue = JsValue::from(global());
     let Ok(holder) = Reflect::get(&global_obj, &JsValue::from_str(WEB_AUDIO_GLOBAL_KEY)) else {
@@ -1349,7 +1350,7 @@ pub(crate) fn web_audio_silence() {
 /// # Arguments
 ///
 /// - `bool` - Whether the browser may play the current queue.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn web_audio_set_output_enabled(enabled: bool) {
     let gate: f64 = if enabled { 1.0 } else { 0.0 };
     let global_obj: JsValue = JsValue::from(global());

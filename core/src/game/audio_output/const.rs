@@ -88,141 +88,141 @@ pub(crate) const COREAUDIO_BUS_OUTPUT: u32 = 0;
 pub(crate) const AUDIO_ENV_HEADLESS: &str = "EUV_HEADLESS_AUDIO";
 
 /// Minimum WebAudio streaming chunk duration in stereo frames (~16ms at 48 kHz).
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_AUDIO_MIN_CHUNK_FRAMES: usize = 512;
 
 /// Maximum WebAudio streaming chunk duration in stereo frames (~64ms at 48 kHz).
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_AUDIO_MAX_CHUNK_FRAMES: usize = 3_072;
 
 /// Global JS property caching the shared Web Audio state object `{ ctx, gain, next, sources }`.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_AUDIO_GLOBAL_KEY: &str = "__euvGameAudio";
 
 /// Standard Web Audio constructor name on `globalThis`.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_AUDIO_CTOR_STANDARD: &str = "AudioContext";
 
 /// Legacy WebKit Web Audio constructor name on `globalThis`.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_AUDIO_CTOR_WEBKIT: &str = "webkitAudioContext";
 
 /// Global `Float32Array` typed-array constructor name.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_AUDIO_CTOR_F32_ARRAY: &str = "Float32Array";
 
 /// Global built-in `Boolean` function used as a zero-eval no-op promise rejection handler.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_AUDIO_NOOP_HANDLER: &str = "Boolean";
 
 /// JS property key `ctx` on the shared Web Audio state object.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_AUDIO_PROP_CTX: &str = "ctx";
 
 /// JS property key `gain` on the shared Web Audio state object and `GainNode`.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_AUDIO_PROP_GAIN: &str = "gain";
 
 /// JS property key `next` storing the next Web Audio schedule timestamp in seconds.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_AUDIO_PROP_NEXT: &str = "next";
 
 /// JS property key `sources` storing active `AudioBufferSourceNode` records and their end timestamps.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_AUDIO_PROP_SOURCES: &str = "sources";
 
 /// JS property key `state` on `AudioContext`.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_AUDIO_PROP_STATE: &str = "state";
 
 /// JS property value `closed` for `AudioContext.state`.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_AUDIO_STATE_CLOSED: &str = "closed";
 
 /// JS property value `running` for `AudioContext.state`.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_AUDIO_STATE_RUNNING: &str = "running";
 
 /// JS property key `value` on `AudioParam`.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_AUDIO_PROP_VALUE: &str = "value";
 
 /// JS property key `destination` on `AudioContext`.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_AUDIO_PROP_DESTINATION: &str = "destination";
 
 /// JS property key `currentTime` on `AudioContext`.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_AUDIO_PROP_CURRENT_TIME: &str = "currentTime";
 
 /// JS property key `buffer` on `AudioBufferSourceNode` and `Uint8Array`.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_AUDIO_PROP_BUFFER: &str = "buffer";
 
 /// JS property key `byteOffset` on `Uint8Array`.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_AUDIO_PROP_BYTE_OFFSET: &str = "byteOffset";
 
 /// JS property key `duration` on `AudioBuffer`.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_AUDIO_PROP_DURATION: &str = "duration";
 
 /// JS method name `createGain` on `AudioContext`.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_AUDIO_METHOD_CREATE_GAIN: &str = "createGain";
 
 /// JS method name `connect` on `AudioNode`.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_AUDIO_METHOD_CONNECT: &str = "connect";
 
 /// JS method name `resume` on `AudioContext`.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_AUDIO_METHOD_RESUME: &str = "resume";
 
 /// JS method name `catch` on `Promise`.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_AUDIO_METHOD_CATCH: &str = "catch";
 
 /// JS method name `createBuffer` on `AudioContext`.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_AUDIO_METHOD_CREATE_BUFFER: &str = "createBuffer";
 
 /// JS method name `getChannelData` on `AudioBuffer`.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_AUDIO_METHOD_GET_CHANNEL_DATA: &str = "getChannelData";
 
 /// JS method name `set` on `Float32Array`.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_AUDIO_METHOD_SET: &str = "set";
 
 /// JS method name `createBufferSource` on `AudioContext`.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_AUDIO_METHOD_CREATE_BUFFER_SOURCE: &str = "createBufferSource";
 
 /// JS method name `start` on `AudioBufferSourceNode`.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_AUDIO_METHOD_START: &str = "start";
 
 /// JS method name `stop` on `AudioBufferSourceNode`.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_AUDIO_METHOD_STOP: &str = "stop";
 
 /// JS method name `splice` on `Array`.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_AUDIO_METHOD_SPLICE: &str = "splice";
 
 /// JS method name `cancelScheduledValues` on `AudioParam`.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_AUDIO_METHOD_CANCEL_SCHEDULED: &str = "cancelScheduledValues";
 
 /// JS property key `primed` tracking whether the 1-sample silent iOS WebKit unlock buffer has played.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_AUDIO_PROP_PRIMED: &str = "primed";
 
 /// JS property key `enabled` tracking whether the master Web Audio output gate `GainNode` is open.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_AUDIO_PROP_ENABLED: &str = "enabled";
 
 /// Sample rate in Hertz used for the 1-sample silent iOS WebKit unlock `AudioBuffer`.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_AUDIO_PRIME_RATE_HZ: f64 = 22_050.0;

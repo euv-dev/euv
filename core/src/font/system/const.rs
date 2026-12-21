@@ -619,15 +619,15 @@ pub(crate) const ANDROID_EMOJI_FONT_CANDIDATES: [&str; 3] = [
     "/system/fonts/NotoColorEmojiFlags.ttf",
 ];
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_FONT_CANVAS_TAG: &str = "canvas";
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_FONT_CONTEXT_2D: &str = "2d";
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_FONT_WHITE: &str = "#ffffff";
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_FONT_WILL_READ_FREQUENTLY: &str = "willReadFrequently";
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_FONT_SCRATCH_INIT_DIM: u32 = 128;
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_FONT_OFFSCREEN_FACTORY: &str = "__euvCreateOffscreenCanvas";

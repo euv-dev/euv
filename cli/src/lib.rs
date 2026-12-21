@@ -71,7 +71,10 @@ use std::{
 #[cfg(all(test, not(feature = "update-server")))]
 use euv_core::DynamicUpdateHub;
 #[cfg(test)]
-use euv_core::{RegistryWasmFetcher, WasmDynamicManager, WasmDynamicScope};
+use euv_core::{
+    Color, DisplayListWireCodec, DrawCommand, GuestAbiError, RegistryWasmFetcher,
+    WasmDynamicManager, WasmDynamicScope,
+};
 use {
     clap::{ArgAction, Args, Parser, Subcommand, ValueEnum},
     crate_cli::{UnifiedFmtReport, WorkspaceFormatter},
@@ -86,7 +89,7 @@ use {
         BlendInspector, BlobArtifact, ClientNegotiation, CollectionEntry3D,
         DEFAULT_MAX_ARTIFACT_BYTES, DYNAMIC_EVENT_SCHEMA_V1, DYNAMIC_HOST_ABI_V1,
         DYNAMIC_MANIFEST_SCHEMA_V1, DYNAMIC_PROTOCOL_VERSION_V1, DecodedRgbaImage,
-        DeliveryChannelMode, DirectoryGltfResolver, DynamicCrypto, DynamicNodeSpec,
+        DeliveryChannelMode, DirectoryGltfResolver, DisplayList, DynamicCrypto, DynamicNodeSpec,
         DynamicReleaseError, DynamicStyleSpec, ENV_EUV_UPDATE_CACHE_DIR, ENV_EUV_UPDATE_CHANNEL,
         ENV_EUV_UPDATE_URL, EUV3D_DEFAULT_LOD_LEVELS, EUV3D_FORMAT_VERSION_V2, EUV3D_MAGIC,
         EUV3D_SECTION_ALIGNMENT, Euv3dBakeConfig, Euv3dHeader, Euv3dPackage, Euv3dPackageView,
@@ -94,13 +97,14 @@ use {
         GUEST_APP_ABI_VERSION, GUEST_EXPORT_ABI_VERSION, GUEST_EXPORT_ALLOC, GUEST_EXPORT_DEALLOC,
         GUEST_EXPORT_HANDLE_EVENT, GUEST_EXPORT_INIT, GUEST_EXPORT_MEMORY, GUEST_EXPORT_RENDER,
         GUEST_EXPORT_RESTORE_STATE, GUEST_EXPORT_SHUTDOWN, GUEST_EXPORT_SNAPSHOT_STATE,
-        GUEST_EXPORT_TICK, GraphicsBackend, GuestAppRuntime, GuestRuntimeConfig, GuestRuntimeError,
-        ImportedAnimationClip3D, ImportedModel3D, ImportedScene3D, MemoryGltfResolver, Mesh3D,
-        MeshLodChain, ModelImporter3D, NoopGuestHostBridge, PbrMaterial, PlatformCapabilities,
-        PlatformKind, PrincipledMaterial3D, ReleaseActivatedEvent, ReleaseInfo, ReleaseManifest,
-        RenderConfig, RenderMode, Renderer, RouteManifest, SSE_EVENT_RELEASE_ACTIVATED, SafeSync,
-        SceneGraph3D, SceneNode3D, StagedGuestModule, WASM_EXPORT_ABI, WASM_EXPORT_RENDER,
-        WasmDynamicError, WasmExecutionOutput, WasmParsedModule, WasmSandboxConfig,
+        GUEST_EXPORT_TICK, GraphicsBackend, GuestAppRuntime, GuestHostInit, GuestRuntimeConfig,
+        GuestRuntimeError, ImportedAnimationClip3D, ImportedModel3D, ImportedScene3D,
+        MemoryGltfResolver, Mesh3D, MeshLodChain, ModelImporter3D, NoopGuestHostBridge,
+        PbrMaterial, PlatformCapabilities, PlatformKind, PrincipledMaterial3D,
+        ReleaseActivatedEvent, ReleaseInfo, ReleaseManifest, RenderConfig, RenderMode, Renderer,
+        RouteManifest, SSE_EVENT_RELEASE_ACTIVATED, SafeSync, SceneGraph3D, SceneNode3D, Size,
+        StagedGuestModule, WASM_EXPORT_ABI, WASM_EXPORT_RENDER, WasmDynamicError,
+        WasmExecutionOutput, WasmParsedModule, WasmSandboxConfig,
     },
     euv_docs::{DocSiteConfig, DocsBuildOptions, GeneratedSiteReport},
     lombok_macros::{Data, Getter, New},

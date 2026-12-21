@@ -5232,7 +5232,7 @@ fn probe_vulkan_runtime(backend: GraphicsBackend) -> (GpuAdapterInfo, usize, usi
 /// # Returns
 ///
 /// - `Option<WebGlProgram>` - Linked shader program when compilation succeeds.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) fn webgl2_compile_ui_program(gl: &WebGl2RenderingContext) -> Option<WebGlProgram> {
     let vs: WebGlShader = gl.create_shader(WebGl2RenderingContext::VERTEX_SHADER)?;
     gl.shader_source(&vs, GLSL_ES3_UI_VERTEX_SHADER);

@@ -12,7 +12,11 @@ pub(crate) fn stream_now_us() -> u64 {
         let epoch: &Instant = STREAM_CLOCK_EPOCH.get_or_init(Instant::now);
         epoch.elapsed().as_micros() as u64
     }
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+    {
+        GuestSdkHost::host_now_monotonic_ns() / 1_000
+    }
+    #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
     {
         window()
             .and_then(|win: Window| win.performance())

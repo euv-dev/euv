@@ -955,7 +955,7 @@ pub(crate) struct FreeTypeRuntime {
 }
 
 /// Thread-local reusable offscreen `<canvas>` surfaces and pre-cached CSS font strings for zero-churn Web glyph rasterization.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) struct WebFontScratch {
     /// Persistent CPU-backed (`willReadFrequently: true`) strip `<canvas>` for `<= 1` readback/frame software fallback.
     pub(crate) readback_canvas: Option<HtmlCanvasElement>,

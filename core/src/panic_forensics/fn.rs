@@ -167,7 +167,12 @@ fn capture_forced_backtrace(message: &str) -> (String, Vec<String>) {
             .collect();
         (raw_backtrace, frames)
     }
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+    {
+        let _: &str = message;
+        (String::new(), Vec::new())
+    }
+    #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
     {
         let js_error: JsValue = js_sys::Error::new(message).into();
         let raw_backtrace: String = Reflect::get(&js_error, &JsValue::from_str(PANIC_JS_STACK_KEY))
@@ -425,7 +430,14 @@ fn store_and_emit_panic_record(record: PanicForensicsRecord) {
             }
         }
     }
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+    {
+        if let Some(json_line) = serialized_line.as_deref() {
+            let line_msg: String = format!("{PANIC_FORENSICS_STDERR_PREFIX} {json_line}");
+            GuestSdkHost::host_log(PANIC_GUEST_LOG_LEVEL_ERROR, &line_msg);
+        }
+    }
+    #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
     {
         if let Some(json_line) = serialized_line.as_deref() {
             if let Some(browser_window) = window() {

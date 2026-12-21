@@ -7,7 +7,7 @@ use super::*;
 /// - `PlatformKind` - Active platform kind (`iPadOS` is refined dynamically on iOS via `UIDevice`).
 #[must_use]
 pub(crate) fn detect_current_platform() -> PlatformKind {
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
     {
         PlatformKind::Web
     }
@@ -39,6 +39,10 @@ pub(crate) fn detect_current_platform() -> PlatformKind {
     {
         PlatformKind::Linux
     }
+    #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+    {
+        PlatformKind::Headless
+    }
     #[cfg(not(any(target_arch = "wasm32", unix, windows)))]
     {
         PlatformKind::Headless
@@ -52,7 +56,7 @@ pub(crate) fn detect_current_platform() -> PlatformKind {
 /// - `Box<dyn PlatformBackend>` - Ready-to-use native OS or web platform backend.
 #[must_use]
 pub(crate) fn create_native_platform() -> Box<dyn PlatformBackend> {
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
     {
         Box::new(WebPlatform::default())
     }
@@ -83,6 +87,10 @@ pub(crate) fn create_native_platform() -> Box<dyn PlatformBackend> {
     #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
     {
         Box::new(LinuxPlatform::default())
+    }
+    #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+    {
+        Box::new(HeadlessPlatform::default())
     }
     #[cfg(not(any(target_arch = "wasm32", unix, windows)))]
     {
@@ -333,7 +341,10 @@ pub(crate) fn drain_events_preserving_capacity(queue: &mut Vec<WindowEvent>) -> 
 /// # Returns
 ///
 /// - `bool` - `true` when GPU upload is required; `false` when the resident GPU texture is already up to date.
-#[cfg(any(not(target_os = "android"), test))]
+#[cfg(all(
+    any(not(target_os = "android"), test),
+    not(all(target_arch = "wasm32", feature = "guest-wasm"))
+))]
 #[must_use]
 pub(crate) fn should_upload_atlas(
     cached_rev: u64,

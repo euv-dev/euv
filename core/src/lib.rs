@@ -153,19 +153,17 @@ use {
     tokio::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard, oneshot},
 };
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 use {
-    js_sys::{Array, ArrayBuffer, Function, Object, Promise, Reflect, Uint8Array, global},
+    js_sys::{
+        Array, ArrayBuffer, Date, Function, Object, Promise, Reflect, Uint8Array, WebAssembly,
+        global,
+    },
     wasm_bindgen::{Clamped, JsCast, JsValue, closure::Closure},
     web_sys::{
         self, CanvasRenderingContext2d, Document, DomRect, Element, HtmlCanvasElement, HtmlElement,
-        ImageData, MediaQueryList, Navigator, Performance, Response, WebGl2RenderingContext,
-        WebGlBuffer, WebGlFramebuffer, WebGlProgram, WebGlRenderbuffer, WebGlShader, WebGlTexture,
-        WebGlUniformLocation, WebGlVertexArrayObject, Window, window,
+        ImageData, MediaQueryList, Navigator, Performance, Response, Storage,
+        WebGl2RenderingContext, WebGlBuffer, WebGlFramebuffer, WebGlProgram, WebGlRenderbuffer,
+        WebGlShader, WebGlTexture, WebGlUniformLocation, WebGlVertexArrayObject, Window, window,
     },
-};
-#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
-use {
-    js_sys::{Date, WebAssembly},
-    web_sys::Storage,
 };

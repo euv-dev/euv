@@ -301,9 +301,13 @@ impl PlatformStorageHandle {
     /// - `Self` - Platform-appropriate persistent storage handle (`NSUserDefaults` on iOS, `localStorage` on Web, atomic JSON on Desktop/Android/HarmonyOS).
     #[must_use]
     pub fn platform_default() -> Self {
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
         {
             Self::web_local_storage()
+        }
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            Self::in_memory()
         }
         #[cfg(target_os = "ios")]
         {
@@ -350,10 +354,15 @@ impl PlatformStorageHandle {
             let scoped: PathBuf = base_dir.join(format!("{safe_ns}.json"));
             Self::disk_json_at(scoped)
         }
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
         {
             let _: &str = namespace;
             Self::web_local_storage()
+        }
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            let _: &str = namespace;
+            Self::in_memory()
         }
     }
 
@@ -372,10 +381,15 @@ impl PlatformStorageHandle {
         {
             Self::disk_json_at(path)
         }
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
         {
             let _: PathBuf = path;
             Self::web_local_storage()
+        }
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            let _: PathBuf = path;
+            Self::in_memory()
         }
     }
 
@@ -414,7 +428,7 @@ impl PlatformStorageHandle {
     /// # Returns
     ///
     /// - `Self` - Web `localStorage` storage handle.
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
     #[must_use]
     pub(crate) fn web_local_storage() -> Self {
         Self {
@@ -458,7 +472,7 @@ impl PlatformStorageHandle {
             PlatformStorageBackend::DiskJson(custom_path) => {
                 disk_prefs_get(custom_path.as_deref(), key)
             }
-            #[cfg(target_arch = "wasm32")]
+            #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
             PlatformStorageBackend::WebLocalStorage(fallback) => web_local_storage_get(key)
                 .or_else(|| {
                     safe_rwlock_read(fallback).and_then(
@@ -504,7 +518,7 @@ impl PlatformStorageHandle {
             PlatformStorageBackend::DiskJson(custom_path) => {
                 disk_prefs_set(custom_path.as_deref(), key, value)
             }
-            #[cfg(target_arch = "wasm32")]
+            #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
             PlatformStorageBackend::WebLocalStorage(fallback) => {
                 if let Some(guard) = safe_rwlock_write(fallback) {
                     let mut guard: RwLockWriteGuard<'_, HashMap<String, String>> = guard;
@@ -549,7 +563,7 @@ impl PlatformStorageHandle {
             PlatformStorageBackend::DiskJson(custom_path) => {
                 disk_prefs_remove(custom_path.as_deref(), key)
             }
-            #[cfg(target_arch = "wasm32")]
+            #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
             PlatformStorageBackend::WebLocalStorage(fallback) => {
                 if let Some(guard) = safe_rwlock_write(fallback) {
                     let mut guard: RwLockWriteGuard<'_, HashMap<String, String>> = guard;
@@ -593,7 +607,7 @@ impl PlatformStorageHandle {
             PlatformStorageBackend::DiskJson(custom_path) => {
                 disk_prefs_clear(custom_path.as_deref())
             }
-            #[cfg(target_arch = "wasm32")]
+            #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
             PlatformStorageBackend::WebLocalStorage(fallback) => {
                 if let Some(guard) = safe_rwlock_write(fallback) {
                     let mut guard: RwLockWriteGuard<'_, HashMap<String, String>> = guard;

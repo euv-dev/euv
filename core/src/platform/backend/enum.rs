@@ -103,7 +103,7 @@ pub(crate) enum PlatformStorageBackend {
     #[cfg(not(target_arch = "wasm32"))]
     DiskJson(Option<PathBuf>),
     /// Browser `window.localStorage` with automatic in-memory fallback when restricted.
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
     WebLocalStorage(#[debug(skip)] Arc<RwLock<HashMap<String, String>>>),
     /// Apple `NSUserDefaults.standardUserDefaults` with in-memory fallback on iOS.
     #[cfg(target_os = "ios")]

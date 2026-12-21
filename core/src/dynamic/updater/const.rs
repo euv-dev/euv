@@ -253,6 +253,7 @@ pub(crate) const UPDATER_ERR_INVALID_RELEASES: &str = "expected GitHub release o
 pub(crate) const UPDATER_ERR_NO_WASM_IN_TAR: &str = "release archive contains no .wasm binary";
 
 /// Error message returned when a release URL is neither `http://` nor `https://`.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) const UPDATER_ERR_INVALID_URL: &str = "invalid release URL scheme";
 
 /// Error message returned when no `WasmDynamicManager` is bound to mount a downloaded `.wasm` update.
@@ -323,7 +324,7 @@ pub(crate) const UPDATER_NOTIF_BODY_VERIFYING: &str = "Verifying SHA-256 checksu
 pub(crate) const UPDATER_NOTIF_BODY_INSTALLING: &str = "Launching installer...";
 
 /// `Promise.then` method name invoked when attaching one-shot fetch callbacks on Web.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const UPDATER_JS_METHOD_THEN: &str = "then";
 
 /// Error message returned when an ABI v2 full-app `.wasm` update cannot be staged into `GuestHotSwapManager`.

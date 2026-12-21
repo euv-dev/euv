@@ -6120,3 +6120,54 @@ fn app_guest_host_bridge_and_event_rebind_covers_all_variants_and_local_curl() {
     }
     reset_reactive_runtime();
 }
+
+#[test]
+fn guest_wasm_browser_trap_free_fallback_contracts() {
+    reset_reactive_runtime();
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_retain_data_on_uninstall(true);
+    let mut app: App =
+        App::with_platform(cfg, Box::new(HeadlessPlatform::default())).expect("headless app");
+    let _: NodeId = app.mount(|| {
+        let mut ctx: Context = current_context();
+        let root: NodeId = ctx.view(
+            Style::default()
+                .column()
+                .width(Length::Percent(100.0))
+                .height(Length::Percent(100.0))
+                .background(Color::rgb(248, 250, 252)),
+        );
+        let heading: NodeId = ctx.text("Guest Safe Runtime".to_string(), Style::default());
+        ctx.append(root, heading);
+        root
+    });
+
+    let dl: &DisplayList = app.render_guest_display_list(Size::new(800.0, 480.0), 2.0);
+    assert!(!dl.get_commands().is_empty());
+    assert_eq!(dl.get_viewport(), Size::new(800.0, 480.0));
+
+    let mono_a: u64 = GuestSdkHost::host_now_monotonic_ns();
+    let mono_b: u64 = GuestSdkHost::host_now_monotonic_ns();
+    assert!(mono_b >= mono_a);
+
+    let storage: PlatformStorageHandle = PlatformStorageHandle::in_memory();
+    assert!(storage.set("guest.theme", "dark").is_ok());
+    assert_eq!(storage.get("guest.theme").as_deref(), Some("dark"));
+    assert!(storage.remove("guest.theme").is_ok());
+    assert_eq!(storage.get("guest.theme"), None);
+    assert!(storage.set("guest.lang", "en").is_ok());
+    assert!(storage.clear().is_ok());
+    assert_eq!(storage.get("guest.lang"), None);
+
+    let mut style: TextStyle = TextStyle::default();
+    let _: &mut TextStyle = style.set_font_size(15.0).set_line_height(1.3);
+    let det_size: Size = with_native_text_metrics(false, 2.0, || {
+        DeterministicTextMeasurer.measure_size("Guest ABI v2 中文 🚀", style, Some(240.0))
+    });
+    assert!(det_size.get_width() > 0.0);
+    assert!(det_size.get_height() > 0.0);
+    assert!(GuestSdkHost::host_notify(b"guest:ready"));
+    let _clip_ok: bool = SystemCapabilities::write_clipboard("guest-clipboard");
+    let _url_ok: bool = SystemCapabilities::open_external_url("https://example.test/guest");
+    reset_reactive_runtime();
+}

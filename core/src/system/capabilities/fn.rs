@@ -60,9 +60,13 @@ pub(crate) fn write_system_clipboard(text: &str) -> bool {
     {
         accepted |= linux_write_clipboard(text);
     }
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
     {
         accepted |= web_write_clipboard(text);
+    }
+    #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+    {
+        accepted |= GuestSdkHost::host_clipboard_write(text);
     }
     accepted |= bridge_ok;
     accepted
@@ -160,11 +164,11 @@ pub(crate) fn read_system_clipboard() -> Option<String> {
 ///
 /// - `ClipboardReadCallback` - Callback receiving `Some(String)` when clipboard text is available, or `None` otherwise.
 pub(crate) fn request_system_clipboard(on_ready: ClipboardReadCallback) {
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
     {
         web_read_clipboard_async(on_ready);
     }
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(any(not(target_arch = "wasm32"), feature = "guest-wasm"))]
     {
         on_ready(read_system_clipboard());
     }
@@ -269,7 +273,7 @@ pub(crate) fn query_system_theme_mode() -> ThemeMode {
             resolved = Some(linux_query_system_theme());
         }
     }
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
     {
         if resolved.is_none() {
             resolved = Some(web_system_theme());
@@ -885,9 +889,13 @@ pub(crate) fn open_external_url(url: &str) -> bool {
         *guard = Some(target.to_string());
     }
     let bridge_ok: bool = dispatch_native_action(NATIVE_ACTION_OPEN_URL, target, "");
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
     {
         bridge_ok || web_open_external_url(target)
+    }
+    #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+    {
+        bridge_ok || GuestSdkHost::host_open_external_url(target)
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -942,7 +950,7 @@ fn webview_frames_nearly_equal(
 /// - `bool` - `true` when any host bridge or platform backend accepted the open command.
 fn dispatch_webview_native_open(target: &str, title: &str) -> bool {
     let bridge_ok: bool = dispatch_native_action(NATIVE_ACTION_WEBVIEW, target, title);
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
     {
         web_webview_open(target, title) || bridge_ok
     }
@@ -953,6 +961,10 @@ fn dispatch_webview_native_open(target: &str, title: &str) -> bool {
         } else {
             bridge_ok
         }
+    }
+    #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+    {
+        bridge_ok
     }
     #[cfg(not(any(target_arch = "wasm32", target_os = "macos")))]
     {
@@ -984,7 +996,7 @@ fn dispatch_webview_native_frame(
         format!("{left_px:.2},{top_px:.2},{width_px:.2},{height_px:.2},{alpha_val:.3}");
     let bridge_ok: bool =
         dispatch_native_action(NATIVE_ACTION_WEBVIEW, WEBVIEW_ACTION_FRAME, &payload_csv);
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
     {
         web_webview_frame(left_px, top_px, width_px, height_px, alpha_val) || bridge_ok
     }
@@ -995,6 +1007,10 @@ fn dispatch_webview_native_frame(
         } else {
             bridge_ok
         }
+    }
+    #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+    {
+        bridge_ok
     }
     #[cfg(not(any(target_arch = "wasm32", target_os = "macos")))]
     {
@@ -1014,7 +1030,7 @@ fn dispatch_webview_native_frame(
 fn dispatch_webview_native_reload(target_url: &str) -> bool {
     let bridge_ok: bool =
         dispatch_native_action(NATIVE_ACTION_WEBVIEW, WEBVIEW_ACTION_RELOAD, target_url);
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
     {
         web_webview_reload(target_url) || bridge_ok
     }
@@ -1025,6 +1041,10 @@ fn dispatch_webview_native_reload(target_url: &str) -> bool {
         } else {
             bridge_ok
         }
+    }
+    #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+    {
+        bridge_ok
     }
     #[cfg(not(any(target_arch = "wasm32", target_os = "macos")))]
     {
@@ -1039,7 +1059,7 @@ fn dispatch_webview_native_reload(target_url: &str) -> bool {
 /// - `bool` - `true` when any host bridge or platform backend accepted the close command.
 fn dispatch_webview_native_close() -> bool {
     let bridge_ok: bool = dispatch_native_action(NATIVE_ACTION_WEBVIEW, WEBVIEW_ACTION_CLOSE, "");
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
     {
         web_webview_close() || bridge_ok
     }
@@ -1050,6 +1070,10 @@ fn dispatch_webview_native_close() -> bool {
         } else {
             bridge_ok
         }
+    }
+    #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+    {
+        bridge_ok
     }
     #[cfg(not(any(target_arch = "wasm32", target_os = "macos")))]
     {
@@ -1790,9 +1814,13 @@ pub(crate) fn send_progress_notification(
     if bridge_ok {
         return true;
     }
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
     {
         web_notify_progress(id, title, body, clamped, ongoing)
+    }
+    #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+    {
+        GuestSdkHost::host_notify(header.as_bytes())
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -1818,9 +1846,14 @@ pub(crate) fn cancel_progress_notification(id: &str) -> bool {
     let header: String =
         format_progress_notification_header(id, "", None, NOTIFY_PROGRESS_STATE_CANCEL);
     let bridge_ok: bool = dispatch_native_action(NATIVE_ACTION_NOTIFY_PROGRESS, &header, "");
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
     {
         web_cancel_progress_notification();
+        let _: bool = bridge_ok;
+        true
+    }
+    #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+    {
         let _: bool = bridge_ok;
         true
     }

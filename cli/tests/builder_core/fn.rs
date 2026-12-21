@@ -1429,7 +1429,56 @@ fn push_test_wasm_body(out: &mut Vec<u8>, instrs: &[u8]) {
     out.extend_from_slice(&body);
 }
 
+fn push_test_wasm_sleb_i32(out: &mut Vec<u8>, mut value: i32) {
+    loop {
+        let mut byte: u8 = (value & 0x7f) as u8;
+        value >>= 7;
+        let done: bool = (value == 0 && (byte & 0x40) == 0) || (value == -1 && (byte & 0x40) != 0);
+        if !done {
+            byte |= 0x80;
+        }
+        out.push(byte);
+        if done {
+            break;
+        }
+    }
+}
+
+fn encode_minimal_test_guest_display_list(with_command: bool) -> Vec<u8> {
+    let mut dl: DisplayList = DisplayList::default();
+    dl.set_viewport(Size::new(1280.0, 800.0));
+    dl.set_scale_factor(1.0);
+    if with_command {
+        dl.push(DrawCommand::Clear(Color::rgba(16, 24, 39, 255)));
+    }
+    let mut out: Vec<u8> = Vec::new();
+    let _: Result<(), GuestAbiError> = DisplayListWireCodec::encode(&dl, &mut out);
+    out
+}
+
+fn build_test_guest_render_body(dl_offset: i32, dl_len: usize) -> Vec<u8> {
+    let mut body: Vec<u8> = vec![0x20, 0x03, 0x41];
+    push_test_wasm_sleb_i32(&mut body, dl_offset);
+    body.extend_from_slice(&[0x36, 0x02, 0x00, 0x20, 0x04, 0x41]);
+    push_test_wasm_sleb_i32(&mut body, dl_len as i32);
+    body.extend_from_slice(&[0x36, 0x02, 0x00, 0x41, 0x00]);
+    body
+}
+
+fn push_test_wasm_data_section(module: &mut Vec<u8>, mem_offset: i32, payload: &[u8]) {
+    let mut data_sec: Vec<u8> = Vec::new();
+    push_test_wasm_leb_u32(&mut data_sec, 1);
+    data_sec.extend_from_slice(&[0x00, 0x41]);
+    push_test_wasm_sleb_i32(&mut data_sec, mem_offset);
+    data_sec.push(0x0b);
+    push_test_wasm_leb_u32(&mut data_sec, payload.len() as u32);
+    data_sec.extend_from_slice(payload);
+    push_test_wasm_section(module, 11, &data_sec);
+}
+
 fn build_minimal_guest_abi_wasm(abi_version: u8, omit_shutdown: bool) -> Vec<u8> {
+    let dl_bytes: Vec<u8> = encode_minimal_test_guest_display_list(true);
+    let render_body: Vec<u8> = build_test_guest_render_body(4_096, dl_bytes.len());
     let mut module: Vec<u8> = vec![0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
     let mut type_sec: Vec<u8> = Vec::new();
     push_test_wasm_leb_u32(&mut type_sec, 6);
@@ -1472,11 +1521,12 @@ fn build_minimal_guest_abi_wasm(abi_version: u8, omit_shutdown: bool) -> Vec<u8>
     push_test_wasm_body(&mut code_sec, &[0x41, 0x00]);
     push_test_wasm_body(&mut code_sec, &[0x41, 0x00]);
     push_test_wasm_body(&mut code_sec, &[0x42, 0x00]);
-    push_test_wasm_body(&mut code_sec, &[0x41, 0x01]);
+    push_test_wasm_body(&mut code_sec, &render_body);
     push_test_wasm_body(&mut code_sec, &[0x41, 0x00]);
     push_test_wasm_body(&mut code_sec, &[0x41, 0x00]);
     push_test_wasm_body(&mut code_sec, &[]);
     push_test_wasm_section(&mut module, 10, &code_sec);
+    push_test_wasm_data_section(&mut module, 4_096, &dl_bytes);
     module
 }
 
@@ -2020,6 +2070,8 @@ fn push_test_wasm_import_func(out: &mut Vec<u8>, module: &str, name: &str, type_
 }
 
 fn build_polluted_bindgen_guest_wasm() -> Vec<u8> {
+    let dl_bytes: Vec<u8> = encode_minimal_test_guest_display_list(true);
+    let render_body: Vec<u8> = build_test_guest_render_body(4_096, dl_bytes.len());
     let mut module: Vec<u8> = vec![0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
     let mut type_sec: Vec<u8> = Vec::new();
     push_test_wasm_leb_u32(&mut type_sec, 6);
@@ -2080,7 +2132,7 @@ fn build_polluted_bindgen_guest_wasm() -> Vec<u8> {
     push_test_wasm_body(&mut code_sec, &[0x41, 0x00]);
     push_test_wasm_body(&mut code_sec, &[0x41, 0x00]);
     push_test_wasm_body(&mut code_sec, &[0x42, 0x00]);
-    push_test_wasm_body(&mut code_sec, &[0x41, 0x01]);
+    push_test_wasm_body(&mut code_sec, &render_body);
     push_test_wasm_body(&mut code_sec, &[0x41, 0x00]);
     push_test_wasm_body(&mut code_sec, &[0x41, 0x00]);
     push_test_wasm_body(&mut code_sec, &[]);
@@ -2090,6 +2142,7 @@ fn build_polluted_bindgen_guest_wasm() -> Vec<u8> {
         &[0x43, 0x10, 0x00, 0x00, 0x00, 0x1a, 0x41, 0x07],
     );
     push_test_wasm_section(&mut module, 10, &code_sec);
+    push_test_wasm_data_section(&mut module, 4_096, &dl_bytes);
     module
 }
 
@@ -2332,6 +2385,8 @@ fn guest_wasm_sanitizer_strips_dead_bindgen_exports_and_stubs_only_exact_callers
             9,
             &[0x01, 0x00, 0x41, 0x00, 0x0b, 0x01, 11],
         );
+        let skip_dl_bytes: Vec<u8> = encode_minimal_test_guest_display_list(true);
+        let skip_render_body: Vec<u8> = build_test_guest_render_body(4_096, skip_dl_bytes.len());
         let mut code_sec: Vec<u8> = Vec::new();
         push_test_wasm_leb_u32(&mut code_sec, 11);
         push_test_wasm_body(&mut code_sec, &[0x41, GUEST_APP_ABI_VERSION as u8]);
@@ -2346,12 +2401,13 @@ fn guest_wasm_sanitizer_strips_dead_bindgen_exports_and_stubs_only_exact_callers
         push_test_wasm_body(&mut code_sec, &[0x41, 0x00]);
         push_test_wasm_body(&mut code_sec, &[0x41, 0x00]);
         push_test_wasm_body(&mut code_sec, &[0x42, 0x00]);
-        push_test_wasm_body(&mut code_sec, &[0x41, 0x01]);
+        push_test_wasm_body(&mut code_sec, &skip_render_body);
         push_test_wasm_body(&mut code_sec, &[0x41, 0x00]);
         push_test_wasm_body(&mut code_sec, &[0x41, 0x00]);
         push_test_wasm_body(&mut code_sec, &[]);
         push_test_wasm_body(&mut code_sec, &[0x10, 0x00]);
         push_test_wasm_section(&mut call_ind_mod, 10, &code_sec);
+        push_test_wasm_data_section(&mut call_ind_mod, 4_096, &skip_dl_bytes);
 
         fs::write(&polluted_skip, &call_ind_mod).unwrap();
         let mut skip_cfg: GuestWasmBuildConfig = GuestWasmBuildConfig::default();
@@ -2390,4 +2446,98 @@ fn guest_wasm_sanitizer_strips_dead_bindgen_exports_and_stubs_only_exact_callers
         assert!(build_guest_wasm_app(&broken_cfg).is_err());
         let _: io::Result<()> = fs::remove_dir_all(&temp_dir);
     }
+}
+
+fn build_dry_run_case_guest_wasm(
+    trap_on_init: bool,
+    trap_on_render: bool,
+    unchanged_render: bool,
+    empty_display_list: bool,
+) -> Vec<u8> {
+    let dl_bytes: Vec<u8> = encode_minimal_test_guest_display_list(!empty_display_list);
+    let render_body: Vec<u8> = if trap_on_render {
+        vec![0x00]
+    } else if unchanged_render {
+        vec![0x41, 0x01]
+    } else {
+        build_test_guest_render_body(4_096, dl_bytes.len())
+    };
+    let init_body: Vec<u8> = if trap_on_init {
+        vec![0x00]
+    } else {
+        vec![0x41, 0x00]
+    };
+    let mut module: Vec<u8> = vec![0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
+    let mut type_sec: Vec<u8> = Vec::new();
+    push_test_wasm_leb_u32(&mut type_sec, 6);
+    push_test_wasm_func_type(&mut type_sec, &[], &[0x7f]);
+    push_test_wasm_func_type(&mut type_sec, &[0x7f, 0x7f], &[0x7f]);
+    push_test_wasm_func_type(&mut type_sec, &[0x7f, 0x7f, 0x7f], &[]);
+    push_test_wasm_func_type(&mut type_sec, &[0x7e, 0x7e], &[0x7e]);
+    push_test_wasm_func_type(&mut type_sec, &[0x7d, 0x7d, 0x7d, 0x7f, 0x7f], &[0x7f]);
+    push_test_wasm_func_type(&mut type_sec, &[], &[]);
+    push_test_wasm_section(&mut module, 1, &type_sec);
+    let func_types: [u8; 10] = [0, 1, 2, 1, 1, 3, 4, 1, 1, 5];
+    let mut func_sec: Vec<u8> = Vec::new();
+    push_test_wasm_leb_u32(&mut func_sec, func_types.len() as u32);
+    func_sec.extend_from_slice(&func_types);
+    push_test_wasm_section(&mut module, 3, &func_sec);
+    let mem_sec: [u8; 3] = [0x01, 0x00, 0x01];
+    push_test_wasm_section(&mut module, 5, &mem_sec);
+    let mut exp_sec: Vec<u8> = Vec::new();
+    push_test_wasm_leb_u32(&mut exp_sec, 11);
+    push_test_wasm_export(&mut exp_sec, GUEST_EXPORT_MEMORY, 0x02, 0);
+    push_test_wasm_export(&mut exp_sec, GUEST_EXPORT_ABI_VERSION, 0x00, 0);
+    push_test_wasm_export(&mut exp_sec, GUEST_EXPORT_ALLOC, 0x00, 1);
+    push_test_wasm_export(&mut exp_sec, GUEST_EXPORT_DEALLOC, 0x00, 2);
+    push_test_wasm_export(&mut exp_sec, GUEST_EXPORT_INIT, 0x00, 3);
+    push_test_wasm_export(&mut exp_sec, GUEST_EXPORT_HANDLE_EVENT, 0x00, 4);
+    push_test_wasm_export(&mut exp_sec, GUEST_EXPORT_TICK, 0x00, 5);
+    push_test_wasm_export(&mut exp_sec, GUEST_EXPORT_RENDER, 0x00, 6);
+    push_test_wasm_export(&mut exp_sec, GUEST_EXPORT_SNAPSHOT_STATE, 0x00, 7);
+    push_test_wasm_export(&mut exp_sec, GUEST_EXPORT_RESTORE_STATE, 0x00, 8);
+    push_test_wasm_export(&mut exp_sec, GUEST_EXPORT_SHUTDOWN, 0x00, 9);
+    push_test_wasm_section(&mut module, 7, &exp_sec);
+    let mut code_sec: Vec<u8> = Vec::new();
+    push_test_wasm_leb_u32(&mut code_sec, 10);
+    push_test_wasm_body(&mut code_sec, &[0x41, GUEST_APP_ABI_VERSION as u8]);
+    push_test_wasm_body(&mut code_sec, &[0x41, 0xc0, 0x00]);
+    push_test_wasm_body(&mut code_sec, &[]);
+    push_test_wasm_body(&mut code_sec, &init_body);
+    push_test_wasm_body(&mut code_sec, &[0x41, 0x00]);
+    push_test_wasm_body(&mut code_sec, &[0x42, 0x00]);
+    push_test_wasm_body(&mut code_sec, &render_body);
+    push_test_wasm_body(&mut code_sec, &[0x41, 0x00]);
+    push_test_wasm_body(&mut code_sec, &[0x41, 0x00]);
+    push_test_wasm_body(&mut code_sec, &[]);
+    push_test_wasm_section(&mut module, 10, &code_sec);
+    push_test_wasm_data_section(&mut module, 4_096, &dl_bytes);
+    module
+}
+
+#[test]
+fn validate_guest_wasm_bytes_rejects_init_trap_render_trap_and_empty_render() {
+    let ok_wasm: Vec<u8> = build_dry_run_case_guest_wasm(false, false, false, false);
+    let (abi_ver, sha, exports): (u32, String, Vec<String>) =
+        validate_guest_wasm_bytes(&ok_wasm, "0.75.1").unwrap();
+    assert_eq!(abi_ver, GUEST_APP_ABI_VERSION);
+    assert!(!sha.is_empty());
+    assert_eq!(exports.len(), 11);
+
+    let init_trap_wasm: Vec<u8> = build_dry_run_case_guest_wasm(true, false, false, false);
+    let init_err: io::Error = validate_guest_wasm_bytes(&init_trap_wasm, "0.75.1").unwrap_err();
+    assert_eq!(init_err.kind(), ErrorKind::InvalidData);
+
+    let render_trap_wasm: Vec<u8> = build_dry_run_case_guest_wasm(false, true, false, false);
+    let render_err: io::Error = validate_guest_wasm_bytes(&render_trap_wasm, "0.75.1").unwrap_err();
+    assert_eq!(render_err.kind(), ErrorKind::InvalidData);
+
+    let unchanged_wasm: Vec<u8> = build_dry_run_case_guest_wasm(false, false, true, false);
+    let unchanged_err: io::Error =
+        validate_guest_wasm_bytes(&unchanged_wasm, "0.75.1").unwrap_err();
+    assert_eq!(unchanged_err.kind(), ErrorKind::InvalidData);
+
+    let empty_dl_wasm: Vec<u8> = build_dry_run_case_guest_wasm(false, false, false, true);
+    let empty_err: io::Error = validate_guest_wasm_bytes(&empty_dl_wasm, "0.75.1").unwrap_err();
+    assert_eq!(empty_err.kind(), ErrorKind::InvalidData);
 }

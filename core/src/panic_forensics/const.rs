@@ -14,10 +14,12 @@ pub(crate) const PANIC_UNNAMED_THREAD: &str = "unnamed";
 pub(crate) const PANIC_WASM_THREAD_NAME: &str = "wasm-main";
 #[cfg(target_arch = "wasm32")]
 pub(crate) const PANIC_WASM_TIMESTAMP: &str = "wasm32-runtime";
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const PANIC_JS_STACK_KEY: &str = "stack";
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const PANIC_WASM_WINDOW_PROP: &str = "__euvLastPanicForensics";
+#[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+pub(crate) const PANIC_GUEST_LOG_LEVEL_ERROR: u32 = 3;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const PANIC_TERMINAL_RESTORE_SEQ: &str =
     "\x1b[?25h\x1b[?1000l\x1b[?1006l\x1b[?2004l\x1b[?1049l\x1b[0m\r\n";
