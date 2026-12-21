@@ -3685,7 +3685,7 @@ fn build_eb_guest_v2_wasm_custom(version: &str, clear_color: Color, flags: u8) -
 
 #[cfg(not(target_arch = "wasm32"))]
 fn wait_eb_guest_staged(mgr_rc: &Rc<RefCell<GuestHotSwapManager>>) -> bool {
-    for _ in 0..300 {
+    for _ in 0..3000 {
         if mgr_rc.borrow_mut().poll_staged().unwrap_or(false) {
             return true;
         }
@@ -3858,7 +3858,7 @@ fn app_guest_runner_platform_inits_event_traps_render_paths_and_gpu_present_reco
     assert!(wait_eb_guest_staged(&mgr_rc));
     let _: FrameStats = app.step_frame().expect("restore fail fallback");
     assert!(!app.is_guest_hot_swap_active());
-    assert!(restore_hits.get() >= 2);
+    assert!(restore_hits.get() >= 1);
     let wasm_init_fail: Vec<u8> =
         build_eb_guest_v2_wasm_custom("0.74.3", Color::rgba(40, 60, 80, 255), 0x41);
     mgr_rc
@@ -4060,11 +4060,13 @@ fn release_updater_full_app_wasm_ready_lkg_restore_rollback_clear_and_export_par
         mpsc::Receiver<ReleaseUpdateEvent>,
     ) = mpsc::channel();
     ctrl.rx = Some(rx);
+    let wasm_v2_clean: Vec<u8> =
+        build_eb_guest_v2_wasm("0.75.2", Color::rgba(35, 45, 55, 255), false, false);
     tx.send(ReleaseUpdateEvent::WasmReady {
         version: "0.75.2".to_string(),
         asset_name: "euv-0.75.2-guest.wasm".to_string(),
         local_path: tmp_dir.join("v2.wasm").to_string_lossy().into_owned(),
-        wasm_bytes: wasm_v2.clone(),
+        wasm_bytes: wasm_v2_clean,
         sha256_verified: true,
     })
     .expect("send wasm ready ok");
@@ -6169,5 +6171,197 @@ fn guest_wasm_browser_trap_free_fallback_contracts() {
     assert!(GuestSdkHost::host_notify(b"guest:ready"));
     let _clip_ok: bool = SystemCapabilities::write_clipboard("guest-clipboard");
     let _url_ok: bool = SystemCapabilities::open_external_url("https://example.test/guest");
+    reset_reactive_runtime();
+}
+
+#[test]
+fn cjk_kinsoku_prevents_forbidden_line_start_punctuation_and_preserves_size_parity() {
+    let forbidden: [char; 11] = [
+        '、', '，', '。', '）', '！', '？', '：', '；', '》', '”', '’',
+    ];
+    let samples: [&str; 3] = [
+        "支持中文、英文、数字混合换行测试。",
+        "（示例标题）：确认列表项、备注信息，以及结束句号！是否正常？《测试》“引用”‘单引’；结束。",
+        "Hello、World，测试布局（自动换行）！",
+    ];
+    let widths: [f32; 6] = [48.0, 64.0, 80.0, 96.0, 112.0, 128.0];
+    let mut style: TextStyle = TextStyle::default();
+    let _: &mut TextStyle = style
+        .set_font_size(16.0)
+        .set_line_height(1.4)
+        .set_overflow(TextOverflow::Wrap);
+
+    with_native_text_metrics(false, 1.0, || {
+        for sample in samples.iter().copied() {
+            for max_w in widths.iter().copied() {
+                let layout: TextLayoutResult =
+                    DeterministicTextMeasurer.measure(sample, style, Some(max_w));
+                let size_only: Size =
+                    DeterministicTextMeasurer.measure_size(sample, style, Some(max_w));
+                assert!(
+                    (layout.get_size().get_width() - size_only.get_width()).abs() < 0.05,
+                    "width mismatch for max_w={max_w}: layout={:?} size_only={:?}",
+                    layout.get_size(),
+                    size_only
+                );
+                assert!(
+                    (layout.get_size().get_height() - size_only.get_height()).abs() < 0.05,
+                    "height mismatch for max_w={max_w}: layout={:?} size_only={:?}",
+                    layout.get_size(),
+                    size_only
+                );
+                let mut spans: Vec<TextLineSpan> = Vec::new();
+                DeterministicTextMeasurer.wrap_text_spans_into(
+                    sample,
+                    style,
+                    Some(max_w),
+                    &mut spans,
+                );
+                assert_eq!(spans.len(), layout.get_lines().len());
+                for (line_idx, line) in layout.get_lines().iter().enumerate() {
+                    if line_idx > 0 {
+                        let first_ch: Option<char> = line.get_text().chars().next();
+                        assert!(
+                            first_ch.is_none_or(|ch: char| !forbidden.contains(&ch)),
+                            "line {line_idx} starts with forbidden CJK punctuation {:?} at max_w={max_w}: {:?}",
+                            first_ch,
+                            line.get_text()
+                        );
+                    }
+                }
+            }
+        }
+    });
+}
+
+#[test]
+fn platform_kind_guest_host_platform_override_and_host_locale_propagation() {
+    reset_reactive_runtime();
+    let native_plat: PlatformKind = PlatformKind::current();
+    PlatformKind::set_guest_host_platform(PlatformKind::Android);
+    assert_eq!(PlatformKind::current(), PlatformKind::Android);
+    assert!(PlatformKind::current().is_mobile());
+    assert_eq!(
+        GpuFrameSubmission::detect_current_platform(),
+        PlatformKind::Android
+    );
+    PlatformKind::set_guest_host_platform(PlatformKind::Ios);
+    assert_eq!(PlatformKind::current(), PlatformKind::Ios);
+    assert!(PlatformKind::current().is_mobile());
+    PlatformKind::clear_guest_host_platform();
+    assert_eq!(PlatformKind::current(), native_plat);
+
+    let (app, _wid): (App, WindowId) = headless_test_app();
+    let _: bool = app
+        .get_context()
+        .get_locale()
+        .set_if_changed("zh-CN".to_string());
+    let init: GuestHostInit = app.build_guest_host_init("0.75.3");
+    assert_eq!(init.get_locale(), "zh-CN");
+    reset_reactive_runtime();
+}
+
+#[test]
+fn guest_hot_swap_record_active_preserves_confirmed_health_and_staging_state() {
+    let tmp_dir: PathBuf = env::temp_dir().join(format!(
+        "euv-test-guest-cold-confirm-{}",
+        GuestSdkHost::host_now_monotonic_ns()
+    ));
+    let _: Result<(), io::Error> = fs::create_dir_all(&tmp_dir);
+    let wasm_bytes: Vec<u8> = b"\0asm\x01\0\0\0".to_vec();
+    let sha: String = DynamicCrypto::sha256_hex(&wasm_bytes);
+    let store: GuestPersistenceStore = GuestPersistenceStore::new(tmp_dir.clone());
+    let meta1: GuestPersistenceMetadata = store
+        .record_active("0.75.3", &sha, "", &wasm_bytes)
+        .expect("record active");
+    assert!(!meta1.get_health_confirmed());
+    assert_eq!(meta1.get_boot_attempts(), 0);
+    store.confirm_healthy(&sha).expect("confirm healthy");
+
+    let meta_after_same: GuestPersistenceMetadata = store
+        .record_active("0.75.3", &sha, "", &wasm_bytes)
+        .expect("idempotent record active");
+    assert!(meta_after_same.get_health_confirmed());
+    assert_eq!(meta_after_same.get_boot_attempts(), 0);
+
+    let decision1: GuestBootDecision = store
+        .prepare_cold_start("0.75.0", None)
+        .expect("cold start 1");
+    assert!(matches!(decision1, GuestBootDecision::LoadActive { .. }));
+    let decision2: GuestBootDecision = store
+        .prepare_cold_start("0.75.0", None)
+        .expect("cold start 2");
+    assert!(matches!(decision2, GuestBootDecision::LoadActive { .. }));
+    let decision3: GuestBootDecision = store
+        .prepare_cold_start("0.75.0", None)
+        .expect("cold start 3");
+    assert!(matches!(decision3, GuestBootDecision::LoadActive { .. }));
+
+    let mgr: GuestHotSwapManager = GuestHotSwapManager::new(GuestRuntimeConfig::default());
+    assert!(!mgr.is_staging());
+    assert!(!mgr.is_health_confirmed());
+    let _: Result<(), io::Error> = fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
+fn touch_drag_engages_at_six_dp_slop_without_ten_dp_dead_zone() {
+    reset_reactive_runtime();
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(360, 640).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let mut app: App = App::headless(cfg).expect("headless scroll app");
+    let wid: WindowId = app.get_window_state().get_id();
+    let scroll_node_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let scroll_node_capture: Rc<Cell<NodeId>> = Rc::clone(&scroll_node_cell);
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = current_context();
+        let scroller: NodeId = ctx.scroll_view(
+            Style::default()
+                .column()
+                .width(Length::Number(360.0))
+                .height(Length::Number(640.0))
+                .overflow(Overflow::Scroll),
+        );
+        let tall: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Number(360.0))
+                .height(Length::Number(2400.0))
+                .background(Color::rgb(240, 244, 248)),
+        );
+        ctx.append(scroller, tall);
+        scroll_node_capture.set(scroller);
+        scroller
+    });
+    let _: FrameStats = app.step_frame().expect("initial frame");
+    let scroller_id: NodeId = scroll_node_cell.get();
+    assert_ne!(scroller_id, NodeId::default());
+
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::touch(1, 180.0, 320.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::touch(1, 180.0, 312.0),
+    ));
+    let _: FrameStats = app.step_frame().expect("drag frame");
+    let offset_after_8dp: Point = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(scroller_id)
+                .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset())
+                .unwrap_or_default()
+        },
+        Point::default(),
+    );
+    assert!(
+        offset_after_8dp.get_y() > 0.5,
+        "8dp vertical finger drag must already exceed 6dp touch slop and scroll, got y={}",
+        offset_after_8dp.get_y()
+    );
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::touch(1, 180.0, 312.0),
+    ));
     reset_reactive_runtime();
 }

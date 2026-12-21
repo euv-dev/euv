@@ -496,31 +496,48 @@ pub(crate) fn attach_input_context_menu(input_node: NodeId, tokens: ThemeTokens)
             Paint::Background(palette.get_border())
         };
         let ctx_open: Context = Context::new(strong_scene, platform);
+        let is_macos: bool = platform == PlatformKind::MacOs;
         let menu_content: NodeId = Context::with(ctx_open.clone(), || {
             let cut_row: NodeId = build_input_ctx_menu_row(
                 INPUT_CTX_LABEL_CUT,
-                if cfg!(target_os = "macos") { "⌘X" } else { "Ctrl+X" },
+                if is_macos {
+                    INPUT_CTX_SHORTCUT_MAC_CUT
+                } else {
+                    INPUT_CTX_SHORTCUT_CUT
+                },
                 can_cut,
                 live_tok,
                 on_cut,
             );
             let copy_row: NodeId = build_input_ctx_menu_row(
                 INPUT_CTX_LABEL_COPY,
-                if cfg!(target_os = "macos") { "⌘C" } else { "Ctrl+C" },
+                if is_macos {
+                    INPUT_CTX_SHORTCUT_MAC_COPY
+                } else {
+                    INPUT_CTX_SHORTCUT_COPY
+                },
                 can_copy,
                 live_tok,
                 on_copy,
             );
             let paste_row: NodeId = build_input_ctx_menu_row(
                 INPUT_CTX_LABEL_PASTE,
-                if cfg!(target_os = "macos") { "⌘V" } else { "Ctrl+V" },
+                if is_macos {
+                    INPUT_CTX_SHORTCUT_MAC_PASTE
+                } else {
+                    INPUT_CTX_SHORTCUT_PASTE
+                },
                 can_paste,
                 live_tok,
                 on_paste,
             );
             let select_all_row: NodeId = build_input_ctx_menu_row(
                 INPUT_CTX_LABEL_SELECT_ALL,
-                if cfg!(target_os = "macos") { "⌘A" } else { "Ctrl+A" },
+                if is_macos {
+                    INPUT_CTX_SHORTCUT_MAC_SELECT_ALL
+                } else {
+                    INPUT_CTX_SHORTCUT_SELECT_ALL
+                },
                 can_select_all,
                 live_tok,
                 on_select_all,
@@ -895,6 +912,10 @@ where
     let row_style: Style = style! {
         Flex::Wrap(FlexWrap::NoWrap)
         Flex::AlignItems(AlignItems::Center)
+        Flex::Shrink(FlexFactor::One)
+        Width::Min(Length::Number(0.0))
+        Width::Max(Length::Percent(100.0))
+        Layout::Overflow(Overflow::Hidden)
         Space::Padding(if has_label {
             Edges::symmetric(SPACE_XS, SPACE_SM)
             } else {

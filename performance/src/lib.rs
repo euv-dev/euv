@@ -34,7 +34,6 @@ use std::{
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering, fence},
-        mpsc::Sender,
     },
     thread::sleep,
     time::{Duration, Instant},

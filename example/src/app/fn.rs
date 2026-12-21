@@ -518,6 +518,7 @@ pub(crate) fn create_showcase_guest_app(
         sa_arr[3].max(0.0),
     );
     let platform: PlatformKind = resolve_guest_platform_kind(init.get_platform_name());
+    PlatformKind::set_guest_host_platform(platform);
     let render_cfg: RenderConfig = default_showcase_render_config(RenderMode::Software, false);
     let mut window_cfg: WindowConfig = WindowConfig::default();
     window_cfg

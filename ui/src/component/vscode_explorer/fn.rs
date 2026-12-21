@@ -504,20 +504,22 @@ pub(crate) fn read_bundle_slice<'a>(
     Some(slice)
 }
 
-/// Decodes the compiled-in `vscode-icons` binary bundle rooted at `root` so every `iconPath` resolves to `<root>/icons/<name>.svg`.
+/// Decodes an `EVIC` v1 zlib-compressed `vscode-icons` binary bundle rooted at `root` so every `iconPath` resolves to `<root>/icons/<name>.svg`.
 ///
 /// # Arguments
 ///
+/// - `&[u8]` - Raw compressed `EVIC` bundle payload bytes.
 /// - `&Path` - Virtual or cache root directory where `<root>/dist/src` anchors relative `../../icons/<name>.svg` paths.
 ///
 /// # Returns
 ///
-/// - `Option<EmbeddedVscodeIconsBundle>` - Decoded theme, manifest JSON, and all 1,664 SVG payloads, or `None` if corrupt.
+/// - `Option<EmbeddedVscodeIconsBundle>` - Decoded theme, manifest JSON, and all SVG payloads, or `None` if corrupt.
 #[must_use]
-pub(crate) fn decode_embedded_vscode_icons_bundle_into(
+pub(crate) fn decode_vscode_icons_bundle_bytes_into(
+    bundle_bytes: &[u8],
     root: &Path,
 ) -> Option<EmbeddedVscodeIconsBundle> {
-    let header: &[u8] = VSCODE_ICONS_BUNDLE_BYTES.get(..VSCODE_ICONS_BUNDLE_HEADER_LEN)?;
+    let header: &[u8] = bundle_bytes.get(..VSCODE_ICONS_BUNDLE_HEADER_LEN)?;
     if header[0..4] != VSCODE_ICONS_BUNDLE_MAGIC {
         return None;
     }
@@ -525,7 +527,7 @@ pub(crate) fn decode_embedded_vscode_icons_bundle_into(
     if version != VSCODE_ICONS_BUNDLE_VERSION {
         return None;
     }
-    let compressed: &[u8] = VSCODE_ICONS_BUNDLE_BYTES.get(VSCODE_ICONS_BUNDLE_HEADER_LEN..)?;
+    let compressed: &[u8] = bundle_bytes.get(VSCODE_ICONS_BUNDLE_HEADER_LEN..)?;
     let mut decoder: ZlibDecoder<&[u8]> = ZlibDecoder::new(compressed);
     let mut raw: Vec<u8> = Vec::new();
     let _: usize = decoder.read_to_end(&mut raw).ok()?;
@@ -561,6 +563,22 @@ pub(crate) fn decode_embedded_vscode_icons_bundle_into(
         svg_by_name,
         icons_dir: root.join(VSCODE_ICONS_SUBDIR_NAME),
     })
+}
+
+/// Decodes the compiled-in `vscode-icons` binary bundle rooted at `root` so every `iconPath` resolves to `<root>/icons/<name>.svg`.
+///
+/// # Arguments
+///
+/// - `&Path` - Virtual or cache root directory where `<root>/dist/src` anchors relative `../../icons/<name>.svg` paths.
+///
+/// # Returns
+///
+/// - `Option<EmbeddedVscodeIconsBundle>` - Decoded theme, manifest JSON, and all 1,664 SVG payloads, or `None` if corrupt.
+#[must_use]
+pub(crate) fn decode_embedded_vscode_icons_bundle_into(
+    root: &Path,
+) -> Option<EmbeddedVscodeIconsBundle> {
+    decode_vscode_icons_bundle_bytes_into(VSCODE_ICONS_BUNDLE_BYTES, root)
 }
 
 /// Returns the process-wide lazily decoded embedded `vscode-icons` bundle (lock-free after initialization).
@@ -938,6 +956,36 @@ pub(crate) fn rasterize_svg_path_uncached(
     let bundle: &EmbeddedVscodeIconsBundle = embedded_vscode_icons_bundle();
     let embedded_bytes: &Vec<u8> = bundle.get_svg_by_name().get(bundle_name)?;
     rasterize_vscode_svg_bytes_adapted(embedded_bytes, size_px, dimmed, needs_light_default_adapt)
+}
+
+/// Rasterizes in-memory SVG payload bytes for a specific `ThemeMode` with zero filesystem access across native, Web, and `guest-wasm`.
+///
+/// # Arguments
+///
+/// - `&Path` - Virtual or relative `.svg` path used only to detect `default_file.svg` Light-mode adaptation.
+/// - `&[u8]` - Raw UTF-8 SVG document bytes.
+/// - `u32` - Target square pixel dimension.
+/// - `bool` - `true` to dim opacity for `.gitignore`-d entries.
+/// - `ThemeMode` - Active light or dark theme polarity.
+///
+/// # Returns
+///
+/// - `Option<VscodeRasterIcon>` - Rasterized straight-RGBA8 icon ready for `DrawCommand::SharedImage`.
+#[must_use]
+pub(crate) fn rasterize_vscode_inline_svg_for_mode(
+    svg_path: &Path,
+    svg_bytes: &[u8],
+    size_px: u32,
+    dimmed: bool,
+    mode: ThemeMode,
+) -> Option<VscodeRasterIcon> {
+    if size_px == 0 || svg_bytes.is_empty() {
+        return None;
+    }
+    let file_name: Option<&str> = svg_path.file_name().and_then(OsStr::to_str);
+    let needs_light_default_adapt: bool =
+        mode == ThemeMode::Light && file_name == Some(VSCODE_DEFAULT_FILE_SVG_NAME);
+    rasterize_vscode_svg_bytes_adapted(svg_bytes, size_px, dimmed, needs_light_default_adapt)
 }
 
 /// Rasterizes raw SVG bytes with optional Light-mode neutral contrast adaptation for `default_file.svg`.
@@ -1445,6 +1493,9 @@ where
                 .resolve_file_icon_path(&display_name, mode)
                 .cloned()
         };
+        let inline_svg_bytes: Option<Arc<Vec<u8>>> = icon_svg_path
+            .as_deref()
+            .and_then(|path: &Path| icon_theme.lookup_inline_svg(path).cloned());
         let dimmed_icon: bool = git_status.is_dimmed();
         let row_icon_cache: RefCell<Option<(u32, Option<VscodeRasterIcon>)>> = RefCell::new(None);
         let icon_style: Style = style! {
@@ -1475,7 +1526,18 @@ where
                 if let Some(found) = hit {
                     found
                 } else {
-                    let built: Option<VscodeRasterIcon> =
+                    let built: Option<VscodeRasterIcon> = if let Some(ref bytes) = inline_svg_bytes
+                    {
+                        let hint_path: &Path =
+                            icon_svg_path.as_deref().unwrap_or_else(|| Path::new(""));
+                        rasterize_vscode_inline_svg_for_mode(
+                            hint_path,
+                            bytes.as_slice(),
+                            target_px,
+                            dimmed_icon,
+                            mode,
+                        )
+                    } else {
                         icon_svg_path.as_deref().and_then(|path: &Path| {
                             VscodeIconTheme::rasterize_svg_icon_for_mode(
                                 path,
@@ -1483,7 +1545,8 @@ where
                                 dimmed_icon,
                                 mode,
                             )
-                        });
+                        })
+                    };
                     if let Ok(mut guard) = row_icon_cache.try_borrow_mut() {
                         *guard = Some((target_px, built.clone()));
                     }

@@ -2744,7 +2744,7 @@ pub(crate) fn stress_resource_pool_ui_isolation_240hz(iterations: usize) -> Stre
     let alloc_guard: AllocationScopeGuard = AllocationScopeGuard::enter();
     for step in 0..count {
         if step % 4 == 0 {
-            let tx: Sender<u64> = queue.sender();
+            let tx: ResourceEventSender<u64> = queue.sender();
             let counter: Arc<AtomicUsize> = Arc::clone(&completed_work);
             let seed: u64 = (step as u64).wrapping_add(1);
             pool.submit(ResourcePriority::Media, move || {

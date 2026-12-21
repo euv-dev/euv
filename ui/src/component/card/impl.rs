@@ -63,6 +63,8 @@ impl EuvCard {
         let _: &mut LayoutStyle = root_st
             .get_mut_layout()
             .set_width(Length::Percent(100.0))
+            .set_min_width(Length::Number(0.0))
+            .set_overflow(Overflow::Hidden)
             .set_flex_shrink(0.0);
         root_st = root_st.with_overrides(*style);
         ctx.get_scene().with_write(
@@ -73,8 +75,11 @@ impl EuvCard {
                 if !title.is_empty() {
                     let title_st: Style = style! {
                         Width::Size(Length::Percent(100.0))
+                        Width::Min(Length::Number(0.0))
+                        Flex::Shrink(FlexFactor::One)
                         Text::Size(Length::Number(geometry.get_font_heading()))
                         Text::Weight(FontWeight::SemiBold)
+                        Text::Overflow(TextOverflow::Wrap)
                         Text::Color(card_surface.get_fg())
                     };
                     head_nodes[head_len] = tree.create_text(title.clone(), title_st);
@@ -83,7 +88,10 @@ impl EuvCard {
                 if !subtitle.is_empty() {
                     let sub_st: Style = style! {
                         Width::Size(Length::Percent(100.0))
+                        Width::Min(Length::Number(0.0))
+                        Flex::Shrink(FlexFactor::One)
                         Text::Size(Length::Number(13.0))
+                        Text::Overflow(TextOverflow::Wrap)
                         Text::Color(theme_palette.get_muted_foreground())
                     };
                     head_nodes[head_len] = tree.create_text(subtitle.clone(), sub_st);
@@ -236,12 +244,15 @@ impl EuvStatCard {
         let _: &mut LayoutStyle = root_st
             .get_mut_layout()
             .set_width(Length::Percent(100.0))
+            .set_min_width(Length::Number(0.0))
+            .set_overflow(Overflow::Hidden)
             .set_row_gap(SPACE_SM)
             .set_column_gap(SPACE_SM);
         root_st = root_st.with_overrides(*style);
         let head_row_st: Style = style! {
             Flex::Direction(FlexDirection::Row)
             Width::Size(Length::Percent(100.0))
+            Width::Min(Length::Number(0.0))
             Flex::JustifyContent(JustifyContent::SpaceBetween)
             Flex::AlignItems(AlignItems::Center)
             Space::ColumnGap(Length::Number(SPACE_SM))
@@ -251,6 +262,7 @@ impl EuvStatCard {
             Width::Min(Length::Number(0.0))
             Text::Size(Length::Number(12.0))
             Text::Weight(FontWeight::SemiBold)
+            Text::Overflow(TextOverflow::Wrap)
             Text::Color(theme_palette.get_muted_foreground())
         };
         let bar_st: Style = style! {
@@ -262,8 +274,12 @@ impl EuvStatCard {
         };
         let val_st: Style = style! {
             Width::Size(Length::Percent(100.0))
+            Width::Min(Length::Number(0.0))
+            Flex::Shrink(FlexFactor::One)
+            Layout::Overflow(Overflow::Hidden)
             Text::Size(Length::Number(26.0))
             Text::Weight(FontWeight::Bold)
+            Text::Overflow(TextOverflow::Ellipsis)
             Text::Color(card_surface.get_fg())
         };
         let (root, cap_nodes): (NodeId, Option<(NodeId, NodeId)>) = ctx.get_scene().with_write(

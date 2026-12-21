@@ -4054,7 +4054,7 @@ impl VideoPlaybackPipeline {
         }
     }
 
-    /// Returns cumulative native worker park waits and epoch-driven wakes.
+    /// Returns cumulative native worker park waits and epoch-driven wakes (`(0, 0)` on WebAssembly).
     ///
     /// # Arguments
     ///
@@ -4063,14 +4063,21 @@ impl VideoPlaybackPipeline {
     /// # Returns
     ///
     /// - `(u64, u64)` - `(park_waits, epoch_wakes)` for idle and resume regression measurements.
-    #[cfg(not(target_arch = "wasm32"))]
     #[must_use]
     pub fn worker_wake_stats(&self) -> (u64, u64) {
-        let Self { worker_shared, .. } = self;
-        (
-            worker_shared.2.parks.load(Ordering::Relaxed),
-            worker_shared.2.wakes.load(Ordering::Relaxed),
-        )
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let Self { worker_shared, .. } = self;
+            (
+                worker_shared.2.parks.load(Ordering::Relaxed),
+                worker_shared.2.wakes.load(Ordering::Relaxed),
+            )
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _: &Self = self;
+            (0, 0)
+        }
     }
 
     /// Returns total preroll frames decoded and discarded while advancing from a keyframe to a seek target PTS.

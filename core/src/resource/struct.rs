@@ -37,6 +37,17 @@ pub struct ResourceDrainReceipt {
     pub(crate) deferred_by_budget: bool,
 }
 
+/// Cloneable non-blocking producer handle returned by [`BudgetedEventChannel::sender`] across native and WebAssembly targets.
+#[derive(Debug)]
+pub struct ResourceEventSender<T> {
+    /// Non-blocking native MPSC sender handle.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) sender: Sender<T>,
+    /// Single-threaded shared queue handle on WebAssembly targets.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) queue: Rc<RefCell<VecDeque<T>>>,
+}
+
 /// Frame-budgeted non-blocking event channel delivering off-thread resource completions to the UI thread without stalling vsync.
 #[derive(Debug)]
 pub struct BudgetedEventChannel<T> {

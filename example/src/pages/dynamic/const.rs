@@ -144,11 +144,11 @@ pub(crate) const DYNAMIC_PROXY_DEFERRED_TAG: &str = " [awaiting safe boundary]";
 /// Query token indicating `WasmComponent` dual-track capability (accepts both WASM and Declarative).
 #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_OTA_MODE_QUERY: &str = "wasm_component";
-/// Browser `localStorage` key persisting the hot-update server URL.
-#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+/// Unified `KeyValueStore` namespace persisting showcase hot-update server/proxy preferences across all platforms.
+pub(crate) const DYNAMIC_KV_NAMESPACE: &str = "euv_example_dynamic";
+/// Storage key persisting the hot-update server URL.
 pub(crate) const DYNAMIC_LS_SERVER_KEY: &str = "euv_hot_update_server_v1";
-/// Browser `localStorage` key persisting the optional hot-update proxy URL.
-#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+/// Storage key persisting the optional hot-update proxy URL.
 pub(crate) const DYNAMIC_LS_PROXY_KEY: &str = "euv_hot_update_proxy_v1";
 /// Diagnostic string when browser `window` is unavailable on `wasm32`.
 #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]

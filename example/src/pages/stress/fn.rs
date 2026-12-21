@@ -1295,7 +1295,6 @@ fn commit_stress_result(
 /// # Returns
 ///
 /// - `bool` - `true` when a new background serial worker was started.
-#[cfg(not(target_arch = "wasm32"))]
 fn start_next_stress_job_async(state: &ShowcaseState) -> bool {
     let next_dispatch: Option<(u64, String, usize, usize)> = {
         let Ok(mut queue) = state.get_stress_queue().try_borrow_mut() else {
@@ -1431,24 +1430,11 @@ pub(crate) fn enqueue_stress_cases(state: &ShowcaseState, ids: &[&str]) -> usize
         set_stress_row_status(state, scenario_id, STRESS_STATUS_QUEUED);
     }
     if state.get_bg_workers_enabled().get() {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            if !start_next_stress_job_async(state) && added_count > 0 {
-                let pending_len: usize = stress_queue_snapshot(state).get_pending_len();
-                let _: bool = state.get_stress_summary().set_if_changed(format!(
-                    "Queued {added_count} more benchmark(s) ({pending_len} waiting in serial queue)."
-                ));
-            }
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            if added_count > 0 {
-                let pending_len: usize = stress_queue_snapshot(state).get_pending_len();
-                let _: bool = state.get_stress_summary().set_if_changed(format!(
-                    "Queued {pending_len} benchmark(s) for isolated serial execution..."
-                ));
-                Context::notify_frame_needed();
-            }
+        if !start_next_stress_job_async(state) && added_count > 0 {
+            let pending_len: usize = stress_queue_snapshot(state).get_pending_len();
+            let _: bool = state.get_stress_summary().set_if_changed(format!(
+                "Queued {added_count} more benchmark(s) ({pending_len} waiting in serial queue)."
+            ));
         }
     } else {
         drain_stress_queue_sync(state);
@@ -1466,119 +1452,61 @@ pub(crate) fn enqueue_stress_cases(state: &ShowcaseState, ids: &[&str]) -> usize
 ///
 /// - `bool` - `true` if a benchmark result was committed or a frame-stepped scenario completed on this tick.
 pub(crate) fn poll_stress_queue(state: &ShowcaseState) -> bool {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let finished_opt: Option<(StressWorkerOutput, usize, usize, f64, bool)> = {
-            let Ok(mut queue) = state.get_stress_queue().try_borrow_mut() else {
-                return false;
-            };
-            let taken: Option<StressWorkerOutput> =
-                queue.active_worker_ref().and_then(BackgroundTask::try_take);
-            if let Some(output) = taken {
-                let is_current: bool = output.get_generation() == queue.get_generation();
-                if is_current {
-                    queue.mark_finished(output.get_elapsed_ms());
-                } else {
-                    let _: &mut StressSerialQueueState = queue.set_active_worker(None);
-                }
-                Some((
-                    output,
-                    queue.get_batch_total(),
-                    queue.get_pending().len(),
-                    queue.get_batch_elapsed_ms(),
-                    is_current,
-                ))
-            } else {
-                None
-            }
+    let finished_opt: Option<(StressWorkerOutput, usize, usize, f64, bool)> = {
+        let Ok(mut queue) = state.get_stress_queue().try_borrow_mut() else {
+            return false;
         };
-        if let Some((output, batch_total, remaining_pending, batch_elapsed_ms, is_current)) =
-            finished_opt
-        {
+        let taken: Option<StressWorkerOutput> =
+            queue.active_worker_ref().and_then(BackgroundTask::try_take);
+        if let Some(output) = taken {
+            let is_current: bool = output.get_generation() == queue.get_generation();
             if is_current {
-                commit_stress_result(
-                    state,
-                    output.get_result().clone(),
-                    batch_total,
-                    remaining_pending,
-                    batch_elapsed_ms,
-                );
-                let _: bool = start_next_stress_job_async(state);
-                Context::notify_frame_needed();
-                return true;
-            }
-            return false;
-        }
-        if state.get_bg_workers_enabled().get() {
-            let has_idle_pending: bool = if let Ok(queue) = state.get_stress_queue().try_borrow() {
-                queue.active_worker_ref().is_none()
-                    && queue.active_id_ref().is_none()
-                    && !queue.get_pending().is_empty()
+                queue.mark_finished(output.get_elapsed_ms());
             } else {
-                false
-            };
-            if has_idle_pending {
-                let _: bool = start_next_stress_job_async(state);
-                return true;
+                let _: &mut StressSerialQueueState = queue.set_active_worker(None);
             }
-        }
-        false
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        let next_step: Option<String> = {
-            let Ok(mut queue) = state.get_stress_queue().try_borrow_mut() else {
-                return false;
-            };
-            if queue.active_id_ref().is_some() {
-                return false;
-            }
-            let Some(next_id) = queue.get_mut_pending().pop_front() else {
-                return false;
-            };
-            queue.mark_running(next_id.clone());
-            Some(next_id)
-        };
-        let Some(scenario_id) = next_step else {
-            return false;
-        };
-        set_stress_row_status(state, &scenario_id, STRESS_STATUS_RUNNING);
-        let rows: Vec<StressCaseResult> = state.get_stress_results().get_untracked();
-        let Some(base_entry) = rows
-            .iter()
-            .find(|item: &&StressCaseResult| item.get_id().as_str() == scenario_id.as_str())
-            .cloned()
-        else {
-            if let Ok(mut queue) = state.get_stress_queue().try_borrow_mut() {
-                queue.mark_finished(0.0);
-            }
-            return false;
-        };
-        let (finished_entry, elapsed_ms): (StressCaseResult, f64) =
-            run_stress_case_isolated(base_entry, &scenario_id);
-        let (batch_total, remaining_pending, batch_elapsed_ms): (usize, usize, f64) = {
-            let Ok(mut queue) = state.get_stress_queue().try_borrow_mut() else {
-                return false;
-            };
-            queue.mark_finished(elapsed_ms);
-            (
+            Some((
+                output,
                 queue.get_batch_total(),
                 queue.get_pending().len(),
                 queue.get_batch_elapsed_ms(),
-            )
-        };
-        commit_stress_result(
-            state,
-            finished_entry,
-            batch_total,
-            remaining_pending,
-            batch_elapsed_ms,
-        );
-        if remaining_pending > 0 {
-            Context::notify_frame_needed();
+                is_current,
+            ))
+        } else {
+            None
         }
-        true
+    };
+    if let Some((output, batch_total, remaining_pending, batch_elapsed_ms, is_current)) =
+        finished_opt
+    {
+        if is_current {
+            commit_stress_result(
+                state,
+                output.get_result().clone(),
+                batch_total,
+                remaining_pending,
+                batch_elapsed_ms,
+            );
+            let _: bool = start_next_stress_job_async(state);
+            Context::notify_frame_needed();
+            return true;
+        }
+        return false;
     }
+    if state.get_bg_workers_enabled().get() {
+        let has_idle_pending: bool = if let Ok(queue) = state.get_stress_queue().try_borrow() {
+            queue.active_worker_ref().is_none()
+                && queue.active_id_ref().is_none()
+                && !queue.get_pending().is_empty()
+        } else {
+            false
+        };
+        if has_idle_pending {
+            let _: bool = start_next_stress_job_async(state);
+            return true;
+        }
+    }
+    false
 }
 
 /// Cancels any pending queued stress benchmarks and resets all Stress Lab telemetry entries to `IDLE`.

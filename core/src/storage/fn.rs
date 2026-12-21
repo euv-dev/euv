@@ -27,30 +27,119 @@ pub(crate) fn sanitize_kv_namespace(raw: &str) -> String {
     }
 }
 
+/// Encodes a guest persistent storage operation into the canonical binary framing consumed by `AppGuestHostBridge::decode_guest_storage_op`.
+///
+/// # Arguments
+///
+/// - `u8` - Operation tag (`KV_GUEST_STORAGE_OP_GET` / `SET` / `REMOVE` / `CLEAR`).
+/// - `&str` - Namespaced key string (`"{namespace}:{key}"`) or optional namespace prefix for `CLEAR`.
+/// - `&str` - UTF-8 value payload for `SET` (ignored for other ops).
+///
+/// # Returns
+///
+/// - `Vec<u8>` - Canonical binary-framed payload bytes.
+#[cfg(any(test, all(target_arch = "wasm32", feature = "guest-wasm")))]
+#[must_use]
+pub(crate) fn encode_guest_storage_op(op: u8, key: &str, value: &str) -> Vec<u8> {
+    if !matches!(
+        op,
+        KV_GUEST_STORAGE_OP_GET
+            | KV_GUEST_STORAGE_OP_SET
+            | KV_GUEST_STORAGE_OP_REMOVE
+            | KV_GUEST_STORAGE_OP_CLEAR
+    ) {
+        return Vec::new();
+    }
+    if op == KV_GUEST_STORAGE_OP_CLEAR && key.is_empty() {
+        return vec![op];
+    }
+    let key_bytes: &[u8] = key.as_bytes();
+    let val_bytes: &[u8] = value.as_bytes();
+    let cap: usize = 1
+        + 4
+        + key_bytes.len()
+        + if op == KV_GUEST_STORAGE_OP_SET {
+            4 + val_bytes.len()
+        } else {
+            0
+        };
+    let mut buf: Vec<u8> = Vec::with_capacity(cap);
+    buf.push(op);
+    buf.extend_from_slice(&(key_bytes.len() as u32).to_le_bytes());
+    buf.extend_from_slice(key_bytes);
+    if op == KV_GUEST_STORAGE_OP_SET {
+        buf.extend_from_slice(&(val_bytes.len() as u32).to_le_bytes());
+        buf.extend_from_slice(val_bytes);
+    }
+    buf
+}
+
 /// Resolves the default platform data directory for native `KeyValueStore::platform_default`.
 ///
 /// # Returns
 ///
-/// - `PathBuf` - Platform-appropriate storage directory path.
+/// - `PathBuf` - Platform-appropriate persistent storage directory path.
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
 pub(crate) fn resolve_platform_kv_dir() -> PathBuf {
-    if let Ok(xdg_dir) = env::var("XDG_DATA_HOME")
+    if let Ok(euv_data) = env::var(KV_ENV_EUV_DATA_DIR)
+        && !euv_data.trim().is_empty()
+    {
+        return PathBuf::from(euv_data.trim()).join(KV_STORE_DIR_NAME);
+    }
+    #[cfg(target_os = "android")]
+    {
+        if let Ok(files_dir) = env::var(KV_ENV_ANDROID_FILES_DIR)
+            && !files_dir.trim().is_empty()
+        {
+            return PathBuf::from(files_dir.trim()).join(KV_STORE_DIR_NAME);
+        }
+        if let Ok(home_dir) = env::var(KV_ENV_HOME)
+            && !home_dir.trim().is_empty()
+        {
+            return PathBuf::from(home_dir.trim()).join(KV_STORE_DIR_NAME);
+        }
+    }
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    {
+        if let Ok(home_dir) = env::var(KV_ENV_HOME)
+            && !home_dir.trim().is_empty()
+        {
+            return PathBuf::from(home_dir.trim())
+                .join(KV_APPLE_LIBRARY_DIR)
+                .join(KV_APPLE_APP_SUPPORT_DIR)
+                .join(KV_STORE_DIR_NAME);
+        }
+    }
+    if let Ok(xdg_dir) = env::var(KV_ENV_XDG_DATA_HOME)
         && !xdg_dir.trim().is_empty()
     {
-        return PathBuf::from(xdg_dir).join(KV_STORE_DIR_NAME);
+        return PathBuf::from(xdg_dir.trim()).join(KV_STORE_DIR_NAME);
     }
-    if let Ok(app_data) = env::var("APPDATA")
+    if let Ok(app_data) = env::var(KV_ENV_APPDATA)
         && !app_data.trim().is_empty()
     {
-        return PathBuf::from(app_data).join(KV_STORE_DIR_NAME);
+        return PathBuf::from(app_data.trim()).join(KV_STORE_DIR_NAME);
     }
-    if let Ok(home_dir) = env::var("HOME")
+    if let Ok(local_app_data) = env::var(KV_ENV_LOCALAPPDATA)
+        && !local_app_data.trim().is_empty()
+    {
+        return PathBuf::from(local_app_data.trim()).join(KV_STORE_DIR_NAME);
+    }
+    if let Ok(home_dir) = env::var(KV_ENV_HOME)
         && !home_dir.trim().is_empty()
     {
-        return PathBuf::from(home_dir)
-            .join(".local")
-            .join("share")
+        return PathBuf::from(home_dir.trim())
+            .join(KV_UNIX_LOCAL_DIR)
+            .join(KV_UNIX_SHARE_DIR)
+            .join(KV_STORE_DIR_NAME);
+    }
+    if let Ok(profile_dir) = env::var(KV_ENV_USERPROFILE)
+        && !profile_dir.trim().is_empty()
+    {
+        return PathBuf::from(profile_dir.trim())
+            .join(KV_UNIX_LOCAL_DIR)
+            .join(KV_UNIX_SHARE_DIR)
             .join(KV_STORE_DIR_NAME);
     }
     env::temp_dir().join(KV_STORE_DIR_NAME)

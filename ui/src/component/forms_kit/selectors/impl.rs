@@ -1608,7 +1608,10 @@ impl EuvCascader {
                 }
                 let col_style: Style = style! {
                     Flex::Grow(FlexFactor::One)
+                    Flex::Shrink(FlexFactor::One)
                     Flex::Basis(Length::Number(0.0))
+                    Width::Min(Length::Number(0.0))
+                    Layout::Overflow(Overflow::Hidden)
                     Space::Gap(Length::Number(CONTROL_INSET))
                     Space::Padding(Edges::all(CONTROL_INSET))
                     Paint::Border(Border::new(live_g.get_border_width(), live_p.get_border()))

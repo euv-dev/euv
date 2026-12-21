@@ -538,6 +538,13 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
             directReady,
             (_blitPipeline != nil && _metalQueue != nil) ? 1 : 0
         );
+        NSString *initLoc = [[NSLocale preferredLanguages] firstObject];
+        if (!initLoc || initLoc.length == 0) {
+            initLoc = [[NSLocale currentLocale] localeIdentifier];
+        }
+        if (initLoc && initLoc.length > 0) {
+            euv_ios_locale(_handle, [initLoc UTF8String]);
+        }
     }
     [self syncThemeTrait];
     [self startDeviceMotionUpdates];
@@ -2206,6 +2213,14 @@ static void euvSyncHotUpdateEnvKey(const char *envKey, NSString *defaultsKey) {
 }
 
 static void euvApplyHotUpdateBootstrapConfig(void) {
+    NSArray<NSString *> *appSupport = NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES);
+    NSString *baseSupport = appSupport.firstObject ?: NSTemporaryDirectory();
+    NSString *updatesDir = [baseSupport stringByAppendingPathComponent:@"euv-updates"];
+    [[NSFileManager defaultManager] createDirectoryAtPath:updatesDir
+                              withIntermediateDirectories:YES
+                                               attributes:nil
+                                                    error:nil];
+    setenv("EUV_UPDATES_DIR", [updatesDir UTF8String], 0);
     NSArray<NSString *> *caches = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES);
     NSString *baseCache = caches.firstObject ?: NSTemporaryDirectory();
     NSString *otaDir = [baseCache stringByAppendingPathComponent:@"euv-ota"];

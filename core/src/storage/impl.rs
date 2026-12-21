@@ -73,32 +73,37 @@ impl KeyValueStore {
         }
     }
 
-    /// Opens a key-value store backed by `<dir>/<namespace>.json` on native platforms (in-memory on WebAssembly).
+    /// Opens a key-value store backed by `<dir>/<namespace>.json` on native platforms and the namespaced platform backend on WebAssembly.
     ///
     /// # Arguments
     ///
     /// - `&str` - Logical namespace label.
-    /// - `P` - Target directory path.
+    /// - `P` - Target directory path (used on native platforms; mapped to platform persistence on WebAssembly).
     ///
     /// # Returns
     ///
-    /// - `Self` - Directory-backed key-value store.
+    /// - `Self` - Persistent key-value store.
     #[must_use]
     pub fn with_dir<P>(namespace: &str, dir: P) -> Self
     where
         P: Into<PathBuf>,
     {
         let safe_ns: String = sanitize_kv_namespace(namespace);
-        let path: PathBuf = dir.into().join(format!("{safe_ns}.{KV_STORE_FILE_EXT}"));
         #[cfg(not(target_arch = "wasm32"))]
-        let initial: HashMap<String, String> = load_kv_entries_from_file(&path);
+        {
+            let path: PathBuf = dir.into().join(format!("{safe_ns}.{KV_STORE_FILE_EXT}"));
+            let initial: HashMap<String, String> = load_kv_entries_from_file(&path);
+            Self {
+                namespace: safe_ns,
+                file_path: Some(path),
+                use_platform_backend: false,
+                entries: Arc::new(RwLock::new(initial)),
+            }
+        }
         #[cfg(target_arch = "wasm32")]
-        let initial: HashMap<String, String> = HashMap::new();
-        Self {
-            namespace: safe_ns,
-            file_path: Some(path),
-            use_platform_backend: false,
-            entries: Arc::new(RwLock::new(initial)),
+        {
+            let _: PathBuf = dir.into();
+            Self::platform_default(&safe_ns)
         }
     }
 
@@ -144,9 +149,32 @@ impl KeyValueStore {
     /// - `Option<String>` - Stored value when present.
     #[must_use]
     pub fn get(&self, key: &str) -> Option<String> {
-        let Self { entries, .. } = self;
-        let guard: RwLockReadGuard<'_, HashMap<String, String>> = safe_rwlock_read(entries)?;
-        guard.get(key).cloned()
+        let Self {
+            namespace,
+            use_platform_backend,
+            entries,
+            ..
+        } = self;
+        let cached: Option<String> = safe_rwlock_read(entries).and_then(
+            |guard: RwLockReadGuard<'_, HashMap<String, String>>| guard.get(key).cloned(),
+        );
+        if cached.is_some() {
+            return cached;
+        }
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            if *use_platform_backend {
+                let full_key: String = format!("{namespace}:{key}");
+                let payload: Vec<u8> =
+                    encode_guest_storage_op(KV_GUEST_STORAGE_OP_GET, &full_key, "");
+                let _: u64 = GuestSdkHost::host_storage_op(&payload);
+            }
+        }
+        #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+        {
+            let _: (&str, bool) = (namespace.as_str(), *use_platform_backend);
+        }
+        None
     }
 
     /// Inserts or updates `key` with `value` and persists to the active platform backend.
@@ -195,8 +223,10 @@ impl KeyValueStore {
         {
             let _: (&Option<PathBuf>, &HashMap<String, String>) = (file_path, &snapshot);
             if *use_platform_backend {
-                let payload: String = format!("set:{namespace}:{key}:{value}");
-                let _: u64 = GuestSdkHost::host_storage_op(payload.as_bytes());
+                let full_key: String = format!("{namespace}:{key}");
+                let payload: Vec<u8> =
+                    encode_guest_storage_op(KV_GUEST_STORAGE_OP_SET, &full_key, value);
+                let _: u64 = GuestSdkHost::host_storage_op(&payload);
             }
             true
         }
@@ -245,8 +275,10 @@ impl KeyValueStore {
             {
                 let _: (&Option<PathBuf>, &HashMap<String, String>) = (file_path, &snapshot);
                 if *use_platform_backend {
-                    let payload: String = format!("del:{namespace}:{key}");
-                    let _: u64 = GuestSdkHost::host_storage_op(payload.as_bytes());
+                    let full_key: String = format!("{namespace}:{key}");
+                    let payload: Vec<u8> =
+                        encode_guest_storage_op(KV_GUEST_STORAGE_OP_REMOVE, &full_key, "");
+                    let _: u64 = GuestSdkHost::host_storage_op(&payload);
                 }
             }
         }
@@ -366,8 +398,10 @@ impl KeyValueStore {
         {
             let _: (&Option<PathBuf>, &Vec<String>) = (file_path, &old_keys);
             if *use_platform_backend {
-                let payload: String = format!("clear:{namespace}");
-                let _: u64 = GuestSdkHost::host_storage_op(payload.as_bytes());
+                let prefix_key: String = format!("{namespace}:");
+                let payload: Vec<u8> =
+                    encode_guest_storage_op(KV_GUEST_STORAGE_OP_CLEAR, &prefix_key, "");
+                let _: u64 = GuestSdkHost::host_storage_op(&payload);
             }
         }
     }

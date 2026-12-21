@@ -1244,11 +1244,11 @@ fn tap_jitter_and_right_edge_touch_cause_zero_scroll_drift_and_ime_focus_syncs()
     ));
     app.dispatch_window_event(WindowEvent::PointerMove(
         wid,
-        PointerEvent::touch(1, bx + 4.0, by + 6.0),
+        PointerEvent::touch(1, bx + 3.0, by + 3.5),
     ));
     app.dispatch_window_event(WindowEvent::PointerUp(
         wid,
-        PointerEvent::touch(1, bx + 4.0, by + 6.0),
+        PointerEvent::touch(1, bx + 3.0, by + 3.5),
     ));
     let _: FrameStats = app.step_frame().unwrap();
     let scroll_after_tap: f32 = app.get_scene().with_read(

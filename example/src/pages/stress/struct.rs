@@ -40,7 +40,6 @@ pub struct StressCaseResult {
 }
 
 /// Completed payload returned from an isolated serial stress benchmark worker.
-#[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, Debug, Getter)]
 pub(crate) struct StressWorkerOutput {
     /// Queue generation active when the scenario was dispatched, used to drop stale results after Reset.
@@ -92,8 +91,7 @@ pub(crate) struct StressSerialQueueState {
     /// Accumulated wall-clock milliseconds for the active serial batch.
     #[get(type(copy))]
     pub(crate) batch_elapsed_ms: f64,
-    /// Single active off-thread benchmark worker (`None` when idle or on `wasm32`).
-    #[cfg(not(target_arch = "wasm32"))]
+    /// Single active background benchmark worker (`None` when idle).
     #[get(skip)]
     pub(crate) active_worker: Option<BackgroundTask<StressWorkerOutput>>,
     /// Number of active benchmarks currently executing on this queue (`0` or `1`).

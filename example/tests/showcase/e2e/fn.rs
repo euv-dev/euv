@@ -3826,6 +3826,9 @@ fn showcase_topbar_palette_dropdown_and_settings_scheme_dropdown_pass_auditor() 
         state.get_theme().get_scheme().get_untracked(),
         DesignScheme::Material
     );
+    for _ in 0..24 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
     assert!(
         find_a11y_center(&app, "Material").get_x() < 0.0,
         "topbar Palette dropdown must close after selection"

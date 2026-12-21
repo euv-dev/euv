@@ -105,6 +105,8 @@ pub struct VscodeIconTheme {
     pub(crate) ext_to_language_id: HashMap<String, String>,
     /// Lowercased exact filename to VS Code `languageId` lookup table.
     pub(crate) filename_to_language_id: HashMap<String, String>,
+    /// Optional in-memory SVG payload table keyed by normalized path or SVG basename for zero-disk rendering across native, Web, and `guest-wasm`.
+    pub(crate) inline_svgs: HashMap<String, Arc<Vec<u8>>>,
 }
 
 /// Cached straight-RGBA8 rasterized SVG icon ready for zero-copy `DrawCommand::SharedImage` blitting.

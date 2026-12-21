@@ -517,6 +517,21 @@ impl GuestPersistenceStore {
         {
             let mut meta: GuestPersistenceMetadata = self.load_metadata()?.unwrap_or_default();
             let active_path: PathBuf = self.active_wasm_path();
+            if meta.active_sha256 == sha256 && active_path.exists() {
+                let mut changed: bool = false;
+                if meta.active_version != version {
+                    meta.active_version = version.to_string();
+                    changed = true;
+                }
+                if !signature.is_empty() && meta.active_signature != signature {
+                    meta.active_signature = signature.to_string();
+                    changed = true;
+                }
+                if changed {
+                    self.save_metadata(&meta)?;
+                }
+                return Ok(meta);
+            }
             if !meta.active_sha256.is_empty()
                 && meta.active_sha256 != sha256
                 && !meta
@@ -716,6 +731,7 @@ impl GuestPersistenceStore {
                 return Ok(GuestBootDecision::LoadActive {
                     version: meta.active_version,
                     sha256: meta.active_sha256,
+                    signature: meta.active_signature,
                     wasm_bytes,
                 });
             }
@@ -733,6 +749,7 @@ impl GuestPersistenceStore {
                 return Ok(GuestBootDecision::LoadLkg {
                     version: updated.active_version,
                     sha256: updated.active_sha256,
+                    signature: updated.active_signature,
                     wasm_bytes: lkg_bytes,
                     quarantined_sha256: Some(bad_sha256),
                 });
@@ -2789,6 +2806,40 @@ impl GuestAppRuntime {
             web_closures.clear();
         }
     }
+
+    /// Invokes `visit` with a mutable reference to this runtime's bound `GuestHostBridge`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable runtime reference.
+    /// - `F` - Closure receiving `&mut dyn GuestHostBridge`.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<R>` - Return value of `visit`, or `None` on targets without a host runtime bridge.
+    pub(crate) fn with_bridge_mut<R, F>(&mut self, visit: F) -> Option<R>
+    where
+        F: FnOnce(&mut dyn GuestHostBridge) -> R,
+    {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let Self { store, .. } = self;
+            let bridge: &mut dyn GuestHostBridge = store.data_mut().bridge.as_mut();
+            Some(visit(bridge))
+        }
+        #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+        {
+            let Self { web_bridge, .. } = self;
+            let mut guard: RefMut<'_, Box<dyn GuestHostBridge>> =
+                web_bridge.try_borrow_mut().ok()?;
+            Some(visit(guard.as_mut()))
+        }
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            let _: (&mut Self, F) = (self, visit);
+            None
+        }
+    }
 }
 
 /// Atomic hot-swap orchestration, background compilation, warm LKG rollback, and persistence lifecycle for `GuestHotSwapManager`.
@@ -2961,6 +3012,79 @@ impl GuestHotSwapManager {
         active.as_mut()
     }
 
+    /// Merges any persisted quarantined SHA-256 digests from the bound `GuestPersistenceStore` into `quarantined_hashes`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable manager reference.
+    pub(crate) fn merge_persistence_quarantine(&mut self) {
+        let Self {
+            persistence,
+            quarantined_hashes,
+            ..
+        } = self;
+        if let Some(store) = persistence.as_ref()
+            && let Ok(Some(meta)) = store.load_metadata()
+        {
+            for digest in meta.quarantined_sha256s {
+                let _: bool = quarantined_hashes.insert(digest);
+            }
+        }
+    }
+
+    /// Updates the active guest host bridge DPI scale factor when a guest runtime is loaded.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable manager reference.
+    /// - `f32` - Active host display scale factor.
+    pub(crate) fn set_bridge_scale_factor(&mut self, scale_factor: f32) {
+        let Self { active, .. } = self;
+        if let Some(runtime) = active.as_mut() {
+            runtime.with_bridge_mut(|bridge: &mut dyn GuestHostBridge| {
+                bridge.set_scale_factor(scale_factor);
+            });
+        }
+    }
+
+    /// Drains any completed asynchronous `GuestHostEvent` entries queued on the active guest host bridge.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable manager reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<GuestHostEvent>` - FIFO list of host events ready for guest delivery.
+    pub(crate) fn drain_bridge_host_events(&mut self) -> Vec<GuestHostEvent> {
+        let Self { active, .. } = self;
+        active
+            .as_mut()
+            .and_then(|runtime: &mut GuestAppRuntime| {
+                runtime.with_bridge_mut(GuestHostBridge::drain_pending_host_events)
+            })
+            .unwrap_or_default()
+    }
+
+    /// Drains any queued host `WindowCommand` entries emitted by the active guest host bridge.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable manager reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<WindowCommand>` - FIFO list of window commands ready for host application.
+    pub(crate) fn drain_bridge_window_commands(&mut self) -> Vec<WindowCommand> {
+        let Self { active, .. } = self;
+        active
+            .as_mut()
+            .and_then(|runtime: &mut GuestAppRuntime| {
+                runtime.with_bridge_mut(GuestHostBridge::drain_pending_window_commands)
+            })
+            .unwrap_or_default()
+    }
+
     /// Returns the number of warm last-known-good guest instances currently retained for instant rollback.
     ///
     /// # Arguments
@@ -3069,6 +3193,63 @@ impl GuestHotSwapManager {
     pub fn has_staged_ready(&self) -> bool {
         let Self { staged, .. } = self;
         staged.is_some()
+    }
+
+    /// Returns `true` while an off-thread `StagedGuestModule::compile` job is in flight awaiting `poll_staged()`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Manager reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether background compilation is still running.
+    #[must_use]
+    pub fn is_staging(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let Self {
+                staging_rx, state, ..
+            } = self;
+            staging_rx.is_some() || matches!(state, GuestHotSwapState::Staging)
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let Self { state, .. } = self;
+            matches!(state, GuestHotSwapState::Staging)
+        }
+    }
+
+    /// Records a cleanly presented frame rendered by the active guest (such as the initial `commit_staged_swap` frame) and persists `confirm_healthy()` once `GUEST_HEALTH_CONFIRM_FRAMES` is reached.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable manager reference.
+    pub fn record_presented_frame(&mut self) {
+        let should_sync: bool = {
+            let Self {
+                active,
+                persistence,
+                healthy_frames,
+                health_confirmed,
+                ..
+            } = self;
+            let Some(active_rt) = active.as_ref() else {
+                return;
+            };
+            let active_sha256: String = active_rt.sha256.clone();
+            *healthy_frames = healthy_frames.saturating_add(1);
+            if !*health_confirmed && *healthy_frames >= GUEST_HEALTH_CONFIRM_FRAMES {
+                *health_confirmed = true;
+                if let Some(store) = persistence {
+                    let _: Result<(), GuestRuntimeError> = store.confirm_healthy(&active_sha256);
+                }
+            }
+            true
+        };
+        if should_sync {
+            self.sync_active_state();
+        }
     }
 
     /// Appends a host event to the bounded replay ring buffer (evicting the oldest event when full).
@@ -3317,27 +3498,25 @@ impl GuestHotSwapManager {
         }
     }
 
-    /// Atomically swaps from the active guest instance to the pre-compiled staged module at a frame boundary.
-    ///
-    /// Captures state from the current instance, instantiates/initializes/restores the new module,
-    /// dry-run renders its first `DisplayList`, and replays buffered host events. On ANY failure,
-    /// the previously active instance remains completely untouched and running!
+    /// Atomically commits a staged guest module at a frame boundary using an optional initial state snapshot when transitioning from native UI.
     ///
     /// # Arguments
     ///
     /// - `&Self` - Mutable manager reference.
     /// - `&GuestHostInit` - Host environment descriptor passed to `euv_app_init`.
     /// - `Box<dyn GuestHostBridge>` - Host capability bridge for the new guest instance.
+    /// - `Option<&GuestSwapEnvelope>` - Optional native-to-guest state envelope restored before event replay and dry-run rendering when no prior guest is active.
     /// - `Size` - Viewport size for the mandatory dry-run render validation.
     /// - `f32` - Scale factor for the mandatory dry-run render validation.
     ///
     /// # Returns
     ///
     /// - `Result<DisplayList, GuestRuntimeError>` - Validated first `DisplayList` rendered by the new guest.
-    pub fn commit_staged_swap(
+    pub fn commit_staged_swap_with_initial_snapshot(
         &mut self,
         init: &GuestHostInit,
         bridge: Box<dyn GuestHostBridge>,
+        initial_snapshot: Option<&GuestSwapEnvelope>,
         dry_run_viewport: Size,
         dry_run_scale: f32,
     ) -> Result<DisplayList, GuestRuntimeError> {
@@ -3352,7 +3531,7 @@ impl GuestHotSwapManager {
             let Self { active, .. } = self;
             match active.as_mut() {
                 Some(old_runtime) => Some(old_runtime.snapshot_state()?),
-                None => None,
+                None => initial_snapshot.cloned(),
             }
         };
         let next_config: GuestRuntimeConfig = self.get_config().clone();
@@ -3436,6 +3615,35 @@ impl GuestHotSwapManager {
             )?;
         }
         Ok(dry_list)
+    }
+
+    /// Atomically commits a staged guest module at a frame boundary with state migration, event replay, and dry-run render validation.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable manager reference.
+    /// - `&GuestHostInit` - Host environment descriptor passed to `euv_app_init`.
+    /// - `Box<dyn GuestHostBridge>` - Host capability bridge for the new guest instance.
+    /// - `Size` - Viewport size for the mandatory dry-run render validation.
+    /// - `f32` - Scale factor for the mandatory dry-run render validation.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<DisplayList, GuestRuntimeError>` - Validated first `DisplayList` rendered by the new guest.
+    pub fn commit_staged_swap(
+        &mut self,
+        init: &GuestHostInit,
+        bridge: Box<dyn GuestHostBridge>,
+        dry_run_viewport: Size,
+        dry_run_scale: f32,
+    ) -> Result<DisplayList, GuestRuntimeError> {
+        self.commit_staged_swap_with_initial_snapshot(
+            init,
+            bridge,
+            None,
+            dry_run_viewport,
+            dry_run_scale,
+        )
     }
 
     /// Immediately rolls back to the newest warm LKG instance, quarantining the faulty active SHA-256 digest.
@@ -3666,6 +3874,7 @@ impl GuestHotSwapManager {
             GuestBootDecision::LoadActive {
                 version,
                 sha256,
+                signature,
                 wasm_bytes,
             } => {
                 let boot_result: Result<GuestAppRuntime, GuestRuntimeError> = {
@@ -3679,7 +3888,7 @@ impl GuestHotSwapManager {
                             wasm_bytes.clone(),
                             version.clone(),
                             Some(&sha256),
-                            None,
+                            (!signature.is_empty()).then_some(signature.as_str()),
                             None,
                             quarantined_hashes,
                             config,
@@ -3720,6 +3929,7 @@ impl GuestHotSwapManager {
                         Ok(GuestBootDecision::LoadActive {
                             version,
                             sha256,
+                            signature,
                             wasm_bytes,
                         })
                     }
@@ -3737,6 +3947,7 @@ impl GuestHotSwapManager {
                         if let GuestBootDecision::LoadActive {
                             version: lkg_ver,
                             sha256: lkg_hash,
+                            signature: lkg_sig,
                             wasm_bytes: lkg_bytes,
                         } = fallback
                         {
@@ -3754,7 +3965,7 @@ impl GuestHotSwapManager {
                                     lkg_bytes.clone(),
                                     lkg_ver.clone(),
                                     Some(&lkg_hash),
-                                    None,
+                                    (!lkg_sig.is_empty()).then_some(lkg_sig.as_str()),
                                     None,
                                     quarantined_hashes,
                                     config,
@@ -3774,6 +3985,7 @@ impl GuestHotSwapManager {
                             return Ok(GuestBootDecision::LoadLkg {
                                 version: lkg_ver,
                                 sha256: lkg_hash,
+                                signature: lkg_sig,
                                 wasm_bytes: lkg_bytes,
                                 quarantined_sha256: Some(sha256),
                             });
@@ -3785,6 +3997,7 @@ impl GuestHotSwapManager {
             GuestBootDecision::LoadLkg {
                 version,
                 sha256,
+                signature,
                 wasm_bytes,
                 quarantined_sha256,
             } => {
@@ -3805,7 +4018,7 @@ impl GuestHotSwapManager {
                         wasm_bytes.clone(),
                         version.clone(),
                         Some(&sha256),
-                        None,
+                        (!signature.is_empty()).then_some(signature.as_str()),
                         None,
                         quarantined_hashes,
                         config,
@@ -3822,6 +4035,7 @@ impl GuestHotSwapManager {
                 Ok(GuestBootDecision::LoadLkg {
                     version,
                     sha256,
+                    signature,
                     wasm_bytes,
                     quarantined_sha256,
                 })

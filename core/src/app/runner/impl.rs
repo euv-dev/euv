@@ -3657,24 +3657,46 @@ impl App {
             }
         }
         self.get_mut_input_state().ingest(&event);
-        self.forward_guest_event(GuestHostEvent::Window(event.clone()));
-        let skip_game_key_for_input: bool = matches!(
-            event,
-            WindowEvent::KeyDown(..)
-                | WindowEvent::KeyUp(..)
-                | WindowEvent::TextInput(..)
-                | WindowEvent::Ime(..)
-        ) && self.get_scene().with_read(
-            |tree: &SceneTree| {
-                tree.get_focus()
-                    .focused_node()
-                    .and_then(|fid: NodeId| tree.get_node(fid))
-                    .is_some_and(|focused_node: &SceneNode| {
-                        matches!(focused_node.get_kind(), NodeKind::Input(_))
-                    })
-            },
-            false,
-        );
+        if !matches!(event, WindowEvent::System(_)) {
+            self.forward_guest_event(GuestHostEvent::Window(event.clone()));
+        }
+        let guest_active: bool = self.is_guest_hot_swap_active();
+        if guest_active
+            && matches!(
+                event,
+                WindowEvent::PointerMove(..)
+                    | WindowEvent::PointerDown(..)
+                    | WindowEvent::PointerUp(..)
+                    | WindowEvent::PointerLeave(_)
+                    | WindowEvent::PointerCancel(..)
+                    | WindowEvent::Scroll(..)
+                    | WindowEvent::KeyDown(..)
+                    | WindowEvent::KeyUp(..)
+                    | WindowEvent::TextInput(..)
+                    | WindowEvent::Ime(..)
+                    | WindowEvent::DeepLink(_)
+            )
+        {
+            return;
+        }
+        let skip_game_key_for_input: bool = guest_active
+            || (matches!(
+                event,
+                WindowEvent::KeyDown(..)
+                    | WindowEvent::KeyUp(..)
+                    | WindowEvent::TextInput(..)
+                    | WindowEvent::Ime(..)
+            ) && self.get_scene().with_read(
+                |tree: &SceneTree| {
+                    tree.get_focus()
+                        .focused_node()
+                        .and_then(|fid: NodeId| tree.get_node(fid))
+                        .is_some_and(|focused_node: &SceneNode| {
+                            matches!(focused_node.get_kind(), NodeKind::Input(_))
+                        })
+                },
+                false,
+            ));
         if !skip_game_key_for_input {
             for host in self.get_game_hosts().iter() {
                 host.ingest_event(&event);
@@ -3911,6 +3933,18 @@ impl App {
                 if viewport_changed || differs_from_rendered {
                     let dpi_changed_final: bool =
                         (previous_window.get_scale_factor() - safe_scale).abs() > 0.001;
+                    if dpi_changed_final {
+                        GuestSdkHost::clear_text_measure_cache();
+                        let mgr_opt: Option<Rc<RefCell<GuestHotSwapManager>>> = {
+                            let Self { guest_hot_swap, .. } = self;
+                            guest_hot_swap.clone()
+                        };
+                        if let Some(mgr_rc) = mgr_opt
+                            && let Ok(mut mgr) = mgr_rc.try_borrow_mut()
+                        {
+                            mgr.set_bridge_scale_factor(safe_scale);
+                        }
+                    }
                     let scene: SceneHandle = self.get_scene().clone();
                     scene.with_write(
                         |tree: &mut SceneTree| {
@@ -4383,6 +4417,8 @@ impl App {
         if let Some(guest_stats) =
             self.try_step_guest_frame(had_input_events, input_us, &mut phase_mark)?
         {
+            self.sync_immersive_fullscreen();
+            self.flush_window_commands()?;
             return Ok(guest_stats);
         }
         self.flush_reactive_and_scene_updates();
@@ -4695,6 +4731,9 @@ impl App {
             let Self { last_ime_node, .. } = self;
             last_ime_node.is_some()
         };
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        let use_native_text_metrics: bool = true;
+        #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
         let use_native_text_metrics: bool = self.uses_native_text_metrics();
         let native_metrics_changed: bool =
             prev_rev > 0 && use_native_text_metrics != self.get_last_native_text_metrics();
@@ -7039,8 +7078,8 @@ impl App {
         let target_pos: Point = self.get_smooth_scroll_pos();
         let outcome: ScrollDispatchOutcome =
             self.handle_scroll_on_target(Point::new(eff_dx, eff_dy), locked, target_pos);
-        let step_mag: f32 = eff_dx.hypot(eff_dy);
-        if settles_now || (!outcome.get_moved() && step_mag >= SCROLL_INERTIA_MIN_CLAMP_STEP_DP) {
+        let has_step: bool = eff_dx != 0.0 || eff_dy != 0.0;
+        if settles_now || (!outcome.get_moved() && has_step) {
             self.set_smooth_scroll_pending(Point::default());
             self.set_smooth_scroll_velocity(Point::default());
             self.set_smooth_scroll_target(None);
@@ -7120,8 +7159,7 @@ impl App {
             self.handle_scroll_on_target(Point::new(dx, dy), locked_target, fling_pos);
         let next_vx: f32 = vel.get_x() * decay;
         let next_vy: f32 = vel.get_y() * decay;
-        let hit_boundary: bool =
-            step_mag >= SCROLL_INERTIA_MIN_CLAMP_STEP_DP && !outcome.get_moved();
+        let hit_boundary: bool = step_mag > SCROLL_DELTA_EPS && !outcome.get_moved();
         if hit_boundary || next_vx.hypot(next_vy) < 0.35 {
             self.set_scroll_velocity(Point::default());
             self.set_touch_scroll_target(None);
@@ -7131,9 +7169,7 @@ impl App {
             {
                 self.set_touch_scroll_target(Some(next_target));
             }
-            if outcome.get_moved() {
-                self.set_scroll_velocity(Point::new(next_vx, next_vy));
-            }
+            self.set_scroll_velocity(Point::new(next_vx, next_vy));
         }
     }
 
@@ -10829,7 +10865,7 @@ impl App {
                         if !tree.is_node_visible(id) {
                             continue;
                         }
-                        let Some((cur_x, next_y, consumed_y)) =
+                        let Some((cur_x, next_y, consumed_y, handler)) =
                             tree.get_node(id).and_then(|node: &SceneNode| {
                                 let metrics: ScrollAxisMetrics = node_scroll_metrics(node);
                                 if !metrics.get_is_scroll_box() || metrics.get_is_virtual() {
@@ -10841,10 +10877,14 @@ impl App {
                                     rem_dy,
                                 );
                                 if cy.abs() > SCROLL_DELTA_EPS {
+                                    let on_scroll: Option<EventHandler> = node
+                                        .get_handlers()
+                                        .handler_for(&EventKind::Scroll(Point::new(0.0, cy)));
                                     Some((
                                         node.get_layout_box().get_scroll_offset().get_x(),
                                         ny,
                                         cy,
+                                        on_scroll,
                                     ))
                                 } else {
                                     None
@@ -10853,7 +10893,12 @@ impl App {
                         else {
                             continue;
                         };
-                        let _: f32 = consumed_y;
+                        if let Some(cb) = handler {
+                            out.push((
+                                cb,
+                                Event::new(id, EventKind::Scroll(Point::new(0.0, consumed_y))),
+                            ));
+                        }
                         tree.set_scroll_offset(id, Point::new(cur_x, next_y));
                         return ScrollDispatchOutcome::new(true, Some(id));
                     }
@@ -11826,6 +11871,62 @@ impl App {
             .is_some_and(|guard: Ref<'_, GuestHotSwapManager>| guard.active_runtime().is_some())
     }
 
+    /// Resolves a normalized BCP-47 host locale tag from the live `Context` locale signal or host OS environment variables.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Active locale string stored on `Context::get_locale()`.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Normalized BCP-47 locale tag (for example `"zh-CN"` or `"en-US"`).
+    #[must_use]
+    pub(crate) fn resolve_guest_host_locale(ctx_locale: &str) -> String {
+        let trimmed_ctx: &str = ctx_locale.trim();
+        if !trimmed_ctx.is_empty() && trimmed_ctx != GUEST_HOST_DEFAULT_LOCALE {
+            return trimmed_ctx
+                .chars()
+                .map(|ch: char| if ch == '_' { '-' } else { ch })
+                .collect();
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let env_keys: [&str; 4] = [
+                ENV_GUEST_LOCALE_OVERRIDE,
+                ENV_GUEST_LOCALE_LC_ALL,
+                ENV_GUEST_LOCALE_LC_MESSAGES,
+                ENV_GUEST_LOCALE_LANG,
+            ];
+            for key in env_keys {
+                if let Ok(raw_val) = env::var(key) {
+                    let base: &str = raw_val
+                        .trim()
+                        .split(['.', '@'])
+                        .next()
+                        .unwrap_or_default()
+                        .trim();
+                    if !base.is_empty()
+                        && !base.eq_ignore_ascii_case(GUEST_LOCALE_POSIX_C)
+                        && !base.eq_ignore_ascii_case(GUEST_LOCALE_POSIX_NAME)
+                    {
+                        return base
+                            .chars()
+                            .map(|ch: char| if ch == '_' { '-' } else { ch })
+                            .collect();
+                    }
+                }
+            }
+        }
+        if !trimmed_ctx.is_empty() {
+            trimmed_ctx
+                .chars()
+                .map(|ch: char| if ch == '_' { '-' } else { ch })
+                .collect()
+        } else {
+            GUEST_HOST_DEFAULT_LOCALE.to_string()
+        }
+    }
+
     /// Builds a normalized `GuestHostInit` descriptor from the current live `App` viewport, DPI, safe area, theme, and platform.
     ///
     /// # Arguments
@@ -11840,6 +11941,8 @@ impl App {
         let ws: WindowState = self.get_window_state();
         let safe: SafeAreaInsets = self.get_context().get_safe_area().get_untracked();
         let dark: bool = self.get_context().get_theme_mode().get_untracked() == ThemeMode::Dark;
+        let ctx_locale: String = self.get_context().get_locale().get_untracked();
+        let resolved_locale: String = Self::resolve_guest_host_locale(&ctx_locale);
         let plat_name: &str = match self.platform_kind() {
             PlatformKind::MacOs => GUEST_PLAT_MACOS,
             PlatformKind::Windows => GUEST_PLAT_WINDOWS,
@@ -11865,14 +11968,14 @@ impl App {
         ]);
         init.set_dark_mode(dark);
         init.set_platform_name(plat_name.to_string());
-        init.set_locale(GUEST_HOST_DEFAULT_LOCALE.to_string());
+        init.set_locale(resolved_locale);
         init.set_app_version(app_version.to_string());
         init.set_host_version(GUEST_HOST_RUNTIME_VERSION.to_string());
         init.set_unix_time_ms(AppGuestHostBridge::current_unix_ms());
         init
     }
 
-    /// Returns `true` when the bound `GuestHotSwapManager` has a staged module ready or pending guest redraw work.
+    /// Returns `true` when the bound `GuestHotSwapManager` has background compilation in flight, a staged module ready, unconfirmed cold-start health, or pending guest redraw work.
     ///
     /// # Arguments
     ///
@@ -11894,7 +11997,8 @@ impl App {
             .try_borrow()
             .map(|guard: Ref<'_, GuestHotSwapManager>| {
                 guard.has_staged_ready()
-                    || (guard.active_runtime().is_some() && *guest_needs_redraw)
+                    || (guard.active_runtime().is_some()
+                        && (*guest_needs_redraw || !guard.is_health_confirmed()))
             })
             .unwrap_or(false)
     }
@@ -12041,6 +12145,7 @@ impl App {
         self.set_monotonic_clock_ns(now_ns);
         let mut swapped_display_list: Option<DisplayList> = None;
         let mut guest_is_active: bool = false;
+        let mut guest_health_confirmed: bool = true;
         let mut need_native_restore: bool = false;
         let mut guest_tick_render: bool = false;
         let mut guest_tick_animating: bool = false;
@@ -12077,45 +12182,52 @@ impl App {
                     scale,
                 )
                 .with_http_handler(guest_http);
-                match mgr.commit_staged_swap(&init_desc, Box::new(bridge), viewport, scale) {
-                    Ok(mut staged_dl) => {
-                        let mut restore_ok: bool = true;
-                        if let Some(envelope) = native_snap {
-                            {
-                                let Self {
-                                    last_guest_envelope,
-                                    ..
-                                } = self;
-                                *last_guest_envelope = Some(envelope.clone());
-                            }
-                            if let Some(active_rt) = mgr.active_runtime_mut() {
-                                if active_rt.restore_state(&envelope).is_err() {
-                                    restore_ok = false;
-                                } else {
-                                    let _: Result<bool, GuestRuntimeError> =
-                                        active_rt.render_into(viewport, scale, &mut staged_dl);
-                                }
-                            }
-                        }
-                        if restore_ok {
-                            swapped_display_list = Some(staged_dl);
-                            guest_is_active = true;
-                        } else {
-                            Self::detach_trapped_guest(&mut mgr, GUEST_FALLBACK_REASON_TRAP);
-                            need_native_restore = true;
-                        }
+                if let Some(envelope) = native_snap.as_ref() {
+                    let Self {
+                        last_guest_envelope,
+                        ..
+                    } = self;
+                    *last_guest_envelope = Some(envelope.clone());
+                }
+                match mgr.commit_staged_swap_with_initial_snapshot(
+                    &init_desc,
+                    Box::new(bridge),
+                    native_snap.as_ref(),
+                    viewport,
+                    scale,
+                ) {
+                    Ok(staged_dl) => {
+                        swapped_display_list = Some(staged_dl);
+                        guest_is_active = true;
                     }
                     Err(_) => {
                         guest_is_active = mgr.active_runtime().is_some();
+                        if !guest_is_active && !was_native {
+                            need_native_restore = true;
+                        }
                     }
                 }
             } else {
                 guest_is_active = mgr.active_runtime().is_some();
             }
+            if guest_is_active {
+                mgr.set_bridge_scale_factor(scale);
+                guest_health_confirmed = mgr.is_health_confirmed();
+                let async_events: Vec<GuestHostEvent> = mgr.drain_bridge_host_events();
+                for host_ev in async_events.into_iter() {
+                    if mgr.handle_event(&host_ev).is_err() {
+                        Self::detach_trapped_guest(&mut mgr, GUEST_FALLBACK_REASON_TRAP);
+                        guest_is_active = false;
+                        need_native_restore = true;
+                        break;
+                    }
+                    guest_tick_render = true;
+                }
+            }
             if guest_is_active && swapped_display_list.is_none() {
                 match mgr.tick(now_ns, dt_ns) {
                     Ok(outcome) => {
-                        guest_tick_render = outcome.needs_render();
+                        guest_tick_render = guest_tick_render || outcome.needs_render();
                         guest_tick_animating = outcome.is_animating();
                     }
                     Err(_) => {
@@ -12124,6 +12236,19 @@ impl App {
                         need_native_restore = true;
                     }
                 }
+            }
+        }
+        if guest_is_active {
+            let bridge_cmds: Vec<WindowCommand> = mgr_rc
+                .try_borrow_mut()
+                .map(|mut mgr: RefMut<'_, GuestHotSwapManager>| mgr.drain_bridge_window_commands())
+                .unwrap_or_default();
+            if !bridge_cmds.is_empty() {
+                let host_wid: WindowId = self.get_window_state().get_id();
+                for cmd in bridge_cmds.into_iter() {
+                    self.queue_window_command(Self::rebind_window_command_id(cmd, host_wid));
+                }
+                let _: Result<(), PlatformError> = self.flush_window_commands();
             }
         }
         if need_native_restore {
@@ -12138,29 +12263,42 @@ impl App {
             || guest_tick_render
             || guest_tick_animating
             || had_input_events
+            || !guest_health_confirmed
             || self.get_guest_needs_redraw()
             || self.get_pending_full_redraw_reason() != FullRedrawReason::None;
         let reactive_us: u64 = Self::phase_lap_us(phase_mark);
         if let Some(staged_dl) = swapped_display_list {
+            let effective_clear: Color = match staged_dl.get_commands().first() {
+                Some(DrawCommand::Clear(guest_clear)) => *guest_clear,
+                _ => clear,
+            };
             let params: FrameRenderParams = FrameRenderParams::new(viewport)
                 .with_scale(scale)
                 .with_physical_size(phys_w, phys_h)
-                .with_clear(clear)
+                .with_clear(effective_clear)
                 .with_damage(DamageRegion::full());
             let frame_stats: FrameStats = self
                 .get_mut_renderer()
                 .render_display_list(&staged_dl, &params)?;
             let raster_us: u64 = Self::phase_lap_us(phase_mark);
-            self.set_guest_needs_redraw(false);
-            return self
-                .present_guest_rendered_frame(
-                    frame_stats,
-                    clear,
-                    (viewport, scale, phys_w, phys_h),
-                    (input_us, reactive_us, raster_us),
-                    phase_mark,
-                )
-                .map(Some);
+            let presented: FrameStats = self.present_guest_rendered_frame(
+                frame_stats,
+                effective_clear,
+                (viewport, scale, phys_w, phys_h),
+                (input_us, reactive_us, raster_us),
+                phase_mark,
+            )?;
+            let still_confirming: bool = if let Ok(mut mgr) = mgr_rc.try_borrow_mut() {
+                mgr.record_presented_frame();
+                !mgr.is_health_confirmed()
+            } else {
+                false
+            };
+            self.set_guest_needs_redraw(still_confirming);
+            if still_confirming {
+                notify_frame_needed();
+            }
+            return Ok(Some(presented));
         }
         if !should_render {
             let last: FrameStats = self.get_renderer().get_last_stats();
@@ -12178,21 +12316,39 @@ impl App {
                 Ok(false)
             }
         };
+        let still_confirming: bool = mgr_rc
+            .try_borrow()
+            .map(|mgr: Ref<'_, GuestHotSwapManager>| {
+                mgr.active_runtime().is_some() && !mgr.is_health_confirmed()
+            })
+            .unwrap_or(false);
         match render_result {
             Ok(true) => {
+                let effective_clear: Color = match self
+                    .get_renderer()
+                    .get_display_list()
+                    .get_commands()
+                    .first()
+                {
+                    Some(DrawCommand::Clear(guest_clear)) => *guest_clear,
+                    _ => clear,
+                };
                 let params: FrameRenderParams = FrameRenderParams::new(viewport)
                     .with_scale(scale)
                     .with_physical_size(phys_w, phys_h)
-                    .with_clear(clear)
+                    .with_clear(effective_clear)
                     .with_damage(DamageRegion::full());
                 let frame_stats: FrameStats = self
                     .get_mut_renderer()
                     .render_current_display_list(&params)?;
                 let raster_us: u64 = Self::phase_lap_us(phase_mark);
-                self.set_guest_needs_redraw(guest_tick_animating);
+                self.set_guest_needs_redraw(guest_tick_animating || still_confirming);
+                if still_confirming {
+                    notify_frame_needed();
+                }
                 self.present_guest_rendered_frame(
                     frame_stats,
-                    clear,
+                    effective_clear,
                     (viewport, scale, phys_w, phys_h),
                     (input_us, reactive_us, raster_us),
                     phase_mark,
@@ -12200,7 +12356,10 @@ impl App {
                 .map(Some)
             }
             Ok(false) => {
-                self.set_guest_needs_redraw(false);
+                self.set_guest_needs_redraw(still_confirming);
+                if still_confirming {
+                    notify_frame_needed();
+                }
                 let mut skipped: FrameStats = self.get_renderer().get_last_stats();
                 skipped.set_submit_outcome(FrameSubmitOutcome::SkippedNoDamage);
                 skipped.set_draw_commands(0);
@@ -12414,6 +12573,11 @@ impl App {
                         | SystemEvent::LocaleChanged(_)
                 )
             }
+            GuestHostEvent::ClipboardData { request_id, text } => {
+                SystemCapabilities::deliver_guest_clipboard_data(*request_id, text);
+                self.flush_reactive_and_scene_updates();
+                true
+            }
             GuestHostEvent::HttpChunk { .. }
             | GuestHostEvent::HttpError { .. }
             | GuestHostEvent::ExecOutput { .. }
@@ -12421,7 +12585,6 @@ impl App {
             | GuestHostEvent::StorageResult { .. }
             | GuestHostEvent::FsResult { .. }
             | GuestHostEvent::AudioEvent { .. }
-            | GuestHostEvent::ClipboardData { .. }
             | GuestHostEvent::Custom { .. } => {
                 self.flush_reactive_and_scene_updates();
                 false
@@ -12521,6 +12684,9 @@ impl App {
         self.tick_scroll_inertia(step_dt);
         self.flush_reactive_and_scene_updates();
         let _: bool = take_frame_needed();
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        let use_native_text_metrics: bool = true;
+        #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
         let use_native_text_metrics: bool = self.uses_native_text_metrics();
         let clear_color: Color = self.get_config().get_clear_color();
         let is_first_frame: bool = self.get_last_rendered_revision() == 0;
@@ -12564,7 +12730,55 @@ impl App {
         self.set_last_native_text_metrics(use_native_text_metrics);
         self.set_pending_damage(DamageRegion::default());
         self.set_pending_full_redraw_reason(FullRedrawReason::None);
+        self.sync_ime_focus();
+        let _: Result<(), PlatformError> = self.flush_window_commands();
         self.get_renderer().get_display_list()
+    }
+
+    /// Rebinds a host `WindowCommand` emitted by a guest bridge to this `App`'s active `WindowId`.
+    ///
+    /// # Arguments
+    ///
+    /// - `WindowCommand` - Command produced by `AppGuestHostBridge`.
+    /// - `WindowId` - Host application primary window ID.
+    ///
+    /// # Returns
+    ///
+    /// - `WindowCommand` - Command targeting `host_wid`.
+    #[must_use]
+    pub(crate) fn rebind_window_command_id(
+        command: WindowCommand,
+        host_wid: WindowId,
+    ) -> WindowCommand {
+        match command {
+            WindowCommand::SetTitle(_, title) => WindowCommand::SetTitle(host_wid, title),
+            WindowCommand::SetSize(_, width, height) => {
+                WindowCommand::SetSize(host_wid, width, height)
+            }
+            WindowCommand::SetPosition(_, x, y) => WindowCommand::SetPosition(host_wid, x, y),
+            WindowCommand::SetResizable(_, resizable) => {
+                WindowCommand::SetResizable(host_wid, resizable)
+            }
+            WindowCommand::SetDecorations(_, decorations) => {
+                WindowCommand::SetDecorations(host_wid, decorations)
+            }
+            WindowCommand::SetAlwaysOnTop(_, on_top) => {
+                WindowCommand::SetAlwaysOnTop(host_wid, on_top)
+            }
+            WindowCommand::SetFullscreen(_, mode) => WindowCommand::SetFullscreen(host_wid, mode),
+            WindowCommand::ToggleMaximize(_) => WindowCommand::ToggleMaximize(host_wid),
+            WindowCommand::SetVisible(_, visible) => WindowCommand::SetVisible(host_wid, visible),
+            WindowCommand::SetCursor(_, cursor) => WindowCommand::SetCursor(host_wid, cursor),
+            WindowCommand::SetIme(_, enabled, rect) => {
+                WindowCommand::SetIme(host_wid, enabled, rect)
+            }
+            WindowCommand::SetStatusBarStyle(_, style) => {
+                WindowCommand::SetStatusBarStyle(host_wid, style)
+            }
+            WindowCommand::RequestRedraw(_) => WindowCommand::RequestRedraw(host_wid),
+            WindowCommand::SetRenderMode(_, mode) => WindowCommand::SetRenderMode(host_wid, mode),
+            WindowCommand::Close(_) => WindowCommand::Close(host_wid),
+        }
     }
 }
 
@@ -12618,16 +12832,14 @@ impl AppGuestHostBridge {
             next_image_id: 1,
             images: HashMap::new(),
             prng_state: APP_GUEST_BRIDGE_PRNG_SEED ^ Self::current_unix_ms(),
-            #[cfg(not(target_arch = "wasm32"))]
-            started_at: Instant::now(),
-            #[cfg(target_arch = "wasm32")]
-            monotonic_ns: 0,
+            started_at: MonotonicInstant::now(),
             use_native_text_metrics,
             scale_factor: safe_scale,
             storage,
             next_async_op_id: 1,
             active_http_requests: HashMap::new(),
             pending_host_events: Arc::new(RwLock::new(Vec::new())),
+            pending_window_commands: Arc::new(RwLock::new(Vec::new())),
             http_handler: None,
         }
     }
@@ -12768,6 +12980,206 @@ impl AppGuestHostBridge {
         None
     }
 
+    /// Encodes a `CursorIcon` into its canonical Guest ABI v2 numeric cursor code.
+    ///
+    /// # Arguments
+    ///
+    /// - `CursorIcon` - Logical cursor icon variant.
+    ///
+    /// # Returns
+    ///
+    /// - `u32` - Canonical numeric cursor code.
+    #[cfg(any(test, all(target_arch = "wasm32", feature = "guest-wasm")))]
+    #[must_use]
+    pub(crate) fn cursor_icon_to_code(cursor: CursorIcon) -> u32 {
+        match cursor {
+            CursorIcon::Default => 0,
+            CursorIcon::Pointer => 1,
+            CursorIcon::Text => 2,
+            CursorIcon::Crosshair => 3,
+            CursorIcon::Move => 4,
+            CursorIcon::NotAllowed => 5,
+            CursorIcon::EwResize => 6,
+            CursorIcon::NsResize => 7,
+            CursorIcon::ColResize => 8,
+            CursorIcon::RowResize => 9,
+            CursorIcon::EResize => 10,
+            CursorIcon::WResize => 11,
+            CursorIcon::Grab => 12,
+            CursorIcon::Grabbing => 13,
+        }
+    }
+
+    /// Decodes a canonical Guest ABI v2 numeric cursor code into `CursorIcon`.
+    ///
+    /// # Arguments
+    ///
+    /// - `u32` - Numeric cursor discriminant from `euv_host::set_cursor`.
+    ///
+    /// # Returns
+    ///
+    /// - `CursorIcon` - Decoded cursor icon (`CursorIcon::Default` for unknown codes).
+    #[must_use]
+    pub(crate) fn cursor_code_to_icon(code: u32) -> CursorIcon {
+        match code {
+            1 => CursorIcon::Pointer,
+            2 => CursorIcon::Text,
+            3 => CursorIcon::Crosshair,
+            4 => CursorIcon::Move,
+            5 => CursorIcon::NotAllowed,
+            6 => CursorIcon::EwResize,
+            7 => CursorIcon::NsResize,
+            8 => CursorIcon::ColResize,
+            9 => CursorIcon::RowResize,
+            10 => CursorIcon::EResize,
+            11 => CursorIcon::WResize,
+            12 => CursorIcon::Grab,
+            13 => CursorIcon::Grabbing,
+            _ => CursorIcon::Default,
+        }
+    }
+
+    /// Maps a Guest ABI v2 numeric haptic code into `HapticStyle`.
+    ///
+    /// # Arguments
+    ///
+    /// - `u32` - Numeric haptic code from `euv_host::haptic`.
+    ///
+    /// # Returns
+    ///
+    /// - `HapticStyle` - Decoded tactile feedback waveform.
+    #[must_use]
+    fn haptic_code_to_style(code: u32) -> HapticStyle {
+        match code {
+            1 => HapticStyle::Medium,
+            2 => HapticStyle::Heavy,
+            3 => HapticStyle::Selection,
+            4 => HapticStyle::Success,
+            5 => HapticStyle::Warning,
+            6 => HapticStyle::Error,
+            _ => HapticStyle::Light,
+        }
+    }
+
+    /// Encodes a supported `WindowCommand` into compact binary wire bytes for `euv_host::push_window_command`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&WindowCommand` - Window command emitted inside `guest-wasm`.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Vec<u8>>` - Encoded wire bytes when the command is transferable across the guest boundary.
+    #[cfg(any(test, all(target_arch = "wasm32", feature = "guest-wasm")))]
+    #[must_use]
+    pub(crate) fn encode_window_command(cmd: &WindowCommand) -> Option<Vec<u8>> {
+        match cmd {
+            WindowCommand::SetTitle(_, title) => {
+                let bytes: &[u8] = title.as_bytes();
+                let mut out: Vec<u8> = Vec::with_capacity(5 + bytes.len());
+                out.push(APP_GUEST_WIN_CMD_SET_TITLE);
+                out.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+                out.extend_from_slice(bytes);
+                Some(out)
+            }
+            WindowCommand::SetSize(_, width, height) => {
+                let mut out: Vec<u8> = Vec::with_capacity(9);
+                out.push(APP_GUEST_WIN_CMD_SET_SIZE);
+                out.extend_from_slice(&width.to_le_bytes());
+                out.extend_from_slice(&height.to_le_bytes());
+                Some(out)
+            }
+            WindowCommand::SetFullscreen(_, mode) => {
+                let code: u8 = match mode {
+                    FullscreenMode::Windowed => 0,
+                    FullscreenMode::Borderless => 1,
+                    FullscreenMode::Exclusive => 2,
+                };
+                Some(vec![APP_GUEST_WIN_CMD_SET_FULLSCREEN, code])
+            }
+            WindowCommand::ToggleMaximize(_) => Some(vec![APP_GUEST_WIN_CMD_TOGGLE_MAXIMIZE]),
+            WindowCommand::Close(_) => Some(vec![APP_GUEST_WIN_CMD_CLOSE]),
+            WindowCommand::RequestRedraw(_) => Some(vec![APP_GUEST_WIN_CMD_REQUEST_REDRAW]),
+            _ => None,
+        }
+    }
+
+    /// Decodes a compact binary wire payload from `euv_host::push_window_command` into a host `WindowCommand`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[u8]` - Encoded window command payload bytes.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<WindowCommand>` - Decoded window command targeting placeholder `WindowId::new(1)`.
+    #[must_use]
+    fn decode_window_command(payload: &[u8]) -> Option<WindowCommand> {
+        let tag: u8 = *payload.first()?;
+        let placeholder_wid: WindowId = WindowId::new(1);
+        match tag {
+            APP_GUEST_WIN_CMD_SET_TITLE => {
+                if payload.len() < 5 {
+                    return None;
+                }
+                let len: usize =
+                    u32::from_le_bytes([payload[1], payload[2], payload[3], payload[4]]) as usize;
+                let end: usize = 5usize.checked_add(len)?;
+                if payload.len() < end {
+                    return None;
+                }
+                let title: String = from_utf8(&payload[5..end]).ok()?.to_string();
+                Some(WindowCommand::SetTitle(placeholder_wid, title))
+            }
+            APP_GUEST_WIN_CMD_SET_SIZE => {
+                if payload.len() < 9 {
+                    return None;
+                }
+                let width: u32 =
+                    u32::from_le_bytes([payload[1], payload[2], payload[3], payload[4]]);
+                let height: u32 =
+                    u32::from_le_bytes([payload[5], payload[6], payload[7], payload[8]]);
+                Some(WindowCommand::SetSize(
+                    placeholder_wid,
+                    width.max(1),
+                    height.max(1),
+                ))
+            }
+            APP_GUEST_WIN_CMD_SET_FULLSCREEN => {
+                let code: u8 = *payload.get(1)?;
+                let mode: FullscreenMode = match code {
+                    1 => FullscreenMode::Borderless,
+                    2 => FullscreenMode::Exclusive,
+                    _ => FullscreenMode::Windowed,
+                };
+                Some(WindowCommand::SetFullscreen(placeholder_wid, mode))
+            }
+            APP_GUEST_WIN_CMD_TOGGLE_MAXIMIZE => {
+                Some(WindowCommand::ToggleMaximize(placeholder_wid))
+            }
+            APP_GUEST_WIN_CMD_CLOSE => Some(WindowCommand::Close(placeholder_wid)),
+            APP_GUEST_WIN_CMD_REQUEST_REDRAW => Some(WindowCommand::RequestRedraw(placeholder_wid)),
+            _ => None,
+        }
+    }
+
+    /// Enqueues a host `WindowCommand` into `pending_window_commands` for application on the host frame loop.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Bridge reference.
+    /// - `WindowCommand` - Command emitted by a guest host import.
+    fn push_window_cmd(&self, cmd: WindowCommand) {
+        let Self {
+            pending_window_commands,
+            ..
+        } = self;
+        if let Some(mut guard) = SafeSync::rwlock_write(pending_window_commands) {
+            guard.push(cmd);
+        }
+        notify_frame_needed();
+    }
+
     /// Decodes a binary or NUL-delimited text guest storage operation into `(opcode, key, value)`.
     ///
     /// # Arguments
@@ -12791,7 +13203,20 @@ impl AppGuestHostBridge {
                 | APP_GUEST_STORAGE_OP_CLEAR
         ) {
             if tag == APP_GUEST_STORAGE_OP_CLEAR {
-                return Some((tag, String::new(), String::new()));
+                if op_bytes.len() == 1 {
+                    return Some((tag, String::new(), String::new()));
+                }
+                if op_bytes.len() >= 5 {
+                    let prefix_len: usize =
+                        u32::from_le_bytes([op_bytes[1], op_bytes[2], op_bytes[3], op_bytes[4]])
+                            as usize;
+                    let prefix_end: usize = 5usize.checked_add(prefix_len)?;
+                    if op_bytes.len() >= prefix_end {
+                        let prefix: String = from_utf8(&op_bytes[5..prefix_end]).ok()?.to_string();
+                        return Some((tag, prefix, String::new()));
+                    }
+                }
+                return None;
             }
             if op_bytes.len() < 5 {
                 return None;
@@ -12844,23 +13269,13 @@ impl AppGuestHostBridge {
         None
     }
 
-    /// Returns current wall-clock Unix epoch milliseconds (`0` fallback on `wasm32`).
+    /// Returns current wall-clock Unix epoch milliseconds across native, Web, and `guest-wasm`.
     ///
     /// # Returns
     ///
     /// - `u64` - Unix epoch milliseconds.
     pub(crate) fn current_unix_ms() -> u64 {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map(|dur: Duration| dur.as_millis() as u64)
-                .unwrap_or(0)
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            0
-        }
+        MonotonicInstant::unix_time_ms()
     }
 }
 
@@ -12879,7 +13294,7 @@ impl GuestHostBridge for AppGuestHostBridge {
         Self::current_unix_ms()
     }
 
-    /// Returns monotonic elapsed nanoseconds since bridge creation.
+    /// Returns monotonic elapsed nanoseconds since bridge creation across all targets.
     ///
     /// # Arguments
     ///
@@ -12889,17 +13304,70 @@ impl GuestHostBridge for AppGuestHostBridge {
     ///
     /// - `u64` - Monotonic nanoseconds.
     fn now_monotonic_ns(&mut self) -> u64 {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let Self { started_at, .. } = self;
-            started_at.elapsed().as_nanos() as u64
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            let Self { monotonic_ns, .. } = self;
-            *monotonic_ns = monotonic_ns.saturating_add(1_000_000);
-            *monotonic_ns
-        }
+        let Self { started_at, .. } = self;
+        started_at.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64
+    }
+
+    /// Forwards structured guest log messages to the host native action bridge.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable bridge reference.
+    /// - `u32` - Numeric severity level.
+    /// - `&str` - UTF-8 log message text.
+    fn log(&mut self, level: u32, message: &str) {
+        let level_label: &str = match level {
+            0 => "trace",
+            1 => "debug",
+            2 => "info",
+            3 => "warn",
+            _ => "error",
+        };
+        let _: bool = SystemCapabilities::dispatch_native_action(
+            APP_GUEST_LOG_NATIVE_ACTION,
+            level_label,
+            message,
+        );
+    }
+
+    /// Queues a host `WindowCommand::SetCursor` matching `cursor_code`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable bridge reference.
+    /// - `u32` - Canonical Guest ABI v2 cursor discriminant.
+    fn set_cursor(&mut self, cursor_code: u32) {
+        let icon: CursorIcon = Self::cursor_code_to_icon(cursor_code);
+        self.push_window_cmd(WindowCommand::SetCursor(WindowId::new(1), icon));
+    }
+
+    /// Queues a host `WindowCommand::SetIme` matching the active guest text-input bounds.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable bridge reference.
+    /// - `Rect` - Active logical IME composition rectangle (empty rect hides IME).
+    fn set_ime_rect(&mut self, rect: Rect) {
+        let enabled: bool = rect.get_width() > 0.0 || rect.get_height() > 0.0;
+        self.push_window_cmd(WindowCommand::SetIme(WindowId::new(1), enabled, rect));
+    }
+
+    /// Decodes and queues a serialized guest `WindowCommand` for host execution.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable bridge reference.
+    /// - `&[u8]` - Encoded window command payload bytes.
+    ///
+    /// # Returns
+    ///
+    /// - `u32` - `0` on acceptance, `1` on malformed command payload.
+    fn push_window_command(&mut self, payload: &[u8]) -> u32 {
+        let Some(cmd) = Self::decode_window_command(payload) else {
+            return 1;
+        };
+        self.push_window_cmd(cmd);
+        0
     }
 
     /// Fills `dest` with host-supplied random bytes.
@@ -13159,6 +13627,40 @@ impl GuestHostBridge for AppGuestHostBridge {
         op_id
     }
 
+    /// Executes a host audio engine operation and queues an acknowledgement `GuestHostEvent::AudioEvent`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable bridge reference.
+    /// - `&[u8]` - Encoded audio operation payload bytes.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Non-zero audio operation handle ID on acceptance, `0` on empty payload.
+    fn audio_op(&mut self, op_bytes: &[u8]) -> u64 {
+        if op_bytes.is_empty() {
+            return 0;
+        }
+        let handle: u64 = self.alloc_async_op_id();
+        let queue: Arc<RwLock<Vec<GuestHostEvent>>> = {
+            let Self {
+                pending_host_events,
+                ..
+            } = self;
+            Arc::clone(pending_host_events)
+        };
+        let kind: u32 = u32::from(op_bytes[0]);
+        Self::push_host_event(
+            &queue,
+            GuestHostEvent::AudioEvent {
+                handle,
+                kind,
+                position_ms: 0,
+            },
+        );
+        handle
+    }
+
     /// Writes UTF-8 text to the host system clipboard via `SystemCapabilities`.
     ///
     /// # Arguments
@@ -13177,6 +13679,36 @@ impl GuestHostBridge for AppGuestHostBridge {
         }
     }
 
+    /// Initiates a host clipboard read via `SystemCapabilities::request_clipboard` and queues `GuestHostEvent::ClipboardData`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable bridge reference.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Non-zero request handle ID matching the queued `GuestHostEvent::ClipboardData`.
+    fn clipboard_read(&mut self) -> u64 {
+        let request_id: u64 = self.alloc_async_op_id();
+        let queue: Arc<RwLock<Vec<GuestHostEvent>>> = {
+            let Self {
+                pending_host_events,
+                ..
+            } = self;
+            Arc::clone(pending_host_events)
+        };
+        SystemCapabilities::request_clipboard(Rc::new(move |value: Option<String>| {
+            Self::push_host_event(
+                &queue,
+                GuestHostEvent::ClipboardData {
+                    request_id,
+                    text: value.unwrap_or_default(),
+                },
+            );
+        }));
+        request_id
+    }
+
     /// Opens an external HTTP/HTTPS URL via `SystemCapabilities`.
     ///
     /// # Arguments
@@ -13193,6 +13725,55 @@ impl GuestHostBridge for AppGuestHostBridge {
         } else {
             1
         }
+    }
+
+    /// Displays an OS-level user notification via `SystemCapabilities`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable bridge reference.
+    /// - `&[u8]` - UTF-8 notification payload (`"title\0body"` or plain message string).
+    ///
+    /// # Returns
+    ///
+    /// - `u32` - `0` on success, `1` on invalid UTF-8 or empty payload.
+    fn notify(&mut self, payload: &[u8]) -> u32 {
+        let Ok(text) = from_utf8(payload) else {
+            return 1;
+        };
+        if text.is_empty() {
+            return 1;
+        }
+        let (title, body): (&str, &str) = match text.split_once('\0') {
+            Some(pair) => pair,
+            None => (text, ""),
+        };
+        let mut hub: PlatformServiceHub = PlatformServiceHub::default();
+        hub.send_notification(SystemNotification::new(
+            APP_GUEST_NOTIFY_DEFAULT_ID.to_string(),
+            title.to_string(),
+            body.to_string(),
+        ));
+        let _: bool = SystemCapabilities::notify_progress(
+            APP_GUEST_NOTIFY_DEFAULT_ID,
+            title,
+            body,
+            None,
+            false,
+        );
+        0
+    }
+
+    /// Triggers a host tactile haptic feedback waveform via `SystemCapabilities`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable bridge reference.
+    /// - `u32` - Canonical Guest ABI v2 haptic pattern code.
+    fn haptic(&mut self, kind: u32) {
+        let style: HapticStyle = Self::haptic_code_to_style(kind);
+        let mut hub: PlatformServiceHub = PlatformServiceHub::default();
+        let _: bool = hub.trigger_haptic(style);
     }
 
     /// Registers a persistent RGBA8 image texture and returns its handle ID.
@@ -13249,6 +13830,51 @@ impl GuestHostBridge for AppGuestHostBridge {
     fn resolve_image(&self, image_id: u64) -> Option<ImageBuffer> {
         let Self { images, .. } = self;
         images.get(&image_id).cloned()
+    }
+
+    /// Updates the active host display scale factor forwarded to `measure_text`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable bridge reference.
+    /// - `f32` - Active host display scale factor.
+    fn set_scale_factor(&mut self, next_scale: f32) {
+        let Self { scale_factor, .. } = self;
+        if next_scale.is_finite() {
+            *scale_factor = next_scale.clamp(0.25, 16.0);
+        }
+    }
+
+    /// Drains all completed asynchronous `GuestHostEvent` responses queued by host imports.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable bridge reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<GuestHostEvent>` - FIFO list of completed host events.
+    fn drain_pending_host_events(&mut self) -> Vec<GuestHostEvent> {
+        self.drain_pending_events()
+    }
+
+    /// Drains all host `WindowCommand` entries queued by guest cursor, IME, or window imports.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable bridge reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<WindowCommand>` - FIFO list of host window commands.
+    fn drain_pending_window_commands(&mut self) -> Vec<WindowCommand> {
+        let Self {
+            pending_window_commands,
+            ..
+        } = self;
+        SafeSync::rwlock_write(pending_window_commands)
+            .map(|mut guard: RwLockWriteGuard<'_, Vec<WindowCommand>>| take(&mut *guard))
+            .unwrap_or_default()
     }
 }
 

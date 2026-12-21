@@ -7490,6 +7490,11 @@ fn app_shell_reactive_auto_hide_fps_and_swipe_signals_toggle_live() {
                     if item_count.get_alive()
                         && item_count.style_ref().get_layout().get_z_index() == Z_INDEX_CHROME
                         && item_count.style_ref().get_layout().get_position() == Position::Fixed
+                        && item_count
+                            .style_ref()
+                            .get_layout()
+                            .bottom_offset()
+                            .is_some()
                     {
                         return item_count.style_ref().get_layout().get_display();
                     }

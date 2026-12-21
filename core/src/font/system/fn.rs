@@ -8015,7 +8015,16 @@ pub(crate) fn native_text_metrics_enabled() -> bool {
     match local_mode {
         TEXT_METRICS_MODE_DETERMINISTIC => false,
         TEXT_METRICS_MODE_NATIVE => true,
-        _ => NATIVE_TEXT_METRICS_ENABLED.load(Ordering::Acquire),
+        _ => {
+            #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+            {
+                true
+            }
+            #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+            {
+                NATIVE_TEXT_METRICS_ENABLED.load(Ordering::Acquire)
+            }
+        }
     }
 }
 
@@ -8119,10 +8128,44 @@ fn measure_native_glyph_advance_px(key: GlyphKey) -> Option<f32> {
     if is_zero_width_or_combining(key.get_codepoint()) && !is_emoji_modifier(key.get_codepoint()) {
         return Some(0.0);
     }
+    #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+    {
+        let scale: f32 = native_text_metrics_scale();
+        let logical_size: f32 = (key.physical_size_px() / scale).max(1.0);
+        let mut probe_style: TextStyle = TextStyle::default();
+        let _: &mut TextStyle = probe_style
+            .set_font_size(logical_size)
+            .set_letter_spacing(0.0)
+            .set_weight(if key.get_bold() {
+                FontWeight::Bold
+            } else {
+                FontWeight::Normal
+            })
+            .set_family(if key.get_monospace() {
+                FontFamily::Monospace
+            } else {
+                FontFamily::Sans
+            })
+            .set_italic(key.get_italic());
+        let mut utf8_buf: [u8; 4] = [0u8; 4];
+        let ch_str: &str = key.get_codepoint().encode_utf8(&mut utf8_buf);
+        let measured: Size = GuestSdkHost::host_measure_text(ch_str, &probe_style, 0.0);
+        let logical_w: f32 = measured.get_width();
+        if logical_w.is_finite() && logical_w > 0.0 {
+            Some(logical_w * scale)
+        } else {
+            None
+        }
+    }
+    #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+    {
+        rasterize_native_glyph(key).map(|glyph: RasterizedGlyph| glyph.advance_px())
+    }
     #[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
     {
         measure_coretext_glyph_advance_px(key)
     }
+    #[cfg(not(target_arch = "wasm32"))]
     #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "watchos")))]
     {
         rasterize_native_glyph(key).map(|glyph: RasterizedGlyph| glyph.advance_px())
@@ -8146,10 +8189,31 @@ fn measure_native_cluster_advance_px(
     physical_size: f32,
     style: TextStyle,
 ) -> Option<f32> {
+    #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+    {
+        let scale: f32 = native_text_metrics_scale();
+        let mut probe_style: TextStyle = style;
+        let _: &mut TextStyle = probe_style
+            .set_font_size((physical_size / scale).max(1.0))
+            .set_letter_spacing(0.0);
+        let measured: Size = GuestSdkHost::host_measure_text(cluster, &probe_style, 0.0);
+        let logical_w: f32 = measured.get_width();
+        if logical_w.is_finite() && logical_w > 0.0 {
+            Some(logical_w * scale)
+        } else {
+            None
+        }
+    }
+    #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+    {
+        rasterize_native_cluster(cluster, physical_size, style)
+            .map(|glyph: RasterizedGlyph| glyph.advance_px())
+    }
     #[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
     {
         measure_coretext_cluster_advance_px(cluster, physical_size, style)
     }
+    #[cfg(not(target_arch = "wasm32"))]
     #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "watchos")))]
     {
         rasterize_native_cluster(cluster, physical_size, style)

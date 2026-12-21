@@ -477,6 +477,7 @@ pub(crate) fn mount_native_app_shell(
         EuvFullscreenContext::request_shell_chrome_reveal();
     };
     let vp_sig_shell: Signal<Size> = ui_context.get_viewport_size();
+    let safe_sig_shell: Signal<SafeAreaInsets> = ui_context.get_safe_area();
     let host: PlatformKind = ui_context.get_platform();
     let touch_host: bool = host.is_mobile_or_tablet()
         || matches!(
@@ -486,19 +487,37 @@ pub(crate) fn mount_native_app_shell(
                 | PlatformKind::QuickApp
                 | PlatformKind::Wearable
         );
-    let init_auto_hide_effective: bool = touch_host
-        && (host != PlatformKind::Web
-            || vp_sig_shell.get_untracked().get_width() < DESKTOP_LAYOUT_BREAKPOINT)
-        && state_shell.get_auto_hide_chrome().get_untracked();
+    let resolve_auto_hide = move |vp: Size, safe: SafeAreaInsets, pref: bool| -> bool {
+        if !touch_host || !pref {
+            return false;
+        }
+        let metrics: ShellViewportMetrics = ShellViewportMetrics::new(
+            vp.get_width(),
+            vp.get_height(),
+            safe,
+            true,
+            false,
+            false,
+            vp.get_width() < 640.0,
+        );
+        let chrome: ResolvedChromeLayout =
+            EuvChromeLayoutPolicy::resolve_for_platform(&metrics, host);
+        chrome.get_top_bar_allow_auto_hide() || chrome.get_dock_allow_auto_hide()
+    };
+    let init_auto_hide_effective: bool = resolve_auto_hide(
+        vp_sig_shell.get_untracked(),
+        safe_sig_shell.get_untracked(),
+        state_shell.get_auto_hide_chrome().get_untracked(),
+    );
     let effective_auto_hide_sig: Signal<bool> = Signal::new(init_auto_hide_effective);
     let state_auto_hide_pref: Signal<bool> = state_shell.get_auto_hide_chrome();
     let (auto_hide_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         Effect::new(move || {
-            let vp_w: f32 = vp_sig_shell.get().get_width();
-            let pref_enabled: bool = state_auto_hide_pref.get();
-            let next_effective: bool = touch_host
-                && (host != PlatformKind::Web || vp_w < DESKTOP_LAYOUT_BREAKPOINT)
-                && pref_enabled;
+            let next_effective: bool = resolve_auto_hide(
+                vp_sig_shell.get(),
+                safe_sig_shell.get(),
+                state_auto_hide_pref.get(),
+            );
             let _: bool = effective_auto_hide_sig.set_if_changed(next_effective);
         })
     });
@@ -1282,30 +1301,85 @@ pub(crate) fn mount_topbar_scheme_dropdown_portal(
                         .set_width(Length::Number(menu_w));
                     tree.mark_dirty(card, dirty_all);
                 }
-                if !is_open {
-                    tree.clear_subtree_hover(portal);
-                    if was_open {
-                        ThemeTokens::cancel_transition(tree, card);
+                if is_open {
+                    tree.cancel_subtree_transitions(portal);
+                    if let Some(card_node) = tree.get_node_mut(card) {
+                        let card_style: &mut Style = card_node.get_mut_style();
+                        card_style.get_mut_layout().set_display(Display::Flex);
+                        card_style
+                            .get_mut_paint()
+                            .set_pointer_events(PointerEvents::Auto)
+                            .set_opacity(1.0)
+                            .set_transform(Transform2D::default());
+                        tree.mark_dirty(card, dirty_all);
                     }
-                }
-                if let Some(normal_vec) = tree.get_node_mut(portal) {
-                    let computed_style: &mut Style = normal_vec.get_mut_style();
-                    computed_style.get_mut_layout().set_display(if is_open {
-                        Display::Flex
-                    } else {
-                        Display::None
-                    });
-                    computed_style
-                        .get_mut_paint()
-                        .set_pointer_events(if is_open {
-                            PointerEvents::Auto
-                        } else {
-                            PointerEvents::None
-                        });
-                    tree.mark_dirty(portal, dirty_all);
-                }
-                if is_open && !was_open {
-                    ThemeTokens::start_dropdown_enter_transition(tree, card);
+                    if let Some(normal_vec) = tree.get_node_mut(portal) {
+                        let computed_style: &mut Style = normal_vec.get_mut_style();
+                        computed_style.get_mut_layout().set_display(Display::Flex);
+                        computed_style
+                            .get_mut_paint()
+                            .set_pointer_events(PointerEvents::Auto)
+                            .set_opacity(1.0)
+                            .set_transform(Transform2D::default());
+                        tree.mark_dirty(portal, dirty_all);
+                    }
+                    if !was_open {
+                        ThemeTokens::start_dropdown_enter_transition(tree, card);
+                    }
+                } else if was_open {
+                    let (cur_op, cur_ty): (f32, f32) = tree
+                        .get_node(card)
+                        .map(|n: &SceneNode| {
+                            let paint: &PaintStyle = n.style_ref().paint_ref();
+                            (paint.get_opacity(), paint.get_transform().get_translate_y())
+                        })
+                        .unwrap_or((1.0, 0.0));
+                    tree.cancel_subtree_transitions(portal);
+                    tree.clear_subtree_hover(portal);
+                    let dur: f32 = ThemeTokens::motion_duration(MOTION_STANDARD_SECS);
+                    if let Some(normal_vec) = tree.get_node_mut(portal) {
+                        let computed_style: &mut Style = normal_vec.get_mut_style();
+                        computed_style.get_mut_layout().set_display(Display::Flex);
+                        computed_style
+                            .get_mut_paint()
+                            .set_pointer_events(PointerEvents::None)
+                            .set_opacity(1.0)
+                            .set_transform(Transform2D::default());
+                        tree.mark_dirty(portal, DIRTY_PAINT);
+                    }
+                    if let Some(card_node) = tree.get_node_mut(card) {
+                        card_node
+                            .get_mut_style()
+                            .get_mut_paint()
+                            .set_pointer_events(PointerEvents::None);
+                        tree.mark_dirty(card, DIRTY_PAINT);
+                    }
+                    tree.start_transition(
+                        NodeTransition::fade(portal, 1.0, 1.0, dur, true)
+                            .with_easing(Easing::Linear),
+                    );
+                    tree.start_transition(
+                        NodeTransition::slide_fade(
+                            card,
+                            Point::new(0.0, cur_ty),
+                            Point::new(0.0, -6.0),
+                            cur_op,
+                            0.0,
+                            dur,
+                            true,
+                        )
+                        .with_easing(MOTION_EASE_EXIT),
+                    );
+                } else {
+                    tree.clear_subtree_hover(portal);
+                    if let Some(normal_vec) = tree.get_node_mut(portal) {
+                        let computed_style: &mut Style = normal_vec.get_mut_style();
+                        computed_style.get_mut_layout().set_display(Display::None);
+                        computed_style
+                            .get_mut_paint()
+                            .set_pointer_events(PointerEvents::None);
+                        tree.mark_dirty(portal, dirty_all);
+                    }
                 }
             });
         });
@@ -1603,7 +1677,7 @@ pub(crate) fn mount_topbar_actions(
         let active: bool = matches!(
             snap.get_phase(),
             ReleaseUpdatePhase::Downloading | ReleaseUpdatePhase::Verifying
-        ) || snap.get_full_app_wasm_active();
+        );
         let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let pal: ThemePalette = live_tok.get_palette();
         style! {
@@ -1639,9 +1713,6 @@ pub(crate) fn mount_topbar_actions(
             } else {
                 TOPBAR_UPDATE_DOWNLOADING.to_string()
             }
-        } else if snap.get_full_app_wasm_active() {
-            let eff: &str = snap.effective_version().trim_start_matches('v');
-            format!("v{eff} {TOPBAR_HOT_UPDATE_SUFFIX}")
         } else {
             TOPBAR_UPDATE_DOWNLOADING.to_string()
         }

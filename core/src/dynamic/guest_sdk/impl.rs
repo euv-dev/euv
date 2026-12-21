@@ -338,7 +338,6 @@ impl GuestSdkHarnessState {
             display_list: DisplayList::default(),
             render_buf: Vec::with_capacity(GUEST_SDK_RENDER_BUF_INIT_CAP),
             snapshot_buf: Vec::with_capacity(GUEST_SDK_SNAPSHOT_BUF_INIT_CAP),
-            text_cache: GuestTextMeasureCache::default(),
             #[cfg(not(target_arch = "wasm32"))]
             native_arena: GuestNativeArena::new(),
             #[cfg(target_arch = "wasm32")]
@@ -566,7 +565,9 @@ impl GuestSdkHost {
         GUEST_SDK_HARNESS.with(|cell: &RefCell<GuestSdkHarnessState>| {
             let mut state: RefMut<'_, GuestSdkHarnessState> = cell.borrow_mut();
             state.app = Some(Box::new(app));
-            state.text_cache.clear();
+        });
+        GUEST_TEXT_CACHE.with(|cell: &RefCell<GuestTextMeasureCache>| {
+            cell.borrow_mut().clear();
         });
         GUEST_SDK_STATUS_OK
     }
@@ -596,17 +597,27 @@ impl GuestSdkHost {
         let Ok(event) = GuestHostEventCodec::decode(&raw_bytes) else {
             return GUEST_SDK_STATUS_DECODE_ERROR;
         };
-        GUEST_SDK_HARNESS.with(|cell: &RefCell<GuestSdkHarnessState>| {
-            let mut state: RefMut<'_, GuestSdkHarnessState> = cell.borrow_mut();
-            let Some(app_box) = state.app.as_mut() else {
-                return GUEST_SDK_STATUS_NOT_INITIALIZED;
+        let mut app_box: Box<dyn Any> =
+            match GUEST_SDK_HARNESS.with(|cell: &RefCell<GuestSdkHarnessState>| {
+                let mut state: RefMut<'_, GuestSdkHarnessState> = cell.borrow_mut();
+                state.app.take()
+            }) {
+                Some(boxed) => boxed,
+                None => return GUEST_SDK_STATUS_NOT_INITIALIZED,
             };
-            let Some(app) = app_box.downcast_mut::<A>() else {
-                return GUEST_SDK_STATUS_NOT_INITIALIZED;
-            };
+        let status: i32 = if let Some(app) = app_box.downcast_mut::<A>() {
             app.handle_event(event);
             GUEST_SDK_STATUS_OK
-        })
+        } else {
+            GUEST_SDK_STATUS_NOT_INITIALIZED
+        };
+        GUEST_SDK_HARNESS.with(|cell: &RefCell<GuestSdkHarnessState>| {
+            let mut state: RefMut<'_, GuestSdkHarnessState> = cell.borrow_mut();
+            if state.app.is_none() {
+                state.app = Some(app_box);
+            }
+        });
+        status
     }
 
     /// Advances the active guest app `A` by `(dt, now_ms)` and returns packed `GuestTickOutcome`.
@@ -631,16 +642,26 @@ impl GuestSdkHost {
         } else {
             0.0
         };
+        let mut app_box: Box<dyn Any> =
+            match GUEST_SDK_HARNESS.with(|cell: &RefCell<GuestSdkHarnessState>| {
+                let mut state: RefMut<'_, GuestSdkHarnessState> = cell.borrow_mut();
+                state.app.take()
+            }) {
+                Some(boxed) => boxed,
+                None => return GuestTickOutcome::new(u32::MAX, 0).pack_u64(),
+            };
+        let packed: u64 = if let Some(app) = app_box.downcast_mut::<A>() {
+            app.tick(safe_dt, safe_now).pack_u64()
+        } else {
+            GuestTickOutcome::new(u32::MAX, 0).pack_u64()
+        };
         GUEST_SDK_HARNESS.with(|cell: &RefCell<GuestSdkHarnessState>| {
             let mut state: RefMut<'_, GuestSdkHarnessState> = cell.borrow_mut();
-            let Some(app_box) = state.app.as_mut() else {
-                return GuestTickOutcome::new(u32::MAX, 0).pack_u64();
-            };
-            let Some(app) = app_box.downcast_mut::<A>() else {
-                return GuestTickOutcome::new(u32::MAX, 0).pack_u64();
-            };
-            app.tick(safe_dt, safe_now).pack_u64()
-        })
+            if state.app.is_none() {
+                state.app = Some(app_box);
+            }
+        });
+        packed
     }
 
     /// Convenience adapter matching the raw `euv_app_tick(now_ns: u64, dt_ns: u64) -> u64` export ABI.
@@ -688,25 +709,37 @@ impl GuestSdkHost {
         {
             return GUEST_SDK_STATUS_INVALID_ARGS;
         }
+        let (mut app_box, mut display_list): (Box<dyn Any>, DisplayList) = match GUEST_SDK_HARNESS
+            .with(|cell: &RefCell<GuestSdkHarnessState>| {
+                let mut state: RefMut<'_, GuestSdkHarnessState> = cell.borrow_mut();
+                let taken_app: Box<dyn Any> = state.app.take()?;
+                let taken_dl: DisplayList = take(&mut state.display_list);
+                Some((taken_app, taken_dl))
+            }) {
+            Some(pair) => pair,
+            None => return GUEST_SDK_STATUS_NOT_INITIALIZED,
+        };
+        display_list.reset(Size::new(w, h), scale);
+        let render_outcome: Option<bool> = app_box
+            .downcast_mut::<A>()
+            .map(|guest: &mut A| guest.render(w, h, scale, &mut display_list));
         GUEST_SDK_HARNESS.with(|cell: &RefCell<GuestSdkHarnessState>| {
             let mut state: RefMut<'_, GuestSdkHarnessState> = cell.borrow_mut();
+            if state.app.is_none() {
+                state.app = Some(app_box);
+            }
+            state.display_list = display_list;
+            let Some(produced) = render_outcome else {
+                return GUEST_SDK_STATUS_NOT_INITIALIZED;
+            };
+            if !produced {
+                return GUEST_RENDER_STATUS_UNCHANGED as i32;
+            }
             let GuestSdkHarnessState {
-                app,
                 display_list,
                 render_buf,
                 ..
             } = &mut *state;
-            let Some(app_box) = app.as_mut() else {
-                return GUEST_SDK_STATUS_NOT_INITIALIZED;
-            };
-            let Some(guest) = app_box.downcast_mut::<A>() else {
-                return GUEST_SDK_STATUS_NOT_INITIALIZED;
-            };
-            display_list.reset(Size::new(w, h), scale);
-            let produced: bool = guest.render(w, h, scale, display_list);
-            if !produced {
-                return GUEST_RENDER_STATUS_UNCHANGED as i32;
-            }
             if DisplayListWireCodec::encode(display_list, render_buf).is_err() {
                 return GUEST_SDK_STATUS_ENCODE_ERROR;
             }
@@ -732,16 +765,24 @@ impl GuestSdkHost {
     where
         A: GuestApp + 'static,
     {
+        let app_box: Box<dyn Any> =
+            match GUEST_SDK_HARNESS.with(|cell: &RefCell<GuestSdkHarnessState>| {
+                let mut state: RefMut<'_, GuestSdkHarnessState> = cell.borrow_mut();
+                state.app.take()
+            }) {
+                Some(boxed) => boxed,
+                None => return GUEST_SDK_STATUS_NOT_INITIALIZED,
+            };
+        let envelope_opt: Option<GuestSwapEnvelope> = app_box
+            .downcast_ref::<A>()
+            .map(|guest: &A| guest.snapshot_state());
         GUEST_SDK_HARNESS.with(|cell: &RefCell<GuestSdkHarnessState>| {
             let mut state: RefMut<'_, GuestSdkHarnessState> = cell.borrow_mut();
-            let envelope: GuestSwapEnvelope = {
-                let Some(app_box) = state.app.as_ref() else {
-                    return GUEST_SDK_STATUS_NOT_INITIALIZED;
-                };
-                let Some(guest) = app_box.downcast_ref::<A>() else {
-                    return GUEST_SDK_STATUS_NOT_INITIALIZED;
-                };
-                guest.snapshot_state()
+            if state.app.is_none() {
+                state.app = Some(app_box);
+            }
+            let Some(envelope) = envelope_opt else {
+                return GUEST_SDK_STATUS_NOT_INITIALIZED;
             };
             let Ok(encoded) = envelope.encode_bytes() else {
                 return GUEST_SDK_STATUS_ENCODE_ERROR;
@@ -781,20 +822,30 @@ impl GuestSdkHost {
         let Ok(envelope) = GuestSwapEnvelope::decode_bytes(&raw_bytes) else {
             return GUEST_SDK_STATUS_DECODE_ERROR;
         };
-        GUEST_SDK_HARNESS.with(|cell: &RefCell<GuestSdkHarnessState>| {
-            let mut state: RefMut<'_, GuestSdkHarnessState> = cell.borrow_mut();
-            let Some(app_box) = state.app.as_mut() else {
-                return GUEST_SDK_STATUS_NOT_INITIALIZED;
+        let mut app_box: Box<dyn Any> =
+            match GUEST_SDK_HARNESS.with(|cell: &RefCell<GuestSdkHarnessState>| {
+                let mut state: RefMut<'_, GuestSdkHarnessState> = cell.borrow_mut();
+                state.app.take()
+            }) {
+                Some(boxed) => boxed,
+                None => return GUEST_SDK_STATUS_NOT_INITIALIZED,
             };
-            let Some(guest) = app_box.downcast_mut::<A>() else {
-                return GUEST_SDK_STATUS_NOT_INITIALIZED;
-            };
+        let status: i32 = if let Some(guest) = app_box.downcast_mut::<A>() {
             if guest.restore_state(envelope).is_ok() {
                 GUEST_SDK_STATUS_OK
             } else {
                 GUEST_SDK_STATUS_RESTORE_ERROR
             }
-        })
+        } else {
+            GUEST_SDK_STATUS_NOT_INITIALIZED
+        };
+        GUEST_SDK_HARNESS.with(|cell: &RefCell<GuestSdkHarnessState>| {
+            let mut state: RefMut<'_, GuestSdkHarnessState> = cell.borrow_mut();
+            if state.app.is_none() {
+                state.app = Some(app_box);
+            }
+        });
+        status
     }
 
     /// Drops the active guest app `A` and clears cached harness buffers cleanly.
@@ -802,19 +853,23 @@ impl GuestSdkHost {
     where
         A: GuestApp + 'static,
     {
-        GUEST_SDK_HARNESS.with(|cell: &RefCell<GuestSdkHarnessState>| {
-            let mut state: RefMut<'_, GuestSdkHarnessState> = cell.borrow_mut();
-            let matches_type: bool = state
-                .app
-                .as_ref()
-                .is_some_and(|boxed: &Box<dyn Any>| boxed.is::<A>());
-            if matches_type {
-                let _: Option<Box<dyn Any>> = state.app.take();
-            }
-            state.display_list.reset(Size::default(), 1.0);
-            state.render_buf.clear();
-            state.snapshot_buf.clear();
-            state.text_cache.clear();
+        let taken: Option<Box<dyn Any>> =
+            GUEST_SDK_HARNESS.with(|cell: &RefCell<GuestSdkHarnessState>| {
+                let mut state: RefMut<'_, GuestSdkHarnessState> = cell.borrow_mut();
+                let matches_type: bool = state
+                    .app
+                    .as_ref()
+                    .is_some_and(|boxed: &Box<dyn Any>| boxed.is::<A>());
+                let dropped: Option<Box<dyn Any>> =
+                    if matches_type { state.app.take() } else { None };
+                state.display_list.reset(Size::default(), 1.0);
+                state.render_buf.clear();
+                state.snapshot_buf.clear();
+                dropped
+            });
+        drop(taken);
+        GUEST_TEXT_CACHE.with(|cell: &RefCell<GuestTextMeasureCache>| {
+            cell.borrow_mut().clear();
         });
     }
 
@@ -836,9 +891,9 @@ impl GuestSdkHost {
         let key: GuestTextMeasureKey =
             GuestTextMeasureCache::key_for(text, &style_bytes, max_width);
         let cached: Option<Size> =
-            GUEST_SDK_HARNESS.with(|cell: &RefCell<GuestSdkHarnessState>| {
-                let mut state: RefMut<'_, GuestSdkHarnessState> = cell.borrow_mut();
-                state.text_cache.get(key)
+            GUEST_TEXT_CACHE.with(|cell: &RefCell<GuestTextMeasureCache>| {
+                let mut cache: RefMut<'_, GuestTextMeasureCache> = cell.borrow_mut();
+                cache.get(key)
             });
         if let Some(hit) = cached {
             return hit;
@@ -870,9 +925,9 @@ impl GuestSdkHost {
                 Self::fallback_measure_text(text, style, max_width)
             }
         };
-        GUEST_SDK_HARNESS.with(|cell: &RefCell<GuestSdkHarnessState>| {
-            let mut state: RefMut<'_, GuestSdkHarnessState> = cell.borrow_mut();
-            state.text_cache.insert(key, measured);
+        GUEST_TEXT_CACHE.with(|cell: &RefCell<GuestTextMeasureCache>| {
+            let mut cache: RefMut<'_, GuestTextMeasureCache> = cell.borrow_mut();
+            cache.insert(key, measured);
         });
         measured
     }
@@ -902,9 +957,8 @@ impl GuestSdkHost {
 
     /// Clears the guest-side text measurement cache.
     pub fn clear_text_measure_cache() {
-        GUEST_SDK_HARNESS.with(|cell: &RefCell<GuestSdkHarnessState>| {
-            let mut state: RefMut<'_, GuestSdkHarnessState> = cell.borrow_mut();
-            state.text_cache.clear();
+        GUEST_TEXT_CACHE.with(|cell: &RefCell<GuestTextMeasureCache>| {
+            cell.borrow_mut().clear();
         });
     }
 
@@ -914,10 +968,10 @@ impl GuestSdkHost {
     ///
     /// - `(usize, u64, u64)` - Tuple of `(cached_entries, hits, misses)`.
     pub fn text_measure_cache_stats() -> (usize, u64, u64) {
-        GUEST_SDK_HARNESS.with(|cell: &RefCell<GuestSdkHarnessState>| {
-            let state: Ref<'_, GuestSdkHarnessState> = cell.borrow();
-            let (hits, misses): (u64, u64) = state.text_cache.stats();
-            (state.text_cache.len(), hits, misses)
+        GUEST_TEXT_CACHE.with(|cell: &RefCell<GuestTextMeasureCache>| {
+            let cache: Ref<'_, GuestTextMeasureCache> = cell.borrow();
+            let (hits, misses): (u64, u64) = cache.stats();
+            (cache.len(), hits, misses)
         })
     }
 
@@ -1383,7 +1437,7 @@ impl GuestSdkHost {
         }
     }
 
-    /// Writes `bytes` into an offset allocated by `GuestSdkHost::alloc` on native test targets.
+    /// Writes `bytes` into an offset allocated by `GuestSdkHost::alloc` on native test targets (`false` on WebAssembly).
     ///
     /// # Arguments
     ///
@@ -1393,18 +1447,25 @@ impl GuestSdkHost {
     /// # Returns
     ///
     /// - `bool` - `true` when written cleanly.
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn native_write_bytes(ptr: i32, bytes: &[u8]) -> bool {
-        if ptr <= 0 {
-            return false;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if ptr <= 0 {
+                return false;
+            }
+            GUEST_SDK_HARNESS.with(|cell: &RefCell<GuestSdkHarnessState>| {
+                let mut state: RefMut<'_, GuestSdkHarnessState> = cell.borrow_mut();
+                state.native_arena.write_bytes(ptr as u32, bytes)
+            })
         }
-        GUEST_SDK_HARNESS.with(|cell: &RefCell<GuestSdkHarnessState>| {
-            let mut state: RefMut<'_, GuestSdkHarnessState> = cell.borrow_mut();
-            state.native_arena.write_bytes(ptr as u32, bytes)
-        })
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _: (i32, &[u8]) = (ptr, bytes);
+            false
+        }
     }
 
-    /// Reads `len` bytes from an offset inside the native test arena.
+    /// Reads `len` bytes from an offset inside the native test arena (`None` on WebAssembly).
     ///
     /// # Arguments
     ///
@@ -1414,21 +1475,28 @@ impl GuestSdkHost {
     /// # Returns
     ///
     /// - `Option<Vec<u8>>` - Copied bytes when in bounds.
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn native_read_bytes(ptr: i32, len: usize) -> Option<Vec<u8>> {
-        if ptr <= 0 && len > 0 {
-            return None;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if ptr <= 0 && len > 0 {
+                return None;
+            }
+            GUEST_SDK_HARNESS.with(|cell: &RefCell<GuestSdkHarnessState>| {
+                let state: Ref<'_, GuestSdkHarnessState> = cell.borrow();
+                state
+                    .native_arena
+                    .read_bytes(ptr as u32, len)
+                    .map(|slice: &[u8]| slice.to_vec())
+            })
         }
-        GUEST_SDK_HARNESS.with(|cell: &RefCell<GuestSdkHarnessState>| {
-            let state: Ref<'_, GuestSdkHarnessState> = cell.borrow();
-            state
-                .native_arena
-                .read_bytes(ptr as u32, len)
-                .map(|slice: &[u8]| slice.to_vec())
-        })
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _: (i32, usize) = (ptr, len);
+            None
+        }
     }
 
-    /// Reads a little-endian `u32` from an offset inside the native test arena.
+    /// Reads a little-endian `u32` from an offset inside the native test arena (`None` on WebAssembly).
     ///
     /// # Arguments
     ///
@@ -1437,28 +1505,42 @@ impl GuestSdkHost {
     /// # Returns
     ///
     /// - `Option<u32>` - Decoded `u32` value when in bounds.
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn native_read_u32(ptr: i32) -> Option<u32> {
-        if ptr <= 0 {
-            return None;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if ptr <= 0 {
+                return None;
+            }
+            GUEST_SDK_HARNESS.with(|cell: &RefCell<GuestSdkHarnessState>| {
+                let state: Ref<'_, GuestSdkHarnessState> = cell.borrow();
+                state.native_arena.read_u32(ptr as u32)
+            })
         }
-        GUEST_SDK_HARNESS.with(|cell: &RefCell<GuestSdkHarnessState>| {
-            let state: Ref<'_, GuestSdkHarnessState> = cell.borrow();
-            state.native_arena.read_u32(ptr as u32)
-        })
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _: i32 = ptr;
+            None
+        }
     }
 
-    /// Resets the native test harness arena and cached state cleanly between test cases.
-    #[cfg(not(target_arch = "wasm32"))]
+    /// Resets the harness arena, app slot, and cached buffers cleanly between test cases across all targets.
     pub fn native_reset() {
-        GUEST_SDK_HARNESS.with(|cell: &RefCell<GuestSdkHarnessState>| {
-            let mut state: RefMut<'_, GuestSdkHarnessState> = cell.borrow_mut();
-            let _: Option<Box<dyn Any>> = state.app.take();
-            state.display_list.reset(Size::default(), 1.0);
-            state.render_buf.clear();
-            state.snapshot_buf.clear();
-            state.text_cache.clear();
-            state.native_arena.reset();
+        let dropped: Option<Box<dyn Any>> =
+            GUEST_SDK_HARNESS.with(|cell: &RefCell<GuestSdkHarnessState>| {
+                let mut state: RefMut<'_, GuestSdkHarnessState> = cell.borrow_mut();
+                let taken: Option<Box<dyn Any>> = state.app.take();
+                state.display_list.reset(Size::default(), 1.0);
+                state.render_buf.clear();
+                state.snapshot_buf.clear();
+                #[cfg(not(target_arch = "wasm32"))]
+                state.native_arena.reset();
+                #[cfg(target_arch = "wasm32")]
+                state.wasm_allocs.clear();
+                taken
+            });
+        drop(dropped);
+        GUEST_TEXT_CACHE.with(|cell: &RefCell<GuestTextMeasureCache>| {
+            cell.borrow_mut().clear();
         });
     }
 }

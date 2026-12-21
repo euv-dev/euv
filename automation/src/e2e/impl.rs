@@ -2033,8 +2033,7 @@ impl UiE2eReplayer {
     /// - `UiE2eStepResultV1` - Step pass/fail result with failure taxonomy and same-frame evidence.
     fn execute_step(&self, app: &mut App, flow_id: &str, step: &UiE2eStepV1) -> UiE2eStepResultV1 {
         let vstart_ms: Option<u64> = self.virtual_clock_ref().map(UiE2eVirtualClock::now_ms);
-        #[cfg(not(target_arch = "wasm32"))]
-        let started: Instant = Instant::now();
+        let started: MonotonicInstant = MonotonicInstant::now();
         let timeout_ms: u64 = UiE2eStepV1::clamp_timeout_ms(step.get_timeout_ms());
         let outcome: Result<(), (&'static str, String, String)> = match step.get_operation() {
             UiE2eStepOp::Do { .. } => self.execute_do_step(app, step.get_operation()),
@@ -2051,16 +2050,7 @@ impl UiE2eReplayer {
         };
         let duration_ms: u64 = match (vstart_ms, self.virtual_clock_ref()) {
             (Some(source_val), Some(clk)) => clk.now_ms().saturating_sub(source_val),
-            _ => {
-                #[cfg(not(target_arch = "wasm32"))]
-                {
-                    started.elapsed().as_millis() as u64
-                }
-                #[cfg(target_arch = "wasm32")]
-                {
-                    0
-                }
-            }
+            _ => started.elapsed().as_millis() as u64,
         };
         let failed: bool = outcome.is_err();
         let (frame_id, scene_rev, evidence): (Option<u64>, Option<u64>, Option<UiE2eStepEvidence>) =
@@ -2251,8 +2241,7 @@ impl UiE2eReplayer {
     ) -> Result<(), (&'static str, String, String)> {
         let mut last_actual: String = E2E_MSG_ZERO_MATCHES.to_string();
         let vstart_ms: Option<u64> = self.virtual_clock_ref().map(UiE2eVirtualClock::now_ms);
-        #[cfg(not(target_arch = "wasm32"))]
-        let real_start: Instant = Instant::now();
+        let real_start: MonotonicInstant = MonotonicInstant::now();
         let safety_cap: usize = self.get_max_wait_frames().max(1);
         for frame_idx in 0..=safety_cap {
             match condition {
@@ -2318,16 +2307,7 @@ impl UiE2eReplayer {
             }
             let elapsed_ms: u64 = match (vstart_ms, self.virtual_clock_ref()) {
                 (Some(source_val), Some(clk)) => clk.now_ms().saturating_sub(source_val),
-                _ => {
-                    #[cfg(not(target_arch = "wasm32"))]
-                    {
-                        real_start.elapsed().as_millis() as u64
-                    }
-                    #[cfg(target_arch = "wasm32")]
-                    {
-                        (frame_idx as u64).saturating_mul(self.get_virtual_frame_step_ms())
-                    }
-                }
+                _ => real_start.elapsed().as_millis() as u64,
             };
             if elapsed_ms >= timeout_ms || frame_idx >= safety_cap {
                 return Err((

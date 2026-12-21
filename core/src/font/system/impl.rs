@@ -979,25 +979,37 @@ impl SystemFontInfo {
         rasterize_web_glyph_strip_surface(keys)
     }
 
-    /// Returns cumulative `getImageData` readbacks executed by the Web software fallback glyph rasterizer.
+    /// Returns cumulative `getImageData` readbacks executed by the Web software fallback glyph rasterizer (`0` on non-Web targets).
     ///
     /// # Returns
     ///
     /// - `u64` - Total batched readbacks performed on this thread.
-    #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
     #[must_use]
     pub fn web_font_readback_count() -> u64 {
-        web_font_readback_count()
+        #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+        {
+            web_font_readback_count()
+        }
+        #[cfg(not(all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
+        {
+            0
+        }
     }
 
-    /// Returns cumulative zero-readback GPU glyph strip batches prepared for WebGL2/WebGPU upload.
+    /// Returns cumulative zero-readback GPU glyph strip batches prepared for WebGL2/WebGPU upload (`0` on non-Web targets).
     ///
     /// # Returns
     ///
     /// - `u64` - Total GPU strip batches rendered on this thread.
-    #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
     #[must_use]
     pub fn web_font_gpu_strip_batch_count() -> u64 {
-        web_font_gpu_strip_batch_count()
+        #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+        {
+            web_font_gpu_strip_batch_count()
+        }
+        #[cfg(not(all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
+        {
+            0
+        }
     }
 }

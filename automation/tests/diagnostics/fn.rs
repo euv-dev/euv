@@ -1710,3 +1710,160 @@ fn dev_bridge_serves_compact_and_diff_observation_and_snapshot_routes() {
     let (_, q_body): (&str, &str) = query_resp.split_once("\r\n\r\n").unwrap();
     assert_eq!(from_str::<Value>(q_body).unwrap()["ok"], true);
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn vscode_icon_theme_in_memory_bundle_and_parts_mount_without_disk() {
+    ReactiveRuntime::reset();
+    assert!(VscodeIconTheme::from_memory_bundle(&[]).is_none());
+    assert!(VscodeIconTheme::from_memory_bundle(b"NOPE0000").is_none());
+    let mem_bundle: VscodeIconTheme =
+        VscodeIconTheme::from_memory_bundle(VSCODE_ICONS_BUNDLE_BYTES).unwrap();
+    let rust_path: &PathBuf = mem_bundle
+        .resolve_file_icon_path("lib.rs", ThemeMode::Dark)
+        .unwrap();
+    assert!(mem_bundle.lookup_inline_svg(rust_path).is_some());
+    let rust_icon: VscodeRasterIcon = mem_bundle
+        .rasterize_theme_svg_icon_for_mode(rust_path, 32, false, ThemeMode::Dark)
+        .unwrap();
+    assert_eq!(rust_icon.get_width(), 32);
+    assert_eq!(rust_icon.get_height(), 32);
+    let manifest_json: &str = r#"{"iconDefinitions":{"custom_xyz":{"iconPath":"../../icons/custom_xyz.svg"},"default_f":{"iconPath":"../../icons/default_file.svg"}},"file":"default_f","fileExtensions":{"xyz":"custom_xyz"}}"#;
+    let custom_svg: &[u8] = b"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\"><rect width=\"16\" height=\"16\" fill=\"#38bdf8\"/></svg>";
+    let default_svg: &[u8] = b"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\"><rect width=\"16\" height=\"16\" fill=\"#c5c5c5\"/></svg>";
+    let mut svgs: HashMap<String, Vec<u8>> = HashMap::new();
+    let _: Option<Vec<u8>> = svgs.insert("icons/custom_xyz.svg".to_string(), custom_svg.to_vec());
+    let _: Option<Vec<u8>> = svgs.insert("default_file.svg".to_string(), default_svg.to_vec());
+    let mut custom_theme: VscodeIconTheme =
+        VscodeIconTheme::from_memory_parts("mem-test", manifest_json, Some("{}"), svgs);
+    custom_theme.register_inline_svg("", Vec::new());
+    let xyz_path: &PathBuf = custom_theme
+        .resolve_file_icon_path("demo.xyz", ThemeMode::Dark)
+        .unwrap();
+    assert!(custom_theme.lookup_inline_svg(xyz_path).is_some());
+    let xyz_icon: VscodeRasterIcon = custom_theme
+        .rasterize_theme_svg_icon_for_mode(xyz_path, 32, false, ThemeMode::Dark)
+        .unwrap();
+    assert!(xyz_icon.get_pixels().iter().any(|&px: &u8| px > 0));
+    let def_path: &PathBuf = custom_theme
+        .resolve_file_icon_path("plain.unknown", ThemeMode::Light)
+        .unwrap();
+    let def_icon: VscodeRasterIcon = custom_theme
+        .rasterize_theme_svg_icon_for_mode(def_path, 24, true, ThemeMode::Light)
+        .unwrap();
+    assert_eq!(def_icon.get_width(), 24);
+    assert!(
+        custom_theme
+            .rasterize_theme_svg_icon_for_mode(xyz_path, 0, false, ThemeMode::Dark)
+            .is_none()
+    );
+    let mut app: App = diag_app(360, 240);
+    let theme_for_mount: VscodeIconTheme = custom_theme.clone();
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = Context::current();
+        let rows: Vec<EuvVscodeExplorerRow> = vec![
+            EuvVscodeExplorerRow::new(
+                "src".to_string(),
+                "src".to_string(),
+                String::new(),
+                0,
+                true,
+                true,
+                VscodeGitStatus::Clean,
+            ),
+            EuvVscodeExplorerRow::new(
+                "src/demo.xyz".to_string(),
+                "demo.xyz".to_string(),
+                String::new(),
+                1,
+                false,
+                false,
+                VscodeGitStatus::Modified,
+            ),
+        ];
+        let palette: VscodeExplorerPalette = VscodeExplorerPalette::eva_defaults(ThemeMode::Dark);
+        let mounted_rows: Vec<NodeId> = VscodeIconTheme::mount_explorer_rows(
+            &rows,
+            Some("src/demo.xyz"),
+            ThemeMode::Dark,
+            palette,
+            &theme_for_mount,
+            |_: &str, _: bool| {},
+        );
+        let root: NodeId = ctx.view(
+            Style::default()
+                .column()
+                .width(Length::Number(360.0))
+                .height(Length::Number(240.0)),
+        );
+        ctx.append_many(root, &mounted_rows);
+        root
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let fb: &Framebuffer = app.get_renderer().framebuffer().unwrap();
+    assert!(fb.get_pixels().iter().any(|&px: &u8| px != 255));
+    ReactiveRuntime::reset();
+}
+
+#[test]
+fn form_context_menu_uses_runtime_platform_shortcuts_and_segmented_min_width_zero() {
+    for (platform, expected_cut) in [(PlatformKind::MacOs, "⌘X"), (PlatformKind::Linux, "Ctrl+X")]
+    {
+        ReactiveRuntime::reset();
+        let backend: HeadlessPlatform =
+            HeadlessPlatform::emulating(platform, 1.0, SafeAreaInsets::default());
+        let mut win: WindowConfig = WindowConfig::default();
+        let _: &mut WindowConfig = win.set_size(320, 240).set_render(RenderConfig::software());
+        let mut cfg: AppConfig = AppConfig::default();
+        let _: &mut AppConfig = cfg.set_window(win).set_clear_color(COLOR_WHITE);
+        let mut app: App = App::with_platform(cfg, Box::new(backend)).unwrap();
+        let seg_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+        let seg_mount: Rc<Cell<NodeId>> = Rc::clone(&seg_cell);
+        let input_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+        let input_mount: Rc<Cell<NodeId>> = Rc::clone(&input_cell);
+        let _: NodeId = app.mount(move || {
+            let mut ctx: Context = Context::current();
+            let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+            let input_sig: Signal<String> = Signal::new("hello".to_string());
+            let input_node: NodeId = EuvInput::new(input_sig, "Type".to_string(), tokens).mount();
+            input_mount.set(input_node);
+            let seg_sig: Signal<usize> = Signal::new(0);
+            let seg_node: NodeId =
+                EuvSegmented::new(vec!["One".to_string(), "Two".to_string()], seg_sig, tokens)
+                    .render();
+            seg_mount.set(seg_node);
+            let root: NodeId = ctx.view(
+                Style::default()
+                    .column()
+                    .width(Length::Number(320.0))
+                    .height(Length::Number(240.0)),
+            );
+            ctx.append_many(root, &[input_node, seg_node]);
+            root
+        });
+        let _: FrameStats = app.step_frame().unwrap();
+        let seg_id: NodeId = seg_cell.get();
+        let input_id: NodeId = input_cell.get();
+        let seg_min_w: Option<Length> = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                tree.get_node(seg_id)
+                    .map(|node: &SceneNode| node.style_ref().layout_ref().get_min_width())
+            },
+            None,
+        );
+        assert_eq!(seg_min_w, Some(Length::Number(0.0)));
+        let input_bounds: Rect = app.get_scene().with_read(
+            |tree: &SceneTree| tree.node_screen_bounds(input_id).unwrap_or_default(),
+            Rect::default(),
+        );
+        let click_x: f32 = input_bounds.get_x() + input_bounds.get_width() * 0.5;
+        let click_y: f32 = input_bounds.get_y() + input_bounds.get_height() * 0.5;
+        let mut driver: UiAutomator<'_> = UiAutomator::new(&mut app);
+        let _: FrameStats = driver.right_click_at(click_x, click_y).unwrap();
+        let _: FrameStats = driver.step().unwrap();
+        let snap: AiRuntimeSnapshot = AiSchemaProtocol::snapshot(&app, true);
+        let snap_json: String = to_string(&snap).unwrap();
+        assert!(snap_json.contains(expected_cut));
+    }
+    ReactiveRuntime::reset();
+}

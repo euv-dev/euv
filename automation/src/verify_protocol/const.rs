@@ -96,9 +96,6 @@ pub(crate) const VERIFY_REASON_HEADLESS_NO_GPU: &str =
     "headless_cpu execution mode has no live GPU validation layer";
 pub(crate) const VERIFY_REASON_HEADLESS_NO_CONSOLE: &str =
     "headless_cpu execution mode has no browser or OS console sink";
-#[cfg(target_arch = "wasm32")]
-pub(crate) const VERIFY_REASON_WASM_NO_INSTANT: &str =
-    "std::time::Instant unavailable on wasm32 headless probe";
 pub(crate) const VERIFY_REASON_LIVE_NO_TIMING: &str =
     "frame timing telemetry disabled on live host";
 pub(crate) const VERIFY_REASON_LIVE_NO_GPU_TIMING: &str =
@@ -176,15 +173,35 @@ pub(crate) const VERIFY_RULE_VIS_PSNR: &str = "visual.reference_psnr_db";
 pub(crate) const VERIFY_RULE_VIS_GPU_ERRORS: &str = "visual.gpu_validation_errors";
 pub(crate) const VERIFY_RULE_VIS_CONSOLE_ERRORS: &str = "visual.console_errors";
 pub(crate) const VERIFY_RULE_VIS_GHOST_PIXELS: &str = "visual.stale_ghost_pixel_count";
-#[cfg(all(any(debug_assertions, feature = "devtools"), target_arch = "wasm32"))]
+#[cfg(all(
+    any(debug_assertions, feature = "devtools"),
+    target_arch = "wasm32",
+    not(feature = "guest-wasm")
+))]
 pub(crate) const VERIFY_WASM_REQ_DISPLAY_SNAPSHOT: &str = "{\"op\":\"display_snapshot\"}";
-#[cfg(all(any(debug_assertions, feature = "devtools"), target_arch = "wasm32"))]
+#[cfg(all(
+    any(debug_assertions, feature = "devtools"),
+    target_arch = "wasm32",
+    not(feature = "guest-wasm")
+))]
 pub(crate) const VERIFY_WASM_REQ_EVENT_TRACE: &str = "{\"op\":\"event_trace\"}";
-#[cfg(all(any(debug_assertions, feature = "devtools"), target_arch = "wasm32"))]
+#[cfg(all(
+    any(debug_assertions, feature = "devtools"),
+    target_arch = "wasm32",
+    not(feature = "guest-wasm")
+))]
 pub(crate) const VERIFY_WASM_REQ_RUNTIME_TELEMETRY: &str = "{\"op\":\"runtime_telemetry\"}";
-#[cfg(all(any(debug_assertions, feature = "devtools"), target_arch = "wasm32"))]
+#[cfg(all(
+    any(debug_assertions, feature = "devtools"),
+    target_arch = "wasm32",
+    not(feature = "guest-wasm")
+))]
 pub(crate) const VERIFY_WASM_REQ_PANIC_FORENSICS: &str = "{\"op\":\"panic_forensics\"}";
-#[cfg(all(any(debug_assertions, feature = "devtools"), target_arch = "wasm32"))]
+#[cfg(all(
+    any(debug_assertions, feature = "devtools"),
+    target_arch = "wasm32",
+    not(feature = "guest-wasm")
+))]
 pub(crate) const VERIFY_WASM_REQ_DIAGNOSTICS: &str = "{\"op\":\"diagnostics\"}";
 pub(crate) const VERIFY_ERR_GHOST_UNOBS: &str =
     "stale_ghost_pixel_count cannot be unobservable on pass verdict in headless_cpu mode";
@@ -211,60 +228,138 @@ pub(crate) const VERIFY_METRIC_LABEL_TTFF: &str = "cold_ttff_ms";
 pub(crate) const VERIFY_DIAG_FAIL_PNG_PREFIX: &str = "euv-verify-failure";
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const VERIFY_PNG_EXT: &str = "ppm";
-#[cfg(any(test, debug_assertions, feature = "devtools"))]
+#[cfg(all(
+    any(test, debug_assertions, feature = "devtools"),
+    not(all(target_arch = "wasm32", feature = "guest-wasm"))
+))]
 pub(crate) const VERIFY_OP_KEY: &str = "op";
-#[cfg(any(test, debug_assertions, feature = "devtools"))]
+#[cfg(all(
+    any(test, debug_assertions, feature = "devtools"),
+    not(all(target_arch = "wasm32", feature = "guest-wasm"))
+))]
 pub(crate) const VERIFY_SUITE_ARG_KEY: &str = "suite";
-#[cfg(any(test, debug_assertions, feature = "devtools"))]
+#[cfg(all(
+    any(test, debug_assertions, feature = "devtools"),
+    not(all(target_arch = "wasm32", feature = "guest-wasm"))
+))]
 pub(crate) const VERIFY_COMMIT_ARG_KEY: &str = "commit_sha";
-#[cfg(any(test, debug_assertions, feature = "devtools"))]
+#[cfg(all(
+    any(test, debug_assertions, feature = "devtools"),
+    not(all(target_arch = "wasm32", feature = "guest-wasm"))
+))]
 pub(crate) const VERIFY_FAIL_FAST_KEY: &str = "fail_fast";
-#[cfg(any(test, debug_assertions, feature = "devtools"))]
+#[cfg(all(
+    any(test, debug_assertions, feature = "devtools"),
+    not(all(target_arch = "wasm32", feature = "guest-wasm"))
+))]
 pub(crate) const VERIFY_ACTION_ARG_KEY: &str = "action";
-#[cfg(any(test, debug_assertions, feature = "devtools"))]
+#[cfg(all(
+    any(test, debug_assertions, feature = "devtools"),
+    not(all(target_arch = "wasm32", feature = "guest-wasm"))
+))]
 pub(crate) const VERIFY_OP_VERIFY_PROTOCOL: &str = "verify_protocol";
-#[cfg(any(test, debug_assertions, feature = "devtools"))]
+#[cfg(all(
+    any(test, debug_assertions, feature = "devtools"),
+    not(all(target_arch = "wasm32", feature = "guest-wasm"))
+))]
 pub(crate) const VERIFY_OP_DISPLAY_SNAPSHOT: &str = "display_snapshot";
-#[cfg(any(test, debug_assertions, feature = "devtools"))]
+#[cfg(all(
+    any(test, debug_assertions, feature = "devtools"),
+    not(all(target_arch = "wasm32", feature = "guest-wasm"))
+))]
 pub(crate) const VERIFY_OP_EVENT_TRACE: &str = "event_trace";
-#[cfg(any(test, debug_assertions, feature = "devtools"))]
+#[cfg(all(
+    any(test, debug_assertions, feature = "devtools"),
+    not(all(target_arch = "wasm32", feature = "guest-wasm"))
+))]
 pub(crate) const VERIFY_OP_RUNTIME_TELEMETRY: &str = "runtime_telemetry";
-#[cfg(any(test, debug_assertions, feature = "devtools"))]
+#[cfg(all(
+    any(test, debug_assertions, feature = "devtools"),
+    not(all(target_arch = "wasm32", feature = "guest-wasm"))
+))]
 pub(crate) const VERIFY_OP_PANIC_FORENSICS: &str = "panic_forensics";
-#[cfg(any(test, debug_assertions, feature = "devtools"))]
+#[cfg(all(
+    any(test, debug_assertions, feature = "devtools"),
+    not(all(target_arch = "wasm32", feature = "guest-wasm"))
+))]
 pub(crate) const VERIFY_OP_DISPATCH_ACTION: &str = "dispatch_action";
-#[cfg(any(test, debug_assertions, feature = "devtools"))]
+#[cfg(all(
+    any(test, debug_assertions, feature = "devtools"),
+    not(all(target_arch = "wasm32", feature = "guest-wasm"))
+))]
 pub(crate) const VERIFY_OP_DIAGNOSTICS: &str = "diagnostics";
-#[cfg(any(test, debug_assertions, feature = "devtools"))]
+#[cfg(all(
+    any(test, debug_assertions, feature = "devtools"),
+    not(all(target_arch = "wasm32", feature = "guest-wasm"))
+))]
 pub(crate) const VERIFY_OP_EXPLAIN_HIT_TEST: &str = "explain_hit_test";
-#[cfg(any(test, debug_assertions, feature = "devtools"))]
+#[cfg(all(
+    any(test, debug_assertions, feature = "devtools"),
+    not(all(target_arch = "wasm32", feature = "guest-wasm"))
+))]
 pub(crate) const VERIFY_OP_AUDIT_ANOMALIES: &str = "audit_anomalies";
-#[cfg(any(test, debug_assertions, feature = "devtools"))]
+#[cfg(all(
+    any(test, debug_assertions, feature = "devtools"),
+    not(all(target_arch = "wasm32", feature = "guest-wasm"))
+))]
 pub(crate) const VERIFY_OP_CAPTURE_SCREENSHOT: &str = "capture_screenshot";
-#[cfg(any(test, debug_assertions, feature = "devtools"))]
+#[cfg(all(
+    any(test, debug_assertions, feature = "devtools"),
+    not(all(target_arch = "wasm32", feature = "guest-wasm"))
+))]
 pub(crate) const VERIFY_OP_COMPACT_SNAPSHOT: &str = "compact_snapshot";
-#[cfg(any(test, debug_assertions, feature = "devtools"))]
+#[cfg(all(
+    any(test, debug_assertions, feature = "devtools"),
+    not(all(target_arch = "wasm32", feature = "guest-wasm"))
+))]
 pub(crate) const VERIFY_OP_SCHEMA_REQUEST: &str = "schema_request";
-#[cfg(any(test, debug_assertions, feature = "devtools"))]
+#[cfg(all(
+    any(test, debug_assertions, feature = "devtools"),
+    not(all(target_arch = "wasm32", feature = "guest-wasm"))
+))]
 pub(crate) const VERIFY_REQUEST_ARG_KEY: &str = "request";
-#[cfg(any(test, debug_assertions, feature = "devtools"))]
+#[cfg(all(
+    any(test, debug_assertions, feature = "devtools"),
+    not(all(target_arch = "wasm32", feature = "guest-wasm"))
+))]
 pub(crate) const VERIFY_ERR_INVALID_PROTOCOL_REQ: &str = "INVALID_PROTOCOL_REQUEST";
-#[cfg(any(test, debug_assertions, feature = "devtools"))]
+#[cfg(all(
+    any(test, debug_assertions, feature = "devtools"),
+    not(all(target_arch = "wasm32", feature = "guest-wasm"))
+))]
 pub(crate) const VERIFY_ERR_UNSUPPORTED_OP: &str = "UNSUPPORTED_PROTOCOL_OP";
-#[cfg(any(test, debug_assertions, feature = "devtools"))]
+#[cfg(all(
+    any(test, debug_assertions, feature = "devtools"),
+    not(all(target_arch = "wasm32", feature = "guest-wasm"))
+))]
 pub(crate) const VERIFY_ERR_NO_LIVE_APP: &str = "NO_LIVE_APP_ATTACHED";
-#[cfg(any(test, debug_assertions, feature = "devtools"))]
+#[cfg(all(
+    any(test, debug_assertions, feature = "devtools"),
+    not(all(target_arch = "wasm32", feature = "guest-wasm"))
+))]
 pub(crate) const VERIFY_ERR_MSG_NO_LIVE_APP: &str =
     "live App handle is required for this protocol operation";
-#[cfg(any(test, debug_assertions, feature = "devtools"))]
+#[cfg(all(
+    any(test, debug_assertions, feature = "devtools"),
+    not(all(target_arch = "wasm32", feature = "guest-wasm"))
+))]
 pub(crate) const VERIFY_ERR_MSG_INVALID_JSON: &str = "invalid AI protocol JSON request";
-#[cfg(any(test, debug_assertions, feature = "devtools"))]
+#[cfg(all(
+    any(test, debug_assertions, feature = "devtools"),
+    not(all(target_arch = "wasm32", feature = "guest-wasm"))
+))]
 pub(crate) const VERIFY_ERR_MSG_MISSING_ACTION: &str =
     "dispatch_action requires a valid AiAction in the 'action' field";
-#[cfg(any(test, debug_assertions, feature = "devtools"))]
+#[cfg(all(
+    any(test, debug_assertions, feature = "devtools"),
+    not(all(target_arch = "wasm32", feature = "guest-wasm"))
+))]
 pub(crate) const VERIFY_ERR_MSG_MISSING_REQUEST: &str =
     "schema_request requires a valid AiSchemaRequest in the 'request' field";
-#[cfg(any(test, debug_assertions, feature = "devtools"))]
+#[cfg(all(
+    any(test, debug_assertions, feature = "devtools"),
+    not(all(target_arch = "wasm32", feature = "guest-wasm"))
+))]
 pub(crate) const VERIFY_ERR_MSG_UNKNOWN_OP: &str = "unsupported AI protocol operation";
 pub(crate) const VERIFY_ROLE_TEXT: &str = "text";
 pub(crate) const VERIFY_ROLE_BUTTON: &str = "button";
@@ -306,23 +401,62 @@ pub(crate) const VERIFY_VISUAL_PROBE_RECTS: [(f32, f32, f32, f32, [u8; 4]); 6] =
 pub(crate) const VERIFY_PROBE_BTN_LABEL: &str = "Fullscreen";
 pub(crate) const VERIFY_PROBE_ITEM_PREFIX: &str = "Verify Row";
 pub(crate) const VERIFY_PROBE_CARD_PREFIX: &str = "Metric Card";
-#[cfg(any(test, debug_assertions, feature = "devtools"))]
+#[cfg(all(
+    any(test, debug_assertions, feature = "devtools"),
+    not(all(target_arch = "wasm32", feature = "guest-wasm"))
+))]
 pub(crate) const VERIFY_VIEWPORTS_ARG_KEY: &str = "viewports";
-#[cfg(all(target_arch = "wasm32", any(debug_assertions, feature = "devtools")))]
+#[cfg(all(
+    target_arch = "wasm32",
+    not(feature = "guest-wasm"),
+    any(debug_assertions, feature = "devtools")
+))]
 pub(crate) const VERIFY_WASM_GLOBAL_BRIDGE: &str = "__euvAiProtocol";
-#[cfg(all(target_arch = "wasm32", any(debug_assertions, feature = "devtools")))]
+#[cfg(all(
+    target_arch = "wasm32",
+    not(feature = "guest-wasm"),
+    any(debug_assertions, feature = "devtools")
+))]
 pub(crate) const VERIFY_WASM_FN_INVOKE: &str = "invoke";
-#[cfg(all(target_arch = "wasm32", any(debug_assertions, feature = "devtools")))]
+#[cfg(all(
+    target_arch = "wasm32",
+    not(feature = "guest-wasm"),
+    any(debug_assertions, feature = "devtools")
+))]
 pub(crate) const VERIFY_WASM_FN_VERIFY: &str = "verifyProtocol";
-#[cfg(all(target_arch = "wasm32", any(debug_assertions, feature = "devtools")))]
+#[cfg(all(
+    target_arch = "wasm32",
+    not(feature = "guest-wasm"),
+    any(debug_assertions, feature = "devtools")
+))]
 pub(crate) const VERIFY_WASM_FN_DISPLAY: &str = "displaySnapshot";
-#[cfg(all(target_arch = "wasm32", any(debug_assertions, feature = "devtools")))]
+#[cfg(all(
+    target_arch = "wasm32",
+    not(feature = "guest-wasm"),
+    any(debug_assertions, feature = "devtools")
+))]
 pub(crate) const VERIFY_WASM_FN_EVENTS: &str = "eventTrace";
-#[cfg(all(target_arch = "wasm32", any(debug_assertions, feature = "devtools")))]
+#[cfg(all(
+    target_arch = "wasm32",
+    not(feature = "guest-wasm"),
+    any(debug_assertions, feature = "devtools")
+))]
 pub(crate) const VERIFY_WASM_FN_TELEMETRY: &str = "runtimeTelemetry";
-#[cfg(all(target_arch = "wasm32", any(debug_assertions, feature = "devtools")))]
+#[cfg(all(
+    target_arch = "wasm32",
+    not(feature = "guest-wasm"),
+    any(debug_assertions, feature = "devtools")
+))]
 pub(crate) const VERIFY_WASM_FN_PANICS: &str = "panicForensics";
-#[cfg(all(target_arch = "wasm32", any(debug_assertions, feature = "devtools")))]
+#[cfg(all(
+    target_arch = "wasm32",
+    not(feature = "guest-wasm"),
+    any(debug_assertions, feature = "devtools")
+))]
 pub(crate) const VERIFY_WASM_FN_ACTION: &str = "dispatchAction";
-#[cfg(all(target_arch = "wasm32", any(debug_assertions, feature = "devtools")))]
+#[cfg(all(
+    target_arch = "wasm32",
+    not(feature = "guest-wasm"),
+    any(debug_assertions, feature = "devtools")
+))]
 pub(crate) const VERIFY_WASM_FN_DIAGNOSTICS: &str = "diagnostics";

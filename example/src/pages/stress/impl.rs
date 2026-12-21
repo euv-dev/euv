@@ -49,14 +49,9 @@ impl StressSerialQueueState {
 
     /// Returns a reference to the active background worker task without panicking when idle.
     ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Serial queue state reference.
-    ///
     /// # Returns
     ///
     /// - `Option<&BackgroundTask<StressWorkerOutput>>` - Active background task handle, if any.
-    #[cfg(not(target_arch = "wasm32"))]
     #[must_use]
     pub(crate) fn active_worker_ref(&self) -> Option<&BackgroundTask<StressWorkerOutput>> {
         let Self { active_worker, .. } = self;
@@ -65,20 +60,14 @@ impl StressSerialQueueState {
 
     /// Returns `true` when either a benchmark is actively executing or additional scenarios are queued.
     ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Serial queue state reference.
-    ///
     /// # Returns
     ///
     /// - `bool` - `true` when serial benchmark work is active or pending.
     #[must_use]
     pub(crate) fn is_busy(&self) -> bool {
-        #[cfg(not(target_arch = "wasm32"))]
-        let has_worker: bool = self.active_worker_ref().is_some();
-        #[cfg(target_arch = "wasm32")]
-        let has_worker: bool = false;
-        self.active_id_ref().is_some() || !self.get_pending().is_empty() || has_worker
+        self.active_id_ref().is_some()
+            || !self.get_pending().is_empty()
+            || self.active_worker_ref().is_some()
     }
 
     /// Captures a cloneable [`StressQueueSnapshot`] for UI diagnostics and unit tests.
@@ -164,7 +153,6 @@ impl StressSerialQueueState {
         let next_running: usize = self.get_current_running().saturating_sub(1);
         let next_done: usize = self.get_batch_completed().saturating_add(1);
         let next_elapsed: f64 = self.get_batch_elapsed_ms() + elapsed_ms.max(0.0);
-        #[cfg(not(target_arch = "wasm32"))]
         let _: &mut Self = self.set_active_worker(None);
         let _: &mut Self = self
             .set_active_id(None)
@@ -174,14 +162,9 @@ impl StressSerialQueueState {
     }
 
     /// Cancels all queued work and advances the queue generation so any stale in-flight worker output is ignored.
-    ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Mutable serial queue state.
     pub(crate) fn reset(&mut self) {
         let next_gen: u64 = self.get_generation().wrapping_add(1);
         self.get_mut_pending().clear();
-        #[cfg(not(target_arch = "wasm32"))]
         let _: &mut Self = self.set_active_worker(None);
         let _: &mut Self = self
             .set_generation(next_gen)

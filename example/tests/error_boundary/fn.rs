@@ -1253,7 +1253,7 @@ fn showcase_settings_full_app_hot_update_ui_and_app_wiring() {
     let _: FrameStats = app.step_frame().unwrap();
     let texts: Vec<String> = app.get_scene().with_read(example_collect_texts, Vec::new());
     assert!(texts.iter().any(|t: &String| t == "v0.75.0"));
-    assert!(texts.iter().any(|t: &String| t == "v0.75.0 Hot"));
+    assert!(!texts.iter().any(|t: &String| t == "v0.75.0 Hot"));
     assert!(
         texts
             .iter()
@@ -1912,6 +1912,7 @@ fn showcase_reactive_version_badge_device_vsync_and_scroll_auto_hide_bottom_rele
                             .node_screen_bounds(nid)
                             .unwrap_or_else(|| node.get_layout_box().get_bounds());
                         bounds.get_height() > 1.0
+                            && node.style_ref().get_paint().get_opacity() > 0.05
                     })
             },
             false,
@@ -1925,8 +1926,9 @@ fn showcase_reactive_version_badge_device_vsync_and_scroll_auto_hide_bottom_rele
     ));
     for _ in 0..6_usize {
         app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 160.0)));
-        let _: FrameStats = app.step_frame().unwrap();
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
     }
+    let _: FrameStats = settle_showcase_e2e_frames(&mut app);
     assert!(!pill_visible(&app));
 }
 
@@ -2091,7 +2093,8 @@ fn headless_e2e_mobile_scroll_auto_hide_inertia_and_full_bottom_release() {
                         let b: Rect = tree
                             .node_screen_bounds(nid)
                             .unwrap_or_else(|| node.get_layout_box().get_bounds());
-                        if b.get_height() > 1.0 {
+                        if b.get_height() > 1.0 && node.style_ref().get_paint().get_opacity() > 0.05
+                        {
                             if lay.get_z_index() == Z_INDEX_CHROME {
                                 nav_vis = true;
                             } else if b.get_width() >= 388.0 && b.bottom() >= 843.0 {
@@ -2133,15 +2136,13 @@ fn headless_e2e_mobile_scroll_auto_hide_inertia_and_full_bottom_release() {
         wid,
         PointerEvent::touch(1, 195.0, 316.0),
     ));
-    for _ in 0..10_usize {
-        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
-    }
+    let _: FrameStats = settle_showcase_e2e_frames(&mut app);
     let (hidden_wrapper, hidden_nav, hidden_pad_b): (bool, bool, f32) = inspect_dock(&app);
     assert!(!hidden_wrapper);
     assert!(!hidden_nav);
     assert!(
-        hidden_pad_b < init_pad_b - 40.0,
-        "scroll auto-hide must release full bottom nav height (init={init_pad_b}, hidden={hidden_pad_b})"
+        (hidden_pad_b - init_pad_b).abs() <= 0.5,
+        "scroll auto-hide must keep bottom scroll padding invariant without relayout jump (init={init_pad_b}, hidden={hidden_pad_b})"
     );
     app.dispatch_window_event(WindowEvent::PointerMove(
         wid,
@@ -2246,4 +2247,968 @@ fn headless_e2e_real_full_app_guest_hotswap_routes_theme_and_version_upgrade() {
     click_guest_label(&mut guest_v2, &dl, NAV_LABEL_THEMES);
     assert_eq!(guest_v2.get_state().get_route(), ROUTE_THEMES);
     ReactiveRuntime::reset();
+}
+
+#[test]
+fn game_hud_pills_match_rounded_border_radius_and_contain_wrapped_text() {
+    let mut dl: DisplayList = DisplayList::default();
+    let bounds: Rect = Rect::new(0.0, 0.0, 320.0, 480.0);
+    let mut ctx: GameRenderContext<'_> = GameRenderContext::new(bounds, &mut dl);
+    let pill: Rect = Rect::new(10.0, 420.0, 300.0, 46.0);
+    ctx.fill_rounded_rect(pill, Color::rgba(9, 13, 24, 212), 8.0);
+    ctx.stroke_rounded_rect(pill, 1.0, Color::rgba(148, 163, 184, 72), 8.0);
+    let inner_text: Rect = Rect::new(18.0, 425.5, 284.0, 37.0);
+    ctx.draw_text_in_rect(
+        inner_text,
+        "120 km/h · AUTO · Chase · Day · Clear · 60 FPS · GPU PBR High · 1280x720 · 4.20ms · 48.2k tris · Exp 1.00".to_string(),
+        10.5,
+        Color::hex(0xE2E8F0),
+        TextOverflow::Wrap,
+    );
+    let cmds: &[DrawCommand] = dl.get_commands();
+    let fill_radii: Vec<(Rect, f32)> = cmds
+        .iter()
+        .filter_map(|cmd: &DrawCommand| match cmd {
+            DrawCommand::FillRoundedRect {
+                rect,
+                color,
+                radius,
+                border,
+            } if color.get_alpha() > 0 && border.get_width() <= 0.01 => {
+                Some((*rect, radius.get_top_left()))
+            }
+            _ => None,
+        })
+        .collect();
+    let border_radii: Vec<(Rect, f32)> = cmds
+        .iter()
+        .filter_map(|cmd: &DrawCommand| match cmd {
+            DrawCommand::FillRoundedRect {
+                rect,
+                color,
+                radius,
+                border,
+            } if color.get_alpha() == 0 && border.get_width() > 0.0 => {
+                Some((*rect, radius.get_top_left()))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(fill_radii.len(), 1);
+    assert_eq!(border_radii.len(), 1);
+    assert_eq!(fill_radii[0].0, border_radii[0].0);
+    assert!((fill_radii[0].1 - 8.0).abs() <= 0.01);
+    assert!((border_radii[0].1 - 8.0).abs() <= 0.01);
+    let mut saw_clip: bool = false;
+    let mut saw_pop: bool = false;
+    let mut saw_text: bool = false;
+    for cmd in cmds.iter() {
+        match cmd {
+            DrawCommand::PushClip(clip_rect) => {
+                saw_clip = true;
+                assert!(clip_rect.get_x() >= pill.get_x());
+                assert!(clip_rect.get_y() >= pill.get_y());
+                assert!(clip_rect.right() <= pill.right());
+                assert!(clip_rect.bottom() <= pill.bottom());
+            }
+            DrawCommand::TextRun { rect, style, .. } => {
+                saw_text = true;
+                assert_eq!(style.get_overflow(), TextOverflow::Wrap);
+                assert!(rect.get_x() >= pill.get_x());
+                assert!(rect.get_y() >= pill.get_y());
+                assert!(rect.right() <= pill.right());
+                assert!(rect.bottom() <= pill.bottom());
+            }
+            DrawCommand::PopClip => {
+                saw_pop = true;
+            }
+            _ => {}
+        }
+    }
+    assert!(saw_clip && saw_text && saw_pop);
+}
+
+#[test]
+fn showcase_racing_and_game_pages_upward_scroll_converges_without_layout_loop() {
+    let postures: [(&str, PlatformKind, u32, u32, SafeAreaInsets); 3] = [
+        (
+            "ios-phone-390x844",
+            PlatformKind::Ios,
+            390,
+            844,
+            SafeAreaInsets::new(59.0, 0.0, 34.0, 0.0),
+        ),
+        (
+            "ios-compact-375x667",
+            PlatformKind::Ios,
+            375,
+            667,
+            SafeAreaInsets::new(20.0, 0.0, 0.0, 0.0),
+        ),
+        (
+            "macos-desktop-1280x800",
+            PlatformKind::MacOs,
+            1280,
+            800,
+            SafeAreaInsets::default(),
+        ),
+    ];
+    let routes: [&str; 5] = [
+        ROUTE_GAME_3D,
+        ROUTE_GAME,
+        ROUTE_WATER,
+        ROUTE_BLENDER,
+        ROUTE_OVERVIEW,
+    ];
+    for (posture, platform, width, height, safe_area) in postures {
+        ReactiveRuntime::reset();
+        ThemeTokens::set_reduced_motion(false);
+        let (mut app, state): (App, ShowcaseState) =
+            ShowcaseState::create_app_for_platform_with_viewport(
+                platform,
+                RenderMode::Software,
+                width,
+                height,
+                1.0,
+                safe_area,
+            )
+            .unwrap();
+        let wid: WindowId = app.get_window_state().get_id();
+        let _: FrameStats = settle_showcase_e2e_frames(&mut app);
+
+        for route in routes {
+            let _: bool = state.get_route().set_if_changed(route.to_string());
+            let _: FrameStats = settle_showcase_e2e_frames(&mut app);
+
+            let scroll_id_opt: Option<NodeId> = app.get_scene().with_read(
+                |tree: &SceneTree| {
+                    tree.scroll_nodes()
+                        .iter()
+                        .copied()
+                        .filter(|nid: &NodeId| tree.is_node_visible(*nid))
+                        .max_by(|a: &NodeId, b: &NodeId| {
+                            let ha: f32 = tree
+                                .get_node(*a)
+                                .map(|n: &SceneNode| n.layout_box_ref().get_bounds().get_height())
+                                .unwrap_or(0.0);
+                            let hb: f32 = tree
+                                .get_node(*b)
+                                .map(|n: &SceneNode| n.layout_box_ref().get_bounds().get_height())
+                                .unwrap_or(0.0);
+                            ha.total_cmp(&hb)
+                        })
+                },
+                None,
+            );
+            let scroll_id: NodeId =
+                scroll_id_opt.expect("active showcase route must expose a visible ScrollView");
+            let (init_view_h, init_content_h): (f32, f32) = app.get_scene().with_read(
+                |tree: &SceneTree| {
+                    tree.get_node(scroll_id)
+                        .map(|n: &SceneNode| {
+                            (
+                                n.layout_box_ref().get_content_bounds().get_height(),
+                                n.layout_box_ref().get_content_size().get_height(),
+                            )
+                        })
+                        .unwrap_or((0.0, 0.0))
+                },
+                (0.0, 0.0),
+            );
+
+            let drag_x: f32 = (width as f32) * 0.5;
+            let drag_start_y: f32 = ((height as f32) - safe_area.get_bottom() - 96.0).max(200.0);
+            let mut pointer_id: u64 = 100;
+            let mut max_seen_y: f32 = 0.0;
+            let mut reversals: u32 = 0;
+            let mut prev_y: f32 = 0.0;
+            for swipe_idx in 0..3u32 {
+                pointer_id = pointer_id.saturating_add(1);
+                let mut cur_touch_y: f32 = drag_start_y;
+                app.dispatch_window_event(WindowEvent::PointerDown(
+                    wid,
+                    PointerEvent::new(
+                        pointer_id,
+                        PointerDevice::Touch,
+                        Point::new(drag_x, cur_touch_y),
+                        PointerButton::Primary,
+                        1.0,
+                        Modifiers::default(),
+                    ),
+                ));
+                for _ in 0..8u32 {
+                    cur_touch_y = (cur_touch_y - 22.0).max(120.0);
+                    app.dispatch_window_event(WindowEvent::PointerMove(
+                        wid,
+                        PointerEvent::new(
+                            pointer_id,
+                            PointerDevice::Touch,
+                            Point::new(drag_x, cur_touch_y),
+                            PointerButton::Primary,
+                            1.0,
+                            Modifiers::default(),
+                        ),
+                    ));
+                    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+                    let (cur_y, cur_view_h, cur_content_h): (f32, f32, f32) =
+                        app.get_scene().with_read(
+                            |tree: &SceneTree| {
+                                tree.get_node(scroll_id)
+                                    .map(|n: &SceneNode| {
+                                        (
+                                            n.layout_box_ref().get_scroll_offset().get_y(),
+                                            n.layout_box_ref().get_content_bounds().get_height(),
+                                            n.layout_box_ref().get_content_size().get_height(),
+                                        )
+                                    })
+                                    .unwrap_or((0.0, 0.0, 0.0))
+                            },
+                            (0.0, 0.0, 0.0),
+                        );
+                    if cur_y + 1.5 < prev_y {
+                        reversals = reversals.saturating_add(1);
+                    }
+                    prev_y = cur_y;
+                    if cur_y > max_seen_y {
+                        max_seen_y = cur_y;
+                    }
+                    assert!(
+                        (cur_view_h - init_view_h).abs() <= 1.0,
+                        "{posture} {route} swipe {swipe_idx}: ScrollView height oscillated (init={init_view_h}, cur={cur_view_h})"
+                    );
+                    assert!(
+                        (cur_content_h - init_content_h).abs() <= 24.0,
+                        "{posture} {route} swipe {swipe_idx}: ScrollView content height collapsed/looped (init={init_content_h}, cur={cur_content_h})"
+                    );
+                }
+                app.dispatch_window_event(WindowEvent::PointerUp(
+                    wid,
+                    PointerEvent::new(
+                        pointer_id,
+                        PointerDevice::Touch,
+                        Point::new(drag_x, cur_touch_y),
+                        PointerButton::Primary,
+                        0.0,
+                        Modifiers::default(),
+                    ),
+                ));
+                for _ in 0..16u32 {
+                    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+                }
+            }
+            assert_eq!(
+                reversals, 0,
+                "{posture} {route}: upward touch drag triggered scroll/layout snap-back oscillation (reversals={reversals}, max_seen_y={max_seen_y})"
+            );
+
+            let settled_up_y: f32 = app.get_scene().with_read(
+                |tree: &SceneTree| {
+                    tree.get_node(scroll_id)
+                        .map(|n: &SceneNode| n.layout_box_ref().get_scroll_offset().get_y())
+                        .unwrap_or(0.0)
+                },
+                0.0,
+            );
+            for _ in 0..12u32 {
+                let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+                let stable_y: f32 = app.get_scene().with_read(
+                    |tree: &SceneTree| {
+                        tree.get_node(scroll_id)
+                            .map(|n: &SceneNode| n.layout_box_ref().get_scroll_offset().get_y())
+                            .unwrap_or(0.0)
+                    },
+                    0.0,
+                );
+                assert!(
+                    (stable_y - settled_up_y).abs() <= 0.5,
+                    "{posture} {route}: scroll_y oscillated after settling (settled={settled_up_y}, cur={stable_y})"
+                );
+            }
+
+            app.dispatch_window_event(WindowEvent::PointerMove(
+                wid,
+                PointerEvent::mouse(drag_x, drag_start_y),
+            ));
+            for _ in 0..10u32 {
+                app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, -48.0)));
+                let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+            }
+            for _ in 0..12u32 {
+                let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+            }
+            let back_top_y: f32 = app.get_scene().with_read(
+                |tree: &SceneTree| {
+                    tree.get_node(scroll_id)
+                        .map(|n: &SceneNode| n.layout_box_ref().get_scroll_offset().get_y())
+                        .unwrap_or(0.0)
+                },
+                0.0,
+            );
+            assert!(
+                back_top_y <= 1.0,
+                "{posture} {route}: downward scroll failed to return cleanly to top (y={back_top_y})"
+            );
+        }
+        ReactiveRuntime::reset();
+        EuvOverlayStack::clear();
+    }
+}
+
+#[test]
+fn showcase_all_27_routes_narrow_mobile_duo_and_desktop_ui_anomaly_and_flat_elevation_sweep() {
+    let audit_cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default();
+    let postures: [(&str, PlatformKind, u32, u32, SafeAreaInsets, ThemeMode); 4] = [
+        (
+            "narrow-320x640-light",
+            PlatformKind::Ios,
+            320,
+            640,
+            SafeAreaInsets::new(20.0, 0.0, 0.0, 0.0),
+            ThemeMode::Light,
+        ),
+        (
+            "iphone-390x844-dark",
+            PlatformKind::Ios,
+            390,
+            844,
+            SafeAreaInsets::new(59.0, 0.0, 34.0, 0.0),
+            ThemeMode::Dark,
+        ),
+        (
+            "iphone-duo-466x678-light",
+            PlatformKind::Ios,
+            466,
+            678,
+            SafeAreaInsets::new(0.0, 84.0, 34.0, 0.0),
+            ThemeMode::Light,
+        ),
+        (
+            "desktop-1280x800-dark",
+            PlatformKind::MacOs,
+            1280,
+            800,
+            SafeAreaInsets::default(),
+            ThemeMode::Dark,
+        ),
+    ];
+    for (posture, platform, width, height, safe_area, theme_mode) in postures {
+        ReactiveRuntime::reset();
+        EuvOverlayStack::clear();
+        ThemeTokens::set_reduced_motion(true);
+        let (mut app, state): (App, ShowcaseState) =
+            ShowcaseState::create_app_for_platform_with_viewport(
+                platform,
+                RenderMode::Software,
+                width,
+                height,
+                1.0,
+                safe_area,
+            )
+            .unwrap();
+        let pref: ThemeModePreference = if theme_mode == ThemeMode::Dark {
+            ThemeModePreference::Dark
+        } else {
+            ThemeModePreference::Light
+        };
+        state
+            .get_theme()
+            .set_mode_preference(pref, theme_mode == ThemeMode::Dark);
+        let _: FrameStats = settle_showcase_e2e_frames(&mut app);
+
+        if posture == "iphone-390x844-dark" {
+            let has_outer_skirt: bool = app.get_scene().with_read(
+                |tree: &SceneTree| -> bool {
+                    tree.get_nodes()
+                        .iter()
+                        .enumerate()
+                        .any(|(idx, node): (usize, &SceneNode)| {
+                            if !node.get_alive() {
+                                return false;
+                            }
+                            let lay: LayoutStyle = node.style_ref().get_layout();
+                            if lay.get_display() == Display::None
+                                || lay.get_position() != Position::Fixed
+                                || lay.bottom_offset().is_none()
+                                || lay.get_z_index() == Z_INDEX_CHROME
+                            {
+                                return false;
+                            }
+                            let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                            let b: Rect = tree
+                                .node_screen_bounds(nid)
+                                .unwrap_or_else(|| node.layout_box_ref().get_bounds());
+                            b.get_width() >= (width as f32) - 2.0
+                                && b.bottom() >= (height as f32) - 1.5
+                                && node.style_ref().get_paint().get_opacity() > 0.05
+                        })
+                },
+                false,
+            );
+            assert!(
+                !has_outer_skirt,
+                "{posture}: floating pill bottom nav must not mount a full-width outer skirt wrapper"
+            );
+        }
+
+        if posture == "iphone-duo-466x678-light" {
+            let duo_divider: Option<Rect> = app.get_scene().with_read(
+                |tree: &SceneTree| -> Option<Rect> {
+                    for node in tree.get_nodes().iter() {
+                        if !node.get_alive() {
+                            continue;
+                        }
+                        let lay: LayoutStyle = node.style_ref().get_layout();
+                        if lay.get_position() == Position::Fixed
+                            && lay.get_display() == Display::Flex
+                            && lay.get_z_index() == Z_INDEX_CHROME
+                            && matches!(lay.get_width(), Length::Number(w) if w > 0.5 && w <= 2.5)
+                            && matches!(lay.get_height(), Length::Number(h) if h >= 676.0)
+                        {
+                            return Some(node.layout_box_ref().get_bounds());
+                        }
+                    }
+                    None
+                },
+                None,
+            );
+            let div_rect: Rect = duo_divider
+                .expect("iPhone Duo posture must render a crisp 1px vertical rail divider");
+            assert!(
+                (div_rect.get_x() - 382.0).abs() <= 1.5,
+                "{posture}: vertical rail divider must align at x=382, got {:?}",
+                div_rect
+            );
+        }
+
+        for spec in SHOWCASE_ROUTES.iter() {
+            let route_path: &str = spec.get_path();
+            let _: bool = state.get_route().set_if_changed(route_path.to_string());
+            let frame: FrameStats = settle_showcase_e2e_frames(&mut app);
+            assert_ne!(
+                frame.get_frame_hash(),
+                0,
+                "{posture} route {route_path} produced blank frame"
+            );
+            let report: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &audit_cfg);
+            assert_eq!(
+                report.get_error_count(),
+                0,
+                "{posture} route {route_path} anomalies: {:?}",
+                report.get_findings()
+            );
+            let blurry_shadows: usize = app.get_scene().with_read(
+                |tree: &SceneTree| -> usize {
+                    tree.get_nodes()
+                        .iter()
+                        .filter(|node: &&SceneNode| {
+                            node.get_alive()
+                                && node
+                                    .style_ref()
+                                    .get_paint()
+                                    .box_shadow()
+                                    .is_some_and(|sh: Shadow| sh.get_blur_radius() > 0.0)
+                        })
+                        .count()
+                },
+                0,
+            );
+            assert_eq!(
+                blurry_shadows, 0,
+                "{posture} route {route_path} must have 0 blurry shadows"
+            );
+            if route_path == ROUTE_RENDER {
+                let (any_shadow_count, has_flat_label): (usize, bool) = app.get_scene().with_read(
+                    |tree: &SceneTree| -> (usize, bool) {
+                        let mut shadows: usize = 0;
+                        let mut flat_text: bool = false;
+                        for (idx, node) in tree.get_nodes().iter().enumerate() {
+                            if !node.get_alive() {
+                                continue;
+                            }
+                            let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                            if !tree.is_node_visible(nid) {
+                                continue;
+                            }
+                            if node.style_ref().get_paint().box_shadow().is_some() {
+                                shadows += 1;
+                            }
+                            if matches!(node.get_kind(), NodeKind::Text(txt) if txt.contains("blur=0px"))
+                            {
+                                flat_text = true;
+                            }
+                        }
+                        (shadows, flat_text)
+                    },
+                    (0, false),
+                );
+                assert_eq!(
+                    any_shadow_count, 0,
+                    "{posture} /render must use flat border/surface elevation with 0 Paint::Shadow nodes"
+                );
+                assert!(
+                    has_flat_label,
+                    "{posture} /render must display flat elevation blur=0px metadata"
+                );
+            }
+        }
+    }
+    ThemeTokens::set_reduced_motion(false);
+    ReactiveRuntime::reset();
+    EuvOverlayStack::clear();
+}
+
+#[test]
+fn showcase_topbar_scheme_dropdown_exit_animation_hot_update_pill_and_pc_hover_invariants() {
+    ReactiveRuntime::reset();
+    EuvOverlayStack::clear();
+    ThemeTokens::set_reduced_motion(false);
+
+    let (mut app, state): (App, ShowcaseState) =
+        ShowcaseState::create_app_for_platform_with_viewport(
+            PlatformKind::MacOs,
+            RenderMode::Software,
+            1280,
+            800,
+            1.0,
+            SafeAreaInsets::default(),
+        )
+        .unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let _: FrameStats = settle_showcase_e2e_frames(&mut app);
+
+    let find_a11y_rect: fn(&App, &str) -> Option<Rect> = |target_app: &App, label: &str| {
+        target_app.get_scene().with_read(
+            |tree: &SceneTree| -> Option<Rect> {
+                for (idx, node) in tree.get_nodes().iter().enumerate() {
+                    if !node.get_alive() {
+                        continue;
+                    }
+                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    if !tree.is_node_visible(nid) {
+                        continue;
+                    }
+                    if node
+                        .a11y_props_ref()
+                        .is_some_and(|props: &A11yProps| props.get_label() == label)
+                    {
+                        return tree.node_screen_bounds(nid);
+                    }
+                }
+                None
+            },
+            None,
+        )
+    };
+    let inspect_menu: fn(&App) -> Option<(Display, PointerEvents, f32)> = |target_app: &App| {
+        target_app.get_scene().with_read(
+            |tree: &SceneTree| -> Option<(Display, PointerEvents, f32)> {
+                for node in tree.get_nodes().iter() {
+                    if !node.get_alive() {
+                        continue;
+                    }
+                    if node
+                        .a11y_props_ref()
+                        .is_some_and(|props: &A11yProps| props.get_role() == A11yRole::Menu)
+                    {
+                        return Some((
+                            node.style_ref().get_layout().get_display(),
+                            node.style_ref().get_paint().get_pointer_events(),
+                            node.style_ref().get_paint().get_opacity(),
+                        ));
+                    }
+                }
+                None
+            },
+            None,
+        )
+    };
+
+    let palette_rect: Rect =
+        find_a11y_rect(&app, BTN_SCHEME_A11Y).expect("desktop topbar Palette button must exist");
+    let palette_pt: Point = Point::new(
+        palette_rect.get_x() + palette_rect.get_width() * 0.5,
+        palette_rect.get_y() + palette_rect.get_height() * 0.5,
+    );
+    example_click(&mut app, wid, palette_pt);
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    for _ in 0..24u32 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let (open_disp, open_pe, open_op): (Display, PointerEvents, f32) =
+        inspect_menu(&app).expect("scheme menu must be mounted");
+    assert_eq!(open_disp, Display::Flex);
+    assert_eq!(open_pe, PointerEvents::Auto);
+    assert!(open_op >= 0.95);
+
+    let material_rect: Rect =
+        find_a11y_rect(&app, "Material").expect("Material scheme option must be visible");
+    let material_pt: Point = Point::new(
+        material_rect.get_x() + material_rect.get_width() * 0.5,
+        material_rect.get_y() + material_rect.get_height() * 0.5,
+    );
+    example_click(&mut app, wid, material_pt);
+    assert_eq!(
+        state.get_theme().get_scheme().get_untracked(),
+        DesignScheme::Material
+    );
+    for _ in 0..4u32 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let (mid_disp, mid_pe, mid_op): (Display, PointerEvents, f32) =
+        inspect_menu(&app).expect("scheme menu must remain mounted during exit");
+    assert_eq!(
+        mid_disp,
+        Display::Flex,
+        "scheme dropdown must animate out smoothly instead of snapping Display::None on frame 0"
+    );
+    assert_eq!(
+        mid_pe,
+        PointerEvents::None,
+        "closing scheme dropdown must immediately disable pointer events"
+    );
+    assert!(
+        mid_op > 0.01 && mid_op < 0.99,
+        "scheme dropdown opacity must interpolate smoothly during exit, got {mid_op}"
+    );
+    for _ in 0..24u32 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let (closed_disp, closed_pe, _): (Display, PointerEvents, f32) =
+        inspect_menu(&app).expect("scheme menu node must exist after exit");
+    assert_eq!(closed_disp, Display::None);
+    assert_eq!(closed_pe, PointerEvents::None);
+
+    let sample_bg_at: fn(&DisplayList, Point) -> Color = |list: &DisplayList, pt: Point| -> Color {
+        let mut color: Color = COLOR_WHITE;
+        for cmd in list.get_commands().iter() {
+            match cmd {
+                DrawCommand::Clear(c) => {
+                    color = *c;
+                }
+                DrawCommand::FillRoundedRect { rect, color: c, .. }
+                    if c.get_alpha() > 0
+                        && pt.get_x() >= rect.get_x()
+                        && pt.get_x() <= rect.right()
+                        && pt.get_y() >= rect.get_y()
+                        && pt.get_y() <= rect.bottom() =>
+                {
+                    color = *c;
+                }
+                _ => {}
+            }
+        }
+        color
+    };
+    let vp: Size = Size::new(1280.0, 800.0);
+    let mut dl: DisplayList = DisplayList::default();
+    for label in [BTN_SEARCH_A11Y, BTN_MODE_A11Y, BTN_SETTINGS_A11Y] {
+        let rect: Rect = find_a11y_rect(&app, label).expect("desktop topbar button must exist");
+        let cx: f32 = rect.get_x() + rect.get_width() * 0.5;
+        let cy: f32 = rect.get_y() + rect.get_height() * 0.5;
+        let probe: Point = Point::new(rect.get_x() + 2.0, rect.get_y() + 2.0);
+        app.dispatch_window_event(WindowEvent::PointerMove(
+            wid,
+            PointerEvent::mouse(10.0, 790.0),
+        ));
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        app.get_scene().with_read(
+            |tree: &SceneTree| PaintPass::build(tree, vp, 1.0, COLOR_WHITE, &mut dl),
+            (),
+        );
+        let idle_bg: Color = sample_bg_at(&dl, probe);
+        app.dispatch_window_event(WindowEvent::PointerMove(wid, PointerEvent::mouse(cx, cy)));
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        app.get_scene().with_read(
+            |tree: &SceneTree| PaintPass::build(tree, vp, 1.0, COLOR_WHITE, &mut dl),
+            (),
+        );
+        assert_eq!(
+            sample_bg_at(&dl, probe),
+            idle_bg,
+            "PC topbar button {label} background must not change on hover"
+        );
+        app.dispatch_window_event(WindowEvent::PointerDown(wid, PointerEvent::mouse(cx, cy)));
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        app.get_scene().with_read(
+            |tree: &SceneTree| PaintPass::build(tree, vp, 1.0, COLOR_WHITE, &mut dl),
+            (),
+        );
+        assert_eq!(
+            sample_bg_at(&dl, probe),
+            idle_bg,
+            "PC topbar button {label} background must not change on pointer-down"
+        );
+        app.dispatch_window_event(WindowEvent::PointerCancel(wid, 0));
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+
+    let mut snap_dl: ReleaseUpdateSnapshot = state.get_release_update_snapshot().get_untracked();
+    let _: &mut ReleaseUpdateSnapshot = snap_dl
+        .set_phase(ReleaseUpdatePhase::Downloading)
+        .set_downloaded_bytes(50)
+        .set_total_bytes(100);
+    let _: bool = state.get_release_update_snapshot().set(snap_dl);
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(
+        find_a11y_rect(&app, BTN_UPDATE_PROGRESS_A11Y).is_some(),
+        "topbar update pill must be visible during Downloading"
+    );
+
+    let mut snap_ver: ReleaseUpdateSnapshot = state.get_release_update_snapshot().get_untracked();
+    let _: &mut ReleaseUpdateSnapshot = snap_ver.set_phase(ReleaseUpdatePhase::Verifying);
+    let _: bool = state.get_release_update_snapshot().set(snap_ver);
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(
+        find_a11y_rect(&app, BTN_UPDATE_PROGRESS_A11Y).is_some(),
+        "topbar update pill must be visible during Verifying"
+    );
+
+    for done_phase in [
+        ReleaseUpdatePhase::AppliedWasm,
+        ReleaseUpdatePhase::UpToDate,
+    ] {
+        let mut snap_done: ReleaseUpdateSnapshot =
+            state.get_release_update_snapshot().get_untracked();
+        let _: &mut ReleaseUpdateSnapshot = snap_done
+            .set_phase(done_phase)
+            .set_current_version("0.75.3".to_string())
+            .set_latest_version("0.75.3".to_string())
+            .set_full_app_wasm_active(true);
+        let _: bool = state.get_release_update_snapshot().set(snap_done);
+        let _: FrameStats = app.step_frame().unwrap();
+        assert!(
+            find_a11y_rect(&app, BTN_UPDATE_PROGRESS_A11Y).is_none(),
+            "topbar update pill must hide once hot update completes ({done_phase:?})"
+        );
+        let has_hot_label: bool = app.get_scene().with_read(
+            |tree: &SceneTree| -> bool {
+                tree.get_nodes()
+                    .iter()
+                    .enumerate()
+                    .any(|(idx, node): (usize, &SceneNode)| {
+                        let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                        node.get_alive()
+                            && tree.is_node_visible(nid)
+                            && matches!(node.get_kind(), NodeKind::Text(txt) if txt.contains("0.75.3 Hot"))
+                    })
+            },
+            false,
+        );
+        assert!(
+            !has_hot_label,
+            "completed hot update must not display legacy Hot suffix in topbar"
+        );
+        let has_hero_ver: bool = app.get_scene().with_read(
+            |tree: &SceneTree| -> bool {
+                tree.get_nodes().iter().any(|node: &SceneNode| {
+                    node.get_alive()
+                        && matches!(node.get_kind(), NodeKind::Text(txt) if txt == "Euv 0.75.3")
+                })
+            },
+            false,
+        );
+        assert!(
+            has_hero_ver,
+            "Overview Hero badge must show live effective version Euv 0.75.3"
+        );
+    }
+
+    let _: bool = state.get_route().set_if_changed(ROUTE_SETTINGS.to_string());
+    let _: FrameStats = settle_showcase_e2e_frames(&mut app);
+    let settings_has_ver: bool = app.get_scene().with_read(
+        |tree: &SceneTree| -> bool {
+            tree.get_nodes()
+                .iter()
+                .enumerate()
+                .any(|(idx, node): (usize, &SceneNode)| {
+                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    node.get_alive()
+                        && tree.is_node_visible(nid)
+                        && matches!(node.get_kind(), NodeKind::Text(txt) if txt.contains("0.75.3"))
+                })
+        },
+        false,
+    );
+    assert!(
+        settings_has_ver,
+        "Settings page must reflect live effective version 0.75.3"
+    );
+
+    ReactiveRuntime::reset();
+    EuvOverlayStack::clear();
+}
+
+#[test]
+fn showcase_game2d_and_game3d_canvas_rounded_border_parity_and_hud_containment() {
+    let cases: [(&str, PlatformKind, u32, u32, SafeAreaInsets); 2] = [
+        (
+            "narrow-320x640",
+            PlatformKind::Ios,
+            320,
+            640,
+            SafeAreaInsets::new(20.0, 0.0, 0.0, 0.0),
+        ),
+        (
+            "desktop-1280x800",
+            PlatformKind::MacOs,
+            1280,
+            800,
+            SafeAreaInsets::default(),
+        ),
+    ];
+    for (label, platform, width, height, safe_area) in cases {
+        ReactiveRuntime::reset();
+        EuvOverlayStack::clear();
+        ThemeTokens::set_reduced_motion(true);
+        let (mut app, state): (App, ShowcaseState) =
+            ShowcaseState::create_app_for_platform_with_viewport(
+                platform,
+                RenderMode::Software,
+                width,
+                height,
+                1.0,
+                safe_area,
+            )
+            .unwrap();
+        let vp: Size = Size::new(width as f32, height as f32);
+        let _: FrameStats = settle_showcase_e2e_frames(&mut app);
+
+        for (route, hud_bg) in [
+            (ROUTE_GAME, Color::rgba(6, 11, 24, 216)),
+            (ROUTE_GAME_3D, Color::rgba(9, 13, 24, 212)),
+        ] {
+            let _: bool = state.get_route().set_if_changed(route.to_string());
+            for _ in 0..8u32 {
+                let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+            }
+            let mut dl: DisplayList = DisplayList::default();
+            let capture_vp: Size = Size::new(vp.get_width(), vp.get_height().max(1100.0));
+            app.get_scene().with_read(
+                |tree: &SceneTree| PaintPass::build(tree, capture_vp, 1.0, COLOR_WHITE, &mut dl),
+                (),
+            );
+            let cmds: &[DrawCommand] = dl.get_commands();
+            let rounded_fills: Vec<(Rect, f32)> = cmds
+                .iter()
+                .filter_map(|cmd: &DrawCommand| match cmd {
+                    DrawCommand::FillRoundedRect {
+                        rect,
+                        color,
+                        radius,
+                        border,
+                    } if color.get_alpha() > 0
+                        && border.get_width() <= 0.01
+                        && radius.get_top_left() >= 4.0 =>
+                    {
+                        Some((*rect, radius.get_top_left()))
+                    }
+                    _ => None,
+                })
+                .collect();
+            let mut rounded_strokes: usize = 0;
+            for cmd in cmds.iter() {
+                if let DrawCommand::FillRoundedRect {
+                    rect,
+                    color,
+                    radius,
+                    border,
+                } = cmd
+                    && color.get_alpha() == 0
+                    && border.get_width() > 0.0
+                {
+                    if radius.get_top_left() >= 4.0 {
+                        rounded_strokes += 1;
+                    }
+                    for &(fill_rect, fill_rad) in rounded_fills.iter() {
+                        let same_rect: bool = (fill_rect.get_x() - rect.get_x()).abs() <= 1.0
+                            && (fill_rect.get_y() - rect.get_y()).abs() <= 1.0
+                            && (fill_rect.get_width() - rect.get_width()).abs() <= 1.0
+                            && (fill_rect.get_height() - rect.get_height()).abs() <= 1.0;
+                        if same_rect {
+                            assert!(
+                                (radius.get_top_left() - fill_rad).abs() <= 0.5,
+                                "{label} {route}: rounded fill (r={fill_rad}) has mismatched stroke radius (r={}) at {:?}",
+                                radius.get_top_left(),
+                                rect
+                            );
+                        }
+                    }
+                }
+            }
+            assert!(
+                rounded_strokes >= 1,
+                "{label} {route}: expected rounded arena/HUD strokes in rendered display list"
+            );
+
+            let hud_pill_opt: Option<(usize, Rect)> =
+                cmds.iter()
+                    .enumerate()
+                    .find_map(|(idx, cmd): (usize, &DrawCommand)| match cmd {
+                        DrawCommand::FillRoundedRect {
+                            rect,
+                            color,
+                            radius,
+                            ..
+                        } if color.get_red() == hud_bg.get_red()
+                            && color.get_green() == hud_bg.get_green()
+                            && color.get_blue() == hud_bg.get_blue()
+                            && color.get_alpha() >= 180
+                            && (radius.get_top_left() - 8.0).abs() <= 0.1 =>
+                        {
+                            Some((idx, *rect))
+                        }
+                        _ => None,
+                    });
+            let (hud_idx, hud_rect): (usize, Rect) = hud_pill_opt
+                .unwrap_or_else(|| panic!("{label} {route}: missing rounded HUD pill fill"));
+            let has_matching_hud_stroke: bool =
+                cmds[hud_idx..].iter().take(6).any(|cmd: &DrawCommand| {
+                    matches!(
+                        cmd,
+                        DrawCommand::FillRoundedRect {
+                            rect,
+                            color,
+                            radius,
+                            border,
+                        } if color.get_alpha() == 0
+                            && border.get_width() > 0.0
+                            && (radius.get_top_left() - 8.0).abs() <= 0.1
+                            && (rect.get_x() - hud_rect.get_x()).abs() <= 0.5
+                            && (rect.get_y() - hud_rect.get_y()).abs() <= 0.5
+                            && (rect.get_width() - hud_rect.get_width()).abs() <= 0.5
+                            && (rect.get_height() - hud_rect.get_height()).abs() <= 0.5
+                    )
+                });
+            assert!(
+                has_matching_hud_stroke,
+                "{label} {route}: HUD pill must emit matching 8px rounded stroke"
+            );
+            let hud_text_rect_opt: Option<Rect> =
+                cmds[hud_idx..]
+                    .iter()
+                    .take(12)
+                    .find_map(|cmd: &DrawCommand| match cmd {
+                        DrawCommand::TextRun { rect, style, .. }
+                            if style.get_overflow() == TextOverflow::Wrap =>
+                        {
+                            Some(*rect)
+                        }
+                        _ => None,
+                    });
+            let hud_text_rect: Rect = hud_text_rect_opt
+                .unwrap_or_else(|| panic!("{label} {route}: missing wrapped HUD TextRun"));
+            assert!(
+                hud_text_rect.get_x() >= hud_rect.get_x() - 0.5
+                    && hud_text_rect.get_y() >= hud_rect.get_y() - 0.5
+                    && hud_text_rect.right() <= hud_rect.right() + 0.5
+                    && hud_text_rect.bottom() <= hud_rect.bottom() + 0.5,
+                "{label} {route}: HUD text {:?} spilled outside HUD pill {:?}",
+                hud_text_rect,
+                hud_rect
+            );
+        }
+    }
+    ThemeTokens::set_reduced_motion(false);
+    ReactiveRuntime::reset();
+    EuvOverlayStack::clear();
 }

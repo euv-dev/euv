@@ -3518,7 +3518,9 @@ pub(crate) fn mount_ai_dynamic_node(
                 };
                 let wrap_st: Style = style! {
                     Flex::Grow(FlexFactor::One)
-                    Width::Min(Length::Number(140.0))
+                    Flex::Shrink(FlexFactor::One)
+                    Width::Min(Length::Number(0.0))
+                    Width::Max(Length::Percent(100.0))
                 };
                 view! {
                     column {
@@ -3530,7 +3532,9 @@ pub(crate) fn mount_ai_dynamic_node(
             } else {
                 let wrap_st: Style = style! {
                     Flex::Grow(FlexFactor::One)
-                    Width::Min(Length::Number(140.0))
+                    Flex::Shrink(FlexFactor::One)
+                    Width::Min(Length::Number(0.0))
+                    Width::Max(Length::Percent(100.0))
                 };
                 view! {
                     column {

@@ -1454,3 +1454,53 @@ fn apple_harmony_and_oppo_watch_permissions_superset_and_resources() {
     assert!(oppo_nsc.contains("<certificates src=\"user\" />"));
     let _: io::Result<()> = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn android_touch_history_move_lock_steady_fps_and_ios_app_support_updates_dir() {
+    let root: PathBuf = create_temp_workspace("mobile-touch-ios-updates", "0.75.3");
+    let mut and_cfg: AndroidBuildConfig = AndroidBuildConfig::default();
+    let _: &mut AndroidBuildConfig = and_cfg
+        .set_workspace_root(root.clone())
+        .set_shell_only(true);
+    let and_rep: AndroidBuildReport = build_android_apk(&and_cfg, None).unwrap();
+    let activity_java: String = fs::read_to_string(
+        and_rep
+            .get_build_dir()
+            .join("java/dev/euv/showcase/EuvActivity.java"),
+    )
+    .unwrap();
+    for needle in [
+        "private static final int TOUCH_BATCH_CAP = 64;",
+        "int historySize = event.getHistorySize();",
+        "event.getHistoricalX(i, h)",
+        "event.getHistoricalY(i, h)",
+        "pumpActive = needsNext;",
+    ] {
+        assert!(
+            activity_java.contains(needle),
+            "EuvActivity.java missing touch responsiveness token: {needle}"
+        );
+    }
+    let do_frame_idx: usize = activity_java
+        .find("public void doFrame(long frameTimeNanos)")
+        .expect("doFrame must exist");
+    let idle_runnable_idx: usize = activity_java
+        .find("private final Runnable idleSettleRunnable")
+        .expect("idleSettleRunnable must exist");
+    let do_frame_body: &str = &activity_java[do_frame_idx..idle_runnable_idx];
+    assert!(
+        !do_frame_body.contains("ensureSurfaceFrameRateLocked("),
+        "doFrame must not toggle Surface.setFrameRate on every wake/idle frame"
+    );
+    for needle in [
+        "NSApplicationSupportDirectory",
+        "stringByAppendingPathComponent:@\"euv-updates\"",
+        "setenv(\"EUV_UPDATES_DIR\", [updatesDir UTF8String], 0);",
+    ] {
+        assert!(
+            APPLE_IOS_MAIN_M_TEMPLATE.contains(needle),
+            "iOS main.m missing persistent EUV_UPDATES_DIR token: {needle}"
+        );
+    }
+    let _: io::Result<()> = fs::remove_dir_all(&root);
+}

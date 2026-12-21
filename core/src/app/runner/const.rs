@@ -89,6 +89,30 @@ pub(crate) const RUNNER_SURFACE_RETRY_BACKOFF_MS: u32 = 16;
 /// Default host locale tag provided to Guest ABI v2 modules during `euv_app_init`.
 pub(crate) const GUEST_HOST_DEFAULT_LOCALE: &str = "en-US";
 
+/// Environment variable providing explicit app-level host BCP-47 locale tag on mobile/desktop hosts.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ENV_GUEST_LOCALE_OVERRIDE: &str = "EUV_AGENT_LOCALE";
+
+/// POSIX `LC_ALL` environment variable queried when resolving the live host OS locale.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ENV_GUEST_LOCALE_LC_ALL: &str = "LC_ALL";
+
+/// POSIX `LC_MESSAGES` environment variable queried when resolving the live host OS locale.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ENV_GUEST_LOCALE_LC_MESSAGES: &str = "LC_MESSAGES";
+
+/// POSIX `LANG` environment variable queried when resolving the live host OS locale.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ENV_GUEST_LOCALE_LANG: &str = "LANG";
+
+/// POSIX generic `"C"` locale token ignored when resolving a user-facing BCP-47 host locale.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const GUEST_LOCALE_POSIX_C: &str = "C";
+
+/// POSIX generic `"POSIX"` locale token ignored when resolving a user-facing BCP-47 host locale.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const GUEST_LOCALE_POSIX_NAME: &str = "POSIX";
+
 /// Host runtime semantic version reported to Guest ABI v2 modules during `euv_app_init`.
 pub(crate) const GUEST_HOST_RUNTIME_VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -190,9 +214,30 @@ pub(crate) const APP_GUEST_HTTP_CURL_FLAG_MAX_TIME: &str = "--max-time";
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub(crate) const APP_GUEST_HTTP_CURL_MAX_TIME_SECS: &str = "15";
 
+/// Wire tag for guest window command `SetTitle`.
+pub(crate) const APP_GUEST_WIN_CMD_SET_TITLE: u8 = 1;
+
+/// Wire tag for guest window command `SetSize`.
+pub(crate) const APP_GUEST_WIN_CMD_SET_SIZE: u8 = 2;
+
+/// Wire tag for guest window command `SetFullscreen`.
+pub(crate) const APP_GUEST_WIN_CMD_SET_FULLSCREEN: u8 = 3;
+
+/// Wire tag for guest window command `ToggleMaximize`.
+pub(crate) const APP_GUEST_WIN_CMD_TOGGLE_MAXIMIZE: u8 = 4;
+
+/// Wire tag for guest window command `Close`.
+pub(crate) const APP_GUEST_WIN_CMD_CLOSE: u8 = 5;
+
+/// Wire tag for guest window command `RequestRedraw`.
+pub(crate) const APP_GUEST_WIN_CMD_REQUEST_REDRAW: u8 = 6;
+
+/// Native action bridge kind for guest structured log messages.
+pub(crate) const APP_GUEST_LOG_NATIVE_ACTION: &str = "guest_log";
+
+/// Default notification identifier assigned to guest host notification payloads lacking an explicit ID.
+pub(crate) const APP_GUEST_NOTIFY_DEFAULT_ID: &str = "guest-notify";
+
 /// Diagnostic returned when desktop `curl` exits with a non-zero status during guest HTTP forwarding.
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub(crate) const APP_GUEST_HTTP_ERR_CURL_STATUS: &str = "host HTTP fetch returned non-zero status";
-
-/// Minimum step magnitude in logical pixels required before a non-moving scroll dispatch is treated as an actual boundary clamp (preventing sub-pixel / zero-dt inertia kills).
-pub(crate) const SCROLL_INERTIA_MIN_CLAMP_STEP_DP: f32 = 0.05;

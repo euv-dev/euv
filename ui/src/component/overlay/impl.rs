@@ -43,6 +43,7 @@ impl EuvModal {
         };
         let column_style: Style = style! {
             Width::Size(Length::Percent(92.0))
+            Width::Min(Length::Number(0.0))
             Width::Max(Length::Number(460.0))
             Height::Max(Length::Percent(82.0))
             Space::Padding(Edges::all(SPACE_XL))
@@ -55,8 +56,11 @@ impl EuvModal {
         };
         let text_secondary_style: Style = style! {
             Width::Size(Length::Percent(100.0))
+            Width::Min(Length::Number(0.0))
+            Flex::Shrink(FlexFactor::One)
             Text::Size(Length::Number(geometry.get_font_heading()))
             Text::Weight(FontWeight::Bold)
+            Text::Overflow(TextOverflow::Wrap)
             Text::Color(card_s.get_fg())
         };
         let backdrop: NodeId = view! {
@@ -172,6 +176,8 @@ impl EuvToast {
         let portal_style: Style = style! {
             Flex::Direction(FlexDirection::Row)
             Flex::AlignItems(AlignItems::Center)
+            Width::Min(Length::Number(0.0))
+            Width::Max(Length::Percent(92.0))
             Layout::Display(if init_vis { Display::Flex } else { Display::None })
             Layout::Position(Position::Fixed)
             Space::Inset(Inset::new(None, Some(SPACE_LG + init_safe.get_right()), Some(SPACE_LG + init_safe.get_bottom()), None))
@@ -183,8 +189,12 @@ impl EuvToast {
             Layout::ZIndex(ZIndex::Layer(Z_INDEX_TOAST))
         };
         let text_style: Style = style! {
+            Flex::Shrink(FlexFactor::One)
+            Width::Min(Length::Number(0.0))
+            Width::Max(Length::Percent(100.0))
             Text::Size(Length::Number(13.0))
             Text::Weight(FontWeight::Medium)
+            Text::Overflow(TextOverflow::Wrap)
             Text::Color(init_surface.get_fg())
         };
         let toast: NodeId = view! {

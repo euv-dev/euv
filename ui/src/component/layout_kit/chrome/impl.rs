@@ -172,6 +172,8 @@ impl EuvToolbar {
             Flex::AlignItems(AlignItems::Center)
             Flex::JustifyContent(JustifyContent::Center)
             Flex::Grow(FlexFactor::One)
+            Flex::Shrink(FlexFactor::One)
+            Width::Min(Length::Number(0.0))
             Space::Gap(Length::Number(gap_val))
         };
         let slot_right_style: Style = style! {

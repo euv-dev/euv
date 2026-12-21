@@ -50,8 +50,6 @@ pub(crate) struct GuestSdkHarnessState {
     pub(crate) render_buf: Vec<u8>,
     /// Reusable encoded `GuestSwapEnvelope` wire buffer exposed directly to the host snapshot reader.
     pub(crate) snapshot_buf: Vec<u8>,
-    /// Guest-side text measurement cache minimizing `"euv_host::measure_text"` crossings.
-    pub(crate) text_cache: GuestTextMeasureCache,
     /// Safe linear-memory emulation arena used when executing `GuestSdkHost` on 64-bit native targets.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) native_arena: GuestNativeArena,

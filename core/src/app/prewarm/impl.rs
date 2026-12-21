@@ -454,10 +454,8 @@ impl RoutePrewarmer {
         let mut spent_us: u64 = 0;
         let mut spent_bytes: usize = 0;
         let mut completed: usize = 0;
-        #[cfg(not(target_arch = "wasm32"))]
-        let slice_start: Instant = Instant::now();
+        let slice_start: MonotonicInstant = MonotonicInstant::now();
         while !self.get_pending().is_empty() {
-            #[cfg(not(target_arch = "wasm32"))]
             if completed > 0 && (slice_start.elapsed().as_micros() as u64) >= max_us {
                 let Self {
                     budget_deferrals, ..

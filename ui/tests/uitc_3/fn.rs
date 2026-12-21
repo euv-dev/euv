@@ -1154,6 +1154,7 @@ fn uitc_3_unified_motion_tokens_reduced_motion_and_wider_dock_utilization() {
                     if node_entry.get_alive()
                         && lay.get_position() == Position::Fixed
                         && lay.get_z_index() == Z_INDEX_CHROME
+                        && lay.bottom_offset().is_some()
                     {
                         Some(node_entry.get_layout_box().get_bounds().get_width())
                     } else {

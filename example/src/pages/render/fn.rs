@@ -372,11 +372,11 @@ pub(crate) fn mount_render_blur_card(
     (card, glass_id)
 }
 
-/// Mounts the Elevation Shadow Ramp showcase card driven by the shadow preset signal.
+/// Mounts the flat border-and-surface elevation showcase card driven by the elevation preset signal.
 ///
 /// # Arguments
 ///
-/// - `Signal<usize>` - Selected shadow elevation preset index signal.
+/// - `Signal<usize>` - Selected elevation tier index signal.
 /// - `ThemeTokens` - Active design tokens.
 ///
 /// # Returns
@@ -389,20 +389,19 @@ pub(crate) fn mount_render_shadow_card(shadow_idx: Signal<usize>, tokens: ThemeT
         let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let lp: ThemePalette = live.get_palette();
         let lg: ThemeGeometry = live.get_geometry();
-        let sh: Shadow = match shadow_idx.get() {
-            0 => lg.get_shadow_sm(),
-            2 => lg.get_shadow_lg(),
-            _ => lg.get_shadow_md(),
+        let (surface_bg, border_color, border_w): (Color, Color, f32) = match shadow_idx.get() {
+            0 => (lp.get_background(), lp.get_border(), lg.get_border_width()),
+            2 => (lp.get_secondary(), lp.get_ring(), lg.get_ring_width()),
+            _ => (lp.get_card(), lp.get_border(), lg.get_border_width()),
         };
         style! {
             Flex::Direction(FlexDirection::Column)
             Width::Size(Length::Percent(100.0))
             Space::Padding(Edges::all(SPACE_MD))
             Space::Gap(Length::Number(SPACE_XS))
-            Paint::Background(lp.get_card())
-            Paint::Border(Border::new(lg.get_border_width(), lp.get_border()))
+            Paint::Background(surface_bg)
+            Paint::Border(Border::new(border_w, border_color))
             Paint::Radius(Length::Number(lg.get_radius_lg()))
-            Paint::Shadow(sh)
             Layout::Overflow(Overflow::Hidden)
         }
     };
@@ -427,17 +426,12 @@ pub(crate) fn mount_render_shadow_card(shadow_idx: Signal<usize>, tokens: ThemeT
     let shadow_meta = move || -> String {
         let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         let lg: ThemeGeometry = live.get_geometry();
-        let (tier, sh): (&str, Shadow) = match shadow_idx.get() {
-            0 => (RENDER_SHADOW_OPT_SM, lg.get_shadow_sm()),
-            2 => (RENDER_SHADOW_OPT_LG, lg.get_shadow_lg()),
-            _ => (RENDER_SHADOW_OPT_MD, lg.get_shadow_md()),
+        let (tier, border_w): (&str, f32) = match shadow_idx.get() {
+            0 => (RENDER_SHADOW_OPT_SM, lg.get_border_width()),
+            2 => (RENDER_SHADOW_OPT_LG, lg.get_ring_width()),
+            _ => (RENDER_SHADOW_OPT_MD, lg.get_border_width()),
         };
-        format!(
-            "{tier} | offset=({:.0},{:.0}) blur={:.0}px",
-            sh.get_offset_x(),
-            sh.get_offset_y(),
-            sh.get_blur_radius()
-        )
+        format!("{tier} | border={border_w:.1}px blur=0px")
     };
     let column_quaternary_style: Style = style! {
         Width::Size(Length::Percent(100.0))

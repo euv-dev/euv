@@ -6107,8 +6107,19 @@ impl DemoPhysicsScene {
         let wall_x1: f32 = SafeSync::clamp_f32(inner_x0 + inner_w, wall_x0 + 2.0, vp_w - 2.0);
         let wall_y1: f32 = SafeSync::clamp_f32(inner_y0 + inner_h, wall_y0 + 2.0, vp_h - 2.0);
         let wall_rect: Rect = Rect::new(wall_x0, wall_y0, wall_x1 - wall_x0, wall_y1 - wall_y0);
-        ctx.stroke_rect(wall_rect, 5.0 * zoom, Color::rgba(56, 189, 248, 48));
-        ctx.stroke_rect(wall_rect, 1.8 * zoom, Color::rgba(125, 211, 252, 225));
+        let wall_radius: f32 = 10.0 * zoom;
+        ctx.stroke_rounded_rect(
+            wall_rect,
+            5.0 * zoom,
+            Color::rgba(56, 189, 248, 48),
+            wall_radius,
+        );
+        ctx.stroke_rounded_rect(
+            wall_rect,
+            1.8 * zoom,
+            Color::rgba(125, 211, 252, 225),
+            wall_radius,
+        );
     }
 
     /// Renders all live interpolated 2D arena entities with layered sci-fi silhouettes, dynamic light halos, engine plumes, and specular highlights.
@@ -6188,7 +6199,7 @@ impl DemoPhysicsScene {
                         Color::hex(0x0F172A),
                         8.0 * zoom,
                     );
-                    ctx.stroke_rect(
+                    ctx.stroke_rounded_rect(
                         Rect::new(
                             center.get_x() - half_s,
                             center.get_y() - half_s,
@@ -6197,6 +6208,7 @@ impl DemoPhysicsScene {
                         ),
                         1.6 * zoom,
                         Color::rgba(99, 102, 241, 190),
+                        8.0 * zoom,
                     );
                     let inner_s: f32 = 34.0 * zoom;
                     let inner_h: f32 = inner_s * 0.5;
@@ -6951,29 +6963,44 @@ impl GameScene for DemoPhysicsScene {
             drawn_particles
         );
         let dash_charge: f32 = (1.0 - self.get_dash_cooldown() / 0.45).clamp(0.0, 1.0);
-        let pill_w: f32 = ((hud_text.len() as f32) * 6.8 + 64.0)
-            .clamp(210.0, (size.get_width() - 20.0).max(210.0));
-        let pill_y: f32 = (size.get_height() - 36.0).max(48.0);
-        let pill_rect: Rect = Rect::new(10.0, pill_y, pill_w, 26.0);
-        ctx.fill_rounded_rect(pill_rect, Color::rgba(6, 11, 24, 216), 8.0);
-        ctx.stroke_rect(pill_rect, 1.0, Color::rgba(56, 189, 248, 95));
         let bar_w: f32 = 42.0;
+        let max_pill_w: f32 = (size.get_width() - 20.0).max(160.0);
+        let max_text_w: f32 = (max_pill_w - bar_w - 28.0).max(80.0);
+        let mut hud_style: TextStyle = TextStyle::default();
+        hud_style.set_font_size(11.0);
+        hud_style.set_overflow(TextOverflow::Wrap);
+        let measured: Size =
+            DeterministicTextMeasurer.measure_size(&hud_text, hud_style, Some(max_text_w));
+        let pill_w: f32 = (measured.get_width().ceil() + bar_w + 28.0).clamp(160.0, max_pill_w);
+        let pill_h: f32 = (measured.get_height().ceil() + 11.0).max(26.0);
+        let pill_y: f32 = (size.get_height() - pill_h - 10.0).max(48.0);
+        let pill_rect: Rect = Rect::new(10.0, pill_y, pill_w, pill_h);
+        ctx.fill_rounded_rect(pill_rect, Color::rgba(6, 11, 24, 216), 8.0);
+        ctx.stroke_rounded_rect(pill_rect, 1.0, Color::rgba(56, 189, 248, 95), 8.0);
         let bar_x: f32 = 10.0 + pill_w - bar_w - 10.0;
+        let bar_y: f32 = pill_y + (pill_h - 7.0) * 0.5;
         ctx.fill_rounded_rect(
-            Rect::new(bar_x, pill_y + 9.0, bar_w, 7.0),
+            Rect::new(bar_x, bar_y, bar_w, 7.0),
             Color::rgba(30, 41, 59, 220),
             3.5,
         );
         ctx.fill_rounded_rect(
-            Rect::new(bar_x, pill_y + 9.0, (bar_w * dash_charge).max(3.0), 7.0),
+            Rect::new(bar_x, bar_y, (bar_w * dash_charge).max(3.0), 7.0),
             Color::hex(0x38BDF8),
             3.5,
         );
-        ctx.draw_text(
-            Point::new(18.0, pill_y + 5.5),
+        let text_rect: Rect = Rect::new(
+            18.0,
+            pill_y + 5.5,
+            (pill_w - bar_w - 26.0).max(0.0),
+            (pill_h - 9.0).max(0.0),
+        );
+        ctx.draw_text_in_rect(
+            text_rect,
             hud_text,
             11.0,
             Color::hex(0xE2E8F0),
+            TextOverflow::Wrap,
         );
     }
 }
@@ -7869,17 +7896,31 @@ impl GameScene for DemoOpenWorld3DScene {
                 stats.get_render_height(),
             )
         };
-        let hud_w: f32 = ((hud_text.len() as f32) * 5.2 + 20.0)
-            .clamp(160.0, (size.get_width() - 20.0).max(160.0));
-        let hud_y: f32 = (size.get_height() - 36.0).max(48.0);
-        let hud_rect: Rect = Rect::new(10.0, hud_y, hud_w, 26.0);
+        let max_hud_w: f32 = (size.get_width() - 20.0).max(160.0);
+        let max_text_w: f32 = (max_hud_w - 16.0).max(80.0);
+        let mut hud_style: TextStyle = TextStyle::default();
+        hud_style.set_font_size(10.5);
+        hud_style.set_overflow(TextOverflow::Wrap);
+        let measured: Size =
+            DeterministicTextMeasurer.measure_size(&hud_text, hud_style, Some(max_text_w));
+        let hud_w: f32 = (measured.get_width().ceil() + 20.0).clamp(160.0, max_hud_w);
+        let hud_h: f32 = (measured.get_height().ceil() + 11.0).max(26.0);
+        let hud_y: f32 = (size.get_height() - hud_h - 10.0).max(48.0);
+        let hud_rect: Rect = Rect::new(10.0, hud_y, hud_w, hud_h);
         ctx.fill_rounded_rect(hud_rect, Color::rgba(9, 13, 24, 212), 8.0);
-        ctx.stroke_rect(hud_rect, 1.0, Color::rgba(148, 163, 184, 72));
-        ctx.draw_text(
-            Point::new(18.0, hud_y + 5.5),
+        ctx.stroke_rounded_rect(hud_rect, 1.0, Color::rgba(148, 163, 184, 72), 8.0);
+        let text_rect: Rect = Rect::new(
+            18.0,
+            hud_y + 5.5,
+            (hud_w - 16.0).max(0.0),
+            (hud_h - 9.0).max(0.0),
+        );
+        ctx.draw_text_in_rect(
+            text_rect,
             hud_text,
             10.5,
             Color::hex(0xE2E8F0),
+            TextOverflow::Wrap,
         );
     }
 }

@@ -447,7 +447,157 @@ impl VscodeIconTheme {
             light: None,
             ext_to_language_id,
             filename_to_language_id,
+            inline_svgs: HashMap::new(),
         }
+    }
+
+    /// Decodes a self-contained compressed `EVIC` v1 icon bundle directly from `bundle_bytes` with zero filesystem access across native, Web, and `guest-wasm`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[u8]` - Compressed `EVIC` v1 binary icon bundle bytes (containing manifest JSON, language map, and SVG payloads).
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Self>` - Self-contained `VscodeIconTheme` holding all in-memory SVG bytes, or `None` when `bundle_bytes` is invalid.
+    #[must_use]
+    pub fn from_memory_bundle(bundle_bytes: &[u8]) -> Option<Self> {
+        let virtual_root: PathBuf = PathBuf::from(VSCODE_ICONS_VIRTUAL_ROOT_DIR);
+        let bundle: EmbeddedVscodeIconsBundle =
+            decode_vscode_icons_bundle_bytes_into(bundle_bytes, &virtual_root)?;
+        let mut theme: Self = bundle.get_theme().as_ref().clone();
+        for (name, bytes) in bundle.get_svg_by_name().iter() {
+            theme.register_inline_svg(name, bytes.clone());
+        }
+        Some(theme)
+    }
+
+    /// Constructs a `VscodeIconTheme` purely from in-memory manifest JSON, optional language definitions, and SVG byte payloads with zero filesystem access.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Theme identifier (e.g. `"custom-icons"`).
+    /// - `&str` - Raw UTF-8 VS Code icon theme JSON/JSONC manifest.
+    /// - `Option<&str>` - Optional `package.json` string supplying `contributes.languages`.
+    /// - `HashMap<String, Vec<u8>>` - Map of relative SVG paths or basenames to raw UTF-8 SVG bytes.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Self-contained icon theme usable identically on native, Web, and `guest-wasm`.
+    #[must_use]
+    pub fn from_memory_parts(
+        theme_id: &str,
+        manifest_json: &str,
+        languages_json: Option<&str>,
+        svgs: HashMap<String, Vec<u8>>,
+    ) -> Self {
+        let manifest_dir: PathBuf = PathBuf::from(VSCODE_ICONS_VIRTUAL_ROOT_DIR)
+            .join(VSCODE_ICONS_MANIFEST_DIST_DIR)
+            .join(VSCODE_ICONS_MANIFEST_SRC_DIR);
+        let mut theme: Self = Self::from_manifest_json(theme_id, &manifest_dir, manifest_json);
+        if let Some(lang_json) = languages_json {
+            theme.ingest_package_languages_json(lang_json);
+        }
+        for (name, bytes) in svgs.into_iter() {
+            theme.register_inline_svg(&name, bytes);
+        }
+        theme
+    }
+
+    /// Registers an in-memory SVG payload on this theme for zero-disk rasterization across all platforms.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Relative SVG path (e.g. `"icons/custom.svg"`) or basename (`"custom.svg"`).
+    /// - `Vec<u8>` - Raw UTF-8 SVG document bytes.
+    pub fn register_inline_svg(&mut self, name_or_path: &str, svg_bytes: Vec<u8>) {
+        let normalized: String = name_or_path
+            .replace('\\', "/")
+            .trim_start_matches("./")
+            .to_string();
+        if normalized.is_empty() || svg_bytes.is_empty() {
+            return;
+        }
+        let payload: Arc<Vec<u8>> = Arc::new(svg_bytes);
+        let basename_opt: Option<String> = normalized
+            .rsplit('/')
+            .next()
+            .filter(|part: &&str| !part.is_empty() && *part != normalized.as_str())
+            .map(str::to_string);
+        let _: Option<Arc<Vec<u8>>> = self
+            .get_mut_inline_svgs()
+            .insert(normalized, Arc::clone(&payload));
+        if let Some(basename) = basename_opt {
+            let _: &mut Arc<Vec<u8>> = self
+                .get_mut_inline_svgs()
+                .entry(basename)
+                .or_insert(payload);
+        }
+    }
+
+    /// Looks up an in-memory SVG payload registered on this theme by normalized path or SVG basename.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Path` - Resolved virtual or filesystem `.svg` icon path.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&Arc<Vec<u8>>>` - Registered in-memory SVG bytes when present.
+    #[must_use]
+    pub fn lookup_inline_svg(&self, svg_path: &Path) -> Option<&Arc<Vec<u8>>> {
+        let table: &HashMap<String, Arc<Vec<u8>>> = self.get_inline_svgs();
+        if table.is_empty() {
+            return None;
+        }
+        let raw_norm: String = svg_path.to_string_lossy().replace('\\', "/");
+        let trimmed: &str = raw_norm.trim_start_matches("./");
+        if let Some(hit) = table.get(trimmed) {
+            return Some(hit);
+        }
+        if let Some(rel) = trimmed
+            .strip_prefix(VSCODE_ICONS_VIRTUAL_ROOT_DIR)
+            .map(|rest: &str| rest.trim_start_matches('/'))
+            && let Some(hit) = table.get(rel)
+        {
+            return Some(hit);
+        }
+        svg_path
+            .file_name()
+            .and_then(OsStr::to_str)
+            .and_then(|basename: &str| table.get(basename))
+    }
+
+    /// Rasterizes `svg_path` using this theme's in-memory SVG table when available, otherwise falling back to filesystem/embedded `vscode-icons`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Path` - Resolved `.svg` icon path from this theme.
+    /// - `u32` - Target square physical pixel size.
+    /// - `bool` - `true` to dim opacity for `.gitignore`-d entries.
+    /// - `ThemeMode` - Active light or dark theme polarity.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<VscodeRasterIcon>` - Rasterized straight-RGBA8 icon ready for `DrawCommand::SharedImage`.
+    #[must_use]
+    pub fn rasterize_theme_svg_icon_for_mode(
+        &self,
+        svg_path: &Path,
+        size_px: u32,
+        dimmed: bool,
+        mode: ThemeMode,
+    ) -> Option<VscodeRasterIcon> {
+        if let Some(inline_bytes) = self.lookup_inline_svg(svg_path) {
+            return rasterize_vscode_inline_svg_for_mode(
+                svg_path,
+                inline_bytes.as_slice(),
+                size_px,
+                dimmed,
+                mode,
+            );
+        }
+        Self::rasterize_svg_icon_for_mode(svg_path, size_px, dimmed, mode)
     }
 
     /// Scans a VS Code extensions directory and ingests `contributes.languages` into lookup tables (no-op on WebAssembly).

@@ -1,8 +1,12 @@
 use super::*;
 
-/// Active adaptive spin-loop iterations performed by band workers during animation/scroll before parking (~30-60us).
+/// Active adaptive spin-loop iterations performed by band workers during animation/scroll before parking (~30-60us; `0` on WebAssembly).
 #[cfg(not(target_arch = "wasm32"))]
 pub const BAND_WORKER_SPIN_LIMIT_ACTIVE: u32 = ENGINE_WORKER_SPIN_LIMIT_ACTIVE;
+
+/// Active adaptive spin-loop iterations performed by band workers during animation/scroll (`0` on single-threaded WebAssembly).
+#[cfg(target_arch = "wasm32")]
+pub const BAND_WORKER_SPIN_LIMIT_ACTIVE: u32 = 0;
 
 /// Half-domain extent in standard deviations covered by `GAUSSIAN_ERFC_LUT` (`[-3.2σ, +3.2σ]`).
 pub(crate) const GAUSSIAN_LUT_RANGE: f32 = 3.2;

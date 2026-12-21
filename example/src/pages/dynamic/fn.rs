@@ -1229,7 +1229,7 @@ pub(crate) fn apply_hot_update_deep_link(hub: &DynamicUpdateHub, query: &str) ->
     open_dynamic
 }
 
-/// Reads a persisted hot-update preference from browser `localStorage` on `wasm32`.
+/// Reads a persisted hot-update preference from the cross-platform `KeyValueStore`.
 ///
 /// # Arguments
 ///
@@ -1238,30 +1238,26 @@ pub(crate) fn apply_hot_update_deep_link(hub: &DynamicUpdateHub, query: &str) ->
 /// # Returns
 ///
 /// - `Option<String>` - Stored non-empty string if present.
-#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn read_hot_update_storage(key: &str) -> Option<String> {
-    window()
-        .and_then(|win: Window| win.local_storage().ok().flatten())
-        .and_then(|storage: Storage| storage.get_item(key).ok().flatten())
+    KeyValueStore::platform_default(DYNAMIC_KV_NAMESPACE)
+        .get(key)
         .map(|val: String| val.trim().to_string())
         .filter(|val: &String| !val.is_empty())
 }
 
-/// Persists a hot-update preference into browser `localStorage` on `wasm32`.
+/// Persists a hot-update preference into the cross-platform `KeyValueStore`.
 ///
 /// # Arguments
 ///
 /// - `&str` - Storage key name.
 /// - `&str` - Value to store (empty string removes the key).
-#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn write_hot_update_storage(key: &str, value: &str) {
-    if let Some(storage) = window().and_then(|win: Window| win.local_storage().ok().flatten()) {
-        let trimmed: &str = value.trim();
-        if trimmed.is_empty() {
-            let _: Result<(), JsValue> = storage.remove_item(key);
-        } else {
-            let _: Result<(), JsValue> = storage.set_item(key, trimmed);
-        }
+    let store: KeyValueStore = KeyValueStore::platform_default(DYNAMIC_KV_NAMESPACE);
+    let trimmed: &str = value.trim();
+    if trimmed.is_empty() {
+        let _: Option<String> = store.remove(key);
+    } else {
+        let _: bool = store.set(key, trimmed);
     }
 }
 
@@ -1477,34 +1473,17 @@ pub(crate) fn mount_dynamic_proxy_hot_update_card(
     let init_live: HotUpdateLiveStatus = live_status_sig.get_untracked();
     let env_cfg: HotUpdateProxyConfig = UpdateClientConfig::resolve_proxy_env();
     let cache_dir_opt: Option<PathBuf> = env_cfg.cache_dir_path().map(Path::to_path_buf);
-    #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
     let init_server: String = if !init_live.get_server_url().is_empty() {
         init_live.get_server_url().clone()
     } else {
         read_hot_update_storage(DYNAMIC_LS_SERVER_KEY)
             .unwrap_or_else(|| env_cfg.get_server_url().clone())
     };
-    #[cfg(not(all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
-    let init_server: String = if !init_live.get_server_url().is_empty() {
-        init_live.get_server_url().clone()
-    } else {
-        env_cfg.get_server_url().clone()
-    };
-    #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
     let init_proxy: String = if !init_live.get_proxy_url().is_empty() {
         init_live.get_proxy_url().clone()
     } else {
         read_hot_update_storage(DYNAMIC_LS_PROXY_KEY)
             .or_else(|| env_cfg.proxy_url_str().map(str::to_string))
-            .unwrap_or_default()
-    };
-    #[cfg(not(all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
-    let init_proxy: String = if !init_live.get_proxy_url().is_empty() {
-        init_live.get_proxy_url().clone()
-    } else {
-        env_cfg
-            .proxy_url_str()
-            .map(str::to_string)
             .unwrap_or_default()
     };
     let channel_name: String = if !init_live.get_channel().is_empty() {
@@ -1517,7 +1496,6 @@ pub(crate) fn mount_dynamic_proxy_hot_update_card(
     let detail_sig: Signal<String> = Signal::new(DYNAMIC_PROXY_IDLE_DETAIL.to_string());
     #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
     let web_sse_slot: WebDynamicSseSlot = Rc::new(RefCell::new(None));
-    #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
     {
         let s_persist: Signal<String> = server_sig;
         let p_persist: Signal<String> = proxy_sig;

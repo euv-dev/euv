@@ -49,6 +49,30 @@ pub(crate) const INPUT_CTX_LABEL_PASTE: &str = "Paste";
 /// Accessible and visible label for the Select All context menu action.
 pub(crate) const INPUT_CTX_LABEL_SELECT_ALL: &str = "Select All";
 
+/// Shortcut hint for Cut on macOS.
+pub(crate) const INPUT_CTX_SHORTCUT_MAC_CUT: &str = "⌘X";
+
+/// Shortcut hint for Cut on non-macOS platforms.
+pub(crate) const INPUT_CTX_SHORTCUT_CUT: &str = "Ctrl+X";
+
+/// Shortcut hint for Copy on macOS.
+pub(crate) const INPUT_CTX_SHORTCUT_MAC_COPY: &str = "⌘C";
+
+/// Shortcut hint for Copy on non-macOS platforms.
+pub(crate) const INPUT_CTX_SHORTCUT_COPY: &str = "Ctrl+C";
+
+/// Shortcut hint for Paste on macOS.
+pub(crate) const INPUT_CTX_SHORTCUT_MAC_PASTE: &str = "⌘V";
+
+/// Shortcut hint for Paste on non-macOS platforms.
+pub(crate) const INPUT_CTX_SHORTCUT_PASTE: &str = "Ctrl+V";
+
+/// Shortcut hint for Select All on macOS.
+pub(crate) const INPUT_CTX_SHORTCUT_MAC_SELECT_ALL: &str = "⌘A";
+
+/// Shortcut hint for Select All on non-macOS platforms.
+pub(crate) const INPUT_CTX_SHORTCUT_SELECT_ALL: &str = "Ctrl+A";
+
 /// Accessible label for the password visibility toggle when the field is currently masked.
 pub(crate) const PASSWORD_TOGGLE_A11Y_SHOW: &str = "Show password";
 

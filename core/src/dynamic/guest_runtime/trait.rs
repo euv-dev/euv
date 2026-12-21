@@ -302,4 +302,38 @@ pub trait GuestHostBridge: Send + 'static {
     fn resolve_image(&self, _image_id: u64) -> Option<ImageBuffer> {
         None
     }
+
+    /// Updates the active host display DPI scale factor used by `measure_text`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable bridge reference.
+    /// - `f32` - Active host DPI scale factor.
+    fn set_scale_factor(&mut self, _scale_factor: f32) {}
+
+    /// Drains any completed asynchronous `GuestHostEvent` responses queued by host imports.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable bridge reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<GuestHostEvent>` - FIFO list of completed host events ready for guest delivery.
+    fn drain_pending_host_events(&mut self) -> Vec<GuestHostEvent> {
+        Vec::new()
+    }
+
+    /// Drains any host `WindowCommand` entries emitted by guest cursor, IME, or window-command imports.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable bridge reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<WindowCommand>` - FIFO list of host window commands ready for execution.
+    fn drain_pending_window_commands(&mut self) -> Vec<WindowCommand> {
+        Vec::new()
+    }
 }

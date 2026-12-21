@@ -158,7 +158,7 @@ pub(crate) fn read_system_clipboard() -> Option<String> {
         .and_then(|guard: RwLockReadGuard<'_, Option<String>>| guard.clone())
 }
 
-/// Requests UTF-8 plain text from the host OS or browser clipboard asynchronously, invoking `on_ready` immediately on native targets and via `navigator.clipboard.readText()` with cache fallback on WebAssembly.
+/// Requests UTF-8 plain text from the host OS or browser clipboard asynchronously, invoking `on_ready` immediately on native targets, via `navigator.clipboard.readText()` on Web, and via `GuestSdkHost::host_clipboard_read()` on `guest-wasm`.
 ///
 /// # Arguments
 ///
@@ -168,9 +168,63 @@ pub(crate) fn request_system_clipboard(on_ready: ClipboardReadCallback) {
     {
         web_read_clipboard_async(on_ready);
     }
-    #[cfg(any(not(target_arch = "wasm32"), feature = "guest-wasm"))]
+    #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+    {
+        let mut callback_slot: Option<ClipboardReadCallback> = Some(on_ready);
+        let req_id: u64 = GuestSdkHost::host_clipboard_read();
+        if req_id != 0 {
+            let queued: bool = PENDING_GUEST_CLIPBOARD_CALLBACKS
+                .try_with(|cell: &RefCell<Vec<(u64, ClipboardReadCallback)>>| {
+                    if let Ok(mut pending) = cell.try_borrow_mut()
+                        && let Some(cb) = callback_slot.take()
+                    {
+                        pending.push((req_id, cb));
+                        true
+                    } else {
+                        false
+                    }
+                })
+                .unwrap_or(false);
+            if queued {
+                return;
+            }
+        }
+        if let Some(cb) = callback_slot.take() {
+            cb(read_system_clipboard());
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
     {
         on_ready(read_system_clipboard());
+    }
+}
+
+/// Completes any pending `guest-wasm` clipboard read callback for `request_id` and updates the local clipboard cache.
+///
+/// # Arguments
+///
+/// - `u64` - Async request handle returned by `GuestSdkHost::host_clipboard_read`.
+/// - `&str` - UTF-8 clipboard payload delivered by `GuestHostEvent::ClipboardData`.
+pub(crate) fn deliver_guest_clipboard_data(request_id: u64, text: &str) {
+    cache_clipboard_text(text);
+    let mut ready: Vec<ClipboardReadCallback> = Vec::new();
+    let _: Result<(), _> = PENDING_GUEST_CLIPBOARD_CALLBACKS.try_with(
+        |cell: &RefCell<Vec<(u64, ClipboardReadCallback)>>| {
+            if let Ok(mut pending) = cell.try_borrow_mut() {
+                let mut idx: usize = 0;
+                while idx < pending.len() {
+                    if pending[idx].0 == request_id || request_id == 0 {
+                        let (_, cb): (u64, ClipboardReadCallback) = pending.remove(idx);
+                        ready.push(cb);
+                    } else {
+                        idx += 1;
+                    }
+                }
+            }
+        },
+    );
+    for cb in ready {
+        cb(Some(text.to_string()));
     }
 }
 

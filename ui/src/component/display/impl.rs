@@ -144,6 +144,7 @@ impl EuvAlert {
             .get_mut_layout()
             .set_flex_direction(FlexDirection::Column)
             .set_width(Length::Percent(100.0))
+            .set_min_width(Length::Number(0.0))
             .set_padding(Edges::all(SPACE_MD))
             .set_row_gap(SPACE_XS)
             .set_column_gap(SPACE_XS)
@@ -158,17 +159,27 @@ impl EuvAlert {
             .set_radius(CornerRadius::all(geometry.get_radius_md().max(0.0)));
         col_st = col_st.with_overrides(*style);
         let mut title_st: Style = Style::default();
-        title_st.get_mut_layout().set_width(Length::Percent(100.0));
+        title_st
+            .get_mut_layout()
+            .set_width(Length::Percent(100.0))
+            .set_min_width(Length::Number(0.0))
+            .set_flex_shrink(1.0);
         title_st
             .get_mut_text()
             .set_font_size(14.0)
             .set_weight(FontWeight::SemiBold)
+            .set_overflow(TextOverflow::Wrap)
             .set_color(muted_surface.get_fg());
         let mut desc_st: Style = Style::default();
-        desc_st.get_mut_layout().set_width(Length::Percent(100.0));
+        desc_st
+            .get_mut_layout()
+            .set_width(Length::Percent(100.0))
+            .set_min_width(Length::Number(0.0))
+            .set_flex_shrink(1.0);
         desc_st
             .get_mut_text()
             .set_font_size(13.0)
+            .set_overflow(TextOverflow::Wrap)
             .set_color(theme_palette.get_muted_foreground());
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| {

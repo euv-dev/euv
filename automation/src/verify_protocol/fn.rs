@@ -22,32 +22,18 @@ pub(crate) fn host_platform_tag() -> String {
     format!("{OS}-{ARCH}")
 }
 
-/// Computes an elapsed millisecond count since `started` on native targets.
+/// Computes an elapsed millisecond count since `started` across native, browser WebAssembly, and `guest-wasm`.
 ///
 /// # Arguments
 ///
-/// - `Instant` - Start instant captured on native targets.
+/// - `MonotonicInstant` - Start instant captured at probe entry.
 ///
 /// # Returns
 ///
 /// - `u64` - Elapsed milliseconds.
-#[cfg(not(target_arch = "wasm32"))]
 #[must_use]
-fn elapsed_ms_since(started: Instant) -> u64 {
+fn elapsed_ms_since(started: MonotonicInstant) -> u64 {
     started.elapsed().as_millis() as u64
-}
-
-/// Reads monotonic browser wall-clock milliseconds via `window.performance.now()` on wasm32.
-///
-/// # Returns
-///
-/// - `Option<f64>` - High-resolution millisecond timestamp when a DOM window is available.
-#[cfg(target_arch = "wasm32")]
-#[must_use]
-fn wasm_now_ms() -> Option<f64> {
-    window()
-        .and_then(|win: Window| win.performance())
-        .map(|perf: Performance| perf.now())
 }
 
 /// Computes sorted percentile `pct` (`0.0..=1.0`) from a slice of positive millisecond samples.
@@ -434,10 +420,7 @@ fn probe_ui_consistency_suite(
     multi_viewport: bool,
     failures: &mut Vec<VerifyFailure>,
 ) -> (UiConsistencySuiteReport, f64) {
-    #[cfg(not(target_arch = "wasm32"))]
-    let started: Instant = Instant::now();
-    #[cfg(target_arch = "wasm32")]
-    let started_ms: Option<f64> = wasm_now_ms();
+    let started: MonotonicInstant = MonotonicInstant::now();
     let mut total_errors: u64 = 0;
     let mut total_warnings: u64 = 0;
     let mut total_overlaps: u64 = 0;
@@ -806,13 +789,7 @@ fn probe_ui_consistency_suite(
             None,
         ));
     }
-    #[cfg(not(target_arch = "wasm32"))]
     let elapsed_ms: u64 = elapsed_ms_since(started);
-    #[cfg(target_arch = "wasm32")]
-    let elapsed_ms: u64 = started_ms
-        .zip(wasm_now_ms())
-        .map(|(t0, t1): (f64, f64)| (t1 - t0).max(0.0) as u64)
-        .unwrap_or(0);
     let status: VerifySuiteStatus = if suite_failed {
         VerifySuiteStatus::Fail
     } else {
@@ -1346,10 +1323,7 @@ fn probe_interaction_logic_suite(
     only_3d: bool,
     failures: &mut Vec<VerifyFailure>,
 ) -> InteractionLogicSuiteReport {
-    #[cfg(not(target_arch = "wasm32"))]
-    let started: Instant = Instant::now();
-    #[cfg(target_arch = "wasm32")]
-    let started_ms: Option<f64> = wasm_now_ms();
+    let started: MonotonicInstant = MonotonicInstant::now();
     let (boost_dropouts, npc_deadlocks): (u64, u64) = probe_3d_boost_and_npc_traffic();
     let mut suite_failed: bool = false;
     if boost_dropouts > 0 {
@@ -1377,10 +1351,7 @@ fn probe_interaction_logic_suite(
         ));
     }
     if only_3d {
-        #[cfg(not(target_arch = "wasm32"))]
         let elapsed_ms: u64 = elapsed_ms_since(started);
-        #[cfg(target_arch = "wasm32")]
-        let elapsed_ms: u64 = 0;
         let status: VerifySuiteStatus = if suite_failed {
             VerifySuiteStatus::Fail
         } else {
@@ -1482,13 +1453,7 @@ fn probe_interaction_logic_suite(
             None,
         ));
     }
-    #[cfg(not(target_arch = "wasm32"))]
     let elapsed_ms: u64 = elapsed_ms_since(started);
-    #[cfg(target_arch = "wasm32")]
-    let elapsed_ms: u64 = started_ms
-        .zip(wasm_now_ms())
-        .map(|(t0, t1): (f64, f64)| (t1 - t0).max(0.0) as u64)
-        .unwrap_or(0);
     let status: VerifySuiteStatus = if suite_failed {
         VerifySuiteStatus::Fail
     } else {
@@ -1757,34 +1722,17 @@ fn run_soak_stability_probe(
     let mut completed: u64 = 0;
     let mut samples: Vec<f64> = Vec::with_capacity(VERIFY_SOAK_FRAME_COUNT as usize);
     for step in 0..VERIFY_SOAK_FRAME_COUNT {
-        #[cfg(not(target_arch = "wasm32"))]
-        let t0: Instant = Instant::now();
-        #[cfg(target_arch = "wasm32")]
-        let t0_ms: Option<f64> = wasm_now_ms();
+        let t0: MonotonicInstant = MonotonicInstant::now();
         let _: bool = tick_sig.set(step + 100);
         if app.step_frame().is_ok() {
             completed += 1;
         }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let ms: f64 = (t0.elapsed().as_nanos() as f64) / 1_000_000.0;
-            samples.push(ms.max(0.001));
-        }
-        #[cfg(target_arch = "wasm32")]
-        if let (Some(start_ms), Some(end_ms)) = (t0_ms, wasm_now_ms()) {
-            samples.push((end_ms - start_ms).max(0.001));
-        }
+        let ms: f64 = t0.elapsed_ms();
+        samples.push(ms.max(0.001));
     }
     let end_nodes: usize = app.get_scene().with_read(SceneTree::live_node_count, 0);
     let drift: u64 = end_nodes.abs_diff(start_nodes) as u64;
-    #[cfg(not(target_arch = "wasm32"))]
     let p95: MeasuredValue<f64> = MeasuredValue::measured(percentile_ms(&mut samples, 0.95));
-    #[cfg(target_arch = "wasm32")]
-    let p95: MeasuredValue<f64> = if samples.is_empty() {
-        MeasuredValue::unobservable(VERIFY_REASON_WASM_NO_INSTANT)
-    } else {
-        MeasuredValue::measured(percentile_ms(&mut samples, 0.95))
-    };
     (completed, drift, p95)
 }
 
@@ -1792,13 +1740,9 @@ fn run_soak_stability_probe(
 ///
 /// # Returns
 ///
-/// - `MeasuredValue<f64>` - Measured p95 long-scroll frame latency in milliseconds, or `Unobservable` on `wasm32` without a clock.
+/// - `MeasuredValue<f64>` - Measured p95 long-scroll frame latency in milliseconds.
 #[must_use]
 fn probe_long_scroll_latency_p95_ms() -> MeasuredValue<f64> {
-    #[cfg(target_arch = "wasm32")]
-    if wasm_now_ms().is_none() {
-        return MeasuredValue::unobservable(VERIFY_REASON_WASM_NO_INSTANT);
-    }
     #[cfg(target_arch = "wasm32")]
     let platform: PlatformKind = PlatformKind::Web;
     #[cfg(not(target_arch = "wasm32"))]
@@ -1839,10 +1783,7 @@ fn probe_long_scroll_latency_p95_ms() -> MeasuredValue<f64> {
         let total_steps: usize = VERIFY_LONG_SCROLL_WARMUP_STEPS + VERIFY_LONG_SCROLL_MEASURE_STEPS;
         for step in 0..total_steps {
             let offset_y: f32 = ((step as f32) * 180.0) % 5400.0;
-            #[cfg(not(target_arch = "wasm32"))]
-            let t0: Instant = Instant::now();
-            #[cfg(target_arch = "wasm32")]
-            let t0_ms: f64 = wasm_now_ms().unwrap_or(0.0);
+            let t0: MonotonicInstant = MonotonicInstant::now();
             app.get_scene().with_write(
                 |tree: &mut SceneTree| {
                     tree.set_scroll_offset(sc, Point::new(0.0, offset_y));
@@ -1851,10 +1792,7 @@ fn probe_long_scroll_latency_p95_ms() -> MeasuredValue<f64> {
             );
             let _: Result<FrameStats, PlatformError> = app.step_frame();
             if step >= VERIFY_LONG_SCROLL_WARMUP_STEPS {
-                #[cfg(not(target_arch = "wasm32"))]
-                let ms: f64 = (t0.elapsed().as_nanos() as f64) / 1_000_000.0;
-                #[cfg(target_arch = "wasm32")]
-                let ms: f64 = wasm_now_ms().unwrap_or(t0_ms) - t0_ms;
+                let ms: f64 = t0.elapsed_ms();
                 samples.push(ms.max(0.001));
             }
         }
@@ -1874,59 +1812,73 @@ fn probe_long_scroll_latency_p95_ms() -> MeasuredValue<f64> {
 fn probe_perf_non_regression_suite(
     failures: &mut Vec<VerifyFailure>,
 ) -> PerfNonRegressionSuiteReport {
-    #[cfg(not(target_arch = "wasm32"))]
-    let started: Instant = Instant::now();
-    #[cfg(target_arch = "wasm32")]
-    let started_ms: Option<f64> = wasm_now_ms();
+    let started: MonotonicInstant = MonotonicInstant::now();
     let mut soak_frames_val: MeasuredValue<u64> = MeasuredValue::measured(0);
     let mut soak_drift_val: MeasuredValue<u64> = MeasuredValue::measured(0);
     let mut soak_p95_val: MeasuredValue<f64> = MeasuredValue::measured(0.0);
     #[cfg(not(target_arch = "wasm32"))]
+    let (probe_platform, probe_w, probe_h, ttff_runs, warm_runs, frame_runs): (
+        PlatformKind,
+        u32,
+        u32,
+        usize,
+        u32,
+        u32,
+    ) = (PlatformKind::MacOs, 960, 540, 5, 8, 40);
+    #[cfg(target_arch = "wasm32")]
+    let (probe_platform, probe_w, probe_h, ttff_runs, warm_runs, frame_runs): (
+        PlatformKind,
+        u32,
+        u32,
+        usize,
+        u32,
+        u32,
+    ) = (PlatformKind::Web, 640, 360, 3, 6, 36);
     let (p50_val, p95_val, p99_val, ttff_val): (
         MeasuredValue<f64>,
         MeasuredValue<f64>,
         MeasuredValue<f64>,
         MeasuredValue<f64>,
     ) = {
-        let mut ttff_samples: Vec<f64> = Vec::with_capacity(5);
-        for _ in 0..5usize {
+        let mut ttff_samples: Vec<f64> = Vec::with_capacity(ttff_runs);
+        for _ in 0..ttff_runs {
             reset_verify_reactive_runtime();
-            let t0: Instant = Instant::now();
+            let t0: MonotonicInstant = MonotonicInstant::now();
             if let Ok(mut cold_app) = create_probe_app(
-                PlatformKind::MacOs,
-                960,
-                540,
+                probe_platform,
+                probe_w,
+                probe_h,
                 1.0,
                 SafeAreaInsets::default(),
             ) {
                 let cold_tick: Signal<u32> = Signal::new(0);
                 mount_perf_probe_scene(&mut cold_app, cold_tick);
                 let _: Result<FrameStats, PlatformError> = cold_app.step_frame();
-                let ms: f64 = (t0.elapsed().as_nanos() as f64) / 1_000_000.0;
+                let ms: f64 = t0.elapsed_ms();
                 ttff_samples.push(ms.max(0.001));
             }
         }
         let median_ttff: f64 = percentile_ms(&mut ttff_samples, 0.5);
         reset_verify_reactive_runtime();
-        let mut frame_samples: Vec<f64> = Vec::with_capacity(40);
+        let mut frame_samples: Vec<f64> = Vec::with_capacity(frame_runs as usize);
         if let Ok(mut app) = create_probe_app(
-            PlatformKind::MacOs,
-            960,
-            540,
+            probe_platform,
+            probe_w,
+            probe_h,
             1.0,
             SafeAreaInsets::default(),
         ) {
             let tick_sig: Signal<u32> = Signal::new(0);
             mount_perf_probe_scene(&mut app, tick_sig);
-            for warm in 0..8u32 {
+            for warm in 0..warm_runs {
                 let _: bool = tick_sig.set(warm);
                 let _: Result<FrameStats, PlatformError> = app.step_frame();
             }
-            for step in 0..40u32 {
-                let t0: Instant = Instant::now();
+            for step in 0..frame_runs {
+                let t0: MonotonicInstant = MonotonicInstant::now();
                 let _: bool = tick_sig.set(step + 10);
                 let _: Result<FrameStats, PlatformError> = app.step_frame();
-                let ms: f64 = (t0.elapsed().as_nanos() as f64) / 1_000_000.0;
+                let ms: f64 = t0.elapsed_ms();
                 frame_samples.push(ms.max(0.001));
             }
             let (s_frames, s_drift, s_p95): (u64, u64, MeasuredValue<f64>) =
@@ -1943,72 +1895,6 @@ fn probe_perf_non_regression_suite(
             MeasuredValue::measured(p95),
             MeasuredValue::measured(p99),
             MeasuredValue::measured(median_ttff),
-        )
-    };
-    #[cfg(target_arch = "wasm32")]
-    let (p50_val, p95_val, p99_val, ttff_val): (
-        MeasuredValue<f64>,
-        MeasuredValue<f64>,
-        MeasuredValue<f64>,
-        MeasuredValue<f64>,
-    ) = if wasm_now_ms().is_some() {
-        let mut ttff_samples: Vec<f64> = Vec::with_capacity(3);
-        for _ in 0..3usize {
-            reset_verify_reactive_runtime();
-            let t0: f64 = wasm_now_ms().unwrap_or(0.0);
-            if let Ok(mut cold_app) =
-                create_probe_app(PlatformKind::Web, 640, 360, 1.0, SafeAreaInsets::default())
-            {
-                let cold_tick: Signal<u32> = Signal::new(0);
-                mount_perf_probe_scene(&mut cold_app, cold_tick);
-                let _: Result<FrameStats, PlatformError> = cold_app.step_frame();
-                let ms: f64 = (wasm_now_ms().unwrap_or(t0) - t0).max(0.001);
-                ttff_samples.push(ms);
-            }
-        }
-        let median_ttff: f64 = percentile_ms(&mut ttff_samples, 0.5);
-        reset_verify_reactive_runtime();
-        let mut frame_samples: Vec<f64> = Vec::with_capacity(36);
-        if let Ok(mut app) =
-            create_probe_app(PlatformKind::Web, 640, 360, 1.0, SafeAreaInsets::default())
-        {
-            let tick_sig: Signal<u32> = Signal::new(0);
-            mount_perf_probe_scene(&mut app, tick_sig);
-            for warm in 0..6u32 {
-                let _: bool = tick_sig.set(warm);
-                let _: Result<FrameStats, PlatformError> = app.step_frame();
-            }
-            for step in 0..36u32 {
-                let t0: f64 = wasm_now_ms().unwrap_or(0.0);
-                let _: bool = tick_sig.set(step + 10);
-                let _: Result<FrameStats, PlatformError> = app.step_frame();
-                let ms: f64 = (wasm_now_ms().unwrap_or(t0) - t0).max(0.001);
-                frame_samples.push(ms);
-            }
-            let (s_frames, s_drift, s_p95): (u64, u64, MeasuredValue<f64>) =
-                run_soak_stability_probe(&mut app, tick_sig);
-            soak_frames_val = MeasuredValue::measured(s_frames);
-            soak_drift_val = MeasuredValue::measured(s_drift);
-            soak_p95_val = s_p95;
-        }
-        let p50: f64 = percentile_ms(&mut frame_samples, 0.50);
-        let p95: f64 = percentile_ms(&mut frame_samples, 0.95);
-        let p99: f64 = percentile_ms(&mut frame_samples, 0.99);
-        (
-            MeasuredValue::measured(p50),
-            MeasuredValue::measured(p95),
-            MeasuredValue::measured(p99),
-            MeasuredValue::measured(median_ttff),
-        )
-    } else {
-        soak_frames_val = MeasuredValue::unobservable(VERIFY_REASON_WASM_NO_INSTANT);
-        soak_drift_val = MeasuredValue::unobservable(VERIFY_REASON_WASM_NO_INSTANT);
-        soak_p95_val = MeasuredValue::unobservable(VERIFY_REASON_WASM_NO_INSTANT);
-        (
-            MeasuredValue::unobservable(VERIFY_REASON_WASM_NO_INSTANT),
-            MeasuredValue::unobservable(VERIFY_REASON_WASM_NO_INSTANT),
-            MeasuredValue::unobservable(VERIFY_REASON_WASM_NO_INSTANT),
-            MeasuredValue::unobservable(VERIFY_REASON_WASM_NO_INSTANT),
         )
     };
     let long_scroll_p95_val: MeasuredValue<f64> = probe_long_scroll_latency_p95_ms();
@@ -2165,13 +2051,7 @@ fn probe_perf_non_regression_suite(
     {
         suite_failed = true;
     }
-    #[cfg(not(target_arch = "wasm32"))]
     let elapsed_ms: u64 = elapsed_ms_since(started);
-    #[cfg(target_arch = "wasm32")]
-    let elapsed_ms: u64 = started_ms
-        .zip(wasm_now_ms())
-        .map(|(t0, t1): (f64, f64)| (t1 - t0).max(0.0) as u64)
-        .unwrap_or(0);
     let status: VerifySuiteStatus = if suite_failed {
         VerifySuiteStatus::Fail
     } else {
@@ -2475,10 +2355,7 @@ fn probe_visual_quality_suite(
     cached_wcag_floor: Option<f64>,
     failures: &mut Vec<VerifyFailure>,
 ) -> VisualQualitySuiteReport {
-    #[cfg(not(target_arch = "wasm32"))]
-    let started: Instant = Instant::now();
-    #[cfg(target_arch = "wasm32")]
-    let started_ms: Option<f64> = wasm_now_ms();
+    let started: MonotonicInstant = MonotonicInstant::now();
     let flicker_var: f64 = probe_3d_temporal_flicker_variance();
     let mut suite_failed: bool = false;
     if flicker_var > VERIFY_DEFAULT_MAX_TEMPORAL_3D_FLICKER_VAR {
@@ -2494,10 +2371,7 @@ fn probe_visual_quality_suite(
         ));
     }
     if only_3d {
-        #[cfg(not(target_arch = "wasm32"))]
         let elapsed_ms: u64 = elapsed_ms_since(started);
-        #[cfg(target_arch = "wasm32")]
-        let elapsed_ms: u64 = 0;
         let status: VerifySuiteStatus = if suite_failed {
             VerifySuiteStatus::Fail
         } else {
@@ -2616,13 +2490,7 @@ fn probe_visual_quality_suite(
             None,
         ));
     }
-    #[cfg(not(target_arch = "wasm32"))]
     let elapsed_ms: u64 = elapsed_ms_since(started);
-    #[cfg(target_arch = "wasm32")]
-    let elapsed_ms: u64 = started_ms
-        .zip(wasm_now_ms())
-        .map(|(t0, t1): (f64, f64)| (t1 - t0).max(0.0) as u64)
-        .unwrap_or(0);
     let status: VerifySuiteStatus = if suite_failed {
         VerifySuiteStatus::Fail
     } else {
@@ -3350,6 +3218,7 @@ fn sample_steady_state_allocs(frame_id: u64) -> u64 {
 ///
 /// - `VerifyRunConfig` - Normalized suite, commit, viewport, and fail-fast configuration.
 #[cfg(any(test, debug_assertions, feature = "devtools"))]
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 #[must_use]
 pub(crate) fn verify_run_config_from_request(request: &Value) -> VerifyRunConfig {
     let mut config: VerifyRunConfig = VerifyRunConfig::default();
@@ -3387,10 +3256,7 @@ pub(crate) fn verify_run_config_from_request(request: &Value) -> VerifyRunConfig
 pub(crate) fn run_headless_verify_protocol(config: &VerifyRunConfig) -> VerifyProtocolReportV1 {
     let _run_guard: VerifyRunLockGuard = VerifyRunLockGuard::acquire();
     PanicForensicsRecord::install_hook();
-    #[cfg(not(target_arch = "wasm32"))]
-    let started: Instant = Instant::now();
-    #[cfg(target_arch = "wasm32")]
-    let started_ms: Option<f64> = wasm_now_ms();
+    let started: MonotonicInstant = MonotonicInstant::now();
     let filter: VerifySuiteFilter = config.get_suite_filter();
     let fail_fast: bool = config.get_fail_fast();
     let multi_viewport: bool = config.get_multi_viewport();
@@ -3444,13 +3310,7 @@ pub(crate) fn run_headless_verify_protocol(config: &VerifyRunConfig) -> VerifyPr
     } else {
         VerifyVerdict::Pass
     };
-    #[cfg(not(target_arch = "wasm32"))]
     let elapsed_ms: u64 = elapsed_ms_since(started);
-    #[cfg(target_arch = "wasm32")]
-    let elapsed_ms: u64 = started_ms
-        .zip(wasm_now_ms())
-        .map(|(t0, t1): (f64, f64)| (t1 - t0).max(0.0) as u64)
-        .unwrap_or(0);
     let commit_sha: String = if config.get_commit_sha().trim().is_empty() {
         VERIFY_DEFAULT_COMMIT.to_string()
     } else {
@@ -3659,10 +3519,7 @@ pub(crate) fn run_live_verify_protocol_with_config(
     config: &VerifyRunConfig,
     hooks: Option<&AiAppHooks>,
 ) -> VerifyProtocolReportV1 {
-    #[cfg(not(target_arch = "wasm32"))]
-    let started: Instant = Instant::now();
-    #[cfg(target_arch = "wasm32")]
-    let started_ms: Option<f64> = wasm_now_ms();
+    let started: MonotonicInstant = MonotonicInstant::now();
     let suite_filter: VerifySuiteFilter = config.get_suite_filter();
     let active_route: String = hooks
         .and_then(|hook_ref: &AiAppHooks| hook_ref.read_route())
@@ -3806,18 +3663,7 @@ pub(crate) fn run_live_verify_protocol_with_config(
             let _: &mut VerifyProtocolReportV1 = report.set_verdict(VerifyVerdict::Fail);
         }
     }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let _: &mut VerifyProtocolReportV1 = report.set_elapsed_ms(elapsed_ms_since(started));
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        let wasm_elapsed: u64 = started_ms
-            .zip(wasm_now_ms())
-            .map(|(t0, t1): (f64, f64)| (t1 - t0).max(0.0) as u64)
-            .unwrap_or(0);
-        let _: &mut VerifyProtocolReportV1 = report.set_elapsed_ms(wasm_elapsed);
-    }
+    let _: &mut VerifyProtocolReportV1 = report.set_elapsed_ms(elapsed_ms_since(started));
     report
 }
 
@@ -4266,6 +4112,7 @@ pub(crate) fn capture_panic_forensics_report() -> VerifyPanicForensicsReportV1 {
 ///
 /// - `String` - Normalized JSON error payload.
 #[cfg(any(test, debug_assertions, feature = "devtools"))]
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 #[must_use]
 fn no_live_app_json() -> String {
     let resp: AiSchemaResponse = AiSchemaResponse::failure_with_code(
@@ -4287,6 +4134,7 @@ fn no_live_app_json() -> String {
 ///
 /// - `String` - Normalized JSON response payload.
 #[cfg(any(test, debug_assertions, feature = "devtools"))]
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 #[must_use]
 pub(crate) fn dispatch_ai_protocol_json(
     app: Option<&mut App>,
@@ -4434,6 +4282,7 @@ pub(crate) fn dispatch_ai_protocol_json(
 ///
 /// - `String` - Normalized JSON response string.
 #[cfg(any(debug_assertions, feature = "devtools"))]
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 #[must_use]
 pub(crate) fn dispatch_headless_ai_protocol_json(request_json: &str) -> String {
     dispatch_ai_protocol_json(None, None, request_json)
@@ -4495,95 +4344,97 @@ pub unsafe extern "C" fn euv_ai_protocol_free_string(ptr: *mut c_char) {
     }
 }
 
-/// Installs the browser `window.__euvAiProtocol` JS bridge on `wasm32` when the `devtools` feature is enabled.
-#[cfg(all(target_arch = "wasm32", any(debug_assertions, feature = "devtools")))]
+/// Installs the browser `window.__euvAiProtocol` JS bridge on browser `wasm32` when `devtools` is enabled (no-op on native, `guest-wasm`, or default release builds).
 pub(crate) fn install_wasm_ai_protocol_bridge() {
-    let Some(browser_win) = window() else {
-        return;
-    };
-    let bridge_obj: Object = Object::new();
-    let invoke_cb: Closure<dyn Fn(String) -> String> = Closure::new(|req_json: String| -> String {
-        dispatch_headless_ai_protocol_json(&req_json)
-    });
-    let verify_cb: Closure<dyn Fn(String) -> String> =
-        Closure::new(|suite_name: String| -> String {
-            let req: String = format!("{{\"op\":\"verify_protocol\",\"suite\":\"{suite_name}\"}}");
-            dispatch_headless_ai_protocol_json(&req)
+    #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+    #[cfg(any(debug_assertions, feature = "devtools"))]
+    {
+        let Some(browser_win) = window() else {
+            return;
+        };
+        let bridge_obj: Object = Object::new();
+        let invoke_cb: Closure<dyn Fn(String) -> String> =
+            Closure::new(|req_json: String| -> String {
+                dispatch_headless_ai_protocol_json(&req_json)
+            });
+        let verify_cb: Closure<dyn Fn(String) -> String> =
+            Closure::new(|suite_name: String| -> String {
+                let req: String =
+                    format!("{{\"op\":\"verify_protocol\",\"suite\":\"{suite_name}\"}}");
+                dispatch_headless_ai_protocol_json(&req)
+            });
+        let display_cb: Closure<dyn Fn() -> String> = Closure::new(|| -> String {
+            dispatch_headless_ai_protocol_json(VERIFY_WASM_REQ_DISPLAY_SNAPSHOT)
         });
-    let display_cb: Closure<dyn Fn() -> String> = Closure::new(|| -> String {
-        dispatch_headless_ai_protocol_json(VERIFY_WASM_REQ_DISPLAY_SNAPSHOT)
-    });
-    let events_cb: Closure<dyn Fn() -> String> = Closure::new(|| -> String {
-        dispatch_headless_ai_protocol_json(VERIFY_WASM_REQ_EVENT_TRACE)
-    });
-    let telemetry_cb: Closure<dyn Fn() -> String> = Closure::new(|| -> String {
-        dispatch_headless_ai_protocol_json(VERIFY_WASM_REQ_RUNTIME_TELEMETRY)
-    });
-    let panics_cb: Closure<dyn Fn() -> String> = Closure::new(|| -> String {
-        dispatch_headless_ai_protocol_json(VERIFY_WASM_REQ_PANIC_FORENSICS)
-    });
-    let action_cb: Closure<dyn Fn(String) -> String> = Closure::new(|req_json: String| -> String {
-        let req: String = format!("{{\"op\":\"dispatch_action\",\"action\":{req_json}}}");
-        dispatch_headless_ai_protocol_json(&req)
-    });
-    let diagnostics_cb: Closure<dyn Fn() -> String> = Closure::new(|| -> String {
-        dispatch_headless_ai_protocol_json(VERIFY_WASM_REQ_DIAGNOSTICS)
-    });
-    let _: Result<bool, JsValue> = Reflect::set(
-        bridge_obj.as_ref(),
-        &JsValue::from_str(VERIFY_WASM_FN_INVOKE),
-        invoke_cb.as_ref(),
-    );
-    let _: Result<bool, JsValue> = Reflect::set(
-        bridge_obj.as_ref(),
-        &JsValue::from_str(VERIFY_WASM_FN_VERIFY),
-        verify_cb.as_ref(),
-    );
-    let _: Result<bool, JsValue> = Reflect::set(
-        bridge_obj.as_ref(),
-        &JsValue::from_str(VERIFY_WASM_FN_DISPLAY),
-        display_cb.as_ref(),
-    );
-    let _: Result<bool, JsValue> = Reflect::set(
-        bridge_obj.as_ref(),
-        &JsValue::from_str(VERIFY_WASM_FN_EVENTS),
-        events_cb.as_ref(),
-    );
-    let _: Result<bool, JsValue> = Reflect::set(
-        bridge_obj.as_ref(),
-        &JsValue::from_str(VERIFY_WASM_FN_TELEMETRY),
-        telemetry_cb.as_ref(),
-    );
-    let _: Result<bool, JsValue> = Reflect::set(
-        bridge_obj.as_ref(),
-        &JsValue::from_str(VERIFY_WASM_FN_PANICS),
-        panics_cb.as_ref(),
-    );
-    let _: Result<bool, JsValue> = Reflect::set(
-        bridge_obj.as_ref(),
-        &JsValue::from_str(VERIFY_WASM_FN_ACTION),
-        action_cb.as_ref(),
-    );
-    let _: Result<bool, JsValue> = Reflect::set(
-        bridge_obj.as_ref(),
-        &JsValue::from_str(VERIFY_WASM_FN_DIAGNOSTICS),
-        diagnostics_cb.as_ref(),
-    );
-    let _: Result<bool, JsValue> = Reflect::set(
-        browser_win.as_ref(),
-        &JsValue::from_str(VERIFY_WASM_GLOBAL_BRIDGE),
-        bridge_obj.as_ref(),
-    );
-    invoke_cb.forget();
-    verify_cb.forget();
-    display_cb.forget();
-    events_cb.forget();
-    telemetry_cb.forget();
-    panics_cb.forget();
-    action_cb.forget();
-    diagnostics_cb.forget();
+        let events_cb: Closure<dyn Fn() -> String> = Closure::new(|| -> String {
+            dispatch_headless_ai_protocol_json(VERIFY_WASM_REQ_EVENT_TRACE)
+        });
+        let telemetry_cb: Closure<dyn Fn() -> String> = Closure::new(|| -> String {
+            dispatch_headless_ai_protocol_json(VERIFY_WASM_REQ_RUNTIME_TELEMETRY)
+        });
+        let panics_cb: Closure<dyn Fn() -> String> = Closure::new(|| -> String {
+            dispatch_headless_ai_protocol_json(VERIFY_WASM_REQ_PANIC_FORENSICS)
+        });
+        let action_cb: Closure<dyn Fn(String) -> String> =
+            Closure::new(|req_json: String| -> String {
+                let req: String = format!("{{\"op\":\"dispatch_action\",\"action\":{req_json}}}");
+                dispatch_headless_ai_protocol_json(&req)
+            });
+        let diagnostics_cb: Closure<dyn Fn() -> String> = Closure::new(|| -> String {
+            dispatch_headless_ai_protocol_json(VERIFY_WASM_REQ_DIAGNOSTICS)
+        });
+        let _: Result<bool, JsValue> = Reflect::set(
+            bridge_obj.as_ref(),
+            &JsValue::from_str(VERIFY_WASM_FN_INVOKE),
+            invoke_cb.as_ref(),
+        );
+        let _: Result<bool, JsValue> = Reflect::set(
+            bridge_obj.as_ref(),
+            &JsValue::from_str(VERIFY_WASM_FN_VERIFY),
+            verify_cb.as_ref(),
+        );
+        let _: Result<bool, JsValue> = Reflect::set(
+            bridge_obj.as_ref(),
+            &JsValue::from_str(VERIFY_WASM_FN_DISPLAY),
+            display_cb.as_ref(),
+        );
+        let _: Result<bool, JsValue> = Reflect::set(
+            bridge_obj.as_ref(),
+            &JsValue::from_str(VERIFY_WASM_FN_EVENTS),
+            events_cb.as_ref(),
+        );
+        let _: Result<bool, JsValue> = Reflect::set(
+            bridge_obj.as_ref(),
+            &JsValue::from_str(VERIFY_WASM_FN_TELEMETRY),
+            telemetry_cb.as_ref(),
+        );
+        let _: Result<bool, JsValue> = Reflect::set(
+            bridge_obj.as_ref(),
+            &JsValue::from_str(VERIFY_WASM_FN_PANICS),
+            panics_cb.as_ref(),
+        );
+        let _: Result<bool, JsValue> = Reflect::set(
+            bridge_obj.as_ref(),
+            &JsValue::from_str(VERIFY_WASM_FN_ACTION),
+            action_cb.as_ref(),
+        );
+        let _: Result<bool, JsValue> = Reflect::set(
+            bridge_obj.as_ref(),
+            &JsValue::from_str(VERIFY_WASM_FN_DIAGNOSTICS),
+            diagnostics_cb.as_ref(),
+        );
+        let _: Result<bool, JsValue> = Reflect::set(
+            browser_win.as_ref(),
+            &JsValue::from_str(VERIFY_WASM_GLOBAL_BRIDGE),
+            bridge_obj.as_ref(),
+        );
+        invoke_cb.forget();
+        verify_cb.forget();
+        display_cb.forget();
+        events_cb.forget();
+        telemetry_cb.forget();
+        panics_cb.forget();
+        action_cb.forget();
+        diagnostics_cb.forget();
+    }
 }
-
-/// Zero-cost no-op `install_wasm_ai_protocol_bridge` stub for non-WASM targets or default production builds without `devtools`.
-#[cfg(not(all(target_arch = "wasm32", any(debug_assertions, feature = "devtools"))))]
-pub(crate) const fn install_wasm_ai_protocol_bridge() {}
