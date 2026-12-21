@@ -98,7 +98,11 @@ pub const SHOWCASE_THEME_PREFS_KEY: &str = "euv.example.ui.prefs.v1";
 pub const SHOWCASE_SETTINGS_PREFS_KEY: &str = "euv.example.settings.v1";
 
 pub(crate) const SHOWCASE_BUNDLE_ID: &str = "dev.euv.showcase";
+/// AI Schema hook theme mode label for dark appearance.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) const THEME_MODE_DARK: &str = "Dark";
+/// AI Schema hook theme mode label for light appearance.
+#[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) const THEME_MODE_LIGHT: &str = "Light";
 pub(crate) const STATUS_RESTORED_NATIVE_SHELL: &str = "Restored built-in native dashboard shell";
 pub(crate) const NAV_SEC_START: &str = "START";

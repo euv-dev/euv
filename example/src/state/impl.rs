@@ -4321,6 +4321,26 @@ impl ShowcaseState {
         }
     }
 
+    /// Returns the live effective semantic version string (tracking active hot-swapped WASM releases reactively and falling back to `SHOWCASE_RELEASE_VERSION`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Reactive showcase state reference.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Effective semantic version without leading `"v"` prefix.
+    #[must_use]
+    pub fn effective_release_version(&self) -> String {
+        let snap: ReleaseUpdateSnapshot = self.get_release_update_snapshot().get();
+        let raw: &str = snap.effective_version().trim().trim_start_matches('v');
+        if raw.is_empty() {
+            SHOWCASE_RELEASE_VERSION.trim_start_matches('v').to_string()
+        } else {
+            raw.to_string()
+        }
+    }
+
     /// Serializes the active showcase state into a versioned `GuestSwapEnvelope` for `App` native-to-guest swaps.
     ///
     /// # Arguments
@@ -4639,6 +4659,7 @@ impl ShowcaseState {
     /// # Returns
     ///
     /// - `AiAppHooks` - Configured AI automation hooks bound to this state.
+    #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
     #[must_use]
     pub fn build_ai_hooks(&self) -> AiAppHooks {
         let route_get: Signal<String> = self.get_route();
@@ -7918,6 +7939,7 @@ impl ShowcaseState {
     ///
     /// - `Option<String>` - Serialized `AiSchemaResponse` JSON when handled.
     #[cfg(any(debug_assertions, feature = "devtools", test))]
+    #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
     #[must_use]
     pub fn dispatch_automation_uri(app: &mut App, state: &Self, uri: &str) -> Option<String> {
         dispatch_automation_uri(app, state, uri)
@@ -8230,7 +8252,7 @@ impl ShowcaseState {
     /// # Returns
     ///
     /// - `bool` - `true` when standby canvas pre-warming began.
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
     #[must_use]
     pub fn web_begin_independent_canvas_switch(
         target: ShowcaseWebPresentationPath,
@@ -8251,7 +8273,7 @@ impl ShowcaseState {
     /// # Returns
     ///
     /// - `bool` - `true` when the atomic swap committed.
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
     #[must_use]
     pub fn web_commit_independent_canvas_switch(
         expected_width: u32,

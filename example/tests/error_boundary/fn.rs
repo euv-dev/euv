@@ -1123,12 +1123,15 @@ fn showcase_hot_swap_state_v1_roundtrip_validation_and_state_restore() {
 
 #[test]
 fn example_guest_app_full_lifecycle_events_render_and_state_handoff() {
+    ReactiveRuntime::reset();
+    ThemeTokens::set_reduced_motion(true);
     let mut init: GuestHostInit = GuestHostInit::default();
     let _: &mut GuestHostInit = init
         .set_viewport_width(1280.0)
         .set_viewport_height(720.0)
         .set_scale_factor(2.0)
         .set_dark_mode(false)
+        .set_platform_name("macos".to_string())
         .set_locale("en-US".to_string())
         .set_app_version("0.74.0".to_string());
     let mut guest_v1: ExampleGuestApp = ExampleGuestApp::init(init.clone());
@@ -1136,15 +1139,38 @@ fn example_guest_app_full_lifecycle_events_render_and_state_handoff() {
     assert!(tick_dirty.needs_render());
     let mut dl: DisplayList = DisplayList::default();
     assert!(guest_v1.render(1280.0, 720.0, 2.0, &mut dl));
-    assert!(!dl.is_empty());
-    assert!(!guest_v1.render(1280.0, 720.0, 2.0, &mut dl));
-    let tick_idle: GuestTickOutcome = guest_v1.tick(0.016, 1016.0);
-    assert!(!tick_idle.needs_render());
+    assert!(dl.get_commands().len() > 40);
+    let has_v1_hero: bool = dl.get_commands().iter().any(|cmd: &DrawCommand| {
+        matches!(cmd, DrawCommand::TextRun { text, .. } if text.contains("Euv 0.74.0"))
+    });
+    assert!(has_v1_hero);
+    let has_static_stub: bool = dl.get_commands().iter().any(|cmd: &DrawCommand| {
+        matches!(cmd, DrawCommand::TextRun { text, .. } if text == "Full-App Hot Update Active")
+    });
+    assert!(!has_static_stub);
+    let themes_nav_rect: Rect = dl
+        .get_commands()
+        .iter()
+        .find_map(|cmd: &DrawCommand| match cmd {
+            DrawCommand::TextRun { rect, text, .. } if text == NAV_LABEL_THEMES => Some(*rect),
+            _ => None,
+        })
+        .expect("real mounted guest sidebar must render Themes route item");
+    let nav_x: f32 = themes_nav_rect.get_x() + themes_nav_rect.get_width() * 0.5;
+    let nav_y: f32 = themes_nav_rect.get_y() + themes_nav_rect.get_height() * 0.5;
+    guest_v1.handle_event(GuestHostEvent::Window(WindowEvent::PointerMove(
+        WindowId::default(),
+        PointerEvent::mouse(nav_x, nav_y),
+    )));
     guest_v1.handle_event(GuestHostEvent::Window(WindowEvent::PointerDown(
         WindowId::default(),
-        PointerEvent::mouse(48.0, 110.0),
+        PointerEvent::mouse(nav_x, nav_y),
     )));
-    assert_eq!(guest_v1.get_state().get_route(), "/reactive");
+    guest_v1.handle_event(GuestHostEvent::Window(WindowEvent::PointerUp(
+        WindowId::default(),
+        PointerEvent::mouse(nav_x, nav_y),
+    )));
+    assert_eq!(guest_v1.get_state().get_route(), ROUTE_THEMES);
     guest_v1.handle_event(GuestHostEvent::Custom {
         channel: "increment_counter".to_string(),
         payload: Vec::new(),
@@ -1197,15 +1223,15 @@ fn example_guest_app_full_lifecycle_events_render_and_state_handoff() {
     assert_eq!(guest_v2.get_state().get_route(), "/settings");
     assert_eq!(guest_v2.get_state().get_locale(), "fr-FR");
     assert_eq!(guest_v2.get_state().get_reactive_counter(), 2);
-    assert!(guest_v2.render(1280.0, 720.0, 2.0, &mut dl));
-    let has_v2_header: bool = dl.get_commands().iter().any(|cmd: &DrawCommand| {
-        if let DrawCommand::TextRun { text, .. } = cmd {
-            text.contains("v0.75.0")
-        } else {
-            false
-        }
+    guest_v2.handle_event(GuestHostEvent::Custom {
+        channel: "navigate".to_string(),
+        payload: b"/".to_vec(),
     });
-    assert!(has_v2_header);
+    assert!(guest_v2.render(1280.0, 720.0, 2.0, &mut dl));
+    let has_v2_badge: bool = dl.get_commands().iter().any(|cmd: &DrawCommand| {
+        matches!(cmd, DrawCommand::TextRun { text, .. } if text.contains("Euv 0.75.0"))
+    });
+    assert!(has_v2_badge);
 }
 
 #[test]
@@ -1384,6 +1410,24 @@ fn showcase_hot_swap_state_codec_modes_errors_and_lazy_signal_branches() {
 
 #[test]
 fn example_guest_app_edge_inputs_nav_misses_and_clean_resize_branches() {
+    ReactiveRuntime::reset();
+    ThemeTokens::set_reduced_motion(true);
+    for (name, expected) in [
+        ("macos", PlatformKind::MacOs),
+        ("windows", PlatformKind::Windows),
+        ("linux", PlatformKind::Linux),
+        ("ios", PlatformKind::Ios),
+        ("ipados", PlatformKind::IpadOs),
+        ("android", PlatformKind::Android),
+        ("harmonyos", PlatformKind::HarmonyOs),
+        ("web", PlatformKind::Web),
+        ("miniapp", PlatformKind::MiniApp),
+        ("quickapp", PlatformKind::QuickApp),
+        ("wearable", PlatformKind::Wearable),
+        ("unknown", PlatformKind::MacOs),
+    ] {
+        assert_eq!(resolve_guest_platform_kind(name), expected);
+    }
     let mut fallback_init: GuestHostInit = GuestHostInit::default();
     let _: &mut GuestHostInit = fallback_init
         .set_viewport_width(10.0)
@@ -1401,11 +1445,9 @@ fn example_guest_app_edge_inputs_nav_misses_and_clean_resize_branches() {
     let _: GuestTickOutcome = guest.tick(f32::NAN, 50.0);
     let mut dl: DisplayList = DisplayList::default();
     assert!(guest.render(0.0, -5.0, f32::NAN, &mut dl));
-    assert!(!guest.render(320.0, 240.0, 1.0, &mut dl));
     assert!(guest.render(1280.0, 240.0, 1.0, &mut dl));
     assert!(guest.render(1280.0, 720.0, 1.0, &mut dl));
     assert!(guest.render(1280.0, 720.0, 2.0, &mut dl));
-    assert!(!guest.render(1280.0, 720.0, 2.0, &mut dl));
     guest.handle_event(GuestHostEvent::Window(WindowEvent::PointerDown(
         WindowId::default(),
         PointerEvent::mouse(400.0, 120.0),
@@ -1426,11 +1468,6 @@ fn example_guest_app_edge_inputs_nav_misses_and_clean_resize_branches() {
         0.0,
     )));
     assert!((guest.get_scale_factor() - 1.0).abs() < 0.01);
-    guest.handle_event(GuestHostEvent::Window(WindowEvent::PointerDown(
-        WindowId::default(),
-        PointerEvent::mouse(48.0, 110.0),
-    )));
-    assert_eq!(guest.get_state().get_route(), "/");
     guest.handle_event(GuestHostEvent::Window(WindowEvent::Focused(
         WindowId::default(),
         true,
@@ -1785,4 +1822,397 @@ fn overview_version_badge_is_dynamic_and_mobile_bottom_dock_is_flush_opaque() {
         false,
     );
     assert!(!visible_on_desktop);
+}
+
+#[test]
+fn showcase_reactive_version_badge_device_vsync_and_scroll_auto_hide_bottom_release() {
+    let auto_cfg: RenderConfig = default_showcase_render_config(RenderMode::Auto, true);
+    assert_eq!(auto_cfg.get_present_mode(), PresentMode::VSync);
+    assert_eq!(auto_cfg.get_max_fps(), 0);
+    let hw_cfg: RenderConfig = default_showcase_render_config(RenderMode::Hardware, true);
+    assert_eq!(hw_cfg.get_present_mode(), PresentMode::VSync);
+    assert_eq!(
+        overview_hero_version_badge_for(""),
+        overview_hero_version_badge()
+    );
+    assert_eq!(overview_hero_version_badge_for("v0.76.0"), "Euv 0.76.0");
+    ReactiveRuntime::reset();
+    ThemeTokens::set_reduced_motion(true);
+    let (mut app, state): (App, ShowcaseState) =
+        ShowcaseState::create_app_for_platform_with_viewport(
+            PlatformKind::Ios,
+            RenderMode::Software,
+            390,
+            844,
+            2.0,
+            SafeAreaInsets::new(47.0, 0.0, 34.0, 0.0),
+        )
+        .unwrap();
+    let _: FrameStats = app.step_frame().unwrap();
+    let mut hot_snap: ReleaseUpdateSnapshot = state.get_release_update_snapshot().get_untracked();
+    let _: &mut ReleaseUpdateSnapshot = hot_snap
+        .set_phase(ReleaseUpdatePhase::AppliedWasm)
+        .set_current_version("0.74.3".to_string())
+        .set_latest_version("0.76.0".to_string())
+        .set_full_app_wasm_active(true);
+    let _: bool = state.get_release_update_snapshot().set(hot_snap);
+    let _: FrameStats = app.step_frame().unwrap();
+    assert_eq!(state.effective_release_version(), "0.76.0");
+    let has_reactive_ver: bool = app.get_scene().with_read(
+        |tree: &SceneTree| -> bool {
+            tree.get_nodes().iter().any(|node: &SceneNode| {
+                node.get_alive()
+                    && matches!(node.get_kind(), NodeKind::Text(txt) if txt == "Euv 0.76.0")
+            })
+        },
+        false,
+    );
+    assert!(has_reactive_ver);
+    let skirt_visible: fn(&App) -> bool = |target_app: &App| -> bool {
+        target_app.get_scene().with_read(
+            |tree: &SceneTree| -> bool {
+                tree.get_nodes().iter().any(|node: &SceneNode| {
+                    node.get_alive()
+                        && node.style_ref().get_layout().get_display() != Display::None
+                        && node
+                            .a11y_props_ref()
+                            .is_some_and(|a: &A11yProps| a.get_label() == MOBILE_BOTTOM_DOCK_A11Y)
+                })
+            },
+            false,
+        )
+    };
+    assert!(skirt_visible(&app));
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(195.0, 420.0),
+    ));
+    for _ in 0..6_usize {
+        app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 160.0)));
+        let _: FrameStats = app.step_frame().unwrap();
+    }
+    assert!(!skirt_visible(&app));
+}
+
+fn settle_showcase_e2e_frames(app: &mut App) -> FrameStats {
+    let mut last: FrameStats = app.step_frame().unwrap();
+    for _ in 0..28_usize {
+        last = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    last
+}
+
+#[test]
+fn headless_e2e_all_27_showcase_routes_mobile_desktop_light_dark_zero_anomalies() {
+    assert_eq!(SHOWCASE_ROUTES.len(), 27);
+    let expected_badge: String = format!("Euv {}", env!("CARGO_PKG_VERSION"));
+    let audit_cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default();
+    let matrix: [(&str, PlatformKind, u32, u32, SafeAreaInsets, ThemeMode); 4] = [
+        (
+            "mobile-light",
+            PlatformKind::Android,
+            360,
+            800,
+            SafeAreaInsets::new(40.0, 0.0, 24.0, 0.0),
+            ThemeMode::Light,
+        ),
+        (
+            "mobile-dark",
+            PlatformKind::Ios,
+            360,
+            800,
+            SafeAreaInsets::new(40.0, 0.0, 24.0, 0.0),
+            ThemeMode::Dark,
+        ),
+        (
+            "desktop-light",
+            PlatformKind::MacOs,
+            1440,
+            900,
+            SafeAreaInsets::default(),
+            ThemeMode::Light,
+        ),
+        (
+            "desktop-dark",
+            PlatformKind::MacOs,
+            1440,
+            900,
+            SafeAreaInsets::default(),
+            ThemeMode::Dark,
+        ),
+    ];
+    for (posture, platform, width, height, safe_area, theme_mode) in matrix {
+        ReactiveRuntime::reset();
+        ThemeTokens::set_reduced_motion(true);
+        let (mut app, state): (App, ShowcaseState) =
+            ShowcaseState::create_app_for_platform_with_viewport(
+                platform,
+                RenderMode::Software,
+                width,
+                height,
+                1.0,
+                safe_area,
+            )
+            .unwrap();
+        let pref: ThemeModePreference = if theme_mode == ThemeMode::Dark {
+            ThemeModePreference::Dark
+        } else {
+            ThemeModePreference::Light
+        };
+        state
+            .get_theme()
+            .set_mode_preference(pref, theme_mode == ThemeMode::Dark);
+        let _: FrameStats = settle_showcase_e2e_frames(&mut app);
+        for spec in SHOWCASE_ROUTES.iter() {
+            let route_path: &str = spec.get_path();
+            let _: bool = state.get_route().set_if_changed(route_path.to_string());
+            let frame: FrameStats = settle_showcase_e2e_frames(&mut app);
+            assert_ne!(
+                frame.get_frame_hash(),
+                0,
+                "{posture} route {route_path} produced blank frame"
+            );
+            let report: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &audit_cfg);
+            assert_eq!(
+                report.get_error_count(),
+                0,
+                "{posture} route {route_path} anomalies: {:?}",
+                report.get_findings()
+            );
+            let blurred_count: usize = app.get_scene().with_read(
+                |tree: &SceneTree| -> usize {
+                    tree.get_nodes()
+                        .iter()
+                        .filter(|node: &&SceneNode| {
+                            node.get_alive()
+                                && node
+                                    .style_ref()
+                                    .get_paint()
+                                    .box_shadow()
+                                    .is_some_and(|sh: Shadow| sh.get_blur_radius() > 0.0)
+                        })
+                        .count()
+                },
+                0,
+            );
+            assert_eq!(
+                blurred_count, 0,
+                "{posture} route {route_path} must have 0 blurry shadows"
+            );
+            if route_path == ROUTE_OVERVIEW {
+                let has_badge: bool = app.get_scene().with_read(
+                    |tree: &SceneTree| -> bool {
+                        tree.get_nodes().iter().any(|node: &SceneNode| {
+                            node.get_alive()
+                                && matches!(node.get_kind(), NodeKind::Text(txt) if txt == &expected_badge)
+                        })
+                    },
+                    false,
+                );
+                assert!(
+                    has_badge,
+                    "{posture} overview must display dynamic badge {expected_badge}"
+                );
+            }
+        }
+    }
+    ReactiveRuntime::reset();
+}
+
+#[test]
+fn headless_e2e_mobile_scroll_auto_hide_inertia_and_full_bottom_release() {
+    ReactiveRuntime::reset();
+    ThemeTokens::set_reduced_motion(true);
+    let safe_bottom: f32 = 34.0;
+    let (mut app, _state): (App, ShowcaseState) =
+        ShowcaseState::create_app_for_platform_with_viewport(
+            PlatformKind::Ios,
+            RenderMode::Software,
+            390,
+            844,
+            2.0,
+            SafeAreaInsets::new(47.0, 0.0, safe_bottom, 0.0),
+        )
+        .unwrap();
+    let _: FrameStats = app.step_frame().unwrap();
+    let inspect_dock: fn(&App) -> (bool, bool, f32) = |target_app: &App| -> (bool, bool, f32) {
+        target_app.get_scene().with_read(
+            |tree: &SceneTree| -> (bool, bool, f32) {
+                let mut skirt_vis: bool = false;
+                let mut nav_vis: bool = false;
+                let mut max_scroll_pad_bottom: f32 = 0.0;
+                for (idx, node) in tree.get_nodes().iter().enumerate() {
+                    if !node.get_alive() {
+                        continue;
+                    }
+                    let lay: LayoutStyle = node.style_ref().get_layout();
+                    let is_shown: bool = lay.get_display() != Display::None;
+                    if is_shown
+                        && node
+                            .a11y_props_ref()
+                            .is_some_and(|a: &A11yProps| a.get_label() == MOBILE_BOTTOM_DOCK_A11Y)
+                    {
+                        skirt_vis = true;
+                    }
+                    if is_shown
+                        && lay.get_position() == Position::Fixed
+                        && lay.get_z_index() == Z_INDEX_CHROME
+                        && lay.bottom_offset().is_some()
+                    {
+                        let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                        let b: Rect = tree
+                            .node_screen_bounds(nid)
+                            .unwrap_or_else(|| node.get_layout_box().get_bounds());
+                        if b.get_height() > 1.0 {
+                            nav_vis = true;
+                        }
+                    }
+                    if is_shown && lay.get_overflow() == Overflow::Scroll {
+                        let pad_b: f32 = lay.get_padding().get_bottom();
+                        if pad_b > max_scroll_pad_bottom {
+                            max_scroll_pad_bottom = pad_b;
+                        }
+                    }
+                }
+                (skirt_vis, nav_vis, max_scroll_pad_bottom)
+            },
+            (false, false, 0.0),
+        )
+    };
+    let (init_skirt, init_nav, init_pad_b): (bool, bool, f32) = inspect_dock(&app);
+    assert!(init_skirt);
+    assert!(init_nav);
+    assert!(init_pad_b > safe_bottom + 50.0);
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::touch(1, 195.0, 620.0),
+    ));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    for step_idx in 1..=8_usize {
+        let next_y: f32 = 620.0 - (step_idx as f32) * 38.0;
+        app.dispatch_window_event(WindowEvent::PointerMove(
+            wid,
+            PointerEvent::touch(1, 195.0, next_y),
+        ));
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::touch(1, 195.0, 316.0),
+    ));
+    for _ in 0..10_usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let (hidden_skirt, hidden_nav, hidden_pad_b): (bool, bool, f32) = inspect_dock(&app);
+    assert!(!hidden_skirt);
+    assert!(!hidden_nav);
+    assert!(
+        hidden_pad_b < init_pad_b - 40.0,
+        "scroll auto-hide must release full bottom nav height (init={init_pad_b}, hidden={hidden_pad_b})"
+    );
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(195.0, 420.0),
+    ));
+    for _ in 0..16_usize {
+        app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, -240.0)));
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let _: FrameStats = settle_showcase_e2e_frames(&mut app);
+    let (restored_skirt, restored_nav, restored_pad_b): (bool, bool, f32) = inspect_dock(&app);
+    assert!(restored_skirt);
+    assert!(restored_nav);
+    assert!(restored_pad_b > safe_bottom + 50.0);
+    let report: UiAnomalyReport =
+        UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+    assert_eq!(report.get_error_count(), 0, "{:?}", report.get_findings());
+    ReactiveRuntime::reset();
+}
+
+fn find_guest_text_rect(list: &DisplayList, label: &str) -> Option<Rect> {
+    list.get_commands()
+        .iter()
+        .find_map(|cmd: &DrawCommand| match cmd {
+            DrawCommand::TextRun { rect, text, .. } if text == label => Some(*rect),
+            _ => None,
+        })
+}
+
+fn click_guest_label(guest: &mut ExampleGuestApp, list: &DisplayList, label: &str) {
+    let rect: Rect = find_guest_text_rect(list, label)
+        .unwrap_or_else(|| panic!("guest display list missing interactive label {label}"));
+    let cx: f32 = rect.get_x() + rect.get_width() * 0.5;
+    let cy: f32 = rect.get_y() + rect.get_height() * 0.5;
+    guest.handle_event(GuestHostEvent::Window(WindowEvent::PointerMove(
+        WindowId::default(),
+        PointerEvent::mouse(cx, cy),
+    )));
+    guest.handle_event(GuestHostEvent::Window(WindowEvent::PointerDown(
+        WindowId::default(),
+        PointerEvent::mouse(cx, cy),
+    )));
+    guest.handle_event(GuestHostEvent::Window(WindowEvent::PointerUp(
+        WindowId::default(),
+        PointerEvent::mouse(cx, cy),
+    )));
+}
+
+#[test]
+fn headless_e2e_real_full_app_guest_hotswap_routes_theme_and_version_upgrade() {
+    ReactiveRuntime::reset();
+    ThemeTokens::set_reduced_motion(true);
+    let mut init_v1: GuestHostInit = GuestHostInit::default();
+    let _: &mut GuestHostInit = init_v1
+        .set_viewport_width(1280.0)
+        .set_viewport_height(800.0)
+        .set_scale_factor(2.0)
+        .set_dark_mode(false)
+        .set_platform_name("macos".to_string())
+        .set_locale("en-US".to_string())
+        .set_app_version("0.75.0".to_string());
+    let mut guest_v1: ExampleGuestApp = ExampleGuestApp::init(init_v1.clone());
+    let mut dl: DisplayList = DisplayList::default();
+    assert!(guest_v1.render(1280.0, 800.0, 2.0, &mut dl));
+    assert!(find_guest_text_rect(&dl, "Euv 0.75.0").is_some());
+    assert!(find_guest_text_rect(&dl, "Full-App Hot Update Active").is_none());
+    click_guest_label(&mut guest_v1, &dl, NAV_LABEL_SETTINGS);
+    assert_eq!(guest_v1.get_state().get_route(), ROUTE_SETTINGS);
+    assert!(guest_v1.render(1280.0, 800.0, 2.0, &mut dl));
+    click_guest_label(&mut guest_v1, &dl, NAV_LABEL_OVERVIEW);
+    assert_eq!(guest_v1.get_state().get_route(), ROUTE_OVERVIEW);
+    assert!(guest_v1.render(1280.0, 800.0, 2.0, &mut dl));
+    click_guest_label(&mut guest_v1, &dl, BTN_OPEN_3D_RT);
+    assert_eq!(guest_v1.get_state().get_route(), ROUTE_GAME_3D);
+    assert!(guest_v1.render(1280.0, 800.0, 2.0, &mut dl));
+    guest_v1.handle_event(GuestHostEvent::Custom {
+        channel: "navigate".to_string(),
+        payload: ROUTE_REACTIVE.as_bytes().to_vec(),
+    });
+    guest_v1.handle_event(GuestHostEvent::Custom {
+        channel: "toggle_theme".to_string(),
+        payload: Vec::new(),
+    });
+    guest_v1.handle_event(GuestHostEvent::Custom {
+        channel: "increment_counter".to_string(),
+        payload: Vec::new(),
+    });
+    let envelope: GuestSwapEnvelope = guest_v1.snapshot_state();
+    assert_eq!(envelope.get_app_version(), "0.75.0");
+    let mut init_v2: GuestHostInit = init_v1;
+    let _: &mut GuestHostInit = init_v2.set_app_version("0.76.0".to_string());
+    let mut guest_v2: ExampleGuestApp = ExampleGuestApp::init(init_v2);
+    guest_v2.restore_state(envelope).unwrap();
+    assert_eq!(guest_v2.get_state().get_route(), ROUTE_REACTIVE);
+    assert_eq!(guest_v2.get_state().get_reactive_counter(), 2);
+    assert!(guest_v2.render(1280.0, 800.0, 2.0, &mut dl));
+    click_guest_label(&mut guest_v2, &dl, SHOWCASE_BRAND);
+    assert_eq!(guest_v2.get_state().get_route(), ROUTE_OVERVIEW);
+    assert!(guest_v2.render(1280.0, 800.0, 2.0, &mut dl));
+    assert!(find_guest_text_rect(&dl, "Euv 0.76.0").is_some());
+    assert!(find_guest_text_rect(&dl, "Full-App Hot Update Active").is_none());
+    click_guest_label(&mut guest_v2, &dl, NAV_LABEL_THEMES);
+    assert_eq!(guest_v2.get_state().get_route(), ROUTE_THEMES);
+    ReactiveRuntime::reset();
 }

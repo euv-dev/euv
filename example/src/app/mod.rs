@@ -2,19 +2,19 @@ mod r#const;
 mod r#enum;
 mod r#fn;
 mod r#impl;
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 mod r#static;
 mod r#struct;
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 mod r#type;
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub use r#fn::*;
 pub use {r#const::*, r#enum::*, r#struct::*};
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
 pub(crate) use r#fn::*;
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) use {r#static::*, r#type::*};
 
 use super::*;

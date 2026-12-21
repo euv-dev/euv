@@ -3012,3 +3012,272 @@ fn platform_oblivious_unified_audio_platform_kind_and_storage_parity() {
     let ticket_id: u64 = queue.enqueue("parity/probe.bin");
     assert!(queue.cancel(ticket_id) || queue.pop_next().is_some());
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn real_mounted_app_guest_round_trip_and_full_app_capacity_limits() {
+    let cfg: GuestRuntimeConfig = GuestRuntimeConfig::default();
+    assert_eq!(cfg.get_max_wasm_bytes(), 64 * 1024 * 1024);
+    assert_eq!(cfg.get_memory_limit_bytes(), 256 * 1024 * 1024);
+    assert_eq!(cfg.get_init_fuel(), 4_000_000_000);
+    assert_eq!(cfg.get_event_fuel(), 1_000_000_000);
+    assert_eq!(cfg.get_tick_fuel(), 1_000_000_000);
+    assert_eq!(cfg.get_render_fuel(), 2_000_000_000);
+    assert_eq!(cfg.get_snapshot_fuel(), 1_000_000_000);
+    assert_eq!(cfg.get_event_buffer_cap(), 1_024);
+    assert_eq!(DISPLAY_LIST_MAX_COMMANDS, 524_288);
+    assert_eq!(DISPLAY_LIST_MAX_WIRE_BYTES, 64 * 1024 * 1024);
+    assert_eq!(GUEST_EVENT_MAX_PAYLOAD_BYTES, 32 * 1024 * 1024);
+    assert_eq!(GUEST_SWAP_MAX_STATE_BYTES, 64 * 1024 * 1024);
+    assert_eq!(GUEST_SDK_TEXT_CACHE_CAPACITY, 8_192);
+
+    let oversized_wire: Vec<u8> = vec![0u8; DISPLAY_LIST_MAX_WIRE_BYTES + 1];
+    let mut unused_dl: DisplayList = DisplayList::default();
+    assert_eq!(
+        DisplayListWireCodec::decode_into(&oversized_wire, &mut unused_dl),
+        Err(GuestAbiError::LimitExceeded {
+            kind: ABI_FIELD_DISPLAY_LIST_WIRE,
+            actual: DISPLAY_LIST_MAX_WIRE_BYTES + 1,
+            limit: DISPLAY_LIST_MAX_WIRE_BYTES,
+        })
+    );
+
+    let mut measure_cache: GuestTextMeasureCache = GuestTextMeasureCache::default();
+    for idx in 0..2_048usize {
+        let label: String = format!("full-app-item-{idx}");
+        let key: GuestTextMeasureKey = GuestTextMeasureCache::key_for(&label, &[1, 2, 3], 320.0);
+        assert!(measure_cache.get(key).is_none());
+        measure_cache.insert(key, Size::new(120.0, 20.0));
+        assert_eq!(measure_cache.get(key), Some(Size::new(120.0, 20.0)));
+    }
+    assert_eq!(measure_cache.len(), 2_048);
+
+    GuestSdkHost::native_reset();
+    let mut init_desc: GuestHostInit = GuestHostInit::default();
+    let _: &mut GuestHostInit = init_desc
+        .set_viewport_width(480.0)
+        .set_viewport_height(320.0)
+        .set_scale_factor(2.0)
+        .set_platform_name("headless".to_string())
+        .set_locale("en-US".to_string())
+        .set_app_version("0.75.0".to_string())
+        .set_host_version("0.75.0".to_string());
+    let init_json: Vec<u8> = init_desc.encode_json().expect("encode init");
+    let init_ptr: i32 = GuestSdkHost::alloc(init_json.len() as i32, 4);
+    assert!(GuestSdkHost::native_write_bytes(init_ptr, &init_json));
+    assert_eq!(
+        GuestSdkHost::init_app::<RealMountedAppGuest>(init_ptr, init_json.len() as i32),
+        GUEST_SDK_STATUS_OK
+    );
+
+    let slot_ptr: i32 = GuestSdkHost::alloc(8, 4);
+    assert_eq!(
+        GuestSdkHost::render::<RealMountedAppGuest>(480.0, 320.0, 2.0, slot_ptr, slot_ptr + 4),
+        GUEST_RENDER_STATUS_OK as i32
+    );
+    let dl_ptr: u32 = GuestSdkHost::native_read_u32(slot_ptr).expect("dl ptr");
+    let dl_len: u32 = GuestSdkHost::native_read_u32(slot_ptr + 4).expect("dl len");
+    let dl_raw: Vec<u8> =
+        GuestSdkHost::native_read_bytes(dl_ptr as i32, dl_len as usize).expect("dl raw");
+    let mut decoded_dl: DisplayList = DisplayList::default();
+    DisplayListWireCodec::decode_into(&dl_raw, &mut decoded_dl).expect("decode real app dl");
+    let mut found_route_init: bool = false;
+    let mut found_count_init: bool = false;
+    let mut btn_rect_opt: Option<Rect> = None;
+    for cmd in decoded_dl.get_commands().iter() {
+        match cmd {
+            DrawCommand::TextRun { text, .. } => {
+                if text == "Route: /overview" {
+                    found_route_init = true;
+                } else if text == "Count: 0" {
+                    found_count_init = true;
+                }
+            }
+            DrawCommand::FillRoundedRect { rect, color, .. }
+                if *color == Color::new(24, 24, 27, 255) =>
+            {
+                btn_rect_opt = Some(*rect);
+            }
+            _ => {}
+        }
+    }
+    assert!(found_route_init);
+    assert!(found_count_init);
+    let btn_rect: Rect =
+        btn_rect_opt.expect("real mounted button rect must appear in display list");
+
+    let click_x: f32 = btn_rect.get_x() + btn_rect.get_width() * 0.5;
+    let click_y: f32 = btn_rect.get_y() + btn_rect.get_height() * 0.5;
+    let click_events: [GuestHostEvent; 3] = [
+        GuestHostEvent::Window(WindowEvent::PointerMove(
+            WindowId::new(1),
+            PointerEvent::mouse(click_x, click_y),
+        )),
+        GuestHostEvent::Window(WindowEvent::PointerDown(
+            WindowId::new(1),
+            PointerEvent::mouse(click_x, click_y),
+        )),
+        GuestHostEvent::Window(WindowEvent::PointerUp(
+            WindowId::new(1),
+            PointerEvent::mouse(click_x, click_y),
+        )),
+    ];
+    for ev in click_events.into_iter() {
+        let mut ev_wire: Vec<u8> = Vec::new();
+        GuestHostEventCodec::encode(&ev, &mut ev_wire).expect("encode event");
+        let ev_ptr: i32 = GuestSdkHost::alloc(ev_wire.len() as i32, 4);
+        assert!(GuestSdkHost::native_write_bytes(ev_ptr, &ev_wire));
+        assert_eq!(
+            GuestSdkHost::handle_event::<RealMountedAppGuest>(ev_ptr, ev_wire.len() as i32),
+            GUEST_SDK_STATUS_OK
+        );
+    }
+    let tick_out: GuestTickOutcome = GuestTickOutcome::unpack_u64(GuestSdkHost::tick_ns::<
+        RealMountedAppGuest,
+    >(16_000_000, 16_000_000));
+    assert!(tick_out.needs_render());
+    assert_eq!(
+        GuestSdkHost::render::<RealMountedAppGuest>(480.0, 320.0, 2.0, slot_ptr, slot_ptr + 4),
+        GUEST_RENDER_STATUS_OK as i32
+    );
+    let dl2_ptr: u32 = GuestSdkHost::native_read_u32(slot_ptr).expect("dl2 ptr");
+    let dl2_len: u32 = GuestSdkHost::native_read_u32(slot_ptr + 4).expect("dl2 len");
+    let dl2_raw: Vec<u8> =
+        GuestSdkHost::native_read_bytes(dl2_ptr as i32, dl2_len as usize).expect("dl2 raw");
+    let mut decoded_dl2: DisplayList = DisplayList::default();
+    DisplayListWireCodec::decode_into(&dl2_raw, &mut decoded_dl2).expect("decode updated dl");
+    let mut saw_dashboard: bool = false;
+    let mut saw_count_one: bool = false;
+    for cmd in decoded_dl2.get_commands().iter() {
+        if let DrawCommand::TextRun { text, .. } = cmd {
+            if text == "Route: /dashboard" {
+                saw_dashboard = true;
+            } else if text == "Count: 1" {
+                saw_count_one = true;
+            }
+        }
+    }
+    assert!(saw_dashboard);
+    assert!(saw_count_one);
+
+    assert_eq!(
+        GuestSdkHost::snapshot_state::<RealMountedAppGuest>(slot_ptr, slot_ptr + 4),
+        GUEST_SDK_STATUS_OK
+    );
+    let snap_ptr: u32 = GuestSdkHost::native_read_u32(slot_ptr).expect("snap ptr");
+    let snap_len: u32 = GuestSdkHost::native_read_u32(slot_ptr + 4).expect("snap len");
+    let snap_raw: Vec<u8> =
+        GuestSdkHost::native_read_bytes(snap_ptr as i32, snap_len as usize).expect("snap raw");
+    GuestSdkHost::shutdown::<RealMountedAppGuest>();
+
+    GuestSdkHost::native_reset();
+    let init_ptr2: i32 = GuestSdkHost::alloc(init_json.len() as i32, 4);
+    assert!(GuestSdkHost::native_write_bytes(init_ptr2, &init_json));
+    assert_eq!(
+        GuestSdkHost::init_app::<RealMountedAppGuest>(init_ptr2, init_json.len() as i32),
+        GUEST_SDK_STATUS_OK
+    );
+    let rest_ptr: i32 = GuestSdkHost::alloc(snap_raw.len() as i32, 4);
+    assert!(GuestSdkHost::native_write_bytes(rest_ptr, &snap_raw));
+    assert_eq!(
+        GuestSdkHost::restore_state::<RealMountedAppGuest>(rest_ptr, snap_raw.len() as i32),
+        GUEST_SDK_STATUS_OK
+    );
+    let slot_ptr2: i32 = GuestSdkHost::alloc(8, 4);
+    assert_eq!(
+        GuestSdkHost::render::<RealMountedAppGuest>(480.0, 320.0, 2.0, slot_ptr2, slot_ptr2 + 4),
+        GUEST_RENDER_STATUS_OK as i32
+    );
+    let dl3_ptr: u32 = GuestSdkHost::native_read_u32(slot_ptr2).expect("dl3 ptr");
+    let dl3_len: u32 = GuestSdkHost::native_read_u32(slot_ptr2 + 4).expect("dl3 len");
+    let dl3_raw: Vec<u8> =
+        GuestSdkHost::native_read_bytes(dl3_ptr as i32, dl3_len as usize).expect("dl3 raw");
+    let mut decoded_dl3: DisplayList = DisplayList::default();
+    DisplayListWireCodec::decode_into(&dl3_raw, &mut decoded_dl3).expect("decode restored dl");
+    let restored_has_count_one: bool = decoded_dl3.get_commands().iter().any(
+        |cmd: &DrawCommand| matches!(cmd, DrawCommand::TextRun { text, .. } if text == "Count: 1"),
+    );
+    assert!(restored_has_count_one);
+    GuestSdkHost::shutdown::<RealMountedAppGuest>();
+    GuestSdkHost::native_reset();
+    ReactiveRuntime::reset();
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn full_app_guest_multi_viewport_resize_and_text_cache_e2e() {
+    GuestSdkHost::native_reset();
+    let mut init_desc: GuestHostInit = GuestHostInit::default();
+    let _: &mut GuestHostInit = init_desc
+        .set_viewport_width(360.0)
+        .set_viewport_height(800.0)
+        .set_scale_factor(3.0)
+        .set_platform_name("android".to_string())
+        .set_locale("en-US".to_string())
+        .set_app_version("0.75.0".to_string())
+        .set_host_version("0.75.0".to_string());
+    let init_json: Vec<u8> = init_desc.encode_json().expect("encode mobile init");
+    let init_ptr: i32 = GuestSdkHost::alloc(init_json.len() as i32, 4);
+    assert!(GuestSdkHost::native_write_bytes(init_ptr, &init_json));
+    assert_eq!(
+        GuestSdkHost::init_app::<RealMountedAppGuest>(init_ptr, init_json.len() as i32),
+        GUEST_SDK_STATUS_OK
+    );
+
+    let slot_ptr: i32 = GuestSdkHost::alloc(8, 4);
+    let viewports: [(f32, f32, f32); 3] = [
+        (360.0, 800.0, 3.0),
+        (1440.0, 900.0, 2.0),
+        (390.0, 844.0, 3.0),
+    ];
+    for (vp_w, vp_h, scale) in viewports.into_iter() {
+        let resize_ev: GuestHostEvent = GuestHostEvent::Window(WindowEvent::Resized(
+            WindowId::new(1),
+            vp_w as u32,
+            vp_h as u32,
+            scale,
+        ));
+        let mut wire: Vec<u8> = Vec::new();
+        GuestHostEventCodec::encode(&resize_ev, &mut wire).expect("encode resize");
+        let ev_ptr: i32 = GuestSdkHost::alloc(wire.len() as i32, 4);
+        assert!(GuestSdkHost::native_write_bytes(ev_ptr, &wire));
+        assert_eq!(
+            GuestSdkHost::handle_event::<RealMountedAppGuest>(ev_ptr, wire.len() as i32),
+            GUEST_SDK_STATUS_OK
+        );
+        let safe_ev: GuestHostEvent = GuestHostEvent::System(SystemEvent::SafeAreaChanged(
+            SafeAreaInsets::new(40.0, 0.0, 24.0, 0.0),
+        ));
+        let mut safe_wire: Vec<u8> = Vec::new();
+        GuestHostEventCodec::encode(&safe_ev, &mut safe_wire).expect("encode safe area");
+        let safe_ptr: i32 = GuestSdkHost::alloc(safe_wire.len() as i32, 4);
+        assert!(GuestSdkHost::native_write_bytes(safe_ptr, &safe_wire));
+        assert_eq!(
+            GuestSdkHost::handle_event::<RealMountedAppGuest>(safe_ptr, safe_wire.len() as i32),
+            GUEST_SDK_STATUS_OK
+        );
+        assert_eq!(
+            GuestSdkHost::render::<RealMountedAppGuest>(vp_w, vp_h, scale, slot_ptr, slot_ptr + 4),
+            GUEST_RENDER_STATUS_OK as i32
+        );
+        let dl_ptr: u32 = GuestSdkHost::native_read_u32(slot_ptr).expect("dl ptr");
+        let dl_len: u32 = GuestSdkHost::native_read_u32(slot_ptr + 4).expect("dl len");
+        let dl_raw: Vec<u8> =
+            GuestSdkHost::native_read_bytes(dl_ptr as i32, dl_len as usize).expect("dl raw");
+        let mut dl: DisplayList = DisplayList::default();
+        DisplayListWireCodec::decode_into(&dl_raw, &mut dl).expect("decode resized dl");
+        assert!(!dl.get_commands().is_empty());
+        let blur_cnt: usize = dl
+            .get_commands()
+            .iter()
+            .filter(|cmd: &&DrawCommand| {
+                matches!(cmd, DrawCommand::BoxShadow { shadow, .. } if shadow.get_blur_radius() > 0.0)
+            })
+            .count();
+        assert_eq!(blur_cnt, 0);
+    }
+
+    GuestSdkHost::shutdown::<RealMountedAppGuest>();
+    GuestSdkHost::native_reset();
+    ReactiveRuntime::reset();
+}

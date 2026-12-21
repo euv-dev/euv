@@ -1,13 +1,34 @@
 use super::*;
 
-/// Formats the dynamic overview Hero version badge label from the active package version.
+/// Formats the dynamic overview Hero version badge label for `version` (falling back to `SHOWCASE_RELEASE_VERSION` when empty).
+///
+/// # Arguments
+///
+/// - `&str` - Active semantic version string (with or without leading `"v"`).
 ///
 /// # Returns
 ///
-/// - `String` - Dynamic Hero badge text (for example `"Euv 0.74.2"`).
+/// - `String` - Dynamic Hero badge text (for example `"Euv 0.75.0"`).
+#[must_use]
+pub(crate) fn overview_hero_version_badge_for(version: &str) -> String {
+    let clean: &str = version.trim().trim_start_matches('v');
+    let resolved: &str = if clean.is_empty() {
+        SHOWCASE_RELEASE_VERSION.trim_start_matches('v')
+    } else {
+        clean
+    };
+    format!("{HERO_BADGE_VER_PREFIX} {resolved}")
+}
+
+/// Formats the dynamic overview Hero version badge label from the compiled showcase package version.
+///
+/// # Returns
+///
+/// - `String` - Dynamic Hero badge text (for example `"Euv 0.75.0"`).
+#[cfg(test)]
 #[must_use]
 pub(crate) fn overview_hero_version_badge() -> String {
-    format!("{HERO_BADGE_VER_PREFIX} {}", env!("CARGO_PKG_VERSION"))
+    overview_hero_version_badge_for(SHOWCASE_RELEASE_VERSION)
 }
 
 /// Resolves the uniform column count (`>= 1`) for an overview card grid at `bp`.
@@ -895,6 +916,23 @@ pub(crate) fn mount_overview_page(state: &ShowcaseState, tokens: ThemeTokens) ->
         Width::Size(Length::Percent(100.0))
         Space::Gap(Length::Number(SPACE_LG))
     };
+    let state_ver_badge: ShowcaseState = state.clone();
+    let ver_badge_slot = move || -> Vec<NodeId> {
+        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
+        let ver_label: String =
+            overview_hero_version_badge_for(&state_ver_badge.effective_release_version());
+        vec![view! {
+            EuvBadge {
+                label: ver_label
+                tone: EuvTone::Primary
+                tokens: live_tok
+            }
+        }]
+    };
+    let ver_badge_host_style: Style = style! {
+        Width::Size(Length::FitContent)
+        Flex::Shrink(FlexFactor::None)
+    };
     view! {
         EuvPage {
             title: OVERVIEW_TITLE.to_string()
@@ -912,10 +950,9 @@ pub(crate) fn mount_overview_page(state: &ShowcaseState, tokens: ThemeTokens) ->
                         style: column_style
                         row {
                             style: row_style
-                            EuvBadge {
-                                label: overview_hero_version_badge()
-                                tone: EuvTone::Primary
-                                tokens: tokens
+                            view {
+                                style: ver_badge_host_style
+                                bind_children: ver_badge_slot
                             }
                             EuvBadge {
                                 label: HERO_BADGE_ZERO_WV.to_string()

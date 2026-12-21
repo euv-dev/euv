@@ -480,6 +480,7 @@ impl App {
             native_state_restore: None,
             last_guest_envelope: None,
             guest_needs_redraw: false,
+            guest_http_handler: None,
         })
     }
 
@@ -790,7 +791,43 @@ impl App {
         }
     }
 
-    /// Returns the active swapchain presentation synchronization mode (`PresentMode::Immediate` uncapped default).
+    /// Returns the effective minimum frame interval in seconds considering `present_mode`, `display_refresh_rate_hz`, and `fps_limit`.
+    ///
+    /// - `PresentMode::VSync` with `max_fps == 0` paces to `1.0 / display_refresh_rate_hz` (matching 60/90/120/144/240/360/480Hz+ displays with no arbitrary software ceiling).
+    /// - `PresentMode::VSync` with `max_fps > 0` paces to `1.0 / cap.min(display_refresh_rate_hz)`.
+    /// - `PresentMode::Immediate` or `PresentMode::Mailbox` with `max_fps == 0` returns `0.0` (uncapped for benchmarks and stress runs).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Application reference.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Minimum frame interval in seconds (`0.0` when uncapped).
+    #[must_use]
+    pub fn min_frame_interval_secs(&self) -> f32 {
+        let native_hz: f32 = self.get_display_refresh_rate_hz().max(MIN_REFRESH_RATE_HZ);
+        match self.fps_limit() {
+            Some(cap) => {
+                let cap_hz: f32 = cap.max(1) as f32;
+                let effective_hz: f32 = if self.present_mode() == PresentMode::VSync {
+                    cap_hz.min(native_hz)
+                } else {
+                    cap_hz
+                };
+                1.0 / effective_hz
+            }
+            None => {
+                if self.present_mode() == PresentMode::VSync {
+                    1.0 / native_hz
+                } else {
+                    0.0
+                }
+            }
+        }
+    }
+
+    /// Returns the active swapchain presentation synchronization mode (`PresentMode::VSync` device-max-refresh default).
     ///
     /// # Arguments
     ///
@@ -5910,9 +5947,10 @@ impl App {
             }
             #[cfg(not(target_arch = "wasm32"))]
             if max_frames.is_none() {
-                if let Some(cap) = self.fps_limit() {
-                    let effective_hz: f64 = f64::from(cap.max(1));
-                    let target_budget: Duration = Duration::from_secs_f64(1.0 / effective_hz);
+                let min_interval_secs: f32 = self.min_frame_interval_secs();
+                if min_interval_secs > 0.0 {
+                    let target_budget: Duration =
+                        Duration::from_secs_f64(f64::from(min_interval_secs));
                     next_deadline = next_deadline
                         .checked_add(target_budget)
                         .unwrap_or(frame_start);
@@ -6511,7 +6549,10 @@ impl App {
                 && sample_dy.abs() > 0.01
                 && sample_dy.signum() != prev_sample.2.signum()
                 && sample_dy.abs() < 12.0;
-            if micro_rev_x || micro_rev_y {
+            let zero_lift: bool =
+                sample_dx.hypot(sample_dy) <= 0.2 && prev_sample.1.hypot(prev_sample.2) > 0.2;
+            let trim_tail: bool = micro_rev_x || micro_rev_y;
+            if trim_tail || zero_lift {
                 trimmed_len -= 1;
                 tail_dt += sample_dt;
             } else {
@@ -6560,10 +6601,14 @@ impl App {
             pending_accum.get_y()
         };
         if valid_pend_x.hypot(valid_pend_y) > 0.25 {
-            let dt_est: f32 = self
-                .get_frame_clock()
-                .get_delta_secs()
-                .clamp(RUNNER_MIN_FRAME_DT_SECS, 0.020);
+            let raw_clock_dt: f32 = self.get_frame_clock().get_delta_secs();
+            let nominal_dt: f32 =
+                (1.0 / self.display_refresh_rate_hz().max(30.0)).clamp(0.004, 0.020);
+            let dt_est: f32 = if raw_clock_dt > 0.0015 {
+                raw_clock_dt.clamp(0.004, 0.020)
+            } else {
+                nominal_dt
+            };
             weighted_dx += valid_pend_x;
             weighted_dy += valid_pend_y;
             weighted_dt += dt_est;
@@ -6707,7 +6752,17 @@ impl App {
         }
         let extra_ns: u64 = clamped_target.saturating_sub(t1);
         let factor: f32 = ((extra_ns as f32) / (dt_ns as f32)).clamp(0.0, 0.5);
-        Some(Point::new(x1 + (x1 - x0) * factor, y1 + (y1 - y0) * factor))
+        let next_x: f32 = if x1.abs() <= x0.abs() || x0 * x1 <= 0.0 {
+            x1
+        } else {
+            x1 + (x1 - x0) * factor
+        };
+        let next_y: f32 = if y1.abs() <= y0.abs() || y0 * y1 <= 0.0 {
+            y1
+        } else {
+            y1 + (y1 - y0) * factor
+        };
+        Some(Point::new(next_x, next_y))
     }
 
     /// Invokes queued UI event handlers from the reusable `frame_arena.callbacks` buffer without heap allocation.
@@ -6742,7 +6797,8 @@ impl App {
     /// - `&Self` - Mutable app.
     /// - `f32` - Elapsed frame delta in seconds.
     fn sample_touch_drag_velocity(&mut self, dt_secs: f32) {
-        if !self.get_touch_dragging() {
+        if !self.get_touch_dragging() || !dt_secs.is_finite() || dt_secs <= RUNNER_MIN_FRAME_DT_SECS
+        {
             return;
         }
         let accum: Point = self.get_touch_vel_accum_delta();
@@ -6892,7 +6948,7 @@ impl App {
             self.set_smooth_scroll_target(None);
             return;
         }
-        if !dt_secs.is_finite() || dt_secs <= 0.0 {
+        if !dt_secs.is_finite() || dt_secs <= RUNNER_MIN_FRAME_DT_SECS {
             return;
         }
         let nominal_dt: f32 = 1.0 / self.display_refresh_rate_hz().max(30.0);
@@ -6945,10 +7001,13 @@ impl App {
         let target_pos: Point = self.get_smooth_scroll_pos();
         let outcome: ScrollDispatchOutcome =
             self.handle_scroll_on_target(Point::new(eff_dx, eff_dy), locked, target_pos);
-        if !outcome.get_moved() || settles_now {
+        let step_mag: f32 = eff_dx.hypot(eff_dy);
+        if settles_now || (!outcome.get_moved() && step_mag >= SCROLL_INERTIA_MIN_CLAMP_STEP_DP) {
             self.set_smooth_scroll_pending(Point::default());
             self.set_smooth_scroll_velocity(Point::default());
             self.set_smooth_scroll_target(None);
+        } else if !outcome.get_moved() {
+            self.set_smooth_scroll_velocity(Point::new(next_vx, next_vy));
         } else {
             if let Some(next_target) = outcome.active_target()
                 && Some(next_target) != locked
@@ -7003,13 +7062,18 @@ impl App {
                 return;
             }
         }
+        if !dt_secs.is_finite() || dt_secs <= RUNNER_MIN_FRAME_DT_SECS {
+            return;
+        }
         let nominal_dt: f32 = 1.0 / self.display_refresh_rate_hz().max(30.0);
-        let effective_dt: f32 = dt_secs.clamp(0.0, (nominal_dt * 1.85).min(0.032));
+        let effective_dt: f32 =
+            dt_secs.clamp(RUNNER_MIN_FRAME_DT_SECS, (nominal_dt * 1.85).min(0.032));
         let drag_k: f32 = SCROLL_INERTIA_DECAY_RATE;
         let decay: f32 = (-drag_k * effective_dt).exp();
         let integral_scale: f32 = (1.0 - decay) / drag_k;
         let dx: f32 = vel.get_x() * integral_scale;
         let dy: f32 = vel.get_y() * integral_scale;
+        let step_mag: f32 = dx.hypot(dy);
         if self.get_last_pointer_device() != PointerDevice::Mouse || locked_target.is_some() {
             self.set_last_touch_event_ns(self.get_monotonic_clock_ns().max(1));
         }
@@ -7018,7 +7082,9 @@ impl App {
             self.handle_scroll_on_target(Point::new(dx, dy), locked_target, fling_pos);
         let next_vx: f32 = vel.get_x() * decay;
         let next_vy: f32 = vel.get_y() * decay;
-        if !outcome.get_moved() || next_vx.hypot(next_vy) < 0.35 {
+        let hit_boundary: bool =
+            step_mag >= SCROLL_INERTIA_MIN_CLAMP_STEP_DP && !outcome.get_moved();
+        if hit_boundary || next_vx.hypot(next_vy) < 0.35 {
             self.set_scroll_velocity(Point::default());
             self.set_touch_scroll_target(None);
         } else {
@@ -7027,7 +7093,9 @@ impl App {
             {
                 self.set_touch_scroll_target(Some(next_target));
             }
-            self.set_scroll_velocity(Point::new(next_vx, next_vy));
+            if outcome.get_moved() {
+                self.set_scroll_velocity(Point::new(next_vx, next_vy));
+            }
         }
     }
 
@@ -9457,7 +9525,7 @@ impl App {
                         {
                             focus_target = Some(aid);
                         }
-                        if !arrested_fling
+                        if (!arrested_fling || is_interactive_canvas)
                             && press_target.is_none()
                             && (!is_backdrop || hit == Some(aid))
                             && (has_ptr_down
@@ -10253,14 +10321,14 @@ impl App {
         let cur_pending: Point = self.get_smooth_scroll_pending();
         let cur_mag: f32 = cur_pending.get_x().hypot(cur_pending.get_y());
         let is_small_delta: bool = mag < DISCRETE_WHEEL_DETENT_MIN_DP;
+        let has_fractional_delta: bool =
+            delta.get_x().fract().abs() > 0.01 || delta.get_y().fract().abs() > 0.01;
         let is_continuous_stream: bool = is_small_delta
             && prev_scroll_ns > 0
             && gap_ns > 0
-            && gap_ns <= PRECISION_SCROLL_STREAM_MAX_GAP_NS;
-        let is_fractional_precision: bool = is_small_delta
-            && (delta.get_x().fract().abs() > 0.01 || delta.get_y().fract().abs() > 0.01);
-        let is_precision_trackpad: bool = (is_continuous_stream || is_fractional_precision)
+            && gap_ns <= PRECISION_SCROLL_STREAM_MAX_GAP_NS
             && cur_mag <= SMOOTH_SCROLL_SETTLE_EPS;
+        let is_precision_trackpad: bool = has_fractional_delta || is_continuous_stream;
         if is_precision_trackpad {
             let hz: f32 = self.get_display_refresh_rate_hz().max(MIN_REFRESH_RATE_HZ);
             let period_ns: u64 = ((1_000_000_000.0 / (hz as f64)).round() as u64).max(1);
@@ -10270,6 +10338,9 @@ impl App {
                 .unwrap_or(delta);
             self.set_scroll_velocity(Point::default());
             self.set_touch_scroll_target(None);
+            self.set_smooth_scroll_pending(Point::default());
+            self.set_smooth_scroll_velocity(Point::default());
+            self.set_smooth_scroll_target(None);
             let cur_pos: Point = self.get_input_state().get_pointer_position();
             let _: ScrollDispatchOutcome = self.handle_scroll_on_target(apply_delta, None, cur_pos);
             return;
@@ -11956,12 +12027,19 @@ impl App {
                 } else {
                     None
                 };
-                match mgr.commit_staged_swap(
-                    &init_desc,
-                    Box::new(AppGuestHostBridge::new()),
-                    viewport,
+                let guest_http: Option<ReleaseHttpHandler> = {
+                    let Self {
+                        guest_http_handler, ..
+                    } = self;
+                    guest_http_handler.clone()
+                };
+                let bridge: AppGuestHostBridge = AppGuestHostBridge::with_host_services(
+                    self.get_context().storage_handle(),
+                    self.uses_native_text_metrics(),
                     scale,
-                ) {
+                )
+                .with_http_handler(guest_http);
+                match mgr.commit_staged_swap(&init_desc, Box::new(bridge), viewport, scale) {
                     Ok(mut staged_dl) => {
                         let mut restore_ok: bool = true;
                         if let Some(envelope) = native_snap {
@@ -12224,6 +12302,232 @@ impl App {
         });
         Ok(frame_stats)
     }
+
+    /// Rebinds a host `WindowEvent` to this `App`'s local `WindowId` so guest-hosted full applications process host input events regardless of host window numbering.
+    ///
+    /// # Arguments
+    ///
+    /// - `&WindowEvent` - Incoming host window event.
+    /// - `WindowId` - Local guest application window handle.
+    ///
+    /// # Returns
+    ///
+    /// - `WindowEvent` - Cloned event bound to `local_wid`.
+    #[must_use]
+    fn rebind_window_event_id(event: &WindowEvent, local_wid: WindowId) -> WindowEvent {
+        match event {
+            WindowEvent::Resized(_, w, h, scale) => WindowEvent::Resized(local_wid, *w, *h, *scale),
+            WindowEvent::SafeAreaChanged(_, insets) => {
+                WindowEvent::SafeAreaChanged(local_wid, *insets)
+            }
+            WindowEvent::ThemeChanged(_, mode) => WindowEvent::ThemeChanged(local_wid, *mode),
+            WindowEvent::Focused(_, focused) => WindowEvent::Focused(local_wid, *focused),
+            WindowEvent::CloseRequested(_) => WindowEvent::CloseRequested(local_wid),
+            WindowEvent::PointerDown(_, ptr) => WindowEvent::PointerDown(local_wid, *ptr),
+            WindowEvent::PointerMove(_, ptr) => WindowEvent::PointerMove(local_wid, *ptr),
+            WindowEvent::PointerUp(_, ptr) => WindowEvent::PointerUp(local_wid, *ptr),
+            WindowEvent::PointerLeave(_) => WindowEvent::PointerLeave(local_wid),
+            WindowEvent::PointerCancel(_, pid) => WindowEvent::PointerCancel(local_wid, *pid),
+            WindowEvent::Scroll(_, delta) => WindowEvent::Scroll(local_wid, *delta),
+            WindowEvent::KeyDown(_, key) => WindowEvent::KeyDown(local_wid, *key),
+            WindowEvent::KeyUp(_, key) => WindowEvent::KeyUp(local_wid, *key),
+            WindowEvent::TextInput(_, text) => WindowEvent::TextInput(local_wid, text.clone()),
+            WindowEvent::Ime(_, ime) => WindowEvent::Ime(local_wid, ime.clone()),
+            WindowEvent::Lifecycle(lc) => WindowEvent::Lifecycle(*lc),
+            WindowEvent::RedrawRequested(_) => WindowEvent::RedrawRequested(local_wid),
+            WindowEvent::DeepLink(link) => WindowEvent::DeepLink(link.clone()),
+            WindowEvent::System(sys) => WindowEvent::System(sys.clone()),
+        }
+    }
+
+    /// Dispatches a decoded `GuestHostEvent` into this mounted `App` (enabling real full `euv::App` instances running inside `guest-wasm` modules to consume all host input and system events).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable application reference.
+    /// - `&GuestHostEvent` - Host event envelope delivered across the Guest ABI v2 boundary.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the event mutated scene state, triggered redraw damage, or armed pending animations/scrolls.
+    pub fn dispatch_guest_host_event(&mut self, event: &GuestHostEvent) -> bool {
+        let rev_before: u64 = self.get_scene().with_read(SceneTree::get_revision, 0);
+        let full_reason_before: FullRedrawReason = self.get_pending_full_redraw_reason();
+        let local_wid: WindowId = self.get_window_state().get_id();
+        let force_redraw: bool = match event {
+            GuestHostEvent::Window(win_ev) => {
+                let rebound: WindowEvent = Self::rebind_window_event_id(win_ev, local_wid);
+                let is_structural: bool = matches!(
+                    &rebound,
+                    WindowEvent::RedrawRequested(_)
+                        | WindowEvent::Resized(..)
+                        | WindowEvent::SafeAreaChanged(..)
+                        | WindowEvent::ThemeChanged(..)
+                );
+                self.dispatch_window_event(rebound);
+                is_structural
+            }
+            GuestHostEvent::System(sys_ev) => {
+                self.dispatch_window_event(WindowEvent::System(sys_ev.clone()));
+                matches!(
+                    sys_ev,
+                    SystemEvent::ThemeChanged(_)
+                        | SystemEvent::SafeAreaChanged(_)
+                        | SystemEvent::LocaleChanged(_)
+                )
+            }
+            GuestHostEvent::HttpChunk { .. }
+            | GuestHostEvent::HttpError { .. }
+            | GuestHostEvent::ExecOutput { .. }
+            | GuestHostEvent::ExecExit { .. }
+            | GuestHostEvent::StorageResult { .. }
+            | GuestHostEvent::FsResult { .. }
+            | GuestHostEvent::AudioEvent { .. }
+            | GuestHostEvent::ClipboardData { .. }
+            | GuestHostEvent::Custom { .. } => {
+                self.flush_reactive_and_scene_updates();
+                false
+            }
+        };
+        let rev_after: u64 = self.get_scene().with_read(SceneTree::get_revision, 0);
+        force_redraw
+            || rev_after != rev_before
+            || self.get_pending_full_redraw_reason() != full_reason_before
+            || self.has_pending_work()
+    }
+
+    /// Installs or clears a custom host HTTP callback forwarded into every `AppGuestHostBridge` created for hot-swapped WASM guests.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable application reference.
+    /// - `Option<ReleaseHttpHandler>` - Custom host HTTP handler, or `None` to use the platform default transport.
+    pub fn set_guest_http_handler(&mut self, handler: Option<ReleaseHttpHandler>) {
+        let Self {
+            guest_http_handler, ..
+        } = self;
+        *guest_http_handler = handler;
+    }
+
+    /// Runs reactive flush, layout, and retained paint compilation for `(viewport, scale_factor)` without pixel rasterization, returning the complete backend-agnostic `DisplayList` for `guest-wasm` hosts.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable application reference.
+    /// - `Size` - Target logical viewport dimensions in logical pixels.
+    /// - `f32` - Active host DPI scale factor.
+    ///
+    /// # Returns
+    ///
+    /// - `&DisplayList` - Compiled retained `DisplayList` ready for Guest ABI v2 serialization.
+    pub fn render_guest_display_list(&mut self, viewport: Size, scale_factor: f32) -> &DisplayList {
+        let safe_w: f32 = if viewport.get_width().is_finite() {
+            viewport.get_width().max(1.0)
+        } else {
+            1.0
+        };
+        let safe_h: f32 = if viewport.get_height().is_finite() {
+            viewport.get_height().max(1.0)
+        } else {
+            1.0
+        };
+        let safe_viewport: Size = Size::new(safe_w, safe_h);
+        let safe_scale: f32 = if scale_factor.is_finite() {
+            scale_factor.clamp(0.25, 16.0)
+        } else {
+            1.0
+        };
+        let phys_w: u32 = (safe_w * safe_scale).round().max(1.0) as u32;
+        let phys_h: u32 = (safe_h * safe_scale).round().max(1.0) as u32;
+        let ws_before: WindowState = self.get_window_state();
+        let size_changed: bool = (ws_before.get_logical_width() - safe_w).abs() > 0.5
+            || (ws_before.get_logical_height() - safe_h).abs() > 0.5
+            || (ws_before.get_scale_factor() - safe_scale).abs() > 0.001;
+        if size_changed {
+            let local_wid: WindowId = ws_before.get_id();
+            self.dispatch_window_event(WindowEvent::Resized(local_wid, phys_w, phys_h, safe_scale));
+        }
+        self.flush_reactive_and_scene_updates();
+        self.prune_dead_or_hidden_gesture_targets();
+        let native_hz: f32 = self.get_display_refresh_rate_hz().max(MIN_REFRESH_RATE_HZ);
+        let raw_dt: f32 = self.get_frame_clock().get_delta_secs();
+        let step_dt: f32 = if raw_dt > RUNNER_MIN_FRAME_DT_SECS {
+            raw_dt.clamp(RUNNER_MIN_FRAME_DT_SECS, 0.05)
+        } else {
+            1.0 / native_hz
+        };
+        let dt_ns: u64 = ((step_dt.max(0.0) as f64) * 1_000_000_000.0).round() as u64;
+        self.set_monotonic_clock_ns(self.get_monotonic_clock_ns().saturating_add(dt_ns.max(1)));
+        self.get_context()
+            .advance_clock_ms((step_dt.max(0.0) * 1000.0).round() as u64);
+        let _: usize = self.get_context().drain_due_timeouts();
+        let anim_ticked: bool = {
+            let Self { scene, .. } = self;
+            scene.with_write(
+                |tree: &mut SceneTree| {
+                    if tree.has_active_transitions() {
+                        tree.tick_transitions(step_dt)
+                    } else {
+                        false
+                    }
+                },
+                false,
+            )
+        };
+        if anim_ticked {
+            self.prune_dead_or_hidden_gesture_targets();
+        }
+        self.tick_gesture_timers(step_dt);
+        self.sample_touch_drag_velocity(step_dt);
+        self.tick_smooth_scroll(step_dt);
+        self.tick_scroll_inertia(step_dt);
+        self.flush_reactive_and_scene_updates();
+        let _: bool = take_frame_needed();
+        let use_native_text_metrics: bool = self.uses_native_text_metrics();
+        let clear_color: Color = self.get_config().get_clear_color();
+        let is_first_frame: bool = self.get_last_rendered_revision() == 0;
+        let scene_rev: u64 = {
+            let Self {
+                scene,
+                layout_engine,
+                renderer,
+                ..
+            } = self;
+            scene.with_write(
+                |tree: &mut SceneTree| {
+                    let layout_stats: LayoutStats =
+                        with_native_text_metrics(use_native_text_metrics, safe_scale, || {
+                            layout_engine.compute(tree, safe_viewport)
+                        });
+                    if layout_stats.get_nodes_computed() > 0 || size_changed {
+                        let _: bool = clamp_tree_scroll_offsets(tree);
+                    }
+                    let _: bool = tree.flush_scroll_into_view_requests();
+                    let geom_changed: bool = layout_stats.get_nodes_computed() > 0 || size_changed;
+                    let changed: bool = geom_changed || is_first_frame;
+                    let _: &DisplayList = renderer.build_display_list_only(
+                        tree,
+                        safe_viewport,
+                        safe_scale,
+                        clear_color,
+                        changed,
+                    );
+                    let _: (DamageRegion, bool) =
+                        tree.collect_surgical_paint_damage(safe_scale, false);
+                    let _: bool = tree.take_full_damage_overflow();
+                    tree.get_revision()
+                },
+                0,
+            )
+        };
+        self.set_last_rendered_revision(scene_rev);
+        self.set_last_rendered_viewport(safe_viewport);
+        self.set_last_rendered_scale(safe_scale);
+        self.set_last_native_text_metrics(use_native_text_metrics);
+        self.set_pending_damage(DamageRegion::default());
+        self.set_pending_full_redraw_reason(FullRedrawReason::None);
+        self.get_renderer().get_display_list()
+    }
 }
 
 /// Default constructor creating an `AppGuestHostBridge` backed by live OS clocks and host capabilities.
@@ -12238,14 +12542,40 @@ impl Default for AppGuestHostBridge {
     }
 }
 
-/// Constructors and clock helpers for `AppGuestHostBridge`.
+/// Constructors, clock helpers, and persistent host service accessors for `AppGuestHostBridge`.
 impl AppGuestHostBridge {
-    /// Creates a native `AppGuestHostBridge` backed by live OS clocks, font measurement, clipboard, and image table.
+    /// Creates a native `AppGuestHostBridge` backed by live OS clocks, host `NativeSystemFont` metrics, clipboard, persistent KV storage, HTTP transport, and image table.
     ///
     /// # Returns
     ///
     /// - `Self` - Initialized host bridge.
     pub fn new() -> Self {
+        let native_font_ready: bool = !NativeSystemFont::system().get_deterministic_only();
+        Self::with_host_services(PlatformStorageHandle::in_memory(), native_font_ready, 1.0)
+    }
+
+    /// Creates an `AppGuestHostBridge` bound to explicit host persistent storage, native text metrics mode, and DPI scale factor.
+    ///
+    /// # Arguments
+    ///
+    /// - `PlatformStorageHandle` - Persistent key-value storage handle exposed to guest `"euv_host::storage_op"` calls.
+    /// - `bool` - Whether `"euv_host::measure_text"` delegates to real host `NativeSystemFont` metrics.
+    /// - `f32` - Active host display scale factor.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Initialized host bridge wired to real host services.
+    #[must_use]
+    pub fn with_host_services(
+        storage: PlatformStorageHandle,
+        use_native_text_metrics: bool,
+        scale_factor: f32,
+    ) -> Self {
+        let safe_scale: f32 = if scale_factor.is_finite() {
+            scale_factor.clamp(0.25, 16.0)
+        } else {
+            1.0
+        };
         Self {
             next_image_id: 1,
             images: HashMap::new(),
@@ -12254,7 +12584,226 @@ impl AppGuestHostBridge {
             started_at: Instant::now(),
             #[cfg(target_arch = "wasm32")]
             monotonic_ns: 0,
+            use_native_text_metrics,
+            scale_factor: safe_scale,
+            storage,
+            next_async_op_id: 1,
+            active_http_requests: HashMap::new(),
+            pending_host_events: Arc::new(RwLock::new(Vec::new())),
+            http_handler: None,
         }
+    }
+
+    /// Attaches an optional custom host HTTP transport callback invoked by `http_start`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Base bridge instance.
+    /// - `Option<ReleaseHttpHandler>` - Custom host HTTP handler, or `None` to use the platform default transport.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated bridge instance.
+    #[must_use]
+    pub fn with_http_handler(mut self, handler: Option<ReleaseHttpHandler>) -> Self {
+        let Self { http_handler, .. } = &mut self;
+        *http_handler = handler;
+        self
+    }
+
+    /// Returns a cloned handle to the persistent key-value storage backing this bridge.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Bridge reference.
+    ///
+    /// # Returns
+    ///
+    /// - `PlatformStorageHandle` - Shared host storage handle.
+    #[must_use]
+    pub fn storage_handle(&self) -> PlatformStorageHandle {
+        let Self { storage, .. } = self;
+        storage.clone()
+    }
+
+    /// Drains all completed asynchronous host events (`StorageResult`, `HttpChunk`, `HttpError`) queued by `storage_op` and `http_start`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable bridge reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<GuestHostEvent>` - FIFO list of completed host events ready for guest delivery.
+    pub fn drain_pending_events(&mut self) -> Vec<GuestHostEvent> {
+        let Self {
+            pending_host_events,
+            ..
+        } = self;
+        SafeSync::rwlock_write(pending_host_events)
+            .map(|mut guard: RwLockWriteGuard<'_, Vec<GuestHostEvent>>| take(&mut *guard))
+            .unwrap_or_default()
+    }
+
+    /// Allocates the next non-zero monotonic async operation handle ID.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable bridge reference.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Unique non-zero async operation handle ID.
+    fn alloc_async_op_id(&mut self) -> u64 {
+        let Self {
+            next_async_op_id, ..
+        } = self;
+        let id: u64 = (*next_async_op_id).max(1);
+        *next_async_op_id = id.saturating_add(1).max(1);
+        id
+    }
+
+    /// Enqueues a completed `GuestHostEvent` into `pending_host_events` and triggers a host frame wakeup.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Arc<RwLock<Vec<GuestHostEvent>>>` - Shared event queue.
+    /// - `GuestHostEvent` - Completed event to enqueue.
+    fn push_host_event(queue: &Arc<RwLock<Vec<GuestHostEvent>>>, event: GuestHostEvent) {
+        if let Some(mut guard) = SafeSync::rwlock_write(queue) {
+            guard.push(event);
+        }
+        notify_frame_needed();
+    }
+
+    /// Extracts and validates an `http://` or `https://` target URL from raw UTF-8, JSON `{"url":"..."}`, or length-prefixed guest request bytes.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[u8]` - Raw encoded request payload from `euv_host::http_start`.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<String>` - Validated HTTP/HTTPS URL string when present.
+    #[must_use]
+    fn parse_guest_http_url(req_bytes: &[u8]) -> Option<String> {
+        if req_bytes.is_empty() {
+            return None;
+        }
+        if let Ok(text) = from_utf8(req_bytes) {
+            let trimmed: &str = text.trim();
+            if trimmed.starts_with(APP_GUEST_HTTP_PREFIX_HTTPS)
+                || trimmed.starts_with(APP_GUEST_HTTP_PREFIX_HTTP)
+            {
+                return Some(trimmed.to_string());
+            }
+            if let Some(key_pos) = trimmed.find(APP_GUEST_HTTP_JSON_URL_KEY) {
+                let after_key: &str = &trimmed[key_pos + APP_GUEST_HTTP_JSON_URL_KEY.len()..];
+                if let Some(colon_pos) = after_key.find(':') {
+                    let after_colon: &str = after_key[colon_pos + 1..].trim_start();
+                    if let Some(rest) = after_colon.strip_prefix('"')
+                        && let Some(end_quote) = rest.find('"')
+                    {
+                        let candidate: &str = &rest[..end_quote];
+                        if candidate.starts_with(APP_GUEST_HTTP_PREFIX_HTTPS)
+                            || candidate.starts_with(APP_GUEST_HTTP_PREFIX_HTTP)
+                        {
+                            return Some(candidate.to_string());
+                        }
+                    }
+                }
+            }
+        }
+        if req_bytes.len() >= 4 {
+            let url_len: usize =
+                u32::from_le_bytes([req_bytes[0], req_bytes[1], req_bytes[2], req_bytes[3]])
+                    as usize;
+            if url_len > 0
+                && req_bytes.len() >= 4 + url_len
+                && let Ok(url_str) = from_utf8(&req_bytes[4..4 + url_len])
+                && (url_str.starts_with(APP_GUEST_HTTP_PREFIX_HTTPS)
+                    || url_str.starts_with(APP_GUEST_HTTP_PREFIX_HTTP))
+            {
+                return Some(url_str.to_string());
+            }
+        }
+        None
+    }
+
+    /// Decodes a binary or NUL-delimited text guest storage operation into `(opcode, key, value)`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[u8]` - Raw encoded operation payload from `euv_host::storage_op`.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<(u8, String, String)>` - Decoded `(opcode, key, value)` tuple when well-formed.
+    #[must_use]
+    fn decode_guest_storage_op(op_bytes: &[u8]) -> Option<(u8, String, String)> {
+        if op_bytes.is_empty() {
+            return None;
+        }
+        let tag: u8 = op_bytes[0];
+        if matches!(
+            tag,
+            APP_GUEST_STORAGE_OP_GET
+                | APP_GUEST_STORAGE_OP_SET
+                | APP_GUEST_STORAGE_OP_REMOVE
+                | APP_GUEST_STORAGE_OP_CLEAR
+        ) {
+            if tag == APP_GUEST_STORAGE_OP_CLEAR {
+                return Some((tag, String::new(), String::new()));
+            }
+            if op_bytes.len() < 5 {
+                return None;
+            }
+            let key_len: usize =
+                u32::from_le_bytes([op_bytes[1], op_bytes[2], op_bytes[3], op_bytes[4]]) as usize;
+            let key_end: usize = 5usize.checked_add(key_len)?;
+            if op_bytes.len() < key_end {
+                return None;
+            }
+            let key: String = from_utf8(&op_bytes[5..key_end]).ok()?.to_string();
+            if tag == APP_GUEST_STORAGE_OP_SET {
+                if op_bytes.len() < key_end + 4 {
+                    return None;
+                }
+                let val_len: usize = u32::from_le_bytes([
+                    op_bytes[key_end],
+                    op_bytes[key_end + 1],
+                    op_bytes[key_end + 2],
+                    op_bytes[key_end + 3],
+                ]) as usize;
+                let val_start: usize = key_end + 4;
+                let val_end: usize = val_start.checked_add(val_len)?;
+                if op_bytes.len() < val_end {
+                    return None;
+                }
+                let val: String = from_utf8(&op_bytes[val_start..val_end]).ok()?.to_string();
+                return Some((tag, key, val));
+            }
+            return Some((tag, key, String::new()));
+        }
+        let text: &str = from_utf8(op_bytes).ok()?;
+        if text == APP_GUEST_STORAGE_CMD_CLEAR {
+            return Some((APP_GUEST_STORAGE_OP_CLEAR, String::new(), String::new()));
+        }
+        let (cmd, rest): (&str, &str) = text.split_once('\0')?;
+        if cmd == APP_GUEST_STORAGE_CMD_GET {
+            return Some((APP_GUEST_STORAGE_OP_GET, rest.to_string(), String::new()));
+        }
+        if cmd == APP_GUEST_STORAGE_CMD_DEL {
+            return Some((APP_GUEST_STORAGE_OP_REMOVE, rest.to_string(), String::new()));
+        }
+        if cmd == APP_GUEST_STORAGE_CMD_SET {
+            let (key, val): (&str, &str) = match rest.split_once('\0') {
+                Some(pair) => pair,
+                None => (rest, &rest[rest.len()..]),
+            };
+            return Some((APP_GUEST_STORAGE_OP_SET, key.to_string(), val.to_string()));
+        }
+        None
     }
 
     /// Returns current wall-clock Unix epoch milliseconds (`0` fallback on `wasm32`).
@@ -12336,7 +12885,7 @@ impl GuestHostBridge for AppGuestHostBridge {
         0
     }
 
-    /// Measures UTF-8 text using the shared native `GlyphAtlas` advance table.
+    /// Measures UTF-8 text using the host `NativeSystemFont` metrics and full line-wrapping measurer.
     ///
     /// # Arguments
     ///
@@ -12349,17 +12898,227 @@ impl GuestHostBridge for AppGuestHostBridge {
     ///
     /// - `Size` - Measured logical `(width, height)`.
     fn measure_text(&mut self, text: &str, style: &TextStyle, max_width: f32) -> Size {
-        let line_h: f32 = style.get_font_size().max(1.0) * style.get_line_height().max(1.0);
-        let mut raw_w: f32 = 0.0;
-        for ch in text.chars() {
-            raw_w += measure_char_advance(ch, *style);
-        }
-        if max_width.is_finite() && max_width > 0.0 && raw_w > max_width {
-            let lines: f32 = (raw_w / max_width).ceil().max(1.0);
-            Size::new(max_width, lines * line_h)
+        let Self {
+            use_native_text_metrics,
+            scale_factor,
+            ..
+        } = self;
+        let wrap_w: Option<f32> = if max_width.is_finite() && max_width > 0.0 {
+            Some(max_width)
         } else {
-            Size::new(raw_w, line_h)
+            None
+        };
+        with_native_text_metrics(*use_native_text_metrics, *scale_factor, || {
+            DeterministicTextMeasurer.measure_size(text, *style, wrap_w)
+        })
+    }
+
+    /// Starts an asynchronous host HTTP request forwarded through `ReleaseUpdateController`'s registered handler or native host HTTP transport.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable bridge reference.
+    /// - `&[u8]` - Encoded HTTP request descriptor bytes (raw UTF-8 URL, JSON `{"url":"..."}`, or length-prefixed URL).
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Non-zero request handle on acceptance, `0` on invalid URL.
+    fn http_start(&mut self, req_bytes: &[u8]) -> u64 {
+        let Some(url) = Self::parse_guest_http_url(req_bytes) else {
+            let err_id: u64 = self.alloc_async_op_id();
+            let queue: Arc<RwLock<Vec<GuestHostEvent>>> = {
+                let Self {
+                    pending_host_events,
+                    ..
+                } = self;
+                Arc::clone(pending_host_events)
+            };
+            Self::push_host_event(
+                &queue,
+                GuestHostEvent::HttpError {
+                    request_id: err_id,
+                    message: APP_GUEST_HTTP_ERR_INVALID_URL.to_string(),
+                },
+            );
+            return 0;
+        };
+        let req_id: u64 = self.alloc_async_op_id();
+        let cancel_flag: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+        let (queue, custom_handler): (
+            Arc<RwLock<Vec<GuestHostEvent>>>,
+            Option<ReleaseHttpHandler>,
+        ) = {
+            let Self {
+                active_http_requests,
+                pending_host_events,
+                http_handler,
+                ..
+            } = self;
+            let _: Option<Arc<AtomicBool>> =
+                active_http_requests.insert(req_id, Arc::clone(&cancel_flag));
+            (Arc::clone(pending_host_events), http_handler.clone())
+        };
+        if let Some(handler) = custom_handler {
+            let result: Result<Vec<u8>, String> =
+                handler(&url, None, &|_: u64, _: u64| {}, &cancel_flag);
+            let event: GuestHostEvent = match result {
+                Ok(chunk) if !cancel_flag.load(Ordering::Acquire) => GuestHostEvent::HttpChunk {
+                    request_id: req_id,
+                    status: 200,
+                    headers_json: String::new(),
+                    chunk,
+                    done: true,
+                },
+                Ok(_) => GuestHostEvent::HttpError {
+                    request_id: req_id,
+                    message: APP_GUEST_HTTP_ERR_CANCELLED.to_string(),
+                },
+                Err(message) => GuestHostEvent::HttpError {
+                    request_id: req_id,
+                    message,
+                },
+            };
+            Self::push_host_event(&queue, event);
+            return req_id;
         }
+        #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+        {
+            let cancel_worker: Arc<AtomicBool> = Arc::clone(&cancel_flag);
+            let queue_worker: Arc<RwLock<Vec<GuestHostEvent>>> = Arc::clone(&queue);
+            let _handle: JoinHandle<()> = spawn(move || {
+                if cancel_worker.load(Ordering::Acquire) {
+                    Self::push_host_event(
+                        &queue_worker,
+                        GuestHostEvent::HttpError {
+                            request_id: req_id,
+                            message: APP_GUEST_HTTP_ERR_CANCELLED.to_string(),
+                        },
+                    );
+                    return;
+                }
+                let spawn_res: Result<Child, io::Error> = Command::new(APP_GUEST_HTTP_CURL_BIN)
+                    .args([
+                        APP_GUEST_HTTP_CURL_FLAG_SILENT_FAIL,
+                        APP_GUEST_HTTP_CURL_FLAG_MAX_TIME,
+                        APP_GUEST_HTTP_CURL_MAX_TIME_SECS,
+                        url.as_str(),
+                    ])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::null())
+                    .spawn();
+                let event: GuestHostEvent = match spawn_res {
+                    Ok(mut child) => {
+                        let mut body: Vec<u8> = Vec::new();
+                        if let Some(mut stdout_pipe) = child.stdout.take() {
+                            let _: Result<usize, io::Error> = stdout_pipe.read_to_end(&mut body);
+                        }
+                        let wait_res: Result<ExitStatus, io::Error> = child.wait();
+                        match wait_res {
+                            Ok(_) if cancel_worker.load(Ordering::Acquire) => {
+                                GuestHostEvent::HttpError {
+                                    request_id: req_id,
+                                    message: APP_GUEST_HTTP_ERR_CANCELLED.to_string(),
+                                }
+                            }
+                            Ok(status) if status.success() => GuestHostEvent::HttpChunk {
+                                request_id: req_id,
+                                status: 200,
+                                headers_json: String::new(),
+                                chunk: body,
+                                done: true,
+                            },
+                            Ok(_) => GuestHostEvent::HttpError {
+                                request_id: req_id,
+                                message: APP_GUEST_HTTP_ERR_CURL_STATUS.to_string(),
+                            },
+                            Err(err) => GuestHostEvent::HttpError {
+                                request_id: req_id,
+                                message: err.to_string(),
+                            },
+                        }
+                    }
+                    Err(err) => GuestHostEvent::HttpError {
+                        request_id: req_id,
+                        message: err.to_string(),
+                    },
+                };
+                Self::push_host_event(&queue_worker, event);
+            });
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+        {
+            Self::push_host_event(
+                &queue,
+                GuestHostEvent::HttpError {
+                    request_id: req_id,
+                    message: APP_GUEST_HTTP_ERR_NO_HANDLER.to_string(),
+                },
+            );
+        }
+        req_id
+    }
+
+    /// Cancels an active asynchronous host HTTP request by handle ID.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable bridge reference.
+    /// - `u64` - Active request handle returned by `http_start`.
+    fn http_cancel(&mut self, req_id: u64) {
+        let Self {
+            active_http_requests,
+            ..
+        } = self;
+        if let Some(flag) = active_http_requests.remove(&req_id) {
+            flag.store(true, Ordering::Release);
+        }
+    }
+
+    /// Executes a host persistent key-value storage operation against the bound `PlatformStorageHandle` and enqueues `GuestHostEvent::StorageResult`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable bridge reference.
+    /// - `&[u8]` - Encoded storage operation bytes (binary `[op, key_len, key, val_len, val]` or NUL-delimited `"GET\0k"`/`"SET\0k\0v"`/`"DEL\0k"`/`"CLEAR"`).
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Non-zero operation handle ID on acceptance, `0` on malformed operation payload.
+    fn storage_op(&mut self, op_bytes: &[u8]) -> u64 {
+        let Some((op, key, value)) = Self::decode_guest_storage_op(op_bytes) else {
+            return 0;
+        };
+        let op_id: u64 = self.alloc_async_op_id();
+        let (storage, queue): (PlatformStorageHandle, Arc<RwLock<Vec<GuestHostEvent>>>) = {
+            let Self {
+                storage,
+                pending_host_events,
+                ..
+            } = self;
+            (storage.clone(), Arc::clone(pending_host_events))
+        };
+        let (ok, payload): (bool, Vec<u8>) = match op {
+            APP_GUEST_STORAGE_OP_GET => match storage.get(&key) {
+                Some(found) => (true, found.into_bytes()),
+                None => (false, Vec::new()),
+            },
+            APP_GUEST_STORAGE_OP_SET => match storage.set(&key, &value) {
+                Ok(()) => (true, Vec::new()),
+                Err(err) => (false, err.to_string().into_bytes()),
+            },
+            APP_GUEST_STORAGE_OP_REMOVE => match storage.remove(&key) {
+                Ok(()) => (true, Vec::new()),
+                Err(err) => (false, err.to_string().into_bytes()),
+            },
+            APP_GUEST_STORAGE_OP_CLEAR => match storage.clear() {
+                Ok(()) => (true, Vec::new()),
+                Err(err) => (false, err.to_string().into_bytes()),
+            },
+            _ => (false, Vec::new()),
+        };
+        Self::push_host_event(&queue, GuestHostEvent::StorageResult { op_id, ok, payload });
+        op_id
     }
 
     /// Writes UTF-8 text to the host system clipboard via `SystemCapabilities`.

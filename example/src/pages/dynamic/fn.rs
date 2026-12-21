@@ -1238,7 +1238,7 @@ pub(crate) fn apply_hot_update_deep_link(hub: &DynamicUpdateHub, query: &str) ->
 /// # Returns
 ///
 /// - `Option<String>` - Stored non-empty string if present.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn read_hot_update_storage(key: &str) -> Option<String> {
     window()
         .and_then(|win: Window| win.local_storage().ok().flatten())
@@ -1253,7 +1253,7 @@ fn read_hot_update_storage(key: &str) -> Option<String> {
 ///
 /// - `&str` - Storage key name.
 /// - `&str` - Value to store (empty string removes the key).
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn write_hot_update_storage(key: &str, value: &str) {
     if let Some(storage) = window().and_then(|win: Window| win.local_storage().ok().flatten()) {
         let trimmed: &str = value.trim();
@@ -1274,7 +1274,7 @@ fn write_hot_update_storage(key: &str, value: &str) {
 /// # Returns
 ///
 /// - `Result<Response, String>` - Successful `Response` or formatted error string.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 async fn fetch_web_response(url: &str) -> Result<Response, String> {
     let win: Window = window().ok_or_else(|| WEB_OTA_ERR_NO_WINDOW.to_string())?;
     let opts: RequestInit = RequestInit::new();
@@ -1301,7 +1301,7 @@ async fn fetch_web_response(url: &str) -> Result<Response, String> {
 /// # Returns
 ///
 /// - `Result<String, String>` - Response text payload or error string.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 async fn fetch_web_text(url: &str) -> Result<String, String> {
     let resp: Response = fetch_web_response(url).await?;
     let text_promise: Promise = resp
@@ -1324,7 +1324,7 @@ async fn fetch_web_text(url: &str) -> Result<String, String> {
 /// # Returns
 ///
 /// - `Result<Vec<u8>, String>` - Raw response bytes or error string.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 async fn fetch_web_bytes(url: &str) -> Result<Vec<u8>, String> {
     let resp: Response = fetch_web_response(url).await?;
     let buf_promise: Promise = resp
@@ -1343,7 +1343,7 @@ async fn fetch_web_bytes(url: &str) -> Result<Vec<u8>, String> {
 /// - `DynamicUpdateHub` - Target live dynamic update hub.
 /// - `HotUpdateProxyConfig` - Active browser hot-update URL and channel configuration.
 /// - `Signal<String>` - Live status detail message signal.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn spawn_web_hot_update_pull(
     hub: DynamicUpdateHub,
     cfg: HotUpdateProxyConfig,
@@ -1477,20 +1477,20 @@ pub(crate) fn mount_dynamic_proxy_hot_update_card(
     let init_live: HotUpdateLiveStatus = live_status_sig.get_untracked();
     let env_cfg: HotUpdateProxyConfig = UpdateClientConfig::resolve_proxy_env();
     let cache_dir_opt: Option<PathBuf> = env_cfg.cache_dir_path().map(Path::to_path_buf);
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
     let init_server: String = if !init_live.get_server_url().is_empty() {
         init_live.get_server_url().clone()
     } else {
         read_hot_update_storage(DYNAMIC_LS_SERVER_KEY)
             .unwrap_or_else(|| env_cfg.get_server_url().clone())
     };
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
     let init_server: String = if !init_live.get_server_url().is_empty() {
         init_live.get_server_url().clone()
     } else {
         env_cfg.get_server_url().clone()
     };
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
     let init_proxy: String = if !init_live.get_proxy_url().is_empty() {
         init_live.get_proxy_url().clone()
     } else {
@@ -1498,7 +1498,7 @@ pub(crate) fn mount_dynamic_proxy_hot_update_card(
             .or_else(|| env_cfg.proxy_url_str().map(str::to_string))
             .unwrap_or_default()
     };
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
     let init_proxy: String = if !init_live.get_proxy_url().is_empty() {
         init_live.get_proxy_url().clone()
     } else {
@@ -1515,9 +1515,9 @@ pub(crate) fn mount_dynamic_proxy_hot_update_card(
     let server_sig: Signal<String> = Signal::new(init_server);
     let proxy_sig: Signal<String> = Signal::new(init_proxy);
     let detail_sig: Signal<String> = Signal::new(DYNAMIC_PROXY_IDLE_DETAIL.to_string());
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
     let web_sse_slot: WebDynamicSseSlot = Rc::new(RefCell::new(None));
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
     {
         let s_persist: Signal<String> = server_sig;
         let p_persist: Signal<String> = proxy_sig;
@@ -1568,7 +1568,7 @@ pub(crate) fn mount_dynamic_proxy_hot_update_card(
                 }
             }
         }
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
         {
             let _: &Option<PathBuf> = &cache_pull;
             let srv: String = server_sig.get_untracked();
@@ -1587,6 +1587,12 @@ pub(crate) fn mount_dynamic_proxy_hot_update_card(
                 DEFAULT_POLL_FALLBACK_SECS,
             );
             spawn_web_hot_update_pull(hub_pull.clone(), active_config, detail_sig);
+        }
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            let _: (&DynamicUpdateHub, &String, &Option<PathBuf>) =
+                (&hub_pull, &ch_pull, &cache_pull);
+            let _: bool = detail_sig.set(DYNAMIC_PROXY_IDLE_DETAIL.to_string());
         }
     };
     let hub_rb: DynamicUpdateHub = hub.clone();
@@ -1682,7 +1688,7 @@ pub(crate) fn mount_dynamic_proxy_hot_update_card(
     let hub_slot: DynamicUpdateHub = hub;
     let ch_slot: String = ch_toggle;
     let cache_slot: Option<PathBuf> = cache_dir_opt;
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
     let web_sse_btn: WebDynamicSseSlot = Rc::clone(&web_sse_slot);
     let connect_btn_slot = move || -> Vec<NodeId> {
         let is_conn: bool = live_status_sig.get().get_connected();
@@ -1694,11 +1700,11 @@ pub(crate) fn mount_dynamic_proxy_hot_update_card(
         let hub_cb: DynamicUpdateHub = hub_slot.clone();
         let ch_cb: String = ch_slot.clone();
         let cache_cb: Option<PathBuf> = cache_slot.clone();
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
         let sse_cb: WebDynamicSseSlot = Rc::clone(&web_sse_btn);
         let on_toggle_click = move |_: &Event| {
             if live_status_sig.get_untracked().get_connected() {
-                #[cfg(target_arch = "wasm32")]
+                #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
                 if let Ok(mut guard) = sse_cb.try_borrow_mut()
                     && let Some((es, _)) = guard.take()
                 {
@@ -1742,7 +1748,7 @@ pub(crate) fn mount_dynamic_proxy_hot_update_card(
                     }
                 }
             }
-            #[cfg(target_arch = "wasm32")]
+            #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
             {
                 let web_base: String = config_spec_primary.effective_web_base_url();
                 let events_url: String = format!(
@@ -1787,6 +1793,11 @@ pub(crate) fn mount_dynamic_proxy_hot_update_card(
                         let _: bool = detail_sig.set(format!("{WEB_OTA_SSE_ERR_PREFIX} {err:?}"));
                     }
                 }
+            }
+            #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+            {
+                let _: (&HotUpdateProxyConfig, &Option<String>) = (&config_spec_primary, &prx_opt);
+                let _: bool = detail_sig.set(DYNAMIC_PROXY_IDLE_DETAIL.to_string());
             }
         };
         let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);

@@ -4908,3 +4908,485 @@ fn webview_sheet_reopen_at_full_opacity_skips_scrim_fade_and_url_update_reattach
     reset_fullscreen_state();
     SystemCapabilities::clear_link_action_history();
 }
+
+#[test]
+fn mobile_bottom_nav_auto_hide_collapses_height_releases_scroll_padding_and_syncs_signal() {
+    ReactiveRuntime::reset();
+    EuvOverlayStack::clear();
+    reset_fullscreen_state();
+    let safe_mobile: SafeAreaInsets = SafeAreaInsets::new(47.0, 0.0, 34.0, 0.0);
+    let shown_policy: ResolvedChromeLayout = EuvChromeLayoutPolicy::resolve_for_platform(
+        &ShellViewportMetrics::new(390.0, 844.0, safe_mobile, true, false, false, true),
+        PlatformKind::Ios,
+    );
+    let hidden_policy: ResolvedChromeLayout = EuvChromeLayoutPolicy::resolve_for_platform(
+        &ShellViewportMetrics::new(390.0, 844.0, safe_mobile, true, false, true, true),
+        PlatformKind::Ios,
+    );
+    assert!(shown_policy.get_content_extra_bottom_pad() > 34.0 + SHELL_BOTTOM_NAV_HEIGHT);
+    assert!((hidden_policy.get_content_extra_bottom_pad() - 34.0).abs() <= 0.01);
+
+    let safe_watch: SafeAreaInsets = SafeAreaInsets::new(10.0, 12.0, 14.0, 12.0);
+    let watch_shown: ResolvedChromeLayout = EuvChromeLayoutPolicy::resolve_for_platform(
+        &ShellViewportMetrics::new(220.0, 260.0, safe_watch, true, false, false, true),
+        PlatformKind::Wearable,
+    );
+    let watch_hidden: ResolvedChromeLayout = EuvChromeLayoutPolicy::resolve_for_platform(
+        &ShellViewportMetrics::new(220.0, 260.0, safe_watch, true, false, true, true),
+        PlatformKind::Wearable,
+    );
+    assert!(watch_shown.get_content_extra_bottom_pad() > 14.0);
+    assert!((watch_hidden.get_content_extra_bottom_pad() - 14.0).abs() <= 0.01);
+
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let route_sig: Signal<String> = Signal::new("/".to_string());
+    let page_pad_sig: Signal<Edges> = Signal::new(Edges::all(0.0));
+    let chrome_hidden_sig: Signal<bool> = Signal::new(false);
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(390, 844).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_system_event(SystemEvent::SafeAreaChanged(safe_mobile));
+    let _: NodeId = app.mount(move || {
+        let items: Vec<EuvNavItem> = vec![
+            EuvNavItem::new("/".to_string(), "Home".to_string()),
+            EuvNavItem::new("/docs".to_string(), "Docs".to_string()),
+            EuvNavItem::new("/lab".to_string(), "Lab".to_string()),
+        ];
+        let sidebar: NodeId = EuvSidebarNav::new(items.clone(), route_sig, tokens).mount();
+        let bottom: NodeId = EuvBottomNav::new(items, route_sig, tokens).mount();
+        let body_st: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Number(2400.0))
+            Space::Gap(Length::Number(SPACE_MD))
+        };
+        let body: NodeId = view! {
+            column {
+                style: body_st
+                text { "Scrollable Content" }
+            }
+        };
+        EuvAppShell::new("Release".to_string(), sidebar, body, tokens)
+            .route(route_sig)
+            .bottom_nav(bottom)
+            .page_padding(page_pad_sig)
+            .auto_hide_chrome_on_scroll(true)
+            .chrome_hidden_signal(chrome_hidden_sig)
+            .mount()
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: FrameStats = app.step_frame().unwrap();
+
+    let read_dock_state: fn(&App) -> (Display, Length, PointerEvents) =
+        |app_ref: &App| -> (Display, Length, PointerEvents) {
+            app_ref.get_scene().with_read(
+                |tree: &SceneTree| -> (Display, Length, PointerEvents) {
+                    for node in tree.get_nodes().iter() {
+                        if !node.get_alive() {
+                            continue;
+                        }
+                        let lay: LayoutStyle = node.style_ref().get_layout();
+                        let paint: PaintStyle = node.style_ref().get_paint();
+                        if lay.get_z_index() == Z_INDEX_CHROME
+                            && lay.get_position() == Position::Fixed
+                        {
+                            return (
+                                lay.get_display(),
+                                lay.get_height(),
+                                paint.get_pointer_events(),
+                            );
+                        }
+                    }
+                    (Display::None, Length::Auto, PointerEvents::None)
+                },
+                (Display::None, Length::Auto, PointerEvents::None),
+            )
+        };
+
+    assert!(!chrome_hidden_sig.get_untracked());
+    let (init_disp, init_h, init_pe): (Display, Length, PointerEvents) = read_dock_state(&app);
+    assert_eq!(init_disp, Display::Flex);
+    assert_eq!(init_h, Length::Number(SHELL_BOTTOM_NAV_HEIGHT));
+    assert_eq!(init_pe, PointerEvents::Auto);
+    let init_bottom_pad: f32 = page_pad_sig.get_untracked().get_bottom();
+    assert!(init_bottom_pad >= SPACE_SM + 34.0 + SHELL_BOTTOM_NAV_HEIGHT);
+
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(195.0, 320.0),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 140.0)));
+    let _: FrameStats = app.step_frame().unwrap();
+
+    assert!(chrome_hidden_sig.get_untracked());
+    let (hid_disp, hid_h, hid_pe): (Display, Length, PointerEvents) = read_dock_state(&app);
+    assert_eq!(hid_disp, Display::None);
+    assert_eq!(hid_h, Length::Number(0.0));
+    assert_eq!(hid_pe, PointerEvents::None);
+    let hidden_bottom_pad: f32 = page_pad_sig.get_untracked().get_bottom();
+    assert!(
+        (hidden_bottom_pad - (SPACE_SM + 34.0)).abs() <= 0.5,
+        "bottom scroll padding must collapse to main_pad + safe_area.bottom when nav auto-hides, got {hidden_bottom_pad}"
+    );
+    assert!(init_bottom_pad - hidden_bottom_pad >= SHELL_BOTTOM_NAV_HEIGHT);
+
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, -48.0)));
+    let _: FrameStats = app.step_frame().unwrap();
+
+    assert!(!chrome_hidden_sig.get_untracked());
+    let (rev_disp, rev_h, rev_pe): (Display, Length, PointerEvents) = read_dock_state(&app);
+    assert_eq!(rev_disp, Display::Flex);
+    assert_eq!(rev_h, Length::Number(SHELL_BOTTOM_NAV_HEIGHT));
+    assert_eq!(rev_pe, PointerEvents::Auto);
+    let restored_bottom_pad: f32 = page_pad_sig.get_untracked().get_bottom();
+    assert!((restored_bottom_pad - init_bottom_pad).abs() <= 0.5);
+
+    ReactiveRuntime::reset();
+    EuvOverlayStack::clear();
+    reset_fullscreen_state();
+}
+
+#[test]
+fn headless_euv_ui_full_component_e2e_matrix_across_mobile_and_desktop() {
+    let viewports: [(&str, u32, u32, SafeAreaInsets, ThemeMode); 2] = [
+        (
+            "mobile-360x800-light",
+            360_u32,
+            800_u32,
+            SafeAreaInsets::new(47.0, 0.0, 34.0, 0.0),
+            ThemeMode::Light,
+        ),
+        (
+            "desktop-1440x900-dark",
+            1440_u32,
+            900_u32,
+            SafeAreaInsets::default(),
+            ThemeMode::Dark,
+        ),
+    ];
+
+    let source_5000: String = (0..5_000_usize)
+        .map(|idx: usize| format!("pub fn fn_{idx:04}() -> usize {{ {idx} }}"))
+        .collect::<Vec<String>>()
+        .join("\n");
+
+    let audit_scene_and_dl: fn(&App, &str) -> (usize, usize, usize) =
+        |app_ref: &App, label: &str| -> (usize, usize, usize) {
+            let (alive, scene_blur, bad_bounds): (usize, usize, usize) =
+                app_ref.get_scene().with_read(
+                    |tree: &SceneTree| -> (usize, usize, usize) {
+                        let mut alive_cnt: usize = 0;
+                        let mut blur_cnt: usize = 0;
+                        let mut invalid_cnt: usize = 0;
+                        for (idx, node) in tree.get_nodes().iter().enumerate() {
+                            if !node.get_alive() {
+                                continue;
+                            }
+                            alive_cnt += 1;
+                            if let Some(shadow) = node.style_ref().get_paint().box_shadow()
+                                && shadow.get_blur_radius() > 0.0
+                            {
+                                blur_cnt += 1;
+                            }
+                            let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                            if tree.is_node_visible(nid)
+                                && let Some(rect) = tree.node_screen_bounds(nid)
+                            {
+                                let ok: bool = rect.get_x().is_finite()
+                                    && rect.get_y().is_finite()
+                                    && rect.get_width().is_finite()
+                                    && rect.get_height().is_finite()
+                                    && rect.get_width() >= 0.0
+                                    && rect.get_height() >= 0.0;
+                                if !ok {
+                                    invalid_cnt += 1;
+                                }
+                            }
+                        }
+                        (alive_cnt, blur_cnt, invalid_cnt)
+                    },
+                    (0, 0, 0),
+                );
+            let dl_blur: usize = app_ref
+                .get_renderer()
+                .get_display_list()
+                .get_commands()
+                .iter()
+                .filter(|cmd: &&DrawCommand| {
+                    matches!(cmd, DrawCommand::BoxShadow { shadow, .. } if shadow.get_blur_radius() > 0.0)
+                })
+                .count();
+            assert_eq!(
+                scene_blur, 0,
+                "{label}: found {scene_blur} blurry scene box_shadows"
+            );
+            assert_eq!(
+                dl_blur, 0,
+                "{label}: found {dl_blur} blurry DisplayList BoxShadow commands"
+            );
+            assert_eq!(
+                bad_bounds, 0,
+                "{label}: found {bad_bounds} non-finite/negative visible node bounds"
+            );
+            (alive, scene_blur + dl_blur, bad_bounds)
+        };
+
+    for (label, vp_w, vp_h, safe_insets, mode) in viewports.into_iter() {
+        ReactiveRuntime::reset();
+        EuvOverlayStack::clear();
+        reset_fullscreen_state();
+        let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, mode);
+        let route_sig: Signal<String> = Signal::new("/".to_string());
+        let page_pad_sig: Signal<Edges> = Signal::new(Edges::all(0.0));
+        let chrome_hidden_sig: Signal<bool> = Signal::new(false);
+        let input_sig: Signal<String> = Signal::new("initial".to_string());
+        let btn_clicks: Signal<u32> = Signal::new(0);
+        let select_val: Signal<usize> = Signal::new(0);
+        let select_open: Signal<bool> = Signal::new(false);
+        let modal_open: Signal<bool> = Signal::new(false);
+        let drawer_open: Signal<bool> = Signal::new(false);
+        let popover_open: Signal<bool> = Signal::new(false);
+        let grid_filter: Signal<String> = Signal::new(String::new());
+        let grid_sorts: Signal<Vec<EuvDataGridSort>> = Signal::new(Vec::new());
+        let grid_sel: Signal<Vec<usize>> = Signal::new(vec![0]);
+        let grid_page: Signal<usize> = Signal::new(1);
+        let grid_hidden: Signal<Vec<String>> = Signal::new(Vec::new());
+        let audio_sig: Signal<AudioTrack> = Signal::new(AudioTrack::sample_synth_wav());
+        let video_sig: Signal<VideoTrack> = Signal::new(VideoTrack::sample_hdr_video());
+        let eb_armed: Signal<bool> = Signal::new(true);
+
+        let audio_node_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+        let video_node_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+        let audio_cap: Rc<Cell<NodeId>> = Rc::clone(&audio_node_cell);
+        let video_cap: Rc<Cell<NodeId>> = Rc::clone(&video_node_cell);
+        let code_src: String = source_5000.clone();
+
+        let mut win: WindowConfig = WindowConfig::default();
+        let _: &mut WindowConfig = win
+            .set_size(vp_w, vp_h)
+            .set_render(RenderConfig::software());
+        let mut cfg: AppConfig = AppConfig::default();
+        let _: &mut AppConfig = cfg.set_window(win);
+        let mut app: App = App::headless(cfg).unwrap();
+        let wid: WindowId = app.get_window_state().get_id();
+        app.dispatch_system_event(SystemEvent::SafeAreaChanged(safe_insets));
+
+        let _: NodeId = app.mount(move || {
+            let nav_items: Vec<EuvNavItem> = vec![
+                EuvNavItem::new("/".to_string(), "Home".to_string()),
+                EuvNavItem::new("/data".to_string(), "Data".to_string()),
+                EuvNavItem::new("/media".to_string(), "Media".to_string()),
+            ];
+            let sidebar: NodeId = EuvSidebarNav::new(nav_items.clone(), route_sig, tokens).mount();
+            let bottom: NodeId = EuvBottomNav::new(nav_items, route_sig, tokens).mount();
+
+            let lead_badge: NodeId =
+                EuvBadge::new("GET".to_string(), EuvTone::Primary, tokens).mount();
+            let trail_btn: NodeId = EuvButton::new("Run".to_string(), tokens)
+                .small()
+                .on_click(move |_: &Event| {
+                    let next: u32 = btn_clicks.get_untracked().saturating_add(1);
+                    let _: bool = btn_clicks.set_if_changed(next);
+                })
+                .mount();
+            let input_node: NodeId = EuvInput::new(input_sig, "Endpoint".to_string(), tokens)
+                .leading(lead_badge)
+                .trailing(trail_btn)
+                .mount();
+            let primary_btn: NodeId = EuvButton::new("Primary Action".to_string(), tokens)
+                .on_click(move |_: &Event| {
+                    let next: u32 = btn_clicks.get_untracked().saturating_add(1);
+                    let _: bool = btn_clicks.set_if_changed(next);
+                })
+                .mount();
+            let select_node: NodeId = EuvSelect::new(
+                vec!["Alpha".to_string(), "Beta".to_string(), "Gamma".to_string()],
+                select_val,
+                select_open,
+                tokens,
+            )
+            .mount();
+
+            let pop_trig: NodeId = EuvButton::new("Popover".to_string(), tokens)
+                .small()
+                .mount();
+            let pop_body: NodeId = view! { text { "Popover Details" } };
+            let popover_node: NodeId =
+                EuvPopover::new(popover_open, pop_trig, pop_body, tokens).mount();
+            let modal_body: NodeId = view! { text { "Modal Body Content" } };
+            let modal_node: NodeId =
+                EuvModal::new(modal_open, "E2E Modal".to_string(), modal_body, tokens).mount();
+            let drawer_body: NodeId = view! { text { "Drawer Body Content" } };
+            let drawer_node: NodeId =
+                EuvDrawer::new(drawer_open, "E2E Drawer".to_string(), drawer_body, tokens).mount();
+
+            let cols: Vec<EuvDataGridColumn> = vec![
+                EuvDataGridColumn::new("name".to_string(), "Name".to_string()),
+                EuvDataGridColumn::new("score".to_string(), "Score".to_string()).numeric(true),
+            ];
+            let rows: Vec<Vec<String>> = vec![
+                vec!["Alpha".to_string(), "98".to_string()],
+                vec!["Beta".to_string(), "76".to_string()],
+                vec!["Gamma".to_string(), "89".to_string()],
+            ];
+            let grid_node: NodeId = EuvDataGrid::new(cols, rows, tokens)
+                .page_size(2)
+                .filter(grid_filter)
+                .sorts(grid_sorts)
+                .selected_rows(grid_sel)
+                .page(grid_page)
+                .hidden_columns(grid_hidden)
+                .render();
+
+            let code_block: NodeId = EuvCodeBlock::new(code_src, tokens)
+                .language(EuvCodeLanguage::Rust)
+                .size_mode(EuvCodeBlockSizeMode::Fixed)
+                .fill_height(true)
+                .mount();
+            let code_wrap_st: Style = style! {
+                Width::Size(Length::Percent(100.0))
+                Height::Size(Length::Number(220.0))
+                Flex::Direction(FlexDirection::Column)
+            };
+            let code_host: NodeId = view! {
+                column {
+                    style: code_wrap_st
+                    { code_block }
+                }
+            };
+
+            let audio_node: NodeId = EuvAudioPlayer::new(audio_sig, tokens).mount();
+            let video_node: NodeId = EuvVideoPlayer::new(video_sig, tokens).mount();
+            audio_cap.set(audio_node);
+            video_cap.set(video_node);
+
+            let chart_pts: Vec<EuvChartPoint> = vec![
+                EuvChartPoint::new("Q1".to_string(), 24.0),
+                EuvChartPoint::new("Q2".to_string(), 48.0),
+                EuvChartPoint::new("Q3".to_string(), 36.0),
+                EuvChartPoint::new("Q4".to_string(), 62.0),
+            ];
+            let bar_chart: NodeId = EuvChart::new(
+                "Revenue".to_string(),
+                EuvChartKind::Bar,
+                chart_pts.clone(),
+                tokens,
+            )
+            .mount();
+            let line_chart: NodeId =
+                EuvChart::new("Trend".to_string(), EuvChartKind::Line, chart_pts, tokens).mount();
+
+            let eb_node: NodeId = EuvErrorBoundary::new("matrix-eb".to_string(), tokens)
+                .max_retries(2)
+                .content(move || {
+                    if eb_armed.get_untracked() {
+                        panic!("matrix-isolated-panic");
+                    }
+                    let mut ctx: Context = Context::current();
+                    ctx.text("matrix-recovered".to_string(), Style::default())
+                })
+                .mount();
+
+            let feed_st: Style = style! {
+                Width::Size(Length::Percent(100.0))
+                Flex::Direction(FlexDirection::Column)
+                Space::Gap(Length::Number(SPACE_MD))
+            };
+            let body: NodeId = view! {
+                column {
+                    style: feed_st
+                    { input_node }
+                    { primary_btn }
+                    { select_node }
+                    { popover_node }
+                    { modal_node }
+                    { drawer_node }
+                    { grid_node }
+                    { code_host }
+                    { audio_node }
+                    { video_node }
+                    { bar_chart }
+                    { line_chart }
+                    { eb_node }
+                }
+            };
+            EuvAppShell::new("E2E Matrix".to_string(), sidebar, body, tokens)
+                .route(route_sig)
+                .bottom_nav(bottom)
+                .page_padding(page_pad_sig)
+                .auto_hide_chrome_on_scroll(true)
+                .chrome_hidden_signal(chrome_hidden_sig)
+                .mount()
+        });
+
+        let _: FrameStats = app.step_frame().unwrap();
+        let _: FrameStats = app.step_frame().unwrap();
+        let (alive_init, _, _): (usize, usize, usize) = audit_scene_and_dl(&app, label);
+        assert!(
+            alive_init < 2_500,
+            "{label}: 5000-line virtualized code block must stay bounded (<2500 live nodes), got {alive_init}"
+        );
+
+        let _: bool = input_sig.set("https://api.euv.dev".to_string());
+        let _: bool = select_open.set(true);
+        let _: bool = popover_open.set(true);
+        let _: FrameStats = app.step_frame().unwrap();
+        let _: (usize, usize, usize) = audit_scene_and_dl(&app, label);
+
+        let _: bool = select_val.set(2);
+        let _: bool = select_open.set(false);
+        let _: bool = popover_open.set(false);
+        let _: bool = modal_open.set(true);
+        let _: FrameStats = app.step_frame().unwrap();
+        let _: (usize, usize, usize) = audit_scene_and_dl(&app, label);
+
+        let _: bool = modal_open.set(false);
+        let _: bool = drawer_open.set(true);
+        let _: FrameStats = app.step_frame().unwrap();
+        let _: (usize, usize, usize) = audit_scene_and_dl(&app, label);
+
+        let _: bool = drawer_open.set(false);
+        let _: bool = grid_filter.set("alpha".to_string());
+        let mut next_audio: AudioTrack = audio_sig.get_untracked();
+        next_audio.toggle_play();
+        let _: bool = audio_sig.set(next_audio);
+        let mut next_video: VideoTrack = video_sig.get_untracked();
+        next_video.toggle_play();
+        let _: bool = video_sig.set(next_video);
+        let _: FrameStats = app.step_frame().unwrap();
+        let _: (usize, usize, usize) = audit_scene_and_dl(&app, label);
+        assert!(app.get_scene().with_read(
+            |tree: &SceneTree| {
+                tree.get_node(audio_node_cell.get()).is_some()
+                    && tree.get_node(video_node_cell.get()).is_some()
+            },
+            false,
+        ));
+
+        let _: bool = eb_armed.set(false);
+        if vp_w < 960 {
+            let init_pad_b: f32 = page_pad_sig.get_untracked().get_bottom();
+            app.dispatch_window_event(WindowEvent::PointerMove(
+                wid,
+                PointerEvent::mouse((vp_w as f32) * 0.5, (vp_h as f32) * 0.4),
+            ));
+            app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 140.0)));
+            let _: FrameStats = app.step_frame().unwrap();
+            assert!(chrome_hidden_sig.get_untracked());
+            let hid_pad_b: f32 = page_pad_sig.get_untracked().get_bottom();
+            assert!(init_pad_b - hid_pad_b >= SHELL_BOTTOM_NAV_HEIGHT);
+            let _: (usize, usize, usize) = audit_scene_and_dl(&app, label);
+
+            app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, -48.0)));
+            let _: FrameStats = app.step_frame().unwrap();
+            assert!(!chrome_hidden_sig.get_untracked());
+            let _: (usize, usize, usize) = audit_scene_and_dl(&app, label);
+        }
+
+        ReactiveRuntime::reset();
+        EuvOverlayStack::clear();
+        reset_fullscreen_state();
+    }
+}

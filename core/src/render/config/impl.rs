@@ -1,6 +1,6 @@
 use super::*;
 
-/// Default rendering configuration (`Auto` hardware-first, `Immediate` uncapped present, `AnalyticalSdf`, uncapped FPS, `max_frames_in_flight = 1`).
+/// Default rendering configuration (`Auto` hardware-first, `VSync` device-max-refresh cap, `AnalyticalSdf`, uncapped explicit FPS limit, `max_frames_in_flight = 1`).
 impl Default for RenderConfig {
     /// Creates the recommended cross-platform `RenderConfig`.
     ///
@@ -11,7 +11,7 @@ impl Default for RenderConfig {
         Self {
             mode: RenderMode::Auto,
             preferred_backend: None,
-            present_mode: PresentMode::Immediate,
+            present_mode: PresentMode::VSync,
             antialiasing: AntialiasingMode::AnalyticalSdf,
             color_space: ColorSpace::Srgb,
             dirty_rect_optimization: true,

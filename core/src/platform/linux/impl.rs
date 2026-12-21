@@ -840,7 +840,7 @@ impl Default for LinuxPlatform {
             pump_paused: false,
             wake_read_fd,
             wake_write_fd,
-            active_present_mode: PresentMode::Immediate,
+            active_present_mode: PresentMode::VSync,
             last_theme: detect_linux_system_theme(),
             last_system_poll: Instant::now(),
             ime_windows: HashMap::new(),

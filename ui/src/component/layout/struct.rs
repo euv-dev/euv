@@ -99,6 +99,11 @@ pub struct EuvAppShell {
     #[get(skip)]
     #[prop(custom)]
     pub(crate) auto_hide_chrome_signal: Option<Signal<bool>>,
+    /// Optional reactive output signal synchronized with the shell's active scroll-driven chrome auto-hide state (`true` when mobile chrome is hidden).
+    #[new(skip)]
+    #[get(skip)]
+    #[prop(custom)]
+    pub(crate) chrome_hidden_signal: Option<Signal<bool>>,
     /// Optional external URL dispatched via `open_url` when clicking the brand header (default opens the mobile drawer on Mobile).
     #[new(skip)]
     #[get(skip)]

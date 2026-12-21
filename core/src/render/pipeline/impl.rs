@@ -1179,6 +1179,72 @@ impl Renderer {
         self.execute_current_display_list(params, took_composite_fast_path)
     }
 
+    /// Compiles `tree` directly into the renderer's retained `DisplayList` without executing GPU or CPU pixel rasterization (used by Full-App `guest-wasm` modules emitting wire `DisplayList` frames).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable renderer reference.
+    /// - `&SceneTree` - Laid-out scene tree.
+    /// - `Size` - Logical viewport dimensions.
+    /// - `f32` - Active DPI scale factor.
+    /// - `Color` - Surface clear color.
+    /// - `bool` - Whether layout bounds changed on this frame.
+    ///
+    /// # Returns
+    ///
+    /// - `&DisplayList` - Compiled backend-agnostic draw command stream.
+    pub fn build_display_list_only(
+        &mut self,
+        tree: &SceneTree,
+        viewport: Size,
+        scale_factor: f32,
+        clear_color: Color,
+        layout_changed: bool,
+    ) -> &DisplayList {
+        let scale: f32 = sanitize_render_scale(scale_factor);
+        let Self {
+            active_backend_impl,
+            paint_pass,
+            paint_fragment_cache,
+            display_list,
+            frame_index,
+            ..
+        } = self;
+        let _: &PaintPass = paint_pass;
+        display_list.set_direct_gpu_scene_enabled(false);
+        {
+            let DisplayList { gpu_scene_pass, .. } = display_list;
+            recycle_gpu_scene_pass(gpu_scene_pass.take());
+        }
+        let use_native_metrics: bool = match active_backend_impl {
+            ActiveRenderBackend::Software(sw) => !sw.get_font_provider().get_deterministic_only(),
+            ActiveRenderBackend::Hybrid(hyb) => !hyb
+                .get_software()
+                .get_font_provider()
+                .get_deterministic_only(),
+            ActiveRenderBackend::Hardware(hw) => !hw
+                .get_readback()
+                .get_font_provider()
+                .get_deterministic_only(),
+        };
+        with_native_text_metrics(use_native_metrics, scale, || {
+            PaintPass::build_retained(
+                tree,
+                viewport,
+                scale,
+                clear_color,
+                layout_changed,
+                display_list,
+                paint_fragment_cache,
+            );
+        });
+        if *frame_index == 0 && tree.has_scroll_nodes() {
+            display_list.prewarm_scroll_string_pool(24);
+        }
+        *frame_index = frame_index.saturating_add(1);
+        display_list
+    }
+
     /// Renders an externally supplied `DisplayList` (such as a decoded Full-App WASM guest frame) directly through the active native GPU/Hybrid/Software backend.
     ///
     /// # Arguments

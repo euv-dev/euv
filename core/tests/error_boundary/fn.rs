@@ -5029,3 +5029,1094 @@ fn headless_system_font_layout_matches_rasterizer_metrics_without_premature_trun
     assert!(hw_sys.uses_native_text_metrics());
     reset_reactive_runtime();
 }
+
+#[test]
+fn default_vsync_device_max_refresh_cap_across_display_rates_and_immediate_opt_in() {
+    reset_reactive_runtime();
+    assert_eq!(PresentMode::default(), PresentMode::VSync);
+    let default_rc: RenderConfig = RenderConfig::default();
+    assert_eq!(default_rc.get_present_mode(), PresentMode::VSync);
+    assert_eq!(default_rc.max_fps_limit(), None);
+
+    let (mut app, _wid): (App, WindowId) = headless_test_app();
+    assert_eq!(app.present_mode(), PresentMode::VSync);
+    assert_eq!(app.fps_limit(), None);
+
+    let display_rates: [f32; 8] = [60.0, 90.0, 120.0, 144.0, 240.0, 360.0, 480.0, 540.0];
+    for hz in display_rates {
+        app.update_display_refresh_rate_hz(hz);
+        assert!((app.target_hz() - hz).abs() < 0.01);
+        let expected_interval: f32 = 1.0 / hz;
+        assert!((app.min_frame_interval_secs() - expected_interval).abs() < 1.0e-6);
+    }
+
+    app.update_display_refresh_rate_hz(120.0);
+    app.set_fps_limit(Some(30));
+    assert!((app.target_hz() - 30.0).abs() < 0.01);
+    assert!((app.min_frame_interval_secs() - (1.0 / 30.0)).abs() < 1.0e-6);
+    app.set_fps_limit(Some(240));
+    assert!((app.target_hz() - 120.0).abs() < 0.01);
+    assert!((app.min_frame_interval_secs() - (1.0 / 120.0)).abs() < 1.0e-6);
+
+    app.set_present_mode(PresentMode::Immediate);
+    assert!((app.target_hz() - 240.0).abs() < 0.01);
+    assert!((app.min_frame_interval_secs() - (1.0 / 240.0)).abs() < 1.0e-6);
+    app.set_fps_limit(None);
+    assert_eq!(app.min_frame_interval_secs(), 0.0);
+    app.set_present_mode(PresentMode::Mailbox);
+    assert_eq!(app.min_frame_interval_secs(), 0.0);
+    reset_reactive_runtime();
+}
+
+#[test]
+fn app_guest_display_list_and_host_event_bridge_drives_full_reactive_app() {
+    reset_reactive_runtime();
+    let (mut app, _local_wid): (App, WindowId) = headless_test_app();
+    let click_count: Signal<u32> = Signal::new(0);
+    let click_count_view: Signal<u32> = click_count;
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = current_context();
+        let root: NodeId = ctx.view(
+            Style::default()
+                .column()
+                .width(Length::Percent(100.0))
+                .height(Length::Percent(100.0))
+                .background(Color::rgb(245, 247, 250)),
+        );
+        let btn: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Number(180.0))
+                .height(Length::Number(48.0))
+                .background(Color::rgb(37, 99, 235)),
+        );
+        ctx.on_click(btn, move |_: &Event| {
+            let next: u32 = click_count_view.get_untracked().saturating_add(1);
+            let _: bool = click_count_view.set(next);
+        });
+        let label: NodeId = ctx.text("Tap Counter".to_string(), Style::default());
+        ctx.append(btn, label);
+        ctx.append(root, btn);
+        root
+    });
+
+    let first_dl: &DisplayList = app.render_guest_display_list(Size::new(640.0, 400.0), 2.0);
+    assert!(!first_dl.get_commands().is_empty());
+    assert_eq!(first_dl.get_viewport(), Size::new(640.0, 400.0));
+    assert!((first_dl.get_scale_factor() - 2.0).abs() < 1.0e-4);
+
+    let foreign_wid: WindowId = WindowId::new(999);
+    let down_ev: GuestHostEvent = GuestHostEvent::Window(WindowEvent::PointerDown(
+        foreign_wid,
+        PointerEvent::new(
+            1,
+            PointerDevice::Mouse,
+            Point::new(40.0, 20.0),
+            PointerButton::Primary,
+            1.0,
+            Modifiers::default(),
+        ),
+    ));
+    let up_ev: GuestHostEvent = GuestHostEvent::Window(WindowEvent::PointerUp(
+        foreign_wid,
+        PointerEvent::new(
+            1,
+            PointerDevice::Mouse,
+            Point::new(40.0, 20.0),
+            PointerButton::Primary,
+            0.0,
+            Modifiers::default(),
+        ),
+    ));
+    let _: bool = app.dispatch_guest_host_event(&down_ev);
+    let _: bool = app.dispatch_guest_host_event(&up_ev);
+    assert_eq!(click_count.get_untracked(), 1);
+
+    let theme_ev: GuestHostEvent =
+        GuestHostEvent::System(SystemEvent::ThemeChanged(ThemeMode::Dark));
+    assert!(app.dispatch_guest_host_event(&theme_ev));
+
+    let resize_ev: GuestHostEvent =
+        GuestHostEvent::Window(WindowEvent::Resized(foreign_wid, 1000, 700, 2.0));
+    assert!(app.dispatch_guest_host_event(&resize_ev));
+    let resized_dl: &DisplayList = app.render_guest_display_list(Size::new(500.0, 350.0), 2.0);
+    assert!(!resized_dl.get_commands().is_empty());
+    assert_eq!(resized_dl.get_viewport(), Size::new(500.0, 350.0));
+    reset_reactive_runtime();
+}
+
+#[test]
+fn app_guest_host_bridge_native_text_persistent_kv_and_http_forwarding() {
+    let storage: PlatformStorageHandle = PlatformStorageHandle::in_memory();
+    let seen_urls: Arc<RwLock<Vec<String>>> = Arc::new(RwLock::new(Vec::new()));
+    let seen_clone: Arc<RwLock<Vec<String>>> = Arc::clone(&seen_urls);
+    let handler: ReleaseHttpHandler = Arc::new(
+        move |url: &str,
+              _dest: Option<&Path>,
+              _on_progress: &dyn Fn(u64, u64),
+              cancel: &AtomicBool| {
+            if let Some(mut guard) = SafeSync::rwlock_write(&seen_clone) {
+                guard.push(url.to_string());
+            }
+            if cancel.load(Ordering::Acquire) {
+                return Err("cancelled".to_string());
+            }
+            Ok(format!("ok:{url}").into_bytes())
+        },
+    );
+    let mut bridge: AppGuestHostBridge =
+        AppGuestHostBridge::with_host_services(storage.clone(), true, 2.0)
+            .with_http_handler(Some(handler));
+
+    let mut style: TextStyle = TextStyle::default();
+    let _: &mut TextStyle = style.set_font_size(16.0).set_line_height(1.4);
+    let sample_text: &str = "Native guest host typography measurement";
+    let measured: Size = bridge.measure_text(sample_text, &style, 120.0);
+    let expected: Size = with_native_text_metrics(true, 2.0, || {
+        DeterministicTextMeasurer.measure_size(sample_text, style, Some(120.0))
+    });
+    assert!((measured.get_width() - expected.get_width()).abs() < 1.0e-3);
+    assert!((measured.get_height() - expected.get_height()).abs() < 1.0e-3);
+    assert!(measured.get_height() > style.get_font_size() * 1.4);
+
+    let set_op_id: u64 = bridge.storage_op(b"SET\0theme\0dark");
+    assert!(set_op_id > 0);
+    assert_eq!(storage.get("theme").as_deref(), Some("dark"));
+    let get_op_id: u64 = bridge.storage_op(b"GET\0theme");
+    assert!(get_op_id > set_op_id);
+    let mut bin_set: Vec<u8> = vec![APP_GUEST_STORAGE_OP_SET];
+    bin_set.extend_from_slice(&(6u32).to_le_bytes());
+    bin_set.extend_from_slice(b"locale");
+    bin_set.extend_from_slice(&(5u32).to_le_bytes());
+    bin_set.extend_from_slice(b"zh-CN");
+    let bin_set_id: u64 = bridge.storage_op(&bin_set);
+    assert!(bin_set_id > get_op_id);
+    assert_eq!(
+        bridge.storage_handle().get("locale").as_deref(),
+        Some("zh-CN")
+    );
+
+    let mut bin_get: Vec<u8> = vec![APP_GUEST_STORAGE_OP_GET];
+    bin_get.extend_from_slice(&(6u32).to_le_bytes());
+    bin_get.extend_from_slice(b"locale");
+    let bin_get_id: u64 = bridge.storage_op(&bin_get);
+    let events_after_kv: Vec<GuestHostEvent> = bridge.drain_pending_events();
+    assert_eq!(events_after_kv.len(), 4);
+    assert!(matches!(
+        &events_after_kv[1],
+        GuestHostEvent::StorageResult { op_id, ok: true, payload }
+            if *op_id == get_op_id && payload.as_slice() == b"dark"
+    ));
+    assert!(matches!(
+        &events_after_kv[3],
+        GuestHostEvent::StorageResult { op_id, ok: true, payload }
+            if *op_id == bin_get_id && payload.as_slice() == b"zh-CN"
+    ));
+    let del_id: u64 = bridge.storage_op(b"DEL\0theme");
+    assert!(del_id > bin_get_id);
+    assert_eq!(storage.get("theme"), None);
+    let clear_id: u64 = bridge.storage_op(b"CLEAR");
+    assert!(clear_id > del_id);
+    assert_eq!(storage.get("locale"), None);
+    let _: Vec<GuestHostEvent> = bridge.drain_pending_events();
+
+    let raw_req_id: u64 = bridge.http_start(b"https://example.test/raw");
+    assert!(raw_req_id > 0);
+    let json_req_id: u64 =
+        bridge.http_start(b"{\"method\":\"GET\",\"url\":\"https://example.test/json\"}");
+    assert!(json_req_id > raw_req_id);
+    let bad_req_id: u64 = bridge.http_start(b"ftp://invalid.test/file");
+    assert_eq!(bad_req_id, 0);
+    bridge.http_cancel(raw_req_id);
+
+    let http_events: Vec<GuestHostEvent> = bridge.drain_pending_events();
+    assert_eq!(http_events.len(), 3);
+    assert!(matches!(
+        &http_events[0],
+        GuestHostEvent::HttpChunk { request_id, status: 200, chunk, done: true, .. }
+            if *request_id == raw_req_id && chunk.as_slice() == b"ok:https://example.test/raw"
+    ));
+    assert!(matches!(
+        &http_events[1],
+        GuestHostEvent::HttpChunk { request_id, status: 200, chunk, done: true, .. }
+            if *request_id == json_req_id && chunk.as_slice() == b"ok:https://example.test/json"
+    ));
+    assert!(matches!(&http_events[2], GuestHostEvent::HttpError { .. }));
+    let recorded: Vec<String> = SafeSync::rwlock_read(&seen_urls)
+        .map(|g: RwLockReadGuard<'_, Vec<String>>| g.clone())
+        .unwrap_or_default();
+    assert_eq!(
+        recorded,
+        vec![
+            "https://example.test/raw".to_string(),
+            "https://example.test/json".to_string()
+        ]
+    );
+}
+
+#[test]
+fn scroll_inertia_preserves_velocity_across_zero_dt_sub_ms_zero_delta_lift_and_repeated_cycles() {
+    reset_reactive_runtime();
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(400, 320).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let backend: HeadlessPlatform =
+        HeadlessPlatform::emulating(PlatformKind::MacOs, 2.0, SafeAreaInsets::default());
+    let mut app: App =
+        App::with_platform(cfg, Box::new(backend)).expect("interactive emulated app");
+    app.update_display_refresh_rate_hz(120.0);
+    let wid: WindowId = app.get_window_state().get_id();
+    let scroll_node_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let scroll_slot: Rc<Cell<NodeId>> = Rc::clone(&scroll_node_cell);
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = current_context();
+        let scroller: NodeId = ctx.view(
+            Style::default()
+                .column()
+                .width(Length::Number(400.0))
+                .height(Length::Number(320.0))
+                .overflow(Overflow::Scroll),
+        );
+        let content: NodeId = ctx.view(
+            Style::default()
+                .column()
+                .width(Length::Number(400.0))
+                .height(Length::Number(4800.0)),
+        );
+        ctx.append(scroller, content);
+        scroll_slot.set(scroller);
+        scroller
+    });
+    let _: FrameStats = app.step_frame().expect("initial layout frame");
+    let scroller_id: NodeId = scroll_node_cell.get();
+    fn read_scroll_y(a: &App, scroller_id: NodeId) -> f32 {
+        a.get_scene().with_read(
+            |tree: &SceneTree| {
+                tree.get_node(scroller_id).map_or(0.0, |n: &SceneNode| {
+                    n.get_layout_box().get_scroll_offset().get_y()
+                })
+            },
+            0.0,
+        )
+    }
+    fn touch_ev(pt: Point, pressure: f32) -> PointerEvent {
+        PointerEvent::new(
+            7,
+            PointerDevice::Touch,
+            pt,
+            PointerButton::Primary,
+            pressure,
+            Modifiers::default(),
+        )
+    }
+
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        touch_ev(Point::new(200.0, 260.0), 1.0),
+    ));
+    app.get_mut_frame_clock().tick(0.016);
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        touch_ev(Point::new(200.0, 220.0), 1.0),
+    ));
+    let _: FrameStats = app.step_frame().expect("drag step 1");
+    app.get_mut_frame_clock().tick(0.016);
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        touch_ev(Point::new(200.0, 150.0), 1.0),
+    ));
+    let _: FrameStats = app.step_frame().expect("drag step 2");
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        touch_ev(Point::new(200.0, 150.0), 0.0),
+    ));
+    let vel_after_up: f32 = app.get_scroll_velocity().get_y();
+    assert!(vel_after_up > 150.0);
+
+    app.set_resume_zero_dt_pending(true);
+    let _: FrameStats = app.step_frame().expect("zero dt frame after pointer up");
+    assert!((app.get_scroll_velocity().get_y() - vel_after_up).abs() < 1.0);
+
+    app.get_mut_frame_clock().tick(0.000_05);
+    let _: FrameStats = app.step_frame().expect("sub ms frame after pointer up");
+    assert!(app.get_scroll_velocity().get_y() > 150.0);
+
+    let y_before_glide: f32 = read_scroll_y(&app, scroller_id);
+    for _ in 0..8_usize {
+        app.get_mut_frame_clock().tick(0.016);
+        let _: FrameStats = app.step_frame().expect("inertia glide frame");
+    }
+    let y_after_glide: f32 = read_scroll_y(&app, scroller_id);
+    assert!(y_after_glide > y_before_glide + 40.0);
+
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        touch_ev(Point::new(200.0, 260.0), 1.0),
+    ));
+    app.get_mut_frame_clock().tick(0.016);
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        touch_ev(Point::new(200.0, 210.0), 1.0),
+    ));
+    let _: FrameStats = app.step_frame().expect("zero lift drag 1");
+    app.get_mut_frame_clock().tick(0.016);
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        touch_ev(Point::new(200.0, 130.0), 1.0),
+    ));
+    let _: FrameStats = app.step_frame().expect("zero lift drag 2");
+    app.get_mut_frame_clock().tick(0.008);
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        touch_ev(Point::new(200.0, 130.0), 1.0),
+    ));
+    let _: FrameStats = app.step_frame().expect("zero delta move before lift");
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        touch_ev(Point::new(200.0, 130.0), 0.0),
+    ));
+    assert!(app.get_scroll_velocity().get_y() > 150.0);
+
+    let y_before_zero_lift_glide: f32 = read_scroll_y(&app, scroller_id);
+    for _ in 0..6_usize {
+        app.get_mut_frame_clock().tick(0.016);
+        let _: FrameStats = app.step_frame().expect("zero lift glide");
+    }
+    assert!(read_scroll_y(&app, scroller_id) > y_before_zero_lift_glide + 30.0);
+
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::new(
+            1,
+            PointerDevice::Mouse,
+            Point::new(200.0, 160.0),
+            PointerButton::Primary,
+            0.0,
+            Modifiers::default(),
+        ),
+    ));
+    for _cycle in 0..4_usize {
+        let cycle_start_y: f32 = read_scroll_y(&app, scroller_id);
+        app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 60.0)));
+        app.set_resume_zero_dt_pending(true);
+        let _: FrameStats = app.step_frame().expect("smooth scroll zero dt");
+        app.get_mut_frame_clock().tick(0.000_05);
+        let _: FrameStats = app.step_frame().expect("smooth scroll sub ms");
+        for _ in 0..8_usize {
+            app.get_mut_frame_clock().tick(0.016);
+            let _: FrameStats = app.step_frame().expect("smooth scroll glide");
+        }
+        let after_wheel_y: f32 = read_scroll_y(&app, scroller_id);
+        assert!(after_wheel_y > cycle_start_y + 20.0);
+
+        let trackpad_deltas: [f32; 4] = [14.2, 8.1, 3.4, 1.2];
+        let mut prev_tp_y: f32 = read_scroll_y(&app, scroller_id);
+        for dy in trackpad_deltas {
+            app.get_mut_frame_clock().tick(0.008);
+            app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, dy)));
+            let _: FrameStats = app.step_frame().expect("precision trackpad frame");
+            let cur_tp_y: f32 = read_scroll_y(&app, scroller_id);
+            assert!(cur_tp_y >= prev_tp_y + dy * 0.5);
+            prev_tp_y = cur_tp_y;
+        }
+
+        app.dispatch_window_event(WindowEvent::PointerDown(
+            wid,
+            touch_ev(Point::new(200.0, 250.0), 1.0),
+        ));
+        app.get_mut_frame_clock().tick(0.016);
+        app.dispatch_window_event(WindowEvent::PointerMove(
+            wid,
+            touch_ev(Point::new(200.0, 190.0), 1.0),
+        ));
+        let _: FrameStats = app.step_frame().expect("cycle fling drag 1");
+        app.get_mut_frame_clock().tick(0.016);
+        app.dispatch_window_event(WindowEvent::PointerMove(
+            wid,
+            touch_ev(Point::new(200.0, 120.0), 1.0),
+        ));
+        let _: FrameStats = app.step_frame().expect("cycle fling drag 2");
+        app.dispatch_window_event(WindowEvent::PointerUp(
+            wid,
+            touch_ev(Point::new(200.0, 120.0), 0.0),
+        ));
+        assert!(app.get_scroll_velocity().get_y() > 150.0);
+        let y_fling_start: f32 = read_scroll_y(&app, scroller_id);
+        for _ in 0..5_usize {
+            app.get_mut_frame_clock().tick(0.016);
+            let _: FrameStats = app.step_frame().expect("cycle fling glide");
+        }
+        assert!(read_scroll_y(&app, scroller_id) > y_fling_start + 25.0);
+    }
+    reset_reactive_runtime();
+}
+
+#[test]
+fn headless_e2e_natural_scroll_torture_nested_and_ten_cycle_matrix() {
+    reset_reactive_runtime();
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(400, 360).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let backend: HeadlessPlatform =
+        HeadlessPlatform::emulating(PlatformKind::MacOs, 2.0, SafeAreaInsets::default());
+    let mut app: App = App::with_platform(cfg, Box::new(backend)).expect("nested scroll app");
+    app.update_display_refresh_rate_hz(120.0);
+    let wid: WindowId = app.get_window_state().get_id();
+    let outer_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let inner_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let outer_slot: Rc<Cell<NodeId>> = Rc::clone(&outer_cell);
+    let inner_slot: Rc<Cell<NodeId>> = Rc::clone(&inner_cell);
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = current_context();
+        let outer: NodeId = ctx.view(
+            Style::default()
+                .column()
+                .width(Length::Number(400.0))
+                .height(Length::Number(360.0))
+                .overflow(Overflow::Scroll),
+        );
+        let inner: NodeId = ctx.view(
+            Style::default()
+                .column()
+                .width(Length::Number(400.0))
+                .height(Length::Number(180.0))
+                .flex_shrink(0.0)
+                .overflow(Overflow::Scroll),
+        );
+        let inner_body: NodeId = ctx.view(
+            Style::default()
+                .column()
+                .width(Length::Number(400.0))
+                .height(Length::Number(360.0))
+                .flex_shrink(0.0),
+        );
+        ctx.append(inner, inner_body);
+        let outer_body: NodeId = ctx.view(
+            Style::default()
+                .column()
+                .width(Length::Number(400.0))
+                .height(Length::Number(12000.0))
+                .flex_shrink(0.0),
+        );
+        ctx.append(outer, inner);
+        ctx.append(outer, outer_body);
+        outer_slot.set(outer);
+        inner_slot.set(inner);
+        outer
+    });
+    let _: FrameStats = app.step_frame().expect("nested initial frame");
+    let outer_id: NodeId = outer_cell.get();
+    let inner_id: NodeId = inner_cell.get();
+
+    fn scroll_y_of(a: &App, id: NodeId) -> f32 {
+        a.get_scene().with_read(
+            |tree: &SceneTree| {
+                tree.get_node(id).map_or(0.0, |n: &SceneNode| {
+                    n.get_layout_box().get_scroll_offset().get_y()
+                })
+            },
+            0.0,
+        )
+    }
+
+    fn nested_touch(pt: Point, pressure: f32) -> PointerEvent {
+        PointerEvent::new(
+            11,
+            PointerDevice::Touch,
+            pt,
+            PointerButton::Primary,
+            pressure,
+            Modifiers::default(),
+        )
+    }
+
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::new(
+            1,
+            PointerDevice::Mouse,
+            Point::new(200.0, 90.0),
+            PointerButton::Primary,
+            0.0,
+            Modifiers::default(),
+        ),
+    ));
+    let nested_tp: [f32; 6] = [48.5, 48.5, 48.5, 48.5, 32.5, 24.5];
+    for dy in nested_tp {
+        app.get_mut_frame_clock().tick(0.008);
+        app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, dy)));
+        let _: FrameStats = app.step_frame().expect("nested trackpad chain frame");
+    }
+    assert!(scroll_y_of(&app, inner_id) >= 179.0);
+    assert!(scroll_y_of(&app, outer_id) >= 50.0);
+
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::new(
+            1,
+            PointerDevice::Mouse,
+            Point::new(200.0, 260.0),
+            PointerButton::Primary,
+            0.0,
+            Modifiers::default(),
+        ),
+    ));
+
+    for _cycle in 0..10_usize {
+        let start_y: f32 = scroll_y_of(&app, outer_id);
+        app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 60.0)));
+        app.set_resume_zero_dt_pending(true);
+        let _: FrameStats = app.step_frame().expect("torture smooth zero dt");
+        app.get_mut_frame_clock().tick(0.000_05);
+        let _: FrameStats = app.step_frame().expect("torture smooth sub ms");
+        for _ in 0..6_usize {
+            app.get_mut_frame_clock().tick(0.016);
+            let _: FrameStats = app.step_frame().expect("torture smooth glide");
+        }
+        assert!(scroll_y_of(&app, outer_id) > start_y + 15.0);
+
+        let decel_stream: [f32; 5] = [28.5, 14.2, 8.1, 3.4, 1.2];
+        let mut prev_tp: f32 = scroll_y_of(&app, outer_id);
+        for dy in decel_stream {
+            app.get_mut_frame_clock().tick(0.008);
+            app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, dy)));
+            let _: FrameStats = app.step_frame().expect("torture decel trackpad");
+            let cur_tp: f32 = scroll_y_of(&app, outer_id);
+            assert!(cur_tp >= prev_tp + dy * 0.9);
+            prev_tp = cur_tp;
+        }
+
+        app.dispatch_window_event(WindowEvent::PointerDown(
+            wid,
+            nested_touch(Point::new(200.0, 310.0), 1.0),
+        ));
+        app.get_mut_frame_clock().tick(0.016);
+        app.dispatch_window_event(WindowEvent::PointerMove(
+            wid,
+            nested_touch(Point::new(200.0, 255.0), 1.0),
+        ));
+        let _: FrameStats = app.step_frame().expect("torture drag 1");
+        app.get_mut_frame_clock().tick(0.016);
+        app.dispatch_window_event(WindowEvent::PointerMove(
+            wid,
+            nested_touch(Point::new(200.0, 195.0), 1.0),
+        ));
+        let _: FrameStats = app.step_frame().expect("torture drag 2");
+        app.get_mut_frame_clock().tick(0.008);
+        app.dispatch_window_event(WindowEvent::PointerMove(
+            wid,
+            nested_touch(Point::new(200.0, 195.0), 1.0),
+        ));
+        let _: FrameStats = app.step_frame().expect("torture zero delta lift");
+        app.dispatch_window_event(WindowEvent::PointerUp(
+            wid,
+            nested_touch(Point::new(200.0, 195.0), 0.0),
+        ));
+        let launch_vel: f32 = app.get_scroll_velocity().get_y();
+        assert!(launch_vel > 150.0);
+
+        app.set_resume_zero_dt_pending(true);
+        let _: FrameStats = app.step_frame().expect("torture fling zero dt");
+        assert!((app.get_scroll_velocity().get_y() - launch_vel).abs() < 1.0);
+        app.get_mut_frame_clock().tick(0.000_05);
+        let _: FrameStats = app.step_frame().expect("torture fling sub ms");
+        assert!(app.get_scroll_velocity().get_y() > 150.0);
+
+        let fling_start_y: f32 = scroll_y_of(&app, outer_id);
+        for _ in 0..5_usize {
+            app.get_mut_frame_clock().tick(0.016);
+            let _: FrameStats = app.step_frame().expect("torture fling glide");
+        }
+        assert!(scroll_y_of(&app, outer_id) > fling_start_y + 25.0);
+
+        app.dispatch_window_event(WindowEvent::PointerDown(
+            wid,
+            nested_touch(Point::new(200.0, 260.0), 1.0),
+        ));
+        app.dispatch_window_event(WindowEvent::PointerUp(
+            wid,
+            nested_touch(Point::new(200.0, 260.0), 0.0),
+        ));
+        assert_eq!(app.get_scroll_velocity(), Point::default());
+    }
+    reset_reactive_runtime();
+}
+
+#[test]
+fn headless_e2e_system_back_focused_input_and_multi_platform_single_emit() {
+    let platforms: [PlatformKind; 7] = [
+        PlatformKind::MacOs,
+        PlatformKind::Windows,
+        PlatformKind::Linux,
+        PlatformKind::Android,
+        PlatformKind::Ios,
+        PlatformKind::HarmonyOs,
+        PlatformKind::Web,
+    ];
+    for kind in platforms {
+        reset_reactive_runtime();
+        let mut win: WindowConfig = WindowConfig::default();
+        win.set_size(420, 320).set_render(RenderConfig::software());
+        let mut cfg: AppConfig = AppConfig::default();
+        cfg.set_window(win);
+        let backend: HeadlessPlatform =
+            HeadlessPlatform::emulating(kind, 2.0, SafeAreaInsets::default());
+        let mut app: App = App::with_platform(cfg, Box::new(backend)).expect("platform back app");
+        let wid: WindowId = app.get_window_state().get_id();
+        let input_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+        let input_slot: Rc<Cell<NodeId>> = Rc::clone(&input_cell);
+        let _: NodeId = app.mount(move || {
+            let mut ctx: Context = current_context();
+            let root: NodeId = ctx.view(
+                Style::default()
+                    .column()
+                    .width(Length::Number(420.0))
+                    .height(Length::Number(320.0)),
+            );
+            let inp: NodeId = ctx.input(
+                InputNodeState::new(
+                    "system back test".to_string(),
+                    "placeholder".to_string(),
+                    16,
+                    false,
+                    false,
+                    false,
+                ),
+                Style::default()
+                    .width(Length::Number(240.0))
+                    .height(Length::Number(40.0)),
+            );
+            input_slot.set(inp);
+            ctx.append(root, inp);
+            root
+        });
+        let _: FrameStats = app.step_frame().expect("back test initial frame");
+        let inp_id: NodeId = input_cell.get();
+        let back_count: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+        let back_count_cb: Rc<Cell<u32>> = Rc::clone(&back_count);
+        let sub: SystemEventSubscription = on_system_back(move || {
+            back_count_cb.set(back_count_cb.get().saturating_add(1));
+        });
+
+        app.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                let _: Vec<(EventHandler, Event)> = tree.update_focus(Some(inp_id));
+                if let Some(node) = tree.get_node_mut(inp_id)
+                    && let NodeKind::Input(state) = node.get_mut_kind()
+                {
+                    let _: bool = state.select_all();
+                }
+            },
+            (),
+        );
+        app.dispatch_window_event(WindowEvent::KeyDown(
+            wid,
+            KeyEvent::new(KeyCode::Escape, Modifiers::default(), false),
+        ));
+        assert_eq!(back_count.get(), 0);
+        let still_focused: bool = app.get_scene().with_read(
+            |tree: &SceneTree| tree.get_focus().focused_node() == Some(inp_id),
+            false,
+        );
+        assert!(still_focused);
+
+        app.dispatch_window_event(WindowEvent::KeyDown(
+            wid,
+            KeyEvent::new(KeyCode::Back, Modifiers::default(), false),
+        ));
+        assert_eq!(back_count.get(), 1);
+        let cleared_focus: bool = app.get_scene().with_read(
+            |tree: &SceneTree| tree.get_focus().focused_node().is_none(),
+            false,
+        );
+        assert!(cleared_focus);
+
+        app.dispatch_window_event(WindowEvent::KeyDown(
+            wid,
+            KeyEvent::new(KeyCode::Escape, Modifiers::default(), false),
+        ));
+        assert_eq!(back_count.get(), 2);
+
+        app.dispatch_window_event(WindowEvent::KeyDown(
+            wid,
+            KeyEvent::new(KeyCode::Back, Modifiers::default(), false),
+        ));
+        assert_eq!(back_count.get(), 3);
+
+        app.dispatch_window_event(WindowEvent::System(SystemEvent::BackPressed));
+        assert_eq!(back_count.get(), 4);
+
+        let guest_back: GuestHostEvent = GuestHostEvent::Window(WindowEvent::KeyDown(
+            WindowId::new(777),
+            KeyEvent::new(KeyCode::Back, Modifiers::default(), false),
+        ));
+        let _: bool = app.dispatch_guest_host_event(&guest_back);
+        assert_eq!(back_count.get(), 5);
+
+        let _: SystemEventSubscription = sub;
+    }
+    reset_reactive_runtime();
+}
+
+#[test]
+fn headless_e2e_device_max_refresh_pacing_and_guest_bridge_full_matrix() {
+    let platforms: [PlatformKind; 7] = [
+        PlatformKind::MacOs,
+        PlatformKind::Windows,
+        PlatformKind::Linux,
+        PlatformKind::Android,
+        PlatformKind::Ios,
+        PlatformKind::HarmonyOs,
+        PlatformKind::Web,
+    ];
+    let rates: [f32; 7] = [60.0, 90.0, 120.0, 144.0, 240.0, 360.0, 480.0];
+    for kind in platforms {
+        reset_reactive_runtime();
+        let mut win: WindowConfig = WindowConfig::default();
+        win.set_size(320, 240).set_render(RenderConfig::software());
+        let mut cfg: AppConfig = AppConfig::default();
+        cfg.set_window(win);
+        let backend: HeadlessPlatform =
+            HeadlessPlatform::emulating(kind, 2.0, SafeAreaInsets::default());
+        let mut app: App = App::with_platform(cfg, Box::new(backend)).expect("pacing app");
+        assert_eq!(app.present_mode(), PresentMode::VSync);
+        for hz in rates {
+            app.update_display_refresh_rate_hz(hz);
+            assert!((app.target_hz() - hz).abs() < 0.01);
+            assert!((app.min_frame_interval_secs() - (1.0 / hz)).abs() < 1.0e-6);
+        }
+        app.set_present_mode(PresentMode::Immediate);
+        assert_eq!(app.min_frame_interval_secs(), 0.0);
+        app.set_present_mode(PresentMode::VSync);
+        assert!((app.min_frame_interval_secs() - (1.0 / 480.0)).abs() < 1.0e-6);
+    }
+
+    let scales: [f32; 3] = [1.0, 2.0, 3.0];
+    for scale in scales {
+        let storage: PlatformStorageHandle = PlatformStorageHandle::in_memory();
+        let handler: ReleaseHttpHandler = Arc::new(
+            |url: &str,
+             _dest: Option<&Path>,
+             _on_progress: &dyn Fn(u64, u64),
+             _cancel: &AtomicBool| { Ok(format!("body:{url}").into_bytes()) },
+        );
+        let mut bridge: AppGuestHostBridge =
+            AppGuestHostBridge::with_host_services(storage.clone(), true, scale)
+                .with_http_handler(Some(handler));
+
+        let mut style: TextStyle = TextStyle::default();
+        let _: &mut TextStyle = style.set_font_size(15.0).set_line_height(1.35);
+        let text: &str = "Cross-platform guest bridge text metrics";
+        let got: Size = bridge.measure_text(text, &style, 160.0);
+        let expected: Size = with_native_text_metrics(true, scale, || {
+            DeterministicTextMeasurer.measure_size(text, style, Some(160.0))
+        });
+        assert!((got.get_width() - expected.get_width()).abs() < 1.0e-3);
+        assert!((got.get_height() - expected.get_height()).abs() < 1.0e-3);
+
+        let img_id: u64 = bridge.register_image(2, 2, vec![255u8; 16]);
+        assert!(img_id > 0);
+        assert!(bridge.resolve_image(img_id).is_some());
+        bridge.release_image(img_id);
+        assert!(bridge.resolve_image(img_id).is_none());
+
+        assert!(bridge.storage_op(b"SET\0route\0/settings") > 0);
+        assert_eq!(storage.get("route").as_deref(), Some("/settings"));
+        let url_bytes: &[u8] = b"https://api.example.test/v1/health";
+        let mut len_prefixed: Vec<u8> = (url_bytes.len() as u32).to_le_bytes().to_vec();
+        len_prefixed.extend_from_slice(url_bytes);
+        let req_id: u64 = bridge.http_start(&len_prefixed);
+        assert!(req_id > 0);
+        let drained: Vec<GuestHostEvent> = bridge.drain_pending_events();
+        assert_eq!(drained.len(), 2);
+        assert!(matches!(
+            &drained[1],
+            GuestHostEvent::HttpChunk { request_id, status: 200, chunk, done: true, .. }
+                if *request_id == req_id && chunk.as_slice() == b"body:https://api.example.test/v1/health"
+        ));
+    }
+    reset_reactive_runtime();
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn app_guest_host_bridge_and_event_rebind_covers_all_variants_and_local_curl() {
+    reset_reactive_runtime();
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(360, 240).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).expect("headless guest rebind app");
+    let _: NodeId = app.mount(|| {
+        let mut ctx: Context = current_context();
+        ctx.view(
+            Style::default()
+                .width(Length::Number(360.0))
+                .height(Length::Number(240.0))
+                .background(Color::hex(0x18181B)),
+        )
+    });
+    let _: FrameStats = app.step_game_frame(0.016).expect("seed frame clock");
+    let guest_handler: ReleaseHttpHandler = Arc::new(
+        |url: &str, _dest: Option<&Path>, _on_progress: &dyn Fn(u64, u64), cancel: &AtomicBool| {
+            if url.contains("cancel") {
+                cancel.store(true, Ordering::Release);
+                return Ok(b"cancelled-body".to_vec());
+            }
+            if url.contains("fail") {
+                return Err("synthetic-http-err".to_string());
+            }
+            Ok(format!("ok:{url}").into_bytes())
+        },
+    );
+    app.set_guest_http_handler(Some(Arc::clone(&guest_handler)));
+    app.set_guest_http_handler(None);
+
+    let nan_dl_len: usize = app
+        .render_guest_display_list(Size::new(f32::NAN, f32::NAN), f32::NAN)
+        .get_commands()
+        .len();
+    assert!(nan_dl_len > 0);
+    let valid_dl_len: usize = app
+        .render_guest_display_list(Size::new(360.0, 240.0), 1.0)
+        .get_commands()
+        .len();
+    assert!(valid_dl_len > 0);
+
+    let foreign_wid: WindowId = WindowId::new(99);
+    let deep_link: DeepLinkEvent = DeepLinkEvent::new(
+        "euv://overview".to_string(),
+        "euv".to_string(),
+        "overview".to_string(),
+        "/".to_string(),
+        HashMap::new(),
+    );
+    let all_guest_events: Vec<GuestHostEvent> = vec![
+        GuestHostEvent::Window(WindowEvent::SafeAreaChanged(
+            foreign_wid,
+            SafeAreaInsets::new(12.0, 0.0, 16.0, 0.0),
+        )),
+        GuestHostEvent::Window(WindowEvent::ThemeChanged(foreign_wid, ThemeMode::Dark)),
+        GuestHostEvent::Window(WindowEvent::Focused(foreign_wid, true)),
+        GuestHostEvent::Window(WindowEvent::PointerDown(
+            foreign_wid,
+            PointerEvent::mouse(20.0, 20.0),
+        )),
+        GuestHostEvent::Window(WindowEvent::PointerMove(
+            foreign_wid,
+            PointerEvent::mouse(24.0, 24.0),
+        )),
+        GuestHostEvent::Window(WindowEvent::PointerUp(
+            foreign_wid,
+            PointerEvent::mouse(24.0, 24.0),
+        )),
+        GuestHostEvent::Window(WindowEvent::PointerLeave(foreign_wid)),
+        GuestHostEvent::Window(WindowEvent::PointerCancel(foreign_wid, 7)),
+        GuestHostEvent::Window(WindowEvent::Scroll(foreign_wid, Point::new(0.0, 12.0))),
+        GuestHostEvent::Window(WindowEvent::KeyDown(
+            foreign_wid,
+            KeyEvent::new(KeyCode::Enter, Modifiers::default(), false),
+        )),
+        GuestHostEvent::Window(WindowEvent::KeyUp(
+            foreign_wid,
+            KeyEvent::new(KeyCode::Enter, Modifiers::default(), false),
+        )),
+        GuestHostEvent::Window(WindowEvent::TextInput(foreign_wid, "hi".to_string())),
+        GuestHostEvent::Window(WindowEvent::Ime(foreign_wid, ImeEvent::Enabled)),
+        GuestHostEvent::Window(WindowEvent::Lifecycle(LifecycleEvent::Resumed)),
+        GuestHostEvent::Window(WindowEvent::RedrawRequested(foreign_wid)),
+        GuestHostEvent::Window(WindowEvent::DeepLink(deep_link)),
+        GuestHostEvent::Window(WindowEvent::System(SystemEvent::LocaleChanged(
+            "en-US".to_string(),
+        ))),
+        GuestHostEvent::Window(WindowEvent::CloseRequested(foreign_wid)),
+        GuestHostEvent::System(SystemEvent::ThemeChanged(ThemeMode::Light)),
+        GuestHostEvent::HttpChunk {
+            request_id: 1,
+            status: 200,
+            headers_json: String::new(),
+            chunk: b"ok".to_vec(),
+            done: true,
+        },
+        GuestHostEvent::StorageResult {
+            op_id: 2,
+            ok: true,
+            payload: Vec::new(),
+        },
+    ];
+    for ev in all_guest_events.iter() {
+        let _: bool = app.dispatch_guest_host_event(ev);
+    }
+
+    let storage: PlatformStorageHandle = PlatformStorageHandle::in_memory();
+    let mut bridge: AppGuestHostBridge =
+        AppGuestHostBridge::with_host_services(storage.clone(), false, 1.0)
+            .with_http_handler(Some(guest_handler));
+    assert_eq!(bridge.http_start(&[]), 0);
+    assert_eq!(bridge.http_start(b"{\"url\":\"ftp://bad.test\"}"), 0);
+    assert_eq!(bridge.http_start(&[20, 0, 0, 0, b'x']), 0);
+    let json_http_id: u64 = bridge.http_start(b"{\"url\":\"http://127.0.0.1/json\"}");
+    assert!(json_http_id > 0);
+    let bin_http_url: &[u8] = b"http://127.0.0.1/bin";
+    let mut bin_http_req: Vec<u8> = (bin_http_url.len() as u32).to_le_bytes().to_vec();
+    bin_http_req.extend_from_slice(bin_http_url);
+    assert!(bridge.http_start(&bin_http_req) > 0);
+    assert!(bridge.http_start(b"http://127.0.0.1/cancel") > 0);
+    assert!(bridge.http_start(b"http://127.0.0.1/fail") > 0);
+    bridge.http_cancel(999_999);
+    let custom_events: Vec<GuestHostEvent> = bridge.drain_pending_events();
+    assert!(custom_events.len() >= 4);
+
+    assert_eq!(bridge.storage_op(&[]), 0);
+    assert_eq!(bridge.storage_op(&[APP_GUEST_STORAGE_OP_GET, 0]), 0);
+    assert_eq!(
+        bridge.storage_op(&[APP_GUEST_STORAGE_OP_GET, 10, 0, 0, 0, b'a']),
+        0
+    );
+    assert_eq!(
+        bridge.storage_op(&[APP_GUEST_STORAGE_OP_SET, 1, 0, 0, 0, b'k']),
+        0
+    );
+    assert_eq!(
+        bridge.storage_op(&[
+            APP_GUEST_STORAGE_OP_SET,
+            1,
+            0,
+            0,
+            0,
+            b'k',
+            10,
+            0,
+            0,
+            0,
+            b'v'
+        ]),
+        0
+    );
+    assert_eq!(bridge.storage_op(b"NOOP\0key"), 0);
+    assert_eq!(bridge.storage_op(&[0xff, 0xfe]), 0);
+    assert!(bridge.storage_op(b"SET\0only_key") > 0);
+    assert_eq!(storage.get("only_key").as_deref(), Some(""));
+    let mut bin_get_missing: Vec<u8> = vec![APP_GUEST_STORAGE_OP_GET];
+    bin_get_missing.extend_from_slice(&(7u32).to_le_bytes());
+    bin_get_missing.extend_from_slice(b"missing");
+    assert!(bridge.storage_op(&bin_get_missing) > 0);
+    let mut bin_rm: Vec<u8> = vec![APP_GUEST_STORAGE_OP_REMOVE];
+    bin_rm.extend_from_slice(&(8u32).to_le_bytes());
+    bin_rm.extend_from_slice(b"only_key");
+    assert!(bridge.storage_op(&bin_rm) > 0);
+    assert!(bridge.storage_op(&[APP_GUEST_STORAGE_OP_CLEAR]) > 0);
+    let _: Vec<GuestHostEvent> = bridge.drain_pending_events();
+
+    if let Ok(listener) = TcpListener::bind("127.0.0.1:0")
+        && let Ok(addr) = listener.local_addr()
+        && listener.set_nonblocking(true).is_ok()
+    {
+        let stop_srv: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+        let stop_srv_worker: Arc<AtomicBool> = Arc::clone(&stop_srv);
+        let srv: thread::JoinHandle<()> = thread::spawn(move || {
+            let mut served: u8 = 0;
+            let srv_deadline: Instant = Instant::now() + Duration::from_secs(10);
+            while served < 3
+                && !stop_srv_worker.load(Ordering::Acquire)
+                && Instant::now() < srv_deadline
+            {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        let _: io::Result<()> = stream.set_nonblocking(false);
+                        let mut req_buf: [u8; 512] = [0u8; 512];
+                        let _: io::Result<usize> = stream.read(&mut req_buf);
+                        if served == 0 {
+                            let _: io::Result<()> = stream.write_all(
+                                b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                            );
+                        } else if served == 1 {
+                            let _: io::Result<()> = stream.write_all(
+                                b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                            );
+                        } else {
+                            thread::sleep(Duration::from_millis(120));
+                            let _: io::Result<()> = stream.write_all(
+                                b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\nlate",
+                            );
+                        }
+                        let _: io::Result<()> = stream.flush();
+                        served += 1;
+                    }
+                    Err(_) => {
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                }
+            }
+        });
+        let mut curl_bridge: AppGuestHostBridge =
+            AppGuestHostBridge::with_host_services(storage, false, 1.0);
+        let ok_url: String = format!("http://{addr}/ok");
+        let err_url: String = format!("http://{addr}/err");
+        let slow_url: String = format!("http://{addr}/slow");
+        let ok_id: u64 = curl_bridge.http_start(ok_url.as_bytes());
+        assert!(ok_id > 0);
+        let mut got_ok: bool = false;
+        let mut got_err: bool = false;
+        let mut got_cancel: bool = false;
+        let deadline_ok: Instant = Instant::now() + Duration::from_secs(5);
+        while !got_ok && Instant::now() < deadline_ok {
+            for ev in curl_bridge.drain_pending_events().into_iter() {
+                if matches!(
+                    ev,
+                    GuestHostEvent::HttpChunk {
+                        request_id,
+                        status: 200,
+                        ref chunk,
+                        done: true,
+                        ..
+                    } if request_id == ok_id && chunk.as_slice() == b"ok"
+                ) {
+                    got_ok = true;
+                }
+            }
+            if !got_ok {
+                thread::sleep(Duration::from_millis(10));
+            }
+        }
+        assert!(got_ok);
+
+        let err_id: u64 = curl_bridge.http_start(err_url.as_bytes());
+        assert!(err_id > 0);
+        let deadline_err: Instant = Instant::now() + Duration::from_secs(5);
+        while !got_err && Instant::now() < deadline_err {
+            for ev in curl_bridge.drain_pending_events().into_iter() {
+                if matches!(ev, GuestHostEvent::HttpError { request_id, .. } if request_id == err_id)
+                {
+                    got_err = true;
+                }
+            }
+            if !got_err {
+                thread::sleep(Duration::from_millis(10));
+            }
+        }
+        assert!(got_err);
+
+        let cancel_id: u64 = curl_bridge.http_start(slow_url.as_bytes());
+        assert!(cancel_id > 0);
+        thread::sleep(Duration::from_millis(25));
+        curl_bridge.http_cancel(cancel_id);
+        let deadline_cancel: Instant = Instant::now() + Duration::from_secs(5);
+        while !got_cancel && Instant::now() < deadline_cancel {
+            for ev in curl_bridge.drain_pending_events().into_iter() {
+                if matches!(ev, GuestHostEvent::HttpError { request_id, .. } if request_id == cancel_id)
+                {
+                    got_cancel = true;
+                }
+            }
+            if !got_cancel {
+                thread::sleep(Duration::from_millis(10));
+            }
+        }
+        assert!(got_cancel);
+        stop_srv.store(true, Ordering::Release);
+        let _: thread::Result<()> = srv.join();
+    }
+    reset_reactive_runtime();
+}

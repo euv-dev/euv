@@ -26,8 +26,8 @@ impl GuestTextMeasureCache {
     pub fn new(capacity: usize) -> Self {
         let cap: usize = capacity.max(1);
         Self {
-            entries: HashMap::with_capacity(cap.min(256)),
-            order: VecDeque::with_capacity(cap.min(256)),
+            entries: HashMap::with_capacity(cap.min(1_024)),
+            order: VecDeque::with_capacity(cap.min(1_024)),
             capacity: cap,
             hits: 0,
             misses: 0,

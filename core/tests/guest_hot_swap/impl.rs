@@ -226,3 +226,158 @@ impl GuestHostBridge for RecordingGuestHostBridge {
 }
 
 impl GuestHostBridge for MinimalDefaultBridge {}
+
+impl GuestApp for RealMountedAppGuest {
+    fn init(init: GuestHostInit) -> Self {
+        ReactiveRuntime::reset();
+        let vp_w: u32 = init.get_viewport_width().max(64.0).round() as u32;
+        let vp_h: u32 = init.get_viewport_height().max(64.0).round() as u32;
+        let mut win: WindowConfig = WindowConfig::default();
+        let _: &mut WindowConfig = win
+            .set_size(vp_w, vp_h)
+            .set_render(RenderConfig::software());
+        let mut cfg: AppConfig = AppConfig::default();
+        let _: &mut AppConfig = cfg.set_window(win);
+        let mut app: App = App::headless(cfg).unwrap();
+        let wid: WindowId = app.get_window_state().get_id();
+        let route: Signal<String> = Signal::new("/overview".to_string());
+        let clicks: Signal<u32> = Signal::new(0);
+        let _: NodeId = app.mount(move || {
+            let root_style: Style = Style::default()
+                .width(Length::Percent(100.0))
+                .height(Length::Percent(100.0))
+                .column()
+                .padding(Edges::all(16.0))
+                .gap(12.0)
+                .background(Color::new(248, 250, 252, 255));
+            let btn_style: Style = Style::default()
+                .width(Length::Number(220.0))
+                .height(Length::Number(48.0))
+                .background(Color::new(24, 24, 27, 255))
+                .radius(8.0);
+            let txt_style: Style = Style::default()
+                .font_size(16.0)
+                .color(Color::new(15, 23, 42, 255));
+            let btn_txt_style: Style = Style::default()
+                .font_size(14.0)
+                .color(Color::new(255, 255, 255, 255));
+            let mut ctx: Context = Context::current();
+            let root_id: NodeId = ctx.view(root_style);
+            let route_text_id: NodeId = ctx.text("Route: /overview".to_string(), txt_style);
+            let count_text_id: NodeId = ctx.text("Count: 0".to_string(), txt_style);
+            let btn_id: NodeId = ctx.view(btn_style);
+            let btn_lbl_id: NodeId = ctx.text("Increment".to_string(), btn_txt_style);
+            ctx.append(btn_id, btn_lbl_id);
+            ctx.append(root_id, route_text_id);
+            ctx.append(root_id, count_text_id);
+            ctx.append(root_id, btn_id);
+            ctx.on_click(btn_id, move |_: &Event| {
+                let next_clicks: u32 = clicks.get_untracked().saturating_add(1);
+                let _: bool = clicks.set_if_changed(next_clicks);
+                let _: bool = route.set_if_changed("/dashboard".to_string());
+            });
+            let scene_handle: SceneHandle = ctx.get_scene().clone();
+            let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+                Effect::new(move || {
+                    let cur_route: String = route.get();
+                    let cur_clicks: u32 = clicks.get();
+                    scene_handle.with_write(
+                        |tree: &mut SceneTree| {
+                            tree.set_text(route_text_id, format!("Route: {cur_route}"));
+                            tree.set_text(count_text_id, format!("Count: {cur_clicks}"));
+                        },
+                        (),
+                    );
+                })
+            });
+            ctx.get_scene().with_write(
+                |tree: &mut SceneTree| {
+                    tree.attach_scope(root_id, scope);
+                },
+                (),
+            );
+            root_id
+        });
+        let _: FrameStats = app.step_frame().unwrap();
+        Self {
+            app,
+            wid,
+            route,
+            clicks,
+            dirty: true,
+        }
+    }
+
+    fn handle_event(&mut self, event: GuestHostEvent) {
+        match event {
+            GuestHostEvent::Window(win_ev) => {
+                let mapped: WindowEvent = match win_ev {
+                    WindowEvent::PointerMove(_, pe) => WindowEvent::PointerMove(self.wid, pe),
+                    WindowEvent::PointerDown(_, pe) => WindowEvent::PointerDown(self.wid, pe),
+                    WindowEvent::PointerUp(_, pe) => WindowEvent::PointerUp(self.wid, pe),
+                    WindowEvent::Resized(_, w, h, s) => WindowEvent::Resized(self.wid, w, h, s),
+                    other => other,
+                };
+                self.app.dispatch_window_event(mapped);
+                self.dirty = true;
+            }
+            GuestHostEvent::System(sys_ev) => {
+                self.app.dispatch_system_event(sys_ev);
+                self.dirty = true;
+            }
+            _ => {}
+        }
+    }
+
+    fn tick(&mut self, _dt_secs: f32, _now_ms: f64) -> GuestTickOutcome {
+        let flags: u32 = if self.dirty {
+            GUEST_TICK_FLAG_NEEDS_RENDER
+        } else {
+            0
+        };
+        GuestTickOutcome::new(0, flags)
+    }
+
+    fn render(
+        &mut self,
+        width: f32,
+        height: f32,
+        scale_factor: f32,
+        out: &mut DisplayList,
+    ) -> bool {
+        if !self.dirty {
+            return false;
+        }
+        let _: FrameStats = self.app.step_frame().unwrap();
+        let produced: &DisplayList = self.app.get_renderer().get_display_list();
+        out.reset(Size::new(width, height), scale_factor);
+        out.extend_commands(produced.get_commands().as_slice());
+        self.dirty = false;
+        true
+    }
+
+    fn snapshot_state(&self) -> GuestSwapEnvelope {
+        let payload: Vec<u8> = format!(
+            "{}|{}",
+            self.route.get_untracked(),
+            self.clicks.get_untracked()
+        )
+        .into_bytes();
+        GuestSwapEnvelope::new(1, "0.75.0".to_string(), payload, Vec::new())
+    }
+
+    fn restore_state(&mut self, envelope: GuestSwapEnvelope) -> Result<(), GuestAbiError> {
+        let raw: &str =
+            from_utf8(envelope.get_state_bytes()).map_err(|_| GuestAbiError::InvalidUtf8)?;
+        let Some((route_str, clicks_str)) = raw.split_once('|') else {
+            return Err(GuestAbiError::InvalidJson("missing delimiter".to_string()));
+        };
+        let parsed_clicks: u32 = clicks_str
+            .parse::<u32>()
+            .map_err(|_| GuestAbiError::InvalidJson("invalid clicks".to_string()))?;
+        let _: bool = self.route.set_if_changed(route_str.to_string());
+        let _: bool = self.clicks.set_if_changed(parsed_clicks);
+        self.dirty = true;
+        Ok(())
+    }
+}

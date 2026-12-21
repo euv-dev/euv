@@ -15,7 +15,11 @@ pub(crate) const AUTOMATION_BRIDGE_ACTIVE: &str = "dev-active";
 pub(crate) const AUTOMATION_BRIDGE_OFF: &str = "0B-release";
 #[cfg(any(debug_assertions, feature = "devtools"))]
 pub(crate) const AUTOMATION_SCHEMA_V2: &str = "euv.ai.schema.v2";
-#[cfg(not(any(debug_assertions, feature = "devtools")))]
+/// Stripped schema label shown in release builds and sandboxed `guest-wasm` modules.
+#[cfg(any(
+    not(any(debug_assertions, feature = "devtools")),
+    all(target_arch = "wasm32", feature = "guest-wasm")
+))]
 pub(crate) const AUTOMATION_SCHEMA_STRIPPED: &str = "stripped-in-release";
 pub(crate) const AUTOMATION_BRIDGE_ENDPOINTS: &str = "GET  /ai/schema      | /ai/observation\nGET  /ai/snapshot    | /ai/a11y | /ai/health\nPOST /ai/query       | /ai/action | /ai/script\nHeader: x-euv-session-token (0B in release)";
 pub(crate) const AUTOMATION_RUNNER_CARD_TITLE: &str = "Interactive UiAutomator Action Runner";

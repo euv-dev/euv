@@ -61,3 +61,11 @@ pub(crate) struct WasmGuestSpec {
     pub(crate) render_out_oob: bool,
     pub(crate) extra_padding: usize,
 }
+
+pub(crate) struct RealMountedAppGuest {
+    pub(crate) app: App,
+    pub(crate) wid: WindowId,
+    pub(crate) route: Signal<String>,
+    pub(crate) clicks: Signal<u32>,
+    pub(crate) dirty: bool,
+}

@@ -65,7 +65,7 @@ pub struct HeadlessPlatform {
     /// When `true`, snapshots each presented framebuffer for offscreen pixel inspection (`false` avoids multi-MB per-frame clones).
     #[get(type(copy))]
     pub(crate) capture_last_frame: bool,
-    /// Active swapchain presentation synchronization mode (`PresentMode::Immediate` uncapped default).
+    /// Active swapchain presentation synchronization mode (`PresentMode::VSync` device-max-refresh default).
     #[get(type(copy))]
     pub(crate) active_present_mode: PresentMode,
     /// Isolated in-memory (or explicitly injected) persistent key-value storage handle.

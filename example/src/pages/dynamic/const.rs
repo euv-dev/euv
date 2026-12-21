@@ -142,37 +142,37 @@ pub(crate) const DYNAMIC_PROXY_CACHE_TAG: &str = " [offline-cache]";
 /// Detail suffix when a verified release is deferred awaiting a safe interaction boundary.
 pub(crate) const DYNAMIC_PROXY_DEFERRED_TAG: &str = " [awaiting safe boundary]";
 /// Query token indicating `WasmComponent` dual-track capability (accepts both WASM and Declarative).
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_OTA_MODE_QUERY: &str = "wasm_component";
 /// Browser `localStorage` key persisting the hot-update server URL.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const DYNAMIC_LS_SERVER_KEY: &str = "euv_hot_update_server_v1";
 /// Browser `localStorage` key persisting the optional hot-update proxy URL.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const DYNAMIC_LS_PROXY_KEY: &str = "euv_hot_update_proxy_v1";
 /// Diagnostic string when browser `window` is unavailable on `wasm32`.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_OTA_ERR_NO_WINDOW: &str = "browser window unavailable";
 /// Diagnostic prefix when browser `fetch` fails on `wasm32`.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_OTA_ERR_FETCH: &str = "browser fetch failed";
 /// Diagnostic prefix when manifest fetch fails on `wasm32`.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_OTA_ERR_MANIFEST: &str = "Manifest fetch failed";
 /// Diagnostic prefix when blob fetch fails on `wasm32`.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_OTA_ERR_BLOB: &str = "Blob fetch failed";
 /// Diagnostic prefix when browser hot-update client is already up to date.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_OTA_UP_TO_DATE_PREFIX: &str = "Up to date at";
 /// Diagnostic prefix when browser hot-update client applied a verified release.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_OTA_APPLIED_PREFIX: &str = "Applied verified release";
 /// Diagnostic prefix when browser `EventSource` connects.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_OTA_SSE_CONNECTED_PREFIX: &str = "Browser SSE connected ->";
 /// Diagnostic prefix when browser `EventSource` fails to initialize.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_OTA_SSE_ERR_PREFIX: &str = "Browser EventSource error:";
 /// Card heading for the AI Dynamic UI Renderer Studio showcase on `/dynamic`.
 pub(crate) const AI_STUDIO_CARD_TITLE: &str = "AI Dynamic UI Renderer Studio (EuvAiDynamicUi)";

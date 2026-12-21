@@ -1,26 +1,26 @@
-/// Default maximum accepted guest WebAssembly module size in bytes (32 MiB).
-pub const GUEST_DEFAULT_MAX_WASM_BYTES: usize = 32 * 1024 * 1024;
+/// Default maximum accepted guest WebAssembly module size in bytes (64 MiB).
+pub const GUEST_DEFAULT_MAX_WASM_BYTES: usize = 64 * 1024 * 1024;
 
-/// Default maximum linear memory growth cap per guest instance in bytes (128 MiB).
-pub const GUEST_DEFAULT_MEMORY_LIMIT_BYTES: usize = 128 * 1024 * 1024;
+/// Default maximum linear memory growth cap per guest instance in bytes (256 MiB).
+pub const GUEST_DEFAULT_MEMORY_LIMIT_BYTES: usize = 256 * 1024 * 1024;
 
 /// Default instruction fuel budget for guest `euv_app_init` and `euv_app_restore_state`.
-pub const GUEST_DEFAULT_INIT_FUEL: u64 = 500_000_000;
+pub const GUEST_DEFAULT_INIT_FUEL: u64 = 4_000_000_000;
 
 /// Default instruction fuel budget for a single `euv_app_handle_event` invocation.
-pub const GUEST_DEFAULT_EVENT_FUEL: u64 = 100_000_000;
+pub const GUEST_DEFAULT_EVENT_FUEL: u64 = 1_000_000_000;
 
 /// Default instruction fuel budget for a single `euv_app_tick` invocation.
-pub const GUEST_DEFAULT_TICK_FUEL: u64 = 100_000_000;
+pub const GUEST_DEFAULT_TICK_FUEL: u64 = 1_000_000_000;
 
 /// Default instruction fuel budget for a single `euv_app_render` invocation.
-pub const GUEST_DEFAULT_RENDER_FUEL: u64 = 200_000_000;
+pub const GUEST_DEFAULT_RENDER_FUEL: u64 = 2_000_000_000;
 
 /// Default instruction fuel budget for `euv_app_snapshot_state` and `euv_app_shutdown`.
-pub const GUEST_DEFAULT_SNAPSHOT_FUEL: u64 = 200_000_000;
+pub const GUEST_DEFAULT_SNAPSHOT_FUEL: u64 = 1_000_000_000;
 
 /// Default bounded capacity of the pre-commit host event ring buffer.
-pub const GUEST_DEFAULT_EVENT_BUFFER_CAP: usize = 256;
+pub const GUEST_DEFAULT_EVENT_BUFFER_CAP: usize = 1_024;
 
 /// Consecutive healthy rendered frames required before confirming a newly swapped guest version.
 pub const GUEST_HEALTH_CONFIRM_FRAMES: u32 = 3;

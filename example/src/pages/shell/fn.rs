@@ -304,18 +304,23 @@ pub(crate) fn mount_showcase_root(state: &ShowcaseState) -> NodeId {
     root_node
 }
 
-/// Mounts a flush full-width opaque bottom dock backing surface with a `1px` top border extending cleanly through `safe_area.bottom` on mobile/tablet portrait viewports so scrolled cards never peek underneath the bottom navigation bar.
+/// Mounts a flush full-width opaque bottom dock backing surface with a `1px` top border extending cleanly through `safe_area.bottom` on mobile/tablet portrait viewports so scrolled cards never peek underneath the bottom navigation bar, collapsing automatically whenever scroll auto-hide hides the chrome bar.
 ///
 /// # Arguments
 ///
 /// - `&ShowcaseState` - Shared showcase state providing reactive theme tokens.
+/// - `Signal<bool>` - Reactive shell chrome-hidden signal synchronized with `EuvAppShell`.
 /// - `ThemeTokens` - Initial design tokens.
 ///
 /// # Returns
 ///
 /// - `NodeId` - Mounted flush bottom dock backing surface node.
 #[must_use]
-fn mount_mobile_bottom_dock_skirt(state_shell: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
+fn mount_mobile_bottom_dock_skirt(
+    state_shell: &ShowcaseState,
+    chrome_hidden_sig: Signal<bool>,
+    tokens: ThemeTokens,
+) -> NodeId {
     let ctx: Context = Context::current();
     let vp_sig: Signal<Size> = ctx.get_viewport_size();
     let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
@@ -331,7 +336,8 @@ fn mount_mobile_bottom_dock_skirt(state_shell: &ShowcaseState, tokens: ThemeToke
         let live: ThemeTokens = theme_state.get_tokens().get();
         let is_mobile_bottom_band: bool = vp_w < DESKTOP_LAYOUT_BREAKPOINT
             && !(vp_w > vp_h && vp_h < MOBILE_BOTTOM_DOCK_LANDSCAPE_RAIL_MAX_H);
-        let visible: bool = is_mobile_bottom_band && !fs_sig.get() && !kb_sig.get();
+        let visible: bool =
+            is_mobile_bottom_band && !fs_sig.get() && !kb_sig.get() && !chrome_hidden_sig.get();
         if !visible {
             return style! {
                 Layout::Display(Display::None)
@@ -580,6 +586,7 @@ pub(crate) fn mount_native_app_shell(
             let _: bool = effective_auto_hide_sig.set_if_changed(next_effective);
         })
     });
+    let chrome_hidden_sig: Signal<bool> = Signal::new(false);
     let shell_node: NodeId = view! {
         EuvAppShell {
             brand: SHOWCASE_BRAND.to_string()
@@ -600,6 +607,7 @@ pub(crate) fn mount_native_app_shell(
             show_fps_signal: state_shell.get_show_fps_hud()
             auto_hide_chrome_on_scroll: init_auto_hide_effective
             auto_hide_chrome_signal: effective_auto_hide_sig
+            chrome_hidden_signal: chrome_hidden_sig
         }
     };
     ui_context.get_scene().with_write(
@@ -608,7 +616,8 @@ pub(crate) fn mount_native_app_shell(
         },
         (),
     );
-    let mobile_bottom_dock_skirt: NodeId = mount_mobile_bottom_dock_skirt(state_shell, tokens);
+    let mobile_bottom_dock_skirt: NodeId =
+        mount_mobile_bottom_dock_skirt(state_shell, chrome_hidden_sig, tokens);
     let scheme_portal: NodeId = mount_topbar_scheme_dropdown_portal(
         state_shell,
         scheme_menu_open,

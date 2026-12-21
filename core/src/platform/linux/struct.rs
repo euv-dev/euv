@@ -1393,7 +1393,7 @@ pub struct LinuxPlatform {
     #[get(pub(crate), type(copy))]
     #[set(pub(crate))]
     pub(crate) wake_write_fd: i32,
-    /// Active Linux EGL/Wayland presentation synchronization policy (`PresentMode::Immediate` uncapped default).
+    /// Active Linux EGL/Wayland presentation synchronization policy (`PresentMode::VSync` device-max-refresh default).
     #[get(pub(crate), type(copy))]
     #[set(pub(crate))]
     pub(crate) active_present_mode: PresentMode,

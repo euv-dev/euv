@@ -125,7 +125,10 @@ pub const GUEST_SWAP_ENVELOPE_MAGIC: [u8; 4] = *b"EUVS";
 pub const GUEST_SWAP_ENVELOPE_VERSION: u16 = 2;
 
 /// Maximum `DrawCommand` count accepted in a single decoded `DisplayList` frame.
-pub const DISPLAY_LIST_MAX_COMMANDS: u32 = 262_144;
+pub const DISPLAY_LIST_MAX_COMMANDS: u32 = 524_288;
+
+/// Maximum encoded binary `DisplayList` wire frame size in bytes (64 MiB).
+pub const DISPLAY_LIST_MAX_WIRE_BYTES: usize = 64 * 1024 * 1024;
 
 /// Maximum nested clip stack depth permitted during `DisplayList` decoding.
 pub const DISPLAY_LIST_MAX_CLIP_DEPTH: u32 = 256;
@@ -137,10 +140,10 @@ pub const DISPLAY_LIST_MAX_TEXT_BYTES: usize = 4 * 1024 * 1024;
 pub const DISPLAY_LIST_MAX_IMAGE_BYTES: usize = 64 * 1024 * 1024;
 
 /// Maximum payload byte length accepted in a single encoded `GuestHostEvent`.
-pub const GUEST_EVENT_MAX_PAYLOAD_BYTES: usize = 16 * 1024 * 1024;
+pub const GUEST_EVENT_MAX_PAYLOAD_BYTES: usize = 32 * 1024 * 1024;
 
 /// Maximum state snapshot byte length accepted inside a `GuestSwapEnvelope`.
-pub const GUEST_SWAP_MAX_STATE_BYTES: usize = 32 * 1024 * 1024;
+pub const GUEST_SWAP_MAX_STATE_BYTES: usize = 64 * 1024 * 1024;
 
 /// Maximum active stream handles permitted inside a `GuestSwapEnvelope`.
 pub const GUEST_SWAP_MAX_STREAMS: usize = 4_096;
@@ -414,3 +417,6 @@ pub(crate) const ABI_FIELD_VIEWPORT_HEIGHT: &str = "viewport_height";
 
 /// Diagnostic field/category label `window_resize_scale` for Guest ABI v2 validation.
 pub(crate) const ABI_FIELD_WINDOW_RESIZE_SCALE: &str = "window_resize_scale";
+
+/// Diagnostic field/category label `display_list_wire` for Guest ABI v2 validation.
+pub(crate) const ABI_FIELD_DISPLAY_LIST_WIRE: &str = "display_list_wire";

@@ -1504,6 +1504,13 @@ impl DisplayListWireCodec {
     where
         F: FnMut(u64) -> Option<ImageBuffer>,
     {
+        if bytes.len() > DISPLAY_LIST_MAX_WIRE_BYTES {
+            return Err(GuestAbiError::LimitExceeded {
+                kind: ABI_FIELD_DISPLAY_LIST_WIRE,
+                actual: bytes.len(),
+                limit: DISPLAY_LIST_MAX_WIRE_BYTES,
+            });
+        }
         let mut cursor: WireCursor<'_> = WireCursor::new(bytes);
         let magic: [u8; 4] = cursor.read_array4()?;
         if magic != DISPLAY_LIST_WIRE_MAGIC {
