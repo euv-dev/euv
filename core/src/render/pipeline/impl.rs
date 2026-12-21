@@ -709,6 +709,34 @@ impl Renderer {
         RenderSemanticsContract::from_render_config(self.get_config(), scale_factor)
     }
 
+    /// Returns `true` when the active render backend's font provider uses native OS system fonts (CoreText/DirectWrite/FreeType) rather than deterministic 5x7 bitmap fallback glyphs.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Renderer reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when layout, paint, and rasterization must all use native OS font metrics consistently.
+    #[must_use]
+    pub fn uses_native_text_metrics(&self) -> bool {
+        let Self {
+            active_backend_impl,
+            ..
+        } = self;
+        match active_backend_impl {
+            ActiveRenderBackend::Software(sw) => !sw.get_font_provider().get_deterministic_only(),
+            ActiveRenderBackend::Hybrid(hyb) => !hyb
+                .get_software()
+                .get_font_provider()
+                .get_deterministic_only(),
+            ActiveRenderBackend::Hardware(hw) => !hw
+                .get_readback()
+                .get_font_provider()
+                .get_deterministic_only(),
+        }
+    }
+
     /// Captures an on-demand CPU reference framebuffer for pixel-parity verification even while direct GPU draw is enabled.
     ///
     /// # Arguments
@@ -1120,7 +1148,20 @@ impl Renderer {
                 let DisplayList { gpu_scene_pass, .. } = display_list;
                 recycle_gpu_scene_pass(gpu_scene_pass.take());
             }
-            with_native_text_metrics(*active_platform != PlatformKind::Headless, scale, || {
+            let use_native_metrics: bool = match active_backend_impl {
+                ActiveRenderBackend::Software(sw) => {
+                    !sw.get_font_provider().get_deterministic_only()
+                }
+                ActiveRenderBackend::Hybrid(hyb) => !hyb
+                    .get_software()
+                    .get_font_provider()
+                    .get_deterministic_only(),
+                ActiveRenderBackend::Hardware(hw) => !hw
+                    .get_readback()
+                    .get_font_provider()
+                    .get_deterministic_only(),
+            };
+            with_native_text_metrics(use_native_metrics, scale, || {
                 PaintPass::build_retained(
                     tree,
                     viewport,

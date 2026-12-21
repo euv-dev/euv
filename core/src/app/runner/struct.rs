@@ -355,6 +355,9 @@ pub struct App {
     /// Display DPI scale factor rasterized during the most recent rendered frame.
     #[get(type(copy))]
     pub(crate) last_rendered_scale: f32,
+    /// Whether native OS system font metrics were active during the most recent rendered frame.
+    #[get(type(copy))]
+    pub(crate) last_native_text_metrics: bool,
     /// Active presented frames-per-second rate (`0.0` once idle beyond the sampling window).
     #[get(type(copy))]
     pub(crate) active_present_fps: f32,

@@ -350,6 +350,7 @@ impl App {
             initial_render_cfg,
         );
         renderer.set_display_refresh_rate_hz(native_hz);
+        let initial_native_text_metrics: bool = renderer.uses_native_text_metrics();
         Ok(Self {
             config,
             platform,
@@ -440,6 +441,7 @@ impl App {
             pending_full_redraw_reason: FullRedrawReason::FirstFrame,
             last_rendered_viewport: Size::default(),
             last_rendered_scale: 0.0,
+            last_native_text_metrics: initial_native_text_metrics,
             active_present_fps: 0.0,
             idle_secs_since_present: 0.0,
             is_idle_frame: true,
@@ -812,6 +814,20 @@ impl App {
         self.set_active_present_mode(mode);
         let Self { platform, .. } = self;
         platform.set_present_mode(mode);
+    }
+
+    /// Returns `true` when layout, paint, hit-testing, and rasterization use native OS system font metrics matching the active renderer font provider.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Application reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when native system fonts are active on the renderer.
+    #[must_use]
+    pub fn uses_native_text_metrics(&self) -> bool {
+        self.get_renderer().uses_native_text_metrics()
     }
 
     /// Returns the active scene workload scale, strictly locked at `1.0` (`100%` full native resolution; zero quality downgrade).
@@ -1845,6 +1861,7 @@ impl App {
                 ((vp.get_height() * scale).round() as u32).max(1)
             };
             if scale.to_bits() != self.get_last_rendered_scale().to_bits()
+                || self.uses_native_text_metrics() != self.get_last_native_text_metrics()
                 || (vp.get_width() - prev_vp.get_width()).abs() > 1e-3
                 || (vp.get_height() - prev_vp.get_height()).abs() > 1e-3
                 || phys_w != self.get_renderer().get_surface_width()
@@ -2939,7 +2956,7 @@ impl App {
     /// - `(Option<NodeId>, Rect, String, usize, usize)` - Tuple `(active_node, caret_rect, context_text, sel_utf16_start, sel_utf16_len)`.
     #[must_use]
     fn resolve_focused_input_ime(&self) -> (Option<NodeId>, Rect, String, usize, usize) {
-        let use_native: bool = self.platform_kind() != PlatformKind::Headless;
+        let use_native: bool = self.uses_native_text_metrics();
         let scale: f32 = self.get_window_state().get_scale_factor();
         self.get_scene().with_read(
             |tree: &SceneTree| {
@@ -4358,7 +4375,7 @@ impl App {
         let clamp_first_anim_frame: bool =
             self.platform_kind() != PlatformKind::Headless && !self.get_was_animating();
         let pre_tick_native_metrics: (bool, f32) = (
-            self.platform_kind() != PlatformKind::Headless,
+            self.uses_native_text_metrics(),
             self.get_window_state().get_scale_factor(),
         );
         let FramePreTick {
@@ -4603,7 +4620,32 @@ impl App {
             let Self { last_ime_node, .. } = self;
             last_ime_node.is_some()
         };
-        let use_native_text_metrics: bool = self.platform_kind() != PlatformKind::Headless;
+        let use_native_text_metrics: bool = self.uses_native_text_metrics();
+        let native_metrics_changed: bool =
+            prev_rev > 0 && use_native_text_metrics != self.get_last_native_text_metrics();
+        if native_metrics_changed {
+            damage = DamageRegion::full();
+            full_reason = FullRedrawReason::Forced;
+            self.get_scene().with_write(
+                |tree: &mut SceneTree| {
+                    let layout_bits: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+                    let dirty_mask: u16 = layout_bits | DIRTY_PAINT;
+                    let alive_ids: Vec<NodeId> = tree
+                        .get_nodes()
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(idx, node): (usize, &SceneNode)| {
+                            node.get_alive()
+                                .then_some(NodeId::new(idx as u32, node.get_generation()))
+                        })
+                        .collect();
+                    for nid in alive_ids {
+                        tree.mark_dirty(nid, dirty_mask);
+                    }
+                },
+                (),
+            );
+        }
         let (
             mut scene_rev,
             has_transitions_after,
@@ -5501,6 +5543,7 @@ impl App {
         self.set_last_rendered_revision(scene_rev);
         self.set_last_rendered_viewport(viewport);
         self.set_last_rendered_scale(scale);
+        self.set_last_native_text_metrics(use_native_text_metrics);
         self.set_pending_damage(DamageRegion::default());
         self.set_pending_full_redraw_reason(FullRedrawReason::None);
         let post_rev: u64 = self
@@ -7408,7 +7451,7 @@ impl App {
     fn activate_touch_selection_at(&mut self, origin: Point) -> bool {
         let origin_hit: Option<NodeId> = self.get_gesture_arena().origin_hit_node();
         let native_metrics: (bool, f32) = (
-            self.platform_kind() != PlatformKind::Headless,
+            self.uses_native_text_metrics(),
             self.get_window_state().get_scale_factor(),
         );
         let scene: SceneHandle = self.get_scene().clone();
@@ -7708,7 +7751,7 @@ impl App {
         let fixed_char: usize = self.get_touch_sel_fixed_char();
         let grab_offset_y: f32 = self.get_touch_sel_grab_offset_y();
         let native_metrics: (bool, f32) = (
-            self.platform_kind() != PlatformKind::Headless,
+            self.uses_native_text_metrics(),
             self.get_window_state().get_scale_factor(),
         );
         let scene: SceneHandle = self.get_scene().clone();
@@ -8526,7 +8569,7 @@ impl App {
         let in_viewport: bool = Self::point_in_viewport(pos, viewport_size);
         self.set_pointer_inside_window(in_viewport);
         let native_metrics: (bool, f32) = (
-            self.platform_kind() != PlatformKind::Headless,
+            self.uses_native_text_metrics(),
             self.get_window_state().get_scale_factor(),
         );
         let next_cursor: CursorIcon = {
@@ -9926,7 +9969,7 @@ impl App {
         let in_viewport: bool = Self::point_in_viewport(pos, viewport_size);
         let show_desktop_scrollbar: bool = self.shows_desktop_scrollbars();
         let native_metrics: (bool, f32) = (
-            self.platform_kind() != PlatformKind::Headless,
+            self.uses_native_text_metrics(),
             self.get_window_state().get_scale_factor(),
         );
         let scene: SceneHandle = self.get_scene().clone();
@@ -10790,7 +10833,7 @@ impl App {
             return;
         }
         let native_metrics: (bool, f32) = (
-            self.platform_kind() != PlatformKind::Headless,
+            self.uses_native_text_metrics(),
             self.get_window_state().get_scale_factor(),
         );
         let focused_is_input: bool = scene.with_read(
@@ -11396,7 +11439,7 @@ impl App {
             })
         };
         let native_metrics: (bool, f32) = (
-            self.platform_kind() != PlatformKind::Headless,
+            self.uses_native_text_metrics(),
             self.get_window_state().get_scale_factor(),
         );
         {
@@ -11470,7 +11513,7 @@ impl App {
         }
         self.set_caret_blink_secs(0.0);
         let native_metrics: (bool, f32) = (
-            self.platform_kind() != PlatformKind::Headless,
+            self.uses_native_text_metrics(),
             self.get_window_state().get_scale_factor(),
         );
         {
@@ -12147,6 +12190,7 @@ impl App {
         self.set_last_frame_damage(damage);
         self.set_last_rendered_viewport(viewport);
         self.set_last_rendered_scale(scale);
+        self.set_last_native_text_metrics(self.uses_native_text_metrics());
         self.set_pending_damage(DamageRegion::default());
         self.set_pending_full_redraw_reason(FullRedrawReason::None);
         self.set_last_frame_telemetry(FrameTelemetry {
