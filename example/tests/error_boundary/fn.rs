@@ -1746,11 +1746,12 @@ fn unified_example_apis_compile_and_execute_without_platform_cfg() {
 }
 
 #[test]
-fn overview_version_badge_is_dynamic_and_mobile_bottom_dock_is_flush_opaque() {
+fn overview_version_badge_is_dynamic_and_mobile_bottom_nav_is_floating_pill() {
     let expected_badge: String = format!("Euv {}", env!("CARGO_PKG_VERSION"));
     assert_eq!(overview_hero_version_badge(), expected_badge);
     assert_ne!(overview_hero_version_badge(), "Euv 0.57");
     ReactiveRuntime::reset();
+    let safe_bottom: f32 = 34.0;
     let (mut app, _state): (App, ShowcaseState) =
         ShowcaseState::create_app_for_platform_with_viewport(
             PlatformKind::Ios,
@@ -1758,7 +1759,7 @@ fn overview_version_badge_is_dynamic_and_mobile_bottom_dock_is_flush_opaque() {
             390,
             844,
             2.0,
-            SafeAreaInsets::new(47.0, 0.0, 34.0, 0.0),
+            SafeAreaInsets::new(47.0, 0.0, safe_bottom, 0.0),
         )
         .unwrap();
     let _: FrameStats = app.step_frame().unwrap();
@@ -1772,38 +1773,44 @@ fn overview_version_badge_is_dynamic_and_mobile_bottom_dock_is_flush_opaque() {
         false,
     );
     assert!(has_dynamic_badge);
-    let dock_info: Option<(Rect, u8)> = app.get_scene().with_read(
-        |tree: &SceneTree| -> Option<(Rect, u8)> {
+    let (pill_rect_opt, has_outer_wrapper): (Option<Rect>, bool) = app.get_scene().with_read(
+        |tree: &SceneTree| -> (Option<Rect>, bool) {
+            let mut pill_rect: Option<Rect> = None;
+            let mut full_width_wrapper: bool = false;
             for (idx, node) in tree.get_nodes().iter().enumerate() {
                 if !node.get_alive() {
                     continue;
                 }
-                let matched: bool = node
-                    .a11y_props_ref()
-                    .is_some_and(|a: &A11yProps| a.get_label() == MOBILE_BOTTOM_DOCK_A11Y);
-                if matched && node.style_ref().get_layout().get_display() != Display::None {
-                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
-                    let bounds: Rect = tree
-                        .node_screen_bounds(nid)
-                        .unwrap_or_else(|| node.get_layout_box().get_bounds());
-                    let bg_alpha: u8 = node
-                        .style_ref()
-                        .get_paint()
-                        .background_color()
-                        .map_or(0, |col: Color| col.get_alpha());
-                    return Some((bounds, bg_alpha));
+                let lay: LayoutStyle = node.style_ref().get_layout();
+                if lay.get_display() == Display::None
+                    || lay.get_position() != Position::Fixed
+                    || lay.bottom_offset().is_none()
+                {
+                    continue;
+                }
+                let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                let bounds: Rect = tree
+                    .node_screen_bounds(nid)
+                    .unwrap_or_else(|| node.get_layout_box().get_bounds());
+                if bounds.get_height() <= 1.0 {
+                    continue;
+                }
+                if lay.get_z_index() == Z_INDEX_CHROME {
+                    pill_rect = Some(bounds);
+                } else if bounds.get_width() >= 388.0 && bounds.bottom() >= 843.0 {
+                    full_width_wrapper = true;
                 }
             }
-            None
+            (pill_rect, full_width_wrapper)
         },
-        None,
+        (None, false),
     );
-    let (dock_rect, dock_alpha): (Rect, u8) =
-        dock_info.expect("mobile viewport must render flush opaque bottom dock surface");
-    assert_eq!(dock_alpha, 255);
-    assert!(dock_rect.get_width() >= 389.5);
-    assert!((dock_rect.bottom() - 844.0).abs() <= 1.0);
-    assert!(dock_rect.get_height() >= 100.0);
+    let pill_rect: Rect =
+        pill_rect_opt.expect("mobile viewport must render centered floating pill bottom nav");
+    assert!(!has_outer_wrapper);
+    assert!(pill_rect.get_x() > 4.0);
+    assert!(pill_rect.get_width() < 382.0);
+    assert!(pill_rect.bottom() < 844.0 - safe_bottom);
     let wid: WindowId = app.get_window_state().get_id();
     app.dispatch_window_event(WindowEvent::Resized(wid, 768, 1024, 2.0));
     let _: FrameStats = app.step_frame().unwrap();
@@ -1811,13 +1818,27 @@ fn overview_version_badge_is_dynamic_and_mobile_bottom_dock_is_flush_opaque() {
     let _: FrameStats = app.step_frame().unwrap();
     let visible_on_desktop: bool = app.get_scene().with_read(
         |tree: &SceneTree| -> bool {
-            tree.get_nodes().iter().any(|node: &SceneNode| {
-                node.get_alive()
-                    && node.style_ref().get_layout().get_display() != Display::None
-                    && node
-                        .a11y_props_ref()
-                        .is_some_and(|a: &A11yProps| a.get_label() == MOBILE_BOTTOM_DOCK_A11Y)
-            })
+            tree.get_nodes()
+                .iter()
+                .enumerate()
+                .any(|(idx, node): (usize, &SceneNode)| {
+                    if !node.get_alive() {
+                        return false;
+                    }
+                    let lay: LayoutStyle = node.style_ref().get_layout();
+                    if lay.get_display() == Display::None
+                        || lay.get_position() != Position::Fixed
+                        || lay.get_z_index() != Z_INDEX_CHROME
+                        || lay.bottom_offset().is_none()
+                    {
+                        return false;
+                    }
+                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    let bounds: Rect = tree
+                        .node_screen_bounds(nid)
+                        .unwrap_or_else(|| node.get_layout_box().get_bounds());
+                    bounds.get_height() > 1.0
+                })
         },
         false,
     );
@@ -1868,21 +1889,35 @@ fn showcase_reactive_version_badge_device_vsync_and_scroll_auto_hide_bottom_rele
         false,
     );
     assert!(has_reactive_ver);
-    let skirt_visible: fn(&App) -> bool = |target_app: &App| -> bool {
+    let pill_visible: fn(&App) -> bool = |target_app: &App| -> bool {
         target_app.get_scene().with_read(
             |tree: &SceneTree| -> bool {
-                tree.get_nodes().iter().any(|node: &SceneNode| {
-                    node.get_alive()
-                        && node.style_ref().get_layout().get_display() != Display::None
-                        && node
-                            .a11y_props_ref()
-                            .is_some_and(|a: &A11yProps| a.get_label() == MOBILE_BOTTOM_DOCK_A11Y)
-                })
+                tree.get_nodes()
+                    .iter()
+                    .enumerate()
+                    .any(|(idx, node): (usize, &SceneNode)| {
+                        if !node.get_alive() {
+                            return false;
+                        }
+                        let lay: LayoutStyle = node.style_ref().get_layout();
+                        if lay.get_display() == Display::None
+                            || lay.get_position() != Position::Fixed
+                            || lay.get_z_index() != Z_INDEX_CHROME
+                            || lay.bottom_offset().is_none()
+                        {
+                            return false;
+                        }
+                        let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                        let bounds: Rect = tree
+                            .node_screen_bounds(nid)
+                            .unwrap_or_else(|| node.get_layout_box().get_bounds());
+                        bounds.get_height() > 1.0
+                    })
             },
             false,
         )
     };
-    assert!(skirt_visible(&app));
+    assert!(pill_visible(&app));
     let wid: WindowId = app.get_window_state().get_id();
     app.dispatch_window_event(WindowEvent::PointerMove(
         wid,
@@ -1892,7 +1927,7 @@ fn showcase_reactive_version_badge_device_vsync_and_scroll_auto_hide_bottom_rele
         app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 160.0)));
         let _: FrameStats = app.step_frame().unwrap();
     }
-    assert!(!skirt_visible(&app));
+    assert!(!pill_visible(&app));
 }
 
 fn settle_showcase_e2e_frames(app: &mut App) -> FrameStats {
@@ -2039,7 +2074,7 @@ fn headless_e2e_mobile_scroll_auto_hide_inertia_and_full_bottom_release() {
     let inspect_dock: fn(&App) -> (bool, bool, f32) = |target_app: &App| -> (bool, bool, f32) {
         target_app.get_scene().with_read(
             |tree: &SceneTree| -> (bool, bool, f32) {
-                let mut skirt_vis: bool = false;
+                let mut outer_wrapper_vis: bool = false;
                 let mut nav_vis: bool = false;
                 let mut max_scroll_pad_bottom: f32 = 0.0;
                 for (idx, node) in tree.get_nodes().iter().enumerate() {
@@ -2049,15 +2084,7 @@ fn headless_e2e_mobile_scroll_auto_hide_inertia_and_full_bottom_release() {
                     let lay: LayoutStyle = node.style_ref().get_layout();
                     let is_shown: bool = lay.get_display() != Display::None;
                     if is_shown
-                        && node
-                            .a11y_props_ref()
-                            .is_some_and(|a: &A11yProps| a.get_label() == MOBILE_BOTTOM_DOCK_A11Y)
-                    {
-                        skirt_vis = true;
-                    }
-                    if is_shown
                         && lay.get_position() == Position::Fixed
-                        && lay.get_z_index() == Z_INDEX_CHROME
                         && lay.bottom_offset().is_some()
                     {
                         let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
@@ -2065,7 +2092,11 @@ fn headless_e2e_mobile_scroll_auto_hide_inertia_and_full_bottom_release() {
                             .node_screen_bounds(nid)
                             .unwrap_or_else(|| node.get_layout_box().get_bounds());
                         if b.get_height() > 1.0 {
-                            nav_vis = true;
+                            if lay.get_z_index() == Z_INDEX_CHROME {
+                                nav_vis = true;
+                            } else if b.get_width() >= 388.0 && b.bottom() >= 843.0 {
+                                outer_wrapper_vis = true;
+                            }
                         }
                     }
                     if is_shown && lay.get_overflow() == Overflow::Scroll {
@@ -2075,13 +2106,13 @@ fn headless_e2e_mobile_scroll_auto_hide_inertia_and_full_bottom_release() {
                         }
                     }
                 }
-                (skirt_vis, nav_vis, max_scroll_pad_bottom)
+                (outer_wrapper_vis, nav_vis, max_scroll_pad_bottom)
             },
             (false, false, 0.0),
         )
     };
-    let (init_skirt, init_nav, init_pad_b): (bool, bool, f32) = inspect_dock(&app);
-    assert!(init_skirt);
+    let (init_wrapper, init_nav, init_pad_b): (bool, bool, f32) = inspect_dock(&app);
+    assert!(!init_wrapper);
     assert!(init_nav);
     assert!(init_pad_b > safe_bottom + 50.0);
     let wid: WindowId = app.get_window_state().get_id();
@@ -2105,8 +2136,8 @@ fn headless_e2e_mobile_scroll_auto_hide_inertia_and_full_bottom_release() {
     for _ in 0..10_usize {
         let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
     }
-    let (hidden_skirt, hidden_nav, hidden_pad_b): (bool, bool, f32) = inspect_dock(&app);
-    assert!(!hidden_skirt);
+    let (hidden_wrapper, hidden_nav, hidden_pad_b): (bool, bool, f32) = inspect_dock(&app);
+    assert!(!hidden_wrapper);
     assert!(!hidden_nav);
     assert!(
         hidden_pad_b < init_pad_b - 40.0,
@@ -2121,8 +2152,8 @@ fn headless_e2e_mobile_scroll_auto_hide_inertia_and_full_bottom_release() {
         let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
     }
     let _: FrameStats = settle_showcase_e2e_frames(&mut app);
-    let (restored_skirt, restored_nav, restored_pad_b): (bool, bool, f32) = inspect_dock(&app);
-    assert!(restored_skirt);
+    let (restored_wrapper, restored_nav, restored_pad_b): (bool, bool, f32) = inspect_dock(&app);
+    assert!(!restored_wrapper);
     assert!(restored_nav);
     assert!(restored_pad_b > safe_bottom + 50.0);
     let report: UiAnomalyReport =
