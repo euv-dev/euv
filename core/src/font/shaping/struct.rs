@@ -253,3 +253,31 @@ pub(crate) struct BidiLineScratch {
     /// Reusable per-run grapheme boundary ranges `(byte_start, byte_end, char_start, char_len)`.
     pub(crate) run_clusters: Vec<(usize, usize, usize, usize)>,
 }
+
+/// Cached UAX #9 BiDi paragraph direction, per-character levels, and L2 visual runs for a single non-ASCII string.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct BidiLevelCacheEntry {
+    /// 64-bit FNV-1a hash of `(text, base_rtl)`.
+    pub(crate) hash: u64,
+    /// Optional explicit base direction key.
+    pub(crate) base_rtl: Option<bool>,
+    /// Source UTF-8 string verified on hit to eliminate hash-collision false positives.
+    pub(crate) text: String,
+    /// Resolved paragraph RTL flag.
+    pub(crate) resolved_rtl: bool,
+    /// Cached per-scalar UAX #9 embedding levels.
+    pub(crate) levels: Vec<u8>,
+    /// Cached L2 visual runs in left-to-right display order.
+    pub(crate) runs: Vec<BidiVisualRun>,
+}
+
+/// Bounded thread-local direct-mapped cache avoiding repeated UAX #9 BiDi resolution across frames.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct BidiLevelCache {
+    /// Fixed power-of-two direct-mapped entry table allocated lazily on first non-ASCII miss.
+    pub(crate) slots: Vec<Option<BidiLevelCacheEntry>>,
+    /// Cumulative BiDi cache hits on this thread.
+    pub(crate) hits: u64,
+    /// Cumulative BiDi cache misses on this thread.
+    pub(crate) misses: u64,
+}

@@ -3046,3 +3046,112 @@ fn chat_composer_height_accounts_for_soft_wrap_graphemes_and_preedit() {
     assert!((read_input_h(&app, input_node) - CHAT_COMPOSER_MIN_HEIGHT).abs() <= 0.5);
     ReactiveRuntime::reset();
 }
+
+#[test]
+fn chat_message_align_with_author_indents_both_sides_on_author_vertical_line() {
+    ReactiveRuntime::reset();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(800, 600).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let mut app: App = App::headless(cfg).expect("chat align app");
+    let user_sig: Signal<String> = Signal::new("Aligned user prompt".to_string());
+    let asst_sig: Signal<String> = Signal::new("Aligned assistant reply".to_string());
+    let idle_sig: Signal<bool> = Signal::new(false);
+    let mounted_slot: Rc<RefCell<(NodeId, NodeId)>> =
+        Rc::new(RefCell::new((NodeId::default(), NodeId::default())));
+    let mounted_set: Rc<RefCell<(NodeId, NodeId)>> = Rc::clone(&mounted_slot);
+    let _: NodeId = app.mount(move || {
+        let user_msg: NodeId = EuvChatMessage::new(ChatRole::User, user_sig, idle_sig, tokens)
+            .author("You")
+            .align_with_author(true)
+            .mount();
+        let asst_msg: NodeId = EuvChatMessage::new(ChatRole::Assistant, asst_sig, idle_sig, tokens)
+            .author("Agent")
+            .tool_calls(vec![ChatToolCall::new(
+                "t1".to_string(),
+                "search".to_string(),
+                "ok".to_string(),
+                ChatToolStatus::Succeeded,
+            )])
+            .attachments(vec![ChatAttachment::new(
+                "notes.md".to_string(),
+                "text/markdown".to_string(),
+                "2 KB".to_string(),
+            )])
+            .align_with_author(true)
+            .mount();
+        *mounted_set.borrow_mut() = (user_msg, asst_msg);
+        let lane_st: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Column)
+            Space::Gap(Length::Number(SPACE_MD))
+            Space::Padding(Edges::all(12.0))
+        };
+        view! {
+            column {
+                style: lane_st
+                { user_msg }
+                { asst_msg }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().expect("aligned chat frame");
+    let (user_msg, asst_msg): (NodeId, NodeId) = *mounted_slot.borrow();
+    let find_text_rect: fn(&SceneTree, NodeId, &str) -> Option<Rect> =
+        |tree: &SceneTree, root: NodeId, exact: &str| -> Option<Rect> {
+            let mut stack: Vec<NodeId> = vec![root];
+            while let Some(nid) = stack.pop() {
+                if let Some(node) = tree.get_node(nid) {
+                    if let NodeKind::Text(txt) = node.get_kind()
+                        && txt.as_str() == exact
+                    {
+                        return tree.node_screen_bounds(nid);
+                    }
+                    for &child in tree.children_vec(nid).iter().rev() {
+                        stack.push(child);
+                    }
+                }
+            }
+            None
+        };
+    app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let user_kids: Vec<NodeId> = tree.children_vec(user_msg);
+            let user_bubble_id: NodeId = tree.children_vec(user_kids[1])[0];
+            let user_bubble: Rect = tree
+                .node_screen_bounds(user_bubble_id)
+                .expect("user bubble");
+            let user_author: Rect = find_text_rect(tree, user_msg, "You").expect("user author");
+            assert!(
+                (user_bubble.right() - user_author.right()).abs() <= 1.5,
+                "user bubble right ({}) must align with user author right ({})",
+                user_bubble.right(),
+                user_author.right()
+            );
+            let asst_kids: Vec<NodeId> = tree.children_vec(asst_msg);
+            let asst_bubble_id: NodeId = tree.children_vec(asst_kids[1])[0];
+            let asst_bubble: Rect = tree
+                .node_screen_bounds(asst_bubble_id)
+                .expect("asst bubble");
+            let asst_author: Rect = find_text_rect(tree, asst_msg, "Agent").expect("asst author");
+            assert!(
+                (asst_bubble.get_x() - asst_author.get_x()).abs() <= 1.5,
+                "assistant bubble left ({}) must align with assistant author left ({})",
+                asst_bubble.get_x(),
+                asst_author.get_x()
+            );
+            let actions_pad: Edges = tree
+                .get_node(asst_kids[2])
+                .expect("actions row")
+                .style_ref()
+                .get_layout()
+                .get_padding();
+            assert!((actions_pad.get_left() - CHAT_AVATAR_GUTTER).abs() <= 0.1);
+            assert!((actions_pad.get_right() - CHAT_AVATAR_GUTTER).abs() <= 0.1);
+        },
+        (),
+    );
+    ReactiveRuntime::reset();
+}

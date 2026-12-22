@@ -574,36 +574,13 @@ impl GlyphAtlas {
             return false;
         }
         let same_render_family: bool = prev_aa == aa && prev_font_rev == font_chain_revision;
-        let outgoing_snapshot: Option<DpiAtlasSnapshot> = if same_render_family {
-            let Self {
-                entries,
-                entry_last_used,
-                resident_bytes,
-                lru_clock,
-                ..
-            } = self;
-            if entries.is_empty() {
-                None
-            } else {
-                Some(DpiAtlasSnapshot {
-                    dpi_scale_bits: prev_dpi_bits,
-                    aa_mode: prev_aa,
-                    font_chain_revision: prev_font_rev,
-                    entries: entries.clone(),
-                    entry_last_used: entry_last_used.clone(),
-                    resident_bytes: *resident_bytes,
-                    stashed_tick: *lru_clock,
-                })
-            }
-        } else {
-            None
-        };
-        {
+        let stashed_tick: u64 = {
             let Self {
                 active_dpi_scale_bits,
                 active_aa_mode,
                 font_chain_revision: cur_font_rev,
                 recent_dpi_slots,
+                lru_clock,
                 ..
             } = self;
             *active_dpi_scale_bits = next_dpi_bits;
@@ -612,8 +589,27 @@ impl GlyphAtlas {
             if !same_render_family {
                 recent_dpi_slots.clear();
             }
-        }
-        self.clear_with_fence_deferral();
+            *lru_clock
+        };
+        let (moved_entries, moved_last_used, moved_bytes): (
+            Vec<(GlyphKey, RasterizedGlyph)>,
+            Vec<u64>,
+            usize,
+        ) = self.clear_with_fence_deferral_taking_entries(same_render_family);
+        let outgoing_snapshot: Option<DpiAtlasSnapshot> =
+            if same_render_family && !moved_entries.is_empty() {
+                Some(DpiAtlasSnapshot {
+                    dpi_scale_bits: prev_dpi_bits,
+                    aa_mode: prev_aa,
+                    font_chain_revision: prev_font_rev,
+                    entries: moved_entries,
+                    entry_last_used: moved_last_used,
+                    resident_bytes: moved_bytes,
+                    stashed_tick,
+                })
+            } else {
+                None
+            };
         let restored: Option<DpiAtlasSnapshot> = if same_render_family {
             let Self {
                 recent_dpi_slots, ..
@@ -681,6 +677,24 @@ impl GlyphAtlas {
     ///
     /// - `&Self` - Mutable glyph atlas reference.
     fn clear_with_fence_deferral(&mut self) {
+        let _: (Vec<(GlyphKey, RasterizedGlyph)>, Vec<u64>, usize) =
+            self.clear_with_fence_deferral_taking_entries(false);
+    }
+
+    /// Clears all resident bitmap entries with GPU fence deferral, optionally moving the resident vectors out in O(1) via `take` for DPI hysteresis stashing instead of deep-cloning every glyph bitmap.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable glyph atlas reference.
+    /// - `bool` - When `true`, returns `(entries, entry_last_used, resident_bytes)` via O(1) move; when `false`, clears them in place.
+    ///
+    /// # Returns
+    ///
+    /// - `(Vec<(GlyphKey, RasterizedGlyph)>, Vec<u64>, usize)` - Moved glyph entries, LRU timestamps, and byte footprint (empty when `preserve_entries == false`).
+    fn clear_with_fence_deferral_taking_entries(
+        &mut self,
+        preserve_entries: bool,
+    ) -> (Vec<(GlyphKey, RasterizedGlyph)>, Vec<u64>, usize) {
         let Self {
             glyph_index,
             entries,
@@ -734,9 +748,14 @@ impl GlyphAtlas {
                 *reclaimed_entries = reclaimed_entries.saturating_add(1);
             }
         }
+        let preserved: (Vec<(GlyphKey, RasterizedGlyph)>, Vec<u64>, usize) = if preserve_entries {
+            (take(entries), take(entry_last_used), *resident_bytes)
+        } else {
+            entries.clear();
+            entry_last_used.clear();
+            (Vec::new(), Vec::new(), 0)
+        };
         glyph_index.fill(GLYPH_INDEX_EMPTY);
-        entries.clear();
-        entry_last_used.clear();
         entry_fence_ids.clear();
         ascii_tables.clear();
         cluster_entries.clear();
@@ -752,6 +771,7 @@ impl GlyphAtlas {
         *resident_bytes = 0;
         *revision = revision.wrapping_add(1);
         *slot_epoch = slot_epoch.wrapping_add(1);
+        preserved
     }
 
     /// Compacts the glyph arena by evicting the coldest LRU entries until `resident_bytes <= target_bytes`, deferring reclamation of GPU in-flight bitmaps until fence completion.

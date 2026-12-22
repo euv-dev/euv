@@ -3373,3 +3373,129 @@ fn measurer_wide_and_long_word_wrapping_shaping_fallback_atlas_fences_and_font_s
     }
     let _: usize = atlas.complete_fence(2);
 }
+
+#[test]
+fn bidi_level_cache_hits_on_repeat_and_preserves_exact_runs() {
+    clear_bidi_level_cache();
+    let samples: [(&str, Option<bool>); 3] = [
+        ("Hi שלום 123", None),
+        ("مرحبا العالم 42", Some(true)),
+        ("中文混排 שלום 测试", Some(false)),
+    ];
+    for (sample, base_rtl) in samples {
+        let first: (bool, Vec<u8>, Vec<BidiVisualRun>) = compute_bidi_levels(sample, base_rtl);
+        let (hits_1, misses_1): (u64, u64) = bidi_level_cache_stats();
+        let second: (bool, Vec<u8>, Vec<BidiVisualRun>) = compute_bidi_levels(sample, base_rtl);
+        let (hits_2, misses_2): (u64, u64) = bidi_level_cache_stats();
+        assert_eq!(first, second);
+        assert_eq!(hits_2, hits_1 + 1);
+        assert_eq!(misses_2, misses_1);
+    }
+    let long_rtl: String = "שלום ".repeat(120);
+    assert!(long_rtl.len() > BIDI_LEVEL_CACHE_MAX_BYTES);
+    let (hits_before, misses_before): (u64, u64) = bidi_level_cache_stats();
+    let long_res: (bool, Vec<u8>, Vec<BidiVisualRun>) =
+        compute_bidi_levels(long_rtl.as_str(), None);
+    let (hits_after, misses_after): (u64, u64) = bidi_level_cache_stats();
+    assert!(long_res.0);
+    assert_eq!(hits_after, hits_before);
+    assert_eq!(misses_after, misses_before);
+}
+
+#[test]
+fn kinsoku_line_end_rules_keep_opening_delimiters_with_following_glyph_across_all_paths() {
+    for ch in [
+        '（', '「', '『', '【', '《', '〈', '“', '‘', '〔', '［', '｛', '￥', '＄',
+    ] {
+        assert!(DeterministicTextMeasurer::is_kinsoku_line_end_forbidden(ch));
+    }
+    assert!(!DeterministicTextMeasurer::is_kinsoku_line_end_forbidden(
+        '中'
+    ));
+    let measurer: DeterministicTextMeasurer = DeterministicTextMeasurer;
+    let mut style: TextStyle = TextStyle::default();
+    let _: &mut TextStyle = style.set_font_size(14.0).set_overflow(TextOverflow::Wrap);
+    let cjk_cases: [(&str, f32); 3] = [
+        ("一二三「四五」", 62.0),
+        ("一二「（三四）」", 62.0),
+        ("一二三「 空格", 62.0),
+    ];
+    for (sample, max_w) in cjk_cases {
+        let layout: TextLayoutResult = measurer.measure(sample, style, Some(max_w));
+        let size: Size = measurer.measure_size(sample, style, Some(max_w));
+        let mut visited: Vec<String> = Vec::new();
+        let _: f32 = measurer.for_each_wrapped_line(sample, style, Some(max_w), |line: &str| {
+            visited.push(line.to_string());
+        });
+        let mut spans: Vec<TextLineSpan> = Vec::new();
+        let _: f32 = measurer.wrap_text_spans_into(sample, style, Some(max_w), &mut spans);
+        assert_eq!(layout.get_lines().len(), visited.len());
+        assert_eq!(spans.len(), visited.len());
+        assert!((size.get_height() - layout.get_size().get_height()).abs() <= 0.5);
+        if !sample.contains(' ') {
+            for line in layout.get_lines().iter() {
+                if let Some(last_ch) = line.get_text().chars().last() {
+                    assert!(
+                        !DeterministicTextMeasurer::is_kinsoku_line_end_forbidden(last_ch),
+                        "opening delimiter '{last_ch}' stranded at line end in {:?}",
+                        layout.get_lines()
+                    );
+                }
+            }
+        }
+    }
+    let bidi_cases: [(&str, f32); 3] = [
+        ("שלום 一二「三四」", 96.0),
+        ("שלום 一「（二三）」", 96.0),
+        ("שלום 一二「 空格", 96.0),
+    ];
+    for (sample, max_w) in bidi_cases {
+        let layout: TextLayoutResult = measurer.measure(sample, style, Some(max_w));
+        let size: Size = measurer.measure_size(sample, style, Some(max_w));
+        let mut visited_count: usize = 0;
+        let _: f32 = measurer.for_each_wrapped_line(sample, style, Some(max_w), |_: &str| {
+            visited_count += 1;
+        });
+        let mut spans: Vec<TextLineSpan> = Vec::new();
+        let _: f32 = measurer.wrap_text_spans_into(sample, style, Some(max_w), &mut spans);
+        assert_eq!(layout.get_lines().len(), visited_count);
+        assert_eq!(spans.len(), visited_count);
+        assert!((size.get_height() - layout.get_size().get_height()).abs() <= 0.5);
+        if !sample.contains(' ') {
+            for line in layout.get_lines().iter() {
+                if let Some(last_ch) = line.get_text().chars().last() {
+                    assert!(
+                        !DeterministicTextMeasurer::is_kinsoku_line_end_forbidden(last_ch),
+                        "BiDi opening delimiter '{last_ch}' stranded at line end in {:?}",
+                        layout.get_lines()
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn glyph_atlas_dpi_hysteresis_moves_entries_and_preserves_fence_deferral() {
+    let mut atlas: GlyphAtlas = GlyphAtlas::default();
+    let style: TextStyle = *TextStyle::default().set_font_size(14.0);
+    atlas.begin_frame_fence(10);
+    let _: bool = atlas.invalidate_for_render_params(1.0, AntialiasingMode::AnalyticalSdf, 1);
+    for ch in ['A', 'B', '中', '文'] {
+        let key: GlyphKey = GlyphKey::from_text_style(ch, 14.0, style);
+        let _: u32 = atlas.get_or_rasterize_slot(key);
+    }
+    let bytes_1x: usize = atlas.get_resident_bytes();
+    assert!(bytes_1x > 0);
+    assert!(atlas.invalidate_for_render_params(2.0, AntialiasingMode::AnalyticalSdf, 1));
+    assert!(atlas.get_pending_reclaim_bytes() >= bytes_1x);
+    let key_2x: GlyphKey = GlyphKey::from_text_style('Z', 28.0, style);
+    let _: u32 = atlas.get_or_rasterize_slot(key_2x);
+    assert!(atlas.invalidate_for_render_params(1.0, AntialiasingMode::AnalyticalSdf, 1));
+    assert_eq!(atlas.get_dpi_hysteresis_restores(), 1);
+    assert_eq!(atlas.get_resident_bytes(), bytes_1x);
+    assert!(atlas.invalidate_for_render_params(1.0, AntialiasingMode::Msaa4x, 1));
+    assert_eq!(atlas.get_resident_bytes(), 0);
+    let _: usize = atlas.complete_fence(10);
+    assert_eq!(atlas.get_pending_reclaim_bytes(), 0);
+}

@@ -158,6 +158,22 @@ impl EuvChatMessage {
         self
     }
 
+    /// Configures whether the message bubble and action bar indent past the avatar column (`36px`) so both left (assistant/system) and right (user) message edges align vertically with the author name (`false` by default).
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source message component.
+    /// - `bool` - `true` to align bubbles and action bars with the author name column.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated message component.
+    #[must_use]
+    pub fn align_with_author(mut self, enabled: bool) -> Self {
+        let _: &mut Self = self.set_align_with_author(enabled);
+        self
+    }
+
     /// Registers a copy callback invoked with the message Markdown source.
     ///
     /// # Arguments
@@ -277,6 +293,7 @@ impl EuvChatMessage {
         let citations_sig: Option<Signal<Vec<CitationSource>>> = self.get_citations();
         let cb_collapsed: bool = self.get_code_blocks_collapsed_by_default();
         let full_width_bubble: bool = self.get_full_width_bubble();
+        let align_with_author: bool = self.get_align_with_author();
         let Self {
             message_id,
             author,
@@ -382,6 +399,11 @@ impl EuvChatMessage {
             Flex::AlignItems(AlignItems::Center)
             Space::Gap(Length::Number(SPACE_XS))
         };
+        let actions_pad_x: f32 = if align_with_author {
+            CHAT_AVATAR_GUTTER
+        } else {
+            2.0
+        };
         let actions_row_st: Style = style! {
             Width::Size(Length::Percent(100.0))
             Height::Size(Length::Number(CHAT_ACTION_BTN_SIZE))
@@ -389,7 +411,7 @@ impl EuvChatMessage {
             Flex::AlignItems(AlignItems::Center)
             Flex::JustifyContent(if is_user { JustifyContent::End } else { JustifyContent::Start })
             Space::Gap(Length::Number(2.0))
-            Space::Padding(Edges::new(0.0, 2.0, 0.0, 2.0))
+            Space::Padding(Edges::new(0.0, actions_pad_x, 0.0, actions_pad_x))
             Paint::Opacity(Opacity::Transparent)
             Interact::PointerEvents(PointerEvents::None)
         };
@@ -646,13 +668,39 @@ impl EuvChatMessage {
             Space::Padding(Edges::new(0.0, 4.0, 0.0, 4.0))
             Flex::Shrink(FlexFactor::None)
         };
-        let mounted: NodeId = view! {
-            column {
-                node_ref: root_node
-                style: root_st
-                role: A11yRole::Region
-                a11y_label: a11y_label
-                { header_row }
+        let bubble_host_st: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Column)
+            Flex::AlignItems(if is_user { AlignItems::End } else { AlignItems::Start })
+            Space::Padding(Edges::new(0.0, CHAT_AVATAR_GUTTER, 0.0, CHAT_AVATAR_GUTTER))
+            Flex::Shrink(FlexFactor::None)
+            Paint::Background(COLOR_TRANSPARENT)
+        };
+        let bubble_slot: NodeId = if align_with_author {
+            view! {
+                column {
+                    style: bubble_host_st
+                    column {
+                        node_ref: bubble_node
+                        style: bubble_st
+                        if has_tools {
+                            row {
+                                node_ref: tools_row
+                                style: chips_row_st
+                            }
+                        }
+                        if has_attachments {
+                            row {
+                                node_ref: attach_row
+                                style: chips_row_st
+                            }
+                        }
+                        { body_node }
+                    }
+                }
+            }
+        } else {
+            view! {
                 column {
                     node_ref: bubble_node
                     style: bubble_st
@@ -670,6 +718,16 @@ impl EuvChatMessage {
                     }
                     { body_node }
                 }
+            }
+        };
+        let mounted: NodeId = view! {
+            column {
+                node_ref: root_node
+                style: root_st
+                role: A11yRole::Region
+                a11y_label: a11y_label
+                { header_row }
+                { bubble_slot }
                 row {
                     node_ref: actions_row_node
                     style: actions_row_st

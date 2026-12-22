@@ -112,6 +112,11 @@ pub struct EuvChatMessage {
     #[get(type(copy))]
     #[prop(custom)]
     pub(crate) full_width_bubble: bool,
+    /// When `true`, indents the message bubble and action row by the avatar column width (`36px`) so both left and right message boundaries align vertically with the author name (`false` by default).
+    #[new(skip)]
+    #[get(type(copy))]
+    #[prop(custom)]
+    pub(crate) align_with_author: bool,
     /// Optional style overrides merged onto the outer message card (`style! { ... }`).
     #[new(skip)]
     #[get(type(copy))]
