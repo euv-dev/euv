@@ -2161,6 +2161,36 @@ impl GuestHostEventCodec {
                 out.extend_from_slice(&sample.get_timestamp_ns().to_le_bytes());
                 out.push(u8::from(sample.get_sensor_active()));
             }
+            SystemEvent::A11yPreferencesChanged(prefs) => {
+                let clean: A11yPreferences = prefs.sanitized();
+                out.push(20);
+                out.push(u8::from(clean.get_reduced_motion()));
+                out.push(u8::from(clean.get_high_contrast()));
+                out.push(u8::from(clean.get_screen_reader_active()));
+                DisplayListWireCodec::write_f32(clean.get_font_scale(), ABI_FIELD_A11Y, out)?;
+            }
+            SystemEvent::A11yActionRequested(target, action) => {
+                out.push(21);
+                out.extend_from_slice(&target.get_index().to_le_bytes());
+                out.extend_from_slice(&target.get_generation().to_le_bytes());
+                match action {
+                    A11yAction::Click => out.push(0),
+                    A11yAction::Focus => out.push(1),
+                    A11yAction::Blur => out.push(2),
+                    A11yAction::SetValue(val) => {
+                        out.push(3);
+                        DisplayListWireCodec::write_str(val, out)?;
+                    }
+                    A11yAction::Increment => out.push(4),
+                    A11yAction::Decrement => out.push(5),
+                    A11yAction::ScrollBy(dx, dy) => {
+                        out.push(6);
+                        DisplayListWireCodec::write_f32(*dx, ABI_FIELD_A11Y, out)?;
+                        DisplayListWireCodec::write_f32(*dy, ABI_FIELD_A11Y, out)?;
+                    }
+                    A11yAction::Dismiss => out.push(7),
+                }
+            }
         }
         Ok(())
     }
@@ -2301,6 +2331,44 @@ impl GuestHostEventCodec {
                     .set_timestamp_ns(timestamp_ns)
                     .set_sensor_active(sensor_active);
                 Ok(SystemEvent::DeviceMotion(sample))
+            }
+            20 => {
+                let rm: bool = cursor.read_bool(ABI_FIELD_A11Y)?;
+                let hc: bool = cursor.read_bool(ABI_FIELD_A11Y)?;
+                let sr: bool = cursor.read_bool(ABI_FIELD_A11Y)?;
+                let scale: f32 = cursor.read_f32_finite(ABI_FIELD_A11Y)?;
+                Ok(SystemEvent::A11yPreferencesChanged(
+                    A11yPreferences::new(rm, hc, sr, scale).sanitized(),
+                ))
+            }
+            21 => {
+                let idx: u32 = cursor.read_u32()?;
+                let generation: u32 = cursor.read_u32()?;
+                let target: NodeId = NodeId::new(idx, generation);
+                let act_tag: u8 = cursor.read_u8()?;
+                let action: A11yAction = match act_tag {
+                    0 => A11yAction::Click,
+                    1 => A11yAction::Focus,
+                    2 => A11yAction::Blur,
+                    3 => A11yAction::SetValue(
+                        cursor.read_string(DISPLAY_LIST_MAX_TEXT_BYTES, ABI_FIELD_A11Y)?,
+                    ),
+                    4 => A11yAction::Increment,
+                    5 => A11yAction::Decrement,
+                    6 => {
+                        let dx: f32 = cursor.read_f32_finite(ABI_FIELD_A11Y)?;
+                        let dy: f32 = cursor.read_f32_finite(ABI_FIELD_A11Y)?;
+                        A11yAction::ScrollBy(dx, dy)
+                    }
+                    7 => A11yAction::Dismiss,
+                    other => {
+                        return Err(GuestAbiError::InvalidTag {
+                            kind: ABI_FIELD_A11Y,
+                            tag: u32::from(other),
+                        });
+                    }
+                };
+                Ok(SystemEvent::A11yActionRequested(target, action))
             }
             other => Err(GuestAbiError::InvalidTag {
                 kind: "SystemEvent",

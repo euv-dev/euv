@@ -507,11 +507,12 @@ impl EuvInput {
                     painter: paint_eye
                 }
             };
+            let i18n_pw: UiI18nStrings = UiI18nStrings::current();
             let toggle_btn: NodeId = view! {
                 row {
                     style: toggle_style
                     role: A11yRole::Button
-                    a11y_label: PASSWORD_TOGGLE_A11Y_SHOW.to_string()
+                    a11y_label: i18n_pw.get_show_password().clone()
                     a11y_disabled: disabled
                     focusable: false
                     on_click: on_toggle_click
@@ -689,10 +690,11 @@ impl EuvInput {
                                 let _: &mut SceneNode = btn_node.set_hover_style(Some(hov_paint));
                             }
                             if let Some(a11y) = btn_node.get_mut_a11y().as_mut() {
+                                let cur_i18n: UiI18nStrings = UiI18nStrings::current();
                                 a11y.set_label(if is_revealed {
-                                    PASSWORD_TOGGLE_A11Y_HIDE.to_string()
+                                    cur_i18n.get_hide_password().clone()
                                 } else {
-                                    PASSWORD_TOGGLE_A11Y_SHOW.to_string()
+                                    cur_i18n.get_show_password().clone()
                                 });
                             }
                         }

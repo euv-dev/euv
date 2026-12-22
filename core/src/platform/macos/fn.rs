@@ -3906,6 +3906,33 @@ pub(crate) fn macos_cf_string_preference(key: &str) -> Option<String> {
     }
 }
 
+/// Queries live macOS accessibility preferences (`NSWorkspace.sharedWorkspace` reduce motion, increase contrast, and VoiceOver).
+///
+/// # Returns
+///
+/// - `A11yPreferences` - Active macOS accessibility preferences snapshot.
+#[must_use]
+pub(crate) fn macos_query_a11y_preferences() -> A11yPreferences {
+    let ws_cls: *mut c_void = objc_class(OBJC_CLS_NS_WORKSPACE);
+    if ws_cls.is_null() {
+        return A11yPreferences::default();
+    }
+    let ws: *mut c_void = objc_send_ptr0(ws_cls, objc_sel(OBJC_SEL_SHARED_WORKSPACE));
+    if ws.is_null() {
+        return A11yPreferences::default();
+    }
+    let reduce_motion: bool = objc_send_bool0(ws, objc_sel(OBJC_SEL_REDUCE_MOTION));
+    let high_contrast: bool = objc_send_bool0(ws, objc_sel(OBJC_SEL_INCREASE_CONTRAST));
+    let voiceover: bool = objc_send_bool0(ws, objc_sel(OBJC_SEL_VOICEOVER_ENABLED));
+    A11yPreferences::new(
+        reduce_motion,
+        high_contrast,
+        voiceover,
+        A11Y_FONT_SCALE_DEFAULT,
+    )
+    .sanitized()
+}
+
 /// Detects the current macOS system appearance (`Light` or `Dark`) via live global `CFPreferences` with `NSApplication.effectiveAppearance` fallback.
 ///
 /// # Returns

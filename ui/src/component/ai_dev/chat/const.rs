@@ -11,14 +11,16 @@ pub(crate) const CHAT_AVATAR_ASSISTANT: &str = "AI";
 /// Avatar initials for System role.
 pub(crate) const CHAT_AVATAR_SYSTEM: &str = "SYS";
 /// Action button label for copying message content.
+#[cfg(test)]
 pub(crate) const CHAT_BTN_COPY: &str = "Copy";
-/// Action button label shown after copying message content.
-pub(crate) const CHAT_BTN_COPIED: &str = "Copied";
 /// Action button label for regenerating an assistant response.
+#[cfg(test)]
 pub(crate) const CHAT_BTN_REGENERATE: &str = "Regenerate";
 /// Action button label for positive message feedback.
+#[cfg(test)]
 pub(crate) const CHAT_BTN_GOOD: &str = "Helpful";
 /// Action button label for negative message feedback.
+#[cfg(test)]
 pub(crate) const CHAT_BTN_BAD: &str = "Unhelpful";
 /// Primary composer submit button label.
 pub(crate) const CHAT_BTN_SEND: &str = "Send";

@@ -2,6 +2,65 @@ use super::*;
 
 /// Native OS role mapping for `A11yRole` across all target platforms.
 impl A11yRole {
+    /// Returns the canonical PascalCase semantic role identifier string.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Semantic accessibility role.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Canonical PascalCase role name.
+    #[must_use]
+    pub const fn as_str(&self) -> &'static str {
+        match *self {
+            Self::Group => A11Y_ROLE_STR_GROUP,
+            Self::Window => A11Y_ROLE_STR_WINDOW,
+            Self::Region => A11Y_ROLE_STR_REGION,
+            Self::Navigation => A11Y_ROLE_STR_NAVIGATION,
+            Self::Heading => A11Y_ROLE_STR_HEADING,
+            Self::Text => A11Y_ROLE_STR_TEXT,
+            Self::Button => A11Y_ROLE_STR_BUTTON,
+            Self::TextInput => A11Y_ROLE_STR_TEXT_INPUT,
+            Self::Checkbox => A11Y_ROLE_STR_CHECKBOX,
+            Self::Switch => A11Y_ROLE_STR_SWITCH,
+            Self::Slider => A11Y_ROLE_STR_SLIDER,
+            Self::Tab => A11Y_ROLE_STR_TAB,
+            Self::TabList => A11Y_ROLE_STR_TAB_LIST,
+            Self::TabPanel => A11Y_ROLE_STR_TAB_PANEL,
+            Self::List => A11Y_ROLE_STR_LIST,
+            Self::ListItem => A11Y_ROLE_STR_LIST_ITEM,
+            Self::Dialog => A11Y_ROLE_STR_DIALOG,
+            Self::Alert => A11Y_ROLE_STR_ALERT,
+            Self::ProgressBar => A11Y_ROLE_STR_PROGRESS_BAR,
+            Self::Image => A11Y_ROLE_STR_IMAGE,
+            Self::ScrollView => A11Y_ROLE_STR_SCROLL_VIEW,
+            Self::Link => A11Y_ROLE_STR_LINK,
+            Self::Menu => A11Y_ROLE_STR_MENU,
+            Self::MenuItem => A11Y_ROLE_STR_MENU_ITEM,
+            Self::Canvas => A11Y_ROLE_STR_CANVAS,
+            Self::Radio => A11Y_ROLE_STR_RADIO,
+            Self::RadioGroup => A11Y_ROLE_STR_RADIO_GROUP,
+            Self::ComboBox => A11Y_ROLE_STR_COMBO_BOX,
+            Self::Table => A11Y_ROLE_STR_TABLE,
+            Self::Grid => A11Y_ROLE_STR_GRID,
+            Self::Row => A11Y_ROLE_STR_ROW,
+            Self::Cell => A11Y_ROLE_STR_CELL,
+            Self::Tree => A11Y_ROLE_STR_TREE,
+            Self::TreeItem => A11Y_ROLE_STR_TREE_ITEM,
+            Self::Tooltip => A11Y_ROLE_STR_TOOLTIP,
+            Self::Status => A11Y_ROLE_STR_STATUS,
+            Self::Toolbar => A11Y_ROLE_STR_TOOLBAR,
+            Self::Banner => A11Y_ROLE_STR_BANNER,
+            Self::Main => A11Y_ROLE_STR_MAIN,
+            Self::Complementary => A11Y_ROLE_STR_COMPLEMENTARY,
+            Self::ContentInfo => A11Y_ROLE_STR_CONTENT_INFO,
+            Self::SpinButton => A11Y_ROLE_STR_SPIN_BUTTON,
+            Self::SearchBox => A11Y_ROLE_STR_SEARCH_BOX,
+            Self::Separator => A11Y_ROLE_STR_SEPARATOR,
+        }
+    }
+
     /// Resolves the canonical native accessibility role or trait identifier for `platform`.
     ///
     /// # Arguments
@@ -16,148 +75,398 @@ impl A11yRole {
     pub const fn native_role_name(&self, platform: PlatformKind) -> &'static str {
         match platform {
             PlatformKind::MacOs => match *self {
-                Self::Window => "NSAccessibilityWindowRole",
-                Self::Region | Self::Navigation | Self::Group => ROLE_MAC_GROUP,
-                Self::Heading | Self::Text => ROLE_MAC_STATIC_TEXT,
-                Self::Button => "NSAccessibilityButtonRole",
-                Self::TextInput => "NSAccessibilityTextFieldRole",
-                Self::Checkbox | Self::Switch => "NSAccessibilityCheckBoxRole",
-                Self::Slider => "NSAccessibilitySliderRole",
-                Self::Tab => "NSAccessibilityRadioButtonRole",
-                Self::TabList => "NSAccessibilityTabGroupRole",
-                Self::List => "NSAccessibilityListRole",
-                Self::ListItem => "NSAccessibilityRowRole",
-                Self::Dialog | Self::Alert => "NSAccessibilitySheetRole",
-                Self::ProgressBar => "NSAccessibilityProgressIndicatorRole",
-                Self::Image | Self::Canvas => "NSAccessibilityImageRole",
-                Self::ScrollView => "NSAccessibilityScrollAreaRole",
-                Self::Link => "NSAccessibilityLinkRole",
-                Self::Menu => "NSAccessibilityMenuRole",
-                Self::MenuItem => "NSAccessibilityMenuItemRole",
+                Self::Window => ROLE_MAC_WINDOW,
+                Self::Region
+                | Self::Navigation
+                | Self::Group
+                | Self::Banner
+                | Self::Main
+                | Self::Complementary
+                | Self::ContentInfo
+                | Self::TabPanel => ROLE_MAC_GROUP,
+                Self::Heading | Self::Text | Self::Status => ROLE_MAC_STATIC_TEXT,
+                Self::Button => ROLE_MAC_BUTTON,
+                Self::TextInput | Self::SearchBox => ROLE_MAC_TEXT_FIELD,
+                Self::Checkbox | Self::Switch => ROLE_MAC_CHECKBOX,
+                Self::Radio | Self::Tab => ROLE_MAC_RADIO_BUTTON,
+                Self::RadioGroup => ROLE_MAC_RADIO_GROUP,
+                Self::Slider => ROLE_MAC_SLIDER,
+                Self::TabList => ROLE_MAC_TAB_GROUP,
+                Self::List => ROLE_MAC_LIST,
+                Self::ListItem | Self::Row | Self::TreeItem => ROLE_MAC_ROW,
+                Self::Dialog | Self::Alert => ROLE_MAC_SHEET,
+                Self::ProgressBar => ROLE_MAC_PROGRESS,
+                Self::Image | Self::Canvas => ROLE_MAC_IMAGE,
+                Self::ScrollView => ROLE_MAC_SCROLL_AREA,
+                Self::Link => ROLE_MAC_LINK,
+                Self::Menu => ROLE_MAC_MENU,
+                Self::MenuItem => ROLE_MAC_MENU_ITEM,
+                Self::ComboBox => ROLE_MAC_COMBO_BOX,
+                Self::Table => ROLE_MAC_TABLE,
+                Self::Grid => ROLE_MAC_GRID,
+                Self::Cell => ROLE_MAC_CELL,
+                Self::Tree => ROLE_MAC_OUTLINE,
+                Self::Tooltip => ROLE_MAC_HELP_TAG,
+                Self::Toolbar => ROLE_MAC_TOOLBAR,
+                Self::SpinButton => ROLE_MAC_INCREMENTOR,
+                Self::Separator => ROLE_MAC_SPLITTER,
             },
             PlatformKind::Ios | PlatformKind::IpadOs => match *self {
-                Self::Button | Self::Tab | Self::MenuItem => "UIAccessibilityTraitButton",
-                Self::Heading => "UIAccessibilityTraitHeader",
-                Self::Link => "UIAccessibilityTraitLink",
-                Self::Image | Self::Canvas => "UIAccessibilityTraitImage",
-                Self::Slider | Self::ProgressBar => "UIAccessibilityTraitAdjustable",
-                Self::Text | Self::Alert => "UIAccessibilityTraitStaticText",
-                _ => "UIAccessibilityTraitNone",
+                Self::Button
+                | Self::Tab
+                | Self::MenuItem
+                | Self::Radio
+                | Self::ComboBox
+                | Self::TreeItem => ROLE_IOS_BUTTON,
+                Self::Heading => ROLE_IOS_HEADER,
+                Self::Link => ROLE_IOS_LINK,
+                Self::Image | Self::Canvas => ROLE_IOS_IMAGE,
+                Self::Slider | Self::ProgressBar | Self::SpinButton => ROLE_IOS_ADJUSTABLE,
+                Self::SearchBox => ROLE_IOS_SEARCH_FIELD,
+                Self::TabList => ROLE_IOS_TAB_BAR,
+                Self::Text | Self::Alert | Self::Status | Self::Tooltip => ROLE_IOS_STATIC_TEXT,
+                _ => ROLE_IOS_NONE,
             },
             PlatformKind::Windows => match *self {
-                Self::Window | Self::Dialog => "UIA_WindowControlTypeId",
-                Self::Button => "UIA_ButtonControlTypeId",
-                Self::TextInput => "UIA_EditControlTypeId",
-                Self::Checkbox | Self::Switch => "UIA_CheckBoxControlTypeId",
-                Self::Slider => "UIA_SliderControlTypeId",
-                Self::Tab => "UIA_TabItemControlTypeId",
-                Self::TabList => "UIA_TabControlTypeId",
-                Self::List => "UIA_ListControlTypeId",
-                Self::ListItem => "UIA_ListItemControlTypeId",
-                Self::ProgressBar => "UIA_ProgressBarControlTypeId",
-                Self::Image | Self::Canvas => "UIA_ImageControlTypeId",
-                Self::Link => "UIA_HyperlinkControlTypeId",
-                Self::Menu => "UIA_MenuControlTypeId",
-                Self::MenuItem => "UIA_MenuItemControlTypeId",
-                Self::Text | Self::Heading | Self::Alert => "UIA_TextControlTypeId",
-                Self::ScrollView => "UIA_PaneControlTypeId",
-                Self::Group | Self::Region | Self::Navigation => "UIA_GroupControlTypeId",
+                Self::Window | Self::Dialog => ROLE_WIN_WINDOW,
+                Self::Button => ROLE_WIN_BUTTON,
+                Self::TextInput | Self::SearchBox => ROLE_WIN_EDIT,
+                Self::Checkbox | Self::Switch => ROLE_WIN_CHECKBOX,
+                Self::Radio => ROLE_WIN_RADIO,
+                Self::Slider => ROLE_WIN_SLIDER,
+                Self::Tab => ROLE_WIN_TAB_ITEM,
+                Self::TabList => ROLE_WIN_TAB,
+                Self::List => ROLE_WIN_LIST,
+                Self::ListItem => ROLE_WIN_LIST_ITEM,
+                Self::ProgressBar => ROLE_WIN_PROGRESS,
+                Self::Image | Self::Canvas => ROLE_WIN_IMAGE,
+                Self::Link => ROLE_WIN_HYPERLINK,
+                Self::Menu => ROLE_WIN_MENU,
+                Self::MenuItem => ROLE_WIN_MENU_ITEM,
+                Self::Text | Self::Heading | Self::Alert => ROLE_WIN_TEXT,
+                Self::ScrollView | Self::TabPanel => ROLE_WIN_PANE,
+                Self::ComboBox => ROLE_WIN_COMBO_BOX,
+                Self::Table => ROLE_WIN_TABLE,
+                Self::Grid => ROLE_WIN_DATA_GRID,
+                Self::Row | Self::Cell => ROLE_WIN_DATA_ITEM,
+                Self::Tree => ROLE_WIN_TREE,
+                Self::TreeItem => ROLE_WIN_TREE_ITEM,
+                Self::Tooltip => ROLE_WIN_TOOLTIP,
+                Self::Status => ROLE_WIN_STATUS_BAR,
+                Self::Toolbar => ROLE_WIN_TOOLBAR,
+                Self::SpinButton => ROLE_WIN_SPINNER,
+                Self::Separator => ROLE_WIN_SEPARATOR,
+                Self::Group
+                | Self::Region
+                | Self::Navigation
+                | Self::RadioGroup
+                | Self::Banner
+                | Self::Main
+                | Self::Complementary
+                | Self::ContentInfo => ROLE_WIN_GROUP,
             },
             PlatformKind::Linux => match *self {
-                Self::Window => "ATK_ROLE_FRAME",
-                Self::Dialog => "ATK_ROLE_DIALOG",
-                Self::Alert => "ATK_ROLE_ALERT",
-                Self::Button => "ATK_ROLE_PUSH_BUTTON",
-                Self::TextInput => "ATK_ROLE_ENTRY",
-                Self::Checkbox => "ATK_ROLE_CHECK_BOX",
-                Self::Switch => "ATK_ROLE_TOGGLE_BUTTON",
-                Self::Slider => "ATK_ROLE_SLIDER",
-                Self::Tab => "ATK_ROLE_PAGE_TAB",
-                Self::TabList => "ATK_ROLE_PAGE_TAB_LIST",
-                Self::List => "ATK_ROLE_LIST",
-                Self::ListItem => "ATK_ROLE_LIST_ITEM",
-                Self::ProgressBar => "ATK_ROLE_PROGRESS_BAR",
-                Self::Image | Self::Canvas => "ATK_ROLE_IMAGE",
-                Self::ScrollView => "ATK_ROLE_SCROLL_PANE",
-                Self::Link => "ATK_ROLE_LINK",
-                Self::Menu => "ATK_ROLE_MENU",
-                Self::MenuItem => "ATK_ROLE_MENU_ITEM",
-                Self::Heading => "ATK_ROLE_HEADING",
-                Self::Text => "ATK_ROLE_LABEL",
-                Self::Group | Self::Region | Self::Navigation => "ATK_ROLE_PANEL",
+                Self::Window => ROLE_ATK_FRAME,
+                Self::Dialog => ROLE_ATK_DIALOG,
+                Self::Alert => ROLE_ATK_ALERT,
+                Self::Button => ROLE_ATK_PUSH_BUTTON,
+                Self::TextInput | Self::SearchBox => ROLE_ATK_ENTRY,
+                Self::Checkbox => ROLE_ATK_CHECK_BOX,
+                Self::Switch => ROLE_ATK_TOGGLE_BUTTON,
+                Self::Radio => ROLE_ATK_RADIO_BUTTON,
+                Self::Slider => ROLE_ATK_SLIDER,
+                Self::Tab => ROLE_ATK_PAGE_TAB,
+                Self::TabList => ROLE_ATK_PAGE_TAB_LIST,
+                Self::List => ROLE_ATK_LIST,
+                Self::ListItem => ROLE_ATK_LIST_ITEM,
+                Self::ProgressBar => ROLE_ATK_PROGRESS_BAR,
+                Self::Image | Self::Canvas => ROLE_ATK_IMAGE,
+                Self::ScrollView => ROLE_ATK_SCROLL_PANE,
+                Self::Link => ROLE_ATK_LINK,
+                Self::Menu => ROLE_ATK_MENU,
+                Self::MenuItem => ROLE_ATK_MENU_ITEM,
+                Self::Heading => ROLE_ATK_HEADING,
+                Self::Text => ROLE_ATK_LABEL,
+                Self::ComboBox => ROLE_ATK_COMBO_BOX,
+                Self::Table | Self::Grid => ROLE_ATK_TABLE,
+                Self::Row => ROLE_ATK_TABLE_ROW,
+                Self::Cell => ROLE_ATK_TABLE_CELL,
+                Self::Tree => ROLE_ATK_TREE,
+                Self::TreeItem => ROLE_ATK_TREE_ITEM,
+                Self::Tooltip => ROLE_ATK_TOOL_TIP,
+                Self::Status => ROLE_ATK_STATUSBAR,
+                Self::Toolbar => ROLE_ATK_TOOL_BAR,
+                Self::SpinButton => ROLE_ATK_SPIN_BUTTON,
+                Self::Separator => ROLE_ATK_SEPARATOR,
+                Self::Navigation
+                | Self::Banner
+                | Self::Main
+                | Self::Complementary
+                | Self::ContentInfo => ROLE_ATK_LANDMARK,
+                Self::Group | Self::Region | Self::RadioGroup | Self::TabPanel => ROLE_ATK_PANEL,
             },
             PlatformKind::Android | PlatformKind::Wearable => match *self {
-                Self::Button | Self::MenuItem => "android.widget.Button",
-                Self::TextInput => "android.widget.EditText",
-                Self::Checkbox => "android.widget.CheckBox",
-                Self::Switch => "android.widget.Switch",
-                Self::Slider => "android.widget.SeekBar",
-                Self::ProgressBar => "android.widget.ProgressBar",
-                Self::Image | Self::Canvas => "android.widget.ImageView",
-                Self::ScrollView => "android.widget.ScrollView",
-                Self::List => "android.widget.ListView",
-                Self::Text | Self::Heading | Self::Alert | Self::Link => "android.widget.TextView",
-                _ => "android.view.View",
+                Self::Button | Self::MenuItem | Self::Tab => ROLE_ANDROID_BUTTON,
+                Self::TextInput | Self::SearchBox | Self::SpinButton => ROLE_ANDROID_EDIT_TEXT,
+                Self::Checkbox => ROLE_ANDROID_CHECKBOX,
+                Self::Radio => ROLE_ANDROID_RADIO_BUTTON,
+                Self::RadioGroup => ROLE_ANDROID_RADIO_GROUP,
+                Self::Switch => ROLE_ANDROID_SWITCH,
+                Self::Slider => ROLE_ANDROID_SEEK_BAR,
+                Self::ProgressBar => ROLE_ANDROID_PROGRESS_BAR,
+                Self::Image | Self::Canvas => ROLE_ANDROID_IMAGE_VIEW,
+                Self::ScrollView => ROLE_ANDROID_SCROLL_VIEW,
+                Self::List | Self::Tree => ROLE_ANDROID_LIST_VIEW,
+                Self::Table | Self::Grid => ROLE_ANDROID_GRID_VIEW,
+                Self::ComboBox => ROLE_ANDROID_SPINNER,
+                Self::Text | Self::Heading | Self::Alert | Self::Link | Self::Status => {
+                    ROLE_ANDROID_TEXT_VIEW
+                }
+                _ => ROLE_ANDROID_VIEW,
             },
             PlatformKind::HarmonyOs => match *self {
                 Self::Button | Self::MenuItem => ROLE_OHOS_BUTTON,
-                Self::TextInput => ROLE_OHOS_TEXT_INPUT,
+                Self::TextInput | Self::SearchBox | Self::SpinButton => ROLE_OHOS_TEXT_INPUT,
                 Self::Checkbox => ROLE_OHOS_CHECKBOX,
+                Self::Radio => ROLE_OHOS_RADIO,
                 Self::Switch => ROLE_OHOS_TOGGLE,
                 Self::Slider => ROLE_OHOS_SLIDER,
                 Self::ProgressBar => ROLE_OHOS_PROGRESS,
                 Self::Image | Self::Canvas => ROLE_OHOS_IMAGE,
                 Self::ScrollView => ROLE_OHOS_SCROLL,
-                Self::List => ROLE_OHOS_LIST,
-                Self::ListItem => ROLE_OHOS_LIST_ITEM,
+                Self::List | Self::Tree => ROLE_OHOS_LIST,
+                Self::ListItem | Self::TreeItem | Self::Row => ROLE_OHOS_LIST_ITEM,
+                Self::Table | Self::Grid => ROLE_OHOS_GRID,
                 Self::Dialog | Self::Alert => ROLE_OHOS_DIALOG,
-                Self::Tab | Self::TabList => ROLE_OHOS_TABS,
-                Self::Menu => ROLE_OHOS_MENU,
-                Self::Text | Self::Heading | Self::Link => ROLE_OHOS_TEXT,
+                Self::Tab | Self::TabList | Self::TabPanel => ROLE_OHOS_TABS,
+                Self::Menu | Self::ComboBox => ROLE_OHOS_MENU,
+                Self::Separator => ROLE_OHOS_DIVIDER,
+                Self::Text | Self::Heading | Self::Link | Self::Status | Self::Tooltip => {
+                    ROLE_OHOS_TEXT
+                }
                 _ => ROLE_OHOS_COMPONENT,
             },
             PlatformKind::Terminal | PlatformKind::TerminalCli => match *self {
                 Self::Window | Self::Dialog => ROLE_TUI_WINDOW,
-                Self::Button | Self::MenuItem | Self::Link | Self::Tab => ROLE_TUI_BUTTON,
-                Self::TextInput | Self::Checkbox | Self::Switch | Self::Slider => ROLE_TUI_INPUT,
-                Self::List | Self::ListItem | Self::ScrollView | Self::TabList | Self::Menu => {
-                    ROLE_TUI_LIST
+                Self::Button | Self::MenuItem | Self::Link | Self::Tab | Self::Radio => {
+                    ROLE_TUI_BUTTON
                 }
-                Self::Text | Self::Heading | Self::Alert | Self::ProgressBar => ROLE_TUI_TEXT,
+                Self::TextInput
+                | Self::SearchBox
+                | Self::Checkbox
+                | Self::Switch
+                | Self::Slider
+                | Self::ComboBox
+                | Self::SpinButton => ROLE_TUI_INPUT,
+                Self::List
+                | Self::ListItem
+                | Self::ScrollView
+                | Self::TabList
+                | Self::Menu
+                | Self::Table
+                | Self::Grid
+                | Self::Row
+                | Self::Cell
+                | Self::Tree
+                | Self::TreeItem => ROLE_TUI_LIST,
+                Self::Text
+                | Self::Heading
+                | Self::Alert
+                | Self::Status
+                | Self::Tooltip
+                | Self::ProgressBar => ROLE_TUI_TEXT,
                 _ => ROLE_TUI_REGION,
             },
             PlatformKind::Web
             | PlatformKind::MiniApp
             | PlatformKind::QuickApp
             | PlatformKind::Headless => match *self {
-                Self::Window => "application",
+                Self::Window => ROLE_ARIA_APPLICATION,
                 Self::Region | Self::ScrollView => ROLE_ARIA_REGION,
-                Self::Navigation => "navigation",
-                Self::Heading => "heading",
-                Self::Text => "paragraph",
-                Self::Button => "button",
-                Self::TextInput => "textbox",
-                Self::Checkbox => "checkbox",
-                Self::Switch => "switch",
-                Self::Slider => "slider",
-                Self::Tab => "tab",
-                Self::TabList => "tablist",
-                Self::List => "list",
-                Self::ListItem => "listitem",
-                Self::Dialog => "dialog",
-                Self::Alert => "alert",
-                Self::ProgressBar => "progressbar",
-                Self::Image | Self::Canvas => "img",
-                Self::Link => "link",
-                Self::Menu => "menu",
-                Self::MenuItem => "menuitem",
-                Self::Group => "group",
+                Self::Navigation => ROLE_ARIA_NAVIGATION,
+                Self::Heading => ROLE_ARIA_HEADING,
+                Self::Text => ROLE_ARIA_PARAGRAPH,
+                Self::Button => ROLE_ARIA_BUTTON,
+                Self::TextInput => ROLE_ARIA_TEXTBOX,
+                Self::Checkbox => ROLE_ARIA_CHECKBOX,
+                Self::Switch => ROLE_ARIA_SWITCH,
+                Self::Slider => ROLE_ARIA_SLIDER,
+                Self::Tab => ROLE_ARIA_TAB,
+                Self::TabList => ROLE_ARIA_TABLIST,
+                Self::TabPanel => ROLE_ARIA_TABPANEL,
+                Self::List => ROLE_ARIA_LIST,
+                Self::ListItem => ROLE_ARIA_LISTITEM,
+                Self::Dialog => ROLE_ARIA_DIALOG,
+                Self::Alert => ROLE_ARIA_ALERT,
+                Self::ProgressBar => ROLE_ARIA_PROGRESSBAR,
+                Self::Image | Self::Canvas => ROLE_ARIA_IMG,
+                Self::Link => ROLE_ARIA_LINK,
+                Self::Menu => ROLE_ARIA_MENU,
+                Self::MenuItem => ROLE_ARIA_MENUITEM,
+                Self::Group => ROLE_ARIA_GROUP,
+                Self::Radio => ROLE_ARIA_RADIO,
+                Self::RadioGroup => ROLE_ARIA_RADIOGROUP,
+                Self::ComboBox => ROLE_ARIA_COMBOBOX,
+                Self::Table => ROLE_ARIA_TABLE,
+                Self::Grid => ROLE_ARIA_GRID,
+                Self::Row => ROLE_ARIA_ROW,
+                Self::Cell => ROLE_ARIA_CELL,
+                Self::Tree => ROLE_ARIA_TREE,
+                Self::TreeItem => ROLE_ARIA_TREEITEM,
+                Self::Tooltip => ROLE_ARIA_TOOLTIP,
+                Self::Status => ROLE_ARIA_STATUS,
+                Self::Toolbar => ROLE_ARIA_TOOLBAR,
+                Self::Banner => ROLE_ARIA_BANNER,
+                Self::Main => ROLE_ARIA_MAIN,
+                Self::Complementary => ROLE_ARIA_COMPLEMENTARY,
+                Self::ContentInfo => ROLE_ARIA_CONTENTINFO,
+                Self::SpinButton => ROLE_ARIA_SPINBUTTON,
+                Self::SearchBox => ROLE_ARIA_SEARCHBOX,
+                Self::Separator => ROLE_ARIA_SEPARATOR,
             },
         }
     }
 }
 
-/// Optional accessor helpers for `A11yProps`.
+/// String representation helpers for `A11yLiveRegion`.
+impl A11yLiveRegion {
+    /// Returns the ARIA live-region token (`"off"`, `"polite"`, or `"assertive"`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Live-region politeness level.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Lowercase ARIA politeness identifier.
+    #[must_use]
+    pub const fn as_str(&self) -> &'static str {
+        match *self {
+            Self::Off => A11Y_LIVE_OFF,
+            Self::Polite => A11Y_LIVE_POLITE,
+            Self::Assertive => A11Y_LIVE_ASSERTIVE,
+        }
+    }
+}
+
+/// Default sanitized accessibility preferences (`font_scale = 1.0`, assistive flags off).
+impl Default for A11yPreferences {
+    /// Creates default accessibility preferences with `font_scale = 1.0`.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Default `A11yPreferences` snapshot.
+    fn default() -> Self {
+        Self::new(false, false, false, A11Y_FONT_SCALE_DEFAULT)
+    }
+}
+
+/// Sanitization helpers for `A11yPreferences`.
+impl A11yPreferences {
+    /// Returns a copy with `font_scale` clamped to `0.5..=3.0` and NaN/Inf mapped to `1.0`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Raw preferences snapshot.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Sanitized preferences snapshot.
+    #[must_use]
+    pub fn sanitized(&self) -> Self {
+        let raw_scale: f32 = self.get_font_scale();
+        let scale: f32 = if raw_scale.is_finite() {
+            raw_scale.clamp(A11Y_FONT_SCALE_MIN, A11Y_FONT_SCALE_MAX)
+        } else {
+            A11Y_FONT_SCALE_DEFAULT
+        };
+        Self::new(
+            self.get_reduced_motion(),
+            self.get_high_contrast(),
+            self.get_screen_reader_active(),
+            scale,
+        )
+    }
+
+    /// Parses desktop accessibility preferences from environment overrides and GTK/AT-SPI2 hints.
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<&str>` - Optional `EUV_REDUCED_MOTION` value.
+    /// - `Option<&str>` - Optional `EUV_HIGH_CONTRAST` value.
+    /// - `Option<&str>` - Optional `EUV_SCREEN_READER` value.
+    /// - `Option<&str>` - Optional `GTK_THEME` value.
+    /// - `Option<&str>` - Optional `GTK_MODULES` value.
+    /// - `Option<&str>` - Optional `NO_AT_BRIDGE` value.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Sanitized desktop accessibility preferences.
+    #[must_use]
+    pub fn from_desktop_env(
+        reduced_motion_env: Option<&str>,
+        high_contrast_env: Option<&str>,
+        screen_reader_env: Option<&str>,
+        gtk_theme: Option<&str>,
+        gtk_modules: Option<&str>,
+        no_at_bridge: Option<&str>,
+    ) -> Self {
+        let is_truthy: fn(Option<&str>) -> bool = |raw: Option<&str>| -> bool {
+            raw.map(str::trim).is_some_and(|val: &str| {
+                val == "1"
+                    || val.eq_ignore_ascii_case(A11Y_TOKEN_TRUE)
+                    || val.eq_ignore_ascii_case(A11Y_TOKEN_YES)
+            })
+        };
+        let reduced_motion: bool = is_truthy(reduced_motion_env);
+        let has_hc_theme: bool = gtk_theme.is_some_and(|theme: &str| {
+            theme
+                .to_ascii_lowercase()
+                .contains(A11Y_TOKEN_HIGH_CONTRAST)
+        });
+        let high_contrast: bool = is_truthy(high_contrast_env) || has_hc_theme;
+        let bridge_disabled: bool = is_truthy(no_at_bridge);
+        let gtk_reader: bool = !bridge_disabled
+            && gtk_modules.is_some_and(|mods: &str| {
+                let lower: String = mods.to_ascii_lowercase();
+                lower.contains(A11Y_TOKEN_ATK_BRIDGE) || lower.contains(A11Y_TOKEN_GAIL)
+            });
+        let screen_reader: bool = is_truthy(screen_reader_env) || gtk_reader;
+        Self::new(
+            reduced_motion,
+            high_contrast,
+            screen_reader,
+            A11Y_FONT_SCALE_DEFAULT,
+        )
+        .sanitized()
+    }
+
+    /// Reads desktop accessibility preferences from the current process environment and GTK/AT-SPI2 hints.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Sanitized desktop accessibility preferences.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub fn from_current_desktop_env() -> Self {
+        let rm: Option<String> = env::var(A11Y_ENV_EUV_REDUCED_MOTION).ok();
+        let hc: Option<String> = env::var(A11Y_ENV_EUV_HIGH_CONTRAST).ok();
+        let sr: Option<String> = env::var(A11Y_ENV_EUV_SCREEN_READER).ok();
+        let gtk_theme: Option<String> = env::var(A11Y_ENV_GTK_THEME).ok();
+        let gtk_mods: Option<String> = env::var(A11Y_ENV_GTK_MODULES).ok();
+        let no_at: Option<String> = env::var(A11Y_ENV_NO_AT_BRIDGE).ok();
+        Self::from_desktop_env(
+            rm.as_deref(),
+            hc.as_deref(),
+            sr.as_deref(),
+            gtk_theme.as_deref(),
+            gtk_mods.as_deref(),
+            no_at.as_deref(),
+        )
+    }
+}
+
+/// Optional accessor and builder helpers for `A11yProps`.
 impl A11yProps {
     /// Returns the optional checked state (`Some(true)`, `Some(false)`, or `None`).
     ///
@@ -172,6 +481,307 @@ impl A11yProps {
     pub fn checked_state(&self) -> Option<bool> {
         let Self { checked, .. } = self;
         *checked
+    }
+
+    /// Returns the optional expanded state (`Some(true)`, `Some(false)`, or `None`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Accessibility properties reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<bool>` - Expanded state if applicable.
+    #[must_use]
+    pub fn expanded_state(&self) -> Option<bool> {
+        let Self { expanded, .. } = self;
+        *expanded
+    }
+
+    /// Returns the optional selected state (`Some(true)`, `Some(false)`, or `None`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Accessibility properties reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<bool>` - Selected state if applicable.
+    #[must_use]
+    pub fn selected_state(&self) -> Option<bool> {
+        let Self { selected, .. } = self;
+        *selected
+    }
+
+    /// Returns the optional numeric range tuple `(min, max, now)`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Accessibility properties reference.
+    ///
+    /// # Returns
+    ///
+    /// - `(Option<f32>, Option<f32>, Option<f32>)` - Optional `(min, max, now)` numeric range values.
+    #[must_use]
+    pub fn value_range(&self) -> (Option<f32>, Option<f32>, Option<f32>) {
+        let Self {
+            value_min,
+            value_max,
+            value_now,
+            ..
+        } = self;
+        (*value_min, *value_max, *value_now)
+    }
+
+    /// Returns the optional sibling set position `(pos_in_set, set_size)`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Accessibility properties reference.
+    ///
+    /// # Returns
+    ///
+    /// - `(Option<u32>, Option<u32>)` - Optional `(1-based position, total set size)`.
+    #[must_use]
+    pub fn set_position(&self) -> (Option<u32>, Option<u32>) {
+        let Self {
+            pos_in_set,
+            set_size,
+            ..
+        } = self;
+        (*pos_in_set, *set_size)
+    }
+
+    /// Returns the optional controlled target node handle (`aria-controls`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Accessibility properties reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<NodeId>` - Controlled target node handle.
+    #[must_use]
+    pub fn controls_id(&self) -> Option<NodeId> {
+        let Self { controls, .. } = self;
+        *controls
+    }
+
+    /// Returns the optional description node handle (`aria-describedby`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Accessibility properties reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<NodeId>` - Extended description node handle.
+    #[must_use]
+    pub fn described_by_id(&self) -> Option<NodeId> {
+        let Self { described_by, .. } = self;
+        *described_by
+    }
+
+    /// Builder setting `live_region` politeness on `self`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Owned accessibility properties.
+    /// - `A11yLiveRegion` - Desired live-region politeness.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated accessibility properties.
+    #[must_use]
+    pub fn with_live_region(mut self, live: A11yLiveRegion) -> Self {
+        let _: &mut Self = self.set_live_region(live);
+        self
+    }
+
+    /// Builder setting `heading_level` (`1..=6`) on `self`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Owned accessibility properties.
+    /// - `u8` - Heading level (`1..=6`).
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated accessibility properties.
+    #[must_use]
+    pub fn with_heading_level(mut self, level: u8) -> Self {
+        let _: &mut Self = self.set_heading_level(level.clamp(1, 6));
+        self
+    }
+
+    /// Builder setting `hidden` on `self`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Owned accessibility properties.
+    /// - `bool` - Whether this subtree is hidden from assistive technology.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated accessibility properties.
+    #[must_use]
+    pub fn with_hidden(mut self, hidden: bool) -> Self {
+        let _: &mut Self = self.set_hidden(hidden);
+        self
+    }
+
+    /// Builder setting `disabled` on `self`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Owned accessibility properties.
+    /// - `bool` - Disabled flag.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated accessibility properties.
+    #[must_use]
+    pub fn with_disabled(mut self, disabled: bool) -> Self {
+        let _: &mut Self = self.set_disabled(disabled);
+        self
+    }
+
+    /// Builder setting `checked` on `self`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Owned accessibility properties.
+    /// - `Option<bool>` - Checked state.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated accessibility properties.
+    #[must_use]
+    pub fn with_checked(mut self, checked: Option<bool>) -> Self {
+        let _: &mut Self = self.set_checked(checked);
+        self
+    }
+
+    /// Builder setting `expanded` on `self`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Owned accessibility properties.
+    /// - `Option<bool>` - Expanded state.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated accessibility properties.
+    #[must_use]
+    pub fn with_expanded(mut self, expanded: Option<bool>) -> Self {
+        let _: &mut Self = self.set_expanded(expanded);
+        self
+    }
+
+    /// Builder setting `selected` on `self`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Owned accessibility properties.
+    /// - `Option<bool>` - Selected state.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated accessibility properties.
+    #[must_use]
+    pub fn with_selected(mut self, selected: Option<bool>) -> Self {
+        let _: &mut Self = self.set_selected(selected);
+        self
+    }
+
+    /// Builder setting `modal` on `self`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Owned accessibility properties.
+    /// - `bool` - Whether this dialog traps keyboard focus.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated accessibility properties.
+    #[must_use]
+    pub fn with_modal(mut self, modal: bool) -> Self {
+        let _: &mut Self = self.set_modal(modal);
+        self
+    }
+
+    /// Builder setting `busy` on `self`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Owned accessibility properties.
+    /// - `bool` - Whether this region is asynchronously busy.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated accessibility properties.
+    #[must_use]
+    pub fn with_busy(mut self, busy: bool) -> Self {
+        let _: &mut Self = self.set_busy(busy);
+        self
+    }
+
+    /// Builder setting numeric `(min, max, now)` bounds on `self`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Owned accessibility properties.
+    /// - `f32` - Minimum numeric value.
+    /// - `f32` - Maximum numeric value.
+    /// - `f32` - Current numeric value.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated accessibility properties.
+    #[must_use]
+    pub fn with_value_range(mut self, min: f32, max: f32, now: f32) -> Self {
+        let _: &mut Self = self
+            .set_value_min(Some(min))
+            .set_value_max(Some(max))
+            .set_value_now(Some(now));
+        self
+    }
+}
+
+/// Delta inspection helpers for `A11yTreeDiff`.
+impl A11yTreeDiff {
+    /// Returns `true` when no nodes changed, focus did not move, and no live announcements were synthesized.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Accessibility diff reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether the diff carries zero updates.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        let Self { focus_changed, .. } = self;
+        self.get_added().is_empty()
+            && self.get_updated().is_empty()
+            && self.get_removed().is_empty()
+            && focus_changed.is_none()
+            && self.get_live_announcements().is_empty()
+    }
+
+    /// Returns the optional focus transition recorded in this diff (`Some(new_focused_node)` when changed).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Accessibility diff reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Option<NodeId>>` - Focus transition target, if focus moved.
+    #[must_use]
+    pub fn focus_transition(&self) -> Option<Option<NodeId>> {
+        let Self { focus_changed, .. } = self;
+        *focus_changed
     }
 }
 
@@ -360,5 +970,219 @@ impl A11yTree {
             out.push('\n');
         }
         out
+    }
+
+    /// Computes an incremental `A11yTreeDiff` between an optional previous snapshot and `next`, including synthesized live-region announcements.
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<&A11yTree>` - Previous synchronized accessibility snapshot, if any.
+    /// - `&A11yTree` - Latest compiled accessibility snapshot.
+    ///
+    /// # Returns
+    ///
+    /// - `A11yTreeDiff` - Added, updated, removed nodes, focus transition, and live announcements.
+    #[must_use]
+    pub fn diff(prev: Option<&A11yTree>, next: &A11yTree) -> A11yTreeDiff {
+        let mut added: Vec<A11yNode> = Vec::new();
+        let mut updated: Vec<A11yNode> = Vec::new();
+        let mut removed: Vec<NodeId> = Vec::new();
+        let mut live_announcements: Vec<A11yAnnouncement> = Vec::new();
+        let prev_map: HashMap<NodeId, &A11yNode> = match prev {
+            Some(old) => old
+                .get_nodes()
+                .iter()
+                .map(|node: &A11yNode| (node.get_id(), node))
+                .collect(),
+            None => HashMap::new(),
+        };
+        let mut next_ids: HashSet<NodeId> = HashSet::with_capacity(next.get_nodes().len());
+        for node in next.get_nodes().iter() {
+            let id: NodeId = node.get_id();
+            let _: bool = next_ids.insert(id);
+            let live: A11yLiveRegion = node.get_props().get_live_region();
+            match prev_map.get(&id) {
+                None => {
+                    added.push(node.clone());
+                    if live != A11yLiveRegion::Off {
+                        let spoken: &str = Self::spoken_text(node.get_props());
+                        if !spoken.is_empty() {
+                            live_announcements
+                                .push(A11yAnnouncement::new(spoken.to_string(), live));
+                        }
+                    }
+                }
+                Some(old_node) => {
+                    if *old_node != node {
+                        updated.push(node.clone());
+                        if live != A11yLiveRegion::Off {
+                            let old_spoken: &str = Self::spoken_text(old_node.get_props());
+                            let new_spoken: &str = Self::spoken_text(node.get_props());
+                            if !new_spoken.is_empty() && new_spoken != old_spoken {
+                                live_announcements
+                                    .push(A11yAnnouncement::new(new_spoken.to_string(), live));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(old) = prev {
+            for old_node in old.get_nodes().iter() {
+                if !next_ids.contains(&old_node.get_id()) {
+                    removed.push(old_node.get_id());
+                }
+            }
+        }
+        let prev_focus: Option<NodeId> = prev.and_then(A11yTree::focused_node);
+        let next_focus: Option<NodeId> = next.focused_node();
+        let focus_changed: Option<Option<NodeId>> = if prev.is_none() || prev_focus != next_focus {
+            Some(next_focus)
+        } else {
+            None
+        };
+        A11yTreeDiff::new(added, updated, removed, focus_changed, live_announcements)
+    }
+
+    /// Serializes this accessibility tree into a compact deterministic JSON payload for native OS bridges (iOS, Android, HarmonyOS, Linux).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Accessibility tree reference.
+    /// - `PlatformKind` - Platform whose native role identifiers are included.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Deterministic UTF-8 JSON snapshot string.
+    #[must_use]
+    pub fn to_bridge_json(&self, platform: PlatformKind) -> String {
+        let mut out: String =
+            String::with_capacity(self.get_nodes().len().saturating_mul(160) + 64);
+        out.push_str(A11Y_JSON_PREFIX);
+        out.push_str(&self.get_root().get_index().to_string());
+        out.push_str(A11Y_JSON_FOCUSED_PREFIX);
+        match self.focused_node() {
+            Some(fid) => out.push_str(&fid.get_index().to_string()),
+            None => out.push_str(A11Y_JSON_NULL),
+        }
+        out.push_str(A11Y_JSON_NODES_PREFIX);
+        for (idx, node) in self.get_nodes().iter().enumerate() {
+            if idx > 0 {
+                out.push(',');
+            }
+            let props: &A11yProps = node.get_props();
+            let bounds: Rect = node.get_bounds();
+            out.push_str(A11Y_JSON_NODE_ID);
+            out.push_str(&node.get_id().get_index().to_string());
+            out.push_str(A11Y_JSON_ROLE);
+            out.push_str(props.get_role().as_str());
+            out.push_str(A11Y_JSON_NATIVE_ROLE);
+            out.push_str(props.get_role().native_role_name(platform));
+            out.push_str(A11Y_JSON_LABEL);
+            Self::push_json_escaped(&mut out, props.get_label());
+            out.push_str(A11Y_JSON_HINT);
+            Self::push_json_escaped(&mut out, props.get_hint());
+            out.push_str(A11Y_JSON_VALUE);
+            Self::push_json_escaped(&mut out, props.get_value());
+            out.push_str(A11Y_JSON_LIVE);
+            out.push_str(props.get_live_region().as_str());
+            out.push_str(A11Y_JSON_FOCUSED);
+            out.push_str(if node.get_focused() {
+                A11Y_JSON_TRUE
+            } else {
+                A11Y_JSON_FALSE
+            });
+            out.push_str(A11Y_JSON_DISABLED);
+            out.push_str(if props.get_disabled() {
+                A11Y_JSON_TRUE
+            } else {
+                A11Y_JSON_FALSE
+            });
+            out.push_str(A11Y_JSON_MODAL);
+            out.push_str(if props.get_modal() {
+                A11Y_JSON_TRUE
+            } else {
+                A11Y_JSON_FALSE
+            });
+            out.push_str(A11Y_JSON_HEADING);
+            out.push_str(&props.get_heading_level().to_string());
+            out.push_str(A11Y_JSON_CHECKED);
+            Self::push_opt_bool(&mut out, props.checked_state());
+            out.push_str(A11Y_JSON_EXPANDED);
+            Self::push_opt_bool(&mut out, props.expanded_state());
+            out.push_str(A11Y_JSON_SELECTED);
+            Self::push_opt_bool(&mut out, props.selected_state());
+            out.push_str(A11Y_JSON_BOUNDS);
+            out.push_str(&format!(
+                "{:.1},{:.1},{:.1},{:.1}",
+                bounds.get_x(),
+                bounds.get_y(),
+                bounds.get_width(),
+                bounds.get_height()
+            ));
+            out.push_str(A11Y_JSON_CHILDREN);
+            for (c_idx, child_id) in node.get_children().iter().enumerate() {
+                if c_idx > 0 {
+                    out.push(',');
+                }
+                out.push_str(&child_id.get_index().to_string());
+            }
+            out.push_str(A11Y_JSON_SUFFIX);
+        }
+        out.push_str(A11Y_JSON_SUFFIX);
+        out
+    }
+
+    /// Selects the primary spoken string from `props` (`label` if non-empty, otherwise `value`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&A11yProps` - Accessibility properties reference.
+    ///
+    /// # Returns
+    ///
+    /// - `&str` - Non-empty spoken label or value slice.
+    #[must_use]
+    fn spoken_text(props: &A11yProps) -> &str {
+        let lbl: &str = props.get_label().trim();
+        if !lbl.is_empty() {
+            lbl
+        } else {
+            props.get_value().trim()
+        }
+    }
+
+    /// Appends a JSON-escaped representation of `raw` onto `out`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut String` - Destination JSON buffer.
+    /// - `&str` - Raw UTF-8 string slice.
+    fn push_json_escaped(out: &mut String, raw: &str) {
+        for ch in raw.chars() {
+            match ch {
+                '"' => out.push_str("\\\""),
+                '\\' => out.push_str("\\\\"),
+                '\n' => out.push_str("\\n"),
+                '\r' => out.push_str("\\r"),
+                '\t' => out.push_str("\\t"),
+                c if (c as u32) < 0x20 => out.push(' '),
+                c => out.push(c),
+            }
+        }
+    }
+
+    /// Appends a JSON nullable boolean literal onto `out`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut String` - Destination JSON buffer.
+    /// - `Option<bool>` - Optional boolean state.
+    fn push_opt_bool(out: &mut String, val: Option<bool>) {
+        match val {
+            Some(true) => out.push_str(A11Y_JSON_TRUE),
+            Some(false) => out.push_str(A11Y_JSON_FALSE),
+            None => out.push_str(A11Y_JSON_NULL),
+        }
     }
 }

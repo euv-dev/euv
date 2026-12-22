@@ -482,6 +482,10 @@ impl App {
             guest_needs_redraw: false,
             guest_http_handler: None,
             guest_updater_handler: None,
+            last_a11y_tree: None,
+            last_a11y_prefs: A11yPreferences::default(),
+            pre_modal_focus: None,
+            last_active_modal: None,
         })
     }
 
@@ -2733,6 +2737,13 @@ impl App {
                     .get_device_motion()
                     .set_if_changed(*sample);
             }
+            SystemEvent::A11yPreferencesChanged(prefs) => {
+                let clean: A11yPreferences = prefs.sanitized();
+                self.set_last_a11y_prefs(clean);
+            }
+            SystemEvent::A11yActionRequested(target, action) => {
+                let _: bool = self.dispatch_a11y_action(*target, action.clone());
+            }
         }
         let observers: Vec<(NodeId, Rc<dyn Lifecycle>)> = self
             .get_scene()
@@ -3430,6 +3441,390 @@ impl App {
             .with_read(A11yTree::from_scene, A11yTree::default())
     }
 
+    /// Queries the active host accessibility preferences (`reduced_motion`, `high_contrast`, `screen_reader_active`, `font_scale`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - App reference.
+    ///
+    /// # Returns
+    ///
+    /// - `A11yPreferences` - Sanitized accessibility preferences from the active platform backend.
+    #[must_use]
+    pub fn a11y_preferences(&self) -> A11yPreferences {
+        let Self { platform, .. } = self;
+        platform.accessibility_preferences().sanitized()
+    }
+
+    /// Dispatches a semantic `A11yAction` from VoiceOver, TalkBack, UIA, AT-SPI2, Web ARIA, or automated tests onto `target`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable app.
+    /// - `NodeId` - Target scene node identifier.
+    /// - `A11yAction` - Semantic accessibility action to perform.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the target node existed and the action was handled.
+    pub fn dispatch_a11y_action(&mut self, target: NodeId, action: A11yAction) -> bool {
+        let scene: SceneHandle = self.get_scene().clone();
+        match action {
+            A11yAction::Click => {
+                let (handled, cbs): (bool, Vec<(EventHandler, Event)>) = scene.with_write(
+                    |tree: &mut SceneTree| {
+                        let Some(node) = tree.get_node(target) else {
+                            return (false, Vec::new());
+                        };
+                        if node.a11y_props_ref().is_some_and(A11yProps::get_disabled)
+                            || node.a11y_props_ref().is_some_and(A11yProps::get_hidden)
+                        {
+                            return (false, Vec::new());
+                        }
+                        let bounds: Rect = node.get_layout_box().get_bounds();
+                        let center: Point = Point::new(
+                            bounds.get_x() + bounds.get_width() * 0.5,
+                            bounds.get_y() + bounds.get_height() * 0.5,
+                        );
+                        let mut out: Vec<(EventHandler, Event)> = Vec::new();
+                        if let Some(handler) = node
+                            .get_handlers()
+                            .handler_for(&EventKind::Click(Point::default()))
+                        {
+                            out.push((handler, Event::new(target, EventKind::Click(center))));
+                        }
+                        (true, out)
+                    },
+                    (false, Vec::new()),
+                );
+                self.invoke_callbacks(cbs);
+                handled
+            }
+            A11yAction::Focus => {
+                let (handled, cbs): (bool, Vec<(EventHandler, Event)>) = scene.with_write(
+                    |tree: &mut SceneTree| {
+                        let Some(node) = tree.get_node(target) else {
+                            return (false, Vec::new());
+                        };
+                        if node.a11y_props_ref().is_some_and(A11yProps::get_disabled)
+                            || node.a11y_props_ref().is_some_and(A11yProps::get_hidden)
+                        {
+                            return (false, Vec::new());
+                        }
+                        (true, tree.update_focus(Some(target)))
+                    },
+                    (false, Vec::new()),
+                );
+                if handled {
+                    self.sync_ime_focus();
+                    self.invoke_callbacks(cbs);
+                }
+                handled
+            }
+            A11yAction::Blur => {
+                let (handled, cbs): (bool, Vec<(EventHandler, Event)>) = scene.with_write(
+                    |tree: &mut SceneTree| {
+                        if tree.get_focus().focused_node() == Some(target) {
+                            (true, tree.update_focus(None))
+                        } else {
+                            (false, Vec::new())
+                        }
+                    },
+                    (false, Vec::new()),
+                );
+                if handled {
+                    self.sync_ime_focus();
+                    self.invoke_callbacks(cbs);
+                }
+                handled
+            }
+            A11yAction::SetValue(next_text) => {
+                let (handled, cbs): (bool, Vec<(EventHandler, Event)>) = scene.with_write(
+                    |tree: &mut SceneTree| {
+                        let Some(node) = tree.get_node_mut(target) else {
+                            return (false, Vec::new());
+                        };
+                        if node.a11y_props_ref().is_some_and(A11yProps::get_disabled) {
+                            return (false, Vec::new());
+                        }
+                        let mut changed: bool = false;
+                        if let NodeKind::Input(input_st) = node.get_mut_kind() {
+                            if !input_st.get_disabled() {
+                                input_st.set_value(next_text.clone());
+                                changed = true;
+                            }
+                        } else if let Some(props) = node.a11y_props_ref().cloned() {
+                            let mut updated_props: A11yProps = props;
+                            let _: &mut A11yProps = updated_props.set_value(next_text.clone());
+                            let _: &mut SceneNode = node.set_a11y(Some(updated_props));
+                            changed = true;
+                        }
+                        if !changed {
+                            return (false, Vec::new());
+                        }
+                        let mut out: Vec<(EventHandler, Event)> = Vec::new();
+                        if let Some(handler) = node
+                            .get_handlers()
+                            .handler_for(&EventKind::Change(String::new()))
+                        {
+                            out.push((handler, Event::new(target, EventKind::Change(next_text))));
+                        }
+                        let dirty_mask: u16 = DIRTY_LAYOUT | DIRTY_PAINT;
+                        tree.mark_dirty(target, dirty_mask | DIRTY_TEXT);
+                        (true, out)
+                    },
+                    (false, Vec::new()),
+                );
+                self.invoke_callbacks(cbs);
+                handled
+            }
+            A11yAction::Increment | A11yAction::Decrement => {
+                let key_code: KeyCode = if matches!(action, A11yAction::Increment) {
+                    KeyCode::ArrowRight
+                } else {
+                    KeyCode::ArrowLeft
+                };
+                let (handled, cbs): (bool, Vec<(EventHandler, Event)>) = scene.with_write(
+                    |tree: &mut SceneTree| {
+                        let Some(node) = tree.get_node(target) else {
+                            return (false, Vec::new());
+                        };
+                        if node.a11y_props_ref().is_some_and(A11yProps::get_disabled) {
+                            return (false, Vec::new());
+                        }
+                        let mods: Modifiers = Modifiers::default();
+                        let mut out: Vec<(EventHandler, Event)> = Vec::new();
+                        if let Some(handler) = node
+                            .get_handlers()
+                            .handler_for(&EventKind::KeyDown(key_code, mods))
+                        {
+                            out.push((
+                                handler,
+                                Event::new(target, EventKind::KeyDown(key_code, mods)),
+                            ));
+                        }
+                        (true, out)
+                    },
+                    (false, Vec::new()),
+                );
+                self.invoke_callbacks(cbs);
+                handled
+            }
+            A11yAction::ScrollBy(dx, dy) => {
+                let (handled, cbs): (bool, Vec<(EventHandler, Event)>) = scene.with_write(
+                    |tree: &mut SceneTree| {
+                        if tree.get_node(target).is_none() {
+                            return (false, Vec::new());
+                        }
+                        let cur: Point = tree
+                            .get_node(target)
+                            .map(|node: &SceneNode| node.get_layout_box().get_scroll_offset())
+                            .unwrap_or_default();
+                        let next_off: Point =
+                            Point::new((cur.get_x() + dx).max(0.0), (cur.get_y() + dy).max(0.0));
+                        tree.set_scroll_offset(target, next_off);
+                        let mut out: Vec<(EventHandler, Event)> = Vec::new();
+                        if let Some(node) = tree.get_node(target)
+                            && let Some(handler) = node
+                                .get_handlers()
+                                .handler_for(&EventKind::Scroll(Point::default()))
+                        {
+                            out.push((handler, Event::new(target, EventKind::Scroll(next_off))));
+                        }
+                        (true, out)
+                    },
+                    (false, Vec::new()),
+                );
+                self.invoke_callbacks(cbs);
+                handled
+            }
+            A11yAction::Dismiss => {
+                let mods: Modifiers = Modifiers::default();
+                let (handled, cbs): (bool, Vec<(EventHandler, Event)>) = scene.with_write(
+                    |tree: &mut SceneTree| {
+                        let Some(node) = tree.get_node(target) else {
+                            return (false, Vec::new());
+                        };
+                        let mut out: Vec<(EventHandler, Event)> = Vec::new();
+                        if let Some(handler) = node
+                            .get_handlers()
+                            .handler_for(&EventKind::KeyDown(KeyCode::Escape, mods))
+                        {
+                            out.push((
+                                handler,
+                                Event::new(target, EventKind::KeyDown(KeyCode::Escape, mods)),
+                            ));
+                        }
+                        (true, out)
+                    },
+                    (false, Vec::new()),
+                );
+                self.invoke_callbacks(cbs);
+                handled
+            }
+        }
+    }
+
+    /// Synchronizes the current `A11yTree` diff, live-region announcements, and queued `PlatformServiceHub` announcements to the active `PlatformBackend`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable app.
+    ///
+    /// # Returns
+    ///
+    /// - `A11yTreeDiff` - Computed accessibility diff sent to the platform backend.
+    pub fn sync_accessibility_to_platform(&mut self) -> A11yTreeDiff {
+        self.sync_modal_focus_restoration();
+        let next_tree: A11yTree = self.a11y_tree();
+        let diff: A11yTreeDiff = {
+            let Self { last_a11y_tree, .. } = self;
+            A11yTree::diff(last_a11y_tree.as_ref(), &next_tree)
+        };
+        let queued: Vec<A11yAnnouncement> = self.get_mut_services().drain_a11y_announcements();
+        let wid: WindowId = self.get_window_state().get_id();
+        if !diff.is_empty() {
+            let Self { platform, .. } = self;
+            platform.sync_accessibility(wid, &next_tree, &diff);
+            for ann in diff.get_live_announcements().iter() {
+                platform.announce_accessibility(wid, ann);
+            }
+        }
+        if !queued.is_empty() {
+            let Self { platform, .. } = self;
+            for ann in queued.iter() {
+                platform.announce_accessibility(wid, ann);
+            }
+        }
+        let Self { last_a11y_tree, .. } = self;
+        *last_a11y_tree = Some(next_tree);
+        diff
+    }
+
+    /// Polls inbound assistive-technology actions and OS accessibility preference changes from the active `PlatformBackend`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable app.
+    fn poll_accessibility_bridge_inputs(&mut self) {
+        let next_prefs: A11yPreferences = self.a11y_preferences();
+        if next_prefs != self.get_last_a11y_prefs() {
+            self.set_last_a11y_prefs(next_prefs);
+            self.dispatch_window_event(WindowEvent::System(SystemEvent::A11yPreferencesChanged(
+                next_prefs,
+            )));
+        }
+        let actions: Vec<A11yActionRequest> = {
+            let Self { platform, .. } = self;
+            platform.poll_accessibility_actions()
+        };
+        for req in actions.into_iter() {
+            let _: bool = self.dispatch_a11y_action(req.get_target(), req.get_action().clone());
+        }
+    }
+
+    /// Tracks modal dialog lifecycle and restores keyboard focus to the pre-modal trigger when a modal dialog closes.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable app.
+    fn sync_modal_focus_restoration(&mut self) {
+        let scene: SceneHandle = self.get_scene().clone();
+        let (active_modal, cur_focus): (Option<NodeId>, Option<NodeId>) = scene.with_read(
+            |tree: &SceneTree| {
+                (
+                    Self::find_active_modal_root(tree),
+                    tree.get_focus().focused_node(),
+                )
+            },
+            (None, None),
+        );
+        let prev_modal: Option<NodeId> = {
+            let Self {
+                last_active_modal, ..
+            } = self;
+            *last_active_modal
+        };
+        if active_modal.is_some() && prev_modal != active_modal {
+            let Self {
+                pre_modal_focus,
+                last_active_modal,
+                ..
+            } = self;
+            if prev_modal.is_none() {
+                *pre_modal_focus = cur_focus;
+            }
+            *last_active_modal = active_modal;
+        } else if active_modal.is_none() && prev_modal.is_some() {
+            let restore_target: Option<NodeId> = {
+                let Self {
+                    pre_modal_focus,
+                    last_active_modal,
+                    ..
+                } = self;
+                *last_active_modal = None;
+                pre_modal_focus.take()
+            };
+            if let Some(prev_node) = restore_target {
+                let cbs: Vec<(EventHandler, Event)> = scene.with_write(
+                    |tree: &mut SceneTree| {
+                        let valid: bool = tree.get_node(prev_node).is_some_and(|n: &SceneNode| {
+                            n.get_alive()
+                                && n.get_interaction().get_focusable()
+                                && n.layout_ref().get_display() != Display::None
+                                && !n.a11y_props_ref().is_some_and(A11yProps::get_disabled)
+                                && !n.a11y_props_ref().is_some_and(A11yProps::get_hidden)
+                        });
+                        if valid {
+                            tree.update_focus(Some(prev_node))
+                        } else {
+                            Vec::new()
+                        }
+                    },
+                    Vec::new(),
+                );
+                if !cbs.is_empty() {
+                    self.sync_ime_focus();
+                    self.invoke_callbacks(cbs);
+                }
+            }
+        }
+    }
+
+    /// Finds the topmost visible modal dialog root (`A11yProps::modal == true`) in preorder traversal.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Retained scene tree.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<NodeId>` - Topmost visible modal dialog container node, if any.
+    #[must_use]
+    fn find_active_modal_root(tree: &SceneTree) -> Option<NodeId> {
+        let mut stack: Vec<NodeId> = vec![tree.get_root()];
+        let mut topmost: Option<NodeId> = None;
+        while let Some(nid) = stack.pop() {
+            let Some(node) = tree.get_node(nid) else {
+                continue;
+            };
+            if node.layout_ref().get_display() == Display::None
+                || node.style_ref().get_paint().get_opacity() <= 0.0
+                || node.a11y_props_ref().is_some_and(A11yProps::get_hidden)
+            {
+                continue;
+            }
+            if node.a11y_props_ref().is_some_and(A11yProps::get_modal) {
+                topmost = Some(nid);
+            }
+            let children: Vec<NodeId> = tree.children_iter(nid).collect();
+            for child_id in children.into_iter().rev() {
+                stack.push(child_id);
+            }
+        }
+        topmost
+    }
+
     /// Dynamically switches the rendering pipeline mode (`Auto`, `Software`, `Hardware`, `Hybrid`).
     ///
     /// # Arguments
@@ -3747,7 +4142,9 @@ impl App {
                     | SystemEvent::NetworkStatusChanged(_)
                     | SystemEvent::LowPowerModeChanged(_)
                     | SystemEvent::ClipboardChanged
-                    | SystemEvent::MemoryWarning(_) => false,
+                    | SystemEvent::MemoryWarning(_)
+                    | SystemEvent::A11yPreferencesChanged(_) => false,
+                    SystemEvent::A11yActionRequested(..) => true,
                     SystemEvent::SafeAreaChanged(raw_insets) => {
                         let sanitized_insets: SafeAreaInsets =
                             Self::sanitize_safe_area(*raw_insets);
@@ -4390,6 +4787,7 @@ impl App {
         if !self.get_command_queue().is_empty() {
             self.flush_window_commands()?;
         }
+        self.poll_accessibility_bridge_inputs();
         let events: Vec<WindowEvent> = self.poll_or_wait_events(NativeEventWait::Poll);
         let had_input_events: bool = !events.is_empty();
         if had_input_events {
@@ -5667,6 +6065,7 @@ impl App {
         self.set_last_native_text_metrics(use_native_text_metrics);
         self.set_pending_damage(DamageRegion::default());
         self.set_pending_full_redraw_reason(FullRedrawReason::None);
+        let _: A11yTreeDiff = self.sync_accessibility_to_platform();
         let post_rev: u64 = self
             .get_scene()
             .with_read(SceneTree::get_revision, scene_rev);
@@ -10934,12 +11333,21 @@ impl App {
         };
         if node.layout_ref().get_display() == Display::None
             || node.style_ref().get_paint().get_opacity() <= 0.0
+            || node.a11y_props_ref().is_some_and(A11yProps::get_hidden)
         {
             return;
         }
+        let is_disabled: bool = node.a11y_props_ref().is_some_and(A11yProps::get_disabled)
+            || match node.get_kind() {
+                NodeKind::Input(input_st) => input_st.get_disabled(),
+                _ => false,
+            };
         let is_scrim: bool = matches!(node.get_kind(), NodeKind::Portal)
-            || node.layout_ref().get_position() == Position::Fixed;
-        if node.get_interaction().get_focusable() && !is_scrim {
+            || node.layout_ref().get_position() == Position::Fixed
+            || node
+                .a11y_props_ref()
+                .is_some_and(|props: &A11yProps| props.get_role() == A11yRole::Dialog);
+        if node.get_interaction().get_focusable() && !is_scrim && !is_disabled {
             out.push(node_id);
         }
         for child_id in tree.children_iter(node_id) {
@@ -10957,10 +11365,13 @@ impl App {
         self.set_caret_blink_secs(0.0);
         let scene: SceneHandle = self.get_scene().clone();
         if key.get_code() == KeyCode::Tab {
+            self.sync_modal_focus_restoration();
             let focus_callbacks: Vec<(EventHandler, Event)> = scene.with_write(
                 |tree: &mut SceneTree| {
                     let mut focusables: Vec<NodeId> = Vec::new();
-                    Self::collect_focusable_nodes(tree, tree.get_root(), &mut focusables);
+                    let scope_root: NodeId =
+                        Self::find_active_modal_root(tree).unwrap_or_else(|| tree.get_root());
+                    Self::collect_focusable_nodes(tree, scope_root, &mut focusables);
                     if focusables.is_empty() {
                         return Vec::new();
                     }

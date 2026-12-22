@@ -73,12 +73,6 @@ pub(crate) const INPUT_CTX_SHORTCUT_MAC_SELECT_ALL: &str = "⌘A";
 /// Shortcut hint for Select All on non-macOS platforms.
 pub(crate) const INPUT_CTX_SHORTCUT_SELECT_ALL: &str = "Ctrl+A";
 
-/// Accessible label for the password visibility toggle when the field is currently masked.
-pub(crate) const PASSWORD_TOGGLE_A11Y_SHOW: &str = "Show password";
-
-/// Accessible label for the password visibility toggle when plaintext is currently visible.
-pub(crate) const PASSWORD_TOGGLE_A11Y_HIDE: &str = "Hide password";
-
 /// Vector icon canvas size in logical pixels for the password visibility toggle button.
 pub(crate) const PASSWORD_TOGGLE_ICON_PX: f32 = 16.0;
 

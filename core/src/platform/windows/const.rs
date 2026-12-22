@@ -1,3 +1,25 @@
+/// Win32 `SPI_GETSCREENREADER` (`0x0046`) system parameter query constant.
+pub(crate) const WIN32_SPI_GETSCREENREADER: u32 = 0x0046;
+
+/// Win32 `SPI_GETCLIENTAREAANIMATION` (`0x1042`) system parameter query constant.
+pub(crate) const WIN32_SPI_GETCLIENTAREAANIMATION: u32 = 0x1042;
+
+/// Win32 `EVENT_OBJECT_FOCUS` (`0x8005`) accessibility notification event id.
+pub(crate) const WIN32_EVENT_OBJECT_FOCUS: u32 = 0x8005;
+
+/// Win32 `EVENT_OBJECT_LIVEREGIONCHANGED` (`0x8019`) accessibility live-region notification event id.
+pub(crate) const WIN32_EVENT_OBJECT_LIVEREGIONCHANGED: u32 = 0x8019;
+
+/// Win32 `OBJID_CLIENT` (`-4`) object identifier for `NotifyWinEvent`.
+pub(crate) const WIN32_OBJID_CLIENT: i32 = -4;
+
+/// Win32 Registry subkey storing Windows High Contrast mode flags.
+pub(crate) const WIN32_A11Y_HIGH_CONTRAST_SUBKEY: &str =
+    "Control Panel\\Accessibility\\HighContrast";
+
+/// Win32 Registry value storing High Contrast bitmask flags (`bit 0 = HCF_HIGHCONTRASTON`).
+pub(crate) const WIN32_A11Y_HIGH_CONTRAST_FLAGS: &str = "Flags";
+
 /// Win32 window class name registered for euv native windows.
 pub(crate) const WIN32_CLASS_NAME: &str = "EuvNativeWindowClass";
 

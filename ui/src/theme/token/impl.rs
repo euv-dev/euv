@@ -1443,6 +1443,45 @@ impl ThemeTokens {
         set_reduced_motion(enabled)
     }
 
+    /// Returns the global reactive High Contrast signal shared across `euv-ui`.
+    ///
+    /// # Returns
+    ///
+    /// - `Signal<bool>` - Shared reactive High Contrast toggle.
+    #[must_use]
+    pub fn use_high_contrast() -> Signal<bool> {
+        use_high_contrast()
+    }
+
+    /// Returns whether global High Contrast mode is enabled without creating a reactive dependency.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` while High Contrast mode is enabled.
+    #[must_use]
+    pub fn is_high_contrast() -> bool {
+        is_high_contrast()
+    }
+
+    /// Enables or disables global High Contrast mode across `euv-ui`.
+    ///
+    /// # Arguments
+    ///
+    /// - `bool` - `true` to enable High Contrast mode.
+    pub fn set_high_contrast(enabled: bool) {
+        set_high_contrast(enabled)
+    }
+
+    /// Synchronizes global `euv-ui` accessibility signals (`reduced_motion` and `high_contrast`) from host OS `A11yPreferences`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&A11yPreferences` - Active host accessibility preferences snapshot.
+    pub fn apply_a11y_preferences(prefs: &A11yPreferences) {
+        set_reduced_motion(prefs.get_reduced_motion());
+        set_high_contrast(prefs.get_high_contrast());
+    }
+
     /// Resolves a unified motion duration against the global Reduced Motion preference.
     ///
     /// # Arguments

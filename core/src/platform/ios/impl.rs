@@ -892,6 +892,34 @@ impl PlatformBackend for IosPlatform {
         Ok(())
     }
 
+    /// Synchronizes the compiled accessibility tree JSON snapshot to the native UIKit VoiceOver bridge.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable iOS/iPadOS platform.
+    /// - `WindowId` - Target window handle.
+    /// - `&A11yTree` - Latest accessibility snapshot.
+    /// - `&A11yTreeDiff` - Incremental accessibility diff.
+    fn sync_accessibility(&mut self, _id: WindowId, tree: &A11yTree, _diff: &A11yTreeDiff) {
+        let payload: String = tree.to_bridge_json(self.get_resolved_kind());
+        let _: bool = dispatch_native_action(NATIVE_ACTION_A11Y_TREE, "", &payload);
+    }
+
+    /// Dispatches a UIKit VoiceOver accessibility announcement (`UIAccessibilityAnnouncementNotification`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable iOS/iPadOS platform.
+    /// - `WindowId` - Target window handle.
+    /// - `&A11yAnnouncement` - Spoken announcement payload.
+    fn announce_accessibility(&mut self, _id: WindowId, announcement: &A11yAnnouncement) {
+        let _: bool = dispatch_native_action(
+            NATIVE_ACTION_A11Y_ANNOUNCE,
+            announcement.get_politeness().as_str(),
+            announcement.get_message(),
+        );
+    }
+
     /// Queries the live UIKit light/dark interface style.
     ///
     /// # Arguments

@@ -1152,3 +1152,424 @@ fn open_external_url_validates_scheme_and_dispatches_bridge() {
     );
     EXTERNAL_NATIVE_ACTION_BRIDGE.store(null_mut(), Ordering::Release);
 }
+
+#[test]
+fn a11y_roles_props_diff_json_and_desktop_preferences_cover_all_platforms() {
+    let all_roles: [A11yRole; 44] = [
+        A11yRole::Group,
+        A11yRole::Window,
+        A11yRole::Region,
+        A11yRole::Navigation,
+        A11yRole::Heading,
+        A11yRole::Text,
+        A11yRole::Button,
+        A11yRole::TextInput,
+        A11yRole::Checkbox,
+        A11yRole::Switch,
+        A11yRole::Slider,
+        A11yRole::Tab,
+        A11yRole::TabList,
+        A11yRole::TabPanel,
+        A11yRole::List,
+        A11yRole::ListItem,
+        A11yRole::Dialog,
+        A11yRole::Alert,
+        A11yRole::ProgressBar,
+        A11yRole::Image,
+        A11yRole::ScrollView,
+        A11yRole::Link,
+        A11yRole::Menu,
+        A11yRole::MenuItem,
+        A11yRole::Canvas,
+        A11yRole::Radio,
+        A11yRole::RadioGroup,
+        A11yRole::ComboBox,
+        A11yRole::Table,
+        A11yRole::Grid,
+        A11yRole::Row,
+        A11yRole::Cell,
+        A11yRole::Tree,
+        A11yRole::TreeItem,
+        A11yRole::Tooltip,
+        A11yRole::Status,
+        A11yRole::Toolbar,
+        A11yRole::Banner,
+        A11yRole::Main,
+        A11yRole::Complementary,
+        A11yRole::ContentInfo,
+        A11yRole::SpinButton,
+        A11yRole::SearchBox,
+        A11yRole::Separator,
+    ];
+    for role in all_roles.into_iter() {
+        assert!(!role.as_str().is_empty());
+        for target in PlatformKind::all_targets().into_iter() {
+            assert!(!role.native_role_name(target).is_empty());
+        }
+    }
+    assert_eq!(A11yLiveRegion::Off.as_str(), "off");
+    assert_eq!(A11yLiveRegion::Polite.as_str(), "polite");
+    assert_eq!(A11yLiveRegion::Assertive.as_str(), "assertive");
+    let mut props: A11yProps =
+        A11yProps::new(A11yRole::Slider, "Volume \"Main\"\n\\1\t\r".to_string())
+            .with_live_region(A11yLiveRegion::Polite)
+            .with_heading_level(2)
+            .with_hidden(false)
+            .with_disabled(false)
+            .with_checked(Some(true))
+            .with_expanded(Some(false))
+            .with_selected(Some(true))
+            .with_modal(true)
+            .with_busy(true)
+            .with_value_range(0.0, 100.0, 42.0);
+    let ctrl_id: NodeId = NodeId::new(7, 1);
+    let desc_id: NodeId = NodeId::new(8, 1);
+    let _: &mut A11yProps = props
+        .set_pos_in_set(Some(2))
+        .set_set_size(Some(5))
+        .set_controls(Some(ctrl_id))
+        .set_described_by(Some(desc_id));
+    assert_eq!(props.checked_state(), Some(true));
+    assert_eq!(props.expanded_state(), Some(false));
+    assert_eq!(props.selected_state(), Some(true));
+    assert_eq!(props.value_range(), (Some(0.0), Some(100.0), Some(42.0)));
+    assert_eq!(props.set_position(), (Some(2), Some(5)));
+    assert_eq!(props.controls_id(), Some(ctrl_id));
+    assert_eq!(props.described_by_id(), Some(desc_id));
+    assert!(props.get_modal());
+    assert!(props.get_busy());
+
+    let bad_prefs: A11yPreferences = A11yPreferences::new(true, false, true, f32::NAN).sanitized();
+    assert_eq!(bad_prefs.get_font_scale(), 1.0);
+    let hi_prefs: A11yPreferences = A11yPreferences::new(false, true, false, 9.0).sanitized();
+    assert_eq!(hi_prefs.get_font_scale(), 3.0);
+    let env_prefs: A11yPreferences = A11yPreferences::from_desktop_env(
+        Some("true"),
+        None,
+        None,
+        Some("Adwaita-HighContrast"),
+        Some("gail:atk-bridge"),
+        Some("0"),
+    );
+    assert!(env_prefs.get_reduced_motion());
+    assert!(env_prefs.get_high_contrast());
+    assert!(env_prefs.get_screen_reader_active());
+    let suppressed_sr: A11yPreferences = A11yPreferences::from_desktop_env(
+        Some("0"),
+        Some("yes"),
+        None,
+        None,
+        Some("atk-bridge"),
+        Some("1"),
+    );
+    assert!(!suppressed_sr.get_reduced_motion());
+    assert!(suppressed_sr.get_high_contrast());
+    assert!(!suppressed_sr.get_screen_reader_active());
+    let cur_env_prefs: A11yPreferences = A11yPreferences::from_current_desktop_env();
+    assert!(cur_env_prefs.get_font_scale() >= 0.5);
+
+    let n1: NodeId = NodeId::new(1, 0);
+    let n2: NodeId = NodeId::new(2, 0);
+    let t1: A11yTree = A11yTree::new(
+        n1,
+        vec![A11yNode::new(
+            n1,
+            props.clone(),
+            Rect::new(0.0, 0.0, 100.0, 32.0),
+            true,
+            vec![n2],
+        )],
+        Some(n1),
+    );
+    let json_str: String = t1.to_bridge_json(PlatformKind::Web);
+    assert!(json_str.contains("\"role\":\"Slider\""));
+    assert!(json_str.contains("\"live\":\"polite\""));
+    assert!(json_str.contains("\\\"Main\\\""));
+    let d_init: A11yTreeDiff = A11yTree::diff(None, &t1);
+    assert!(!d_init.is_empty());
+    assert_eq!(d_init.get_added().len(), 1);
+    assert_eq!(d_init.get_live_announcements().len(), 1);
+    assert_eq!(d_init.focus_transition(), Some(Some(n1)));
+    let d_same: A11yTreeDiff = A11yTree::diff(Some(&t1), &t1);
+    assert!(d_same.is_empty());
+    let mut props2: A11yProps = props.clone();
+    let _: &mut A11yProps = props2.set_label("Volume Updated".to_string());
+    let t2: A11yTree = A11yTree::new(
+        n1,
+        vec![A11yNode::new(
+            n1,
+            props2,
+            Rect::new(0.0, 0.0, 100.0, 32.0),
+            false,
+            Vec::new(),
+        )],
+        None,
+    );
+    let d_upd: A11yTreeDiff = A11yTree::diff(Some(&t1), &t2);
+    assert_eq!(d_upd.get_updated().len(), 1);
+    assert_eq!(d_upd.get_live_announcements().len(), 1);
+    assert_eq!(d_upd.focus_transition(), Some(None));
+    let t3: A11yTree = A11yTree::new(n1, Vec::new(), None);
+    let d_rem: A11yTreeDiff = A11yTree::diff(Some(&t2), &t3);
+    assert_eq!(d_rem.get_removed(), &vec![n1]);
+}
+
+#[test]
+fn app_a11y_modal_focus_trap_restore_actions_and_headless_bridge_sync() {
+    reset_reactive_runtime();
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(480, 320).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let backend: HeadlessPlatform = HeadlessPlatform::default()
+        .with_a11y_preferences(A11yPreferences::new(true, true, true, 1.25));
+    let mut app: App = App::with_platform(cfg, Box::new(backend)).unwrap();
+    let clicked: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+    let clicked_cb: Rc<Cell<u32>> = Rc::clone(&clicked);
+    let changed_val: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
+    let changed_cb: Rc<RefCell<String>> = Rc::clone(&changed_val);
+    let inc_dec: Rc<Cell<i32>> = Rc::new(Cell::new(0));
+    let inc_dec_cb: Rc<Cell<i32>> = Rc::clone(&inc_dec);
+    let dismissed: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+    let dismissed_cb: Rc<Cell<bool>> = Rc::clone(&dismissed);
+    let scrolled: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+    let scrolled_cb: Rc<Cell<bool>> = Rc::clone(&scrolled);
+    let modal_visible: Signal<bool> = Signal::new(false);
+    let mut btn_a: NodeId = NodeId::default();
+    let mut btn_disabled: NodeId = NodeId::default();
+    let mut input_id: NodeId = NodeId::default();
+    let mut slider_id: NodeId = NodeId::default();
+    let mut scroll_id: NodeId = NodeId::default();
+    let mut modal_root: NodeId = NodeId::default();
+    let mut modal_btn_1: NodeId = NodeId::default();
+    let mut modal_btn_2: NodeId = NodeId::default();
+    let _: NodeId = app.mount(|| {
+        let mut ctx: Context = current_context();
+        let root: NodeId = ctx.view(
+            Style::default()
+                .column()
+                .width(Length::Number(480.0))
+                .height(Length::Number(320.0)),
+        );
+        btn_a = ctx.view(
+            Style::default()
+                .width(Length::Number(100.0))
+                .height(Length::Number(32.0)),
+        );
+        ctx.set_focusable(btn_a, true);
+        ctx.set_a11y(btn_a, A11yProps::new(A11yRole::Button, "Alpha".to_string()));
+        ctx.on_click(btn_a, move |_: &Event| {
+            clicked_cb.set(clicked_cb.get() + 1);
+        });
+        btn_disabled = ctx.view(
+            Style::default()
+                .width(Length::Number(100.0))
+                .height(Length::Number(32.0)),
+        );
+        ctx.set_focusable(btn_disabled, true);
+        ctx.set_a11y(
+            btn_disabled,
+            A11yProps::new(A11yRole::Button, "Disabled".to_string()).with_disabled(true),
+        );
+        input_id = ctx.input(
+            InputNodeState::new(
+                "init".to_string(),
+                "Name".to_string(),
+                4,
+                false,
+                false,
+                false,
+            ),
+            Style::default()
+                .width(Length::Number(140.0))
+                .height(Length::Number(32.0)),
+        );
+        ctx.set_focusable(input_id, true);
+        ctx.on_change(input_id, move |ev: &Event| {
+            if let EventKind::Change(text) = ev.get_kind() {
+                *changed_cb.borrow_mut() = text.clone();
+            }
+        });
+        slider_id = ctx.view(
+            Style::default()
+                .width(Length::Number(100.0))
+                .height(Length::Number(24.0)),
+        );
+        ctx.set_a11y(
+            slider_id,
+            A11yProps::new(A11yRole::Slider, "Level".to_string()),
+        );
+        ctx.on_key(slider_id, move |ev: &Event| {
+            if let EventKind::KeyDown(KeyCode::ArrowRight, _) = ev.get_kind() {
+                inc_dec_cb.set(inc_dec_cb.get() + 1);
+            } else if let EventKind::KeyDown(KeyCode::ArrowLeft, _) = ev.get_kind() {
+                inc_dec_cb.set(inc_dec_cb.get() - 1);
+            }
+        });
+        scroll_id = ctx.scroll_view(
+            Style::default()
+                .width(Length::Number(120.0))
+                .height(Length::Number(60.0)),
+        );
+        ctx.on_scroll(scroll_id, move |_: &Event| {
+            scrolled_cb.set(true);
+        });
+        modal_root = ctx.view(
+            Style::default()
+                .column()
+                .display(Display::None)
+                .width(Length::Number(240.0))
+                .height(Length::Number(120.0)),
+        );
+        ctx.set_a11y(
+            modal_root,
+            A11yProps::new(A11yRole::Dialog, "Confirm Dialog".to_string()).with_modal(true),
+        );
+        ctx.on_key(modal_root, move |ev: &Event| {
+            if let EventKind::KeyDown(KeyCode::Escape, _) = ev.get_kind() {
+                dismissed_cb.set(true);
+            }
+        });
+        modal_btn_1 = ctx.view(
+            Style::default()
+                .width(Length::Number(80.0))
+                .height(Length::Number(28.0)),
+        );
+        ctx.set_focusable(modal_btn_1, true);
+        ctx.set_a11y(
+            modal_btn_1,
+            A11yProps::new(A11yRole::Button, "Modal OK".to_string()),
+        );
+        modal_btn_2 = ctx.view(
+            Style::default()
+                .width(Length::Number(80.0))
+                .height(Length::Number(28.0)),
+        );
+        ctx.set_focusable(modal_btn_2, true);
+        ctx.set_a11y(
+            modal_btn_2,
+            A11yProps::new(A11yRole::Button, "Modal Cancel".to_string()),
+        );
+        ctx.append(modal_root, modal_btn_1);
+        ctx.append(modal_root, modal_btn_2);
+        let h_mod: SceneHandle = ctx.get_scene().clone();
+        let _: Effect = Effect::new(move || {
+            let show: bool = modal_visible.get();
+            h_mod.with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(n) = tree.get_node_mut(modal_root) {
+                        let _: &mut LayoutStyle = n
+                            .get_mut_style()
+                            .get_mut_layout()
+                            .set_display(if show { Display::Flex } else { Display::None });
+                        tree.mark_dirty(modal_root, DIRTY_LAYOUT | DIRTY_PAINT);
+                    }
+                },
+                (),
+            );
+        });
+        ctx.append(root, btn_a);
+        ctx.append(root, btn_disabled);
+        ctx.append(root, input_id);
+        ctx.append(root, slider_id);
+        ctx.append(root, scroll_id);
+        ctx.append(root, modal_root);
+        root
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let prefs: A11yPreferences = app.a11y_preferences();
+    assert!(prefs.get_reduced_motion());
+    assert!(prefs.get_high_contrast());
+    assert!(prefs.get_screen_reader_active());
+    assert_eq!(prefs.get_font_scale(), 1.25);
+
+    let wid: WindowId = app.get_window_state().get_id();
+    let tab_ev: WindowEvent = WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Tab, Modifiers::default(), false),
+    );
+    app.dispatch_window_event(tab_ev.clone());
+    assert_eq!(app.a11y_tree().focused_node(), Some(btn_a));
+    app.dispatch_window_event(tab_ev.clone());
+    assert_eq!(app.a11y_tree().focused_node(), Some(input_id));
+
+    assert!(app.dispatch_a11y_action(btn_a, A11yAction::Focus));
+    assert_eq!(app.a11y_tree().focused_node(), Some(btn_a));
+    let _: bool = modal_visible.set(true);
+    let _: FrameStats = app.step_frame().unwrap();
+    app.dispatch_window_event(tab_ev.clone());
+    assert_eq!(app.a11y_tree().focused_node(), Some(modal_btn_1));
+    app.dispatch_window_event(tab_ev.clone());
+    assert_eq!(app.a11y_tree().focused_node(), Some(modal_btn_2));
+    app.dispatch_window_event(tab_ev);
+    assert_eq!(app.a11y_tree().focused_node(), Some(modal_btn_1));
+    assert!(app.dispatch_a11y_action(modal_root, A11yAction::Dismiss));
+    assert!(dismissed.get());
+    let _: bool = modal_visible.set(false);
+    let _: FrameStats = app.step_frame().unwrap();
+    assert_eq!(app.a11y_tree().focused_node(), Some(btn_a));
+
+    assert!(app.dispatch_a11y_action(btn_a, A11yAction::Click));
+    assert_eq!(clicked.get(), 1);
+    assert!(!app.dispatch_a11y_action(btn_disabled, A11yAction::Click));
+    assert!(app.dispatch_a11y_action(input_id, A11yAction::SetValue("Ada".to_string())));
+    assert_eq!(changed_val.borrow().as_str(), "Ada");
+    assert!(app.dispatch_a11y_action(slider_id, A11yAction::Increment));
+    assert!(app.dispatch_a11y_action(slider_id, A11yAction::Decrement));
+    assert_eq!(inc_dec.get(), 0);
+    assert!(app.dispatch_a11y_action(scroll_id, A11yAction::ScrollBy(0.0, 24.0)));
+    assert!(scrolled.get());
+    assert!(app.dispatch_a11y_action(btn_a, A11yAction::Blur));
+    assert_eq!(app.a11y_tree().focused_node(), None);
+    app.get_mut_services()
+        .announce_a11y("Ready".to_string(), A11yLiveRegion::Assertive);
+    let _: A11yTreeDiff = app.sync_accessibility_to_platform();
+    assert!(app.get_services().get_announcements().is_empty());
+
+    let props_only: NodeId = app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            let tree_root: NodeId = tree.get_root();
+            let id: NodeId = tree.create_node(NodeKind::View, Style::default());
+            tree.append_child(tree_root, id);
+            if let Some(node) = tree.get_node_mut(id) {
+                let _: &mut SceneNode = node.set_a11y(Some(A11yProps::new(
+                    A11yRole::ComboBox,
+                    "Picker".to_string(),
+                )));
+            }
+            id
+        },
+        NodeId::default(),
+    );
+    assert!(app.dispatch_a11y_action(props_only, A11yAction::SetValue("Option B".to_string())));
+    assert!(!app.dispatch_a11y_action(btn_disabled, A11yAction::Focus));
+    assert!(!app.dispatch_a11y_action(btn_disabled, A11yAction::Increment));
+    assert!(!app.dispatch_a11y_action(btn_disabled, A11yAction::SetValue("X".to_string())));
+    assert!(!app.dispatch_a11y_action(NodeId::new(999_999, 0), A11yAction::Click));
+    assert!(!app.dispatch_a11y_action(btn_a, A11yAction::Blur));
+    let _: bool = app.dispatch_a11y_action(btn_a, A11yAction::ScrollBy(0.0, 12.0));
+
+    let sample_tree: A11yTree = app.a11y_tree();
+    let sample_diff: A11yTreeDiff = A11yTree::diff(Some(&A11yTree::default()), &sample_tree);
+    let sample_ann: A11yAnnouncement =
+        A11yAnnouncement::new("Bridge check".to_string(), A11yLiveRegion::Polite);
+    let mut term: TerminalPlatform = TerminalPlatform::default();
+    term.sync_accessibility(wid, &sample_tree, &sample_diff);
+    term.announce_accessibility(wid, &sample_ann);
+    let _: A11yPreferences = term.accessibility_preferences();
+    assert!(term.poll_accessibility_actions().is_empty());
+    let mut harmony: HarmonyPlatform = HarmonyPlatform::default();
+    harmony.sync_accessibility(wid, &sample_tree, &sample_diff);
+    harmony.announce_accessibility(wid, &sample_ann);
+    let _: A11yPreferences = harmony.accessibility_preferences();
+    assert!(harmony.poll_accessibility_actions().is_empty());
+    #[cfg(target_os = "macos")]
+    {
+        let mut mac: MacOsPlatform = MacOsPlatform::default();
+        mac.sync_accessibility(wid, &sample_tree, &sample_diff);
+        mac.announce_accessibility(wid, &sample_ann);
+        let mac_prefs: A11yPreferences = mac.accessibility_preferences();
+        assert!(mac_prefs.get_font_scale() >= 0.5);
+        assert!(mac.poll_accessibility_actions().is_empty());
+    }
+}

@@ -209,6 +209,33 @@ unsafe extern "system" {
     ///
     /// - `isize` - Loaded `HCURSOR` handle or `0`.
     fn LoadCursorW(h_instance: isize, cursor_name: *const u16) -> isize;
+    /// Queries a system-wide Windows accessibility or UI animation parameter.
+    ///
+    /// # Arguments
+    ///
+    /// - `u32` - `SPI_*` action code.
+    /// - `u32` - Parameter argument.
+    /// - `*mut c_void` - Output parameter pointer.
+    /// - `u32` - Update flags (`0` for read-only).
+    ///
+    /// # Returns
+    ///
+    /// - `i32` - Non-zero on success.
+    fn SystemParametersInfoW(
+        ui_action: u32,
+        ui_param: u32,
+        pv_param: *mut c_void,
+        f_win_ini: u32,
+    ) -> i32;
+    /// Signals a Win32 UIA/MSAA accessibility event (`EVENT_OBJECT_FOCUS` or `EVENT_OBJECT_LIVEREGIONCHANGED`).
+    ///
+    /// # Arguments
+    ///
+    /// - `u32` - Accessibility event identifier.
+    /// - `isize` - Target window `HWND`.
+    /// - `i32` - Object identifier (`OBJID_CLIENT`).
+    /// - `i32` - Child element identifier (`0` for self).
+    fn NotifyWinEvent(event: u32, hwnd: isize, id_object: i32, id_child: i32);
     /// Sets the active Win32 cursor shape.
     ///
     /// # Arguments
@@ -6018,4 +6045,92 @@ pub(crate) fn win32_system_theme() -> ThemeMode {
         None
     };
     parse_windows_light_theme_registry(parsed_dword)
+}
+
+/// Queries live Windows accessibility preferences (`SPI_GETCLIENTAREAANIMATION`, `SPI_GETSCREENREADER`, High Contrast registry flag).
+///
+/// # Returns
+///
+/// - `A11yPreferences` - Active Windows accessibility preferences snapshot.
+#[must_use]
+pub(crate) fn win32_query_a11y_preferences() -> A11yPreferences {
+    let mut anim_enabled: i32 = 1;
+    // SAFETY: Stack-allocated `i32` output pointer matches `SPI_GETCLIENTAREAANIMATION` BOOL contract.
+    let anim_ok: i32 = unsafe {
+        SystemParametersInfoW(
+            WIN32_SPI_GETCLIENTAREAANIMATION,
+            0,
+            (&mut anim_enabled as *mut i32).cast::<c_void>(),
+            0,
+        )
+    };
+    let reduced_motion: bool = anim_ok != 0 && anim_enabled == 0;
+    let mut reader_active: i32 = 0;
+    // SAFETY: Stack-allocated `i32` output pointer matches `SPI_GETSCREENREADER` BOOL contract.
+    let reader_ok: i32 = unsafe {
+        SystemParametersInfoW(
+            WIN32_SPI_GETSCREENREADER,
+            0,
+            (&mut reader_active as *mut i32).cast::<c_void>(),
+            0,
+        )
+    };
+    let screen_reader: bool = reader_ok != 0 && reader_active != 0;
+    let subkey_utf16: Vec<u16> = WIN32_A11Y_HIGH_CONTRAST_SUBKEY
+        .encode_utf16()
+        .chain(Some(0))
+        .collect();
+    let value_utf16: Vec<u16> = WIN32_A11Y_HIGH_CONTRAST_FLAGS
+        .encode_utf16()
+        .chain(Some(0))
+        .collect();
+    let mut flags_buf: [u16; 16] = [0u16; 16];
+    let mut byte_len: u32 = (flags_buf.len() * size_of::<u16>()) as u32;
+    // SAFETY: Null-terminated UTF-16 registry names and stack buffer with matching byte length.
+    let status: i32 = unsafe {
+        RegGetValueW(
+            WIN32_THEME_HKEY_CURRENT_USER,
+            subkey_utf16.as_ptr(),
+            value_utf16.as_ptr(),
+            0x0000_0002,
+            null_mut(),
+            flags_buf.as_mut_ptr().cast::<c_void>(),
+            &mut byte_len,
+        )
+    };
+    let high_contrast: bool = if status == 0 && byte_len >= 2 {
+        let len_u16: usize = ((byte_len as usize) / 2)
+            .saturating_sub(1)
+            .min(flags_buf.len());
+        let text: String = String::from_utf16_lossy(&flags_buf[..len_u16]);
+        text.trim()
+            .parse::<u32>()
+            .map(|bits: u32| (bits & 1) != 0)
+            .unwrap_or(false)
+    } else {
+        false
+    };
+    A11yPreferences::new(
+        reduced_motion,
+        high_contrast,
+        screen_reader,
+        A11Y_FONT_SCALE_DEFAULT,
+    )
+    .sanitized()
+}
+
+/// Emits a Win32 UIA/MSAA `NotifyWinEvent` notification for `hwnd`.
+///
+/// # Arguments
+///
+/// - `usize` - Target window `HWND` pointer value.
+/// - `u32` - Win32 `EVENT_OBJECT_*` identifier.
+pub(crate) fn win32_notify_a11y_event(hwnd: usize, event_id: u32) {
+    if hwnd == 0 {
+        return;
+    }
+    // SAFETY: Valid `HWND` and standard `OBJID_CLIENT` notification values for `NotifyWinEvent`.
+    unsafe {
+        NotifyWinEvent(event_id, hwnd as isize, WIN32_OBJID_CLIENT, 0);
+    }
 }

@@ -666,6 +666,8 @@ impl EuvAccordion {
                         style: row_secondary_style
                         role: A11yRole::Button
                         a11y_label: item.get_title().clone()
+                        a11y_expanded: Some(is_open)
+                        focusable: true
                         on_click: on_toggle
                         text {
                             node_ref: title_id

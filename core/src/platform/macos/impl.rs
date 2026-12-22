@@ -1646,6 +1646,47 @@ impl PlatformBackend for MacOsPlatform {
         Ok(())
     }
 
+    /// Synchronizes the compiled accessibility tree JSON snapshot to the native macOS accessibility bridge.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable macOS platform.
+    /// - `WindowId` - Target window handle.
+    /// - `&A11yTree` - Latest accessibility snapshot.
+    /// - `&A11yTreeDiff` - Incremental accessibility diff.
+    fn sync_accessibility(&mut self, _id: WindowId, tree: &A11yTree, _diff: &A11yTreeDiff) {
+        let payload: String = tree.to_bridge_json(PlatformKind::MacOs);
+        let _: bool = dispatch_native_action(NATIVE_ACTION_A11Y_TREE, "", &payload);
+    }
+
+    /// Dispatches a VoiceOver live accessibility announcement on macOS.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable macOS platform.
+    /// - `WindowId` - Target window handle.
+    /// - `&A11yAnnouncement` - Spoken announcement payload.
+    fn announce_accessibility(&mut self, _id: WindowId, announcement: &A11yAnnouncement) {
+        let _: bool = dispatch_native_action(
+            NATIVE_ACTION_A11Y_ANNOUNCE,
+            announcement.get_politeness().as_str(),
+            announcement.get_message(),
+        );
+    }
+
+    /// Queries live macOS accessibility preferences from `NSWorkspace.sharedWorkspace`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Platform reference.
+    ///
+    /// # Returns
+    ///
+    /// - `A11yPreferences` - Active macOS accessibility preferences snapshot.
+    fn accessibility_preferences(&self) -> A11yPreferences {
+        macos_query_a11y_preferences()
+    }
+
     /// Queries macOS dark/light appearance directly from AppKit.
     ///
     /// # Arguments

@@ -463,8 +463,9 @@ impl EuvChatMessage {
         let ctx_copy: Context = ctx.clone();
         let copy_timer_click: Rc<Cell<u64>> = Rc::clone(&copy_timer_slot);
         let on_copy_btn: Option<MarkdownStrCallback> = on_copy.as_ref().map(Rc::clone);
+        let i18n_chat: UiI18nStrings = UiI18nStrings::current();
         let copy_btn: NodeId = mount_chat_action_icon_btn(
-            CHAT_BTN_COPY,
+            i18n_chat.get_copy().as_str(),
             base_tokens,
             move |bounds: Rect, dl: &mut DisplayList, live_tok: ThemeTokens| {
                 let lp: ThemePalette = live_tok.get_palette();
@@ -496,7 +497,7 @@ impl EuvChatMessage {
         let msg_id_regen: String = message_id.clone();
         let on_regen_opt: Option<ChatMessageIdCallback> = on_regenerate.as_ref().map(Rc::clone);
         let regen_btn: NodeId = mount_chat_action_icon_btn(
-            CHAT_BTN_REGENERATE,
+            i18n_chat.get_regenerate().as_str(),
             base_tokens,
             move |bounds: Rect, dl: &mut DisplayList, live_tok: ThemeTokens| {
                 let color: Color = live_tok.get_palette().get_muted_foreground();
@@ -511,7 +512,7 @@ impl EuvChatMessage {
         let msg_id_good: String = message_id.clone();
         let on_fb_good: Option<ChatFeedbackCallback> = on_feedback.as_ref().map(Rc::clone);
         let good_btn: NodeId = mount_chat_action_icon_btn(
-            CHAT_BTN_GOOD,
+            i18n_chat.get_helpful().as_str(),
             base_tokens,
             move |bounds: Rect, dl: &mut DisplayList, live_tok: ThemeTokens| {
                 let lp: ThemePalette = live_tok.get_palette();
@@ -533,7 +534,7 @@ impl EuvChatMessage {
         let msg_id_bad: String = message_id.clone();
         let on_fb_bad: Option<ChatFeedbackCallback> = on_feedback.as_ref().map(Rc::clone);
         let bad_btn: NodeId = mount_chat_action_icon_btn(
-            CHAT_BTN_BAD,
+            i18n_chat.get_unhelpful().as_str(),
             base_tokens,
             move |bounds: Rect, dl: &mut DisplayList, live_tok: ThemeTokens| {
                 let lp: ThemePalette = live_tok.get_palette();
@@ -745,13 +746,14 @@ impl EuvChatMessage {
                 handle_icons.with_write(
                     |tree: &mut SceneTree| {
                         if let Some(node) = tree.get_node_mut(copy_btn) {
-                            let next_a11y: &str = if is_copied {
-                                CHAT_BTN_COPIED
+                            let cur_i18n: UiI18nStrings = UiI18nStrings::current();
+                            let next_a11y: String = if is_copied {
+                                cur_i18n.get_copied().clone()
                             } else {
-                                CHAT_BTN_COPY
+                                cur_i18n.get_copy().clone()
                             };
                             if let Some(a11y) = node.get_mut_a11y() {
-                                let _: &mut A11yProps = a11y.set_label(next_a11y.to_string());
+                                let _: &mut A11yProps = a11y.set_label(next_a11y);
                             }
                         }
                         tree.mark_dirty(copy_btn, DIRTY_PAINT);

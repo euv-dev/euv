@@ -28,8 +28,11 @@ import android.text.TextDirectionHeuristics;
 import android.text.TextPaint;
 import android.util.Log;
 import android.view.Surface;
+import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
+import android.view.accessibility.AccessibilityEvent;
+import android.view.accessibility.AccessibilityManager;
 import android.widget.Toast;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -353,6 +356,35 @@ public final class EuvNativeBridge {
         return false;
     }
 
+    private static volatile String latestA11yTreeJson = "";
+
+    public static String getLatestA11yTreeJson() {
+        return latestA11yTreeJson;
+    }
+
+    public static int queryA11yPreferenceFlags(Activity act) {
+        if (act == null) {
+            return 0;
+        }
+        int flags = 0;
+        try {
+            float animScale = Settings.Global.getFloat(act.getContentResolver(), Settings.Global.ANIMATOR_DURATION_SCALE, 1.0f);
+            if (animScale == 0.0f) {
+                flags |= 1;
+            }
+            int highContrast = Settings.Secure.getInt(act.getContentResolver(), "high_text_contrast_enabled", 0);
+            if (highContrast != 0) {
+                flags |= 2;
+            }
+            AccessibilityManager am = (AccessibilityManager) act.getSystemService(Context.ACCESSIBILITY_SERVICE);
+            if (am != null && am.isTouchExplorationEnabled()) {
+                flags |= 4;
+            }
+        } catch (Throwable ignored) {
+        }
+        return flags;
+    }
+
     public static boolean invokeNativeAction(String kind, String arg1, String arg2) {
         Activity act = currentHostActivity();
         if (act == null || act.isFinishing() || act.isDestroyed()) {
@@ -378,6 +410,25 @@ public final class EuvNativeBridge {
                         ClipboardManager cm = (ClipboardManager) act.getSystemService(Context.CLIPBOARD_SERVICE);
                         if (cm != null) {
                             cm.setPrimaryClip(ClipData.newPlainText("euv", a2));
+                        }
+                        break;
+                    }
+                    case "a11y_announce": {
+                        if (!a2.isEmpty() && act.getWindow() != null) {
+                            View decor = act.getWindow().getDecorView();
+                            if (decor != null) {
+                                decor.announceForAccessibility(a2);
+                            }
+                        }
+                        break;
+                    }
+                    case "a11y_tree": {
+                        latestA11yTreeJson = a2;
+                        if (act.getWindow() != null) {
+                            View decor = act.getWindow().getDecorView();
+                            if (decor != null) {
+                                decor.sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED);
+                            }
                         }
                         break;
                     }

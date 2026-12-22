@@ -6220,3 +6220,18 @@ fn linux_platform_set_ime_sync_context_poll_and_close() {
     linux.apply_command(WindowCommand::Close(pw_x11)).unwrap();
     assert!(linux.get_ime_windows().is_empty());
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_platform_accessibility_sync_announce_and_preferences() {
+    let mut linux: LinuxPlatform = LinuxPlatform::default();
+    let wid: WindowId = WindowId::new(93);
+    let tree: A11yTree = A11yTree::default();
+    let diff: A11yTreeDiff = A11yTreeDiff::default();
+    linux.sync_accessibility(wid, &tree, &diff);
+    let announcement: A11yAnnouncement =
+        A11yAnnouncement::new("Linux Orca ready".to_string(), A11yLiveRegion::Polite);
+    linux.announce_accessibility(wid, &announcement);
+    let prefs: A11yPreferences = linux.accessibility_preferences();
+    assert!(prefs.get_font_scale() >= 1.0);
+}

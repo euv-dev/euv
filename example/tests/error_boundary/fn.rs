@@ -1942,7 +1942,7 @@ fn settle_showcase_e2e_frames(app: &mut App) -> FrameStats {
 
 #[test]
 fn headless_e2e_all_27_showcase_routes_mobile_desktop_light_dark_zero_anomalies() {
-    assert_eq!(SHOWCASE_ROUTES.len(), 27);
+    assert_eq!(SHOWCASE_ROUTES.len(), 28);
     let expected_badge: String = format!("Euv {}", env!("CARGO_PKG_VERSION"));
     let audit_cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default();
     let matrix: [(&str, PlatformKind, u32, u32, SafeAreaInsets, ThemeMode); 4] = [
@@ -3209,6 +3209,86 @@ fn showcase_game2d_and_game3d_canvas_rounded_border_parity_and_hud_containment()
         }
     }
     ThemeTokens::set_reduced_motion(false);
+    ReactiveRuntime::reset();
+    EuvOverlayStack::clear();
+}
+
+#[test]
+fn showcase_a11y_page_exposes_landmarks_modal_trap_live_regions_and_automation_schema() {
+    ReactiveRuntime::reset();
+    EuvOverlayStack::clear();
+    ThemeTokens::set_reduced_motion(true);
+    let (mut app, state): (App, ShowcaseState) =
+        ShowcaseState::create_app_for_platform_with_viewport(
+            PlatformKind::MacOs,
+            RenderMode::Software,
+            1280,
+            840,
+            1.0,
+            SafeAreaInsets::default(),
+        )
+        .unwrap();
+    state.get_router().push(ROUTE_A11Y);
+    let _: FrameStats = settle_showcase_e2e_frames(&mut app);
+    let ai_nodes: Vec<AiA11yNode> = AiSchemaProtocol::accessibility_tree(&app);
+    assert!(
+        ai_nodes
+            .iter()
+            .any(|n: &AiA11yNode| n.get_role() == "Main" && n.get_label() == A11Y_PAGE_TITLE)
+    );
+    assert!(
+        ai_nodes
+            .iter()
+            .any(|n: &AiA11yNode| n.get_role() == "Heading" && n.get_heading_level() == 1)
+    );
+    assert!(
+        ai_nodes
+            .iter()
+            .any(|n: &AiA11yNode| n.get_role() == "Alert" && n.get_live_region() == "polite")
+    );
+    assert!(
+        ai_nodes
+            .iter()
+            .any(|n: &AiA11yNode| n.get_role() == "Tab" && n.selected_state() == Some(true))
+    );
+    assert!(
+        ai_nodes
+            .iter()
+            .any(|n: &AiA11yNode| n.get_role() == "ProgressBar")
+    );
+    for node in ai_nodes.iter() {
+        let _: Option<bool> = node.checked_state();
+        let _: Option<bool> = node.expanded_state();
+        let _: Option<bool> = node.selected_state();
+        let _: (Option<f32>, Option<f32>, Option<f32>) = node.value_range();
+    }
+    let mut auto: UiAutomator<'_> = UiAutomator::new(&mut app);
+    let _: FrameStats = auto
+        .click(&UiSelector::a11y_label(A11Y_BTN_PRIMARY_FOCUS))
+        .unwrap();
+    let _: FrameStats = auto
+        .click(&UiSelector::a11y_label(A11Y_BTN_POLITE))
+        .unwrap();
+    let _: FrameStats = auto
+        .click(&UiSelector::a11y_label(A11Y_BTN_ASSERTIVE))
+        .unwrap();
+    let _: FrameStats = auto
+        .click(&UiSelector::a11y_label(A11Y_BTN_OPEN_MODAL))
+        .unwrap();
+    let _: FrameStats = auto
+        .click(&UiSelector::a11y_label(A11Y_MODAL_CONFIRM))
+        .unwrap();
+    let _: FrameStats = auto
+        .click(&UiSelector::a11y_label(A11Y_BTN_OPEN_MODAL))
+        .unwrap();
+    let _: FrameStats = auto
+        .click(&UiSelector::a11y_label(A11Y_MODAL_CLOSE))
+        .unwrap();
+    let _: FrameStats = auto
+        .click(&UiSelector::a11y_label(A11Y_BTN_REFRESH_INSPECTOR))
+        .unwrap();
+    ThemeTokens::set_reduced_motion(false);
+    ThemeTokens::set_high_contrast(false);
     ReactiveRuntime::reset();
     EuvOverlayStack::clear();
 }

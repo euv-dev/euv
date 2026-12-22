@@ -2751,32 +2751,7 @@ impl AiSchemaProtocol {
     /// - `&'static str` - Canonical role label.
     #[must_use]
     fn a11y_role_label(role: A11yRole) -> &'static str {
-        match role {
-            A11yRole::Group => A11Y_ROLE_GROUP,
-            A11yRole::Window => A11Y_ROLE_WINDOW,
-            A11yRole::Region => A11Y_ROLE_REGION,
-            A11yRole::Navigation => A11Y_ROLE_NAVIGATION,
-            A11yRole::Heading => A11Y_ROLE_HEADING,
-            A11yRole::Text => ROLE_TEXT,
-            A11yRole::Button => ROLE_BUTTON,
-            A11yRole::TextInput => A11Y_ROLE_TEXT_INPUT,
-            A11yRole::Checkbox => A11Y_ROLE_CHECKBOX,
-            A11yRole::Switch => A11Y_ROLE_SWITCH,
-            A11yRole::Slider => A11Y_ROLE_SLIDER,
-            A11yRole::Tab => A11Y_ROLE_TAB,
-            A11yRole::TabList => A11Y_ROLE_TAB_LIST,
-            A11yRole::List => A11Y_ROLE_LIST,
-            A11yRole::ListItem => A11Y_ROLE_LIST_ITEM,
-            A11yRole::Dialog => ROLE_DIALOG,
-            A11yRole::Alert => A11Y_ROLE_ALERT,
-            A11yRole::ProgressBar => A11Y_ROLE_PROGRESS_BAR,
-            A11yRole::Image => ROLE_IMAGE,
-            A11yRole::ScrollView => A11Y_ROLE_SCROLL_VIEW,
-            A11yRole::Link => A11Y_ROLE_LINK,
-            A11yRole::Menu => A11Y_ROLE_MENU,
-            A11yRole::MenuItem => A11Y_ROLE_MENU_ITEM,
-            A11yRole::Canvas => ROLE_CANVAS,
-        }
+        role.as_str()
     }
 
     /// Returns the static canonical label for a `Display` mode.
@@ -3605,6 +3580,8 @@ impl AiSchemaProtocol {
                     .iter()
                     .map(|cid: &NodeId| cid.get_index())
                     .collect();
+                let (value_min, value_max, value_now): (Option<f32>, Option<f32>, Option<f32>) =
+                    props.value_range();
                 AiA11yNode {
                     node_index: node_idx,
                     role: Self::a11y_role_label(props.get_role()).to_string(),
@@ -3615,6 +3592,13 @@ impl AiSchemaProtocol {
                     disabled: props.get_disabled(),
                     focused: item_count.get_focused(),
                     heading_level: props.get_heading_level(),
+                    live_region: props.get_live_region().as_str().to_string(),
+                    expanded: props.expanded_state(),
+                    selected: props.selected_state(),
+                    modal: props.get_modal(),
+                    value_min,
+                    value_max,
+                    value_now,
                     bounds: AiRect::from_rect(item_count.get_bounds()),
                     children: child_indices,
                 }
@@ -7877,5 +7861,73 @@ impl AiSchemaProtocol {
     pub fn snapshot_pretty_json_with_hooks(app: &App, hooks: Option<&AiAppHooks>) -> String {
         let snap: AiRuntimeSnapshot = Self::snapshot_with_hooks(app, true, hooks);
         to_string_pretty(&snap).unwrap_or_default()
+    }
+}
+
+/// Optional accessibility state accessors for `AiA11yNode`.
+impl AiA11yNode {
+    /// Returns the optional checked/toggled state for switches and checkboxes.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Accessibility node reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<bool>` - Checked state if present.
+    #[must_use]
+    pub fn checked_state(&self) -> Option<bool> {
+        let Self { checked, .. } = self;
+        *checked
+    }
+
+    /// Returns the optional expanded/collapsed state for disclosures and accordions.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Accessibility node reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<bool>` - Expanded state if present.
+    #[must_use]
+    pub fn expanded_state(&self) -> Option<bool> {
+        let Self { expanded, .. } = self;
+        *expanded
+    }
+
+    /// Returns the optional selected state for tabs, options, and tree items.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Accessibility node reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<bool>` - Selected state if present.
+    #[must_use]
+    pub fn selected_state(&self) -> Option<bool> {
+        let Self { selected, .. } = self;
+        *selected
+    }
+
+    /// Returns the optional `(min, max, now)` numeric range tuple.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Accessibility node reference.
+    ///
+    /// # Returns
+    ///
+    /// - `(Option<f32>, Option<f32>, Option<f32>)` - Optional numeric range bounds.
+    #[must_use]
+    pub fn value_range(&self) -> (Option<f32>, Option<f32>, Option<f32>) {
+        let Self {
+            value_min,
+            value_max,
+            value_now,
+            ..
+        } = self;
+        (*value_min, *value_max, *value_now)
     }
 }

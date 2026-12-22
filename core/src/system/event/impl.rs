@@ -648,6 +648,12 @@ impl SystemEventNormalizer {
                 self.set_last_device_motion(Some(clean));
                 push_ev(SystemEvent::DeviceMotion(clean));
             }
+            SystemEvent::A11yPreferencesChanged(prefs) => {
+                push_ev(SystemEvent::A11yPreferencesChanged(prefs.sanitized()));
+            }
+            SystemEvent::A11yActionRequested(target, action) => {
+                push_ev(SystemEvent::A11yActionRequested(target, action));
+            }
         }
         (out, count)
     }

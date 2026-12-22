@@ -70,4 +70,14 @@ pub struct HeadlessPlatform {
     pub(crate) active_present_mode: PresentMode,
     /// Isolated in-memory (or explicitly injected) persistent key-value storage handle.
     pub(crate) storage: PlatformStorageHandle,
+    /// Last accessibility tree snapshot synchronized to this headless platform backend.
+    #[get(skip)]
+    pub(crate) last_a11y_tree: Option<A11yTree>,
+    /// Recorded live accessibility announcements emitted during headless testing.
+    pub(crate) a11y_announcements: Vec<A11yAnnouncement>,
+    /// Simulated host OS/browser accessibility preferences.
+    #[get(type(copy))]
+    pub(crate) a11y_preferences: A11yPreferences,
+    /// Queued synthetic assistive-technology actions awaiting `poll_accessibility_actions()`.
+    pub(crate) pending_a11y_actions: Vec<A11yActionRequest>,
 }

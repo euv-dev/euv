@@ -54,20 +54,21 @@ pub(crate) fn render_default_error_boundary_fallback(
         warning_color
     };
     let origin_text: &'static str = fault_origin_label(record.get_origin());
-    let title_text: &'static str = if is_tripped {
-        ERROR_BOUNDARY_TITLE_TRIPPED
+    let i18n_err: UiI18nStrings = UiI18nStrings::current();
+    let title_text: String = if is_tripped {
+        ERROR_BOUNDARY_TITLE_TRIPPED.to_string()
     } else {
-        ERROR_BOUNDARY_TITLE_ISOLATED
+        i18n_err.get_error_title().clone()
     };
     let subtitle_text: &'static str = if is_tripped {
         ERROR_BOUNDARY_SUBTITLE_TRIPPED
     } else {
         ERROR_BOUNDARY_SUBTITLE_ISOLATED
     };
-    let action_label: &'static str = if is_tripped {
-        ERROR_BOUNDARY_ACTION_RESET
+    let action_label: String = if is_tripped {
+        i18n_err.get_error_reset().clone()
     } else {
-        ERROR_BOUNDARY_ACTION_RETRY
+        i18n_err.get_error_retry().clone()
     };
     let a11y_label: String = format!(
         "{ERROR_BOUNDARY_A11Y_PREFIX}{} ({origin_text})",
@@ -236,8 +237,10 @@ pub(crate) fn render_default_error_boundary_fallback(
             style: card_style
             role: A11yRole::Alert
             a11y_label: a11y_label
+            a11y_live_region: A11yLiveRegion::Assertive
             column {
                 style: accent_bar_style
+                a11y_hidden: true
             }
             column {
                 style: body_style

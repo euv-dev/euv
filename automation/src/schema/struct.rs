@@ -629,6 +629,26 @@ pub struct AiA11yNode {
     /// Heading level (`1..=6`) for heading roles, or `0`.
     #[get(type(copy))]
     pub(crate) heading_level: u8,
+    /// ARIA live-region politeness (`"off"`, `"polite"`, or `"assertive"`).
+    pub(crate) live_region: String,
+    /// Optional expanded/collapsed state for disclosures, accordions, and comboboxes.
+    #[get(skip)]
+    pub(crate) expanded: Option<bool>,
+    /// Optional selected state for tabs, options, and tree items.
+    #[get(skip)]
+    pub(crate) selected: Option<bool>,
+    /// Whether this dialog traps keyboard focus as a modal surface.
+    #[get(type(copy))]
+    pub(crate) modal: bool,
+    /// Optional numeric range minimum value.
+    #[get(skip)]
+    pub(crate) value_min: Option<f32>,
+    /// Optional numeric range maximum value.
+    #[get(skip)]
+    pub(crate) value_max: Option<f32>,
+    /// Optional numeric range current value.
+    #[get(skip)]
+    pub(crate) value_now: Option<f32>,
     /// Logical screen-space bounds.
     #[get(type(copy))]
     pub(crate) bounds: AiRect,

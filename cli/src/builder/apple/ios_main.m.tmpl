@@ -153,6 +153,50 @@ int32_t euv_ios_invoke_native_action(const char *kind, const char *arg1, const c
             if (a2.length > 0) {
                 [UIPasteboard generalPasteboard].string = a2;
             }
+        } else if ([k isEqualToString:@"a11y_announce"]) {
+            if (a2.length > 0) {
+                UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, a2);
+            }
+        } else if ([k isEqualToString:@"a11y_tree"]) {
+            EuvCanvasView *v = gEuvActiveCanvasView;
+            if (v && a2.length > 0) {
+                NSData *jsonData = [a2 dataUsingEncoding:NSUTF8StringEncoding];
+                NSDictionary *parsed = jsonData ? [NSJSONSerialization JSONObjectWithData:jsonData options:0 error:nil] : nil;
+                NSArray *rawNodes = [parsed isKindOfClass:[NSDictionary class]] ? parsed[@"nodes"] : nil;
+                if ([rawNodes isKindOfClass:[NSArray class]]) {
+                    NSMutableArray<UIAccessibilityElement *> *elements = [NSMutableArray arrayWithCapacity:rawNodes.count];
+                    for (NSDictionary *item in rawNodes) {
+                        if (![item isKindOfClass:[NSDictionary class]]) continue;
+                        NSString *lbl = [item[@"label"] isKindOfClass:[NSString class]] ? item[@"label"] : @"";
+                        NSString *val = [item[@"value"] isKindOfClass:[NSString class]] ? item[@"value"] : @"";
+                        if (lbl.length == 0 && val.length == 0) continue;
+                        UIAccessibilityElement *el = [[UIAccessibilityElement alloc] initWithAccessibilityContainer:v];
+                        el.accessibilityLabel = lbl.length > 0 ? lbl : val;
+                        if (val.length > 0) el.accessibilityValue = val;
+                        NSString *hint = [item[@"hint"] isKindOfClass:[NSString class]] ? item[@"hint"] : @"";
+                        if (hint.length > 0) el.accessibilityHint = hint;
+                        NSArray *b = [item[@"bounds"] isKindOfClass:[NSArray class]] ? item[@"bounds"] : nil;
+                        if (b.count == 4) {
+                            el.accessibilityFrameInContainerSpace = CGRectMake([b[0] doubleValue], [b[1] doubleValue], [b[2] doubleValue], [b[3] doubleValue]);
+                        }
+                        NSString *nativeRole = [item[@"native_role"] isKindOfClass:[NSString class]] ? item[@"native_role"] : @"";
+                        UIAccessibilityTraits traits = UIAccessibilityTraitNone;
+                        if ([nativeRole isEqualToString:@"UIAccessibilityTraitButton"]) traits |= UIAccessibilityTraitButton;
+                        else if ([nativeRole isEqualToString:@"UIAccessibilityTraitHeader"]) traits |= UIAccessibilityTraitHeader;
+                        else if ([nativeRole isEqualToString:@"UIAccessibilityTraitLink"]) traits |= UIAccessibilityTraitLink;
+                        else if ([nativeRole isEqualToString:@"UIAccessibilityTraitImage"]) traits |= UIAccessibilityTraitImage;
+                        else if ([nativeRole isEqualToString:@"UIAccessibilityTraitAdjustable"]) traits |= UIAccessibilityTraitAdjustable;
+                        else if ([nativeRole isEqualToString:@"UIAccessibilityTraitStaticText"]) traits |= UIAccessibilityTraitStaticText;
+                        if ([item[@"disabled"] boolValue]) traits |= UIAccessibilityTraitNotEnabled;
+                        if ([item[@"selected"] isKindOfClass:[NSNumber class]] && [item[@"selected"] boolValue]) traits |= UIAccessibilityTraitSelected;
+                        el.accessibilityTraits = traits;
+                        [elements addObject:el];
+                    }
+                    v.isAccessibilityElement = NO;
+                    v.accessibilityElements = elements;
+                    UIAccessibilityPostNotification(UIAccessibilityLayoutChangedNotification, nil);
+                }
+            }
         } else if ([k isEqualToString:@"haptic"]) {
             UIImpactFeedbackGenerator *gen = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
             [gen prepare];

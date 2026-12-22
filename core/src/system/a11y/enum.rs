@@ -50,6 +50,46 @@ pub enum A11yRole {
     MenuItem,
     /// Custom graphics or game canvas.
     Canvas,
+    /// Mutually exclusive radio option inside a radio group.
+    Radio,
+    /// Container grouping mutually exclusive radio options.
+    RadioGroup,
+    /// Editable or selectable dropdown combo box control.
+    ComboBox,
+    /// Structured data table landmark.
+    Table,
+    /// Interactive 2D data grid.
+    Grid,
+    /// Single row inside a table, grid, or treegrid.
+    Row,
+    /// Single cell inside a table or grid row.
+    Cell,
+    /// Hierarchical collapsible tree view.
+    Tree,
+    /// Individual node inside a hierarchical tree.
+    TreeItem,
+    /// Contextual popup tooltip description.
+    Tooltip,
+    /// Non-interruptive live status readout.
+    Status,
+    /// Horizontal or vertical cluster of tool buttons.
+    Toolbar,
+    /// Top-level site or application header banner landmark.
+    Banner,
+    /// Primary content landmark of the current view.
+    Main,
+    /// Supporting secondary landmark such as an inspector or sidebar.
+    Complementary,
+    /// Footer content information landmark.
+    ContentInfo,
+    /// Numeric stepper or spin-button input.
+    SpinButton,
+    /// Dedicated search text field.
+    SearchBox,
+    /// Visual or semantic divider separating sections.
+    Separator,
+    /// Content panel associated with an active tab.
+    TabPanel,
 }
 
 /// Screen reader live announcement politeness level.

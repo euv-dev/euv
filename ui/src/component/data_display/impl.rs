@@ -449,6 +449,7 @@ impl EuvSkeleton {
         view! {
             view {
                 style: box_st
+                a11y_hidden: true
             }
         }
     }

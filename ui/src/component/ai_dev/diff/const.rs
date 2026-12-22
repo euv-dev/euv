@@ -2,10 +2,6 @@
 pub(crate) const DIFF_DEFAULT_OLD_TITLE: &str = "Original";
 /// Default title for the right / updated file revision.
 pub(crate) const DIFF_DEFAULT_NEW_TITLE: &str = "Modified";
-/// Label for the Unified diff view mode toggle button.
-pub(crate) const DIFF_BTN_UNIFIED: &str = "Unified";
-/// Label for the Side-by-Side diff view mode toggle button.
-pub(crate) const DIFF_BTN_SIDE_BY_SIDE: &str = "Side-by-Side";
 /// Accessible label for the diff viewer root container.
 pub(crate) const DIFF_A11Y_ROOT: &str = "Code diff viewer";
 /// Label shown when both inputs are identical.

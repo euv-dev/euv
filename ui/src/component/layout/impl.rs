@@ -5071,6 +5071,8 @@ impl EuvDivider {
         view! {
             view {
                 style: view_style
+                role: A11yRole::Separator
+                a11y_hidden: true
             }
         }
     }

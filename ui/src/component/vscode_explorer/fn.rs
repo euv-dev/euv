@@ -1577,6 +1577,7 @@ where
             Text::SelectMode(TextSelectMode::None)
             Text::Color(label_fg)
         };
+        let a11y_item_label: String = display_name.clone();
         let label_node: NodeId = view! {
             text {
                 style: label_style
@@ -1733,12 +1734,20 @@ where
                 }
             },
         };
+        let mut row_a11y: A11yProps =
+            A11yProps::new(A11yRole::TreeItem, a11y_item_label).with_selected(Some(is_selected));
+        if is_dir {
+            row_a11y = row_a11y.with_expanded(Some(is_expanded));
+        }
         let mut hov_paint: PaintStyle = row_style.get_paint();
         let _: &mut PaintStyle = hov_paint.set_background(Some(palette.get_hover_bg()));
         scene_handle.with_write(
             |tree: &mut SceneTree| {
                 if let Some(scene_node) = tree.get_node_mut(row_id) {
                     let _: &mut SceneNode = scene_node.set_hover_style(Some(hov_paint));
+                    let _: &mut SceneNode = scene_node.set_a11y(Some(row_a11y));
+                    let _: &mut InteractionState =
+                        scene_node.get_mut_interaction().set_focusable(true);
                 }
             },
             (),

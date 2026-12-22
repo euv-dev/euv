@@ -83,7 +83,10 @@ pub(crate) const ROUTE_SUMMARY_KIT_GALLERY: &str =
 pub(crate) const ROUTE_TAG_ERROR_BOUNDARY: &str = "EB";
 pub(crate) const ROUTE_SUMMARY_ERROR_BOUNDARY: &str =
     "Zero-cost scene panic boundaries for mount, effect, event & canvas paint";
-pub(crate) const SHOWCASE_ROUTES: [ShowcaseRouteSpec; 27] = [
+pub(crate) const ROUTE_TAG_A11Y: &str = "A11";
+pub(crate) const ROUTE_SUMMARY_A11Y: &str =
+    "Cross-platform A11yTree, modal focus trap, live regions, and screen reader bridges";
+pub(crate) const SHOWCASE_ROUTES: [ShowcaseRouteSpec; 28] = [
     ShowcaseRouteSpec {
         path: ROUTE_OVERVIEW,
         label: NAV_LABEL_OVERVIEW,
@@ -236,6 +239,15 @@ pub(crate) const SHOWCASE_ROUTES: [ShowcaseRouteSpec; 27] = [
         tag: ROUTE_TAG_ERROR_BOUNDARY,
         summary: ROUTE_SUMMARY_ERROR_BOUNDARY,
         mount: mount_error_boundary_page,
+    },
+    ShowcaseRouteSpec {
+        path: ROUTE_A11Y,
+        label: NAV_LABEL_A11Y,
+        title: NAV_TITLE_A11Y,
+        section: NAV_SEC_PLATFORM,
+        tag: ROUTE_TAG_A11Y,
+        summary: ROUTE_SUMMARY_A11Y,
+        mount: mount_a11y_page,
     },
     ShowcaseRouteSpec {
         path: ROUTE_RENDER,

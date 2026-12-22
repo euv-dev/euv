@@ -1405,16 +1405,17 @@ impl EuvDiffViewer {
                     resolve_effective_diff_mode(raw_mode, avail_w)
                 };
                 let tok: ThemeTokens = use_live_tokens(base_tokens);
+                let i18n_diff: UiI18nStrings = UiI18nStrings::use_global().get();
                 let btns: Vec<NodeId> = Context::with(ctx_mode.clone(), || {
                     let unified_btn: NodeId = if cur_mode == DiffViewMode::Unified {
-                        EuvButton::new(DIFF_BTN_UNIFIED.to_string(), tok)
+                        EuvButton::new(i18n_diff.get_diff_unified().clone(), tok)
                             .small()
                             .on_click(move |_: &Event| {
                                 let _: bool = mode_sig.set_if_changed(DiffViewMode::Unified);
                             })
                             .mount()
                     } else {
-                        EuvButton::new(DIFF_BTN_UNIFIED.to_string(), tok)
+                        EuvButton::new(i18n_diff.get_diff_unified().clone(), tok)
                             .outline()
                             .small()
                             .on_click(move |_: &Event| {
@@ -1423,14 +1424,14 @@ impl EuvDiffViewer {
                             .mount()
                     };
                     let sbs_btn: NodeId = if cur_mode == DiffViewMode::SideBySide {
-                        EuvButton::new(DIFF_BTN_SIDE_BY_SIDE.to_string(), tok)
+                        EuvButton::new(i18n_diff.get_diff_side_by_side().clone(), tok)
                             .small()
                             .on_click(move |_: &Event| {
                                 let _: bool = mode_sig.set_if_changed(DiffViewMode::SideBySide);
                             })
                             .mount()
                     } else {
-                        EuvButton::new(DIFF_BTN_SIDE_BY_SIDE.to_string(), tok)
+                        EuvButton::new(i18n_diff.get_diff_side_by_side().clone(), tok)
                             .outline()
                             .small()
                             .on_click(move |_: &Event| {
