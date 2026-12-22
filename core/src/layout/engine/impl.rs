@@ -48,7 +48,11 @@ impl LayoutEngine {
         viewport: Size,
         scale: f32,
     ) -> (LayoutStats, LayoutDamageReport) {
-        let bulk_growth_fast_path: bool = self.should_bypass_damage_for_bulk_growth(tree);
+        let safe_viewport: Size = sanitize_layout_viewport(viewport);
+        let safe_scale: f32 = sanitize_layout_scale(scale);
+        let root_space: AvailableSpace = AvailableSpace::root(safe_viewport);
+        let parallel_bypass_fast_path: bool =
+            self.should_bypass_damage_for_parallel_pass(tree, root_space);
         {
             let Self {
                 track_damage,
@@ -57,19 +61,17 @@ impl LayoutEngine {
                 split_cache,
                 ..
             } = self;
-            *track_damage = !bulk_growth_fast_path;
-            *damage_fallback = if bulk_growth_fast_path {
+            *track_damage = !parallel_bypass_fast_path;
+            *damage_fallback = if parallel_bypass_fast_path {
                 LAYOUT_FALLBACK_OVERFLOW
             } else {
                 LAYOUT_FALLBACK_NONE
             };
             layout_snapshots.clear();
-            if !bulk_growth_fast_path {
+            if !parallel_bypass_fast_path {
                 split_cache.begin_snapshot_pass();
             }
         }
-        let safe_viewport: Size = sanitize_layout_viewport(viewport);
-        let safe_scale: f32 = sanitize_layout_scale(scale);
         let stats: LayoutStats = self.compute_inner(tree, safe_viewport);
         let fallback_after: u8 = {
             let Self {
@@ -386,18 +388,23 @@ impl LayoutEngine {
         stats
     }
 
-    /// Returns `true` when bulk tree growth exceeds the parallel layout threshold so damage snapshotting can be bypassed in favor of multi-threaded parallel layout.
+    /// Returns `true` when bulk tree growth or a full-viewport root resize exceeds the parallel layout threshold so damage snapshotting can be bypassed in favor of multi-threaded parallel layout.
     ///
     /// # Arguments
     ///
     /// - `&Self` - Layout engine reference.
     /// - `&SceneTree` - Retained scene tree about to be laid out.
+    /// - `AvailableSpace` - Root viewport constraint space for this pass.
     ///
     /// # Returns
     ///
-    /// - `bool` - `true` when parallel layout should handle a bulk growth frame directly.
+    /// - `bool` - `true` when parallel layout should handle a bulk growth or root resize frame directly.
     #[must_use]
-    fn should_bypass_damage_for_bulk_growth(&self, tree: &SceneTree) -> bool {
+    fn should_bypass_damage_for_parallel_pass(
+        &self,
+        tree: &SceneTree,
+        space: AvailableSpace,
+    ) -> bool {
         let Self {
             parallel_disabled,
             last_topology_revision,
@@ -415,6 +422,12 @@ impl LayoutEngine {
         let Some(root_node) = tree.get_node(root_id) else {
             return false;
         };
+        let viewport_resized: bool = root_node
+            .cached_constraint()
+            .is_some_and(|prev_space: AvailableSpace| !prev_space.can_reuse(space));
+        if viewport_resized {
+            return true;
+        }
         root_node.get_dirty().intersects(DIRTY_SUBTREE_LAYOUT)
             && tree.get_topology_revision() != *last_topology_revision
             && live_nodes >= last_live_node_count.saturating_add(PARALLEL_LAYOUT_TREE_THRESHOLD)
@@ -2426,10 +2439,11 @@ impl LayoutEngine {
                     rem_overflow = (rem_overflow - absorbed).max(0.0);
                 }
             }
-            if total_grow > 0.0 || any_main_resized {
+            if any_main_resized {
+                let grew_main: bool = total_grow > 0.0 && free_main > 0.0;
                 for item_idx in line_start..line_end {
                     let item: FlexItemRecord = self.get_flex_items_scratch()[item_idx];
-                    let resized_item: bool = item.get_flex_grow() > 0.0
+                    let resized_item: bool = (grew_main && item.get_flex_grow() > 0.0)
                         || (item.get_flags() & FLEX_ITEM_MAIN_SHRUNK) != 0;
                     let auto_cross: bool = resized_item
                         && if is_row {
@@ -2790,6 +2804,7 @@ impl LayoutEngine {
             let mut min_row_h: f32 = f32::INFINITY;
             let pos_y: f32 = origin_y + y_cursor;
             let mut pos_x: f32 = origin_x;
+            let mut any_w_mismatch: bool = false;
             for pos in idx..row_end {
                 let child_id: NodeId = self.get_flow_scratch()[pos];
                 let auto_w: bool = tree
@@ -2803,59 +2818,29 @@ impl LayoutEngine {
                 let (child_size, c_deps, _): (Size, u8, f32) =
                     self.layout_node_mode(tree, child_id, cell_space, mode, stats);
                 grid_deps |= c_deps;
-                if mode == LayoutRunMode::PerformLayout
-                    && (child_size.get_width() - col_w).abs() > 0.001
-                {
-                    self.record_layout_snapshot(tree, child_id);
-                    let adjusted_opt: Option<(Rect, Transform2D, bool)> =
-                        if let Some(node) = tree.get_node_mut(child_id) {
-                            let transform_value: Transform2D =
-                                node.style_ref().paint_ref().get_transform();
-                            let padding_edges: Edges = node.style_ref().layout_ref().get_padding();
-                            let border_width: f32 =
-                                node.style_ref().paint_ref().get_border().get_width();
-                            let clipped: bool = matches!(
-                                node.style_ref().layout_ref().get_overflow(),
-                                Overflow::Hidden | Overflow::Scroll
-                            );
-                            let mut bounds_rect: Rect = node.get_layout_box().get_bounds();
-                            bounds_rect.set_width(col_w);
-                            let mut content_rect: Rect = node.get_layout_box().get_content_bounds();
-                            content_rect.set_width(
-                                (col_w - padding_edges.horizontal() - border_width * 2.0).max(0.0),
-                            );
-                            node.get_mut_layout_box().set_bounds(bounds_rect);
-                            node.get_mut_layout_box().set_content_bounds(content_rect);
-                            Some((bounds_rect, transform_value, clipped))
-                        } else {
-                            None
-                        };
-                    if let Some((blue_val, transform_val, clipped)) = adjusted_opt {
-                        let Self { split_cache, .. } = self;
-                        split_cache.mark_post_stretched(child_id, blue_val, transform_val, clipped);
-                        if let Some(updated_sb) = split_cache.subtree_bounds_for(child_id) {
-                            tree.store_subtree_bounds(
-                                child_id.as_usize(),
-                                child_id.get_generation(),
-                                updated_sb,
-                            );
-                        }
-                    }
+                if (child_size.get_width() - col_w).abs() > 0.001 {
+                    any_w_mismatch = true;
                 }
                 let ch: f32 = child_size.get_height();
                 row_h = row_h.max(ch);
                 min_row_h = min_row_h.min(ch);
                 pos_x += col_step;
             }
-            if mode == LayoutRunMode::PerformLayout && row_end - idx > 1 && min_row_h < row_h {
+            let any_h_mismatch: bool = row_end - idx > 1 && min_row_h < row_h;
+            if mode == LayoutRunMode::PerformLayout && (any_w_mismatch || any_h_mismatch) {
                 for pos in idx..row_end {
                     let child_id: NodeId = self.get_flow_scratch()[pos];
-                    let needs_stretch: bool =
-                        tree.get_node(child_id)
-                            .is_some_and(|target_node: &SceneNode| {
-                                target_node.get_layout_box().get_bounds().get_height() < row_h
-                            });
-                    if needs_stretch {
+                    let (needs_w, needs_h): (bool, bool) = tree.get_node(child_id).map_or(
+                        (false, false),
+                        |target_node: &SceneNode| {
+                            let cur_bounds: Rect = target_node.get_layout_box().get_bounds();
+                            (
+                                (cur_bounds.get_width() - col_w).abs() > 0.001,
+                                any_h_mismatch && cur_bounds.get_height() < row_h,
+                            )
+                        },
+                    );
+                    if needs_w || needs_h {
                         self.record_layout_snapshot(tree, child_id);
                         let adjusted_opt: Option<(Rect, Transform2D, bool)> = if let Some(node) =
                             tree.get_node_mut(child_id)
@@ -2870,22 +2855,32 @@ impl LayoutEngine {
                                 Overflow::Hidden | Overflow::Scroll
                             );
                             let mut bounds_rect: Rect = node.get_layout_box().get_bounds();
-                            bounds_rect.set_height(row_h);
                             let mut content_rect: Rect = node.get_layout_box().get_content_bounds();
-                            content_rect.set_height(
-                                (row_h - padding_edges.vertical() - border_width * 2.0).max(0.0),
-                            );
+                            if needs_w {
+                                bounds_rect.set_width(col_w);
+                                content_rect.set_width(
+                                    (col_w - padding_edges.horizontal() - border_width * 2.0)
+                                        .max(0.0),
+                                );
+                            }
+                            if needs_h {
+                                bounds_rect.set_height(row_h);
+                                content_rect.set_height(
+                                    (row_h - padding_edges.vertical() - border_width * 2.0)
+                                        .max(0.0),
+                                );
+                            }
                             node.get_mut_layout_box().set_bounds(bounds_rect);
                             node.get_mut_layout_box().set_content_bounds(content_rect);
                             Some((bounds_rect, transform_value, clipped))
                         } else {
                             None
                         };
-                        if let Some((byte_val, object_transform, clipped)) = adjusted_opt {
+                        if let Some((stretched_bounds, object_transform, clipped)) = adjusted_opt {
                             let Self { split_cache, .. } = self;
                             split_cache.mark_post_stretched(
                                 child_id,
-                                byte_val,
+                                stretched_bounds,
                                 object_transform,
                                 clipped,
                             );

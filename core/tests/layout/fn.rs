@@ -3560,3 +3560,87 @@ fn non_blur_portal_and_bulk_growth_layout_damage_paths() {
     assert_eq!(bulk_report.fallback_kind, LAYOUT_FALLBACK_OVERFLOW);
     assert!(bulk_report.damage.get_full_damage());
 }
+
+#[test]
+fn layout_round3_flex_zero_free_parallel_resize_and_coalesced_grid_stretch() {
+    let mut tree: SceneTree = SceneTree::default();
+    let root: NodeId = tree.get_root();
+    let mut grid_style: Style = Style::default()
+        .width(Length::Number(300.0))
+        .height(Length::Auto);
+    let _: &mut LayoutStyle = grid_style
+        .get_mut_layout()
+        .set_display(Display::Grid)
+        .set_grid_columns(2);
+    let grid_id: NodeId = tree.create_view(grid_style);
+    let c0_style: Style = Style::default()
+        .width(Length::Number(40.0))
+        .height(Length::Number(30.0));
+    let c1_style: Style = Style::default()
+        .width(Length::Number(40.0))
+        .height(Length::Number(80.0));
+    let c0: NodeId = tree.create_view(c0_style);
+    let c1: NodeId = tree.create_view(c1_style);
+    tree.append_child(grid_id, c0);
+    tree.append_child(grid_id, c1);
+    tree.append_child(root, grid_id);
+    let mut row_style: Style = Style::default()
+        .width(Length::Number(200.0))
+        .height(Length::Auto);
+    let _: &mut LayoutStyle = row_style
+        .get_mut_layout()
+        .set_flex_direction(FlexDirection::Row);
+    let row_exact: NodeId = tree.create_view(row_style);
+    let mut grow_exact_st: Style = Style::default()
+        .width(Length::Number(200.0))
+        .height(Length::Auto);
+    let _: &mut LayoutStyle = grow_exact_st.get_mut_layout().set_flex_grow(1.0);
+    let g_exact: NodeId = tree.create_view(grow_exact_st);
+    tree.append_child(row_exact, g_exact);
+    tree.append_child(root, row_exact);
+    let row_free: NodeId = tree.create_view(row_style);
+    let mut grow_free_st: Style = Style::default()
+        .width(Length::Number(60.0))
+        .height(Length::Auto);
+    let _: &mut LayoutStyle = grow_free_st.get_mut_layout().set_flex_grow(1.0);
+    let g_free: NodeId = tree.create_view(grow_free_st);
+    tree.append_child(row_free, g_free);
+    tree.append_child(root, row_free);
+    let mut engine: LayoutEngine = LayoutEngine::default();
+    let _: LayoutStats = engine.compute(&mut tree, Size::new(600.0, 400.0));
+    let c0_bounds: Rect = tree
+        .get_node(c0)
+        .expect("grid c0")
+        .get_layout_box()
+        .get_bounds();
+    let c1_bounds: Rect = tree
+        .get_node(c1)
+        .expect("grid c1")
+        .get_layout_box()
+        .get_bounds();
+    assert!((c0_bounds.get_width() - 150.0).abs() < 1.0);
+    assert!((c0_bounds.get_height() - 80.0).abs() < 1.0);
+    assert!((c1_bounds.get_width() - 150.0).abs() < 1.0);
+    assert!((c1_bounds.get_height() - 80.0).abs() < 1.0);
+    let g_free_w: f32 = tree
+        .get_node(g_free)
+        .expect("grow free")
+        .get_layout_box()
+        .get_bounds()
+        .get_width();
+    assert!((g_free_w - 200.0).abs() < 1.0);
+    let mut big_nodes: Vec<NodeId> = Vec::with_capacity(PARALLEL_LAYOUT_TREE_THRESHOLD + 8);
+    let leaf_st: Style = Style::default()
+        .width(Length::Number(16.0))
+        .height(Length::Number(16.0));
+    for _ in 0..(PARALLEL_LAYOUT_TREE_THRESHOLD + 8) {
+        big_nodes.push(tree.create_view(leaf_st));
+    }
+    tree.append_children(root, &big_nodes);
+    let _: (LayoutStats, LayoutDamageReport) =
+        engine.compute_with_damage(&mut tree, Size::new(600.0, 400.0), 1.0);
+    let (_, resize_rep): (LayoutStats, LayoutDamageReport) =
+        engine.compute_with_damage(&mut tree, Size::new(920.0, 640.0), 1.0);
+    assert_eq!(resize_rep.fallback_kind, LAYOUT_FALLBACK_OVERFLOW);
+    assert!(resize_rep.damage.get_full_damage());
+}
