@@ -4116,17 +4116,26 @@ impl ShowcaseState {
         async_busy || is_stress_queue_busy(self)
     }
 
-    /// Starts an asynchronous GitHub Releases check for a newer showcase version.
+    /// Starts an asynchronous GitHub Releases check for a newer showcase version (or forwards the command to the host when running inside `guest-wasm`).
     pub fn start_release_update_check(&self) {
-        let next_snap: Option<ReleaseUpdateSnapshot> =
-            self.get_release_updater().try_borrow_mut().ok().map(
-                |mut ctrl: RefMut<'_, ReleaseUpdateController>| {
-                    let _: bool = ctrl.start_check();
-                    ctrl.snapshot()
-                },
-            );
-        if let Some(snap) = next_snap {
-            let _: bool = self.get_release_update_snapshot().set(snap);
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            let _: bool =
+                GuestSdkHost::host_send_updater_command(&GuestUpdaterCommand::CheckRelease);
+            return;
+        }
+        #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+        {
+            let next_snap: Option<ReleaseUpdateSnapshot> =
+                self.get_release_updater().try_borrow_mut().ok().map(
+                    |mut ctrl: RefMut<'_, ReleaseUpdateController>| {
+                        let _: bool = ctrl.start_check();
+                        ctrl.snapshot()
+                    },
+                );
+            if let Some(snap) = next_snap {
+                let _: bool = self.get_release_update_snapshot().set(snap);
+            }
         }
     }
 
@@ -4136,75 +4145,276 @@ impl ShowcaseState {
     ///
     /// - `ReleaseUpdateKind` - Artifact kind to download.
     pub fn start_release_download(&self, kind: ReleaseUpdateKind) {
-        let next_snap: Option<ReleaseUpdateSnapshot> =
-            self.get_release_updater().try_borrow_mut().ok().map(
-                |mut ctrl: RefMut<'_, ReleaseUpdateController>| {
-                    let _: bool = ctrl.start_download(kind);
-                    ctrl.snapshot()
-                },
-            );
-        if let Some(snap) = next_snap {
-            let _: bool = self.get_release_update_snapshot().set(snap);
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            let _: bool =
+                GuestSdkHost::host_send_updater_command(&GuestUpdaterCommand::DownloadRelease {
+                    kind,
+                });
+            return;
+        }
+        #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+        {
+            let next_snap: Option<ReleaseUpdateSnapshot> =
+                self.get_release_updater().try_borrow_mut().ok().map(
+                    |mut ctrl: RefMut<'_, ReleaseUpdateController>| {
+                        let _: bool = ctrl.start_download(kind);
+                        ctrl.snapshot()
+                    },
+                );
+            if let Some(snap) = next_snap {
+                let _: bool = self.get_release_update_snapshot().set(snap);
+            }
         }
     }
 
     /// Cancels any active release check or download and clears its OS notification.
     pub fn cancel_release_download(&self) {
-        let next_snap: Option<ReleaseUpdateSnapshot> =
-            self.get_release_updater().try_borrow_mut().ok().map(
-                |mut ctrl: RefMut<'_, ReleaseUpdateController>| {
-                    let _: bool = ctrl.cancel();
-                    ctrl.snapshot()
-                },
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            let _: bool = GuestSdkHost::host_send_updater_command(
+                &GuestUpdaterCommand::CancelReleaseDownload,
             );
-        if let Some(snap) = next_snap {
-            let _: bool = self.get_release_update_snapshot().set(snap);
+            return;
+        }
+        #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+        {
+            let next_snap: Option<ReleaseUpdateSnapshot> =
+                self.get_release_updater().try_borrow_mut().ok().map(
+                    |mut ctrl: RefMut<'_, ReleaseUpdateController>| {
+                        let _: bool = ctrl.cancel();
+                        ctrl.snapshot()
+                    },
+                );
+            if let Some(snap) = next_snap {
+                let _: bool = self.get_release_update_snapshot().set(snap);
+            }
         }
     }
 
     /// Launches the OS installer for a downloaded `ReadyToInstall` package.
     pub fn install_ready_release(&self) {
-        let next_snap: Option<ReleaseUpdateSnapshot> =
-            self.get_release_updater().try_borrow_mut().ok().map(
-                |mut ctrl: RefMut<'_, ReleaseUpdateController>| {
-                    let _: bool = ctrl.install_ready_package();
-                    ctrl.snapshot()
-                },
-            );
-        if let Some(snap) = next_snap {
-            let _: bool = self.get_release_update_snapshot().set(snap);
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            let _: bool =
+                GuestSdkHost::host_send_updater_command(&GuestUpdaterCommand::InstallReadyRelease);
+            return;
+        }
+        #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+        {
+            let next_snap: Option<ReleaseUpdateSnapshot> =
+                self.get_release_updater().try_borrow_mut().ok().map(
+                    |mut ctrl: RefMut<'_, ReleaseUpdateController>| {
+                        let _: bool = ctrl.install_ready_package();
+                        ctrl.snapshot()
+                    },
+                );
+            if let Some(snap) = next_snap {
+                let _: bool = self.get_release_update_snapshot().set(snap);
+            }
+        }
+    }
+
+    /// Manually switches or rolls back the active Full-App Dynamic WASM runtime to an installed historical version by its lowercase SHA-256 digest.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Lowercase SHA-256 hex digest from `ReleaseUpdateSnapshot::get_version_history`.
+    pub fn switch_release_wasm_version(&self, sha256: &str) {
+        let target_sha: String = sha256.trim().to_string();
+        if target_sha.is_empty() {
+            return;
+        }
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            let _: bool =
+                GuestSdkHost::host_send_updater_command(&GuestUpdaterCommand::SwitchVersion {
+                    sha256: target_sha,
+                });
+            return;
+        }
+        #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+        {
+            let next_snap: Option<ReleaseUpdateSnapshot> =
+                self.get_release_updater().try_borrow_mut().ok().map(
+                    |mut ctrl: RefMut<'_, ReleaseUpdateController>| match ctrl
+                        .switch_to_version(&target_sha)
+                    {
+                        Ok(snap) => snap,
+                        Err(_) => ctrl.snapshot(),
+                    },
+                );
+            if let Some(snap) = next_snap {
+                let _: bool = self.get_release_update_snapshot().set(snap);
+            }
         }
     }
 
     /// Rolls back an active Full-App Dynamic WASM release to the previous warm last-known-good module.
     pub fn rollback_release_app_wasm(&self) {
-        let next_snap: Option<ReleaseUpdateSnapshot> =
-            self.get_release_updater().try_borrow_mut().ok().map(
-                |mut ctrl: RefMut<'_, ReleaseUpdateController>| {
-                    let _: Option<ReleaseUpdateSnapshot> = ctrl.rollback_app_wasm();
-                    ctrl.snapshot()
-                },
-            );
-        if let Some(snap) = next_snap {
-            let _: bool = self.get_release_update_snapshot().set(snap);
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            let _: bool =
+                GuestSdkHost::host_send_updater_command(&GuestUpdaterCommand::RollbackWasm);
+            return;
+        }
+        #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+        {
+            let next_snap: Option<ReleaseUpdateSnapshot> =
+                self.get_release_updater().try_borrow_mut().ok().map(
+                    |mut ctrl: RefMut<'_, ReleaseUpdateController>| {
+                        let _: Option<ReleaseUpdateSnapshot> = ctrl.rollback_app_wasm();
+                        ctrl.snapshot()
+                    },
+                );
+            if let Some(snap) = next_snap {
+                let _: bool = self.get_release_update_snapshot().set(snap);
+            }
         }
     }
 
     /// Unmounts any applied release `.wasm` dynamic patch or full-app guest update and restores built-in content.
     pub fn restore_release_wasm(&self) {
-        self.get_wasm_manager()
-            .unmount_partial(RELEASE_HOT_UPDATE_SLOT);
-        let next_snap: Option<ReleaseUpdateSnapshot> =
-            self.get_release_updater().try_borrow_mut().ok().map(
-                |mut ctrl: RefMut<'_, ReleaseUpdateController>| {
-                    ctrl.clear_app_wasm();
-                    ctrl.clear_wasm_update();
-                    ctrl.snapshot()
-                },
-            );
-        if let Some(snap) = next_snap {
-            let _: bool = self.get_release_update_snapshot().set(snap);
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            let _: bool =
+                GuestSdkHost::host_send_updater_command(&GuestUpdaterCommand::RestoreBuiltin);
+            return;
         }
+        #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+        {
+            self.get_wasm_manager()
+                .unmount_partial(RELEASE_HOT_UPDATE_SLOT);
+            let next_snap: Option<ReleaseUpdateSnapshot> =
+                self.get_release_updater().try_borrow_mut().ok().map(
+                    |mut ctrl: RefMut<'_, ReleaseUpdateController>| {
+                        ctrl.clear_app_wasm();
+                        ctrl.clear_wasm_update();
+                        ctrl.snapshot()
+                    },
+                );
+            if let Some(snap) = next_snap {
+                let _: bool = self.get_release_update_snapshot().set(snap);
+            }
+        }
+    }
+
+    /// Connects the unified update hub to a hot-update server and optional HTTP forward proxy.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Hot-update server base URL.
+    /// - `&str` - Optional HTTP forward proxy URL (empty for direct).
+    /// - `&str` - Target release channel name.
+    pub fn connect_hot_update_proxy(&self, server_url: &str, proxy_url: &str, channel: &str) {
+        let clean_server: String = server_url.trim().to_string();
+        if clean_server.is_empty() {
+            return;
+        }
+        let clean_proxy: String = proxy_url.trim().to_string();
+        let clean_channel: String = if channel.trim().is_empty() {
+            DEFAULT_HOT_UPDATE_CHANNEL.to_string()
+        } else {
+            channel.trim().to_string()
+        };
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            let _: bool =
+                GuestSdkHost::host_send_updater_command(&GuestUpdaterCommand::ConnectProxy {
+                    server_url: clean_server,
+                    proxy_url: clean_proxy,
+                    channel: clean_channel,
+                });
+            return;
+        }
+        #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+        {
+            let env_cfg: HotUpdateProxyConfig = UpdateClientConfig::resolve_proxy_env();
+            let proxy_opt: Option<String> = (!clean_proxy.is_empty()).then_some(clean_proxy);
+            let cfg: HotUpdateProxyConfig = HotUpdateProxyConfig::new(
+                clean_server,
+                proxy_opt,
+                None,
+                clean_channel,
+                true,
+                DEFAULT_POLL_FALLBACK_SECS,
+            )
+            .with_cache_dir(env_cfg.cache_dir_path().map(Path::to_path_buf));
+            let client_cfg: UpdateClientConfig = cfg.to_full_app_client_config(
+                DYNAMIC_PROXY_PROJECT.to_string(),
+                WASM_SHOWCASE_SIGNING_KEY.as_bytes().to_vec(),
+            );
+            let _: Result<(), DynamicReleaseError> =
+                self.get_dynamic_hub().connect_hot_updates(client_cfg);
+        }
+    }
+
+    /// Disconnects the live hot-update server / proxy session.
+    pub fn disconnect_hot_update_proxy(&self) {
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            let _: bool =
+                GuestSdkHost::host_send_updater_command(&GuestUpdaterCommand::DisconnectProxy);
+            return;
+        }
+        #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+        {
+            self.get_dynamic_hub().disconnect_hot_updates();
+        }
+    }
+
+    /// Triggers an immediate manifest reconciliation pull on the connected hot-update server / proxy session.
+    pub fn pull_hot_update_proxy(&self) {
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            let _: bool = GuestSdkHost::host_send_updater_command(&GuestUpdaterCommand::PullProxy);
+            return;
+        }
+        #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+        {
+            let _: bool = self.get_dynamic_hub().request_hot_update_reconcile();
+        }
+    }
+
+    /// Executes a `GuestUpdaterCommand` received from an active Full-App WASM guest on the real host controller and hub.
+    ///
+    /// # Arguments
+    ///
+    /// - `GuestUpdaterCommand` - Command emitted by guest updater UI.
+    pub fn execute_guest_updater_command(&self, cmd: GuestUpdaterCommand) {
+        match cmd {
+            GuestUpdaterCommand::CheckRelease => self.start_release_update_check(),
+            GuestUpdaterCommand::DownloadRelease { kind } => self.start_release_download(kind),
+            GuestUpdaterCommand::CancelReleaseDownload => self.cancel_release_download(),
+            GuestUpdaterCommand::InstallReadyRelease => self.install_ready_release(),
+            GuestUpdaterCommand::SwitchVersion { sha256 } => {
+                self.switch_release_wasm_version(&sha256);
+            }
+            GuestUpdaterCommand::RollbackWasm => self.rollback_release_app_wasm(),
+            GuestUpdaterCommand::RestoreBuiltin => self.restore_release_wasm(),
+            GuestUpdaterCommand::ConnectProxy {
+                server_url,
+                proxy_url,
+                channel,
+            } => self.connect_hot_update_proxy(&server_url, &proxy_url, &channel),
+            GuestUpdaterCommand::DisconnectProxy => self.disconnect_hot_update_proxy(),
+            GuestUpdaterCommand::PullProxy => self.pull_hot_update_proxy(),
+        }
+    }
+
+    /// Builds a synchronized `GuestUpdaterSyncState` snapshot combining host GitHub Releases, version history, and Proxy live status.
+    ///
+    /// # Returns
+    ///
+    /// - `GuestUpdaterSyncState` - Combined updater snapshot ready to push to the active guest.
+    #[must_use]
+    pub fn build_guest_updater_sync_state(&self) -> GuestUpdaterSyncState {
+        GuestUpdaterSyncState::new(
+            self.get_release_update_snapshot().get_untracked(),
+            self.get_dynamic_hub()
+                .hot_update_status_signal()
+                .get_untracked(),
+        )
     }
 
     /// Captures a serializable `ShowcaseHotSwapStateV1` snapshot without forcing unvisited lazy signals to materialize.

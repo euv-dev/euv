@@ -43,6 +43,21 @@ pub const GUEST_LKG_WASM_FILE: &str = "lkg-app.wasm";
 /// Filename of the atomic persistence metadata JSON document.
 pub const GUEST_METADATA_FILE: &str = "active-app.json";
 
+/// Subdirectory under `<root_dir>/hot_app/` storing historical content-addressed `.wasm` versions.
+pub const GUEST_VERSIONS_SUBDIR: &str = "versions";
+
+/// Maximum number of installed guest WASM versions retained in the history list.
+pub const GUEST_VERSION_HISTORY_CAP: usize = 20;
+
+/// Canonical download source tag for GitHub Releases dynamic WASM updates.
+pub const GUEST_SOURCE_GITHUB: &str = "github";
+
+/// Canonical download source tag for proxy / `euv update serve` dynamic WASM updates.
+pub const GUEST_SOURCE_PROXY: &str = "proxy";
+
+/// Canonical download source tag for locally loaded or test dynamic WASM bundles.
+pub const GUEST_SOURCE_LOCAL: &str = "local";
+
 /// Size in bytes of the reusable guest linear-memory out-parameter slot `(ptr: u32, len: u32)`.
 #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 pub(crate) const GUEST_OUT_PARAMS_BYTES: u32 = 8;

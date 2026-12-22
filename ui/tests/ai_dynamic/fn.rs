@@ -210,10 +210,13 @@ fn schema_and_prompt_contract_advertise_all_nodes_and_ops() {
     let op_enum: &Vec<Value> = schema["$defs"]["AiDynamicOp"]["properties"]["op"]["enum"]
         .as_array()
         .expect("op enum array");
-    assert_eq!(node_enum.len(), 34);
-    assert_eq!(op_enum.len(), 16);
+    assert_eq!(node_enum.len(), 45);
+    assert_eq!(op_enum.len(), 26);
     let contract: &str = AiDynamicSpec::prompt_contract();
-    assert!(contract.contains("AiDynamicSpec v1"));
+    assert!(contract.contains("AiDynamicSpec v1/v2"));
+    assert!(contract.contains("canvas2d"));
+    assert!(contract.contains("viewport3d"));
+    assert!(contract.contains("run_script"));
     assert!(contract.contains("conditional"));
     assert!(contract.contains("repeat"));
     assert!(contract.contains("append_item"));
@@ -1050,7 +1053,7 @@ fn ai_dynamic_mounts_every_node_variant_interactive_control_and_theme_switch() {
 fn ai_dynamic_expr_builtins_normalizer_aliases_and_error_paths_coverage() {
     ReactiveRuntime::reset();
     let def_spec: AiDynamicSpec = AiDynamicSpec::default();
-    assert_eq!(def_spec.get_version(), 1);
+    assert_eq!(def_spec.get_version(), AI_DYNAMIC_SCHEMA_VERSION);
     let def_src: AiDynamicSource = AiDynamicSource::default();
     assert!(matches!(def_src, AiDynamicSource::Spec(_)));
     let errs: [AiDynamicParseError; 4] = [
@@ -1116,7 +1119,7 @@ fn ai_dynamic_expr_builtins_normalizer_aliases_and_error_paths_coverage() {
     }"#;
     let alias_spec: AiDynamicSpec =
         parse_ai_dynamic_spec(all_aliases_json).expect("all aliases parse cleanly");
-    assert_eq!(alias_spec.get_version(), 1);
+    assert_eq!(alias_spec.get_version(), AI_DYNAMIC_SCHEMA_VERSION);
     let mut state: AiDynamicStateMap = AiDynamicStateMap::new();
     let _: Option<Value> = state.insert("n".to_string(), Value::from(10.5));
     let _: Option<Value> = state.insert("s".to_string(), Value::String("  AbC  ".to_string()));
@@ -1234,6 +1237,1374 @@ fn ai_dynamic_expr_builtins_normalizer_aliases_and_error_paths_coverage() {
         "/{{host}}\"}}"
     ))
     .expect("template url allowed");
-    assert_eq!(tmpl_url_spec.get_version(), 1);
+    assert_eq!(tmpl_url_spec.get_version(), AI_DYNAMIC_SCHEMA_VERSION);
+    ReactiveRuntime::reset();
+}
+
+#[test]
+fn ai_dynamic_script_vm_supports_user_functions_rich_2d_3d_audio_host_and_fuel_cap() {
+    let script_src: &str = concat!(
+        "fn fib(n) {\n",
+        "  if (n <= 1) { return n; }\n",
+        "  return fib(n - 1) + fib(n - 2);\n",
+        "}\n",
+        "function scale_add(a, b) {\n",
+        "  return (a ?? 0) * 2 + (b ?? 1);\n",
+        "}\n",
+        "let f6 = fib(6);\n",
+        "let sc = scale_add(null, 5);\n",
+        "let bits = ((1 << 4) | 3) & 19;\n",
+        "let arr = [1, 2];\n",
+        "arr.push(3);\n",
+        "let upper_txt = \"  euv  \".trim().upper();\n",
+        "let n2 = noise2d(1.25, 2.75);\n",
+        "state.fib6 = f6;\n",
+        "state.scaled = sc;\n",
+        "state.bits = bits;\n",
+        "state.arr_len = arr.len;\n",
+        "state.upper_txt = upper_txt;\n",
+        "state.noise_ok = n2 >= -2.0 && n2 <= 2.0;\n",
+        "clear(\"#0f172a\");\n",
+        "gradient_rect(0, 0, 320, 200, \"#0f172a\", \"#1e1b4b\", 6, 45);\n",
+        "shadow(10, 10, 60, 30, 4, 8, \"#00000088\");\n",
+        "rect(10, 10, 60, 30, \"#22c55e\", 4);\n",
+        "rect_stroke(8, 8, 64, 34, \"#38bdf8\", 2, 4);\n",
+        "circle(100, 50, 12, \"#f59e0b\");\n",
+        "circle_stroke(100, 50, 15, \"#ffffff\", 1.5);\n",
+        "ellipse(140, 50, 18, 10, \"#ec4899\");\n",
+        "triangle(180, 40, 200, 70, 160, 70, \"#a855f7\");\n",
+        "polygon([[210, 40], [240, 40], [250, 65], [200, 65]], \"#14b8a6\");\n",
+        "polyline([[10, 100], [50, 120], [90, 100]], \"#f43f5e\", 2, false);\n",
+        "line(10, 140, 200, 140, \"#e2e8f0\", 1.5);\n",
+        "arc(260, 100, 18, 0, 3.14, \"#fbbf24\", 2);\n",
+        "grid(0, 0, 320, 200, 32, \"#33415544\", 1);\n",
+        "sprite_grid(20, 150, 3, [\".1.\", \"111\", \".1.\"], { \"1\": \"#fde047\" });\n",
+        "clip_rect(0, 0, 320, 200);\n",
+        "text(160, 16, upper_txt, 14, \"#ffffff\", \"center\", true, true);\n",
+        "pop_clip();\n",
+        "clip_rounded(4, 4, 312, 192, 8);\n",
+        "pop_clip();\n",
+        "scene3d_sky(\"#020617\", \"#1e1b4b\");\n",
+        "scene3d_camera([0, 3, 7], [0, 0, 0], 50);\n",
+        "scene3d_light(0.5, 0.9, 0.6, 0.3);\n",
+        "scene3d_grid(8, 1.0, \"#334155\");\n",
+        "scene3d_mesh(\"Hero\", \"sphere\", [0, 0, 0], [0, 0.5, 0], [1, 1, 1], \"#38bdf8\");\n",
+        "scene3d_line([0, 0, 0], [2, 1, 0], \"#f59e0b\", 1.5);\n",
+        "scene3d_text(\"HERO\", [0, 1.4, 0], \"#ffffff\");\n",
+        "play_sound(\"success\", 0.6, 0.0, 1.0);\n",
+        "play_tone(520, 45, 0.25, \"sine\");\n",
+        "toast(\"vm-complete\");\n",
+        "copy_text(\"copied-v2\");\n",
+        "emit_action(\"score_up\", { points: f6 });\n",
+        "open_webview(\"https://euv-dev.github.io/euv/\", \"Docs\");\n",
+        "close_webview();\n",
+        "send_prompt(\"/status\");\n",
+        "return f6 + sc;\n",
+    );
+    let compiled: CompiledDynamicScript =
+        AiDynamicScriptVm::compile(script_src).expect("compile v2 script");
+    let state: AiDynamicStateMap = AiDynamicStateMap::new();
+    let event: AiDynamicStateMap = AiDynamicStateMap::new();
+    let res: AiScriptExecResult =
+        AiDynamicScriptVm::execute_compiled(&compiled, &state, &event, (320.0, 200.0))
+            .expect("execute compiled v2 script");
+    assert_eq!(res.get_next_state().get("fib6"), Some(&Value::from(8)));
+    assert_eq!(res.get_next_state().get("scaled"), Some(&Value::from(5)));
+    assert_eq!(res.get_next_state().get("bits"), Some(&Value::from(19)));
+    assert_eq!(res.get_next_state().get("arr_len"), Some(&Value::from(3)));
+    assert_eq!(
+        res.get_next_state().get("upper_txt"),
+        Some(&Value::String("EUV".to_string()))
+    );
+    assert_eq!(
+        res.get_next_state().get("noise_ok"),
+        Some(&Value::Bool(true))
+    );
+    assert_eq!(res.return_value, Some(Value::from(13)));
+    assert_eq!(res.get_draw_commands().len(), 20);
+    assert_eq!(res.get_scene3d_commands().len(), 7);
+    assert_eq!(res.get_audio_commands().len(), 2);
+    assert_eq!(res.get_host_commands().len(), 6);
+    assert!(
+        AiDynamicScriptVm::execute(
+            "while (true) { let a = 1; }",
+            &state,
+            &event,
+            (100.0, 100.0)
+        )
+        .is_err()
+    );
+    assert!(
+        AiDynamicScriptVm::execute(
+            "fn loop_rec(n) { return loop_rec(n + 1); } return loop_rec(0);",
+            &state,
+            &event,
+            (100.0, 100.0)
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn openui_lang_and_stream_compiler_preserve_live_state_across_progressive_chunks() {
+    ReactiveRuntime::reset();
+    clear_provided_theme();
+    let full_openui: &str = r##"
+title = "Live Stream Arcade"
+state = { score: 10, hp: 3 }
+root = Column([hdr, badge_a, badge_b], 8)
+hdr = Heading("Score: {{state.score}}", 2)
+badge_a = Badge("HP: {{state.hp}}", "success")
+badge_b = Badge("Ready", "primary")
+"##;
+    let mut compiler: AiDynamicStreamCompiler = AiDynamicStreamCompiler::default();
+    let cut: usize = full_openui.find("badge_b").expect("cut marker");
+    let changed_partial: bool = compiler.push_chunk(&full_openui[..cut]);
+    assert!(changed_partial);
+    assert!(compiler.latest_spec.is_some());
+    let changed_full: bool = compiler.push_chunk(&full_openui[cut..]);
+    assert!(changed_full);
+    assert_eq!(compiler.get_phase(), AiDynamicStreamPhase::Complete);
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::default(), ThemeMode::Light);
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(800, 600).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).expect("create headless app");
+    let stream_sig: Signal<String> = Signal::new(full_openui[..cut].to_string());
+    let state_sig: Signal<AiDynamicStateMap> = Signal::new(AiDynamicStateMap::new());
+    let root_id: NodeId = app.mount(move || {
+        EuvAiDynamicUi::from_stream_signal(stream_sig, tokens)
+            .state(state_sig)
+            .mount()
+    });
+    let _: FrameStats = app.step_frame().expect("partial openui frame");
+    assert_eq!(
+        state_sig.get_untracked().get("score"),
+        Some(&Value::from(10))
+    );
+    let mut mutated: AiDynamicStateMap = state_sig.get_untracked();
+    let _: Option<Value> = mutated.insert("score".to_string(), Value::from(999));
+    let _: bool = state_sig.set(mutated);
+    let _: bool = stream_sig.set(full_openui.to_string());
+    let _: FrameStats = app.step_frame().expect("complete openui frame");
+    assert_eq!(
+        state_sig.get_untracked().get("score"),
+        Some(&Value::from(999))
+    );
+    let texts: Vec<String> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut buf: Vec<String> = Vec::new();
+            collect_all_texts(tree, root_id, &mut buf);
+            buf
+        },
+        Vec::new(),
+    );
+    assert!(texts.iter().any(|t: &String| t == "Score: 999"));
+    assert!(texts.iter().any(|t: &String| t == "Ready"));
+    ReactiveRuntime::reset();
+}
+
+#[test]
+fn headless_playable_2d_game_and_scriptable_3d_scene_mount_render_and_pick() {
+    ReactiveRuntime::reset();
+    clear_provided_theme();
+    let openui_game_and_3d: &str = r##"
+title = "Unified 2D + 3D + V2 Widgets"
+state = { score: 0, picked: "None", bio: "hello", choice: "Alpha", modal_open: false }
+on_mount = @Run("boot_game")
+boot_game = Script("""
+state.score = 42;
+play_sound("click", 0.5);
+""")
+draw_2d = Script("""
+gradient_rect(0, 0, 240, 140, "#0f172a", "#1e293b", 0, 0);
+sprite_grid(12, 12, 3, [".1.", "111", ".1."], { "1": "#fde047" });
+circle(120, 70, 14, "#38bdf8");
+text(120, 118, "SCORE " + str(state.score), 12, "#ffffff", "center", true, true);
+""")
+draw_3d = Script("""
+scene3d_sky("#020617", "#1e1b4b");
+scene3d_light(0.5, 0.8, 0.6, 0.35);
+scene3d_grid(6, 1.0, "#334155");
+scene3d_mesh("Core", "sphere", [0, 0, 0], [0, 0.5, 0], [1.0, 1.0, 1.0], "#38bdf8");
+scene3d_mesh("Ring", "torus", [0, 0, 0], [1.2, 0.3, 0], [1.4, 1.4, 0.3], "#f59e0b");
+scene3d_line([0, 0, 0], [2, 1, 0], "#22c55e", 1.5);
+scene3d_text("CORE", [0, 1.4, 0], "#ffffff");
+""")
+root = Column([card_box, game_2d, scene_3d, extras], 8)
+card_box = Box([Stack([Avatar("EV", "primary"), Spinner("Running")])])
+game_2d = GameCanvas("Mini Arcade", 240, 140, draw_2d, { fps: 60, controls: true, fullscreen: true })
+scene_3d = Scene3d("Mini 3D", 260, 160, draw_3d, { fps: 60, fullscreen: true })
+extras = Column([Textarea("bio", "Notes"), RadioGroup("choice", ["Alpha", "Beta"]), DiffViewer("a\nb", "a\nc"), JsonTree("{\"ok\":true}"), Modal("Info", "modal_open", [Text("Inside Modal")])], 6)
+"##;
+    let spec: AiDynamicSpec = parse_ai_dynamic_spec(openui_game_and_3d).expect("parse v2 showcase");
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::default(), ThemeMode::Dark);
+    let events_seen: Rc<RefCell<Vec<AiDynamicHostEvent>>> = Rc::new(RefCell::new(Vec::new()));
+    let events_sink: Rc<RefCell<Vec<AiDynamicHostEvent>>> = Rc::clone(&events_seen);
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(800, 600).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).expect("create headless app");
+    let state_sig: Signal<AiDynamicStateMap> = Signal::new(spec.get_initial_state().clone());
+    let _: NodeId = app.mount(move || {
+        EuvAiDynamicUi::from_spec(spec, tokens)
+            .state(state_sig)
+            .on_host_event(move |ev: AiDynamicHostEvent| {
+                events_sink.borrow_mut().push(ev);
+            })
+            .mount()
+    });
+    let _: FrameStats = app.step_frame().expect("render v2 2d+3d frame");
+    assert_eq!(
+        state_sig.get_untracked().get("score"),
+        Some(&Value::from(42))
+    );
+    assert!(events_seen
+        .borrow()
+        .iter()
+        .any(|ev: &AiDynamicHostEvent| matches!(ev, AiDynamicHostEvent::PlaySound { cue, .. } if cue == "click")));
+    let all_shapes: [AiScene3dShape; 8] = [
+        AiScene3dShape::Cube,
+        AiScene3dShape::Sphere,
+        AiScene3dShape::Cylinder,
+        AiScene3dShape::Cone,
+        AiScene3dShape::Pyramid,
+        AiScene3dShape::Torus,
+        AiScene3dShape::Octahedron,
+        AiScene3dShape::Plane,
+    ];
+    for shape in all_shapes {
+        let (verts, tris): (Vec<[f32; 3]>, Vec<[usize; 3]>) = build_ai_scene3d_mesh(shape);
+        assert!(!verts.is_empty());
+        assert!(!tris.is_empty());
+        assert!(
+            verts
+                .iter()
+                .all(|v: &[f32; 3]| v[0].is_finite() && v[1].is_finite() && v[2].is_finite())
+        );
+    }
+    let scene_cmds: Vec<AiScene3dCmd> = vec![
+        AiScene3dCmd::Sky {
+            top_color: "#020617".to_string(),
+            bottom_color: "#1e1b4b".to_string(),
+        },
+        AiScene3dCmd::Camera {
+            eye: [0.0, 2.0, 5.0],
+            target: [0.0, 0.0, 0.0],
+            fov_deg: 50.0,
+        },
+        AiScene3dCmd::Light {
+            dir: [0.5, 0.9, 0.7],
+            color: "#ffffff".to_string(),
+            intensity: 1.0,
+        },
+        AiScene3dCmd::Grid {
+            size: 6.0,
+            step: 1.0,
+            y: 0.0,
+            color: "#334155".to_string(),
+        },
+        AiScene3dCmd::Mesh {
+            id: "Planet".to_string(),
+            shape: AiScene3dShape::Sphere,
+            pos: [0.0, 0.0, 0.0],
+            rot: [0.0, 0.4, 0.0],
+            scale: [1.2, 1.2, 1.2],
+            color: "#38bdf8".to_string(),
+            wireframe: false,
+        },
+        AiScene3dCmd::Line3d {
+            from: [0.0, 0.0, 0.0],
+            to: [1.5, 1.0, 0.0],
+            color: "#f59e0b".to_string(),
+            width: 1.5,
+        },
+        AiScene3dCmd::BillboardText {
+            pos: [0.0, 1.5, 0.0],
+            text: "PLANET".to_string(),
+            size: 12.0,
+            color: "#ffffff".to_string(),
+        },
+    ];
+    let mut dl: DisplayList = DisplayList::default();
+    let mut hits: Vec<AiScene3dHitBox> = Vec::new();
+    paint_ai_scene3d_commands(
+        &mut dl,
+        Rect::new(0.0, 0.0, 320.0, 240.0),
+        &scene_cmds,
+        (0.0, 0.0, 1.0),
+        tokens.get_palette(),
+        &mut hits,
+    );
+    assert!(!dl.is_empty());
+    assert!(
+        hits.iter()
+            .any(|hb: &AiScene3dHitBox| hb.object_id == "Planet")
+    );
+    ReactiveRuntime::reset();
+}
+
+#[test]
+fn ai_dynamic_scene_color_cue_key_canvas_paint_and_style_full_coverage() {
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::default(), ThemeMode::Dark);
+    let pal: ThemePalette = tokens.get_palette();
+    assert!(parse_ai_dynamic_color("", pal).is_none());
+    assert!(parse_ai_dynamic_color("#f0a", pal).is_some());
+    assert!(parse_ai_dynamic_color("#112233", pal).is_some());
+    assert!(parse_ai_dynamic_color("#11223380", pal).is_some());
+    assert!(parse_ai_dynamic_color("#12", pal).is_none());
+    assert!(parse_ai_dynamic_color("#zzz", pal).is_none());
+    for tok in [
+        "primary",
+        "secondary",
+        "muted",
+        "muted_foreground",
+        "card",
+        "background",
+        "foreground",
+        "border",
+        "success",
+        "warning",
+        "destructive",
+        "transparent",
+    ] {
+        assert!(parse_ai_dynamic_color(tok, pal).is_some(), "{tok}");
+    }
+    assert!(parse_ai_dynamic_color("nonexistent_token", pal).is_none());
+    for cue in [
+        "laser",
+        "shoot",
+        "explosion",
+        "hit",
+        "pickup",
+        "coin",
+        "bounce",
+        "dash",
+        "jump",
+        "gameover",
+        "victory",
+        "win",
+        "combo",
+        "checkpoint",
+        "wave_clear",
+        "splash",
+        "click",
+        "other",
+    ] {
+        let _: SoundCue = resolve_ai_sound_cue(cue);
+    }
+    for kc in [
+        KeyCode::ArrowUp,
+        KeyCode::ArrowDown,
+        KeyCode::ArrowLeft,
+        KeyCode::ArrowRight,
+        KeyCode::Space,
+        KeyCode::Enter,
+        KeyCode::Escape,
+        KeyCode::Backspace,
+        KeyCode::Tab,
+        KeyCode::Character('a'),
+        KeyCode::Character('0'),
+        KeyCode::Delete,
+    ] {
+        let _: Option<String> = key_code_to_ai_key_name(kc);
+    }
+    let script_all_2d: &str = r##"
+clear("#0f172a");
+gradient_rect(0, 0, 320, 200, "#0f172a", "#1e1b4b", 8, 90);
+shadow(10, 10, 60, 30, 4, 8, "#00000088");
+rect(10, 10, 60, 30, "#22c55e", 4);
+rect_stroke(8, 8, 64, 34, "#38bdf8", 2, 4);
+circle(100, 50, 12, "#f59e0b");
+circle_stroke(100, 50, 15, "#ffffff", 1.5);
+ellipse(140, 50, 18, 10, "#ec4899");
+triangle(180, 40, 200, 70, 160, 70, "#a855f7");
+polygon([[210, 40], [240, 40], [250, 65], [200, 65]], "#14b8a6");
+polyline([[10, 100], [50, 120], [90, 100]], "#f43f5e", 2, true);
+polyline([[10, 110], [50, 130], [90, 110]], "#f43f5e", 2, false);
+line(10, 140, 200, 140, "#e2e8f0", 1.5);
+arc(260, 100, 18, 0, 180, "#fbbf24", 2, false);
+arc(260, 130, 14, 0, 120, "#38bdf8", 2, true);
+grid(0, 0, 320, 200, 32, "#33415544", 1);
+sprite_grid(20, 150, 3, [".1.", "111", ".1."], { "1": "#fde047" });
+clip_rect(0, 0, 320, 200);
+text(160, 16, "CENTER", 14, "#ffffff", "center", true, true);
+text(300, 34, "RIGHT", 12, "#ffffff", "right", false, false);
+text(12, 34, "LEFT", 12, "#ffffff", "left", false, true);
+pop_clip();
+clip_rounded(4, 4, 312, 192, 8);
+pop_clip();
+pop_clip();
+"##;
+    let empty: AiDynamicStateMap = AiDynamicStateMap::new();
+    let res: AiScriptExecResult =
+        AiDynamicScriptVm::execute(script_all_2d, &empty, &empty, (320.0, 200.0))
+            .expect("run 2d draw script");
+    let mut dl: DisplayList = DisplayList::default();
+    paint_ai_canvas_commands(
+        &mut dl,
+        Rect::new(0.0, 0.0, 320.0, 200.0),
+        res.get_draw_commands(),
+        pal,
+    );
+    assert!(dl.len() > 20);
+    let style_cases: [&str; 4] = [
+        r##"{"width":"100%","height":"240px","min_width":"120","max_width":"fit","min_height":"auto","max_height":"600","padding":12,"padding_x":16,"padding_y":8,"margin":4,"gap":6,"flex_direction":"row","flex_wrap":true,"justify":"between","align":"center","flex_grow":1,"flex_shrink":0,"position":"relative","top":2,"right":2,"bottom":2,"left":2,"z_index":3,"background":"card","gradient_start":"#111","gradient_end":"#222","gradient_angle":45,"color":"foreground","border_width":1.5,"border_color":"border","radius":8,"opacity":0.95,"shadow_blur":10,"shadow_y":4,"shadow_color":"#00000044","overflow":"hidden","cursor":"pointer","font_size":14,"font_weight":"bold","text_align":"center","monospace":true}"##,
+        r##"{"flex_direction":"column","flex_wrap":false,"justify":"start","align":"start","position":"absolute","border_color":"primary","overflow":"scroll","cursor":"grab","font_weight":"medium","text_align":"left"}"##,
+        r##"{"justify":"end","align":"end","overflow":"visible","cursor":"default","font_weight":"semibold","text_align":"right"}"##,
+        r##"{"justify":"around","align":"stretch","font_weight":"normal"}"##,
+    ];
+    for raw in style_cases {
+        let parsed: AiDynamicStyle = from_str::<AiDynamicStyle>(raw).expect("parse style");
+        let _: Style = compile_ai_dynamic_style(&parsed, tokens);
+    }
+    let evenly_st: AiDynamicStyle =
+        from_str::<AiDynamicStyle>(r##"{"justify":"evenly","align":"center"}"##)
+            .expect("parse evenly style");
+    let _: Style = compile_ai_dynamic_style(&evenly_st, tokens);
+}
+
+#[test]
+fn ai_dynamic_vm_full_language_stdlib_and_diagnostics_coverage() {
+    let empty: AiDynamicStateMap = AiDynamicStateMap::new();
+    let script: &str = concat!(
+        "/* block comment */\n",
+        "// line comment\n",
+        "const base = 10;\n",
+        "let x = base;\n",
+        "x += 5; x -= 3; x *= 2; x /= 4; x %= 4;\n",
+        "let s = \"a\\nb\\rc\\td\\\\\\\"\\'\";\n",
+        "let sq = 'single\\'ok';\n",
+        "let neg = -x;\n",
+        "let inv = 0 - neg;\n",
+        "let not_v = !false;\n",
+        "let logic = (1 == 1) && (1 != 2) && (1 < 2) && (2 <= 2) && (3 > 2) && (3 >= 3) && (false || true);\n",
+        "let sc_false = false && (1 / 0 == 0);\n",
+        "let sc_true = true || (1 / 0 == 0);\n",
+        "let bw = ((6 & 3) | (1 << 3) | (16 >> 2)) ^ 1;\n",
+        "let tern = logic ? 100 : 200;\n",
+        "let coal = null ?? tern;\n",
+        "let acc = 0;\n",
+        "let w = 0;\n",
+        "while (w < 6) {\n",
+        "  w += 1;\n",
+        "  if (w == 2) { continue; }\n",
+        "  if (w == 5) { break; }\n",
+        "  acc += w;\n",
+        "}\n",
+        "for i in 0..5 {\n",
+        "  if (i == 1) { continue; }\n",
+        "  if (i == 4) { break; }\n",
+        "  acc += i;\n",
+        "}\n",
+        "for item in [10, 20, 30] {\n",
+        "  if (item == 20) { continue; }\n",
+        "  acc += item;\n",
+        "}\n",
+        "let branch = 0;\n",
+        "if (false) { branch = 1; } else if (false) { branch = 2; } else if (true) { branch = 3; } else { branch = 4; }\n",
+        "let arr = [3, 1, 2];\n",
+        "arr.sort();\n",
+        "arr.reverse();\n",
+        "arr.push(9);\n",
+        "arr.pop();\n",
+        "arr.remove(0);\n",
+        "let c_arr = concat(arr, [7, 8]);\n",
+        "let sl = slice(c_arr, 0, 2);\n",
+        "let obj = { a: 1, b: 2 };\n",
+        "let ks = keys(obj);\n",
+        "let vs = values(obj);\n",
+        "let has_a = has(obj, \"a\");\n",
+        "let jp = json_parse(\"{\\\"k\\\":9}\");\n",
+        "let js = json_stringify(jp);\n",
+        "let txt = \"  Hello,World  \";\n",
+        "let st_ops = txt.trim().lower().upper();\n",
+        "let parts = split(\"a,b,c\", \",\");\n",
+        "let joined = join(parts, \"-\");\n",
+        "let rep = replace(joined, \"-\", \"_\");\n",
+        "let s_flags = starts_with(rep, \"a\") && ends_with(rep, \"c\") && contains(rep, \"b\") && index_of(rep, \"b\") == 2;\n",
+        "let m = abs(-4) + min(3, 5) + max(3, 5) + clamp(9, 0, 5) + floor(2.9) + ceil(2.1) + round(2.6) + sqrt(9) + pow(2, 3) + sin(0) + cos(0) + tan(0) + atan2(0, 1) + hypot(3, 4) + lerp(0, 10, 0.5) + sign(-2) + sign(0) + sign(2);\n",
+        "let r1 = rand();\n",
+        "let r2 = rand_int(1, 5);\n",
+        "let t_str = type_of(obj) + type_of(arr) + type_of(true) + type_of(null) + type_of(1) + type_of(\"s\");\n",
+        "state.nested.val = 1;\n",
+        "state.arr_m = [10, 20];\n",
+        "state.arr_m[1] += 5;\n",
+        "state.summary = { acc: acc, bw: bw, coal: coal, branch: branch, s_flags: s_flags, m: m, has_a: has_a, js: js, st_ops: st_ops, sl_len: len(sl), ks_len: len(ks), vs_len: len(vs), r_ok: r1 >= 0 && r2 >= 1, neg: neg, inv: inv, not_v: not_v, sc: !sc_false && sc_true, t_str: t_str, s_len: len(s) + len(sq) };\n",
+        "return acc;\n",
+    );
+    let res: AiScriptExecResult =
+        AiDynamicScriptVm::execute(script, &empty, &empty, (320.0, 240.0))
+            .expect("execute full stdlib vm script");
+    assert_eq!(res.get_next_state().get("arr_m"), Some(&json!([10, 25])));
+    assert!(res.return_value.is_some());
+    let big: String = "a".repeat(AI_SCRIPT_MAX_BYTES + 16);
+    assert!(AiDynamicScriptVm::compile(&big).is_err());
+    for safe_zero in [
+        "let x = 1 / 0;",
+        "let x = 1 % 0;",
+        "let a = 1; a /= 0;",
+        "let a = 1; a %= 0;",
+    ] {
+        assert!(
+            AiDynamicScriptVm::execute(safe_zero, &empty, &empty, (100.0, 100.0)).is_ok(),
+            "expected safe zero fallback for: {safe_zero}"
+        );
+    }
+    for bad in [
+        "let s = \"unterminated",
+        "let x = @;",
+        "state.arr[-1] = 2;",
+        "if (true) { let a = 1",
+        "fn f(123) {}",
+        "let o = { 1: 2 };",
+        "let o = { a: 1 b: 2 };",
+        "let a = [1 2];",
+        "let x = );",
+        "let x = a.123;",
+    ] {
+        assert!(
+            AiDynamicScriptVm::execute(bad, &empty, &empty, (100.0, 100.0)).is_err(),
+            "expected error for: {bad}"
+        );
+    }
+}
+
+#[test]
+fn ai_dynamic_openui_all_components_actions_and_stream_compiler_coverage() {
+    let full_openui: &str = concat!(
+        "// comment line\n",
+        "# hash comment line\n",
+        "title = \"All OpenUI\"\n",
+        "subtitle = \"Full parity\"\n",
+        "state = { count: 1, flag: true, name: \"euv\", bio: \"notes\", vol: 50, choice: \"A\", modal_open: false, items: [{ title: \"One\" }] }\n",
+        "on_mount = @Run(\"init_fn\")\n",
+        "init_fn = Script(\"\"\"\n",
+        "state.count = state.count + 1;\n",
+        "\"\"\")\n",
+        "draw_2d = Script(\"\"\"\n",
+        "clear(\"#111\");\n",
+        "rect(2, 2, 20, 20, \"#38bdf8\", 4);\n",
+        "\"\"\")\n",
+        "draw_3d = Script(\"\"\"\n",
+        "scene3d_sky(\"#020617\", \"#1e1b4b\");\n",
+        "scene3d_mesh(\"Cube1\", \"cube\", [0, 0, 0], [0, 0.2, 0], [1, 1, 1], \"#22c55e\");\n",
+        "\"\"\")\n",
+        "root = Column([hdr, texts, badges, stats, al, pr, dv, sp, box_n, stack_n, grid_n, card1, card2, card3, modal_n, btns, ctrls, rich, c2d_a, c2d_b, s3d_a, s3d_b, cond_n, rep_n, av_n, sp_n], 8)\n",
+        "hdr = Heading(\"Title\", 2)\n",
+        "texts = Row([Text(\"Body\"), Text(\"Muted\", \"muted\"), Text(\"Bold\", \"bold\"), Text(\"Mono\", \"mono\"), Text(\"Code\", \"code\")], 6, true)\n",
+        "badges = Row([Badge(\"P\", \"primary\"), Badge(\"S\", \"success\"), Badge(\"W\", \"warning\"), Badge(\"D\", \"danger\"), Badge(\"N\", \"neutral\")], 4)\n",
+        "stats = Metric(\"FPS\", \"60\", \"+10\", \"success\")\n",
+        "al = Alert(\"Notice\", \"All green\", \"primary\")\n",
+        "pr = Progress(\"0.5\", \"Half\")\n",
+        "dv = Divider()\n",
+        "sp = Spacer(12)\n",
+        "box_n = Box([Text(\"Boxed\")], { padding: 8, radius: 6, background: \"card\" }, @Set(\"flag\", false))\n",
+        "stack_n = Stack([Text(\"Stacked\")], { padding: 4 })\n",
+        "grid_n = Grid(2, [Text(\"G1\"), Text(\"G2\")], 8)\n",
+        "card1 = Card(\"OnlyTitle\")\n",
+        "card2 = Card(\"TitleAndKids\", [Text(\"Body\")])\n",
+        "card3 = Card(\"FullCard\", \"Sub\", [Text(\"Body\")])\n",
+        "modal_n = Modal(\"Dialog\", \"modal_open\", [Text(\"ModalBody\")])\n",
+        "btns = Row([\n",
+        "  Button(\"Set\", @Set(\"count\", 5), \"primary\"),\n",
+        "  Button(\"Inc\", @Inc(\"count\", 2), \"secondary\"),\n",
+        "  Button(\"Tog\", @Toggle(\"flag\"), \"outline\"),\n",
+        "  Button(\"Eval\", @Eval(\"count\", \"count + 1\"), \"ghost\"),\n",
+        "  Button(\"Run\", @Run(\"init_fn\"), \"destructive\"),\n",
+        "  Button(\"InlineScript\", @Script(\"state.count = 9;\"), \"outline\"),\n",
+        "  Button(\"Reset\", @Reset(), \"outline\"),\n",
+        "  Button(\"Toast\", @Toast(\"Hi\"), \"outline\"),\n",
+        "  Button(\"Copy\", @Copy(\"txt\"), \"outline\"),\n",
+        "  Button(\"Web\", @OpenUrl(\"https://euv-dev.github.io/euv/\", \"Docs\"), \"outline\"),\n",
+        "  Button(\"CloseWeb\", @CloseWebView(), \"outline\"),\n",
+        "  Button(\"Prompt\", @ToAssistant(\"/help\"), \"outline\"),\n",
+        "  Button(\"Sound\", @Sound(\"click\", 0.5), \"outline\"),\n",
+        "  Button(\"Emit\", @Emit(\"act\", \"count\"), \"outline\")\n",
+        "], 6)\n",
+        "ctrls = Column([\n",
+        "  Input(\"name\", \"Name\", @Toast(\"Submitted\")),\n",
+        "  Textarea(\"bio\", \"Bio\", 80),\n",
+        "  Switch(\"flag\", \"Enabled\"),\n",
+        "  Toggle(\"flag\", \"Alias\"),\n",
+        "  Slider(\"vol\", 0, 100, 5, \"Volume\"),\n",
+        "  RadioGroup(\"choice\", [\"A\", \"B\"]),\n",
+        "  DiffViewer(\"a\\nb\", \"a\\nc\"),\n",
+        "  JsonTree(\"{\\\"x\\\":1}\")\n",
+        "], 6)\n",
+        "rich = Column([\n",
+        "  Markdown(\"**bold**\"),\n",
+        "  CodeBlock(\"fn f() {}\", \"rust\", \"f.rs\"),\n",
+        "  Mermaid(\"graph TD; A-->B;\"),\n",
+        "  WebView(\"Docs\", \"https://euv-dev.github.io/euv/\")\n",
+        "], 6)\n",
+        "c2d_a = GameCanvas(\"TitleFirst\", 240, 140, draw_2d, { bg: \"#000\", on_mount: init_fn, on_tick: init_fn, fps: 30, on_key: init_fn, on_pointer_down: init_fn, on_pointer_move: init_fn, on_pointer_up: init_fn, on_wheel: init_fn, controls: true, fullscreen: true })\n",
+        "c2d_b = Canvas2d(200, 120, { background: \"#111\", draw: draw_2d, tick_ms: 33, controls: false, allow_fullscreen: false })\n",
+        "s3d_a = Scene3d(\"TitleFirst3D\", 320, 200, draw_3d, { on_tick: init_fn, fps: 30, on_key: init_fn, on_pick: init_fn, fullscreen: true })\n",
+        "s3d_b = Viewport3d(\"Declarative3D\", { shape: \"torus\", accent: \"#38bdf8\", auto_rotate: true, height: 180, draw: draw_3d, tick_ms: 50, allow_fullscreen: false })\n",
+        "cond_n = Conditional(\"flag\", [Text(\"Yes\")], [Text(\"No\")])\n",
+        "rep_n = Repeat(\"items\", [Text(\"{{item.title}}\")], \"Empty\")\n",
+        "av_n = Avatar(\"EV\", 32)\n",
+        "sp_n = Spinner(\"Loading\", 20)\n",
+    );
+    let spec: AiDynamicSpec =
+        EuvOpenUiParser::compile(full_openui, false).expect("compile full openui");
+    assert_eq!(spec.get_title(), "All OpenUI");
+    assert_eq!(spec.get_subtitle(), "Full parity");
+    assert!(!spec.get_on_mount().is_empty());
+    let mut compiler: AiDynamicStreamCompiler = AiDynamicStreamCompiler::default();
+    assert!(!compiler.push_chunk(""));
+    assert!(!compiler.update_source("   "));
+    assert_eq!(compiler.get_phase(), AiDynamicStreamPhase::Awaiting);
+    let partial_json: &str = r##"{"title":"JS","root":{"type":"text","text":"Hi"##;
+    assert!(compiler.update_source(partial_json));
+    assert_eq!(compiler.get_phase(), AiDynamicStreamPhase::Streaming);
+    assert!(compiler.update_source(r##"{"title":"JS","root":{"type":"text","text":"Hi"}}"##));
+    assert_eq!(compiler.get_phase(), AiDynamicStreamPhase::Complete);
+    assert!(compiler.update_source(""));
+    assert_eq!(compiler.get_phase(), AiDynamicStreamPhase::Awaiting);
+    assert!(EuvOpenUiParser::compile("   ", false).is_err());
+    assert!(EuvOpenUiParser::compile("root = Text(\"unterminated", false).is_err());
+    assert!(EuvOpenUiParser::compile("root = Script(\"\"\"unterminated", false).is_err());
+    assert!(EuvOpenUiParser::compile("root = Button(\"x\", @)", false).is_err());
+    assert!(EuvOpenUiParser::compile("root = Box([Text(\"x\")], { a: 1 b: 2 })", false).is_err());
+}
+
+#[test]
+fn ai_dynamic_v2_ops_modal_spec_signal_and_error_display_coverage() {
+    ReactiveRuntime::reset();
+    clear_provided_theme();
+    assert!(!AiDynamicParseError::EmptyInput.to_string().is_empty());
+    assert!(
+        !AiDynamicParseError::InvalidJson("x".to_string())
+            .to_string()
+            .is_empty()
+    );
+    assert!(
+        !AiDynamicParseError::BudgetExceeded("x".to_string())
+            .to_string()
+            .is_empty()
+    );
+    assert!(
+        !AiDynamicParseError::InvalidSpec("x".to_string())
+            .to_string()
+            .is_empty()
+    );
+    let mut state: AiDynamicStateMap = AiDynamicStateMap::new();
+    let _: Option<Value> = state.insert("items".to_string(), json!([1, 2, 3]));
+    let _: Option<Value> = state.insert("n".to_string(), json!(0));
+    let initial: AiDynamicStateMap = state.clone();
+    let mut handlers: BTreeMap<String, Vec<AiDynamicOp>> = BTreeMap::new();
+    let _: Option<Vec<AiDynamicOp>> = handlers.insert(
+        "sub".to_string(),
+        vec![AiDynamicOp::Increment {
+            key: "n".to_string(),
+            delta: 5.0,
+        }],
+    );
+    let mut call_args: BTreeMap<String, String> = BTreeMap::new();
+    let _: Option<String> = call_args.insert("arg1".to_string(), "10".to_string());
+    let ops: Vec<AiDynamicOp> = vec![
+        AiDynamicOp::RunScript {
+            code: r##"
+toast("t1", "primary");
+toast("t2", "success");
+toast("t3", "warning");
+toast("t4", "destructive");
+toast("t5", "neutral");
+copy_text("cp");
+emit_action("em", { k: 1 });
+open_webview("https://euv-dev.github.io/euv/", "EUV");
+close_webview();
+send_prompt("/ping");
+play_sound("laser", 0.7, 0.0, 1.0);
+play_tone(440, 50, 0.2, "square");
+"##
+            .to_string(),
+        },
+        AiDynamicOp::CallHandler {
+            handler_id: "sub".to_string(),
+            args: call_args,
+        },
+        AiDynamicOp::SetPath {
+            path: "state.deep.arr.0".to_string(),
+            value_expr: "42".to_string(),
+        },
+        AiDynamicOp::ForEach {
+            items_expr: "items".to_string(),
+            item_var: "it".to_string(),
+            index_var: "idx".to_string(),
+            ops: vec![AiDynamicOp::Increment {
+                key: "n".to_string(),
+                delta: 1.0,
+            }],
+        },
+        AiDynamicOp::While {
+            condition_expr: "n < 10".to_string(),
+            max_iterations: 8,
+            ops: vec![AiDynamicOp::Increment {
+                key: "n".to_string(),
+                delta: 1.0,
+            }],
+        },
+        AiDynamicOp::MapItems {
+            source_key: "items".to_string(),
+            target_key: "doubled".to_string(),
+            item_var: "it".to_string(),
+            index_var: "idx".to_string(),
+            value_expr: "it * 2".to_string(),
+        },
+        AiDynamicOp::PlaySound {
+            cue: "victory".to_string(),
+            volume: 0.8,
+            pan: 0.0,
+            pitch: 1.0,
+        },
+        AiDynamicOp::PlayTone {
+            freq_hz: 660.0,
+            duration_ms: 40,
+            wave: "sine".to_string(),
+            volume: 0.3,
+        },
+        AiDynamicOp::SendPrompt {
+            prompt_expr: "'/next'".to_string(),
+        },
+    ];
+    let (toast, events): (Option<AiDynamicToastState>, Vec<AiDynamicHostEvent>) =
+        execute_ai_dynamic_ops_with_context(
+            &ops,
+            &mut state,
+            &initial,
+            &handlers,
+            &AiDynamicEvalScope::default(),
+            &BTreeMap::new(),
+            (320.0, 240.0),
+        );
+    assert!(toast.is_some());
+    assert!(events.len() >= 9);
+    assert_eq!(state.get("n"), Some(&json!(10)));
+    assert_eq!(state.get("doubled"), Some(&json!([2, 4, 6])));
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(800, 600).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).expect("headless app");
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::default(), ThemeMode::Light);
+    let spec_sig: Signal<Option<AiDynamicSpec>> = Signal::new(None);
+    let root_id: NodeId =
+        app.mount(move || EuvAiDynamicUi::from_spec_signal(spec_sig, tokens).mount());
+    let _: FrameStats = app.step_frame().expect("empty spec signal frame");
+    let modal_spec: AiDynamicSpec = parse_ai_dynamic_spec(
+        r##"{
+            "title": "Modal & Styled Box",
+            "initial_state": { "open": true, "clicks": 0, "bg_tok": "card" },
+            "root": {
+                "type": "column",
+                "children": [
+                    {
+                        "type": "box",
+                        "style": { "padding": 8, "radius": 6 },
+                        "style_expr": "{ \"background\": bg_tok }",
+                        "on_click": [{ "op": "increment", "key": "clicks", "delta": 1 }],
+                        "children": [{ "type": "text", "text": "ClickBox" }]
+                    },
+                    {
+                        "type": "modal",
+                        "title": "Confirm Dialog",
+                        "state_key": "open",
+                        "children": [{ "type": "text", "text": "ModalContent" }]
+                    }
+                ]
+            }
+        }"##,
+    )
+    .expect("parse modal spec");
+    let _: bool = spec_sig.set(Some(modal_spec));
+    let _: FrameStats = app.step_frame().expect("modal open frame");
+    let texts: Vec<String> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut buf: Vec<String> = Vec::new();
+            collect_all_texts(tree, root_id, &mut buf);
+            buf
+        },
+        Vec::new(),
+    );
+    assert!(texts.iter().any(|t: &String| t == "ModalContent"));
+    if let Some(box_btn) = app.get_scene().with_read(
+        |tree: &SceneTree| find_clickable_by_text(tree, root_id, "ClickBox"),
+        None,
+    ) {
+        let _: bool = fire_dynamic_click(&app, box_btn);
+        let _: FrameStats = app.step_frame().expect("after box click");
+    }
+    ReactiveRuntime::reset();
+}
+
+fn collect_canvas_nodes(tree: &SceneTree, node_id: NodeId, out: &mut Vec<(NodeId, Rect)>) {
+    if let Some(node) = tree.get_node(node_id) {
+        if matches!(node.get_kind(), NodeKind::Canvas(_)) {
+            out.push((node_id, node.get_layout_box().get_bounds()));
+        }
+        for child in tree.children_vec(node_id) {
+            collect_canvas_nodes(tree, child, out);
+        }
+    }
+}
+
+fn fire_event_on_node(app: &App, target: NodeId, kind: EventKind) -> bool {
+    let event: Event = Event::new(target, kind);
+    let handler_opt: Option<EventHandler> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(target)
+                .and_then(|node: &SceneNode| node.get_handlers().handler_for(event.get_kind()))
+        },
+        None,
+    );
+    if let Some(handler) = handler_opt
+        && let Ok(mut guard) = handler.try_borrow_mut()
+    {
+        (guard)(&event);
+        return true;
+    }
+    false
+}
+
+#[test]
+fn ai_dynamic_canvas2d_and_viewport3d_interactive_events_controls_and_ticks_coverage() {
+    ReactiveRuntime::reset();
+    clear_provided_theme();
+    let src: &str = r##"
+title = "Interactive 2D & 3D Events"
+state = { ticks: 0, keys: 0, pdown: 0, pmove: 0, pup: 0, wheel: 0, picked: "", mounted: false }
+h_mount = Script("""state.mounted = true;""")
+h_tick = Script("""state.ticks = state.ticks + 1;""")
+h_key = Script("""state.keys = state.keys + 1;""")
+h_pdown = Script("""state.pdown = state.pdown + 1;""")
+h_pmove = Script("""state.pmove = state.pmove + 1;""")
+h_pup = Script("""state.pup = state.pup + 1;""")
+h_wheel = Script("""state.wheel = state.wheel + 1;""")
+h_pick = Script("""state.picked = event.object_id ?? "hit";""")
+draw_2d = Script("""
+clear("#0f172a");
+rect(10, 10, 40, 20, "#38bdf8", 4);
+text(20, 40, "T:" + str(state.ticks), 12, "#ffffff");
+""")
+draw_3d = Script("""
+scene3d_sky("#020617", "#1e1b4b");
+scene3d_mesh("TargetSphere", "sphere", [0, 0, 0], [0, 0.2, 0], [1.8, 1.8, 1.8], "#38bdf8");
+""")
+root = Column([c2d, s3d_scripted, s3d_auto], 8)
+c2d = GameCanvas("G2D", 260, 150, draw_2d, { background: "#0b1120", on_mount: h_mount, on_tick: h_tick, tick_ms: 16, on_key: h_key, on_pointer_down: h_pdown, on_pointer_move: h_pmove, on_pointer_up: h_pup, on_wheel: h_wheel, controls: true, fullscreen: true })
+s3d_scripted = Scene3d("S3D", 260, 160, draw_3d, { on_tick: h_tick, tick_ms: 16, on_key: h_key, on_pick: h_pick, fullscreen: true })
+s3d_auto = Viewport3d("Auto3D", { shape: "cube", accent: "#22c55e", auto_rotate: true, height: 140, tick_ms: 0, allow_fullscreen: false })
+"##;
+    let spec: AiDynamicSpec = parse_ai_dynamic_spec(src).expect("parse interactive 2d/3d spec");
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(960, 800).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).expect("headless app");
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::default(), ThemeMode::Dark);
+    let state_sig: Signal<AiDynamicStateMap> = Signal::new(spec.get_initial_state().clone());
+    let root_id: NodeId = app.mount(move || {
+        EuvAiDynamicUi::from_spec(spec, tokens)
+            .state(state_sig)
+            .mount()
+    });
+    let _: FrameStats = app.step_frame().expect("frame 1");
+    let canvases: Vec<(NodeId, Rect)> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut out: Vec<(NodeId, Rect)> = Vec::new();
+            collect_canvas_nodes(tree, root_id, &mut out);
+            out
+        },
+        Vec::new(),
+    );
+    assert!(canvases.len() >= 3);
+    for (cid, bounds) in canvases.iter() {
+        let cx: f32 = bounds.get_x() + bounds.get_width() * 0.5;
+        let cy: f32 = bounds.get_y() + bounds.get_height() * 0.5;
+        let _: bool = fire_event_on_node(&app, *cid, EventKind::PointerDown(Point::new(cx, cy)));
+        let _: bool = fire_event_on_node(&app, *cid, EventKind::PointerUp(Point::new(cx, cy)));
+        let _: bool = fire_event_on_node(&app, *cid, EventKind::PointerDown(Point::new(cx, cy)));
+        let _: bool = fire_event_on_node(
+            &app,
+            *cid,
+            EventKind::PointerMove(Point::new(cx + 18.0, cy + 12.0)),
+        );
+        let _: bool = fire_event_on_node(
+            &app,
+            *cid,
+            EventKind::PointerUp(Point::new(cx + 18.0, cy + 12.0)),
+        );
+        let _: bool = fire_event_on_node(&app, *cid, EventKind::Scroll(Point::new(0.0, -3.0)));
+        let _: bool = fire_event_on_node(
+            &app,
+            *cid,
+            EventKind::KeyDown(KeyCode::ArrowLeft, Modifiers::default()),
+        );
+        let _: bool = fire_event_on_node(
+            &app,
+            *cid,
+            EventKind::KeyUp(KeyCode::ArrowLeft, Modifiers::default()),
+        );
+    }
+    for btn_label in ["Pause", "Play", "<", "^", "v", ">"] {
+        if let Some(btn_id) = app.get_scene().with_read(
+            |tree: &SceneTree| find_clickable_by_text(tree, root_id, btn_label),
+            None,
+        ) {
+            let _: bool = fire_dynamic_click(&app, btn_id);
+        }
+    }
+    sleep(Duration::from_millis(35));
+    let _: FrameStats = app.step_frame().expect("frame after tick and events");
+    let st_after: AiDynamicStateMap = state_sig.get_untracked();
+    assert_eq!(st_after.get("mounted"), Some(&Value::Bool(true)));
+    assert!(st_after.get("pdown").and_then(Value::as_u64).unwrap_or(0) >= 1);
+    assert!(st_after.get("pmove").and_then(Value::as_u64).unwrap_or(0) >= 1);
+    assert!(st_after.get("pup").and_then(Value::as_u64).unwrap_or(0) >= 1);
+    assert!(st_after.get("wheel").and_then(Value::as_u64).unwrap_or(0) >= 1);
+    assert!(st_after.get("keys").and_then(Value::as_u64).unwrap_or(0) >= 1);
+    assert_eq!(
+        st_after.get("picked"),
+        Some(&Value::String("TargetSphere".to_string()))
+    );
+    if let Some(reset_id) = app.get_scene().with_read(
+        |tree: &SceneTree| find_clickable_by_text(tree, root_id, "Reset"),
+        None,
+    ) {
+        let _: bool = fire_dynamic_click(&app, reset_id);
+        let _: FrameStats = app.step_frame().expect("frame after reset");
+    }
+    assert_eq!(
+        state_sig.get_untracked().get("pdown"),
+        Some(&Value::from(0))
+    );
+    ReactiveRuntime::reset();
+}
+
+#[test]
+fn ai_dynamic_vm_openui_and_serde_defaults_full_branch_coverage() {
+    ReactiveRuntime::reset();
+    clear_provided_theme();
+    let minimal_spec: AiDynamicSpec = parse_ai_dynamic_spec(
+        r##"{
+            "title": "Defaults Coverage",
+            "initial_state": { "choice": "Beta", "items": ["a", "b"], "flag": true },
+            "root": {
+                "type": "column",
+                "children": [
+                    { "type": "canvas2d" },
+                    { "type": "viewport3d", "title": "V3" },
+                    { "type": "textarea", "state_key": "bio" },
+                    { "type": "avatar", "initials": "AB" },
+                    { "type": "spinner" },
+                    {
+                        "type": "radio_group",
+                        "label": "Mode {{state.choice}}",
+                        "state_key": "choice",
+                        "options": ["Alpha", "Beta"]
+                    },
+                    {
+                        "type": "diff_viewer",
+                        "old_title": "Before",
+                        "new_title": "After",
+                        "old_text": "x",
+                        "new_text": "y",
+                        "side_by_side": true
+                    },
+                    { "type": "json_tree", "title": "Payload", "source": "{\"k\":1}" }
+                ]
+            },
+            "handlers": {
+                "ops_defaults": [
+                    { "op": "while", "condition_expr": "false", "body": [] },
+                    { "op": "play_sound", "cue": "tap" },
+                    { "op": "play_tone", "freq_hz": 440.0 }
+                ]
+            }
+        }"##,
+    )
+    .expect("parse minimal defaults spec");
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(900, 700).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).expect("headless defaults app");
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::default(), ThemeMode::Light);
+    let _: NodeId = app.mount(move || EuvAiDynamicUi::from_spec(minimal_spec, tokens).mount());
+    let _: FrameStats = app.step_frame().expect("defaults render frame");
+    let _: AiCanvasDrawCmd =
+        serde_json::from_str(r#"{"op":"rect","x":0,"y":0,"w":10,"h":10,"color":"primary"}"#)
+            .expect("rect default");
+    let _: AiCanvasDrawCmd =
+        serde_json::from_str(r#"{"op":"box_shadow","x":0,"y":0,"w":10,"h":10,"color":"primary"}"#)
+            .expect("shadow default");
+    let _: AiCanvasDrawCmd =
+        serde_json::from_str(r#"{"op":"circle","cx":5,"cy":5,"r":4,"color":"primary"}"#)
+            .expect("circle default");
+    let _: AiCanvasDrawCmd =
+        serde_json::from_str(r#"{"op":"ellipse","cx":5,"cy":5,"rx":4,"ry":3,"color":"primary"}"#)
+            .expect("ellipse default");
+    let _: AiCanvasDrawCmd =
+        serde_json::from_str(r#"{"op":"polygon","points":[[0,0],[1,0],[0,1]],"color":"primary"}"#)
+            .expect("polygon default");
+    let _: AiCanvasDrawCmd =
+        serde_json::from_str(r#"{"op":"polyline","points":[[0,0],[1,1]],"color":"primary"}"#)
+            .expect("polyline default");
+    let _: AiCanvasDrawCmd =
+        serde_json::from_str(r#"{"op":"line","x1":0,"y1":0,"x2":5,"y2":5,"color":"primary"}"#)
+            .expect("line default");
+    let _: AiCanvasDrawCmd = serde_json::from_str(
+        r#"{"op":"arc","cx":5,"cy":5,"r":4,"start_deg":0,"end_deg":90,"color":"primary"}"#,
+    )
+    .expect("arc default");
+    let _: AiCanvasDrawCmd =
+        serde_json::from_str(r#"{"op":"text","x":0,"y":0,"text":"ok","color":"primary"}"#)
+            .expect("text default");
+    let _: AiCanvasDrawCmd =
+        serde_json::from_str(r#"{"op":"grid","cell_w":16,"cell_h":16,"color":"primary"}"#)
+            .expect("grid default");
+    let _: AiScene3dCmd = serde_json::from_str(r#"{"op":"camera","eye":[0,2,5],"target":[0,0,0]}"#)
+        .expect("cam default");
+    let _: AiScene3dCmd = serde_json::from_str(r#"{"op":"light","dir":[0,1,0],"color":"primary"}"#)
+        .expect("light default");
+    let _: AiScene3dCmd =
+        serde_json::from_str(r#"{"op":"grid","size":4,"step":1,"y":0,"color":"primary"}"#)
+            .expect("s3d grid default");
+    let _: AiScene3dCmd =
+        serde_json::from_str(r#"{"op":"mesh","shape":"cube","pos":[0,0,0],"color":"primary"}"#)
+            .expect("mesh default");
+    let _: AiScene3dCmd =
+        serde_json::from_str(r#"{"op":"line3d","from":[0,0,0],"to":[1,1,1],"color":"primary"}"#)
+            .expect("line3d default");
+    let _: AiScene3dCmd = serde_json::from_str(
+        r#"{"op":"billboard_text","pos":[0,0,0],"text":"hi","color":"primary"}"#,
+    )
+    .expect("billboard default");
+    let script_all: &str = concat!(
+        "fn early_while(limit) {\n",
+        "    let i = 0;\n",
+        "    while (i < limit) {\n",
+        "        i += 1;\n",
+        "        if (i == 1) { continue; }\n",
+        "        if (i == 2) { return i; }\n",
+        "    }\n",
+        "    return i;\n",
+        "}\n",
+        "fn early_range(n) {\n",
+        "    let acc = 0;\n",
+        "    for k in 0..n {\n",
+        "        if (k == 0) { continue; }\n",
+        "        if (k == 2) { return acc + k; }\n",
+        "        acc += k;\n",
+        "    }\n",
+        "    return acc;\n",
+        "}\n",
+        "fn early_for_in(xs) {\n",
+        "    let acc = 0;\n",
+        "    for x in xs {\n",
+        "        if (x == 1) { continue; }\n",
+        "        if (x == 3) { return acc + x; }\n",
+        "        acc += x;\n",
+        "    }\n",
+        "    return acc;\n",
+        "}\n",
+        "let w_ret = early_while(5);\n",
+        "let r_ret = early_range(5);\n",
+        "let f_ret = early_for_in([1, 2, 3, 4]);\n",
+        "let l_obj = len({ a: 1, b: 2 });\n",
+        "let l_str = len(\"hello\");\n",
+        "let l_nil = len(null);\n",
+        "let a0 = push(null, 1);\n",
+        "let a1 = pop(null);\n",
+        "let a2 = shift([10, 20, 30]);\n",
+        "let a3 = shift(null);\n",
+        "let a4 = unshift([2, 3], 1);\n",
+        "let a5 = unshift(null, 9);\n",
+        "let a6 = insert([1, 3], 1, 2);\n",
+        "let a7 = insert(null, 0, 5);\n",
+        "let a8 = remove([1, 2, 3], 1);\n",
+        "let a9 = remove(null, 0);\n",
+        "let s_arr = slice([1, 2, 3, 4], 1, 3);\n",
+        "let s_str = slice(\"abcdef\", 1, 4);\n",
+        "let s_nil = slice(null, 0, 1);\n",
+        "let c_arr = concat(null, [7, 8]);\n",
+        "let rev_nil = reverse(null);\n",
+        "let srt_nil = sort(null, true);\n",
+        "let rows = [{ n: 3 }, { n: 1 }, { n: 2 }];\n",
+        "let sb_asc = sort_by(rows, \"n\", false);\n",
+        "let sb_desc = sort_by(rows, \"n\", true);\n",
+        "let sb_nil = sort_by(null, \"n\", false);\n",
+        "let has_a = contains([1, 2, 3], 2);\n",
+        "let has_s = contains(\"hello\", \"ell\");\n",
+        "let has_o = contains({ k: 1 }, \"k\");\n",
+        "let has_n = contains(null, \"k\");\n",
+        "let idx_a = index_of([4, 5, 6], 5);\n",
+        "let idx_s = index_of(\"abcdef\", \"cd\");\n",
+        "let idx_n = index_of(null, \"x\");\n",
+        "let rng_p = range(0, 4, 1);\n",
+        "let rng_n = range(4, 0, -2);\n",
+        "let rng_z = range(0, 2, 0);\n",
+        "let fl = fill(3, \"x\");\n",
+        "let r2 = round(3.14159, 2);\n",
+        "let tr = trunc(-2.9);\n",
+        "let ex = exp(0.0);\n",
+        "let lg = log(1.0);\n",
+        "let asv = asin(0.0);\n",
+        "let acv = acos(1.0);\n",
+        "let atv = atan(0.0);\n",
+        "let at2 = atan2(1.0, 1.0);\n",
+        "let hy = hypot(3.0, 4.0);\n",
+        "let sg_p = sign(5);\n",
+        "let sg_n = sign(-5);\n",
+        "let sg_z = sign(0);\n",
+        "let nv = num(\"12.5\") + num(true) + num(false) + num(null);\n",
+        "let iv = int(7.9);\n",
+        "let bv = bool(1) && !bool(null) && bool([1]) && bool({ a: 1 }) && bool(\"x\");\n",
+        "let jn = join(null, \",\");\n",
+        "let sub = substr(\"abcdef\", 2, 3);\n",
+        "let kn = keys(null);\n",
+        "let vn = values({ a: 1 });\n",
+        "let vn2 = values(null);\n",
+        "let hkn = has_key({ a: 1 }, \"a\") && !has_key(null, \"a\");\n",
+        "let dk = delete_key({ a: 1, b: 2 }, \"a\");\n",
+        "let dk2 = delete_key(null, \"a\");\n",
+        "let mg = merge({ a: 1 }, { b: 2 });\n",
+        "let mg2 = merge(null, { c: 3 });\n",
+        "let cl = clone({ z: 9 });\n",
+        "let empty_obj = {};\n",
+        "let trailing = [1, 2,];\n",
+        "let v_num = 10;\n",
+        "v_num -= 2;\n",
+        "v_num *= 3;\n",
+        "v_num /= 4;\n",
+        "v_num %= 5;\n",
+        "play_tone(500, 30, \"\", 0.4);\n",
+        "scene3d_camera(0, 3, 6, 0, 0, 0, 50);\n",
+        "scene3d_grid(6, 1, 0, \"#334155\");\n",
+        "scene3d_mesh(\"cylinder\", 0, 0, 0, 0, 0, 0, 1, 1, 1, \"#38bdf8\", true, \"cyl1\");\n",
+        "scene3d_mesh(\"cone\", 1, 0, 0, 0, 0, 0, 1, 1, 1, \"#f59e0b\", false, \"cone1\");\n",
+        "scene3d_mesh(\"pyramid\", -1, 0, 0, 0, 0, 0, 1, 1, 1, \"#22c55e\", false, \"pyr1\");\n",
+        "scene3d_mesh(\"octahedron\", 0, 1, 0, 0, 0, 0, 1, 1, 1, \"#a855f7\", false, \"oct1\");\n",
+        "scene3d_mesh(\"plane\", 0, -1, 0, 0, 0, 0, 2, 1, 2, \"#64748b\", false, \"pln1\");\n",
+        "scene3d_line(0, 0, 0, 1, 1, 0, \"#ffffff\", 2);\n",
+        "scene3d_text(0, 1, 0, \"FLAT\", 12, \"#ffffff\");\n",
+        "state.done = w_ret + r_ret + f_ret + l_obj + l_str + l_nil + len(a0) + len(a1) + len(a2) + len(a3) + len(a4) + len(a5) + len(a6) + len(a7) + len(a8) + len(a9) + len(s_arr) + len(s_str) + len(s_nil) + len(c_arr) + len(rev_nil) + len(srt_nil) + len(sb_asc) + len(sb_desc) + len(sb_nil) + len(rng_p) + len(rng_n) + len(rng_z) + len(fl) + len(kn) + len(vn) + len(vn2) + len(dk) + len(dk2) + len(mg) + len(mg2) + len(cl) + len(empty_obj) + len(trailing);\n",
+        "state.flags = has_a && has_s && has_o && !has_n && idx_a == 1 && idx_s == 2 && idx_n == -1 && bv && hkn && sub == \"cde\" && jn == \"\" && r2 > 3.1 && tr == -2 && ex == 1 && lg == 0 && asv == 0 && acv == 0 && atv == 0 && at2 > 0 && hy == 5 && sg_p == 1 && sg_n == -1 && sg_z == 0 && nv > 13 && iv == 7 && v_num == 1;\n",
+    );
+    let vm_res: AiScriptExecResult = AiDynamicScriptVm::execute(
+        script_all,
+        &AiDynamicStateMap::new(),
+        &AiDynamicStateMap::new(),
+        (320.0, 200.0),
+    )
+    .expect("execute comprehensive stdlib and flat 3d script");
+    assert_eq!(
+        vm_res.get_next_state().get("flags"),
+        Some(&Value::Bool(true))
+    );
+    assert!(vm_res.get_scene3d_commands().len() >= 9);
+    let idx_script: &str = concat!(
+        "fresh_var = 7;\n",
+        "let s_len = \"abc\".len;\n",
+        "let n_len = (123).len;\n",
+        "let arr = [10, 20];\n",
+        "let a_neg = arr[-1];\n",
+        "let a_pos = arr[0];\n",
+        "let obj = { k: 42 };\n",
+        "let o_val = obj[\"k\"];\n",
+        "let c_neg = \"xyz\"[-1];\n",
+        "let c_pos = \"xyz\"[1];\n",
+        "let bad_idx = (123)[0];\n",
+        "let dims = width + height + PI + TAU;\n",
+        "let missing = totally_unknown_ident;\n",
+        "state.idx_ok = fresh_var == 7 && s_len == 3 && n_len == null && a_neg == null && a_pos == 10 && o_val == 42 && c_neg == null && c_pos == \"y\" && bad_idx == null && dims > 0 && missing == null;\n",
+    );
+    let idx_res: AiScriptExecResult = AiDynamicScriptVm::execute(
+        idx_script,
+        &AiDynamicStateMap::new(),
+        &AiDynamicStateMap::new(),
+        (320.0, 200.0),
+    )
+    .expect("execute index and builtins script");
+    assert_eq!(
+        idx_res.get_next_state().get("idx_ok"),
+        Some(&Value::Bool(true))
+    );
+    for bad_src in [
+        "let = 1;",
+        "let a = [1 2];",
+        "let o = { a 1 };",
+        "let o2 = { 1: 2 };",
+        "let o3 = { a: 1",
+        "fn () {}",
+        "fn f(1) {}",
+        "if (true) 1",
+        "for x 1 {}",
+        "let s = \"unterminated",
+        "let x = (1 + 2;",
+        "let y = @;",
+    ] {
+        assert!(AiDynamicScriptVm::compile(bad_src).is_err());
+    }
+    assert!(EuvOpenUiParser::looks_like_openui("root = Text(\"hi\")"));
+    assert!(!EuvOpenUiParser::looks_like_openui("{\"root\":{}}"));
+    let openui_extra: &str = r###"
+title = "OpenUI Full Node Coverage"
+state = { items: ["one", "two"], show: true, n: 0 }
+draw_s = Script("""clear("#000000");""")
+tick_s = Script("""state.show = true;""")
+key_s = Script("""state.show = true;""")
+draw_3 = Script("""scene3d_grid(4, 1, "#334155");""")
+root = Column([g_pos, g_inline, s_pos, md, cb, mm, wv, cond, rep], 6)
+g_pos = GameCanvas(220, 120, draw_s, tick_s, key_s, { bg: "#0f172a", draw: draw_s, fps: 30, controls: false, fullscreen: false })
+g_inline = GameCanvas(180, 100, { on_tick: @Increment("n", 1), on_key: Script("""state.n = 2;"""), on_mount: "unknown_handler_ref" })
+s_pos = Scene3d("Pos3D", "pyramid", 160, { shape: "cone", accent: "#f59e0b", auto_rotate: false, height: 150, draw: draw_3, fps: 20, fullscreen: false })
+md = Markdown("## Hello **EUV**")
+cb = CodeBlock("let x = 1;", "rust", "main.rs")
+mm = Mermaid("graph TD; A-->B;")
+wv = WebView("Docs", "https://euv-dev.github.io/euv/")
+cond = If("state.show", [Text("Shown")], [Text("Hidden")])
+rep = Repeat("items", [Text("{{item}}")], "Empty")
+"###;
+    let parsed_extra: AiDynamicSpec =
+        parse_ai_dynamic_spec(openui_extra).expect("parse extra openui nodes");
+    assert_eq!(parsed_extra.get_title(), "OpenUI Full Node Coverage");
+    let mut stream_c: AiDynamicStreamCompiler = AiDynamicStreamCompiler::new();
+    let _: bool = stream_c.push_chunk("title = \"Escaped \\\"Quote\\\"\"\ns = Script(\"\"\"\nlet a = 1;\n\"\"\")\nroot = Column([Text(\"A\"),");
+    let _: bool = stream_c.push_chunk("\npart = Box([Text(\"B\")]:");
+    let mut stream_d: AiDynamicStreamCompiler = AiDynamicStreamCompiler::default();
+    let _: bool = stream_d.push_chunk("root = Column([Text(\"OnlyOne\")");
+    assert!(stream_d.latest_spec.is_some());
+    assert!(!stream_d.push_chunk(""));
+    let mut stream_bad: AiDynamicStreamCompiler = AiDynamicStreamCompiler::new();
+    let _: bool = stream_bad.push_chunk("not valid { [");
+    let cap_script: &str = concat!(
+        "for i in 0..2048 { clear(\"#000\"); }\n",
+        "clear(\"#111\");\n",
+        "rect(0, 0, 1, 1, \"#fff\", 0);\n",
+        "rect_stroke(0, 0, 1, 1, \"#fff\", 1, 0);\n",
+        "gradient_rect(0, 0, 1, 1, \"#fff\", \"#000\", 0, 0);\n",
+        "shadow(0, 0, 1, 1, 1, 1, 0, 0, \"#000\");\n",
+        "circle(0, 0, 1, \"#fff\");\n",
+        "circle_stroke(0, 0, 1, \"#fff\", 1);\n",
+        "ellipse(0, 0, 1, 1, \"#fff\");\n",
+        "triangle(0, 0, 1, 0, 0, 1, \"#fff\");\n",
+        "polygon([[0, 0]], \"#fff\");\n",
+        "polyline([[0, 0]], \"#fff\", 1, false);\n",
+        "line(0, 0, 1, 1, \"#fff\", 1);\n",
+        "arc(0, 0, 1, 0, 1, \"#fff\", 1);\n",
+        "text(0, 0, \"x\", 10, \"#fff\");\n",
+        "grid(8, 8, \"#fff\", 1);\n",
+        "sprite_grid(0, 0, 1, [\".\"], null);\n",
+        "clip_rect(0, 0, 1, 1);\n",
+        "clip_rounded(0, 0, 1, 1, 2);\n",
+        "pop_clip();\n",
+        "for i in 0..512 { scene3d_sky(\"#000\", \"#111\"); }\n",
+        "scene3d_sky(\"#000\", \"#111\");\n",
+        "scene3d_camera([0, 1, 2], [0, 0, 0], 50);\n",
+        "scene3d_light(0, 1, 0, \"#fff\", 1);\n",
+        "scene3d_grid(4, 1, \"#333\");\n",
+        "scene3d_mesh(\"m\", \"cube\", [0, 0, 0], [0, 0, 0], [1, 1, 1], \"#fff\");\n",
+        "scene3d_line([0, 0, 0], [1, 1, 1], \"#fff\", 1);\n",
+        "scene3d_text(\"t\", [0, 0, 0], \"#fff\");\n",
+        "for i in 0..16 { play_sound(\"tap\", 0.5); }\n",
+        "play_sound(\"tap\", 0.5);\n",
+        "play_tone(440, 20, \"sine\", 0.5);\n",
+        "for i in 0..16 { toast(\"hi\"); }\n",
+        "toast(\"x\");\n",
+        "copy_text(\"x\");\n",
+        "emit_action(\"a\", null);\n",
+        "open_webview(\"https://example.com\", \"T\");\n",
+        "close_webview();\n",
+        "send_prompt(\"p\");\n",
+        "let desc_s = sort([3, 1, 2], true);\n",
+        "let rem_oob = remove([1, 2], 99);\n",
+        "let cat_n = concat([1], null);\n",
+        "let mrg_n = merge({ a: 1 }, null);\n",
+        "let big_r = range(0, 3000, 1);\n",
+        "let s_len2 = [1, 2].length;\n",
+        "let t_len2 = \"ab\".length;\n",
+        "let tern_f = false ? 1 : 2;\n",
+        "state.cap_ok = len(desc_s) == 3 && len(rem_oob) == 2 && len(cat_n) == 1 && len(mrg_n) == 1 && len(big_r) == 2048 && s_len2 == 2 && t_len2 == 2 && tern_f == 2;\n",
+    );
+    let cap_res: AiScriptExecResult = AiDynamicScriptVm::execute(
+        cap_script,
+        &AiDynamicStateMap::new(),
+        &AiDynamicStateMap::new(),
+        (0.0, 0.0),
+    )
+    .expect("execute cap boundary script");
+    assert_eq!(
+        cap_res.get_next_state().get("cap_ok"),
+        Some(&Value::Bool(true))
+    );
+    assert_eq!(cap_res.get_draw_commands().len(), AI_SCRIPT_MAX_DRAW_CMDS);
+    assert_eq!(
+        cap_res.get_scene3d_commands().len(),
+        AI_SCRIPT_MAX_SCENE3D_CMDS
+    );
+    assert_eq!(cap_res.get_audio_commands().len(), AI_SCRIPT_MAX_AUDIO_CMDS);
+    assert_eq!(cap_res.get_host_commands().len(), AI_SCRIPT_MAX_HOST_CMDS);
+    for lim_call in [
+        "let a = fill(2048, 0); push(a, 1);",
+        "let a = fill(2048, 0); unshift(a, 1);",
+        "let a = fill(2048, 0); insert(a, 0, 1);",
+    ] {
+        assert!(
+            AiDynamicScriptVm::execute(
+                lim_call,
+                &AiDynamicStateMap::new(),
+                &AiDynamicStateMap::new(),
+                (100.0, 100.0),
+            )
+            .is_err()
+        );
+    }
+    let openui_bare: &str = r##"
+title = "Bare Nodes"
+state = { n: 0 }
+h1 = Script("""state.n = state.n + 1;""")
+root = Column([g_bare, g_alias, s_bare, s_alias, b_bare])
+g_bare = GameCanvas(200, 120)
+g_alias = GameCanvas(200, 120, { draw_script: h1, on_mount_handler: h1, on_tick_handler: h1, on_key_handler: h1, on_pointer_down_handler: h1, on_pointer_move_handler: h1, on_pointer_up_handler: h1, on_wheel_handler: h1, interactive_controls: true, allow_fullscreen: true })
+s_bare = Scene3d("Bare3D")
+s_alias = Scene3d("Alias3D", { accent_hex: "#22c55e", draw_script: h1, on_tick_handler: h1, on_key_handler: h1, on_pick_handler: h1, allow_fullscreen: true })
+b_bare = Button("Go", "nonexistent_handler")
+"##;
+    assert!(parse_ai_dynamic_spec(openui_bare).is_ok());
+    let alias_json: &str = r##"{
+        "title": "Alias Nodes & Ops",
+        "initial_state": { "open": false, "choice": "A", "items": [1] },
+        "root": {
+            "type": "div",
+            "children": [
+                { "type": "zstack", "children": [{ "type": "text", "text": "Z" }] },
+                { "type": "game_canvas" },
+                { "type": "scene3d", "title": "S" },
+                { "type": "dialog", "title": "D", "state_key": "open", "children": [] },
+                { "type": "radio", "state_key": "choice", "options": ["A", "B"] },
+                { "type": "diff", "old_text": "a", "new_text": "b" },
+                { "type": "json", "source": "{}" }
+            ]
+        },
+        "handlers": {
+            "all_aliases": [
+                { "op": "script", "code": "state.n = 1;" },
+                { "op": "call", "handler_id": "other" },
+                { "op": "each", "items_expr": "state.items", "ops": [] },
+                { "op": "map", "source_key": "items", "target_key": "out", "value_expr": "item" },
+                { "op": "sort", "key": "items" },
+                { "op": "sound", "cue": "tap" },
+                { "op": "tone", "freq_hz": 440.0 },
+                { "op": "prompt", "prompt_expr": "'hi'" }
+            ]
+        }
+    }"##;
+    assert!(parse_ai_dynamic_spec(alias_json).is_ok());
     ReactiveRuntime::reset();
 }

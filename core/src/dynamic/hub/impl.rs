@@ -623,6 +623,7 @@ impl Default for DynamicUpdateHub {
             deferred_hot_candidate: None,
             hot_update_status: Signal::new_detached(HotUpdateLiveStatus::default()),
             hot_update_connected: false,
+            guest_hot_swap: None,
             runtime_epoch: current_runtime_epoch(),
         };
         Self {
@@ -1935,6 +1936,7 @@ impl DynamicUpdateHub {
             deferred_hot_candidate: None,
             hot_update_status: Signal::new_detached(HotUpdateLiveStatus::default()),
             hot_update_connected: false,
+            guest_hot_swap: None,
             runtime_epoch: current_runtime_epoch(),
         };
         operation(&mut fallback)

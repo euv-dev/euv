@@ -67,10 +67,6 @@ pub(crate) const MODE_LIGHT_STR: &str = "Light";
 pub(crate) const MODE_DARK_STR: &str = "Dark";
 pub(crate) const MODE_SYSTEM_STR: &str = "System";
 pub(crate) const SETTINGS_MOTION_EASING_KEY: &str = "Easing Curve";
-pub(crate) const SETTINGS_HOT_SERVER_KEY: &str = "OTA Server";
-pub(crate) const SETTINGS_HOT_PROXY_KEY: &str = "HTTP Proxy";
-pub(crate) const SETTINGS_HOT_CHANNEL_KEY: &str = "Release Channel";
-pub(crate) const SETTINGS_HOT_DIRECT_PROXY: &str = "Direct (no proxy)";
 pub(crate) const SETTINGS_ADAPTIVE_TITLE: &str = "Adaptive Rendering";
 pub(crate) const SETTINGS_ADAPTIVE_SUB: &str = "GPU-first routing diagnostics, honest presentation timing, and visual-equivalence handoff controls.";
 pub(crate) const SETTINGS_ADAPTIVE_MODE_HEADING: &str = "Backend Switch Policy";
@@ -140,6 +136,38 @@ pub(crate) const SETTINGS_UPD_BTN_OPEN_RELEASE: &str = "Open Release Page";
 /// Note indicating progress is also published to the OS notification bar.
 pub(crate) const SETTINGS_UPD_NOTIFY_NOTE: &str =
     "Verifying SHA-256 checksum... Progress is mirrored to the system notification bar.";
-/// Fallback slot text before a dynamic `.wasm` release update is applied.
-pub(crate) const SETTINGS_UPD_SLOT_FALLBACK: &str =
-    "Release dynamic .wasm slot ready (built-in module active).";
+/// Segmented source tab label for GitHub Releases downloads.
+pub(crate) const SETTINGS_UPD_SRC_GITHUB: &str = "GitHub Releases";
+/// Segmented source tab label for Proxy / Hot-Update Server downloads.
+pub(crate) const SETTINGS_UPD_SRC_PROXY: &str = "Proxy / Server";
+/// Placeholder for the hot-update server URL input field.
+pub(crate) const SETTINGS_UPD_SERVER_PLACEHOLDER: &str = "http://127.0.0.1:8787";
+/// Placeholder for the optional HTTP proxy URL input field.
+pub(crate) const SETTINGS_UPD_PROXY_PLACEHOLDER: &str =
+    "Optional HTTP proxy (e.g. http://127.0.0.1:7890)";
+/// Inline trailing button label connecting to the hot-update server.
+pub(crate) const SETTINGS_UPD_BTN_CONNECT: &str = "Connect";
+/// Inline trailing button label disconnecting from the hot-update server.
+pub(crate) const SETTINGS_UPD_BTN_DISCONNECT: &str = "Disconnect";
+/// Button label forcing an immediate manifest pull from the connected server.
+pub(crate) const SETTINGS_UPD_BTN_PULL: &str = "Pull Now";
+/// Status badge text when connected to the proxy / hot-update server.
+pub(crate) const SETTINGS_UPD_PROXY_CONNECTED: &str = "Proxy Connected";
+/// Status badge text when disconnected from the proxy / hot-update server.
+pub(crate) const SETTINGS_UPD_PROXY_IDLE: &str = "Not Connected";
+/// Heading for the unified installed version history and manual rollback list.
+pub(crate) const SETTINGS_UPD_HISTORY_TITLE: &str = "Version History & Rollback";
+/// Subtitle explaining manual version switching without automatic rollback.
+pub(crate) const SETTINGS_UPD_HISTORY_SUB: &str = "Installed updates from GitHub Releases and Proxy servers stay pinned until you switch or restore manually.";
+/// Badge label identifying the currently active version in the history list.
+pub(crate) const SETTINGS_UPD_BADGE_ACTIVE: &str = "Active";
+/// Badge label for versions installed from GitHub Releases.
+pub(crate) const SETTINGS_UPD_BADGE_GITHUB: &str = "GitHub";
+/// Badge label for versions installed from a Proxy / Hot-Update server.
+pub(crate) const SETTINGS_UPD_BADGE_PROXY: &str = "Proxy";
+/// Badge label for locally loaded versions.
+pub(crate) const SETTINGS_UPD_BADGE_LOCAL: &str = "Local";
+/// Button label switching / rolling back to a historical version row.
+pub(crate) const SETTINGS_UPD_BTN_SWITCH: &str = "Rollback";
+/// Subtitle label for the built-in baseline row in the version history list.
+pub(crate) const SETTINGS_UPD_BUILTIN_DESC: &str = "Compiled-in native shell baseline";

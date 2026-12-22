@@ -2695,12 +2695,11 @@ fn assert_updater_wasm_live_mount_persistence_and_abi_rejection() {
     let mut upgraded_ctrl: ReleaseUpdateController =
         ReleaseUpdateController::new("euv-dev/euv".to_string(), "0.74.2".to_string());
     upgraded_ctrl.set_download_dir(stage_dir.clone());
-    assert!(
-        upgraded_ctrl
-            .restore_persisted_wasm(Some(&restart_mgr), RELEASE_HOT_UPDATE_SLOT)
-            .is_none()
-    );
-    assert!(!active_wasm_manifest_path(&stage_dir).exists());
+    let preserved_same_ver: ReleaseUpdateSnapshot = upgraded_ctrl
+        .restore_persisted_wasm(Some(&restart_mgr), RELEASE_HOT_UPDATE_SLOT)
+        .expect("pinned dynamic wasm must not auto-retire");
+    assert_eq!(preserved_same_ver.get_wasm_version(), 74_002);
+    assert!(active_wasm_manifest_path(&stage_dir).exists());
     let record: PersistedWasmRecord = PersistedWasmRecord::new(
         "0.74.2".to_string(),
         74_002,
@@ -3378,9 +3377,10 @@ fn app_guest_hot_swap_lifecycle_native_handoff_swap_clipboard_and_trap_rollback(
     );
     let wasm_trap: Vec<u8> =
         build_eb_guest_v2_wasm("0.74.3", Color::rgba(255, 0, 0, 255), true, false);
-    let trap_mgr: Rc<RefCell<GuestHotSwapManager>> = Rc::new(RefCell::new(
-        GuestHotSwapManager::new(GuestRuntimeConfig::default()),
-    ));
+    let mut trap_cfg: GuestRuntimeConfig = GuestRuntimeConfig::default();
+    let _: &mut GuestRuntimeConfig = trap_cfg.set_auto_rollback(true);
+    let trap_mgr: Rc<RefCell<GuestHotSwapManager>> =
+        Rc::new(RefCell::new(GuestHotSwapManager::new(trap_cfg)));
     let trap_init: GuestHostInit = app.build_guest_host_init("0.74.3");
     trap_mgr
         .borrow_mut()
@@ -3826,8 +3826,10 @@ fn app_guest_runner_platform_inits_event_traps_render_paths_and_gpu_present_reco
     }
     let wasm_ev_trap: Vec<u8> =
         build_eb_guest_v2_wasm_custom("0.74.1-trap", Color::rgba(10, 20, 30, 255), 0x02);
+    let mut trap_cfg: GuestRuntimeConfig = GuestRuntimeConfig::default();
+    let _: &mut GuestRuntimeConfig = trap_cfg.set_auto_rollback(true);
     let ev_trap_mgr: Rc<RefCell<GuestHotSwapManager>> = Rc::new(RefCell::new(
-        GuestHotSwapManager::new(GuestRuntimeConfig::default())
+        GuestHotSwapManager::new(trap_cfg)
             .with_persistence(GuestPersistenceStore::new(tmp_dir.clone())),
     ));
     let ev_trap_init: GuestHostInit = app.build_guest_host_init("0.74.1-trap");
@@ -3883,9 +3885,10 @@ fn app_guest_runner_platform_inits_event_traps_render_paths_and_gpu_present_reco
     );
     let wasm_render_trap: Vec<u8> =
         build_eb_guest_v2_wasm_custom("0.74.5", Color::rgba(60, 80, 100, 255), 0x48);
-    let rtrap_mgr: Rc<RefCell<GuestHotSwapManager>> = Rc::new(RefCell::new(
-        GuestHotSwapManager::new(GuestRuntimeConfig::default()),
-    ));
+    let mut rtrap_cfg: GuestRuntimeConfig = GuestRuntimeConfig::default();
+    let _: &mut GuestRuntimeConfig = rtrap_cfg.set_auto_rollback(true);
+    let rtrap_mgr: Rc<RefCell<GuestHotSwapManager>> =
+        Rc::new(RefCell::new(GuestHotSwapManager::new(rtrap_cfg)));
     let rtrap_init: GuestHostInit = app.build_guest_host_init("0.74.5");
     rtrap_mgr
         .borrow_mut()
@@ -4030,9 +4033,10 @@ fn release_updater_full_app_wasm_ready_lkg_restore_rollback_clear_and_export_par
         .record_active("0.75.1", &sha_v2, "", &wasm_v2)
         .expect("record v2");
     fs::write(store.active_wasm_path(), b"corrupt-active").expect("corrupt active");
-    let mgr_rc: Rc<RefCell<GuestHotSwapManager>> = Rc::new(RefCell::new(GuestHotSwapManager::new(
-        GuestRuntimeConfig::default(),
-    )));
+    let mut lkg_cfg: GuestRuntimeConfig = GuestRuntimeConfig::default();
+    let _: &mut GuestRuntimeConfig = lkg_cfg.set_auto_rollback(true);
+    let mgr_rc: Rc<RefCell<GuestHotSwapManager>> =
+        Rc::new(RefCell::new(GuestHotSwapManager::new(lkg_cfg)));
     ctrl.bind_guest_hot_swap(Rc::clone(&mgr_rc));
     mgr_rc.borrow_mut().persistence = None;
     let lkg_snap: ReleaseUpdateSnapshot = ctrl

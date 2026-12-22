@@ -27,7 +27,7 @@ impl error::Error for AiDynamicParseError {}
 
 /// Default empty specification containing a blank vertical layout root.
 impl Default for AiDynamicSpec {
-    /// Creates an empty valid `AiDynamicSpec` with schema version `1`.
+    /// Creates an empty valid `AiDynamicSpec` with schema version `2`.
     ///
     /// # Returns
     ///
@@ -44,6 +44,8 @@ impl Default for AiDynamicSpec {
                 align: AiDynamicAlign::Start,
                 children: Vec::new(),
             },
+            handlers: BTreeMap::new(),
+            on_mount: Vec::new(),
         }
     }
 }
@@ -56,7 +58,7 @@ impl Default for AiDynamicSource {
     ///
     /// - `Self` - Default `AiDynamicSource::Spec`.
     fn default() -> Self {
-        Self::Spec(AiDynamicSpec::default())
+        Self::Spec(Box::default())
     }
 }
 
@@ -133,6 +135,42 @@ impl AiDynamicEvalScope {
 
 /// Operation execution helpers for `AiDynamicRuntime`.
 impl AiDynamicRuntime {
+    /// Constructs a new internal [`AiDynamicRuntime`] from grouped state, handlers, audio, and host callback parts.
+    ///
+    /// # Arguments
+    ///
+    /// - `Signal<AiDynamicStateMap>` - Reactive state map signal.
+    /// - `Rc<AiDynamicStateMap>` - Immutable initial state snapshot.
+    /// - `Rc<BTreeMap<String, Vec<AiDynamicOp>>>` - Shared named handlers map.
+    /// - `Rc<RefCell<AudioBus>>` - Shared native audio bus.
+    /// - `Option<AiDynamicHostCallback>` - Optional host bridge callback.
+    /// - `ThemeTokens` - Base theme tokens.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Initialized runtime instance.
+    #[must_use]
+    pub(crate) fn create(
+        state: Signal<AiDynamicStateMap>,
+        initial_state: Rc<AiDynamicStateMap>,
+        handlers: Rc<BTreeMap<String, Vec<AiDynamicOp>>>,
+        audio_bus: Rc<RefCell<AudioBus>>,
+        host_callback: Option<AiDynamicHostCallback>,
+        tokens: ThemeTokens,
+    ) -> Self {
+        Self {
+            state,
+            initial_state,
+            handlers,
+            audio_bus,
+            toast: Signal::new(None),
+            toast_seq: Rc::new(Cell::new(0)),
+            active_webview: Signal::new(None),
+            host_callback,
+            tokens,
+        }
+    }
+
     /// Executes `ops` against the live reactive state signal, updating toasts, WebView preview state, and host callbacks.
     ///
     /// # Arguments
@@ -141,12 +179,39 @@ impl AiDynamicRuntime {
     /// - `&[AiDynamicOp]` - Operations to execute.
     /// - `&AiDynamicEvalScope` - Active loop evaluation scope.
     pub(crate) fn execute_ops(&self, ops: &[AiDynamicOp], scope: &AiDynamicEvalScope) {
+        let empty_event: BTreeMap<String, Value> = BTreeMap::new();
+        self.execute_ops_with_event(
+            ops,
+            scope,
+            &empty_event,
+            (AI_C2D_DEFAULT_WIDTH_PX, AI_C2D_DEFAULT_HEIGHT_PX),
+        );
+    }
+
+    /// Executes `ops` with an explicit event payload map and viewport dimensions, updating state, toasts, audio bus, WebView state, and host callbacks.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Runtime context reference.
+    /// - `&[AiDynamicOp]` - Operations to execute.
+    /// - `&AiDynamicEvalScope` - Active loop evaluation scope.
+    /// - `&BTreeMap<String, Value>` - Event payload map bound to `event.*` inside `RunScript`.
+    /// - `(f32, f32)` - Active viewport dimensions `(width, height)`.
+    pub(crate) fn execute_ops_with_event(
+        &self,
+        ops: &[AiDynamicOp],
+        scope: &AiDynamicEvalScope,
+        event_map: &BTreeMap<String, Value>,
+        viewport_dims: (f32, f32),
+    ) {
         if ops.is_empty() {
             return;
         }
         let Self {
             state,
             initial_state,
+            handlers,
+            audio_bus,
             toast,
             toast_seq,
             active_webview,
@@ -156,7 +221,15 @@ impl AiDynamicRuntime {
         let mut next_state: AiDynamicStateMap = state.get_untracked();
         let prev_state: AiDynamicStateMap = next_state.clone();
         let (maybe_toast, host_events): (Option<AiDynamicToastState>, Vec<AiDynamicHostEvent>) =
-            execute_ai_dynamic_ops(ops, &mut next_state, initial_state, scope);
+            execute_ai_dynamic_ops_with_context(
+                ops,
+                &mut next_state,
+                initial_state,
+                handlers,
+                scope,
+                event_map,
+                viewport_dims,
+            );
         if next_state != prev_state {
             let _: bool = state.set(next_state);
         }
@@ -174,7 +247,20 @@ impl AiDynamicRuntime {
                 AiDynamicHostEvent::CloseWebView => {
                     let _: bool = active_webview.set(None);
                 }
-                AiDynamicHostEvent::EmitAction { .. } | AiDynamicHostEvent::CopyText { .. } => {}
+                AiDynamicHostEvent::PlaySound {
+                    cue,
+                    volume,
+                    pan,
+                    pitch,
+                } => {
+                    if let Ok(mut bus) = audio_bus.try_borrow_mut() {
+                        bus.play(resolve_ai_sound_cue(cue), *volume, *pan, *pitch);
+                    }
+                }
+                AiDynamicHostEvent::EmitAction { .. }
+                | AiDynamicHostEvent::CopyText { .. }
+                | AiDynamicHostEvent::PlayTone { .. }
+                | AiDynamicHostEvent::SendPrompt { .. } => {}
             }
             if let Some(cb_rc) = host_callback
                 && let Ok(mut cb) = cb_rc.try_borrow_mut()
@@ -870,7 +956,7 @@ impl EuvAiDynamicUi {
     /// - `Self` - Configured component descriptor.
     #[must_use]
     pub fn from_spec(spec: AiDynamicSpec, tokens: ThemeTokens) -> Self {
-        Self::new(AiDynamicSource::Spec(spec), tokens)
+        Self::new(AiDynamicSource::Spec(Box::new(spec)), tokens)
     }
 
     /// Creates an `EuvAiDynamicUi` component driven by a reactive `Signal<Option<AiDynamicSpec>>`.
@@ -888,11 +974,11 @@ impl EuvAiDynamicUi {
         Self::new(AiDynamicSource::SpecSignal(spec), tokens)
     }
 
-    /// Creates an `EuvAiDynamicUi` component driven by a reactive raw or streaming JSON `Signal<String>`.
+    /// Creates an `EuvAiDynamicUi` component driven by a reactive raw or streaming JSON/OpenUI-Lang `Signal<String>`.
     ///
     /// # Arguments
     ///
-    /// - `Signal<String>` - Reactive JSON payload signal.
+    /// - `Signal<String>` - Reactive JSON or OpenUI-Lang payload signal.
     /// - `ThemeTokens` - Active design tokens.
     ///
     /// # Returns
@@ -901,6 +987,21 @@ impl EuvAiDynamicUi {
     #[must_use]
     pub fn from_json_signal(json: Signal<String>, tokens: ThemeTokens) -> Self {
         Self::new(AiDynamicSource::JsonSignal(json), tokens)
+    }
+
+    /// Creates an `EuvAiDynamicUi` component driven by a live progressive streaming signal supporting both OpenUI-Lang and JSON with state-preserving reconciliation.
+    ///
+    /// # Arguments
+    ///
+    /// - `Signal<String>` - Reactive progressive stream buffer signal.
+    /// - `ThemeTokens` - Active design tokens.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Configured streaming component descriptor with `streaming_mode` enabled.
+    #[must_use]
+    pub fn from_stream_signal(stream: Signal<String>, tokens: ThemeTokens) -> Self {
+        Self::new(AiDynamicSource::StreamSignal(stream), tokens).streaming_mode(true)
     }
 
     /// Binds an external controlled reactive state map signal.
@@ -1016,15 +1117,17 @@ impl EuvAiDynamicUi {
             AiDynamicSource::Spec(spec) => {
                 let state_sig: Signal<AiDynamicStateMap> =
                     external_state.unwrap_or_else(|| Signal::new(spec.get_initial_state().clone()));
-                let runtime: AiDynamicRuntime = AiDynamicRuntime::new(
+                let runtime: AiDynamicRuntime = AiDynamicRuntime::create(
                     state_sig,
                     Rc::new(spec.get_initial_state().clone()),
-                    Signal::new(None),
-                    Rc::new(Cell::new(0)),
-                    Signal::new(None),
+                    Rc::new(spec.get_handlers().clone()),
+                    Rc::new(RefCell::new(AudioBus::default())),
                     host_cb,
                     base_tokens,
                 );
+                if !spec.get_on_mount().is_empty() {
+                    runtime.execute_ops(spec.get_on_mount(), &AiDynamicEvalScope::default());
+                }
                 let body: NodeId = mount_ai_dynamic_spec_body(&spec, runtime, hide_header, false);
                 view! {
                     column {
@@ -1034,6 +1137,10 @@ impl EuvAiDynamicUi {
                 }
             }
             AiDynamicSource::SpecSignal(spec_sig) => {
+                let shared_state: Signal<AiDynamicStateMap> =
+                    external_state.unwrap_or_else(|| Signal::new(AiDynamicStateMap::new()));
+                let shared_audio: Rc<RefCell<AudioBus>> =
+                    Rc::new(RefCell::new(AudioBus::default()));
                 let build_spec = move || -> Vec<NodeId> {
                     let live: ThemeTokens = use_live_tokens(base_tokens);
                     let Some(spec) = spec_sig.get() else {
@@ -1045,17 +1152,28 @@ impl EuvAiDynamicUi {
                             }
                         }];
                     };
-                    let state_sig: Signal<AiDynamicStateMap> = external_state
-                        .unwrap_or_else(|| Signal::new(spec.get_initial_state().clone()));
-                    let runtime: AiDynamicRuntime = AiDynamicRuntime::new(
-                        state_sig,
+                    let mut merged_state: AiDynamicStateMap = shared_state.get_untracked();
+                    let mut changed: bool = false;
+                    for (k, v) in spec.get_initial_state().iter() {
+                        if !merged_state.contains_key(k) {
+                            let _: Option<Value> = merged_state.insert(k.clone(), v.clone());
+                            changed = true;
+                        }
+                    }
+                    if changed {
+                        let _: bool = shared_state.set(merged_state);
+                    }
+                    let runtime: AiDynamicRuntime = AiDynamicRuntime::create(
+                        shared_state,
                         Rc::new(spec.get_initial_state().clone()),
-                        Signal::new(None),
-                        Rc::new(Cell::new(0)),
-                        Signal::new(None),
+                        Rc::new(spec.get_handlers().clone()),
+                        Rc::clone(&shared_audio),
                         host_cb.clone(),
                         base_tokens,
                     );
+                    if !spec.get_on_mount().is_empty() {
+                        runtime.execute_ops(spec.get_on_mount(), &AiDynamicEvalScope::default());
+                    }
                     vec![mount_ai_dynamic_spec_body(
                         &spec,
                         runtime,
@@ -1070,11 +1188,18 @@ impl EuvAiDynamicUi {
                     }
                 }
             }
-            AiDynamicSource::JsonSignal(json_sig) => {
+            AiDynamicSource::JsonSignal(json_sig) | AiDynamicSource::StreamSignal(json_sig) => {
+                let is_stream_mode: bool = streaming_mode;
+                let shared_state: Signal<AiDynamicStateMap> =
+                    external_state.unwrap_or_else(|| Signal::new(AiDynamicStateMap::new()));
+                let shared_audio: Rc<RefCell<AudioBus>> =
+                    Rc::new(RefCell::new(AudioBus::default()));
+                let mounted_on_complete: Rc<Cell<bool>> = Rc::new(Cell::new(false));
                 let build_json = move || -> Vec<NodeId> {
                     let live: ThemeTokens = use_live_tokens(base_tokens);
                     let raw: String = json_sig.get();
                     if raw.trim().is_empty() {
+                        mounted_on_complete.set(false);
                         return vec![view! {
                             EuvEmpty {
                                 title: AI_DYNAMIC_EMPTY_SPEC_TITLE.to_string()
@@ -1085,17 +1210,32 @@ impl EuvAiDynamicUi {
                     }
                     match parse_ai_dynamic_spec(&raw) {
                         Ok(spec) => {
-                            let state_sig: Signal<AiDynamicStateMap> = external_state
-                                .unwrap_or_else(|| Signal::new(spec.get_initial_state().clone()));
-                            let runtime: AiDynamicRuntime = AiDynamicRuntime::new(
-                                state_sig,
+                            let mut cur_state: AiDynamicStateMap = shared_state.get_untracked();
+                            let mut changed: bool = false;
+                            for (k, v) in spec.get_initial_state().iter() {
+                                if !cur_state.contains_key(k) {
+                                    let _: Option<Value> = cur_state.insert(k.clone(), v.clone());
+                                    changed = true;
+                                }
+                            }
+                            if changed {
+                                let _: bool = shared_state.set(cur_state);
+                            }
+                            let runtime: AiDynamicRuntime = AiDynamicRuntime::create(
+                                shared_state,
                                 Rc::new(spec.get_initial_state().clone()),
-                                Signal::new(None),
-                                Rc::new(Cell::new(0)),
-                                Signal::new(None),
+                                Rc::new(spec.get_handlers().clone()),
+                                Rc::clone(&shared_audio),
                                 host_cb.clone(),
                                 base_tokens,
                             );
+                            if !spec.get_on_mount().is_empty() && !mounted_on_complete.get() {
+                                mounted_on_complete.set(true);
+                                runtime.execute_ops(
+                                    spec.get_on_mount(),
+                                    &AiDynamicEvalScope::default(),
+                                );
+                            }
                             vec![mount_ai_dynamic_spec_body(
                                 &spec,
                                 runtime,
@@ -1104,19 +1244,27 @@ impl EuvAiDynamicUi {
                             )]
                         }
                         Err(err) => {
-                            if streaming_mode
+                            mounted_on_complete.set(false);
+                            if is_stream_mode
                                 && let Some(partial_spec) = parse_streaming_ai_dynamic_spec(&raw)
                             {
-                                let state_sig: Signal<AiDynamicStateMap> = external_state
-                                    .unwrap_or_else(|| {
-                                        Signal::new(partial_spec.get_initial_state().clone())
-                                    });
-                                let runtime: AiDynamicRuntime = AiDynamicRuntime::new(
-                                    state_sig,
+                                let mut cur_state: AiDynamicStateMap = shared_state.get_untracked();
+                                let mut changed: bool = false;
+                                for (k, v) in partial_spec.get_initial_state().iter() {
+                                    if !cur_state.contains_key(k) {
+                                        let _: Option<Value> =
+                                            cur_state.insert(k.clone(), v.clone());
+                                        changed = true;
+                                    }
+                                }
+                                if changed {
+                                    let _: bool = shared_state.set(cur_state);
+                                }
+                                let runtime: AiDynamicRuntime = AiDynamicRuntime::create(
+                                    shared_state,
                                     Rc::new(partial_spec.get_initial_state().clone()),
-                                    Signal::new(None),
-                                    Rc::new(Cell::new(0)),
-                                    Signal::new(None),
+                                    Rc::new(partial_spec.get_handlers().clone()),
+                                    Rc::clone(&shared_audio),
                                     host_cb.clone(),
                                     base_tokens,
                                 );

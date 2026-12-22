@@ -743,8 +743,18 @@ fn build_settings_update_body(
         format!("v{}", snap.get_latest_version().trim_start_matches('v'))
     };
     let full_app_active: bool = snap.get_full_app_wasm_active();
+    let active_src_tag: &str = match snap.get_active_source().as_str() {
+        GUEST_SOURCE_GITHUB => SETTINGS_UPD_BADGE_GITHUB,
+        GUEST_SOURCE_PROXY => SETTINGS_UPD_BADGE_PROXY,
+        GUEST_SOURCE_LOCAL => SETTINGS_UPD_BADGE_LOCAL,
+        _ => "",
+    };
     let wasm_label: String = if full_app_active {
-        format!("v{effective_ver} · {SETTINGS_UPD_FULL_APP_ACTIVE}")
+        if active_src_tag.is_empty() {
+            format!("v{effective_ver} · {SETTINGS_UPD_FULL_APP_ACTIVE}")
+        } else {
+            format!("v{effective_ver} · {active_src_tag}")
+        }
     } else if snap.get_wasm_version() == 0 {
         SETTINGS_UPD_BUILTIN.to_string()
     } else {
@@ -1046,7 +1056,381 @@ fn build_settings_update_body(
     }
 }
 
-/// Mounts the App Updates & Hot Update settings card wired to `ReleaseUpdateController` and proxy config.
+/// Builds the unified installed Version History & Manual Rollback list from `snap`.
+///
+/// # Arguments
+///
+/// - `&ShowcaseState` - Reactive showcase state.
+/// - `ThemeTokens` - Active resolved design tokens.
+/// - `&ReleaseUpdateSnapshot` - Current updater snapshot containing unified version history.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted version history list container.
+fn build_settings_version_history_section(
+    state: &ShowcaseState,
+    tokens: ThemeTokens,
+    snap: &ReleaseUpdateSnapshot,
+) -> NodeId {
+    let palette: ThemePalette = tokens.get_palette();
+    let geometry: ThemeGeometry = tokens.get_geometry();
+    let card_fg: Color = palette.surface(SurfaceRole::Card).get_fg();
+    let muted_fg: Color =
+        palette.readable_foreground_with(palette.get_muted_foreground(), palette.get_card());
+    let head_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Text::Size(Length::Number(13.5))
+        Text::Weight(FontWeight::SemiBold)
+        Text::Color(card_fg)
+    };
+    let sub_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Text::Size(Length::Number(12.0))
+        Text::Color(muted_fg)
+        Text::Overflow(TextOverflow::Wrap)
+    };
+    let list_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(SPACE_XS))
+        Layout::Overflow(Overflow::Hidden)
+    };
+    let row_card_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Flex::JustifyContent(JustifyContent::SpaceBetween)
+        Flex::Wrap(FlexWrap::Wrap)
+        Space::Padding(Edges::new(SPACE_SM, SPACE_MD, SPACE_SM, SPACE_MD))
+        Space::Gap(Length::Number(SPACE_SM))
+        Paint::Background(palette.get_background())
+        Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
+        Paint::Radius(Length::Number(geometry.get_radius_md()))
+        Layout::Overflow(Overflow::Hidden)
+    };
+    let info_col_style: Style = style! {
+        Flex::Direction(FlexDirection::Column)
+        Flex::Grow(FlexFactor::One)
+        Flex::Shrink(FlexFactor::One)
+        Width::Min(Length::Number(0.0))
+        Space::Gap(Length::Number(2.0))
+    };
+    let title_row_style: Style = style! {
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Flex::Wrap(FlexWrap::Wrap)
+        Space::Gap(Length::Number(SPACE_XS))
+    };
+    let ver_text_style: Style = style! {
+        Text::Size(Length::Number(13.0))
+        Text::Weight(FontWeight::SemiBold)
+        Text::Color(palette.readable_foreground_with(palette.get_foreground(), palette.get_background()))
+    };
+    let meta_text_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Text::Size(Length::Number(11.5))
+        Text::Color(palette.readable_foreground_with(palette.get_muted_foreground(), palette.get_background()))
+        Text::Overflow(TextOverflow::Wrap)
+    };
+    let mut rows: Vec<NodeId> = Vec::new();
+    for entry in snap.get_version_history().iter() {
+        let ver_label: String = format!("v{}", entry.get_version().trim_start_matches('v'));
+        let src_label: &str = match entry.get_source().as_str() {
+            GUEST_SOURCE_GITHUB => SETTINGS_UPD_BADGE_GITHUB,
+            GUEST_SOURCE_PROXY => SETTINGS_UPD_BADGE_PROXY,
+            _ => SETTINGS_UPD_BADGE_LOCAL,
+        };
+        let src_tone: EuvTone = match entry.get_source().as_str() {
+            GUEST_SOURCE_GITHUB => EuvTone::Primary,
+            GUEST_SOURCE_PROXY => EuvTone::Warning,
+            _ => EuvTone::Neutral,
+        };
+        let short_sha: &str = SafeSync::utf8_prefix(entry.get_sha256(), 8);
+        let size_str: String = ReleaseInfo::format_bytes(entry.get_size_bytes());
+        let meta_line: String = if entry.get_source_url().is_empty() {
+            format!("{short_sha} · {size_str}")
+        } else {
+            format!("{short_sha} · {size_str} · {}", entry.get_source_url())
+        };
+        let trailing_ctrl: NodeId = if entry.get_active() {
+            view! {
+                EuvBadge {
+                    label: SETTINGS_UPD_BADGE_ACTIVE.to_string()
+                    tone: EuvTone::Success
+                    tokens: tokens
+                }
+            }
+        } else {
+            let st_switch: ShowcaseState = state.clone();
+            let target_sha: String = entry.get_sha256().clone();
+            let on_switch = move |_: &Event| {
+                st_switch.switch_release_wasm_version(&target_sha);
+            };
+            view! {
+                EuvButton {
+                    label: SETTINGS_UPD_BTN_SWITCH.to_string()
+                    tokens: tokens
+                    outline()
+                    small()
+                    on_click: on_switch
+                }
+            }
+        };
+        rows.push(view! {
+            row {
+                style: row_card_style
+                column {
+                    style: info_col_style
+                    row {
+                        style: title_row_style
+                        text {
+                            style: ver_text_style
+                            { ver_label }
+                        }
+                        EuvBadge {
+                            label: src_label.to_string()
+                            tone: src_tone
+                            tokens: tokens
+                        }
+                    }
+                    text {
+                        style: meta_text_style
+                        { meta_line }
+                    }
+                }
+                { trailing_ctrl }
+            }
+        });
+    }
+    let builtin_active: bool = !snap.get_full_app_wasm_active() && snap.get_wasm_version() == 0;
+    let builtin_ver: String = format!(
+        "v{} ({SETTINGS_UPD_BUILTIN})",
+        snap.get_current_version().trim_start_matches('v')
+    );
+    let builtin_trailing: NodeId = if builtin_active {
+        view! {
+            EuvBadge {
+                label: SETTINGS_UPD_BADGE_ACTIVE.to_string()
+                tone: EuvTone::Success
+                tokens: tokens
+            }
+        }
+    } else {
+        let st_restore: ShowcaseState = state.clone();
+        let on_restore = move |_: &Event| {
+            st_restore.restore_release_wasm();
+        };
+        view! {
+            EuvButton {
+                label: SETTINGS_UPD_BTN_RESTORE.to_string()
+                tokens: tokens
+                outline()
+                small()
+                on_click: on_restore
+            }
+        }
+    };
+    rows.push(view! {
+        row {
+            style: row_card_style
+            column {
+                style: info_col_style
+                text {
+                    style: ver_text_style
+                    { builtin_ver }
+                }
+                text {
+                    style: meta_text_style
+                    { SETTINGS_UPD_BUILTIN_DESC }
+                }
+            }
+            { builtin_trailing }
+        }
+    });
+    let wrap_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(SPACE_XS))
+    };
+    view! {
+        column {
+            style: wrap_style
+            text {
+                style: head_style
+                { SETTINGS_UPD_HISTORY_TITLE }
+            }
+            text {
+                style: sub_style
+                { SETTINGS_UPD_HISTORY_SUB }
+            }
+            column {
+                style: list_style
+                ..rows
+            }
+        }
+    }
+}
+
+/// Builds the Proxy / Hot-Update Server configuration and live status body with concentric inline trailing actions.
+///
+/// # Arguments
+///
+/// - `&ShowcaseState` - Reactive showcase state.
+/// - `ThemeTokens` - Active resolved design tokens.
+/// - `Signal<String>` - Server URL input signal.
+/// - `Signal<String>` - Optional HTTP proxy URL input signal.
+/// - `Signal<String>` - Release channel input signal.
+/// - `&HotUpdateLiveStatus` - Current live proxy status snapshot.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted proxy update source body.
+fn build_settings_proxy_body(
+    state: &ShowcaseState,
+    tokens: ThemeTokens,
+    server_sig: Signal<String>,
+    proxy_sig: Signal<String>,
+    channel_sig: Signal<String>,
+    live_status: &HotUpdateLiveStatus,
+) -> NodeId {
+    let palette: ThemePalette = tokens.get_palette();
+    let connected: bool = live_status.get_connected();
+    let st_toggle: ShowcaseState = state.clone();
+    let on_toggle_connect = move |_: &Event| {
+        if connected {
+            st_toggle.disconnect_hot_update_proxy();
+        } else {
+            st_toggle.connect_hot_update_proxy(
+                &server_sig.get_untracked(),
+                &proxy_sig.get_untracked(),
+                &channel_sig.get_untracked(),
+            );
+        }
+    };
+    let trailing_btn: NodeId = if connected {
+        view! {
+            EuvButton {
+                label: SETTINGS_UPD_BTN_DISCONNECT.to_string()
+                tokens: tokens
+                secondary()
+                small()
+                on_click: on_toggle_connect
+            }
+        }
+    } else {
+        view! {
+            EuvButton {
+                label: SETTINGS_UPD_BTN_CONNECT.to_string()
+                tokens: tokens
+                small()
+                on_click: on_toggle_connect
+            }
+        }
+    };
+    let server_input: NodeId = EuvInput::new(
+        server_sig,
+        SETTINGS_UPD_SERVER_PLACEHOLDER.to_string(),
+        tokens,
+    )
+    .trailing(trailing_btn)
+    .mount();
+    let proxy_input: NodeId = EuvInput::new(
+        proxy_sig,
+        SETTINGS_UPD_PROXY_PLACEHOLDER.to_string(),
+        tokens,
+    )
+    .mount();
+    let status_badge: NodeId = view! {
+        EuvBadge {
+            label: if connected {
+                SETTINGS_UPD_PROXY_CONNECTED.to_string()
+            } else {
+                SETTINGS_UPD_PROXY_IDLE.to_string()
+            }
+            tone: if connected {
+                EuvTone::Success
+            } else {
+                EuvTone::Neutral
+            }
+            tokens: tokens
+        }
+    };
+    let mut actions: Vec<NodeId> = Vec::new();
+    if connected {
+        let st_pull: ShowcaseState = state.clone();
+        let on_pull = move |_: &Event| {
+            st_pull.pull_hot_update_proxy();
+        };
+        actions.push(view! {
+            EuvButton {
+                label: SETTINGS_UPD_BTN_PULL.to_string()
+                tokens: tokens
+                secondary()
+                small()
+                on_click: on_pull
+            }
+        });
+    }
+    let route_sig: Signal<String> = state.get_route();
+    let on_open_dynamic = move |_: &Event| {
+        let _: bool = route_sig.set_if_changed(ROUTE_DYNAMIC.to_string());
+    };
+    actions.push(view! {
+        EuvButton {
+            label: SETTINGS_BTN_OPEN_HOT_UPDATE.to_string()
+            tokens: tokens
+            outline()
+            small()
+            on_click: on_open_dynamic
+        }
+    });
+    let mut action_row: EuvActionRow = EuvActionRow::new();
+    let _: &mut EuvActionRow = action_row.set_children(actions);
+    let action_node: NodeId = action_row.mount();
+    let status_row_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Row)
+        Flex::AlignItems(AlignItems::Center)
+        Flex::Wrap(FlexWrap::Wrap)
+        Space::Gap(Length::Number(SPACE_XS))
+    };
+    let err_text: String = live_status.get_last_error().clone();
+    let err_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Text::Size(Length::Number(12.0))
+        Text::Color(palette.readable_foreground_with(palette.get_destructive(), palette.get_card()))
+        Text::Overflow(TextOverflow::Wrap)
+    };
+    let mut extra_nodes: Vec<NodeId> = Vec::new();
+    if !err_text.is_empty() {
+        extra_nodes.push(view! {
+            text {
+                style: err_style
+                { err_text }
+            }
+        });
+    }
+    let body_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(SPACE_SM))
+    };
+    view! {
+        column {
+            style: body_style
+            row {
+                style: status_row_style
+                { status_badge }
+            }
+            { server_input }
+            { proxy_input }
+            ..extra_nodes
+            { action_node }
+        }
+    }
+}
+
+/// Mounts the unified App Updates & Hot Update settings card supporting both GitHub Releases and Proxy / Server download sources plus historical version rollback.
 ///
 /// # Arguments
 ///
@@ -1057,85 +1441,77 @@ fn build_settings_update_body(
 ///
 /// - `NodeId` - Mounted hot-update status card handle.
 pub(crate) fn mount_settings_hot_update_card(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
-    let palette: ThemePalette = tokens.get_palette();
-    let geometry: ThemeGeometry = tokens.get_geometry();
     let config_spec: HotUpdateProxyConfig = UpdateClientConfig::resolve_proxy_env();
-    let proxy_label: &str = config_spec
-        .proxy_url_str()
-        .unwrap_or(SETTINGS_HOT_DIRECT_PROXY);
-    let ota_desc: NodeId = EuvDescriptions::new(
-        vec![
-            EuvDescriptionItem::new(
-                SETTINGS_HOT_SERVER_KEY.to_string(),
-                config_spec.get_server_url().to_string(),
-            ),
-            EuvDescriptionItem::new(SETTINGS_HOT_PROXY_KEY.to_string(), proxy_label.to_string()),
-            EuvDescriptionItem::new(
-                SETTINGS_HOT_CHANNEL_KEY.to_string(),
-                config_spec.get_channel().to_string(),
-            ),
-        ],
-        tokens,
-    )
-    .columns(3)
-    .bordered(true)
-    .mount();
+    let live_status_sig: Signal<HotUpdateLiveStatus> =
+        state.get_dynamic_hub().hot_update_status_signal();
+    let init_live: HotUpdateLiveStatus = live_status_sig.get_untracked();
+    let init_server: String = if init_live.get_server_url().is_empty() {
+        config_spec.get_server_url().clone()
+    } else {
+        init_live.get_server_url().clone()
+    };
+    let init_proxy: String = if init_live.get_proxy_url().is_empty() {
+        config_spec.proxy_url_str().unwrap_or("").to_string()
+    } else {
+        init_live.get_proxy_url().clone()
+    };
+    let init_channel: String = if init_live.get_channel().is_empty() {
+        config_spec.get_channel().clone()
+    } else {
+        init_live.get_channel().clone()
+    };
+    let source_tab_sig: Signal<usize> = Signal::new(0);
+    let server_sig: Signal<String> = Signal::new(init_server);
+    let proxy_sig: Signal<String> = Signal::new(init_proxy);
+    let channel_sig: Signal<String> = Signal::new(init_channel);
+    let source_tabs: Vec<String> = vec![
+        SETTINGS_UPD_SRC_GITHUB.to_string(),
+        SETTINGS_UPD_SRC_PROXY.to_string(),
+    ];
+    let source_segmented: NodeId = view! {
+        EuvSegmented {
+            options: source_tabs
+            selected: source_tab_sig
+            tokens: tokens
+        }
+    };
     let mut ctx: Context = Context::current();
     let host_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Flex::Direction(FlexDirection::Column)
+        Space::Gap(Length::Number(SPACE_MD))
     };
     let update_host: NodeId = ctx.view(host_style);
     let snap_sig: Signal<ReleaseUpdateSnapshot> = state.get_release_update_snapshot();
     let st_bind: ShowcaseState = state.clone();
     ctx.bind_children(update_host, move || {
+        let selected_tab: usize = source_tab_sig.get();
         let snap: ReleaseUpdateSnapshot = snap_sig.get();
+        let live_status: HotUpdateLiveStatus = live_status_sig.get();
         let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
-        vec![build_settings_update_body(&st_bind, live_tok, &snap)]
+        let source_body: NodeId = if selected_tab == 1 {
+            build_settings_proxy_body(
+                &st_bind,
+                live_tok,
+                server_sig,
+                proxy_sig,
+                channel_sig,
+                &live_status,
+            )
+        } else {
+            build_settings_update_body(&st_bind, live_tok, &snap)
+        };
+        let history_section: NodeId =
+            build_settings_version_history_section(&st_bind, live_tok, &snap);
+        vec![source_body, history_section]
     });
-    let slot_box_style: Style = style! {
-        Width::Size(Length::Percent(100.0))
-        Space::Padding(Edges::all(SPACE_SM))
-        Paint::Background(palette.get_muted())
-        Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
-        Paint::Radius(Length::Number(geometry.get_radius_md()))
-    };
-    let slot_text_style: Style = style! {
-        Text::Size(Length::Number(12.0))
-        Text::Color(palette.readable_foreground_with(
-            palette.get_muted_foreground(),
-            palette.get_muted(),
-        ))
-    };
-    let route_sig: Signal<String> = state.get_route();
-    let on_open_dynamic = move |_: &Event| {
-        let _: bool = route_sig.set_if_changed(ROUTE_DYNAMIC.to_string());
-    };
     view! {
         EuvCard {
             title: SETTINGS_HOT_UPDATE_TITLE.to_string()
             tokens: tokens
             subtitle: SETTINGS_HOT_UPDATE_SUB
+            { source_segmented }
             { update_host }
-            slot {
-                id: RELEASE_HOT_UPDATE_SLOT
-                row {
-                    style: slot_box_style
-                    text {
-                        style: slot_text_style
-                        { SETTINGS_UPD_SLOT_FALLBACK }
-                    }
-                }
-            }
-            { ota_desc }
-            EuvActionRow {
-                EuvButton {
-                    label: SETTINGS_BTN_OPEN_HOT_UPDATE.to_string()
-                    tokens: tokens
-                    outline()
-                    on_click: on_open_dynamic
-                }
-            }
         }
     }
 }

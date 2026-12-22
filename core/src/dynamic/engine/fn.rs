@@ -800,6 +800,9 @@ pub(crate) fn warm_verified_artifact(
     }
     match artifact.get_kind() {
         ArtifactKind::WasmComponent => {
+            if wasm_exports_symbol(bytes, GUEST_EXPORT_ABI_VERSION) {
+                return Ok(WarmedArtifact::GuestApp(Arc::new(bytes.to_vec())));
+            }
             let parsed: WasmParsedModule =
                 parse_wasm_binary(bytes, sandbox_config).map_err(|err: WasmDynamicError| {
                     DynamicReleaseError::BrokenDependencyClosure(format!(
@@ -871,12 +874,33 @@ pub(crate) fn prepare_release_with_shared(
 ) -> Result<PreparedReleaseCandidate, DynamicReleaseError> {
     let config_spec: &UpdateClientConfig = &shared.config;
     manifest.verify_signature(config_spec.get_verify_key())?;
-    manifest.validate_for_host(
+    let validate_res: Result<(), DynamicReleaseError> = manifest.validate_for_host(
         config_spec.get_host_abi(),
         config_spec.get_capabilities(),
         config_spec.get_delivery_mode(),
         config_spec.get_max_artifact_bytes(),
-    )?;
+    );
+    if let Err(err) = validate_res {
+        let compat_v1_on_v2: bool = matches!(
+            err,
+            DynamicReleaseError::AbiIncompatible {
+                host_abi,
+                min_abi,
+                max_abi,
+            } if host_abi >= GUEST_APP_ABI_VERSION
+                && min_abi <= DYNAMIC_HOST_ABI_V1
+                && max_abi >= DYNAMIC_HOST_ABI_V1
+        );
+        if !compat_v1_on_v2 {
+            return Err(err);
+        }
+        manifest.validate_for_host(
+            DYNAMIC_HOST_ABI_V1,
+            config_spec.get_capabilities(),
+            config_spec.get_delivery_mode(),
+            config_spec.get_max_artifact_bytes(),
+        )?;
+    }
     let prev_manifest: Option<ReleaseManifest> = {
         let Some(guard) = safe_rwlock_read(&shared.last_prepared_manifest) else {
             return Err(DynamicReleaseError::StorageError(

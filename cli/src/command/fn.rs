@@ -1267,21 +1267,8 @@ fn execute_update_action(action: &UpdateAction) -> io::Result<String> {
 ///
 /// - `io::Result<(String, u64)>` - Normalized version string and packed `ReleaseInfo::version_code`, or `InvalidInput`.
 fn parse_dynamic_wasm_version(raw: &str) -> io::Result<(String, u64)> {
-    let trimmed: &str = raw.trim().trim_start_matches(['v', 'V']);
-    let core: &str = trimmed.split(['-', '+']).next().unwrap_or("");
-    let parts: Vec<&str> = core.split('.').collect();
-    if parts.len() != 3
-        || parts[0].parse::<u64>().is_err()
-        || parts[1].parse::<u64>().is_err()
-        || parts[2].parse::<u64>().is_err()
-    {
-        return Err(Error::new(
-            ErrorKind::InvalidInput,
-            ERR_DYNAMIC_WASM_INVALID_VERSION,
-        ));
-    }
-    let code: u64 = ReleaseInfo::version_code(trimmed);
-    Ok((trimmed.to_string(), code))
+    ReleaseInfo::normalize_version(raw)
+        .ok_or_else(|| Error::new(ErrorKind::InvalidInput, ERR_DYNAMIC_WASM_INVALID_VERSION))
 }
 
 /// Parses an optional 24-bit RGB hex accent string (`0x2563EB`, `#2563EB`, or `2563EB`).

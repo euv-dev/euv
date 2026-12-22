@@ -1,6 +1,131 @@
 use super::*;
 
-/// Parses a `major.minor.patch` semantic version triple, stripping an optional leading `v` and trailing prerelease/build tags.
+/// Strips optional `v`/`V` prefix and `+build` metadata, validates optional `-prerelease`, and splits `(core, prerelease)`.
+///
+/// # Arguments
+///
+/// - `&str` - Raw version or Git tag string.
+///
+/// # Returns
+///
+/// - `Option<(&str, Option<&str>)>` - Raw numeric core slice and optional prerelease suffix, or `None` when malformed.
+#[must_use]
+fn split_semver_segments(raw: &str) -> Option<(&str, Option<&str>)> {
+    let trimmed: &str = raw.trim().trim_start_matches(['v', 'V']);
+    let without_build: &str = match trimmed.split_once('+') {
+        Some((left, build)) => {
+            if build.is_empty()
+                || !build
+                    .bytes()
+                    .all(|b: u8| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+            {
+                return None;
+            }
+            left
+        }
+        None => trimmed,
+    };
+    match without_build.split_once('-') {
+        Some((left, suffix)) => {
+            if suffix.is_empty()
+                || !suffix
+                    .bytes()
+                    .all(|b: u8| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+            {
+                return None;
+            }
+            Some((left, Some(suffix)))
+        }
+        None => Some((without_build, None)),
+    }
+}
+
+/// Normalizes a raw semantic version or Git tag into `(core, prerelease)` where `core` is strictly `major.minor.patch` validated by `CompareVersion`.
+///
+/// # Arguments
+///
+/// - `&str` - Raw version or Git tag string.
+///
+/// # Returns
+///
+/// - `Option<(&str, Option<&str>)>` - Validated `major.minor.patch` slice and optional prerelease suffix, or `None` when malformed.
+#[must_use]
+pub(crate) fn split_strict_semver(raw: &str) -> Option<(&str, Option<&str>)> {
+    let (core, pre): (&str, Option<&str>) = split_semver_segments(raw)?;
+    let mut seg_count: usize = 0;
+    for seg in core.split('.') {
+        if seg.is_empty() || !seg.bytes().all(|b: u8| b.is_ascii_digit()) {
+            return None;
+        }
+        seg_count += 1;
+    }
+    if seg_count != 3 || CompareVersion::compare_version(core, core).is_err() {
+        return None;
+    }
+    Some((core, pre))
+}
+
+/// Normalizes a semantic version string into `(core, prerelease)` for `CompareVersion`, accepting 2-segment shorthands such as `"1.0"`.
+///
+/// # Arguments
+///
+/// - `&str` - Candidate or baseline version string.
+///
+/// # Returns
+///
+/// - `Option<(String, Option<String>)>` - Canonical `major.minor.patch` string and optional prerelease suffix, or `None` when malformed.
+#[must_use]
+fn normalize_lenient_semver(raw: &str) -> Option<(String, Option<String>)> {
+    let (core, pre): (&str, Option<&str>) = split_semver_segments(raw)?;
+    let mut seg_count: usize = 0;
+    for seg in core.split('.') {
+        if seg.is_empty() || !seg.bytes().all(|b: u8| b.is_ascii_digit()) {
+            return None;
+        }
+        seg_count += 1;
+    }
+    let canonical: String = match seg_count {
+        3 => core.to_string(),
+        2 => format!("{core}.0"),
+        _ => return None,
+    };
+    if CompareVersion::compare_version(&canonical, &canonical).is_err() {
+        return None;
+    }
+    Some((canonical, pre.map(str::to_string)))
+}
+
+/// Returns `true` when `candidate` is greater than or equal to `baseline` using `CompareVersion::compare_version`.
+///
+/// # Arguments
+///
+/// - `&str` - Candidate version string (supports 2-segment shorthands such as `"1.0"`).
+/// - `&str` - Baseline version string.
+///
+/// # Returns
+///
+/// - `bool` - `true` when `candidate >= baseline`.
+#[must_use]
+pub(crate) fn is_semver_at_least(candidate: &str, baseline: &str) -> bool {
+    let (Some((cand_core, cand_pre)), Some((base_core, base_pre))) = (
+        normalize_lenient_semver(candidate),
+        normalize_lenient_semver(baseline),
+    ) else {
+        return candidate.trim() == baseline.trim();
+    };
+    match CompareVersion::compare_version(&cand_core, &base_core) {
+        Ok(VersionLevel::Greater) => true,
+        Ok(VersionLevel::Less) => false,
+        Ok(VersionLevel::Equal) => match (cand_pre.as_deref(), base_pre.as_deref()) {
+            (None, _) => true,
+            (Some(_), None) => false,
+            (Some(c_pre), Some(b_pre)) => c_pre >= b_pre,
+        },
+        Err(_) => false,
+    }
+}
+
+/// Parses a `major.minor.patch` semantic version triple validated by `CompareVersion`.
 ///
 /// # Arguments
 ///
@@ -11,19 +136,15 @@ use super::*;
 /// - `Option<(u64, u64, u64)>` - Parsed `(major, minor, patch)` tuple, or `None` when malformed.
 #[must_use]
 pub(crate) fn parse_semver_triple(raw: &str) -> Option<(u64, u64, u64)> {
-    let trimmed: &str = raw.trim().trim_start_matches(['v', 'V']);
-    let core: &str = trimmed.split(['-', '+']).next()?;
+    let (core, _): (&str, Option<&str>) = split_strict_semver(raw)?;
     let parts: Vec<&str> = core.split('.').collect();
-    if parts.len() != 3 {
-        return None;
-    }
-    let major: u64 = parts[0].parse::<u64>().ok()?;
-    let minor: u64 = parts[1].parse::<u64>().ok()?;
-    let patch: u64 = parts[2].parse::<u64>().ok()?;
+    let major: u64 = parts.first()?.parse::<u64>().ok()?;
+    let minor: u64 = parts.get(1)?.parse::<u64>().ok()?;
+    let patch: u64 = parts.get(2)?.parse::<u64>().ok()?;
     Some((major, minor, patch))
 }
 
-/// Returns `true` when `raw` carries a semantic-version prerelease suffix before any `+build` metadata.
+/// Returns `true` when `raw` carries a semantic-version prerelease identifier.
 ///
 /// # Arguments
 ///
@@ -31,12 +152,10 @@ pub(crate) fn parse_semver_triple(raw: &str) -> Option<(u64, u64, u64)> {
 ///
 /// # Returns
 ///
-/// - `bool` - `true` when a `-prerelease` segment is present.
+/// - `bool` - `true` when a prerelease segment is present.
 #[must_use]
 fn is_semver_prerelease(raw: &str) -> bool {
-    let trimmed: &str = raw.trim().trim_start_matches(['v', 'V']);
-    let without_build: &str = trimmed.split('+').next().unwrap_or(trimmed);
-    without_build.contains('-')
+    split_strict_semver(raw).is_some_and(|(_, pre): (&str, Option<&str>)| pre.is_some())
 }
 
 /// Returns `true` when `candidate` represents a strictly newer stable semantic version than `current`.
@@ -48,7 +167,7 @@ fn is_semver_prerelease(raw: &str) -> bool {
 ///
 /// # Returns
 ///
-/// - `bool` - `true` when `candidate` is not a prerelease and `candidate > current` or upgrades a matching prerelease.
+/// - `bool` - `true` when `candidate` is not a prerelease and `candidate > current` under `CompareVersion`.
 #[must_use]
 pub(crate) fn is_semver_newer(current: &str, candidate: &str) -> bool {
     is_semver_newer_than_effective(current, 0, candidate)
@@ -109,7 +228,7 @@ pub(crate) fn format_semver_code(code: u64) -> String {
     }
 }
 
-/// Returns `true` when `candidate` is strictly newer than the effective version `max(current, applied_wasm_code)`.
+/// Returns `true` when `candidate` is strictly newer than the effective version `max(current, applied_wasm_code)` using `CompareVersion::compare_version`.
 ///
 /// # Arguments
 ///
@@ -126,22 +245,34 @@ pub(crate) fn is_semver_newer_than_effective(
     applied_wasm_code: u64,
     candidate: &str,
 ) -> bool {
-    if is_semver_prerelease(candidate) {
+    let Some((cand_core, cand_pre)) = split_strict_semver(candidate) else {
+        return false;
+    };
+    if cand_pre.is_some() {
         return false;
     }
-    let Some(native) = parse_semver_triple(current) else {
+    let Some((native_core, native_pre)) = split_strict_semver(current) else {
         return false;
     };
-    let Some(cand) = parse_semver_triple(candidate) else {
-        return false;
+    let wasm_ver: String = if applied_wasm_code > 0 {
+        format_semver_code(applied_wasm_code)
+    } else {
+        String::new()
     };
-    let wasm_opt: Option<(u64, u64, u64)> = semver_triple_from_u64(applied_wasm_code);
-    let effective: (u64, u64, u64) = match wasm_opt {
-        Some(wasm) if wasm > native => wasm,
-        _ => native,
+    let (eff_core, eff_is_pre): (&str, bool) = if applied_wasm_code > 0 {
+        match CompareVersion::compare_version(&wasm_ver, native_core) {
+            Ok(VersionLevel::Greater) => (wasm_ver.as_str(), false),
+            Ok(VersionLevel::Equal) if native_pre.is_some() => (wasm_ver.as_str(), false),
+            _ => (native_core, native_pre.is_some()),
+        }
+    } else {
+        (native_core, native_pre.is_some())
     };
-    let upgrades_pre: bool = wasm_opt.is_none() && cand == native && is_semver_prerelease(current);
-    cand > effective || upgrades_pre
+    match CompareVersion::compare_version(cand_core, eff_core) {
+        Ok(VersionLevel::Greater) => true,
+        Ok(VersionLevel::Equal) => eff_is_pre,
+        _ => false,
+    }
 }
 
 /// Sanitizes an arbitrary identifier into a single traversal-safe filesystem path segment.
@@ -491,23 +622,18 @@ pub(crate) fn installer_suffixes_for_target(target: &ReleaseTarget) -> &'static 
 #[must_use]
 fn extract_filename_semver(name: &str) -> Option<(u64, u64, u64)> {
     for token in name.split(['-', '_']) {
-        let stripped: &str = token.trim_start_matches(['v', 'V']);
-        let parts: Vec<&str> = stripped.split('.').collect();
-        if parts.len() < 3 {
-            continue;
-        }
-        let has_numeric_fourth: bool = parts
-            .get(3)
-            .is_some_and(|fourth: &&str| fourth.parse::<u64>().is_ok());
-        if has_numeric_fourth {
-            continue;
-        }
-        if let (Ok(major), Ok(minor), Ok(patch)) = (
-            parts[0].parse::<u64>(),
-            parts[1].parse::<u64>(),
-            parts[2].parse::<u64>(),
-        ) {
-            return Some((major, minor, patch));
+        let mut candidate: &str = token.trim_start_matches(['v', 'V']);
+        loop {
+            if let Some(triple) = parse_semver_triple(candidate) {
+                return Some(triple);
+            }
+            let Some((prefix, suffix)) = candidate.rsplit_once('.') else {
+                break;
+            };
+            if suffix.is_empty() || suffix.bytes().all(|b: u8| b.is_ascii_digit()) {
+                break;
+            }
+            candidate = prefix;
         }
     }
     None
@@ -617,28 +743,33 @@ pub(crate) fn select_latest_published_release(
     releases: &[ReleaseInfo],
     target: &ReleaseTarget,
 ) -> Option<(ReleaseInfo, ReleaseAssetSelection)> {
-    let mut best: Option<((u64, u64, u64), ReleaseInfo, ReleaseAssetSelection)> = None;
+    let mut best: Option<(String, ReleaseInfo, ReleaseAssetSelection)> = None;
     for rel in releases.iter() {
         if rel.get_draft() || rel.get_prerelease() || is_semver_prerelease(rel.get_version()) {
             continue;
         }
-        let Some(triple) = parse_semver_triple(rel.get_version()) else {
+        let Some((ver_core, _)) = split_strict_semver(rel.get_version()) else {
             continue;
         };
-        let selection: ReleaseAssetSelection =
-            select_release_assets_for_version(rel.get_assets(), target, Some(triple));
+        let selection: ReleaseAssetSelection = select_release_assets_for_version(
+            rel.get_assets(),
+            target,
+            parse_semver_triple(rel.get_version()),
+        );
         if !selection.has_downloadable_asset() {
             continue;
         }
         let replaces: bool = match &best {
-            Some((best_triple, _, _)) => triple > *best_triple,
+            Some((best_core, _, _)) => {
+                CompareVersion::compare_version(ver_core, best_core) == Ok(VersionLevel::Greater)
+            }
             None => true,
         };
         if replaces {
-            best = Some((triple, rel.clone(), selection));
+            best = Some((ver_core.to_string(), rel.clone(), selection));
         }
     }
-    best.map(|(_, rel, sel): ((u64, u64, u64), ReleaseInfo, ReleaseAssetSelection)| (rel, sel))
+    best.map(|(_, rel, sel): (String, ReleaseInfo, ReleaseAssetSelection)| (rel, sel))
 }
 
 /// Extracts raw `.wasm` binary bytes from either a direct `.wasm` file or a gzip-compressed POSIX USTAR `.tar.gz` archive.
@@ -807,6 +938,9 @@ pub(crate) fn build_curl_args(
 /// - `ReleaseTarget` - Active runtime target descriptor.
 #[must_use]
 pub(crate) fn current_release_target() -> ReleaseTarget {
+    if let Some(overridden) = ReleaseTarget::guest_host_override() {
+        return overridden;
+    }
     let platform: PlatformKind = detect_current_platform();
     let arch: &'static str = if cfg!(target_arch = "aarch64") {
         ARCH_AARCH64
@@ -1241,7 +1375,7 @@ pub(crate) fn web_fetch_bytes<DoneFn>(
 /// - `&JsValue` - One-shot fulfillment callback value.
 /// - `&JsValue` - One-shot rejection callback value.
 #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
-fn web_attach_promise_then2(promise: &Promise, on_ok: &JsValue, on_err: &JsValue) {
+pub(crate) fn web_attach_promise_then2(promise: &Promise, on_ok: &JsValue, on_err: &JsValue) {
     let promise_ref: &JsValue = promise.as_ref();
     if let Ok(then_val) = Reflect::get(promise_ref, &JsValue::from_str(UPDATER_JS_METHOD_THEN))
         && let Ok(then_fn) = then_val.dyn_into::<Function>()
@@ -1543,17 +1677,4 @@ pub(crate) fn wasm_exports_symbol(bytes: &[u8], export_name: &str) -> bool {
         cursor = sec_end;
     }
     false
-}
-
-/// Removes persisted Full-App WASM files under `<download_dir>/hot_app/` when restoring the built-in native app.
-///
-/// # Arguments
-///
-/// - `&Path` - Updater root download directory.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn clear_persisted_hot_app_files(download_dir: &Path) {
-    let store: GuestPersistenceStore = GuestPersistenceStore::new(download_dir.to_path_buf());
-    let _: io::Result<()> = fs::remove_file(store.metadata_path());
-    let _: io::Result<()> = fs::remove_file(store.active_wasm_path());
-    let _: io::Result<()> = fs::remove_file(store.lkg_wasm_path());
 }

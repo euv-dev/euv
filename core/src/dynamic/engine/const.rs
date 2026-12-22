@@ -1,8 +1,8 @@
 /// Default capacity of the bounded non-blocking `CandidateMailbox`.
 pub const DEFAULT_CANDIDATE_MAILBOX_CAPACITY: usize = 4;
 
-/// Default maximum size in bytes allowed for a single downloaded artifact (`16 MiB`).
-pub const DEFAULT_MAX_ARTIFACT_BYTES: u64 = 16 * 1024 * 1024;
+/// Default maximum size in bytes allowed for a single downloaded artifact (`64 MiB`).
+pub const DEFAULT_MAX_ARTIFACT_BYTES: u64 = 64 * 1024 * 1024;
 
 /// Default HTTP connect and read timeout in milliseconds for update requests.
 pub const DEFAULT_UPDATE_HTTP_TIMEOUT_MS: u64 = 5_000;

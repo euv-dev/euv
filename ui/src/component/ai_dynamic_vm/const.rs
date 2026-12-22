@@ -1,0 +1,450 @@
+/// Maximum permitted byte size for a single sandboxed dynamic script source (64 KiB).
+pub const AI_SCRIPT_MAX_BYTES: usize = 65_536;
+
+/// Maximum permitted interpreter fuel steps per single script execution.
+pub const AI_SCRIPT_MAX_STEPS: usize = 250_000;
+
+/// Maximum permitted AST / call-stack recursion depth inside the sandboxed dynamic script VM.
+pub const AI_SCRIPT_MAX_DEPTH: usize = 48;
+
+/// Maximum permitted array or object size created inside the sandboxed dynamic script VM.
+pub const AI_SCRIPT_MAX_COLLECTION_LEN: usize = 2_048;
+
+/// Maximum permitted 2D draw commands emitted during a single frame.
+pub const AI_SCRIPT_MAX_DRAW_CMDS: usize = 2_048;
+
+/// Maximum permitted 3D scene commands emitted during a single frame.
+pub const AI_SCRIPT_MAX_SCENE3D_CMDS: usize = 512;
+
+/// Maximum permitted audio cues or synth tones queued during a single script execution.
+pub const AI_SCRIPT_MAX_AUDIO_CMDS: usize = 16;
+
+/// Maximum permitted host bridge actions queued during a single script execution.
+pub const AI_SCRIPT_MAX_HOST_CMDS: usize = 16;
+
+/// Maximum inclusive range span iterated by a single `for x in start..end` loop.
+pub(crate) const AI_SCRIPT_MAX_RANGE_SPAN: i64 = 4_096;
+
+/// Default deterministic Xorshift64* PRNG seed when `state.__rng` is unset.
+pub(crate) const AI_SCRIPT_DEFAULT_RNG_SEED: u64 = 0x9E37_79B9_7F4A_7C15;
+
+/// Default logical canvas width fallback when unspecified.
+pub(crate) const AI_SCRIPT_DEFAULT_CANVAS_W: f32 = 400.0;
+
+/// Default logical canvas height fallback when unspecified.
+pub(crate) const AI_SCRIPT_DEFAULT_CANVAS_H: f32 = 260.0;
+
+/// Default stroke width in logical pixels for outlined canvas shapes.
+pub(crate) const AI_SCRIPT_DEFAULT_STROKE_W: f32 = 2.0;
+
+/// Default font size in logical pixels for canvas text primitives.
+pub(crate) const AI_SCRIPT_DEFAULT_TEXT_SIZE: f32 = 13.0;
+
+/// Hidden reactive state key persisting deterministic PRNG seed across frames.
+pub(crate) const AI_SCRIPT_STATE_RNG_KEY: &str = "__rng";
+
+/// Reserved script identifier accessing the reactive state map.
+pub(crate) const AI_SCRIPT_IDENT_STATE: &str = "state";
+
+/// Reserved script identifier accessing the active event payload map.
+pub(crate) const AI_SCRIPT_IDENT_EVENT: &str = "event";
+
+/// Reserved script identifier exposing logical canvas width.
+pub(crate) const AI_SCRIPT_IDENT_WIDTH: &str = "width";
+
+/// Reserved script identifier exposing logical canvas height.
+pub(crate) const AI_SCRIPT_IDENT_HEIGHT: &str = "height";
+
+/// Reserved script constant exposing `PI`.
+pub(crate) const AI_SCRIPT_IDENT_PI: &str = "PI";
+
+/// Reserved script constant exposing `TAU`.
+pub(crate) const AI_SCRIPT_IDENT_TAU: &str = "TAU";
+
+/// Script keyword `let`.
+pub(crate) const AI_SCRIPT_KW_LET: &str = "let";
+
+/// Script keyword `const`.
+pub(crate) const AI_SCRIPT_KW_CONST: &str = "const";
+
+/// Script keyword `fn`.
+pub(crate) const AI_SCRIPT_KW_FN: &str = "fn";
+
+/// Script keyword `function` (JS alias for `fn`).
+pub(crate) const AI_SCRIPT_KW_FUNCTION: &str = "function";
+
+/// Script keyword `if`.
+pub(crate) const AI_SCRIPT_KW_IF: &str = "if";
+
+/// Script keyword `else`.
+pub(crate) const AI_SCRIPT_KW_ELSE: &str = "else";
+
+/// Script keyword `while`.
+pub(crate) const AI_SCRIPT_KW_WHILE: &str = "while";
+
+/// Script keyword `for`.
+pub(crate) const AI_SCRIPT_KW_FOR: &str = "for";
+
+/// Script keyword `in`.
+pub(crate) const AI_SCRIPT_KW_IN: &str = "in";
+
+/// Script keyword `break`.
+pub(crate) const AI_SCRIPT_KW_BREAK: &str = "break";
+
+/// Script keyword `continue`.
+pub(crate) const AI_SCRIPT_KW_CONTINUE: &str = "continue";
+
+/// Script keyword `return`.
+pub(crate) const AI_SCRIPT_KW_RETURN: &str = "return";
+
+/// Script literal keyword `true`.
+pub(crate) const AI_SCRIPT_KW_TRUE: &str = "true";
+
+/// Script literal keyword `false`.
+pub(crate) const AI_SCRIPT_KW_FALSE: &str = "false";
+
+/// Script literal keyword `null`.
+pub(crate) const AI_SCRIPT_KW_NULL: &str = "null";
+
+/// Builtin function name `len`.
+pub(crate) const AI_SCRIPT_FN_LEN: &str = "len";
+
+/// Builtin function name `length` (JS alias for `len`).
+pub(crate) const AI_SCRIPT_FN_LENGTH: &str = "length";
+
+/// Builtin function name `push`.
+pub(crate) const AI_SCRIPT_FN_PUSH: &str = "push";
+
+/// Builtin function name `pop`.
+pub(crate) const AI_SCRIPT_FN_POP: &str = "pop";
+
+/// Builtin function name `shift`.
+pub(crate) const AI_SCRIPT_FN_SHIFT: &str = "shift";
+
+/// Builtin function name `unshift`.
+pub(crate) const AI_SCRIPT_FN_UNSHIFT: &str = "unshift";
+
+/// Builtin function name `insert`.
+pub(crate) const AI_SCRIPT_FN_INSERT: &str = "insert";
+
+/// Builtin function name `remove`.
+pub(crate) const AI_SCRIPT_FN_REMOVE: &str = "remove";
+
+/// Builtin function name `slice`.
+pub(crate) const AI_SCRIPT_FN_SLICE: &str = "slice";
+
+/// Builtin function name `concat`.
+pub(crate) const AI_SCRIPT_FN_CONCAT: &str = "concat";
+
+/// Builtin function name `reverse`.
+pub(crate) const AI_SCRIPT_FN_REVERSE: &str = "reverse";
+
+/// Builtin function name `sort`.
+pub(crate) const AI_SCRIPT_FN_SORT: &str = "sort";
+
+/// Builtin function name `sort_by`.
+pub(crate) const AI_SCRIPT_FN_SORT_BY: &str = "sort_by";
+
+/// Builtin function name `contains`.
+pub(crate) const AI_SCRIPT_FN_CONTAINS: &str = "contains";
+
+/// Builtin function name `index_of`.
+pub(crate) const AI_SCRIPT_FN_INDEX_OF: &str = "index_of";
+
+/// Builtin function name `range`.
+pub(crate) const AI_SCRIPT_FN_RANGE: &str = "range";
+
+/// Builtin function name `fill`.
+pub(crate) const AI_SCRIPT_FN_FILL: &str = "fill";
+
+/// Builtin function name `abs`.
+pub(crate) const AI_SCRIPT_FN_ABS: &str = "abs";
+
+/// Builtin function name `min`.
+pub(crate) const AI_SCRIPT_FN_MIN: &str = "min";
+
+/// Builtin function name `max`.
+pub(crate) const AI_SCRIPT_FN_MAX: &str = "max";
+
+/// Builtin function name `clamp`.
+pub(crate) const AI_SCRIPT_FN_CLAMP: &str = "clamp";
+
+/// Builtin function name `floor`.
+pub(crate) const AI_SCRIPT_FN_FLOOR: &str = "floor";
+
+/// Builtin function name `ceil`.
+pub(crate) const AI_SCRIPT_FN_CEIL: &str = "ceil";
+
+/// Builtin function name `round`.
+pub(crate) const AI_SCRIPT_FN_ROUND: &str = "round";
+
+/// Builtin function name `trunc`.
+pub(crate) const AI_SCRIPT_FN_TRUNC: &str = "trunc";
+
+/// Builtin function name `sqrt`.
+pub(crate) const AI_SCRIPT_FN_SQRT: &str = "sqrt";
+
+/// Builtin function name `pow`.
+pub(crate) const AI_SCRIPT_FN_POW: &str = "pow";
+
+/// Builtin function name `exp`.
+pub(crate) const AI_SCRIPT_FN_EXP: &str = "exp";
+
+/// Builtin function name `log`.
+pub(crate) const AI_SCRIPT_FN_LOG: &str = "log";
+
+/// Builtin function name `sin`.
+pub(crate) const AI_SCRIPT_FN_SIN: &str = "sin";
+
+/// Builtin function name `cos`.
+pub(crate) const AI_SCRIPT_FN_COS: &str = "cos";
+
+/// Builtin function name `tan`.
+pub(crate) const AI_SCRIPT_FN_TAN: &str = "tan";
+
+/// Builtin function name `asin`.
+pub(crate) const AI_SCRIPT_FN_ASIN: &str = "asin";
+
+/// Builtin function name `acos`.
+pub(crate) const AI_SCRIPT_FN_ACOS: &str = "acos";
+
+/// Builtin function name `atan`.
+pub(crate) const AI_SCRIPT_FN_ATAN: &str = "atan";
+
+/// Builtin function name `atan2`.
+pub(crate) const AI_SCRIPT_FN_ATAN2: &str = "atan2";
+
+/// Builtin function name `hypot`.
+pub(crate) const AI_SCRIPT_FN_HYPOT: &str = "hypot";
+
+/// Builtin function name `lerp`.
+pub(crate) const AI_SCRIPT_FN_LERP: &str = "lerp";
+
+/// Builtin function name `sign`.
+pub(crate) const AI_SCRIPT_FN_SIGN: &str = "sign";
+
+/// Builtin function name `rand`.
+pub(crate) const AI_SCRIPT_FN_RAND: &str = "rand";
+
+/// Builtin function name `rand_int`.
+pub(crate) const AI_SCRIPT_FN_RAND_INT: &str = "rand_int";
+
+/// Builtin function name `noise2d`.
+pub(crate) const AI_SCRIPT_FN_NOISE2D: &str = "noise2d";
+
+/// Builtin function name `str`.
+pub(crate) const AI_SCRIPT_FN_STR: &str = "str";
+
+/// Builtin function name `num`.
+pub(crate) const AI_SCRIPT_FN_NUM: &str = "num";
+
+/// Builtin function name `int`.
+pub(crate) const AI_SCRIPT_FN_INT: &str = "int";
+
+/// Builtin function name `bool`.
+pub(crate) const AI_SCRIPT_FN_BOOL: &str = "bool";
+
+/// Builtin function name `lower`.
+pub(crate) const AI_SCRIPT_FN_LOWER: &str = "lower";
+
+/// Builtin function name `upper`.
+pub(crate) const AI_SCRIPT_FN_UPPER: &str = "upper";
+
+/// Builtin function name `trim`.
+pub(crate) const AI_SCRIPT_FN_TRIM: &str = "trim";
+
+/// Builtin function name `split`.
+pub(crate) const AI_SCRIPT_FN_SPLIT: &str = "split";
+
+/// Builtin function name `join`.
+pub(crate) const AI_SCRIPT_FN_JOIN: &str = "join";
+
+/// Builtin function name `replace`.
+pub(crate) const AI_SCRIPT_FN_REPLACE: &str = "replace";
+
+/// Builtin function name `starts_with`.
+pub(crate) const AI_SCRIPT_FN_STARTS_WITH: &str = "starts_with";
+
+/// Builtin function name `ends_with`.
+pub(crate) const AI_SCRIPT_FN_ENDS_WITH: &str = "ends_with";
+
+/// Builtin function name `substr`.
+pub(crate) const AI_SCRIPT_FN_SUBSTR: &str = "substr";
+
+/// Builtin function name `keys`.
+pub(crate) const AI_SCRIPT_FN_KEYS: &str = "keys";
+
+/// Builtin function name `values`.
+pub(crate) const AI_SCRIPT_FN_VALUES: &str = "values";
+
+/// Builtin function name `has_key`.
+pub(crate) const AI_SCRIPT_FN_HAS_KEY: &str = "has_key";
+
+/// Builtin function name `delete_key`.
+pub(crate) const AI_SCRIPT_FN_DELETE_KEY: &str = "delete_key";
+
+/// Builtin function name `merge`.
+pub(crate) const AI_SCRIPT_FN_MERGE: &str = "merge";
+
+/// Builtin function name `clone`.
+pub(crate) const AI_SCRIPT_FN_CLONE: &str = "clone";
+
+/// Builtin function name `json_parse`.
+pub(crate) const AI_SCRIPT_FN_JSON_PARSE: &str = "json_parse";
+
+/// Builtin function name `json_stringify`.
+pub(crate) const AI_SCRIPT_FN_JSON_STRINGIFY: &str = "json_stringify";
+
+/// Builtin host function `toast`.
+pub(crate) const AI_SCRIPT_FN_TOAST: &str = "toast";
+
+/// Builtin host function `copy_text`.
+pub(crate) const AI_SCRIPT_FN_COPY_TEXT: &str = "copy_text";
+
+/// Builtin host function `emit_action`.
+pub(crate) const AI_SCRIPT_FN_EMIT_ACTION: &str = "emit_action";
+
+/// Builtin host function `open_webview`.
+pub(crate) const AI_SCRIPT_FN_OPEN_WEBVIEW: &str = "open_webview";
+
+/// Builtin host function `close_webview`.
+pub(crate) const AI_SCRIPT_FN_CLOSE_WEBVIEW: &str = "close_webview";
+
+/// Builtin host function `send_prompt`.
+pub(crate) const AI_SCRIPT_FN_SEND_PROMPT: &str = "send_prompt";
+
+/// Builtin audio function `play_sound`.
+pub(crate) const AI_SCRIPT_FN_PLAY_SOUND: &str = "play_sound";
+
+/// Builtin audio function `play_tone`.
+pub(crate) const AI_SCRIPT_FN_PLAY_TONE: &str = "play_tone";
+
+/// Builtin 2D draw function `clear`.
+pub(crate) const AI_SCRIPT_DRAW_CLEAR: &str = "clear";
+
+/// Builtin 2D draw function `rect`.
+pub(crate) const AI_SCRIPT_DRAW_RECT: &str = "rect";
+
+/// Builtin 2D draw function `rect_stroke`.
+pub(crate) const AI_SCRIPT_DRAW_RECT_STROKE: &str = "rect_stroke";
+
+/// Builtin 2D draw function `gradient_rect`.
+pub(crate) const AI_SCRIPT_DRAW_GRADIENT_RECT: &str = "gradient_rect";
+
+/// Builtin 2D draw function `shadow`.
+pub(crate) const AI_SCRIPT_DRAW_SHADOW: &str = "shadow";
+
+/// Builtin 2D draw function `circle`.
+pub(crate) const AI_SCRIPT_DRAW_CIRCLE: &str = "circle";
+
+/// Builtin 2D draw function `circle_stroke`.
+pub(crate) const AI_SCRIPT_DRAW_CIRCLE_STROKE: &str = "circle_stroke";
+
+/// Builtin 2D draw function `ellipse`.
+pub(crate) const AI_SCRIPT_DRAW_ELLIPSE: &str = "ellipse";
+
+/// Builtin 2D draw function `triangle`.
+pub(crate) const AI_SCRIPT_DRAW_TRIANGLE: &str = "triangle";
+
+/// Builtin 2D draw function `polygon`.
+pub(crate) const AI_SCRIPT_DRAW_POLYGON: &str = "polygon";
+
+/// Builtin 2D draw function `polyline`.
+pub(crate) const AI_SCRIPT_DRAW_POLYLINE: &str = "polyline";
+
+/// Builtin 2D draw function `line`.
+pub(crate) const AI_SCRIPT_DRAW_LINE: &str = "line";
+
+/// Builtin 2D draw function `arc`.
+pub(crate) const AI_SCRIPT_DRAW_ARC: &str = "arc";
+
+/// Builtin 2D draw function `text`.
+pub(crate) const AI_SCRIPT_DRAW_TEXT: &str = "text";
+
+/// Builtin 2D draw function `grid`.
+pub(crate) const AI_SCRIPT_DRAW_GRID: &str = "grid";
+
+/// Builtin 2D draw function `sprite_grid`.
+pub(crate) const AI_SCRIPT_DRAW_SPRITE_GRID: &str = "sprite_grid";
+
+/// Builtin 2D draw function `clip_rect`.
+pub(crate) const AI_SCRIPT_DRAW_CLIP_RECT: &str = "clip_rect";
+
+/// Builtin 2D draw function `clip_rounded`.
+pub(crate) const AI_SCRIPT_DRAW_CLIP_ROUNDED: &str = "clip_rounded";
+
+/// Builtin 2D draw function `pop_clip`.
+pub(crate) const AI_SCRIPT_DRAW_POP_CLIP: &str = "pop_clip";
+
+/// Builtin 3D scene function `scene3d_sky`.
+pub(crate) const AI_SCRIPT_S3D_SKY: &str = "scene3d_sky";
+
+/// Builtin 3D scene function `scene3d_camera`.
+pub(crate) const AI_SCRIPT_S3D_CAMERA: &str = "scene3d_camera";
+
+/// Builtin 3D scene function `scene3d_light`.
+pub(crate) const AI_SCRIPT_S3D_LIGHT: &str = "scene3d_light";
+
+/// Builtin 3D scene function `scene3d_grid`.
+pub(crate) const AI_SCRIPT_S3D_GRID: &str = "scene3d_grid";
+
+/// Builtin 3D scene function `scene3d_mesh`.
+pub(crate) const AI_SCRIPT_S3D_MESH: &str = "scene3d_mesh";
+
+/// Builtin 3D scene function `scene3d_line`.
+pub(crate) const AI_SCRIPT_S3D_LINE: &str = "scene3d_line";
+
+/// Builtin 3D scene function `scene3d_text`.
+pub(crate) const AI_SCRIPT_S3D_TEXT: &str = "scene3d_text";
+
+/// Default audio synth waveform name (`sine`).
+pub(crate) const AI_SCRIPT_WAVE_SINE: &str = "sine";
+
+/// Default alignment label (`left`).
+pub(crate) const AI_SCRIPT_ALIGN_LEFT: &str = "left";
+
+/// Alignment label (`center`).
+pub(crate) const AI_SCRIPT_ALIGN_CENTER: &str = "center";
+
+/// Alignment label (`right`).
+pub(crate) const AI_SCRIPT_ALIGN_RIGHT: &str = "right";
+
+/// Text style token (`bold`).
+pub(crate) const AI_SCRIPT_WEIGHT_BOLD: &str = "bold";
+
+/// Text style token (`mono`).
+pub(crate) const AI_SCRIPT_FONT_MONO: &str = "mono";
+
+/// Error returned when script source exceeds `AI_SCRIPT_MAX_BYTES`.
+pub(crate) const AI_SCRIPT_ERR_SIZE_LIMIT: &str = "dynamic script exceeded 64 KiB byte limit";
+
+/// Error returned when interpreter fuel exceeds `AI_SCRIPT_MAX_STEPS`.
+pub(crate) const AI_SCRIPT_ERR_STEP_LIMIT: &str = "dynamic script exceeded execution fuel limit";
+
+/// Error returned when AST or call stack depth exceeds `AI_SCRIPT_MAX_DEPTH`.
+pub(crate) const AI_SCRIPT_ERR_DEPTH_LIMIT: &str = "dynamic script exceeded recursion depth limit";
+
+/// Error returned when collection size exceeds `AI_SCRIPT_MAX_COLLECTION_LEN`.
+pub(crate) const AI_SCRIPT_ERR_COLLECTION_LIMIT: &str =
+    "dynamic script exceeded collection size limit";
+
+/// Error returned on unexpected end of script input.
+pub(crate) const AI_SCRIPT_ERR_EOF: &str = "unexpected end of dynamic script";
+
+/// Error returned on unterminated string literal.
+pub(crate) const AI_SCRIPT_ERR_STRING: &str = "unterminated string literal in dynamic script";
+
+/// Error returned on invalid assignment target.
+pub(crate) const AI_SCRIPT_ERR_LVALUE: &str = "invalid assignment target in dynamic script";
+
+/// Error returned on unexpected comma or delimiter in object literal.
+pub(crate) const AI_SCRIPT_ERR_OBJ_DELIM: &str = "expected `,` or `}` in dynamic script object";
+
+/// Error returned on missing identifier after `let` or `fn`.
+pub(crate) const AI_SCRIPT_ERR_IDENT: &str = "expected identifier in dynamic script";
+
+/// Error returned on missing `in` keyword in `for` loop.
+pub(crate) const AI_SCRIPT_ERR_FOR_IN: &str = "expected `in` keyword in for loop";
+
+/// Error returned on invalid numeric literal.
+pub(crate) const AI_SCRIPT_ERR_NUMBER: &str = "invalid numeric literal in dynamic script";

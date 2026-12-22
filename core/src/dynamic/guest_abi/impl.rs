@@ -102,6 +102,86 @@ impl GuestHostInit {
     }
 }
 
+/// Wire framing helpers for `GuestUpdaterCommand`.
+impl GuestUpdaterCommand {
+    /// Encodes this updater command into a `GUEST_WIN_CMD_UPDATER_ACTION`-tagged payload for `euv_host::push_window_command`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Updater command to serialize.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Vec<u8>, GuestAbiError>` - Tagged binary payload ready for `push_window_command`.
+    pub fn encode_window_command(&self) -> Result<Vec<u8>, GuestAbiError> {
+        let json: Vec<u8> = match to_string(self) {
+            Ok(text) => text.into_bytes(),
+            Err(err) => return Err(GuestAbiError::InvalidJson(err.to_string())),
+        };
+        let mut out: Vec<u8> = Vec::with_capacity(1 + json.len());
+        out.push(GUEST_WIN_CMD_UPDATER_ACTION);
+        out.extend_from_slice(&json);
+        Ok(out)
+    }
+
+    /// Decodes a `GUEST_WIN_CMD_UPDATER_ACTION`-tagged payload received from `euv_host::push_window_command`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[u8]` - Raw window-command payload bytes.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Self>` - Decoded updater command when the payload tag and JSON body are valid.
+    #[must_use]
+    pub fn decode_window_command(payload: &[u8]) -> Option<Self> {
+        if payload.first().copied() != Some(GUEST_WIN_CMD_UPDATER_ACTION) {
+            return None;
+        }
+        let text: &str = from_utf8(&payload[1..]).ok()?;
+        from_str(text).ok()
+    }
+}
+
+/// JSON wire serialization helpers for `GuestUpdaterSyncState`.
+impl GuestUpdaterSyncState {
+    /// Serializes this synchronized updater snapshot into canonical UTF-8 JSON bytes.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Synchronized updater state to encode.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Vec<u8>, GuestAbiError>` - UTF-8 JSON payload bytes.
+    pub fn encode_json(&self) -> Result<Vec<u8>, GuestAbiError> {
+        match to_string(self) {
+            Ok(json) => Ok(json.into_bytes()),
+            Err(err) => Err(GuestAbiError::InvalidJson(err.to_string())),
+        }
+    }
+
+    /// Deserializes a `GuestUpdaterSyncState` from UTF-8 JSON bytes received on `GUEST_CHANNEL_UPDATER_SYNC`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[u8]` - UTF-8 JSON payload bytes.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Self, GuestAbiError>` - Decoded synchronized updater snapshot.
+    pub fn decode_json(bytes: &[u8]) -> Result<Self, GuestAbiError> {
+        let text: &str = match from_utf8(bytes) {
+            Ok(value) => value,
+            Err(_) => return Err(GuestAbiError::InvalidUtf8),
+        };
+        match from_str(text) {
+            Ok(parsed) => Ok(parsed),
+            Err(err) => Err(GuestAbiError::InvalidJson(err.to_string())),
+        }
+    }
+}
+
 /// Bit-packing helpers for `GuestTickOutcome`.
 impl GuestTickOutcome {
     /// Packs `next_wakeup_ms` (low 32 bits) and `flags` (high 32 bits) into a single `u64`.

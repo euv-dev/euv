@@ -510,6 +510,12 @@ pub struct App {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) guest_http_handler: Option<ReleaseHttpHandler>,
+    /// Optional host callback handling `GuestUpdaterCommand` requests emitted by an active Full-App WASM guest.
+    #[debug(skip)]
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) guest_updater_handler: Option<GuestUpdaterCommandHook>,
 }
 
 /// Native host capability bridge connecting `"euv_host"` WebAssembly guest imports to `App` platform services.
@@ -537,6 +543,8 @@ pub struct AppGuestHostBridge {
     pub(crate) pending_host_events: Arc<RwLock<Vec<GuestHostEvent>>>,
     /// Queued host `WindowCommand` entries emitted by guest `set_cursor`, `set_ime_rect`, and `push_window_command` imports.
     pub(crate) pending_window_commands: Arc<RwLock<Vec<WindowCommand>>>,
+    /// Queued `GuestUpdaterCommand` entries emitted by guest updater UI over `push_window_command`.
+    pub(crate) pending_updater_commands: Arc<RwLock<Vec<GuestUpdaterCommand>>>,
     /// Optional custom host HTTP transport callback invoked by `http_start` before falling back to native desktop `curl`.
     #[debug(skip)]
     pub(crate) http_handler: Option<ReleaseHttpHandler>,

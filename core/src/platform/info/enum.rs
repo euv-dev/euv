@@ -1,5 +1,9 @@
+use super::*;
+
 /// All supported execution targets across Web, Mobile, Tablet, Desktop, HarmonyOS, Wearables, Mini-Programs, QuickApps, Terminal, and Headless.
-#[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[derive(
+    Clone, Copy, Debug, Default, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize,
+)]
 pub enum PlatformKind {
     /// Browser WebAssembly platform using HTML5 Canvas / WebGL2 / WebGPU.
     Web,

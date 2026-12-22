@@ -1,5 +1,5 @@
 /// Schema version number emitted by `ai_dynamic_ui_json_schema` and accepted by `AiDynamicSpec`.
-pub const AI_DYNAMIC_SCHEMA_VERSION: u32 = 1;
+pub const AI_DYNAMIC_SCHEMA_VERSION: u32 = 2;
 
 /// Maximum permitted nesting depth for `AiDynamicNode` trees.
 pub const AI_DYNAMIC_MAX_DEPTH: usize = 16;
@@ -58,25 +58,46 @@ pub const AI_DYNAMIC_DEFAULT_ITEM_VAR: &str = "item";
 /// Default index variable name bound inside `AiDynamicNode::Repeat`.
 pub const AI_DYNAMIC_DEFAULT_INDEX_VAR: &str = "index";
 
-/// Concise machine-readable LLM prompt contract describing the `euv-ui` AI Dynamic UI JSON schema.
-pub const AI_DYNAMIC_PROMPT_CONTRACT: &str = r#"Output a single JSON object matching the euv-ui AiDynamicSpec v1 schema:
+/// Default maximum iteration cap for `AiDynamicOp::While`.
+pub const AI_DYNAMIC_DEFAULT_WHILE_MAX: usize = 256;
+
+/// Default logical height in pixels for `AiDynamicNode::Textarea`.
+pub const AI_DYNAMIC_DEFAULT_TEXTAREA_H: f32 = 96.0;
+
+/// Default logical diameter in pixels for `AiDynamicNode::Avatar`.
+pub const AI_DYNAMIC_DEFAULT_AVATAR_SZ: f32 = 36.0;
+
+/// Default logical diameter in pixels for `AiDynamicNode::Spinner`.
+pub const AI_DYNAMIC_DEFAULT_SPINNER_SZ: f32 = 22.0;
+
+/// Default duration in milliseconds for `AiDynamicOp::PlayTone`.
+pub const AI_DYNAMIC_DEFAULT_TONE_MS: u32 = 120;
+
+/// Default audio playback volume in `0.0..=1.0`.
+pub const AI_DYNAMIC_DEFAULT_SOUND_VOL: f32 = 0.8;
+
+/// Concise machine-readable LLM prompt contract describing the `euv-ui` AI Dynamic UI v2 schema and OpenUI-Lang streaming syntax.
+pub const AI_DYNAMIC_PROMPT_CONTRACT: &str = r#"Output either a zero-JSON OpenUI-Lang program (`root = Column([...])`) OR a JSON object matching the euv-ui AiDynamicSpec v1/v2 schema:
 {
-  "version": 1,
-  "title": "Short app title",
+  "version": 2,
+  "title": "Short app or game title",
   "subtitle": "Optional subtitle",
   "initial_state": { "key": "value" },
+  "on_mount": [ { "op": "run_script", "code": "..." } ],
+  "handlers": { "tick": [ { "op": "run_script", "code": "..." } ] },
   "root": { "type": "column", "children": [...] }
 }
-Supported node types (34):
-- Layout: column, row, grid (columns 1..=6), card, tabs, collapsible, scroll, divider, spacer
-- Display: heading (level 1..=4), text (style: body|muted|bold|mono|code), badge, alert, stat, progress (value_expr 0..=1), key_value, steps (active_expr), table (columns + rows or rows_key), empty
-- Rich: markdown, code_block, mermaid, chart (kind: bar|line|area, data with value or value_expr), file_explorer, web_view
-- Interactive: button (on_click ops), input (state_key, on_submit), switch, checkbox, slider, select, segmented
+Supported node types (45):
+- Layout: box (full native style + style_expr + on_click), stack (Z-overlay absolute positioning), column, row, grid (columns 1..=6), card, tabs, collapsible, scroll, divider, spacer, modal
+- Display: heading (level 1..=4), text (style: body|muted|bold|mono|code), badge, alert, stat, progress (value_expr 0..=1), key_value, steps (active_expr), table, empty, avatar, spinner
+- Rich: markdown, code_block, diff_viewer, json_tree, mermaid, chart (bar|line|area), file_explorer, web_view
+- Graphics & 60fps Games: canvas2d (GameCanvas with pre-compiled draw_script, on_mount_handler, on_tick_handler, tick_ms 16..=1000, on_key_handler with held event.keys, pointer down/move/up, wheel, controls, fullscreen), viewport3d (Scene3d with 3D scriptable meshes/camera/light/grid/orbit/zoom/pick/tick/fullscreen)
+- Interactive: button (on_click ops), input (state_key, on_submit), textarea, switch, checkbox, radio_group, slider, select, segmented
 - Control Flow: conditional (when_expr, then_nodes, else_nodes), repeat (items_key, item_var, index_var, template, empty_text)
-Supported ops (16, tag "op"):
-set_state, toggle_state, increment, eval_expr, append_item, remove_item, update_item_field, toggle_item_field, filter_items, reset_state, if, toast, copy_text, open_web_view, close_web_view, emit_action.
-Expressions support + - * / %, == != < <= > >=, && || !, cond ? a : b, len(), round(), floor(), ceil(), abs(), min(), max(), upper(), lower(), trim(), contains(), str(), num(), and {{state.key}} / {{item.field}} / {{index}} templates.
-Limits: max depth 16, max nodes 512, max 64 ops per handler."#;
+Supported ops (26, tag "op"):
+set_state, toggle_state, increment, eval_expr, append_item, remove_item, update_item_field, toggle_item_field, filter_items, reset_state, if, toast, copy_text, open_web_view, close_web_view, emit_action, run_script, call_handler, set_path, for_each, while, map_items, sort_items, play_sound, play_tone, send_prompt.
+Script VM (`run_script` / `draw_script`) supports user-defined `fn name(a, b) { ... }`, `let`, `if/else`, `while`, `for i in 0..n`, `for x in arr`, ternary `a ? b : c`, `??`, method calls (`arr.push(x)`, `arr.len()`), full math + `noise2d`, 2D DisplayList (`clear`, `rect`, `rect_stroke`, `gradient_rect`, `shadow`, `circle`, `circle_stroke`, `ellipse`, `triangle`, `polygon`, `polyline`, `line`, `arc`, `text`, `grid`, `sprite_grid`, `clip_rect`, `clip_rounded`, `pop_clip`), 3D Scene (`scene3d_sky`, `scene3d_camera`, `scene3d_light`, `scene3d_grid`, `scene3d_mesh`, `scene3d_line`, `scene3d_text`), and audio (`play_sound`, `play_tone`).
+Limits: max depth 16, max nodes 512, max 64 ops per handler, 250k script fuel steps."#;
 
 pub(crate) const AI_DYNAMIC_ERR_EMPTY: &str = "AI dynamic UI input is empty";
 pub(crate) const AI_DYNAMIC_ERR_NOT_OBJECT: &str =
@@ -240,6 +261,8 @@ pub(crate) const AI_DYNAMIC_KEY_ADD_PROPS: &str = "additionalProperties";
 pub(crate) const AI_DYNAMIC_NODE_DEF_NAME: &str = "AiDynamicNode";
 pub(crate) const AI_DYNAMIC_OP_DEF_NAME: &str = "AiDynamicOp";
 pub(crate) const AI_DYNAMIC_NODE_TYPES: &[&str] = &[
+    "box",
+    "stack",
     "column",
     "row",
     "grid",
@@ -249,6 +272,7 @@ pub(crate) const AI_DYNAMIC_NODE_TYPES: &[&str] = &[
     "scroll",
     "divider",
     "spacer",
+    "modal",
     "heading",
     "text",
     "badge",
@@ -259,16 +283,24 @@ pub(crate) const AI_DYNAMIC_NODE_TYPES: &[&str] = &[
     "steps",
     "table",
     "empty",
+    "avatar",
+    "spinner",
     "markdown",
     "code_block",
+    "diff_viewer",
+    "json_tree",
     "mermaid",
     "chart",
     "file_explorer",
     "web_view",
+    "canvas2d",
+    "viewport3d",
     "button",
     "input",
+    "textarea",
     "switch",
     "checkbox",
+    "radio_group",
     "slider",
     "select",
     "segmented",
@@ -292,7 +324,37 @@ pub(crate) const AI_DYNAMIC_OP_TYPES: &[&str] = &[
     "open_web_view",
     "close_web_view",
     "emit_action",
+    "run_script",
+    "call_handler",
+    "set_path",
+    "for_each",
+    "while",
+    "map_items",
+    "sort_items",
+    "play_sound",
+    "play_tone",
+    "send_prompt",
 ];
+pub(crate) const AI_DYNAMIC_KEY_HANDLERS: &str = "handlers";
+pub(crate) const AI_DYNAMIC_KEY_ON_MOUNT: &str = "on_mount";
+pub(crate) const AI_DYNAMIC_ALIAS_BOX: &str = "box";
+pub(crate) const AI_DYNAMIC_ALIAS_CANVAS2D: &str = "canvas2d";
+pub(crate) const AI_DYNAMIC_ALIAS_VIEWPORT3D: &str = "viewport3d";
+pub(crate) const AI_DYNAMIC_ALIAS_MODAL: &str = "modal";
+pub(crate) const AI_DYNAMIC_ALIAS_RADIO_GROUP: &str = "radio_group";
+pub(crate) const AI_DYNAMIC_ALIAS_DIFF_VIEWER: &str = "diff_viewer";
+pub(crate) const AI_DYNAMIC_ALIAS_JSON_TREE: &str = "json_tree";
+pub(crate) const AI_DYNAMIC_OP_RUN_SCRIPT: &str = "run_script";
+pub(crate) const AI_DYNAMIC_OP_CALL_HANDLER: &str = "call_handler";
+pub(crate) const AI_DYNAMIC_OP_FOR_EACH: &str = "for_each";
+pub(crate) const AI_DYNAMIC_OP_MAP_ITEMS: &str = "map_items";
+pub(crate) const AI_DYNAMIC_OP_SORT_ITEMS: &str = "sort_items";
+pub(crate) const AI_DYNAMIC_OP_PLAY_SOUND: &str = "play_sound";
+pub(crate) const AI_DYNAMIC_OP_PLAY_TONE: &str = "play_tone";
+pub(crate) const AI_DYNAMIC_OP_SEND_PROMPT: &str = "send_prompt";
+pub(crate) const AI_DYNAMIC_DEFAULT_OLD_TITLE: &str = "Before";
+pub(crate) const AI_DYNAMIC_DEFAULT_NEW_TITLE: &str = "After";
+pub(crate) const AI_DYNAMIC_DEFAULT_MODAL_TITLE: &str = "Dialog";
 pub(crate) const AI_DYNAMIC_GIT_MODIFIED: &str = "modified";
 pub(crate) const AI_DYNAMIC_GIT_ADDED: &str = "added";
 pub(crate) const AI_DYNAMIC_GIT_UNTRACKED: &str = "untracked";

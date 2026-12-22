@@ -241,6 +241,34 @@ impl HotUpdateProxyConfig {
         config_spec
     }
 
+    /// Converts this `HotUpdateProxyConfig` into a Full-App ABI v2 `UpdateClientConfig` accepting both ABI v2 full-app WASM and legacy ABI v1 packages.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Proxy configuration reference.
+    /// - `String` - Logical project identifier.
+    /// - `Vec<u8>` - Trusted HMAC-SHA256 manifest verification key bytes.
+    ///
+    /// # Returns
+    ///
+    /// - `UpdateClientConfig` - Full-App ABI v2 client configuration ready for `DynamicUpdateHub::connect_hot_updates`.
+    #[must_use]
+    pub fn to_full_app_client_config(
+        &self,
+        project: String,
+        verify_key: Vec<u8>,
+    ) -> UpdateClientConfig {
+        let track: String =
+            default_track_for(GUEST_APP_ABI_VERSION, DeliveryChannelMode::WasmComponent);
+        let mut config_spec: UpdateClientConfig = self.to_client_config(project, verify_key);
+        let _: &mut UpdateClientConfig = config_spec
+            .set_host_abi(GUEST_APP_ABI_VERSION)
+            .set_delivery_mode(DeliveryChannelMode::WasmComponent)
+            .set_preferred_track(Some(track))
+            .set_max_artifact_bytes(GUEST_DEFAULT_MAX_WASM_BYTES as u64);
+        config_spec
+    }
+
     /// Converts this `HotUpdateProxyConfig` into a platform-tailored `UpdateClientConfig` negotiating the platform's delivery mode, track, capabilities, and proxy credentials.
     ///
     /// # Arguments
@@ -637,7 +665,38 @@ impl DynamicUpdateHub {
         self.apply_prepared_release_with_sandbox(candidate, &WasmSandboxConfig::default())
     }
 
-    /// Atomically applies all declarative and WASM page/component artifacts from a verified `PreparedReleaseCandidate` under `sandbox_config`.
+    /// Binds a shared `GuestHotSwapManager` to this `DynamicUpdateHub` so proxy/server ABI v2 Full-App `.wasm` releases use the exact same hot-swap engine and version history as GitHub Releases.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Hub reference.
+    /// - `Rc<RefCell<GuestHotSwapManager>>` - Shared Full-App Dynamic WASM hot-swap manager.
+    pub fn bind_guest_hot_swap(&self, manager: Rc<RefCell<GuestHotSwapManager>>) {
+        let Self { inner, .. } = self;
+        if let Ok(mut guard) = inner.try_borrow_mut() {
+            guard.guest_hot_swap = Some(manager);
+        }
+    }
+
+    /// Returns the currently bound `GuestHotSwapManager`, if unified Full-App WASM hot-swap is enabled on this hub.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Hub reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Rc<RefCell<GuestHotSwapManager>>>` - Bound hot-swap manager handle.
+    #[must_use]
+    pub fn guest_hot_swap(&self) -> Option<Rc<RefCell<GuestHotSwapManager>>> {
+        let Self { inner, .. } = self;
+        inner
+            .try_borrow()
+            .ok()
+            .and_then(|guard: Ref<'_, DynamicHubState>| guard.guest_hot_swap.clone())
+    }
+
+    /// Atomically applies a verified, pre-warmed `PreparedReleaseCandidate` using explicit `sandbox_config` limits.
     ///
     /// # Arguments
     ///
@@ -647,7 +706,7 @@ impl DynamicUpdateHub {
     ///
     /// # Returns
     ///
-    /// - `Result<usize, DynamicReleaseError>` - Number of pages and component slots atomically swapped.
+    /// - `Result<usize, DynamicReleaseError>` - Number of pages, component slots, or full-app guest modules atomically staged/swapped.
     pub fn apply_prepared_release_with_sandbox(
         &self,
         candidate: &PreparedReleaseCandidate,
@@ -655,6 +714,61 @@ impl DynamicUpdateHub {
     ) -> Result<usize, DynamicReleaseError> {
         let manifest: &ReleaseManifest = candidate.get_manifest();
         let seq: u64 = manifest.get_release_seq().max(1);
+        let guest_app_candidate: Option<(String, Arc<Vec<u8>>)> = manifest
+            .get_routes()
+            .values()
+            .find_map(|route_manifest: &RouteManifest| {
+                let entry_key: &str = route_manifest.get_entry_module().as_str();
+                match candidate.get_warmed_artifacts().get(entry_key) {
+                    Some(WarmedArtifact::GuestApp(bytes)) => {
+                        Some((entry_key.to_string(), Arc::clone(bytes)))
+                    }
+                    _ => None,
+                }
+            })
+            .or_else(|| {
+                candidate.get_warmed_artifacts().iter().find_map(
+                    |(key, warmed): (&String, &WarmedArtifact)| match warmed {
+                        WarmedArtifact::GuestApp(bytes) => Some((key.clone(), Arc::clone(bytes))),
+                        _ => None,
+                    },
+                )
+            });
+        if let Some((art_key, guest_bytes)) = guest_app_candidate
+            && let Some(mgr_rc) = self.guest_hot_swap()
+        {
+            let art_ver: String = manifest
+                .get_artifacts()
+                .get(&art_key)
+                .map(|art: &BlobArtifact| art.get_version().trim().to_string())
+                .filter(|v: &String| !v.is_empty() && v.contains('.'))
+                .unwrap_or_else(|| format!("0.0.{seq}"));
+            let sha256: String = manifest
+                .get_artifacts()
+                .get(&art_key)
+                .map(|art: &BlobArtifact| art.get_sha256().clone())
+                .filter(|h: &String| !h.is_empty())
+                .unwrap_or_else(|| sha256_hex(guest_bytes.as_slice()));
+            let server_url: String = self
+                .hot_update_status_signal()
+                .get_untracked()
+                .get_server_url()
+                .clone();
+            let mut mgr: RefMut<'_, GuestHotSwapManager> =
+                mgr_rc.try_borrow_mut().map_err(|_| {
+                    DynamicReleaseError::StorageError("guest hot-swap manager busy".to_string())
+                })?;
+            mgr.stage_wasm_bytes_async_with_source(
+                guest_bytes.as_ref().clone(),
+                art_ver,
+                Some(sha256),
+                None,
+                GUEST_SOURCE_PROXY.to_string(),
+                server_url,
+            )
+            .map_err(|err: GuestRuntimeError| DynamicReleaseError::StorageError(err.to_string()))?;
+            return Ok(1);
+        }
         let mut pages: Vec<DynamicPageUpdate> = Vec::new();
         let mut components: Vec<DynamicComponentUpdate> = Vec::new();
         let mut seen_pages: HashSet<String> = HashSet::new();
@@ -729,7 +843,7 @@ impl DynamicUpdateHub {
                             ));
                         }
                     }
-                    WarmedArtifact::Asset(_) => {}
+                    WarmedArtifact::GuestApp(_) | WarmedArtifact::Asset(_) => {}
                 }
             }
             for (slot_key, art_key) in route_manifest.get_slot_bindings().iter() {
@@ -795,7 +909,7 @@ impl DynamicUpdateHub {
                                 ));
                             }
                         }
-                        WarmedArtifact::Asset(_) => {}
+                        WarmedArtifact::GuestApp(_) | WarmedArtifact::Asset(_) => {}
                     }
                 }
             }
@@ -989,8 +1103,26 @@ impl DynamicUpdateHub {
     /// - `Result<(), DynamicReleaseError>` - `Ok(())` when the background worker started cleanly.
     pub fn connect_hot_updates(
         &self,
-        config: UpdateClientConfig,
+        mut config: UpdateClientConfig,
     ) -> Result<(), DynamicReleaseError> {
+        if self.guest_hot_swap().is_some()
+            && config.get_delivery_mode() == DeliveryChannelMode::WasmComponent
+            && config.get_host_abi() < GUEST_APP_ABI_VERSION
+        {
+            let next_max: u64 = config
+                .get_max_artifact_bytes()
+                .max(GUEST_DEFAULT_MAX_WASM_BYTES as u64);
+            let _: &mut UpdateClientConfig = config
+                .set_host_abi(GUEST_APP_ABI_VERSION)
+                .set_max_artifact_bytes(next_max);
+            let default_v1_track: String =
+                default_track_for(DYNAMIC_HOST_ABI_V1, DeliveryChannelMode::WasmComponent);
+            if config.preferred_track_str() == Some(default_v1_track.as_str()) {
+                let next_track: String =
+                    default_track_for(GUEST_APP_ABI_VERSION, DeliveryChannelMode::WasmComponent);
+                let _: &mut UpdateClientConfig = config.set_preferred_track(Some(next_track));
+            }
+        }
         let server_url: String = config.get_base_url().clone();
         let proxy_url: String = config.proxy_url_str().unwrap_or("").to_string();
         let channel: String = config.get_channel().clone();
@@ -2082,7 +2214,7 @@ impl DynamicReleaseRuntime {
                         DynamicFrameMetrics::record_module_call();
                         spec.clone()
                     }
-                    WarmedArtifact::Asset(_) => continue,
+                    WarmedArtifact::GuestApp(_) | WarmedArtifact::Asset(_) => continue,
                 };
                 specs_to_apply.push((scoped_slot_id, spec));
             }

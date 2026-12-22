@@ -93,7 +93,17 @@ pub(crate) fn create_native_platform() -> Box<dyn PlatformBackend> {
     }
     #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
     {
-        Box::new(HeadlessPlatform::default())
+        if let Some(overridden) = PlatformKind::guest_host_override()
+            && overridden != PlatformKind::Headless
+        {
+            Box::new(HeadlessPlatform::emulating(
+                overridden,
+                1.0,
+                SafeAreaInsets::default(),
+            ))
+        } else {
+            Box::new(HeadlessPlatform::default())
+        }
     }
     #[cfg(not(any(target_arch = "wasm32", unix, windows)))]
     {

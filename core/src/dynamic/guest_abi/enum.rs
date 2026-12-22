@@ -133,3 +133,41 @@ pub enum GuestHostEvent {
         payload: Vec<u8>,
     },
 }
+
+/// Guest-to-host updater and proxy control command forwarded over `euv_host::push_window_command`.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum GuestUpdaterCommand {
+    /// Checks GitHub Releases for a newer published version.
+    CheckRelease,
+    /// Downloads the matched GitHub release artifact of `kind`.
+    DownloadRelease {
+        /// Artifact kind to download (`Installer` or `WasmDynamic`).
+        kind: ReleaseUpdateKind,
+    },
+    /// Cancels an active GitHub release check or download.
+    CancelReleaseDownload,
+    /// Launches the OS installer for a verified `ReadyToInstall` package.
+    InstallReadyRelease,
+    /// Switches the active Full-App WASM runtime to an installed historical version by SHA-256.
+    SwitchVersion {
+        /// Lowercase SHA-256 hex digest of the target installed version.
+        sha256: String,
+    },
+    /// Rolls back to the previous warm LKG Full-App WASM version (or built-in when none exists).
+    RollbackWasm,
+    /// Restores the compiled-in built-in application shell and clears the active dynamic WASM pin.
+    RestoreBuiltin,
+    /// Connects the unified update hub to a hot-update server and optional HTTP forward proxy.
+    ConnectProxy {
+        /// Hot-update server base URL.
+        server_url: String,
+        /// Optional HTTP forward proxy URL (empty for direct connection).
+        proxy_url: String,
+        /// Target release channel name.
+        channel: String,
+    },
+    /// Disconnects the live hot-update server / proxy session.
+    DisconnectProxy,
+    /// Requests an immediate manifest reconciliation pull from the connected hot-update server.
+    PullProxy,
+}

@@ -1,5 +1,8 @@
 mod ai_dev;
 mod ai_dynamic;
+mod ai_dynamic_openui;
+mod ai_dynamic_scene;
+mod ai_dynamic_vm;
 mod button;
 mod card;
 mod chart;
@@ -31,14 +34,16 @@ mod viewport3d;
 mod vscode_explorer;
 
 pub use {
-    ai_dev::*, ai_dynamic::*, button::*, card::*, chart::*, data_display::*, data_kit::*,
-    display::*, doc_kit::*, error_boundary::*, form::*, form_extra::*, forms_kit::*,
-    fullscreen_btn::*, layout::*, layout_kit::*, markdown::*, media::*, mermaid::*, nav_extra::*,
-    navigation::*, overlay::*, overlay_extra::*, scene_studio::*, shadcn_complete::*,
-    shadcn_extra::*, streaming_md::*, surface::*, viewport3d::*, vscode_explorer::*,
+    ai_dev::*, ai_dynamic::*, ai_dynamic_openui::*, ai_dynamic_vm::*, button::*, card::*, chart::*,
+    data_display::*, data_kit::*, display::*, doc_kit::*, error_boundary::*, form::*,
+    form_extra::*, forms_kit::*, fullscreen_btn::*, layout::*, layout_kit::*, markdown::*,
+    media::*, mermaid::*, nav_extra::*, navigation::*, overlay::*, overlay_extra::*,
+    scene_studio::*, shadcn_complete::*, shadcn_extra::*, streaming_md::*, surface::*,
+    viewport3d::*, vscode_explorer::*,
 };
 
 pub(crate) use {
+    ai_dynamic_scene::*,
     form::{
         attach_input_context_menu, collect_trailing_action_nodes, mount_input_trailing_slot,
         trailing_slot_button_height, update_trailing_action_radii,

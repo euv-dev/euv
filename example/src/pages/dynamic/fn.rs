@@ -1935,6 +1935,8 @@ pub(crate) fn mount_ai_dynamic_studio_card(tokens: ThemeTokens) -> NodeId {
         AI_STUDIO_PRESET_DASHBOARD_LABEL.to_string(),
         AI_STUDIO_PRESET_WORKSPACE_LABEL.to_string(),
         AI_STUDIO_PRESET_STREAM_LABEL.to_string(),
+        AI_STUDIO_PRESET_GAME_LABEL.to_string(),
+        AI_STUDIO_PRESET_SCENE3D_LABEL.to_string(),
     ];
     let (preset_sync_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
         Effect::new(move || {
@@ -1943,7 +1945,9 @@ pub(crate) fn mount_ai_dynamic_studio_card(tokens: ThemeTokens) -> NodeId {
                 0 => AI_STUDIO_PRESET_TODO_JSON,
                 1 => AI_STUDIO_PRESET_DASHBOARD_JSON,
                 2 => AI_STUDIO_PRESET_WORKSPACE_JSON,
-                _ => AI_STUDIO_PRESET_STREAM_JSON,
+                3 => AI_STUDIO_PRESET_STREAM_JSON,
+                4 => AI_STUDIO_PRESET_GAME_OPENUI,
+                _ => AI_STUDIO_PRESET_SCENE3D_OPENUI,
             };
             let _: bool = stream_stage_sig.set_if_changed(4);
             let _: bool = json_sig.set_if_changed(target_json.to_string());
@@ -2068,6 +2072,19 @@ pub(crate) fn mount_ai_dynamic_studio_card(tokens: ThemeTokens) -> NodeId {
                 AiDynamicHostEvent::CloseWebView => AI_STUDIO_HOST_CLOSED.to_string(),
                 AiDynamicHostEvent::CopyText { text } => {
                     format!("Host Bridge: CopyText({text})")
+                }
+                AiDynamicHostEvent::PlaySound { cue, volume, .. } => {
+                    format!("Host Bridge: PlaySound({cue}, vol={volume:.2})")
+                }
+                AiDynamicHostEvent::PlayTone {
+                    freq_hz,
+                    duration_ms,
+                    ..
+                } => {
+                    format!("Host Bridge: PlayTone({freq_hz:.0}Hz, {duration_ms}ms)")
+                }
+                AiDynamicHostEvent::SendPrompt { prompt } => {
+                    format!("Host Bridge: SendPrompt({prompt})")
                 }
             };
             let _: bool = host_log_sig.set(msg);

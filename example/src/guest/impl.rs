@@ -638,6 +638,16 @@ impl GuestApp for ExampleGuestApp {
                     let next_count: i32 = state.get_reactive_counter().saturating_add(1);
                     let _: &mut ShowcaseHotSwapStateV1 = state.set_reactive_counter(next_count);
                     force_dirty = true;
+                } else if channel == GUEST_CHANNEL_UPDATER_SYNC
+                    && let Ok(sync_state) = GuestUpdaterSyncState::decode_json(payload)
+                    && let Some(st) = showcase_state.as_ref()
+                {
+                    let _: bool = st
+                        .get_release_update_snapshot()
+                        .set_if_changed(sync_state.get_release_snapshot().clone());
+                    st.get_dynamic_hub()
+                        .update_hot_update_status(sync_state.get_hot_update_status().clone());
+                    force_dirty = true;
                 }
             }
             _ => {}
@@ -672,13 +682,28 @@ impl GuestApp for ExampleGuestApp {
         if now_ms.is_finite() {
             let _: &mut Self = self.set_now_ms(now_ms);
         }
-        let app_needs_render: bool = {
-            let Self { app, .. } = self;
-            app.as_deref().is_some_and(|real_app: &App| {
-                real_app.has_active_animations() || real_app.has_pending_work()
-            })
+        let async_changed: bool = {
+            let Self { showcase_state, .. } = self;
+            showcase_state
+                .as_ref()
+                .is_some_and(ShowcaseState::poll_async_loads)
         };
-        if self.get_dirty() || app_needs_render {
+        if async_changed {
+            let _: &mut Self = self.set_dirty(true);
+        }
+        let (is_animating, app_needs_render): (bool, bool) = {
+            let Self { app, .. } = self;
+            app.as_deref()
+                .map(|real_app: &App| {
+                    let anim: bool =
+                        real_app.has_active_animations() || real_app.has_active_scroll_motion();
+                    (anim, anim || real_app.has_pending_work())
+                })
+                .unwrap_or((false, false))
+        };
+        if is_animating {
+            GuestTickOutcome::new(16, GUEST_TICK_FLAG_NEEDS_RENDER | GUEST_TICK_FLAG_ANIMATING)
+        } else if self.get_dirty() || app_needs_render {
             GuestTickOutcome::new(0, GUEST_TICK_FLAG_NEEDS_RENDER)
         } else {
             GuestTickOutcome::new(u32::MAX, 0)
