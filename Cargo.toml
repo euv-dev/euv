@@ -12,7 +12,7 @@ categories = ["gui", "rendering", "wasm"]
 exclude.workspace = true
 
 [workspace.package]
-version = "0.76.2"
+version = "0.76.3"
 readme = "README.md"
 edition = "2024"
 authors = ["root@devhub.vip"]
@@ -61,26 +61,26 @@ resolver = "3"
 crate-type = ["rlib"]
 
 [workspace.dependencies]
-euv = { path = ".", version = "0.76.2" }
-euv-ui = { path = "ui", version = "0.76.2" }
-euv-core = { path = "core", version = "0.76.2" }
-euv-docs = { path = "docs", version = "0.76.2" }
-euv-macros = { path = "macros", version = "0.76.2" }
-euv-automation = { path = "automation", version = "0.76.2" }
+euv = { path = ".", version = "0.76.3" }
+euv-ui = { path = "ui", version = "0.76.3" }
+euv-core = { path = "core", version = "0.76.3" }
+euv-docs = { path = "docs", version = "0.76.3" }
+euv-macros = { path = "macros", version = "0.76.3" }
+euv-automation = { path = "automation", version = "0.76.3" }
 
 quote = "1.0.47"
 chrono = "0.4.46"
 js-sys = "0.3.107"
-crate-cli = "12.1.0"
-hyperlane = "24.0.1"
+crate-cli = "14.0.0"
+hyperlane = "24.0.2"
 serde_yaml = "0.9.34"
 serde_json = "1.0.157"
-raw-ptr-cast = "12.1.0"
-lombok-macros = "12.1.0"
+raw-ptr-cast = "14.0.0"
+lombok-macros = "14.0.0"
 wasm-bindgen = "0.2.130"
 pulldown-cmark = "0.13.6"
 compare_version = "14.0.0"
-hyperlane-plugin-sse = "24.0.1"
+hyperlane-plugin-sse = "24.0.2"
 wasm-bindgen-futures = "0.4.80"
 console_error_panic_hook = "0.1.7"
 clap = { version = "4.6.10", features = ["derive"] }
