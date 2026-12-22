@@ -83,6 +83,17 @@ pub struct TileMap {
     /// Revision at which `cached_chunks` was last built (`0` when stale/unbuilt).
     #[get(type(copy))]
     pub(crate) built_revision: u64,
+    /// Bitset marking which 16x16 chunks have been modified since the last `rebuild_chunk_cache`.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) dirty_chunks: Vec<u64>,
+    /// When `true`, forces a full chunk-cache rebuild (initial build or palette change).
+    #[get(type(copy))]
+    pub(crate) all_chunks_dirty: bool,
+    /// Number of 16x16 chunks rebuilt during the most recent `rebuild_chunk_cache` call.
+    #[get(type(copy))]
+    pub(crate) last_rebuilt_chunk_count: usize,
 }
 
 /// Sprite sheet slicing descriptor over a zero-copy `Arc<[u8]>`-backed RGBA8 `ImageBuffer`.

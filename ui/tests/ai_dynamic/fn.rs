@@ -2608,3 +2608,80 @@ b_bare = Button("Go", "nonexistent_handler")
     assert!(parse_ai_dynamic_spec(alias_json).is_ok());
     ReactiveRuntime::reset();
 }
+
+#[test]
+fn ai_scene3d_cached_meshes_reuse_static_geometry_and_cull_offscreen_meshes() {
+    for shape in [
+        AiScene3dShape::Cube,
+        AiScene3dShape::Plane,
+        AiScene3dShape::Octahedron,
+        AiScene3dShape::Pyramid,
+        AiScene3dShape::Cone,
+        AiScene3dShape::Cylinder,
+        AiScene3dShape::Sphere,
+        AiScene3dShape::Torus,
+    ] {
+        let first: &AiScene3dUnitMesh = cached_ai_scene3d_mesh(shape);
+        let second: &AiScene3dUnitMesh = cached_ai_scene3d_mesh(shape);
+        assert_eq!(
+            first.verts.as_ptr() as usize,
+            second.verts.as_ptr() as usize
+        );
+        assert!(!first.verts.is_empty());
+        assert!(!first.tris.is_empty());
+    }
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
+    let cmds: Vec<AiScene3dCmd> = vec![
+        AiScene3dCmd::Mesh {
+            id: "visible_cube".to_string(),
+            shape: AiScene3dShape::Cube,
+            pos: [0.0, 0.0, 0.0],
+            rot: [0.0, 0.2, 0.0],
+            scale: [1.0, 1.0, 1.0],
+            color: "#38bdf8".to_string(),
+            wireframe: false,
+        },
+        AiScene3dCmd::Mesh {
+            id: "far_offscreen".to_string(),
+            shape: AiScene3dShape::Torus,
+            pos: [500.0, 500.0, 0.0],
+            rot: [0.0, 0.0, 0.0],
+            scale: [1.0, 1.0, 1.0],
+            color: "#f43f5e".to_string(),
+            wireframe: false,
+        },
+        AiScene3dCmd::Mesh {
+            id: "behind_camera".to_string(),
+            shape: AiScene3dShape::Sphere,
+            pos: [0.0, 0.0, 50.0],
+            rot: [0.0, 0.0, 0.0],
+            scale: [1.0, 1.0, 1.0],
+            color: "#22c55e".to_string(),
+            wireframe: false,
+        },
+    ];
+    let mut dl: DisplayList = DisplayList::default();
+    let mut hits: Vec<AiScene3dHitBox> = Vec::new();
+    paint_ai_scene3d_commands(
+        &mut dl,
+        Rect::new(0.0, 0.0, 320.0, 240.0),
+        &cmds,
+        (0.0, 0.0, 1.0),
+        tokens.get_palette(),
+        &mut hits,
+    );
+    assert!(
+        hits.iter()
+            .any(|h: &AiScene3dHitBox| h.object_id == "visible_cube")
+    );
+    assert!(
+        !hits
+            .iter()
+            .any(|h: &AiScene3dHitBox| h.object_id == "far_offscreen")
+    );
+    assert!(
+        !hits
+            .iter()
+            .any(|h: &AiScene3dHitBox| h.object_id == "behind_camera")
+    );
+}

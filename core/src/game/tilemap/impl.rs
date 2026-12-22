@@ -17,6 +17,8 @@ impl TileMap {
     pub fn empty(columns: usize, rows: usize, tile_size: f32) -> Self {
         let char_item: usize = columns.max(1);
         let red_val: usize = rows.max(1);
+        let chunk_count: usize = char_item.div_ceil(16).saturating_mul(red_val.div_ceil(16));
+        let dirty_words: usize = chunk_count.div_ceil(64).max(1);
         Self {
             columns: char_item,
             rows: red_val,
@@ -30,6 +32,9 @@ impl TileMap {
             cached_chunks: Vec::new(),
             cache_revision: 1,
             built_revision: 0,
+            dirty_chunks: vec![0; dirty_words],
+            all_chunks_dirty: true,
+            last_rebuilt_chunk_count: 0,
         }
     }
 
@@ -48,7 +53,111 @@ impl TileMap {
         self.get_mut_palette().push(entry);
         let next_rev: u64 = self.get_cache_revision().wrapping_add(1).max(1);
         self.set_cache_revision(next_rev);
+        self.set_all_chunks_dirty(true);
         id
+    }
+
+    /// Marks the 16x16 chunk containing `(col, row)` dirty for incremental cache updates.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable tilemap.
+    /// - `usize` - Modified tile column index.
+    /// - `usize` - Modified tile row index.
+    fn mark_chunk_dirty(&mut self, col: usize, row: usize) {
+        let chunk_cols: usize = self.get_columns().div_ceil(16);
+        let chunk_idx: usize = (row / 16) * chunk_cols + (col / 16);
+        let word_idx: usize = chunk_idx / 64;
+        let bit_mask: u64 = 1u64 << (chunk_idx % 64);
+        let Self { dirty_chunks, .. } = self;
+        if let Some(word) = dirty_chunks.get_mut(word_idx) {
+            *word |= bit_mask;
+        }
+    }
+
+    /// Returns the number of 16x16 chunks currently pending rebuild.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Tilemap reference.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Dirty chunk count (`total_chunks` when a full rebuild is pending).
+    #[must_use]
+    pub fn dirty_chunk_count(&self) -> usize {
+        if self.get_all_chunks_dirty() {
+            return self
+                .get_columns()
+                .div_ceil(16)
+                .saturating_mul(self.get_rows().div_ceil(16));
+        }
+        let Self { dirty_chunks, .. } = self;
+        dirty_chunks
+            .iter()
+            .map(|word: &u64| word.count_ones() as usize)
+            .sum()
+    }
+
+    /// Builds merged horizontal `TileRunBatch` spans for a single 16x16 chunk rectangle.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[u16]` - Flat row-major tile cell buffer.
+    /// - `&[TilePaletteEntry]` - Active tile palette.
+    /// - `usize` - Total tilemap columns.
+    /// - `(usize, usize, usize, usize)` - Chunk bounds `(min_col, max_col, min_row, max_row)`.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<TileRunBatch>` - Merged horizontal runs inside this chunk.
+    #[must_use]
+    fn build_single_chunk_runs(
+        cells: &[u16],
+        palette: &[TilePaletteEntry],
+        cols: usize,
+        bounds: (usize, usize, usize, usize),
+    ) -> Vec<TileRunBatch> {
+        let (min_c, max_c, min_r, max_r): (usize, usize, usize, usize) = bounds;
+        let mut runs: Vec<TileRunBatch> = Vec::new();
+        for red_val in min_r..max_r {
+            let row_off: usize = red_val * cols;
+            let mut char_item: usize = min_c;
+            while char_item < max_c {
+                let tid: u16 = cells[row_off + char_item];
+                if tid == 0 {
+                    char_item += 1;
+                    continue;
+                }
+                let Some(entry) = palette.get(tid as usize) else {
+                    char_item += 1;
+                    continue;
+                };
+                let color: Color = entry.get_color();
+                let start_c: usize = char_item;
+                char_item += 1;
+                while char_item < max_c {
+                    let next_tid: u16 = cells[row_off + char_item];
+                    if next_tid == 0 {
+                        break;
+                    }
+                    let same_color: bool = palette
+                        .get(next_tid as usize)
+                        .is_some_and(|event_ref: &TilePaletteEntry| event_ref.get_color() == color);
+                    if !same_color {
+                        break;
+                    }
+                    char_item += 1;
+                }
+                runs.push(TileRunBatch::new(
+                    start_c,
+                    red_val,
+                    char_item - start_c,
+                    color,
+                ));
+            }
+        }
+        runs
     }
 
     /// Sets the tile identifier at grid coordinate `(col, row)`.
@@ -66,6 +175,7 @@ impl TileMap {
                 self.get_mut_cells()[idx] = tile_id;
                 let next_rev: u64 = self.get_cache_revision().wrapping_add(1).max(1);
                 self.set_cache_revision(next_rev);
+                self.mark_chunk_dirty(col, row);
             }
         }
     }
@@ -99,7 +209,7 @@ impl TileMap {
         cached_chunks.as_slice()
     }
 
-    /// Rebuilds the retained 16x16 static chunk run cache merging contiguous same-color horizontal tiles to reduce draw command counts.
+    /// Rebuilds dirty 16x16 static chunk run batches incrementally (or all chunks on initial build / palette updates), merging contiguous same-color horizontal tiles to minimize draw calls.
     ///
     /// # Arguments
     ///
@@ -116,10 +226,70 @@ impl TileMap {
             palette,
             cached_chunks,
             built_revision,
+            dirty_chunks,
+            all_chunks_dirty,
+            last_rebuilt_chunk_count,
             ..
         } = self;
-        cached_chunks.clear();
         let total_chunks: usize = chunk_cols.saturating_mul(chunk_rows);
+        if *built_revision != 0 && !*all_chunks_dirty {
+            let mut rebuilt: usize = 0;
+            for (word_idx, word_ref) in dirty_chunks.iter_mut().enumerate() {
+                let mut bits: u64 = *word_ref;
+                if bits == 0 {
+                    continue;
+                }
+                *word_ref = 0;
+                while bits != 0 {
+                    let tz: u32 = bits.trailing_zeros();
+                    bits &= bits - 1;
+                    let chunk_idx: usize = word_idx * 64 + (tz as usize);
+                    if chunk_idx >= total_chunks {
+                        continue;
+                    }
+                    let cr: usize = chunk_idx / chunk_cols;
+                    let cc: usize = chunk_idx % chunk_cols;
+                    let min_r: usize = cr * chunk_dim;
+                    let max_r: usize = (min_r + chunk_dim).min(rows);
+                    let min_c: usize = cc * chunk_dim;
+                    let max_c: usize = (min_c + chunk_dim).min(cols);
+                    let runs: Vec<TileRunBatch> = Self::build_single_chunk_runs(
+                        cells,
+                        palette,
+                        cols,
+                        (min_c, max_c, min_r, max_r),
+                    );
+                    let existing_pos: Option<usize> = cached_chunks
+                        .iter()
+                        .position(|b: &TileMapChunkBatch| b.chunk_col == cc && b.chunk_row == cr);
+                    if runs.is_empty() {
+                        if let Some(pos) = existing_pos {
+                            let _: TileMapChunkBatch = cached_chunks.swap_remove(pos);
+                        }
+                    } else {
+                        let batch: TileMapChunkBatch = TileMapChunkBatch {
+                            chunk_col: cc,
+                            chunk_row: cr,
+                            min_col: min_c,
+                            max_col: max_c,
+                            min_row: min_r,
+                            max_row: max_r,
+                            runs,
+                        };
+                        if let Some(pos) = existing_pos {
+                            cached_chunks[pos] = batch;
+                        } else {
+                            cached_chunks.push(batch);
+                        }
+                    }
+                    rebuilt += 1;
+                }
+            }
+            *last_rebuilt_chunk_count = rebuilt;
+            *built_revision = rev;
+            return;
+        }
+        cached_chunks.clear();
         if cached_chunks.capacity() < total_chunks {
             cached_chunks.reserve(total_chunks - cached_chunks.capacity());
         }
@@ -129,44 +299,12 @@ impl TileMap {
             for cc in 0..chunk_cols {
                 let min_c: usize = cc * chunk_dim;
                 let max_c: usize = (min_c + chunk_dim).min(cols);
-                let mut runs: Vec<TileRunBatch> = Vec::new();
-                for red_val in min_r..max_r {
-                    let row_off: usize = red_val * cols;
-                    let mut char_item: usize = min_c;
-                    while char_item < max_c {
-                        let tid: u16 = cells[row_off + char_item];
-                        if tid == 0 {
-                            char_item += 1;
-                            continue;
-                        }
-                        let Some(entry) = palette.get(tid as usize) else {
-                            char_item += 1;
-                            continue;
-                        };
-                        let color: Color = entry.get_color();
-                        let start_c: usize = char_item;
-                        char_item += 1;
-                        while char_item < max_c {
-                            let next_tid: u16 = cells[row_off + char_item];
-                            if next_tid == 0 {
-                                break;
-                            }
-                            let same_color: bool = palette.get(next_tid as usize).is_some_and(
-                                |event_ref: &TilePaletteEntry| event_ref.get_color() == color,
-                            );
-                            if !same_color {
-                                break;
-                            }
-                            char_item += 1;
-                        }
-                        runs.push(TileRunBatch::new(
-                            start_c,
-                            red_val,
-                            char_item - start_c,
-                            color,
-                        ));
-                    }
-                }
+                let runs: Vec<TileRunBatch> = Self::build_single_chunk_runs(
+                    cells,
+                    palette,
+                    cols,
+                    (min_c, max_c, min_r, max_r),
+                );
                 if !runs.is_empty() {
                     cached_chunks.push(TileMapChunkBatch {
                         chunk_col: cc,
@@ -180,6 +318,9 @@ impl TileMap {
                 }
             }
         }
+        dirty_chunks.fill(0);
+        *all_chunks_dirty = false;
+        *last_rebuilt_chunk_count = total_chunks;
         *built_revision = rev;
     }
 
