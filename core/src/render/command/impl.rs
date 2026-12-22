@@ -253,9 +253,6 @@ impl DisplayList {
             commands, arena, ..
         } = self;
         Self::fold_command_full(&mut arena.running_fast_hash, &command);
-        if !arena.base_layer_finalized {
-            Self::fold_command_full(&mut arena.cur_base_digest, &command);
-        }
         commands.push(command);
     }
 
@@ -299,7 +296,12 @@ impl DisplayList {
     #[must_use]
     pub(crate) fn snapshot_digest_state(&self) -> (u64, u64) {
         let Self { arena, .. } = self;
-        (arena.running_fast_hash, arena.cur_base_digest)
+        let base_digest: u64 = if arena.base_layer_finalized {
+            arena.cur_base_digest
+        } else {
+            arena.running_fast_hash
+        };
+        (arena.running_fast_hash, base_digest)
     }
 
     /// Pops an empty speculative clip command and restores streaming digests to `saved`.
@@ -315,7 +317,9 @@ impl DisplayList {
         } = self;
         let _: Option<DrawCommand> = commands.pop();
         arena.running_fast_hash = saved.0;
-        arena.cur_base_digest = saved.1;
+        if arena.base_layer_finalized {
+            arena.cur_base_digest = saved.1;
+        }
     }
 
     /// Truncates speculative commands back to `target_len` and restores streaming digests to `saved` after an isolated canvas paint fault.
@@ -334,7 +338,9 @@ impl DisplayList {
             commands.truncate(target_len);
         }
         arena.running_fast_hash = saved.0;
-        arena.cur_base_digest = saved.1;
+        if arena.base_layer_finalized {
+            arena.cur_base_digest = saved.1;
+        }
     }
 
     /// Attenuates color and alpha channels across `commands[start..end]` by `opacity` and mixes `opacity` into streaming digests.
@@ -400,9 +406,6 @@ impl DisplayList {
         }
         let op_bits: u64 = clamped.to_bits() as u64;
         Self::mix_hash(&mut arena.running_fast_hash, op_bits);
-        if !arena.base_layer_finalized {
-            Self::mix_hash(&mut arena.cur_base_digest, op_bits);
-        }
     }
 
     /// Sanitizes clip stack pushes/pops emitted inside `commands[start..]` so a custom `NodeKind::Canvas` callback can neither underflow out of its own clip barrier nor leak unclosed clips to subsequent siblings.
@@ -465,14 +468,11 @@ impl DisplayList {
             }
             commands.truncate(write_idx);
             arena.running_fast_hash = saved_digest.0;
-            if !arena.base_layer_finalized {
+            if arena.base_layer_finalized {
                 arena.cur_base_digest = saved_digest.1;
             }
             for cmd in commands[start..].iter() {
                 Self::fold_command_full(&mut arena.running_fast_hash, cmd);
-                if !arena.base_layer_finalized {
-                    Self::fold_command_full(&mut arena.cur_base_digest, cmd);
-                }
             }
             depth = local_depth;
         }
@@ -496,6 +496,7 @@ impl DisplayList {
             ..
         } = self;
         *portal_split_index = split_index;
+        arena.cur_base_digest = arena.running_fast_hash;
         Self::mix_hash(&mut arena.cur_base_digest, split_index as u64);
         if arena.base_layer_version == 0 || arena.cur_base_digest != arena.prev_base_digest {
             arena.base_layer_version = arena.base_layer_version.wrapping_add(1).max(1);
@@ -1007,7 +1008,7 @@ impl DisplayList {
         if arena.base_layer_finalized {
             return arena.base_layer_version.max(1);
         }
-        let mut hash: u64 = arena.cur_base_digest;
+        let mut hash: u64 = arena.running_fast_hash;
         Self::mix_hash(&mut hash, commands.len() as u64);
         if hash == 0 { 1 } else { hash }
     }

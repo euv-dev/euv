@@ -3232,29 +3232,49 @@ fn fxaa_luma(rgb: [f32; 3]) -> f32 {
     rgb[0] * 0.299 + rgb[1] * 0.587 + rgb[2] * 0.114
 }
 
-/// Applies the canonical 5-tap FXAA edge anti-aliasing pass matching the 4 GPU UI uber-shaders (`WGSL`/`MSL`/`GLSL`/`HLSL` `kind == 7u` for surfaces `>= 64x64`).
+/// Computes a fast integer Rec.601 luma approximation in `0..=255` for flat-region FXAA early-out checks.
+///
+/// # Arguments
+///
+/// - `&[u8]` - Source RGBA8 pixel slice.
+/// - `usize` - Byte offset of the target pixel (`off + 2 < src.len()`).
+///
+/// # Returns
+///
+/// - `u32` - Approximate integer luma in `0..=255`.
+#[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+#[must_use]
+fn fxaa_luma_u8_at(src: &[u8], off: usize) -> u32 {
+    let r: u32 = src[off] as u32;
+    let g: u32 = src[off + 1] as u32;
+    let b: u32 = src[off + 2] as u32;
+    (r * 77 + g * 150 + b * 29 + 128) >> 8
+}
+
+/// Applies the canonical 5-tap FXAA edge anti-aliasing pass into a caller-owned reusable RGBA8 buffer `out`, using a lossless integer 3x3 contrast pre-filter to skip flat regions without float bilinear fetches.
 ///
 /// # Arguments
 ///
 /// - `&[u8]` - Tightly packed input RGBA8 surface bytes (`width * height * 4`).
 /// - `u32` - Surface width in physical pixels.
 /// - `u32` - Surface height in physical pixels.
-///
-/// # Returns
-///
-/// - `Vec<u8>` - Anti-aliased RGBA8 output buffer (cloned unchanged when dimensions are `< 64x64` or byte length mismatches).
-#[must_use]
-pub(crate) fn apply_fxaa_5tap_srgb_buffer(src: &[u8], width: u32, height: u32) -> Vec<u8> {
+/// - `&mut Vec<u8>` - Reusable destination buffer overwritten with filtered RGBA8 bytes.
+pub(crate) fn apply_fxaa_5tap_srgb_into(src: &[u8], width: u32, height: u32, out: &mut Vec<u8>) {
+    out.clear();
+    out.extend_from_slice(src);
     let expected: usize = (width as usize)
         .saturating_mul(height as usize)
         .saturating_mul(4);
     if width < 64 || height < 64 {
-        return src.to_vec();
+        return;
     }
     if src.len() != expected {
-        return src.to_vec();
+        return;
     }
-    let mut out: Vec<u8> = src.to_vec();
+    let w_usize: usize = width as usize;
+    let row_stride: usize = w_usize * 4;
+    let max_px: u32 = width - 1;
+    let max_py: u32 = height - 1;
     let wf: f32 = width as f32;
     let hf: f32 = height as f32;
     let inv_w: f32 = 1.0 / wf;
@@ -3266,9 +3286,45 @@ pub(crate) fn apply_fxaa_5tap_srgb_buffer(src: &[u8], width: u32, height: u32) -
     let inv_255: f32 = 1.0 / 255.0;
     for py in 0..height {
         let v: f32 = (((py as f32) + 0.5) * inv_h).clamp(half_v, max_v);
-        let row_off: usize = (py as usize) * (width as usize) * 4;
+        let py_prev: usize = (py.saturating_sub(1) as usize) * row_stride;
+        let row_off: usize = (py as usize) * row_stride;
+        let py_next: usize = ((py + 1).min(max_py) as usize) * row_stride;
         for px in 0..width {
-            let off: usize = row_off + (px as usize) * 4;
+            let px_prev: usize = (px.saturating_sub(1) as usize) * 4;
+            let px_cur: usize = (px as usize) * 4;
+            let px_next: usize = ((px + 1).min(max_px) as usize) * 4;
+            let off: usize = row_off + px_cur;
+            let l0: u32 = fxaa_luma_u8_at(src, py_prev + px_prev);
+            let l1: u32 = fxaa_luma_u8_at(src, py_prev + px_cur);
+            let l2: u32 = fxaa_luma_u8_at(src, py_prev + px_next);
+            let l3: u32 = fxaa_luma_u8_at(src, row_off + px_prev);
+            let l4: u32 = fxaa_luma_u8_at(src, off);
+            let l5: u32 = fxaa_luma_u8_at(src, row_off + px_next);
+            let l6: u32 = fxaa_luma_u8_at(src, py_next + px_prev);
+            let l7: u32 = fxaa_luma_u8_at(src, py_next + px_cur);
+            let l8: u32 = fxaa_luma_u8_at(src, py_next + px_next);
+            let min_u: u32 = l0
+                .min(l1)
+                .min(l2)
+                .min(l3)
+                .min(l4)
+                .min(l5)
+                .min(l6)
+                .min(l7)
+                .min(l8);
+            let max_u_luma: u32 = l0
+                .max(l1)
+                .max(l2)
+                .max(l3)
+                .max(l4)
+                .max(l5)
+                .max(l6)
+                .max(l7)
+                .max(l8);
+            let fast_thresh: u32 = (max_u_luma >> 3).max(7).saturating_sub(2);
+            if max_u_luma - min_u < fast_thresh {
+                continue;
+            }
             let u: f32 = (((px as f32) + 0.5) * inv_w).clamp(half_u, max_u);
             let m_rgb: [f32; 3] = [
                 (src[off] as f32) * inv_255,
@@ -3365,5 +3421,22 @@ pub(crate) fn apply_fxaa_5tap_srgb_buffer(src: &[u8], width: u32, height: u32) -
             out[off + 2] = (aa_rgb[2] * 255.0).round().clamp(0.0, 255.0) as u8;
         }
     }
+}
+
+/// Applies the canonical 5-tap FXAA edge anti-aliasing pass matching the 4 GPU UI uber-shaders (`WGSL`/`MSL`/`GLSL`/`HLSL` `kind == 7u` for surfaces `>= 64x64`).
+///
+/// # Arguments
+///
+/// - `&[u8]` - Tightly packed input RGBA8 surface bytes (`width * height * 4`).
+/// - `u32` - Surface width in physical pixels.
+/// - `u32` - Surface height in physical pixels.
+///
+/// # Returns
+///
+/// - `Vec<u8>` - Anti-aliased RGBA8 output buffer (cloned unchanged when dimensions are `< 64x64` or byte length mismatches).
+#[must_use]
+pub(crate) fn apply_fxaa_5tap_srgb_buffer(src: &[u8], width: u32, height: u32) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::with_capacity(src.len());
+    apply_fxaa_5tap_srgb_into(src, width, height, &mut out);
     out
 }

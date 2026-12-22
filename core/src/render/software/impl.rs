@@ -3926,6 +3926,7 @@ impl SoftwareRenderer {
                                 *style,
                                 (*caret_height, scale, *multiline),
                                 (glyph_atlas, font_provider),
+                                line_scratch,
                             )
                         });
                     let Some(caret_vis) = caret_rect.intersect(active_clip) else {
@@ -5393,7 +5394,8 @@ impl SoftwareRenderer {
         let (_, _, visual_runs): (bool, Vec<u8>, Vec<BidiVisualRun>) =
             compute_bidi_levels(line_str, None);
         let mut line_w_phys: f32 = 0.0;
-        let mut rtl_bounds: Vec<(usize, usize)> = Vec::new();
+        let mut rtl_stack: [(usize, usize); 64] = [(0, 0); 64];
+        let mut rtl_overflow: Vec<(usize, usize)> = Vec::new();
         for run in visual_runs.iter() {
             let run_str: &str = &line_str[run.get_byte_start()..run.get_byte_end()];
             let is_rtl: bool = run.get_is_rtl();
@@ -5402,14 +5404,30 @@ impl SoftwareRenderer {
                     let shaped_advs: &[f32] = shaped.get_cluster_advances().as_slice();
                     let mut run_w_phys: f32 = 0.0;
                     if is_rtl {
-                        rtl_bounds.clear();
+                        let mut stack_len: usize = 0;
+                        let mut use_overflow: bool = false;
                         let mut b_idx: usize = 0;
                         while b_idx < run_str.len() {
                             let next_b: usize = next_grapheme_boundary(run_str, b_idx);
-                            rtl_bounds.push((b_idx, next_b));
+                            if use_overflow {
+                                rtl_overflow.push((b_idx, next_b));
+                            } else if stack_len < rtl_stack.len() {
+                                rtl_stack[stack_len] = (b_idx, next_b);
+                                stack_len += 1;
+                            } else {
+                                rtl_overflow.clear();
+                                rtl_overflow.extend_from_slice(&rtl_stack);
+                                rtl_overflow.push((b_idx, next_b));
+                                use_overflow = true;
+                            }
                             b_idx = next_b;
                         }
-                        for (idx, &(c_start, c_end)) in rtl_bounds.iter().enumerate().rev() {
+                        let rtl_slice: &[(usize, usize)] = if use_overflow {
+                            rtl_overflow.as_slice()
+                        } else {
+                            &rtl_stack[..stack_len]
+                        };
+                        for (idx, &(c_start, c_end)) in rtl_slice.iter().enumerate().rev() {
                             let adv_opt: Option<f32> =
                                 shaped_advs.get(idx).copied().map(|adv: f32| adv * scale);
                             run_w_phys += Self::push_non_ascii_cluster(
@@ -5456,6 +5474,7 @@ impl SoftwareRenderer {
     /// - `TextStyle` - Typography style.
     /// - `(f32, f32, bool)` - Tuple `(caret_height, scale, multiline)`.
     /// - `(&mut GlyphAtlas, &NativeSystemFont)` - Mutable glyph atlas and system font provider.
+    /// - `&mut Vec<(u32, f32, i16, u16, u16, u16)>` - Reusable per-line glyph scratch buffer avoiding per-frame allocations.
     ///
     /// # Returns
     ///
@@ -5468,6 +5487,7 @@ impl SoftwareRenderer {
         style: TextStyle,
         caret_opts: (f32, f32, bool),
         atlas_and_font: (&mut GlyphAtlas, &NativeSystemFont),
+        line_scratch: &mut Vec<(u32, f32, i16, u16, u16, u16)>,
     ) -> Rect {
         let (text_rect, content_rect): (Rect, Rect) = rects;
         let (caret_height, scale, multiline): (f32, f32, bool) = caret_opts;
@@ -5510,13 +5530,13 @@ impl SoftwareRenderer {
                     }
                     sum_w
                 } else {
-                    let mut scratch: Vec<(u32, f32, i16, u16, u16, u16)> = Vec::new();
+                    line_scratch.clear();
                     Self::collect_non_ascii_line_clusters(
                         line_str,
                         (phys_font_size, scale, letter_sp, space_step, tab_step),
                         (ascii_table_idx, key_meta, style),
                         (glyph_atlas, font_provider),
-                        &mut scratch,
+                        line_scratch,
                         None,
                     )
                 };
@@ -11279,6 +11299,18 @@ impl SoftwareRenderer {
     #[must_use]
     pub fn apply_fxaa_5tap_srgb(src: &[u8], width: u32, height: u32) -> Vec<u8> {
         apply_fxaa_5tap_srgb_buffer(src, width, height)
+    }
+
+    /// Applies the canonical 5-tap FXAA pass into a caller-owned reusable buffer `out`, avoiding per-frame allocations on external/3D surfaces (`>= 64x64`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&[u8]` - Tightly packed input RGBA8 pixel bytes (`width * height * 4`).
+    /// - `u32` - Surface width in physical pixels.
+    /// - `u32` - Surface height in physical pixels.
+    /// - `&mut Vec<u8>` - Reusable destination RGBA8 buffer overwritten with filtered pixels.
+    pub fn apply_fxaa_5tap_srgb_into(src: &[u8], width: u32, height: u32, out: &mut Vec<u8>) {
+        apply_fxaa_5tap_srgb_into(src, width, height, out);
     }
 
     /// Returns `true` when the unified background `EngineWorkerPool` has completed asynchronous post-Frame-1 warm-up.
