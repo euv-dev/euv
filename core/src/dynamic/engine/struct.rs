@@ -28,7 +28,7 @@ pub struct HotUpdateProxyConfig {
 }
 
 /// Reactive live status snapshot published by `DynamicUpdateHub` for connected hot-update clients.
-#[derive(Clone, Data, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct HotUpdateLiveStatus {
     /// Whether a live hot-update transport (background SSE worker or browser `EventSource`) is active.
     #[get(type(copy))]

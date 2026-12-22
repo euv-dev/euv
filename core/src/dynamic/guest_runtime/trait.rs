@@ -336,4 +336,17 @@ pub trait GuestHostBridge: Send + 'static {
     fn drain_pending_window_commands(&mut self) -> Vec<WindowCommand> {
         Vec::new()
     }
+
+    /// Drains any structured `GuestUpdaterCommand` requests emitted by guest updater UI controls.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable bridge reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<GuestUpdaterCommand>` - FIFO list of host updater commands ready for execution.
+    fn drain_pending_updater_commands(&mut self) -> Vec<GuestUpdaterCommand> {
+        Vec::new()
+    }
 }

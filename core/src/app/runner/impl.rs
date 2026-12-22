@@ -481,6 +481,7 @@ impl App {
             last_guest_envelope: None,
             guest_needs_redraw: false,
             guest_http_handler: None,
+            guest_updater_handler: None,
         })
     }
 
@@ -2004,6 +2005,12 @@ impl App {
     pub fn has_pending_work(&self) -> bool {
         if !self.get_running() || self.get_background_frozen() {
             return false;
+        }
+        if self.is_guest_hot_swap_active() {
+            return is_frame_needed()
+                || !self.get_active_pointers().is_empty()
+                || self.has_pending_guest_work()
+                || self.get_dynamic_hub().has_pending_hot_update();
         }
         self.has_active_animations()
             || self.has_active_scroll_motion()
@@ -11807,6 +11814,8 @@ impl App {
                 guard.has_staged_ready() || guard.active_runtime().is_some()
             })
             .unwrap_or(false);
+        self.get_dynamic_hub()
+            .bind_guest_hot_swap(Rc::clone(&manager));
         let Self {
             guest_hot_swap,
             guest_needs_redraw,
@@ -11817,6 +11826,59 @@ impl App {
         if has_pending {
             notify_frame_needed();
         }
+    }
+
+    /// Registers or clears a host callback handling `GuestUpdaterCommand` actions emitted by an active Full-App WASM guest.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable application reference.
+    /// - `Option<GuestUpdaterCommandHook>` - Host handler invoked when the guest triggers update/proxy/rollback controls.
+    pub fn set_guest_updater_command_handler(&mut self, handler: Option<GuestUpdaterCommandHook>) {
+        let Self {
+            guest_updater_handler,
+            ..
+        } = self;
+        *guest_updater_handler = handler;
+    }
+
+    /// Pushes a custom host-to-guest event payload on `channel` directly into the active Full-App WASM guest (or replay buffer while staging).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable application reference.
+    /// - `&str` - Logical custom channel name.
+    /// - `Vec<u8>` - Raw binary message payload.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when a guest manager was bound and received or queued the event.
+    pub fn push_guest_custom_event(&mut self, channel: &str, payload: Vec<u8>) -> bool {
+        if self.guest_hot_swap_manager().is_none() {
+            return false;
+        }
+        self.forward_guest_event(GuestHostEvent::Custom {
+            channel: channel.to_string(),
+            payload,
+        });
+        true
+    }
+
+    /// Pushes a serialized `GuestUpdaterSyncState` snapshot to the active Full-App WASM guest on `GUEST_CHANNEL_UPDATER_SYNC`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable application reference.
+    /// - `&GuestUpdaterSyncState` - Synchronized host updater and proxy status snapshot.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when encoded and delivered/queued to the guest.
+    pub fn push_guest_updater_sync(&mut self, sync_state: &GuestUpdaterSyncState) -> bool {
+        let Ok(bytes) = sync_state.encode_json() else {
+            return false;
+        };
+        self.push_guest_custom_event(GUEST_CHANNEL_UPDATER_SYNC, bytes)
     }
 
     /// Returns the currently bound `GuestHotSwapManager`, if Full-App Dynamic WASM hot-swap is enabled.
@@ -11956,6 +12018,7 @@ impl App {
             PlatformKind::Headless => GUEST_PLAT_HEADLESS,
             _ => GUEST_PLAT_OTHER,
         };
+        let host_target: ReleaseTarget = ReleaseTarget::current();
         let mut init: GuestHostInit = GuestHostInit::default();
         init.set_viewport_width(ws.get_logical_width().max(1.0));
         init.set_viewport_height(ws.get_logical_height().max(1.0));
@@ -11968,6 +12031,8 @@ impl App {
         ]);
         init.set_dark_mode(dark);
         init.set_platform_name(plat_name.to_string());
+        init.set_host_arch(host_target.get_arch().clone());
+        init.set_host_is_simulator(host_target.get_is_simulator());
         init.set_locale(resolved_locale);
         init.set_app_version(app_version.to_string());
         init.set_host_version(GUEST_HOST_RUNTIME_VERSION.to_string());
@@ -11996,7 +12061,8 @@ impl App {
         mgr_rc
             .try_borrow()
             .map(|guard: Ref<'_, GuestHotSwapManager>| {
-                guard.has_staged_ready()
+                guard.is_staging()
+                    || guard.has_staged_ready()
                     || (guard.active_runtime().is_some()
                         && (*guest_needs_redraw || !guard.is_health_confirmed()))
             })
@@ -12029,10 +12095,12 @@ impl App {
                         mark_redraw = true;
                     }
                     Err(_) => {
-                        if mgr.active_runtime().is_some() {
-                            Self::detach_trapped_guest(&mut mgr, GUEST_FALLBACK_REASON_TRAP);
+                        if mgr.get_config().get_auto_rollback() {
+                            if mgr.active_runtime().is_some() {
+                                Self::detach_trapped_guest(&mut mgr, GUEST_FALLBACK_REASON_TRAP);
+                            }
+                            fell_back_to_native = true;
                         }
-                        fell_back_to_native = true;
                     }
                 }
             }
@@ -12216,9 +12284,11 @@ impl App {
                 let async_events: Vec<GuestHostEvent> = mgr.drain_bridge_host_events();
                 for host_ev in async_events.into_iter() {
                     if mgr.handle_event(&host_ev).is_err() {
-                        Self::detach_trapped_guest(&mut mgr, GUEST_FALLBACK_REASON_TRAP);
-                        guest_is_active = false;
-                        need_native_restore = true;
+                        if mgr.get_config().get_auto_rollback() {
+                            Self::detach_trapped_guest(&mut mgr, GUEST_FALLBACK_REASON_TRAP);
+                            guest_is_active = false;
+                            need_native_restore = true;
+                        }
                         break;
                     }
                     guest_tick_render = true;
@@ -12231,24 +12301,46 @@ impl App {
                         guest_tick_animating = outcome.is_animating();
                     }
                     Err(_) => {
-                        Self::detach_trapped_guest(&mut mgr, GUEST_FALLBACK_REASON_TRAP);
-                        guest_is_active = false;
-                        need_native_restore = true;
+                        if mgr.get_config().get_auto_rollback() {
+                            Self::detach_trapped_guest(&mut mgr, GUEST_FALLBACK_REASON_TRAP);
+                            guest_is_active = false;
+                            need_native_restore = true;
+                        }
                     }
                 }
             }
         }
         if guest_is_active {
-            let bridge_cmds: Vec<WindowCommand> = mgr_rc
-                .try_borrow_mut()
-                .map(|mut mgr: RefMut<'_, GuestHotSwapManager>| mgr.drain_bridge_window_commands())
-                .unwrap_or_default();
+            let (bridge_cmds, updater_cmds): (Vec<WindowCommand>, Vec<GuestUpdaterCommand>) =
+                mgr_rc
+                    .try_borrow_mut()
+                    .map(|mut mgr: RefMut<'_, GuestHotSwapManager>| {
+                        (
+                            mgr.drain_bridge_window_commands(),
+                            mgr.drain_bridge_updater_commands(),
+                        )
+                    })
+                    .unwrap_or_default();
             if !bridge_cmds.is_empty() {
                 let host_wid: WindowId = self.get_window_state().get_id();
                 for cmd in bridge_cmds.into_iter() {
                     self.queue_window_command(Self::rebind_window_command_id(cmd, host_wid));
                 }
                 let _: Result<(), PlatformError> = self.flush_window_commands();
+            }
+            if !updater_cmds.is_empty() {
+                let handler_opt: Option<GuestUpdaterCommandHook> = {
+                    let Self {
+                        guest_updater_handler,
+                        ..
+                    } = self;
+                    guest_updater_handler.clone()
+                };
+                if let Some(handler) = handler_opt {
+                    for cmd in updater_cmds.into_iter() {
+                        handler(cmd);
+                    }
+                }
             }
         }
         if need_native_restore {
@@ -12367,11 +12459,22 @@ impl App {
                 Ok(Some(skipped))
             }
             Err(_) => {
-                if let Ok(mut mgr) = mgr_rc.try_borrow_mut() {
-                    Self::detach_trapped_guest(&mut mgr, GUEST_FALLBACK_REASON_TRAP);
+                let auto_rb: bool = mgr_rc
+                    .try_borrow()
+                    .map(|mgr: Ref<'_, GuestHotSwapManager>| mgr.get_config().get_auto_rollback())
+                    .unwrap_or(false);
+                if auto_rb {
+                    if let Ok(mut mgr) = mgr_rc.try_borrow_mut() {
+                        Self::detach_trapped_guest(&mut mgr, GUEST_FALLBACK_REASON_TRAP);
+                    }
+                    self.restore_native_state_after_guest_exit();
+                    return Ok(None);
                 }
-                self.restore_native_state_after_guest_exit();
-                Ok(None)
+                let mut skipped: FrameStats = self.get_renderer().get_last_stats();
+                skipped.set_submit_outcome(FrameSubmitOutcome::SkippedNoDamage);
+                skipped.set_draw_commands(0);
+                skipped.set_pixels_shaded(0);
+                Ok(Some(skipped))
             }
         }
     }
@@ -12840,6 +12943,7 @@ impl AppGuestHostBridge {
             active_http_requests: HashMap::new(),
             pending_host_events: Arc::new(RwLock::new(Vec::new())),
             pending_window_commands: Arc::new(RwLock::new(Vec::new())),
+            pending_updater_commands: Arc::new(RwLock::new(Vec::new())),
             http_handler: None,
         }
     }
@@ -13363,6 +13467,17 @@ impl GuestHostBridge for AppGuestHostBridge {
     ///
     /// - `u32` - `0` on acceptance, `1` on malformed command payload.
     fn push_window_command(&mut self, payload: &[u8]) -> u32 {
+        if let Some(updater_cmd) = GuestUpdaterCommand::decode_window_command(payload) {
+            let Self {
+                pending_updater_commands,
+                ..
+            } = self;
+            if let Some(mut guard) = SafeSync::rwlock_write(pending_updater_commands) {
+                guard.push(updater_cmd);
+            }
+            notify_frame_needed();
+            return 0;
+        }
         let Some(cmd) = Self::decode_window_command(payload) else {
             return 1;
         };
@@ -13874,6 +13989,25 @@ impl GuestHostBridge for AppGuestHostBridge {
         } = self;
         SafeSync::rwlock_write(pending_window_commands)
             .map(|mut guard: RwLockWriteGuard<'_, Vec<WindowCommand>>| take(&mut *guard))
+            .unwrap_or_default()
+    }
+
+    /// Drains all structured `GuestUpdaterCommand` entries queued by guest updater UI controls.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable bridge reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<GuestUpdaterCommand>` - FIFO list of host updater commands.
+    fn drain_pending_updater_commands(&mut self) -> Vec<GuestUpdaterCommand> {
+        let Self {
+            pending_updater_commands,
+            ..
+        } = self;
+        SafeSync::rwlock_write(pending_updater_commands)
+            .map(|mut guard: RwLockWriteGuard<'_, Vec<GuestUpdaterCommand>>| take(&mut *guard))
             .unwrap_or_default()
     }
 }

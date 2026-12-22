@@ -1,0 +1,2461 @@
+use super::*;
+
+/// Accessors for optional fields on [`AiScriptExecResult`].
+impl AiScriptExecResult {
+    /// Returns the optional explicit return value emitted by `return expr;`.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&Value>` - Returned JSON value if any.
+    #[must_use]
+    pub fn return_value(&self) -> Option<&Value> {
+        let Self { return_value, .. } = self;
+        return_value.as_ref()
+    }
+}
+
+/// Public static sandboxed micro-VM entrypoints for compiling and executing dynamic scripts.
+impl AiDynamicScriptVm {
+    /// Parses and pre-compiles a sandboxed script into a reusable [`CompiledDynamicScript`] AST with hoisted user functions.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Sandboxed script source code.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<CompiledDynamicScript, String>` - Pre-compiled AST ready for 60fps execution, or a syntax diagnostic.
+    pub fn compile(code: &str) -> Result<CompiledDynamicScript, String> {
+        let tokens: Vec<AiScriptToken> = lex_ai_script_source(code)?;
+        let mut parser: AiScriptParser<'_> = AiScriptParser {
+            tokens: tokens.as_slice(),
+            pos: 0,
+            depth: 0,
+        };
+        let raw_stmts: Vec<AiScriptStmt> = parser.parse_program()?;
+        let mut functions: BTreeMap<String, AiScriptFnDef> = BTreeMap::new();
+        let mut stmts: Vec<AiScriptStmt> = Vec::with_capacity(raw_stmts.len());
+        for stmt in raw_stmts.into_iter() {
+            match stmt {
+                AiScriptStmt::FnDecl { name, params, body } => {
+                    let _: Option<AiScriptFnDef> =
+                        functions.insert(name, AiScriptFnDef { params, body });
+                }
+                other => stmts.push(other),
+            }
+        }
+        Ok(CompiledDynamicScript { stmts, functions })
+    }
+
+    /// Executes a pre-compiled [`CompiledDynamicScript`] against `state` and `event` with zero re-parsing overhead.
+    ///
+    /// # Arguments
+    ///
+    /// - `&CompiledDynamicScript` - Pre-compiled script AST.
+    /// - `&BTreeMap<String, Value>` - Active reactive state map (`state.*`).
+    /// - `&BTreeMap<String, Value>` - Event payload map (`event.*`).
+    /// - `(f32, f32)` - Logical viewport dimensions `(width, height)`.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<AiScriptExecResult, String>` - Execution outcome or safety diagnostic.
+    pub fn execute_compiled(
+        compiled: &CompiledDynamicScript,
+        state: &BTreeMap<String, Value>,
+        event: &BTreeMap<String, Value>,
+        canvas_size: (f32, f32),
+    ) -> Result<AiScriptExecResult, String> {
+        let seed: u64 = state
+            .get(AI_SCRIPT_STATE_RNG_KEY)
+            .and_then(|v: &Value| v.as_u64())
+            .filter(|n: &u64| *n != 0)
+            .unwrap_or(AI_SCRIPT_DEFAULT_RNG_SEED);
+        let safe_w: f32 = if canvas_size.0 > 0.0 && canvas_size.0.is_finite() {
+            canvas_size.0
+        } else {
+            AI_SCRIPT_DEFAULT_CANVAS_W
+        };
+        let safe_h: f32 = if canvas_size.1 > 0.0 && canvas_size.1.is_finite() {
+            canvas_size.1
+        } else {
+            AI_SCRIPT_DEFAULT_CANVAS_H
+        };
+        let mut env: AiScriptExecEnv<'_> = AiScriptExecEnv {
+            state: state.clone(),
+            event: event.clone(),
+            functions: &compiled.functions,
+            scopes: vec![BTreeMap::new()],
+            canvas_size: (safe_w, safe_h),
+            draw_commands: Vec::new(),
+            scene3d_commands: Vec::new(),
+            audio_commands: Vec::new(),
+            host_commands: Vec::new(),
+            rng_state: seed,
+            steps: 0,
+            depth: 0,
+        };
+        let flow: AiScriptFlow = env.exec_block(&compiled.stmts)?;
+        if env.rng_state != seed {
+            let _: Option<Value> = env.state.insert(
+                AI_SCRIPT_STATE_RNG_KEY.to_string(),
+                Value::from(env.rng_state),
+            );
+        }
+        let return_value: Option<Value> = match flow {
+            AiScriptFlow::Return(val) => Some(val),
+            _ => None,
+        };
+        Ok(AiScriptExecResult {
+            next_state: env.state,
+            return_value,
+            draw_commands: env.draw_commands,
+            scene3d_commands: env.scene3d_commands,
+            audio_commands: env.audio_commands,
+            host_commands: env.host_commands,
+            steps_used: env.steps,
+        })
+    }
+
+    /// Compiles and executes a sandboxed dynamic script in one call.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Sandboxed script source code.
+    /// - `&BTreeMap<String, Value>` - Initial reactive state map (`state.*`).
+    /// - `&BTreeMap<String, Value>` - Event payload map (`event.*`).
+    /// - `(f32, f32)` - Logical viewport dimensions `(width, height)`.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<AiScriptExecResult, String>` - Execution outcome or safety/syntax diagnostic.
+    pub fn execute(
+        code: &str,
+        state: &BTreeMap<String, Value>,
+        event: &BTreeMap<String, Value>,
+        canvas_size: (f32, f32),
+    ) -> Result<AiScriptExecResult, String> {
+        let compiled: CompiledDynamicScript = Self::compile(code)?;
+        Self::execute_compiled(&compiled, state, event, canvas_size)
+    }
+
+    /// Evaluates a pre-compiled 2D draw script against live reactive state, returning bounded GPU draw commands.
+    ///
+    /// # Arguments
+    ///
+    /// - `&CompiledDynamicScript` - Pre-compiled draw script AST.
+    /// - `&BTreeMap<String, Value>` - Live reactive state map.
+    /// - `(f32, f32)` - Logical canvas dimensions `(width, height)`.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Vec<AiCanvasDrawCmd>, String>` - Bounded 2D draw commands or diagnostic.
+    pub fn render_canvas_compiled(
+        compiled: &CompiledDynamicScript,
+        state: &BTreeMap<String, Value>,
+        canvas_size: (f32, f32),
+    ) -> Result<Vec<AiCanvasDrawCmd>, String> {
+        let empty_event: BTreeMap<String, Value> = BTreeMap::new();
+        let res: AiScriptExecResult =
+            Self::execute_compiled(compiled, state, &empty_event, canvas_size)?;
+        Ok(res.draw_commands)
+    }
+
+    /// Evaluates a 2D draw script source string against live reactive state.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Draw script source.
+    /// - `&BTreeMap<String, Value>` - Live reactive state map.
+    /// - `(f32, f32)` - Logical canvas dimensions `(width, height)`.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Vec<AiCanvasDrawCmd>, String>` - Bounded 2D draw commands or diagnostic.
+    pub fn render_canvas(
+        draw_script: &str,
+        state: &BTreeMap<String, Value>,
+        canvas_size: (f32, f32),
+    ) -> Result<Vec<AiCanvasDrawCmd>, String> {
+        let compiled: CompiledDynamicScript = Self::compile(draw_script)?;
+        Self::render_canvas_compiled(&compiled, state, canvas_size)
+    }
+
+    /// Evaluates a pre-compiled 3D scene script against live reactive state, returning bounded 3D scene commands.
+    ///
+    /// # Arguments
+    ///
+    /// - `&CompiledDynamicScript` - Pre-compiled 3D scene script AST.
+    /// - `&BTreeMap<String, Value>` - Live reactive state map.
+    /// - `(f32, f32)` - Logical viewport dimensions `(width, height)`.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Vec<AiScene3dCmd>, String>` - Bounded 3D scene commands or diagnostic.
+    pub fn render_scene3d_compiled(
+        compiled: &CompiledDynamicScript,
+        state: &BTreeMap<String, Value>,
+        canvas_size: (f32, f32),
+    ) -> Result<Vec<AiScene3dCmd>, String> {
+        let empty_event: BTreeMap<String, Value> = BTreeMap::new();
+        let res: AiScriptExecResult =
+            Self::execute_compiled(compiled, state, &empty_event, canvas_size)?;
+        Ok(res.scene3d_commands)
+    }
+
+    /// Validates that a sandboxed script parses cleanly within byte and nesting limits without executing side effects.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Script source text to validate.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), String>` - `Ok(())` when syntactically valid and within sandbox limits.
+    pub fn validate_syntax(code: &str) -> Result<(), String> {
+        let _: CompiledDynamicScript = Self::compile(code)?;
+        Ok(())
+    }
+}
+
+/// Recursive-descent parser methods for [`AiScriptParser`].
+impl<'a> AiScriptParser<'a> {
+    /// Peeks the current token without advancing.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&'a AiScriptToken>` - Current token or `None` at EOF.
+    fn peek(&self) -> Option<&'a AiScriptToken> {
+        let Self { tokens, pos, .. } = self;
+        tokens.get(*pos)
+    }
+
+    /// Consumes and returns the current token.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&'a AiScriptToken>` - Consumed token or `None` at EOF.
+    fn advance(&mut self) -> Option<&'a AiScriptToken> {
+        let Self { tokens, pos, .. } = self;
+        let tok: Option<&'a AiScriptToken> = tokens.get(*pos);
+        if tok.is_some() {
+            *pos += 1;
+        }
+        tok
+    }
+
+    /// Consumes `expected` or returns a syntax diagnostic.
+    ///
+    /// # Arguments
+    ///
+    /// - `&AiScriptToken` - Required token.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), String>` - Unit on match or diagnostic.
+    fn consume_token(&mut self, expected: &AiScriptToken) -> Result<(), String> {
+        match self.advance() {
+            Some(tok) if tok == expected => Ok(()),
+            other => Err(format!("expected `{expected:?}`, found `{other:?}`")),
+        }
+    }
+
+    /// Consumes an optional trailing semicolon `;`.
+    fn consume_optional_semi(&mut self) {
+        if self.peek() == Some(&AiScriptToken::Semi) {
+            let _: Option<&'a AiScriptToken> = self.advance();
+        }
+    }
+
+    /// Increments nesting depth and enforces `AI_SCRIPT_MAX_DEPTH`.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), String>` - Unit when within depth limit.
+    fn enter_depth(&mut self) -> Result<(), String> {
+        let Self { depth, .. } = self;
+        if *depth >= AI_SCRIPT_MAX_DEPTH {
+            return Err(AI_SCRIPT_ERR_DEPTH_LIMIT.to_string());
+        }
+        *depth += 1;
+        Ok(())
+    }
+
+    /// Decrements nesting depth cleanly.
+    fn leave_depth(&mut self) {
+        let Self { depth, .. } = self;
+        *depth = depth.saturating_sub(1);
+    }
+
+    /// Parses all top-level statements until EOF.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Vec<AiScriptStmt>, String>` - Parsed statement sequence.
+    pub(crate) fn parse_program(&mut self) -> Result<Vec<AiScriptStmt>, String> {
+        let mut stmts: Vec<AiScriptStmt> = Vec::new();
+        while let Some(tok) = self.peek() {
+            if *tok == AiScriptToken::Semi {
+                let _: Option<&'a AiScriptToken> = self.advance();
+                continue;
+            }
+            stmts.push(self.parse_stmt()?);
+        }
+        Ok(stmts)
+    }
+
+    /// Parses a `{ ... }` statement block.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Vec<AiScriptStmt>, String>` - Block statements.
+    fn parse_block(&mut self) -> Result<Vec<AiScriptStmt>, String> {
+        self.enter_depth()?;
+        self.consume_token(&AiScriptToken::LBrace)?;
+        let mut stmts: Vec<AiScriptStmt> = Vec::new();
+        while let Some(tok) = self.peek() {
+            if *tok == AiScriptToken::RBrace {
+                let _: Option<&'a AiScriptToken> = self.advance();
+                self.leave_depth();
+                return Ok(stmts);
+            }
+            if *tok == AiScriptToken::Semi {
+                let _: Option<&'a AiScriptToken> = self.advance();
+                continue;
+            }
+            stmts.push(self.parse_stmt()?);
+        }
+        self.leave_depth();
+        Err(AI_SCRIPT_ERR_EOF.to_string())
+    }
+
+    /// Parses one statement.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<AiScriptStmt, String>` - Parsed statement node.
+    fn parse_stmt(&mut self) -> Result<AiScriptStmt, String> {
+        if let Some(AiScriptToken::Ident(word)) = self.peek() {
+            match word.as_str() {
+                AI_SCRIPT_KW_FN | AI_SCRIPT_KW_FUNCTION => return self.parse_fn_decl(),
+                AI_SCRIPT_KW_LET | AI_SCRIPT_KW_CONST => return self.parse_let_stmt(),
+                AI_SCRIPT_KW_IF => return self.parse_if_stmt(),
+                AI_SCRIPT_KW_WHILE => return self.parse_while_stmt(),
+                AI_SCRIPT_KW_FOR => return self.parse_for_stmt(),
+                AI_SCRIPT_KW_BREAK => {
+                    let _: Option<&'a AiScriptToken> = self.advance();
+                    self.consume_optional_semi();
+                    return Ok(AiScriptStmt::Break);
+                }
+                AI_SCRIPT_KW_CONTINUE => {
+                    let _: Option<&'a AiScriptToken> = self.advance();
+                    self.consume_optional_semi();
+                    return Ok(AiScriptStmt::Continue);
+                }
+                AI_SCRIPT_KW_RETURN => {
+                    let _: Option<&'a AiScriptToken> = self.advance();
+                    let val: Option<AiScriptExpr> = match self.peek() {
+                        None | Some(AiScriptToken::Semi) | Some(AiScriptToken::RBrace) => None,
+                        _ => Some(self.parse_expr()?),
+                    };
+                    self.consume_optional_semi();
+                    return Ok(AiScriptStmt::Return(val));
+                }
+                _ => {}
+            }
+        }
+        let expr: AiScriptExpr = self.parse_expr()?;
+        let assign_op: Option<AiScriptAssignOp> = match self.peek() {
+            Some(AiScriptToken::Assign) => Some(AiScriptAssignOp::Set),
+            Some(AiScriptToken::PlusAssign) => Some(AiScriptAssignOp::Add),
+            Some(AiScriptToken::MinusAssign) => Some(AiScriptAssignOp::Sub),
+            Some(AiScriptToken::StarAssign) => Some(AiScriptAssignOp::Mul),
+            Some(AiScriptToken::SlashAssign) => Some(AiScriptAssignOp::Div),
+            Some(AiScriptToken::RemAssign) => Some(AiScriptAssignOp::Rem),
+            _ => None,
+        };
+        if let Some(op) = assign_op {
+            let _: Option<&'a AiScriptToken> = self.advance();
+            let rhs: AiScriptExpr = self.parse_expr()?;
+            self.consume_optional_semi();
+            let (root, path): (String, Vec<AiScriptPathSeg>) = Self::extract_lvalue(expr)?;
+            return Ok(AiScriptStmt::Assign {
+                root,
+                path,
+                op,
+                value: rhs,
+            });
+        }
+        self.consume_optional_semi();
+        Ok(AiScriptStmt::Expr(expr))
+    }
+
+    /// Parses a user-defined function declaration `fn name(a, b) { ... }`.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<AiScriptStmt, String>` - Function declaration statement.
+    fn parse_fn_decl(&mut self) -> Result<AiScriptStmt, String> {
+        let _: Option<&'a AiScriptToken> = self.advance();
+        let name: String = match self.advance() {
+            Some(AiScriptToken::Ident(n)) => n.clone(),
+            _ => return Err(AI_SCRIPT_ERR_IDENT.to_string()),
+        };
+        self.consume_token(&AiScriptToken::LParen)?;
+        let mut params: Vec<String> = Vec::new();
+        while let Some(tok) = self.peek() {
+            if *tok == AiScriptToken::RParen {
+                let _: Option<&'a AiScriptToken> = self.advance();
+                break;
+            }
+            let param_name: String = match self.advance() {
+                Some(AiScriptToken::Ident(p)) => p.clone(),
+                _ => return Err(AI_SCRIPT_ERR_IDENT.to_string()),
+            };
+            params.push(param_name);
+            if self.peek() == Some(&AiScriptToken::Comma) {
+                let _: Option<&'a AiScriptToken> = self.advance();
+            } else if self.peek() == Some(&AiScriptToken::RParen) {
+                let _: Option<&'a AiScriptToken> = self.advance();
+                break;
+            } else {
+                return Err(AI_SCRIPT_ERR_IDENT.to_string());
+            }
+        }
+        let body: Vec<AiScriptStmt> = self.parse_block()?;
+        Ok(AiScriptStmt::FnDecl { name, params, body })
+    }
+
+    /// Extracts `(root, path)` from an assignment target expression.
+    ///
+    /// # Arguments
+    ///
+    /// - `AiScriptExpr` - Left-hand expression.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(String, Vec<AiScriptPathSeg>), String>` - Root variable and nested path.
+    fn extract_lvalue(expr: AiScriptExpr) -> Result<(String, Vec<AiScriptPathSeg>), String> {
+        let mut rev_segs: Vec<AiScriptPathSeg> = Vec::new();
+        let mut cur: AiScriptExpr = expr;
+        loop {
+            match cur {
+                AiScriptExpr::Ident(root) => {
+                    rev_segs.reverse();
+                    return Ok((root, rev_segs));
+                }
+                AiScriptExpr::Field { target, field } => {
+                    rev_segs.push(AiScriptPathSeg::Field(field));
+                    cur = *target;
+                }
+                AiScriptExpr::Index { target, index } => {
+                    rev_segs.push(AiScriptPathSeg::Index(*index));
+                    cur = *target;
+                }
+                _ => return Err(AI_SCRIPT_ERR_LVALUE.to_string()),
+            }
+        }
+    }
+
+    /// Parses `let ident = expr;` or `const ident = expr;`.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<AiScriptStmt, String>` - Local variable declaration.
+    fn parse_let_stmt(&mut self) -> Result<AiScriptStmt, String> {
+        let _: Option<&'a AiScriptToken> = self.advance();
+        let name: String = match self.advance() {
+            Some(AiScriptToken::Ident(n)) => n.clone(),
+            _ => return Err(AI_SCRIPT_ERR_IDENT.to_string()),
+        };
+        self.consume_token(&AiScriptToken::Assign)?;
+        let value: AiScriptExpr = self.parse_expr()?;
+        self.consume_optional_semi();
+        Ok(AiScriptStmt::Let { name, value })
+    }
+
+    /// Parses `if cond { ... } else ...`.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<AiScriptStmt, String>` - Conditional statement.
+    fn parse_if_stmt(&mut self) -> Result<AiScriptStmt, String> {
+        let _: Option<&'a AiScriptToken> = self.advance();
+        let cond: AiScriptExpr = if self.peek() == Some(&AiScriptToken::LParen) {
+            let _: Option<&'a AiScriptToken> = self.advance();
+            let inner: AiScriptExpr = self.parse_expr()?;
+            self.consume_token(&AiScriptToken::RParen)?;
+            inner
+        } else {
+            self.parse_expr()?
+        };
+        let then_body: Vec<AiScriptStmt> = self.parse_block()?;
+        let else_body: Vec<AiScriptStmt> = if matches!(self.peek(), Some(AiScriptToken::Ident(w)) if w == AI_SCRIPT_KW_ELSE)
+        {
+            let _: Option<&'a AiScriptToken> = self.advance();
+            if matches!(self.peek(), Some(AiScriptToken::Ident(w)) if w == AI_SCRIPT_KW_IF) {
+                vec![self.parse_if_stmt()?]
+            } else {
+                self.parse_block()?
+            }
+        } else {
+            Vec::new()
+        };
+        Ok(AiScriptStmt::If {
+            cond,
+            then_body,
+            else_body,
+        })
+    }
+
+    /// Parses `while cond { ... }`.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<AiScriptStmt, String>` - While loop statement.
+    fn parse_while_stmt(&mut self) -> Result<AiScriptStmt, String> {
+        let _: Option<&'a AiScriptToken> = self.advance();
+        let cond: AiScriptExpr = if self.peek() == Some(&AiScriptToken::LParen) {
+            let _: Option<&'a AiScriptToken> = self.advance();
+            let inner: AiScriptExpr = self.parse_expr()?;
+            self.consume_token(&AiScriptToken::RParen)?;
+            inner
+        } else {
+            self.parse_expr()?
+        };
+        let body: Vec<AiScriptStmt> = self.parse_block()?;
+        Ok(AiScriptStmt::While { cond, body })
+    }
+
+    /// Parses `for var in start..end { ... }` or `for var in iterable { ... }`.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<AiScriptStmt, String>` - For loop statement.
+    fn parse_for_stmt(&mut self) -> Result<AiScriptStmt, String> {
+        let _: Option<&'a AiScriptToken> = self.advance();
+        let has_paren: bool = self.peek() == Some(&AiScriptToken::LParen);
+        if has_paren {
+            let _: Option<&'a AiScriptToken> = self.advance();
+        }
+        let var: String = match self.advance() {
+            Some(AiScriptToken::Ident(n)) => n.clone(),
+            _ => return Err(AI_SCRIPT_ERR_IDENT.to_string()),
+        };
+        match self.advance() {
+            Some(AiScriptToken::Ident(w)) if w == AI_SCRIPT_KW_IN => {}
+            _ => return Err(AI_SCRIPT_ERR_FOR_IN.to_string()),
+        }
+        let first_expr: AiScriptExpr = self.parse_expr()?;
+        if self.peek() == Some(&AiScriptToken::DotDot) {
+            let _: Option<&'a AiScriptToken> = self.advance();
+            let end_expr: AiScriptExpr = self.parse_expr()?;
+            if has_paren {
+                self.consume_token(&AiScriptToken::RParen)?;
+            }
+            let body: Vec<AiScriptStmt> = self.parse_block()?;
+            return Ok(AiScriptStmt::ForRange {
+                var,
+                start: first_expr,
+                end: end_expr,
+                body,
+            });
+        }
+        if has_paren {
+            self.consume_token(&AiScriptToken::RParen)?;
+        }
+        let body: Vec<AiScriptStmt> = self.parse_block()?;
+        Ok(AiScriptStmt::ForIn {
+            var,
+            iterable: first_expr,
+            body,
+        })
+    }
+
+    /// Parses an expression starting at ternary precedence.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<AiScriptExpr, String>` - Parsed expression.
+    fn parse_expr(&mut self) -> Result<AiScriptExpr, String> {
+        self.enter_depth()?;
+        let out: Result<AiScriptExpr, String> = self.parse_ternary();
+        self.leave_depth();
+        out
+    }
+
+    /// Parses ternary `cond ? then_expr : else_expr`.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<AiScriptExpr, String>` - Parsed expression.
+    fn parse_ternary(&mut self) -> Result<AiScriptExpr, String> {
+        let cond: AiScriptExpr = self.parse_null_coalesce()?;
+        if self.peek() == Some(&AiScriptToken::Question) {
+            let _: Option<&'a AiScriptToken> = self.advance();
+            let then_expr: AiScriptExpr = self.parse_expr()?;
+            self.consume_token(&AiScriptToken::Colon)?;
+            let else_expr: AiScriptExpr = self.parse_expr()?;
+            return Ok(AiScriptExpr::Ternary {
+                cond: Box::new(cond),
+                then_expr: Box::new(then_expr),
+                else_expr: Box::new(else_expr),
+            });
+        }
+        Ok(cond)
+    }
+
+    /// Parses null-coalescing `a ?? b`.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<AiScriptExpr, String>` - Parsed expression.
+    fn parse_null_coalesce(&mut self) -> Result<AiScriptExpr, String> {
+        let mut left: AiScriptExpr = self.parse_or()?;
+        while self.peek() == Some(&AiScriptToken::NullCoalesce) {
+            let _: Option<&'a AiScriptToken> = self.advance();
+            let right: AiScriptExpr = self.parse_or()?;
+            left = AiScriptExpr::Binary {
+                op: AiScriptBinOp::NullCoalesce,
+                left: Box::new(left),
+                right: Box::new(right),
+            };
+        }
+        Ok(left)
+    }
+
+    /// Parses logical OR `a || b`.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<AiScriptExpr, String>` - Parsed expression.
+    fn parse_or(&mut self) -> Result<AiScriptExpr, String> {
+        let mut left: AiScriptExpr = self.parse_and()?;
+        while self.peek() == Some(&AiScriptToken::Or) {
+            let _: Option<&'a AiScriptToken> = self.advance();
+            let right: AiScriptExpr = self.parse_and()?;
+            left = AiScriptExpr::Binary {
+                op: AiScriptBinOp::Or,
+                left: Box::new(left),
+                right: Box::new(right),
+            };
+        }
+        Ok(left)
+    }
+
+    /// Parses logical AND `a && b`.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<AiScriptExpr, String>` - Parsed expression.
+    fn parse_and(&mut self) -> Result<AiScriptExpr, String> {
+        let mut left: AiScriptExpr = self.parse_bitwise()?;
+        while self.peek() == Some(&AiScriptToken::And) {
+            let _: Option<&'a AiScriptToken> = self.advance();
+            let right: AiScriptExpr = self.parse_bitwise()?;
+            left = AiScriptExpr::Binary {
+                op: AiScriptBinOp::And,
+                left: Box::new(left),
+                right: Box::new(right),
+            };
+        }
+        Ok(left)
+    }
+
+    /// Parses bitwise operators `&`, `|`, `^`.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<AiScriptExpr, String>` - Parsed expression.
+    fn parse_bitwise(&mut self) -> Result<AiScriptExpr, String> {
+        let mut left: AiScriptExpr = self.parse_equality()?;
+        loop {
+            let op: AiScriptBinOp = match self.peek() {
+                Some(AiScriptToken::BitAnd) => AiScriptBinOp::BitAnd,
+                Some(AiScriptToken::BitOr) => AiScriptBinOp::BitOr,
+                Some(AiScriptToken::BitXor) => AiScriptBinOp::BitXor,
+                _ => break,
+            };
+            let _: Option<&'a AiScriptToken> = self.advance();
+            let right: AiScriptExpr = self.parse_equality()?;
+            left = AiScriptExpr::Binary {
+                op,
+                left: Box::new(left),
+                right: Box::new(right),
+            };
+        }
+        Ok(left)
+    }
+
+    /// Parses equality operators `==` and `!=`.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<AiScriptExpr, String>` - Parsed expression.
+    fn parse_equality(&mut self) -> Result<AiScriptExpr, String> {
+        let mut left: AiScriptExpr = self.parse_comparison()?;
+        loop {
+            let op: AiScriptBinOp = match self.peek() {
+                Some(AiScriptToken::Eq) => AiScriptBinOp::Eq,
+                Some(AiScriptToken::Ne) => AiScriptBinOp::Ne,
+                _ => break,
+            };
+            let _: Option<&'a AiScriptToken> = self.advance();
+            let right: AiScriptExpr = self.parse_comparison()?;
+            left = AiScriptExpr::Binary {
+                op,
+                left: Box::new(left),
+                right: Box::new(right),
+            };
+        }
+        Ok(left)
+    }
+
+    /// Parses relational comparisons `<`, `<=`, `>`, `>=`.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<AiScriptExpr, String>` - Parsed expression.
+    fn parse_comparison(&mut self) -> Result<AiScriptExpr, String> {
+        let mut left: AiScriptExpr = self.parse_shift()?;
+        loop {
+            let op: AiScriptBinOp = match self.peek() {
+                Some(AiScriptToken::Lt) => AiScriptBinOp::Lt,
+                Some(AiScriptToken::Le) => AiScriptBinOp::Le,
+                Some(AiScriptToken::Gt) => AiScriptBinOp::Gt,
+                Some(AiScriptToken::Ge) => AiScriptBinOp::Ge,
+                _ => break,
+            };
+            let _: Option<&'a AiScriptToken> = self.advance();
+            let right: AiScriptExpr = self.parse_shift()?;
+            left = AiScriptExpr::Binary {
+                op,
+                left: Box::new(left),
+                right: Box::new(right),
+            };
+        }
+        Ok(left)
+    }
+
+    /// Parses bit-shift operators `<<` and `>>`.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<AiScriptExpr, String>` - Parsed expression.
+    fn parse_shift(&mut self) -> Result<AiScriptExpr, String> {
+        let mut left: AiScriptExpr = self.parse_additive()?;
+        loop {
+            let op: AiScriptBinOp = match self.peek() {
+                Some(AiScriptToken::Shl) => AiScriptBinOp::Shl,
+                Some(AiScriptToken::Shr) => AiScriptBinOp::Shr,
+                _ => break,
+            };
+            let _: Option<&'a AiScriptToken> = self.advance();
+            let right: AiScriptExpr = self.parse_additive()?;
+            left = AiScriptExpr::Binary {
+                op,
+                left: Box::new(left),
+                right: Box::new(right),
+            };
+        }
+        Ok(left)
+    }
+
+    /// Parses additive operators `+` and `-`.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<AiScriptExpr, String>` - Parsed expression.
+    fn parse_additive(&mut self) -> Result<AiScriptExpr, String> {
+        let mut left: AiScriptExpr = self.parse_multiplicative()?;
+        loop {
+            let op: AiScriptBinOp = match self.peek() {
+                Some(AiScriptToken::Plus) => AiScriptBinOp::Add,
+                Some(AiScriptToken::Minus) => AiScriptBinOp::Sub,
+                _ => break,
+            };
+            let _: Option<&'a AiScriptToken> = self.advance();
+            let right: AiScriptExpr = self.parse_multiplicative()?;
+            left = AiScriptExpr::Binary {
+                op,
+                left: Box::new(left),
+                right: Box::new(right),
+            };
+        }
+        Ok(left)
+    }
+
+    /// Parses multiplicative operators `*`, `/`, `%`.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<AiScriptExpr, String>` - Parsed expression.
+    fn parse_multiplicative(&mut self) -> Result<AiScriptExpr, String> {
+        let mut left: AiScriptExpr = self.parse_unary()?;
+        loop {
+            let op: AiScriptBinOp = match self.peek() {
+                Some(AiScriptToken::Star) => AiScriptBinOp::Mul,
+                Some(AiScriptToken::Slash) => AiScriptBinOp::Div,
+                Some(AiScriptToken::Percent) => AiScriptBinOp::Rem,
+                _ => break,
+            };
+            let _: Option<&'a AiScriptToken> = self.advance();
+            let right: AiScriptExpr = self.parse_unary()?;
+            left = AiScriptExpr::Binary {
+                op,
+                left: Box::new(left),
+                right: Box::new(right),
+            };
+        }
+        Ok(left)
+    }
+
+    /// Parses unary prefix `-x` and `!x`.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<AiScriptExpr, String>` - Parsed expression.
+    fn parse_unary(&mut self) -> Result<AiScriptExpr, String> {
+        match self.peek() {
+            Some(AiScriptToken::Minus) => {
+                let _: Option<&'a AiScriptToken> = self.advance();
+                let inner: AiScriptExpr = self.parse_unary()?;
+                Ok(AiScriptExpr::Unary {
+                    op: AiScriptUnaryOp::Neg,
+                    expr: Box::new(inner),
+                })
+            }
+            Some(AiScriptToken::Not) => {
+                let _: Option<&'a AiScriptToken> = self.advance();
+                let inner: AiScriptExpr = self.parse_unary()?;
+                Ok(AiScriptExpr::Unary {
+                    op: AiScriptUnaryOp::Not,
+                    expr: Box::new(inner),
+                })
+            }
+            _ => self.parse_postfix(),
+        }
+    }
+
+    /// Parses postfix property access, indexing, and method calls.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<AiScriptExpr, String>` - Parsed expression.
+    fn parse_postfix(&mut self) -> Result<AiScriptExpr, String> {
+        let mut expr: AiScriptExpr = self.parse_primary()?;
+        loop {
+            match self.peek() {
+                Some(AiScriptToken::Dot) => {
+                    let _: Option<&'a AiScriptToken> = self.advance();
+                    let field: String = match self.advance() {
+                        Some(AiScriptToken::Ident(name)) => name.clone(),
+                        _ => return Err(AI_SCRIPT_ERR_IDENT.to_string()),
+                    };
+                    if self.peek() == Some(&AiScriptToken::LParen) {
+                        let _: Option<&'a AiScriptToken> = self.advance();
+                        let args: Vec<AiScriptExpr> =
+                            self.parse_arg_list(&AiScriptToken::RParen)?;
+                        expr = AiScriptExpr::MethodCall {
+                            receiver: Box::new(expr),
+                            method: field,
+                            args,
+                        };
+                    } else {
+                        expr = AiScriptExpr::Field {
+                            target: Box::new(expr),
+                            field,
+                        };
+                    }
+                }
+                Some(AiScriptToken::LBracket) => {
+                    let _: Option<&'a AiScriptToken> = self.advance();
+                    let index: AiScriptExpr = self.parse_expr()?;
+                    self.consume_token(&AiScriptToken::RBracket)?;
+                    expr = AiScriptExpr::Index {
+                        target: Box::new(expr),
+                        index: Box::new(index),
+                    };
+                }
+                _ => break,
+            }
+        }
+        Ok(expr)
+    }
+
+    /// Parses primary literals, identifiers, calls, parenthesized expressions, arrays, and objects.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<AiScriptExpr, String>` - Parsed primary expression.
+    fn parse_primary(&mut self) -> Result<AiScriptExpr, String> {
+        let Some(tok) = self.advance() else {
+            return Err(AI_SCRIPT_ERR_EOF.to_string());
+        };
+        match tok {
+            AiScriptToken::Number(n) => Ok(AiScriptExpr::Literal(ai_script_num_to_val(*n))),
+            AiScriptToken::String(s) => Ok(AiScriptExpr::Literal(Value::String(s.clone()))),
+            AiScriptToken::Bool(b) => Ok(AiScriptExpr::Literal(Value::Bool(*b))),
+            AiScriptToken::Null => Ok(AiScriptExpr::Literal(Value::Null)),
+            AiScriptToken::Ident(name) => {
+                let ident: String = name.clone();
+                if self.peek() == Some(&AiScriptToken::LParen) {
+                    let _: Option<&'a AiScriptToken> = self.advance();
+                    let args: Vec<AiScriptExpr> = self.parse_arg_list(&AiScriptToken::RParen)?;
+                    Ok(AiScriptExpr::Call { name: ident, args })
+                } else {
+                    Ok(AiScriptExpr::Ident(ident))
+                }
+            }
+            AiScriptToken::LParen => {
+                let inner: AiScriptExpr = self.parse_expr()?;
+                self.consume_token(&AiScriptToken::RParen)?;
+                Ok(inner)
+            }
+            AiScriptToken::LBracket => {
+                let items: Vec<AiScriptExpr> = self.parse_arg_list(&AiScriptToken::RBracket)?;
+                Ok(AiScriptExpr::Array(items))
+            }
+            AiScriptToken::LBrace => {
+                let mut pairs: Vec<(String, AiScriptExpr)> = Vec::new();
+                while let Some(next_tok) = self.peek() {
+                    if *next_tok == AiScriptToken::RBrace {
+                        let _: Option<&'a AiScriptToken> = self.advance();
+                        return Ok(AiScriptExpr::Object(pairs));
+                    }
+                    let key: String = match self.advance() {
+                        Some(AiScriptToken::Ident(k)) | Some(AiScriptToken::String(k)) => k.clone(),
+                        _ => return Err(AI_SCRIPT_ERR_IDENT.to_string()),
+                    };
+                    self.consume_token(&AiScriptToken::Colon)?;
+                    let val: AiScriptExpr = self.parse_expr()?;
+                    pairs.push((key, val));
+                    if self.peek() == Some(&AiScriptToken::Comma) {
+                        let _: Option<&'a AiScriptToken> = self.advance();
+                    } else if self.peek() == Some(&AiScriptToken::RBrace) {
+                        let _: Option<&'a AiScriptToken> = self.advance();
+                        return Ok(AiScriptExpr::Object(pairs));
+                    } else {
+                        return Err(AI_SCRIPT_ERR_OBJ_DELIM.to_string());
+                    }
+                }
+                Err(AI_SCRIPT_ERR_EOF.to_string())
+            }
+            other => Err(format!("unexpected token `{other:?}`")),
+        }
+    }
+
+    /// Parses a comma-separated expression list terminated by `closing`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&AiScriptToken` - Closing delimiter (`RParen` or `RBracket`).
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Vec<AiScriptExpr>, String>` - Parsed list elements.
+    fn parse_arg_list(&mut self, closing: &AiScriptToken) -> Result<Vec<AiScriptExpr>, String> {
+        let mut items: Vec<AiScriptExpr> = Vec::new();
+        while let Some(tok) = self.peek() {
+            if tok == closing {
+                let _: Option<&'a AiScriptToken> = self.advance();
+                return Ok(items);
+            }
+            items.push(self.parse_expr()?);
+            if self.peek() == Some(&AiScriptToken::Comma) {
+                let _: Option<&'a AiScriptToken> = self.advance();
+                if self.peek() == Some(closing) {
+                    let _: Option<&'a AiScriptToken> = self.advance();
+                    return Ok(items);
+                }
+            } else if self.peek() == Some(closing) {
+                let _: Option<&'a AiScriptToken> = self.advance();
+                return Ok(items);
+            } else {
+                return Err(format!("expected `,` or `{closing:?}`"));
+            }
+        }
+        Err(AI_SCRIPT_ERR_EOF.to_string())
+    }
+}
+
+/// Fuel-bounded sandboxed interpreter implementation for [`AiScriptExecEnv`].
+impl<'a> AiScriptExecEnv<'a> {
+    /// Consumes one fuel unit and aborts with `AI_SCRIPT_ERR_STEP_LIMIT` if exhausted.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), String>` - Unit when fuel remains.
+    fn tick_fuel(&mut self) -> Result<(), String> {
+        let Self { steps, .. } = self;
+        *steps = steps.saturating_add(1);
+        if *steps > AI_SCRIPT_MAX_STEPS {
+            return Err(AI_SCRIPT_ERR_STEP_LIMIT.to_string());
+        }
+        Ok(())
+    }
+
+    /// Advances the deterministic Xorshift64* PRNG and returns a `u64`.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Next pseudo-random word.
+    fn next_rand_u64(&mut self) -> u64 {
+        let Self { rng_state, .. } = self;
+        let mut x: u64 = if *rng_state == 0 {
+            AI_SCRIPT_DEFAULT_RNG_SEED
+        } else {
+            *rng_state
+        };
+        x ^= x >> 12;
+        x ^= x << 25;
+        x ^= x >> 27;
+        *rng_state = x;
+        x.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    }
+
+    /// Executes a block of statements in a fresh lexical scope frame.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[AiScriptStmt]` - Statements to execute.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<AiScriptFlow, String>` - Control-flow signal or error.
+    pub(crate) fn exec_block(&mut self, stmts: &[AiScriptStmt]) -> Result<AiScriptFlow, String> {
+        {
+            let Self { depth, scopes, .. } = self;
+            if *depth >= AI_SCRIPT_MAX_DEPTH {
+                return Err(AI_SCRIPT_ERR_DEPTH_LIMIT.to_string());
+            }
+            *depth += 1;
+            scopes.push(BTreeMap::new());
+        }
+        let mut outcome: Result<AiScriptFlow, String> = Ok(AiScriptFlow::Next);
+        for stmt in stmts.iter() {
+            match self.exec_stmt(stmt) {
+                Ok(AiScriptFlow::Next) => {}
+                other => {
+                    outcome = other;
+                    break;
+                }
+            }
+        }
+        {
+            let Self { depth, scopes, .. } = self;
+            let _: Option<BTreeMap<String, Value>> = scopes.pop();
+            *depth = depth.saturating_sub(1);
+        }
+        outcome
+    }
+
+    /// Executes one statement node.
+    ///
+    /// # Arguments
+    ///
+    /// - `&AiScriptStmt` - Statement to run.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<AiScriptFlow, String>` - Control-flow outcome or error.
+    fn exec_stmt(&mut self, stmt: &AiScriptStmt) -> Result<AiScriptFlow, String> {
+        self.tick_fuel()?;
+        match stmt {
+            AiScriptStmt::FnDecl { .. } => Ok(AiScriptFlow::Next),
+            AiScriptStmt::Let { name, value } => {
+                let val: Value = self.eval_expr(value)?;
+                let Self { scopes, .. } = self;
+                if let Some(frame) = scopes.last_mut() {
+                    let _: Option<Value> = frame.insert(name.clone(), val);
+                }
+                Ok(AiScriptFlow::Next)
+            }
+            AiScriptStmt::Assign {
+                root,
+                path,
+                op,
+                value,
+            } => {
+                let mut eval_segs: Vec<Value> = Vec::with_capacity(path.len());
+                for seg in path.iter() {
+                    match seg {
+                        AiScriptPathSeg::Field(f) => eval_segs.push(Value::String(f.clone())),
+                        AiScriptPathSeg::Index(idx_expr) => {
+                            eval_segs.push(self.eval_expr(idx_expr)?)
+                        }
+                    }
+                }
+                let rhs: Value = self.eval_expr(value)?;
+                self.assign_path(root, &eval_segs, *op, rhs)?;
+                Ok(AiScriptFlow::Next)
+            }
+            AiScriptStmt::Expr(expr) => {
+                let _: Value = self.eval_expr(expr)?;
+                Ok(AiScriptFlow::Next)
+            }
+            AiScriptStmt::If {
+                cond,
+                then_body,
+                else_body,
+            } => {
+                let cond_val: Value = self.eval_expr(cond)?;
+                if ai_script_val_is_truthy(&cond_val) {
+                    self.exec_block(then_body)
+                } else if !else_body.is_empty() {
+                    self.exec_block(else_body)
+                } else {
+                    Ok(AiScriptFlow::Next)
+                }
+            }
+            AiScriptStmt::While { cond, body } => {
+                loop {
+                    self.tick_fuel()?;
+                    let cond_val: Value = self.eval_expr(cond)?;
+                    if !ai_script_val_is_truthy(&cond_val) {
+                        break;
+                    }
+                    match self.exec_block(body)? {
+                        AiScriptFlow::Next | AiScriptFlow::Continue => {}
+                        AiScriptFlow::Break => break,
+                        AiScriptFlow::Return(val) => return Ok(AiScriptFlow::Return(val)),
+                    }
+                }
+                Ok(AiScriptFlow::Next)
+            }
+            AiScriptStmt::ForRange {
+                var,
+                start,
+                end,
+                body,
+            } => {
+                let s_val: i64 = ai_script_val_as_f64(&self.eval_expr(start)?) as i64;
+                let e_val: i64 = ai_script_val_as_f64(&self.eval_expr(end)?) as i64;
+                let capped_end: i64 = e_val.min(s_val.saturating_add(AI_SCRIPT_MAX_RANGE_SPAN));
+                let mut cur: i64 = s_val;
+                while cur < capped_end {
+                    self.tick_fuel()?;
+                    {
+                        let Self { scopes, .. } = self;
+                        let mut loop_frame: BTreeMap<String, Value> = BTreeMap::new();
+                        let _: Option<Value> = loop_frame.insert(var.clone(), Value::from(cur));
+                        scopes.push(loop_frame);
+                    }
+                    let flow: Result<AiScriptFlow, String> = self.exec_block(body);
+                    {
+                        let Self { scopes, .. } = self;
+                        let _: Option<BTreeMap<String, Value>> = scopes.pop();
+                    }
+                    match flow? {
+                        AiScriptFlow::Next | AiScriptFlow::Continue => {}
+                        AiScriptFlow::Break => break,
+                        AiScriptFlow::Return(val) => return Ok(AiScriptFlow::Return(val)),
+                    }
+                    cur += 1;
+                }
+                Ok(AiScriptFlow::Next)
+            }
+            AiScriptStmt::ForIn {
+                var,
+                iterable,
+                body,
+            } => {
+                let iter_val: Value = self.eval_expr(iterable)?;
+                let items: Vec<Value> = match iter_val {
+                    Value::Array(arr) => arr,
+                    Value::Object(map) => map.keys().cloned().map(Value::String).collect(),
+                    _ => Vec::new(),
+                };
+                for item in items.into_iter().take(AI_SCRIPT_MAX_COLLECTION_LEN) {
+                    self.tick_fuel()?;
+                    {
+                        let Self { scopes, .. } = self;
+                        let mut loop_frame: BTreeMap<String, Value> = BTreeMap::new();
+                        let _: Option<Value> = loop_frame.insert(var.clone(), item);
+                        scopes.push(loop_frame);
+                    }
+                    let flow: Result<AiScriptFlow, String> = self.exec_block(body);
+                    {
+                        let Self { scopes, .. } = self;
+                        let _: Option<BTreeMap<String, Value>> = scopes.pop();
+                    }
+                    match flow? {
+                        AiScriptFlow::Next | AiScriptFlow::Continue => {}
+                        AiScriptFlow::Break => break,
+                        AiScriptFlow::Return(val) => return Ok(AiScriptFlow::Return(val)),
+                    }
+                }
+                Ok(AiScriptFlow::Next)
+            }
+            AiScriptStmt::Break => Ok(AiScriptFlow::Break),
+            AiScriptStmt::Continue => Ok(AiScriptFlow::Continue),
+            AiScriptStmt::Return(expr_opt) => {
+                let val: Value = match expr_opt {
+                    Some(expr) => self.eval_expr(expr)?,
+                    None => Value::Null,
+                };
+                Ok(AiScriptFlow::Return(val))
+            }
+        }
+    }
+
+    /// Assigns `rhs` to `root[segs...]` inside reactive `state` or active lexical scopes.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Root identifier (`state` or local variable).
+    /// - `&[Value]` - Evaluated path segments.
+    /// - `AiScriptAssignOp` - Assignment operator.
+    /// - `Value` - Right-hand operand.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), String>` - Unit on success or sandbox error.
+    fn assign_path(
+        &mut self,
+        root: &str,
+        segs: &[Value],
+        op: AiScriptAssignOp,
+        rhs: Value,
+    ) -> Result<(), String> {
+        if root == AI_SCRIPT_IDENT_STATE {
+            let Some((first, rest)) = segs.split_first() else {
+                return Ok(());
+            };
+            let key: String = ai_script_val_to_string(first);
+            let Self { state, .. } = self;
+            if !state.contains_key(&key) && state.len() >= AI_SCRIPT_MAX_COLLECTION_LEN {
+                return Err(AI_SCRIPT_ERR_COLLECTION_LIMIT.to_string());
+            }
+            let entry: &mut Value = state.entry(key).or_insert(Value::Null);
+            return mutate_ai_script_nested_value(entry, rest, op, rhs);
+        }
+        let Self { scopes, .. } = self;
+        for frame in scopes.iter_mut().rev() {
+            if let Some(slot) = frame.get_mut(root) {
+                return mutate_ai_script_nested_value(slot, segs, op, rhs);
+            }
+        }
+        if let Some(frame) = scopes.last_mut() {
+            let mut slot: Value = Value::Null;
+            mutate_ai_script_nested_value(&mut slot, segs, op, rhs)?;
+            let _: Option<Value> = frame.insert(root.to_string(), slot);
+        }
+        Ok(())
+    }
+
+    /// Resolves a variable identifier from lexical scopes, `state`, `event`, constants, or viewport size.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Variable name.
+    ///
+    /// # Returns
+    ///
+    /// - `Value` - Resolved value or `Null`.
+    fn lookup_ident(&self, name: &str) -> Value {
+        let Self {
+            state,
+            event,
+            scopes,
+            canvas_size,
+            ..
+        } = self;
+        for frame in scopes.iter().rev() {
+            if let Some(val) = frame.get(name) {
+                return val.clone();
+            }
+        }
+        match name {
+            AI_SCRIPT_IDENT_STATE => ai_script_btree_to_obj(state),
+            AI_SCRIPT_IDENT_EVENT => ai_script_btree_to_obj(event),
+            AI_SCRIPT_IDENT_WIDTH => ai_script_num_to_val(canvas_size.0 as f64),
+            AI_SCRIPT_IDENT_HEIGHT => ai_script_num_to_val(canvas_size.1 as f64),
+            AI_SCRIPT_IDENT_PI => ai_script_num_to_val(PI as f64),
+            AI_SCRIPT_IDENT_TAU => ai_script_num_to_val(TAU as f64),
+            _ => state
+                .get(name)
+                .or_else(|| event.get(name))
+                .cloned()
+                .unwrap_or(Value::Null),
+        }
+    }
+
+    /// Evaluates one expression AST node.
+    ///
+    /// # Arguments
+    ///
+    /// - `&AiScriptExpr` - Expression node.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Value, String>` - Evaluated JSON value or error.
+    fn eval_expr(&mut self, expr: &AiScriptExpr) -> Result<Value, String> {
+        self.tick_fuel()?;
+        match expr {
+            AiScriptExpr::Literal(val) => Ok(val.clone()),
+            AiScriptExpr::Ident(name) => Ok(self.lookup_ident(name)),
+            AiScriptExpr::Array(items) => {
+                if items.len() > AI_SCRIPT_MAX_COLLECTION_LEN {
+                    return Err(AI_SCRIPT_ERR_COLLECTION_LIMIT.to_string());
+                }
+                let mut out: Vec<Value> = Vec::with_capacity(items.len());
+                for item in items.iter() {
+                    out.push(self.eval_expr(item)?);
+                }
+                Ok(Value::Array(out))
+            }
+            AiScriptExpr::Object(pairs) => {
+                if pairs.len() > AI_SCRIPT_MAX_COLLECTION_LEN {
+                    return Err(AI_SCRIPT_ERR_COLLECTION_LIMIT.to_string());
+                }
+                let mut map: Map<String, Value> = Map::with_capacity(pairs.len());
+                for (k, v_expr) in pairs.iter() {
+                    let val: Value = self.eval_expr(v_expr)?;
+                    let _: Option<Value> = map.insert(k.clone(), val);
+                }
+                Ok(Value::Object(map))
+            }
+            AiScriptExpr::Field { target, field } => {
+                let base: Value = self.eval_expr(target)?;
+                match base {
+                    Value::Object(map) => Ok(map.get(field).cloned().unwrap_or(Value::Null)),
+                    Value::Array(arr)
+                        if field == AI_SCRIPT_FN_LEN || field == AI_SCRIPT_FN_LENGTH =>
+                    {
+                        Ok(Value::from(arr.len() as u64))
+                    }
+                    Value::String(s)
+                        if field == AI_SCRIPT_FN_LEN || field == AI_SCRIPT_FN_LENGTH =>
+                    {
+                        Ok(Value::from(s.chars().count() as u64))
+                    }
+                    _ => Ok(Value::Null),
+                }
+            }
+            AiScriptExpr::Index { target, index } => {
+                let base: Value = self.eval_expr(target)?;
+                let idx_val: Value = self.eval_expr(index)?;
+                match (base, idx_val) {
+                    (Value::Array(arr), idx_v) => {
+                        let raw_i: i64 = ai_script_val_as_f64(&idx_v) as i64;
+                        if raw_i < 0 {
+                            Ok(Value::Null)
+                        } else {
+                            Ok(arr.get(raw_i as usize).cloned().unwrap_or(Value::Null))
+                        }
+                    }
+                    (Value::Object(map), key_v) => {
+                        let key: String = ai_script_val_to_string(&key_v);
+                        Ok(map.get(&key).cloned().unwrap_or(Value::Null))
+                    }
+                    (Value::String(s), idx_v) => {
+                        let raw_i: i64 = ai_script_val_as_f64(&idx_v) as i64;
+                        if raw_i < 0 {
+                            Ok(Value::Null)
+                        } else {
+                            Ok(s.chars()
+                                .nth(raw_i as usize)
+                                .map(|c: char| Value::String(c.to_string()))
+                                .unwrap_or(Value::Null))
+                        }
+                    }
+                    _ => Ok(Value::Null),
+                }
+            }
+            AiScriptExpr::Unary { op, expr: inner } => {
+                let val: Value = self.eval_expr(inner)?;
+                match op {
+                    AiScriptUnaryOp::Neg => Ok(ai_script_num_to_val(-ai_script_val_as_f64(&val))),
+                    AiScriptUnaryOp::Not => Ok(Value::Bool(!ai_script_val_is_truthy(&val))),
+                }
+            }
+            AiScriptExpr::Binary { op, left, right } => {
+                if *op == AiScriptBinOp::And {
+                    let lhs: Value = self.eval_expr(left)?;
+                    if !ai_script_val_is_truthy(&lhs) {
+                        return Ok(Value::Bool(false));
+                    }
+                    let rhs: Value = self.eval_expr(right)?;
+                    return Ok(Value::Bool(ai_script_val_is_truthy(&rhs)));
+                }
+                if *op == AiScriptBinOp::Or {
+                    let lhs: Value = self.eval_expr(left)?;
+                    if ai_script_val_is_truthy(&lhs) {
+                        return Ok(Value::Bool(true));
+                    }
+                    let rhs: Value = self.eval_expr(right)?;
+                    return Ok(Value::Bool(ai_script_val_is_truthy(&rhs)));
+                }
+                if *op == AiScriptBinOp::NullCoalesce {
+                    let lhs: Value = self.eval_expr(left)?;
+                    if !lhs.is_null() {
+                        return Ok(lhs);
+                    }
+                    return self.eval_expr(right);
+                }
+                let lhs: Value = self.eval_expr(left)?;
+                let rhs: Value = self.eval_expr(right)?;
+                eval_ai_script_binary_op(*op, lhs, rhs)
+            }
+            AiScriptExpr::Ternary {
+                cond,
+                then_expr,
+                else_expr,
+            } => {
+                let c_val: Value = self.eval_expr(cond)?;
+                if ai_script_val_is_truthy(&c_val) {
+                    self.eval_expr(then_expr)
+                } else {
+                    self.eval_expr(else_expr)
+                }
+            }
+            AiScriptExpr::Call { name, args } => {
+                let mut vals: Vec<Value> = Vec::with_capacity(args.len());
+                for arg in args.iter() {
+                    vals.push(self.eval_expr(arg)?);
+                }
+                self.dispatch_call(name, vals)
+            }
+            AiScriptExpr::MethodCall {
+                receiver,
+                method,
+                args,
+            } => {
+                let recv_val: Value = self.eval_expr(receiver)?;
+                let mut vals: Vec<Value> = Vec::with_capacity(args.len() + 1);
+                vals.push(recv_val);
+                for arg in args.iter() {
+                    vals.push(self.eval_expr(arg)?);
+                }
+                let out: Value = self.dispatch_call(method, vals)?;
+                let is_mutating_method: bool = matches!(
+                    method.as_str(),
+                    AI_SCRIPT_FN_PUSH
+                        | AI_SCRIPT_FN_POP
+                        | AI_SCRIPT_FN_REMOVE
+                        | AI_SCRIPT_FN_REVERSE
+                        | AI_SCRIPT_FN_SORT
+                );
+                if is_mutating_method
+                    && let Some((root_name, segs)) = self.extract_lvalue_path(receiver)?
+                {
+                    self.assign_path(&root_name, &segs, AiScriptAssignOp::Set, out.clone())?;
+                }
+                Ok(out)
+            }
+        }
+    }
+
+    /// Extracts `(root_ident, path_segments)` when `expr` is a mutable variable or state path (`arr`, `state.items`, `grid[0]`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&AiScriptExpr` - Candidate receiver expression.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Option<(String, Vec<Value>)>, String>` - Assignable path when `expr` is an lvalue, or `None` for temporaries.
+    fn extract_lvalue_path(
+        &mut self,
+        expr: &AiScriptExpr,
+    ) -> Result<Option<(String, Vec<Value>)>, String> {
+        match expr {
+            AiScriptExpr::Ident(name) => Ok(Some((name.clone(), Vec::new()))),
+            AiScriptExpr::Field { target, field } => {
+                let Some((root, mut segs)) = self.extract_lvalue_path(target)? else {
+                    return Ok(None);
+                };
+                segs.push(Value::String(field.clone()));
+                Ok(Some((root, segs)))
+            }
+            AiScriptExpr::Index { target, index } => {
+                let Some((root, mut segs)) = self.extract_lvalue_path(target)? else {
+                    return Ok(None);
+                };
+                segs.push(self.eval_expr(index)?);
+                Ok(Some((root, segs)))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// Dispatches a user-defined function or builtin helper with already-evaluated arguments.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Function or method name.
+    /// - `Vec<Value>` - Evaluated argument values.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Value, String>` - Return value or error.
+    fn dispatch_call(&mut self, name: &str, vals: Vec<Value>) -> Result<Value, String> {
+        let user_fn: Option<&'a AiScriptFnDef> = {
+            let Self { functions, .. } = self;
+            functions.get(name)
+        };
+        if let Some(fn_def) = user_fn {
+            return self.call_user_fn(fn_def, vals);
+        }
+        self.eval_builtin_values(name, vals)
+    }
+
+    /// Executes a hoisted user-defined function in an isolated parameter scope frame.
+    ///
+    /// # Arguments
+    ///
+    /// - `&'a AiScriptFnDef` - Hoisted function definition.
+    /// - `Vec<Value>` - Evaluated positional arguments.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Value, String>` - Function return value (`Null` when omitted).
+    fn call_user_fn(
+        &mut self,
+        fn_def: &'a AiScriptFnDef,
+        vals: Vec<Value>,
+    ) -> Result<Value, String> {
+        let mut frame: BTreeMap<String, Value> = BTreeMap::new();
+        for (idx, param) in fn_def.params.iter().enumerate() {
+            let arg_val: Value = vals.get(idx).cloned().unwrap_or(Value::Null);
+            let _: Option<Value> = frame.insert(param.clone(), arg_val);
+        }
+        let saved_scopes: Vec<BTreeMap<String, Value>> = {
+            let Self { depth, scopes, .. } = self;
+            if *depth >= AI_SCRIPT_MAX_DEPTH {
+                return Err(AI_SCRIPT_ERR_DEPTH_LIMIT.to_string());
+            }
+            *depth += 1;
+            replace(scopes, vec![frame])
+        };
+        let flow: Result<AiScriptFlow, String> = self.exec_block(&fn_def.body);
+        {
+            let Self { depth, scopes, .. } = self;
+            *scopes = saved_scopes;
+            *depth = depth.saturating_sub(1);
+        }
+        match flow? {
+            AiScriptFlow::Return(val) => Ok(val),
+            _ => Ok(Value::Null),
+        }
+    }
+
+    /// Executes a builtin math/collection/string/2D/3D/audio/host function.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Builtin identifier.
+    /// - `Vec<Value>` - Evaluated arguments.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Value, String>` - Return value or diagnostic.
+    fn eval_builtin_values(&mut self, name: &str, vals: Vec<Value>) -> Result<Value, String> {
+        let num_at: &dyn Fn(usize, f64) -> f64 = &|idx: usize, fallback: f64| -> f64 {
+            vals.get(idx).map(ai_script_val_as_f64).unwrap_or(fallback)
+        };
+        let str_at: &dyn Fn(usize) -> String = &|idx: usize| -> String {
+            vals.get(idx)
+                .map(ai_script_val_to_string)
+                .unwrap_or_default()
+        };
+        let bool_at: &dyn Fn(usize, bool) -> bool = &|idx: usize, fallback: bool| -> bool {
+            vals.get(idx)
+                .map(ai_script_val_is_truthy)
+                .unwrap_or(fallback)
+        };
+        match name {
+            AI_SCRIPT_FN_LEN | AI_SCRIPT_FN_LENGTH => {
+                let count: usize = match vals.first() {
+                    Some(Value::Array(a)) => a.len(),
+                    Some(Value::Object(m)) => m.len(),
+                    Some(Value::String(s)) => s.chars().count(),
+                    _ => 0,
+                };
+                Ok(Value::from(count as u64))
+            }
+            AI_SCRIPT_FN_PUSH => {
+                let mut arr: Vec<Value> = match vals.first() {
+                    Some(Value::Array(a)) => a.clone(),
+                    _ => Vec::new(),
+                };
+                if arr.len() >= AI_SCRIPT_MAX_COLLECTION_LEN {
+                    return Err(AI_SCRIPT_ERR_COLLECTION_LIMIT.to_string());
+                }
+                arr.push(vals.get(1).cloned().unwrap_or(Value::Null));
+                Ok(Value::Array(arr))
+            }
+            AI_SCRIPT_FN_POP => {
+                let mut arr: Vec<Value> = match vals.first() {
+                    Some(Value::Array(a)) => a.clone(),
+                    _ => Vec::new(),
+                };
+                let _: Option<Value> = arr.pop();
+                Ok(Value::Array(arr))
+            }
+            AI_SCRIPT_FN_SHIFT => {
+                let mut arr: Vec<Value> = match vals.first() {
+                    Some(Value::Array(a)) => a.clone(),
+                    _ => Vec::new(),
+                };
+                if !arr.is_empty() {
+                    let _: Value = arr.remove(0);
+                }
+                Ok(Value::Array(arr))
+            }
+            AI_SCRIPT_FN_UNSHIFT => {
+                let mut arr: Vec<Value> = match vals.first() {
+                    Some(Value::Array(a)) => a.clone(),
+                    _ => Vec::new(),
+                };
+                if arr.len() >= AI_SCRIPT_MAX_COLLECTION_LEN {
+                    return Err(AI_SCRIPT_ERR_COLLECTION_LIMIT.to_string());
+                }
+                arr.insert(0, vals.get(1).cloned().unwrap_or(Value::Null));
+                Ok(Value::Array(arr))
+            }
+            AI_SCRIPT_FN_INSERT => {
+                let mut arr: Vec<Value> = match vals.first() {
+                    Some(Value::Array(a)) => a.clone(),
+                    _ => Vec::new(),
+                };
+                if arr.len() >= AI_SCRIPT_MAX_COLLECTION_LEN {
+                    return Err(AI_SCRIPT_ERR_COLLECTION_LIMIT.to_string());
+                }
+                let idx: usize = (num_at(1, 0.0) as i64).clamp(0, arr.len() as i64) as usize;
+                arr.insert(idx, vals.get(2).cloned().unwrap_or(Value::Null));
+                Ok(Value::Array(arr))
+            }
+            AI_SCRIPT_FN_REMOVE => {
+                let mut arr: Vec<Value> = match vals.first() {
+                    Some(Value::Array(a)) => a.clone(),
+                    _ => Vec::new(),
+                };
+                let idx: i64 = num_at(1, -1.0) as i64;
+                if idx >= 0 && (idx as usize) < arr.len() {
+                    let _: Value = arr.remove(idx as usize);
+                }
+                Ok(Value::Array(arr))
+            }
+            AI_SCRIPT_FN_SLICE => {
+                let start: usize = (num_at(1, 0.0) as i64).max(0) as usize;
+                let end: usize =
+                    (num_at(2, AI_SCRIPT_MAX_COLLECTION_LEN as f64) as i64).max(0) as usize;
+                match vals.first() {
+                    Some(Value::Array(a)) => {
+                        let s: usize = start.min(a.len());
+                        let e: usize = end.min(a.len()).max(s);
+                        Ok(Value::Array(a[s..e].to_vec()))
+                    }
+                    Some(Value::String(text)) => {
+                        let chars: Vec<char> = text.chars().collect();
+                        let s: usize = start.min(chars.len());
+                        let e: usize = end.min(chars.len()).max(s);
+                        Ok(Value::String(chars[s..e].iter().collect()))
+                    }
+                    _ => Ok(Value::Array(Vec::new())),
+                }
+            }
+            AI_SCRIPT_FN_CONCAT => {
+                let mut out: Vec<Value> = match vals.first() {
+                    Some(Value::Array(a)) => a.clone(),
+                    _ => Vec::new(),
+                };
+                if let Some(Value::Array(b)) = vals.get(1) {
+                    let room: usize = AI_SCRIPT_MAX_COLLECTION_LEN.saturating_sub(out.len());
+                    out.extend(b.iter().take(room).cloned());
+                }
+                Ok(Value::Array(out))
+            }
+            AI_SCRIPT_FN_REVERSE => {
+                let mut arr: Vec<Value> = match vals.first() {
+                    Some(Value::Array(a)) => a.clone(),
+                    _ => Vec::new(),
+                };
+                arr.reverse();
+                Ok(Value::Array(arr))
+            }
+            AI_SCRIPT_FN_SORT => {
+                let mut arr: Vec<Value> = match vals.first() {
+                    Some(Value::Array(a)) => a.clone(),
+                    _ => Vec::new(),
+                };
+                let desc: bool = bool_at(1, false);
+                arr.sort_by(|a: &Value, b: &Value| {
+                    let ord: Ordering = ai_script_cmp_values(a, b);
+                    if desc { ord.reverse() } else { ord }
+                });
+                Ok(Value::Array(arr))
+            }
+            AI_SCRIPT_FN_SORT_BY => {
+                let mut arr: Vec<Value> = match vals.first() {
+                    Some(Value::Array(a)) => a.clone(),
+                    _ => Vec::new(),
+                };
+                let field: String = str_at(1);
+                let desc: bool = bool_at(2, false);
+                arr.sort_by(|a: &Value, b: &Value| {
+                    let va: &Value = a.get(&field).unwrap_or(&Value::Null);
+                    let vb: &Value = b.get(&field).unwrap_or(&Value::Null);
+                    let ord: Ordering = ai_script_cmp_values(va, vb);
+                    if desc { ord.reverse() } else { ord }
+                });
+                Ok(Value::Array(arr))
+            }
+            AI_SCRIPT_FN_CONTAINS => match vals.first() {
+                Some(Value::Array(a)) => {
+                    let needle: &Value = vals.get(1).unwrap_or(&Value::Null);
+                    Ok(Value::Bool(a.iter().any(|item: &Value| item == needle)))
+                }
+                Some(Value::String(s)) => Ok(Value::Bool(s.contains(&str_at(1)))),
+                Some(Value::Object(m)) => Ok(Value::Bool(m.contains_key(&str_at(1)))),
+                _ => Ok(Value::Bool(false)),
+            },
+            AI_SCRIPT_FN_INDEX_OF => match vals.first() {
+                Some(Value::Array(a)) => {
+                    let needle: &Value = vals.get(1).unwrap_or(&Value::Null);
+                    let found: i64 = a
+                        .iter()
+                        .position(|item: &Value| item == needle)
+                        .map(|idx: usize| idx as i64)
+                        .unwrap_or(-1);
+                    Ok(Value::from(found))
+                }
+                Some(Value::String(s)) => {
+                    let sub: String = str_at(1);
+                    let found: i64 = s.find(&sub).map(|idx: usize| idx as i64).unwrap_or(-1);
+                    Ok(Value::from(found))
+                }
+                _ => Ok(Value::from(-1)),
+            },
+            AI_SCRIPT_FN_RANGE => {
+                let start: i64 = num_at(0, 0.0) as i64;
+                let end: i64 = num_at(1, start as f64) as i64;
+                let step_raw: i64 = num_at(2, 1.0) as i64;
+                let step: i64 = if step_raw == 0 { 1 } else { step_raw };
+                let mut out: Vec<Value> = Vec::new();
+                let mut cur: i64 = start;
+                while out.len() < AI_SCRIPT_MAX_COLLECTION_LEN {
+                    if (step > 0 && cur >= end) || (step < 0 && cur <= end) {
+                        break;
+                    }
+                    out.push(Value::from(cur));
+                    cur = cur.saturating_add(step);
+                }
+                Ok(Value::Array(out))
+            }
+            AI_SCRIPT_FN_FILL => {
+                let count: usize =
+                    (num_at(0, 0.0) as i64).clamp(0, AI_SCRIPT_MAX_COLLECTION_LEN as i64) as usize;
+                let elem: Value = vals.get(1).cloned().unwrap_or(Value::Null);
+                Ok(Value::Array(vec![elem; count]))
+            }
+            AI_SCRIPT_FN_ABS => Ok(ai_script_num_to_val(num_at(0, 0.0).abs())),
+            AI_SCRIPT_FN_MIN => Ok(ai_script_num_to_val(num_at(0, 0.0).min(num_at(1, 0.0)))),
+            AI_SCRIPT_FN_MAX => Ok(ai_script_num_to_val(num_at(0, 0.0).max(num_at(1, 0.0)))),
+            AI_SCRIPT_FN_CLAMP => {
+                let v: f64 = num_at(0, 0.0);
+                let lo: f64 = num_at(1, 0.0);
+                let hi: f64 = num_at(2, lo).max(lo);
+                Ok(ai_script_num_to_val(v.clamp(lo, hi)))
+            }
+            AI_SCRIPT_FN_FLOOR => Ok(ai_script_num_to_val(num_at(0, 0.0).floor())),
+            AI_SCRIPT_FN_CEIL => Ok(ai_script_num_to_val(num_at(0, 0.0).ceil())),
+            AI_SCRIPT_FN_ROUND => {
+                let v: f64 = num_at(0, 0.0);
+                let digits: i32 = (num_at(1, 0.0) as i32).clamp(0, 8);
+                if digits == 0 {
+                    Ok(ai_script_num_to_val(v.round()))
+                } else {
+                    let scale: f64 = 10_f64.powi(digits);
+                    Ok(ai_script_num_to_val((v * scale).round() / scale))
+                }
+            }
+            AI_SCRIPT_FN_TRUNC => Ok(ai_script_num_to_val(num_at(0, 0.0).trunc())),
+            AI_SCRIPT_FN_SQRT => Ok(ai_script_num_to_val(num_at(0, 0.0).max(0.0).sqrt())),
+            AI_SCRIPT_FN_POW => Ok(ai_script_num_to_val(num_at(0, 0.0).powf(num_at(1, 1.0)))),
+            AI_SCRIPT_FN_EXP => Ok(ai_script_num_to_val(num_at(0, 0.0).exp())),
+            AI_SCRIPT_FN_LOG => Ok(ai_script_num_to_val(num_at(0, 1.0).max(1.0e-12).ln())),
+            AI_SCRIPT_FN_SIN => Ok(ai_script_num_to_val(num_at(0, 0.0).sin())),
+            AI_SCRIPT_FN_COS => Ok(ai_script_num_to_val(num_at(0, 0.0).cos())),
+            AI_SCRIPT_FN_TAN => Ok(ai_script_num_to_val(num_at(0, 0.0).tan())),
+            AI_SCRIPT_FN_ASIN => Ok(ai_script_num_to_val(num_at(0, 0.0).clamp(-1.0, 1.0).asin())),
+            AI_SCRIPT_FN_ACOS => Ok(ai_script_num_to_val(num_at(0, 0.0).clamp(-1.0, 1.0).acos())),
+            AI_SCRIPT_FN_ATAN => Ok(ai_script_num_to_val(num_at(0, 0.0).atan())),
+            AI_SCRIPT_FN_ATAN2 => Ok(ai_script_num_to_val(num_at(0, 0.0).atan2(num_at(1, 1.0)))),
+            AI_SCRIPT_FN_HYPOT => Ok(ai_script_num_to_val(num_at(0, 0.0).hypot(num_at(1, 0.0)))),
+            AI_SCRIPT_FN_LERP => {
+                let a: f64 = num_at(0, 0.0);
+                let b: f64 = num_at(1, 0.0);
+                let t: f64 = num_at(2, 0.0);
+                Ok(ai_script_num_to_val(a + (b - a) * t))
+            }
+            AI_SCRIPT_FN_SIGN => {
+                let v: f64 = num_at(0, 0.0);
+                let s: f64 = if v > 0.0 {
+                    1.0
+                } else if v < 0.0 {
+                    -1.0
+                } else {
+                    0.0
+                };
+                Ok(ai_script_num_to_val(s))
+            }
+            AI_SCRIPT_FN_RAND => {
+                let word: u64 = self.next_rand_u64();
+                let unit: f64 = ((word >> 11) as f64) * (1.0 / ((1u64 << 53) as f64));
+                Ok(ai_script_num_to_val(unit))
+            }
+            AI_SCRIPT_FN_RAND_INT => {
+                let lo: i64 = num_at(0, 0.0) as i64;
+                let hi: i64 = (num_at(1, lo as f64) as i64).max(lo);
+                let span: u64 = hi.saturating_sub(lo).saturating_add(1).max(1) as u64;
+                let picked: i64 = lo.saturating_add((self.next_rand_u64() % span) as i64);
+                Ok(Value::from(picked))
+            }
+            AI_SCRIPT_FN_NOISE2D => Ok(ai_script_num_to_val(ai_script_noise2d(
+                num_at(0, 0.0),
+                num_at(1, 0.0),
+            ))),
+            AI_SCRIPT_FN_STR => Ok(Value::String(str_at(0))),
+            AI_SCRIPT_FN_NUM => Ok(ai_script_num_to_val(num_at(0, 0.0))),
+            AI_SCRIPT_FN_INT => Ok(Value::from(num_at(0, 0.0).trunc() as i64)),
+            AI_SCRIPT_FN_BOOL => Ok(Value::Bool(bool_at(0, false))),
+            AI_SCRIPT_FN_LOWER => Ok(Value::String(str_at(0).to_lowercase())),
+            AI_SCRIPT_FN_UPPER => Ok(Value::String(str_at(0).to_uppercase())),
+            AI_SCRIPT_FN_TRIM => Ok(Value::String(str_at(0).trim().to_string())),
+            AI_SCRIPT_FN_SPLIT => {
+                let text: String = str_at(0);
+                let sep: String = str_at(1);
+                let parts: Vec<Value> = text
+                    .split(&sep)
+                    .take(AI_SCRIPT_MAX_COLLECTION_LEN)
+                    .map(|p: &str| Value::String(p.to_string()))
+                    .collect();
+                Ok(Value::Array(parts))
+            }
+            AI_SCRIPT_FN_JOIN => {
+                let sep: String = str_at(1);
+                let out: String = match vals.first() {
+                    Some(Value::Array(a)) => a
+                        .iter()
+                        .map(ai_script_val_to_string)
+                        .collect::<Vec<String>>()
+                        .join(&sep),
+                    _ => String::new(),
+                };
+                Ok(Value::String(out))
+            }
+            AI_SCRIPT_FN_REPLACE => Ok(Value::String(str_at(0).replace(&str_at(1), &str_at(2)))),
+            AI_SCRIPT_FN_STARTS_WITH => Ok(Value::Bool(str_at(0).starts_with(&str_at(1)))),
+            AI_SCRIPT_FN_ENDS_WITH => Ok(Value::Bool(str_at(0).ends_with(&str_at(1)))),
+            AI_SCRIPT_FN_SUBSTR => {
+                let chars: Vec<char> = str_at(0).chars().collect();
+                let start: usize = (num_at(1, 0.0) as i64).max(0) as usize;
+                let count: usize = (num_at(2, chars.len() as f64) as i64).max(0) as usize;
+                let s: usize = start.min(chars.len());
+                let e: usize = s.saturating_add(count).min(chars.len());
+                Ok(Value::String(chars[s..e].iter().collect()))
+            }
+            AI_SCRIPT_FN_KEYS => {
+                let out: Vec<Value> = match vals.first() {
+                    Some(Value::Object(m)) => m
+                        .keys()
+                        .map(|k: &String| Value::String(k.clone()))
+                        .collect(),
+                    _ => Vec::new(),
+                };
+                Ok(Value::Array(out))
+            }
+            AI_SCRIPT_FN_VALUES => {
+                let out: Vec<Value> = match vals.first() {
+                    Some(Value::Object(m)) => m.values().cloned().collect(),
+                    _ => Vec::new(),
+                };
+                Ok(Value::Array(out))
+            }
+            AI_SCRIPT_FN_HAS_KEY => {
+                let has: bool = match vals.first() {
+                    Some(Value::Object(m)) => m.contains_key(&str_at(1)),
+                    _ => false,
+                };
+                Ok(Value::Bool(has))
+            }
+            AI_SCRIPT_FN_DELETE_KEY => {
+                let mut map: Map<String, Value> = match vals.first() {
+                    Some(Value::Object(m)) => m.clone(),
+                    _ => Map::new(),
+                };
+                let _: Option<Value> = map.remove(&str_at(1));
+                Ok(Value::Object(map))
+            }
+            AI_SCRIPT_FN_MERGE => {
+                let mut out: Map<String, Value> = match vals.first() {
+                    Some(Value::Object(m)) => m.clone(),
+                    _ => Map::new(),
+                };
+                if let Some(Value::Object(other)) = vals.get(1) {
+                    for (k, v) in other.iter() {
+                        if out.len() < AI_SCRIPT_MAX_COLLECTION_LEN || out.contains_key(k) {
+                            let _: Option<Value> = out.insert(k.clone(), v.clone());
+                        }
+                    }
+                }
+                Ok(Value::Object(out))
+            }
+            AI_SCRIPT_FN_CLONE => Ok(vals.first().cloned().unwrap_or(Value::Null)),
+            AI_SCRIPT_FN_JSON_PARSE => Ok(from_str::<Value>(&str_at(0)).unwrap_or(Value::Null)),
+            AI_SCRIPT_FN_JSON_STRINGIFY => {
+                let target: &Value = vals.first().unwrap_or(&Value::Null);
+                Ok(Value::String(target.to_string()))
+            }
+            AI_SCRIPT_FN_TOAST => {
+                let Self { host_commands, .. } = self;
+                if host_commands.len() < AI_SCRIPT_MAX_HOST_CMDS {
+                    host_commands.push(AiScriptHostCmd::Toast {
+                        message: str_at(0),
+                        tone: str_at(1),
+                    });
+                }
+                Ok(Value::Null)
+            }
+            AI_SCRIPT_FN_COPY_TEXT => {
+                let Self { host_commands, .. } = self;
+                if host_commands.len() < AI_SCRIPT_MAX_HOST_CMDS {
+                    host_commands.push(AiScriptHostCmd::CopyText { text: str_at(0) });
+                }
+                Ok(Value::Null)
+            }
+            AI_SCRIPT_FN_EMIT_ACTION => {
+                let Self { host_commands, .. } = self;
+                if host_commands.len() < AI_SCRIPT_MAX_HOST_CMDS {
+                    host_commands.push(AiScriptHostCmd::EmitAction {
+                        action: str_at(0),
+                        payload: vals.get(1).cloned().unwrap_or(Value::Null),
+                    });
+                }
+                Ok(Value::Null)
+            }
+            AI_SCRIPT_FN_OPEN_WEBVIEW => {
+                let Self { host_commands, .. } = self;
+                if host_commands.len() < AI_SCRIPT_MAX_HOST_CMDS {
+                    host_commands.push(AiScriptHostCmd::OpenWebView {
+                        url: str_at(0),
+                        title: str_at(1),
+                    });
+                }
+                Ok(Value::Null)
+            }
+            AI_SCRIPT_FN_CLOSE_WEBVIEW => {
+                let Self { host_commands, .. } = self;
+                if host_commands.len() < AI_SCRIPT_MAX_HOST_CMDS {
+                    host_commands.push(AiScriptHostCmd::CloseWebView);
+                }
+                Ok(Value::Null)
+            }
+            AI_SCRIPT_FN_SEND_PROMPT => {
+                let Self { host_commands, .. } = self;
+                if host_commands.len() < AI_SCRIPT_MAX_HOST_CMDS {
+                    host_commands.push(AiScriptHostCmd::SendPrompt { prompt: str_at(0) });
+                }
+                Ok(Value::Null)
+            }
+            AI_SCRIPT_FN_PLAY_SOUND => {
+                let Self { audio_commands, .. } = self;
+                if audio_commands.len() < AI_SCRIPT_MAX_AUDIO_CMDS {
+                    audio_commands.push(AiScriptAudioCmd::Cue {
+                        cue: str_at(0),
+                        volume: (num_at(1, 0.8) as f32).clamp(0.0, 1.0),
+                        pan: (num_at(2, 0.0) as f32).clamp(-1.0, 1.0),
+                        pitch: (num_at(3, 1.0) as f32).clamp(0.25, 4.0),
+                    });
+                }
+                Ok(Value::Null)
+            }
+            AI_SCRIPT_FN_PLAY_TONE => {
+                let Self { audio_commands, .. } = self;
+                if audio_commands.len() < AI_SCRIPT_MAX_AUDIO_CMDS {
+                    let wave_raw: String = str_at(2);
+                    let wave: String = if wave_raw.trim().is_empty() {
+                        AI_SCRIPT_WAVE_SINE.to_string()
+                    } else {
+                        wave_raw
+                    };
+                    audio_commands.push(AiScriptAudioCmd::Tone {
+                        freq_hz: (num_at(0, 440.0) as f32).clamp(40.0, 8000.0),
+                        duration_ms: (num_at(1, 120.0) as u32).clamp(10, 2000),
+                        wave,
+                        volume: (num_at(3, 0.5) as f32).clamp(0.0, 1.0),
+                    });
+                }
+                Ok(Value::Null)
+            }
+            AI_SCRIPT_DRAW_CLEAR => {
+                let Self { draw_commands, .. } = self;
+                if draw_commands.len() < AI_SCRIPT_MAX_DRAW_CMDS {
+                    draw_commands.push(AiCanvasDrawCmd::Clear { color: str_at(0) });
+                }
+                Ok(Value::Null)
+            }
+            AI_SCRIPT_DRAW_RECT => {
+                let Self { draw_commands, .. } = self;
+                if draw_commands.len() < AI_SCRIPT_MAX_DRAW_CMDS {
+                    draw_commands.push(AiCanvasDrawCmd::Rect {
+                        x: num_at(0, 0.0) as f32,
+                        y: num_at(1, 0.0) as f32,
+                        w: num_at(2, 16.0) as f32,
+                        h: num_at(3, 16.0) as f32,
+                        radius: num_at(5, 0.0) as f32,
+                        color: str_at(4),
+                        filled: true,
+                        stroke_width: 0.0,
+                    });
+                }
+                Ok(Value::Null)
+            }
+            AI_SCRIPT_DRAW_RECT_STROKE => {
+                let Self { draw_commands, .. } = self;
+                if draw_commands.len() < AI_SCRIPT_MAX_DRAW_CMDS {
+                    draw_commands.push(AiCanvasDrawCmd::Rect {
+                        x: num_at(0, 0.0) as f32,
+                        y: num_at(1, 0.0) as f32,
+                        w: num_at(2, 16.0) as f32,
+                        h: num_at(3, 16.0) as f32,
+                        radius: num_at(6, 0.0) as f32,
+                        color: str_at(4),
+                        filled: false,
+                        stroke_width: num_at(5, AI_SCRIPT_DEFAULT_STROKE_W as f64) as f32,
+                    });
+                }
+                Ok(Value::Null)
+            }
+            AI_SCRIPT_DRAW_GRADIENT_RECT => {
+                let Self { draw_commands, .. } = self;
+                if draw_commands.len() < AI_SCRIPT_MAX_DRAW_CMDS {
+                    draw_commands.push(AiCanvasDrawCmd::GradientRect {
+                        x: num_at(0, 0.0) as f32,
+                        y: num_at(1, 0.0) as f32,
+                        w: num_at(2, 64.0) as f32,
+                        h: num_at(3, 64.0) as f32,
+                        color_start: str_at(4),
+                        color_end: str_at(5),
+                        angle_deg: num_at(6, 90.0) as f32,
+                        radius: num_at(7, 0.0) as f32,
+                    });
+                }
+                Ok(Value::Null)
+            }
+            AI_SCRIPT_DRAW_SHADOW => {
+                let Self { draw_commands, .. } = self;
+                if draw_commands.len() < AI_SCRIPT_MAX_DRAW_CMDS {
+                    draw_commands.push(AiCanvasDrawCmd::BoxShadow {
+                        x: num_at(0, 0.0) as f32,
+                        y: num_at(1, 0.0) as f32,
+                        w: num_at(2, 64.0) as f32,
+                        h: num_at(3, 64.0) as f32,
+                        radius: num_at(4, 8.0) as f32,
+                        blur: num_at(5, 12.0) as f32,
+                        offset_x: num_at(6, 0.0) as f32,
+                        offset_y: num_at(7, 4.0) as f32,
+                        color: str_at(8),
+                    });
+                }
+                Ok(Value::Null)
+            }
+            AI_SCRIPT_DRAW_CIRCLE => {
+                let Self { draw_commands, .. } = self;
+                if draw_commands.len() < AI_SCRIPT_MAX_DRAW_CMDS {
+                    draw_commands.push(AiCanvasDrawCmd::Circle {
+                        cx: num_at(0, 0.0) as f32,
+                        cy: num_at(1, 0.0) as f32,
+                        r: num_at(2, 8.0) as f32,
+                        color: str_at(3),
+                        filled: true,
+                        stroke_width: 0.0,
+                    });
+                }
+                Ok(Value::Null)
+            }
+            AI_SCRIPT_DRAW_CIRCLE_STROKE => {
+                let Self { draw_commands, .. } = self;
+                if draw_commands.len() < AI_SCRIPT_MAX_DRAW_CMDS {
+                    draw_commands.push(AiCanvasDrawCmd::Circle {
+                        cx: num_at(0, 0.0) as f32,
+                        cy: num_at(1, 0.0) as f32,
+                        r: num_at(2, 8.0) as f32,
+                        color: str_at(3),
+                        filled: false,
+                        stroke_width: num_at(4, AI_SCRIPT_DEFAULT_STROKE_W as f64) as f32,
+                    });
+                }
+                Ok(Value::Null)
+            }
+            AI_SCRIPT_DRAW_ELLIPSE => {
+                let Self { draw_commands, .. } = self;
+                if draw_commands.len() < AI_SCRIPT_MAX_DRAW_CMDS {
+                    draw_commands.push(AiCanvasDrawCmd::Ellipse {
+                        cx: num_at(0, 0.0) as f32,
+                        cy: num_at(1, 0.0) as f32,
+                        rx: num_at(2, 16.0) as f32,
+                        ry: num_at(3, 10.0) as f32,
+                        color: str_at(4),
+                        filled: bool_at(5, true),
+                        stroke_width: num_at(6, AI_SCRIPT_DEFAULT_STROKE_W as f64) as f32,
+                    });
+                }
+                Ok(Value::Null)
+            }
+            AI_SCRIPT_DRAW_TRIANGLE => {
+                let Self { draw_commands, .. } = self;
+                if draw_commands.len() < AI_SCRIPT_MAX_DRAW_CMDS {
+                    draw_commands.push(AiCanvasDrawCmd::Triangle {
+                        x0: num_at(0, 0.0) as f32,
+                        y0: num_at(1, 0.0) as f32,
+                        x1: num_at(2, 10.0) as f32,
+                        y1: num_at(3, 20.0) as f32,
+                        x2: num_at(4, 20.0) as f32,
+                        y2: num_at(5, 0.0) as f32,
+                        color: str_at(6),
+                    });
+                }
+                Ok(Value::Null)
+            }
+            AI_SCRIPT_DRAW_POLYGON => {
+                let Self { draw_commands, .. } = self;
+                if draw_commands.len() < AI_SCRIPT_MAX_DRAW_CMDS {
+                    let points: Vec<[f32; 2]> = vals
+                        .first()
+                        .map(extract_ai_script_points2d)
+                        .unwrap_or_default();
+                    draw_commands.push(AiCanvasDrawCmd::Polygon {
+                        points,
+                        color: str_at(1),
+                        filled: bool_at(2, true),
+                        stroke_width: num_at(3, AI_SCRIPT_DEFAULT_STROKE_W as f64) as f32,
+                    });
+                }
+                Ok(Value::Null)
+            }
+            AI_SCRIPT_DRAW_POLYLINE => {
+                let Self { draw_commands, .. } = self;
+                if draw_commands.len() < AI_SCRIPT_MAX_DRAW_CMDS {
+                    let points: Vec<[f32; 2]> = vals
+                        .first()
+                        .map(extract_ai_script_points2d)
+                        .unwrap_or_default();
+                    draw_commands.push(AiCanvasDrawCmd::Polyline {
+                        points,
+                        color: str_at(1),
+                        width: num_at(2, AI_SCRIPT_DEFAULT_STROKE_W as f64) as f32,
+                        closed: bool_at(3, false),
+                    });
+                }
+                Ok(Value::Null)
+            }
+            AI_SCRIPT_DRAW_LINE => {
+                let Self { draw_commands, .. } = self;
+                if draw_commands.len() < AI_SCRIPT_MAX_DRAW_CMDS {
+                    draw_commands.push(AiCanvasDrawCmd::Line {
+                        x1: num_at(0, 0.0) as f32,
+                        y1: num_at(1, 0.0) as f32,
+                        x2: num_at(2, 0.0) as f32,
+                        y2: num_at(3, 0.0) as f32,
+                        color: str_at(4),
+                        width: num_at(5, AI_SCRIPT_DEFAULT_STROKE_W as f64) as f32,
+                    });
+                }
+                Ok(Value::Null)
+            }
+            AI_SCRIPT_DRAW_ARC => {
+                let Self { draw_commands, .. } = self;
+                if draw_commands.len() < AI_SCRIPT_MAX_DRAW_CMDS {
+                    draw_commands.push(AiCanvasDrawCmd::Arc {
+                        cx: num_at(0, 0.0) as f32,
+                        cy: num_at(1, 0.0) as f32,
+                        r: num_at(2, 24.0) as f32,
+                        start_deg: num_at(3, 0.0) as f32,
+                        end_deg: num_at(4, 180.0) as f32,
+                        color: str_at(5),
+                        width: num_at(6, AI_SCRIPT_DEFAULT_STROKE_W as f64) as f32,
+                        filled: bool_at(7, false),
+                    });
+                }
+                Ok(Value::Null)
+            }
+            AI_SCRIPT_DRAW_TEXT => {
+                let Self { draw_commands, .. } = self;
+                if draw_commands.len() < AI_SCRIPT_MAX_DRAW_CMDS {
+                    let style_hint: String = str_at(6).to_ascii_lowercase();
+                    draw_commands.push(AiCanvasDrawCmd::Text {
+                        x: num_at(0, 0.0) as f32,
+                        y: num_at(1, 0.0) as f32,
+                        text: str_at(2),
+                        size: num_at(3, AI_SCRIPT_DEFAULT_TEXT_SIZE as f64) as f32,
+                        color: str_at(4),
+                        align: parse_ai_canvas_text_align(&str_at(5)),
+                        bold: style_hint.contains(AI_SCRIPT_WEIGHT_BOLD),
+                        mono: style_hint.contains(AI_SCRIPT_FONT_MONO),
+                    });
+                }
+                Ok(Value::Null)
+            }
+            AI_SCRIPT_DRAW_GRID => {
+                let Self { draw_commands, .. } = self;
+                if draw_commands.len() < AI_SCRIPT_MAX_DRAW_CMDS {
+                    draw_commands.push(AiCanvasDrawCmd::Grid {
+                        cell_w: (num_at(0, 20.0) as f32).max(4.0),
+                        cell_h: (num_at(1, 20.0) as f32).max(4.0),
+                        color: str_at(2),
+                        width: (num_at(3, 1.0) as f32).clamp(0.5, 4.0),
+                    });
+                }
+                Ok(Value::Null)
+            }
+            AI_SCRIPT_DRAW_SPRITE_GRID => {
+                let Self { draw_commands, .. } = self;
+                if draw_commands.len() < AI_SCRIPT_MAX_DRAW_CMDS {
+                    let rows: Vec<String> = match vals.get(3) {
+                        Some(Value::Array(arr)) => {
+                            arr.iter().take(64).map(ai_script_val_to_string).collect()
+                        }
+                        _ => Vec::new(),
+                    };
+                    let mut palette: BTreeMap<String, String> = BTreeMap::new();
+                    if let Some(Value::Object(map)) = vals.get(4) {
+                        for (k, v) in map.iter().take(64) {
+                            let _: Option<String> =
+                                palette.insert(k.clone(), ai_script_val_to_string(v));
+                        }
+                    }
+                    draw_commands.push(AiCanvasDrawCmd::SpriteGrid {
+                        x: num_at(0, 0.0) as f32,
+                        y: num_at(1, 0.0) as f32,
+                        pixel_size: (num_at(2, 4.0) as f32).clamp(1.0, 64.0),
+                        rows,
+                        palette,
+                    });
+                }
+                Ok(Value::Null)
+            }
+            AI_SCRIPT_DRAW_CLIP_RECT => {
+                let Self { draw_commands, .. } = self;
+                if draw_commands.len() < AI_SCRIPT_MAX_DRAW_CMDS {
+                    draw_commands.push(AiCanvasDrawCmd::PushClip {
+                        x: num_at(0, 0.0) as f32,
+                        y: num_at(1, 0.0) as f32,
+                        w: num_at(2, 64.0) as f32,
+                        h: num_at(3, 64.0) as f32,
+                        radius: 0.0,
+                    });
+                }
+                Ok(Value::Null)
+            }
+            AI_SCRIPT_DRAW_CLIP_ROUNDED => {
+                let Self { draw_commands, .. } = self;
+                if draw_commands.len() < AI_SCRIPT_MAX_DRAW_CMDS {
+                    draw_commands.push(AiCanvasDrawCmd::PushClip {
+                        x: num_at(0, 0.0) as f32,
+                        y: num_at(1, 0.0) as f32,
+                        w: num_at(2, 64.0) as f32,
+                        h: num_at(3, 64.0) as f32,
+                        radius: num_at(4, 8.0) as f32,
+                    });
+                }
+                Ok(Value::Null)
+            }
+            AI_SCRIPT_DRAW_POP_CLIP => {
+                let Self { draw_commands, .. } = self;
+                if draw_commands.len() < AI_SCRIPT_MAX_DRAW_CMDS {
+                    draw_commands.push(AiCanvasDrawCmd::PopClip);
+                }
+                Ok(Value::Null)
+            }
+            AI_SCRIPT_S3D_SKY => {
+                let Self {
+                    scene3d_commands, ..
+                } = self;
+                if scene3d_commands.len() < AI_SCRIPT_MAX_SCENE3D_CMDS {
+                    scene3d_commands.push(AiScene3dCmd::Sky {
+                        top_color: str_at(0),
+                        bottom_color: str_at(1),
+                    });
+                }
+                Ok(Value::Null)
+            }
+            AI_SCRIPT_S3D_CAMERA => {
+                let Self {
+                    scene3d_commands, ..
+                } = self;
+                if scene3d_commands.len() < AI_SCRIPT_MAX_SCENE3D_CMDS {
+                    let (eye, target, fov_deg): ([f32; 3], [f32; 3], f32) =
+                        if matches!(vals.first(), Some(Value::Array(_))) {
+                            (
+                                ai_script_val_vec3(vals.first(), [0.0, 3.0, 6.0]),
+                                ai_script_val_vec3(vals.get(1), [0.0, 0.0, 0.0]),
+                                (num_at(2, 50.0) as f32).clamp(20.0, 110.0),
+                            )
+                        } else {
+                            (
+                                [
+                                    num_at(0, 0.0) as f32,
+                                    num_at(1, 3.0) as f32,
+                                    num_at(2, 6.0) as f32,
+                                ],
+                                [
+                                    num_at(3, 0.0) as f32,
+                                    num_at(4, 0.0) as f32,
+                                    num_at(5, 0.0) as f32,
+                                ],
+                                (num_at(6, 50.0) as f32).clamp(20.0, 110.0),
+                            )
+                        };
+                    scene3d_commands.push(AiScene3dCmd::Camera {
+                        eye,
+                        target,
+                        fov_deg,
+                    });
+                }
+                Ok(Value::Null)
+            }
+            AI_SCRIPT_S3D_LIGHT => {
+                let Self {
+                    scene3d_commands, ..
+                } = self;
+                if scene3d_commands.len() < AI_SCRIPT_MAX_SCENE3D_CMDS {
+                    scene3d_commands.push(AiScene3dCmd::Light {
+                        dir: [
+                            num_at(0, 0.5) as f32,
+                            num_at(1, 0.8) as f32,
+                            num_at(2, 0.4) as f32,
+                        ],
+                        color: str_at(3),
+                        intensity: (num_at(4, 1.0) as f32).clamp(0.1, 3.0),
+                    });
+                }
+                Ok(Value::Null)
+            }
+            AI_SCRIPT_S3D_GRID => {
+                let Self {
+                    scene3d_commands, ..
+                } = self;
+                if scene3d_commands.len() < AI_SCRIPT_MAX_SCENE3D_CMDS {
+                    let (y, color): (f32, String) = if matches!(vals.get(2), Some(Value::String(_)))
+                    {
+                        (0.0, str_at(2))
+                    } else {
+                        (num_at(2, 0.0) as f32, str_at(3))
+                    };
+                    scene3d_commands.push(AiScene3dCmd::Grid {
+                        size: (num_at(0, 6.0) as f32).clamp(1.0, 40.0),
+                        step: (num_at(1, 1.0) as f32).clamp(0.25, 10.0),
+                        y,
+                        color,
+                    });
+                }
+                Ok(Value::Null)
+            }
+            AI_SCRIPT_S3D_MESH => {
+                let Self {
+                    scene3d_commands, ..
+                } = self;
+                if scene3d_commands.len() < AI_SCRIPT_MAX_SCENE3D_CMDS {
+                    if matches!(vals.get(2), Some(Value::Array(_))) {
+                        scene3d_commands.push(AiScene3dCmd::Mesh {
+                            id: str_at(0),
+                            shape: parse_ai_scene3d_shape(&str_at(1)),
+                            pos: ai_script_val_vec3(vals.get(2), [0.0, 0.0, 0.0]),
+                            rot: ai_script_val_vec3(vals.get(3), [0.0, 0.0, 0.0]),
+                            scale: ai_script_val_vec3(vals.get(4), [1.0, 1.0, 1.0]),
+                            color: str_at(5),
+                            wireframe: bool_at(6, false),
+                        });
+                    } else {
+                        scene3d_commands.push(AiScene3dCmd::Mesh {
+                            shape: parse_ai_scene3d_shape(&str_at(0)),
+                            pos: [
+                                num_at(1, 0.0) as f32,
+                                num_at(2, 0.0) as f32,
+                                num_at(3, 0.0) as f32,
+                            ],
+                            rot: [
+                                num_at(4, 0.0) as f32,
+                                num_at(5, 0.0) as f32,
+                                num_at(6, 0.0) as f32,
+                            ],
+                            scale: [
+                                num_at(7, 1.0) as f32,
+                                num_at(8, 1.0) as f32,
+                                num_at(9, 1.0) as f32,
+                            ],
+                            color: str_at(10),
+                            wireframe: bool_at(11, false),
+                            id: str_at(12),
+                        });
+                    }
+                }
+                Ok(Value::Null)
+            }
+            AI_SCRIPT_S3D_LINE => {
+                let Self {
+                    scene3d_commands, ..
+                } = self;
+                if scene3d_commands.len() < AI_SCRIPT_MAX_SCENE3D_CMDS {
+                    if matches!(vals.first(), Some(Value::Array(_))) {
+                        scene3d_commands.push(AiScene3dCmd::Line3d {
+                            from: ai_script_val_vec3(vals.first(), [0.0, 0.0, 0.0]),
+                            to: ai_script_val_vec3(vals.get(1), [0.0, 1.0, 0.0]),
+                            color: str_at(2),
+                            width: (num_at(3, 2.0) as f32).clamp(0.5, 12.0),
+                        });
+                    } else {
+                        scene3d_commands.push(AiScene3dCmd::Line3d {
+                            from: [
+                                num_at(0, 0.0) as f32,
+                                num_at(1, 0.0) as f32,
+                                num_at(2, 0.0) as f32,
+                            ],
+                            to: [
+                                num_at(3, 0.0) as f32,
+                                num_at(4, 1.0) as f32,
+                                num_at(5, 0.0) as f32,
+                            ],
+                            color: str_at(6),
+                            width: (num_at(7, 2.0) as f32).clamp(0.5, 12.0),
+                        });
+                    }
+                }
+                Ok(Value::Null)
+            }
+            AI_SCRIPT_S3D_TEXT => {
+                let Self {
+                    scene3d_commands, ..
+                } = self;
+                if scene3d_commands.len() < AI_SCRIPT_MAX_SCENE3D_CMDS {
+                    if matches!(vals.get(1), Some(Value::Array(_))) {
+                        scene3d_commands.push(AiScene3dCmd::BillboardText {
+                            text: str_at(0),
+                            pos: ai_script_val_vec3(vals.get(1), [0.0, 0.0, 0.0]),
+                            color: str_at(2),
+                            size: (num_at(3, AI_SCRIPT_DEFAULT_TEXT_SIZE as f64) as f32)
+                                .clamp(9.0, 48.0),
+                        });
+                    } else {
+                        scene3d_commands.push(AiScene3dCmd::BillboardText {
+                            pos: [
+                                num_at(0, 0.0) as f32,
+                                num_at(1, 0.0) as f32,
+                                num_at(2, 0.0) as f32,
+                            ],
+                            text: str_at(3),
+                            size: (num_at(4, AI_SCRIPT_DEFAULT_TEXT_SIZE as f64) as f32)
+                                .clamp(9.0, 48.0),
+                            color: str_at(5),
+                        });
+                    }
+                }
+                Ok(Value::Null)
+            }
+            _ => Ok(Value::Null),
+        }
+    }
+}

@@ -2123,10 +2123,16 @@ fn guest_runtime_error_display_invalid_host_imports_and_manager_edge_paths() {
     store
         .record_active("1.6.0", &loop_hash, "", &loop_wasm)
         .expect("record loop active");
-    let _ = store.prepare_cold_start("1.0.0", None).expect("attempt 1");
-    let _ = store.prepare_cold_start("1.0.0", None).expect("attempt 2");
+    let _: GuestBootDecision = store
+        .prepare_cold_start_with_policy("1.0.0", None, true)
+        .expect("attempt 1");
+    let _: GuestBootDecision = store
+        .prepare_cold_start_with_policy("1.0.0", None, true)
+        .expect("attempt 2");
+    let mut auto_cfg: GuestRuntimeConfig = cfg.clone();
+    let _: &mut GuestRuntimeConfig = auto_cfg.set_auto_rollback(true);
     let mut lkg_boot_mgr: GuestHotSwapManager =
-        GuestHotSwapManager::new(cfg.clone()).with_persistence(store.clone());
+        GuestHotSwapManager::new(auto_cfg.clone()).with_persistence(store.clone());
     assert!(matches!(
         lkg_boot_mgr
             .boot_from_persistence("1.0.0", &sample_host_init("1.6.0"), || {
@@ -2151,7 +2157,7 @@ fn guest_runtime_error_display_invalid_host_imports_and_manager_edge_paths() {
         .record_active("1.7.0", &trap_init_hash, "", &trap_init_wasm)
         .expect("record crash without lkg");
     let mut no_lkg_mgr: GuestHotSwapManager =
-        GuestHotSwapManager::new(cfg).with_persistence(no_lkg_store);
+        GuestHotSwapManager::new(auto_cfg).with_persistence(no_lkg_store);
     assert_eq!(
         no_lkg_mgr
             .boot_from_persistence("1.0.0", &sample_host_init("1.7.0"), || {
@@ -2178,7 +2184,8 @@ fn fault_injection_pre_swap_validation_oof_and_instant_lkg_rollback() {
     cfg.set_max_wasm_bytes(65_536)
         .set_tick_fuel(10_000)
         .set_render_fuel(50_000)
-        .set_event_buffer_cap(2);
+        .set_event_buffer_cap(2)
+        .set_auto_rollback(true);
 
     let key: Vec<u8> = b"signing-key".to_vec();
     let v1_wasm: Vec<u8> = build_guest_wasm_module(&WasmGuestSpec::default());
@@ -2482,8 +2489,10 @@ fn persistence_cold_start_boot_attempts_quarantine_lkg_and_semver_auto_retire() 
             .is_ok()
     );
 
+    let mut auto_cfg: GuestRuntimeConfig = GuestRuntimeConfig::default();
+    let _: &mut GuestRuntimeConfig = auto_cfg.set_auto_rollback(true);
     let mut boot_mgr: GuestHotSwapManager =
-        GuestHotSwapManager::new(GuestRuntimeConfig::default()).with_persistence(store.clone());
+        GuestHotSwapManager::new(auto_cfg).with_persistence(store.clone());
     let decision: GuestBootDecision = boot_mgr
         .boot_from_persistence("1.0.0", &sample_host_init("1.2.0"), || {
             Box::new(NoopGuestHostBridge::new())
@@ -2515,14 +2524,20 @@ fn persistence_cold_start_boot_attempts_quarantine_lkg_and_semver_auto_retire() 
             .is_ok()
     );
     assert!(matches!(
-        store.prepare_cold_start("1.0.0", None).expect("attempt 1"),
+        store
+            .prepare_cold_start_with_policy("1.0.0", None, true)
+            .expect("attempt 1"),
         GuestBootDecision::LoadActive { ref version, .. } if version == "1.3.0"
     ));
     assert!(matches!(
-        store.prepare_cold_start("1.0.0", None).expect("attempt 2"),
+        store
+            .prepare_cold_start_with_policy("1.0.0", None, true)
+            .expect("attempt 2"),
         GuestBootDecision::LoadActive { ref version, .. } if version == "1.3.0"
     ));
-    let third: GuestBootDecision = store.prepare_cold_start("1.0.0", None).expect("attempt 3");
+    let third: GuestBootDecision = store
+        .prepare_cold_start_with_policy("1.0.0", None, true)
+        .expect("attempt 3");
     assert!(matches!(
         third,
         GuestBootDecision::LoadLkg {
@@ -2533,7 +2548,7 @@ fn persistence_cold_start_boot_attempts_quarantine_lkg_and_semver_auto_retire() 
     ));
 
     let retired: GuestBootDecision = store
-        .prepare_cold_start("2.0.0", None)
+        .prepare_cold_start_with_policy("2.0.0", None, true)
         .expect("retire older active");
     assert_eq!(retired, GuestBootDecision::UseBuiltin);
     assert!(!store.active_wasm_path().exists());
@@ -3630,4 +3645,520 @@ fn guest_sdk_host_render_reentrant_host_measure_text_and_alloc_never_panics() {
     assert!(misses >= 5);
     GuestSdkHost::shutdown::<ReentrantMeasureGuest>();
     GuestSdkHost::native_reset();
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn no_auto_rollback_preserves_active_version_and_supports_manual_history_switch() {
+    let default_cfg: GuestRuntimeConfig = GuestRuntimeConfig::default();
+    assert!(!default_cfg.get_auto_rollback());
+
+    let temp_dir: PathBuf = make_temp_persistence_dir("no_auto_rb_history");
+    let store: GuestPersistenceStore = GuestPersistenceStore::new(&temp_dir);
+
+    let wasm_v1: Vec<u8> = build_guest_wasm_module(&WasmGuestSpec {
+        extra_padding: 2,
+        ..WasmGuestSpec::default()
+    });
+    let sha_v1: String = sha256_hex(&wasm_v1);
+    let wasm_v2: Vec<u8> = build_guest_wasm_module(&WasmGuestSpec {
+        extra_padding: 8,
+        ..WasmGuestSpec::default()
+    });
+    let sha_v2: String = sha256_hex(&wasm_v2);
+    let wasm_v3: Vec<u8> = build_guest_wasm_module(&WasmGuestSpec {
+        extra_padding: 16,
+        ..WasmGuestSpec::default()
+    });
+    let sha_v3: String = sha256_hex(&wasm_v3);
+
+    let _: GuestPersistenceMetadata = store
+        .record_active_with_source(
+            "0.75.1",
+            &sha_v1,
+            "",
+            GUEST_SOURCE_GITHUB,
+            "euv-dev/euv",
+            &wasm_v1,
+        )
+        .expect("record v1");
+    let _: GuestPersistenceMetadata = store
+        .record_active_with_source(
+            "0.75.2",
+            &sha_v2,
+            "",
+            GUEST_SOURCE_PROXY,
+            "http://127.0.0.1:8787",
+            &wasm_v2,
+        )
+        .expect("record v2");
+    let _: GuestPersistenceMetadata = store
+        .record_active_with_source(
+            "0.75.3",
+            &sha_v3,
+            "",
+            GUEST_SOURCE_GITHUB,
+            "euv-dev/euv",
+            &wasm_v3,
+        )
+        .expect("record v3");
+
+    let history: Vec<GuestVersionHistoryEntry> = store.list_versions().expect("list versions");
+    assert_eq!(history.len(), 3);
+    assert_eq!(history[0].get_version(), "0.75.3");
+    assert!(history[0].get_active());
+    assert_eq!(history[1].get_version(), "0.75.2");
+    assert_eq!(history[1].get_source(), GUEST_SOURCE_PROXY);
+    assert!(!history[1].get_active());
+    assert_eq!(history[2].get_version(), "0.75.1");
+    assert!(!history[2].get_active());
+
+    for _ in 0..5 {
+        let decision: GuestBootDecision = store
+            .prepare_cold_start("0.75.0", None)
+            .expect("cold start never auto rolls back");
+        assert!(matches!(
+            decision,
+            GuestBootDecision::LoadActive { ref version, ref sha256, .. }
+                if version == "0.75.3" && sha256 == &sha_v3
+        ));
+    }
+    let pinned_even_when_builtin_newer: GuestBootDecision = store
+        .prepare_cold_start("9.9.9", None)
+        .expect("cold start honors pinned active version");
+    assert!(matches!(
+        pinned_even_when_builtin_newer,
+        GuestBootDecision::LoadActive { ref version, ref sha256, .. }
+            if version == "0.75.3" && sha256 == &sha_v3
+    ));
+
+    let trap_wasm: Vec<u8> = build_guest_wasm_module(&WasmGuestSpec {
+        trap_in_render: true,
+        ..WasmGuestSpec::default()
+    });
+    let mut mgr: GuestHotSwapManager =
+        GuestHotSwapManager::new(GuestRuntimeConfig::default()).with_persistence(store.clone());
+    mgr.load_initial(
+        wasm_v1.clone(),
+        "0.75.1".to_string(),
+        Some(&sha_v1),
+        None,
+        &sample_host_init("0.75.1"),
+        Box::new(NoopGuestHostBridge::new()),
+    )
+    .expect("load v1");
+    let trap_spec_ok: WasmGuestSpec = WasmGuestSpec {
+        extra_padding: 20,
+        trap_in_event: true,
+        ..WasmGuestSpec::default()
+    };
+    let trap_ev_wasm: Vec<u8> = build_guest_wasm_module(&trap_spec_ok);
+    mgr.stage_wasm_bytes_async(trap_ev_wasm, "0.75.4".to_string(), None, None)
+        .expect("stage trap_ev");
+    for _ in 0..200 {
+        if mgr.poll_staged().unwrap_or(false) {
+            break;
+        }
+        thread::sleep(Duration::from_millis(1));
+    }
+    let _: DisplayList = mgr
+        .commit_staged_swap(
+            &sample_host_init("0.75.4"),
+            Box::new(NoopGuestHostBridge::new()),
+            Size::new(128.0, 128.0),
+            1.0,
+        )
+        .expect("commit trap_ev");
+    assert!(
+        mgr.handle_event(&GuestHostEvent::System(SystemEvent::Appear))
+            .is_err()
+    );
+    assert_eq!(
+        mgr.active_runtime().map(GuestAppRuntime::get_version),
+        Some("0.75.4")
+    );
+    let _: Vec<u8> = trap_wasm;
+
+    let mgr_rc: Rc<RefCell<GuestHotSwapManager>> = Rc::new(RefCell::new(mgr));
+    let mut ctrl: ReleaseUpdateController =
+        ReleaseUpdateController::new("euv-dev/euv".to_string(), "0.75.3".to_string());
+    ctrl.set_download_dir(temp_dir.clone());
+    ctrl.bind_guest_hot_swap(Rc::clone(&mgr_rc));
+    let switched: ReleaseUpdateSnapshot = ctrl
+        .switch_to_version(&sha_v1)
+        .expect("manual switch to historical v1");
+    assert_eq!(switched.effective_version(), "0.75.1");
+    for _ in 0..200 {
+        if mgr_rc.borrow_mut().poll_staged().unwrap_or(false) {
+            break;
+        }
+        thread::sleep(Duration::from_millis(1));
+    }
+    let _: DisplayList = mgr_rc
+        .borrow_mut()
+        .commit_staged_swap(
+            &sample_host_init("0.75.1"),
+            Box::new(NoopGuestHostBridge::new()),
+            Size::new(128.0, 128.0),
+            1.0,
+        )
+        .expect("commit switched v1");
+    let after_cold: GuestBootDecision = store
+        .prepare_cold_start("0.75.3", None)
+        .expect("cold start after manual switch");
+    assert!(matches!(
+        after_cold,
+        GuestBootDecision::LoadActive { ref version, ref sha256, .. }
+            if version == "0.75.1" && sha256 == &sha_v1
+    ));
+
+    let _: Result<(), io::Error> = fs::remove_dir_all(&temp_dir);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn unified_proxy_and_github_sources_drive_same_full_app_guest_hot_swap_and_history() {
+    let temp_dir: PathBuf = make_temp_persistence_dir("unified_proxy_guest");
+    let store: GuestPersistenceStore = GuestPersistenceStore::new(&temp_dir);
+    let mgr_rc: Rc<RefCell<GuestHotSwapManager>> = Rc::new(RefCell::new(
+        GuestHotSwapManager::new(GuestRuntimeConfig::default()).with_persistence(store),
+    ));
+    let hub: DynamicUpdateHub = DynamicUpdateHub::default();
+    hub.bind_guest_hot_swap(Rc::clone(&mgr_rc));
+
+    let proxy_wasm: Vec<u8> = build_guest_wasm_module(&WasmGuestSpec {
+        extra_padding: 24,
+        ..WasmGuestSpec::default()
+    });
+    let proxy_sha: String = sha256_hex(&proxy_wasm);
+    let signing_key: &[u8] = b"unified-proxy-test-key";
+    let mut art: BlobArtifact = BlobArtifact::new(
+        "app".to_string(),
+        "0.76.0".to_string(),
+        proxy_sha.clone(),
+        proxy_wasm.len() as u64,
+        ArtifactKind::WasmComponent,
+    );
+    let _: &mut BlobArtifact = art
+        .set_min_host_abi(GUEST_APP_ABI_VERSION)
+        .set_max_host_abi(GUEST_APP_ABI_VERSION)
+        .set_entrypoint(GUEST_EXPORT_ABI_VERSION.to_string());
+    let mut artifacts: BTreeMap<String, BlobArtifact> = BTreeMap::new();
+    let _: Option<BlobArtifact> = artifacts.insert("app@0.76.0".to_string(), art);
+    let mut route_manifest: RouteManifest =
+        RouteManifest::new("/".to_string(), "app@0.76.0".to_string());
+    let mut transitive: BTreeSet<String> = BTreeSet::new();
+    let _: bool = transitive.insert(proxy_sha.clone());
+    let _: &mut RouteManifest = route_manifest.set_transitive_hashes(transitive);
+    let mut routes: BTreeMap<String, RouteManifest> = BTreeMap::new();
+    let _: Option<RouteManifest> = routes.insert("/".to_string(), route_manifest);
+    let track: String = ReleaseManifest::default_track_for(
+        GUEST_APP_ABI_VERSION,
+        DeliveryChannelMode::WasmComponent,
+    );
+    let mut manifest: ReleaseManifest = ReleaseManifest::new(
+        DYNAMIC_MANIFEST_SCHEMA_V1,
+        "euv-showcase".to_string(),
+        "prod".to_string(),
+        track,
+        1,
+        DeliveryChannelMode::WasmComponent,
+    );
+    let _: &mut ReleaseManifest = manifest
+        .set_min_host_abi(GUEST_APP_ABI_VERSION)
+        .set_max_host_abi(GUEST_APP_ABI_VERSION)
+        .set_artifacts(artifacts)
+        .set_routes(routes);
+    manifest.sign(signing_key).expect("sign manifest");
+    let manifest_json: String = serde_json::to_string(&manifest).expect("manifest json");
+    let mut blobs: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    let _: Option<Vec<u8>> = blobs.insert(proxy_sha.clone(), proxy_wasm);
+
+    let mut client_cfg: UpdateClientConfig = UpdateClientConfig::with_defaults(
+        "http://127.0.0.1:8787".to_string(),
+        "euv-showcase".to_string(),
+        "prod".to_string(),
+        signing_key.to_vec(),
+    );
+    let _: &mut UpdateClientConfig = client_cfg.set_host_abi(GUEST_APP_ABI_VERSION);
+    let candidate: PreparedReleaseCandidate =
+        UpdateClientConfig::prepare_verified_release_from_blobs(
+            &client_cfg,
+            &manifest_json,
+            &blobs,
+        )
+        .expect("prepare full-app guest candidate");
+    let applied: usize = hub
+        .apply_prepared_release(&candidate)
+        .expect("apply proxy full-app candidate");
+    assert_eq!(applied, 1);
+
+    for _ in 0..200 {
+        if mgr_rc.borrow_mut().poll_staged().unwrap_or(false) {
+            break;
+        }
+        thread::sleep(Duration::from_millis(1));
+    }
+    let _: DisplayList = mgr_rc
+        .borrow_mut()
+        .commit_staged_swap(
+            &sample_host_init("0.76.0"),
+            Box::new(NoopGuestHostBridge::new()),
+            Size::new(200.0, 140.0),
+            1.0,
+        )
+        .expect("commit proxy full-app guest");
+
+    let hist: Vec<GuestVersionHistoryEntry> = mgr_rc.borrow().version_history();
+    assert_eq!(hist.len(), 1);
+    assert_eq!(hist[0].get_version(), "0.76.0");
+    assert_eq!(hist[0].get_sha256(), &proxy_sha);
+    assert_eq!(hist[0].get_source(), GUEST_SOURCE_PROXY);
+    assert!(hist[0].get_active());
+
+    let _: Result<(), io::Error> = fs::remove_dir_all(&temp_dir);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn guest_updater_command_and_sync_state_bridge_round_trip() {
+    let mut bridge: AppGuestHostBridge = AppGuestHostBridge::new();
+    let cmd: GuestUpdaterCommand = GuestUpdaterCommand::SwitchVersion {
+        sha256: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".to_string(),
+    };
+    let wire: Vec<u8> = cmd.encode_window_command().expect("encode updater cmd");
+    assert_eq!(bridge.push_window_command(&wire), 0);
+    let drained: Vec<GuestUpdaterCommand> = bridge.drain_pending_updater_commands();
+    assert_eq!(drained, vec![cmd]);
+
+    let mut snap: ReleaseUpdateSnapshot = ReleaseUpdateSnapshot::default();
+    let _: &mut ReleaseUpdateSnapshot = snap
+        .set_current_version("0.75.3".to_string())
+        .set_latest_version("0.76.0".to_string())
+        .set_full_app_wasm_active(true);
+    let sync_state: GuestUpdaterSyncState =
+        GuestUpdaterSyncState::new(snap.clone(), HotUpdateLiveStatus::default());
+    let encoded: Vec<u8> = sync_state.encode_json().expect("encode sync state");
+    let decoded: GuestUpdaterSyncState =
+        GuestUpdaterSyncState::decode_json(&encoded).expect("decode sync state");
+    assert_eq!(decoded.get_release_snapshot(), &snap);
+}
+
+#[test]
+fn guest_host_init_propagates_real_host_release_target_and_platform() {
+    let mut init: GuestHostInit = sample_host_init("0.76.0");
+    let _: &mut GuestHostInit = init
+        .set_platform_name("android".to_string())
+        .set_host_arch("aarch64".to_string())
+        .set_host_is_simulator(false);
+    let encoded: Vec<u8> = init.encode_json().expect("encode init");
+    let decoded: GuestHostInit = GuestHostInit::decode_json(&encoded).expect("decode init");
+    assert_eq!(decoded.get_platform_name(), "android");
+    assert_eq!(decoded.get_host_arch(), "aarch64");
+    assert!(!decoded.get_host_is_simulator());
+
+    PlatformKind::set_guest_host_platform(PlatformKind::Android);
+    ReleaseTarget::set_guest_host_target(ReleaseTarget::new(
+        PlatformKind::Android,
+        "aarch64".to_string(),
+        false,
+    ));
+    let target: ReleaseTarget = ReleaseTarget::current();
+    assert_eq!(target.get_platform(), PlatformKind::Android);
+    assert_eq!(target.get_arch(), "aarch64");
+    assert_eq!(target.label(), "Android aarch64");
+    ReleaseTarget::clear_guest_host_target();
+    PlatformKind::clear_guest_host_platform();
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn guest_persistence_version_history_controller_sync_and_v1_compat_coverage() {
+    assert_eq!(
+        ReleaseInfo::normalize_version("v0.76.0").map(|(v, _): (String, u64)| v),
+        Some("0.76.0".to_string())
+    );
+    assert!(ReleaseInfo::normalize_version("not-a-version").is_none());
+    let temp_dir: PathBuf = make_temp_persistence_dir("history_sync_v1");
+    let store: GuestPersistenceStore = GuestPersistenceStore::new(&temp_dir);
+    let wasm_v1: Vec<u8> = build_guest_wasm_module(&WasmGuestSpec {
+        extra_padding: 8,
+        ..WasmGuestSpec::default()
+    });
+    let sha_v1: String = sha256_hex(&wasm_v1);
+    let _: Result<(), io::Error> =
+        fs::create_dir_all(store.metadata_path().parent().expect("meta parent"));
+    let _: Result<(), io::Error> = fs::write(store.active_wasm_path(), &wasm_v1);
+    let legacy_meta: GuestPersistenceMetadata = GuestPersistenceMetadata {
+        active_version: "0.75.0".to_string(),
+        active_sha256: sha_v1.clone(),
+        active_signature: String::new(),
+        active_source: String::new(),
+        active_source_url: String::new(),
+        boot_attempts: 0,
+        health_confirmed: true,
+        lkg_version: Some("0.75.0".to_string()),
+        lkg_sha256: Some(sha_v1.clone()),
+        lkg_signature: None,
+        quarantined_sha256s: Vec::new(),
+        history: Vec::new(),
+    };
+    let legacy_json: String = serde_json::to_string(&legacy_meta).expect("legacy meta json");
+    let _: Result<(), io::Error> = fs::write(store.metadata_path(), legacy_json);
+    let legacy_list: Vec<GuestVersionHistoryEntry> =
+        store.list_versions().expect("list legacy versions");
+    assert_eq!(legacy_list.len(), 1);
+    assert_eq!(legacy_list[0].get_source(), GUEST_SOURCE_LOCAL);
+    assert!(store.load_version_bytes("").expect("empty sha").is_none());
+    assert!(
+        store
+            .load_version_bytes("deadbeef")
+            .expect("missing sha")
+            .is_none()
+    );
+    let loaded_legacy: Option<(GuestVersionHistoryEntry, Vec<u8>)> = store
+        .load_version_bytes(&sha_v1)
+        .expect("load active fallback sha");
+    assert_eq!(
+        loaded_legacy.map(|(_, b): (GuestVersionHistoryEntry, Vec<u8>)| b),
+        Some(wasm_v1.clone())
+    );
+    store
+        .clear_active_selection()
+        .expect("clear active selection");
+    assert!(!store.active_wasm_path().exists());
+    let mgr_rc: Rc<RefCell<GuestHotSwapManager>> = Rc::new(RefCell::new(
+        GuestHotSwapManager::new(GuestRuntimeConfig::default()).with_persistence(store),
+    ));
+    let mut ctrl: ReleaseUpdateController =
+        ReleaseUpdateController::new("euv-dev/euv".to_string(), "0.75.0".to_string());
+    assert!(ctrl.switch_to_version(&sha_v1).is_err());
+    ctrl.bind_guest_hot_swap(Rc::clone(&mgr_rc));
+    let _: Option<ReleaseUpdateSnapshot> = ctrl.poll(None, "");
+    mgr_rc
+        .borrow_mut()
+        .stage_wasm_bytes_async_with_source(
+            wasm_v1.clone(),
+            "0.76.0".to_string(),
+            None,
+            None,
+            GUEST_SOURCE_GITHUB.to_string(),
+            "https://example.invalid/app.wasm".to_string(),
+        )
+        .expect("stage github wasm");
+    for _ in 0..200 {
+        if mgr_rc.borrow_mut().poll_staged().unwrap_or(false) {
+            break;
+        }
+        thread::sleep(Duration::from_millis(1));
+    }
+    let _: DisplayList = mgr_rc
+        .borrow_mut()
+        .commit_staged_swap(
+            &sample_host_init("0.76.0"),
+            Box::new(NoopGuestHostBridge::new()),
+            Size::new(200.0, 140.0),
+            1.0,
+        )
+        .expect("commit staged swap");
+    let snap_active: ReleaseUpdateSnapshot = ctrl.poll(None, "").expect("poll after active commit");
+    assert!(snap_active.get_full_app_wasm_active());
+    assert_eq!(snap_active.get_active_sha256(), &sha_v1);
+    assert!(!ctrl.version_history().is_empty());
+    let switched: ReleaseUpdateSnapshot = ctrl
+        .switch_to_version(&sha_v1)
+        .expect("switch to installed sha256");
+    assert!(switched.get_full_app_wasm_active());
+    for _ in 0..200 {
+        if mgr_rc.borrow_mut().poll_staged().unwrap_or(false) {
+            break;
+        }
+        thread::sleep(Duration::from_millis(1));
+    }
+    let _: DisplayList = mgr_rc
+        .borrow_mut()
+        .commit_staged_swap(
+            &sample_host_init("0.76.0"),
+            Box::new(NoopGuestHostBridge::new()),
+            Size::new(200.0, 140.0),
+            1.0,
+        )
+        .expect("commit switched swap");
+    let _: Result<(), GuestRuntimeError> =
+        mgr_rc.borrow_mut().rollback_to_lkg("manual test rollback");
+    let _: Option<ReleaseUpdateSnapshot> = ctrl.poll(None, "");
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(320, 240).set_render(RenderConfig::software());
+    let mut app_cfg: AppConfig = AppConfig::default();
+    app_cfg.set_window(win);
+    let mut app: App = App::headless(app_cfg).expect("headless runner app");
+    let sync_payload: GuestUpdaterSyncState =
+        GuestUpdaterSyncState::new(ctrl.snapshot(), HotUpdateLiveStatus::default());
+    assert!(!app.push_guest_updater_sync(&sync_payload));
+    app.set_guest_updater_command_handler(Some(Rc::new(|_cmd: GuestUpdaterCommand| {})));
+    app.enable_guest_hot_swap(Rc::clone(&mgr_rc));
+    assert!(app.push_guest_updater_sync(&sync_payload));
+    let _: bool = app.has_pending_work();
+    let signing_key: &[u8] = b"v1-compat-key";
+    let mut art_v1: BlobArtifact = BlobArtifact::new(
+        "app".to_string(),
+        "0.75.5".to_string(),
+        sha_v1.clone(),
+        wasm_v1.len() as u64,
+        ArtifactKind::WasmComponent,
+    );
+    let _: &mut BlobArtifact = art_v1
+        .set_min_host_abi(DYNAMIC_HOST_ABI_V1)
+        .set_max_host_abi(DYNAMIC_HOST_ABI_V1)
+        .set_entrypoint(GUEST_EXPORT_ABI_VERSION.to_string());
+    let mut artifacts: BTreeMap<String, BlobArtifact> = BTreeMap::new();
+    let _: Option<BlobArtifact> = artifacts.insert("app@0.75.5".to_string(), art_v1);
+    let mut route_manifest: RouteManifest =
+        RouteManifest::new("/".to_string(), "app@0.75.5".to_string());
+    let mut transitive: BTreeSet<String> = BTreeSet::new();
+    let _: bool = transitive.insert(sha_v1.clone());
+    let _: &mut RouteManifest = route_manifest.set_transitive_hashes(transitive);
+    let mut routes: BTreeMap<String, RouteManifest> = BTreeMap::new();
+    let _: Option<RouteManifest> = routes.insert("/".to_string(), route_manifest);
+    let track: String =
+        ReleaseManifest::default_track_for(DYNAMIC_HOST_ABI_V1, DeliveryChannelMode::WasmComponent);
+    let mut manifest: ReleaseManifest = ReleaseManifest::new(
+        DYNAMIC_MANIFEST_SCHEMA_V1,
+        "euv-showcase".to_string(),
+        "prod".to_string(),
+        track,
+        2,
+        DeliveryChannelMode::WasmComponent,
+    );
+    let _: &mut ReleaseManifest = manifest
+        .set_min_host_abi(DYNAMIC_HOST_ABI_V1)
+        .set_max_host_abi(DYNAMIC_HOST_ABI_V1)
+        .set_artifacts(artifacts)
+        .set_routes(routes);
+    manifest.sign(signing_key).expect("sign v1 manifest");
+    let manifest_json: String = serde_json::to_string(&manifest).expect("v1 manifest json");
+    let mut blobs: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    let _: Option<Vec<u8>> = blobs.insert(sha_v1, wasm_v1);
+    let mut client_cfg: UpdateClientConfig = UpdateClientConfig::with_defaults(
+        "http://127.0.0.1:8787".to_string(),
+        "euv-showcase".to_string(),
+        "prod".to_string(),
+        signing_key.to_vec(),
+    );
+    let _: &mut UpdateClientConfig = client_cfg.set_host_abi(GUEST_APP_ABI_VERSION);
+    let v1_res: Result<PreparedReleaseCandidate, DynamicReleaseError> =
+        UpdateClientConfig::prepare_verified_release_from_blobs(
+            &client_cfg,
+            &manifest_json,
+            &blobs,
+        );
+    assert!(matches!(
+        v1_res,
+        Err(DynamicReleaseError::AbiIncompatible {
+            host_abi: 2,
+            min_abi: 1,
+            max_abi: 1,
+        })
+    ));
+    let _: Result<(), io::Error> = fs::remove_dir_all(&temp_dir);
 }

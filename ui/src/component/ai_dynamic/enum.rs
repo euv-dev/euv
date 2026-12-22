@@ -93,11 +93,13 @@ pub enum AiDynamicAlign {
 #[derive(Clone, Debug)]
 pub enum AiDynamicSource {
     /// Static parsed specification mounted once with live reactive internal state.
-    Spec(AiDynamicSpec),
+    Spec(Box<AiDynamicSpec>),
     /// Reactive optional specification signal that hot-swaps the rendered tree when updated.
     SpecSignal(Signal<Option<AiDynamicSpec>>),
-    /// Reactive raw or progressively streaming JSON signal parsed and rendered live.
+    /// Reactive raw or progressively streaming JSON or OpenUI-Lang signal parsed and rendered live.
     JsonSignal(Signal<String>),
+    /// Reactive progressive streaming signal accepting both OpenUI-Lang and JSON with state-preserving reconciliation.
+    StreamSignal(Signal<String>),
 }
 
 /// Host bridge event emitted by sandboxed dynamic UI operations to the embedding application.
@@ -123,6 +125,33 @@ pub enum AiDynamicHostEvent {
     CopyText {
         /// Evaluated clipboard payload.
         text: String,
+    },
+    /// Request to play a semantic game sound effect via `euv::AudioBus`.
+    PlaySound {
+        /// Sound cue name (`laser`, `explosion`, `pickup`, `bounce`, `dash`, `click`, `gameover`, `victory`).
+        cue: String,
+        /// Linear gain in `0.0..=1.0`.
+        volume: f32,
+        /// Stereo pan in `-1.0..=1.0`.
+        pan: f32,
+        /// Pitch multiplier in `0.25..=4.0`.
+        pitch: f32,
+    },
+    /// Request to synthesize a procedural audio tone (`sine`, `square`, `triangle`, `saw`).
+    PlayTone {
+        /// Tone frequency in Hz.
+        freq_hz: f32,
+        /// Duration in milliseconds.
+        duration_ms: u32,
+        /// Waveform identifier.
+        wave: String,
+        /// Linear gain in `0.0..=1.0`.
+        volume: f32,
+    },
+    /// Follow-up prompt or slash command emitted toward an embedding agent chat host.
+    SendPrompt {
+        /// Evaluated prompt text.
+        prompt: String,
     },
 }
 
@@ -255,6 +284,110 @@ pub enum AiDynamicOp {
         /// Optional expression producing the JSON payload.
         #[serde(default)]
         payload_expr: String,
+    },
+    /// Executes a fuel-bounded sandboxed [`AiDynamicScriptVm`] script mutating `state` and emitting audio/host commands.
+    RunScript {
+        /// Script source code executed against `state` and `event`.
+        code: String,
+    },
+    /// Invokes a reusable named handler defined in `AiDynamicSpec::handlers`.
+    CallHandler {
+        /// Handler identifier inside `handlers`.
+        handler_id: String,
+        /// Optional local argument map evaluated before calling.
+        #[serde(default)]
+        args: BTreeMap<String, String>,
+    },
+    /// Sets a nested dotted or indexed state path (for example `player.pos.x` or `grid.0.2`).
+    SetPath {
+        /// Dotted state path.
+        path: String,
+        /// Expression producing the new JSON value.
+        value_expr: String,
+    },
+    /// Iterates over an array expression, executing `ops` for each element within safety limits.
+    ForEach {
+        /// Expression evaluating to a JSON array.
+        items_expr: String,
+        /// Loop variable name exposing the current element.
+        #[serde(default = "default_ai_dynamic_item_var")]
+        item_var: String,
+        /// Loop variable name exposing the zero-based index.
+        #[serde(default = "default_ai_dynamic_index_var")]
+        index_var: String,
+        /// Operations executed per item.
+        #[serde(default)]
+        ops: Vec<Self>,
+    },
+    /// Repeatedly executes `ops` while `condition_expr` evaluates truthy up to `max_iterations`.
+    While {
+        /// Boolean continuation condition expression.
+        condition_expr: String,
+        /// Maximum permitted loop iterations.
+        #[serde(default = "default_ai_dynamic_while_max")]
+        max_iterations: usize,
+        /// Operations executed per iteration.
+        #[serde(default)]
+        ops: Vec<Self>,
+    },
+    /// Maps every element of `state[source_key]` through `value_expr` and stores the resulting array in `state[target_key]`.
+    MapItems {
+        /// Source reactive array key.
+        source_key: String,
+        /// Destination reactive array key.
+        target_key: String,
+        /// Loop item variable name.
+        #[serde(default = "default_ai_dynamic_item_var")]
+        item_var: String,
+        /// Loop index variable name.
+        #[serde(default = "default_ai_dynamic_index_var")]
+        index_var: String,
+        /// Expression producing each transformed element.
+        value_expr: String,
+    },
+    /// Sorts the array at `state[key]` in place by optional object field `by_field`.
+    SortItems {
+        /// Target reactive array key.
+        key: String,
+        /// Optional object property name to sort by.
+        #[serde(default)]
+        by_field: String,
+        /// Sorts descending when `true`.
+        #[serde(default)]
+        descending: bool,
+    },
+    /// Plays a named `euv::SoundCue` game sound effect via `AudioBus` and `AiDynamicHostEvent::PlaySound`.
+    PlaySound {
+        /// Sound cue name (`laser`, `explosion`, `pickup`, `bounce`, `dash`, `click`, `gameover`, `victory`).
+        cue: String,
+        /// Linear gain in `0.0..=1.0`.
+        #[serde(default = "default_ai_dynamic_sound_vol")]
+        volume: f32,
+        /// Stereo pan in `-1.0..=1.0`.
+        #[serde(default)]
+        pan: f32,
+        /// Pitch multiplier in `0.25..=4.0`.
+        #[serde(default = "default_ai_dynamic_one_f32")]
+        pitch: f32,
+    },
+    /// Plays a procedural synthesized audio tone via `AiDynamicHostEvent::PlayTone`.
+    PlayTone {
+        /// Frequency in Hz.
+        freq_hz: f32,
+        /// Duration in milliseconds.
+        #[serde(default = "default_ai_dynamic_tone_ms")]
+        duration_ms: u32,
+        /// Waveform name (`sine`, `square`, `triangle`, `saw`).
+        #[serde(default)]
+        wave: String,
+        /// Linear gain in `0.0..=1.0`.
+        #[serde(default = "default_ai_dynamic_sound_vol")]
+        volume: f32,
+    },
+    /// Evaluates `prompt_expr` and emits `AiDynamicHostEvent::SendPrompt` to an embedding agent chat host.
+    SendPrompt {
+        /// Expression or template producing the prompt string.
+        prompt_expr: String,
     },
 }
 
@@ -655,6 +788,203 @@ pub enum AiDynamicNode {
         /// Optional muted placeholder displayed when the array is empty.
         #[serde(default)]
         empty_text: String,
+    },
+    /// Arbitrary native-parity styled container supporting full `AiDynamicStyle`, reactive `style_expr`, and click handlers.
+    Box {
+        /// Declarative native `euv::Style` overrides.
+        #[serde(default)]
+        style: AiDynamicStyle,
+        /// Optional expression evaluating to a JSON style override object at runtime.
+        #[serde(default)]
+        style_expr: String,
+        /// Optional click operations executed when the box is pressed.
+        #[serde(default)]
+        on_click: Vec<AiDynamicOp>,
+        /// Ordered child nodes.
+        #[serde(default)]
+        children: Vec<Self>,
+    },
+    /// Overlay Z-stack container (`Position::Relative`) letting children layer freely with absolute insets (for game HUDs and overlays).
+    Stack {
+        /// Declarative native `euv::Style` overrides for the stack container.
+        #[serde(default)]
+        style: AiDynamicStyle,
+        /// Layered child nodes rendered in painter order.
+        #[serde(default)]
+        children: Vec<Self>,
+    },
+    /// Interactive 60fps GPU 2D `DisplayList` game and graphics canvas with pre-compiled scripts, held-key input, pointer/wheel events, and fullscreen portal.
+    #[serde(rename = "canvas2d", alias = "canvas_2d", alias = "game_canvas")]
+    Canvas2d {
+        /// Canvas logical width in pixels.
+        #[serde(default = "default_ai_dynamic_canvas_w")]
+        width: f32,
+        /// Canvas logical height in pixels.
+        #[serde(default = "default_ai_dynamic_canvas_h")]
+        height: f32,
+        /// Optional hex or theme token background color.
+        #[serde(default)]
+        background: String,
+        /// Optional static declarative 2D draw commands.
+        #[serde(default)]
+        commands: Vec<AiCanvasDrawCmd>,
+        /// Optional sandboxed `AiDynamicScriptVm` draw script compiled once and executed every frame.
+        #[serde(default)]
+        draw_script: String,
+        /// Optional named handler invoked once when the canvas mounts.
+        #[serde(default)]
+        on_mount_handler: String,
+        /// Optional named handler invoked every `tick_ms` (`event.dt`, `event.time`, `event.frame`, `event.keys`, `event.pointer`).
+        #[serde(default)]
+        on_tick_handler: String,
+        /// Tick interval in milliseconds (`0` disables timer; positive clamps to `16..=1000`).
+        #[serde(default)]
+        tick_ms: u32,
+        /// Optional named handler invoked on both `KeyDown` and `KeyUp` (`event.key`, `event.down`, `event.keys`).
+        #[serde(default)]
+        on_key_handler: String,
+        /// Optional named handler invoked on pointer press (`event.x`, `event.y`).
+        #[serde(default)]
+        on_pointer_down_handler: String,
+        /// Optional named handler invoked on pointer move (`event.x`, `event.y`, `event.down`).
+        #[serde(default)]
+        on_pointer_move_handler: String,
+        /// Optional named handler invoked on pointer release (`event.x`, `event.y`).
+        #[serde(default)]
+        on_pointer_up_handler: String,
+        /// Optional named handler invoked on scroll wheel (`event.delta_x`, `event.delta_y`).
+        #[serde(default)]
+        on_wheel_handler: String,
+        /// Renders Play/Pause, Reset, and touch D-pad controls beneath the canvas when `true`.
+        #[serde(default)]
+        interactive_controls: bool,
+        /// Shows a native 1-click fullscreen portal toggle when `true`.
+        #[serde(default = "default_ai_dynamic_true")]
+        allow_fullscreen: bool,
+    },
+    /// Interactive 3D GPU lit scene viewport supporting declarative objects or 60fps `scene3d_*` scripts, orbit/zoom, raycast picking, and fullscreen.
+    #[serde(rename = "viewport3d", alias = "viewport_3d", alias = "scene3d")]
+    Viewport3d {
+        /// Optional viewport heading title.
+        #[serde(default)]
+        title: String,
+        /// Fallback single 3D primitive shape when `commands` and `draw_script` are empty.
+        #[serde(default)]
+        shape: AiScene3dShape,
+        /// Optional hex accent color for fallback shape.
+        #[serde(default)]
+        accent_hex: String,
+        /// Enables automatic idle orbit rotation when `true`.
+        #[serde(default = "default_ai_dynamic_true")]
+        auto_rotate: bool,
+        /// Logical viewport height in pixels.
+        #[serde(default = "default_ai_dynamic_s3d_h")]
+        height: f32,
+        /// Optional declarative 3D scene commands.
+        #[serde(default)]
+        commands: Vec<AiScene3dCmd>,
+        /// Optional sandboxed `AiDynamicScriptVm` 3D scene script compiled once and evaluated every frame.
+        #[serde(default)]
+        draw_script: String,
+        /// Optional named handler invoked every `tick_ms`.
+        #[serde(default)]
+        on_tick_handler: String,
+        /// Tick interval in milliseconds (`0` disables script timer; positive clamps to `16..=1000`).
+        #[serde(default)]
+        tick_ms: u32,
+        /// Optional named handler invoked on keyboard input.
+        #[serde(default)]
+        on_key_handler: String,
+        /// Optional named handler invoked when clicking a 3D mesh (`event.object_id`, `event.x`, `event.y`).
+        #[serde(default)]
+        on_pick_handler: String,
+        /// Shows a native 1-click fullscreen portal toggle when `true`.
+        #[serde(default = "default_ai_dynamic_true")]
+        allow_fullscreen: bool,
+    },
+    /// Declarative native `EuvModal` overlay bound to `state_key` or `open_expr`.
+    Modal {
+        /// Dialog title supporting template interpolation.
+        #[serde(default)]
+        title: String,
+        /// Optional boolean state key controlling open state (cleared when dismissed).
+        #[serde(default)]
+        state_key: String,
+        /// Optional boolean expression opening the modal when truthy.
+        #[serde(default)]
+        open_expr: String,
+        /// Modal body child nodes.
+        #[serde(default)]
+        children: Vec<Self>,
+    },
+    /// Two-way bound multi-line textarea powered by `EuvTextarea`.
+    Textarea {
+        /// Reactive string state key.
+        state_key: String,
+        /// Placeholder prompt text.
+        #[serde(default)]
+        placeholder: String,
+        /// Logical height in pixels.
+        #[serde(default = "default_ai_dynamic_textarea_h")]
+        height: f32,
+        /// Optional operations executed on text change.
+        #[serde(default)]
+        on_change: Vec<AiDynamicOp>,
+    },
+    /// Two-way bound radio group powered by `EuvRadioGroup`.
+    RadioGroup {
+        /// Reactive state key storing selected option string or index.
+        state_key: String,
+        /// Optional group heading label.
+        #[serde(default)]
+        label: String,
+        /// Selectable option labels.
+        #[serde(default)]
+        options: Vec<String>,
+        /// Optional operations executed when selection changes.
+        #[serde(default)]
+        on_change: Vec<AiDynamicOp>,
+    },
+    /// Native syntax-highlighted code diff viewer powered by `EuvDiffViewer`.
+    DiffViewer {
+        /// Original revision header label.
+        #[serde(default)]
+        old_title: String,
+        /// Modified revision header label.
+        #[serde(default)]
+        new_title: String,
+        /// Original source text or template.
+        old_text: String,
+        /// Modified source text or template.
+        new_text: String,
+        /// Uses side-by-side layout when `true`.
+        #[serde(default)]
+        side_by_side: bool,
+    },
+    /// Native collapsible JSON tree inspector powered by `EuvJsonTree`.
+    JsonTree {
+        /// Optional inspector header title.
+        #[serde(default)]
+        title: String,
+        /// Raw JSON string or template.
+        source: String,
+    },
+    /// Circular initials avatar powered by `EuvAvatar`.
+    Avatar {
+        /// 1-2 character initials or template.
+        initials: String,
+        /// Diameter in logical pixels.
+        #[serde(default = "default_ai_dynamic_avatar_sz")]
+        size: f32,
+    },
+    /// Native vector activity spinner powered by `EuvSpinner`.
+    Spinner {
+        /// Diameter in logical pixels.
+        #[serde(default = "default_ai_dynamic_spinner_sz")]
+        size: f32,
+        /// Optional caption displayed beside the spinner.
+        #[serde(default)]
+        label: String,
     },
 }
 

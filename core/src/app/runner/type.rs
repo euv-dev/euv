@@ -34,3 +34,6 @@ pub type NativeStateSnapshotHook = Rc<dyn Fn() -> GuestSwapEnvelope>;
 
 /// Callback restoring a `GuestSwapEnvelope` back into the compiled-in native shell after guest rollback or unload.
 pub type NativeStateRestoreHook = Rc<dyn Fn(GuestSwapEnvelope) -> Result<(), GuestAbiError>>;
+
+/// Callback handling structured `GuestUpdaterCommand` actions sent from an active Full-App WASM guest to the host shell.
+pub type GuestUpdaterCommandHook = Rc<dyn Fn(GuestUpdaterCommand)>;

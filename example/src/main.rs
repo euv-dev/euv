@@ -42,7 +42,7 @@ use euv_example::{FLAG_AI_QUERY, FLAG_AI_SCHEMA, FLAG_AI_URI};
 use {
     euv::{
         AdaptiveFrameMetrics, AdaptiveRouterSnapshot, App, Context, FrameStats, FrameSubmitOutcome,
-        PanicForensicsRecord, PlatformError, Rect, RenderMode,
+        GuestUpdaterSyncState, PanicForensicsRecord, PlatformError, Rect, RenderMode,
     },
     euv_automation::{DEV_AI_INSPECTOR_ADDR, DevAutomationBridge},
     euv_example::{
@@ -159,11 +159,25 @@ fn run_interactive_showcase(
     let mut prev_tick: Instant = Instant::now();
     let mut next_deadline: Instant = prev_tick;
     let mut rendered_initial_frame: bool = false;
+    let mut last_guest_sync: Option<GuestUpdaterSyncState> = None;
     while app.get_running() {
         let async_loaded: bool = state.poll_async_loads();
         let async_busy: bool = state.has_pending_async_work();
-        let has_game: bool =
-            ShowcaseState::has_active_game_viewport(app, state, &mut active_game_bounds);
+        let guest_active: bool = app.is_guest_hot_swap_active();
+        if guest_active {
+            let sync_now: GuestUpdaterSyncState = state.build_guest_updater_sync_state();
+            if last_guest_sync.as_ref() != Some(&sync_now) {
+                let _: bool = app.push_guest_updater_sync(&sync_now);
+                last_guest_sync = Some(sync_now);
+            }
+        } else if last_guest_sync.is_some() {
+            last_guest_sync = None;
+        }
+        let has_game: bool = if guest_active {
+            false
+        } else {
+            ShowcaseState::has_active_game_viewport(app, state, &mut active_game_bounds)
+        };
         if !app.should_pump_frames() {
             let wait_result: Result<FrameStats, PlatformError> = app.wait_background_events();
             match wait_result {
@@ -240,8 +254,10 @@ fn run_interactive_showcase(
                     failures = 0;
                 }
                 rendered_initial_frame = true;
-                let _: bool =
-                    ShowcaseState::sync_adaptive_if_changed(state, app, &mut last_sync_key);
+                if !app.is_guest_hot_swap_active() {
+                    let _: bool =
+                        ShowcaseState::sync_adaptive_if_changed(state, app, &mut last_sync_key);
+                }
                 last_stats = stats;
             }
             Err(err) => {

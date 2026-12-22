@@ -27,6 +27,9 @@ pub struct GuestRuntimeConfig {
     /// Maximum queued host events retained in the hot-swap ring buffer.
     #[get(type(copy))]
     pub(crate) event_buffer_cap: usize,
+    /// Whether runtime traps or cold-start boot counters automatically roll back to an older version (defaults to `false`).
+    #[get(type(copy))]
+    pub(crate) auto_rollback: bool,
 }
 
 /// Default in-memory `GuestHostBridge` supporting image registration, deterministic PRNG, and monotonic clocks.
@@ -44,7 +47,34 @@ pub struct NoopGuestHostBridge {
     pub(crate) unix_ms: u64,
 }
 
-/// Atomic JSON metadata persisted in `<dir>/hot_app/active-app.json` for cold-start boot and crash quarantine.
+/// Installed Full-App Dynamic WASM version record stored in history for manual inspection and rollback.
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
+pub struct GuestVersionHistoryEntry {
+    /// Semantic or release version label (for example `"0.75.4"` or `"0.0.12"`).
+    pub(crate) version: String,
+    /// Verified lowercase SHA-256 hex digest of the stored `.wasm` binary.
+    pub(crate) sha256: String,
+    /// Download source tag (`"github"`, `"proxy"`, or `"local"`).
+    #[serde(default)]
+    pub(crate) source: String,
+    /// Originating repository slug or update server URL.
+    #[serde(default)]
+    pub(crate) source_url: String,
+    /// Binary payload size in bytes.
+    #[serde(default)]
+    #[get(type(copy))]
+    pub(crate) size_bytes: u64,
+    /// Installation wall-clock timestamp in Unix milliseconds (`0` when unknown).
+    #[serde(default)]
+    #[get(type(copy))]
+    pub(crate) installed_at_ms: u64,
+    /// Whether this entry is currently active.
+    #[serde(default)]
+    #[get(type(copy))]
+    pub(crate) active: bool,
+}
+
+/// Atomic JSON metadata persisted in `<dir>/hot_app/active-app.json` for cold-start boot and version history.
 #[derive(Clone, Data, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct GuestPersistenceMetadata {
     /// Active persisted application version string.
@@ -53,6 +83,12 @@ pub struct GuestPersistenceMetadata {
     pub(crate) active_sha256: String,
     /// Optional release HMAC-SHA256 signature of `active-app.wasm`.
     pub(crate) active_signature: String,
+    /// Download source tag of `active-app.wasm` (`"github"`, `"proxy"`, or `"local"`).
+    #[serde(default)]
+    pub(crate) active_source: String,
+    /// Originating repository slug or proxy server URL for `active-app.wasm`.
+    #[serde(default)]
+    pub(crate) active_source_url: String,
     /// Consecutive unconfirmed cold-start boot attempts against `active-app.wasm`.
     #[get(type(copy))]
     pub(crate) boot_attempts: u32,
@@ -67,6 +103,9 @@ pub struct GuestPersistenceMetadata {
     pub(crate) lkg_signature: Option<String>,
     /// SHA-256 digests permanently quarantined after cold-start crash loops or runtime traps.
     pub(crate) quarantined_sha256s: Vec<String>,
+    /// Ordered history of installed versions (newest first, capped at `GUEST_VERSION_HISTORY_CAP`).
+    #[serde(default)]
+    pub(crate) history: Vec<GuestVersionHistoryEntry>,
 }
 
 /// Atomic disk persistence store managing `<root_dir>/hot_app/{active-app.wasm,lkg-app.wasm,active-app.json}`.
@@ -85,6 +124,10 @@ pub struct StagedGuestModule {
     pub(crate) sha256: String,
     /// Optional verified release HMAC-SHA256 signature string.
     pub(crate) signature: String,
+    /// Download source tag (`"github"`, `"proxy"`, or `"local"`).
+    pub(crate) source: String,
+    /// Originating repository slug or update server URL.
+    pub(crate) source_url: String,
     /// Verified raw WebAssembly binary bytes preserved for atomic persistence on commit.
     #[debug(skip)]
     pub(crate) wasm_bytes: Vec<u8>,
@@ -124,6 +167,10 @@ pub struct GuestAppRuntime {
     pub(crate) version: String,
     /// Verified lowercase SHA-256 hex digest of the running module.
     pub(crate) sha256: String,
+    /// Download source tag (`"github"`, `"proxy"`, or `"local"`).
+    pub(crate) source: String,
+    /// Originating repository slug or update server URL.
+    pub(crate) source_url: String,
     /// Active runtime sandboxing and fuel configuration.
     pub(crate) config: GuestRuntimeConfig,
     /// Reusable host-side scratch buffer for encoding `GuestHostEvent` wire payloads.
@@ -217,6 +264,10 @@ pub struct GuestHotSwapManager {
     #[cfg(not(target_arch = "wasm32"))]
     #[debug(skip)]
     pub(crate) staging_rx: Option<Receiver<GuestStagingResult>>,
+    /// Async browser `WebAssembly.compile` completion slot polled on Web host builds.
+    #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+    #[debug(skip)]
+    pub(crate) web_staging_result: Option<Rc<RefCell<Option<GuestStagingResult>>>>,
     /// Bounded ring buffer of host events captured while staging or awaiting replay after swap.
     #[debug(skip)]
     pub(crate) event_buffer: VecDeque<GuestHostEvent>,
@@ -239,4 +290,9 @@ pub struct GuestHotSwapManager {
     pub(crate) last_viewport: Size,
     /// Most recent DPI scale factor rendered.
     pub(crate) last_scale_factor: f32,
+    /// In-memory ordered history of installed versions (newest first, synced with `persistence`).
+    pub(crate) version_history: Vec<GuestVersionHistoryEntry>,
+    /// In-memory content-addressed WASM blob cache keyed by lowercase SHA-256 for zero-disk switching (e.g. Web).
+    #[debug(skip)]
+    pub(crate) version_blobs: HashMap<String, Vec<u8>>,
 }

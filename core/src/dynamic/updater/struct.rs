@@ -1,7 +1,7 @@
 use super::*;
 
 /// Single downloadable file attached to a GitHub release.
-#[derive(Clone, Data, Debug, Default, Eq, New, PartialEq)]
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
 pub struct ReleaseAsset {
     /// Asset filename (for example `EuvShowcase-0.73.25-macos-arm64.dmg`).
     pub(crate) name: String,
@@ -15,7 +15,7 @@ pub struct ReleaseAsset {
 }
 
 /// Parsed metadata for a GitHub release.
-#[derive(Clone, Data, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ReleaseInfo {
     /// Git tag name (for example `v0.73.25`).
     pub(crate) tag_name: String,
@@ -40,7 +40,7 @@ pub struct ReleaseInfo {
 }
 
 /// Target operating system and CPU architecture used to pick the right release installer.
-#[derive(Clone, Data, Debug, Default, Eq, New, PartialEq)]
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
 pub struct ReleaseTarget {
     /// Active platform family.
     #[get(type(copy))]
@@ -53,7 +53,7 @@ pub struct ReleaseTarget {
 }
 
 /// Matched installer, dynamic WASM, and checksum assets selected for a `ReleaseTarget`.
-#[derive(Clone, Data, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ReleaseAssetSelection {
     /// Best-matching native installer or package for the active platform and architecture.
     #[get(skip)]
@@ -67,7 +67,7 @@ pub struct ReleaseAssetSelection {
 }
 
 /// Immutable UI-facing snapshot of `ReleaseUpdateController` state.
-#[derive(Clone, Data, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ReleaseUpdateSnapshot {
     /// Current updater lifecycle phase.
     #[get(type(copy))]
@@ -103,6 +103,15 @@ pub struct ReleaseUpdateSnapshot {
     /// `true` when an ABI v2 Full-App Dynamic WASM hot update is staged or actively driving the host shell.
     #[get(type(copy))]
     pub(crate) full_app_wasm_active: bool,
+    /// Download source tag of the active Full-App WASM (`"github"`, `"proxy"`, `"local"`, or empty).
+    #[serde(default)]
+    pub(crate) active_source: String,
+    /// Verified lowercase SHA-256 hex digest of the active Full-App WASM (empty when built-in is running).
+    #[serde(default)]
+    pub(crate) active_sha256: String,
+    /// Ordered history of installed Full-App WASM versions available for manual rollback/switching.
+    #[serde(default)]
+    pub(crate) version_history: Vec<GuestVersionHistoryEntry>,
     /// Human-readable status summary.
     pub(crate) detail: String,
     /// Human-readable error message when `phase == Failed`.

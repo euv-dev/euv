@@ -101,6 +101,7 @@ impl Default for GuestRuntimeConfig {
             render_fuel: GUEST_DEFAULT_RENDER_FUEL,
             snapshot_fuel: GUEST_DEFAULT_SNAPSHOT_FUEL,
             event_buffer_cap: GUEST_DEFAULT_EVENT_BUFFER_CAP,
+            auto_rollback: false,
         }
     }
 }
@@ -313,6 +314,44 @@ impl GuestPersistenceStore {
         self.hot_app_dir().join(GUEST_ACTIVE_WASM_FILE)
     }
 
+    /// Returns the `<root_dir>/hot_app/versions` directory path storing historical content-addressed `.wasm` binaries.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Store reference.
+    ///
+    /// # Returns
+    ///
+    /// - `PathBuf` - Version archive directory path.
+    #[must_use]
+    pub fn versions_dir(&self) -> PathBuf {
+        self.hot_app_dir().join(GUEST_VERSIONS_SUBDIR)
+    }
+
+    /// Returns the `<root_dir>/hot_app/versions/<sha256>.wasm` file path for a specific historical version digest.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Store reference.
+    /// - `&str` - Verified lowercase SHA-256 hex digest.
+    ///
+    /// # Returns
+    ///
+    /// - `PathBuf` - Content-addressed version binary path.
+    #[must_use]
+    pub fn version_wasm_path(&self, sha256: &str) -> PathBuf {
+        let safe: String = sha256
+            .chars()
+            .filter(|ch: &char| ch.is_ascii_hexdigit())
+            .collect();
+        let file_name: String = if safe.is_empty() {
+            GUEST_ACTIVE_WASM_FILE.to_string()
+        } else {
+            format!("{safe}.wasm")
+        };
+        self.versions_dir().join(file_name)
+    }
+
     /// Returns the `<root_dir>/hot_app/lkg-app.wasm` file path.
     ///
     /// # Arguments
@@ -341,33 +380,7 @@ impl GuestPersistenceStore {
         self.hot_app_dir().join(GUEST_METADATA_FILE)
     }
 
-    /// Parses a semantic version string (`[v]major.minor.patch[-pre]`) into `(major, minor, patch, is_release)`.
-    ///
-    /// # Arguments
-    ///
-    /// - `&str` - Version string.
-    ///
-    /// # Returns
-    ///
-    /// - `Option<(u64, u64, u64, bool)>` - Parsed version tuple when valid.
-    fn parse_semver(raw: &str) -> Option<(u64, u64, u64, bool)> {
-        let trimmed: &str = raw.trim().strip_prefix('v').unwrap_or(raw.trim());
-        let without_build: &str = trimmed.split('+').next().unwrap_or(trimmed);
-        let (core, is_release): (&str, bool) = match without_build.split_once('-') {
-            Some((prefix, _pre)) => (prefix, false),
-            None => (without_build, true),
-        };
-        let parts: Vec<&str> = core.split('.').collect();
-        if parts.is_empty() || parts.len() > 3 {
-            return None;
-        }
-        let major: u64 = parts[0].parse::<u64>().ok()?;
-        let minor: u64 = parts.get(1).copied().unwrap_or("0").parse::<u64>().ok()?;
-        let patch: u64 = parts.get(2).copied().unwrap_or("0").parse::<u64>().ok()?;
-        Some((major, minor, patch, is_release))
-    }
-
-    /// Returns `true` when semantic version `candidate` is greater than or equal to `baseline`.
+    /// Returns `true` when semantic version `candidate` is greater than or equal to `baseline` using `CompareVersion::compare_version`.
     ///
     /// # Arguments
     ///
@@ -379,10 +392,7 @@ impl GuestPersistenceStore {
     /// - `bool` - `true` when `candidate >= baseline`.
     #[must_use]
     pub fn is_version_at_least(candidate: &str, baseline: &str) -> bool {
-        match (Self::parse_semver(candidate), Self::parse_semver(baseline)) {
-            (Some(cand), Some(base)) => cand >= base,
-            _ => candidate.trim() == baseline.trim(),
-        }
+        is_semver_at_least(candidate, baseline)
     }
 
     /// Writes `bytes` atomically to `target` via sibling `.tmp` file, `sync_all`, and `rename`.
@@ -487,6 +497,113 @@ impl GuestPersistenceStore {
         }
     }
 
+    /// Persists a newly committed active guest WASM bundle with explicit source metadata, archiving it in `versions/` for manual rollback.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Store reference.
+    /// - `&str` - New active version string.
+    /// - `&str` - Verified lowercase SHA-256 hex digest of `wasm_bytes`.
+    /// - `&str` - Optional release signature string (empty if unsigned).
+    /// - `&str` - Download source tag (`"github"`, `"proxy"`, or `"local"`).
+    /// - `&str` - Originating repository slug or proxy server URL.
+    /// - `&[u8]` - Raw WebAssembly binary bytes.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<GuestPersistenceMetadata, GuestRuntimeError>` - Updated persisted metadata.
+    pub fn record_active_with_source(
+        &self,
+        version: &str,
+        sha256: &str,
+        signature: &str,
+        source: &str,
+        source_url: &str,
+        wasm_bytes: &[u8],
+    ) -> Result<GuestPersistenceMetadata, GuestRuntimeError> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _: (&Self, &str, &str, &str, &str, &str, &[u8]) = (
+                self, version, sha256, signature, source, source_url, wasm_bytes,
+            );
+            Err(GuestRuntimeError::UnsupportedPlatform)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let mut meta: GuestPersistenceMetadata = self.load_metadata()?.unwrap_or_default();
+            let active_path: PathBuf = self.active_wasm_path();
+            let version_path: PathBuf = self.version_wasm_path(sha256);
+            let normalized_source: String = if source.trim().is_empty() {
+                GUEST_SOURCE_LOCAL.to_string()
+            } else {
+                source.trim().to_string()
+            };
+            let normalized_url: String = source_url.trim().to_string();
+            let installed_at_ms: u64 = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|dur: Duration| dur.as_millis() as u64)
+                .unwrap_or(0);
+            Self::write_file_atomic(&version_path, wasm_bytes)?;
+            let same_active: bool = meta.active_sha256 == sha256 && active_path.exists();
+            if !same_active {
+                if !meta.active_sha256.is_empty()
+                    && meta.active_sha256 != sha256
+                    && !meta
+                        .quarantined_sha256s
+                        .iter()
+                        .any(|h: &String| h == &meta.active_sha256)
+                    && active_path.exists()
+                    && let Ok(prev_bytes) = fs::read(&active_path)
+                    && sha256_hex(&prev_bytes) == meta.active_sha256
+                {
+                    Self::write_file_atomic(&self.lkg_wasm_path(), &prev_bytes)?;
+                    let prev_ver_path: PathBuf = self.version_wasm_path(&meta.active_sha256);
+                    if !prev_ver_path.exists() {
+                        let _: Result<(), GuestRuntimeError> =
+                            Self::write_file_atomic(&prev_ver_path, &prev_bytes);
+                    }
+                    meta.lkg_version = Some(meta.active_version.clone());
+                    meta.lkg_sha256 = Some(meta.active_sha256.clone());
+                    meta.lkg_signature = Some(meta.active_signature.clone());
+                }
+                Self::write_file_atomic(&active_path, wasm_bytes)?;
+            }
+            meta.active_version = version.to_string();
+            meta.active_sha256 = sha256.to_string();
+            if !signature.is_empty() || !same_active {
+                meta.active_signature = signature.to_string();
+            }
+            meta.active_source = normalized_source.clone();
+            meta.active_source_url = normalized_url.clone();
+            if !same_active {
+                meta.boot_attempts = 0;
+                meta.health_confirmed = false;
+            }
+            meta.history
+                .retain(|item: &GuestVersionHistoryEntry| item.sha256 != sha256);
+            for item in meta.history.iter_mut() {
+                item.active = false;
+            }
+            meta.history.insert(
+                0,
+                GuestVersionHistoryEntry::new(
+                    version.to_string(),
+                    sha256.to_string(),
+                    normalized_source,
+                    normalized_url,
+                    wasm_bytes.len() as u64,
+                    installed_at_ms,
+                    true,
+                ),
+            );
+            if meta.history.len() > GUEST_VERSION_HISTORY_CAP {
+                meta.history.truncate(GUEST_VERSION_HISTORY_CAP);
+            }
+            self.save_metadata(&meta)?;
+            Ok(meta)
+        }
+    }
+
     /// Persists a newly committed active guest WASM bundle, promoting the previous active bundle to `lkg-app.wasm`.
     ///
     /// # Arguments
@@ -507,54 +624,160 @@ impl GuestPersistenceStore {
         signature: &str,
         wasm_bytes: &[u8],
     ) -> Result<GuestPersistenceMetadata, GuestRuntimeError> {
+        self.record_active_with_source(
+            version,
+            sha256,
+            signature,
+            GUEST_SOURCE_LOCAL,
+            "",
+            wasm_bytes,
+        )
+    }
+
+    /// Lists all persisted historical guest WASM versions in newest-first order with accurate `active` markers.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Store reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Vec<GuestVersionHistoryEntry>, GuestRuntimeError>` - Ordered installed version history.
+    pub fn list_versions(&self) -> Result<Vec<GuestVersionHistoryEntry>, GuestRuntimeError> {
         #[cfg(target_arch = "wasm32")]
         {
-            let _: (&Self, &str, &str, &str, &[u8]) =
-                (self, version, sha256, signature, wasm_bytes);
-            Err(GuestRuntimeError::UnsupportedPlatform)
+            let _: &Self = self;
+            Ok(Vec::new())
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let mut meta: GuestPersistenceMetadata = self.load_metadata()?.unwrap_or_default();
+            let Some(meta) = self.load_metadata()? else {
+                return Ok(Vec::new());
+            };
+            let active_sha: &str = meta.active_sha256.as_str();
+            let mut entries: Vec<GuestVersionHistoryEntry> = meta.history;
+            if entries.is_empty() && !active_sha.is_empty() && !meta.active_version.is_empty() {
+                let size_bytes: u64 = fs::metadata(self.active_wasm_path())
+                    .map(|m: fs::Metadata| m.len())
+                    .unwrap_or(0);
+                let src: String = if meta.active_source.is_empty() {
+                    GUEST_SOURCE_LOCAL.to_string()
+                } else {
+                    meta.active_source.clone()
+                };
+                entries.push(GuestVersionHistoryEntry::new(
+                    meta.active_version.clone(),
+                    meta.active_sha256.clone(),
+                    src,
+                    meta.active_source_url.clone(),
+                    size_bytes,
+                    0,
+                    true,
+                ));
+            } else {
+                for entry in entries.iter_mut() {
+                    entry.active = !active_sha.is_empty() && entry.sha256 == active_sha;
+                }
+            }
+            Ok(entries)
+        }
+    }
+
+    /// Loads and SHA-256-verifies raw `.wasm` bytes for a historical version identified by `sha256`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Store reference.
+    /// - `&str` - Lowercase SHA-256 hex digest of the requested historical version.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Option<(GuestVersionHistoryEntry, Vec<u8>)>, GuestRuntimeError>` - Verified entry and `.wasm` bytes when present on disk.
+    pub fn load_version_bytes(
+        &self,
+        sha256: &str,
+    ) -> Result<Option<(GuestVersionHistoryEntry, Vec<u8>)>, GuestRuntimeError> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _: (&Self, &str) = (self, sha256);
+            Ok(None)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let target_sha: &str = sha256.trim();
+            if target_sha.is_empty() {
+                return Ok(None);
+            }
+            let versions: Vec<GuestVersionHistoryEntry> = self.list_versions()?;
+            let entry: GuestVersionHistoryEntry = versions
+                .into_iter()
+                .find(|item: &GuestVersionHistoryEntry| item.sha256 == target_sha)
+                .unwrap_or_else(|| {
+                    GuestVersionHistoryEntry::new(
+                        String::new(),
+                        target_sha.to_string(),
+                        GUEST_SOURCE_LOCAL.to_string(),
+                        String::new(),
+                        0,
+                        0,
+                        false,
+                    )
+                });
+            let candidates: [PathBuf; 3] = [
+                self.version_wasm_path(target_sha),
+                self.active_wasm_path(),
+                self.lkg_wasm_path(),
+            ];
+            for path in candidates.iter() {
+                if !path.exists() {
+                    continue;
+                }
+                let Ok(bytes) = fs::read(path) else {
+                    continue;
+                };
+                if constant_time_eq(sha256_hex(&bytes).as_bytes(), target_sha.as_bytes()) {
+                    return Ok(Some((entry, bytes)));
+                }
+            }
+            Ok(None)
+        }
+    }
+
+    /// Clears the active persisted hot-app selection while preserving historical `.wasm` archives in `versions/` so users can switch back later.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Store reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), GuestRuntimeError>` - Persistence update result.
+    pub fn clear_active_selection(&self) -> Result<(), GuestRuntimeError> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _: &Self = self;
+            Ok(())
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
             let active_path: PathBuf = self.active_wasm_path();
-            if meta.active_sha256 == sha256 && active_path.exists() {
-                let mut changed: bool = false;
-                if meta.active_version != version {
-                    meta.active_version = version.to_string();
-                    changed = true;
-                }
-                if !signature.is_empty() && meta.active_signature != signature {
-                    meta.active_signature = signature.to_string();
-                    changed = true;
-                }
-                if changed {
-                    self.save_metadata(&meta)?;
-                }
-                return Ok(meta);
+            if active_path.exists() {
+                let _: Result<(), io::Error> = fs::remove_file(&active_path);
             }
-            if !meta.active_sha256.is_empty()
-                && meta.active_sha256 != sha256
-                && !meta
-                    .quarantined_sha256s
-                    .iter()
-                    .any(|h: &String| h == &meta.active_sha256)
-                && active_path.exists()
-                && let Ok(prev_bytes) = fs::read(&active_path)
-                && sha256_hex(&prev_bytes) == meta.active_sha256
-            {
-                Self::write_file_atomic(&self.lkg_wasm_path(), &prev_bytes)?;
-                meta.lkg_version = Some(meta.active_version.clone());
-                meta.lkg_sha256 = Some(meta.active_sha256.clone());
-                meta.lkg_signature = Some(meta.active_signature.clone());
+            if let Some(mut meta) = self.load_metadata()? {
+                meta.active_version.clear();
+                meta.active_sha256.clear();
+                meta.active_signature.clear();
+                meta.active_source.clear();
+                meta.active_source_url.clear();
+                meta.boot_attempts = 0;
+                meta.health_confirmed = false;
+                for item in meta.history.iter_mut() {
+                    item.active = false;
+                }
+                self.save_metadata(&meta)?;
             }
-            Self::write_file_atomic(&active_path, wasm_bytes)?;
-            meta.active_version = version.to_string();
-            meta.active_sha256 = sha256.to_string();
-            meta.active_signature = signature.to_string();
-            meta.boot_attempts = 0;
-            meta.health_confirmed = false;
-            self.save_metadata(&meta)?;
-            Ok(meta)
+            Ok(())
         }
     }
 
@@ -654,25 +877,28 @@ impl GuestPersistenceStore {
         }
     }
 
-    /// Evaluates cold-start boot policy: semver auto-retire, crash-loop quarantine, SHA-256/signature verification, and LKG fallback.
+    /// Evaluates cold-start boot policy with an explicit `auto_rollback` flag (default policy keeps the pinned active version without automatic retirement or rollback).
     ///
     /// # Arguments
     ///
     /// - `&Self` - Store reference.
     /// - `&str` - Built-in application version bundled inside the native binary.
     /// - `Option<&[u8]>` - Optional trusted HMAC-SHA256 verification key.
+    /// - `bool` - When `true`, enables legacy semver auto-retirement and crash-loop quarantine rollback; when `false`, always preserves the pinned active version.
     ///
     /// # Returns
     ///
     /// - `Result<GuestBootDecision, GuestRuntimeError>` - Deterministic cold-start boot decision.
-    pub fn prepare_cold_start(
+    pub fn prepare_cold_start_with_policy(
         &self,
         builtin_version: &str,
         verify_key: Option<&[u8]>,
+        auto_rollback: bool,
     ) -> Result<GuestBootDecision, GuestRuntimeError> {
         #[cfg(target_arch = "wasm32")]
         {
-            let _: (&Self, &str, Option<&[u8]>) = (self, builtin_version, verify_key);
+            let _: (&Self, &str, Option<&[u8]>, bool) =
+                (self, builtin_version, verify_key, auto_rollback);
             Ok(GuestBootDecision::UseBuiltin)
         }
         #[cfg(not(target_arch = "wasm32"))]
@@ -683,7 +909,7 @@ impl GuestPersistenceStore {
             if meta.active_version.is_empty() || meta.active_sha256.is_empty() {
                 return Ok(GuestBootDecision::UseBuiltin);
             }
-            if Self::is_version_at_least(builtin_version, &meta.active_version) {
+            if auto_rollback && Self::is_version_at_least(builtin_version, &meta.active_version) {
                 meta.active_version.clear();
                 meta.active_sha256.clear();
                 meta.active_signature.clear();
@@ -696,12 +922,14 @@ impl GuestPersistenceStore {
                 self.save_metadata(&meta)?;
                 return Ok(GuestBootDecision::UseBuiltin);
             }
-            let is_quarantined: bool = meta
-                .quarantined_sha256s
-                .iter()
-                .any(|item: &String| item == &meta.active_sha256);
-            let exceeded_boots: bool =
-                !meta.health_confirmed && meta.boot_attempts >= GUEST_MAX_BOOT_ATTEMPTS;
+            let is_quarantined: bool = auto_rollback
+                && meta
+                    .quarantined_sha256s
+                    .iter()
+                    .any(|item: &String| item == &meta.active_sha256);
+            let exceeded_boots: bool = auto_rollback
+                && !meta.health_confirmed
+                && meta.boot_attempts >= GUEST_MAX_BOOT_ATTEMPTS;
             let active_path: PathBuf = self.active_wasm_path();
             let active_bytes_opt: Option<Vec<u8>> = if !is_quarantined && !exceeded_boots {
                 match fs::read(&active_path) {
@@ -724,7 +952,7 @@ impl GuestPersistenceStore {
                 None
             };
             if let Some(wasm_bytes) = active_bytes_opt {
-                if !meta.health_confirmed {
+                if auto_rollback && !meta.health_confirmed {
                     meta.boot_attempts = meta.boot_attempts.saturating_add(1);
                     self.save_metadata(&meta)?;
                 }
@@ -734,6 +962,9 @@ impl GuestPersistenceStore {
                     signature: meta.active_signature,
                     wasm_bytes,
                 });
+            }
+            if !auto_rollback {
+                return Ok(GuestBootDecision::UseBuiltin);
             }
             let bad_sha256: String = meta.active_sha256.clone();
             let updated: GuestPersistenceMetadata = self.quarantine_and_rollback(&bad_sha256)?;
@@ -757,10 +988,57 @@ impl GuestPersistenceStore {
             Ok(GuestBootDecision::UseBuiltin)
         }
     }
+
+    /// Evaluates cold-start boot policy preserving the pinned active version without automatic version rollback.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Store reference.
+    /// - `&str` - Built-in application version bundled inside the native binary.
+    /// - `Option<&[u8]>` - Optional trusted HMAC-SHA256 verification key.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<GuestBootDecision, GuestRuntimeError>` - Deterministic cold-start boot decision.
+    pub fn prepare_cold_start(
+        &self,
+        builtin_version: &str,
+        verify_key: Option<&[u8]>,
+    ) -> Result<GuestBootDecision, GuestRuntimeError> {
+        self.prepare_cold_start_with_policy(builtin_version, verify_key, false)
+    }
 }
 
 /// Verification and eager compilation helpers for `StagedGuestModule`.
 impl StagedGuestModule {
+    /// Attaches explicit download source metadata to this compiled `StagedGuestModule`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Compiled staged module.
+    /// - `String` - Download source tag (`"github"`, `"proxy"`, or `"local"`).
+    /// - `String` - Originating repository slug or proxy server URL.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Staged module annotated with source metadata.
+    #[must_use]
+    pub fn with_source(mut self, source: String, source_url: String) -> Self {
+        let normalized_source: String = if source.trim().is_empty() {
+            GUEST_SOURCE_LOCAL.to_string()
+        } else {
+            source.trim().to_string()
+        };
+        let Self {
+            source: src_field,
+            source_url: url_field,
+            ..
+        } = &mut self;
+        *src_field = normalized_source;
+        *url_field = source_url.trim().to_string();
+        self
+    }
+
     /// Verifies size, SHA-256 digest, quarantine list, optional HMAC-SHA256 signature, and eagerly compiles `wasm_bytes`.
     ///
     /// # Arguments
@@ -854,6 +1132,8 @@ impl StagedGuestModule {
                     version,
                     sha256: actual_sha256,
                     signature: sig_owned,
+                    source: GUEST_SOURCE_LOCAL.to_string(),
+                    source_url: String::new(),
                     wasm_bytes,
                     engine,
                     module,
@@ -873,6 +1153,8 @@ impl StagedGuestModule {
                     version,
                     sha256: actual_sha256,
                     signature: sig_owned,
+                    source: GUEST_SOURCE_LOCAL.to_string(),
+                    source_url: String::new(),
                     wasm_bytes,
                     web_module,
                 })
@@ -920,6 +1202,34 @@ impl StagedGuestModule {
     #[must_use]
     pub fn get_wasm_bytes(&self) -> &[u8] {
         &self.wasm_bytes
+    }
+
+    /// Returns the download source tag (`"github"`, `"proxy"`, or `"local"`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Staged module reference.
+    ///
+    /// # Returns
+    ///
+    /// - `&str` - Download source tag.
+    #[must_use]
+    pub fn get_source(&self) -> &str {
+        &self.source
+    }
+
+    /// Returns the originating repository slug or update server URL.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Staged module reference.
+    ///
+    /// # Returns
+    ///
+    /// - `&str` - Originating source URL or repository slug.
+    #[must_use]
+    pub fn get_source_url(&self) -> &str {
+        &self.source_url
     }
 }
 
@@ -1917,6 +2227,8 @@ impl GuestAppRuntime {
             Ok(Self {
                 version: staged.version.clone(),
                 sha256: staged.sha256.clone(),
+                source: staged.source.clone(),
+                source_url: staged.source_url.clone(),
                 config,
                 event_scratch: Vec::with_capacity(256),
                 store,
@@ -2001,6 +2313,8 @@ impl GuestAppRuntime {
             Ok(Self {
                 version: staged.version.clone(),
                 sha256: staged.sha256.clone(),
+                source: staged.source.clone(),
+                source_url: staged.source_url.clone(),
                 config,
                 event_scratch: Vec::with_capacity(256),
                 web_instance,
@@ -2038,6 +2352,34 @@ impl GuestAppRuntime {
     #[must_use]
     pub fn get_sha256(&self) -> &str {
         &self.sha256
+    }
+
+    /// Returns the download source tag (`"github"`, `"proxy"`, or `"local"`) for this guest runtime.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Runtime reference.
+    ///
+    /// # Returns
+    ///
+    /// - `&str` - Download source tag.
+    #[must_use]
+    pub fn get_source(&self) -> &str {
+        &self.source
+    }
+
+    /// Returns the originating repository slug or update server URL for this guest runtime.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Runtime reference.
+    ///
+    /// # Returns
+    ///
+    /// - `&str` - Originating source URL or repository slug.
+    #[must_use]
+    pub fn get_source_url(&self) -> &str {
+        &self.source_url
     }
 
     /// Returns the active sandboxing and fuel configuration.
@@ -2863,6 +3205,8 @@ impl GuestHotSwapManager {
             staged: None,
             #[cfg(not(target_arch = "wasm32"))]
             staging_rx: None,
+            #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+            web_staging_result: None,
             event_buffer: VecDeque::with_capacity(cap),
             persistence: None,
             signature_key: None,
@@ -2873,10 +3217,12 @@ impl GuestHotSwapManager {
             last_init: None,
             last_viewport: Size::new(0.0, 0.0),
             last_scale_factor: 1.0,
+            version_history: Vec::new(),
+            version_blobs: HashMap::new(),
         }
     }
 
-    /// Attaches an atomic disk persistence store and imports any previously quarantined SHA-256 digests.
+    /// Attaches an atomic disk persistence store and imports any previously quarantined digests and version history.
     ///
     /// # Arguments
     ///
@@ -2892,12 +3238,16 @@ impl GuestHotSwapManager {
             let Self {
                 persistence,
                 quarantined_hashes,
+                version_history,
                 ..
             } = &mut self;
             if let Ok(Some(meta)) = store.load_metadata() {
                 for hash in meta.quarantined_sha256s {
                     quarantined_hashes.insert(hash);
                 }
+            }
+            if let Ok(persisted_versions) = store.list_versions() {
+                *version_history = persisted_versions;
             }
             *persistence = Some(store);
         }
@@ -3083,6 +3433,242 @@ impl GuestHotSwapManager {
                 runtime.with_bridge_mut(GuestHostBridge::drain_pending_window_commands)
             })
             .unwrap_or_default()
+    }
+
+    /// Drains any queued `GuestUpdaterCommand` entries emitted by the active guest host bridge.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable manager reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<GuestUpdaterCommand>` - FIFO list of updater commands ready for host execution.
+    pub(crate) fn drain_bridge_updater_commands(&mut self) -> Vec<GuestUpdaterCommand> {
+        let Self { active, .. } = self;
+        active
+            .as_mut()
+            .and_then(|runtime: &mut GuestAppRuntime| {
+                runtime.with_bridge_mut(GuestHostBridge::drain_pending_updater_commands)
+            })
+            .unwrap_or_default()
+    }
+
+    /// Returns the ordered installed version history (newest first) merged from disk persistence and in-memory history.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Manager reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<GuestVersionHistoryEntry>` - Ordered installed version history with accurate `active` markers.
+    #[must_use]
+    pub fn version_history(&self) -> Vec<GuestVersionHistoryEntry> {
+        let Self {
+            active,
+            persistence,
+            version_history,
+            ..
+        } = self;
+        let active_sha: &str = active
+            .as_ref()
+            .map(|rt: &GuestAppRuntime| rt.sha256.as_str())
+            .unwrap_or("");
+        let mut merged: Vec<GuestVersionHistoryEntry> = persistence
+            .as_ref()
+            .and_then(|store: &GuestPersistenceStore| store.list_versions().ok())
+            .filter(|list: &Vec<GuestVersionHistoryEntry>| !list.is_empty())
+            .unwrap_or_else(|| version_history.clone());
+        for mem_item in version_history.iter() {
+            if !merged
+                .iter()
+                .any(|item: &GuestVersionHistoryEntry| item.sha256 == mem_item.sha256)
+            {
+                merged.push(mem_item.clone());
+            }
+        }
+        for item in merged.iter_mut() {
+            item.active = !active_sha.is_empty() && item.sha256 == active_sha;
+        }
+        if merged.len() > GUEST_VERSION_HISTORY_CAP {
+            merged.truncate(GUEST_VERSION_HISTORY_CAP);
+        }
+        merged
+    }
+
+    /// Returns the download source tag (`"github"`, `"proxy"`, `"local"`, or empty) of the currently active guest runtime.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Manager reference.
+    ///
+    /// # Returns
+    ///
+    /// - `&str` - Active download source tag.
+    #[must_use]
+    pub fn active_source(&self) -> &str {
+        let Self { active, .. } = self;
+        active
+            .as_ref()
+            .map(|rt: &GuestAppRuntime| rt.source.as_str())
+            .unwrap_or("")
+    }
+
+    /// Returns the SHA-256 hex digest of the currently active guest runtime (or empty string when built-in is running).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Manager reference.
+    ///
+    /// # Returns
+    ///
+    /// - `&str` - Active module SHA-256 digest.
+    #[must_use]
+    pub fn active_sha256(&self) -> &str {
+        let Self { active, .. } = self;
+        active
+            .as_ref()
+            .map(|rt: &GuestAppRuntime| rt.sha256.as_str())
+            .unwrap_or("")
+    }
+
+    /// Records a committed guest module into the in-memory version history and content-addressed blob cache.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable manager reference.
+    /// - `&StagedGuestModule` - Committed staged module descriptor and bytes.
+    fn record_history_in_memory(&mut self, staged: &StagedGuestModule) {
+        let Self {
+            version_history,
+            version_blobs,
+            ..
+        } = self;
+        let _: Option<Vec<u8>> =
+            version_blobs.insert(staged.sha256.clone(), staged.wasm_bytes.clone());
+        let src: String = if staged.source.trim().is_empty() {
+            GUEST_SOURCE_LOCAL.to_string()
+        } else {
+            staged.source.trim().to_string()
+        };
+        let installed_at_ms: u64 = {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map(|dur: Duration| dur.as_millis() as u64)
+                    .unwrap_or(0)
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                0
+            }
+        };
+        version_history.retain(|item: &GuestVersionHistoryEntry| item.sha256 != staged.sha256);
+        for item in version_history.iter_mut() {
+            item.active = false;
+        }
+        version_history.insert(
+            0,
+            GuestVersionHistoryEntry::new(
+                staged.version.clone(),
+                staged.sha256.clone(),
+                src,
+                staged.source_url.clone(),
+                staged.wasm_bytes.len() as u64,
+                installed_at_ms,
+                true,
+            ),
+        );
+        if version_history.len() > GUEST_VERSION_HISTORY_CAP {
+            let dropped: Vec<GuestVersionHistoryEntry> =
+                version_history.drain(GUEST_VERSION_HISTORY_CAP..).collect();
+            for item in dropped {
+                let _: Option<Vec<u8>> = version_blobs.remove(&item.sha256);
+            }
+        }
+    }
+
+    /// Stages a previously installed historical version by its lowercase SHA-256 digest for immediate frame-boundary hot-swap.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable manager reference.
+    /// - `&str` - Lowercase SHA-256 hex digest from `version_history()`.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<GuestVersionHistoryEntry, GuestRuntimeError>` - Target historical entry queued for atomic swap.
+    pub fn stage_version_by_sha256(
+        &mut self,
+        sha256: &str,
+    ) -> Result<GuestVersionHistoryEntry, GuestRuntimeError> {
+        let target_sha: String = sha256.trim().to_string();
+        if target_sha.is_empty() {
+            return Err(GuestRuntimeError::NoStagedModule);
+        }
+        let mem_lookup: Option<(GuestVersionHistoryEntry, Vec<u8>)> = {
+            let Self {
+                version_history,
+                version_blobs,
+                ..
+            } = self;
+            version_blobs.get(&target_sha).map(|bytes: &Vec<u8>| {
+                let entry: GuestVersionHistoryEntry = version_history
+                    .iter()
+                    .find(|item: &&GuestVersionHistoryEntry| item.sha256 == target_sha)
+                    .cloned()
+                    .unwrap_or_else(|| {
+                        GuestVersionHistoryEntry::new(
+                            String::new(),
+                            target_sha.clone(),
+                            GUEST_SOURCE_LOCAL.to_string(),
+                            String::new(),
+                            bytes.len() as u64,
+                            0,
+                            false,
+                        )
+                    });
+                (entry, bytes.clone())
+            })
+        };
+        let (entry, wasm_bytes): (GuestVersionHistoryEntry, Vec<u8>) = match mem_lookup {
+            Some(found) => found,
+            None => {
+                let disk_lookup: Option<(GuestVersionHistoryEntry, Vec<u8>)> = {
+                    let Self { persistence, .. } = self;
+                    match persistence.as_ref() {
+                        Some(store) => store.load_version_bytes(&target_sha)?,
+                        None => None,
+                    }
+                };
+                match disk_lookup {
+                    Some(found) => found,
+                    None => return Err(GuestRuntimeError::NoStagedModule),
+                }
+            }
+        };
+        {
+            let Self {
+                quarantined_hashes, ..
+            } = self;
+            let _: bool = quarantined_hashes.remove(&target_sha);
+        }
+        let ver_label: String = if entry.version.is_empty() {
+            format!("0.0.0-{}", SafeSync::utf8_prefix(&target_sha, 8))
+        } else {
+            entry.version.clone()
+        };
+        self.stage_wasm_bytes_async_with_source(
+            wasm_bytes,
+            ver_label,
+            Some(target_sha),
+            None,
+            entry.source.clone(),
+            entry.source_url.clone(),
+        )?;
+        Ok(entry)
     }
 
     /// Returns the number of warm last-known-good guest instances currently retained for instant rollback.
@@ -3318,7 +3904,7 @@ impl GuestHotSwapManager {
         init: &GuestHostInit,
         bridge: Box<dyn GuestHostBridge>,
     ) -> Result<(), GuestRuntimeError> {
-        {
+        let staged: StagedGuestModule = {
             let Self {
                 config,
                 active,
@@ -3330,7 +3916,7 @@ impl GuestHotSwapManager {
                 last_init,
                 ..
             } = self;
-            let staged: StagedGuestModule = StagedGuestModule::compile(
+            let compiled: StagedGuestModule = StagedGuestModule::compile(
                 wasm_bytes,
                 version,
                 expected_sha256,
@@ -3340,26 +3926,30 @@ impl GuestHotSwapManager {
                 config,
             )?;
             let mut runtime: GuestAppRuntime =
-                GuestAppRuntime::instantiate(&staged, config.clone(), bridge)?;
+                GuestAppRuntime::instantiate(&compiled, config.clone(), bridge)?;
             runtime.init(init)?;
             if let Some(store) = persistence {
-                let _: GuestPersistenceMetadata = store.record_active(
-                    &staged.version,
-                    &staged.sha256,
-                    &staged.signature,
-                    &staged.wasm_bytes,
+                let _: GuestPersistenceMetadata = store.record_active_with_source(
+                    &compiled.version,
+                    &compiled.sha256,
+                    &compiled.signature,
+                    &compiled.source,
+                    &compiled.source_url,
+                    &compiled.wasm_bytes,
                 )?;
             }
             *active = Some(runtime);
             *healthy_frames = 0;
             *health_confirmed = false;
             *last_init = Some(init.clone());
-        }
+            compiled
+        };
+        self.record_history_in_memory(&staged);
         self.sync_active_state();
         Ok(())
     }
 
-    /// Starts non-blocking off-thread verification and eager WASM compilation, waking the host frame loop upon completion.
+    /// Starts non-blocking verification and eager WASM compilation with explicit download source metadata (`"github"`, `"proxy"`, or `"local"`).
     ///
     /// # Arguments
     ///
@@ -3368,16 +3958,20 @@ impl GuestHotSwapManager {
     /// - `String` - Candidate version string.
     /// - `Option<String>` - Optional expected lowercase SHA-256 hex digest.
     /// - `Option<String>` - Optional release HMAC-SHA256 signature.
+    /// - `String` - Download source tag (`"github"`, `"proxy"`, or `"local"`).
+    /// - `String` - Originating repository slug or update server URL.
     ///
     /// # Returns
     ///
     /// - `Result<(), GuestRuntimeError>` - `Ok(())` once background staging has been launched.
-    pub fn stage_wasm_bytes_async(
+    pub fn stage_wasm_bytes_async_with_source(
         &mut self,
         wasm_bytes: Vec<u8>,
         version: String,
         expected_sha256: Option<String>,
         signature: Option<String>,
+        source: String,
+        source_url: String,
     ) -> Result<(), GuestRuntimeError> {
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -3407,39 +4001,143 @@ impl GuestHotSwapManager {
                     verify_key.as_deref(),
                     &quarantined,
                     &worker_config,
-                );
+                )
+                .map(|compiled: StagedGuestModule| compiled.with_source(source, source_url));
                 let _: Result<(), SendError<GuestStagingResult>> = tx.send(result);
                 notify_frame_needed();
             });
             Ok(())
         }
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
         {
             let Self {
                 config,
-                staged,
+                web_staging_result,
                 signature_key,
                 quarantined_hashes,
                 state,
                 ..
             } = self;
-            let compiled: StagedGuestModule = StagedGuestModule::compile(
-                wasm_bytes,
-                version,
-                expected_sha256.as_deref(),
-                signature.as_deref(),
-                signature_key.as_deref(),
-                quarantined_hashes,
-                config,
-            )?;
-            *state = GuestHotSwapState::ReadyToCommit {
-                version: compiled.version.clone(),
-                sha256: compiled.sha256.clone(),
+            if web_staging_result.is_some() {
+                return Err(GuestRuntimeError::AlreadyStaging);
+            }
+            if wasm_bytes.len() > config.max_wasm_bytes {
+                return Err(GuestRuntimeError::BinaryTooLarge {
+                    actual: wasm_bytes.len(),
+                    limit: config.max_wasm_bytes,
+                });
+            }
+            let actual_sha256: String = sha256_hex(&wasm_bytes);
+            if let Some(expected) = expected_sha256.as_deref()
+                && !constant_time_eq(actual_sha256.as_bytes(), expected.as_bytes())
+            {
+                return Err(GuestRuntimeError::ChecksumMismatch {
+                    expected: expected.to_string(),
+                    actual: actual_sha256,
+                });
+            }
+            if quarantined_hashes.contains(&actual_sha256) {
+                return Err(GuestRuntimeError::QuarantinedHash(actual_sha256));
+            }
+            if let Some(key) = signature_key.as_deref() {
+                let sig_str: &str = signature.as_deref().unwrap_or("");
+                if !verify_release_signature(&wasm_bytes, sig_str, key) {
+                    return Err(GuestRuntimeError::InvalidSignature);
+                }
+            }
+            let sig_owned: String = signature.unwrap_or_default();
+            let norm_source: String = if source.trim().is_empty() {
+                GUEST_SOURCE_LOCAL.to_string()
+            } else {
+                source.trim().to_string()
             };
-            *staged = Some(compiled);
+            let norm_url: String = source_url.trim().to_string();
+            let result_slot: Rc<RefCell<Option<GuestStagingResult>>> = Rc::new(RefCell::new(None));
+            let ok_slot: Rc<RefCell<Option<GuestStagingResult>>> = Rc::clone(&result_slot);
+            let err_slot: Rc<RefCell<Option<GuestStagingResult>>> = Rc::clone(&result_slot);
+            let js_bytes: Uint8Array = Uint8Array::from(wasm_bytes.as_slice());
+            let compile_promise: Promise = WebAssembly::compile(&js_bytes.into());
+            let on_ok: JsValue = Closure::once_into_js(move |mod_val: JsValue| {
+                let outcome: GuestStagingResult = match mod_val.dyn_into::<WebAssembly::Module>() {
+                    Ok(web_module) => Ok(StagedGuestModule {
+                        version,
+                        sha256: actual_sha256,
+                        signature: sig_owned,
+                        source: norm_source,
+                        source_url: norm_url,
+                        wasm_bytes,
+                        web_module,
+                    }),
+                    Err(err) => Err(GuestRuntimeError::CompileFailed(format!("{err:?}"))),
+                };
+                if let Ok(mut guard) = ok_slot.try_borrow_mut() {
+                    *guard = Some(outcome);
+                }
+                notify_frame_needed();
+            });
+            let on_err: JsValue = Closure::once_into_js(move |err_val: JsValue| {
+                if let Ok(mut guard) = err_slot.try_borrow_mut() {
+                    *guard = Some(Err(GuestRuntimeError::CompileFailed(format!(
+                        "{err_val:?}"
+                    ))));
+                }
+                notify_frame_needed();
+            });
+            web_attach_promise_then2(&compile_promise, &on_ok, &on_err);
+            *web_staging_result = Some(result_slot);
+            *state = GuestHotSwapState::Staging;
             notify_frame_needed();
             Ok(())
         }
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            let _: (
+                Vec<u8>,
+                String,
+                Option<String>,
+                Option<String>,
+                String,
+                String,
+            ) = (
+                wasm_bytes,
+                version,
+                expected_sha256,
+                signature,
+                source,
+                source_url,
+            );
+            Err(GuestRuntimeError::UnsupportedPlatform)
+        }
+    }
+
+    /// Starts non-blocking off-thread verification and eager WASM compilation, waking the host frame loop upon completion.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable manager reference.
+    /// - `Vec<u8>` - Candidate raw WebAssembly binary bytes.
+    /// - `String` - Candidate version string.
+    /// - `Option<String>` - Optional expected lowercase SHA-256 hex digest.
+    /// - `Option<String>` - Optional release HMAC-SHA256 signature.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), GuestRuntimeError>` - `Ok(())` once background staging has been launched.
+    pub fn stage_wasm_bytes_async(
+        &mut self,
+        wasm_bytes: Vec<u8>,
+        version: String,
+        expected_sha256: Option<String>,
+        signature: Option<String>,
+    ) -> Result<(), GuestRuntimeError> {
+        self.stage_wasm_bytes_async_with_source(
+            wasm_bytes,
+            version,
+            expected_sha256,
+            signature,
+            GUEST_SOURCE_LOCAL.to_string(),
+            String::new(),
+        )
     }
 
     /// Polls the background compilation worker without blocking the UI thread.
@@ -3491,7 +4189,46 @@ impl GuestHotSwapManager {
                 }
             }
         }
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+        {
+            let outcome: Option<GuestStagingResult> = {
+                let Self {
+                    staged,
+                    web_staging_result,
+                    ..
+                } = self;
+                match web_staging_result.as_ref() {
+                    Some(slot) => {
+                        let ready: Option<GuestStagingResult> =
+                            slot.try_borrow_mut().ok().and_then(
+                                |mut guard: RefMut<'_, Option<GuestStagingResult>>| guard.take(),
+                            );
+                        if ready.is_some() {
+                            *web_staging_result = None;
+                        }
+                        ready
+                    }
+                    None => return Ok(staged.is_some()),
+                }
+            };
+            match outcome {
+                Some(Ok(compiled)) => {
+                    let Self { staged, state, .. } = self;
+                    *state = GuestHotSwapState::ReadyToCommit {
+                        version: compiled.version.clone(),
+                        sha256: compiled.sha256.clone(),
+                    };
+                    *staged = Some(compiled);
+                    Ok(true)
+                }
+                Some(Err(err)) => {
+                    self.sync_active_state();
+                    Err(err)
+                }
+                None => Ok(false),
+            }
+        }
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
         {
             let Self { staged, .. } = self;
             Ok(staged.is_some())
@@ -3605,12 +4342,15 @@ impl GuestHotSwapManager {
             *last_scale_factor = dry_run_scale;
         }
         self.sync_active_state();
+        self.record_history_in_memory(&staged);
         let Self { persistence, .. } = self;
         if let Some(store) = persistence {
-            let _: GuestPersistenceMetadata = store.record_active(
+            let _: GuestPersistenceMetadata = store.record_active_with_source(
                 &staged.version,
                 &staged.sha256,
                 &staged.signature,
+                &staged.source,
+                &staged.source_url,
                 &staged.wasm_bytes,
             )?;
         }
@@ -3735,7 +4475,10 @@ impl GuestHotSwapManager {
         match result {
             Ok(flags) => Ok(flags),
             Err(err) => {
-                if Self::is_rollback_trigger(&err) && self.lkg_depth() > 0 {
+                if self.get_config().get_auto_rollback()
+                    && Self::is_rollback_trigger(&err)
+                    && self.lkg_depth() > 0
+                {
                     let _: Result<(), GuestRuntimeError> = self.rollback_to_lkg(&err.to_string());
                 }
                 Err(err)
@@ -3743,7 +4486,7 @@ impl GuestHotSwapManager {
         }
     }
 
-    /// Executes `euv_app_tick` on the active guest, automatically rolling back to warm LKG on trap/OOF.
+    /// Executes `euv_app_tick` on the active guest, automatically rolling back to warm LKG only when `auto_rollback` is enabled.
     ///
     /// # Arguments
     ///
@@ -3753,7 +4496,7 @@ impl GuestHotSwapManager {
     ///
     /// # Returns
     ///
-    /// - `Result<GuestTickOutcome, GuestRuntimeError>` - Tick scheduling outcome, or error after auto-rollback.
+    /// - `Result<GuestTickOutcome, GuestRuntimeError>` - Tick scheduling outcome, or error.
     pub fn tick(&mut self, now_ns: u64, dt_ns: u64) -> Result<GuestTickOutcome, GuestRuntimeError> {
         let result: Result<GuestTickOutcome, GuestRuntimeError> = {
             let Self { active, .. } = self;
@@ -3765,7 +4508,10 @@ impl GuestHotSwapManager {
         match result {
             Ok(outcome) => Ok(outcome),
             Err(err) => {
-                if Self::is_rollback_trigger(&err) && self.lkg_depth() > 0 {
+                if self.get_config().get_auto_rollback()
+                    && Self::is_rollback_trigger(&err)
+                    && self.lkg_depth() > 0
+                {
                     let _: Result<(), GuestRuntimeError> = self.rollback_to_lkg(&err.to_string());
                 }
                 Err(err)
@@ -3827,7 +4573,10 @@ impl GuestHotSwapManager {
                 Ok(changed)
             }
             Err(err) => {
-                if Self::is_rollback_trigger(&err) && self.lkg_depth() > 0 {
+                if self.get_config().get_auto_rollback()
+                    && Self::is_rollback_trigger(&err)
+                    && self.lkg_depth() > 0
+                {
                     let _: Result<(), GuestRuntimeError> = self.rollback_to_lkg(&err.to_string());
                 }
                 Err(err)
@@ -3856,6 +4605,7 @@ impl GuestHotSwapManager {
     where
         F: FnMut() -> Box<dyn GuestHostBridge>,
     {
+        let auto_rollback: bool = self.get_config().get_auto_rollback();
         let (store, decision): (GuestPersistenceStore, GuestBootDecision) = {
             let Self {
                 persistence,
@@ -3865,8 +4615,11 @@ impl GuestHotSwapManager {
             let Some(store_ref) = persistence.clone() else {
                 return Ok(GuestBootDecision::UseBuiltin);
             };
-            let boot_dec: GuestBootDecision =
-                store_ref.prepare_cold_start(builtin_version, signature_key.as_deref())?;
+            let boot_dec: GuestBootDecision = store_ref.prepare_cold_start_with_policy(
+                builtin_version,
+                signature_key.as_deref(),
+                auto_rollback,
+            )?;
             (store_ref, boot_dec)
         };
         match decision {
@@ -3933,7 +4686,10 @@ impl GuestHotSwapManager {
                             wasm_bytes,
                         })
                     }
-                    Err(_) => {
+                    Err(err) => {
+                        if !auto_rollback {
+                            return Err(err);
+                        }
                         {
                             let Self {
                                 quarantined_hashes, ..
@@ -3943,7 +4699,7 @@ impl GuestHotSwapManager {
                         let _: Result<GuestPersistenceMetadata, GuestRuntimeError> =
                             store.quarantine_and_rollback(&sha256);
                         let fallback: GuestBootDecision =
-                            store.prepare_cold_start(builtin_version, None)?;
+                            store.prepare_cold_start_with_policy(builtin_version, None, true)?;
                         if let GuestBootDecision::LoadActive {
                             version: lkg_ver,
                             sha256: lkg_hash,

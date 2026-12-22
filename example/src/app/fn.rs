@@ -173,6 +173,7 @@ pub(crate) fn wire_showcase_guest_hot_swap(app: &mut App, state: &ShowcaseState)
     app.enable_guest_hot_swap(Rc::clone(state.get_guest_hot_swap()));
     let state_snap: ShowcaseState = state.clone();
     let state_restore: ShowcaseState = state.clone();
+    let state_cmd: ShowcaseState = state.clone();
     app.set_native_state_hooks(
         Rc::new(move || -> GuestSwapEnvelope { state_snap.snapshot_hot_swap_envelope() }),
         Rc::new(
@@ -181,6 +182,9 @@ pub(crate) fn wire_showcase_guest_hot_swap(app: &mut App, state: &ShowcaseState)
             },
         ),
     );
+    app.set_guest_updater_command_handler(Some(Rc::new(move |cmd: GuestUpdaterCommand| {
+        state_cmd.execute_guest_updater_command(cmd);
+    })));
 }
 
 /// Builds an `App` and reactive `ShowcaseState` configured with explicit initial logical viewport dimensions and DPR scale.
@@ -519,6 +523,13 @@ pub(crate) fn create_showcase_guest_app(
     );
     let platform: PlatformKind = resolve_guest_platform_kind(init.get_platform_name());
     PlatformKind::set_guest_host_platform(platform);
+    if !init.get_host_arch().trim().is_empty() {
+        ReleaseTarget::set_guest_host_target(ReleaseTarget::new(
+            platform,
+            init.get_host_arch().trim().to_string(),
+            init.get_host_is_simulator(),
+        ));
+    }
     let render_cfg: RenderConfig = default_showcase_render_config(RenderMode::Software, false);
     let mut window_cfg: WindowConfig = WindowConfig::default();
     window_cfg
@@ -4042,7 +4053,12 @@ pub fn euv_example_render_route(route: &str) -> u64 {
         let Some((app, state)) = borrow.as_mut() else {
             return 0;
         };
-        let _: bool = state.get_route().set_if_changed(route.to_string());
+        if app.is_guest_hot_swap_active() {
+            let _: bool =
+                app.push_guest_custom_event(GUEST_CHANNEL_NAVIGATE, route.as_bytes().to_vec());
+        } else {
+            let _: bool = state.get_route().set_if_changed(route.to_string());
+        }
         app.step_frame()
             .map(|stats: FrameStats| stats.get_frame_hash())
             .unwrap_or(0)
@@ -5809,10 +5825,16 @@ pub fn euv_host_navigate(route: &str) -> u64 {
         };
         let normalized: String =
             resolve_web_hash_route(route, Some(runtime_ref.get_state().get_dynamic_hub()));
-        let _: bool = runtime_ref
-            .get_state()
-            .get_route()
-            .set_if_changed(normalized);
+        if runtime_ref.get_app().is_guest_hot_swap_active() {
+            let _: bool = runtime_ref
+                .get_mut_app()
+                .push_guest_custom_event(GUEST_CHANNEL_NAVIGATE, normalized.as_bytes().to_vec());
+        } else {
+            let _: bool = runtime_ref
+                .get_state()
+                .get_route()
+                .set_if_changed(normalized);
+        }
         runtime_ref.set_force_full_dirty(true);
         match runtime_ref.get_mut_app().step_frame() {
             Ok(stats) => {

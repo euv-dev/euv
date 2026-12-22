@@ -1,7 +1,7 @@
 use super::*;
 
 /// Kind of release artifact targeted by a download or update action.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub enum ReleaseUpdateKind {
     /// Platform-native installer or package (`.dmg`, `.exe`, `.deb`, `.apk`, etc.).
     #[default]
@@ -11,7 +11,7 @@ pub enum ReleaseUpdateKind {
 }
 
 /// Lifecycle phase of `ReleaseUpdateController`.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub enum ReleaseUpdatePhase {
     /// No check or transfer is currently active.
     #[default]

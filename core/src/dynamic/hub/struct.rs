@@ -219,6 +219,9 @@ pub(crate) struct DynamicHubState {
     pub(crate) hot_update_status: Signal<HotUpdateLiveStatus>,
     /// Fast non-allocating connection flag mirrored alongside `hot_update_status`.
     pub(crate) hot_update_connected: bool,
+    /// Optional bound Full-App Dynamic WASM hot-swap manager unified across proxy and GitHub sources.
+    #[debug(skip)]
+    pub(crate) guest_hot_swap: Option<Rc<RefCell<GuestHotSwapManager>>>,
     /// Reactive runtime epoch active when hub signals were allocated.
     pub(crate) runtime_epoch: u64,
 }

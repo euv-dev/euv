@@ -160,6 +160,12 @@ pub const GUEST_RENDER_STATUS_OK: u32 = 0;
 /// `euv_app_render` return code indicating the previous frame display list is unchanged.
 pub const GUEST_RENDER_STATUS_UNCHANGED: u32 = 1;
 
+/// Custom host-to-guest event channel carrying serialized `GuestUpdaterSyncState` snapshots.
+pub const GUEST_CHANNEL_UPDATER_SYNC: &str = "euv_updater_sync";
+
+/// Wire tag for guest-to-host updater control commands sent through `euv_host::push_window_command`.
+pub const GUEST_WIN_CMD_UPDATER_ACTION: u8 = 0x10;
+
 /// DisplayList wire header flag indicating direct-GPU scene pass enablement.
 pub(crate) const DISPLAY_LIST_FLAG_DIRECT_GPU_SCENE: u16 = 1 << 0;
 

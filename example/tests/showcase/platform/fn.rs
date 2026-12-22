@@ -562,3 +562,83 @@ fn system_page_scrolls_smoothly_under_rapid_live_system_events_on_desktop_and_mo
     );
     ReactiveRuntime::reset();
 }
+
+#[test]
+fn example_guest_app_host_parity_updater_sync_and_settings_history_ui_audit() {
+    ReactiveRuntime::reset();
+    let mut init: GuestHostInit = GuestHostInit::default();
+    let _: &mut GuestHostInit = init
+        .set_viewport_width(1280.0)
+        .set_viewport_height(800.0)
+        .set_scale_factor(2.0)
+        .set_platform_name("macos".to_string())
+        .set_host_arch("aarch64".to_string())
+        .set_host_is_simulator(false)
+        .set_locale("en-US".to_string())
+        .set_app_version("0.75.9".to_string());
+    let mut guest: ExampleGuestApp = ExampleGuestApp::init(init);
+    assert_eq!(PlatformKind::current(), PlatformKind::MacOs);
+    assert_eq!(ReleaseTarget::current().label(), "MacOs aarch64");
+    let mut snap: ReleaseUpdateSnapshot = ReleaseUpdateSnapshot::default();
+    let _: &mut ReleaseUpdateSnapshot = snap.set_current_version("0.75.9".to_string());
+    let mut hist_github: GuestVersionHistoryEntry = GuestVersionHistoryEntry::default();
+    let _: &mut GuestVersionHistoryEntry = hist_github
+        .set_version("0.75.9".to_string())
+        .set_sha256("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_string())
+        .set_source(GUEST_SOURCE_GITHUB.to_string())
+        .set_size_bytes(2_097_152)
+        .set_active(true);
+    let mut hist_proxy: GuestVersionHistoryEntry = GuestVersionHistoryEntry::default();
+    let _: &mut GuestVersionHistoryEntry = hist_proxy
+        .set_version("0.75.8".to_string())
+        .set_sha256("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".to_string())
+        .set_source(GUEST_SOURCE_PROXY.to_string())
+        .set_source_url("http://127.0.0.1:8787".to_string())
+        .set_size_bytes(1_887_436)
+        .set_active(false);
+    let _: &mut ReleaseUpdateSnapshot = snap
+        .set_full_app_wasm_active(true)
+        .set_active_source(GUEST_SOURCE_GITHUB.to_string())
+        .set_active_sha256(hist_github.get_sha256().clone())
+        .set_version_history(vec![hist_github, hist_proxy]);
+    let mut live: HotUpdateLiveStatus = HotUpdateLiveStatus::default();
+    let _: &mut HotUpdateLiveStatus = live
+        .set_connected(true)
+        .set_server_url("http://127.0.0.1:8787".to_string());
+    let sync_state: GuestUpdaterSyncState = GuestUpdaterSyncState::new(snap.clone(), live);
+    let payload: Vec<u8> = sync_state.encode_json().unwrap();
+    guest.handle_event(GuestHostEvent::Custom {
+        channel: GUEST_CHANNEL_UPDATER_SYNC.to_string(),
+        payload,
+    });
+    guest.handle_event(GuestHostEvent::Custom {
+        channel: GUEST_CHANNEL_NAVIGATE.to_string(),
+        payload: ROUTE_SETTINGS.as_bytes().to_vec(),
+    });
+    let mut dl: DisplayList = DisplayList::default();
+    assert!(guest.render(1280.0, 800.0, 2.0, &mut dl));
+    assert!(!dl.get_commands().is_empty());
+    PlatformKind::clear_guest_host_platform();
+    ReleaseTarget::clear_guest_host_target();
+    ReactiveRuntime::reset();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app_with_viewport(true, RenderMode::Software, 1280, 800, 1.0).unwrap();
+    let _: bool = state.get_release_update_snapshot().set(snap);
+    let _: bool = state.get_route().set(ROUTE_SETTINGS.to_string());
+    let _: FrameStats = app.step_frame().unwrap();
+    for _ in 0..40 {
+        if !app.has_active_animations() {
+            break;
+        }
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let audit_cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default();
+    let report: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &audit_cfg);
+    assert_eq!(
+        report.get_error_count(),
+        0,
+        "unified settings history UI audit errors: {:?}",
+        report.get_findings()
+    );
+    ReactiveRuntime::reset();
+}

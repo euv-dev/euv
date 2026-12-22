@@ -177,7 +177,7 @@ pub(crate) const WEB_OTA_SSE_ERR_PREFIX: &str = "Browser EventSource error:";
 /// Card heading for the AI Dynamic UI Renderer Studio showcase on `/dynamic`.
 pub(crate) const AI_STUDIO_CARD_TITLE: &str = "AI Dynamic UI Renderer Studio (EuvAiDynamicUi)";
 /// Card subtitle for the AI Dynamic UI Renderer Studio showcase.
-pub(crate) const AI_STUDIO_CARD_SUB: &str = "Render LLM-generated JSON specifications natively into 34 euv-ui widgets with sandboxed reactive state, Conditional/Repeat control flow, 16 safe ops, and live partial-JSON streaming.";
+pub(crate) const AI_STUDIO_CARD_SUB: &str = "Render LLM-generated OpenUI-Lang or AiDynamicSpec v2 JSON natively into 45 euv-ui widgets with pre-compiled 60fps 2D GameCanvas, interactive 3D Scene3d, audio, custom styles, and live streaming.";
 /// Preset selector label for the interactive Todo & Task application.
 pub(crate) const AI_STUDIO_PRESET_TODO_LABEL: &str = "Live Todo App";
 /// Preset selector label for the reactive KPI & Chart dashboard.
@@ -186,6 +186,10 @@ pub(crate) const AI_STUDIO_PRESET_DASHBOARD_LABEL: &str = "KPI Dashboard";
 pub(crate) const AI_STUDIO_PRESET_WORKSPACE_LABEL: &str = "Workspace + Web";
 /// Preset selector label for the progressive Streaming JSON simulator.
 pub(crate) const AI_STUDIO_PRESET_STREAM_LABEL: &str = "Streaming JSON";
+/// Preset selector label for the playable 60fps 2D Arcade Game built purely in OpenUI-Lang.
+pub(crate) const AI_STUDIO_PRESET_GAME_LABEL: &str = "2D Arcade Game";
+/// Preset selector label for the interactive 3D Solar System built purely in OpenUI-Lang.
+pub(crate) const AI_STUDIO_PRESET_SCENE3D_LABEL: &str = "3D Solar System";
 /// Button label starting a progressive partial-JSON stream simulation.
 pub(crate) const AI_STUDIO_BTN_SIMULATE_STREAM: &str = "Simulate AI Stream";
 /// Button label advancing the simulated stream to the next token chunk.
@@ -585,3 +589,182 @@ pub(crate) const AI_STUDIO_PRESET_STREAM_JSON: &str = r#"{
     ]
   }
 }"#;
+/// Preset 5 OpenUI-Lang program: playable 60fps 2D Arcade Brick-Breaker with user `fn` helpers, held-keys, particles, sprite_grid, audio cues, and fullscreen.
+pub(crate) const AI_STUDIO_PRESET_GAME_OPENUI: &str = r##"
+title = "Neon Brick Breaker (Dynamic 60fps Game)"
+state = { px: 210, bx: 240, by: 165, vx: 170, vy: -185, score: 0, lives: 3, bricks: [], sparks: [], won: false, over: false }
+on_mount = @Run("init_game")
+init_game = Script("""
+let arr = [];
+let palette = ["#ef4444", "#f97316", "#eab308", "#22c55e", "#38bdf8"];
+for row in 0..4 {
+  for col in 0..8 {
+    arr.push({ x: 24 + col * 56, y: 34 + row * 22, w: 48, h: 14, alive: true, color: palette[row % 5] });
+  }
+}
+state.bricks = arr;
+state.sparks = [];
+state.px = 210;
+state.bx = 240;
+state.by = 175;
+state.vx = 165;
+state.vy = -180;
+state.score = 0;
+state.lives = 3;
+state.won = false;
+state.over = false;
+""")
+tick_game = Script("""
+if (state.won || state.over) { return; }
+let dt = clamp(event.dt ?? 0.016, 0.004, 0.05);
+let keys = event.keys ?? {};
+if (keys.ArrowLeft || keys.KeyA) { state.px = clamp(state.px - 280 * dt, 10, 410); }
+if (keys.ArrowRight || keys.KeyD) { state.px = clamp(state.px + 280 * dt, 10, 410); }
+let nx = state.bx + state.vx * dt;
+let ny = state.by + state.vy * dt;
+if (nx < 8) { nx = 8; state.vx = abs(state.vx); play_tone(320, 30, 0.15); }
+if (nx > 472) { nx = 472; state.vx = -abs(state.vx); play_tone(320, 30, 0.15); }
+if (ny < 8) { ny = 8; state.vy = abs(state.vy); play_tone(360, 30, 0.15); }
+if (ny >= 238 && ny <= 254 && nx >= state.px - 6 && nx <= state.px + 76 && state.vy > 0) {
+  ny = 238;
+  let offset = (nx - (state.px + 35)) / 35;
+  state.vx = clamp(offset * 250, -240, 240);
+  state.vy = -abs(state.vy);
+  play_sound("click", 0.4);
+}
+if (ny > 276) {
+  state.lives = state.lives - 1;
+  if (state.lives <= 0) {
+    state.over = true;
+    play_sound("error", 0.5);
+  } else {
+    nx = state.px + 35;
+    ny = 210;
+    state.vy = -180;
+    play_tone(180, 90, 0.25);
+  }
+}
+let remaining = 0;
+let bricks = state.bricks ?? [];
+let sparks = state.sparks ?? [];
+for i in 0..len(bricks) {
+  let b = bricks[i];
+  if (!b.alive) { continue; }
+  if (nx + 6 >= b.x && nx - 6 <= b.x + b.w && ny + 6 >= b.y && ny - 6 <= b.y + b.h) {
+    b.alive = false;
+    bricks[i] = b;
+    state.vy = -state.vy;
+    state.score = state.score + 100;
+    play_tone(520 + (state.score % 300), 45, 0.2);
+    for s in 0..5 {
+      sparks.push({ x: b.x + b.w * 0.5, y: b.y + b.h * 0.5, vx: (rand() - 0.5) * 140, vy: (rand() - 0.5) * 140, life: 0.4, color: b.color });
+    }
+  } else {
+    remaining += 1;
+  }
+}
+let next_sparks = [];
+for p in sparks {
+  let nl = p.life - dt;
+  if (nl > 0) {
+    next_sparks.push({ x: p.x + p.vx * dt, y: p.y + p.vy * dt, vx: p.vx, vy: p.vy + 220 * dt, life: nl, color: p.color });
+  }
+}
+state.bricks = bricks;
+state.sparks = next_sparks;
+state.bx = nx;
+state.by = ny;
+if (remaining == 0 && len(bricks) > 0) {
+  state.won = true;
+  play_sound("success", 0.6);
+}
+""")
+move_paddle = Script("""
+state.px = clamp((event.x ?? 240) - 35, 10, 410);
+""")
+key_game = Script("""
+if (event.key == "ArrowLeft" || event.key == "KeyA") { state.px = clamp(state.px - 22, 10, 410); }
+if (event.key == "ArrowRight" || event.key == "KeyD") { state.px = clamp(state.px + 22, 10, 410); }
+if (event.key == "KeyR" || event.key == "Space") {
+  if (state.won || state.over) { state.lives = 3; state.score = 0; state.won = false; state.over = false; state.bx = 240; state.by = 175; state.vy = -180; }
+}
+""")
+draw_game = Script("""
+fn draw_star(cx, cy) {
+  sprite_grid(cx, cy, 3, ["..1..", ".111.", "11111", ".111.", "..1.."], { "1": "#fde047" });
+}
+gradient_rect(0, 0, 480, 272, "#0b1120", "#1e1b4b", 0, 0);
+grid(0, 0, 480, 272, 24, "#1e293b55", 1);
+for b in state.bricks {
+  if (b.alive) {
+    shadow(b.x, b.y + 2, b.w, b.h, 4, 6, "#00000066");
+    rect(b.x, b.y, b.w, b.h, b.color, 4);
+    rect(b.x + 3, b.y + 2, b.w - 6, 3, "#ffffff44", 2);
+  }
+}
+for p in state.sparks {
+  circle(p.x, p.y, clamp(p.life * 8, 1, 4), p.color);
+}
+gradient_rect(state.px, 244, 70, 10, "#38bdf8", "#818cf8", 5, 90);
+circle(state.bx, state.by, 6, "#f8fafc");
+circle_stroke(state.bx, state.by, 8, "#38bdf888", 1.5);
+draw_star(12, 8);
+text(34, 10, "SCORE " + str(state.score), 13, "#f8fafc", "left", true, true);
+text(468, 10, "LIVES " + str(state.lives), 13, "#fda4af", "right", true, true);
+if (state.won) {
+  rect(110, 104, 260, 64, "#064e3bee", 12);
+  text(240, 128, "STAGE CLEARED!", 18, "#6ee7b7", "center", true, false);
+}
+if (state.over) {
+  rect(110, 104, 260, 64, "#7f1d1dee", 12);
+  text(240, 128, "GAME OVER - Press R", 17, "#fecaca", "center", true, false);
+}
+""")
+root = Column([hdr, board, bar], 10)
+hdr = Row([Badge("60fps AST VM", "primary"), Badge("Score: {{state.score}}", "success"), Badge("Lives: {{state.lives}}", "warning")], 8)
+board = GameCanvas("Neon Brick Breaker", 480, 272, draw_game, { on_tick: tick_game, on_key: key_game, on_pointer_move: move_paddle, on_pointer_down: move_paddle, fps: 60, controls: true, fullscreen: true })
+bar = Row([Button("Restart Stage", @Run("init_game"), "primary"), Button("Bonus Sound", @Sound("success"), "outline")], 8)
+"##;
+/// Preset 6 OpenUI-Lang program: interactive 3D Solar System built with `Scene3d` + `scene3d_*` scripting, click picking, orbit/zoom, and fullscreen.
+pub(crate) const AI_STUDIO_PRESET_SCENE3D_OPENUI: &str = r##"
+title = "Interactive 3D Solar System (Dynamic Scene3d)"
+state = { speed: 1.2, selected: "Earth", show_orbits: true }
+draw_solar = Script("""
+let t = (event.time ?? 0) * (state.speed ?? 1.0);
+scene3d_sky("#020617", "#1e1b4b");
+scene3d_light(0.6, 0.9, 0.7, 0.35);
+scene3d_grid(12, 1.0, "#33415555");
+scene3d_mesh("Sun", "sphere", [0, 0, 0], [0, t * 0.4, 0], [1.15, 1.15, 1.15], "#f59e0b");
+scene3d_text("SUN", [0, 1.5, 0], "#fde047");
+let mx = cos(t * 1.9) * 2.2;
+let mz = sin(t * 1.9) * 2.2;
+scene3d_mesh("Mercury", "octahedron", [mx, 0, mz], [0, t * 2.0, 0], [0.35, 0.35, 0.35], "#94a3b8");
+let ex = cos(t * 1.0) * 3.8;
+let ez = sin(t * 1.0) * 3.8;
+scene3d_mesh("Earth", "sphere", [ex, 0, ez], [0, t * 1.5, 0], [0.58, 0.58, 0.58], "#38bdf8");
+scene3d_text("EARTH", [ex, 0.95, ez], "#7dd3fc");
+let moon_x = ex + cos(t * 3.8) * 1.0;
+let moon_z = ez + sin(t * 3.8) * 1.0;
+scene3d_mesh("Moon", "cube", [moon_x, 0.15, moon_z], [t, t * 1.2, 0], [0.22, 0.22, 0.22], "#e2e8f0");
+let sx = cos(t * 0.55 + 1.8) * 5.6;
+let sz = sin(t * 0.55 + 1.8) * 5.6;
+scene3d_mesh("Saturn", "sphere", [sx, 0, sz], [0, t * 0.8, 0], [0.78, 0.78, 0.78], "#eab308");
+scene3d_mesh("SaturnRing", "torus", [sx, 0, sz], [1.25, t * 0.5, 0.3], [1.25, 1.25, 0.35], "#fcd34d");
+scene3d_text("SATURN", [sx, 1.25, sz], "#fde68a");
+if (state.show_orbits) {
+  scene3d_line([0, 0, 0], [ex, 0, ez], "#38bdf855", 1.5);
+  scene3d_line([0, 0, 0], [sx, 0, sz], "#eab30855", 1.5);
+}
+""")
+pick_body = Script("""
+if (event.object_id) {
+  state.selected = event.object_id;
+  play_sound("click", 0.35);
+  toast("Selected 3D body: " + event.object_id);
+}
+""")
+root = Column([top_row, viewport, ctrl_row], 10)
+top_row = Row([Badge("Scripted 3D Engine", "primary"), Badge("Selected: {{state.selected}}", "success")], 8)
+viewport = Scene3d("Solar System", 520, 300, draw_solar, { on_pick: pick_body, fps: 60, fullscreen: true })
+ctrl_row = Row([Slider("speed", 0.0, 3.0, 0.2), Switch("show_orbits", "Orbit Guides")], 12)
+"##;

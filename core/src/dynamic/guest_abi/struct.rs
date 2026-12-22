@@ -20,6 +20,13 @@ pub struct GuestHostInit {
     pub(crate) dark_mode: bool,
     /// Normalized host platform identifier (e.g. `"macos"`, `"ios"`, `"android"`, `"web"`).
     pub(crate) platform_name: String,
+    /// Normalized host CPU architecture string (e.g. `"aarch64"`, `"x86_64"`, `"wasm32"`).
+    #[serde(default)]
+    pub(crate) host_arch: String,
+    /// Whether the real host is running inside an iOS/iPadOS simulator.
+    #[serde(default)]
+    #[get(type(copy))]
+    pub(crate) host_is_simulator: bool,
     /// Preferred BCP-47 locale tag (e.g. `"en-US"`).
     pub(crate) locale: String,
     /// Logical guest application version string.
@@ -85,4 +92,13 @@ pub(crate) struct WireCursor<'a> {
     pub(crate) bytes: &'a [u8],
     /// Current read byte offset within `bytes`.
     pub(crate) pos: usize,
+}
+
+/// Host-to-guest synchronized updater snapshot bundling both GitHub Releases and Proxy hot-update state.
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
+pub struct GuestUpdaterSyncState {
+    /// Current GitHub Releases + unified version-history snapshot owned by the host controller.
+    pub(crate) release_snapshot: ReleaseUpdateSnapshot,
+    /// Current live hot-update server / proxy connection status owned by the host `DynamicUpdateHub`.
+    pub(crate) hot_update_status: HotUpdateLiveStatus,
 }

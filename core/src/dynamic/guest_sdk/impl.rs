@@ -561,6 +561,16 @@ impl GuestSdkHost {
         let Ok(init) = GuestHostInit::decode_json(&raw_bytes) else {
             return GUEST_SDK_STATUS_DECODE_ERROR;
         };
+        if let Some(platform) = PlatformKind::from_str_id(init.get_platform_name()) {
+            PlatformKind::set_guest_host_platform(platform);
+            if !init.get_host_arch().trim().is_empty() {
+                ReleaseTarget::set_guest_host_target(ReleaseTarget::new(
+                    platform,
+                    init.get_host_arch().trim().to_string(),
+                    init.get_host_is_simulator(),
+                ));
+            }
+        }
         let app: A = A::init(init);
         GUEST_SDK_HARNESS.with(|cell: &RefCell<GuestSdkHarnessState>| {
             let mut state: RefMut<'_, GuestSdkHarnessState> = cell.borrow_mut();
@@ -1135,6 +1145,22 @@ impl GuestSdkHost {
             let _: &[u8] = payload;
             true
         }
+    }
+
+    /// Sends a structured `GuestUpdaterCommand` from a running guest WASM module to the host shell via `euv_host::push_window_command`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&GuestUpdaterCommand` - Updater or proxy control command to execute on the host.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the host accepted the command payload.
+    pub fn host_send_updater_command(cmd: &GuestUpdaterCommand) -> bool {
+        let Ok(encoded) = cmd.encode_window_command() else {
+            return false;
+        };
+        Self::host_push_window_command(&encoded)
     }
 
     /// Requests an immediate host frame wakeup via `"euv_host::request_frame_wakeup"`.

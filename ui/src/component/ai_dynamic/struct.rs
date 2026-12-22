@@ -1,9 +1,118 @@
 use super::*;
 
+/// Declarative native-parity style descriptor compiled directly into `euv::Style` for dynamic components.
+#[derive(Clone, Data, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(default)]
+pub struct AiDynamicStyle {
+    /// Width CSS-like token (`"100%"`, `"240"`, `"fit"`, `"auto"`).
+    pub(crate) width: String,
+    /// Height token (`"100%"`, `"180"`, `"fit"`, `"auto"`).
+    pub(crate) height: String,
+    /// Minimum width token.
+    pub(crate) min_width: String,
+    /// Maximum width token.
+    pub(crate) max_width: String,
+    /// Minimum height token.
+    pub(crate) min_height: String,
+    /// Maximum height token.
+    pub(crate) max_height: String,
+    /// Uniform inner padding in logical pixels.
+    #[get(type(copy))]
+    pub(crate) padding: Option<f32>,
+    /// Horizontal inner padding in logical pixels.
+    #[get(type(copy))]
+    pub(crate) padding_x: Option<f32>,
+    /// Vertical inner padding in logical pixels.
+    #[get(type(copy))]
+    pub(crate) padding_y: Option<f32>,
+    /// Uniform outer margin in logical pixels.
+    #[get(type(copy))]
+    pub(crate) margin: Option<f32>,
+    /// Spacing gap between flex children in logical pixels.
+    #[get(type(copy))]
+    pub(crate) gap: Option<f32>,
+    /// Flex direction (`"row"` or `"column"`).
+    pub(crate) flex_direction: String,
+    /// Enables flex wrapping when `Some(true)`.
+    #[get(type(copy))]
+    pub(crate) flex_wrap: Option<bool>,
+    /// Main-axis justification (`"start"`, `"center"`, `"end"`, `"between"`, `"around"`, `"evenly"`).
+    pub(crate) justify: String,
+    /// Cross-axis alignment (`"start"`, `"center"`, `"end"`, `"stretch"`).
+    pub(crate) align: String,
+    /// Flex grow factor (`>= 0.0`).
+    #[get(type(copy))]
+    pub(crate) flex_grow: Option<f32>,
+    /// Flex shrink factor (`>= 0.0`).
+    #[get(type(copy))]
+    pub(crate) flex_shrink: Option<f32>,
+    /// Positioning mode (`"relative"` or `"absolute"`).
+    pub(crate) position: String,
+    /// Top inset offset in logical pixels.
+    #[get(type(copy))]
+    pub(crate) top: Option<f32>,
+    /// Right inset offset in logical pixels.
+    #[get(type(copy))]
+    pub(crate) right: Option<f32>,
+    /// Bottom inset offset in logical pixels.
+    #[get(type(copy))]
+    pub(crate) bottom: Option<f32>,
+    /// Left inset offset in logical pixels.
+    #[get(type(copy))]
+    pub(crate) left: Option<f32>,
+    /// Stacking z-index layer.
+    #[get(type(copy))]
+    pub(crate) z_index: Option<i32>,
+    /// Solid background hex color (`#RRGGBB`/`#RRGGBBAA`) or theme token name.
+    pub(crate) background: String,
+    /// Optional 2-stop linear gradient starting color.
+    pub(crate) gradient_start: String,
+    /// Optional 2-stop linear gradient ending color.
+    pub(crate) gradient_end: String,
+    /// Optional linear gradient angle in degrees.
+    #[get(type(copy))]
+    pub(crate) gradient_angle: Option<f32>,
+    /// Foreground text hex color or theme token name.
+    pub(crate) color: String,
+    /// Border hex color or theme token name.
+    pub(crate) border_color: String,
+    /// Border thickness in logical pixels.
+    #[get(type(copy))]
+    pub(crate) border_width: Option<f32>,
+    /// Corner radius in logical pixels.
+    #[get(type(copy))]
+    pub(crate) radius: Option<f32>,
+    /// Element opacity multiplier in `0.0..=1.0`.
+    #[get(type(copy))]
+    pub(crate) opacity: Option<f32>,
+    /// Optional drop shadow blur radius in logical pixels.
+    #[get(type(copy))]
+    pub(crate) shadow_blur: Option<f32>,
+    /// Optional drop shadow vertical offset in logical pixels.
+    #[get(type(copy))]
+    pub(crate) shadow_y: Option<f32>,
+    /// Optional drop shadow hex color.
+    pub(crate) shadow_color: String,
+    /// Overflow clipping behavior (`"visible"`, `"hidden"`, `"scroll"`).
+    pub(crate) overflow: String,
+    /// Pointer cursor style (`"default"`, `"pointer"`, `"grab"`).
+    pub(crate) cursor: String,
+    /// Font size in logical pixels.
+    #[get(type(copy))]
+    pub(crate) font_size: Option<f32>,
+    /// Font weight (`"normal"`, `"medium"`, `"semibold"`, `"bold"`).
+    pub(crate) font_weight: String,
+    /// Horizontal text alignment (`"left"`, `"center"`, `"right"`).
+    pub(crate) text_align: String,
+    /// Uses monospace font family when `Some(true)`.
+    #[get(type(copy))]
+    pub(crate) monospace: Option<bool>,
+}
+
 /// Complete declarative AI dynamic UI specification rendered by `EuvAiDynamicUi`.
 #[derive(Clone, Data, Debug, Deserialize, New, PartialEq, Serialize)]
 pub struct AiDynamicSpec {
-    /// Schema format version (`1` by default).
+    /// Schema format version (`2` by default; backward-compatible with `1`).
     #[get(type(copy))]
     #[serde(default = "default_ai_dynamic_version")]
     pub(crate) version: u32,
@@ -18,6 +127,14 @@ pub struct AiDynamicSpec {
     pub(crate) initial_state: AiDynamicStateMap,
     /// Root declarative node tree.
     pub(crate) root: AiDynamicNode,
+    /// Named reusable logic and script handler pipelines referenced by `CallHandler`, `Canvas2d`, and `Viewport3d`.
+    #[new(skip)]
+    #[serde(default)]
+    pub(crate) handlers: BTreeMap<String, Vec<AiDynamicOp>>,
+    /// Optional lifecycle operations executed automatically once on component mount.
+    #[new(skip)]
+    #[serde(default)]
+    pub(crate) on_mount: Vec<AiDynamicOp>,
 }
 
 /// Single named tab pane inside `AiDynamicNode::Tabs`.
@@ -101,13 +218,17 @@ pub struct AiDynamicEvalScope {
 }
 
 /// Internal runtime bundle shared across mounted dynamic nodes and event handlers.
-#[derive(Clone, CustomDebug, Data, New)]
+#[derive(Clone, CustomDebug, Data)]
 pub(crate) struct AiDynamicRuntime {
     /// Reactive state map driving live templates, expressions, controls, and control flow.
     #[get(type(copy))]
     pub(crate) state: Signal<AiDynamicStateMap>,
     /// Immutable snapshot of the initial state restored by `AiDynamicOp::ResetState`.
     pub(crate) initial_state: Rc<AiDynamicStateMap>,
+    /// Shared named reusable handlers map (`AiDynamicSpec::handlers`).
+    pub(crate) handlers: Rc<BTreeMap<String, Vec<AiDynamicOp>>>,
+    /// Shared native game audio bus receiving `PlaySound` cues.
+    pub(crate) audio_bus: Rc<RefCell<AudioBus>>,
     /// Reactive toast banner signal rendered at the top of the dynamic surface.
     #[get(type(copy))]
     pub(crate) toast: Signal<Option<AiDynamicToastState>>,
@@ -116,7 +237,7 @@ pub(crate) struct AiDynamicRuntime {
     /// Active inline WebView preview target `(title, url)` toggled by `OpenWebView` / `CloseWebView`.
     #[get(type(copy))]
     pub(crate) active_webview: Signal<Option<(String, String)>>,
-    /// Optional host event callback invoked for `EmitAction`, `OpenWebView`, `CloseWebView`, and `CopyText`.
+    /// Optional host event callback invoked for `EmitAction`, `OpenWebView`, `CloseWebView`, `CopyText`, `PlaySound`, `PlayTone`, and `SendPrompt`.
     #[debug(skip)]
     #[get(skip)]
     pub(crate) host_callback: Option<AiDynamicHostCallback>,
