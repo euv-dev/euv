@@ -27,6 +27,9 @@ pub(crate) struct AiScriptFnDef {
 pub struct AiScriptExecResult {
     /// Updated reactive application state map (`state.*`).
     pub(crate) next_state: BTreeMap<String, Value>,
+    /// Whether the script mutated reactive `state.*` or advanced the persisted PRNG seed.
+    #[get(type(copy))]
+    pub(crate) state_changed: bool,
     /// Optional explicit return value from `return expr;`.
     #[get(skip)]
     pub(crate) return_value: Option<Value>,
@@ -55,10 +58,12 @@ pub(crate) struct AiScriptParser<'a> {
 
 /// Mutable fuel-bounded execution environment for a single script invocation.
 pub(crate) struct AiScriptExecEnv<'a> {
-    /// Live reactive state map (`state.*`).
-    pub(crate) state: BTreeMap<String, Value>,
-    /// Read-only event map (`event.*`).
-    pub(crate) event: BTreeMap<String, Value>,
+    /// Borrowed initial reactive state map (`state.*`) prior to copy-on-write mutation.
+    pub(crate) base_state: &'a BTreeMap<String, Value>,
+    /// Lazily cloned reactive state map materialized only on first state write.
+    pub(crate) mutated_state: Option<BTreeMap<String, Value>>,
+    /// Borrowed read-only event map (`event.*`).
+    pub(crate) event: &'a BTreeMap<String, Value>,
     /// Hoisted user-defined functions table.
     pub(crate) functions: &'a BTreeMap<String, AiScriptFnDef>,
     /// Lexical local variable frames.

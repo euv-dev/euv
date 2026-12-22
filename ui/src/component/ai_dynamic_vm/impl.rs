@@ -47,6 +47,64 @@ impl AiDynamicScriptVm {
         Ok(CompiledDynamicScript { stmts, functions })
     }
 
+    /// Executes a pre-compiled script inside a copy-on-write execution environment.
+    ///
+    /// # Arguments
+    ///
+    /// - `&'a CompiledDynamicScript` - Pre-compiled script AST.
+    /// - `&'a BTreeMap<String, Value>` - Borrowed initial reactive state map (`state.*`).
+    /// - `&'a BTreeMap<String, Value>` - Borrowed read-only event payload map (`event.*`).
+    /// - `(f32, f32)` - Logical viewport dimensions `(width, height)`.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(AiScriptExecEnv<'a>, AiScriptFlow), String>` - Final execution environment and control-flow result.
+    fn run_compiled<'a>(
+        compiled: &'a CompiledDynamicScript,
+        state: &'a BTreeMap<String, Value>,
+        event: &'a BTreeMap<String, Value>,
+        canvas_size: (f32, f32),
+    ) -> Result<(AiScriptExecEnv<'a>, AiScriptFlow), String> {
+        let seed: u64 = state
+            .get(AI_SCRIPT_STATE_RNG_KEY)
+            .and_then(|v: &Value| v.as_u64())
+            .filter(|n: &u64| *n != 0)
+            .unwrap_or(AI_SCRIPT_DEFAULT_RNG_SEED);
+        let safe_w: f32 = if canvas_size.0 > 0.0 && canvas_size.0.is_finite() {
+            canvas_size.0
+        } else {
+            AI_SCRIPT_DEFAULT_CANVAS_W
+        };
+        let safe_h: f32 = if canvas_size.1 > 0.0 && canvas_size.1.is_finite() {
+            canvas_size.1
+        } else {
+            AI_SCRIPT_DEFAULT_CANVAS_H
+        };
+        let mut env: AiScriptExecEnv<'a> = AiScriptExecEnv {
+            base_state: state,
+            mutated_state: None,
+            event,
+            functions: &compiled.functions,
+            scopes: vec![BTreeMap::new()],
+            canvas_size: (safe_w, safe_h),
+            draw_commands: Vec::new(),
+            scene3d_commands: Vec::new(),
+            audio_commands: Vec::new(),
+            host_commands: Vec::new(),
+            rng_state: seed,
+            steps: 0,
+            depth: 0,
+        };
+        let flow: AiScriptFlow = env.exec_block(&compiled.stmts)?;
+        if env.rng_state != seed {
+            let rng_val: Value = Value::from(env.rng_state);
+            let _: Option<Value> = env
+                .state_mut()
+                .insert(AI_SCRIPT_STATE_RNG_KEY.to_string(), rng_val);
+        }
+        Ok((env, flow))
+    }
+
     /// Executes a pre-compiled [`CompiledDynamicScript`] against `state` and `event` with zero re-parsing overhead.
     ///
     /// # Arguments
@@ -65,48 +123,18 @@ impl AiDynamicScriptVm {
         event: &BTreeMap<String, Value>,
         canvas_size: (f32, f32),
     ) -> Result<AiScriptExecResult, String> {
-        let seed: u64 = state
-            .get(AI_SCRIPT_STATE_RNG_KEY)
-            .and_then(|v: &Value| v.as_u64())
-            .filter(|n: &u64| *n != 0)
-            .unwrap_or(AI_SCRIPT_DEFAULT_RNG_SEED);
-        let safe_w: f32 = if canvas_size.0 > 0.0 && canvas_size.0.is_finite() {
-            canvas_size.0
-        } else {
-            AI_SCRIPT_DEFAULT_CANVAS_W
-        };
-        let safe_h: f32 = if canvas_size.1 > 0.0 && canvas_size.1.is_finite() {
-            canvas_size.1
-        } else {
-            AI_SCRIPT_DEFAULT_CANVAS_H
-        };
-        let mut env: AiScriptExecEnv<'_> = AiScriptExecEnv {
-            state: state.clone(),
-            event: event.clone(),
-            functions: &compiled.functions,
-            scopes: vec![BTreeMap::new()],
-            canvas_size: (safe_w, safe_h),
-            draw_commands: Vec::new(),
-            scene3d_commands: Vec::new(),
-            audio_commands: Vec::new(),
-            host_commands: Vec::new(),
-            rng_state: seed,
-            steps: 0,
-            depth: 0,
-        };
-        let flow: AiScriptFlow = env.exec_block(&compiled.stmts)?;
-        if env.rng_state != seed {
-            let _: Option<Value> = env.state.insert(
-                AI_SCRIPT_STATE_RNG_KEY.to_string(),
-                Value::from(env.rng_state),
-            );
-        }
+        let (env, flow): (AiScriptExecEnv<'_>, AiScriptFlow) =
+            Self::run_compiled(compiled, state, event, canvas_size)?;
         let return_value: Option<Value> = match flow {
             AiScriptFlow::Return(val) => Some(val),
             _ => None,
         };
+        let state_changed: bool = env.mutated_state.is_some();
+        let next_state: BTreeMap<String, Value> =
+            env.mutated_state.unwrap_or_else(|| state.clone());
         Ok(AiScriptExecResult {
-            next_state: env.state,
+            next_state,
+            state_changed,
             return_value,
             draw_commands: env.draw_commands,
             scene3d_commands: env.scene3d_commands,
@@ -155,9 +183,9 @@ impl AiDynamicScriptVm {
         canvas_size: (f32, f32),
     ) -> Result<Vec<AiCanvasDrawCmd>, String> {
         let empty_event: BTreeMap<String, Value> = BTreeMap::new();
-        let res: AiScriptExecResult =
-            Self::execute_compiled(compiled, state, &empty_event, canvas_size)?;
-        Ok(res.draw_commands)
+        let (env, _): (AiScriptExecEnv<'_>, AiScriptFlow) =
+            Self::run_compiled(compiled, state, &empty_event, canvas_size)?;
+        Ok(env.draw_commands)
     }
 
     /// Evaluates a 2D draw script source string against live reactive state.
@@ -197,9 +225,9 @@ impl AiDynamicScriptVm {
         canvas_size: (f32, f32),
     ) -> Result<Vec<AiScene3dCmd>, String> {
         let empty_event: BTreeMap<String, Value> = BTreeMap::new();
-        let res: AiScriptExecResult =
-            Self::execute_compiled(compiled, state, &empty_event, canvas_size)?;
-        Ok(res.scene3d_commands)
+        let (env, _): (AiScriptExecEnv<'_>, AiScriptFlow) =
+            Self::run_compiled(compiled, state, &empty_event, canvas_size)?;
+        Ok(env.scene3d_commands)
     }
 
     /// Validates that a sandboxed script parses cleanly within byte and nesting limits without executing side effects.
@@ -980,6 +1008,51 @@ impl<'a> AiScriptParser<'a> {
 
 /// Fuel-bounded sandboxed interpreter implementation for [`AiScriptExecEnv`].
 impl<'a> AiScriptExecEnv<'a> {
+    /// Returns a shared reference to the live reactive state map without cloning until first mutation.
+    ///
+    /// # Returns
+    ///
+    /// - `&BTreeMap<String, Value>` - Active reactive state map.
+    fn state_ref(&self) -> &BTreeMap<String, Value> {
+        let Self {
+            base_state,
+            mutated_state,
+            ..
+        } = self;
+        mutated_state.as_ref().unwrap_or(base_state)
+    }
+
+    /// Materializes a private copy of `base_state` on first write and returns a mutable reference.
+    ///
+    /// # Returns
+    ///
+    /// - `&mut BTreeMap<String, Value>` - Mutable reactive state map.
+    fn state_mut(&mut self) -> &mut BTreeMap<String, Value> {
+        let Self {
+            base_state,
+            mutated_state,
+            ..
+        } = self;
+        mutated_state.get_or_insert_with(|| (*base_state).clone())
+    }
+
+    /// Returns whether `name` is currently shadowed by a lexical local variable binding.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Identifier name to check.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when any active local scope binds `name`.
+    fn has_local_binding(&self, name: &str) -> bool {
+        let Self { scopes, .. } = self;
+        scopes
+            .iter()
+            .rev()
+            .any(|frame: &BTreeMap<String, Value>| frame.contains_key(name))
+    }
+
     /// Consumes one fuel unit and aborts with `AI_SCRIPT_ERR_STEP_LIMIT` if exhausted.
     ///
     /// # Returns
@@ -1222,7 +1295,7 @@ impl<'a> AiScriptExecEnv<'a> {
                 return Ok(());
             };
             let key: String = ai_script_val_to_string(first);
-            let Self { state, .. } = self;
+            let state: &mut BTreeMap<String, Value> = self.state_mut();
             if !state.contains_key(&key) && state.len() >= AI_SCRIPT_MAX_COLLECTION_LEN {
                 return Err(AI_SCRIPT_ERR_COLLECTION_LIMIT.to_string());
             }
@@ -1253,8 +1326,8 @@ impl<'a> AiScriptExecEnv<'a> {
     ///
     /// - `Value` - Resolved value or `Null`.
     fn lookup_ident(&self, name: &str) -> Value {
+        let state: &BTreeMap<String, Value> = self.state_ref();
         let Self {
-            state,
             event,
             scopes,
             canvas_size,
@@ -1316,6 +1389,21 @@ impl<'a> AiScriptExecEnv<'a> {
                 Ok(Value::Object(map))
             }
             AiScriptExpr::Field { target, field } => {
+                if let AiScriptExpr::Ident(root_name) = target.as_ref() {
+                    if root_name == AI_SCRIPT_IDENT_STATE
+                        && !self.has_local_binding(AI_SCRIPT_IDENT_STATE)
+                    {
+                        self.tick_fuel()?;
+                        return Ok(self.state_ref().get(field).cloned().unwrap_or(Value::Null));
+                    }
+                    if root_name == AI_SCRIPT_IDENT_EVENT
+                        && !self.has_local_binding(AI_SCRIPT_IDENT_EVENT)
+                    {
+                        self.tick_fuel()?;
+                        let Self { event, .. } = self;
+                        return Ok(event.get(field).cloned().unwrap_or(Value::Null));
+                    }
+                }
                 let base: Value = self.eval_expr(target)?;
                 match base {
                     Value::Object(map) => Ok(map.get(field).cloned().unwrap_or(Value::Null)),
@@ -1333,6 +1421,25 @@ impl<'a> AiScriptExecEnv<'a> {
                 }
             }
             AiScriptExpr::Index { target, index } => {
+                if let AiScriptExpr::Ident(root_name) = target.as_ref() {
+                    if root_name == AI_SCRIPT_IDENT_STATE
+                        && !self.has_local_binding(AI_SCRIPT_IDENT_STATE)
+                    {
+                        self.tick_fuel()?;
+                        let idx_val: Value = self.eval_expr(index)?;
+                        let key: String = ai_script_val_to_string(&idx_val);
+                        return Ok(self.state_ref().get(&key).cloned().unwrap_or(Value::Null));
+                    }
+                    if root_name == AI_SCRIPT_IDENT_EVENT
+                        && !self.has_local_binding(AI_SCRIPT_IDENT_EVENT)
+                    {
+                        self.tick_fuel()?;
+                        let idx_val: Value = self.eval_expr(index)?;
+                        let key: String = ai_script_val_to_string(&idx_val);
+                        let Self { event, .. } = self;
+                        return Ok(event.get(&key).cloned().unwrap_or(Value::Null));
+                    }
+                }
                 let base: Value = self.eval_expr(target)?;
                 let idx_val: Value = self.eval_expr(index)?;
                 match (base, idx_val) {
@@ -1800,6 +1907,49 @@ impl<'a> AiScriptExecEnv<'a> {
                     0.0
                 };
                 Ok(ai_script_num_to_val(s))
+            }
+            AI_SCRIPT_FN_DIST2D => {
+                let dx: f64 = num_at(2, 0.0) - num_at(0, 0.0);
+                let dy: f64 = num_at(3, 0.0) - num_at(1, 0.0);
+                Ok(ai_script_num_to_val(dx.hypot(dy)))
+            }
+            AI_SCRIPT_FN_AABB_OVERLAP => {
+                let x1: f64 = num_at(0, 0.0);
+                let y1: f64 = num_at(1, 0.0);
+                let w1: f64 = num_at(2, 0.0);
+                let h1: f64 = num_at(3, 0.0);
+                let x2: f64 = num_at(4, 0.0);
+                let y2: f64 = num_at(5, 0.0);
+                let w2: f64 = num_at(6, 0.0);
+                let h2: f64 = num_at(7, 0.0);
+                let non_empty: bool = w1 > 0.0 && h1 > 0.0 && w2 > 0.0 && h2 > 0.0;
+                let overlaps_x: bool = x1 < x2 + w2 && x1 + w1 > x2;
+                let overlaps_y: bool = y1 < y2 + h2 && y1 + h1 > y2;
+                Ok(Value::Bool(non_empty && overlaps_x && overlaps_y))
+            }
+            AI_SCRIPT_FN_CIRCLE_OVERLAP => {
+                let dx: f64 = num_at(3, 0.0) - num_at(0, 0.0);
+                let dy: f64 = num_at(4, 0.0) - num_at(1, 0.0);
+                let r1: f64 = num_at(2, 0.0);
+                let r2: f64 = num_at(5, 0.0);
+                let valid_radii: bool = r1 >= 0.0 && r2 >= 0.0;
+                let rad_sum: f64 = r1 + r2;
+                Ok(Value::Bool(
+                    valid_radii && (dx * dx + dy * dy <= rad_sum * rad_sum),
+                ))
+            }
+            AI_SCRIPT_FN_SMOOTHSTEP => {
+                let edge0: f64 = num_at(0, 0.0);
+                let edge1: f64 = num_at(1, 1.0);
+                let x: f64 = num_at(2, 0.0);
+                let span: f64 = edge1 - edge0;
+                let out: f64 = if span.abs() <= f64::EPSILON {
+                    if x < edge0 { 0.0 } else { 1.0 }
+                } else {
+                    let t: f64 = ((x - edge0) / span).clamp(0.0, 1.0);
+                    t * t * (3.0 - 2.0 * t)
+                };
+                Ok(ai_script_num_to_val(out))
             }
             AI_SCRIPT_FN_RAND => {
                 let word: u64 = self.next_rand_u64();

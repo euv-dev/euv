@@ -1882,7 +1882,9 @@ pub(crate) fn run_ai_dynamic_ops_inner(
             AiDynamicOp::RunScript { code } => {
                 if let Ok(exec) = AiDynamicScriptVm::execute(code, state, event_map, viewport_dims)
                 {
-                    *state = exec.get_next_state().clone();
+                    if exec.get_state_changed() {
+                        *state = exec.get_next_state().clone();
+                    }
                     for audio_cmd in exec.get_audio_commands().iter() {
                         match audio_cmd {
                             AiScriptAudioCmd::Cue {
