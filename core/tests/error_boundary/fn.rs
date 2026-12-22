@@ -4612,6 +4612,71 @@ fn software_vs_gpu_option_s_direct_blend_and_5tap_fxaa_parity() {
     assert_eq!(fxaa_out[flat_white], 255);
     let edge_off: usize = ((32 * w + 32) as usize) * 4;
     assert!(fxaa_out[edge_off] > 0 && fxaa_out[edge_off] < 255);
+    let mut reused: Vec<u8> = Vec::with_capacity(diag.len());
+    SoftwareRenderer::apply_fxaa_5tap_srgb_into(&diag, w, h, &mut reused);
+    assert_eq!(reused, fxaa_out);
+    let cap_before: usize = reused.capacity();
+    SoftwareRenderer::apply_fxaa_5tap_srgb_into(&flat, w, h, &mut reused);
+    assert_eq!(reused, flat);
+    assert_eq!(reused.capacity(), cap_before);
+    let mut dl: DisplayList = DisplayList::default();
+    dl.reset(Size::new(320.0, 240.0), 1.0);
+    let saved_pre: (u64, u64) = dl.snapshot_digest_state();
+    dl.push(DrawCommand::PushClip(Rect::new(0.0, 0.0, 100.0, 100.0)));
+    dl.pop_empty_clip(saved_pre);
+    dl.push(DrawCommand::PushClip(Rect::new(0.0, 0.0, 100.0, 100.0)));
+    dl.rollback_to(0, saved_pre);
+    assert_eq!(dl.get_commands().len(), 0);
+    dl.push(DrawCommand::FillRoundedRect {
+        rect: Rect::new(0.0, 0.0, 64.0, 64.0),
+        color: Color::rgba(40, 80, 120, 255),
+        radius: CornerRadius::all(4.0),
+        border: Border::default(),
+    });
+    let hash_pre: u64 = dl.base_layer_hash();
+    assert!(hash_pre != 0);
+    dl.attenuate_range_opacity(0, 1, 0.5);
+    let saved_base: (u64, u64) = dl.snapshot_digest_state();
+    dl.push(DrawCommand::PopClip);
+    dl.sanitize_clip_balance(1, saved_base);
+    dl.finalize_base_layer(dl.get_commands().len());
+    let ver1: u64 = dl.base_layer_hash();
+    assert!(ver1 >= 1);
+    let saved_post: (u64, u64) = dl.snapshot_digest_state();
+    dl.push(DrawCommand::PushClip(Rect::new(0.0, 0.0, 20.0, 20.0)));
+    dl.pop_empty_clip(saved_post);
+    let saved_rb: (u64, u64) = dl.snapshot_digest_state();
+    dl.push(DrawCommand::PopClip);
+    dl.sanitize_clip_balance(dl.get_commands().len() - 1, saved_rb);
+    dl.rollback_to(1, saved_post);
+    assert_eq!(dl.get_commands().len(), 1);
+    let mut rtl_long: String = String::new();
+    for _ in 0..72 {
+        rtl_long.push('א');
+    }
+    let mut renderer_rtl: SoftwareRenderer =
+        SoftwareRenderer::with_config(400, 160, RenderConfig::software());
+    let mut caret_dl: DisplayList = DisplayList::default();
+    caret_dl.reset(Size::new(400.0, 160.0), 1.0);
+    caret_dl.push(DrawCommand::TextCaret {
+        text: "مرحبا ".to_string(),
+        text_rect: Rect::new(8.0, 8.0, 300.0, 32.0),
+        content_rect: Rect::new(8.0, 8.0, 300.0, 32.0),
+        style: TextStyle::default(),
+        color: Color::rgba(255, 255, 255, 255),
+        caret_height: 18.0,
+        multiline: false,
+    });
+    caret_dl.push(DrawCommand::TextCaret {
+        text: rtl_long,
+        text_rect: Rect::new(8.0, 48.0, 380.0, 32.0),
+        content_rect: Rect::new(8.0, 48.0, 380.0, 32.0),
+        style: TextStyle::default(),
+        color: Color::rgba(255, 255, 255, 255),
+        caret_height: 18.0,
+        multiline: false,
+    });
+    let _: (usize, usize) = renderer_rtl.render(&caret_dl, DamageRegion::full());
 }
 
 #[test]
