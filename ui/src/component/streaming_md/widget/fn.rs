@@ -1062,7 +1062,7 @@ pub(crate) fn mount_streaming_open_code_card(
         })
         .mount();
     let copy_buf: Rc<RefCell<String>> = Rc::clone(&live_code_buf);
-    let copy_btn_node: NodeId = EuvButton::new(SMD_BTN_COPY.to_string(), tokens)
+    let copy_btn_node: NodeId = EuvButton::new(UiI18nStrings::current().get_copy().clone(), tokens)
         .ghost()
         .small()
         .on_click(move |_: &Event| {
@@ -1906,7 +1906,7 @@ pub(crate) fn mount_citation_popover_card(
         Flex::AlignItems(AlignItems::Center)
         Space::Gap(Length::Number(SPACE_SM))
     };
-    let close_btn: NodeId = EuvButton::new(SMD_BTN_CLOSE.to_string(), tokens)
+    let close_btn: NodeId = EuvButton::new(UiI18nStrings::current().get_close().clone(), tokens)
         .ghost()
         .small()
         .on_click(move |_: &Event| {

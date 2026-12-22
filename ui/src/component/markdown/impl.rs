@@ -1347,10 +1347,11 @@ impl EuvCodeBlock {
         let m_copied_paint: Rc<Cell<bool>> = Rc::clone(copied_cell);
         let modal_timer_slot: Rc<Cell<u64>> = Rc::clone(copy_timer_slot);
         let modal_copy_slot_ref: Rc<Cell<(NodeId, NodeId)>> = Rc::clone(modal_copy_slot);
-        let init_copy_label: &'static str = if copied_cell.get() {
-            CODE_BUTTON_COPIED
+        let init_i18n: UiI18nStrings = UiI18nStrings::current();
+        let init_copy_label: String = if copied_cell.get() {
+            init_i18n.get_copied().clone()
         } else {
-            CODE_BUTTON_COPY
+            init_i18n.get_copy().clone()
         };
         let modal_copy_btn_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
         let modal_copy_btn_cb: Rc<Cell<NodeId>> = Rc::clone(&modal_copy_btn_cell);
@@ -1365,21 +1366,18 @@ impl EuvCodeBlock {
             let payload: String = selected_opt.unwrap_or_else(|| m_copy_str.to_string());
             let _: bool = m_ctx.copy_to_clipboard(payload.as_str());
             m_copied.set(true);
+            let copied_lbl: String = UiI18nStrings::current().get_copied().clone();
             let m_btn: NodeId = modal_copy_btn_cb.get();
             let m_icon: NodeId = modal_copy_icon_cb.get();
             m_ctx.get_scene().with_write(
                 |tree: &mut SceneTree| {
                     if let Some(inline_node) = tree.get_node_mut(inline_copy_btn) {
-                        *inline_node.get_mut_a11y() = Some(A11yProps::new(
-                            A11yRole::Button,
-                            CODE_BUTTON_COPIED.to_string(),
-                        ));
+                        *inline_node.get_mut_a11y() =
+                            Some(A11yProps::new(A11yRole::Button, copied_lbl.clone()));
                     }
                     if let Some(item_count) = tree.get_node_mut(m_btn) {
-                        *item_count.get_mut_a11y() = Some(A11yProps::new(
-                            A11yRole::Button,
-                            CODE_BUTTON_COPIED.to_string(),
-                        ));
+                        *item_count.get_mut_a11y() =
+                            Some(A11yProps::new(A11yRole::Button, copied_lbl.clone()));
                     }
                     tree.mark_dirty(inline_copy_txt, DIRTY_PAINT);
                     tree.mark_dirty(m_icon, DIRTY_PAINT);
@@ -1391,23 +1389,20 @@ impl EuvCodeBlock {
             let reset_modal_slot: Rc<Cell<(NodeId, NodeId)>> = Rc::clone(&modal_copy_slot_ref);
             schedule_copy_feedback_reset(&m_ctx, &modal_timer_slot, move || {
                 reset_copied.set(false);
+                let copy_lbl: String = UiI18nStrings::current().get_copy().clone();
                 let (active_modal_btn, active_modal_icon): (NodeId, NodeId) =
                     reset_modal_slot.get();
                 reset_scene.with_write(
                     |tree: &mut SceneTree| {
                         if let Some(inline_node) = tree.get_node_mut(inline_copy_btn) {
-                            *inline_node.get_mut_a11y() = Some(A11yProps::new(
-                                A11yRole::Button,
-                                CODE_BUTTON_COPY.to_string(),
-                            ));
+                            *inline_node.get_mut_a11y() =
+                                Some(A11yProps::new(A11yRole::Button, copy_lbl.clone()));
                         }
                         if active_modal_btn != NodeId::default()
                             && let Some(modal_node) = tree.get_node_mut(active_modal_btn)
                         {
-                            *modal_node.get_mut_a11y() = Some(A11yProps::new(
-                                A11yRole::Button,
-                                CODE_BUTTON_COPY.to_string(),
-                            ));
+                            *modal_node.get_mut_a11y() =
+                                Some(A11yProps::new(A11yRole::Button, copy_lbl.clone()));
                         }
                         tree.mark_dirty(inline_copy_txt, DIRTY_PAINT);
                         if active_modal_icon != NodeId::default() {
@@ -1440,7 +1435,7 @@ impl EuvCodeBlock {
         let (modal_copy_btn, modal_copy_icon): (NodeId, NodeId) =
             EuvFullscreenButton::mount_toolbar_icon_button(
                 tokens,
-                init_copy_label,
+                init_copy_label.as_str(),
                 on_modal_copy,
                 paint_modal_copy_icon,
             );
@@ -1448,7 +1443,7 @@ impl EuvCodeBlock {
             let _: bool = fs_open.set_if_changed(false);
         };
         let close_fs_btn: NodeId = EuvFullscreenButton::exit(tokens)
-            .a11y_label(CODE_BUTTON_CLOSE)
+            .a11y_label(init_i18n.get_close().as_str())
             .on_click(on_close_btn)
             .mount();
         let mut top_bar_node: NodeId = NodeId::default();
@@ -1922,11 +1917,12 @@ impl EuvCodeBlock {
             .set_column_gap(SPACE_XS)
             .set_overflow(Overflow::Hidden);
         let right_row: NodeId = tree.create_view(right_st);
+        let i18n_code: UiI18nStrings = UiI18nStrings::current();
         let toggle_btn_pair: Option<(NodeId, NodeId)> = if show_collapse_toggle {
-            let init_toggle_label: &'static str = if init_collapsed {
-                CODE_BUTTON_EXPAND
+            let init_toggle_label: &str = if init_collapsed {
+                i18n_code.get_expand().as_str()
             } else {
-                CODE_BUTTON_COLLAPSE
+                i18n_code.get_collapse().as_str()
             };
             let on_toggle_btn: EventHandler = Rc::new(RefCell::new(move |_: &Event| {
                 let next: bool = !collapsed_sig.get_untracked();
@@ -2049,10 +2045,10 @@ impl EuvCodeBlock {
             let p_btn_st: Style = toolbar_action_button_style(tokens, false, false, false);
             let p_hover_paint: PaintStyle =
                 toolbar_action_button_style(tokens, false, true, false).get_paint();
-            let init_preview_label: &'static str = if init_preview {
-                CODE_BUTTON_CODE
+            let init_preview_label: &str = if init_preview {
+                i18n_code.get_code().as_str()
             } else {
-                CODE_BUTTON_PREVIEW
+                i18n_code.get_preview().as_str()
             };
             let p_btn: NodeId = tree.create_view(p_btn_st);
             let mut p_lbl_st: Style = Style::default();
@@ -2241,23 +2237,20 @@ impl EuvCodeBlock {
             let payload: String = selected_opt.unwrap_or_else(|| code_for_copy.to_string());
             let _: bool = ctx_copy.copy_to_clipboard(payload.as_str());
             copied_for_copy.set(true);
+            let copied_lbl: String = UiI18nStrings::current().get_copied().clone();
             let (inline_btn, inline_icon): (NodeId, NodeId) = inline_copy_slot_cb.get();
             let (active_modal_btn, active_modal_icon): (NodeId, NodeId) = modal_slot_for_copy.get();
             ctx_copy.get_scene().with_write(
                 |scene_tree: &mut SceneTree| {
                     if let Some(item_count) = scene_tree.get_node_mut(inline_btn) {
-                        *item_count.get_mut_a11y() = Some(A11yProps::new(
-                            A11yRole::Button,
-                            CODE_BUTTON_COPIED.to_string(),
-                        ));
+                        *item_count.get_mut_a11y() =
+                            Some(A11yProps::new(A11yRole::Button, copied_lbl.clone()));
                     }
                     if active_modal_btn != NodeId::default()
                         && let Some(modal_node) = scene_tree.get_node_mut(active_modal_btn)
                     {
-                        *modal_node.get_mut_a11y() = Some(A11yProps::new(
-                            A11yRole::Button,
-                            CODE_BUTTON_COPIED.to_string(),
-                        ));
+                        *modal_node.get_mut_a11y() =
+                            Some(A11yProps::new(A11yRole::Button, copied_lbl.clone()));
                     }
                     scene_tree.mark_dirty(inline_icon, DIRTY_PAINT);
                     if active_modal_icon != NodeId::default() {
@@ -2272,23 +2265,20 @@ impl EuvCodeBlock {
             let reset_inline_slot: Rc<Cell<(NodeId, NodeId)>> = Rc::clone(&inline_copy_slot_cb);
             schedule_copy_feedback_reset(&ctx_copy, &timer_for_copy, move || {
                 reset_copied.set(false);
+                let copy_lbl: String = UiI18nStrings::current().get_copy().clone();
                 let (reset_btn, reset_icon): (NodeId, NodeId) = reset_inline_slot.get();
                 let (modal_btn, modal_icon): (NodeId, NodeId) = reset_modal_slot.get();
                 reset_scene.with_write(
                     |scene_tree: &mut SceneTree| {
                         if let Some(item_count) = scene_tree.get_node_mut(reset_btn) {
-                            *item_count.get_mut_a11y() = Some(A11yProps::new(
-                                A11yRole::Button,
-                                CODE_BUTTON_COPY.to_string(),
-                            ));
+                            *item_count.get_mut_a11y() =
+                                Some(A11yProps::new(A11yRole::Button, copy_lbl.clone()));
                         }
                         if modal_btn != NodeId::default()
                             && let Some(modal_node) = scene_tree.get_node_mut(modal_btn)
                         {
-                            *modal_node.get_mut_a11y() = Some(A11yProps::new(
-                                A11yRole::Button,
-                                CODE_BUTTON_COPY.to_string(),
-                            ));
+                            *modal_node.get_mut_a11y() =
+                                Some(A11yProps::new(A11yRole::Button, copy_lbl.clone()));
                         }
                         scene_tree.mark_dirty(reset_icon, DIRTY_PAINT);
                         if modal_icon != NodeId::default() {
@@ -2324,7 +2314,7 @@ impl EuvCodeBlock {
                 tree,
                 ctx.get_scene().clone(),
                 base_tokens,
-                CODE_BUTTON_COPY,
+                i18n_code.get_copy().as_str(),
                 on_copy_handler,
                 paint_copy_icon,
             );
@@ -2552,15 +2542,16 @@ impl EuvCodeBlock {
                 } else {
                     CornerRadius::new(inner_radius_px, inner_radius_px, 0.0, 0.0)
                 };
-                let next_toggle_lbl: &'static str = if is_collapsed {
-                    CODE_BUTTON_EXPAND
+                let cur_i18n: UiI18nStrings = UiI18nStrings::use_global().get();
+                let next_toggle_lbl: String = if is_collapsed {
+                    cur_i18n.get_expand().clone()
                 } else {
-                    CODE_BUTTON_COLLAPSE
+                    cur_i18n.get_collapse().clone()
                 };
-                let next_preview_lbl: &'static str = if is_preview {
-                    CODE_BUTTON_CODE
+                let next_preview_lbl: String = if is_preview {
+                    cur_i18n.get_code().clone()
                 } else {
-                    CODE_BUTTON_PREVIEW
+                    cur_i18n.get_preview().clone()
                 };
                 handle_collapse.with_write(
                     |scene_tree: &mut SceneTree| {
@@ -2660,7 +2651,7 @@ impl EuvCodeBlock {
         right_children.push(copy_btn);
         if show_fullscreen_btn {
             let fs_btn: NodeId = EuvFullscreenButton::enter(base_tokens)
-                .a11y_label(CODE_BUTTON_FULLSCREEN)
+                .a11y_label(i18n_code.get_fullscreen().as_str())
                 .on_click_handler(on_open_fs_handler)
                 .mount_in_tree(tree, ctx.get_scene().clone());
             right_children.push(fs_btn);
@@ -5889,7 +5880,7 @@ impl EuvMarkdownTable {
             let _: bool = fs_open.set_if_changed(false);
         };
         let close_fs_btn: NodeId = EuvFullscreenButton::exit(tokens)
-            .a11y_label(CODE_BUTTON_CLOSE)
+            .a11y_label(UiI18nStrings::current().get_close().as_str())
             .on_click(on_close_click)
             .mount();
         let mut top_bar_node: NodeId = NodeId::default();
@@ -6148,7 +6139,7 @@ impl EuvMarkdownTable {
             },
         );
         let fs_btn: NodeId = EuvFullscreenButton::enter(base_tokens)
-            .a11y_label(CODE_BUTTON_FULLSCREEN)
+            .a11y_label(UiI18nStrings::current().get_fullscreen().as_str())
             .on_click_handler(on_open_fs)
             .mount_in_tree(tree, ctx.get_scene().clone());
         tree.append_children(toolbar_row, &[title_node, fs_btn]);

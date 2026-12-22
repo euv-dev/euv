@@ -508,6 +508,7 @@ impl EuvResult {
                 bind_style: root_style
                 role: A11yRole::Alert
                 a11y_label: a11y_lbl
+                a11y_live_region: A11yLiveRegion::Polite
                 canvas {
                     style: icon_style
                     painter: paint_status

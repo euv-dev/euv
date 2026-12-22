@@ -1051,6 +1051,7 @@ impl EuvNotification {
                 style: portal_secondary_style
                 role: A11yRole::Alert
                 a11y_label: title_owned.clone()
+                a11y_live_region: A11yLiveRegion::Polite
                 text {
                     node_ref: title_node
                     style: text_secondary_style

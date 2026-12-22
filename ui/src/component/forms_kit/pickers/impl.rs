@@ -2296,6 +2296,7 @@ impl EuvFileUpload {
                                 style: err_style
                                 role: A11yRole::Alert
                                 a11y_label: item_error_a11y
+                                a11y_live_region: A11yLiveRegion::Assertive
                                 { item_error }
                             }
                         }

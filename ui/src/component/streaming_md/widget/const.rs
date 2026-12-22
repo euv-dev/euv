@@ -8,10 +8,6 @@ pub(crate) const SMD_LABEL_THOUGHT_PROCESS: &str = "Thought process";
 pub(crate) const SMD_BTN_EXPAND: &str = "Show";
 /// Toggle label shown when a reasoning card is expanded.
 pub(crate) const SMD_BTN_COLLAPSE: &str = "Hide";
-/// Label on the sticky auto-scroll jump pill button.
-pub(crate) const SMD_BTN_JUMP_LATEST: &str = "Jump to latest";
-/// Label on the citation source preview dismiss button.
-pub(crate) const SMD_BTN_CLOSE: &str = "Close";
 /// Label on the citation source preview open-link button.
 pub(crate) const SMD_BTN_OPEN_SOURCE: &str = "Open source";
 /// Fallback citation title when no external `CitationSource` entry matches the index.
@@ -32,8 +28,6 @@ pub(crate) const SMD_A11Y_DETAILS: &str = "Collapsible details";
 pub(crate) const SMD_A11Y_HTML_PREVIEW: &str = "Embedded HTML preview";
 /// Accessible role label for a live streaming fenced code card.
 pub(crate) const SMD_A11Y_STREAMING_CODE: &str = "Streaming code block";
-/// Copy button label on a live streaming fenced code card.
-pub(crate) const SMD_BTN_COPY: &str = "Copy";
 /// Fallback header language label when a streaming fenced code block omits a language tag.
 pub(crate) const SMD_CODE_LABEL_FALLBACK: &str = "code";
 /// Width of stretched heading left accent bar in logical pixels.
