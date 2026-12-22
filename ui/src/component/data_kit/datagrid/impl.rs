@@ -302,11 +302,13 @@ impl EuvDataGrid {
         hidden_columns: &[String],
     ) -> Vec<usize> {
         let needle: String = query.trim().to_lowercase();
+        let needle_ascii: bool = needle.is_ascii();
+        let hidden_set: HashSet<&str> = hidden_columns.iter().map(String::as_str).collect();
         let vis_col_indices: Vec<usize> = columns
             .iter()
             .enumerate()
             .filter_map(|(idx, col): (usize, &EuvDataGridColumn)| {
-                if is_column_visible(col, hidden_columns) {
+                if !hidden_set.contains(col.get_key().as_str()) {
                     Some(idx)
                 } else {
                     None
@@ -320,9 +322,9 @@ impl EuvDataGrid {
                 continue;
             }
             let matched: bool = vis_col_indices.iter().any(|col_idx: &usize| {
-                cells
-                    .get(*col_idx)
-                    .is_some_and(|val: &String| val.to_lowercase().contains(&needle))
+                cells.get(*col_idx).is_some_and(|val: &String| {
+                    contains_case_insensitive_needle(val.as_str(), needle.as_str(), needle_ascii)
+                })
             });
             if matched {
                 indices.push(row_idx);
@@ -469,9 +471,9 @@ impl EuvDataGrid {
         let per_page: usize = page_size.unwrap_or(DATAGRID_DEFAULT_PAGE_SIZE).max(1);
         let selectable: bool = selectable.unwrap_or(true);
         let searchable: bool = searchable.unwrap_or(true);
-        let columns_owned: Vec<EuvDataGridColumn> = columns.clone();
-        let rows_owned: Vec<Vec<String>> = rows.clone();
-        let init_hidden: Vec<String> = columns_owned
+        let columns_rc: Rc<[EuvDataGridColumn]> = Rc::from(columns.as_slice());
+        let rows_rc: Rc<[Vec<String>]> = Rc::from(rows.as_slice());
+        let init_hidden: Vec<String> = columns_rc
             .iter()
             .filter(|col: &&EuvDataGridColumn| !col.is_visible_default())
             .map(|col: &EuvDataGridColumn| col.get_key().clone())
@@ -484,8 +486,8 @@ impl EuvDataGrid {
         let hidden_sig: Signal<Vec<String>> =
             hidden_opt.unwrap_or_else(|| Signal::new(init_hidden));
         let multi_sort_sig: Signal<bool> = Signal::new(false);
-        let cols_for_memo: Vec<EuvDataGridColumn> = columns_owned.clone();
-        let rows_for_memo: Vec<Vec<String>> = rows_owned.clone();
+        let cols_for_memo: Rc<[EuvDataGridColumn]> = Rc::clone(&columns_rc);
+        let rows_for_memo: Rc<[Vec<String>]> = Rc::clone(&rows_rc);
         let filtered_indices_memo: Memo<Vec<usize>> = Memo::new(move || -> Vec<usize> {
             let query_now: String = filter_sig.get();
             let sorts_now: Vec<EuvDataGridSort> = sorts_sig.get();
@@ -498,7 +500,7 @@ impl EuvDataGrid {
                 &hidden_now,
             )
         });
-        let cols_for_vis: Vec<EuvDataGridColumn> = columns_owned.clone();
+        let cols_for_vis: Rc<[EuvDataGridColumn]> = Rc::clone(&columns_rc);
         let col_chips_builder = move || -> Vec<NodeId> {
             let live: ThemeTokens = use_live_tokens(base_tokens);
             let hidden_now: Vec<String> = hidden_sig.get();
@@ -596,21 +598,23 @@ impl EuvDataGrid {
             };
             vec![badge, clear_btn]
         };
-        let cols_body: Vec<EuvDataGridColumn> = columns_owned.clone();
-        let rows_body: Vec<Vec<String>> = rows_owned.clone();
+        let cols_body: Rc<[EuvDataGridColumn]> = Rc::clone(&columns_rc);
+        let rows_body: Rc<[Vec<String>]> = Rc::clone(&rows_rc);
         let table_content_builder = move || -> Vec<NodeId> {
             let live: ThemeTokens = use_live_tokens(base_tokens);
             let pal: ThemePalette = live.get_palette();
             let geo: ThemeGeometry = live.get_geometry();
             let sorts_now: Vec<EuvDataGridSort> = sorts_sig.get();
             let hidden_now: Vec<String> = hidden_sig.get();
+            let hidden_set: HashSet<&str> = hidden_now.iter().map(String::as_str).collect();
             let selected_now: Vec<usize> = sel_sig.get();
+            let selected_set: HashSet<usize> = selected_now.iter().copied().collect();
             let cur_page_raw: usize = page_sig.get();
             let visible_cols: Vec<(usize, &EuvDataGridColumn)> = cols_body
                 .iter()
                 .enumerate()
                 .filter(|(_, col): &(usize, &EuvDataGridColumn)| {
-                    is_column_visible(col, &hidden_now)
+                    !hidden_set.contains(col.get_key().as_str())
                 })
                 .collect();
             let filtered_indices: Vec<usize> = filtered_indices_memo.get();
@@ -632,7 +636,7 @@ impl EuvDataGrid {
                 let all_selected: bool = !filtered_indices.is_empty()
                     && filtered_indices
                         .iter()
-                        .all(|idx: &usize| selected_now.contains(idx));
+                        .all(|idx: &usize| selected_set.contains(idx));
                 let filtered_clone: Vec<usize> = filtered_indices.clone();
                 let on_select_all = move |_: &Event| {
                     if all_selected {
@@ -763,6 +767,7 @@ impl EuvDataGrid {
             let header_row: NodeId = view! {
                 row {
                     style: header_row_style
+                    role: A11yRole::Row
                     ..header_cells
                 }
             };
@@ -802,7 +807,7 @@ impl EuvDataGrid {
                 table_rows.push(empty_row);
             } else {
                 for (display_idx, orig_row_idx) in page_slice.iter().copied().enumerate() {
-                    let is_selected: bool = selected_now.contains(&orig_row_idx);
+                    let is_selected: bool = selected_set.contains(&orig_row_idx);
                     let is_zebra: bool = display_idx % 2 == 1;
                     let idle_surf: SurfaceColors =
                         Self::row_colors(pal, is_selected, false, is_zebra);
@@ -912,7 +917,8 @@ impl EuvDataGrid {
                     let row_node: NodeId = view! {
                         row {
                             style: row_idle_style
-                            role: A11yRole::ListItem
+                            role: A11yRole::Row
+                            a11y_selected: Some(is_selected)
                             ..row_cells
                         }
                     };
@@ -929,7 +935,7 @@ impl EuvDataGrid {
             }
             table_rows
         };
-        let cols_min_w: Vec<EuvDataGridColumn> = columns_owned;
+        let cols_min_w: Rc<[EuvDataGridColumn]> = columns_rc;
         let pagination_builder = move || -> Vec<NodeId> {
             let live: ThemeTokens = use_live_tokens(base_tokens);
             let filtered: Vec<usize> = filtered_indices_memo.get();
@@ -1053,9 +1059,10 @@ impl EuvDataGrid {
         };
         let table_col_style = move || -> Style {
             let hidden_now: Vec<String> = hidden_sig.get();
+            let hidden_set: HashSet<&str> = hidden_now.iter().map(String::as_str).collect();
             let total_w: f32 = cols_min_w
                 .iter()
-                .filter(|col: &&EuvDataGridColumn| !hidden_now.contains(col.get_key()))
+                .filter(|col: &&EuvDataGridColumn| !hidden_set.contains(col.get_key().as_str()))
                 .map(effective_column_width)
                 .sum::<f32>()
                 + if selectable {
@@ -1088,6 +1095,22 @@ impl EuvDataGrid {
                 style: multi_btn_slot_style
                 bind_children: multi_btn_builder
             }
+        };
+        let on_grid_key = move |event: &Event| {
+            let EventKind::KeyDown(code, _) = event.get_kind() else {
+                return;
+            };
+            let filtered_len: usize = filtered_indices_memo.get().len();
+            let total_pages: usize = filtered_len.div_ceil(per_page).max(1);
+            let cur_page: usize = page_sig.get_untracked().clamp(1, total_pages);
+            let next_page: usize = match *code {
+                KeyCode::PageDown => (cur_page + 1).min(total_pages),
+                KeyCode::PageUp => cur_page.saturating_sub(1).max(1),
+                KeyCode::Home => 1,
+                KeyCode::End => total_pages,
+                _ => cur_page,
+            };
+            let _: bool = page_sig.set_if_changed(next_page);
         };
         view! {
             column {
@@ -1130,7 +1153,9 @@ impl EuvDataGrid {
                     bind_style: scroll_frame_style
                     column {
                         bind_style: table_col_style
-                        role: A11yRole::List
+                        role: A11yRole::Grid
+                        focusable: true
+                        on_key: on_grid_key
                         bind_children: table_content_builder
                     }
                 }
