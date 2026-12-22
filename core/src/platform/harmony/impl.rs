@@ -1360,6 +1360,34 @@ impl PlatformBackend for HarmonyPlatform {
         Ok(())
     }
 
+    /// Synchronizes the compiled accessibility tree JSON snapshot to the HarmonyOS ArkUI accessibility bridge.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable HarmonyOS platform.
+    /// - `WindowId` - Target window handle.
+    /// - `&A11yTree` - Latest accessibility snapshot.
+    /// - `&A11yTreeDiff` - Incremental accessibility diff.
+    fn sync_accessibility(&mut self, _id: WindowId, tree: &A11yTree, _diff: &A11yTreeDiff) {
+        let payload: String = tree.to_bridge_json(PlatformKind::HarmonyOs);
+        let _: bool = dispatch_native_action(NATIVE_ACTION_A11Y_TREE, "", &payload);
+    }
+
+    /// Dispatches a live HarmonyOS screen-reader announcement.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable HarmonyOS platform.
+    /// - `WindowId` - Target window handle.
+    /// - `&A11yAnnouncement` - Spoken announcement payload.
+    fn announce_accessibility(&mut self, _id: WindowId, announcement: &A11yAnnouncement) {
+        let _: bool = dispatch_native_action(
+            NATIVE_ACTION_A11Y_ANNOUNCE,
+            announcement.get_politeness().as_str(),
+            announcement.get_message(),
+        );
+    }
+
     /// Returns the active HarmonyOS appearance mode.
     ///
     /// # Arguments

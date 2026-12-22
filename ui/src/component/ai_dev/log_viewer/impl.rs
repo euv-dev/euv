@@ -276,8 +276,9 @@ impl EuvLogViewer {
             on_copy,
             ..
         } = self;
+        let i18n_log: UiI18nStrings = UiI18nStrings::current();
         let header_title: String = if title.is_empty() {
-            LOG_DEFAULT_TITLE.to_string()
+            i18n_log.get_log_title().clone()
         } else {
             title.clone()
         };

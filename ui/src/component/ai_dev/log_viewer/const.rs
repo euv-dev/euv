@@ -1,5 +1,3 @@
-/// Default header title for `EuvLogViewer`.
-pub(crate) const LOG_DEFAULT_TITLE: &str = "Log Console";
 /// Placeholder for the log substring search input.
 pub(crate) const LOG_SEARCH_PLACEHOLDER: &str = "Filter logs by message or source...";
 /// Filter chip label for Trace entries.

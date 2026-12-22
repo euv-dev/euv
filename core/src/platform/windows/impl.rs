@@ -1000,6 +1000,55 @@ impl PlatformBackend for WindowsPlatform {
         Ok(())
     }
 
+    /// Synchronizes accessibility tree updates and notifies Win32 UIA/MSAA when focus moves.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable Windows platform.
+    /// - `WindowId` - Target window handle.
+    /// - `&A11yTree` - Latest accessibility snapshot.
+    /// - `&A11yTreeDiff` - Incremental accessibility diff.
+    fn sync_accessibility(&mut self, id: WindowId, tree: &A11yTree, diff: &A11yTreeDiff) {
+        if diff.focus_transition().is_some()
+            && let Some(rec) = self.get_windows().get(&id)
+        {
+            win32_notify_a11y_event(rec.get_hwnd(), WIN32_EVENT_OBJECT_FOCUS);
+        }
+        let payload: String = tree.to_bridge_json(PlatformKind::Windows);
+        let _: bool = dispatch_native_action(NATIVE_ACTION_A11Y_TREE, "", &payload);
+    }
+
+    /// Signals a Win32 live-region accessibility announcement on `id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable Windows platform.
+    /// - `WindowId` - Target window handle.
+    /// - `&A11yAnnouncement` - Spoken announcement payload.
+    fn announce_accessibility(&mut self, id: WindowId, announcement: &A11yAnnouncement) {
+        if let Some(rec) = self.get_windows().get(&id) {
+            win32_notify_a11y_event(rec.get_hwnd(), WIN32_EVENT_OBJECT_LIVEREGIONCHANGED);
+        }
+        let _: bool = dispatch_native_action(
+            NATIVE_ACTION_A11Y_ANNOUNCE,
+            announcement.get_politeness().as_str(),
+            announcement.get_message(),
+        );
+    }
+
+    /// Queries live Windows accessibility preferences (`SPI_GETCLIENTAREAANIMATION`, `SPI_GETSCREENREADER`, High Contrast).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Platform reference.
+    ///
+    /// # Returns
+    ///
+    /// - `A11yPreferences` - Active Windows accessibility preferences snapshot.
+    fn accessibility_preferences(&self) -> A11yPreferences {
+        win32_query_a11y_preferences()
+    }
+
     /// Queries the active Windows light/dark application appearance via the Personalize registry key.
     ///
     /// # Arguments

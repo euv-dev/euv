@@ -1903,6 +1903,47 @@ impl PlatformBackend for LinuxPlatform {
         Ok(())
     }
 
+    /// Synchronizes the compiled accessibility tree JSON snapshot to the Linux AT-SPI2 native bridge.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable Linux platform.
+    /// - `WindowId` - Target window handle.
+    /// - `&A11yTree` - Latest accessibility snapshot.
+    /// - `&A11yTreeDiff` - Incremental accessibility diff.
+    fn sync_accessibility(&mut self, _id: WindowId, tree: &A11yTree, _diff: &A11yTreeDiff) {
+        let payload: String = tree.to_bridge_json(PlatformKind::Linux);
+        let _: bool = dispatch_native_action(NATIVE_ACTION_A11Y_TREE, "", &payload);
+    }
+
+    /// Dispatches a live AT-SPI2 / Orca accessibility announcement on Linux.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable Linux platform.
+    /// - `WindowId` - Target window handle.
+    /// - `&A11yAnnouncement` - Spoken announcement payload.
+    fn announce_accessibility(&mut self, _id: WindowId, announcement: &A11yAnnouncement) {
+        let _: bool = dispatch_native_action(
+            NATIVE_ACTION_A11Y_ANNOUNCE,
+            announcement.get_politeness().as_str(),
+            announcement.get_message(),
+        );
+    }
+
+    /// Queries Linux desktop accessibility preferences from environment and GTK/AT-SPI2 hints.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Platform reference.
+    ///
+    /// # Returns
+    ///
+    /// - `A11yPreferences` - Active Linux desktop accessibility preferences.
+    fn accessibility_preferences(&self) -> A11yPreferences {
+        A11yPreferences::from_current_desktop_env()
+    }
+
     /// Returns active Linux desktop light/dark appearance via fast non-blocking environment and GTK config hints.
     ///
     /// # Arguments

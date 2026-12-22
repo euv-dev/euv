@@ -23,6 +23,10 @@ impl Default for HeadlessPlatform {
             capture_last_frame: false,
             active_present_mode: PresentMode::VSync,
             storage: PlatformStorageHandle::in_memory(),
+            last_a11y_tree: None,
+            a11y_announcements: Vec::new(),
+            a11y_preferences: A11yPreferences::default(),
+            pending_a11y_actions: Vec::new(),
         }
     }
 }
@@ -47,6 +51,65 @@ impl HeadlessPlatform {
         backend.set_scale_factor(scale_factor.max(0.5));
         backend.set_safe_area(safe_area);
         backend
+    }
+
+    /// Builder configuring initial simulated OS accessibility preferences.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Headless platform builder.
+    /// - `A11yPreferences` - Simulated accessibility preferences.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated headless backend.
+    #[must_use]
+    pub fn with_a11y_preferences(mut self, prefs: A11yPreferences) -> Self {
+        self.set_a11y_preferences(prefs.sanitized());
+        self
+    }
+
+    /// Injects a synthetic assistive-technology action to be drained by `App::step_frame`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable headless platform.
+    /// - `NodeId` - Target scene node identifier.
+    /// - `A11yAction` - Semantic accessibility action to enqueue.
+    pub fn inject_a11y_action(&mut self, target: NodeId, action: A11yAction) {
+        self.get_mut_pending_a11y_actions()
+            .push(A11yActionRequest::new(target, action));
+    }
+
+    /// Returns the last synchronized `A11yTree` snapshot recorded by this headless backend.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Headless platform reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&A11yTree>` - Most recently synchronized accessibility tree.
+    #[must_use]
+    pub fn last_a11y_tree_snapshot(&self) -> Option<&A11yTree> {
+        let Self { last_a11y_tree, .. } = self;
+        last_a11y_tree.as_ref()
+    }
+
+    /// Drains all recorded live accessibility announcements for test assertions.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable headless platform.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<A11yAnnouncement>` - Recorded announcements in emission order.
+    pub fn take_a11y_announcements(&mut self) -> Vec<A11yAnnouncement> {
+        let queue: &mut Vec<A11yAnnouncement> = self.get_mut_a11y_announcements();
+        let mut out: Vec<A11yAnnouncement> = Vec::with_capacity(queue.len());
+        out.append(queue);
+        out
     }
 
     /// Overrides the simulated hardware refresh rate in Hertz for deterministic high-refresh testing.
@@ -545,6 +608,62 @@ impl PlatformBackend for HeadlessPlatform {
         self.set_clipboard(Some(text.to_string()));
         let _: bool = dispatch_native_action(NATIVE_ACTION_CLIPBOARD, CLIPBOARD_ACTION_WRITE, text);
         Ok(())
+    }
+
+    /// Records the latest compiled accessibility snapshot on this headless test backend.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable headless platform.
+    /// - `WindowId` - Target window handle.
+    /// - `&A11yTree` - Latest accessibility snapshot.
+    /// - `&A11yTreeDiff` - Incremental diff payload.
+    fn sync_accessibility(&mut self, _id: WindowId, tree: &A11yTree, _diff: &A11yTreeDiff) {
+        let Self { last_a11y_tree, .. } = self;
+        *last_a11y_tree = Some(tree.clone());
+    }
+
+    /// Appends a live accessibility announcement to the headless announcement log.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable headless platform.
+    /// - `WindowId` - Target window handle.
+    /// - `&A11yAnnouncement` - Spoken announcement payload.
+    fn announce_accessibility(&mut self, _id: WindowId, announcement: &A11yAnnouncement) {
+        self.get_mut_a11y_announcements().push(announcement.clone());
+    }
+
+    /// Returns the simulated OS accessibility preferences.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Platform reference.
+    ///
+    /// # Returns
+    ///
+    /// - `A11yPreferences` - Simulated accessibility preferences.
+    fn accessibility_preferences(&self) -> A11yPreferences {
+        self.get_a11y_preferences().sanitized()
+    }
+
+    /// Drains injected synthetic accessibility actions.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable headless platform.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<A11yActionRequest>` - Pending accessibility actions.
+    fn poll_accessibility_actions(&mut self) -> Vec<A11yActionRequest> {
+        let queue: &mut Vec<A11yActionRequest> = self.get_mut_pending_a11y_actions();
+        if queue.is_empty() {
+            return Vec::new();
+        }
+        let mut out: Vec<A11yActionRequest> = Vec::with_capacity(queue.len());
+        out.append(queue);
+        out
     }
 
     /// Returns the simulated OS theme mode.

@@ -339,6 +339,21 @@ pub(crate) const OBJC_SEL_SET_DISPLAY_SYNC_ENABLED: &str = "setDisplaySyncEnable
 /// Objective-C selector for `setColorspace:` on `CAMetalLayer`.
 pub(crate) const OBJC_SEL_SET_COLORSPACE: &str = "setColorspace:\0";
 
+/// Objective-C class name for `NSWorkspace`.
+pub(crate) const OBJC_CLS_NS_WORKSPACE: &str = "NSWorkspace\0";
+
+/// Objective-C selector for `sharedWorkspace`.
+pub(crate) const OBJC_SEL_SHARED_WORKSPACE: &str = "sharedWorkspace\0";
+
+/// Objective-C selector for `accessibilityDisplayShouldReduceMotion`.
+pub(crate) const OBJC_SEL_REDUCE_MOTION: &str = "accessibilityDisplayShouldReduceMotion\0";
+
+/// Objective-C selector for `accessibilityDisplayShouldIncreaseContrast`.
+pub(crate) const OBJC_SEL_INCREASE_CONTRAST: &str = "accessibilityDisplayShouldIncreaseContrast\0";
+
+/// Objective-C selector for `isVoiceOverEnabled`.
+pub(crate) const OBJC_SEL_VOICEOVER_ENABLED: &str = "isVoiceOverEnabled\0";
+
 /// Objective-C selector for `setActivationPolicy:`.
 pub(crate) const OBJC_SEL_SET_ACTIVATION_POLICY: &str = "setActivationPolicy:\0";
 

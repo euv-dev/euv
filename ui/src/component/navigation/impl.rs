@@ -460,7 +460,10 @@ impl EuvTabs {
                             .set_on_pointer_enter(Some(enter_handler))
                             .set_on_pointer_leave(Some(leave_handler));
                         node.get_mut_interaction().set_focusable(true);
-                        node.set_a11y(Some(A11yProps::new(A11yRole::Tab, label.clone())));
+                        node.set_a11y(Some(
+                            A11yProps::new(A11yRole::Tab, label.clone())
+                                .with_selected(Some(selected)),
+                        ));
                     }
                     let mut lbl_st: Style = base_lbl_st;
                     lbl_st.get_mut_text().set_color(lbl_fg);
@@ -528,6 +531,10 @@ impl EuvTabs {
                                     .set_background(Some(tab_bg))
                                     .set_border(Border::new(bloom_width, border_col))
                                     .set_shadow(shadow_opt);
+                                if let Some(a11y) = node.get_mut_a11y() {
+                                    let _: &mut A11yProps =
+                                        a11y.set_selected(Some(idx == next_idx));
+                                }
                                 tree.mark_dirty(tab_id, DIRTY_PAINT);
                             }
                             if let Some(node) = tree.get_node_mut(lbl_id) {

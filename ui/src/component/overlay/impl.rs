@@ -71,10 +71,14 @@ impl EuvModal {
                     style: column_style
                     role: A11yRole::Dialog
                     a11y_label: title_owned.clone()
+                    a11y_modal: true
                     text {
                         node_ref: title_node
                         style: text_secondary_style
-                        { title_owned }
+                        role: A11yRole::Heading
+                        a11y_label: title_owned.clone()
+                        a11y_heading_level: 2
+                        { title_owned.clone() }
                     }
                     { body }
                 }
@@ -197,11 +201,16 @@ impl EuvToast {
             Text::Overflow(TextOverflow::Wrap)
             Text::Color(init_surface.get_fg())
         };
+        let toast_live: A11yLiveRegion = match tone {
+            EuvTone::Destructive => A11yLiveRegion::Assertive,
+            _ => A11yLiveRegion::Polite,
+        };
         let toast: NodeId = view! {
             portal {
                 style: portal_style
                 role: A11yRole::Alert
                 a11y_label: message_owned.clone()
+                a11y_live_region: toast_live
                 text {
                     node_ref: msg_node
                     style: text_style

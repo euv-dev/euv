@@ -1174,9 +1174,13 @@ pub(crate) fn render_sliding_overlay(
             view {
                 node_ref: panel
                 style: panel_style
+                role: A11yRole::Dialog
+                a11y_label: title_owned.clone()
+                a11y_modal: true
                 row {
                     node_ref: grabber
                     style: grabber_style
+                    a11y_hidden: true
                     view {
                         node_ref: grabber_pill
                         style: pill_style
@@ -1185,10 +1189,14 @@ pub(crate) fn render_sliding_overlay(
                 scroll {
                     node_ref: content_scroll
                     style: scroll_style
+                    a11y_label: title_owned.clone()
                     text {
                         node_ref: title_node
                         style: title_style
-                        { title_owned }
+                        role: A11yRole::Heading
+                        a11y_label: title_owned.clone()
+                        a11y_heading_level: 2
+                        { title_owned.clone() }
                     }
                     { body }
                 }

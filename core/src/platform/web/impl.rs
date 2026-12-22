@@ -1516,6 +1516,42 @@ impl PlatformBackend for WebPlatform {
         Ok(())
     }
 
+    /// Synchronizes the compiled accessibility tree to the visually hidden browser DOM ARIA mirror.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable Web platform.
+    /// - `WindowId` - Target window handle.
+    /// - `&A11yTree` - Latest accessibility snapshot.
+    /// - `&A11yTreeDiff` - Incremental diff payload.
+    fn sync_accessibility(&mut self, _id: WindowId, tree: &A11yTree, _diff: &A11yTreeDiff) {
+        web_sync_a11y_dom(tree);
+    }
+
+    /// Emits a polite or assertive screen-reader live announcement via DOM `aria-live` regions.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable Web platform.
+    /// - `WindowId` - Target window handle.
+    /// - `&A11yAnnouncement` - Spoken announcement payload.
+    fn announce_accessibility(&mut self, _id: WindowId, announcement: &A11yAnnouncement) {
+        web_announce_a11y(announcement);
+    }
+
+    /// Queries live browser accessibility preferences (`prefers-reduced-motion`, `prefers-contrast`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Platform reference.
+    ///
+    /// # Returns
+    ///
+    /// - `A11yPreferences` - Active browser accessibility preferences snapshot.
+    fn accessibility_preferences(&self) -> A11yPreferences {
+        web_query_a11y_preferences()
+    }
+
     /// Queries the browser's live dark/light appearance preference.
     ///
     /// # Arguments

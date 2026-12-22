@@ -113,4 +113,8 @@ pub enum SystemEvent {
     ClipboardChanged,
     /// Real hardware gyroscope/accelerometer/gravity sensor sample aligned to the current screen axes.
     DeviceMotion(DeviceMotionSample),
+    /// Host OS or browser accessibility preferences changed (reduced motion, high contrast, screen reader, font scale).
+    A11yPreferencesChanged(A11yPreferences),
+    /// Assistive technology invoked an accessibility action on a specific scene node.
+    A11yActionRequested(NodeId, A11yAction),
 }

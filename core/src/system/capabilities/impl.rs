@@ -246,7 +246,7 @@ impl PlatformServiceHub {
         self.get_mut_notifications().push(notification);
     }
 
-    /// Queues a screen reader accessibility live announcement.
+    /// Queues a screen reader accessibility live announcement and forwards it to the active native host bridge.
     ///
     /// # Arguments
     ///
@@ -254,8 +254,32 @@ impl PlatformServiceHub {
     /// - `String` - Message text to announce.
     /// - `A11yLiveRegion` - Politeness priority.
     pub fn announce_a11y(&mut self, message: String, politeness: A11yLiveRegion) {
+        if message.trim().is_empty() || politeness == A11yLiveRegion::Off {
+            return;
+        }
+        let _: bool =
+            dispatch_native_action(NATIVE_ACTION_A11Y_ANNOUNCE, politeness.as_str(), &message);
         self.get_mut_announcements()
             .push(A11yAnnouncement::new(message, politeness));
+    }
+
+    /// Drains all queued live accessibility announcements awaiting platform-backend dispatch.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable service hub.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<A11yAnnouncement>` - Drained announcements in FIFO order.
+    pub fn drain_a11y_announcements(&mut self) -> Vec<A11yAnnouncement> {
+        let queue: &mut Vec<A11yAnnouncement> = self.get_mut_announcements();
+        if queue.is_empty() {
+            return Vec::new();
+        }
+        let mut out: Vec<A11yAnnouncement> = Vec::with_capacity(queue.len());
+        out.append(queue);
+        out
     }
 
     /// Resolves the native OS share sheet API descriptor for `payload`.

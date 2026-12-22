@@ -1,3 +1,4 @@
+mod a11y;
 mod ai_dynamic;
 mod badge_overflow;
 mod brand;

@@ -516,6 +516,21 @@ pub struct App {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) guest_updater_handler: Option<GuestUpdaterCommandHook>,
+    /// Last compiled accessibility tree snapshot synchronized to the active `PlatformBackend`.
+    #[debug(skip)]
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) last_a11y_tree: Option<A11yTree>,
+    /// Last detected host OS/browser accessibility preferences snapshot.
+    #[get(type(copy))]
+    pub(crate) last_a11y_prefs: A11yPreferences,
+    /// Node that held keyboard focus immediately before the topmost modal dialog opened, restored upon modal close.
+    #[get(skip)]
+    pub(crate) pre_modal_focus: Option<NodeId>,
+    /// Currently tracked topmost visible modal dialog root node, if any.
+    #[get(skip)]
+    pub(crate) last_active_modal: Option<NodeId>,
 }
 
 /// Native host capability bridge connecting `"euv_host"` WebAssembly guest imports to `App` platform services.

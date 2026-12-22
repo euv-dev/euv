@@ -147,8 +147,45 @@ pub(crate) const WEB_HEAD_SELECTOR: &str = "head";
 /// DOM id assigned to the injected zero-highlight browser reset stylesheet.
 pub(crate) const WEB_RESET_STYLE_ID: &str = "euv-web-reset";
 
-/// CSS rules suppressing full-canvas tap-highlight blue overlays, touch callouts, text selection, and focus outlines across Chrome, Safari, and Firefox.
-pub(crate) const WEB_RESET_STYLE_CSS: &str = "html,body,canvas{-webkit-tap-highlight-color:transparent;-webkit-touch-callout:none;user-select:none;-webkit-user-select:none;outline:none;}canvas:focus,canvas:focus-visible{outline:none;}";
+/// CSS rules suppressing full-canvas tap-highlight blue overlays, touch callouts, and text selection while providing an accessible screen-reader-only ARIA mirror class.
+pub(crate) const WEB_RESET_STYLE_CSS: &str = "html,body,canvas{-webkit-tap-highlight-color:transparent;-webkit-touch-callout:none;user-select:none;-webkit-user-select:none;outline:none;}canvas:focus-visible{outline:2px solid #2563eb;outline-offset:-2px;}.euv-sr-only{position:fixed;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;pointer-events:none;}";
+
+/// Media query detecting browser Reduce Motion accessibility preference.
+pub(crate) const WEB_REDUCED_MOTION_QUERY: &str = "(prefers-reduced-motion: reduce)";
+
+/// Media query detecting browser Increased Contrast accessibility preference.
+pub(crate) const WEB_HIGH_CONTRAST_QUERY: &str = "(prefers-contrast: more)";
+
+/// DOM identifier for the visually hidden ARIA accessibility tree mirror container.
+pub(crate) const WEB_A11Y_ROOT_ID: &str = "euv-a11y-root";
+
+/// DOM identifier for the visually hidden polite `aria-live` announcer region.
+pub(crate) const WEB_A11Y_LIVE_POLITE_ID: &str = "euv-a11y-live-polite";
+
+/// DOM identifier for the visually hidden assertive `aria-live` announcer region.
+pub(crate) const WEB_A11Y_LIVE_ASSERTIVE_ID: &str = "euv-a11y-live-assertive";
+
+/// CSS class name applied to visually hidden screen-reader-only ARIA DOM elements.
+pub(crate) const WEB_A11Y_SR_ONLY_CLASS: &str = "euv-sr-only";
+
+/// HTML tag name for ARIA mirror nodes.
+pub(crate) const WEB_A11Y_DIV_TAG: &str = "div";
+
+/// HTML attribute names used for ARIA mirror synchronization.
+pub(crate) const WEB_ATTR_ROLE: &str = "role";
+pub(crate) const WEB_ATTR_ARIA_LABEL: &str = "aria-label";
+pub(crate) const WEB_ATTR_ARIA_DISABLED: &str = "aria-disabled";
+pub(crate) const WEB_ATTR_ARIA_CHECKED: &str = "aria-checked";
+pub(crate) const WEB_ATTR_ARIA_EXPANDED: &str = "aria-expanded";
+pub(crate) const WEB_ATTR_ARIA_SELECTED: &str = "aria-selected";
+pub(crate) const WEB_ATTR_ARIA_MODAL: &str = "aria-modal";
+pub(crate) const WEB_ATTR_ARIA_LEVEL: &str = "aria-level";
+pub(crate) const WEB_ATTR_ARIA_LIVE: &str = "aria-live";
+pub(crate) const WEB_ATTR_ARIA_ATOMIC: &str = "aria-atomic";
+pub(crate) const WEB_ATTR_DATA_NODE: &str = "data-euv-node";
+pub(crate) const WEB_ATTR_CLASS: &str = "class";
+pub(crate) const WEB_ATTR_TRUE: &str = "true";
+pub(crate) const WEB_ATTR_FALSE: &str = "false";
 
 /// Tabindex HTML attribute name enabling keyboard focus on canvas.
 pub(crate) const WEB_ATTR_TABINDEX: &str = "tabindex";

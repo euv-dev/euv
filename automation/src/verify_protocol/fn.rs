@@ -3727,6 +3727,7 @@ fn display_node_role_label(node: &SceneNode) -> &'static str {
             A11yRole::Menu => VERIFY_ROLE_MENU,
             A11yRole::MenuItem => VERIFY_ROLE_MENU_ITEM,
             A11yRole::Canvas => VERIFY_ROLE_CANVAS,
+            other => other.native_role_name(PlatformKind::Web),
         };
     }
     match node.get_kind() {

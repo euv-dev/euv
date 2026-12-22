@@ -199,6 +199,51 @@ pub trait PlatformBackend: WindowController {
     /// - `Result<(), PlatformError>` - Clipboard write status.
     fn write_clipboard(&mut self, text: &str) -> Result<(), PlatformError>;
 
+    /// Synchronizes the compiled accessibility tree and incremental diff to the host OS screen reader or DOM ARIA mirror.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable platform backend.
+    /// - `WindowId` - Target window handle.
+    /// - `&A11yTree` - Latest full accessibility snapshot.
+    /// - `&A11yTreeDiff` - Incremental diff against the previous synchronized snapshot.
+    fn sync_accessibility(&mut self, _id: WindowId, _tree: &A11yTree, _diff: &A11yTreeDiff) {}
+
+    /// Dispatches a live screen-reader announcement (`Polite` or `Assertive`) to the host OS or ARIA live region.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable platform backend.
+    /// - `WindowId` - Target window handle.
+    /// - `&A11yAnnouncement` - Spoken announcement payload and politeness level.
+    fn announce_accessibility(&mut self, _id: WindowId, _announcement: &A11yAnnouncement) {}
+
+    /// Queries host operating-system or browser accessibility preferences (reduced motion, high contrast, screen reader, font scale).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Backend reference.
+    ///
+    /// # Returns
+    ///
+    /// - `A11yPreferences` - Active host accessibility preferences snapshot.
+    fn accessibility_preferences(&self) -> A11yPreferences {
+        A11yPreferences::default()
+    }
+
+    /// Drains any inbound assistive-technology actions invoked from VoiceOver, TalkBack, UIA, AT-SPI2, or Web ARIA.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable platform backend.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<A11yActionRequest>` - Ordered pending accessibility actions.
+    fn poll_accessibility_actions(&mut self) -> Vec<A11yActionRequest> {
+        Vec::new()
+    }
+
     /// Queries the current operating system theme mode (`Light` / `Dark`).
     ///
     /// # Arguments

@@ -1,3 +1,4 @@
+mod a11y;
 mod ai_studio;
 mod automation;
 mod blender_studio;
@@ -31,7 +32,7 @@ mod window;
 pub use {blender_studio::*, shell::*, stress::*};
 
 pub(crate) use {
-    ai_studio::*, automation::*, charts::*, common::*, controls::*, data::*, display::*,
+    a11y::*, ai_studio::*, automation::*, charts::*, common::*, controls::*, data::*, display::*,
     dynamic::*, error_boundary::*, forms::*, game::*, game3d::*, kit_gallery::*, lab::*,
     markdown::*, media::*, mermaid::*, overlays::*, overview::*, reactive::*, render::*,
     settings::*, system::*, themes::*, water::*, window::*,

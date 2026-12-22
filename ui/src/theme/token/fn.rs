@@ -224,6 +224,64 @@ pub(crate) fn set_reduced_motion(enabled: bool) {
     let _: bool = reduced_motion_signal().set_if_changed(enabled);
 }
 
+/// Returns or lazily initializes the global thread-local reactive High Contrast signal.
+///
+/// # Returns
+///
+/// - `Signal<bool>` - Shared thread-local High Contrast signal.
+fn high_contrast_signal() -> Signal<bool> {
+    HIGH_CONTRAST_SIG.with(|slot: &RefCell<Option<Signal<bool>>>| {
+        if let Ok(guard) = slot.try_borrow()
+            && let Some(sig) = *guard
+            && ReactiveRuntime::untracked(|| sig.try_get().is_some())
+        {
+            return sig;
+        }
+        let fresh: Signal<bool> = Signal::new(false);
+        if let Ok(mut guard) = slot.try_borrow_mut() {
+            *guard = Some(fresh);
+        }
+        fresh
+    })
+}
+
+/// Returns the global reactive High Contrast signal shared by every `euv-ui` component.
+///
+/// # Returns
+///
+/// - `Signal<bool>` - Shared reactive High Contrast toggle.
+#[must_use]
+pub(crate) fn use_high_contrast() -> Signal<bool> {
+    high_contrast_signal()
+}
+
+/// Returns whether global High Contrast mode is enabled without creating a reactive dependency.
+///
+/// # Returns
+///
+/// - `bool` - `true` while High Contrast mode is enabled.
+#[must_use]
+pub(crate) fn is_high_contrast() -> bool {
+    HIGH_CONTRAST_SIG.with(|slot: &RefCell<Option<Signal<bool>>>| {
+        let current: Option<Signal<bool>> = slot
+            .try_borrow()
+            .ok()
+            .and_then(|guard: Ref<'_, Option<Signal<bool>>>| *guard);
+        current
+            .and_then(|sig: Signal<bool>| ReactiveRuntime::untracked(|| sig.try_get()))
+            .unwrap_or(false)
+    })
+}
+
+/// Enables or disables global High Contrast mode across `euv-ui`.
+///
+/// # Arguments
+///
+/// - `bool` - `true` to enable High Contrast accessibility rendering.
+pub(crate) fn set_high_contrast(enabled: bool) {
+    let _: bool = high_contrast_signal().set_if_changed(enabled);
+}
+
 /// Resolves a unified motion duration against the global Reduced Motion preference.
 ///
 /// # Arguments

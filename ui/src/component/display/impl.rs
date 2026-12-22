@@ -181,9 +181,18 @@ impl EuvAlert {
             .set_font_size(13.0)
             .set_overflow(TextOverflow::Wrap)
             .set_color(theme_palette.get_muted_foreground());
+        let live_region: A11yLiveRegion = match self.get_tone() {
+            EuvTone::Destructive => A11yLiveRegion::Assertive,
+            _ => A11yLiveRegion::Polite,
+        };
+        let alert_a11y: A11yProps =
+            A11yProps::new(A11yRole::Alert, title.clone()).with_live_region(live_region);
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
                 let root: NodeId = tree.create_view(col_st);
+                if let Some(node) = tree.get_node_mut(root) {
+                    let _: &mut SceneNode = node.set_a11y(Some(alert_a11y));
+                }
                 let title_id: NodeId = tree.create_text(title.clone(), title_st);
                 let desc_id: NodeId = tree.create_text(description.clone(), desc_st);
                 tree.append_children(root, &[title_id, desc_id]);
@@ -293,9 +302,14 @@ impl EuvProgress {
             });
             display_list.push(DrawCommand::PopClip);
         };
+        let pct_now: f32 = (frac * 100.0).round();
+        let pct_label: String = format!("{}%", pct_now as u32);
+        let prog_a11y: A11yProps = A11yProps::new(A11yRole::ProgressBar, pct_label.clone())
+            .with_value_range(0.0, 100.0, pct_now);
         view! {
             canvas {
                 style: track_st
+                a11y: prog_a11y
                 painter: paint_progress
             }
         }

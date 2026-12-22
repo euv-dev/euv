@@ -339,6 +339,7 @@ pub(crate) const ABI_FIELD_LINE_WIDTH: &str = "line_width";
 
 /// Diagnostic field/category label `motion` for Guest ABI v2 validation.
 pub(crate) const ABI_FIELD_MOTION: &str = "motion";
+pub(crate) const ABI_FIELD_A11Y: &str = "a11y";
 
 /// Diagnostic field/category label `pointer_pos` for Guest ABI v2 validation.
 pub(crate) const ABI_FIELD_POINTER_POS: &str = "pointer_pos";

@@ -1,5 +1,174 @@
 use super::*;
 
+/// Queries live browser accessibility preferences (`prefers-reduced-motion`, `prefers-contrast`) via `window.matchMedia`.
+///
+/// # Returns
+///
+/// - `A11yPreferences` - Active browser accessibility preferences snapshot.
+#[must_use]
+pub(crate) fn web_query_a11y_preferences() -> A11yPreferences {
+    let Some(win) = window() else {
+        return A11yPreferences::default();
+    };
+    let reduced_motion: bool = win
+        .match_media(WEB_REDUCED_MOTION_QUERY)
+        .ok()
+        .flatten()
+        .map(|mql: MediaQueryList| mql.matches())
+        .unwrap_or(false);
+    let high_contrast: bool = win
+        .match_media(WEB_HIGH_CONTRAST_QUERY)
+        .ok()
+        .flatten()
+        .map(|mql: MediaQueryList| mql.matches())
+        .unwrap_or(false);
+    A11yPreferences::new(
+        reduced_motion,
+        high_contrast,
+        false,
+        A11Y_FONT_SCALE_DEFAULT,
+    )
+    .sanitized()
+}
+
+/// Ensures a visually hidden ARIA container element with `id` exists inside `document.body`.
+///
+/// # Arguments
+///
+/// - `&Document` - Active browser DOM document.
+/// - `&str` - Target element identifier.
+/// - `&str` - ARIA role attribute value.
+///
+/// # Returns
+///
+/// - `Option<Element>` - Existing or newly attached DOM element.
+#[must_use]
+fn web_ensure_a11y_container(doc: &Document, id: &str, role: &str) -> Option<Element> {
+    if let Some(existing) = doc.get_element_by_id(id) {
+        return Some(existing);
+    }
+    let body: HtmlElement = doc.body()?;
+    let el: Element = doc.create_element(WEB_A11Y_DIV_TAG).ok()?;
+    el.set_id(id);
+    let _: Result<(), JsValue> = el.set_attribute(WEB_ATTR_CLASS, WEB_A11Y_SR_ONLY_CLASS);
+    let _: Result<(), JsValue> = el.set_attribute(WEB_ATTR_ROLE, role);
+    drop(body.append_child(&el));
+    Some(el)
+}
+
+/// Synchronizes the compiled `A11yTree` snapshot into the visually hidden `#euv-a11y-root` DOM ARIA mirror.
+///
+/// # Arguments
+///
+/// - `&A11yTree` - Latest compiled accessibility tree snapshot.
+pub(crate) fn web_sync_a11y_dom(tree: &A11yTree) {
+    let Some(win) = window() else {
+        return;
+    };
+    let Some(doc) = win.document() else {
+        return;
+    };
+    let Some(root_el) = web_ensure_a11y_container(&doc, WEB_A11Y_ROOT_ID, ROLE_ARIA_APPLICATION)
+    else {
+        return;
+    };
+    root_el.set_text_content(Some(""));
+    for node in tree.get_nodes().iter() {
+        let props: &A11yProps = node.get_props();
+        let Ok(item) = doc.create_element(WEB_A11Y_DIV_TAG) else {
+            continue;
+        };
+        let node_idx_str: String = node.get_id().get_index().to_string();
+        let _: Result<(), JsValue> = item.set_attribute(WEB_ATTR_DATA_NODE, &node_idx_str);
+        let _: Result<(), JsValue> = item.set_attribute(
+            WEB_ATTR_ROLE,
+            props.get_role().native_role_name(PlatformKind::Web),
+        );
+        if !props.get_label().is_empty() {
+            let _: Result<(), JsValue> = item.set_attribute(WEB_ATTR_ARIA_LABEL, props.get_label());
+            item.set_text_content(Some(props.get_label()));
+        } else if !props.get_value().is_empty() {
+            item.set_text_content(Some(props.get_value()));
+        }
+        if props.get_disabled() {
+            let _: Result<(), JsValue> = item.set_attribute(WEB_ATTR_ARIA_DISABLED, WEB_ATTR_TRUE);
+        }
+        if let Some(checked) = props.checked_state() {
+            let _: Result<(), JsValue> = item.set_attribute(
+                WEB_ATTR_ARIA_CHECKED,
+                if checked {
+                    WEB_ATTR_TRUE
+                } else {
+                    WEB_ATTR_FALSE
+                },
+            );
+        }
+        if let Some(expanded) = props.expanded_state() {
+            let _: Result<(), JsValue> = item.set_attribute(
+                WEB_ATTR_ARIA_EXPANDED,
+                if expanded {
+                    WEB_ATTR_TRUE
+                } else {
+                    WEB_ATTR_FALSE
+                },
+            );
+        }
+        if let Some(selected) = props.selected_state() {
+            let _: Result<(), JsValue> = item.set_attribute(
+                WEB_ATTR_ARIA_SELECTED,
+                if selected {
+                    WEB_ATTR_TRUE
+                } else {
+                    WEB_ATTR_FALSE
+                },
+            );
+        }
+        if props.get_modal() {
+            let _: Result<(), JsValue> = item.set_attribute(WEB_ATTR_ARIA_MODAL, WEB_ATTR_TRUE);
+        }
+        if props.get_heading_level() > 0 {
+            let lvl: String = props.get_heading_level().to_string();
+            let _: Result<(), JsValue> = item.set_attribute(WEB_ATTR_ARIA_LEVEL, &lvl);
+        }
+        if props.get_live_region() != A11yLiveRegion::Off {
+            let _: Result<(), JsValue> =
+                item.set_attribute(WEB_ATTR_ARIA_LIVE, props.get_live_region().as_str());
+        }
+        drop(root_el.append_child(&item));
+    }
+}
+
+/// Announces `announcement` through the visually hidden polite or assertive `aria-live` DOM region.
+///
+/// # Arguments
+///
+/// - `&A11yAnnouncement` - Live announcement payload and politeness level.
+pub(crate) fn web_announce_a11y(announcement: &A11yAnnouncement) {
+    if announcement.get_politeness() == A11yLiveRegion::Off
+        || announcement.get_message().trim().is_empty()
+    {
+        return;
+    }
+    let Some(win) = window() else {
+        return;
+    };
+    let Some(doc) = win.document() else {
+        return;
+    };
+    let (dom_id, role): (&str, &str) = match announcement.get_politeness() {
+        A11yLiveRegion::Assertive => (WEB_A11Y_LIVE_ASSERTIVE_ID, ROLE_ARIA_ALERT),
+        A11yLiveRegion::Polite | A11yLiveRegion::Off => (WEB_A11Y_LIVE_POLITE_ID, ROLE_ARIA_STATUS),
+    };
+    let Some(el) = web_ensure_a11y_container(&doc, dom_id, role) else {
+        return;
+    };
+    let _: Result<(), JsValue> =
+        el.set_attribute(WEB_ATTR_ARIA_LIVE, announcement.get_politeness().as_str());
+    let _: Result<(), JsValue> = el.set_attribute(WEB_ATTR_ARIA_ATOMIC, WEB_ATTR_TRUE);
+    el.set_text_content(Some(""));
+    el.set_text_content(Some(announcement.get_message()));
+}
+
 /// Queries browser dark-mode preference using the event-updated cache when attached, or `window.matchMedia("(prefers-color-scheme: dark)")` otherwise.
 ///
 /// # Returns

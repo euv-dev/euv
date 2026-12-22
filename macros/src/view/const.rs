@@ -139,6 +139,24 @@ pub(crate) const PROP_A11Y_DISABLED: &str = "a11y_disabled";
 /// Property keyword for accessible checked state `Option<bool>`.
 pub(crate) const PROP_A11Y_CHECKED: &str = "a11y_checked";
 
+/// Property keyword for accessible live-region politeness (`A11yLiveRegion`).
+pub(crate) const PROP_A11Y_LIVE_REGION: &str = "a11y_live_region";
+
+/// Property keyword for hiding decorative subtrees from assistive technology (`bool`).
+pub(crate) const PROP_A11Y_HIDDEN: &str = "a11y_hidden";
+
+/// Property keyword for accessible heading level (`u8` in `1..=6`).
+pub(crate) const PROP_A11Y_HEADING_LEVEL: &str = "a11y_heading_level";
+
+/// Property keyword for accessible expanded state (`Option<bool>`).
+pub(crate) const PROP_A11Y_EXPANDED: &str = "a11y_expanded";
+
+/// Property keyword for accessible selected state (`Option<bool>`).
+pub(crate) const PROP_A11Y_SELECTED: &str = "a11y_selected";
+
+/// Property keyword for accessible modal focus-trap flag (`bool`).
+pub(crate) const PROP_A11Y_MODAL: &str = "a11y_modal";
+
 /// Property keyword for a component-level dynamic slot identifier (`slot { id: "..." }`).
 pub(crate) const PROP_ID: &str = "id";
 
@@ -213,6 +231,12 @@ pub(crate) const KNOWN_VIEW_PROPS: &[&str] = &[
     PROP_A11Y_VALUE,
     PROP_A11Y_DISABLED,
     PROP_A11Y_CHECKED,
+    PROP_A11Y_LIVE_REGION,
+    PROP_A11Y_HIDDEN,
+    PROP_A11Y_HEADING_LEVEL,
+    PROP_A11Y_EXPANDED,
+    PROP_A11Y_SELECTED,
+    PROP_A11Y_MODAL,
     PROP_ID,
     PROP_ROUTE,
     PROP_HUB,

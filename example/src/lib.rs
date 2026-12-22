@@ -26,9 +26,10 @@ use euv_automation::DevAutomationBridge;
 use euv_automation::VerifyProtocolReportV1;
 #[cfg(all(test, not(all(target_arch = "wasm32", feature = "guest-wasm"))))]
 use euv_automation::{
-    AiAction, AiAnomalyKind, AiLayoutAnomaly, AiLayoutNode, AiRuntimeSnapshot, AiSchemaRequest,
-    AiSchemaResponse, UiAnomalyAuditConfig, UiAnomalyAuditor, UiAnomalyFinding, UiAnomalyReport,
-    UiAnomalySeverity, UiAutomator, UiSelector, UiTestReport, UiTestScript, UiTestStep,
+    AiA11yNode, AiAction, AiAnomalyKind, AiLayoutAnomaly, AiLayoutNode, AiRuntimeSnapshot,
+    AiSchemaRequest, AiSchemaResponse, UiAnomalyAuditConfig, UiAnomalyAuditor, UiAnomalyFinding,
+    UiAnomalyReport, UiAnomalySeverity, UiAutomator, UiSelector, UiTestReport, UiTestScript,
+    UiTestStep,
 };
 #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
 use euv_automation::{AiAppHooks, AiSchemaProtocol, Value};

@@ -697,7 +697,7 @@ fn overview_pc_home_card_grids_enforce_equal_widths_uniform_row_heights_and_zero
             .iter()
             .map(|lbl: &String| find_overview_grid_card_bounds(&app, lbl, true))
             .collect();
-        assert_eq!(tile_rects.len(), 26);
+        assert_eq!(tile_rects.len(), 27);
         assert_overview_card_rects_uniform(&tile_rects, &format!("directory-{vw}x{vh}"));
         let highlight_rects: Vec<Rect> = HIGHLIGHT_TITLES
             .iter()

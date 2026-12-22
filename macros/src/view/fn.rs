@@ -1019,6 +1019,12 @@ fn expand_primitive_element(element: &ViewElement) -> proc_macro2::TokenStream {
     let mut a11y_value: Option<&Expr> = None;
     let mut a11y_disabled: Option<&Expr> = None;
     let mut a11y_checked: Option<&Expr> = None;
+    let mut a11y_live_region: Option<&Expr> = None;
+    let mut a11y_hidden: Option<&Expr> = None;
+    let mut a11y_heading_level: Option<&Expr> = None;
+    let mut a11y_expanded: Option<&Expr> = None;
+    let mut a11y_selected: Option<&Expr> = None;
+    let mut a11y_modal: Option<&Expr> = None;
     let mut input_value: Option<&Expr> = None;
     let mut input_placeholder: Option<&Expr> = None;
     let mut input_password: Option<&Expr> = None;
@@ -1157,6 +1163,12 @@ fn expand_primitive_element(element: &ViewElement) -> proc_macro2::TokenStream {
             PROP_A11Y_VALUE => a11y_value = Some(prop_val),
             PROP_A11Y_DISABLED => a11y_disabled = Some(prop_val),
             PROP_A11Y_CHECKED => a11y_checked = Some(prop_val),
+            PROP_A11Y_LIVE_REGION => a11y_live_region = Some(prop_val),
+            PROP_A11Y_HIDDEN => a11y_hidden = Some(prop_val),
+            PROP_A11Y_HEADING_LEVEL => a11y_heading_level = Some(prop_val),
+            PROP_A11Y_EXPANDED => a11y_expanded = Some(prop_val),
+            PROP_A11Y_SELECTED => a11y_selected = Some(prop_val),
+            PROP_A11Y_MODAL => a11y_modal = Some(prop_val),
             PROP_ID => {
                 if tag_name != TAG_SLOT {
                     return Error::new(prop_span, ERR_ID_ONLY_ON_SLOT).to_compile_error();
@@ -1202,7 +1214,13 @@ fn expand_primitive_element(element: &ViewElement) -> proc_macro2::TokenStream {
         || a11y_hint.is_some()
         || a11y_value.is_some()
         || a11y_disabled.is_some()
-        || a11y_checked.is_some();
+        || a11y_checked.is_some()
+        || a11y_live_region.is_some()
+        || a11y_hidden.is_some()
+        || a11y_heading_level.is_some()
+        || a11y_expanded.is_some()
+        || a11y_selected.is_some()
+        || a11y_modal.is_some();
     if a11y_full.is_some() && has_individual_a11y {
         return Error::new(tag_span, ERR_A11Y_CONFLICT).to_compile_error();
     }
@@ -1478,6 +1496,30 @@ fn expand_primitive_element(element: &ViewElement) -> proc_macro2::TokenStream {
                 Some(chk_prop) => quote! { __euv_a11y.set_checked(#chk_prop); },
                 None => quote! {},
             };
+            let live_stmt: proc_macro2::TokenStream = match a11y_live_region {
+                Some(live_prop) => quote! { __euv_a11y.set_live_region(#live_prop); },
+                None => quote! {},
+            };
+            let hidden_stmt: proc_macro2::TokenStream = match a11y_hidden {
+                Some(hidden_prop) => quote! { __euv_a11y.set_hidden(#hidden_prop); },
+                None => quote! {},
+            };
+            let heading_stmt: proc_macro2::TokenStream = match a11y_heading_level {
+                Some(heading_prop) => quote! { __euv_a11y.set_heading_level(#heading_prop); },
+                None => quote! {},
+            };
+            let expanded_stmt: proc_macro2::TokenStream = match a11y_expanded {
+                Some(expanded_prop) => quote! { __euv_a11y.set_expanded(#expanded_prop); },
+                None => quote! {},
+            };
+            let selected_stmt: proc_macro2::TokenStream = match a11y_selected {
+                Some(selected_prop) => quote! { __euv_a11y.set_selected(#selected_prop); },
+                None => quote! {},
+            };
+            let modal_stmt: proc_macro2::TokenStream = match a11y_modal {
+                Some(modal_prop) => quote! { __euv_a11y.set_modal(#modal_prop); },
+                None => quote! {},
+            };
             patch_calls.push(quote! {
                 .with_a11y({
                     let mut __euv_a11y: ::euv::A11yProps = ::euv::A11yProps::new(#role_expr, #label_expr);
@@ -1485,6 +1527,12 @@ fn expand_primitive_element(element: &ViewElement) -> proc_macro2::TokenStream {
                     #val_stmt
                     #dis_stmt
                     #chk_stmt
+                    #live_stmt
+                    #hidden_stmt
+                    #heading_stmt
+                    #expanded_stmt
+                    #selected_stmt
+                    #modal_stmt
                     __euv_a11y
                 })
             });
