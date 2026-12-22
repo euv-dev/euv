@@ -3155,3 +3155,114 @@ fn chat_message_align_with_author_indents_both_sides_on_author_vertical_line() {
     );
     ReactiveRuntime::reset();
 }
+
+#[test]
+fn json_tree_virtualizes_large_payloads_and_exposes_tree_item_a11y() {
+    ReactiveRuntime::reset();
+    assert_eq!(
+        EuvJsonTree::virtual_window(32, 0.0, 420.0),
+        (0, 32, 0.0, 0.0)
+    );
+    let (s0, e0, top0, bot0): (usize, usize, f32, f32) = EuvJsonTree::virtual_window(500, 0.0, 0.0);
+    assert_eq!(s0, 0);
+    assert!(e0 < 40);
+    assert_eq!(top0, 0.0);
+    assert!(bot0 > 0.0);
+    let (s1, e1, top1, bot1): (usize, usize, f32, f32) =
+        EuvJsonTree::virtual_window(500, 2800.0, 280.0);
+    assert!(s1 > 80 && e1 > s1 && e1 < 130);
+    assert!(top1 > 0.0 && bot1 > 0.0);
+    let mut entries: Vec<String> = Vec::with_capacity(240);
+    for idx in 0..240usize {
+        entries.push(format!("\"k_{idx:03}\": {idx}"));
+    }
+    let large_json: String = format!("{{{}}}", entries.join(", "));
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(800, 480).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let mut app: App = App::headless(cfg).expect("virtual json tree app");
+    let root_id: NodeId = app.mount(move || {
+        let host_st: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Height::Size(Length::Number(360.0))
+            Flex::Direction(FlexDirection::Column)
+        };
+        let tree_node: NodeId = EuvJsonTree::new(large_json.clone(), tokens)
+            .default_expand_depth(2)
+            .style(style! { Height::Size(Length::Number(360.0)) })
+            .mount();
+        view! {
+            column {
+                style: host_st
+                { tree_node }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().expect("virtual json initial frame");
+    let (tree_host_id, initial_children, tree_item_count): (NodeId, usize, usize) =
+        app.get_scene().with_read(
+            |tree: &SceneTree| -> (NodeId, usize, usize) {
+                let mut host_opt: Option<NodeId> = None;
+                let mut item_count: usize = 0;
+                let mut stack: Vec<NodeId> = vec![root_id];
+                while let Some(nid) = stack.pop() {
+                    if let Some(node) = tree.get_node(nid) {
+                        if let Some(a11y) = node.a11y_props_ref() {
+                            if a11y.get_role() == A11yRole::Tree {
+                                host_opt = Some(nid);
+                            } else if a11y.get_role() == A11yRole::TreeItem {
+                                item_count += 1;
+                            }
+                        }
+                        for &child in tree.children_vec(nid).iter().rev() {
+                            stack.push(child);
+                        }
+                    }
+                }
+                let host: NodeId = host_opt.expect("EuvJsonTree must expose A11yRole::Tree");
+                (host, tree.children_vec(host).len(), item_count)
+            },
+            (NodeId::default(), 0, 0),
+        );
+    assert!(
+        initial_children < 60,
+        "240-key JSON must virtualize rows instead of mounting all 241 nodes, got {initial_children}"
+    );
+    assert!(tree_item_count > 0 && tree_item_count < 60);
+    let host_bounds: Rect = app.get_scene().with_read(
+        |tree: &SceneTree| tree.node_screen_bounds(tree_host_id).unwrap_or_default(),
+        Rect::default(),
+    );
+    let wid: WindowId = app.get_window_state().get_id();
+    let cx: f32 = host_bounds.get_x() + host_bounds.get_width() * 0.5;
+    let cy: f32 = host_bounds.get_y() + host_bounds.get_height() * 0.5;
+    app.dispatch_window_event(WindowEvent::PointerMove(wid, PointerEvent::mouse(cx, cy)));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 2800.0)));
+    let _: FrameStats = app.step_frame().expect("virtual json scrolled frame");
+    let has_deep_key: bool = app.get_scene().with_read(
+        |tree: &SceneTree| -> bool {
+            let mut stack: Vec<NodeId> = vec![tree_host_id];
+            while let Some(nid) = stack.pop() {
+                if let Some(node) = tree.get_node(nid) {
+                    if let NodeKind::Text(txt) = node.get_kind()
+                        && txt.contains("k_100")
+                    {
+                        return true;
+                    }
+                    for &child in tree.children_vec(nid).iter().rev() {
+                        stack.push(child);
+                    }
+                }
+            }
+            false
+        },
+        false,
+    );
+    assert!(
+        has_deep_key,
+        "scrolling virtualized EuvJsonTree by 2800px must materialize row k_100"
+    );
+    ReactiveRuntime::reset();
+}

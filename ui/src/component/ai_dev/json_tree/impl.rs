@@ -85,7 +85,7 @@ impl EuvJsonTree {
     ///
     /// - `NodeId` - Mounted JSON tree root node handle.
     pub fn render(&self) -> NodeId {
-        let ctx: Context = Context::current();
+        let mut ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
         let init_pal: ThemePalette = init_tok.get_palette();
@@ -115,6 +115,21 @@ impl EuvJsonTree {
             Rc::new(parse_json_value(source.as_str()));
         let search_sig: Signal<String> = Signal::new(String::new());
         let collapsed_sig: Signal<HashMap<String, bool>> = Signal::new(HashMap::new());
+        let scroll_y_sig: Signal<f32> = Signal::new(0.0);
+        let parsed_for_flat: Rc<Result<JsonNodeValue, String>> = Rc::clone(&parsed_res);
+        let flat_rows_memo: Memo<Rc<[JsonFlatRow]>> = Memo::new(move || {
+            let query: String = search_sig.get();
+            let collapsed_map: HashMap<String, bool> = collapsed_sig.get();
+            match parsed_for_flat.as_ref() {
+                Err(_) => Rc::from(Vec::new()),
+                Ok(root_val) => Rc::from(flatten_json_tree(
+                    root_val,
+                    &collapsed_map,
+                    query.as_str(),
+                    default_depth,
+                )),
+            }
+        });
         let root_st: Style = style! {
             Width::Size(Length::Percent(100.0))
             Flex::Direction(FlexDirection::Column)
@@ -324,16 +339,58 @@ impl EuvJsonTree {
                 column {
                     node_ref: rows_host
                     style: rows_host_st
+                    role: A11yRole::Tree
                 }
             }
         };
+        let handle_scroll_read: SceneHandle = ctx.get_scene().clone();
+        ctx.on_scroll(rows_host, move |ui_event: &Event| {
+            if let EventKind::Scroll(delta) = ui_event.get_kind() {
+                let total_rows: usize = flat_rows_memo.get().len();
+                if total_rows <= JSON_VIRTUAL_THRESHOLD {
+                    return;
+                }
+                let vh: f32 = handle_scroll_read.with_read(
+                    |tree: &SceneTree| -> f32 {
+                        tree.node_screen_bounds(rows_host)
+                            .map(|r: Rect| r.get_height())
+                            .unwrap_or(JSON_VIRTUAL_DEFAULT_VIEWPORT_HEIGHT)
+                    },
+                    JSON_VIRTUAL_DEFAULT_VIEWPORT_HEIGHT,
+                );
+                let eff_vh: f32 = if vh > JSON_ROW_HEIGHT {
+                    vh
+                } else {
+                    JSON_VIRTUAL_DEFAULT_VIEWPORT_HEIGHT
+                };
+                let max_scroll: f32 = ((total_rows as f32) * JSON_ROW_HEIGHT - eff_vh).max(0.0);
+                let next_scroll: f32 =
+                    (scroll_y_sig.get_untracked() + delta.get_y()).clamp(0.0, max_scroll);
+                let _: bool = scroll_y_sig.set_if_changed(next_scroll);
+            }
+        });
         let handle_rows: SceneHandle = ctx.get_scene().clone();
+        let handle_vh: SceneHandle = ctx.get_scene().clone();
         let ctx_rows: Context = ctx.clone();
         let on_copy_opt: Option<MarkdownStrCallback> = on_copy.as_ref().map(Rc::clone);
+        let window_memo: Memo<(usize, usize, f32, f32)> = Memo::new(move || {
+            let total_rows: usize = flat_rows_memo.get().len();
+            let cur_scroll: f32 = scroll_y_sig.get();
+            let vh: f32 = handle_vh.with_read(
+                |tree: &SceneTree| -> f32 {
+                    tree.node_screen_bounds(rows_host)
+                        .map(|r: Rect| r.get_height())
+                        .unwrap_or(JSON_VIRTUAL_DEFAULT_VIEWPORT_HEIGHT)
+                },
+                JSON_VIRTUAL_DEFAULT_VIEWPORT_HEIGHT,
+            );
+            compute_json_virtual_window(total_rows, cur_scroll, vh)
+        });
         let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
             Effect::new(move || {
-                let query: String = search_sig.get();
-                let collapsed_map: HashMap<String, bool> = collapsed_sig.get();
+                let flat_rows: Rc<[JsonFlatRow]> = flat_rows_memo.get();
+                let (win_start, win_end, top_spacer_h, bottom_spacer_h): (usize, usize, f32, f32) =
+                    window_memo.get();
                 let tok: ThemeTokens = use_live_tokens(base_tokens);
                 let pal: ThemePalette = tok.get_palette();
                 let geometry: ThemeGeometry = tok.get_geometry();
@@ -417,8 +474,8 @@ impl EuvJsonTree {
                     },
                     (),
                 );
-                let built: Vec<NodeId> = Context::with(ctx_rows.clone(), || {
-                    match parsed_res.as_ref() {
+                let built: Vec<NodeId> =
+                    Context::with(ctx_rows.clone(), || match parsed_res.as_ref() {
                         Err(err_msg) => vec![
                             EuvAlert::new(
                                 JSON_DEFAULT_TITLE.to_string(),
@@ -428,13 +485,7 @@ impl EuvJsonTree {
                             )
                             .mount(),
                         ],
-                        Ok(root_val) => {
-                            let flat_rows: Vec<JsonFlatRow> = flatten_json_tree(
-                                root_val,
-                                &collapsed_map,
-                                query.as_str(),
-                                default_depth,
-                            );
+                        Ok(_) => {
                             if flat_rows.is_empty() {
                                 let empty_st: Style = style! {
                                     Text::Size(Length::Number(12.5))
@@ -462,312 +513,341 @@ impl EuvJsonTree {
                                 eva.get_header_bg(),
                             );
                             let chev_col: Color = eva.get_line_number();
-                            flat_rows
-                                .into_iter()
-                                .map(|row: JsonFlatRow| {
-                                    let (tag_lbl, _): (&'static str, EuvTone) =
-                                        json_kind_badge_meta(row.get_kind());
-                                    let raw_val_col: Color = match row.get_kind() {
-                                        JsonValueKind::String => eva.get_string(),
-                                        JsonValueKind::Number => eva.get_number(),
-                                        JsonValueKind::Bool => eva.get_control(),
-                                        JsonValueKind::Null => eva.get_comment(),
-                                        JsonValueKind::Object | JsonValueKind::Array => {
-                                            eva.get_line_number()
-                                        }
-                                    };
-                                    let val_fg: Color = if contrast_ratio(raw_val_col, eva_bg)
-                                        >= CONTRAST_MIN_TEXT
-                                    {
+                            let slice_start: usize = win_start.min(flat_rows.len());
+                            let slice_end: usize = win_end.min(flat_rows.len());
+                            let mut out_nodes: Vec<NodeId> =
+                                Vec::with_capacity(slice_end.saturating_sub(slice_start) + 2);
+                            if top_spacer_h > 0.0 {
+                                let top_st: Style = style! {
+                                    Width::Size(Length::Percent(100.0))
+                                    Height::Size(Length::Number(top_spacer_h))
+                                    Flex::Shrink(FlexFactor::None)
+                                };
+                                out_nodes.push(view! {
+                                    view {
+                                        style: top_st
+                                    }
+                                });
+                            }
+                            for row in flat_rows[slice_start..slice_end].iter() {
+                                let (tag_lbl, _): (&'static str, EuvTone) =
+                                    json_kind_badge_meta(row.get_kind());
+                                let raw_val_col: Color = match row.get_kind() {
+                                    JsonValueKind::String => eva.get_string(),
+                                    JsonValueKind::Number => eva.get_number(),
+                                    JsonValueKind::Bool => eva.get_control(),
+                                    JsonValueKind::Null => eva.get_comment(),
+                                    JsonValueKind::Object | JsonValueKind::Array => {
+                                        eva.get_line_number()
+                                    }
+                                };
+                                let val_fg: Color =
+                                    if contrast_ratio(raw_val_col, eva_bg) >= CONTRAST_MIN_TEXT {
                                         raw_val_col
                                     } else {
                                         pal.readable_foreground_with(raw_val_col, eva_bg)
                                     };
-                                    let tag_accent: Color = match row.get_kind() {
-                                        JsonValueKind::Object | JsonValueKind::Array => {
-                                            eva.get_function()
-                                        }
-                                        JsonValueKind::String => eva.get_string(),
-                                        JsonValueKind::Number => eva.get_number(),
-                                        JsonValueKind::Bool => eva.get_control(),
-                                        JsonValueKind::Null => eva.get_diff_del(),
-                                    };
-                                    let tag_bg: Color =
-                                        blend_over(tag_accent.with_alpha(30), eva_bg);
-                                    let tag_fg: Color = if contrast_ratio(tag_accent, tag_bg)
-                                        >= CONTRAST_MIN_TEXT
-                                    {
+                                let tag_accent: Color = match row.get_kind() {
+                                    JsonValueKind::Object | JsonValueKind::Array => {
+                                        eva.get_function()
+                                    }
+                                    JsonValueKind::String => eva.get_string(),
+                                    JsonValueKind::Number => eva.get_number(),
+                                    JsonValueKind::Bool => eva.get_control(),
+                                    JsonValueKind::Null => eva.get_diff_del(),
+                                };
+                                let tag_bg: Color = blend_over(tag_accent.with_alpha(30), eva_bg);
+                                let tag_fg: Color =
+                                    if contrast_ratio(tag_accent, tag_bg) >= CONTRAST_MIN_TEXT {
                                         tag_accent
                                     } else {
                                         pal.readable_foreground_with(tag_accent, tag_bg)
                                     };
-                                    let row_st: Style = style! {
-                                        Width::Size(Length::Percent(100.0))
-                                        Height::Size(Length::Number(JSON_ROW_HEIGHT))
-                                        Flex::Direction(FlexDirection::Row)
-                                        Flex::AlignItems(AlignItems::Center)
-                                        Flex::JustifyContent(JustifyContent::SpaceBetween)
-                                        Space::Gap(Length::Number(SPACE_SM))
-                                        Space::Padding(Edges::new(0.0, SPACE_SM, 0.0, SPACE_SM))
-                                        Paint::Background(eva_bg)
-                                        Layout::Overflow(Overflow::Hidden)
-                                    };
-                                    let left_st: Style = style! {
-                                        Flex::Grow(FlexFactor::One)
-                                        Flex::Shrink(FlexFactor::One)
-                                        Width::Min(Length::Number(0.0))
-                                        Flex::AlignSelf(AlignSelf::Stretch)
-                                        Flex::Direction(FlexDirection::Row)
-                                        Flex::AlignItems(AlignItems::Center)
-                                        Space::Gap(Length::Number(SPACE_XS))
-                                        Layout::Overflow(Overflow::Hidden)
-                                    };
-                                    let guide_slot_st: Style = style! {
-                                        Width::Size(Length::Number(JSON_INDENT_STEP))
-                                        Flex::AlignSelf(AlignSelf::Stretch)
-                                        Flex::Shrink(FlexFactor::None)
-                                        Flex::Direction(FlexDirection::Row)
-                                        Flex::JustifyContent(JustifyContent::Center)
-                                        Flex::AlignItems(AlignItems::Stretch)
-                                    };
-                                    let guide_bar_st: Style = style! {
-                                        Width::Size(Length::Number(1.0))
-                                        Flex::AlignSelf(AlignSelf::Stretch)
-                                        Paint::Background(guide_col)
-                                    };
-                                    let mut guide_nodes: Vec<NodeId> =
-                                        Vec::with_capacity(row.get_depth());
-                                    for _ in 0..row.get_depth() {
-                                        guide_nodes.push(view! {
-                                            row {
-                                                style: guide_slot_st
-                                                view {
-                                                    style: guide_bar_st
-                                                }
-                                            }
-                                        });
-                                    }
-                                    let chev_box_st: Style = style! {
-                                        Width::Size(Length::Number(TREE_CHEVRON_SIZE))
-                                        Height::Size(Length::Number(TREE_CHEVRON_SIZE))
-                                        Flex::Shrink(FlexFactor::None)
-                                        Flex::Direction(FlexDirection::Row)
-                                        Flex::JustifyContent(JustifyContent::Center)
-                                        Flex::AlignItems(AlignItems::Center)
-                                        Flex::AlignSelf(AlignSelf::Center)
-                                        Interact::Cursor(CursorIcon::Pointer)
-                                    };
-                                    let chev_spacer_st: Style = style! {
-                                        Width::Size(Length::Number(TREE_CHEVRON_SIZE))
-                                        Height::Size(Length::Number(TREE_CHEVRON_SIZE))
-                                        Flex::Shrink(FlexFactor::None)
-                                        Flex::AlignSelf(AlignSelf::Center)
-                                    };
-                                    let chev_canvas_st: Style = style! {
-                                        Width::Size(Length::Number(TREE_CHEVRON_SIZE))
-                                        Height::Size(Length::Number(TREE_CHEVRON_SIZE))
-                                        Flex::AlignSelf(AlignSelf::Center)
-                                    };
-                                    let tag_pill_st: Style = style! {
-                                        Height::Size(Length::Number(JSON_TAG_HEIGHT))
-                                        Flex::Shrink(FlexFactor::None)
-                                        Flex::Direction(FlexDirection::Row)
-                                        Flex::JustifyContent(JustifyContent::Center)
-                                        Flex::AlignItems(AlignItems::Center)
-                                        Flex::AlignSelf(AlignSelf::Center)
-                                        Space::Padding(Edges::symmetric(0.0, 5.0))
-                                        Paint::Background(tag_bg)
-                                        Paint::Radius(Length::Number(3.0))
-                                    };
-                                    let tag_txt_st: Style = style! {
-                                        Flex::AlignSelf(AlignSelf::Center)
-                                        Text::Family(FontFamily::Monospace)
-                                        Text::Size(Length::Number(10.0))
-                                        Text::Weight(FontWeight::Bold)
-                                        Text::Color(tag_fg)
-                                        Text::Overflow(TextOverflow::Clip)
-                                    };
-                                    let key_st: Style = style! {
-                                        Flex::Shrink(FlexFactor::One)
-                                        Width::Min(Length::Number(0.0))
-                                        Flex::AlignSelf(AlignSelf::Center)
-                                        Text::Family(FontFamily::Monospace)
-                                        Text::Size(Length::Number(12.0))
-                                        Text::Weight(FontWeight::SemiBold)
-                                        Text::Color(safe_key_fg)
-                                        Layout::Overflow(Overflow::Hidden)
-                                        Text::Overflow(TextOverflow::Ellipsis)
-                                    };
-                                    let val_st: Style = style! {
-                                        Flex::Shrink(FlexFactor::One)
-                                        Width::Min(Length::Number(0.0))
-                                        Flex::AlignSelf(AlignSelf::Center)
-                                        Text::Family(FontFamily::Monospace)
-                                        Text::Size(Length::Number(12.0))
-                                        Text::Color(val_fg)
-                                        Layout::Overflow(Overflow::Hidden)
-                                        Text::Overflow(TextOverflow::Ellipsis)
-                                    };
-                                    let actions_st: Style = style! {
-                                        Flex::Direction(FlexDirection::Row)
-                                        Flex::AlignItems(AlignItems::Center)
-                                        Flex::Shrink(FlexFactor::None)
-                                        Space::Gap(Length::Number(SPACE_XS))
-                                    };
-                                    let action_btn_st: Style = style! {
-                                        Height::Size(Length::Number(JSON_ROW_BTN_HEIGHT))
-                                        Flex::Direction(FlexDirection::Row)
-                                        Flex::JustifyContent(JustifyContent::Center)
-                                        Flex::AlignItems(AlignItems::Center)
-                                        Flex::AlignSelf(AlignSelf::Center)
-                                        Space::Padding(Edges::symmetric(0.0, 7.0))
-                                        Paint::Background(eva.get_header_bg())
-                                        Paint::Border(Border::new(1.0, eva.get_border()))
-                                        Paint::Radius(Length::Number(geometry.get_radius_sm().min(4.0)))
-                                        Interact::Cursor(CursorIcon::Pointer)
-                                        Layout::Overflow(Overflow::Hidden)
-                                    };
-                                    let action_txt_st: Style = style! {
-                                        Flex::AlignSelf(AlignSelf::Center)
-                                        Text::Family(FontFamily::Monospace)
-                                        Text::Size(Length::Number(10.5))
-                                        Text::Weight(FontWeight::Medium)
-                                        Text::Color(pill_fg)
-                                        Text::Overflow(TextOverflow::Clip)
-                                    };
-                                    let toggle_path: String = row.get_path().clone();
-                                    let cur_collapsed: bool = row.get_collapsed();
-                                    let is_expandable: bool = row.get_expandable();
-                                    let is_expanded_now: bool = !cur_collapsed;
-                                    let toggle_a11y: String =
-                                        format!("{JSON_A11Y_TOGGLE} {}", row.get_key_label());
-                                    let paint_chev = move |bounds: Rect, dl: &mut DisplayList| {
-                                        EuvIcon::draw_disclosure_chevron(
-                                            is_expanded_now,
-                                            bounds,
-                                            dl,
-                                            chev_col,
-                                        );
-                                    };
-                                    let on_toggle_click = move |_: &Event| {
-                                        let mut next_map: HashMap<String, bool> =
-                                            collapsed_sig.get_untracked();
-                                        let _: Option<bool> =
-                                            next_map.insert(toggle_path.clone(), !cur_collapsed);
-                                        let _: bool = collapsed_sig.set(next_map);
-                                    };
-                                    let disclosure_node: NodeId = if is_expandable {
-                                        view! {
-                                            row {
-                                                style: chev_box_st
-                                                role: A11yRole::Button
-                                                a11y_label: toggle_a11y
-                                                on_click: on_toggle_click
-                                                canvas {
-                                                    style: chev_canvas_st
-                                                    painter: paint_chev
-                                                }
-                                            }
-                                        }
-                                    } else {
-                                        view! {
-                                            view {
-                                                style: chev_spacer_st
-                                            }
-                                        }
-                                    };
-                                    let copy_path_val: String = row.get_path().clone();
-                                    let ctx_cp_path: Context = ctx_rows.clone();
-                                    let cb_path: Option<MarkdownStrCallback> =
-                                        on_copy_opt.as_ref().map(Rc::clone);
-                                    let on_copy_path = move |_: &Event| {
-                                        let _: bool =
-                                            ctx_cp_path.copy_to_clipboard(copy_path_val.as_str());
-                                        if let Some(cb) = &cb_path {
-                                            cb(copy_path_val.as_str());
-                                        }
-                                    };
-                                    let copy_raw_val: String = row.get_copy_value().clone();
-                                    let ctx_cp_val: Context = ctx_rows.clone();
-                                    let cb_val: Option<MarkdownStrCallback> =
-                                        on_copy_opt.as_ref().map(Rc::clone);
-                                    let on_copy_val = move |_: &Event| {
-                                        let _: bool =
-                                            ctx_cp_val.copy_to_clipboard(copy_raw_val.as_str());
-                                        if let Some(cb) = &cb_val {
-                                            cb(copy_raw_val.as_str());
-                                        }
-                                    };
-                                    let key_disp: String = format!("{}:", row.get_key_label());
-                                    let summary_disp: String = row.get_summary().clone();
-                                    let mut row_node: NodeId = NodeId::default();
-                                    let built_row: NodeId = view! {
+                                let row_st: Style = style! {
+                                    Width::Size(Length::Percent(100.0))
+                                    Height::Size(Length::Number(JSON_ROW_HEIGHT))
+                                    Flex::Direction(FlexDirection::Row)
+                                    Flex::AlignItems(AlignItems::Center)
+                                    Flex::JustifyContent(JustifyContent::SpaceBetween)
+                                    Space::Gap(Length::Number(SPACE_SM))
+                                    Space::Padding(Edges::new(0.0, SPACE_SM, 0.0, SPACE_SM))
+                                    Paint::Background(eva_bg)
+                                    Layout::Overflow(Overflow::Hidden)
+                                };
+                                let left_st: Style = style! {
+                                    Flex::Grow(FlexFactor::One)
+                                    Flex::Shrink(FlexFactor::One)
+                                    Width::Min(Length::Number(0.0))
+                                    Flex::AlignSelf(AlignSelf::Stretch)
+                                    Flex::Direction(FlexDirection::Row)
+                                    Flex::AlignItems(AlignItems::Center)
+                                    Space::Gap(Length::Number(SPACE_XS))
+                                    Layout::Overflow(Overflow::Hidden)
+                                };
+                                let guide_slot_st: Style = style! {
+                                    Width::Size(Length::Number(JSON_INDENT_STEP))
+                                    Flex::AlignSelf(AlignSelf::Stretch)
+                                    Flex::Shrink(FlexFactor::None)
+                                    Flex::Direction(FlexDirection::Row)
+                                    Flex::JustifyContent(JustifyContent::Center)
+                                    Flex::AlignItems(AlignItems::Stretch)
+                                };
+                                let guide_bar_st: Style = style! {
+                                    Width::Size(Length::Number(1.0))
+                                    Flex::AlignSelf(AlignSelf::Stretch)
+                                    Paint::Background(guide_col)
+                                };
+                                let mut guide_nodes: Vec<NodeId> =
+                                    Vec::with_capacity(row.get_depth());
+                                for _ in 0..row.get_depth() {
+                                    guide_nodes.push(view! {
                                         row {
-                                            node_ref: row_node
-                                            style: row_st
+                                            style: guide_slot_st
+                                            view {
+                                                style: guide_bar_st
+                                            }
+                                        }
+                                    });
+                                }
+                                let chev_box_st: Style = style! {
+                                    Width::Size(Length::Number(TREE_CHEVRON_SIZE))
+                                    Height::Size(Length::Number(TREE_CHEVRON_SIZE))
+                                    Flex::Shrink(FlexFactor::None)
+                                    Flex::Direction(FlexDirection::Row)
+                                    Flex::JustifyContent(JustifyContent::Center)
+                                    Flex::AlignItems(AlignItems::Center)
+                                    Flex::AlignSelf(AlignSelf::Center)
+                                    Interact::Cursor(CursorIcon::Pointer)
+                                };
+                                let chev_spacer_st: Style = style! {
+                                    Width::Size(Length::Number(TREE_CHEVRON_SIZE))
+                                    Height::Size(Length::Number(TREE_CHEVRON_SIZE))
+                                    Flex::Shrink(FlexFactor::None)
+                                    Flex::AlignSelf(AlignSelf::Center)
+                                };
+                                let chev_canvas_st: Style = style! {
+                                    Width::Size(Length::Number(TREE_CHEVRON_SIZE))
+                                    Height::Size(Length::Number(TREE_CHEVRON_SIZE))
+                                    Flex::AlignSelf(AlignSelf::Center)
+                                };
+                                let tag_pill_st: Style = style! {
+                                    Height::Size(Length::Number(JSON_TAG_HEIGHT))
+                                    Flex::Shrink(FlexFactor::None)
+                                    Flex::Direction(FlexDirection::Row)
+                                    Flex::JustifyContent(JustifyContent::Center)
+                                    Flex::AlignItems(AlignItems::Center)
+                                    Flex::AlignSelf(AlignSelf::Center)
+                                    Space::Padding(Edges::symmetric(0.0, 5.0))
+                                    Paint::Background(tag_bg)
+                                    Paint::Radius(Length::Number(3.0))
+                                };
+                                let tag_txt_st: Style = style! {
+                                    Flex::AlignSelf(AlignSelf::Center)
+                                    Text::Family(FontFamily::Monospace)
+                                    Text::Size(Length::Number(10.0))
+                                    Text::Weight(FontWeight::Bold)
+                                    Text::Color(tag_fg)
+                                    Text::Overflow(TextOverflow::Clip)
+                                };
+                                let key_st: Style = style! {
+                                    Flex::Shrink(FlexFactor::One)
+                                    Width::Min(Length::Number(0.0))
+                                    Flex::AlignSelf(AlignSelf::Center)
+                                    Text::Family(FontFamily::Monospace)
+                                    Text::Size(Length::Number(12.0))
+                                    Text::Weight(FontWeight::SemiBold)
+                                    Text::Color(safe_key_fg)
+                                    Layout::Overflow(Overflow::Hidden)
+                                    Text::Overflow(TextOverflow::Ellipsis)
+                                };
+                                let val_st: Style = style! {
+                                    Flex::Shrink(FlexFactor::One)
+                                    Width::Min(Length::Number(0.0))
+                                    Flex::AlignSelf(AlignSelf::Center)
+                                    Text::Family(FontFamily::Monospace)
+                                    Text::Size(Length::Number(12.0))
+                                    Text::Color(val_fg)
+                                    Layout::Overflow(Overflow::Hidden)
+                                    Text::Overflow(TextOverflow::Ellipsis)
+                                };
+                                let actions_st: Style = style! {
+                                    Flex::Direction(FlexDirection::Row)
+                                    Flex::AlignItems(AlignItems::Center)
+                                    Flex::Shrink(FlexFactor::None)
+                                    Space::Gap(Length::Number(SPACE_XS))
+                                };
+                                let action_btn_st: Style = style! {
+                                    Height::Size(Length::Number(JSON_ROW_BTN_HEIGHT))
+                                    Flex::Direction(FlexDirection::Row)
+                                    Flex::JustifyContent(JustifyContent::Center)
+                                    Flex::AlignItems(AlignItems::Center)
+                                    Flex::AlignSelf(AlignSelf::Center)
+                                    Space::Padding(Edges::symmetric(0.0, 7.0))
+                                    Paint::Background(eva.get_header_bg())
+                                    Paint::Border(Border::new(1.0, eva.get_border()))
+                                    Paint::Radius(Length::Number(geometry.get_radius_sm().min(4.0)))
+                                    Interact::Cursor(CursorIcon::Pointer)
+                                    Layout::Overflow(Overflow::Hidden)
+                                };
+                                let action_txt_st: Style = style! {
+                                    Flex::AlignSelf(AlignSelf::Center)
+                                    Text::Family(FontFamily::Monospace)
+                                    Text::Size(Length::Number(10.5))
+                                    Text::Weight(FontWeight::Medium)
+                                    Text::Color(pill_fg)
+                                    Text::Overflow(TextOverflow::Clip)
+                                };
+                                let toggle_path: String = row.get_path().clone();
+                                let cur_collapsed: bool = row.get_collapsed();
+                                let is_expandable: bool = row.get_expandable();
+                                let is_expanded_now: bool = !cur_collapsed;
+                                let toggle_a11y: String =
+                                    format!("{JSON_A11Y_TOGGLE} {}", row.get_key_label());
+                                let paint_chev = move |bounds: Rect, dl: &mut DisplayList| {
+                                    EuvIcon::draw_disclosure_chevron(
+                                        is_expanded_now,
+                                        bounds,
+                                        dl,
+                                        chev_col,
+                                    );
+                                };
+                                let on_toggle_click = move |_: &Event| {
+                                    let mut next_map: HashMap<String, bool> =
+                                        collapsed_sig.get_untracked();
+                                    let _: Option<bool> =
+                                        next_map.insert(toggle_path.clone(), !cur_collapsed);
+                                    let _: bool = collapsed_sig.set(next_map);
+                                };
+                                let disclosure_node: NodeId = if is_expandable {
+                                    view! {
+                                        row {
+                                            style: chev_box_st
+                                            role: A11yRole::Button
+                                            a11y_label: toggle_a11y
+                                            on_click: on_toggle_click
+                                            canvas {
+                                                style: chev_canvas_st
+                                                painter: paint_chev
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    view! {
+                                        view {
+                                            style: chev_spacer_st
+                                        }
+                                    }
+                                };
+                                let copy_path_val: String = row.get_path().clone();
+                                let ctx_cp_path: Context = ctx_rows.clone();
+                                let cb_path: Option<MarkdownStrCallback> =
+                                    on_copy_opt.as_ref().map(Rc::clone);
+                                let on_copy_path = move |_: &Event| {
+                                    let _: bool =
+                                        ctx_cp_path.copy_to_clipboard(copy_path_val.as_str());
+                                    if let Some(cb) = &cb_path {
+                                        cb(copy_path_val.as_str());
+                                    }
+                                };
+                                let copy_raw_val: String = row.get_copy_value().clone();
+                                let ctx_cp_val: Context = ctx_rows.clone();
+                                let cb_val: Option<MarkdownStrCallback> =
+                                    on_copy_opt.as_ref().map(Rc::clone);
+                                let on_copy_val = move |_: &Event| {
+                                    let _: bool =
+                                        ctx_cp_val.copy_to_clipboard(copy_raw_val.as_str());
+                                    if let Some(cb) = &cb_val {
+                                        cb(copy_raw_val.as_str());
+                                    }
+                                };
+                                let key_disp: String = format!("{}:", row.get_key_label());
+                                let summary_disp: String = row.get_summary().clone();
+                                let mut row_node: NodeId = NodeId::default();
+                                let row_expanded_a11y: Option<bool> = if is_expandable {
+                                    Some(is_expanded_now)
+                                } else {
+                                    None
+                                };
+                                let built_row: NodeId = view! {
+                                    row {
+                                        node_ref: row_node
+                                        style: row_st
+                                        role: A11yRole::TreeItem
+                                        a11y_expanded: row_expanded_a11y
+                                        row {
+                                            style: left_st
+                                            ..guide_nodes
+                                            { disclosure_node }
                                             row {
-                                                style: left_st
-                                                ..guide_nodes
-                                                { disclosure_node }
-                                                row {
-                                                    style: tag_pill_st
-                                                    text {
-                                                        style: tag_txt_st
-                                                        { tag_lbl.to_string() }
-                                                    }
-                                                }
+                                                style: tag_pill_st
                                                 text {
-                                                    style: key_st
-                                                    { key_disp }
+                                                    style: tag_txt_st
+                                                    { tag_lbl.to_string() }
                                                 }
+                                            }
+                                            text {
+                                                style: key_st
+                                                { key_disp }
+                                            }
+                                            text {
+                                                style: val_st
+                                                { summary_disp }
+                                            }
+                                        }
+                                        row {
+                                            style: actions_st
+                                            row {
+                                                style: action_btn_st
+                                                role: A11yRole::Button
+                                                a11y_label: JSON_BTN_COPY_PATH.to_string()
+                                                on_click: on_copy_path
                                                 text {
-                                                    style: val_st
-                                                    { summary_disp }
+                                                    style: action_txt_st
+                                                    { JSON_BTN_COPY_PATH.to_string() }
                                                 }
                                             }
                                             row {
-                                                style: actions_st
-                                                row {
-                                                    style: action_btn_st
-                                                    role: A11yRole::Button
-                                                    a11y_label: JSON_BTN_COPY_PATH.to_string()
-                                                    on_click: on_copy_path
-                                                    text {
-                                                        style: action_txt_st
-                                                        { JSON_BTN_COPY_PATH.to_string() }
-                                                    }
-                                                }
-                                                row {
-                                                    style: action_btn_st
-                                                    role: A11yRole::Button
-                                                    a11y_label: JSON_BTN_COPY_VAL.to_string()
-                                                    on_click: on_copy_val
-                                                    text {
-                                                        style: action_txt_st
-                                                        { JSON_BTN_COPY_VAL.to_string() }
-                                                    }
+                                                style: action_btn_st
+                                                role: A11yRole::Button
+                                                a11y_label: JSON_BTN_COPY_VAL.to_string()
+                                                on_click: on_copy_val
+                                                text {
+                                                    style: action_txt_st
+                                                    { JSON_BTN_COPY_VAL.to_string() }
                                                 }
                                             }
                                         }
-                                    };
-                                    let mut row_hov: PaintStyle = row_st.get_paint();
-                                    let _: &mut PaintStyle =
-                                        row_hov.set_background(Some(eva.get_line_highlight()));
-                                    handle_rows.with_write(
-                                        |tree: &mut SceneTree| {
-                                            if let Some(node) = tree.get_node_mut(row_node) {
-                                                let _: &mut SceneNode =
-                                                    node.set_hover_style(Some(row_hov));
-                                            }
-                                        },
-                                        (),
-                                    );
-                                    built_row
-                                })
-                                .collect()
+                                    }
+                                };
+                                let mut row_hov: PaintStyle = row_st.get_paint();
+                                let _: &mut PaintStyle =
+                                    row_hov.set_background(Some(eva.get_line_highlight()));
+                                handle_rows.with_write(
+                                    |tree: &mut SceneTree| {
+                                        if let Some(node) = tree.get_node_mut(row_node) {
+                                            let _: &mut SceneNode =
+                                                node.set_hover_style(Some(row_hov));
+                                        }
+                                    },
+                                    (),
+                                );
+                                out_nodes.push(built_row);
+                            }
+                            if bottom_spacer_h > 0.0 {
+                                let bot_st: Style = style! {
+                                    Width::Size(Length::Percent(100.0))
+                                    Height::Size(Length::Number(bottom_spacer_h))
+                                    Flex::Shrink(FlexFactor::None)
+                                };
+                                out_nodes.push(view! {
+                                    view {
+                                        style: bot_st
+                                    }
+                                });
+                            }
+                            out_nodes
                         }
-                    }
-                });
+                    });
                 handle_rows.replace_children_safe(rows_host, built);
             })
         });
@@ -861,5 +941,25 @@ impl EuvJsonTree {
         default_expand_depth: usize,
     ) -> Vec<JsonFlatRow> {
         flatten_json_tree(root, collapsed, filter, default_expand_depth)
+    }
+
+    /// Computes the virtualized `(start_idx, end_idx, top_spacer_px, bottom_spacer_px)` row window for large JSON payloads.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Total flattened visible row count.
+    /// - `f32` - Vertical scroll offset in logical pixels.
+    /// - `f32` - Active viewport height in logical pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `(usize, usize, f32, f32)` - Inclusive start row, exclusive end row, top spacer height, and bottom spacer height.
+    #[must_use]
+    pub fn virtual_window(
+        total_rows: usize,
+        scroll_y: f32,
+        viewport_h: f32,
+    ) -> (usize, usize, f32, f32) {
+        compute_json_virtual_window(total_rows, scroll_y, viewport_h)
     }
 }
