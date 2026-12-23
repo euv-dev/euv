@@ -262,3 +262,33 @@ fn ui_i18n_markdown_streaming_and_alert_live_regions_work() {
     }));
     UiI18nStrings::reset_default();
 }
+
+#[test]
+fn a11y_inferred_button_derives_label_from_descendant_text_without_focus_live_chatter() {
+    ReactiveRuntime::reset();
+    let mut app: App = App::headless(AppConfig::default()).unwrap();
+    app.mount(|| {
+        let mut ctx: Context = Context::current();
+        let btn_node: NodeId = view! {
+            row {
+                text { "Launch Mission" }
+            }
+        };
+        ctx.on_click(btn_node, |_: &Event| {});
+        btn_node
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let tree: A11yTree = app.a11y_tree();
+    let inferred_btn: &A11yNode = tree
+        .get_nodes()
+        .iter()
+        .find(|n: &&A11yNode| {
+            n.get_props().get_role() == A11yRole::Button
+                && n.get_props().get_label() == "Launch Mission"
+        })
+        .expect("inferred clickable button should derive accessible label from text child");
+    assert_eq!(
+        inferred_btn.get_props().get_live_region(),
+        A11yLiveRegion::Off
+    );
+}

@@ -40,9 +40,5 @@ pub(crate) const SMD_CARET_HEIGHT: f32 = 16.0;
 pub(crate) const SMD_ECHART_HEIGHT: f32 = 300.0;
 /// Upward scroll delta threshold that unpins sticky auto-scroll.
 pub(crate) const SMD_SCROLL_UNPIN_THRESHOLD: f32 = -1.0;
-/// Maximum previous byte length verified with exact byte comparison during O(1) incremental prefix checks.
+/// Maximum previous byte threshold for incremental prefix verification helpers.
 pub(crate) const SMD_PREFIX_EXACT_MAX_BYTES: usize = 256;
-/// Leading and trailing window size in bytes verified during O(1) incremental prefix checks for long streams.
-pub(crate) const SMD_PREFIX_EDGE_BYTES: usize = 64;
-/// Interior checkpoint window size in bytes verified at 25%, 50%, and 75% offsets for long streams.
-pub(crate) const SMD_PREFIX_MID_BYTES: usize = 32;

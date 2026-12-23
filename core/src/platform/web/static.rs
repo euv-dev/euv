@@ -41,4 +41,9 @@ thread_local! {
     pub(crate) static WEB_CACHED_SAFE_AREA: Cell<Option<SafeAreaInsets>> = const { Cell::new(None) };
     /// Dirty flag raised by browser viewport/orientation listeners so `WebPlatform::poll_events` re-syncs safe-area insets with zero steady-state JS calls.
     pub(crate) static WEB_SAFE_AREA_DIRTY: Cell<bool> = const { Cell::new(false) };
+    /// Guard ensuring delegated ARIA action listeners (`click`, `focusin`, `keydown`) are attached once to `#euv-a11y-root`.
+    pub(crate) static WEB_A11Y_LISTENERS_ATTACHED: Cell<bool> = const { Cell::new(false) };
+    /// FIFO queue of assistive-technology actions triggered on `#euv-a11y-root` DOM mirror nodes and drained by `WebPlatform::poll_accessibility_actions`.
+    pub(crate) static WEB_A11Y_ACTION_QUEUE: RefCell<Vec<A11yActionRequest>> =
+        const { RefCell::new(Vec::new()) };
 }

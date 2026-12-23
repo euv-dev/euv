@@ -150,12 +150,23 @@ fn dynamic_island_permissions_haptics_biometrics_and_tray_adapt_per_platform() {
             "Capture native video frames".to_string(),
             target,
         );
-        assert_eq!(cam.get_status(), PermissionStatus::Granted);
+        assert_eq!(cam.get_status(), PermissionStatus::NotDetermined);
         assert!(!cam.get_native_key().is_empty());
+        assert_eq!(
+            perms.check(SystemPermission::Camera, target),
+            PermissionStatus::NotDetermined
+        );
+        perms.set_status(SystemPermission::Camera, PermissionStatus::Granted);
         assert_eq!(
             perms.check(SystemPermission::Camera, target),
             PermissionStatus::Granted
         );
+        let recheck: PermissionDescriptor = perms.request(
+            SystemPermission::Camera,
+            "Capture native video frames".to_string(),
+            target,
+        );
+        assert_eq!(recheck.get_status(), PermissionStatus::Granted);
         let hub: PlatformServiceHub = PlatformServiceHub::new(target);
         let share_res: String = hub
             .share(&SharePayload::new(
@@ -170,6 +181,25 @@ fn dynamic_island_permissions_haptics_biometrics_and_tray_adapt_per_platform() {
     assert!(caps_ios.get_live_activities());
     assert!(caps_ios.get_accessibility_bridge());
     assert!(caps_ios.get_protocol_handler());
+    assert_eq!(
+        SystemPermission::Microphone.native_key(PlatformKind::Linux),
+        "org.freedesktop.portal.Audio"
+    );
+    assert_eq!(
+        SystemPermission::Contacts.native_key(PlatformKind::Linux),
+        "org.freedesktop.portal.Contacts"
+    );
+    assert_eq!(
+        SystemPermission::Calendar.native_key(PlatformKind::Linux),
+        "org.freedesktop.portal.Calendar"
+    );
+    let mut linux_perms: PermissionManager = PermissionManager::new();
+    let unsup: PermissionDescriptor = linux_perms.request(
+        SystemPermission::MotionSensors,
+        "Motion".to_string(),
+        PlatformKind::Linux,
+    );
+    assert_eq!(unsup.get_status(), PermissionStatus::Unsupported);
 }
 
 #[test]
@@ -1572,4 +1602,62 @@ fn app_a11y_modal_focus_trap_restore_actions_and_headless_bridge_sync() {
         assert!(mac_prefs.get_font_scale() >= 0.5);
         assert!(mac.poll_accessibility_actions().is_empty());
     }
+}
+
+#[test]
+fn a11y_tree_sync_in_place_matches_full_diff_across_mutations_and_structure_changes() {
+    let mut tree: SceneTree = SceneTree::default();
+    let root: NodeId = tree.get_root();
+    let btn: NodeId = tree.create_node(NodeKind::View, Style::default());
+    tree.append_child(root, btn);
+    if let Some(node) = tree.get_node_mut(btn) {
+        let handler: EventHandler = Rc::new(RefCell::new(|_ev: &Event| {}));
+        let _: &mut EventHandlers = node.get_mut_handlers().set_on_click(Some(handler));
+    }
+    let btn_txt: NodeId = tree.create_node(NodeKind::Text("Save".to_string()), Style::default());
+    tree.append_child(btn, btn_txt);
+    let inp: NodeId =
+        tree.create_node(NodeKind::Input(InputNodeState::default()), Style::default());
+    tree.append_child(root, inp);
+    let img: NodeId = tree.create_node(NodeKind::Image(ImageBuffer::default()), Style::default());
+    tree.append_child(root, img);
+    let canvas: NodeId =
+        tree.create_node(NodeKind::Canvas(CanvasCaching::default()), Style::default());
+    tree.append_child(root, canvas);
+    let scroll: NodeId = tree.create_node(NodeKind::ScrollView, Style::default());
+    tree.append_child(root, scroll);
+    let portal: NodeId = tree.create_node(NodeKind::Portal, Style::default());
+    tree.append_child(root, portal);
+    let live: NodeId = tree.create_node(NodeKind::View, Style::default());
+    tree.append_child(root, live);
+    if let Some(node) = tree.get_node_mut(live) {
+        let mut lp: A11yProps = A11yProps::new(A11yRole::Status, "Idle".to_string());
+        let _: &mut A11yProps = lp.set_live_region(A11yLiveRegion::Polite);
+        let _: &mut SceneNode = node.set_a11y(Some(lp));
+    }
+    let mut snap: A11yTree = A11yTree::from_scene(&tree);
+    let steady: A11yTreeDiff = snap.sync_in_place(&tree);
+    assert!(steady.is_empty());
+    let fresh_steady: A11yTree = A11yTree::from_scene(&tree);
+    assert!(A11yTree::diff(Some(&snap), &fresh_steady).is_empty());
+    if let Some(node) = tree.get_node_mut(btn_txt) {
+        let _: &mut SceneNode = node.set_kind(NodeKind::Text("Saved".to_string()));
+    }
+    if let Some(node) = tree.get_node_mut(live) {
+        let mut lp: A11yProps = A11yProps::new(A11yRole::Status, "Done".to_string());
+        let _: &mut A11yProps = lp.set_live_region(A11yLiveRegion::Polite);
+        let _: &mut SceneNode = node.set_a11y(Some(lp));
+    }
+    let _: &mut FocusManager = tree.get_mut_focus().set_focused(Some(inp));
+    let mut_diff: A11yTreeDiff = snap.sync_in_place(&tree);
+    assert!(!mut_diff.is_empty());
+    assert_eq!(mut_diff.focus_transition(), Some(Some(inp)));
+    assert_eq!(mut_diff.get_live_announcements().len(), 1);
+    assert_eq!(mut_diff.get_live_announcements()[0].get_message(), "Done");
+    assert_eq!(snap, A11yTree::from_scene(&tree));
+    let extra: NodeId = tree.create_node(NodeKind::Text("Added".to_string()), Style::default());
+    tree.append_child(root, extra);
+    let add_diff: A11yTreeDiff = snap.sync_in_place(&tree);
+    assert_eq!(add_diff.get_added().len(), 1);
+    assert_eq!(snap, A11yTree::from_scene(&tree));
 }

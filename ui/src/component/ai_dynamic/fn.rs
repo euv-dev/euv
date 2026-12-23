@@ -1634,10 +1634,11 @@ pub(crate) fn execute_ai_dynamic_ops_with_context(
     event_map: &BTreeMap<String, Value>,
     viewport_dims: (f32, f32),
 ) -> (Option<AiDynamicToastState>, Vec<AiDynamicHostEvent>) {
+    let rollback_state: AiDynamicStateMap = state.clone();
     let mut toast_out: Option<AiDynamicToastState> = None;
     let mut events_out: Vec<AiDynamicHostEvent> = Vec::new();
     let mut budget: usize = AI_DYNAMIC_MAX_OPS_PER_HANDLER.saturating_mul(16);
-    run_ai_dynamic_ops_inner(
+    if let Err(err) = run_ai_dynamic_ops_inner(
         ops,
         state,
         (initial_state, handlers),
@@ -1645,7 +1646,11 @@ pub(crate) fn execute_ai_dynamic_ops_with_context(
         &mut budget,
         &mut toast_out,
         &mut events_out,
-    );
+    ) {
+        *state = rollback_state;
+        events_out.clear();
+        toast_out = Some(AiDynamicToastState::new(err, AiDynamicTone::Destructive, 0));
+    }
     (toast_out, events_out)
 }
 
@@ -1660,6 +1665,10 @@ pub(crate) fn execute_ai_dynamic_ops_with_context(
 /// - `&mut usize` - Remaining execution step budget.
 /// - `&mut Option<AiDynamicToastState>` - Output toast slot.
 /// - `&mut Vec<AiDynamicHostEvent>` - Output host event buffer.
+///
+/// # Returns
+///
+/// - `Result<(), String>` - `Ok(())` when all operations completed cleanly, or `Err` triggering transactional rollback.
 pub(crate) fn run_ai_dynamic_ops_inner(
     ops: &[AiDynamicOp],
     state: &mut AiDynamicStateMap,
@@ -1668,7 +1677,7 @@ pub(crate) fn run_ai_dynamic_ops_inner(
     budget: &mut usize,
     toast_out: &mut Option<AiDynamicToastState>,
     events_out: &mut Vec<AiDynamicHostEvent>,
-) {
+) -> Result<(), String> {
     for op in ops {
         if *budget == 0 {
             break;
@@ -1811,7 +1820,7 @@ pub(crate) fn run_ai_dynamic_ops_inner(
                     budget,
                     toast_out,
                     events_out,
-                );
+                )?;
             }
             AiDynamicOp::Toast { message_expr, tone } => {
                 let msg: String = eval_ai_dynamic_text(message_expr, state, scope);
@@ -1880,86 +1889,81 @@ pub(crate) fn run_ai_dynamic_ops_inner(
                 });
             }
             AiDynamicOp::RunScript { code } => {
-                if let Ok(exec) = AiDynamicScriptVm::execute(code, state, event_map, viewport_dims)
-                {
-                    if exec.get_state_changed() {
-                        *state = exec.get_next_state().clone();
+                let exec: AiScriptExecResult =
+                    AiDynamicScriptVm::execute(code, state, event_map, viewport_dims)?;
+                if exec.get_state_changed() {
+                    *state = exec.get_next_state().clone();
+                }
+                for audio_cmd in exec.get_audio_commands().iter() {
+                    match audio_cmd {
+                        AiScriptAudioCmd::Cue {
+                            cue,
+                            volume,
+                            pan,
+                            pitch,
+                        } => {
+                            events_out.push(AiDynamicHostEvent::PlaySound {
+                                cue: cue.clone(),
+                                volume: *volume,
+                                pan: *pan,
+                                pitch: *pitch,
+                            });
+                        }
+                        AiScriptAudioCmd::Tone {
+                            freq_hz,
+                            duration_ms,
+                            wave,
+                            volume,
+                        } => {
+                            events_out.push(AiDynamicHostEvent::PlayTone {
+                                freq_hz: *freq_hz,
+                                duration_ms: *duration_ms,
+                                wave: wave.clone(),
+                                volume: *volume,
+                            });
+                        }
                     }
-                    for audio_cmd in exec.get_audio_commands().iter() {
-                        match audio_cmd {
-                            AiScriptAudioCmd::Cue {
-                                cue,
-                                volume,
-                                pan,
-                                pitch,
-                            } => {
-                                events_out.push(AiDynamicHostEvent::PlaySound {
-                                    cue: cue.clone(),
-                                    volume: *volume,
-                                    pan: *pan,
-                                    pitch: *pitch,
-                                });
+                }
+                for host_cmd in exec.get_host_commands().iter() {
+                    match host_cmd {
+                        AiScriptHostCmd::Toast { message, tone } => {
+                            let mapped_tone: AiDynamicTone =
+                                match tone.trim().to_ascii_lowercase().as_str() {
+                                    AI_TOK_PRIMARY => AiDynamicTone::Primary,
+                                    AI_TOK_SUCCESS => AiDynamicTone::Success,
+                                    AI_TOK_WARNING => AiDynamicTone::Warning,
+                                    AI_TOK_DESTRUCTIVE => AiDynamicTone::Destructive,
+                                    _ => AiDynamicTone::Neutral,
+                                };
+                            if !message.is_empty() {
+                                *toast_out =
+                                    Some(AiDynamicToastState::new(message.clone(), mapped_tone, 0));
                             }
-                            AiScriptAudioCmd::Tone {
-                                freq_hz,
-                                duration_ms,
-                                wave,
-                                volume,
-                            } => {
-                                events_out.push(AiDynamicHostEvent::PlayTone {
-                                    freq_hz: *freq_hz,
-                                    duration_ms: *duration_ms,
-                                    wave: wave.clone(),
-                                    volume: *volume,
+                        }
+                        AiScriptHostCmd::CopyText { text } => {
+                            events_out.push(AiDynamicHostEvent::CopyText { text: text.clone() });
+                        }
+                        AiScriptHostCmd::EmitAction { action, payload } => {
+                            events_out.push(AiDynamicHostEvent::EmitAction {
+                                action: action.clone(),
+                                payload: payload.clone(),
+                            });
+                        }
+                        AiScriptHostCmd::OpenWebView { url, title } => {
+                            if is_valid_webview_url(url, false) {
+                                events_out.push(AiDynamicHostEvent::OpenWebView {
+                                    url: url.clone(),
+                                    title: title.clone(),
                                 });
                             }
                         }
-                    }
-                    for host_cmd in exec.get_host_commands().iter() {
-                        match host_cmd {
-                            AiScriptHostCmd::Toast { message, tone } => {
-                                let mapped_tone: AiDynamicTone =
-                                    match tone.trim().to_ascii_lowercase().as_str() {
-                                        AI_TOK_PRIMARY => AiDynamicTone::Primary,
-                                        AI_TOK_SUCCESS => AiDynamicTone::Success,
-                                        AI_TOK_WARNING => AiDynamicTone::Warning,
-                                        AI_TOK_DESTRUCTIVE => AiDynamicTone::Destructive,
-                                        _ => AiDynamicTone::Neutral,
-                                    };
-                                if !message.is_empty() {
-                                    *toast_out = Some(AiDynamicToastState::new(
-                                        message.clone(),
-                                        mapped_tone,
-                                        0,
-                                    ));
-                                }
-                            }
-                            AiScriptHostCmd::CopyText { text } => {
-                                events_out
-                                    .push(AiDynamicHostEvent::CopyText { text: text.clone() });
-                            }
-                            AiScriptHostCmd::EmitAction { action, payload } => {
-                                events_out.push(AiDynamicHostEvent::EmitAction {
-                                    action: action.clone(),
-                                    payload: payload.clone(),
-                                });
-                            }
-                            AiScriptHostCmd::OpenWebView { url, title } => {
-                                if is_valid_webview_url(url, false) {
-                                    events_out.push(AiDynamicHostEvent::OpenWebView {
-                                        url: url.clone(),
-                                        title: title.clone(),
-                                    });
-                                }
-                            }
-                            AiScriptHostCmd::CloseWebView => {
-                                events_out.push(AiDynamicHostEvent::CloseWebView);
-                            }
-                            AiScriptHostCmd::SendPrompt { prompt } => {
-                                events_out.push(AiDynamicHostEvent::SendPrompt {
-                                    prompt: prompt.clone(),
-                                });
-                            }
+                        AiScriptHostCmd::CloseWebView => {
+                            events_out.push(AiDynamicHostEvent::CloseWebView);
+                        }
+                        AiScriptHostCmd::SendPrompt { prompt } => {
+                            events_out.push(AiDynamicHostEvent::SendPrompt {
+                                prompt: prompt.clone(),
+                            });
                         }
                     }
                 }
@@ -1979,7 +1983,7 @@ pub(crate) fn run_ai_dynamic_ops_inner(
                         budget,
                         toast_out,
                         events_out,
-                    );
+                    )?;
                 }
             }
             AiDynamicOp::SetPath { path, value_expr } => {
@@ -2042,7 +2046,7 @@ pub(crate) fn run_ai_dynamic_ops_inner(
                             budget,
                             toast_out,
                             events_out,
-                        );
+                        )?;
                     }
                 }
             }
@@ -2064,7 +2068,7 @@ pub(crate) fn run_ai_dynamic_ops_inner(
                         budget,
                         toast_out,
                         events_out,
-                    );
+                    )?;
                 }
             }
             AiDynamicOp::MapItems {
@@ -2153,6 +2157,7 @@ pub(crate) fn run_ai_dynamic_ops_inner(
             }
         }
     }
+    Ok(())
 }
 
 /// Maps an `AiDynamicTone` to the canonical `euv-ui` `EuvTone`.

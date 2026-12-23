@@ -1356,7 +1356,18 @@ impl PlatformBackend for WebPlatform {
             .get_mut_windows()
             .get_mut(&id)
             .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
-        if let Some(upload_bytes) = web_present_gl2_region(rec, framebuffer, damage)? {
+        let gl2_attempt: Option<u64> = match web_present_gl2_region(rec, framebuffer, damage) {
+            Ok(Some(upload_bytes)) => Some(upload_bytes),
+            Ok(None) => None,
+            Err(err) => {
+                console::error_1(&JsValue::from_str(&format!(
+                    "[euv] WebGL2 framebuffer present error; falling back to Canvas2D: {err}"
+                )));
+                rec.set_gl2(None);
+                None
+            }
+        };
+        if let Some(upload_bytes) = gl2_attempt {
             let mut tel: WebPresentTelemetry = rec.get_last_telemetry();
             tel.set_mode(WebPresentationMode::GpuUpload);
             tel.set_cpu_mirror_active(true);
@@ -1526,6 +1537,19 @@ impl PlatformBackend for WebPlatform {
     /// - `&A11yTreeDiff` - Incremental diff payload.
     fn sync_accessibility(&mut self, _id: WindowId, tree: &A11yTree, _diff: &A11yTreeDiff) {
         web_sync_a11y_dom(tree);
+    }
+
+    /// Drains interactive assistive actions invoked on the browser DOM ARIA mirror (`#euv-a11y-root`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable Web platform.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<A11yActionRequest>` - Ordered queued assistive actions.
+    fn poll_accessibility_actions(&mut self) -> Vec<A11yActionRequest> {
+        web_drain_a11y_actions()
     }
 
     /// Emits a polite or assertive screen-reader live announcement via DOM `aria-live` regions.

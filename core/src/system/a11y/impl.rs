@@ -746,6 +746,51 @@ impl A11yProps {
             .set_value_now(Some(now));
         self
     }
+
+    /// Returns `true` when all optional metadata fields beyond `role`, `label`, `value`, and `disabled` hold default values.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Accessibility properties reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether all supplemental accessibility fields are default.
+    #[must_use]
+    pub(crate) fn has_default_extended_fields(&self) -> bool {
+        let Self {
+            checked,
+            expanded,
+            selected,
+            value_min,
+            value_max,
+            value_now,
+            pos_in_set,
+            set_size,
+            controls,
+            described_by,
+            ..
+        } = self;
+        self.get_hint().is_empty()
+            && !self.get_hidden()
+            && self.get_live_region() == A11yLiveRegion::Off
+            && self.get_heading_level() == 0
+            && !self.get_modal()
+            && !self.get_busy()
+            && !self.get_readonly()
+            && !self.get_required()
+            && !self.get_invalid()
+            && checked.is_none()
+            && expanded.is_none()
+            && selected.is_none()
+            && value_min.is_none()
+            && value_max.is_none()
+            && value_now.is_none()
+            && pos_in_set.is_none()
+            && set_size.is_none()
+            && controls.is_none()
+            && described_by.is_none()
+    }
 }
 
 /// Delta inspection helpers for `A11yTreeDiff`.
@@ -806,6 +851,260 @@ impl A11yTree {
         Self::new(root, nodes, focused_id)
     }
 
+    /// Synchronizes `self` in place against `tree`, avoiding per-frame `String` and `Vec` reallocations on steady-state scenes.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Retained previous accessibility snapshot to update in place.
+    /// - `&SceneTree` - Latest laid-out scene tree.
+    ///
+    /// # Returns
+    ///
+    /// - `A11yTreeDiff` - Incremental delta matching `A11yTree::diff(Some(prev), &next)`.
+    #[must_use]
+    pub fn sync_in_place(&mut self, tree: &SceneTree) -> A11yTreeDiff {
+        let root: NodeId = tree.get_root();
+        let mut cursor: usize = 0;
+        let same_structure: bool = self.get_root() == root
+            && Self::matches_exposed_preorder(tree, root, self.get_nodes(), &mut cursor)
+            && cursor == self.get_nodes().len();
+        if !same_structure {
+            let next: Self = Self::from_scene(tree);
+            let diff: A11yTreeDiff = Self::diff(Some(self), &next);
+            *self = next;
+            return diff;
+        }
+        let cur_focus: Option<NodeId> = tree.get_focus().focused_node();
+        let prev_focus: Option<NodeId> = self.focused_node();
+        let _: &mut Self = self.set_focused_id(cur_focus);
+        let focus_changed: Option<Option<NodeId>> = if prev_focus != cur_focus {
+            Some(cur_focus)
+        } else {
+            None
+        };
+        let mut updated: Vec<A11yNode> = Vec::new();
+        let mut live_announcements: Vec<A11yAnnouncement> = Vec::new();
+        let mut scratch_label: String = String::new();
+        for a11y_node in self.get_mut_nodes().iter_mut() {
+            let nid: NodeId = a11y_node.get_id();
+            let Some(scene_node) = tree.get_node(nid) else {
+                continue;
+            };
+            let new_bounds: Rect = scene_node.get_layout_box().get_bounds();
+            let new_focused: bool = cur_focus == Some(nid);
+            let mut node_changed: bool = false;
+            if a11y_node.get_bounds() != new_bounds {
+                let _: &mut A11yNode = a11y_node.set_bounds(new_bounds);
+                node_changed = true;
+            }
+            if a11y_node.get_focused() != new_focused {
+                let _: &mut A11yNode = a11y_node.set_focused(new_focused);
+                node_changed = true;
+            }
+            let (props_changed, ann): (bool, Option<A11yAnnouncement>) =
+                Self::sync_node_props_in_place(
+                    tree,
+                    nid,
+                    root,
+                    scene_node,
+                    a11y_node.get_mut_props(),
+                    &mut scratch_label,
+                );
+            if props_changed {
+                node_changed = true;
+            }
+            if let Some(live_ann) = ann {
+                live_announcements.push(live_ann);
+            }
+            if !Self::children_slice_matches_exposed(tree, nid, a11y_node.get_children()) {
+                let children: &mut Vec<NodeId> = a11y_node.get_mut_children();
+                children.clear();
+                for cid in tree.children_iter(nid) {
+                    if tree.get_node(cid).is_some_and(Self::is_node_exposed) {
+                        children.push(cid);
+                    }
+                }
+                node_changed = true;
+            }
+            if node_changed {
+                updated.push(a11y_node.clone());
+            }
+        }
+        A11yTreeDiff::new(
+            Vec::new(),
+            updated,
+            Vec::new(),
+            focus_changed,
+            live_announcements,
+        )
+    }
+
+    /// Checks without allocating whether the exposed scene preorder matches `existing` starting at `*cursor`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Source scene tree.
+    /// - `NodeId` - Current scene node handle.
+    /// - `&[A11yNode]` - Existing flat preorder node slice.
+    /// - `&mut usize` - Running index into `existing`.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` while every exposed node matches `existing` in order.
+    #[must_use]
+    fn matches_exposed_preorder(
+        tree: &SceneTree,
+        node_id: NodeId,
+        existing: &[A11yNode],
+        cursor: &mut usize,
+    ) -> bool {
+        let Some(node) = tree.get_node(node_id) else {
+            return true;
+        };
+        if !Self::is_node_exposed(node) {
+            return true;
+        }
+        let Some(prev_node) = existing.get(*cursor) else {
+            return false;
+        };
+        if prev_node.get_id() != node_id {
+            return false;
+        }
+        *cursor = cursor.saturating_add(1);
+        for cid in tree.children_iter(node_id) {
+            if !Self::matches_exposed_preorder(tree, cid, existing, cursor) {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Checks without allocating whether `cached` equals the exposed child `NodeId` list of `node_id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Source scene tree.
+    /// - `NodeId` - Parent node handle.
+    /// - `&[NodeId]` - Cached visible children slice.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the exposed child sequence is identical.
+    #[must_use]
+    fn children_slice_matches_exposed(
+        tree: &SceneTree,
+        node_id: NodeId,
+        cached: &[NodeId],
+    ) -> bool {
+        let mut idx: usize = 0;
+        for cid in tree.children_iter(node_id) {
+            if tree.get_node(cid).is_some_and(Self::is_node_exposed) {
+                if cached.get(idx).copied() != Some(cid) {
+                    return false;
+                }
+                idx = idx.saturating_add(1);
+            }
+        }
+        idx == cached.len()
+    }
+
+    /// Updates `target` in place to match `scene_node` with zero heap allocations when properties are unchanged.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Source scene tree.
+    /// - `NodeId` - Current scene node handle.
+    /// - `NodeId` - Scene root node handle.
+    /// - `&SceneNode` - Source scene node reference.
+    /// - `&mut A11yProps` - Retained accessibility properties to update in place.
+    /// - `&mut String` - Reusable scratch buffer for inferred button descendant text.
+    ///
+    /// # Returns
+    ///
+    /// - `(bool, Option<A11yAnnouncement>)` - Whether `target` changed and any synthesized live-region announcement.
+    #[must_use]
+    fn sync_node_props_in_place(
+        tree: &SceneTree,
+        node_id: NodeId,
+        root: NodeId,
+        scene_node: &SceneNode,
+        target: &mut A11yProps,
+        scratch_label: &mut String,
+    ) -> (bool, Option<A11yAnnouncement>) {
+        if let Some(explicit) = scene_node.a11y_props_ref() {
+            if target == explicit {
+                return (false, None);
+            }
+            let live: A11yLiveRegion = explicit.get_live_region();
+            let ann: Option<A11yAnnouncement> = if live != A11yLiveRegion::Off {
+                let old_spoken: &str = Self::spoken_text(target);
+                let new_spoken: &str = Self::spoken_text(explicit);
+                if !new_spoken.is_empty() && new_spoken != old_spoken {
+                    Some(A11yAnnouncement::new(new_spoken.to_string(), live))
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            *target = explicit.clone();
+            return (true, ann);
+        }
+        let (role, expected_label, expected_value, expected_disabled): (
+            A11yRole,
+            &str,
+            &str,
+            bool,
+        ) = match scene_node.get_kind() {
+            NodeKind::Text(txt) => (A11yRole::Text, txt.as_str(), "", false),
+            NodeKind::Input(state) => (
+                A11yRole::TextInput,
+                state.get_placeholder().as_str(),
+                state.get_value().as_str(),
+                state.get_disabled(),
+            ),
+            NodeKind::Image(_) => (A11yRole::Image, "", "", false),
+            NodeKind::Canvas(_) => (A11yRole::Canvas, "", "", false),
+            NodeKind::ScrollView => (A11yRole::ScrollView, "", "", false),
+            NodeKind::Portal => (A11yRole::Dialog, "", "", false),
+            NodeKind::View | NodeKind::Fragment => {
+                let inferred_role: A11yRole = if node_id == root {
+                    A11yRole::Window
+                } else if scene_node
+                    .get_handlers()
+                    .handler_for(&EventKind::Click(Point::default()))
+                    .is_some()
+                {
+                    A11yRole::Button
+                } else {
+                    A11yRole::Group
+                };
+                if inferred_role == A11yRole::Button {
+                    scratch_label.clear();
+                    Self::append_descendant_text(tree, node_id, 0, scratch_label);
+                    (inferred_role, scratch_label.as_str(), "", false)
+                } else {
+                    (inferred_role, "", "", false)
+                }
+            }
+        };
+        if target.get_role() == role
+            && target.get_label().as_str() == expected_label
+            && target.get_value().as_str() == expected_value
+            && target.get_disabled() == expected_disabled
+            && target.has_default_extended_fields()
+        {
+            return (false, None);
+        }
+        let mut rebuilt: A11yProps = A11yProps::new(role, expected_label.to_string());
+        if !expected_value.is_empty() {
+            let _: &mut A11yProps = rebuilt.set_value(expected_value.to_string());
+        }
+        let _: &mut A11yProps = rebuilt.set_disabled(expected_disabled);
+        *target = rebuilt;
+        (true, None)
+    }
+
     /// Returns `true` when `node` is visible (`Display != None`) and not marked `hidden` in explicit accessibility extras.
     ///
     /// # Arguments
@@ -853,7 +1152,7 @@ impl A11yTree {
         let props: A11yProps = match explicit_ref {
             Some(explicit) => explicit.clone(),
             None => {
-                let mut inferred: A11yProps = match node.get_kind() {
+                let inferred: A11yProps = match node.get_kind() {
                     NodeKind::Text(blend_factor) => {
                         A11yProps::new(A11yRole::Text, blend_factor.clone())
                     }
@@ -881,20 +1180,27 @@ impl A11yTree {
                         } else {
                             A11yRole::Group
                         };
-                        A11yProps::new(role, String::new())
+                        let inferred_label: String = if role == A11yRole::Button {
+                            Self::collect_descendant_text(tree, node_id, 0)
+                        } else {
+                            String::new()
+                        };
+                        A11yProps::new(role, inferred_label)
                     }
                 };
-                if node.get_interaction().get_focused() {
-                    inferred.set_live_region(A11yLiveRegion::Polite);
-                }
                 inferred
             }
         };
-        let child_count: usize = tree.child_count(node_id);
-        let visible_children: Vec<NodeId> = if child_count == 0 {
+        let mut exposed_count: usize = 0;
+        for cid in tree.children_iter(node_id) {
+            if tree.get_node(cid).is_some_and(Self::is_node_exposed) {
+                exposed_count = exposed_count.saturating_add(1);
+            }
+        }
+        let visible_children: Vec<NodeId> = if exposed_count == 0 {
             Vec::new()
         } else {
-            let mut vis: Vec<NodeId> = Vec::with_capacity(child_count);
+            let mut vis: Vec<NodeId> = Vec::with_capacity(exposed_count);
             for cid in tree.children_iter(node_id) {
                 if tree.get_node(cid).is_some_and(Self::is_node_exposed) {
                     vis.push(cid);
@@ -911,6 +1217,128 @@ impl A11yTree {
         ));
         for child_id in tree.children_iter(node_id) {
             Self::collect_node(tree, child_id, root, focused_id, out);
+        }
+    }
+
+    /// Collects visible descendant `NodeKind::Text` content up to bounded depth so inferred interactive buttons expose real accessible names.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Source scene tree.
+    /// - `NodeId` - Container node identifier.
+    /// - `usize` - Current traversal depth.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Concatenated accessible text label.
+    #[must_use]
+    fn collect_descendant_text(tree: &SceneTree, node_id: NodeId, depth: usize) -> String {
+        let mut exact_len: usize = 0;
+        Self::measure_descendant_text_len(tree, node_id, depth, &mut exact_len);
+        if exact_len == 0 {
+            return String::new();
+        }
+        let mut out: String = String::with_capacity(exact_len);
+        Self::append_descendant_text(tree, node_id, depth, &mut out);
+        out
+    }
+
+    /// Computes the exact byte length of concatenated descendant accessible text so `collect_descendant_text` performs at most one allocation.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Source scene tree.
+    /// - `NodeId` - Container node identifier.
+    /// - `usize` - Current traversal depth.
+    /// - `&mut usize` - Running exact byte length accumulator.
+    fn measure_descendant_text_len(
+        tree: &SceneTree,
+        node_id: NodeId,
+        depth: usize,
+        len: &mut usize,
+    ) {
+        if depth > 4 {
+            return;
+        }
+        for cid in tree.children_iter(node_id) {
+            let Some(child) = tree.get_node(cid) else {
+                continue;
+            };
+            if !Self::is_node_exposed(child) {
+                continue;
+            }
+            if let Some(explicit) = child.a11y_props_ref() {
+                let trimmed: &str = explicit.get_label().trim();
+                if !trimmed.is_empty() {
+                    if *len > 0 {
+                        *len = len.saturating_add(1);
+                    }
+                    *len = len.saturating_add(trimmed.len());
+                    continue;
+                }
+            }
+            match child.get_kind() {
+                NodeKind::Text(txt) => {
+                    let trimmed: &str = txt.trim();
+                    if !trimmed.is_empty() {
+                        if *len > 0 {
+                            *len = len.saturating_add(1);
+                        }
+                        *len = len.saturating_add(trimmed.len());
+                    }
+                }
+                NodeKind::View | NodeKind::Fragment => {
+                    Self::measure_descendant_text_len(tree, cid, depth + 1, len);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Appends visible descendant `NodeKind::Text` content directly into `out` without intermediate `Vec` or `String` allocations.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Source scene tree.
+    /// - `NodeId` - Container node identifier.
+    /// - `usize` - Current traversal depth.
+    /// - `&mut String` - Destination label buffer.
+    fn append_descendant_text(tree: &SceneTree, node_id: NodeId, depth: usize, out: &mut String) {
+        if depth > 4 {
+            return;
+        }
+        for cid in tree.children_iter(node_id) {
+            let Some(child) = tree.get_node(cid) else {
+                continue;
+            };
+            if !Self::is_node_exposed(child) {
+                continue;
+            }
+            if let Some(explicit) = child.a11y_props_ref() {
+                let trimmed: &str = explicit.get_label().trim();
+                if !trimmed.is_empty() {
+                    if !out.is_empty() {
+                        out.push(' ');
+                    }
+                    out.push_str(trimmed);
+                    continue;
+                }
+            }
+            match child.get_kind() {
+                NodeKind::Text(txt) => {
+                    let trimmed: &str = txt.trim();
+                    if !trimmed.is_empty() {
+                        if !out.is_empty() {
+                            out.push(' ');
+                        }
+                        out.push_str(trimmed);
+                    }
+                }
+                NodeKind::View | NodeKind::Fragment => {
+                    Self::append_descendant_text(tree, cid, depth + 1, out);
+                }
+                _ => {}
+            }
         }
     }
 
@@ -988,6 +1416,44 @@ impl A11yTree {
         let mut updated: Vec<A11yNode> = Vec::new();
         let mut removed: Vec<NodeId> = Vec::new();
         let mut live_announcements: Vec<A11yAnnouncement> = Vec::new();
+        if let Some(old) = prev {
+            let old_nodes: &[A11yNode] = old.get_nodes();
+            let next_nodes: &[A11yNode] = next.get_nodes();
+            if old_nodes.len() == next_nodes.len()
+                && old_nodes
+                    .iter()
+                    .zip(next_nodes.iter())
+                    .all(|(lhs, rhs): (&A11yNode, &A11yNode)| lhs.get_id() == rhs.get_id())
+            {
+                for (old_node, node) in old_nodes.iter().zip(next_nodes.iter()) {
+                    if old_node != node {
+                        updated.push(node.clone());
+                        let live: A11yLiveRegion = node.get_props().get_live_region();
+                        if live != A11yLiveRegion::Off {
+                            let old_spoken: &str = Self::spoken_text(old_node.get_props());
+                            let new_spoken: &str = Self::spoken_text(node.get_props());
+                            if !new_spoken.is_empty() && new_spoken != old_spoken {
+                                live_announcements
+                                    .push(A11yAnnouncement::new(new_spoken.to_string(), live));
+                            }
+                        }
+                    }
+                }
+                let focus_changed: Option<Option<NodeId>> =
+                    if old.focused_node() != next.focused_node() {
+                        Some(next.focused_node())
+                    } else {
+                        None
+                    };
+                return A11yTreeDiff::new(
+                    added,
+                    updated,
+                    removed,
+                    focus_changed,
+                    live_announcements,
+                );
+            }
+        }
         let prev_map: HashMap<NodeId, &A11yNode> = match prev {
             Some(old) => old
                 .get_nodes()

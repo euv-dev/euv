@@ -68,8 +68,8 @@ impl AiDynamicStreamCompiler {
         if delta.is_empty() {
             return false;
         }
-        let next_full: String = format!("{}{delta}", self.get_buffer());
-        self.update_source(&next_full)
+        self.get_mut_buffer().push_str(delta);
+        self.recompile_current_buffer()
     }
 
     /// Replaces the accumulated stream buffer with `source` and incrementally parses JSON or OpenUI-Lang.
@@ -83,9 +83,19 @@ impl AiDynamicStreamCompiler {
     ///
     /// - `bool` - `true` when the compiled specification or phase changed.
     pub fn update_source(&mut self, source: &str) -> bool {
-        let prev_phase: AiDynamicStreamPhase = self.get_phase();
         let _: &mut Self = self.set_buffer(source.to_string());
-        if source.trim().is_empty() {
+        self.recompile_current_buffer()
+    }
+
+    /// Compiles the current buffered source without double-cloning and preserves `latest_spec` across transient mid-stream syntax errors.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the compiled specification or phase changed.
+    fn recompile_current_buffer(&mut self) -> bool {
+        let prev_phase: AiDynamicStreamPhase = self.get_phase();
+        let trimmed_empty: bool = self.get_buffer().trim().is_empty();
+        if trimmed_empty {
             let changed: bool =
                 prev_phase != AiDynamicStreamPhase::Awaiting || self.latest_spec().is_some();
             let _: &mut Self = self.set_phase(AiDynamicStreamPhase::Awaiting);
@@ -93,7 +103,9 @@ impl AiDynamicStreamCompiler {
             *latest_spec = None;
             return changed;
         }
-        if let Ok(complete) = parse_ai_dynamic_spec(source) {
+        let complete_res: Result<AiDynamicSpec, AiDynamicParseError> =
+            parse_ai_dynamic_spec(self.get_buffer());
+        if let Ok(complete) = complete_res {
             let changed: bool = prev_phase != AiDynamicStreamPhase::Complete
                 || self.latest_spec() != Some(&complete);
             let _: &mut Self = self.set_phase(AiDynamicStreamPhase::Complete);
@@ -105,7 +117,7 @@ impl AiDynamicStreamCompiler {
             }
             return changed;
         }
-        if let Some(partial) = parse_streaming_ai_dynamic_spec(source) {
+        if let Some(partial) = parse_streaming_ai_dynamic_spec(self.get_buffer()) {
             let changed: bool = prev_phase != AiDynamicStreamPhase::Streaming
                 || self.latest_spec() != Some(&partial);
             let _: &mut Self = self.set_phase(AiDynamicStreamPhase::Streaming);

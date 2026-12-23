@@ -437,7 +437,6 @@ public final class EuvNativeBridge {
                         if (vib != null && vib.hasVibrator()) {
                             vib.vibrate(VibrationEffect.createOneShot(45, VibrationEffect.DEFAULT_AMPLITUDE));
                         }
-                        Toast.makeText(act, "Native Haptic + A11y Dispatched", Toast.LENGTH_SHORT).show();
                         break;
                     }
                     case "notify":
@@ -447,7 +446,6 @@ public final class EuvNativeBridge {
                             if (nm != null) {
                                 nm.cancel(99);
                             }
-                            Toast.makeText(act, "Dynamic Island Live Activity Stopped", Toast.LENGTH_SHORT).show();
                             break;
                         }
                         if (Build.VERSION.SDK_INT >= 33
@@ -470,7 +468,6 @@ public final class EuvNativeBridge {
                             int nid = "island".equals(k) ? 99 : (++notifSeq);
                             nm.notify(nid, b.build());
                         }
-                        Toast.makeText(act, (a1.isEmpty() ? "Notification" : a1) + ": " + a2, Toast.LENGTH_SHORT).show();
                         break;
                     }
                     case "notify_progress": {
@@ -599,13 +596,9 @@ public final class EuvNativeBridge {
                     }
                     case "permission": {
                         if (a1.startsWith("android.permission.")) {
-                            if (act.checkSelfPermission(a1) == PackageManager.PERMISSION_GRANTED) {
-                                Toast.makeText(act, "Already Granted: " + a1, Toast.LENGTH_SHORT).show();
-                            } else {
+                            if (act.checkSelfPermission(a1) != PackageManager.PERMISSION_GRANTED) {
                                 act.requestPermissions(new String[]{a1}, 202);
                             }
-                        } else {
-                            Toast.makeText(act, "Native Entitlement Checked: " + a1, Toast.LENGTH_SHORT).show();
                         }
                         break;
                     }
@@ -658,7 +651,6 @@ public final class EuvNativeBridge {
                         break;
                     }
                     case "protocol": {
-                        Toast.makeText(act, "DeepLink Scheme Ready: " + a1 + ":// (" + a2 + ")", Toast.LENGTH_SHORT).show();
                         break;
                     }
                     case "toast": {
@@ -673,7 +665,7 @@ public final class EuvNativeBridge {
                         break;
                     }
                     default: {
-                        Toast.makeText(act, "Native Action: " + k + " " + a1, Toast.LENGTH_SHORT).show();
+                        Log.d("euv-native", "Unhandled native action: " + k + " " + a1);
                         break;
                     }
                 }

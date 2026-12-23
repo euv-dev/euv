@@ -3879,7 +3879,15 @@ fn web_flush_frame(dt_secs: f32) -> u64 {
         if app.adaptive_switch_mode() != desired_mode {
             app.set_adaptive_switch_mode(desired_mode);
         }
-        let step_stats: Option<FrameStats> = app.step_game_frame(dt_secs).ok();
+        let step_stats: Option<FrameStats> = match app.step_game_frame(dt_secs) {
+            Ok(stats) => Some(stats),
+            Err(err) => {
+                web_sys::console::error_1(&JsValue::from_str(&format!(
+                    "[euv-example] web frame step failed: {err}"
+                )));
+                None
+            }
+        };
         if let Some(stats) = step_stats
             && let Some(live_path) = resolve_web_live_presentation_path(&stats, app.is_idle())
         {
@@ -3984,7 +3992,15 @@ pub fn euv_example_web_start() -> u64 {
                 },
                 (),
             );
-            let init_stats: Option<FrameStats> = app.step_frame().ok();
+            let init_stats: Option<FrameStats> = match app.step_frame() {
+                Ok(stats) => Some(stats),
+                Err(err) => {
+                    web_sys::console::error_1(&JsValue::from_str(&format!(
+                        "[euv-example] web initial frame failed: {err}"
+                    )));
+                    None
+                }
+            };
             if !app.is_idle() {
                 let init_ms: f64 = web_now_ms(None);
                 WEB_LAST_ACTIVE_PRESENT_MS.with(|cell: &Cell<f64>| cell.set(init_ms));

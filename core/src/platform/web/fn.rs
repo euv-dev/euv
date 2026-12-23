@@ -45,18 +45,275 @@ pub(crate) fn web_query_a11y_preferences() -> A11yPreferences {
 #[must_use]
 fn web_ensure_a11y_container(doc: &Document, id: &str, role: &str) -> Option<Element> {
     if let Some(existing) = doc.get_element_by_id(id) {
+        let _: Result<(), JsValue> = existing.set_attribute(WEB_ATTR_ROLE, role);
         return Some(existing);
     }
     let body: HtmlElement = doc.body()?;
     let el: Element = doc.create_element(WEB_A11Y_DIV_TAG).ok()?;
     el.set_id(id);
     let _: Result<(), JsValue> = el.set_attribute(WEB_ATTR_CLASS, WEB_A11Y_SR_ONLY_CLASS);
+    let _: Result<(), JsValue> = el.set_attribute(WEB_ATTR_STYLE, WEB_A11Y_ROOT_STYLE);
     let _: Result<(), JsValue> = el.set_attribute(WEB_ATTR_ROLE, role);
     drop(body.append_child(&el));
     Some(el)
 }
 
-/// Synchronizes the compiled `A11yTree` snapshot into the visually hidden `#euv-a11y-root` DOM ARIA mirror.
+/// Resolves the `NodeId` tagged onto a browser ARIA mirror element or its nearest tagged ancestor.
+///
+/// # Arguments
+///
+/// - `&Element` - Event target DOM element.
+///
+/// # Returns
+///
+/// - `Option<NodeId>` - Decoded scene `NodeId` when present.
+#[must_use]
+fn web_a11y_node_id_from_element(el: &Element) -> Option<NodeId> {
+    let mut cursor: Option<Element> = Some(el.clone());
+    while let Some(cur) = cursor {
+        if let Some(idx_s) = cur.get_attribute(WEB_ATTR_DATA_NODE)
+            && let Ok(idx) = idx_s.parse::<u32>()
+        {
+            let node_gen: u32 = cur
+                .get_attribute(WEB_ATTR_DATA_NODE_GEN)
+                .and_then(|g: String| g.parse::<u32>().ok())
+                .unwrap_or(0);
+            return Some(NodeId::new(idx, node_gen));
+        }
+        cursor = cur.parent_element();
+    }
+    None
+}
+
+/// Attaches delegated `click`, `focusin`, and `keydown` listeners once on `#euv-a11y-root` so screen readers and browser automation can natively invoke EUV controls.
+///
+/// # Arguments
+///
+/// - `&Element` - `#euv-a11y-root` DOM container element.
+fn web_ensure_a11y_delegated_listeners(root_el: &Element) {
+    if WEB_A11Y_LISTENERS_ATTACHED.with(Cell::get) {
+        return;
+    }
+    let click_cb: Closure<dyn FnMut(web_sys::Event)> =
+        Closure::wrap(Box::new(|ev: web_sys::Event| {
+            if let Some(target) = ev.target()
+                && let Ok(el) = target.dyn_into::<Element>()
+                && let Some(nid) = web_a11y_node_id_from_element(&el)
+            {
+                WEB_A11Y_ACTION_QUEUE.with(|q: &RefCell<Vec<A11yActionRequest>>| {
+                    if let Ok(mut list) = q.try_borrow_mut() {
+                        list.push(A11yActionRequest::new(nid, A11yAction::Click));
+                    }
+                });
+                notify_frame_needed();
+            }
+        }) as Box<dyn FnMut(web_sys::Event)>);
+    let focus_cb: Closure<dyn FnMut(web_sys::Event)> =
+        Closure::wrap(Box::new(|ev: web_sys::Event| {
+            if let Some(target) = ev.target()
+                && let Ok(el) = target.dyn_into::<Element>()
+                && let Some(nid) = web_a11y_node_id_from_element(&el)
+            {
+                WEB_A11Y_ACTION_QUEUE.with(|q: &RefCell<Vec<A11yActionRequest>>| {
+                    if let Ok(mut list) = q.try_borrow_mut() {
+                        list.push(A11yActionRequest::new(nid, A11yAction::Focus));
+                    }
+                });
+                notify_frame_needed();
+            }
+        }) as Box<dyn FnMut(web_sys::Event)>);
+    let key_cb: Closure<dyn FnMut(web_sys::KeyboardEvent)> =
+        Closure::wrap(Box::new(|ev: web_sys::KeyboardEvent| {
+            let key: String = ev.key();
+            if key != WEB_KEY_ENTER && key != WEB_KEY_SPACE {
+                return;
+            }
+            if let Some(target) = ev.target()
+                && let Ok(el) = target.dyn_into::<Element>()
+                && let Some(nid) = web_a11y_node_id_from_element(&el)
+            {
+                ev.prevent_default();
+                WEB_A11Y_ACTION_QUEUE.with(|q: &RefCell<Vec<A11yActionRequest>>| {
+                    if let Ok(mut list) = q.try_borrow_mut() {
+                        list.push(A11yActionRequest::new(nid, A11yAction::Click));
+                    }
+                });
+                notify_frame_needed();
+            }
+        }) as Box<dyn FnMut(web_sys::KeyboardEvent)>);
+    let _: Result<(), JsValue> = root_el
+        .add_event_listener_with_callback(WEB_EVENT_CLICK, click_cb.as_ref().unchecked_ref());
+    let _: Result<(), JsValue> = root_el
+        .add_event_listener_with_callback(WEB_EVENT_FOCUSIN, focus_cb.as_ref().unchecked_ref());
+    let _: Result<(), JsValue> = root_el
+        .add_event_listener_with_callback(WEB_EVENT_KEYDOWN, key_cb.as_ref().unchecked_ref());
+    click_cb.forget();
+    focus_cb.forget();
+    key_cb.forget();
+    WEB_A11Y_LISTENERS_ATTACHED.with(|flag: &Cell<bool>| flag.set(true));
+}
+
+/// Drains all queued browser ARIA mirror actions triggered by screen readers or browser automation.
+///
+/// # Returns
+///
+/// - `Vec<A11yActionRequest>` - Ordered assistive actions to execute on the EUV scene tree.
+#[must_use]
+pub(crate) fn web_drain_a11y_actions() -> Vec<A11yActionRequest> {
+    WEB_A11Y_ACTION_QUEUE.with(|q: &RefCell<Vec<A11yActionRequest>>| {
+        q.try_borrow_mut()
+            .map(|mut list: RefMut<'_, Vec<A11yActionRequest>>| take(&mut *list))
+            .unwrap_or_default()
+    })
+}
+
+/// Builds a semantic DOM element representing one `A11yNode` and attaches its children recursively.
+///
+/// # Arguments
+///
+/// - `&Document` - Active browser DOM document.
+/// - `&A11yNode` - Accessibility node to materialize.
+/// - `&HashMap<NodeId, &A11yNode>` - Lookup map for recursive child attachment.
+/// - `&mut HashSet<NodeId>` - Cycle-prevention visited set.
+///
+/// # Returns
+///
+/// - `Option<Element>` - Materialized semantic DOM element.
+#[must_use]
+fn web_build_a11y_element(
+    doc: &Document,
+    node: &A11yNode,
+    by_id: &HashMap<NodeId, &A11yNode>,
+    visited: &mut HashSet<NodeId>,
+) -> Option<Element> {
+    if !visited.insert(node.get_id()) {
+        return None;
+    }
+    let props: &A11yProps = node.get_props();
+    let role: A11yRole = props.get_role();
+    let is_button_like: bool = matches!(
+        role,
+        A11yRole::Button
+            | A11yRole::Tab
+            | A11yRole::MenuItem
+            | A11yRole::Switch
+            | A11yRole::Checkbox
+            | A11yRole::Radio
+            | A11yRole::Link
+    );
+    let is_input_like: bool = matches!(
+        role,
+        A11yRole::TextInput | A11yRole::SearchBox | A11yRole::Slider | A11yRole::SpinButton
+    );
+    let tag: &str = if is_button_like {
+        WEB_A11Y_BUTTON_TAG
+    } else if is_input_like {
+        WEB_A11Y_INPUT_TAG
+    } else {
+        WEB_A11Y_DIV_TAG
+    };
+    let item: Element = doc.create_element(tag).ok()?;
+    if is_button_like {
+        let _: Result<(), JsValue> = item.set_attribute(WEB_ATTR_TYPE, WEB_A11Y_TYPE_BUTTON);
+    }
+    let node_idx_str: String = node.get_id().get_index().to_string();
+    let node_gen_str: String = node.get_id().get_generation().to_string();
+    let _: Result<(), JsValue> = item.set_attribute(WEB_ATTR_DATA_NODE, &node_idx_str);
+    let _: Result<(), JsValue> = item.set_attribute(WEB_ATTR_DATA_NODE_GEN, &node_gen_str);
+    let _: Result<(), JsValue> =
+        item.set_attribute(WEB_ATTR_ROLE, role.native_role_name(PlatformKind::Web));
+    let is_extra_focusable: bool = matches!(role, A11yRole::ComboBox | A11yRole::TreeItem);
+    let is_focusable: bool = [is_button_like, is_input_like, is_extra_focusable]
+        .into_iter()
+        .any(|flag: bool| flag);
+    if is_focusable {
+        let tab_val: &str = if props.get_disabled() {
+            WEB_ATTR_TABINDEX_NEG_ONE
+        } else {
+            WEB_ATTR_TABINDEX_ZERO
+        };
+        let _: Result<(), JsValue> = item.set_attribute(WEB_ATTR_TABINDEX, tab_val);
+    }
+    if node.get_focused() {
+        let _: Result<(), JsValue> = item.set_attribute(WEB_ATTR_DATA_FOCUSED, WEB_ATTR_TRUE);
+    }
+    if !props.get_label().is_empty() {
+        let _: Result<(), JsValue> = item.set_attribute(WEB_ATTR_ARIA_LABEL, props.get_label());
+        if node.get_children().is_empty() && !is_input_like {
+            item.set_text_content(Some(props.get_label()));
+        }
+    } else if !props.get_value().is_empty() && !is_input_like && node.get_children().is_empty() {
+        item.set_text_content(Some(props.get_value()));
+    }
+    if !props.get_value().is_empty() {
+        if is_input_like {
+            let _: Result<(), JsValue> = item.set_attribute(WEB_ATTR_VALUE, props.get_value());
+        } else {
+            let _: Result<(), JsValue> =
+                item.set_attribute(WEB_ATTR_ARIA_VALUETEXT, props.get_value());
+        }
+    }
+    if !props.get_hint().is_empty() {
+        let _: Result<(), JsValue> =
+            item.set_attribute(WEB_ATTR_ARIA_DESCRIPTION, props.get_hint());
+    }
+    if props.get_disabled() {
+        let _: Result<(), JsValue> = item.set_attribute(WEB_ATTR_ARIA_DISABLED, WEB_ATTR_TRUE);
+    }
+    if let Some(checked) = props.checked_state() {
+        let _: Result<(), JsValue> = item.set_attribute(
+            WEB_ATTR_ARIA_CHECKED,
+            if checked {
+                WEB_ATTR_TRUE
+            } else {
+                WEB_ATTR_FALSE
+            },
+        );
+    }
+    if let Some(expanded) = props.expanded_state() {
+        let _: Result<(), JsValue> = item.set_attribute(
+            WEB_ATTR_ARIA_EXPANDED,
+            if expanded {
+                WEB_ATTR_TRUE
+            } else {
+                WEB_ATTR_FALSE
+            },
+        );
+    }
+    if let Some(selected) = props.selected_state() {
+        let _: Result<(), JsValue> = item.set_attribute(
+            WEB_ATTR_ARIA_SELECTED,
+            if selected {
+                WEB_ATTR_TRUE
+            } else {
+                WEB_ATTR_FALSE
+            },
+        );
+    }
+    if props.get_modal() {
+        let _: Result<(), JsValue> = item.set_attribute(WEB_ATTR_ARIA_MODAL, WEB_ATTR_TRUE);
+    }
+    if props.get_heading_level() > 0 {
+        let lvl: String = props.get_heading_level().to_string();
+        let _: Result<(), JsValue> = item.set_attribute(WEB_ATTR_ARIA_LEVEL, &lvl);
+    }
+    if props.get_live_region() != A11yLiveRegion::Off {
+        let _: Result<(), JsValue> =
+            item.set_attribute(WEB_ATTR_ARIA_LIVE, props.get_live_region().as_str());
+    }
+    if !is_input_like {
+        for &child_id in node.get_children().iter() {
+            if let Some(child_node) = by_id.get(&child_id)
+                && let Some(child_el) = web_build_a11y_element(doc, child_node, by_id, visited)
+            {
+                drop(item.append_child(&child_el));
+            }
+        }
+    }
+    Some(item)
+}
+
+/// Synchronizes the compiled `A11yTree` snapshot into the visually hidden hierarchical `#euv-a11y-root` semantic DOM ARIA mirror.
 ///
 /// # Arguments
 ///
@@ -68,73 +325,36 @@ pub(crate) fn web_sync_a11y_dom(tree: &A11yTree) {
     let Some(doc) = win.document() else {
         return;
     };
-    let Some(root_el) = web_ensure_a11y_container(&doc, WEB_A11Y_ROOT_ID, ROLE_ARIA_APPLICATION)
-    else {
+    let Some(root_el) = web_ensure_a11y_container(&doc, WEB_A11Y_ROOT_ID, ROLE_ARIA_REGION) else {
         return;
     };
+    let _: Result<(), JsValue> = root_el.set_attribute(WEB_ATTR_ARIA_LABEL, WEB_A11Y_ROOT_LABEL);
+    web_ensure_a11y_delegated_listeners(&root_el);
+    let nodes: &[A11yNode] = tree.get_nodes().as_slice();
+    let mut by_id: HashMap<NodeId, &A11yNode> = HashMap::with_capacity(nodes.len());
+    let mut child_ids: HashSet<NodeId> = HashSet::with_capacity(nodes.len());
+    for node in nodes.iter() {
+        let _: Option<&A11yNode> = by_id.insert(node.get_id(), node);
+        for &cid in node.get_children().iter() {
+            let _: bool = child_ids.insert(cid);
+        }
+    }
     root_el.set_text_content(Some(""));
-    for node in tree.get_nodes().iter() {
-        let props: &A11yProps = node.get_props();
-        let Ok(item) = doc.create_element(WEB_A11Y_DIV_TAG) else {
+    let mut visited: HashSet<NodeId> = HashSet::with_capacity(nodes.len());
+    for node in nodes.iter() {
+        if child_ids.contains(&node.get_id()) {
             continue;
-        };
-        let node_idx_str: String = node.get_id().get_index().to_string();
-        let _: Result<(), JsValue> = item.set_attribute(WEB_ATTR_DATA_NODE, &node_idx_str);
-        let _: Result<(), JsValue> = item.set_attribute(
-            WEB_ATTR_ROLE,
-            props.get_role().native_role_name(PlatformKind::Web),
-        );
-        if !props.get_label().is_empty() {
-            let _: Result<(), JsValue> = item.set_attribute(WEB_ATTR_ARIA_LABEL, props.get_label());
-            item.set_text_content(Some(props.get_label()));
-        } else if !props.get_value().is_empty() {
-            item.set_text_content(Some(props.get_value()));
         }
-        if props.get_disabled() {
-            let _: Result<(), JsValue> = item.set_attribute(WEB_ATTR_ARIA_DISABLED, WEB_ATTR_TRUE);
+        if let Some(el) = web_build_a11y_element(&doc, node, &by_id, &mut visited) {
+            drop(root_el.append_child(&el));
         }
-        if let Some(checked) = props.checked_state() {
-            let _: Result<(), JsValue> = item.set_attribute(
-                WEB_ATTR_ARIA_CHECKED,
-                if checked {
-                    WEB_ATTR_TRUE
-                } else {
-                    WEB_ATTR_FALSE
-                },
-            );
+    }
+    for node in nodes.iter() {
+        if !visited.contains(&node.get_id())
+            && let Some(el) = web_build_a11y_element(&doc, node, &by_id, &mut visited)
+        {
+            drop(root_el.append_child(&el));
         }
-        if let Some(expanded) = props.expanded_state() {
-            let _: Result<(), JsValue> = item.set_attribute(
-                WEB_ATTR_ARIA_EXPANDED,
-                if expanded {
-                    WEB_ATTR_TRUE
-                } else {
-                    WEB_ATTR_FALSE
-                },
-            );
-        }
-        if let Some(selected) = props.selected_state() {
-            let _: Result<(), JsValue> = item.set_attribute(
-                WEB_ATTR_ARIA_SELECTED,
-                if selected {
-                    WEB_ATTR_TRUE
-                } else {
-                    WEB_ATTR_FALSE
-                },
-            );
-        }
-        if props.get_modal() {
-            let _: Result<(), JsValue> = item.set_attribute(WEB_ATTR_ARIA_MODAL, WEB_ATTR_TRUE);
-        }
-        if props.get_heading_level() > 0 {
-            let lvl: String = props.get_heading_level().to_string();
-            let _: Result<(), JsValue> = item.set_attribute(WEB_ATTR_ARIA_LEVEL, &lvl);
-        }
-        if props.get_live_region() != A11yLiveRegion::Off {
-            let _: Result<(), JsValue> =
-                item.set_attribute(WEB_ATTR_ARIA_LIVE, props.get_live_region().as_str());
-        }
-        drop(root_el.append_child(&item));
     }
 }
 

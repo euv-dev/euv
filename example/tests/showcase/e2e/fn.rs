@@ -46,12 +46,9 @@ fn real_interactive_e2e_clicking_navigates_all_nine_routes_and_exercises_every_f
             .contains("Registered")
     );
     let _: FrameStats = click_label(&mut app, "Request Camera Permission");
-    assert!(
-        state
-            .get_camera_perm_status()
-            .get_untracked()
-            .contains("Granted")
-    );
+    let cam_perm_text: String = state.get_camera_perm_status().get_untracked();
+    assert!(cam_perm_text.contains("NotDetermined"));
+    assert!(!cam_perm_text.contains("Granted"));
     let _: FrameStats = click_label(&mut app, "Announce A11y + Haptic");
     assert_eq!(state.get_a11y_announcements().get_untracked(), 1);
     assert_eq!(state.get_haptic_pulses().get_untracked(), 1);

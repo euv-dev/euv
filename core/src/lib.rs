@@ -165,6 +165,7 @@ use {
         self, CanvasRenderingContext2d, Document, DomRect, Element, HtmlCanvasElement, HtmlElement,
         ImageData, MediaQueryList, Navigator, Performance, Response, Storage,
         WebGl2RenderingContext, WebGlBuffer, WebGlFramebuffer, WebGlProgram, WebGlRenderbuffer,
-        WebGlShader, WebGlTexture, WebGlUniformLocation, WebGlVertexArrayObject, Window, window,
+        WebGlShader, WebGlTexture, WebGlUniformLocation, WebGlVertexArrayObject, Window, console,
+        window,
     },
 };

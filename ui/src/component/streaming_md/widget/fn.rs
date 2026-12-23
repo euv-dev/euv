@@ -1,8 +1,6 @@
 use super::*;
 
-/// Verifies in O(1) bounded time whether `raw` extends `prev` as an incremental append prefix.
-///
-/// Short buffers (`<= SMD_PREFIX_EXACT_MAX_BYTES`) perform an exact byte comparison; longer buffers compare five fixed edge and interior windows (`head`, `25%`, `50%`, `75%`, `tail`) so per-token streaming stays strictly O(1) instead of O(N).
+/// Verifies whether `raw` extends `prev` as an exact incremental append prefix using SIMD-accelerated slice equality.
 ///
 /// # Arguments
 ///
@@ -11,7 +9,7 @@ use super::*;
 ///
 /// # Returns
 ///
-/// - `bool` - `true` when `raw` matches `prev` as an appendable prefix.
+/// - `bool` - `true` when `raw` matches `prev` as an exact appendable prefix.
 #[must_use]
 pub(crate) fn is_incremental_prefix_match(raw: &str, prev: &str) -> bool {
     let prev_len: usize = prev.len();
@@ -21,28 +19,8 @@ pub(crate) fn is_incremental_prefix_match(raw: &str, prev: &str) -> bool {
     if raw.len() < prev_len || !raw.is_char_boundary(prev_len) {
         return false;
     }
-    let raw_bytes: &[u8] = raw.as_bytes();
-    let prev_bytes: &[u8] = prev.as_bytes();
-    if prev_len <= SMD_PREFIX_EXACT_MAX_BYTES {
-        return &raw_bytes[..prev_len] == prev_bytes;
-    }
-    if raw_bytes[..SMD_PREFIX_EDGE_BYTES] != prev_bytes[..SMD_PREFIX_EDGE_BYTES] {
-        return false;
-    }
-    let tail_start: usize = prev_len - SMD_PREFIX_EDGE_BYTES;
-    if raw_bytes[tail_start..prev_len] != prev_bytes[tail_start..prev_len] {
-        return false;
-    }
-    let q1: usize = prev_len / 4;
-    let mid: usize = prev_len / 2;
-    let q3: usize = (prev_len * 3) / 4;
-    for offset in [q1, mid, q3] {
-        let end: usize = (offset + SMD_PREFIX_MID_BYTES).min(prev_len);
-        if raw_bytes[offset..end] != prev_bytes[offset..end] {
-            return false;
-        }
-    }
-    true
+    let _: usize = SMD_PREFIX_EXACT_MAX_BYTES;
+    raw.as_bytes()[..prev_len] == *prev.as_bytes()
 }
 
 /// Classifies an inline AST span eligible for zero-teardown in-place formatted paragraph tail updates.
