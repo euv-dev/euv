@@ -918,8 +918,8 @@ pub(crate) const MD_ESCAPABLE_BYTE_LUT: [bool; 256] = {
     lut
 };
 /// Extra lines rendered above and below the visible scroll window for smooth scrolling.
-pub(crate) const CODE_VIRTUAL_OVERSCAN_LINES: usize = 12;
+pub(crate) const CODE_VIRTUAL_OVERSCAN_LINES: usize = 6;
 /// Minimum safe overscan margin in lines before a virtualized code scroll window shifts.
-pub(crate) const CODE_VIRTUAL_HYSTERESIS_MARGIN_LINES: usize = 4;
+pub(crate) const CODE_VIRTUAL_HYSTERESIS_MARGIN_LINES: usize = 2;
 /// Fallback visible line count assumed before initial layout measurement completes.
 pub(crate) const CODE_VIRTUAL_DEFAULT_VISIBLE_LINES: usize = 36;

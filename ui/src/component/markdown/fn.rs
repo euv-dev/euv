@@ -868,10 +868,13 @@ pub(crate) fn build_code_split_nodes_in_tree(
                     let (fg, weight): (Color, FontWeight) = eva.token_style(kind);
                     let is_italic: bool = CodeThemePalette::token_is_italic(kind);
                     if let Some((p_start, p_end, p_fg, p_weight, p_italic)) = pending {
-                        if p_fg == fg
-                            && p_weight == weight
-                            && p_italic == is_italic
-                            && p_end == start
+                        let is_plain_spaces: bool = kind == CodeTokenKind::Plain
+                            && trimmed_line[start..end]
+                                .bytes()
+                                .all(|b: u8| b == CODE_BYTE_SPACE);
+                        if p_end == start
+                            && (is_plain_spaces
+                                || (p_fg == fg && p_weight == weight && p_italic == is_italic))
                         {
                             pending = Some((p_start, end, p_fg, p_weight, p_italic));
                             return;
@@ -1158,10 +1161,13 @@ pub(crate) fn build_code_virtual_window_in_tree(
                     let (fg, weight): (Color, FontWeight) = eva.token_style(kind);
                     let is_italic: bool = CodeThemePalette::token_is_italic(kind);
                     if let Some((p_start, p_end, p_fg, p_weight, p_italic)) = pending {
-                        if p_fg == fg
-                            && p_weight == weight
-                            && p_italic == is_italic
-                            && p_end == start
+                        let is_plain_spaces: bool = kind == CodeTokenKind::Plain
+                            && trimmed_line[start..end]
+                                .bytes()
+                                .all(|b: u8| b == CODE_BYTE_SPACE);
+                        if p_end == start
+                            && (is_plain_spaces
+                                || (p_fg == fg && p_weight == weight && p_italic == is_italic))
                         {
                             pending = Some((p_start, end, p_fg, p_weight, p_italic));
                             return;

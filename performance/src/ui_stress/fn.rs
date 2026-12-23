@@ -832,6 +832,8 @@ pub(crate) fn stress_ui_codeblock_scroll_fullscreen_240hz(iterations: usize) -> 
     let mut accum: FrameMeasureAccum = FrameMeasureAccum::with_capacity(count);
     let layout_before: LayoutTelemetry = app.last_frame_telemetry().get_layout_telemetry();
     let mut fs_toggles: usize = 0;
+    let mut is_fs_open: bool = false;
+    let mut scroll_step: usize = 0;
     for step in 0..count {
         if step % 16 == 8
             && let Some(btn_pt) = fs_btn_opt
@@ -841,14 +843,17 @@ pub(crate) fn stress_ui_codeblock_scroll_fullscreen_240hz(iterations: usize) -> 
             app.dispatch_window_event(WindowEvent::PointerDown(wid, ptr));
             app.dispatch_window_event(WindowEvent::PointerUp(wid, ptr));
             fs_toggles += 1;
+            is_fs_open = true;
         } else if step % 16 == 12 {
             app.dispatch_window_event(WindowEvent::KeyDown(
                 wid,
                 KeyEvent::new(KeyCode::Escape, Modifiers::default(), false),
             ));
             fs_toggles += 1;
-        } else if let Some((sc_id, scroll_handler)) = scroll_pair_opt.as_ref() {
-            let target_y: f32 = ((step % 40) as f32) * 28.0;
+            is_fs_open = false;
+        } else if !is_fs_open && let Some((sc_id, scroll_handler)) = scroll_pair_opt.as_ref() {
+            scroll_step += 1;
+            let target_y: f32 = (scroll_step as f32) * 28.0;
             app.get_scene().with_write(
                 |tree: &mut SceneTree| {
                     tree.set_scroll_offset(*sc_id, Point::new(0.0, target_y));

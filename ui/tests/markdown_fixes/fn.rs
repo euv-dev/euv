@@ -5712,8 +5712,8 @@ fn virtualized_code_block_five_thousand_lines_checkpoint_parity_and_fast_mount()
     assert_eq!(auto_idx.line_text(99_999), "");
     assert!(auto_idx.tokenize_window(10, 5).is_empty());
     assert_eq!(auto_idx.tokenize_window(0, 8).len(), 8);
-    assert_eq!(auto_idx.visible_range(0.0, 360.0, 0.0), (0, 372));
-    assert_eq!(auto_idx.visible_range(0.0, 0.0, 22.0), (0, 48));
+    assert_eq!(auto_idx.visible_range(0.0, 360.0, 0.0), (0, 366));
+    assert_eq!(auto_idx.visible_range(0.0, 0.0, 22.0), (0, 42));
     let scrolled_range: (usize, usize) = auto_idx.visible_range(12_000.0, 360.0, 22.0);
     assert!(scrolled_range.0 > 400 && scrolled_range.1 > scrolled_range.0);
 

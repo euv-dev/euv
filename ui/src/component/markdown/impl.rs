@@ -1294,7 +1294,11 @@ impl EuvCodeBlock {
                 } else {
                     0.0
                 };
-                let est_vp_h: f32 = init_vp.get_height().max(CODE_DEFAULT_MAX_HEIGHT * 2.0);
+                let est_vp_h: f32 = if init_vp.get_height() > 64.0 {
+                    (init_vp.get_height() - 48.0).max(240.0)
+                } else {
+                    CODE_DEFAULT_MAX_HEIGHT * 2.0
+                };
                 ctx.get_scene().with_write(
                     |tree: &mut SceneTree| {
                         let sv: NodeId = tree.create_scroll_view(scroll_secondary_style);
