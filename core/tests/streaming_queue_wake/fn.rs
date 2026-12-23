@@ -82,8 +82,13 @@ fn blocked_empty_worker_wakes_for_push_and_returns_correct_work() {
     assert_eq!(work.get_priority(), StreamPriority::VisibleHigh);
     assert_eq!(work.get_kind(), StreamJobKind::RawBytes);
     assert!(work.get_generation() > 0);
+    let wake_limit: Duration = if env::var_os("LLVM_PROFILE_FILE").is_some() {
+        Duration::from_millis(500)
+    } else {
+        Duration::from_millis(100)
+    };
     assert!(
-        wake_latency < Duration::from_millis(100),
+        wake_latency < wake_limit,
         "push wake latency must be immediate"
     );
     println!("push_wake_latency_us={}", wake_latency.as_micros());
@@ -114,8 +119,13 @@ fn shutdown_wakes_blocked_empty_worker_with_none() {
     let wake_latency: Duration = started.elapsed();
     worker.join().unwrap();
     assert!(received.is_none());
+    let wake_limit: Duration = if env::var_os("LLVM_PROFILE_FILE").is_some() {
+        Duration::from_millis(500)
+    } else {
+        Duration::from_millis(100)
+    };
     assert!(
-        wake_latency < Duration::from_millis(100),
+        wake_latency < wake_limit,
         "shutdown wake latency must be immediate"
     );
     println!("shutdown_wake_latency_us={}", wake_latency.as_micros());
@@ -158,8 +168,13 @@ fn shutdown_wakes_all_blocked_workers() {
     for worker in workers {
         worker.join().unwrap();
     }
+    let wake_limit: Duration = if env::var_os("LLVM_PROFILE_FILE").is_some() {
+        Duration::from_millis(500)
+    } else {
+        Duration::from_millis(100)
+    };
     assert!(
-        wake_latency < Duration::from_millis(100),
+        wake_latency < wake_limit,
         "shutdown must wake every blocked worker immediately"
     );
     println!("shutdown_all_wake_latency_us={}", wake_latency.as_micros());
@@ -202,8 +217,13 @@ fn reprioritize_wakes_empty_worker_with_promoted_work() {
     assert_eq!(work.get_key_hash(), key_hash);
     assert_eq!(work.get_priority(), StreamPriority::Critical);
     assert!(work.get_generation() > in_flight.get_generation());
+    let wake_limit: Duration = if env::var_os("LLVM_PROFILE_FILE").is_some() {
+        Duration::from_millis(500)
+    } else {
+        Duration::from_millis(100)
+    };
     assert!(
-        wake_latency < Duration::from_millis(100),
+        wake_latency < wake_limit,
         "reprioritize wake latency must be immediate"
     );
     println!("reprioritize_wake_latency_us={}", wake_latency.as_micros());

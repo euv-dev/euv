@@ -44,7 +44,19 @@ jobs:
             env_triple: x86_64_linux_android
             linker_env: CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER
     steps:
-      - uses: actions/checkout@v4
+      - name: checkout
+        id: checkout_primary
+        continue-on-error: true
+        uses: actions/checkout@v4
+      - name: wait before retrying checkout
+        if: steps.checkout_primary.outcome == 'failure'
+        shell: bash
+        run: sleep 15
+      - name: retry checkout after transient failure
+        if: steps.checkout_primary.outcome == 'failure'
+        uses: actions/checkout@v4
+        with:
+          clean: true
 
       - name: setup python
         uses: actions/setup-python@v5
@@ -84,7 +96,12 @@ jobs:
             yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
             set -o pipefail
             if [ ! -f "${SDK_ROOT}/platforms/android-${API_LEVEL}/android.jar" ] || [ ! -x "${SDK_ROOT}/build-tools/${BUILD_TOOLS}/aapt2" ]; then
-              "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-${API_LEVEL}" "build-tools;${BUILD_TOOLS}"
+              for attempt in 1 2 3; do
+                if "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-${API_LEVEL}" "build-tools;${BUILD_TOOLS}"; then
+                  break
+                fi
+                [ "$attempt" -lt 3 ] && sleep "$((attempt * 5))"
+              done
             fi
           fi
           NDK_DIR="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-}}"
@@ -143,4 +160,5 @@ jobs:
         with:
           name: euv-${{ steps.package.outputs.version }}-android-apk-${{ matrix.abi }}
           path: dist/android/EuvShowcase-${{ steps.package.outputs.version }}-${{ matrix.abi }}.apk
+          overwrite: true
           if-no-files-found: error

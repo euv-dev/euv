@@ -242,11 +242,17 @@ fn full_docs_corpus_zero_panic_and_fast_linear_parse_sweep() {
     }
     let elapsed_ms: u128 = started.elapsed().as_millis();
     assert!(total_blocks > 0 && total_inlines > 0);
+    let sweep_budget_ms: u128 = if var("LLVM_PROFILE_FILE").is_ok() {
+        20_000
+    } else {
+        5_000
+    };
     assert!(
-        elapsed_ms < 5000,
-        "corpus sweep of {} files took too long: {}ms",
+        elapsed_ms < sweep_budget_ms,
+        "corpus sweep of {} files took too long: {}ms (budget={}ms)",
         files.len(),
-        elapsed_ms
+        elapsed_ms,
+        sweep_budget_ms
     );
 }
 
@@ -5801,9 +5807,14 @@ fn virtualized_code_block_five_thousand_lines_checkpoint_parity_and_fast_mount()
         }
     });
     let mount_elapsed_ms: u128 = mount_t0.elapsed().as_millis();
+    let mount_budget_ms: u128 = if var("LLVM_PROFILE_FILE").is_ok() {
+        2_000
+    } else {
+        500
+    };
     assert!(
-        mount_elapsed_ms < 500,
-        "virtualized 5,000-line EuvCodeBlock mount took unexpectedly long: {mount_elapsed_ms}ms"
+        mount_elapsed_ms < mount_budget_ms,
+        "virtualized 5,000-line EuvCodeBlock mount took unexpectedly long: {mount_elapsed_ms}ms (budget={mount_budget_ms}ms)"
     );
     let _: FrameStats = app.step_frame().unwrap();
     let (alive_count, scroll_handlers): (usize, Vec<(NodeId, EventHandler)>) =
@@ -6002,9 +6013,14 @@ fn code_block_virtual_scroll_hysteresis_overlap_reuse_and_virtual_fullscreen_tog
     }
     let open_ms: u128 = open_t0.elapsed().as_millis();
     assert!(is_fullscreen_active());
+    let open_budget_ms: u128 = if var("LLVM_PROFILE_FILE").is_ok() {
+        2_500
+    } else {
+        500
+    };
     assert!(
-        open_ms < 500,
-        "virtualized fullscreen enter for 2,500-line block took {open_ms}ms"
+        open_ms < open_budget_ms,
+        "virtualized fullscreen enter for 2,500-line block took {open_ms}ms (budget={open_budget_ms}ms)"
     );
 
     let (portal_id, first_modal_card, portal_subtree_nodes): (NodeId, NodeId, usize) =

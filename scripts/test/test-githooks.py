@@ -563,8 +563,7 @@ class EuvGitHooksTests(unittest.TestCase):
             "package-android",
             "package-native",
             "package-web-wasm",
-            "package-macos",
-            "package-ios",
+            "package-apple",
             "publish",
             "release",
         ):
@@ -1049,7 +1048,7 @@ class EuvGitHooksTests(unittest.TestCase):
             "legacy standalone scripts/test/coverage-gate.py must be removed",
         )
         for job in needs_jobs:
-            if job == "setup":
+            if job == "setup" or job.startswith("package-"):
                 continue
             self.assertIn(job, expected_job_markers, f"unmapped publish.needs job `{job}`")
             self.assertIn(
@@ -1503,22 +1502,22 @@ class EuvGitHooksTests(unittest.TestCase):
         rust_wf = RUST_WORKFLOW.read_text(encoding="utf-8")
         jobs_block = rust_wf.split("\njobs:\n", 1)[1]
         job_names = re.findall(r"(?m)^  ([a-z0-9-]+):$", jobs_block)
-        self.assertIn("package-macos", job_names)
-        self.assertIn("package-ios", job_names)
+        self.assertIn("package-apple", job_names)
+        self.assertNotIn("package-macos", job_names)
+        self.assertNotIn("package-ios", job_names)
         self.assertNotIn("package-ios-sim", job_names)
         self.assertNotIn("package-ios-targets", job_names)
-        self.assertEqual(rust_wf.count("runs-on: macos-latest"), 2)
-        pkg_macos = re.split(r"^  [a-z0-9-]+:$", jobs_block.split("  package-macos:\n", 1)[1], maxsplit=1, flags=re.MULTILINE)[0]
-        pkg_ios = re.split(r"^  [a-z0-9-]+:$", jobs_block.split("  package-ios:\n", 1)[1], maxsplit=1, flags=re.MULTILINE)[0]
-        self.assertNotIn("matrix:", pkg_macos)
-        self.assertNotIn("matrix:", pkg_ios)
-        self.assertIn("package-macos", pkg_ios.split("needs:", 1)[1].splitlines()[0])
+        self.assertEqual(rust_wf.count("runs-on: macos-15"), 1)
+        self.assertNotIn("runs-on: macos-latest", rust_wf)
+        pkg_apple = re.split(r"^  [a-z0-9-]+:$", jobs_block.split("  package-apple:\n", 1)[1], maxsplit=1, flags=re.MULTILINE)[0]
+        self.assertNotIn("matrix:", pkg_apple)
         clients_wf = (RUST_WORKFLOW.parent / "build-clients.yml").read_text(encoding="utf-8")
-        self.assertEqual(clients_wf.count("runs-on: macos-latest"), 2)
+        self.assertEqual(clients_wf.count("runs-on: macos-15"), 1)
+        self.assertNotIn("runs-on: macos-latest", clients_wf)
         self.assertIn("CARGO_PROFILE_RELEASE_OPT_LEVEL: '1'", clients_wf)
         self.assertIn("CARGO_PROFILE_RELEASE_LTO: 'false'", clients_wf)
-        build_ios_job = re.split(r"^  [a-z0-9-]+:$", clients_wf.split("  build-ios:\n", 1)[1], maxsplit=1, flags=re.MULTILINE)[0]
-        self.assertIn("needs: [build-macos]", build_ios_job)
+        build_apple_job = re.split(r"^  [a-z0-9-]+:$", clients_wf.split("  build-apple:\n", 1)[1], maxsplit=1, flags=re.MULTILINE)[0]
+        self.assertIn("CARGO_PROFILE_RELEASE_LTO: thin", build_apple_job)
         for name in job_names:
             body = re.split(r"^  [a-z0-9-]+:$", jobs_block.split(f"  {name}:\n", 1)[1], maxsplit=1, flags=re.MULTILINE)[0]
             self.assertIn("\n    timeout-minutes:", body, f"rust.yml job {name} missing timeout-minutes")
@@ -1540,7 +1539,7 @@ class EuvGitHooksTests(unittest.TestCase):
 
     def test_package_web_wasm_builds_and_uploads_full_app_guest_wasm(self) -> None:
         rust_wf = RUST_WORKFLOW.read_text(encoding="utf-8")
-        pkg_web = rust_wf.split("\n  package-web-wasm:\n", 1)[1].split("\n  package-macos:\n", 1)[0]
+        pkg_web = rust_wf.split("\n  package-web-wasm:\n", 1)[1].split("\n  package-apple:\n", 1)[0]
         self.assertIn("update build-guest", pkg_web)
         self.assertIn("--package euv-example", pkg_web)
         self.assertIn("-guest.wasm", pkg_web)
