@@ -82,7 +82,7 @@ jobs:
         id: crate_cli_ver
         run: |
           set -euo pipefail
-          VER="$(python3 -c "import json, urllib.request; raw = urllib.request.urlopen('https://index.crates.io/cr/at/crate-cli', timeout=15).read().decode().strip().splitlines()[-1]; print(json.loads(raw)['vers'])" 2>/dev/null || echo "latest")"
+          VER="$(python3 -c 'import json, urllib.request; lines = urllib.request.urlopen("https://index.crates.io/cr/at/crate-cli", timeout=15).read().decode().strip().splitlines(); vers = [json.loads(l)["vers"] for l in lines if not json.loads(l).get("yanked")]; print(vers[-1] if vers else "latest")' 2>/dev/null || echo "latest")"
           echo "version=${VER}" >> "$GITHUB_OUTPUT"
       - name: restore latest crate-cli binary
         id: crate_cli_bin
@@ -201,7 +201,7 @@ jobs:
         id: crate_cli_ver
         run: |
           set -euo pipefail
-          VER="$(python3 -c "import json, urllib.request; raw = urllib.request.urlopen('https://index.crates.io/cr/at/crate-cli', timeout=15).read().decode().strip().splitlines()[-1]; print(json.loads(raw)['vers'])" 2>/dev/null || echo "latest")"
+          VER="$(python3 -c 'import json, urllib.request; lines = urllib.request.urlopen("https://index.crates.io/cr/at/crate-cli", timeout=15).read().decode().strip().splitlines(); vers = [json.loads(l)["vers"] for l in lines if not json.loads(l).get("yanked")]; print(vers[-1] if vers else "latest")' 2>/dev/null || echo "latest")"
           echo "version=${VER}" >> "$GITHUB_OUTPUT"
       - name: restore latest crate-cli binary
         id: crate_cli_bin
@@ -741,12 +741,12 @@ jobs:
             dist/release-assets/euv-${{ needs.setup.outputs.version }}-guest.wasm.gz
           if-no-files-found: error
 
-  package-macos:
-    name: package-macos
+  package-apple:
+    name: package-apple
     needs: [setup, check, clippy, tests, coverage, build]
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'master' && needs.setup.result == 'success'
-    runs-on: macos-latest
-    timeout-minutes: 90
+    runs-on: macos-15-intel
+    timeout-minutes: 150
     env:
       CARGO_PROFILE_RELEASE_LTO: thin
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '4'
@@ -767,24 +767,34 @@ jobs:
         with:
           ref: ${{ github.sha }}
           clean: true
-      - name: install rust macos targets
+      - name: install rust apple targets
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: stable
-          targets: aarch64-apple-darwin,x86_64-apple-darwin
+          targets: aarch64-apple-darwin,x86_64-apple-darwin,aarch64-apple-ios-sim,aarch64-apple-ios,x86_64-apple-ios
       - name: cache rust dependencies
         uses: ./.github/actions/cache-cargo
         with:
-          lane: clients-macos-darwin-release
-      - name: build and archive macos release binaries
+          lane: clients-macos-ios-apple-macos15-intel-release
+      - name: build and archive macos and ios release binaries
         run: |
           set -euo pipefail
           VERSION="${{ needs.setup.outputs.version }}"
           export EUV_BUILD_VERSION="${VERSION}"
           HOST_CLI="${RUNNER_TEMP}/euv-host-cli"
-          for entry in \
-            "arm64:aarch64-apple-darwin:true:true" \
-            "x86_64:x86_64-apple-darwin:false:false"; do
+          HOST_ARCH="$(uname -m)"
+          if [ "${HOST_ARCH}" = "arm64" ] || [ "${HOST_ARCH}" = "aarch64" ]; then
+            MACOS_ENTRIES=(
+              "arm64:aarch64-apple-darwin:true:true"
+              "x86_64:x86_64-apple-darwin:false:true"
+            )
+          else
+            MACOS_ENTRIES=(
+              "x86_64:x86_64-apple-darwin:true:true"
+              "arm64:aarch64-apple-darwin:false:true"
+            )
+          fi
+          for entry in "${MACOS_ENTRIES[@]}"; do
             IFS=':' read -r ARCH TARGET SMOKE CLEAN <<< "${entry}"
             ASSET_NAME="euv-${VERSION}-macos-${ARCH}.tar.gz"
             INSTALLER_NAME="EuvShowcase-${VERSION}-macos-${ARCH}.dmg"
@@ -821,63 +831,9 @@ jobs:
               rm -rf "target/${TARGET}"
             fi
           done
-      - name: upload macos-arm64 release asset
-        uses: actions/upload-artifact@v4
-        with:
-          name: release-asset-macos-arm64
-          path: dist/release-assets-macos-arm64/
-          if-no-files-found: error
-      - name: upload macos-x86_64 release asset
-        uses: actions/upload-artifact@v4
-        with:
-          name: release-asset-macos-x86_64
-          path: dist/release-assets-macos-x86_64/
-          if-no-files-found: error
-
-  package-ios:
-    name: package-ios
-    needs: [setup, check, clippy, tests, coverage, build, package-macos]
-    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'master' && needs.setup.result == 'success'
-    runs-on: macos-latest
-    timeout-minutes: 90
-    env:
-      CARGO_PROFILE_RELEASE_LTO: thin
-      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '4'
-    steps:
-      - name: checkout
-        id: checkout_primary
-        continue-on-error: true
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ github.sha }}
-      - name: wait before retrying checkout
-        if: steps.checkout_primary.outcome == 'failure'
-        shell: bash
-        run: sleep 15
-      - name: retry checkout after transient failure
-        if: steps.checkout_primary.outcome == 'failure'
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ github.sha }}
-          clean: true
-      - name: install rust ios targets
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: stable
-          targets: aarch64-apple-ios-sim,aarch64-apple-ios,x86_64-apple-ios
-      - name: cache rust dependencies
-        uses: ./.github/actions/cache-cargo
-        with:
-          lane: clients-ios-apple-release
-      - name: build and archive ios release assets
-        run: |
-          set -euo pipefail
-          VERSION="${{ needs.setup.outputs.version }}"
-          export EUV_BUILD_VERSION="${VERSION}"
           mkdir -p dist/release-assets-ios-sim
           ARCHIVE_PATH="dist/release-assets-ios-sim/EuvShowcase-${VERSION}-ios-sim.tar.gz"
-          cargo build --profile cli-fast -p euv-cli
-          ./target/cli-fast/euv build \
+          "${HOST_CLI}" build \
             --target ios-sim \
             --render hardware \
             --release \
@@ -906,30 +862,59 @@ jobs:
               rm -rf "target/${TARGET}"
             fi
           done
+      - name: upload macos-arm64 release asset
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-asset-macos-arm64
+          path: dist/release-assets-macos-arm64/
+          overwrite: true
+          if-no-files-found: error
+      - name: upload macos-x86_64 release asset
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-asset-macos-x86_64
+          path: dist/release-assets-macos-x86_64/
+          overwrite: true
+          if-no-files-found: error
       - name: upload ios-sim release asset
         uses: actions/upload-artifact@v4
         with:
           name: release-asset-ios-sim
           path: dist/release-assets-ios-sim/EuvShowcase-${{ needs.setup.outputs.version }}-ios-sim.tar.gz
+          overwrite: true
           if-no-files-found: error
       - name: upload ios-arm64 release asset
         uses: actions/upload-artifact@v4
         with:
           name: release-asset-ios-arm64
           path: dist/release-assets-ios-arm64/EuvShowcase-${{ needs.setup.outputs.version }}-ios-arm64.tar.gz
+          overwrite: true
           if-no-files-found: error
       - name: upload ios-sim-x86_64 release asset
         uses: actions/upload-artifact@v4
         with:
           name: release-asset-ios-sim-x86_64
           path: dist/release-assets-ios-sim-x86_64/EuvShowcase-${{ needs.setup.outputs.version }}-ios-sim-x86_64.tar.gz
+          overwrite: true
           if-no-files-found: error
 
   publish:
     permissions:
       contents: read
-    needs: [setup, check, tests, coverage, clippy, build]
-    if: always() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'master' && needs.setup.outputs.tag != '' && needs.check.result == 'success' && needs.tests.result == 'success' && needs.coverage.result == 'success' && needs.clippy.result == 'success' && needs.build.result == 'success'
+    needs:
+      [
+        setup,
+        check,
+        tests,
+        coverage,
+        clippy,
+        build,
+        package-android,
+        package-native,
+        package-web-wasm,
+        package-apple,
+      ]
+    if: always() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'master' && needs.setup.outputs.tag != '' && needs.check.result == 'success' && needs.tests.result == 'success' && needs.coverage.result == 'success' && needs.clippy.result == 'success' && needs.build.result == 'success' && needs.package-android.result == 'success' && needs.package-native.result == 'success' && needs.package-web-wasm.result == 'success' && needs.package-apple.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     outputs:
@@ -964,7 +949,7 @@ jobs:
         id: crate_cli_ver
         run: |
           set -euo pipefail
-          VER="$(python3 -c "import json, urllib.request; raw = urllib.request.urlopen('https://index.crates.io/cr/at/crate-cli', timeout=15).read().decode().strip().splitlines()[-1]; print(json.loads(raw)['vers'])" 2>/dev/null || echo "latest")"
+          VER="$(python3 -c 'import json, urllib.request; lines = urllib.request.urlopen("https://index.crates.io/cr/at/crate-cli", timeout=15).read().decode().strip().splitlines(); vers = [json.loads(l)["vers"] for l in lines if not json.loads(l).get("yanked")]; print(vers[-1] if vers else "latest")' 2>/dev/null || echo "latest")"
           echo "version=${VER}" >> "$GITHUB_OUTPUT"
       - name: restore latest crate-cli binary
         id: crate_cli_bin
@@ -1022,13 +1007,12 @@ jobs:
         package-android,
         package-native,
         package-web-wasm,
-        package-macos,
-        package-ios,
+        package-apple,
       ]
     permissions:
       contents: write
       packages: write
-    if: always() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'master' && needs.setup.outputs.tag != '' && needs.publish.result == 'success' && needs.package-android.result == 'success' && needs.package-native.result == 'success' && needs.package-web-wasm.result == 'success' && needs.package-macos.result == 'success' && needs.package-ios.result == 'success'
+    if: always() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'master' && needs.setup.outputs.tag != '' && needs.publish.result == 'success' && needs.package-android.result == 'success' && needs.package-native.result == 'success' && needs.package-web-wasm.result == 'success' && needs.package-apple.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

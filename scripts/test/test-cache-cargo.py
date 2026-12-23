@@ -214,7 +214,7 @@ class CacheWorkflowTests(unittest.TestCase):
     def test_every_build_job_caches_after_toolchain_and_before_packaging(self):
         clients = (ROOT / ".github/workflows/build-clients.yml").read_text(encoding="utf-8")
         apk = (ROOT / ".github/workflows/build-apk.yml").read_text(encoding="utf-8")
-        self.assertEqual(len(cache_steps(clients)), 4)
+        self.assertEqual(len(cache_steps(clients)), 3)
         self.assertEqual(len(cache_steps(apk)), 1)
         for workflow in (clients, apk):
             for step in cache_steps(workflow):
@@ -288,7 +288,8 @@ class CacheWorkflowTests(unittest.TestCase):
             self.assertIn(apple_target, clients)
         for wf_name in ("build-clients.yml", "rust.yml"):
             wf_text = (ROOT / f".github/workflows/{wf_name}").read_text(encoding="utf-8")
-            self.assertEqual(len(re.findall(r"(?m)^\s+runs-on: macos-latest$", wf_text)), 2, wf_name)
+            self.assertEqual(len(re.findall(r"(?m)^\s+runs-on: macos-15-intel$", wf_text)), 1, wf_name)
+            self.assertNotIn("runs-on: macos-latest", wf_text, wf_name)
             self.assertNotIn("os: macos-latest", wf_text, wf_name)
         self.assertEqual(re.findall(r"(?m)^          - abi: (\S+)$", apk), ["arm64-v8a", "armeabi-v7a", "x86_64"])
         for check in (

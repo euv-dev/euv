@@ -1841,9 +1841,14 @@ fn test_euv3d_v2_quantization_meshlets_lods_bvh4_mip_tail_and_v1_compat() {
     let dir: Vec<Euv3dMipTailEntry> = mip_view.parse_mip_tail_directory().unwrap();
     let parse_ms: f64 = parse_start.elapsed().as_secs_f64() * 1000.0;
     assert_eq!(dir.len(), 1000);
+    let parse_budget_ms: f64 = if env::var_os("LLVM_PROFILE_FILE").is_some() {
+        50.0
+    } else {
+        3.0
+    };
     assert!(
-        parse_ms < 3.0,
-        "1000 mip-tail directory parse took {parse_ms:.3} ms"
+        parse_ms < parse_budget_ms,
+        "1000 mip-tail directory parse took {parse_ms:.3} ms (budget={parse_budget_ms:.1} ms)"
     );
     eprintln!(
         "[bench] 1000-tex mip-tails: {} bytes ({:.2} MB), parse={parse_ms:.3} ms",

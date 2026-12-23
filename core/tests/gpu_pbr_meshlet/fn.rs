@@ -301,7 +301,15 @@ fn simd_frustum_and_meshlet_normal_cone_cull_achieves_high_rejection() {
     }
     let avg_us: f64 = (bench_start.elapsed().as_micros() as f64) / 50.0;
     assert!(checksum > 0);
-    assert!(avg_us < 250.0);
+    let avg_budget_us: f64 = if env::var_os("LLVM_PROFILE_FILE").is_some() {
+        2_000.0
+    } else {
+        250.0
+    };
+    assert!(
+        avg_us < avg_budget_us,
+        "SIMD meshlet culling took {avg_us:.2}us (budget={avg_budget_us:.1}us)"
+    );
 }
 
 #[test]

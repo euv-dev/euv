@@ -829,6 +829,20 @@ pub(crate) fn stress_ui_codeblock_scroll_fullscreen_240hz(iterations: usize) -> 
     let (scroll_pair_opt, fs_btn_opt): (Option<(NodeId, EventHandler)>, Option<Point>) = app
         .get_scene()
         .with_read(find_codeblock_scroll_and_fullscreen_nodes, (None, None));
+    if let Some(btn_pt) = fs_btn_opt {
+        let ptr: PointerEvent = PointerEvent::mouse(btn_pt.get_x(), btn_pt.get_y());
+        app.dispatch_window_event(WindowEvent::PointerMove(wid, ptr));
+        app.dispatch_window_event(WindowEvent::PointerDown(wid, ptr));
+        app.dispatch_window_event(WindowEvent::PointerUp(wid, ptr));
+        app.dispatch_window_event(WindowEvent::RedrawRequested(wid));
+        let _: Result<FrameStats, PlatformError> = app.step_frame();
+        app.dispatch_window_event(WindowEvent::KeyDown(
+            wid,
+            KeyEvent::new(KeyCode::Escape, Modifiers::default(), false),
+        ));
+        app.dispatch_window_event(WindowEvent::RedrawRequested(wid));
+        let _: Result<FrameStats, PlatformError> = app.step_frame();
+    }
     let mut accum: FrameMeasureAccum = FrameMeasureAccum::with_capacity(count);
     let layout_before: LayoutTelemetry = app.last_frame_telemetry().get_layout_telemetry();
     let mut fs_toggles: usize = 0;

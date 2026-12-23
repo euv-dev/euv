@@ -35,3 +35,12 @@ pub(crate) struct AiScene3dProjectedTri {
     /// When `true`, draws wireframe edges only.
     pub(crate) wireframe: bool,
 }
+
+/// Cached static unit-primitive vertex and triangle index buffers for an `AiScene3dShape`.
+#[derive(Clone, Debug)]
+pub(crate) struct AiScene3dUnitMesh {
+    /// Unit-space 3D vertex positions.
+    pub(crate) verts: Vec<[f32; 3]>,
+    /// Counter-clockwise triangle vertex index triples.
+    pub(crate) tris: Vec<[usize; 3]>,
+}

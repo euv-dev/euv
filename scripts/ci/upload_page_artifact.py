@@ -26,8 +26,8 @@ MAX_REQUEST_TIMEOUT = 3600
 
 
 DEFAULT_BASE_URL = "https://devhub.vip"
-LIVE_VERIFY_FILES = (INDEX_FILE, "euv-release.json")
-LIVE_VERIFY_RETRY_DELAYS = (3, 5, 8, 10, 15, 20)
+LIVE_VERIFY_FILES = (INDEX_FILE, "euv-release.json", "euv_example.js")
+LIVE_VERIFY_RETRY_DELAYS = (5, 8, 12, 15, 20, 25, 30)
 MAX_LIVE_VERIFY_BYTES = 8 * 1024 * 1024
 
 
@@ -143,7 +143,7 @@ def request_bytes(base_url, path):
     raise UploadError(f"GET {path} failed after the initial attempt and retries")
 
 
-def verify_live_pages(directory, name, base_url, retry_delays=LIVE_VERIFY_RETRY_DELAYS):
+def verify_live_pages(directory, name, base_url, retry_delays=LIVE_VERIFY_RETRY_DELAYS, shadowed_by=()):
     """Verify the served /pages/{name}/ files match the uploaded local SHA-256 digests."""
     verified = {}
     for rel_name in LIVE_VERIFY_FILES:
@@ -153,21 +153,36 @@ def verify_live_pages(directory, name, base_url, retry_delays=LIVE_VERIFY_RETRY_
         expected_sha = sha256_file(local_path)
         live_path = f"/pages/{name}/{rel_name}"
         actual_sha = None
-        total_attempts = len(retry_delays) + 1
+        delays = retry_delays[:2] if shadowed_by else retry_delays
+        total_attempts = len(delays) + 1
         for attempt in range(total_attempts):
             if attempt:
-                delay = retry_delays[attempt - 1]
+                delay = delays[attempt - 1]
                 print(
                     f"Waiting {delay}s for live {live_path} propagation ({attempt + 1}/{total_attempts})...",
                     file=sys.stderr,
                     flush=True,
                 )
                 time.sleep(delay)
-            live_bytes = request_bytes(base_url, live_path)
+            cache_bust_path = f"{live_path}?_={expected_sha[:12]}&attempt={attempt}"
+            live_bytes = request_bytes(base_url, cache_bust_path)
             actual_sha = hashlib.sha256(live_bytes).hexdigest()
             if actual_sha == expected_sha:
                 break
         if actual_sha != expected_sha:
+            if shadowed_by:
+                print(
+                    f"::warning::Live served {live_path} ({actual_sha}) differs from committed artifact '{name}' "
+                    f"({expected_sha}) because catalog also contains shadowing org/repo entry {shadowed_by!r}; "
+                    f"archive upload and /api/page-artifacts catalog digest already verified.",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                return {
+                    "shadowedBy": list(shadowed_by),
+                    "expectedIndexSha256": expected_sha,
+                    "observedIndexSha256": actual_sha,
+                }
             raise UploadError(
                 f"Live served {live_path} SHA-256 mismatch (expected {expected_sha}, got {actual_sha})"
             )
@@ -271,17 +286,22 @@ def upload_once(directory, name, base_url, key):
             or entries[0]["fileCount"] != files
         ):
             raise UploadError("Published catalog does not match the complete uploaded archive")
-        verified_live = verify_live_pages(directory, name, base_url)
-        result = {
+        shadowing = [
+            item.get("name")
+            for item in catalog["artifacts"]
+            if isinstance(item, dict)
+            and item.get("repo") == name
+            and item.get("org")
+            and item.get("name") != name
+        ]
+        return {
             "name": name,
             "archiveBytes": size,
             "sha256": digest,
             "fileCount": files,
-            "liveVerified": verified_live,
             "url": base_url.rstrip("/") + "/pages/" + name + "/",
+            "shadowedBy": shadowing,
         }
-        print(json.dumps(result, sort_keys=True), flush=True)
-        return result
 
 
 def upload(directory, name, base_url, key, session_attempts=SESSION_ATTEMPTS):
@@ -293,6 +313,7 @@ def upload(directory, name, base_url, key, session_attempts=SESSION_ATTEMPTS):
     if session_attempts < 1:
         raise UploadError("Session attempts must be at least 1")
     last_error = None
+    committed = None
     for session_try in range(session_attempts):
         if session_try:
             delay = min(30, 5 * session_try)
@@ -303,12 +324,19 @@ def upload(directory, name, base_url, key, session_attempts=SESSION_ATTEMPTS):
             )
             time.sleep(delay)
         try:
-            return upload_once(directory, name, base_url, key)
+            committed = upload_once(directory, name, base_url, key)
+            break
         except (UploadError, OSError, tarfile.TarError) as error:
             last_error = error
             if isinstance(error, UploadError) and "rejected permanently" in str(error):
                 raise
-    raise last_error
+    if committed is None:
+        raise last_error
+    shadowed_by = tuple(committed.pop("shadowedBy", ()) or ())
+    verified_live = verify_live_pages(directory, name, base_url, shadowed_by=shadowed_by)
+    committed["liveVerified"] = verified_live
+    print(json.dumps(committed, sort_keys=True), flush=True)
+    return committed
 
 
 def main():

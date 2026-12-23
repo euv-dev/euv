@@ -734,6 +734,47 @@ pub(crate) fn build_ai_scene3d_mesh(shape: AiScene3dShape) -> (Vec<[f32; 3]>, Ve
     }
 }
 
+/// Returns a cached static reference to the unit-space `AiScene3dUnitMesh` primitive for `shape` with zero per-frame allocation.
+///
+/// # Arguments
+///
+/// - `AiScene3dShape` - Primitive 3D shape variant.
+///
+/// # Returns
+///
+/// - `&'static AiScene3dUnitMesh` - Shared static mesh geometry.
+#[must_use]
+pub(crate) fn cached_ai_scene3d_mesh(shape: AiScene3dShape) -> &'static AiScene3dUnitMesh {
+    let table: &'static [AiScene3dUnitMesh; 8] = AI_SCENE3D_MESH_CACHE.get_or_init(|| {
+        let build_entry: fn(AiScene3dShape) -> AiScene3dUnitMesh =
+            |kind: AiScene3dShape| -> AiScene3dUnitMesh {
+                let (verts, tris): (Vec<[f32; 3]>, Vec<[usize; 3]>) = build_ai_scene3d_mesh(kind);
+                AiScene3dUnitMesh { verts, tris }
+            };
+        [
+            build_entry(AiScene3dShape::Cube),
+            build_entry(AiScene3dShape::Plane),
+            build_entry(AiScene3dShape::Octahedron),
+            build_entry(AiScene3dShape::Pyramid),
+            build_entry(AiScene3dShape::Cone),
+            build_entry(AiScene3dShape::Cylinder),
+            build_entry(AiScene3dShape::Sphere),
+            build_entry(AiScene3dShape::Torus),
+        ]
+    });
+    let idx: usize = match shape {
+        AiScene3dShape::Cube => 0,
+        AiScene3dShape::Plane => 1,
+        AiScene3dShape::Octahedron => 2,
+        AiScene3dShape::Pyramid => 3,
+        AiScene3dShape::Cone => 4,
+        AiScene3dShape::Cylinder => 5,
+        AiScene3dShape::Sphere => 6,
+        AiScene3dShape::Torus => 7,
+    };
+    &table[idx]
+}
+
 /// Normalizes a 3D vector, returning `[0.0, 1.0, 0.0]` when near zero length.
 ///
 /// # Arguments
@@ -963,6 +1004,8 @@ pub(crate) fn paint_ai_scene3d_commands(
         }
     }
     let mut tris_out: Vec<AiScene3dProjectedTri> = Vec::new();
+    let mut world_verts: Vec<[f32; 3]> = Vec::new();
+    let mut projected: Vec<Option<(Point, f32)>> = Vec::new();
     for cmd in cmds.iter() {
         if let AiScene3dCmd::Mesh {
             id,
@@ -976,14 +1019,19 @@ pub(crate) fn paint_ai_scene3d_commands(
         {
             let base_col: Color =
                 parse_ai_dynamic_color(color, pal).unwrap_or_else(|| pal.get_primary());
-            let (local_verts, indices): (Vec<[f32; 3]>, Vec<[usize; 3]>) =
-                build_ai_scene3d_mesh(*shape);
-            let world_verts: Vec<[f32; 3]> = local_verts
-                .iter()
-                .map(|v: &[f32; 3]| transform_mesh_vert(*v, *scale, *rot, *pos))
-                .collect();
-            let projected: Vec<Option<(Point, f32)>> =
-                world_verts.iter().map(|v: &[f32; 3]| project(*v)).collect();
+            let cached_mesh: &AiScene3dUnitMesh = cached_ai_scene3d_mesh(*shape);
+            let local_verts: &[[f32; 3]] = cached_mesh.verts.as_slice();
+            let indices: &[[usize; 3]] = cached_mesh.tris.as_slice();
+            world_verts.clear();
+            world_verts.reserve(local_verts.len());
+            for v in local_verts.iter() {
+                world_verts.push(transform_mesh_vert(*v, *scale, *rot, *pos));
+            }
+            projected.clear();
+            projected.reserve(world_verts.len());
+            for v in world_verts.iter() {
+                projected.push(project(*v));
+            }
             let mut min_x: f32 = f32::MAX;
             let mut min_y: f32 = f32::MAX;
             let mut max_x: f32 = f32::MIN;
@@ -999,6 +1047,12 @@ pub(crate) fn paint_ai_scene3d_commands(
                 max_y = max_y.max(ly);
                 depth_sum += pr.1;
                 depth_cnt += 1;
+            }
+            let out_x: bool = max_x < 0.0 || min_x > bw;
+            let out_y: bool = max_y < 0.0 || min_y > bh;
+            let out_bounds: bool = out_x || out_y;
+            if depth_cnt == 0 || out_bounds {
+                continue;
             }
             if !id.is_empty() && depth_cnt > 0 {
                 hitboxes_out.push(AiScene3dHitBox {

@@ -9929,3 +9929,43 @@ fn zero_quality_downgrade_guard_across_presets_governor_and_fluid_1to1() {
             });
     assert_eq!(sw_dims, Some((1350, 900)));
 }
+
+#[test]
+fn tilemap_dirty_chunk_bitset_rebuilds_only_modified_chunks_incrementally() {
+    let mut map: TileMap = TileMap::empty(64, 64, 16.0);
+    let stone: u16 = map.add_palette_entry(TilePaletteEntry::new(
+        Color::hex(0x475569),
+        Color::hex(0x94A3B8),
+        true,
+    ));
+    assert_eq!(map.dirty_chunk_count(), 16);
+    map.set_tile(2, 2, stone);
+    map.set_tile(3, 2, stone);
+    map.rebuild_chunk_cache();
+    assert_eq!(map.get_last_rebuilt_chunk_count(), 16);
+    assert_eq!(map.dirty_chunk_count(), 0);
+    assert_eq!(map.cached_chunks().len(), 1);
+    map.set_tile(20, 20, stone);
+    assert_eq!(map.dirty_chunk_count(), 1);
+    map.rebuild_chunk_cache();
+    assert_eq!(map.get_last_rebuilt_chunk_count(), 1);
+    assert_eq!(map.cached_chunks().len(), 2);
+    map.set_tile(20, 20, 0);
+    map.rebuild_chunk_cache();
+    assert_eq!(map.get_last_rebuilt_chunk_count(), 1);
+    assert_eq!(map.cached_chunks().len(), 1);
+    map.set_tile(4, 2, stone);
+    map.rebuild_chunk_cache();
+    assert_eq!(map.get_last_rebuilt_chunk_count(), 1);
+    assert_eq!(map.cached_chunks()[0].get_runs()[0].get_span_cols(), 3);
+    let grass: u16 = map.add_palette_entry(TilePaletteEntry::new(
+        Color::hex(0x22C55E),
+        Color::hex(0x15803D),
+        false,
+    ));
+    assert_eq!(map.dirty_chunk_count(), 16);
+    map.set_tile(50, 50, grass);
+    map.rebuild_chunk_cache();
+    assert_eq!(map.get_last_rebuilt_chunk_count(), 16);
+    assert_eq!(map.cached_chunks().len(), 2);
+}
