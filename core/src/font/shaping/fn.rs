@@ -612,6 +612,58 @@ fn bidi_resolve_weak_and_neutral(
     }
 }
 
+/// Computes a 64-bit FNV-1a lookup hash for `(text, base_rtl)` in the thread-local BiDi level cache.
+///
+/// # Arguments
+///
+/// - `&str` - Non-ASCII UTF-8 source slice.
+/// - `Option<bool>` - Explicit base direction tag.
+///
+/// # Returns
+///
+/// - `u64` - 64-bit hash key for direct-mapped slot lookup.
+#[must_use]
+fn hash_bidi_level_key(text: &str, base_rtl: Option<bool>) -> u64 {
+    let mut hash: u64 = SHAPING_FNV_OFFSET_A;
+    let dir_tag: u8 = match base_rtl {
+        None => 0,
+        Some(false) => 1,
+        Some(true) => 2,
+    };
+    hash ^= u64::from(dir_tag);
+    hash = hash.wrapping_mul(SHAPING_FNV_PRIME);
+    for &byte in text.as_bytes().iter() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(SHAPING_FNV_PRIME);
+    }
+    hash
+}
+
+/// Returns cumulative `(hits, misses)` counters for the current thread's BiDi level cache.
+///
+/// # Returns
+///
+/// - `(u64, u64)` - Cumulative `(hits, misses)` counts on this thread.
+#[cfg(test)]
+#[must_use]
+pub(crate) fn bidi_level_cache_stats() -> (u64, u64) {
+    BIDI_LEVEL_CACHE.with(|cell: &RefCell<BidiLevelCache>| -> (u64, u64) {
+        let cache: Ref<'_, BidiLevelCache> = cell.borrow();
+        (cache.hits, cache.misses)
+    })
+}
+
+/// Clears the current thread's BiDi level cache and resets its hit/miss counters.
+#[cfg(test)]
+pub(crate) fn clear_bidi_level_cache() {
+    BIDI_LEVEL_CACHE.with(|cell: &RefCell<BidiLevelCache>| {
+        let mut cache: RefMut<'_, BidiLevelCache> = cell.borrow_mut();
+        cache.slots.clear();
+        cache.hits = 0;
+        cache.misses = 0;
+    });
+}
+
 /// Computes UAX #9 BiDi paragraph direction, per-character embedding levels, and L2 visual left-to-right runs for `text`.
 ///
 /// # Arguments
@@ -637,6 +689,35 @@ pub(crate) fn compute_bidi_levels(
             vec![0; len],
             vec![BidiVisualRun::new(0, len, 0, len, 0, false)],
         );
+    }
+    let cacheable: bool = text.len() <= BIDI_LEVEL_CACHE_MAX_BYTES;
+    let cache_hash: u64 = if cacheable {
+        hash_bidi_level_key(text, base_rtl)
+    } else {
+        0
+    };
+    if cacheable {
+        let cached: Option<(bool, Vec<u8>, Vec<BidiVisualRun>)> = BIDI_LEVEL_CACHE.with(
+            |cell: &RefCell<BidiLevelCache>| -> Option<(bool, Vec<u8>, Vec<BidiVisualRun>)> {
+                let mut cache: RefMut<'_, BidiLevelCache> = cell.borrow_mut();
+                let slot_idx: usize = (cache_hash as usize) & (BIDI_LEVEL_CACHE_CAPACITY - 1);
+                if let Some(Some(entry)) = cache.slots.get(slot_idx)
+                    && entry.hash == cache_hash
+                    && entry.base_rtl == base_rtl
+                    && entry.text.as_str() == text
+                {
+                    let result: (bool, Vec<u8>, Vec<BidiVisualRun>) =
+                        (entry.resolved_rtl, entry.levels.clone(), entry.runs.clone());
+                    cache.hits = cache.hits.saturating_add(1);
+                    return Some(result);
+                }
+                cache.misses = cache.misses.saturating_add(1);
+                None
+            },
+        );
+        if let Some(hit) = cached {
+            return hit;
+        }
     }
     let mut chars: Vec<char> = Vec::with_capacity(text.len());
     let mut byte_offsets: Vec<usize> = Vec::with_capacity(text.len() + 1);
@@ -747,6 +828,23 @@ pub(crate) fn compute_bidi_levels(
                 runs[start..idx].reverse();
             }
         }
+    }
+    if cacheable {
+        BIDI_LEVEL_CACHE.with(|cell: &RefCell<BidiLevelCache>| {
+            let mut cache: RefMut<'_, BidiLevelCache> = cell.borrow_mut();
+            if cache.slots.is_empty() {
+                cache.slots.resize_with(BIDI_LEVEL_CACHE_CAPACITY, || None);
+            }
+            let slot_idx: usize = (cache_hash as usize) & (BIDI_LEVEL_CACHE_CAPACITY - 1);
+            cache.slots[slot_idx] = Some(BidiLevelCacheEntry {
+                hash: cache_hash,
+                base_rtl,
+                text: text.to_string(),
+                resolved_rtl: para_rtl,
+                levels: levels.clone(),
+                runs: runs.clone(),
+            });
+        });
     }
     (para_rtl, levels, runs)
 }

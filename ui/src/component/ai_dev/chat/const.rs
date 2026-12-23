@@ -52,6 +52,8 @@ pub(crate) const CHAT_A11Y_THREAD: &str = "AI chat conversation thread";
 pub(crate) const CHAT_A11Y_COMPOSER: &str = "AI chat message composer";
 /// Avatar circle diameter in logical pixels.
 pub(crate) const CHAT_AVATAR_SIZE: f32 = 26.0;
+/// Horizontal author-column gutter (`header_pad 2px + avatar 26px + gap 8px = 36px`) aligning message bubbles and actions vertically with the author name.
+pub(crate) const CHAT_AVATAR_GUTTER: f32 = 36.0;
 /// Square edge dimension for compact chat message hover icon action buttons in logical pixels.
 pub(crate) const CHAT_ACTION_BTN_SIZE: f32 = 24.0;
 /// Minimum composer textarea height in logical pixels.

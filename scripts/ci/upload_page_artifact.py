@@ -27,6 +27,7 @@ MAX_REQUEST_TIMEOUT = 3600
 
 DEFAULT_BASE_URL = "https://devhub.vip"
 LIVE_VERIFY_FILES = (INDEX_FILE, "euv-release.json")
+LIVE_VERIFY_RETRY_DELAYS = (3, 5, 8, 10, 15, 20)
 MAX_LIVE_VERIFY_BYTES = 8 * 1024 * 1024
 
 
@@ -108,7 +109,7 @@ def request_json(base_url, method, path, key=None, body=None, content_type=None,
 def request_bytes(base_url, path):
     """Fetch a published page asset directly without following redirects."""
     parsed = urlsplit(base_url)
-    headers = {"Cache-Control": "no-cache"}
+    headers = {"Cache-Control": "no-cache, no-store", "Pragma": "no-cache"}
     for attempt in range(ATTEMPTS):
         if attempt:
             time.sleep(min(30, 2 ** (attempt - 1)))
@@ -142,7 +143,7 @@ def request_bytes(base_url, path):
     raise UploadError(f"GET {path} failed after the initial attempt and retries")
 
 
-def verify_live_pages(directory, name, base_url):
+def verify_live_pages(directory, name, base_url, retry_delays=LIVE_VERIFY_RETRY_DELAYS):
     """Verify the served /pages/{name}/ files match the uploaded local SHA-256 digests."""
     verified = {}
     for rel_name in LIVE_VERIFY_FILES:
@@ -151,8 +152,21 @@ def verify_live_pages(directory, name, base_url):
             continue
         expected_sha = sha256_file(local_path)
         live_path = f"/pages/{name}/{rel_name}"
-        live_bytes = request_bytes(base_url, live_path)
-        actual_sha = hashlib.sha256(live_bytes).hexdigest()
+        actual_sha = None
+        total_attempts = len(retry_delays) + 1
+        for attempt in range(total_attempts):
+            if attempt:
+                delay = retry_delays[attempt - 1]
+                print(
+                    f"Waiting {delay}s for live {live_path} propagation ({attempt + 1}/{total_attempts})...",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                time.sleep(delay)
+            live_bytes = request_bytes(base_url, live_path)
+            actual_sha = hashlib.sha256(live_bytes).hexdigest()
+            if actual_sha == expected_sha:
+                break
         if actual_sha != expected_sha:
             raise UploadError(
                 f"Live served {live_path} SHA-256 mismatch (expected {expected_sha}, got {actual_sha})"

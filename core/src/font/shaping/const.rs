@@ -112,6 +112,12 @@ pub(crate) const BIDI_MAX_DEPTH: u8 = 125;
 /// Maximum paired bracket stack depth specified by UAX #9 BD16 (`63`).
 pub(crate) const BIDI_MAX_BRACKET_STACK: usize = 63;
 
+/// Fixed power-of-two slot capacity for the thread-local direct-mapped BiDi level cache.
+pub(crate) const BIDI_LEVEL_CACHE_CAPACITY: usize = 256;
+
+/// Maximum UTF-8 byte length eligible for insertion into the thread-local BiDi level cache.
+pub(crate) const BIDI_LEVEL_CACHE_MAX_BYTES: usize = 512;
+
 /// Direct 128-entry ASCII `Bidi_Class` lookup table eliminating branch chains on ASCII text.
 pub(crate) const BIDI_ASCII_CLASS: [u8; 128] = [
     BIDI_BN, BIDI_BN, BIDI_BN, BIDI_BN, BIDI_BN, BIDI_BN, BIDI_BN, BIDI_BN, BIDI_BN, BIDI_S,

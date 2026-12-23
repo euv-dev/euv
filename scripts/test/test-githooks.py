@@ -1479,6 +1479,18 @@ class EuvGitHooksTests(unittest.TestCase):
         self.assertIn("package-ios", job_names)
         self.assertNotIn("package-ios-sim", job_names)
         self.assertNotIn("package-ios-targets", job_names)
+        self.assertEqual(rust_wf.count("runs-on: macos-latest"), 2)
+        pkg_macos = re.split(r"^  [a-z0-9-]+:$", jobs_block.split("  package-macos:\n", 1)[1], maxsplit=1, flags=re.MULTILINE)[0]
+        pkg_ios = re.split(r"^  [a-z0-9-]+:$", jobs_block.split("  package-ios:\n", 1)[1], maxsplit=1, flags=re.MULTILINE)[0]
+        self.assertNotIn("matrix:", pkg_macos)
+        self.assertNotIn("matrix:", pkg_ios)
+        self.assertIn("package-macos", pkg_ios.split("needs:", 1)[1].splitlines()[0])
+        clients_wf = (RUST_WORKFLOW.parent / "build-clients.yml").read_text(encoding="utf-8")
+        self.assertEqual(clients_wf.count("runs-on: macos-latest"), 2)
+        self.assertIn("CARGO_PROFILE_RELEASE_OPT_LEVEL: '1'", clients_wf)
+        self.assertIn("CARGO_PROFILE_RELEASE_LTO: 'false'", clients_wf)
+        build_ios_job = re.split(r"^  [a-z0-9-]+:$", clients_wf.split("  build-ios:\n", 1)[1], maxsplit=1, flags=re.MULTILINE)[0]
+        self.assertIn("needs: [build-macos]", build_ios_job)
         for name in job_names:
             body = re.split(r"^  [a-z0-9-]+:$", jobs_block.split(f"  {name}:\n", 1)[1], maxsplit=1, flags=re.MULTILINE)[0]
             self.assertIn("\n    timeout-minutes:", body, f"rust.yml job {name} missing timeout-minutes")
