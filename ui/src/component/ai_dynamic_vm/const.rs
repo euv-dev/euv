@@ -223,6 +223,18 @@ pub(crate) const AI_SCRIPT_FN_LERP: &str = "lerp";
 /// Builtin function name `sign`.
 pub(crate) const AI_SCRIPT_FN_SIGN: &str = "sign";
 
+/// Builtin function name `dist2d`.
+pub(crate) const AI_SCRIPT_FN_DIST2D: &str = "dist2d";
+
+/// Builtin function name `aabb_overlap`.
+pub(crate) const AI_SCRIPT_FN_AABB_OVERLAP: &str = "aabb_overlap";
+
+/// Builtin function name `circle_overlap`.
+pub(crate) const AI_SCRIPT_FN_CIRCLE_OVERLAP: &str = "circle_overlap";
+
+/// Builtin function name `smoothstep`.
+pub(crate) const AI_SCRIPT_FN_SMOOTHSTEP: &str = "smoothstep";
+
 /// Builtin function name `rand`.
 pub(crate) const AI_SCRIPT_FN_RAND: &str = "rand";
 

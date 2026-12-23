@@ -2685,3 +2685,86 @@ fn ai_scene3d_cached_meshes_reuse_static_geometry_and_cull_offscreen_meshes() {
             .any(|h: &AiScene3dHitBox| h.object_id == "behind_camera")
     );
 }
+
+#[test]
+fn ai_dynamic_vm_cow_state_tracking_direct_lookups_and_game_math_builtins() {
+    let mut state: BTreeMap<String, Value> = BTreeMap::new();
+    let _: Option<Value> = state.insert("px".to_string(), Value::from(10.0));
+    let _: Option<Value> = state.insert("py".to_string(), Value::from(20.0));
+    let mut event: BTreeMap<String, Value> = BTreeMap::new();
+    let _: Option<Value> = event.insert("dx".to_string(), Value::from(3.0));
+    let _: Option<Value> = event.insert("dy".to_string(), Value::from(4.0));
+
+    let readonly_script: &str = concat!(
+        "let d = dist2d(state.px, state[\"py\"], state.px + event.dx, state.py + event[\"dy\"]);\n",
+        "let hit_box = aabb_overlap(0, 0, 10, 10, 5, 5, 10, 10);\n",
+        "let miss_box = aabb_overlap(0, 0, 10, 10, 10, 0, 10, 10);\n",
+        "let empty_box = aabb_overlap(0, 0, 0, 10, 0, 0, 10, 10);\n",
+        "let hit_circle = circle_overlap(0, 0, 5, 6, 0, 2);\n",
+        "let miss_circle = circle_overlap(0, 0, 2, 10, 0, 2);\n",
+        "let s_mid = smoothstep(0, 10, 5);\n",
+        "let s_low = smoothstep(0, 10, -2);\n",
+        "let s_deg_lo = smoothstep(5, 5, 2);\n",
+        "let s_deg_hi = smoothstep(5, 5, 8);\n",
+        "rect(state.px, state.py, 12, 12, \"#38bdf8\");\n",
+        "scene3d_sky(\"#0f172a\");\n",
+        "return [d, hit_box, miss_box, empty_box, hit_circle, miss_circle, s_mid, s_low, s_deg_lo, s_deg_hi];\n"
+    );
+    let compiled: CompiledDynamicScript =
+        AiDynamicScriptVm::compile(readonly_script).expect("compile readonly script");
+    let res: AiScriptExecResult =
+        AiDynamicScriptVm::execute_compiled(&compiled, &state, &event, (320.0, 240.0))
+            .expect("execute readonly script");
+    assert!(!res.get_state_changed());
+    assert_eq!(res.get_next_state(), &state);
+    assert_eq!(res.get_draw_commands().len(), 1);
+    assert_eq!(res.get_scene3d_commands().len(), 1);
+    let ret: &Value = res.return_value().expect("return array");
+    let arr: &[Value] = ret.as_array().expect("array value");
+    assert!((arr[0].as_f64().unwrap_or(0.0) - 5.0).abs() < 1e-6);
+    assert_eq!(arr[1], Value::Bool(true));
+    assert_eq!(arr[2], Value::Bool(false));
+    assert_eq!(arr[3], Value::Bool(false));
+    assert_eq!(arr[4], Value::Bool(true));
+    assert_eq!(arr[5], Value::Bool(false));
+    assert!((arr[6].as_f64().unwrap_or(-1.0) - 0.5).abs() < 1e-6);
+    assert!((arr[7].as_f64().unwrap_or(-1.0) - 0.0).abs() < 1e-6);
+    assert!((arr[8].as_f64().unwrap_or(-1.0) - 0.0).abs() < 1e-6);
+    assert!((arr[9].as_f64().unwrap_or(-1.0) - 1.0).abs() < 1e-6);
+
+    let canvas_cmds: Vec<AiCanvasDrawCmd> =
+        AiDynamicScriptVm::render_canvas_compiled(&compiled, &state, (320.0, 240.0))
+            .expect("render canvas compiled");
+    assert_eq!(canvas_cmds.len(), 1);
+    let scene3d_cmds: Vec<AiScene3dCmd> =
+        AiDynamicScriptVm::render_scene3d_compiled(&compiled, &state, (320.0, 240.0))
+            .expect("render scene3d compiled");
+    assert_eq!(scene3d_cmds.len(), 1);
+
+    let shadow_script: &str = concat!(
+        "let state = { px: 99 };\n",
+        "let event = { dx: 7 };\n",
+        "return [state.px, state[\"px\"], event.dx, event[\"dx\"]];\n"
+    );
+    let shadow_res: AiScriptExecResult =
+        AiDynamicScriptVm::execute(shadow_script, &state, &event, (320.0, 240.0))
+            .expect("execute shadowed script");
+    assert!(!shadow_res.get_state_changed());
+    assert_eq!(shadow_res.return_value(), Some(&json!([99, 99, 7, 7])));
+
+    let mutate_res: AiScriptExecResult = AiDynamicScriptVm::execute(
+        "state.px = state.px + event.dx; return state.px;",
+        &state,
+        &event,
+        (320.0, 240.0),
+    )
+    .expect("execute mutating script");
+    assert!(mutate_res.get_state_changed());
+    assert_eq!(
+        mutate_res
+            .get_next_state()
+            .get("px")
+            .and_then(|v: &Value| v.as_f64()),
+        Some(13.0)
+    );
+}
