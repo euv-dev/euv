@@ -5677,6 +5677,9 @@ impl ShowcaseState {
                 };
             }
         }
+        if let Ok(mut ctrl) = self.get_release_updater().try_borrow_mut() {
+            ctrl.on_background();
+        }
         let _: bool = self.get_bg_frozen().set_if_changed(true);
         let _: bool = {
             if let Some(mut updated_value) = (self.get_bg_freeze_count()).try_get_untracked() {
@@ -5770,6 +5773,12 @@ impl ShowcaseState {
                     false
                 }
             };
+        }
+        if let Ok(mut ctrl) = self.get_release_updater().try_borrow_mut()
+            && let Some(snap) = ctrl.on_foreground()
+        {
+            let _: bool = self.get_release_update_snapshot().set(snap);
+            Context::notify_frame_needed();
         }
         let _: bool = self.get_bg_frozen().set_if_changed(false);
         let _: bool = {

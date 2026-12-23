@@ -151,9 +151,12 @@ pub struct ReleaseUpdateController {
     pub(crate) last_notify_pct: Option<u8>,
     /// Last emitted OS notification wall-clock timestamp in milliseconds.
     pub(crate) last_notify_ms: u64,
-    /// Monotonic generation counter ignoring stale browser fetch callbacks.
-    #[cfg(target_arch = "wasm32")]
-    pub(crate) generation: u64,
+    /// Monotonic transfer generation counter ignoring stale callbacks across foreground resumes.
+    pub(crate) download_generation: u64,
+    /// Monotonic wall-clock timestamp in milliseconds when download progress was last observed.
+    pub(crate) last_progress_ms: u64,
+    /// Active download kind recorded when the host application entered the background so foreground return resumes stalled or dropped transfers cleanly.
+    pub(crate) backgrounded_download: Option<ReleaseUpdateKind>,
     /// Optional bound Full-App Dynamic WASM hot-swap orchestrator receiving ABI v2 payloads.
     #[debug(skip)]
     pub(crate) guest_hot_swap: Option<Rc<RefCell<GuestHotSwapManager>>>,

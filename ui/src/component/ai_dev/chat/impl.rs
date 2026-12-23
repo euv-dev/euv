@@ -268,6 +268,42 @@ impl EuvChatMessage {
         let _: &mut Self = self.set_on_citation_click(Some(Rc::new(handler)));
         self
     }
+
+    /// Sets the interactive text selection mode for message prose and embedded code blocks while keeping avatars, timestamps, and action buttons non-selectable.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source message component.
+    /// - `TextSelectMode` - Selection mode applied to message content.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated message component.
+    #[must_use]
+    pub fn text_select(mut self, mode: TextSelectMode) -> Self {
+        let _: &mut Self = self.set_text_select(Some(mode));
+        self
+    }
+
+    /// Controls whether message prose and embedded code blocks are selectable and copyable.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source message component.
+    /// - `bool` - `true` enables `TextSelectMode::SelectAndCopy`, `false` sets `TextSelectMode::None`.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated message component.
+    #[must_use]
+    pub fn selectable(self, enabled: bool) -> Self {
+        let mode: TextSelectMode = if enabled {
+            TextSelectMode::SelectAndCopy
+        } else {
+            TextSelectMode::None
+        };
+        self.text_select(mode)
+    }
 }
 
 /// Component rendering implementation for [`EuvChatMessage`].
@@ -294,6 +330,7 @@ impl EuvChatMessage {
         let cb_collapsed: bool = self.get_code_blocks_collapsed_by_default();
         let full_width_bubble: bool = self.get_full_width_bubble();
         let align_with_author: bool = self.get_align_with_author();
+        let text_select: Option<TextSelectMode> = self.get_text_select();
         let Self {
             message_id,
             author,
@@ -417,7 +454,7 @@ impl EuvChatMessage {
         };
         let mut user_txt_node_opt: Option<NodeId> = None;
         let body_node: NodeId = if is_user && citations_sig.is_none() {
-            let user_txt_st: Style = style! {
+            let mut user_txt_st: Style = style! {
                 Width::Max(Length::Percent(100.0))
                 Width::Min(Length::Number(0.0))
                 Text::Size(Length::Number(14.0))
@@ -425,6 +462,9 @@ impl EuvChatMessage {
                 Text::Color(card_surf.get_fg())
                 Text::Overflow(TextOverflow::Wrap)
             };
+            if let Some(sel_mode) = text_select {
+                let _: &mut TextStyle = user_txt_st.get_mut_text().set_text_select(Some(sel_mode));
+            }
             let initial_text: String = content_sig.get_untracked();
             let mut txt_node: NodeId = NodeId::default();
             let node: NodeId = view! {
@@ -462,6 +502,9 @@ impl EuvChatMessage {
             let mut md_widget: EuvStreamingMarkdown =
                 EuvStreamingMarkdown::new(content_sig, streaming_sig, base_tokens)
                     .code_blocks_collapsed_by_default(cb_collapsed);
+            if let Some(sel_mode) = text_select {
+                md_widget = md_widget.text_select(sel_mode);
+            }
             if let Some(c_sig) = citations_sig {
                 md_widget = md_widget.citations(c_sig);
             }

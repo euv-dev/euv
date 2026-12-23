@@ -1360,3 +1360,112 @@ fn text_select_mode_defaults_disabled_on_components_and_code_block_supports_part
     let _: FrameStats = app.step_frame().unwrap();
     assert_eq!(copied_text.borrow().as_str(), sample_code.as_str());
 }
+
+#[test]
+fn streaming_markdown_and_chat_message_text_select_prop_forwards_to_prose_and_code_blocks() {
+    ReactiveRuntime::reset();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(960, 720).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let user_sig: Signal<String> = Signal::new("User selectable body".to_string());
+    let assist_sig: Signal<String> = Signal::new(
+        "Assistant selectable prose\n\n```rust\nfn native_select_probe() -> i32 { 7 }\n```"
+            .to_string(),
+    );
+    let smd_off_sig: Signal<String> = Signal::new("Non-selectable streaming prose".to_string());
+    let smd_on_sig: Signal<String> = Signal::new("Selectable streaming prose".to_string());
+    let chat_off_sig: Signal<String> = Signal::new("Locked chat body".to_string());
+    let stream_false: Signal<bool> = Signal::new(false);
+    let _: NodeId = app.mount(move || {
+        let root_st: Style = style! {
+            Width::Size(Length::Number(960.0))
+            Height::Size(Length::Number(720.0))
+            Flex::Direction(FlexDirection::Column)
+            Space::Gap(Length::Number(SPACE_SM))
+            Paint::Background(tokens.get_palette().get_background())
+        };
+        let user_msg: NodeId = EuvChatMessage::new(ChatRole::User, user_sig, stream_false, tokens)
+            .author("You")
+            .timestamp("10:00")
+            .selectable(true)
+            .mount();
+        let assist_msg: NodeId =
+            EuvChatMessage::new(ChatRole::Assistant, assist_sig, stream_false, tokens)
+                .author("BotAuthor")
+                .timestamp("10:01")
+                .text_select(TextSelectMode::SelectAndCopy)
+                .mount();
+        let smd_off: NodeId = EuvStreamingMarkdown::new(smd_off_sig, stream_false, tokens)
+            .selectable(false)
+            .mount();
+        let smd_on: NodeId = EuvStreamingMarkdown::new(smd_on_sig, stream_false, tokens)
+            .selectable(true)
+            .mount();
+        let chat_off: NodeId =
+            EuvChatMessage::new(ChatRole::User, chat_off_sig, stream_false, tokens)
+                .selectable(false)
+                .mount();
+        view! {
+            column {
+                style: root_st
+                { user_msg }
+                { assist_msg }
+                { smd_off }
+                { smd_on }
+                { chat_off }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let find_mode: fn(&SceneTree, &str) -> Option<TextSelectMode> =
+        |tree: &SceneTree, needle: &str| -> Option<TextSelectMode> {
+            for (idx, node) in tree.get_nodes().iter().enumerate() {
+                if !node.get_alive() {
+                    continue;
+                }
+                if let NodeKind::Text(txt) = node.get_kind()
+                    && txt.contains(needle)
+                {
+                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    return Some(tree.effective_text_select_mode(nid));
+                }
+            }
+            None
+        };
+    let [
+        user_m,
+        assist_m,
+        code_m,
+        ts_m,
+        author_m,
+        off_m,
+        on_m,
+        chat_off_m,
+    ]: [Option<TextSelectMode>; 8] = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            [
+                find_mode(tree, "User selectable body"),
+                find_mode(tree, "Assistant selectable prose"),
+                find_mode(tree, "native_select_probe"),
+                find_mode(tree, "10:00"),
+                find_mode(tree, "BotAuthor"),
+                find_mode(tree, "Non-selectable streaming prose"),
+                find_mode(tree, "Selectable streaming prose"),
+                find_mode(tree, "Locked chat body"),
+            ]
+        },
+        [None; 8],
+    );
+    assert_eq!(user_m, Some(TextSelectMode::SelectAndCopy));
+    assert_eq!(assist_m, Some(TextSelectMode::SelectAndCopy));
+    assert_eq!(code_m, Some(TextSelectMode::SelectAndCopy));
+    assert_eq!(ts_m, Some(TextSelectMode::None));
+    assert_eq!(author_m, Some(TextSelectMode::None));
+    assert_eq!(off_m, Some(TextSelectMode::None));
+    assert_eq!(on_m, Some(TextSelectMode::SelectAndCopy));
+    assert_eq!(chat_off_m, Some(TextSelectMode::None));
+    ReactiveRuntime::reset();
+}

@@ -66,3 +66,9 @@ pub(crate) const JSON_TAG_HEIGHT: f32 = 18.0;
 pub(crate) const JSON_LANG_BADGE: &str = "JSON";
 /// Accessible label prefix for row expand/collapse disclosure chevron controls.
 pub(crate) const JSON_A11Y_TOGGLE: &str = "Toggle node";
+/// Minimum flattened row count above which `EuvJsonTree` activates window virtualization.
+pub(crate) const JSON_VIRTUAL_THRESHOLD: usize = 64;
+/// Default logical viewport height assumed by `EuvJsonTree` virtualization before layout measurement.
+pub(crate) const JSON_VIRTUAL_DEFAULT_VIEWPORT_HEIGHT: f32 = 420.0;
+/// Overscan row buffer mounted above and below the visible `EuvJsonTree` viewport window.
+pub(crate) const JSON_VIRTUAL_OVERSCAN_ROWS: usize = 8;

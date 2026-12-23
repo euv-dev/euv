@@ -912,6 +912,10 @@ pub(crate) fn build_curl_args(
         "15".to_string(),
         UPDATER_CURL_MAX_TIME.to_string(),
         "600".to_string(),
+        UPDATER_CURL_SPEED_LIMIT_FLAG.to_string(),
+        UPDATER_CURL_SPEED_LIMIT_BYTES.to_string(),
+        UPDATER_CURL_SPEED_TIME_FLAG.to_string(),
+        UPDATER_CURL_SPEED_TIME_SECS.to_string(),
         "-A".to_string(),
         UPDATER_USER_AGENT.to_string(),
     ];
@@ -1115,6 +1119,26 @@ pub(crate) fn remove_active_wasm_manifest(download_dir: &Path) {
     let _: io::Result<()> = fs::remove_file(manifest_path);
 }
 
+/// Determines whether an interrupted `.part` file should be deleted after a failed `curl` download.
+///
+/// # Arguments
+///
+/// - `bool` - Whether the caller requested cleaning up the target on failure.
+/// - `u64` - Observed `.part` file length in bytes.
+/// - `&str` - Trimmed `curl` stderr diagnostic text.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the `.part` file should be removed instead of preserved for HTTP `Range` resume.
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+pub(crate) fn should_remove_partial_file(
+    cleanup_target: bool,
+    part_len: u64,
+    detail: &str,
+) -> bool {
+    cleanup_target || part_len == 0 || detail.contains(UPDATER_HTTP_RANGE_ERR_MARKER)
+}
+
 /// Streams a URL on native targets using any registered custom `ReleaseHttpHandler` or desktop `curl`.
 ///
 /// # Arguments
@@ -1240,8 +1264,13 @@ fn curl_download_native(
                     if let Some(mut stderr_pipe) = child.stderr.take() {
                         let _: io::Result<usize> = stderr_pipe.read_to_string(&mut err_buf);
                     }
-                    let _: io::Result<()> = fs::remove_file(&part_path);
                     let detail: &str = err_buf.trim();
+                    let part_len: u64 = fs::metadata(&part_path)
+                        .map(|meta: fs::Metadata| meta.len())
+                        .unwrap_or(0);
+                    if should_remove_partial_file(cleanup_target, part_len, detail) {
+                        let _: io::Result<()> = fs::remove_file(&part_path);
+                    }
                     return Err(format!("download failed ({status}): {detail}"));
                 }
                 break;

@@ -1,5 +1,49 @@
 use super::*;
 
+/// Computes the virtualized row index window `(start_idx, end_idx, top_spacer_px, bottom_spacer_px)` for `EuvJsonTree`.
+///
+/// # Arguments
+///
+/// - `usize` - Total flattened visible row count.
+/// - `f32` - Vertical scroll offset in logical pixels.
+/// - `f32` - Active viewport height in logical pixels (`<= 0.0` falls back to `JSON_VIRTUAL_DEFAULT_VIEWPORT_HEIGHT`).
+///
+/// # Returns
+///
+/// - `(usize, usize, f32, f32)` - Inclusive start index, exclusive end index, top spacer height, and bottom spacer height.
+#[must_use]
+pub(crate) fn compute_json_virtual_window(
+    total_rows: usize,
+    scroll_y: f32,
+    viewport_h: f32,
+) -> (usize, usize, f32, f32) {
+    if total_rows <= JSON_VIRTUAL_THRESHOLD {
+        return (0, total_rows, 0.0, 0.0);
+    }
+    let eff_vh: f32 = if viewport_h.is_finite() && viewport_h > JSON_ROW_HEIGHT {
+        viewport_h
+    } else {
+        JSON_VIRTUAL_DEFAULT_VIEWPORT_HEIGHT
+    };
+    let clamped_scroll: f32 = if scroll_y.is_finite() && scroll_y > 0.0 {
+        scroll_y
+    } else {
+        0.0
+    };
+    let visible_rows: usize = (eff_vh / JSON_ROW_HEIGHT).ceil() as usize;
+    let first_visible: usize = (clamped_scroll / JSON_ROW_HEIGHT).floor() as usize;
+    let start_idx: usize = first_visible
+        .saturating_sub(JSON_VIRTUAL_OVERSCAN_ROWS)
+        .min(total_rows);
+    let end_idx: usize = first_visible
+        .saturating_add(visible_rows)
+        .saturating_add(JSON_VIRTUAL_OVERSCAN_ROWS)
+        .min(total_rows);
+    let top_spacer: f32 = (start_idx as f32) * JSON_ROW_HEIGHT;
+    let bottom_spacer: f32 = ((total_rows.saturating_sub(end_idx)) as f32) * JSON_ROW_HEIGHT;
+    (start_idx, end_idx, top_spacer, bottom_spacer)
+}
+
 /// Skips RFC 8259 JSON whitespace bytes (` `, `\t`, `\r`, `\n`).
 ///
 /// # Arguments

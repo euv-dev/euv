@@ -29,7 +29,7 @@ pub(crate) const RELEASE_ZERO_VERSION: &str = "0.0.0";
 pub(crate) const RELEASE_WASM_EXT: &str = ".wasm";
 
 /// File extension identifying partial in-flight downloads before atomic rename.
-#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const RELEASE_PART_EXT: &str = ".part";
 
 /// File extension identifying captured HTTP response headers during `curl` transfers.
@@ -291,6 +291,33 @@ pub(crate) const UPDATER_CURL_CONNECT_TIMEOUT: &str = "--connect-timeout";
 /// `curl` total transfer timeout flag.
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub(crate) const UPDATER_CURL_MAX_TIME: &str = "--max-time";
+
+/// `curl` low-speed transfer stall threshold flag.
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+pub(crate) const UPDATER_CURL_SPEED_LIMIT_FLAG: &str = "--speed-limit";
+
+/// `curl` minimum average transfer rate in bytes per second before aborting a stalled socket.
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+pub(crate) const UPDATER_CURL_SPEED_LIMIT_BYTES: &str = "1024";
+
+/// `curl` low-speed duration window flag.
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+pub(crate) const UPDATER_CURL_SPEED_TIME_FLAG: &str = "--speed-time";
+
+/// `curl` stall duration in seconds before aborting a silent socket.
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+pub(crate) const UPDATER_CURL_SPEED_TIME_SECS: &str = "12";
+
+/// Status summary shown while resuming an interrupted update transfer after returning to the foreground.
+pub(crate) const UPDATER_DETAIL_RESUMING: &str =
+    "Resuming download after returning to foreground...";
+
+/// Silence window in milliseconds after which a foregrounded download is treated as stalled and restarted from its `.part` offset.
+pub(crate) const UPDATER_FOREGROUND_STALL_MS: u64 = 1_500;
+
+/// HTTP status code marker indicating an unsatisfiable byte-range resume request (`416`).
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+pub(crate) const UPDATER_HTTP_RANGE_ERR_MARKER: &str = "416";
 
 /// `curl` User-Agent header value required by GitHub REST API.
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]

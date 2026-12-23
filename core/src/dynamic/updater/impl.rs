@@ -414,8 +414,9 @@ impl ReleaseUpdateController {
             cancel_flag: Arc::new(AtomicBool::new(false)),
             last_notify_pct: None,
             last_notify_ms: 0,
-            #[cfg(target_arch = "wasm32")]
-            generation: 0,
+            download_generation: 0,
+            last_progress_ms: 0,
+            backgrounded_download: None,
             guest_hot_swap: None,
         }
     }
@@ -905,10 +906,10 @@ impl ReleaseUpdateController {
         {
             let Self {
                 web_queue,
-                generation,
+                download_generation,
                 ..
             } = self;
-            *generation = generation.wrapping_add(1);
+            *download_generation = download_generation.wrapping_add(1);
             let queue: WebUpdateEventQueue = Rc::clone(web_queue);
             web_fetch_bytes(
                 url,
@@ -976,21 +977,44 @@ impl ReleaseUpdateController {
         let asset_name: String = asset.get_name().clone();
         let asset_url: String = asset.get_download_url().clone();
         let declared_size: u64 = asset.get_size_bytes();
+        let resumed_bytes: u64 = {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let Self { download_dir, .. } = self;
+                let dest_file: PathBuf = download_dir
+                    .join(sanitize_path_segment(&version))
+                    .join(sanitize_path_segment(&asset_name));
+                let part_file: PathBuf =
+                    PathBuf::from(format!("{}{RELEASE_PART_EXT}", dest_file.display()));
+                fs::metadata(&part_file)
+                    .map(|meta: fs::Metadata| meta.len())
+                    .unwrap_or(0)
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                0
+            }
+        };
+        let now_ms: u64 = context_monotonic_wall_ms();
         {
             let Self {
                 snapshot,
                 cancel_flag,
                 last_notify_pct,
                 last_notify_ms,
+                download_generation,
+                last_progress_ms,
                 ..
             } = self;
             *cancel_flag = Arc::clone(&next_cancel);
             *last_notify_pct = None;
             *last_notify_ms = 0;
+            *download_generation = download_generation.wrapping_add(1);
+            *last_progress_ms = now_ms;
             snapshot.set_phase(ReleaseUpdatePhase::Downloading);
             snapshot.set_active_kind(Some(kind));
             snapshot.set_asset_name(asset_name.clone());
-            snapshot.set_downloaded_bytes(0);
+            snapshot.set_downloaded_bytes(resumed_bytes);
             snapshot.set_total_bytes(declared_size);
             snapshot.set_local_path(String::new());
             snapshot.set_sha256_verified(false);
@@ -1137,12 +1161,7 @@ impl ReleaseUpdateController {
         #[cfg(target_arch = "wasm32")]
         {
             let _: Option<String> = checksums_url;
-            let Self {
-                web_queue,
-                generation,
-                ..
-            } = self;
-            *generation = generation.wrapping_add(1);
+            let Self { web_queue, .. } = self;
             let queue: WebUpdateEventQueue = Rc::clone(web_queue);
             web_fetch_bytes(
                 asset_url.clone(),
@@ -1191,9 +1210,11 @@ impl ReleaseUpdateController {
                 cancel_flag,
                 snapshot,
                 notification_id,
+                backgrounded_download,
                 ..
             } = self;
             cancel_flag.store(true, Ordering::Release);
+            *backgrounded_download = None;
             let next_phase: ReleaseUpdatePhase = if snapshot.release().is_some() {
                 if snapshot.has_update() {
                     ReleaseUpdatePhase::Available
@@ -1215,6 +1236,81 @@ impl ReleaseUpdateController {
         }
         let _: bool = cancel_progress_notification(&notif_id);
         true
+    }
+
+    /// Records any in-flight release download when the host application enters the background so returning to the foreground can seamlessly resume stalled or OS-interrupted sockets from the preserved `.part` file.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable updater controller reference.
+    pub fn on_background(&mut self) {
+        let Self {
+            snapshot,
+            backgrounded_download,
+            ..
+        } = self;
+        if snapshot.get_phase() == ReleaseUpdatePhase::Downloading {
+            *backgrounded_download = snapshot.active_kind();
+        }
+    }
+
+    /// Resumes an active or background-dropped release download when the host application returns to the foreground, cancelling any silent stalled worker while preserving its `.part` file for HTTP `Range` continuation.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable updater controller reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<ReleaseUpdateSnapshot>` - Updated snapshot when a download was resumed, or `None` when no resume was needed.
+    pub fn on_foreground(&mut self) -> Option<ReleaseUpdateSnapshot> {
+        let now_ms: u64 = context_monotonic_wall_ms();
+        let resume_kind: Option<ReleaseUpdateKind> = {
+            let Self {
+                snapshot,
+                backgrounded_download,
+                last_progress_ms,
+                ..
+            } = self;
+            let recorded_bg: Option<ReleaseUpdateKind> = backgrounded_download.take();
+            match snapshot.get_phase() {
+                ReleaseUpdatePhase::Downloading => {
+                    let is_stalled: bool =
+                        now_ms.saturating_sub(*last_progress_ms) >= UPDATER_FOREGROUND_STALL_MS;
+                    if recorded_bg.is_some() || is_stalled {
+                        recorded_bg.or_else(|| snapshot.active_kind())
+                    } else {
+                        None
+                    }
+                }
+                ReleaseUpdatePhase::Failed => recorded_bg,
+                _ => None,
+            }
+        };
+        let kind: ReleaseUpdateKind = resume_kind?;
+        {
+            let Self {
+                cancel_flag,
+                snapshot,
+                ..
+            } = self;
+            cancel_flag.store(true, Ordering::Release);
+            snapshot.set_phase(ReleaseUpdatePhase::Available);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let Self { rx, .. } = self;
+            *rx = None;
+        }
+        if !self.start_download(kind) {
+            return None;
+        }
+        {
+            let Self { snapshot, .. } = self;
+            snapshot.set_detail(UPDATER_DETAIL_RESUMING.to_string());
+        }
+        notify_frame_needed();
+        Some(self.snapshot())
     }
 
     /// Restores and live-mounts a previously persisted dynamic `.wasm` hot update on startup when newer than the running binary.
@@ -1583,8 +1679,14 @@ impl ReleaseUpdateController {
                 downloaded_bytes,
                 total_bytes,
             } => {
+                let now_ms: u64 = context_monotonic_wall_ms();
                 let (pct, body): (Option<u8>, String) = {
-                    let Self { snapshot, .. } = self;
+                    let Self {
+                        snapshot,
+                        last_progress_ms,
+                        ..
+                    } = self;
+                    *last_progress_ms = now_ms;
                     snapshot.set_phase(ReleaseUpdatePhase::Downloading);
                     snapshot.set_active_kind(Some(kind));
                     snapshot.set_asset_name(asset_name.clone());
@@ -1631,8 +1733,10 @@ impl ReleaseUpdateController {
                     let Self {
                         snapshot,
                         auto_install,
+                        backgrounded_download,
                         ..
                     } = self;
+                    *backgrounded_download = None;
                     snapshot.set_phase(ReleaseUpdatePhase::ReadyToInstall);
                     snapshot.set_latest_version(version.clone());
                     snapshot.set_asset_name(asset_name.clone());
@@ -1697,7 +1801,12 @@ impl ReleaseUpdateController {
                                 "Hot-staged full-app .wasm v{version} ({byte_label}, zero restart)"
                             );
                             {
-                                let Self { snapshot, .. } = self;
+                                let Self {
+                                    snapshot,
+                                    backgrounded_download,
+                                    ..
+                                } = self;
+                                *backgrounded_download = None;
                                 snapshot.set_phase(ReleaseUpdatePhase::AppliedWasm);
                                 snapshot.set_latest_version(version);
                                 snapshot.set_asset_name(asset_name);

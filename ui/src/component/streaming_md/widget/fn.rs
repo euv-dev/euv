@@ -1610,7 +1610,7 @@ pub(crate) fn mount_streaming_paragraph(
 /// - `Option<Signal<Vec<CitationSource>>>` - Optional reactive citation source registry.
 /// - `Signal<Option<usize>>` - Active selected citation preview index signal.
 /// - `&StreamingRenderCallbacks` - Shared `(on_link_click, on_citation_click, on_copy)` callbacks.
-/// - `bool` - Whether fenced `EuvCodeBlock` children start collapsed by default.
+/// - `(bool, Option<TextSelectMode>)` - Pair of `(code_blocks_collapsed_by_default, text_select)` forwarded to embedded `EuvCodeBlock` children.
 ///
 /// # Returns
 ///
@@ -1621,8 +1621,10 @@ pub(crate) fn mount_streaming_block(
     citations: Option<Signal<Vec<CitationSource>>>,
     selected_citation: Signal<Option<usize>>,
     callbacks: &StreamingRenderCallbacks,
-    code_blocks_collapsed_by_default: bool,
+    code_block_opts: (bool, Option<TextSelectMode>),
 ) -> NodeId {
+    let (code_blocks_collapsed_by_default, text_select): (bool, Option<TextSelectMode>) =
+        code_block_opts;
     let (on_link_opt, _, on_copy_opt): &StreamingRenderCallbacks = callbacks;
     match block.get_kind() {
         StreamingMdBlockKind::Heading {
@@ -1656,6 +1658,9 @@ pub(crate) fn mount_streaming_block(
             }
             if !highlight_lines.is_empty() {
                 cb_block = cb_block.highlight_lines(highlight_lines.clone());
+            }
+            if let Some(sel_mode) = text_select {
+                cb_block = cb_block.text_select(sel_mode);
             }
             if let Some(copy_cb) = on_copy_opt {
                 let _: &mut EuvCodeBlock = cb_block.set_on_copy(Some(Rc::clone(copy_cb)));
