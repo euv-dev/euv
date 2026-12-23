@@ -38,11 +38,12 @@ pub(crate) type CodeBlockFullscreenMeta = (
     TextSelectMode,
 );
 
-/// Borrowed extra state `(highlight_lines, copied_cell, copy_timer_slot, modal_copy_slot, on_copy)` for `EuvCodeBlock` fullscreen modal cards.
+/// Borrowed extra state `(highlight_lines, copied_cell, copy_timer_slot, modal_copy_slot, on_copy, virtual_index)` for `EuvCodeBlock` fullscreen modal cards.
 pub(crate) type CodeBlockFullscreenExtra<'a> = (
     &'a [usize],
     &'a Rc<Cell<bool>>,
     &'a Rc<Cell<u64>>,
     &'a Rc<Cell<(NodeId, NodeId)>>,
     Option<&'a MarkdownStrCallback>,
+    Option<&'a Rc<CodeBlockVirtualIndex>>,
 );

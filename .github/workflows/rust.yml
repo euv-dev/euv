@@ -374,7 +374,10 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist/bench
+          python3 scripts/test/test-ui-stress-coverage.py
+          python3 scripts/bench/ci-perf-ratchet.py --self-test
           bash scripts/bench/stress-bench.sh --json-out dist/bench/stress-report.json
+          python3 scripts/bench/ci-perf-ratchet.py --current dist/bench/stress-report.json --baseline performance/observability/baselines/ci-perf-baseline.json
       - name: upload stress benchmark report artifact
         uses: actions/upload-artifact@v4
         with:

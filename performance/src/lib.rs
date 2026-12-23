@@ -11,13 +11,15 @@ mod parallel_ab;
 mod stress;
 mod suite;
 mod ttff;
+mod ui_stress;
 
 #[cfg(test)]
 #[path = "../tests/mod.rs"]
 mod tests;
 
 pub use {
-    allocator::*, hotspot_stress::*, observability::*, parallel_ab::*, stress::*, suite::*, ttff::*,
+    allocator::*, hotspot_stress::*, observability::*, parallel_ab::*, stress::*, suite::*,
+    ttff::*, ui_stress::*,
 };
 
 use std::{

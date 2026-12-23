@@ -377,9 +377,9 @@ pub(crate) const COLLISION_CAR_FRICTION: f32 = 0.30;
 /// Maximum angular spin speed in radians per second clamped after rigid-body impulses.
 pub(crate) const VEHICLE_MAX_YAW_RATE_RAD_S: f32 = 6.5;
 /// Maximum dynamic chase camera FOV widen in degrees during nitro boost.
-pub(crate) const CAMERA_BOOST_FOV_MAX_DEG: f32 = 11.0;
+pub(crate) const CAMERA_BOOST_FOV_MAX_DEG: f32 = 9.0;
 /// Base chase camera field of view in degrees.
-pub(crate) const CAMERA_BASE_FOV_DEG: f32 = 60.0;
+pub(crate) const CAMERA_BASE_FOV_DEG: f32 = 48.0;
 /// Open inner landmark island courtyard plaza loop waypoints `(x, z)` entirely off the asphalt road (`|road_u| > 10.2`).
 pub(crate) const NPC_INNER_PLAZA_WAYPOINTS: [(f32, f32); 6] = [
     (38.0, -137.0),

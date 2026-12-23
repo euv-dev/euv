@@ -5532,14 +5532,14 @@ fn game3d_keyboard_car_city_cameras_time_weather_pause_zero_extra_buttons() {
             expected_city_cam
         );
     }
-    for expected_tod in [3_u8, 0, 1, 2] {
+    for expected_tod in [0_u8, 1, 2, 3] {
         let _: FrameStats = tap_key(&mut app, wid, 't');
         assert_eq!(
             state.get_engine3d_time_preset_idx().get_untracked(),
             expected_tod
         );
     }
-    for expected_weather in [1_u8, 2, 3, 0] {
+    for expected_weather in [0_u8, 1, 2, 3] {
         let _: FrameStats = tap_key(&mut app, wid, 'y');
         assert_eq!(
             state.get_engine3d_weather_idx().get_untracked(),

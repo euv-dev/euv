@@ -1069,24 +1069,48 @@ fn build_gantry_sign_mesh() -> Mesh3D {
             &mut verts,
             &mut tris,
             &mut tri_mats,
-            Vec3::new(panel_cx - 3.62, 1.32, 0.30),
-            Vec3::new(panel_cx + 2.4, 1.50, 0.365),
+            Vec3::new(panel_cx - 3.82, 1.62, 0.32),
+            Vec3::new(panel_cx + 3.82, 1.68, 0.37),
             2,
         );
         append_eco_box(
             &mut verts,
             &mut tris,
             &mut tri_mats,
-            Vec3::new(panel_cx - 3.62, 0.80, 0.30),
-            Vec3::new(panel_cx + 1.2, 1.00, 0.365),
+            Vec3::new(panel_cx - 3.82, 0.06, 0.32),
+            Vec3::new(panel_cx + 3.82, 0.12, 0.37),
             2,
         );
         append_eco_box(
             &mut verts,
             &mut tris,
             &mut tri_mats,
-            Vec3::new(panel_cx - 0.55, 0.16, 0.30),
-            Vec3::new(panel_cx + 0.55, 0.46, 0.365),
+            Vec3::new(panel_cx - 3.60, 1.12, 0.32),
+            Vec3::new(panel_cx - 2.35, 1.54, 0.38),
+            3,
+        );
+        append_eco_box(
+            &mut verts,
+            &mut tris,
+            &mut tri_mats,
+            Vec3::new(panel_cx - 2.05, 1.30, 0.32),
+            Vec3::new(panel_cx + 3.45, 1.50, 0.38),
+            2,
+        );
+        append_eco_box(
+            &mut verts,
+            &mut tris,
+            &mut tri_mats,
+            Vec3::new(panel_cx - 2.05, 0.80, 0.32),
+            Vec3::new(panel_cx + 2.15, 1.00, 0.38),
+            2,
+        );
+        append_eco_box(
+            &mut verts,
+            &mut tris,
+            &mut tri_mats,
+            Vec3::new(panel_cx - 0.55, 0.22, 0.32),
+            Vec3::new(panel_cx + 0.55, 0.52, 0.38),
             3,
         );
         append_eco_box(
@@ -1101,16 +1125,33 @@ fn build_gantry_sign_mesh() -> Mesh3D {
             &mut verts,
             &mut tris,
             &mut tri_mats,
-            Vec3::new(panel_cx - 3.4, 1.04, -0.365),
-            Vec3::new(panel_cx + 2.2, 1.26, -0.30),
+            Vec3::new(panel_cx - 3.82, 1.62, -0.37),
+            Vec3::new(panel_cx + 3.82, 1.68, -0.32),
+            2,
+        );
+        append_eco_box(
+            &mut verts,
+            &mut tris,
+            &mut tri_mats,
+            Vec3::new(panel_cx - 3.82, 0.06, -0.37),
+            Vec3::new(panel_cx + 3.82, 0.12, -0.32),
+            2,
+        );
+        append_eco_box(
+            &mut verts,
+            &mut tris,
+            &mut tri_mats,
+            Vec3::new(panel_cx - 3.4, 1.04, -0.38),
+            Vec3::new(panel_cx + 2.2, 1.26, -0.32),
             2,
         );
     }
-    let steel_mat: PbrMaterial = PbrMaterial::metallic(Color::hex(0x8A8D90), 0.38);
+    let steel_mat: PbrMaterial = PbrMaterial::metallic(Color::hex(0x1E2228), 0.36);
     let sub_mats: Vec<PbrMaterial> = vec![
-        PbrMaterial::pbr(Color::hex(0x146E42), 0.08, 0.42, 0.18),
-        PbrMaterial::neon(Color::hex(0xD6D4CE), 0.24),
-        PbrMaterial::neon(Color::hex(0xC48C1E), 0.32),
+        PbrMaterial::pbr(Color::hex(0x074A2C), 0.10, 0.34, 0.22)
+            .with_emissive(Vec3::new(0.012, 0.095, 0.055)),
+        PbrMaterial::neon(Color::hex(0xF2F6FA), 1.75),
+        PbrMaterial::neon(Color::hex(0xF5B856), 1.65),
     ];
     finalize_eco_mesh(
         ECO_MESH_GANTRY_SIGN,
@@ -5945,8 +5986,8 @@ fn populate_traffic_signals_and_furniture(
     eco_state
         .get_mut_summary()
         .set_traffic_light_count(signal_count);
-    let steel_mat: PbrMaterial = PbrMaterial::metallic(Color::hex(0x8A8D90), 0.38);
-    let gantry_specs: [(f32, f32); 3] = [(0.0, -54.0), (0.0, 84.0), (128.0, -28.0)];
+    let steel_mat: PbrMaterial = PbrMaterial::metallic(Color::hex(0x1E2228), 0.36);
+    let gantry_specs: [(f32, f32); 3] = [(0.0, -39.4), (0.0, 84.0), (128.0, -28.0)];
     let mut gantry_count: usize = 0;
     for (idx, &(gx, gz)) in gantry_specs.iter().enumerate() {
         let leg_l: Option<usize> = try_spawn_static_eco(
@@ -5986,12 +6027,12 @@ fn populate_traffic_signals_and_furniture(
         .get_mut_summary()
         .set_directional_gantry_count(gantry_count);
     let sign_specs: [(f32, f32, f32, RoadsideSignKind3D); 24] = [
-        (11.4, -14.0, PI, RoadsideSignKind3D::CrosswalkDiamond),
-        (-11.4, 2.0, 0.0, RoadsideSignKind3D::DirectionalBlade),
-        (11.4, 24.0, PI, RoadsideSignKind3D::SpeedLimit),
-        (-11.4, -58.0, 0.0, RoadsideSignKind3D::StopOctagon),
-        (11.4, -68.0, PI, RoadsideSignKind3D::DirectionalBlade),
-        (-11.4, 30.0, 0.0, RoadsideSignKind3D::CrosswalkDiamond),
+        (139.4, -14.0, PI, RoadsideSignKind3D::CrosswalkDiamond),
+        (116.6, 2.0, 0.0, RoadsideSignKind3D::DirectionalBlade),
+        (139.4, 24.0, PI, RoadsideSignKind3D::SpeedLimit),
+        (116.6, -58.0, 0.0, RoadsideSignKind3D::StopOctagon),
+        (139.4, -68.0, PI, RoadsideSignKind3D::DirectionalBlade),
+        (116.6, 30.0, 0.0, RoadsideSignKind3D::CrosswalkDiamond),
         (11.4, 56.0, PI, RoadsideSignKind3D::StopOctagon),
         (-11.4, 92.0, 0.0, RoadsideSignKind3D::SpeedLimit),
         (11.4, 114.0, PI, RoadsideSignKind3D::DirectionalBlade),
@@ -6058,12 +6099,12 @@ fn populate_traffic_signals_and_furniture(
     let mut furniture_count: usize = 0;
     let bin_mat: PbrMaterial = PbrMaterial::metallic(Color::hex(0x5A5D61), 0.38);
     let bin_coords: [(f32, f32); 18] = [
-        (11.8, -5.0),
-        (11.8, -33.2),
-        (-11.8, 20.0),
-        (11.8, 20.0),
-        (-11.8, -64.0),
-        (11.8, -54.0),
+        (139.8, -5.0),
+        (139.8, -33.2),
+        (116.2, 20.0),
+        (139.8, 20.0),
+        (116.2, -64.0),
+        (139.8, -54.0),
         (-11.8, 52.0),
         (11.8, 52.0),
         (-11.8, 96.0),
@@ -6093,12 +6134,12 @@ fn populate_traffic_signals_and_furniture(
     }
     let bench_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x8A542A), 0.74);
     let bench_specs: [(f32, f32, f32); 16] = [
-        (-12.8, 0.0, FRAC_PI_2),
-        (12.8, -2.0, -FRAC_PI_2),
-        (-12.8, 26.0, FRAC_PI_2),
-        (12.8, 30.0, -FRAC_PI_2),
+        (115.2, 0.0, FRAC_PI_2),
+        (140.8, -2.0, -FRAC_PI_2),
+        (115.2, 26.0, FRAC_PI_2),
+        (140.8, 30.0, -FRAC_PI_2),
         (-12.8, 72.0, FRAC_PI_2),
-        (12.8, -66.0, -FRAC_PI_2),
+        (140.8, -66.0, -FRAC_PI_2),
         (12.8, -90.0, -FRAC_PI_2),
         (115.2, -62.0, FRAC_PI_2),
         (139.8, -28.0, -FRAC_PI_2),
@@ -6126,15 +6167,15 @@ fn populate_traffic_signals_and_furniture(
     }
     let bollard_mat: PbrMaterial = PbrMaterial::metallic(Color::hex(0x6E7175), 0.34);
     let bollard_coords: [(f32, f32); 18] = [
-        (10.9, -11.0),
-        (10.9, -9.5),
-        (-10.9, 21.5),
-        (-10.9, 23.0),
-        (10.9, 4.0),
-        (10.9, 5.5),
+        (138.9, -11.0),
+        (138.9, -9.5),
+        (117.1, 21.5),
+        (117.1, 23.0),
+        (138.9, 4.0),
+        (138.9, 5.5),
         (-10.9, 56.5),
         (-10.9, 58.0),
-        (10.9, -62.0),
+        (138.9, -62.0),
         (10.9, -83.0),
         (-10.9, 88.0),
         (10.9, 43.0),
@@ -6655,12 +6696,12 @@ fn populate_botanical_ecosystem(
         .with_surface_detail(SurfaceDetailMode::OrganicFoliage);
     let mut shrub_hedge_count: usize = 0;
     let shrub_coords: [(f32, f32); 22] = [
-        (-14.6, -6.0),
-        (14.6, -6.0),
-        (-14.6, 20.0),
-        (14.6, 20.0),
-        (-14.6, -54.0),
-        (14.6, -54.0),
+        (113.4, -6.0),
+        (142.6, -6.0),
+        (113.4, 20.0),
+        (142.6, 20.0),
+        (113.4, -54.0),
+        (142.6, -54.0),
         (-14.6, 78.0),
         (14.6, 78.0),
         (-14.6, -98.0),
@@ -6693,12 +6734,12 @@ fn populate_botanical_ecosystem(
         }
     }
     let hedge_specs: [(f32, f32, f32); 10] = [
-        (-13.8, -10.0, FRAC_PI_2),
-        (13.8, -10.0, FRAC_PI_2),
-        (-13.8, 14.0, FRAC_PI_2),
-        (13.8, 14.0, FRAC_PI_2),
-        (-13.8, -68.0, FRAC_PI_2),
-        (13.8, -68.0, FRAC_PI_2),
+        (114.2, -10.0, FRAC_PI_2),
+        (141.8, -10.0, FRAC_PI_2),
+        (114.2, 14.0, FRAC_PI_2),
+        (141.8, 14.0, FRAC_PI_2),
+        (114.2, -68.0, FRAC_PI_2),
+        (141.8, -68.0, FRAC_PI_2),
         (114.2, -32.0, FRAC_PI_2),
         (114.2, 34.0, FRAC_PI_2),
         (64.0, 20.0, 0.0),

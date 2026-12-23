@@ -191,16 +191,16 @@ pub(crate) fn build_sculpted_vehicle(
 #[must_use]
 fn lamborghini_sub_materials() -> Vec<PbrMaterial> {
     vec![
-        PbrMaterial::glass(Color::hex(0x142230), 0.04),
+        PbrMaterial::glass(Color::hex(0x090C10), 0.03),
         PbrMaterial::dielectric(Color::hex(0x222428), 0.88),
-        PbrMaterial::pbr(Color::hex(0xCFD2D5), 0.92, 0.20, 0.74),
-        PbrMaterial::pbr(Color::hex(0x1E2024), 0.16, 0.34, 0.24),
-        PbrMaterial::neon(Color::hex(0xFF181C), 4.2),
-        PbrMaterial::neon(Color::hex(0xFFF6E6), 3.6),
-        PbrMaterial::dielectric(Color::hex(0x181A1E), 0.92),
-        PbrMaterial::pbr(Color::hex(0xE0A410), 0.24, 0.22, 0.38),
-        PbrMaterial::metallic(Color::hex(0xC2C0B8), 0.20),
-        PbrMaterial::pbr(Color::hex(0xC4221E), 0.34, 0.24, 0.34),
+        PbrMaterial::pbr(Color::hex(0x16181C), 0.88, 0.18, 0.78),
+        PbrMaterial::pbr(Color::hex(0x14161A), 0.18, 0.30, 0.28),
+        PbrMaterial::neon(Color::hex(0xD81418), 3.6),
+        PbrMaterial::neon(Color::hex(0xF5FAFF), 6.8),
+        PbrMaterial::dielectric(Color::hex(0x101216), 0.92),
+        PbrMaterial::pbr(Color::hex(0x9C1418), 0.26, 0.20, 0.42),
+        PbrMaterial::metallic(Color::hex(0x3A3E44), 0.24),
+        PbrMaterial::pbr(Color::hex(0xD4A838), 0.72, 0.20, 0.68),
     ]
 }
 
@@ -296,29 +296,53 @@ fn append_lamborghini_aero_and_intakes(builder: &mut VehicleMeshBuilder) {
         VEHICLE_SLOT_TRIM,
         true,
     );
-    let front_intake_spine: [Vec3; 5] = [
-        Vec3::new(-0.82, 0.26, -2.14),
-        Vec3::new(-0.46, 0.24, -2.37),
-        Vec3::new(0.0, 0.23, -2.42),
-        Vec3::new(0.46, 0.24, -2.37),
-        Vec3::new(0.82, 0.26, -2.14),
-    ];
-    let front_intake_radii: [(f32, f32); 5] = [
-        (0.042, 0.065),
-        (0.045, 0.070),
-        (0.040, 0.060),
-        (0.045, 0.070),
-        (0.042, 0.065),
-    ];
+    let nose_emblem: [Vec3; 2] = [Vec3::new(0.0, 0.435, -2.35), Vec3::new(0.0, 0.455, -2.27)];
     builder.push_curved_tube(
-        &front_intake_spine,
-        &front_intake_radii,
+        &nose_emblem,
+        &[(0.032, 0.008), (0.036, 0.008)],
         Vec3::new(0.0, 1.0, 0.0),
-        5,
-        VEHICLE_SLOT_UNDERBODY,
+        4,
+        LAMBO_SLOT_ENGINE_RED,
         true,
     );
     for side in [-1.0_f32, 1.0_f32] {
+        let hex_intake_pocket: [Vec3; 3] = [
+            Vec3::new(side * 0.28, 0.25, -2.36),
+            Vec3::new(side * 0.56, 0.26, -2.26),
+            Vec3::new(side * 0.84, 0.27, -2.10),
+        ];
+        builder.push_curved_tube(
+            &hex_intake_pocket,
+            &[(0.070, 0.095), (0.085, 0.115), (0.065, 0.090)],
+            Vec3::new(0.0, 1.0, 0.0),
+            6,
+            VEHICLE_SLOT_UNDERBODY,
+            true,
+        );
+        let front_side_marker: [Vec3; 2] = [
+            Vec3::new(side * 0.955, 0.355, -1.94),
+            Vec3::new(side * 0.960, 0.355, -1.78),
+        ];
+        builder.push_curved_tube(
+            &front_side_marker,
+            &[(0.012, 0.011), (0.012, 0.011)],
+            Vec3::new(0.0, 1.0, 0.0),
+            4,
+            VEHICLE_SLOT_HEADLIGHT,
+            true,
+        );
+        let rear_side_marker: [Vec3; 2] = [
+            Vec3::new(side * 0.965, 0.455, 1.90),
+            Vec3::new(side * 0.955, 0.455, 2.06),
+        ];
+        builder.push_curved_tube(
+            &rear_side_marker,
+            &[(0.012, 0.011), (0.012, 0.011)],
+            Vec3::new(0.0, 1.0, 0.0),
+            4,
+            VEHICLE_SLOT_HEADLIGHT,
+            true,
+        );
         let winglet_spine: [Vec3; 3] = [
             Vec3::new(side * 0.94, 0.16, -2.10),
             Vec3::new(side * 1.01, 0.24, -1.96),
@@ -428,10 +452,23 @@ fn append_lamborghini_lights_v12_and_rear(builder: &mut VehicleMeshBuilder) {
             VEHICLE_SLOT_HEADLIGHT,
             true,
         );
-        let tail_hub: Vec3 = Vec3::new(side * 0.64, 0.755, 2.415);
-        let tail_in: Vec3 = Vec3::new(side * 0.40, 0.755, 2.435);
-        let tail_up_out: Vec3 = Vec3::new(side * 0.85, 0.815, 2.385);
-        let tail_dn_out: Vec3 = Vec3::new(side * 0.85, 0.695, 2.385);
+        let tail_housing_spine: [Vec3; 3] = [
+            Vec3::new(side * 0.36, 0.755, 2.405),
+            Vec3::new(side * 0.63, 0.755, 2.390),
+            Vec3::new(side * 0.88, 0.755, 2.355),
+        ];
+        builder.push_curved_tube(
+            &tail_housing_spine,
+            &[(0.048, 0.072), (0.056, 0.082), (0.046, 0.068)],
+            Vec3::new(0.0, 1.0, 0.0),
+            6,
+            VEHICLE_SLOT_UNDERBODY,
+            true,
+        );
+        let tail_hub: Vec3 = Vec3::new(side * 0.64, 0.755, 2.425);
+        let tail_in: Vec3 = Vec3::new(side * 0.40, 0.755, 2.445);
+        let tail_up_out: Vec3 = Vec3::new(side * 0.85, 0.815, 2.395);
+        let tail_dn_out: Vec3 = Vec3::new(side * 0.85, 0.695, 2.395);
         builder.push_curved_tube(
             &[tail_in, tail_hub],
             &[(0.016, 0.018), (0.018, 0.020)],
@@ -456,73 +493,62 @@ fn append_lamborghini_lights_v12_and_rear(builder: &mut VehicleMeshBuilder) {
             VEHICLE_SLOT_TAILLIGHT,
             true,
         );
-        let v12_plenum: [Vec3; 3] = [
-            Vec3::new(side * 0.16, 0.99, 0.92),
-            Vec3::new(side * 0.16, 0.96, 1.38),
-            Vec3::new(side * 0.15, 0.92, 1.82),
+        let rear_vent_pocket: [Vec3; 3] = [
+            Vec3::new(side * 0.36, 0.61, 2.38),
+            Vec3::new(side * 0.60, 0.62, 2.37),
+            Vec3::new(side * 0.82, 0.60, 2.34),
         ];
         builder.push_curved_tube(
-            &v12_plenum,
-            &[(0.068, 0.042), (0.072, 0.046), (0.062, 0.038)],
+            &rear_vent_pocket,
+            &[(0.055, 0.095), (0.062, 0.105), (0.048, 0.085)],
             Vec3::new(0.0, 1.0, 0.0),
             6,
-            LAMBO_SLOT_TITANIUM,
-            true,
-        );
-        let v12_valve: [Vec3; 3] = [
-            Vec3::new(side * 0.30, 0.965, 0.96),
-            Vec3::new(side * 0.30, 0.935, 1.38),
-            Vec3::new(side * 0.28, 0.895, 1.78),
-        ];
-        builder.push_curved_tube(
-            &v12_valve,
-            &[(0.045, 0.030), (0.048, 0.032), (0.042, 0.028)],
-            Vec3::new(0.0, 1.0, 0.0),
-            5,
-            LAMBO_SLOT_ENGINE_RED,
+            VEHICLE_SLOT_UNDERBODY,
             true,
         );
     }
+    let bay_recess: [Vec3; 3] = [
+        Vec3::new(0.0, 0.99, 0.86),
+        Vec3::new(0.0, 0.94, 1.42),
+        Vec3::new(0.0, 0.89, 1.98),
+    ];
+    builder.push_curved_tube(
+        &bay_recess,
+        &[(0.34, 0.025), (0.36, 0.028), (0.30, 0.024)],
+        Vec3::new(0.0, 1.0, 0.0),
+        6,
+        VEHICLE_SLOT_UNDERBODY,
+        true,
+    );
     for (lz, ly, lw) in [
-        (0.96_f32, 1.045_f32, 0.38_f32),
-        (1.30_f32, 1.005_f32, 0.40_f32),
-        (1.64_f32, 0.965_f32, 0.39_f32),
+        (0.88_f32, 1.045_f32, 0.38_f32),
+        (1.14_f32, 1.015_f32, 0.40_f32),
+        (1.40_f32, 0.985_f32, 0.41_f32),
+        (1.66_f32, 0.955_f32, 0.39_f32),
+        (1.92_f32, 0.925_f32, 0.35_f32),
     ] {
         let louver_spine: [Vec3; 3] = [
-            Vec3::new(-lw, ly - 0.015, lz),
-            Vec3::new(0.0, ly + 0.012, lz - 0.02),
-            Vec3::new(lw, ly - 0.015, lz),
+            Vec3::new(-lw, ly - 0.012, lz),
+            Vec3::new(0.0, ly + 0.010, lz - 0.018),
+            Vec3::new(lw, ly - 0.012, lz),
         ];
         builder.push_curved_tube(
             &louver_spine,
-            &[(0.032, 0.012), (0.036, 0.014), (0.032, 0.012)],
+            &[(0.034, 0.011), (0.038, 0.013), (0.034, 0.011)],
             Vec3::new(0.0, 1.0, 0.0),
             5,
             VEHICLE_SLOT_TRIM,
             true,
         );
     }
-    let rear_grille_spine: [Vec3; 3] = [
-        Vec3::new(-0.84, 0.72, 2.39),
-        Vec3::new(0.0, 0.73, 2.41),
-        Vec3::new(0.84, 0.72, 2.39),
-    ];
-    builder.push_curved_tube(
-        &rear_grille_spine,
-        &[(0.045, 0.11), (0.055, 0.12), (0.045, 0.11)],
-        Vec3::new(0.0, 1.0, 0.0),
-        6,
-        VEHICLE_SLOT_UNDERBODY,
-        true,
-    );
     let exhaust_bezel: [Vec3; 3] = [
-        Vec3::new(-0.34, 0.56, 2.39),
-        Vec3::new(0.0, 0.56, 2.41),
-        Vec3::new(0.34, 0.56, 2.39),
+        Vec3::new(-0.30, 0.56, 2.38),
+        Vec3::new(0.0, 0.56, 2.40),
+        Vec3::new(0.30, 0.56, 2.38),
     ];
     builder.push_curved_tube(
         &exhaust_bezel,
-        &[(0.048, 0.095), (0.056, 0.102), (0.048, 0.095)],
+        &[(0.052, 0.072), (0.060, 0.078), (0.052, 0.072)],
         Vec3::new(0.0, 1.0, 0.0),
         6,
         VEHICLE_SLOT_TRIM,
@@ -532,18 +558,18 @@ fn append_lamborghini_lights_v12_and_rear(builder: &mut VehicleMeshBuilder) {
     for tip in tips.into_iter() {
         builder.push_exhaust_pipe_tip(
             tip,
-            0.16,
-            (0.092, 0.070),
+            0.14,
+            (0.088, 0.062),
             6,
             (LAMBO_SLOT_TITANIUM, VEHICLE_SLOT_UNDERBODY),
         );
     }
     let diffuser_spine: [Vec3; 5] = [
-        Vec3::new(-0.84, 0.27, 2.28),
-        Vec3::new(-0.46, 0.24, 2.38),
-        Vec3::new(0.0, 0.23, 2.41),
-        Vec3::new(0.46, 0.24, 2.38),
-        Vec3::new(0.84, 0.27, 2.28),
+        Vec3::new(-0.84, 0.25, 2.28),
+        Vec3::new(-0.46, 0.22, 2.38),
+        Vec3::new(0.0, 0.21, 2.41),
+        Vec3::new(0.46, 0.22, 2.38),
+        Vec3::new(0.84, 0.25, 2.28),
     ];
     builder.push_curved_tube(
         &diffuser_spine,
@@ -559,72 +585,17 @@ fn append_lamborghini_lights_v12_and_rear(builder: &mut VehicleMeshBuilder) {
         VEHICLE_SLOT_TRIM,
         true,
     );
-    for fin_x in [-0.58_f32, -0.22_f32, 0.22_f32, 0.58_f32] {
+    for fin_x in [-0.62_f32, -0.34_f32, 0.34_f32, 0.62_f32] {
         let fin_spine: [Vec3; 3] = [
-            Vec3::new(fin_x, 0.17, 2.16),
-            Vec3::new(fin_x, 0.22, 2.34),
-            Vec3::new(fin_x, 0.30, 2.44),
+            Vec3::new(fin_x, 0.16, 2.16),
+            Vec3::new(fin_x, 0.21, 2.34),
+            Vec3::new(fin_x, 0.29, 2.44),
         ];
         builder.push_curved_tube(
             &fin_spine,
             &[(0.015, 0.060), (0.016, 0.075), (0.012, 0.055)],
             Vec3::new(0.0, 1.0, 0.0),
             4,
-            VEHICLE_SLOT_TRIM,
-            true,
-        );
-    }
-    let wing_spine: [Vec3; 5] = [
-        Vec3::new(-0.98, 1.135, 2.22),
-        Vec3::new(-0.50, 1.168, 2.20),
-        Vec3::new(0.0, 1.182, 2.19),
-        Vec3::new(0.50, 1.168, 2.20),
-        Vec3::new(0.98, 1.135, 2.22),
-    ];
-    builder.push_curved_tube(
-        &wing_spine,
-        &[
-            (0.135, 0.020),
-            (0.155, 0.023),
-            (0.165, 0.025),
-            (0.155, 0.023),
-            (0.135, 0.020),
-        ],
-        Vec3::new(0.0, 1.0, 0.0),
-        6,
-        VEHICLE_SLOT_TRIM,
-        true,
-    );
-    for side in [-1.0_f32, 1.0_f32] {
-        let pylon_spine: [Vec3; 4] = [
-            Vec3::new(side * 0.42, 0.91, 1.94),
-            Vec3::new(side * 0.44, 1.05, 2.04),
-            Vec3::new(side * 0.45, 1.19, 2.12),
-            Vec3::new(side * 0.45, 1.17, 2.20),
-        ];
-        builder.push_curved_tube(
-            &pylon_spine,
-            &[
-                (0.022, 0.042),
-                (0.020, 0.044),
-                (0.018, 0.036),
-                (0.018, 0.032),
-            ],
-            Vec3::new(side, 0.0, 0.0),
-            5,
-            VEHICLE_SLOT_TRIM,
-            true,
-        );
-        let endplate_spine: [Vec3; 3] = [
-            Vec3::new(side * 0.99, 1.05, 2.12),
-            Vec3::new(side * 1.00, 1.14, 2.22),
-            Vec3::new(side * 0.99, 1.21, 2.30),
-        ];
-        builder.push_curved_tube(
-            &endplate_spine,
-            &[(0.014, 0.065), (0.016, 0.085), (0.012, 0.055)],
-            Vec3::new(side, 0.0, 0.0),
-            5,
             VEHICLE_SLOT_TRIM,
             true,
         );
@@ -1058,8 +1029,8 @@ pub(crate) fn build_lamborghini_wheel_mesh(name: &str) -> Mesh3D {
         WheelSpokePattern::LamborghiniY10,
     );
     let sub_mats: Vec<PbrMaterial> = standalone_wheel_sub_materials(
-        PbrMaterial::metallic(Color::hex(0xC2C4C7), 0.20),
-        PbrMaterial::pbr(Color::hex(0xBD8A18), 0.26, 0.24, 0.38),
+        PbrMaterial::metallic(Color::hex(0x16181C), 0.18),
+        PbrMaterial::pbr(Color::hex(0xCCA028), 0.72, 0.20, 0.65),
     );
     builder.finish(
         resolved,

@@ -304,8 +304,8 @@ impl Engine3dSignals {
             engine3d_camera_mode: Signal::new(0),
             engine3d_tsr_idx: Signal::new(0),
             engine3d_atmosphere_idx: Signal::new(0),
-            engine3d_time_preset_idx: Signal::new(TimeOfDayPreset3D::GoldenSunset.as_u8()),
-            engine3d_weather_idx: Signal::new(WeatherPreset3D::ClearSunny.as_u8()),
+            engine3d_time_preset_idx: Signal::new(TimeOfDayPreset3D::NeonMidnight.as_u8()),
+            engine3d_weather_idx: Signal::new(WeatherPreset3D::Rainstorm.as_u8()),
             engine3d_fullscreen_open: Signal::new(false),
             engine3d_vehicle_idx: Signal::new(0),
             engine3d_touch_boost: Signal::new(false),
@@ -7392,8 +7392,8 @@ impl DemoOpenWorld3DScene {
             engine3d_camera_mode: camera_mode_signal,
             engine3d_tsr_idx: Signal::new(0),
             engine3d_atmosphere_idx: Signal::new(0),
-            engine3d_time_preset_idx: Signal::new(TimeOfDayPreset3D::GoldenSunset.as_u8()),
-            engine3d_weather_idx: Signal::new(WeatherPreset3D::ClearSunny.as_u8()),
+            engine3d_time_preset_idx: Signal::new(TimeOfDayPreset3D::NeonMidnight.as_u8()),
+            engine3d_weather_idx: Signal::new(WeatherPreset3D::Rainstorm.as_u8()),
             engine3d_fullscreen_open: Signal::new(false),
             engine3d_vehicle_idx: Signal::new(0),
             engine3d_touch_boost: Signal::new(false),
@@ -7501,6 +7501,10 @@ impl GameScene for DemoOpenWorld3DScene {
                 self.set_last_weather_idx(weather_idx);
                 self.get_mut_world()
                     .set_weather_preset(WeatherPreset3D::from_u8(weather_idx));
+                let synced_hour: f32 = self.get_world().get_sun().get_time_of_day();
+                let _: bool = signals
+                    .get_engine3d_time_of_day()
+                    .set_if_changed(synced_hour);
                 self.get_mut_gpu_target().mark_hud_dirty();
             }
         }

@@ -5866,3 +5866,206 @@ fn virtualized_code_block_five_thousand_lines_checkpoint_parity_and_fast_mount()
     let _: FrameStats = app.step_frame().unwrap();
     ReactiveRuntime::reset();
 }
+
+#[test]
+fn code_block_virtual_scroll_hysteresis_overlap_reuse_and_virtual_fullscreen_toggle_reuse() {
+    reset_fullscreen_state();
+    EuvOverlayStack::dismiss_all();
+    let mut big_code: String = String::with_capacity(2_500 * 48);
+    for idx in 0..2_500usize {
+        big_code.push_str("pub fn perf_line_");
+        big_code.push_str(idx.to_string().as_str());
+        big_code.push_str("(v: f32) -> f32 { v * 2.0 + 1.0 }\n");
+    }
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(960, 680).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).expect("headless app");
+    let root_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let root_slot_c: Rc<Cell<NodeId>> = Rc::clone(&root_slot);
+    let _: NodeId = app.mount(move || {
+        let mounted: NodeId = EuvCodeBlock::new(big_code, tokens)
+            .language("rust")
+            .line_numbers(true)
+            .size_mode(EuvCodeBlockSizeMode::Fixed)
+            .max_height(360.0)
+            .mount();
+        root_slot_c.set(mounted);
+        mounted
+    });
+    let _: FrameStats = app.step_frame().expect("init frame");
+
+    let (scroll_sv, scroll_handler, win_host, initial_rows): (
+        NodeId,
+        EventHandler,
+        NodeId,
+        Vec<NodeId>,
+    ) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let scroll_kind: EventKind = EventKind::Scroll(Point::new(0.0, 20.0));
+            let mut stack: Vec<NodeId> = vec![root_slot.get()];
+            let mut found_sv: NodeId = NodeId::default();
+            let mut found_handler: Option<EventHandler> = None;
+            while let Some(nid) = stack.pop() {
+                if let Some(node) = tree.get_node(nid)
+                    && node.get_alive()
+                {
+                    if found_handler.is_none()
+                        && let Some(h) = node.get_handlers().handler_for(&scroll_kind)
+                    {
+                        found_sv = nid;
+                        found_handler = Some(h);
+                    }
+                    stack.extend(tree.children_iter(nid));
+                }
+            }
+            let mut host_id: NodeId = NodeId::default();
+            let mut rows: Vec<NodeId> = Vec::new();
+            let mut hstack: Vec<NodeId> = vec![found_sv];
+            while let Some(nid) = hstack.pop() {
+                let kids: Vec<NodeId> = tree.children_iter(nid).collect();
+                if kids.len() >= 20 {
+                    host_id = nid;
+                    rows = kids;
+                    break;
+                }
+                hstack.extend(kids);
+            }
+            (
+                found_sv,
+                found_handler.expect("virtual scroll handler"),
+                host_id,
+                rows,
+            )
+        },
+        (
+            NodeId::default(),
+            Rc::new(RefCell::new(|_: &Event| {})),
+            NodeId::default(),
+            Vec::new(),
+        ),
+    );
+    assert_ne!(scroll_sv, NodeId::default());
+    assert_ne!(win_host, NodeId::default());
+    assert!(initial_rows.len() >= 20 && initial_rows.len() < 120);
+
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.set_scroll_offset(scroll_sv, Point::new(0.0, 60.0));
+        },
+        (),
+    );
+    let ev_small: Event = Event::new(scroll_sv, EventKind::Scroll(Point::new(0.0, 60.0)));
+    if let Ok(mut guard) = scroll_handler.try_borrow_mut() {
+        (guard)(&ev_small);
+    }
+    let rows_after_small: Vec<NodeId> = app.get_scene().with_read(
+        |tree: &SceneTree| tree.children_iter(win_host).collect(),
+        Vec::new(),
+    );
+    assert_eq!(
+        rows_after_small, initial_rows,
+        "intra-overscan scroll must preserve all mounted row NodeIds without rebuilding"
+    );
+
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            tree.set_scroll_offset(scroll_sv, Point::new(0.0, 260.0));
+        },
+        (),
+    );
+    let ev_shift: Event = Event::new(scroll_sv, EventKind::Scroll(Point::new(0.0, 260.0)));
+    if let Ok(mut guard) = scroll_handler.try_borrow_mut() {
+        (guard)(&ev_shift);
+    }
+    let rows_after_shift: Vec<NodeId> = app.get_scene().with_read(
+        |tree: &SceneTree| tree.children_iter(win_host).collect(),
+        Vec::new(),
+    );
+    let reused_count: usize = rows_after_shift
+        .iter()
+        .filter(|id: &&NodeId| initial_rows.contains(id))
+        .count();
+    assert!(
+        reused_count >= 10 && rows_after_shift != initial_rows,
+        "overlapping virtual scroll shift must recycle existing row NodeIds, reused={reused_count}"
+    );
+
+    let fs_pt: Point =
+        find_a11y_center_in_app(&app, A11yRole::Button, CODE_BUTTON_FULLSCREEN).expect("fs btn");
+    let open_t0: Instant = Instant::now();
+    click_in_app(&mut app, fs_pt);
+    for _ in 0..8 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("fs enter");
+    }
+    let open_ms: u128 = open_t0.elapsed().as_millis();
+    assert!(is_fullscreen_active());
+    assert!(
+        open_ms < 500,
+        "virtualized fullscreen enter for 2,500-line block took {open_ms}ms"
+    );
+
+    let (portal_id, first_modal_card, portal_subtree_nodes): (NodeId, NodeId, usize) =
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                let mut found_portal: NodeId = NodeId::default();
+                for (idx, node) in tree.get_nodes().iter().enumerate() {
+                    if node.get_alive()
+                        && matches!(node.get_kind(), NodeKind::Portal)
+                        && node.style_ref().get_layout().get_z_index() == Z_INDEX_FULLSCREEN
+                        && node.style_ref().get_layout().get_display() == Display::Flex
+                    {
+                        found_portal = NodeId::new(idx as u32, node.get_generation());
+                        break;
+                    }
+                }
+                let card: NodeId = tree.first_child(found_portal).unwrap_or_default();
+                let mut count: usize = 0;
+                let mut stack: Vec<NodeId> = vec![found_portal];
+                while let Some(nid) = stack.pop() {
+                    if let Some(n) = tree.get_node(nid)
+                        && n.get_alive()
+                    {
+                        count += 1;
+                        stack.extend(tree.children_iter(nid));
+                    }
+                }
+                (found_portal, card, count)
+            },
+            (NodeId::default(), NodeId::default(), 0),
+        );
+    assert_ne!(portal_id, NodeId::default());
+    assert_ne!(first_modal_card, NodeId::default());
+    assert!(
+        portal_subtree_nodes < 1_800,
+        "fullscreen 2,500-line code block must stay virtualized, got {portal_subtree_nodes} nodes"
+    );
+
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Escape, Modifiers::default(), false),
+    ));
+    for _ in 0..24 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("fs exit");
+    }
+    assert!(!is_fullscreen_active());
+
+    click_in_app(&mut app, fs_pt);
+    for _ in 0..8 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).expect("fs reopen");
+    }
+    assert!(is_fullscreen_active());
+    let second_modal_card: NodeId = app.get_scene().with_read(
+        |tree: &SceneTree| tree.first_child(portal_id).unwrap_or_default(),
+        NodeId::default(),
+    );
+    assert_eq!(
+        second_modal_card, first_modal_card,
+        "re-opening fullscreen under unchanged theme must reuse warm modal card NodeId"
+    );
+    reset_fullscreen_state();
+    ReactiveRuntime::reset();
+}

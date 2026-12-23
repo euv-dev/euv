@@ -687,3 +687,47 @@ fn stress_guest_wasm_hot_swap_240hz_executes_and_filters_cleanly() {
         "stress_guest_wasm_hot_swap_240hz"
     );
 }
+
+#[test]
+fn stress_ui_all_components_and_codeblock_scroll_fullscreen_execute_cleanly() {
+    let entries: [StressMatrixEntry; 6] = [
+        stress_ui_core_primitives_240hz(4),
+        stress_ui_forms_inputs_240hz(4),
+        stress_ui_navigation_overlays_240hz(4),
+        stress_ui_data_ai_dev_240hz(4),
+        stress_ui_visual_media_dynamic_240hz(4),
+        stress_ui_codeblock_scroll_fullscreen_240hz(20),
+    ];
+    let expected_names: [&str; 6] = [
+        STRESS_UI_CORE_PRIMITIVES_NAME,
+        STRESS_UI_FORMS_INPUTS_NAME,
+        STRESS_UI_NAV_OVERLAYS_NAME,
+        STRESS_UI_DATA_AI_DEV_NAME,
+        STRESS_UI_VISUAL_MEDIA_DYN_NAME,
+        STRESS_UI_CODEBLOCK_SCROLL_FS_NAME,
+    ];
+    for (entry, expected) in entries.iter().zip(expected_names.iter()) {
+        assert_eq!(entry.get_name(), *expected);
+        assert!(entry.get_latency().get_iterations() >= 4);
+        assert!(entry.get_latency().get_mean_us() >= 0.0);
+    }
+    assert!(entries[5].get_detail().contains("lines=2500"));
+    assert!(entries[5].get_detail().contains("fs_toggles="));
+    let filtered: StressMatrixReport =
+        run_filtered_stress_matrix(Some(STRESS_UI_CODEBLOCK_SCROLL_FS_NAME));
+    assert_eq!(filtered.get_entries().len(), 1);
+    assert_eq!(
+        filtered.get_entries()[0].get_name(),
+        STRESS_UI_CODEBLOCK_SCROLL_FS_NAME
+    );
+    let bench_metric: BenchMetric = bench_ui_codeblock_scroll_fullscreen(4);
+    assert_eq!(bench_metric.get_name(), BENCH_UI_CODEBLOCK_SCROLL_FS_NAME);
+    assert!(bench_metric.get_ops_per_sec() > 0.0);
+    let filtered_bench: BenchReport =
+        run_filtered_benchmark_suite(Some(BENCH_UI_CODEBLOCK_SCROLL_FS_NAME));
+    assert_eq!(filtered_bench.get_metrics().len(), 1);
+    assert_eq!(
+        filtered_bench.get_metrics()[0].get_name(),
+        BENCH_UI_CODEBLOCK_SCROLL_FS_NAME
+    );
+}

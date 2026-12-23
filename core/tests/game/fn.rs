@@ -4594,7 +4594,7 @@ fn game_engine3d_zero_static_prop_overlap_and_solid_prop_colliders() {
 fn game_engine3d_player_car_collides_with_lamp_poles_arch_pillars_palms_and_skyline() {
     let targets: [(&str, f32, f32, f32); 3] = [
         ("arch_pillar_0_0", -6.5, -36.0, FRAC_PI_2),
-        ("palm_3_0", -6.5, -18.0, FRAC_PI_2),
+        ("palm_3_0", -6.5, 124.0, FRAC_PI_2),
         ("skyline_silhouette_4", -35.0, 40.0, FRAC_PI_2),
     ];
     let mut forward_input: InputState = InputState::new();

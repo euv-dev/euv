@@ -2764,14 +2764,14 @@ pub(crate) fn run_full_benchmark_suite() -> BenchReport {
 ///
 /// # Arguments
 ///
-/// - `Option<&str>` - Optional case-sensitive substring filter; `None` executes all 34 benchmarks.
+/// - `Option<&str>` - Optional case-sensitive substring filter; `None` executes all 35 benchmarks.
 ///
 /// # Returns
 ///
 /// - `BenchReport` - Aggregated results for all matching benchmarks.
 #[must_use]
 pub(crate) fn run_filtered_benchmark_suite(filter: Option<&str>) -> BenchReport {
-    let entries: [BenchCase; 34] = [
+    let entries: [BenchCase; 35] = [
         BenchCase {
             name: BENCH_REACTIVE_NAME,
             runner: || bench_reactive_signals_and_memos(10_000),
@@ -2907,6 +2907,10 @@ pub(crate) fn run_filtered_benchmark_suite(filter: Option<&str>) -> BenchReport 
         BenchCase {
             name: TTFF_BENCH_NAME,
             runner: || bench_cold_start_ttff(TTFF_DEFAULT_ITERS),
+        },
+        BenchCase {
+            name: BENCH_UI_CODEBLOCK_SCROLL_FS_NAME,
+            runner: || bench_ui_codeblock_scroll_fullscreen(32),
         },
     ];
     let mut metrics: Vec<BenchMetric> = Vec::with_capacity(entries.len());

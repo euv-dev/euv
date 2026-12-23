@@ -292,6 +292,20 @@ def run_euv_gates(snapshot: Path, env: dict[str, str], base: str, artifacts: Pat
     )
     if not stress_json.is_file() or not json.loads(stress_json.read_text(encoding="utf-8")):
         raise GateFailure("stress-report.json payload is empty")
+    run_gate(
+        "ci perf ratchet",
+        [
+            sys.executable,
+            "-B",
+            str(snapshot / "scripts" / "bench" / "ci-perf-ratchet.py"),
+            "--current",
+            str(stress_json),
+            "--baseline",
+            str(snapshot / "performance" / "observability" / "baselines" / "ci-perf-baseline.json"),
+        ],
+        snapshot,
+        env,
+    )
 
     print("pre-commit (euv): [ci tests] verifying hook fixtures ...", flush=True)
     test_env = dict(env)
@@ -308,6 +322,8 @@ def run_euv_gates(snapshot: Path, env: dict[str, str], base: str, artifacts: Pat
             )
         ],
         ("UI verification fixtures", [sys.executable, "-B", "scripts/test/test-ui-verify.py"], snapshot, test_env),
+        ("UI stress coverage", [sys.executable, "-B", "scripts/test/test-ui-stress-coverage.py"], snapshot, test_env),
+        ("perf ratchet self-test", [sys.executable, "-B", "scripts/bench/ci-perf-ratchet.py", "--self-test"], snapshot, test_env),
     ]
     parity_guard = snapshot / "scripts" / "test" / "ci-parity-guard.py"
     if parity_guard.is_file():

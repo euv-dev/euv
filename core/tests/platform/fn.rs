@@ -1343,12 +1343,12 @@ fn gpu_ocean_shaders_enforce_slope_aware_horizon_aa_far_early_out_and_ign_dither
     .iter()
     {
         assert!(
-            src.contains("1.15, 0.78, 0.34")
-                && src.contains("0.036, 0.038, 0.042")
-                && src.contains("0.92, 0.65, 0.10")
+            src.contains("1.26, 0.88, 0.44")
+                && src.contains("0.012, 0.014, 0.018")
+                && src.contains("1.28, 0.88, 0.42")
                 && src.contains("0.068, 0.165, 0.056")
                 && src.contains("1.0 / (1.0 + fw_xz * 0.42)"),
-            "{label} 3D racing shader must restore rich v0.61.0 road texture, sunlit foliage, vibrant lighting, and lively ocean ripples"
+            "{label} 3D racing shader must enforce Tokyo C1 wet road texture, warm window glow, sunlit foliage, and lively ocean ripples"
         );
     }
     assert!(

@@ -1,10 +1,1036 @@
 {
-  "schema_version": "ci-perf-baseline/v1",
-  "bootstrap": true,
-  "runner": "ubuntu-latest",
-  "commit": "seed",
-  "updated_at": "2026-12-10T00:00:00Z",
-  "benchmark_count": 0,
-  "geo_mean_ops_per_sec": 0.0,
-  "metrics": []
+  "schema_version": "ci-perf-baseline/v2",
+  "platforms": {
+    "macos-aarch64": {
+      "bootstrap": false,
+      "runner": "macos-local",
+      "commit": "round6-v0.76.5",
+      "updated_at": "2026-12-23T07:42:17Z",
+      "benchmark_count": 35,
+      "stress_scenario_count": 27,
+      "geo_mean_ops_per_sec": 42081.3711,
+      "metrics": [
+        {
+          "name": "app_close_teardown",
+          "iterations": 24,
+          "ns_per_op": 1859.4166666666667,
+          "ops_per_sec": 537803.0744409089,
+          "allocs_per_op": 0.0,
+          "bytes_per_op": 0.0,
+          "detail": "stopped=24"
+        },
+        {
+          "name": "app_smooth_scroll_fractional",
+          "iterations": 240,
+          "ns_per_op": 10162.845833333333,
+          "ops_per_sec": 98397.63550481883,
+          "allocs_per_op": 0.0,
+          "bytes_per_op": 0.0,
+          "detail": "rows=1000 layout_nodes=0 batches=0 allocs=0.0/f bytes=0B/f"
+        },
+        {
+          "name": "cold_start_ttff_stages",
+          "iterations": 8,
+          "ns_per_op": 1466083.375,
+          "ops_per_sec": 682.0894480165564,
+          "allocs_per_op": 808.125,
+          "bytes_per_op": 5827863.0,
+          "detail": "init=0.02ms font=0.02ms mount=0.02ms layout=0.01ms paint=0.00ms present=0.66ms total=0.73ms p95=6.60ms nodes=95 cmds=151 batches=240 non_blank_px=692873 allocs=808 bytes=5825815"
+        },
+        {
+          "name": "font_text_wrap_measure_cache",
+          "iterations": 2000,
+          "ns_per_op": 1165.6875,
+          "ops_per_sec": 857862.8491769878,
+          "allocs_per_op": 0.0,
+          "bytes_per_op": 0.0,
+          "detail": "atlas_glyphs=12 checksum=1576934"
+        },
+        {
+          "name": "font_unicode_cjk_atlas_pack",
+          "iterations": 100,
+          "ns_per_op": 2210.83,
+          "ops_per_sec": 452318.8123917262,
+          "allocs_per_op": 0.0,
+          "bytes_per_op": 0.0,
+          "detail": "packed_glyphs=8"
+        },
+        {
+          "name": "game3d_cinematic_max_rt_125pct",
+          "iterations": 60,
+          "ns_per_op": 3904298.6166666667,
+          "ops_per_sec": 256.12794977597275,
+          "allocs_per_op": 0.0,
+          "bytes_per_op": 0.0,
+          "detail": "warmup=6 res=1200x600 rays=18653 allocs=0.0/f bytes=0B/f"
+        },
+        {
+          "name": "game3d_pbr_bvh_raytrace",
+          "iterations": 60,
+          "ns_per_op": 1189577.7666666666,
+          "ops_per_sec": 840.634406611444,
+          "allocs_per_op": 0.0,
+          "bytes_per_op": 0.0,
+          "detail": "warmup=6 tris=14334 rays=4286 allocs=0.0/f bytes=0B/f"
+        },
+        {
+          "name": "game3d_ue5_dense_city_hiz_tsr",
+          "iterations": 60,
+          "ns_per_op": 2451046.533333333,
+          "ops_per_sec": 407.98899017230684,
+          "allocs_per_op": 0.0,
+          "bytes_per_op": 0.0,
+          "detail": "objs=770 hiz_culled=11 tris=16974 rays=6585 reproj=3862 lights=33 out=960x540_TSR allocs=0.0/f bytes=0B/f"
+        },
+        {
+          "name": "game_ecs_physics_256_bodies",
+          "iterations": 200,
+          "ns_per_op": 5494.79,
+          "ops_per_sec": 181990.57652794739,
+          "allocs_per_op": 0.0,
+          "bytes_per_op": 0.0,
+          "detail": "entities=256 collisions=1111 allocs=0.0/f bytes=0B/f"
+        },
+        {
+          "name": "game_particles_1024_pool",
+          "iterations": 1000,
+          "ns_per_op": 1075.333,
+          "ops_per_sec": 929944.4916132955,
+          "allocs_per_op": 0.0,
+          "bytes_per_op": 0.0,
+          "detail": "active_particles=1024 min_active=1024 allocs=0.0/f bytes=0B/f"
+        },
+        {
+          "name": "layout_clean_subtree_cache",
+          "iterations": 1000,
+          "ns_per_op": 13.667,
+          "ops_per_sec": 73168947.09885125,
+          "allocs_per_op": 0.0,
+          "bytes_per_op": 0.0,
+          "detail": "cache_hits=1000"
+        },
+        {
+          "name": "reactive_selector_o1_switch",
+          "iterations": 10000,
+          "ns_per_op": 34.75,
+          "ops_per_sec": 28776978.417266186,
+          "allocs_per_op": 0.0,
+          "bytes_per_op": 0.0,
+          "detail": "hits=10000"
+        },
+        {
+          "name": "reactive_signal_memo_diamond",
+          "iterations": 10000,
+          "ns_per_op": 88.5333,
+          "ops_per_sec": 11295184.975596754,
+          "allocs_per_op": 0.0,
+          "bytes_per_op": 0.0,
+          "detail": "checksum=150025000"
+        },
+        {
+          "name": "render_hardware_active_batching",
+          "iterations": 200,
+          "ns_per_op": 21616.875,
+          "ops_per_sec": 46260.15554977304,
+          "allocs_per_op": 85.005,
+          "bytes_per_op": 45999.16,
+          "detail": "batches=41 total_batches=8200 allocs=85.0/f bytes=45999B/f"
+        },
+        {
+          "name": "render_hardware_gpu_batching",
+          "iterations": 200,
+          "ns_per_op": 113732.705,
+          "ops_per_sec": 8792.545644632299,
+          "allocs_per_op": 52.005,
+          "bytes_per_op": 26443.16,
+          "detail": "batches=25 min_batches=25 total_batches=5000 allocs=52.0/f bytes=26443B/f hash=0x8fefe0587df47638"
+        },
+        {
+          "name": "render_software_full_redraw",
+          "iterations": 20,
+          "ns_per_op": 61395.85,
+          "ops_per_sec": 16287.745832983826,
+          "allocs_per_op": 25.0,
+          "bytes_per_op": 9597.0,
+          "detail": "batches=130 allocs=25.0/f bytes=9597B/f hash=0x52f88668dc31c25a"
+        },
+        {
+          "name": "render_software_portal_overlay_anim",
+          "iterations": 30,
+          "ns_per_op": 155236.1,
+          "ops_per_sec": 6441.800586332689,
+          "allocs_per_op": 97.96666666666667,
+          "bytes_per_op": 149925.03333333333,
+          "detail": "res=720x1280@2x shaded=1073785 allocs=98.0/f bytes=149925B/f hash=0x46d1d986e9355b56"
+        },
+        {
+          "name": "render_software_primitives_image_vec",
+          "iterations": 25,
+          "ns_per_op": 179953.32,
+          "ops_per_sec": 5556.996670025315,
+          "allocs_per_op": 0.0,
+          "bytes_per_op": 0.0,
+          "detail": "shaded=719974 hash=0xc5687288b8258815"
+        },
+        {
+          "name": "render_software_rounded_clip_cards",
+          "iterations": 20,
+          "ns_per_op": 155741.7,
+          "ops_per_sec": 6420.887918906754,
+          "allocs_per_op": 0.0,
+          "bytes_per_op": 0.0,
+          "detail": "cards=12 shaded=982559 hash=0x8757532d943b46fb"
+        },
+        {
+          "name": "render_software_sdf_800x600",
+          "iterations": 20,
+          "ns_per_op": 113064.55,
+          "ops_per_sec": 8844.505196367916,
+          "allocs_per_op": 52.05,
+          "bytes_per_op": 26444.6,
+          "detail": "batches=130 min_batches=130 total_batches=2600 allocs=52.0/f bytes=26445B/f hash=0x8fefe0587df47638"
+        },
+        {
+          "name": "render_text_update_damage_repaint",
+          "iterations": 120,
+          "ns_per_op": 30036.808333333334,
+          "ops_per_sec": 33292.48530344852,
+          "allocs_per_op": 56.03333333333333,
+          "bytes_per_op": 14027.733333333334,
+          "detail": "dirty_ratio=0.0955 full_redraws=0 total_shaded=5556600 ghost_px=0"
+        },
+        {
+          "name": "stress_240hz_scroll_and_hittest",
+          "iterations": 240,
+          "ns_per_op": 9027.083333333334,
+          "ops_per_sec": 110777.75213477958,
+          "allocs_per_op": 0.0,
+          "bytes_per_op": 0.0,
+          "detail": "nodes=1000 hits=240 allocs=0.0/f bytes=0B/f"
+        },
+        {
+          "name": "stress_bulk_reactive_1000_nodes",
+          "iterations": 20,
+          "ns_per_op": 387554.15,
+          "ops_per_sec": 2580.28458732799,
+          "allocs_per_op": 0.0,
+          "bytes_per_op": 0.0,
+          "detail": "components=1000 final_rev=22004"
+        },
+        {
+          "name": "stress_complex_layout_2000_nodes",
+          "iterations": 40,
+          "ns_per_op": 2351.025,
+          "ops_per_sec": 425346.39146755135,
+          "allocs_per_op": 0.0,
+          "bytes_per_op": 0.0,
+          "detail": "initial_nodes=2452 avg_computed=9 avg_skipped=57"
+        },
+        {
+          "name": "stress_hidpi_4x_1440x3168_scroll",
+          "iterations": 15,
+          "ns_per_op": 322.26666666666665,
+          "ops_per_sec": 3103020.273065784,
+          "allocs_per_op": 0.0,
+          "bytes_per_op": 0.0,
+          "detail": "res=1440x3168@4x shaded=0 allocs=0.0/f bytes=0B/f"
+        },
+        {
+          "name": "stress_long_list_virtual_100k",
+          "iterations": 30,
+          "ns_per_op": 77305.56666666667,
+          "ops_per_sec": 12935.679060628234,
+          "allocs_per_op": 213.36666666666667,
+          "bytes_per_op": 82599.13333333333,
+          "detail": "rows=100000 scroll_y=4320px shaded=326520 allocs=213.4/f bytes=82599B/f"
+        },
+        {
+          "name": "stress_wasm_dynamic_load_hotswap",
+          "iterations": 30,
+          "ns_per_op": 60004.166666666664,
+          "ops_per_sec": 16665.509339629192,
+          "allocs_per_op": 0.0,
+          "bytes_per_op": 0.0,
+          "detail": "cycles=30 cache=2"
+        },
+        {
+          "name": "ui_codeblock_scroll_fullscreen",
+          "iterations": 32,
+          "ns_per_op": 741502.625,
+          "ops_per_sec": 1348.6128926381077,
+          "allocs_per_op": 5450.4375,
+          "bytes_per_op": 2745813.96875,
+          "detail": "lines=2500 fs_toggles=4"
+        },
+        {
+          "name": "ui_datatable_filter_select",
+          "iterations": 100,
+          "ns_per_op": 128224.58,
+          "ops_per_sec": 7798.816732330104,
+          "allocs_per_op": 0.0,
+          "bytes_per_op": 0.0,
+          "detail": "rows=120 cols=5 updates=100"
+        },
+        {
+          "name": "ui_echart_clipped_render",
+          "iterations": 120,
+          "ns_per_op": 6298.266666666666,
+          "ops_per_sec": 158773.8425386879,
+          "allocs_per_op": 0.0,
+          "bytes_per_op": 0.0,
+          "detail": "draws=52320 visible=240x192"
+        },
+        {
+          "name": "ui_error_boundary_happy_path",
+          "iterations": 120,
+          "ns_per_op": 8687.85,
+          "ops_per_sec": 115103.27641476314,
+          "allocs_per_op": 0.0,
+          "bytes_per_op": 0.0,
+          "detail": "faults=0"
+        },
+        {
+          "name": "ui_input_trailing_and_chat_mount",
+          "iterations": 12,
+          "ns_per_op": 87982.58333333333,
+          "ops_per_sec": 11365.885861879862,
+          "allocs_per_op": 0.0,
+          "bytes_per_op": 0.0,
+          "detail": "nodes=372"
+        },
+        {
+          "name": "ui_markdown_codeblock_mount",
+          "iterations": 40,
+          "ns_per_op": 70768.75,
+          "ops_per_sec": 14130.530778062352,
+          "allocs_per_op": 0.0,
+          "bytes_per_op": 0.0,
+          "detail": "peak_nodes=885 doc_bytes=3144"
+        },
+        {
+          "name": "ui_router_freeze_switch",
+          "iterations": 100,
+          "ns_per_op": 113299.58,
+          "ops_per_sec": 8826.158049306096,
+          "allocs_per_op": 0.0,
+          "bytes_per_op": 0.0,
+          "detail": "routes=8 frozen=7 switches=100"
+        },
+        {
+          "name": "ui_view_macro_mount_500_nodes",
+          "iterations": 50,
+          "ns_per_op": 70610.0,
+          "ops_per_sec": 14162.2999575131,
+          "allocs_per_op": 0.0,
+          "bytes_per_op": 0.0,
+          "detail": "nodes_per_mount=569"
+        }
+      ],
+      "stress_entries": [
+        {
+          "name": "stress_bind_children_1000_diff",
+          "p50_us": 195.166,
+          "p95_us": 205.875,
+          "p99_us": 212.833,
+          "mean_allocs_per_frame": 57.2917,
+          "mean_bytes_per_frame": 1089625.52
+        },
+        {
+          "name": "stress_chat_stream_markdown_240hz",
+          "p50_us": 84.167,
+          "p95_us": 139.375,
+          "p99_us": 145.042,
+          "mean_allocs_per_frame": 251.9062,
+          "mean_bytes_per_frame": 82077.91
+        },
+        {
+          "name": "stress_cold_start_ttff",
+          "p50_us": 730.5,
+          "p95_us": 1099.708,
+          "p99_us": 1099.708,
+          "mean_allocs_per_frame": 808.5,
+          "mean_bytes_per_frame": 5826775.0
+        },
+        {
+          "name": "stress_echart_clipped_card_240hz",
+          "p50_us": 5.25,
+          "p95_us": 8.542,
+          "p99_us": 15.0,
+          "mean_allocs_per_frame": 159.5938,
+          "mean_bytes_per_frame": 33407.79
+        },
+        {
+          "name": "stress_floating_portal_overlay_240hz",
+          "p50_us": 111.791,
+          "p95_us": 269.417,
+          "p99_us": 332.542,
+          "mean_allocs_per_frame": 342.725,
+          "mean_bytes_per_frame": 105579.62
+        },
+        {
+          "name": "stress_game2d_240hz_stability",
+          "p50_us": 133.625,
+          "p95_us": 165.208,
+          "p99_us": 194.75,
+          "mean_allocs_per_frame": 7.0458,
+          "mean_bytes_per_frame": 1254.93
+        },
+        {
+          "name": "stress_game2d_480hz_pacing",
+          "p50_us": 131.791,
+          "p95_us": 149.125,
+          "p99_us": 190.083,
+          "mean_allocs_per_frame": 7.0458,
+          "mean_bytes_per_frame": 1254.93
+        },
+        {
+          "name": "stress_game3d_240hz_stability",
+          "p50_us": 2408.834,
+          "p95_us": 2549.291,
+          "p99_us": 2583.792,
+          "mean_allocs_per_frame": 0.0,
+          "mean_bytes_per_frame": 0.0
+        },
+        {
+          "name": "stress_game3d_240hz_stability_gpu",
+          "p50_us": 2.666,
+          "p95_us": 30.625,
+          "p99_us": 31.541,
+          "mean_allocs_per_frame": 7.0083,
+          "mean_bytes_per_frame": 1208.67
+        },
+        {
+          "name": "stress_game3d_480hz_city_hud_pacing",
+          "p50_us": 2340.041,
+          "p95_us": 2475.959,
+          "p99_us": 2499.167,
+          "mean_allocs_per_frame": 0.0,
+          "mean_bytes_per_frame": 0.0
+        },
+        {
+          "name": "stress_game3d_ue5_dense_city_240hz",
+          "p50_us": 1881.25,
+          "p95_us": 2021.167,
+          "p99_us": 2071.416,
+          "mean_allocs_per_frame": 0.0,
+          "mean_bytes_per_frame": 0.0
+        },
+        {
+          "name": "stress_guest_wasm_hot_swap_240hz",
+          "p50_us": 13.792,
+          "p95_us": 28.333,
+          "p99_us": 92.042,
+          "mean_allocs_per_frame": 10.6667,
+          "mean_bytes_per_frame": 8647.42
+        },
+        {
+          "name": "stress_idle_anim_480hz_stability",
+          "p50_us": 21.542,
+          "p95_us": 26.875,
+          "p99_us": 29.458,
+          "mean_allocs_per_frame": 53.0,
+          "mean_bytes_per_frame": 26154.0
+        },
+        {
+          "name": "stress_input_trailing_and_theme_switch_240hz",
+          "p50_us": 14.292,
+          "p95_us": 51.667,
+          "p99_us": 96.583,
+          "mean_allocs_per_frame": 40.1146,
+          "mean_bytes_per_frame": 6232.71
+        },
+        {
+          "name": "stress_partial_single_row_update_ab",
+          "p50_us": 34.416,
+          "p95_us": 45.875,
+          "p99_us": 59.417,
+          "mean_allocs_per_frame": 390.05,
+          "mean_bytes_per_frame": 95957.2
+        },
+        {
+          "name": "stress_pointer_move_480hz_stability",
+          "p50_us": 0.458,
+          "p95_us": 60.625,
+          "p99_us": 63.917,
+          "mean_allocs_per_frame": 53.2208,
+          "mean_bytes_per_frame": 13267.97
+        },
+        {
+          "name": "stress_resource_pool_ui_isolation_240hz",
+          "p50_us": 0.208,
+          "p95_us": 0.292,
+          "p99_us": 27.834,
+          "mean_allocs_per_frame": 1.0833,
+          "mean_bytes_per_frame": 129.66
+        },
+        {
+          "name": "stress_scroll_240hz_stability",
+          "p50_us": 139.916,
+          "p95_us": 148.792,
+          "p99_us": 157.958,
+          "mean_allocs_per_frame": 581.0042,
+          "mean_bytes_per_frame": 329144.53
+        },
+        {
+          "name": "stress_terminal_tui_diff",
+          "p50_us": 11.458,
+          "p95_us": 11.875,
+          "p99_us": 15.333,
+          "mean_allocs_per_frame": 0.0,
+          "mean_bytes_per_frame": 0.0
+        },
+        {
+          "name": "stress_ui_codeblock_scroll_fullscreen_240hz",
+          "p50_us": 701.917,
+          "p95_us": 1457.583,
+          "p99_us": 1574.417,
+          "mean_allocs_per_frame": 5869.9688,
+          "mean_bytes_per_frame": 2634556.27
+        },
+        {
+          "name": "stress_ui_core_primitives_240hz",
+          "p50_us": 195.0,
+          "p95_us": 221.75,
+          "p99_us": 227.292,
+          "mean_allocs_per_frame": 503.8125,
+          "mean_bytes_per_frame": 147323.25
+        },
+        {
+          "name": "stress_ui_data_ai_dev_240hz",
+          "p50_us": 222.291,
+          "p95_us": 260.375,
+          "p99_us": 265.958,
+          "mean_allocs_per_frame": 1123.7708,
+          "mean_bytes_per_frame": 331454.69
+        },
+        {
+          "name": "stress_ui_forms_inputs_240hz",
+          "p50_us": 202.792,
+          "p95_us": 245.375,
+          "p99_us": 251.792,
+          "mean_allocs_per_frame": 794.8333,
+          "mean_bytes_per_frame": 268476.38
+        },
+        {
+          "name": "stress_ui_navigation_overlays_240hz",
+          "p50_us": 166.667,
+          "p95_us": 244.125,
+          "p99_us": 289.125,
+          "mean_allocs_per_frame": 323.2083,
+          "mean_bytes_per_frame": 106453.46
+        },
+        {
+          "name": "stress_ui_visual_media_dynamic_240hz",
+          "p50_us": 170.625,
+          "p95_us": 183.5,
+          "p99_us": 205.291,
+          "mean_allocs_per_frame": 289.9792,
+          "mean_bytes_per_frame": 96309.58
+        },
+        {
+          "name": "stress_virtual_list_scroll_tail",
+          "p50_us": 56.167,
+          "p95_us": 61.0,
+          "p99_us": 63.25,
+          "mean_allocs_per_frame": 144.0,
+          "mean_bytes_per_frame": 57024.0
+        },
+        {
+          "name": "stress_window_resize_reflow",
+          "p50_us": 167.541,
+          "p95_us": 192.125,
+          "p99_us": 364.0,
+          "mean_allocs_per_frame": 160.1333,
+          "mean_bytes_per_frame": 250446.33
+        }
+      ]
+    },
+    "linux-x86_64": {
+      "bootstrap": false,
+      "runner": "ubuntu-latest",
+      "commit": "pr463-v0.76.4",
+      "updated_at": "2026-12-23T06:40:56Z",
+      "benchmark_count": 34,
+      "stress_scenario_count": 21,
+      "geo_mean_ops_per_sec": 14976.4277,
+      "metrics": [
+        {
+          "name": "app_close_teardown",
+          "iterations": 24,
+          "ns_per_op": 3548.8333333333335,
+          "ops_per_sec": 281782.745503217,
+          "allocs_per_op": 0.0,
+          "bytes_per_op": 0.0,
+          "detail": "stopped=24"
+        },
+        {
+          "name": "app_smooth_scroll_fractional",
+          "iterations": 240,
+          "ns_per_op": 19577.825,
+          "ops_per_sec": 51078.196888571634,
+          "allocs_per_op": 0.0,
+          "bytes_per_op": 0.0,
+          "detail": "rows=1000 layout_nodes=0 batches=0 allocs=0.0/f bytes=0B/f"
+        },
+        {
+          "name": "cold_start_ttff_stages",
+          "iterations": 8,
+          "ns_per_op": 2152890.625,
+          "ops_per_sec": 464.4917806727873,
+          "allocs_per_op": 809.75,
+          "bytes_per_op": 5826049.875,
+          "detail": "init=0.16ms font=0.09ms mount=0.06ms layout=0.04ms paint=0.01ms present=1.56ms total=1.95ms p95=3.60ms nodes=95 cmds=151 batches=240 non_blank_px=692873 allocs=808 bytes=5826010"
+        },
+        {
+          "name": "font_text_wrap_measure_cache",
+          "iterations": 2000,
+          "ns_per_op": 2767.804,
+          "ops_per_sec": 361297.2594880273,
+          "allocs_per_op": 0.0,
+          "bytes_per_op": 0.0,
+          "detail": "atlas_glyphs=12 checksum=1576934"
+        },
+        {
+          "name": "font_unicode_cjk_atlas_pack",
+          "iterations": 100,
+          "ns_per_op": 4061.66,
+          "ops_per_sec": 246204.75372138486,
+          "allocs_per_op": 0.0,
+          "bytes_per_op": 0.0,
+          "detail": "packed_glyphs=8"
+        },
+        {
+          "name": "game3d_cinematic_max_rt_125pct",
+          "iterations": 60,
+          "ns_per_op": 60361825.55,
+          "ops_per_sec": 16.56676203690463,
+          "allocs_per_op": 0.0,
+          "bytes_per_op": 0.0,
+          "detail": "warmup=6 res=1200x600 rays=16850 allocs=0.0/f bytes=0B/f"
+        },
+        {
+          "name": "game3d_pbr_bvh_raytrace",
+          "iterations": 60,
+          "ns_per_op": 14168301.066666666,
+          "ops_per_sec": 70.58009251036243,
+          "allocs_per_op": 0.0,
+          "bytes_per_op": 0.0,
+          "detail": "warmup=6 tris=16919 rays=4654 allocs=0.0/f bytes=0B/f"
+        },
+        {
+          "name": "game3d_ue5_dense_city_hiz_tsr",
+          "iterations": 60,
+          "ns_per_op": 36950086.9,
+          "ops_per_sec": 27.06353580997938,
+          "allocs_per_op": 0.0,
+          "bytes_per_op": 0.0,
+          "detail": "objs=749 hiz_culled=20 tris=22751 rays=6167 reproj=3802 lights=33 out=960x540_TSR allocs=0.0/f bytes=0B/f"
+        },
+        {
+          "name": "game_ecs_physics_256_bodies",
+          "iterations": 200,
+          "ns_per_op": 17693.63,
+          "ops_per_sec": 56517.515060504826,
+          "allocs_per_op": 0.0,
+          "bytes_per_op": 0.0,
+          "detail": "entities=256 collisions=1111 allocs=0.0/f bytes=0B/f"
+        },
+        {
+          "name": "game_particles_1024_pool",
+          "iterations": 1000,
+          "ns_per_op": 2807.483,
+          "ops_per_sec": 356190.9368640878,
+          "allocs_per_op": 0.0,
+          "bytes_per_op": 0.0,
+          "detail": "active_particles=1024 min_active=1024 allocs=0.0/f bytes=0B/f"
+        },
+        {
+          "name": "layout_clean_subtree_cache",
+          "iterations": 1000,
+          "ns_per_op": 24.235,
+          "ops_per_sec": 41262636.68248401,
+          "allocs_per_op": 0.0,
+          "bytes_per_op": 0.0,
+          "detail": "cache_hits=1000"
+        },
+        {
+          "name": "reactive_selector_o1_switch",
+          "iterations": 10000,
+          "ns_per_op": 65.9776,
+          "ops_per_sec": 15156659.229799205,
+          "allocs_per_op": 0.0,
+          "bytes_per_op": 0.0,
+          "detail": "hits=10000"
+        },
+        {
+          "name": "reactive_signal_memo_diamond",
+          "iterations": 10000,
+          "ns_per_op": 179.9825,
+          "ops_per_sec": 5556095.731529455,
+          "allocs_per_op": 0.0,
+          "bytes_per_op": 0.0,
+          "detail": "checksum=150025000"
+        },
+        {
+          "name": "render_hardware_active_batching",
+          "iterations": 200,
+          "ns_per_op": 70129.435,
+          "ops_per_sec": 14259.347733230705,
+          "allocs_per_op": 85.005,
+          "bytes_per_op": 46015.16,
+          "detail": "batches=41 total_batches=8200 allocs=85.0/f bytes=46015B/f"
+        },
+        {
+          "name": "render_hardware_gpu_batching",
+          "iterations": 200,
+          "ns_per_op": 440859.56,
+          "ops_per_sec": 2268.296053282819,
+          "allocs_per_op": 52.005,
+          "bytes_per_op": 26459.16,
+          "detail": "batches=25 min_batches=25 total_batches=5000 allocs=52.0/f bytes=26459B/f hash=0x8fefe0587df47638"
+        },
+        {
+          "name": "render_software_full_redraw",
+          "iterations": 20,
+          "ns_per_op": 214974.35,
+          "ops_per_sec": 4651.71775144337,
+          "allocs_per_op": 25.0,
+          "bytes_per_op": 9613.0,
+          "detail": "batches=130 allocs=25.0/f bytes=9613B/f hash=0x52f88668dc31c25a"
+        },
+        {
+          "name": "render_software_portal_overlay_anim",
+          "iterations": 30,
+          "ns_per_op": 675452.5,
+          "ops_per_sec": 1480.4890055185228,
+          "allocs_per_op": 97.96666666666667,
+          "bytes_per_op": 149941.03333333333,
+          "detail": "res=720x1280@2x shaded=1073785 allocs=98.0/f bytes=149941B/f hash=0x46d1d986e9355b56"
+        },
+        {
+          "name": "render_software_primitives_image_vec",
+          "iterations": 25,
+          "ns_per_op": 961863.44,
+          "ops_per_sec": 1039.648622053875,
+          "allocs_per_op": 0.0,
+          "bytes_per_op": 0.0,
+          "detail": "shaded=719974 hash=0xc5687288b8258815"
+        },
+        {
+          "name": "render_software_rounded_clip_cards",
+          "iterations": 20,
+          "ns_per_op": 810509.75,
+          "ops_per_sec": 1233.791450380455,
+          "allocs_per_op": 0.0,
+          "bytes_per_op": 0.0,
+          "detail": "cards=12 shaded=982559 hash=0x8757532d943b46fb"
+        },
+        {
+          "name": "render_software_sdf_800x600",
+          "iterations": 20,
+          "ns_per_op": 453066.35,
+          "ops_per_sec": 2207.182237215366,
+          "allocs_per_op": 52.05,
+          "bytes_per_op": 26460.6,
+          "detail": "batches=130 min_batches=130 total_batches=2600 allocs=52.0/f bytes=26461B/f hash=0x8fefe0587df47638"
+        },
+        {
+          "name": "render_text_update_damage_repaint",
+          "iterations": 120,
+          "ns_per_op": 65536.26666666666,
+          "ops_per_sec": 15258.726974580995,
+          "allocs_per_op": 56.03333333333333,
+          "bytes_per_op": 14043.733333333334,
+          "detail": "dirty_ratio=0.0955 full_redraws=0 total_shaded=5556600 ghost_px=0"
+        },
+        {
+          "name": "stress_240hz_scroll_and_hittest",
+          "iterations": 240,
+          "ns_per_op": 20667.1625,
+          "ops_per_sec": 48385.93590194106,
+          "allocs_per_op": 0.0,
+          "bytes_per_op": 0.0,
+          "detail": "nodes=1000 hits=240 allocs=0.0/f bytes=0B/f"
+        },
+        {
+          "name": "stress_bulk_reactive_1000_nodes",
+          "iterations": 20,
+          "ns_per_op": 990381.55,
+          "ops_per_sec": 1009.7118630693392,
+          "allocs_per_op": 0.0,
+          "bytes_per_op": 0.0,
+          "detail": "components=1000 final_rev=22004"
+        },
+        {
+          "name": "stress_complex_layout_2000_nodes",
+          "iterations": 40,
+          "ns_per_op": 5588.5,
+          "ops_per_sec": 178938.89236825623,
+          "allocs_per_op": 0.0,
+          "bytes_per_op": 0.0,
+          "detail": "initial_nodes=2452 avg_computed=9 avg_skipped=57"
+        },
+        {
+          "name": "stress_hidpi_4x_1440x3168_scroll",
+          "iterations": 15,
+          "ns_per_op": 655.8666666666667,
+          "ops_per_sec": 1524700.1423053467,
+          "allocs_per_op": 0.0,
+          "bytes_per_op": 0.0,
+          "detail": "res=1440x3168@4x shaded=0 allocs=0.0/f bytes=0B/f"
+        },
+        {
+          "name": "stress_long_list_virtual_100k",
+          "iterations": 30,
+          "ns_per_op": 269282.63333333336,
+          "ops_per_sec": 3713.5703391690436,
+          "allocs_per_op": 213.4,
+          "bytes_per_op": 82631.66666666667,
+          "detail": "rows=100000 scroll_y=4320px shaded=326520 allocs=213.4/f bytes=82632B/f"
+        },
+        {
+          "name": "stress_wasm_dynamic_load_hotswap",
+          "iterations": 30,
+          "ns_per_op": 135541.13333333333,
+          "ops_per_sec": 7377.834133500433,
+          "allocs_per_op": 0.0,
+          "bytes_per_op": 0.0,
+          "detail": "cycles=30 cache=2"
+        },
+        {
+          "name": "ui_datatable_filter_select",
+          "iterations": 100,
+          "ns_per_op": 456669.1,
+          "ops_per_sec": 2189.7693537837354,
+          "allocs_per_op": 0.0,
+          "bytes_per_op": 0.0,
+          "detail": "rows=120 cols=5 updates=100"
+        },
+        {
+          "name": "ui_echart_clipped_render",
+          "iterations": 120,
+          "ns_per_op": 15041.266666666666,
+          "ops_per_sec": 66483.76244908452,
+          "allocs_per_op": 0.0,
+          "bytes_per_op": 0.0,
+          "detail": "draws=52320 visible=240x192"
+        },
+        {
+          "name": "ui_error_boundary_happy_path",
+          "iterations": 120,
+          "ns_per_op": 22611.033333333333,
+          "ops_per_sec": 44226.19635546658,
+          "allocs_per_op": 0.0,
+          "bytes_per_op": 0.0,
+          "detail": "faults=0"
+        },
+        {
+          "name": "ui_input_trailing_and_chat_mount",
+          "iterations": 12,
+          "ns_per_op": 296627.9166666667,
+          "ops_per_sec": 3371.226859688133,
+          "allocs_per_op": 0.0,
+          "bytes_per_op": 0.0,
+          "detail": "nodes=372"
+        },
+        {
+          "name": "ui_markdown_codeblock_mount",
+          "iterations": 40,
+          "ns_per_op": 190327.825,
+          "ops_per_sec": 5254.092511171186,
+          "allocs_per_op": 0.0,
+          "bytes_per_op": 0.0,
+          "detail": "peak_nodes=885 doc_bytes=3144"
+        },
+        {
+          "name": "ui_router_freeze_switch",
+          "iterations": 100,
+          "ns_per_op": 326308.58,
+          "ops_per_sec": 3064.5838365635373,
+          "allocs_per_op": 0.0,
+          "bytes_per_op": 0.0,
+          "detail": "routes=8 frozen=7 switches=100"
+        },
+        {
+          "name": "ui_view_macro_mount_500_nodes",
+          "iterations": 50,
+          "ns_per_op": 175707.16,
+          "ops_per_sec": 5691.287708480406,
+          "allocs_per_op": 0.0,
+          "bytes_per_op": 0.0,
+          "detail": "nodes_per_mount=569"
+        }
+      ],
+      "stress_entries": [
+        {
+          "name": "stress_bind_children_1000_diff",
+          "p50_us": 866.969,
+          "p95_us": 900.44,
+          "p99_us": 1000.223,
+          "mean_allocs_per_frame": 57.2917,
+          "mean_bytes_per_frame": 1089641.52
+        },
+        {
+          "name": "stress_chat_stream_markdown_240hz",
+          "p50_us": 274.665,
+          "p95_us": 473.284,
+          "p99_us": 486.672,
+          "mean_allocs_per_frame": 251.9167,
+          "mean_bytes_per_frame": 82098.26
+        },
+        {
+          "name": "stress_cold_start_ttff",
+          "p50_us": 1966.023,
+          "p95_us": 2459.524,
+          "p99_us": 2459.524,
+          "mean_allocs_per_frame": 808.5,
+          "mean_bytes_per_frame": 5826970.0
+        },
+        {
+          "name": "stress_echart_clipped_card_240hz",
+          "p50_us": 21.622,
+          "p95_us": 23.888,
+          "p99_us": 43.48,
+          "mean_allocs_per_frame": 159.5938,
+          "mean_bytes_per_frame": 33407.79
+        },
+        {
+          "name": "stress_floating_portal_overlay_240hz",
+          "p50_us": 514.729,
+          "p95_us": 1055.215,
+          "p99_us": 1140.747,
+          "mean_allocs_per_frame": 344.3083,
+          "mean_bytes_per_frame": 105923.15
+        },
+        {
+          "name": "stress_game2d_240hz_stability",
+          "p50_us": 564.76,
+          "p95_us": 590.787,
+          "p99_us": 632.784,
+          "mean_allocs_per_frame": 7.0458,
+          "mean_bytes_per_frame": 1270.93
+        },
+        {
+          "name": "stress_game2d_480hz_pacing",
+          "p50_us": 558.433,
+          "p95_us": 582.632,
+          "p99_us": 589.603,
+          "mean_allocs_per_frame": 7.0458,
+          "mean_bytes_per_frame": 1270.93
+        },
+        {
+          "name": "stress_game3d_240hz_stability",
+          "p50_us": 34216.961,
+          "p95_us": 34979.193,
+          "p99_us": 36211.106,
+          "mean_allocs_per_frame": 0.0,
+          "mean_bytes_per_frame": 0.0
+        },
+        {
+          "name": "stress_game3d_240hz_stability_gpu",
+          "p50_us": 7.351,
+          "p95_us": 93.998,
+          "p99_us": 111.863,
+          "mean_allocs_per_frame": 7.0083,
+          "mean_bytes_per_frame": 1224.67
+        },
+        {
+          "name": "stress_game3d_480hz_city_hud_pacing",
+          "p50_us": 34392.59,
+          "p95_us": 34943.275,
+          "p99_us": 36503.933,
+          "mean_allocs_per_frame": 0.0,
+          "mean_bytes_per_frame": 0.0
+        },
+        {
+          "name": "stress_game3d_ue5_dense_city_240hz",
+          "p50_us": 26765.488,
+          "p95_us": 27317.765,
+          "p99_us": 28802.727,
+          "mean_allocs_per_frame": 0.0,
+          "mean_bytes_per_frame": 0.0
+        },
+        {
+          "name": "stress_guest_wasm_hot_swap_240hz",
+          "p50_us": 33.607,
+          "p95_us": 65.913,
+          "p99_us": 97.947,
+          "mean_allocs_per_frame": 10.5104,
+          "mean_bytes_per_frame": 8636.01
+        },
+        {
+          "name": "stress_idle_anim_480hz_stability",
+          "p50_us": 59.083,
+          "p95_us": 66.427,
+          "p99_us": 70.913,
+          "mean_allocs_per_frame": 53.0,
+          "mean_bytes_per_frame": 26170.0
+        },
+        {
+          "name": "stress_input_trailing_and_theme_switch_240hz",
+          "p50_us": 36.508,
+          "p95_us": 95.935,
+          "p99_us": 201.54,
+          "mean_allocs_per_frame": 40.1146,
+          "mean_bytes_per_frame": 6249.9
+        },
+        {
+          "name": "stress_partial_single_row_update_ab",
+          "p50_us": 149.678,
+          "p95_us": 164.406,
+          "p99_us": 327.605,
+          "mean_allocs_per_frame": 390.05,
+          "mean_bytes_per_frame": 95973.2
+        },
+        {
+          "name": "stress_pointer_move_480hz_stability",
+          "p50_us": 1.202,
+          "p95_us": 179.164,
+          "p99_us": 200.156,
+          "mean_allocs_per_frame": 53.2208,
+          "mean_bytes_per_frame": 13274.3
+        },
+        {
+          "name": "stress_resource_pool_ui_isolation_240hz",
+          "p50_us": 0.549,
+          "p95_us": 15.792,
+          "p99_us": 44.16,
+          "mean_allocs_per_frame": 1.45,
+          "mean_bytes_per_frame": 179.65
+        },
+        {
+          "name": "stress_scroll_240hz_stability",
+          "p50_us": 719.728,
+          "p95_us": 747.194,
+          "p99_us": 1327.148,
+          "mean_allocs_per_frame": 581.0042,
+          "mean_bytes_per_frame": 329160.53
+        },
+        {
+          "name": "stress_terminal_tui_diff",
+          "p50_us": 23.066,
+          "p95_us": 23.255,
+          "p99_us": 34.935,
+          "mean_allocs_per_frame": 0.0,
+          "mean_bytes_per_frame": 0.0
+        },
+        {
+          "name": "stress_virtual_list_scroll_tail",
+          "p50_us": 190.932,
+          "p95_us": 203.689,
+          "p99_us": 207.126,
+          "mean_allocs_per_frame": 144.0,
+          "mean_bytes_per_frame": 57040.0
+        },
+        {
+          "name": "stress_window_resize_reflow",
+          "p50_us": 645.382,
+          "p95_us": 909.862,
+          "p99_us": 1926.336,
+          "mean_allocs_per_frame": 160.1333,
+          "mean_bytes_per_frame": 250462.33
+        }
+      ]
+    }
+  }
 }

@@ -1,4 +1,4 @@
-/// Exact local-space XYZ exhaust tip coordinates for the Lamborghini central high-mounted twin hexagonal pipes.
+/// Exact local-space XYZ exhaust tip coordinates for the Lamborghini central mid-rear Aventador quad-nested exhaust outlet.
 pub const LAMBORGHINI_EXHAUST_TIPS_XYZ: [[f32; 3]; 2] = [[-0.20, 0.56, 2.44], [0.20, 0.56, 2.44]];
 
 /// Exact local-space XYZ exhaust tip coordinates for the 2025/2026 Ford Mustang S650 outboard quad dual-pair pipes.
