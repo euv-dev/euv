@@ -288,7 +288,7 @@ class CacheWorkflowTests(unittest.TestCase):
             self.assertIn(apple_target, clients)
         for wf_name in ("build-clients.yml", "rust.yml"):
             wf_text = (ROOT / f".github/workflows/{wf_name}").read_text(encoding="utf-8")
-            self.assertEqual(len(re.findall(r"(?m)^\s+runs-on: macos-15$", wf_text)), 1, wf_name)
+            self.assertEqual(len(re.findall(r"(?m)^\s+runs-on: macos-15-intel$", wf_text)), 1, wf_name)
             self.assertNotIn("runs-on: macos-latest", wf_text, wf_name)
             self.assertNotIn("os: macos-latest", wf_text, wf_name)
         self.assertEqual(re.findall(r"(?m)^          - abi: (\S+)$", apk), ["arm64-v8a", "armeabi-v7a", "x86_64"])

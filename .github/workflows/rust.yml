@@ -745,7 +745,7 @@ jobs:
     name: package-apple
     needs: [setup, check, clippy, tests, coverage, build]
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'master' && needs.setup.result == 'success'
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 150
     env:
       CARGO_PROFILE_RELEASE_LTO: thin
@@ -775,16 +775,26 @@ jobs:
       - name: cache rust dependencies
         uses: ./.github/actions/cache-cargo
         with:
-          lane: clients-macos-ios-apple-macos15-release
+          lane: clients-macos-ios-apple-macos15-intel-release
       - name: build and archive macos and ios release binaries
         run: |
           set -euo pipefail
           VERSION="${{ needs.setup.outputs.version }}"
           export EUV_BUILD_VERSION="${VERSION}"
           HOST_CLI="${RUNNER_TEMP}/euv-host-cli"
-          for entry in \
-            "arm64:aarch64-apple-darwin:true:true" \
-            "x86_64:x86_64-apple-darwin:false:true"; do
+          HOST_ARCH="$(uname -m)"
+          if [ "${HOST_ARCH}" = "arm64" ] || [ "${HOST_ARCH}" = "aarch64" ]; then
+            MACOS_ENTRIES=(
+              "arm64:aarch64-apple-darwin:true:true"
+              "x86_64:x86_64-apple-darwin:false:true"
+            )
+          else
+            MACOS_ENTRIES=(
+              "x86_64:x86_64-apple-darwin:true:true"
+              "arm64:aarch64-apple-darwin:false:true"
+            )
+          fi
+          for entry in "${MACOS_ENTRIES[@]}"; do
             IFS=':' read -r ARCH TARGET SMOKE CLEAN <<< "${entry}"
             ASSET_NAME="euv-${VERSION}-macos-${ARCH}.tar.gz"
             INSTALLER_NAME="EuvShowcase-${VERSION}-macos-${ARCH}.dmg"

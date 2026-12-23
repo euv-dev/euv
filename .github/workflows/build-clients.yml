@@ -191,7 +191,7 @@ jobs:
 
   build-apple:
     name: build-apple
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 120
     steps:
       - name: checkout
@@ -222,7 +222,7 @@ jobs:
       - name: cache rust dependencies
         uses: ./.github/actions/cache-cargo
         with:
-          lane: clients-macos-ios-apple-macos15-pr-fast-release
+          lane: clients-macos-ios-apple-macos15-intel-pr-fast-release
 
       - name: build release macos showcase and cli
         id: package
@@ -231,9 +231,19 @@ jobs:
           VERSION="$(python3 -B scripts/package_version.py)"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           HOST_CLI="${RUNNER_TEMP}/euv-host-cli"
-          for entry in \
-            "aarch64:arm64:aarch64-apple-darwin:true:true" \
-            "x86_64:x86_64:x86_64-apple-darwin:false:true"; do
+          HOST_ARCH="$(uname -m)"
+          if [ "${HOST_ARCH}" = "arm64" ] || [ "${HOST_ARCH}" = "aarch64" ]; then
+            MACOS_ENTRIES=(
+              "aarch64:arm64:aarch64-apple-darwin:true:true"
+              "x86_64:x86_64:x86_64-apple-darwin:false:true"
+            )
+          else
+            MACOS_ENTRIES=(
+              "x86_64:x86_64:x86_64-apple-darwin:true:true"
+              "aarch64:arm64:aarch64-apple-darwin:false:true"
+            )
+          fi
+          for entry in "${MACOS_ENTRIES[@]}"; do
             IFS=':' read -r ARCH INSTALLER_ARCH TARGET SMOKE CLEAN <<< "${entry}"
             OUT_DIR="dist/client-macos-${ARCH}"
             INSTALLER_NAME="EuvShowcase-${VERSION}-macos-${INSTALLER_ARCH}.dmg"
