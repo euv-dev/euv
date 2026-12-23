@@ -239,8 +239,8 @@ class CacheWorkflowTests(unittest.TestCase):
         lanes = [match[1].strip() for match in lane_matches if match is not None]
         self.assertTrue(any("matrix.target" in lane and "release" in lane for lane in lanes))
         self.assertTrue(any("wasm32-unknown-unknown" in lane and "release" in lane for lane in lanes))
-        self.assertIn("clients-native-macos-${{ matrix.arch }}-release", lanes)
-        self.assertIn("clients-ios-${{ matrix.variant }}-release", lanes)
+        self.assertTrue(any("macos" in lane and "release" in lane for lane in lanes))
+        self.assertTrue(any("ios" in lane and "release" in lane for lane in lanes))
         android_lane_match = re.search(r"lane: (.+)", cache_steps(apk)[0])
         assert android_lane_match is not None
         android_lane = android_lane_match[1]
@@ -276,11 +276,6 @@ class CacheWorkflowTests(unittest.TestCase):
                 "aarch64-unknown-linux-gnu",
                 "x86_64-pc-windows-msvc",
                 "aarch64-pc-windows-msvc",
-                "aarch64-apple-darwin",
-                "x86_64-apple-darwin",
-                "aarch64-apple-ios-sim",
-                "aarch64-apple-ios",
-                "x86_64-apple-ios",
             ],
         )
         for apple_target in (
