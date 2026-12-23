@@ -6447,6 +6447,14 @@ fn assert_release_updater_resumes_stalled_and_failed_downloads_on_foreground_ret
     assert!(curl_args.iter().any(|a: &String| a == "--speed-limit"));
     assert!(curl_args.iter().any(|a: &String| a == "--speed-time"));
     assert!(curl_args.iter().any(|a: &String| a == "-C"));
+    assert!(should_remove_partial_file(true, 256, "socket reset"));
+    assert!(should_remove_partial_file(false, 0, "socket reset"));
+    assert!(should_remove_partial_file(
+        false,
+        256,
+        "HTTP 416 range error"
+    ));
+    assert!(!should_remove_partial_file(false, 256, "socket reset"));
     let tmp_dir: PathBuf =
         env::temp_dir().join(format!("euv-ota-bg-resume-{}", context_monotonic_wall_ms()));
     let _: io::Result<()> = fs::remove_dir_all(&tmp_dir);
@@ -6532,6 +6540,7 @@ fn assert_release_updater_resumes_stalled_and_failed_downloads_on_foreground_ret
         "aarch64".to_string(),
         false,
     ));
+    ctrl.on_background();
     assert!(ctrl.on_foreground().is_none());
     assert!(ctrl.start_check());
     let mut checked: bool = false;
@@ -6557,6 +6566,7 @@ fn assert_release_updater_resumes_stalled_and_failed_downloads_on_foreground_ret
         sleep(Duration::from_millis(10));
     }
     assert!(saw_part);
+    assert!(ctrl.on_foreground().is_none());
     ctrl.on_background();
     let resumed_snap: ReleaseUpdateSnapshot = ctrl
         .on_foreground()

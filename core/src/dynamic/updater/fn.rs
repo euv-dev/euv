@@ -1119,6 +1119,26 @@ pub(crate) fn remove_active_wasm_manifest(download_dir: &Path) {
     let _: io::Result<()> = fs::remove_file(manifest_path);
 }
 
+/// Determines whether an interrupted `.part` file should be deleted after a failed `curl` download.
+///
+/// # Arguments
+///
+/// - `bool` - Whether the caller requested cleaning up the target on failure.
+/// - `u64` - Observed `.part` file length in bytes.
+/// - `&str` - Trimmed `curl` stderr diagnostic text.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the `.part` file should be removed instead of preserved for HTTP `Range` resume.
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+pub(crate) fn should_remove_partial_file(
+    cleanup_target: bool,
+    part_len: u64,
+    detail: &str,
+) -> bool {
+    cleanup_target || part_len == 0 || detail.contains(UPDATER_HTTP_RANGE_ERR_MARKER)
+}
+
 /// Streams a URL on native targets using any registered custom `ReleaseHttpHandler` or desktop `curl`.
 ///
 /// # Arguments
@@ -1248,10 +1268,7 @@ fn curl_download_native(
                     let part_len: u64 = fs::metadata(&part_path)
                         .map(|meta: fs::Metadata| meta.len())
                         .unwrap_or(0);
-                    if cleanup_target
-                        || part_len == 0
-                        || detail.contains(UPDATER_HTTP_RANGE_ERR_MARKER)
-                    {
+                    if should_remove_partial_file(cleanup_target, part_len, detail) {
                         let _: io::Result<()> = fs::remove_file(&part_path);
                     }
                     return Err(format!("download failed ({status}): {detail}"));
