@@ -3361,6 +3361,32 @@ pub(crate) fn run_filtered_stress_matrix(filter: Option<&str>) -> StressMatrixRe
             STRESS_GUEST_WASM_HOT_SWAP_DEFAULT_ITERS,
         ));
     }
+    if matches_stress_filter(STRESS_UI_CORE_PRIMITIVES_NAME, filter) {
+        entries.push(stress_ui_core_primitives_240hz(
+            STRESS_UI_GROUP_DEFAULT_ITERS,
+        ));
+    }
+    if matches_stress_filter(STRESS_UI_FORMS_INPUTS_NAME, filter) {
+        entries.push(stress_ui_forms_inputs_240hz(STRESS_UI_GROUP_DEFAULT_ITERS));
+    }
+    if matches_stress_filter(STRESS_UI_NAV_OVERLAYS_NAME, filter) {
+        entries.push(stress_ui_navigation_overlays_240hz(
+            STRESS_UI_GROUP_DEFAULT_ITERS,
+        ));
+    }
+    if matches_stress_filter(STRESS_UI_DATA_AI_DEV_NAME, filter) {
+        entries.push(stress_ui_data_ai_dev_240hz(STRESS_UI_GROUP_DEFAULT_ITERS));
+    }
+    if matches_stress_filter(STRESS_UI_VISUAL_MEDIA_DYN_NAME, filter) {
+        entries.push(stress_ui_visual_media_dynamic_240hz(
+            STRESS_UI_GROUP_DEFAULT_ITERS,
+        ));
+    }
+    if matches_stress_filter(STRESS_UI_CODEBLOCK_SCROLL_FS_NAME, filter) {
+        entries.push(stress_ui_codeblock_scroll_fullscreen_240hz(
+            STRESS_UI_CODEBLOCK_DEFAULT_ITERS,
+        ));
+    }
     let mut report: StressMatrixReport = StressMatrixReport::new(entries, partial_damage_ab);
     if let Some(ttff) = cold_start_ttff {
         report = report.with_cold_start_ttff(ttff);

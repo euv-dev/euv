@@ -2574,7 +2574,8 @@ impl Renderer3D {
         col = col.add(
             sun_col.scale((sd4 * 0.24 + sd8 * 0.42 + horizon_band * sd2 * 0.38) * mie_strength),
         );
-        if is_night && up > 0.08 {
+        let is_overcast_night: bool = is_night && sun_col.length() < 0.35;
+        if is_night && !is_overcast_night && up > 0.08 {
             let star_u: f32 = (dir.get_x() / (up + 0.35)) * 42.0;
             let star_v: f32 = (dir.get_z() / (up + 0.35)) * 42.0;
             let star_h: f32 = Self::sky_hash_2d(star_u.floor() as i32, star_v.floor() as i32);
@@ -2633,14 +2634,14 @@ impl Renderer3D {
                         )
                         .add(gold_rim.scale(silver_rim * 0.88))
                 } else if is_night {
-                    let storm_core: Vec3 = Vec3::new(0.024, 0.036, 0.082);
-                    let neon_glow: Vec3 = Vec3::new(0.24, 0.12, 0.36).lerp(
-                        Vec3::new(0.08, 0.28, 0.42),
+                    let storm_core: Vec3 = Vec3::new(0.005, 0.008, 0.015);
+                    let city_haze: Vec3 = Vec3::new(0.018, 0.024, 0.038).lerp(
+                        Vec3::new(0.052, 0.036, 0.024),
                         (dir.get_x() * 0.5 + 0.5).clamp(0.0, 1.0),
                     );
                     storm_core
-                        .lerp(neon_glow, (horizon_band * 0.85 + 0.18).clamp(0.0, 1.0))
-                        .add(sun_col.scale(silver_rim * 0.35))
+                        .lerp(city_haze, (horizon_band * 0.68 + 0.10).clamp(0.0, 1.0))
+                        .add(sun_col.scale(silver_rim * 0.18))
                 } else {
                     let cool_base: Vec3 = Vec3::new(0.42, 0.52, 0.68);
                     let bright_top: Vec3 = Vec3::new(1.38, 1.38, 1.36);
@@ -2667,7 +2668,11 @@ impl Renderer3D {
                 * ((up - 0.08) * 5.0).clamp(0.0, 1.0)
                 * 0.24;
             if cirrus_alpha > 0.005 {
-                let cir_col: Vec3 = Vec3::new(0.92, 0.94, 0.98).lerp(sun_col, 0.24);
+                let cir_col: Vec3 = if is_night {
+                    Vec3::new(0.022, 0.030, 0.044).lerp(sun_col, 0.15)
+                } else {
+                    Vec3::new(0.92, 0.94, 0.98).lerp(sun_col, 0.24)
+                };
                 col = col.lerp(cir_col, cirrus_alpha);
             }
         }
@@ -5105,9 +5110,9 @@ impl Renderer3D {
                     let shop_h: u32 = ((su_fl as i32).wrapping_mul(73_856_093)) as u32;
                     let raw_grad: f32 = (1.12 - fy * 0.52).clamp(0.45, 1.15);
                     let shop_glow: Vec3 = match shop_h % 5 {
-                        0 | 1 => Vec3::new(1.18, 0.78, 0.36),
-                        2 => Vec3::new(0.28, 0.88, 1.18),
-                        3 => Vec3::new(1.12, 0.32, 0.68),
+                        0 | 1 => Vec3::new(1.18, 0.80, 0.40),
+                        2 => Vec3::new(0.96, 0.94, 0.88),
+                        3 => Vec3::new(0.74, 0.84, 0.96),
                         _ => Vec3::new(0.0, 0.0, 0.0),
                     };
                     (
@@ -5210,16 +5215,16 @@ impl Renderer3D {
             let blind_grad: f32 = (0.48 + 0.66 * (1.0 - fy_win)).clamp(0.38, 1.14);
             let room_scale: f32 = room_level * (0.78 + (blind_grad - 0.78) * cell_coh);
             let (cell_tint, cell_em, cell_refl_add): (f32, Vec3, f32) = match bucket {
-                0 | 4 => (0.86, Vec3::new(1.24, 0.86, 0.42).scale(room_scale), 0.14),
-                1 => (0.84, Vec3::new(0.28, 0.86, 1.24).scale(room_scale), 0.18),
+                0 | 4 => (0.86, Vec3::new(1.24, 0.84, 0.40).scale(room_scale), 0.14),
+                1 => (0.86, Vec3::new(0.72, 0.82, 0.96).scale(room_scale), 0.18),
                 2 => (
                     0.88,
                     Vec3::new(0.96, 0.94, 0.88).scale(room_scale * 0.82),
                     0.16,
                 ),
                 3 => (
-                    0.84,
-                    Vec3::new(1.06, 0.34, 0.72).scale(room_scale * 0.86),
+                    0.85,
+                    Vec3::new(1.12, 0.72, 0.34).scale(room_scale * 0.84),
                     0.18,
                 ),
                 _ => (
@@ -5702,7 +5707,7 @@ impl Renderer3D {
         let straight_w: f32 = straight_t * straight_t * (3.0 - 2.0 * straight_t);
         let on_lane_band: bool = (abs_u - 4.65).abs() <= 0.12 + fw_u;
         let on_cross_band: bool =
-            straight_w > 0.002 && abs_u >= 0.50 - fw_u && abs_u <= 8.70 + fw_u;
+            wpx > 60.0 && straight_w > 0.002 && abs_u >= 0.50 - fw_u && abs_u <= 8.70 + fw_u;
         let on_curb_or_walk: bool = curb_w > 1.0e-4 || walk_w > 1.0e-4;
         let on_marking_band: bool = on_lane_band || on_cross_band;
         let on_wet_or_edge: bool = water_mask > 0.005 || on_curb_or_walk;
@@ -5751,9 +5756,9 @@ impl Renderer3D {
         };
         let mut final_road_col: Vec3 = if wet_porosity > 0.001 {
             let damp_col: Vec3 = Vec3::new(
-                fast_pow_135(road_col.get_x()) * 0.60,
-                fast_pow_135(road_col.get_y()) * 0.60,
-                fast_pow_135(road_col.get_z()) * 0.60,
+                fast_pow_135(road_col.get_x()) * 0.44,
+                fast_pow_135(road_col.get_y()) * 0.44,
+                fast_pow_135(road_col.get_z()) * 0.44,
             );
             road_col.lerp(damp_col, wet_porosity)
         } else {
@@ -5807,7 +5812,8 @@ impl Renderer3D {
             } else {
                 0.0
             };
-            let sc_w: f32 = if straight_w > 0.002
+            let sc_w: f32 = if wpx > 60.0
+                && straight_w > 0.002
                 && sub_abs_u >= 0.50 - fw_u
                 && sub_abs_u <= 8.70 + fw_u
             {
@@ -7915,15 +7921,15 @@ impl Renderer3D {
                                             0 | 4 => (
                                                 0.86,
                                                 1.24 * room_scale,
-                                                0.86 * room_scale,
-                                                0.42 * room_scale,
+                                                0.84 * room_scale,
+                                                0.40 * room_scale,
                                                 0.14,
                                             ),
                                             1 => (
-                                                0.84,
-                                                0.28 * room_scale,
-                                                0.86 * room_scale,
-                                                1.24 * room_scale,
+                                                0.86,
+                                                0.72 * room_scale,
+                                                0.82 * room_scale,
+                                                0.96 * room_scale,
                                                 0.18,
                                             ),
                                             2 => (
@@ -7934,10 +7940,10 @@ impl Renderer3D {
                                                 0.16,
                                             ),
                                             3 => (
-                                                0.84,
-                                                1.06 * 0.86 * room_scale,
-                                                0.34 * 0.86 * room_scale,
-                                                0.72 * 0.86 * room_scale,
+                                                0.85,
+                                                1.12 * 0.84 * room_scale,
+                                                0.72 * 0.84 * room_scale,
+                                                0.34 * 0.84 * room_scale,
                                                 0.18,
                                             ),
                                             _ => (
@@ -13019,20 +13025,33 @@ impl Renderer3D {
                 let sun_col: Vec3 = frame_context.sun.get_color();
                 let sun_fwd: f32 = view_dir.scale(-1.0).dot(sun_dir).clamp(0.0, 1.0);
                 let silver: f32 = sun_fwd * sun_fwd * sun_fwd * sun_fwd;
+                let sun_hour: f32 = frame_context.sun.get_time_of_day().rem_euclid(24.0);
+                let is_night_cloud: bool = !(5.8..=19.2).contains(&sun_hour);
                 let sun_luma: f32 =
                     (sun_col.get_x() * 0.30 + sun_col.get_y() * 0.55 + sun_col.get_z() * 0.15)
-                        .clamp(0.16, 1.45);
-                let under_col: Vec3 = frame_context
-                    .sun
-                    .get_sky_zenith()
-                    .scale(0.52)
-                    .add(frame_context.sun.get_sky_horizon().scale(0.46))
-                    .lerp(Vec3::new(0.44, 0.52, 0.66).scale(sun_luma), 0.48);
-                let crown_col: Vec3 = Vec3::new(1.12, 1.10, 1.08)
-                    .scale(sun_luma)
-                    .add(sun_col.scale(0.22 + 0.42 * silver));
-                let col: Vec3 = under_col.lerp(crown_col, top_lit);
-                (col, col.scale(0.56), 0.0)
+                        .clamp(0.018, 1.45);
+                if is_night_cloud {
+                    let under_col: Vec3 = frame_context.sun.get_sky_zenith().scale(0.85);
+                    let crown_col: Vec3 = frame_context
+                        .sun
+                        .get_sky_horizon()
+                        .scale(1.10)
+                        .add(sun_col.scale(0.10 + 0.14 * silver));
+                    let col: Vec3 = under_col.lerp(crown_col, top_lit);
+                    (col, col.scale(0.16), 0.0)
+                } else {
+                    let under_col: Vec3 = frame_context
+                        .sun
+                        .get_sky_zenith()
+                        .scale(0.52)
+                        .add(frame_context.sun.get_sky_horizon().scale(0.46))
+                        .lerp(Vec3::new(0.44, 0.52, 0.66).scale(sun_luma), 0.48);
+                    let crown_col: Vec3 = Vec3::new(1.12, 1.10, 1.08)
+                        .scale(sun_luma)
+                        .add(sun_col.scale(0.22 + 0.42 * silver));
+                    let col: Vec3 = under_col.lerp(crown_col, top_lit);
+                    (col, col.scale(0.56), 0.0)
+                }
             }
             SurfaceDetailMode::RiverWater => {
                 let world_time: f32 = frame_context.world_time_secs;
@@ -17703,9 +17722,9 @@ impl Renderer3D {
                             (bloom_r0, bloom_r1, bw_max),
                             (bx0, tx, ty),
                         );
-                        rgb[0] = (rgb[0] + (bl[0] * 78.0) as i32).min(255);
-                        rgb[1] = (rgb[1] + (bl[1] * 78.0) as i32).min(255);
-                        rgb[2] = (rgb[2] + (bl[2] * 78.0) as i32).min(255);
+                        rgb[0] = (rgb[0] + (bl[0] * 78.0).clamp(0.0, 255.0) as i32).min(255);
+                        rgb[1] = (rgb[1] + (bl[1] * 78.0).clamp(0.0, 255.0) as i32).min(255);
+                        rgb[2] = (rgb[2] + (bl[2] * 78.0).clamp(0.0, 255.0) as i32).min(255);
                     }
                 }
                 // SAFETY: `dc + 4 <= band_rows * row_bytes` and `[u8; 4]` has alignment 1.
@@ -19563,10 +19582,21 @@ impl Renderer3D {
                 sample_idx += sample_stride;
             }
             if sample_cnt > 0 {
+                let sun_hour: f32 = world.get_sun().get_time_of_day().rem_euclid(24.0);
+                let is_night_exp: bool = !(5.8..=19.2).contains(&sun_hour);
+                let target_luma: f32 = if is_night_exp {
+                    0.15
+                } else {
+                    AUTO_EXPOSURE_TARGET_LUMA
+                };
+                let max_exp: f32 = if is_night_exp {
+                    1.12
+                } else {
+                    AUTO_EXPOSURE_MAX
+                };
                 let avg_luma: f32 = ((luma_sum as f32) / ((sample_cnt as f32) * 255.0)).max(0.06);
-                let desired_exp: f32 = ((*adapted_exposure)
-                    * (AUTO_EXPOSURE_TARGET_LUMA / avg_luma))
-                    .clamp(AUTO_EXPOSURE_MIN, AUTO_EXPOSURE_MAX);
+                let desired_exp: f32 = ((*adapted_exposure) * (target_luma / avg_luma))
+                    .clamp(AUTO_EXPOSURE_MIN, max_exp);
                 let exp_delta: f32 = desired_exp - *adapted_exposure;
                 if !static_tsr_converged && exp_delta.abs() > 0.015 {
                     let adapt_rate: f32 = if !*has_prev_vp || prior_taa_acc < 4 {

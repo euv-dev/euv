@@ -868,10 +868,13 @@ pub(crate) fn build_code_split_nodes_in_tree(
                     let (fg, weight): (Color, FontWeight) = eva.token_style(kind);
                     let is_italic: bool = CodeThemePalette::token_is_italic(kind);
                     if let Some((p_start, p_end, p_fg, p_weight, p_italic)) = pending {
-                        if p_fg == fg
-                            && p_weight == weight
-                            && p_italic == is_italic
-                            && p_end == start
+                        let is_plain_spaces: bool = kind == CodeTokenKind::Plain
+                            && trimmed_line[start..end]
+                                .bytes()
+                                .all(|b: u8| b == CODE_BYTE_SPACE);
+                        if p_end == start
+                            && (is_plain_spaces
+                                || (p_fg == fg && p_weight == weight && p_italic == is_italic))
                         {
                             pending = Some((p_start, end, p_fg, p_weight, p_italic));
                             return;
@@ -1158,10 +1161,13 @@ pub(crate) fn build_code_virtual_window_in_tree(
                     let (fg, weight): (Color, FontWeight) = eva.token_style(kind);
                     let is_italic: bool = CodeThemePalette::token_is_italic(kind);
                     if let Some((p_start, p_end, p_fg, p_weight, p_italic)) = pending {
-                        if p_fg == fg
-                            && p_weight == weight
-                            && p_italic == is_italic
-                            && p_end == start
+                        let is_plain_spaces: bool = kind == CodeTokenKind::Plain
+                            && trimmed_line[start..end]
+                                .bytes()
+                                .all(|b: u8| b == CODE_BYTE_SPACE);
+                        if p_end == start
+                            && (is_plain_spaces
+                                || (p_fg == fg && p_weight == weight && p_italic == is_italic))
                         {
                             pending = Some((p_start, end, p_fg, p_weight, p_italic));
                             return;
@@ -1214,6 +1220,49 @@ pub(crate) fn build_code_virtual_window_in_tree(
         }
     }
     (gutter_nodes, code_nodes)
+}
+
+/// Returns whether the materialized virtual code window `[cur_start, cur_end)` must shift for the given scroll position and viewport height.
+///
+/// # Arguments
+///
+/// - `(usize, usize)` - Currently materialized half-open `[cur_start, cur_end)` line window.
+/// - `f32` - Current vertical scroll offset in logical pixels.
+/// - `f32` - Measured scroll viewport height in logical pixels.
+/// - `f32` - Uniform row stride (`line_height + row_gap`) in logical pixels.
+/// - `usize` - Total logical line count in the code block.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the visible viewport approaches or exits the buffered window edges.
+#[must_use]
+pub(crate) fn code_virtual_window_needs_update(
+    cur_range: (usize, usize),
+    scroll_y: f32,
+    viewport_h: f32,
+    row_stride: f32,
+    total_lines: usize,
+) -> bool {
+    let (cur_start, cur_end): (usize, usize) = cur_range;
+    if total_lines == 0 {
+        return false;
+    }
+    if cur_start >= cur_end {
+        return true;
+    }
+    let safe_stride: f32 = row_stride.max(1.0);
+    let first_vis: usize = (scroll_y.max(0.0) / safe_stride).floor() as usize;
+    let vis_count: usize = if viewport_h > 1.0 {
+        (viewport_h / safe_stride).ceil() as usize
+    } else {
+        CODE_VIRTUAL_DEFAULT_VISIBLE_LINES
+    };
+    let vis_end: usize = (first_vis + vis_count).min(total_lines);
+    let needs_top: bool =
+        cur_start > 0 && first_vis < cur_start.saturating_add(CODE_VIRTUAL_HYSTERESIS_MARGIN_LINES);
+    let needs_bot: bool = cur_end < total_lines
+        && vis_end.saturating_add(CODE_VIRTUAL_HYSTERESIS_MARGIN_LINES) > cur_end;
+    needs_top || needs_bot
 }
 
 /// Mounts a virtualized VS Code-style split code body backed by `CodeBlockVirtualIndex` so multi-thousand-line files mount in `<2ms`.
@@ -1380,6 +1429,9 @@ pub(crate) fn mount_code_virtual_body_in_tree(
         None
     };
     let active_range: Rc<Cell<(usize, usize)>> = Rc::new(Cell::new((init_start, init_end)));
+    let mounted_code_rows: Rc<RefCell<Vec<NodeId>>> = Rc::new(RefCell::new(init_code_nodes));
+    let mounted_gutter_rows: Rc<RefCell<Vec<NodeId>>> = Rc::new(RefCell::new(init_gutter_nodes));
+    let prev_spacers: Rc<Cell<(f32, f32)>> = Rc::new(Cell::new((top_h, bot_h)));
     let scroll_scene: SceneHandle = ctx.get_scene().clone();
     let scroll_index: Rc<CodeBlockVirtualIndex> = index;
     let on_virtual_scroll: EventHandler = Rc::new(RefCell::new(move |_ev: &Event| {
@@ -1396,54 +1448,126 @@ pub(crate) fn mount_code_virtual_body_in_tree(
                         )
                     })
                     .unwrap_or((0.0, viewport_h));
+                let (cur_start, cur_end): (usize, usize) = active_range.get();
+                let line_total: usize = scroll_index.line_count();
+                if !code_virtual_window_needs_update(
+                    (cur_start, cur_end),
+                    scroll_y,
+                    measured_h,
+                    row_stride,
+                    line_total,
+                ) {
+                    return;
+                }
                 let (next_start, next_end): (usize, usize) =
                     scroll_index.visible_range(scroll_y, measured_h, row_stride);
-                let (cur_start, cur_end): (usize, usize) = active_range.get();
                 if next_start == cur_start && next_end == cur_end {
                     return;
                 }
+                let overlap_start: usize = cur_start.max(next_start);
+                let overlap_end: usize = cur_end.min(next_end);
+                let next_count: usize = next_end.saturating_sub(next_start);
+                let mut next_codes: Vec<NodeId> = Vec::with_capacity(next_count);
+                let mut next_gutters: Vec<NodeId> = if show_nums {
+                    Vec::with_capacity(next_count)
+                } else {
+                    Vec::new()
+                };
+                if overlap_start < overlap_end {
+                    if next_start < overlap_start {
+                        let (pre_g, pre_c): (Vec<NodeId>, Vec<NodeId>) =
+                            build_code_virtual_window_in_tree(
+                                scene_tree,
+                                &scroll_index,
+                                eva,
+                                (show_nums, code_font_size, next_start, overlap_start),
+                            );
+                        next_codes.extend(pre_c);
+                        if show_nums {
+                            next_gutters.extend(pre_g);
+                        }
+                    }
+                    let slice_lo: usize = overlap_start - cur_start;
+                    let slice_hi: usize = overlap_end - cur_start;
+                    if let Ok(prev_codes) = mounted_code_rows.try_borrow()
+                        && slice_hi <= prev_codes.len()
+                    {
+                        next_codes.extend_from_slice(&prev_codes[slice_lo..slice_hi]);
+                    }
+                    if show_nums
+                        && let Ok(prev_gutters) = mounted_gutter_rows.try_borrow()
+                        && slice_hi <= prev_gutters.len()
+                    {
+                        next_gutters.extend_from_slice(&prev_gutters[slice_lo..slice_hi]);
+                    }
+                    if overlap_end < next_end {
+                        let (suf_g, suf_c): (Vec<NodeId>, Vec<NodeId>) =
+                            build_code_virtual_window_in_tree(
+                                scene_tree,
+                                &scroll_index,
+                                eva,
+                                (show_nums, code_font_size, overlap_end, next_end),
+                            );
+                        next_codes.extend(suf_c);
+                        if show_nums {
+                            next_gutters.extend(suf_g);
+                        }
+                    }
+                } else {
+                    let (all_g, all_c): (Vec<NodeId>, Vec<NodeId>) =
+                        build_code_virtual_window_in_tree(
+                            scene_tree,
+                            &scroll_index,
+                            eva,
+                            (show_nums, code_font_size, next_start, next_end),
+                        );
+                    next_codes = all_c;
+                    next_gutters = all_g;
+                }
                 active_range.set((next_start, next_end));
+                if let Ok(mut guard) = mounted_code_rows.try_borrow_mut() {
+                    *guard = next_codes.clone();
+                }
+                if show_nums && let Ok(mut guard) = mounted_gutter_rows.try_borrow_mut() {
+                    *guard = next_gutters.clone();
+                }
                 let next_top_h: f32 = (next_start as f32) * row_stride;
-                let next_bot_h: f32 =
-                    (scroll_index.line_count().saturating_sub(next_end) as f32) * row_stride;
-                let (new_gutters, new_codes): (Vec<NodeId>, Vec<NodeId>) =
-                    build_code_virtual_window_in_tree(
-                        scene_tree,
-                        &scroll_index,
-                        eva,
-                        (show_nums, code_font_size, next_start, next_end),
-                    );
-                if let Some(sp) = scene_tree.get_node_mut(code_top_spacer) {
+                let next_bot_h: f32 = (line_total.saturating_sub(next_end) as f32) * row_stride;
+                let (prev_top_h, prev_bot_h): (f32, f32) = prev_spacers.get();
+                let top_changed: bool = (next_top_h - prev_top_h).abs() > 0.5;
+                let bot_changed: bool = (next_bot_h - prev_bot_h).abs() > 0.5;
+                prev_spacers.set((next_top_h, next_bot_h));
+                if top_changed && let Some(sp) = scene_tree.get_node_mut(code_top_spacer) {
                     let _: &mut LayoutStyle = sp
                         .get_mut_style()
                         .get_mut_layout()
                         .set_height(Length::Number(next_top_h));
                     scene_tree.mark_dirty(code_top_spacer, DIRTY_LAYOUT);
                 }
-                if let Some(sp) = scene_tree.get_node_mut(code_bot_spacer) {
+                if bot_changed && let Some(sp) = scene_tree.get_node_mut(code_bot_spacer) {
                     let _: &mut LayoutStyle = sp
                         .get_mut_style()
                         .get_mut_layout()
                         .set_height(Length::Number(next_bot_h));
                     scene_tree.mark_dirty(code_bot_spacer, DIRTY_LAYOUT);
                 }
-                scene_tree.replace_children(code_win_host, new_codes);
+                scene_tree.replace_children(code_win_host, next_codes);
                 if let Some((g_top, g_host, g_bot)) = gutter_slots {
-                    if let Some(sp) = scene_tree.get_node_mut(g_top) {
+                    if top_changed && let Some(sp) = scene_tree.get_node_mut(g_top) {
                         let _: &mut LayoutStyle = sp
                             .get_mut_style()
                             .get_mut_layout()
                             .set_height(Length::Number(next_top_h));
                         scene_tree.mark_dirty(g_top, DIRTY_LAYOUT);
                     }
-                    if let Some(sp) = scene_tree.get_node_mut(g_bot) {
+                    if bot_changed && let Some(sp) = scene_tree.get_node_mut(g_bot) {
                         let _: &mut LayoutStyle = sp
                             .get_mut_style()
                             .get_mut_layout()
                             .set_height(Length::Number(next_bot_h));
                         scene_tree.mark_dirty(g_bot, DIRTY_LAYOUT);
                     }
-                    scene_tree.replace_children(g_host, new_gutters);
+                    scene_tree.replace_children(g_host, next_gutters);
                 }
             },
             (),
@@ -5572,6 +5696,8 @@ where
                     let _: bool = fs_open.set_if_changed(false);
                 }
             });
+            let cached_card_slot: Rc<Cell<(NodeId, Option<Color>)>> =
+                Rc::new(Cell::new((NodeId::default(), None)));
             Effect::new(move || {
                 let is_open: bool = fs_open.get();
                 if is_open == prev_open.replace(is_open) {
@@ -5585,8 +5711,25 @@ where
                     let vp_now: Size = vp_sig.get_untracked();
                     let vw: f32 = vp_now.get_width().max(1.0);
                     let vh: f32 = vp_now.get_height().max(1.0);
-                    let modal_card: NodeId =
-                        Context::with(ctx_build.clone(), || build_card_eff(&ctx_build, fs_open));
+                    let (cached_card, cached_bg): (NodeId, Option<Color>) = cached_card_slot.get();
+                    let reuse_warm_card: bool = cached_card != NodeId::default()
+                        && cached_bg == Some(live_bg)
+                        && handle_ov.with_read(
+                            |tree_ref: &SceneTree| {
+                                tree_ref.get_node(cached_card).is_some()
+                                    && tree_ref.first_child(fs_portal) == Some(cached_card)
+                            },
+                            false,
+                        );
+                    let modal_card: NodeId = if reuse_warm_card {
+                        cached_card
+                    } else {
+                        let built: NodeId = Context::with(ctx_build.clone(), || {
+                            build_card_eff(&ctx_build, fs_open)
+                        });
+                        cached_card_slot.set((built, Some(live_bg)));
+                        built
+                    };
                     let portal_shown: bool = modal_card != NodeId::default()
                         && handle_ov.with_write(
                             |tree_ref: &mut SceneTree| {
@@ -5596,7 +5739,9 @@ where
                                     return false;
                                 }
                                 tree_ref.cancel_subtree_transitions(fs_portal);
-                                tree_ref.replace_children(fs_portal, vec![modal_card]);
+                                if !reuse_warm_card {
+                                    tree_ref.replace_children(fs_portal, vec![modal_card]);
+                                }
                                 if let Some(node_entry) = tree_ref.get_node_mut(fs_portal) {
                                     let computed_style: &mut Style = node_entry.get_mut_style();
                                     let _: &mut LayoutStyle = computed_style
@@ -5625,6 +5770,7 @@ where
                     if entered {
                         fs_acquired.set(true);
                     } else {
+                        cached_card_slot.set((NodeId::default(), None));
                         handle_ov.dismiss_portal_immediate(fs_portal);
                         if fs_acquired.replace(false) {
                             exit_fullscreen();
@@ -5639,7 +5785,7 @@ where
                     if fs_acquired.replace(false) {
                         exit_fullscreen();
                     }
-                    animate_fullscreen_portal_exit(&ctx_build, fs_portal, true);
+                    animate_fullscreen_portal_exit(&ctx_build, fs_portal, false);
                 }
             })
         });

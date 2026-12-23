@@ -1676,9 +1676,9 @@ impl DirectionalLight3D {
         } else {
             Self {
                 direction: Vec3::new(-0.36, 0.56, -0.74).normalize(),
-                color: Vec3::new(0.52, 0.68, 1.22),
-                sky_zenith: Vec3::new(0.012, 0.022, 0.068),
-                sky_horizon: Vec3::new(0.068, 0.115, 0.235),
+                color: Vec3::new(0.16, 0.20, 0.28),
+                sky_zenith: Vec3::new(0.004, 0.006, 0.012),
+                sky_horizon: Vec3::new(0.014, 0.019, 0.030),
                 time_of_day: height_val,
             }
         }
@@ -3363,17 +3363,17 @@ impl World3D {
     #[must_use]
     fn curated_skyline_palettes() -> [PbrMaterial; 6] {
         [
-            PbrMaterial::pbr(Color::hex(0xC8BCAA), 0.06, 0.60, 0.18)
+            PbrMaterial::pbr(Color::hex(0x464B54), 0.14, 0.54, 0.24)
                 .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade),
-            PbrMaterial::pbr(Color::hex(0x20547A), 0.66, 0.14, 0.76)
+            PbrMaterial::pbr(Color::hex(0x161E2A), 0.72, 0.12, 0.84)
                 .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade),
-            PbrMaterial::pbr(Color::hex(0x263B50), 0.72, 0.12, 0.80)
+            PbrMaterial::pbr(Color::hex(0x1C2430), 0.76, 0.10, 0.86)
                 .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade),
-            PbrMaterial::pbr(Color::hex(0xB44E36), 0.04, 0.76, 0.12)
+            PbrMaterial::pbr(Color::hex(0x524D48), 0.10, 0.62, 0.20)
                 .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade),
-            PbrMaterial::pbr(Color::hex(0x1C5A58), 0.64, 0.14, 0.72)
+            PbrMaterial::pbr(Color::hex(0x141A22), 0.68, 0.14, 0.80)
                 .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade),
-            PbrMaterial::pbr(Color::hex(0xC0BCB4), 0.06, 0.70, 0.16)
+            PbrMaterial::pbr(Color::hex(0x5E646C), 0.12, 0.58, 0.22)
                 .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade),
         ]
     }
@@ -3434,7 +3434,7 @@ impl World3D {
     pub fn hero_vehicle_material(style: HeroVehicleStyle) -> PbrMaterial {
         match style {
             HeroVehicleStyle::AventadorV12 => {
-                PbrMaterial::pbr(Color::hex(0xDC1A14), 0.30, 0.14, 0.34)
+                PbrMaterial::pbr(Color::hex(0xB41216), 0.54, 0.14, 0.78)
             }
             HeroVehicleStyle::ShelbyCobra => {
                 PbrMaterial::pbr(Color::hex(0x1248B8), 0.28, 0.14, 0.36)
@@ -4004,7 +4004,7 @@ impl World3D {
         let palm_mesh: usize = world.register_mesh(palm_chain);
         let palm_frond_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x2E7432), 0.02, 0.66, 0.05)
             .with_surface_detail(SurfaceDetailMode::OrganicFoliage);
-        let palm_z_positions: [f32; 6] = [-102.0, -74.0, -46.0, -18.0, 10.0, 38.0];
+        let palm_z_positions: [f32; 6] = [-102.0, 94.0, 66.0, 124.0, -134.0, 146.0];
         for (palm_row, &palm_z) in palm_z_positions.iter().enumerate() {
             for side_idx in 0..2usize {
                 let side_sign: f32 = if side_idx == 0 { -1.0 } else { 1.0 };
@@ -4037,8 +4037,8 @@ impl World3D {
                 true,
             );
         }
-        let arch_frame_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x2D3035), 0.78, 0.34, 0.45);
-        for (arch_idx, &arch_z) in [-36.0_f32, -80.0_f32, 48.0_f32].iter().enumerate() {
+        let arch_frame_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x1E2228), 0.78, 0.32, 0.48);
+        for (arch_idx, &arch_z) in [-36.0_f32, 48.0_f32, 108.0_f32].iter().enumerate() {
             let arch_neon: PbrMaterial =
                 PbrMaterial::neon(neon_colors[arch_idx % neon_colors.len()], 2.1);
             let _: usize = world.spawn_object(
@@ -4076,6 +4076,164 @@ impl World3D {
                     true,
                 );
             }
+        }
+        let tunnel_plinth_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x767A7E), 0.72);
+        let tunnel_wall_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0xB4B8BE), 0.64);
+        let tunnel_cornice_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x4A4E54), 0.76);
+        let tunnel_ceil_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x1E2024), 0.84);
+        let tunnel_rail_mat: PbrMaterial = PbrMaterial::metallic(Color::hex(0x666C74), 0.38);
+        let tunnel_led_mat: PbrMaterial = PbrMaterial::neon(Color::hex(0xFFFBF2), 7.2);
+        let tunnel_fan_mat: PbrMaterial = PbrMaterial::metallic(Color::hex(0x6C7076), 0.42);
+        let barrier_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x464B52), 0.78);
+        let barrier_amber_mat: PbrMaterial = PbrMaterial::neon(Color::hex(0xF5B856), 2.8);
+        let sign_light_mat: PbrMaterial = PbrMaterial::neon(Color::hex(0xE8EEF6), 1.45);
+        let sign_slate_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x283C54), 0.24, 0.28, 0.42)
+            .with_emissive(Vec3::new(0.14, 0.22, 0.34));
+        let tunnel_z_mid: f32 = -58.5;
+        let tunnel_len: f32 = 36.0;
+        let _: usize = world.spawn_object(
+            "minato_tunnel_ceiling",
+            unit_box,
+            Transform3D::new(
+                Vec3::new(0.0, 6.56, tunnel_z_mid),
+                0.0,
+                Vec3::new(23.2, 0.56, tunnel_len),
+            ),
+            tunnel_ceil_mat,
+            true,
+        );
+        for (side_idx, side) in [-1.0_f32, 1.0_f32].iter().enumerate() {
+            let wall_x: f32 = side * 11.30;
+            let _: usize = world.spawn_object(
+                &format!("minato_tunnel_plinth_{side_idx}"),
+                unit_box,
+                Transform3D::new(
+                    Vec3::new(wall_x, 0.0, tunnel_z_mid),
+                    0.0,
+                    Vec3::new(0.60, 1.32, tunnel_len),
+                ),
+                tunnel_plinth_mat,
+                true,
+            );
+            let _: usize = world.spawn_object(
+                &format!("minato_tunnel_midwall_{side_idx}"),
+                unit_box,
+                Transform3D::new(
+                    Vec3::new(wall_x, 1.36, tunnel_z_mid),
+                    0.0,
+                    Vec3::new(0.56, 4.24, tunnel_len),
+                ),
+                tunnel_wall_mat,
+                true,
+            );
+            let _: usize = world.spawn_object(
+                &format!("minato_tunnel_cornice_{side_idx}"),
+                unit_box,
+                Transform3D::new(
+                    Vec3::new(wall_x, 5.64, tunnel_z_mid),
+                    0.0,
+                    Vec3::new(0.64, 0.88, tunnel_len),
+                ),
+                tunnel_cornice_mat,
+                true,
+            );
+            for (rail_idx, rail_y) in [0.82_f32, 1.48_f32].iter().enumerate() {
+                let _: usize = world.spawn_object(
+                    &format!("minato_tunnel_rail_{side_idx}_{rail_idx}"),
+                    unit_box,
+                    Transform3D::new(
+                        Vec3::new(side * 10.80, *rail_y, tunnel_z_mid),
+                        0.0,
+                        Vec3::new(0.12, 0.14, tunnel_len),
+                    ),
+                    tunnel_rail_mat,
+                    true,
+                );
+            }
+            let _: usize = world.spawn_object(
+                &format!("wangan_barrier_{side_idx}"),
+                unit_box,
+                Transform3D::new(
+                    Vec3::new(side * 10.50, 0.0, -78.2),
+                    0.0,
+                    Vec3::new(0.50, 0.90, 2.2),
+                ),
+                barrier_mat,
+                true,
+            );
+        }
+        for bay in 0..3usize {
+            let bz: f32 = -46.5 - (bay as f32) * 12.0;
+            for (side_idx, side) in [-1.0_f32, 1.0_f32].iter().enumerate() {
+                let _: usize = world.spawn_object(
+                    &format!("minato_tunnel_led_{bay}_{side_idx}"),
+                    neon_unit,
+                    Transform3D::new(
+                        Vec3::new(side * 4.2, 6.38, bz),
+                        0.0,
+                        Vec3::new(0.42, 0.10, 4.6),
+                    ),
+                    tunnel_led_mat,
+                    true,
+                );
+                let _: usize = world.spawn_object(
+                    &format!("minato_tunnel_pilaster_{bay}_{side_idx}"),
+                    unit_box,
+                    Transform3D::new(
+                        Vec3::new(side * 10.78, 1.66, bz),
+                        0.0,
+                        Vec3::new(0.22, 3.90, 0.38),
+                    ),
+                    tunnel_plinth_mat,
+                    true,
+                );
+            }
+            if bay % 2 == 1 {
+                for (fan_idx, fx) in [-1.85_f32, 1.85_f32].iter().enumerate() {
+                    let _: usize = world.spawn_object(
+                        &format!("minato_tunnel_fan_{bay}_{fan_idx}"),
+                        unit_box,
+                        Transform3D::new(
+                            Vec3::new(*fx, 5.72, bz + 4.5),
+                            0.0,
+                            Vec3::new(0.95, 0.72, 2.2),
+                        ),
+                        tunnel_fan_mat,
+                        true,
+                    );
+                }
+            }
+        }
+        for (side_idx, side) in [-1.0_f32, 1.0_f32].iter().enumerate() {
+            let _: usize = world.spawn_object(
+                &format!("wangan_barrier_amber_0_{side_idx}"),
+                neon_unit,
+                Transform3D::new(
+                    Vec3::new(side * 10.14, 0.48, -78.2),
+                    0.0,
+                    Vec3::new(0.08, 0.10, 1.50),
+                ),
+                barrier_amber_mat,
+                true,
+            );
+        }
+        for (sign_idx, sign_side) in [-1.0_f32, 1.0_f32].iter().enumerate() {
+            let plaque_mat: PbrMaterial = if sign_idx == 0 {
+                sign_light_mat
+            } else {
+                sign_slate_mat
+            };
+            let _: usize = world.spawn_object(
+                &format!("wangan_vertical_sign_{sign_idx}"),
+                unit_box,
+                Transform3D::new(
+                    Vec3::new(sign_side * 12.6, 3.2, -41.2),
+                    0.0,
+                    Vec3::new(0.24, 4.2, 1.10),
+                ),
+                plaque_mat,
+                true,
+            );
         }
         let aventador_mat: PbrMaterial =
             Self::hero_vehicle_material(HeroVehicleStyle::AventadorV12);
@@ -4415,7 +4573,7 @@ impl World3D {
             Color::hex(0xFFCA82),
             Color::hex(0xFFF0D8),
         ];
-        let lamp_z_rows: [f32; 4] = [-62.0, -26.0, 18.0, 66.0];
+        let lamp_z_rows: [f32; 4] = [-10.0, 18.0, 50.0, 74.0];
         for lamp_idx in 0..8usize {
             let side: f32 = if lamp_idx % 2 == 0 { -1.0 } else { 1.0 };
             let z_pos: f32 = lamp_z_rows[lamp_idx / 2];
@@ -4446,7 +4604,7 @@ impl World3D {
                 Vec3::new(side * 9.8, 6.2, z_pos),
                 lamp_color,
                 2.35,
-                16.5,
+                19.5,
             ));
         }
         let _: usize = world.add_spot_light(SpotLight3D::new(
@@ -4479,10 +4637,10 @@ impl World3D {
             *exhaust_light_index = Some(exhaust_glow_idx);
         }
         world.set_camera(Camera3D {
-            position: Vec3::new(0.0, 4.15, 9.2),
+            position: Vec3::new(0.0, 1.85, 7.6),
             yaw: -FRAC_PI_2,
-            pitch: -0.145,
-            fov_deg: 60.0,
+            pitch: -0.06,
+            fov_deg: CAMERA_BASE_FOV_DEG,
             near: 0.3,
             far: 560.0,
         });
@@ -5582,55 +5740,55 @@ impl World3D {
         ): (Vec3, Vec3, Vec3, Vec3, f32, f32, f32, f32, f32, f32, f32) = match tod {
             TimeOfDayPreset3D::MorningSunrise => (
                 Vec3::new(0.68, 0.24, -0.69).normalize(),
-                Vec3::new(2.48, 1.58, 0.96),
-                Vec3::new(0.085, 0.165, 0.46),
-                Vec3::new(0.80, 0.49, 0.36),
+                Vec3::new(2.68, 1.72, 1.04),
+                Vec3::new(0.055, 0.135, 0.38),
+                Vec3::new(0.68, 0.44, 0.32),
                 ATMOSPHERE_HOUR_SUNRISE,
-                0.36,
-                1.12,
-                0.45,
-                0.65,
-                20.0,
+                0.26,
+                1.10,
                 0.55,
+                0.75,
+                22.0,
+                0.60,
             ),
             TimeOfDayPreset3D::BrightNoon => (
                 Vec3::new(-0.18, 0.88, -0.44).normalize(),
-                Vec3::new(2.60, 2.48, 2.28),
-                Vec3::new(0.075, 0.26, 0.72),
-                Vec3::new(0.50, 0.72, 0.94),
+                Vec3::new(2.85, 2.74, 2.54),
+                Vec3::new(0.065, 0.22, 0.62),
+                Vec3::new(0.48, 0.70, 0.90),
                 ATMOSPHERE_HOUR_NOON,
-                0.44,
+                0.28,
                 1.04,
-                0.12,
-                0.30,
-                14.0,
+                0.15,
+                0.35,
+                16.0,
                 0.25,
             ),
             TimeOfDayPreset3D::GoldenSunset => (
                 Vec3::new(-0.16, 0.17, -0.97).normalize(),
-                Vec3::new(2.85, 1.42, 0.66),
-                Vec3::new(0.028, 0.038, 0.155),
-                Vec3::new(0.62, 0.24, 0.22),
+                Vec3::new(3.05, 1.50, 0.68),
+                Vec3::new(0.032, 0.056, 0.175),
+                Vec3::new(0.66, 0.30, 0.16),
                 ATMOSPHERE_HOUR_SUNSET,
-                0.34,
+                0.24,
+                1.14,
                 1.15,
-                1.00,
-                1.00,
-                24.0,
-                1.00,
+                1.15,
+                26.0,
+                1.10,
             ),
             TimeOfDayPreset3D::NeonMidnight => (
                 Vec3::new(-0.40, 0.60, -0.69).normalize(),
-                Vec3::new(0.40, 0.44, 0.98),
-                Vec3::new(0.008, 0.008, 0.032),
-                Vec3::new(0.115, 0.048, 0.215),
+                Vec3::new(0.14, 0.17, 0.24),
+                Vec3::new(0.004, 0.006, 0.012),
+                Vec3::new(0.014, 0.019, 0.030),
                 ATMOSPHERE_HOUR_MIDNIGHT,
-                0.26,
-                1.24,
-                1.90,
-                2.25,
-                38.0,
-                1.85,
+                0.072,
+                0.78,
+                2.75,
+                3.20,
+                46.0,
+                2.50,
             ),
         };
         let sky_luma: f32 = (base_horizon.get_x() * 0.30
@@ -5661,15 +5819,15 @@ impl World3D {
                     base_exposure * 1.04,
                 ),
                 WeatherPreset3D::Rainstorm => {
-                    lamp_scale *= 1.35;
-                    headlight_scale *= 1.30;
-                    neon_scale *= 1.30;
+                    lamp_scale *= 1.45;
+                    headlight_scale *= 1.40;
+                    neon_scale *= 1.40;
                     (
-                        base_sun_col.scale(0.32),
-                        base_zenith.lerp(Vec3::new(0.035, 0.062, 0.115), 0.64),
-                        base_horizon.lerp(Vec3::new(0.125, 0.195, 0.295), 0.62),
-                        base_ambient * 0.92,
-                        base_exposure * 1.08,
+                        base_sun_col.scale(0.34),
+                        base_zenith.lerp(Vec3::new(0.006, 0.009, 0.016), 0.65),
+                        base_horizon.lerp(Vec3::new(0.018, 0.024, 0.036), 0.65),
+                        base_ambient * 0.80,
+                        base_exposure * 0.95,
                     )
                 }
             };
@@ -5734,14 +5892,14 @@ impl World3D {
         {
             let road_mat: PbrMaterial = match weather {
                 WeatherPreset3D::Rainstorm => {
-                    PbrMaterial::pbr(Color::hex(0x2E3B4B), 0.24, 0.08, 0.88)
+                    PbrMaterial::pbr(Color::hex(0x363D46), 0.28, 0.08, 0.94)
                         .with_surface_detail(SurfaceDetailMode::RoadSurface)
                 }
                 WeatherPreset3D::MistyFog => {
-                    PbrMaterial::pbr(Color::hex(0x3A4756), 0.14, 0.16, 0.74)
+                    PbrMaterial::pbr(Color::hex(0x3C444F), 0.18, 0.15, 0.82)
                         .with_surface_detail(SurfaceDetailMode::RoadSurface)
                 }
-                _ => PbrMaterial::pbr(Color::hex(0x424D5C), 0.08, 0.24, 0.62)
+                _ => PbrMaterial::pbr(Color::hex(0x404956), 0.10, 0.24, 0.68)
                     .with_surface_detail(SurfaceDetailMode::RoadSurface),
             };
             road_obj.set_material(road_mat);
@@ -5779,10 +5937,15 @@ impl World3D {
                 Vec3::new(0.16, 0.34, 0.45),
             ),
             TimeOfDayPreset3D::NeonMidnight => (
-                Vec3::new(0.20, 0.25, 0.36),
-                Vec3::new(0.03, 0.04, 0.09),
-                Vec3::new(0.04, 0.14, 0.26),
+                Vec3::new(0.014, 0.018, 0.028),
+                Vec3::new(0.0, 0.0, 0.0),
+                Vec3::new(0.03, 0.11, 0.22),
             ),
+        };
+        let storm_cloud_target: Vec3 = if tod == TimeOfDayPreset3D::NeonMidnight {
+            Vec3::new(0.010, 0.014, 0.022)
+        } else {
+            Vec3::new(0.16, 0.21, 0.29)
         };
         let (cloud_rgb, cloud_em, river_rgb, river_rough): (Vec3, Vec3, Vec3, f32) = match weather {
             WeatherPreset3D::ClearSunny => (base_cloud_rgb, base_cloud_em, base_river_rgb, 0.08),
@@ -5799,7 +5962,7 @@ impl World3D {
                 0.07,
             ),
             WeatherPreset3D::Rainstorm => (
-                base_cloud_rgb.lerp(Vec3::new(0.16, 0.21, 0.29), 0.66),
+                base_cloud_rgb.lerp(storm_cloud_target, 0.66),
                 base_cloud_em.scale(0.22),
                 base_river_rgb.lerp(Vec3::new(0.04, 0.14, 0.22), 0.58),
                 0.045,
@@ -5843,13 +6006,13 @@ impl World3D {
             );
             rain_cfg.set_base_velocity(Vec3::new(-3.2, -21.0, 1.6));
             rain_cfg.set_velocity_spread(3.8);
-            rain_cfg.set_start_color(Color::rgba(175, 224, 255, 195));
-            rain_cfg.set_end_color(Color::rgba(92, 162, 235, 45));
-            rain_cfg.set_start_size_m(0.055);
-            rain_cfg.set_end_size_m(0.022);
+            rain_cfg.set_start_color(Color::rgba(92, 122, 162, 68));
+            rain_cfg.set_end_color(Color::rgba(48, 72, 110, 18));
+            rain_cfg.set_start_size_m(0.024);
+            rain_cfg.set_end_size_m(0.012);
             rain_cfg.set_min_lifetime(0.45);
             rain_cfg.set_max_lifetime(0.85);
-            rain_cfg.set_emissive_boost(1.1);
+            rain_cfg.set_emissive_boost(0.18);
             self.get_mut_niagara().emit_burst(12, &rain_cfg);
         }
         self.bump_world_revision();
@@ -10017,14 +10180,14 @@ impl World3D {
                     let orbit: f32 = self.get_camera_orbit_rad() + dt * 0.48;
                     self.set_camera_orbit_rad(orbit);
                     let eye: Vec3 = Vec3::new(
-                        car_pos.get_x() + orbit.sin() * 8.6,
-                        (car_elev + 2.75 + (orbit * 1.3).sin() * 0.55).max(water_cam_floor),
-                        car_pos.get_z() + orbit.cos() * 8.6,
+                        car_pos.get_x() + orbit.sin() * 5.5,
+                        (car_elev + 1.15 + (orbit * 1.3).sin() * 0.25).max(water_cam_floor),
+                        car_pos.get_z() + orbit.cos() * 5.5,
                     );
                     (
                         eye,
-                        Vec3::new(car_pos.get_x(), car_elev + 1.15, car_pos.get_z()),
-                        CAMERA_BASE_FOV_DEG + fov_boost * 0.5,
+                        Vec3::new(car_pos.get_x(), car_elev + 0.72, car_pos.get_z()),
+                        42.0 + fov_boost * 0.4,
                     )
                 }
                 CameraMode3D::Aerial => {
@@ -10104,17 +10267,18 @@ impl World3D {
                     (eye, tgt, 56.0)
                 }
                 CameraMode3D::Chase => {
-                    let chase_dist: f32 = 9.0 + chase_pullback + reverse_blend * 2.4;
-                    let drift_sway: f32 = phys.get_drift_slip_angle().clamp(-0.35, 0.35) * 1.15;
+                    let chase_dist: f32 = 6.35 + chase_pullback + reverse_blend * 5.8;
+                    let drift_sway: f32 =
+                        0.38 + phys.get_drift_slip_angle().clamp(-0.35, 0.35) * 0.95;
                     let eye: Vec3 = Vec3::new(
                         car_pos.get_x() + yaw.sin() * chase_dist + car_right.get_x() * drift_sway,
-                        (car_elev + 3.65 + chase_pullback * 0.10 + reverse_blend * 0.55)
+                        (car_elev + 1.94 + chase_pullback * 0.08 + reverse_blend * 0.42)
                             .max(water_cam_floor),
                         car_pos.get_z() + yaw.cos() * chase_dist + car_right.get_z() * drift_sway,
                     );
                     let tgt: Vec3 = Vec3::new(
                         car_pos.get_x() - yaw.sin() * 18.0,
-                        car_elev + 2.15 - reverse_blend * 0.65,
+                        car_elev + 0.82 - reverse_blend * 0.45,
                         car_pos.get_z() - yaw.cos() * 18.0,
                     );
                     (eye, tgt, CAMERA_BASE_FOV_DEG + fov_boost)

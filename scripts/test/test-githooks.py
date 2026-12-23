@@ -346,6 +346,28 @@ class EuvGitHooksTests(unittest.TestCase):
             "if os.environ.get('FAIL_PATTERN') == 'test-ui-verify.py':\n"
             "    sys.exit(1)\n",
         )
+        make_executable(
+            self.repo / "scripts/test/test-ui-stress-coverage.py",
+            "#!/usr/bin/env python3\n"
+            "import os, sys\n"
+            "with open(os.environ['STUB_LOG'], 'a', encoding='utf-8') as fh:\n"
+            "    fh.write('test-ui-stress-coverage.py\\n')\n"
+            "if os.environ.get('FAIL_PATTERN') == 'test-ui-stress-coverage.py':\n"
+            "    sys.exit(1)\n",
+        )
+        make_executable(
+            self.repo / "scripts/bench/ci-perf-ratchet.py",
+            "#!/usr/bin/env python3\n"
+            "import os, sys\n"
+            "with open(os.environ['STUB_LOG'], 'a', encoding='utf-8') as fh:\n"
+            "    fh.write('ci-perf-ratchet.py ' + ' '.join(sys.argv[1:]) + '\\n')\n"
+            "if os.environ.get('FAIL_PATTERN') == 'ci-perf-ratchet.py':\n"
+            "    sys.exit(1)\n",
+        )
+        self.write(
+            "performance/observability/baselines/ci-perf-baseline.json",
+            '{"schema_version":"ci-perf-baseline/v2","platforms":{}}\n',
+        )
         self.write(
             "scripts/test/coverage_runner.py",
             "import os, sys\n"
@@ -918,6 +940,12 @@ class EuvGitHooksTests(unittest.TestCase):
         self.assertIn("euv doctor", job("smoke"))
         self.assertIn("euv build --target all --plan", job("smoke"))
         self.assertIn("bash scripts/bench/stress-bench.sh --json-out dist/bench/stress-report.json", job("stress"))
+        self.assertIn("python3 scripts/test/test-ui-stress-coverage.py", job("stress"))
+        self.assertIn("python3 scripts/bench/ci-perf-ratchet.py --self-test", job("stress"))
+        self.assertIn(
+            "python3 scripts/bench/ci-perf-ratchet.py --current dist/bench/stress-report.json --baseline performance/observability/baselines/ci-perf-baseline.json",
+            job("stress"),
+        )
         self.assertIn("needs: [platform-checks, smoke, stress]", job("build"))
         self.assertIn("if: always()", job("build"))
         for key in ("platform-checks", "smoke", "stress"):

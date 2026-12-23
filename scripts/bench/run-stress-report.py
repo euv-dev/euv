@@ -68,6 +68,7 @@ BENCH_BUDGETS_MS: dict[str, float] = {
     "ui_error_boundary_happy_path": 2.0,
     "app_close_teardown": 5.0,
     "render_text_update_damage_repaint": 3.0,
+    "ui_codeblock_scroll_fullscreen": 12.0,
 }
 
 # Hard cold-start white-screen latency budgets (t0 boot -> first non-blank presented frame).
@@ -412,6 +413,12 @@ def verify_all_gates(
         "stress_game3d_240hz_stability_gpu",
         "stress_game3d_480hz_city_hud_pacing",
         "stress_cold_start_ttff",
+        "stress_ui_core_primitives_240hz",
+        "stress_ui_forms_inputs_240hz",
+        "stress_ui_navigation_overlays_240hz",
+        "stress_ui_data_ai_dev_240hz",
+        "stress_ui_visual_media_dynamic_240hz",
+        "stress_ui_codeblock_scroll_fullscreen_240hz",
     ]
     high_refresh_240_scenarios = {
         "stress_scroll_240hz_stability",
@@ -599,6 +606,25 @@ def verify_all_gates(
     if tui_entry and "idle_bytes=0" not in str(tui_entry.get("detail", "")):
         failures.append(
             f"stress_terminal_tui_diff: non-zero idle flush bytes ({tui_entry.get('detail')})"
+        )
+
+    for ui_scenario in (
+        "stress_ui_core_primitives_240hz",
+        "stress_ui_forms_inputs_240hz",
+        "stress_ui_navigation_overlays_240hz",
+        "stress_ui_data_ai_dev_240hz",
+        "stress_ui_visual_media_dynamic_240hz",
+    ):
+        ui_entry = entries.get(ui_scenario)
+        if ui_entry and "rendered=0/" in str(ui_entry.get("detail", "")):
+            failures.append(
+                f"{ui_scenario}: zero rendered frames ({ui_entry.get('detail')})"
+            )
+
+    cb_entry = entries.get("stress_ui_codeblock_scroll_fullscreen_240hz")
+    if cb_entry and "fs_toggles=0" in str(cb_entry.get("detail", "")):
+        failures.append(
+            f"stress_ui_codeblock_scroll_fullscreen_240hz: zero fullscreen toggles ({cb_entry.get('detail')})"
         )
 
     if automation_passed is False:

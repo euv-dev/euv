@@ -1238,19 +1238,108 @@ impl EuvCodeBlock {
             (inline_copy_btn, inline_copy_txt),
             select_mode,
         ): CodeBlockFullscreenMeta = meta;
-        let (_, copied_cell, copy_timer_slot, modal_copy_slot, modal_on_copy): CodeBlockFullscreenExtra<'_> = extra;
+        let (
+            _,
+            copied_cell,
+            copy_timer_slot,
+            modal_copy_slot,
+            modal_on_copy,
+            inline_virtual_index,
+        ): CodeBlockFullscreenExtra<'_> = extra;
         let live_tok: ThemeTokens = live_tokens_untracked(tokens);
         let live_palette: ThemePalette = live_tok.get_palette();
         let live_eva: CodeThemePalette = CodeThemePalette::resolve(live_tok.get_mode());
         let header_surface: SurfaceColors = resolve_toolbar_header_surface(live_palette);
         let action_surface: SurfaceColors =
             resolve_toolbar_action_surface(live_palette, false, false);
-        let (modal_body_row, modal_code_col): (NodeId, NodeId) = mount_code_split_body(
-            modal_code_rc,
-            code_lang,
-            live_eva,
-            (show_nums, CODE_MODAL_FONT_SIZE, select_mode),
-        );
+        let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
+        let vp_sig: Signal<Size> = ctx.get_viewport_size();
+        let init_vp: Size = vp_sig.get_untracked();
+        let init_fs: FullscreenSafeLayout =
+            resolve_fullscreen_safe_layout(init_vp, safe_sig.get_untracked());
+        let mut modal_scroll_st: Style = Style::default();
+        modal_scroll_st
+            .get_mut_layout()
+            .set_flex_direction(FlexDirection::Column)
+            .set_align_items(AlignItems::Start);
+        let scroll_secondary_style: Style = style! {
+            modal_scroll_st
+            Flex::Grow(FlexFactor::One)
+            Flex::Shrink(FlexFactor::One)
+            Flex::Basis(Length::Number(0.0))
+            Height::Min(Length::Number(0.0))
+            Width::Size(Length::Percent(100.0))
+            Space::Padding(Edges::new(
+                0.0,
+                init_fs.get_body_padding().get_right(),
+                SPACE_MD + init_fs.get_body_padding().get_bottom(),
+                init_fs.get_body_padding().get_left()
+            ))
+            Interact::StopScroll(Toggle::On)
+        };
+        let modal_line_est: usize = inline_virtual_index
+            .map(|idx: &Rc<CodeBlockVirtualIndex>| idx.line_count())
+            .unwrap_or_else(|| modal_code_rc.bytes().filter(|b: &u8| *b == b'\n').count() + 1);
+        let (body_scroll_node, modal_code_col): (NodeId, NodeId) =
+            if modal_line_est > CODE_VIRTUAL_THRESHOLD_LINES {
+                let v_idx: Rc<CodeBlockVirtualIndex> =
+                    inline_virtual_index.map(Rc::clone).unwrap_or_else(|| {
+                        Rc::new(CodeBlockVirtualIndex::new(
+                            Rc::clone(modal_code_rc),
+                            code_lang,
+                        ))
+                    });
+                let g_w: f32 = if show_nums {
+                    compute_code_gutter_width(v_idx.line_count(), CODE_MODAL_FONT_SIZE)
+                } else {
+                    0.0
+                };
+                let est_vp_h: f32 = if init_vp.get_height() > 64.0 {
+                    (init_vp.get_height() - 48.0).max(240.0)
+                } else {
+                    CODE_DEFAULT_MAX_HEIGHT * 2.0
+                };
+                ctx.get_scene().with_write(
+                    |tree: &mut SceneTree| {
+                        let sv: NodeId = tree.create_scroll_view(scroll_secondary_style);
+                        let (body_row, _, code_col_id): (NodeId, NodeId, NodeId) =
+                            mount_code_virtual_body_in_tree(
+                                tree,
+                                ctx,
+                                sv,
+                                v_idx,
+                                live_eva,
+                                (
+                                    g_w,
+                                    show_nums,
+                                    select_mode,
+                                    true,
+                                    CODE_MODAL_FONT_SIZE,
+                                    est_vp_h,
+                                ),
+                            );
+                        tree.append_child(sv, body_row);
+                        (sv, code_col_id)
+                    },
+                    (NodeId::default(), NodeId::default()),
+                )
+            } else {
+                let (modal_body_row, code_col_id): (NodeId, NodeId) = mount_code_split_body(
+                    modal_code_rc,
+                    code_lang,
+                    live_eva,
+                    (show_nums, CODE_MODAL_FONT_SIZE, select_mode),
+                );
+                let sv: NodeId = ctx.get_scene().with_write(
+                    |tree: &mut SceneTree| {
+                        let node_sv: NodeId = tree.create_scroll_view(scroll_secondary_style);
+                        tree.append_child(node_sv, modal_body_row);
+                        node_sv
+                    },
+                    NodeId::default(),
+                );
+                (sv, code_col_id)
+            };
         let m_copy_str: Rc<str> = Rc::clone(modal_code_rc);
         let m_copy_cb: Option<MarkdownStrCallback> = modal_on_copy.cloned();
         let m_ctx: Context = ctx.clone();
@@ -1362,21 +1451,11 @@ impl EuvCodeBlock {
             .a11y_label(CODE_BUTTON_CLOSE)
             .on_click(on_close_btn)
             .mount();
-        let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
-        let vp_sig: Signal<Size> = ctx.get_viewport_size();
-        let init_fs: FullscreenSafeLayout =
-            resolve_fullscreen_safe_layout(vp_sig.get_untracked(), safe_sig.get_untracked());
-        let mut modal_scroll_st: Style = Style::default();
-        modal_scroll_st
-            .get_mut_layout()
-            .set_flex_direction(FlexDirection::Column)
-            .set_align_items(AlignItems::Start);
         let mut top_bar_node: NodeId = NodeId::default();
         let mut modal_dot_red: NodeId = NodeId::default();
         let mut modal_dot_yellow: NodeId = NodeId::default();
         let mut modal_dot_green: NodeId = NodeId::default();
         let mut modal_div_node: NodeId = NodeId::default();
-        let mut body_scroll_node: NodeId = NodeId::default();
         let column_sixth_style: Style = style! {
             Width::Size(Length::Percent(100.0))
             Height::Size(Length::Percent(100.0))
@@ -1442,21 +1521,6 @@ impl EuvCodeBlock {
             Flex::Shrink(FlexFactor::None)
             Paint::Background(live_palette.get_border())
         };
-        let scroll_secondary_style: Style = style! {
-            modal_scroll_st
-            Flex::Grow(FlexFactor::One)
-            Flex::Shrink(FlexFactor::One)
-            Flex::Basis(Length::Number(0.0))
-            Height::Min(Length::Number(0.0))
-            Width::Size(Length::Percent(100.0))
-            Space::Padding(Edges::new(
-                0.0,
-                init_fs.get_body_padding().get_right(),
-                SPACE_MD + init_fs.get_body_padding().get_bottom(),
-                init_fs.get_body_padding().get_left()
-            ))
-            Interact::StopScroll(Toggle::On)
-        };
         let card: NodeId = view! {
             column {
                 style: column_sixth_style
@@ -1488,11 +1552,7 @@ impl EuvCodeBlock {
                     node_ref: modal_div_node
                     style: view_seventh_style
                 }
-                scroll {
-                    node_ref: body_scroll_node
-                    style: scroll_secondary_style
-                    { modal_body_row }
-                }
+                { body_scroll_node }
             }
         };
         let handle_safe: SceneHandle = ctx.get_scene().clone();
@@ -1558,7 +1618,7 @@ impl EuvCodeBlock {
                     SPACE_MD + fs_body.get_bottom(),
                     fs_body.get_left(),
                 );
-                handle_safe.with_write(
+                let scroll_refresh_handler: Option<EventHandler> = handle_safe.with_write(
                     |tree: &mut SceneTree| {
                         let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                         if let Some(node_entry) = tree.get_node_mut(top_bar_node) {
@@ -1577,9 +1637,20 @@ impl EuvCodeBlock {
                                 tree.mark_dirty(body_scroll_node, dirty_l | DIRTY_PAINT);
                             }
                         }
+                        tree.get_node(body_scroll_node).and_then(|sn: &SceneNode| {
+                            sn.get_handlers()
+                                .handler_for(&EventKind::Scroll(Point::default()))
+                        })
                     },
-                    (),
+                    None,
                 );
+                if let Some(handler) = scroll_refresh_handler
+                    && let Ok(mut guard) = handler.try_borrow_mut()
+                {
+                    let refresh_ev: Event =
+                        Event::new(body_scroll_node, EventKind::Scroll(Point::default()));
+                    (guard)(&refresh_ev);
+                }
             })
         });
         ctx.get_scene().with_write(
@@ -2057,6 +2128,7 @@ impl EuvCodeBlock {
             scroll_st.get_mut_layout().set_overflow(Overflow::Hidden);
             tree.create_view(scroll_st)
         };
+        let modal_virtual_index: Option<Rc<CodeBlockVirtualIndex>> = virtual_index_opt.clone();
         let (body_row, code_h_scroll, code_col): (NodeId, NodeId, NodeId) =
             if let Some(v_index) = virtual_index_opt {
                 let est_vp_h: f32 = if constrain_height {
@@ -2420,6 +2492,7 @@ impl EuvCodeBlock {
                         &copy_timer_slot,
                         &modal_copy_slot,
                         modal_on_copy.as_ref(),
+                        modal_virtual_index.as_ref(),
                     ),
                 )
             },

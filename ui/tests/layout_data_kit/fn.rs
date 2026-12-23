@@ -1824,3 +1824,109 @@ fn hot_path_media_inplace_updates_datagrid_hover_selectors_closed_portal_and_cha
     let _: FrameStats = app.step_frame().unwrap();
     ReactiveRuntime::reset();
 }
+
+#[test]
+fn datagrid_rc_sharing_hashset_selection_ascii_filter_and_keyboard_paging() {
+    ReactiveRuntime::reset();
+    assert!(contains_case_insensitive_needle("Alpha", "", true));
+    assert!(contains_case_insensitive_needle("Engineering", "ENG", true));
+    assert!(!contains_case_insensitive_needle("Go", "rust", true));
+    assert!(contains_case_insensitive_needle(
+        "中文测试数据",
+        "测试",
+        false
+    ));
+    assert!(!contains_case_insensitive_needle(
+        "中文测试数据",
+        "缺失",
+        false
+    ));
+    let plain_num: GridCellSortKey = precompute_grid_cell_key(" 42.5 ", true);
+    assert_eq!(plain_num.0, Some(42.5));
+    let currency_num: GridCellSortKey = precompute_grid_cell_key("$1,250.75", true);
+    assert_eq!(currency_num.0, Some(1250.75));
+    let cols: Vec<EuvDataGridColumn> = vec![
+        EuvDataGridColumn::new("name".to_string(), "Name".to_string()),
+        EuvDataGridColumn::new("score".to_string(), "Score".to_string()).numeric(true),
+    ];
+    let rows: Vec<Vec<String>> = (0..25usize)
+        .map(|idx: usize| vec![format!("Item {idx:02}"), format!("{}", idx * 10)])
+        .collect();
+    let sel_sig: Signal<Vec<usize>> = Signal::new((0..25usize).collect());
+    let page_sig: Signal<usize> = Signal::new(1);
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(960, 720).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let mut app: App = App::headless(cfg).expect("datagrid keyboard paging app");
+    let root_id: NodeId = app.mount(move || {
+        EuvDataGrid::new(cols.clone(), rows.clone(), tokens)
+            .page_size(5)
+            .selected_rows(sel_sig)
+            .page(page_sig)
+            .render()
+    });
+    let _: FrameStats = app.step_frame().expect("datagrid init frame");
+    let grid_id: NodeId = app
+        .get_scene()
+        .with_read(
+            |tree: &SceneTree| -> Option<NodeId> {
+                let mut stack: Vec<NodeId> = vec![root_id];
+                while let Some(nid) = stack.pop() {
+                    if let Some(node) = tree.get_node(nid) {
+                        if node
+                            .a11y_props_ref()
+                            .is_some_and(|a: &A11yProps| a.get_role() == A11yRole::Grid)
+                        {
+                            return Some(nid);
+                        }
+                        for &child in tree.children_vec(nid).iter().rev() {
+                            stack.push(child);
+                        }
+                    }
+                }
+                None
+            },
+            None,
+        )
+        .expect("EuvDataGrid must expose A11yRole::Grid");
+    let wid: WindowId = app.get_window_state().get_id();
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            let _: Vec<(EventHandler, Event)> = tree.update_focus(Some(grid_id));
+        },
+        (),
+    );
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::PageDown, Modifiers::default(), false),
+    ));
+    let _: FrameStats = app.step_frame().expect("page down");
+    assert_eq!(page_sig.get_untracked(), 2);
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::End, Modifiers::default(), false),
+    ));
+    let _: FrameStats = app.step_frame().expect("end");
+    assert_eq!(page_sig.get_untracked(), 5);
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::PageUp, Modifiers::default(), false),
+    ));
+    let _: FrameStats = app.step_frame().expect("page up");
+    assert_eq!(page_sig.get_untracked(), 4);
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Home, Modifiers::default(), false),
+    ));
+    let _: FrameStats = app.step_frame().expect("home");
+    assert_eq!(page_sig.get_untracked(), 1);
+    app.dispatch_window_event(WindowEvent::KeyDown(
+        wid,
+        KeyEvent::new(KeyCode::Character('x'), Modifiers::default(), false),
+    ));
+    let _: FrameStats = app.step_frame().expect("noop key");
+    assert_eq!(page_sig.get_untracked(), 1);
+    ReactiveRuntime::reset();
+}
