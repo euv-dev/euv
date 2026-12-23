@@ -969,6 +969,13 @@ fn android_ios_and_harmony_uninstall_data_retention_config_and_artifacts() {
     assert!(ios_main_m.contains("kSecClassGenericPassword"));
     assert!(ios_main_m.contains("kSecAttrAccessibleAfterFirstUnlock"));
     assert!(ios_main_m.contains("euvRehydrateUserDefaultsFromKeychainIfEmpty()"));
+    assert!(ios_main_m.contains("beginBackgroundTaskWithName:@\"euv-ota-download\""));
+    assert!(ios_main_m.contains("ephemeralSessionConfiguration"));
+    assert!(ios_main_m.contains("waitsForConnectivity = YES"));
+    assert!(ios_main_m.contains("stringByAppendingString:@\".part\""));
+    assert!(ios_main_m.contains("forHTTPHeaderField:@\"Range\""));
+    assert!(ios_main_m.contains("status == 206"));
+    assert!(ios_main_m.contains("status == 416"));
     let mut harmony_on: HarmonyBuildConfig = HarmonyBuildConfig::default();
     assert!(harmony_on.get_retain_data_on_uninstall());
     let _: &mut HarmonyBuildConfig = harmony_on
@@ -1316,6 +1323,12 @@ fn android_bridge_http_download_persistence_and_permissions_superset() {
         "currentUrl.contains(\"/releases\")",
         "\"/releases/download/\"",
         "\"/releases/assets/\"",
+        "destPath + \".part\"",
+        "conn.setRequestProperty(\"Range\"",
+        "code == 416",
+        "code == 206",
+        "setReadTimeout(15000)",
+        "partFile.renameTo(outFile)",
         "getFD().sync()",
     ] {
         assert!(

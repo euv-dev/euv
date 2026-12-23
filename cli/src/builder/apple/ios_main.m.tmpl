@@ -275,31 +275,103 @@ int32_t euv_ios_http_download(const char *url_c, const char *dest_c) {
     if (parent.length > 0) {
         [[NSFileManager defaultManager] createDirectoryAtPath:parent withIntermediateDirectories:YES attributes:nil error:nil];
     }
-    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url
-                                                       cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
-                                                   timeoutInterval:60.0];
-    [req setValue:@"euv-updater/1.0" forHTTPHeaderField:@"User-Agent"];
-    if ([urlStr containsString:@"/releases/"]) {
-        [req setValue:@"application/vnd.github+json" forHTTPHeaderField:@"Accept"];
-    }
-    dispatch_semaphore_t sem = dispatch_semaphore_create(0);
-    __block int32_t ok = 0;
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSString *partStr = [destStr stringByAppendingString:@".part"];
     NSURL *destUrl = [NSURL fileURLWithPath:destStr];
-    NSURLSessionDownloadTask *task = [[NSURLSession sharedSession]
-        downloadTaskWithRequest:req
-              completionHandler:^(NSURL * _Nullable location, NSURLResponse * _Nullable response, NSError * _Nullable error) {
-        NSHTTPURLResponse *http = [response isKindOfClass:[NSHTTPURLResponse class]] ? (NSHTTPURLResponse *)response : nil;
-        if (!error && location && (!http || (http.statusCode >= 200 && http.statusCode < 300))) {
-            NSFileManager *fm = [NSFileManager defaultManager];
-            [fm removeItemAtURL:destUrl error:nil];
-            if ([fm moveItemAtURL:location toURL:destUrl error:nil]) {
-                ok = 1;
-            }
+    NSURL *partUrl = [NSURL fileURLWithPath:partStr];
+    BOOL isApiMeta = ([urlStr containsString:@"api.github.com"] || [urlStr containsString:@"/repos/"])
+        && [urlStr containsString:@"/releases"]
+        && ![urlStr containsString:@"/releases/download/"]
+        && ![urlStr containsString:@"/releases/assets/"];
+    __block UIBackgroundTaskIdentifier bgTask = UIBackgroundTaskInvalid;
+    UIApplication *sharedApp = [UIApplication sharedApplication];
+    bgTask = [sharedApp beginBackgroundTaskWithName:@"euv-ota-download" expirationHandler:^{
+        if (bgTask != UIBackgroundTaskInvalid) {
+            [sharedApp endBackgroundTask:bgTask];
+            bgTask = UIBackgroundTaskInvalid;
         }
-        dispatch_semaphore_signal(sem);
     }];
-    [task resume];
-    dispatch_semaphore_wait(sem, DISPATCH_TIME_FOREVER);
+    int32_t ok = 0;
+    for (int attempt = 0; attempt < 2 && ok == 0; attempt++) {
+        unsigned long long resumeOffset = 0;
+        NSDictionary *partAttrs = [fm attributesOfItemAtPath:partStr error:nil];
+        if (partAttrs) {
+            resumeOffset = [partAttrs fileSize];
+        }
+        NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url
+                                                           cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
+                                                       timeoutInterval:15.0];
+        [req setValue:@"euv-updater/1.0" forHTTPHeaderField:@"User-Agent"];
+        [req setValue:(isApiMeta ? @"application/vnd.github+json" : @"*/*") forHTTPHeaderField:@"Accept"];
+        if (resumeOffset > 0) {
+            [req setValue:[NSString stringWithFormat:@"bytes=%llu-", resumeOffset] forHTTPHeaderField:@"Range"];
+        }
+        NSURLSessionConfiguration *cfg = [NSURLSessionConfiguration ephemeralSessionConfiguration];
+        cfg.timeoutIntervalForRequest = 15.0;
+        cfg.timeoutIntervalForResource = 300.0;
+        if (@available(iOS 11.0, *)) {
+            cfg.waitsForConnectivity = YES;
+        }
+        NSURLSession *session = [NSURLSession sessionWithConfiguration:cfg];
+        dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+        __block int32_t attemptOk = 0;
+        __block BOOL retryFreshRange = NO;
+        NSURLSessionDownloadTask *task = [session
+            downloadTaskWithRequest:req
+                  completionHandler:^(NSURL * _Nullable location, NSURLResponse * _Nullable response, NSError * _Nullable error) {
+            NSHTTPURLResponse *http = [response isKindOfClass:[NSHTTPURLResponse class]] ? (NSHTTPURLResponse *)response : nil;
+            NSInteger status = http ? http.statusCode : 200;
+            if (!error && status == 416 && resumeOffset > 0) {
+                [fm removeItemAtPath:partStr error:nil];
+                retryFreshRange = YES;
+            } else if (!error && location && status >= 200 && status < 300) {
+                if (status == 206 && resumeOffset > 0 && [fm fileExistsAtPath:partStr]) {
+                    NSFileHandle *dst = [NSFileHandle fileHandleForWritingAtPath:partStr];
+                    NSFileHandle *src = [NSFileHandle fileHandleForReadingAtPath:location.path];
+                    if (dst && src) {
+                        [dst seekToEndOfFile];
+                        @autoreleasepool {
+                            NSData *chunk = nil;
+                            while ((chunk = [src readDataOfLength:65536]).length > 0) {
+                                [dst writeData:chunk];
+                            }
+                        }
+                        [dst synchronizeFile];
+                        [dst closeFile];
+                        [src closeFile];
+                        [fm removeItemAtURL:destUrl error:nil];
+                        if ([fm moveItemAtURL:partUrl toURL:destUrl error:nil]) {
+                            attemptOk = 1;
+                        }
+                    }
+                } else {
+                    [fm removeItemAtURL:partUrl error:nil];
+                    if ([fm moveItemAtURL:location toURL:partUrl error:nil]) {
+                        [fm removeItemAtURL:destUrl error:nil];
+                        if ([fm moveItemAtURL:partUrl toURL:destUrl error:nil]) {
+                            attemptOk = 1;
+                        }
+                    }
+                }
+            }
+            dispatch_semaphore_signal(sem);
+        }];
+        [task resume];
+        dispatch_time_t deadline = dispatch_time(DISPATCH_TIME_NOW, (int64_t)(180 * NSEC_PER_SEC));
+        if (dispatch_semaphore_wait(sem, deadline) != 0) {
+            [task cancel];
+        }
+        [session invalidateAndCancel];
+        if (attemptOk != 0) {
+            ok = 1;
+        } else if (!retryFreshRange) {
+            break;
+        }
+    }
+    if (bgTask != UIBackgroundTaskInvalid) {
+        [sharedApp endBackgroundTask:bgTask];
+        bgTask = UIBackgroundTaskInvalid;
+    }
     return ok;
 }
 

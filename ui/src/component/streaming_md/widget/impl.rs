@@ -66,6 +66,42 @@ impl EuvStreamingMarkdown {
         self
     }
 
+    /// Sets the interactive text selection mode applied to rendered prose and embedded `EuvCodeBlock`s.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source component.
+    /// - `TextSelectMode` - Selection mode applied to prose and embedded code lines.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated component.
+    #[must_use]
+    pub fn text_select(mut self, mode: TextSelectMode) -> Self {
+        let _: &mut Self = self.set_text_select(Some(mode));
+        self
+    }
+
+    /// Controls whether rendered prose and embedded code lines are selectable and copyable.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source component.
+    /// - `bool` - `true` enables `TextSelectMode::SelectAndCopy`, `false` sets `TextSelectMode::None`.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated component.
+    #[must_use]
+    pub fn selectable(self, enabled: bool) -> Self {
+        let mode: TextSelectMode = if enabled {
+            TextSelectMode::SelectAndCopy
+        } else {
+            TextSelectMode::None
+        };
+        self.text_select(mode)
+    }
+
     /// Registers a callback invoked when a Markdown hyperlink or citation source URL is activated.
     ///
     /// # Arguments
@@ -145,6 +181,8 @@ impl EuvStreamingMarkdown {
         let thinking_ms_sig: Option<Signal<u64>> = self.get_thinking_elapsed_ms();
         let max_height: f32 = self.get_max_height();
         let cb_collapsed: bool = self.get_code_blocks_collapsed_by_default();
+        let text_select: Option<TextSelectMode> = self.get_text_select();
+        let cb_opts: (bool, Option<TextSelectMode>) = (cb_collapsed, text_select);
         let Self {
             style,
             on_link_click,
@@ -201,6 +239,9 @@ impl EuvStreamingMarkdown {
             let _: &mut LayoutStyle = scroll_st
                 .get_mut_layout()
                 .set_max_height(Length::Number(max_height));
+        }
+        if let Some(sel_mode) = text_select {
+            let _: &mut TextStyle = scroll_st.get_mut_text().set_text_select(Some(sel_mode));
         }
         let host_col_st: Style = if use_inner_scroll {
             style! {
@@ -556,7 +597,7 @@ impl EuvStreamingMarkdown {
                                     citations_sig,
                                     selected_citation,
                                     &callbacks_stream,
-                                    cb_collapsed,
+                                    cb_opts,
                                 )
                             })
                             .collect()
@@ -573,7 +614,7 @@ impl EuvStreamingMarkdown {
                                     citations_sig,
                                     selected_citation,
                                     &callbacks_stream,
-                                    cb_collapsed,
+                                    cb_opts,
                                 )
                             })
                             .collect()
@@ -793,7 +834,7 @@ impl EuvStreamingMarkdown {
                                             citations_sig,
                                             selected_citation,
                                             &callbacks_stream,
-                                            cb_collapsed,
+                                            cb_opts,
                                         ));
                                     }
                                 }
@@ -821,7 +862,7 @@ impl EuvStreamingMarkdown {
                                             citations_sig,
                                             selected_citation,
                                             &callbacks_stream,
-                                            cb_collapsed,
+                                            cb_opts,
                                         ));
                                     }
                                 }
@@ -919,7 +960,7 @@ impl EuvStreamingMarkdown {
                                     citations_sig,
                                     selected_citation,
                                     &callbacks_stream,
-                                    cb_collapsed,
+                                    cb_opts,
                                 )
                             })
                             .collect();

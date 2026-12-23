@@ -2731,6 +2731,7 @@ fn assert_updater_wasm_live_mount_persistence_and_abi_rejection() {
     assert!(!active_wasm_manifest_path(&stage_dir).exists());
     assert_eq!(clear_ctrl.snapshot().get_wasm_version(), 0);
     let _: io::Result<()> = fs::remove_dir_all(&stage_dir);
+    assert_release_updater_resumes_stalled_and_failed_downloads_on_foreground_return();
 }
 
 #[test]
@@ -6433,4 +6434,182 @@ fn touch_drag_engages_at_six_dp_slop_without_ten_dp_dead_zone() {
         PointerEvent::touch(1, 180.0, 312.0),
     ));
     reset_reactive_runtime();
+}
+
+fn assert_release_updater_resumes_stalled_and_failed_downloads_on_foreground_return() {
+    let curl_args: Vec<String> = build_curl_args(
+        "https://example.com/app.dmg",
+        "/tmp/app.hdr",
+        "/tmp/app.dmg.part",
+        true,
+        false,
+    );
+    assert!(curl_args.iter().any(|a: &String| a == "--speed-limit"));
+    assert!(curl_args.iter().any(|a: &String| a == "--speed-time"));
+    assert!(curl_args.iter().any(|a: &String| a == "-C"));
+    let tmp_dir: PathBuf =
+        env::temp_dir().join(format!("euv-ota-bg-resume-{}", context_monotonic_wall_ms()));
+    let _: io::Result<()> = fs::remove_dir_all(&tmp_dir);
+    let release_json: String = json!([{
+        "tag_name": "v0.99.1",
+        "name": "v0.99.1",
+        "body": "OTA resume test",
+        "html_url": "https://github.com/euv-dev/euv/releases/tag/v0.99.1",
+        "published_at": "2026-12-23T00:00:00Z",
+        "draft": false,
+        "prerelease": false,
+        "assets": [
+            {
+                "name": "EuvShowcase-0.99.1-macos-arm64.dmg",
+                "browser_download_url": "https://example.com/releases/download/v0.99.1/EuvShowcase-0.99.1-macos-arm64.dmg",
+                "size": 1024,
+                "content_type": "application/octet-stream"
+            }
+        ]
+    }])
+    .to_string();
+    let attempt_counter: Arc<AtomicU64> = Arc::new(AtomicU64::new(0));
+    let attempt_for_cb: Arc<AtomicU64> = Arc::clone(&attempt_counter);
+    let json_for_cb: String = release_json.clone();
+    ReleaseUpdateController::register_http_handler(Some(Arc::new(
+        move |_url: &str,
+              dest: Option<&Path>,
+              on_prog: &dyn Fn(u64, u64),
+              cancel: &AtomicBool|
+              -> Result<Vec<u8>, String> {
+            if dest.is_none() {
+                return Ok(json_for_cb.as_bytes().to_vec());
+            }
+            let dest_path: &Path = dest.unwrap();
+            let part_path: PathBuf =
+                PathBuf::from(format!("{}{RELEASE_PART_EXT}", dest_path.display()));
+            if let Some(parent) = dest_path.parent() {
+                let _: io::Result<()> = fs::create_dir_all(parent);
+            }
+            let call_num: u64 = attempt_for_cb.fetch_add(1, Ordering::SeqCst);
+            if call_num == 0 {
+                fs::write(&part_path, vec![0xAB_u8; 256]).unwrap();
+                on_prog(256, 1024);
+                for _ in 0..80 {
+                    if cancel.load(Ordering::Acquire) {
+                        return Err(UPDATER_ERR_CANCELLED.to_string());
+                    }
+                    sleep(Duration::from_millis(10));
+                }
+                return Err("simulated stall".to_string());
+            }
+            if call_num == 1 {
+                let resumed_len: u64 = fs::metadata(&part_path)
+                    .map(|m: fs::Metadata| m.len())
+                    .unwrap_or(0);
+                assert_eq!(resumed_len, 256);
+                fs::write(dest_path, vec![0xCD_u8; 1024]).unwrap();
+                let _: io::Result<()> = fs::remove_file(&part_path);
+                on_prog(1024, 1024);
+                return Ok(Vec::new());
+            }
+            if call_num == 2 {
+                fs::write(&part_path, vec![0xEF_u8; 128]).unwrap();
+                on_prog(128, 1024);
+                return Err("socket dropped in background".to_string());
+            }
+            let resumed_len: u64 = fs::metadata(&part_path)
+                .map(|m: fs::Metadata| m.len())
+                .unwrap_or(0);
+            assert_eq!(resumed_len, 128);
+            fs::write(dest_path, vec![0x77_u8; 1024]).unwrap();
+            let _: io::Result<()> = fs::remove_file(&part_path);
+            on_prog(1024, 1024);
+            Ok(Vec::new())
+        },
+    )));
+    let mut ctrl: ReleaseUpdateController =
+        ReleaseUpdateController::new("euv-dev/euv".to_string(), "0.76.5".to_string());
+    ctrl.set_download_dir(tmp_dir.clone());
+    ctrl.set_auto_install(false);
+    ctrl.set_target(ReleaseTarget::new(
+        PlatformKind::MacOs,
+        "aarch64".to_string(),
+        false,
+    ));
+    assert!(ctrl.on_foreground().is_none());
+    assert!(ctrl.start_check());
+    let mut checked: bool = false;
+    for _ in 0..50 {
+        if let Some(snap) = ctrl.poll(None, RELEASE_HOT_UPDATE_SLOT)
+            && snap.get_phase() == ReleaseUpdatePhase::Available
+        {
+            checked = true;
+            break;
+        }
+        sleep(Duration::from_millis(10));
+    }
+    assert!(checked);
+    assert!(ctrl.start_download(ReleaseUpdateKind::Installer));
+    let mut saw_part: bool = false;
+    for _ in 0..50 {
+        if let Some(snap) = ctrl.poll(None, RELEASE_HOT_UPDATE_SLOT)
+            && snap.get_downloaded_bytes() == 256
+        {
+            saw_part = true;
+            break;
+        }
+        sleep(Duration::from_millis(10));
+    }
+    assert!(saw_part);
+    ctrl.on_background();
+    let resumed_snap: ReleaseUpdateSnapshot = ctrl
+        .on_foreground()
+        .expect("foreground return must resume backgrounded active download");
+    assert_eq!(resumed_snap.get_phase(), ReleaseUpdatePhase::Downloading);
+    assert_eq!(resumed_snap.get_downloaded_bytes(), 256);
+    assert_eq!(resumed_snap.get_detail(), UPDATER_DETAIL_RESUMING);
+    let mut ready_after_resume: bool = false;
+    for _ in 0..80 {
+        if let Some(snap) = ctrl.poll(None, RELEASE_HOT_UPDATE_SLOT)
+            && snap.get_phase() == ReleaseUpdatePhase::ReadyToInstall
+        {
+            ready_after_resume = true;
+            break;
+        }
+        sleep(Duration::from_millis(10));
+    }
+    assert!(ready_after_resume);
+    assert!(ctrl.on_foreground().is_none());
+    let _: io::Result<()> = fs::remove_file(
+        tmp_dir
+            .join("0.99.1")
+            .join("EuvShowcase-0.99.1-macos-arm64.dmg"),
+    );
+    assert!(ctrl.start_download(ReleaseUpdateKind::Installer));
+    ctrl.on_background();
+    let mut saw_bg_fail: bool = false;
+    for _ in 0..50 {
+        if let Some(snap) = ctrl.poll(None, RELEASE_HOT_UPDATE_SLOT)
+            && snap.get_phase() == ReleaseUpdatePhase::Failed
+        {
+            saw_bg_fail = true;
+            break;
+        }
+        sleep(Duration::from_millis(10));
+    }
+    assert!(saw_bg_fail);
+    let recovered_snap: ReleaseUpdateSnapshot = ctrl
+        .on_foreground()
+        .expect("foreground return must recover download that failed while backgrounded");
+    assert_eq!(recovered_snap.get_phase(), ReleaseUpdatePhase::Downloading);
+    assert_eq!(recovered_snap.get_downloaded_bytes(), 128);
+    let mut ready_after_fail: bool = false;
+    for _ in 0..80 {
+        if let Some(snap) = ctrl.poll(None, RELEASE_HOT_UPDATE_SLOT)
+            && snap.get_phase() == ReleaseUpdatePhase::ReadyToInstall
+        {
+            ready_after_fail = true;
+            break;
+        }
+        sleep(Duration::from_millis(10));
+    }
+    assert!(ready_after_fail);
+    ReleaseUpdateController::register_http_handler(None);
+    let _: io::Result<()> = fs::remove_dir_all(&tmp_dir);
 }

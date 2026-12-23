@@ -117,6 +117,11 @@ pub struct EuvChatMessage {
     #[get(type(copy))]
     #[prop(custom)]
     pub(crate) align_with_author: bool,
+    /// Optional interactive text selection mode applied to message prose and embedded code blocks while keeping chrome headers, avatars, timestamps, and buttons non-selectable.
+    #[new(skip)]
+    #[get(type(copy))]
+    #[prop(custom)]
+    pub(crate) text_select: Option<TextSelectMode>,
     /// Optional style overrides merged onto the outer message card (`style! { ... }`).
     #[new(skip)]
     #[get(type(copy))]

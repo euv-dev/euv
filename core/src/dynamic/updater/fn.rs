@@ -912,6 +912,10 @@ pub(crate) fn build_curl_args(
         "15".to_string(),
         UPDATER_CURL_MAX_TIME.to_string(),
         "600".to_string(),
+        UPDATER_CURL_SPEED_LIMIT_FLAG.to_string(),
+        UPDATER_CURL_SPEED_LIMIT_BYTES.to_string(),
+        UPDATER_CURL_SPEED_TIME_FLAG.to_string(),
+        UPDATER_CURL_SPEED_TIME_SECS.to_string(),
         "-A".to_string(),
         UPDATER_USER_AGENT.to_string(),
     ];
@@ -1240,8 +1244,16 @@ fn curl_download_native(
                     if let Some(mut stderr_pipe) = child.stderr.take() {
                         let _: io::Result<usize> = stderr_pipe.read_to_string(&mut err_buf);
                     }
-                    let _: io::Result<()> = fs::remove_file(&part_path);
                     let detail: &str = err_buf.trim();
+                    let part_len: u64 = fs::metadata(&part_path)
+                        .map(|meta: fs::Metadata| meta.len())
+                        .unwrap_or(0);
+                    if cleanup_target
+                        || part_len == 0
+                        || detail.contains(UPDATER_HTTP_RANGE_ERR_MARKER)
+                    {
+                        let _: io::Result<()> = fs::remove_file(&part_path);
+                    }
                     return Err(format!("download failed ({status}): {detail}"));
                 }
                 break;

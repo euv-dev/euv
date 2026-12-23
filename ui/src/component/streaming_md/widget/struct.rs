@@ -37,6 +37,11 @@ pub struct EuvStreamingMarkdown {
     #[get(type(copy))]
     #[prop(custom)]
     pub(crate) code_blocks_collapsed_by_default: bool,
+    /// Optional interactive text selection mode forwarded to prose and embedded `EuvCodeBlock`s (`None` inherits from ancestors).
+    #[new(skip)]
+    #[get(type(copy))]
+    #[prop(custom)]
+    pub(crate) text_select: Option<TextSelectMode>,
     /// Optional hyperlink click callback receiving the target URL.
     #[new(skip)]
     #[debug(skip)]

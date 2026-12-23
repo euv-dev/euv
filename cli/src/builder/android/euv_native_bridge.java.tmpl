@@ -763,6 +763,7 @@ public final class EuvNativeBridge {
         }
         boolean toFile = destPath != null && !destPath.isEmpty();
         File outFile = toFile ? new File(destPath) : null;
+        File partFile = toFile ? new File(destPath + ".part") : null;
         Proxy proxy = resolveEnvProxy();
         String lastError = "Android HTTPS download failed for " + urlStr;
         for (int attempt = 0; attempt < 3; attempt++) {
@@ -774,6 +775,7 @@ public final class EuvNativeBridge {
                         parent.mkdirs();
                     }
                 }
+                long resumeOffset = (toFile && partFile != null && partFile.isFile()) ? partFile.length() : 0L;
                 String currentUrl = urlStr;
                 boolean retryable = false;
                 boolean completed = false;
@@ -785,7 +787,7 @@ public final class EuvNativeBridge {
                     conn = (HttpURLConnection) ((proxy != null) ? parsed.openConnection(proxy) : parsed.openConnection());
                     conn.setInstanceFollowRedirects(false);
                     conn.setConnectTimeout(15000);
-                    conn.setReadTimeout(60000);
+                    conn.setReadTimeout(15000);
                     conn.setRequestProperty("User-Agent", "euv-updater/1.0");
                     boolean isApiMeta = (currentUrl.contains("api.github.com") || currentUrl.contains("/repos/"))
                         && currentUrl.contains("/releases")
@@ -794,6 +796,9 @@ public final class EuvNativeBridge {
                     conn.setRequestProperty("Accept", isApiMeta ? "application/vnd.github+json" : "*/*");
                     if (isApiMeta) {
                         conn.setRequestProperty("X-GitHub-Api-Version", "2022-11-28");
+                    }
+                    if (toFile && resumeOffset > 0L) {
+                        conn.setRequestProperty("Range", "bytes=" + resumeOffset + "-");
                     }
                     int code = conn.getResponseCode();
                     if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
@@ -805,6 +810,14 @@ public final class EuvNativeBridge {
                         }
                         currentUrl = new URL(parsed, loc).toString();
                         continue;
+                    }
+                    if (code == 416 && toFile && partFile != null && resumeOffset > 0L) {
+                        partFile.delete();
+                        resumeOffset = 0L;
+                        lastError = "HTTP 416 Range Not Satisfiable";
+                        retryable = true;
+                        completed = true;
+                        break;
                     }
                     if (code < 200 || code >= 300) {
                         String msg = conn.getResponseMessage();
@@ -822,9 +835,10 @@ public final class EuvNativeBridge {
                         completed = true;
                         break;
                     }
-                    if (toFile && outFile != null) {
+                    if (toFile && outFile != null && partFile != null) {
+                        boolean appendMode = (code == 206 && resumeOffset > 0L);
                         try (InputStream in = conn.getInputStream();
-                             FileOutputStream out = new FileOutputStream(outFile)) {
+                             FileOutputStream out = new FileOutputStream(partFile, appendMode)) {
                             byte[] buf = new byte[32768];
                             int n;
                             while ((n = in.read(buf)) >= 0) {
@@ -835,6 +849,21 @@ public final class EuvNativeBridge {
                                 out.getFD().sync();
                             } catch (Throwable ignored) {
                             }
+                        }
+                        if (outFile.exists()) {
+                            outFile.delete();
+                        }
+                        if (!partFile.renameTo(outFile)) {
+                            try (java.io.FileInputStream fis = new java.io.FileInputStream(partFile);
+                                 FileOutputStream fos = new FileOutputStream(outFile)) {
+                                byte[] buf = new byte[32768];
+                                int n;
+                                while ((n = fis.read(buf)) >= 0) {
+                                    fos.write(buf, 0, n);
+                                }
+                                fos.flush();
+                            }
+                            partFile.delete();
                         }
                         return new byte[] { 0 };
                     } else {

@@ -1157,7 +1157,7 @@ impl EuvCodeBlock {
         }
     }
 
-    /// Sets the interactive text selection and copy mode for code lines (`TextSelectMode::SelectAndCopy` by default).
+    /// Sets the interactive text selection and copy mode for code lines (`TextSelectMode::None` by default).
     ///
     /// # Arguments
     ///
