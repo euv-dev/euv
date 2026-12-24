@@ -202,6 +202,108 @@ pub struct AiDynamicToastState {
     pub(crate) seq: u64,
 }
 
+/// Serializable schema-versioned state snapshot used to preserve user state across dynamic spec hot updates.
+#[derive(Clone, Data, Debug, Default, Deserialize, New, PartialEq, Serialize)]
+pub struct AiDynamicStateSnapshot {
+    /// Schema version of the specification that produced this snapshot.
+    #[get(type(copy))]
+    pub(crate) version: u32,
+    /// Monotonic stream or update revision associated with this snapshot.
+    #[get(type(copy))]
+    pub(crate) revision: u64,
+    /// Captured reactive key-value state entries.
+    #[serde(default)]
+    pub(crate) state: AiDynamicStateMap,
+}
+
+/// Telemetry counters describing how a dynamic UI update reconciled existing scene nodes in place.
+#[derive(Clone, Copy, Data, Debug, Default, Eq, PartialEq)]
+pub struct AiDynamicReconcileStats {
+    /// Number of unchanged keyed nodes reused in place without remounting.
+    #[get(type(copy))]
+    pub(crate) reused_nodes: u64,
+    /// Number of newly appended nodes mounted for the first time.
+    #[get(type(copy))]
+    pub(crate) mounted_nodes: u64,
+    /// Number of changed nodes replaced in place while preserving unchanged siblings.
+    #[get(type(copy))]
+    pub(crate) replaced_nodes: u64,
+    /// Number of obsolete nodes disposed during reconciliation.
+    #[get(type(copy))]
+    pub(crate) removed_nodes: u64,
+}
+
+/// Bounded per-thread FIFO cache of tokenized dynamic expressions.
+#[derive(Clone, Data, Debug, Default)]
+pub(crate) struct AiDynamicExprTokenCache {
+    /// Cached token slices indexed by trimmed expression string.
+    pub(crate) entries: HashMap<String, Rc<Vec<AiDynamicExprToken>>>,
+    /// Insertion order queue for bounded eviction.
+    pub(crate) order: VecDeque<String>,
+    /// Total cache hits served without re-lexing.
+    #[get(type(copy))]
+    pub(crate) hits: u64,
+    /// Total cache misses requiring fresh lexing.
+    #[get(type(copy))]
+    pub(crate) misses: u64,
+}
+
+/// Mounted dynamic node slot tracked by the recursive keyed reconciler.
+#[derive(CustomDebug, Data)]
+pub(crate) struct AiDynamicMountedSlot {
+    /// Stable reconciliation key identifying this node among siblings.
+    pub(crate) key: String,
+    /// Last declarative specification rendered into this slot.
+    pub(crate) spec: AiDynamicNode,
+    /// Outer mounted scene node handle.
+    #[get(type(copy))]
+    pub(crate) node_id: NodeId,
+    /// Optional child-bearing container scene node when this slot supports in-place child diffing.
+    #[get(type(copy))]
+    pub(crate) children_host_id: Option<NodeId>,
+    /// Mounted child slots owned inside `children_host_id`.
+    pub(crate) child_slots: Vec<Self>,
+    /// Reactive scope owning effects and timers created by this slot.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) scope: Scope,
+}
+
+/// Context bundle passed down recursive dynamic UI reconciliation calls.
+#[derive(Clone)]
+pub(crate) struct AiDynamicReconcileCtx {
+    /// Shared dynamic runtime context.
+    pub(crate) runtime: AiDynamicRuntime,
+    /// Active loop evaluation scope.
+    pub(crate) scope: AiDynamicEvalScope,
+    /// Current 1-based recursion depth.
+    pub(crate) depth: usize,
+    /// Whether handlers and live theme tokens match the previously mounted tree.
+    pub(crate) same_env: bool,
+    /// Whether newly appended nodes should play a smooth streaming entrance transition.
+    pub(crate) animate_new: bool,
+}
+
+/// Persistent reconciliation state owned by a reactive `EuvAiDynamicUi` host container.
+#[derive(CustomDebug, Data)]
+pub(crate) struct AiDynamicReconcileState {
+    /// Currently mounted root dynamic slot, if any.
+    #[get(skip)]
+    pub(crate) root_slot: Option<AiDynamicMountedSlot>,
+    /// Non-spec placeholder scope (`EuvEmpty` or `EuvAlert`), if currently displayed.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) fallback_scope: Option<Scope>,
+    /// Last mounted handlers map used to detect handler changes requiring subtree refresh.
+    pub(crate) handlers: BTreeMap<String, Vec<AiDynamicOp>>,
+    /// Last mounted live theme tokens used to detect Light/Dark or scheme changes.
+    #[get(type(copy))]
+    pub(crate) tokens: Option<ThemeTokens>,
+    /// Cumulative reconciliation statistics across stream and spec updates.
+    #[get(type(copy))]
+    pub(crate) stats: AiDynamicReconcileStats,
+}
+
 /// Loop evaluation scope carrying active `Repeat` item and index bindings through templates, expressions, and ops.
 #[derive(Clone, Data, Debug, Default, PartialEq)]
 pub struct AiDynamicEvalScope {

@@ -331,6 +331,98 @@ pub(crate) fn salvage_streaming_ai_openui_stmt(raw: &str) -> Option<String> {
     None
 }
 
+/// Feeds one OpenUI-Lang source line into a running statement scanner, returning a completed balanced statement when delimiter depth returns to zero.
+///
+/// # Arguments
+///
+/// - `&str` - Single source line without trailing newline.
+/// - `&mut String` - Running statement accumulator.
+/// - `&mut Vec<char>` - Running open delimiter stack.
+/// - `&mut bool` - Running triple-quoted literal state.
+/// - `&mut Option<char>` - Running single/double quote state.
+/// - `&mut bool` - Running backslash escape state.
+///
+/// # Returns
+///
+/// - `Option<String>` - Completed balanced statement when ready.
+pub(crate) fn feed_ai_openui_line(
+    line: &str,
+    cur: &mut String,
+    delim_stack: &mut Vec<char>,
+    in_triple: &mut bool,
+    in_quote: &mut Option<char>,
+    escaped: &mut bool,
+) -> Option<String> {
+    let trimmed: &str = line.trim();
+    if !*in_triple
+        && cur.is_empty()
+        && (trimmed.is_empty() || trimmed.starts_with("//") || trimmed.starts_with('#'))
+    {
+        return None;
+    }
+    if !cur.is_empty() {
+        if *in_triple {
+            cur.push('\n');
+        } else {
+            cur.push(' ');
+        }
+    }
+    let slice: &str = if *in_triple { line } else { trimmed };
+    cur.push_str(slice);
+    let bytes: &[u8] = slice.as_bytes();
+    let mut idx: usize = 0;
+    while idx < bytes.len() {
+        let b: u8 = bytes[idx];
+        if *in_triple {
+            if bytes[idx..].starts_with(AI_OPENUI_TRIPLE_QUOTE) {
+                *in_triple = false;
+                idx += 3;
+                continue;
+            }
+            idx += 1;
+            continue;
+        }
+        if let Some(q) = *in_quote {
+            if *escaped {
+                *escaped = false;
+            } else if b == b'\\' {
+                *escaped = true;
+            } else if b == q as u8 {
+                *in_quote = None;
+            }
+            idx += 1;
+            continue;
+        }
+        if b == b'/' && idx + 1 < bytes.len() && bytes[idx + 1] == b'/' {
+            break;
+        }
+        if bytes[idx..].starts_with(AI_OPENUI_TRIPLE_QUOTE) {
+            *in_triple = true;
+            idx += 3;
+            continue;
+        }
+        match b {
+            b'"' | b'\'' => *in_quote = Some(b as char),
+            b'(' => delim_stack.push(')'),
+            b'[' => delim_stack.push(']'),
+            b'{' => delim_stack.push('}'),
+            b')' | b']' | b'}' => {
+                let _: Option<char> = delim_stack.pop();
+            }
+            _ => {}
+        }
+        idx += 1;
+    }
+    if !*in_triple && in_quote.is_none() && delim_stack.is_empty() {
+        let stmt: String = cur.trim().to_string();
+        cur.clear();
+        if !stmt.is_empty() {
+            return Some(stmt);
+        }
+    }
+    None
+}
+
 /// Splits raw OpenUI-Lang text into balanced logical statements, preserving multiline triple-quoted scripts.
 ///
 /// # Arguments
@@ -349,72 +441,15 @@ pub(crate) fn split_ai_openui_statements(raw: &str, streaming: bool) -> Vec<Stri
     let mut in_quote: Option<char> = None;
     let mut escaped: bool = false;
     for line in raw.lines() {
-        let trimmed: &str = line.trim();
-        if !in_triple
-            && cur.is_empty()
-            && (trimmed.is_empty() || trimmed.starts_with("//") || trimmed.starts_with('#'))
-        {
-            continue;
-        }
-        if !cur.is_empty() {
-            if in_triple {
-                cur.push('\n');
-            } else {
-                cur.push(' ');
-            }
-        }
-        let slice: &str = if in_triple { line } else { trimmed };
-        cur.push_str(slice);
-        let bytes: &[u8] = slice.as_bytes();
-        let mut idx: usize = 0;
-        while idx < bytes.len() {
-            let b: u8 = bytes[idx];
-            if in_triple {
-                if bytes[idx..].starts_with(AI_OPENUI_TRIPLE_QUOTE) {
-                    in_triple = false;
-                    idx += 3;
-                    continue;
-                }
-                idx += 1;
-                continue;
-            }
-            if let Some(q) = in_quote {
-                if escaped {
-                    escaped = false;
-                } else if b == b'\\' {
-                    escaped = true;
-                } else if b == q as u8 {
-                    in_quote = None;
-                }
-                idx += 1;
-                continue;
-            }
-            if b == b'/' && idx + 1 < bytes.len() && bytes[idx + 1] == b'/' {
-                break;
-            }
-            if bytes[idx..].starts_with(AI_OPENUI_TRIPLE_QUOTE) {
-                in_triple = true;
-                idx += 3;
-                continue;
-            }
-            match b {
-                b'"' | b'\'' => in_quote = Some(b as char),
-                b'(' => delim_stack.push(')'),
-                b'[' => delim_stack.push(']'),
-                b'{' => delim_stack.push('}'),
-                b')' | b']' | b'}' => {
-                    let _: Option<char> = delim_stack.pop();
-                }
-                _ => {}
-            }
-            idx += 1;
-        }
-        if !in_triple && in_quote.is_none() && delim_stack.is_empty() {
-            let stmt: String = cur.trim().to_string();
-            if !stmt.is_empty() {
-                statements.push(stmt);
-            }
-            cur.clear();
+        if let Some(stmt) = feed_ai_openui_line(
+            line,
+            &mut cur,
+            &mut delim_stack,
+            &mut in_triple,
+            &mut in_quote,
+            &mut escaped,
+        ) {
+            statements.push(stmt);
         }
     }
     if streaming
@@ -424,6 +459,70 @@ pub(crate) fn split_ai_openui_statements(raw: &str, streaming: bool) -> Vec<Stri
         statements.push(salvaged);
     }
     statements
+}
+
+/// Parses one balanced OpenUI-Lang statement and merges its hoisted binding or script into `prog`.
+///
+/// # Arguments
+///
+/// - `&mut AiOpenUiProgram` - Target hoisted program updated in place.
+/// - `&str` - Balanced OpenUI-Lang statement text.
+/// - `bool` - Suppresses non-fatal parse diagnostics when `true`.
+pub(crate) fn parse_and_insert_ai_openui_statement(
+    prog: &mut AiOpenUiProgram,
+    stmt: &str,
+    streaming: bool,
+) {
+    let tokens: Vec<AiOpenUiToken> = match tokenize_ai_openui_statement(stmt) {
+        Ok(toks) => toks,
+        Err(err) => {
+            if !streaming {
+                prog.problems.push(err);
+            }
+            return;
+        }
+    };
+    if tokens.len() < 3 {
+        return;
+    }
+    let AiOpenUiToken::Ident(lhs_name) = &tokens[0] else {
+        return;
+    };
+    if tokens[1] != AiOpenUiToken::Equals {
+        return;
+    }
+    let mut cursor: AiOpenUiCursor<'_> = AiOpenUiCursor {
+        tokens: &tokens[2..],
+        pos: 0,
+    };
+    match cursor.parse_expr() {
+        Ok(expr) => {
+            let name: String = lhs_name.clone();
+            if let AiOpenUiExpr::Call {
+                name: call_name,
+                args,
+            } = &expr
+                && call_name.eq_ignore_ascii_case(AI_OPENUI_KW_SCRIPT)
+                && let Some(AiOpenUiExpr::String(code)) = args.first()
+            {
+                let _: Option<String> = prog.scripts.insert(name.clone(), code.clone());
+            } else {
+                let is_meta: bool = name.eq_ignore_ascii_case(AI_OPENUI_KW_STATE)
+                    || name.eq_ignore_ascii_case(AI_OPENUI_KW_TITLE)
+                    || name.eq_ignore_ascii_case(AI_OPENUI_KW_SUBTITLE)
+                    || name.eq_ignore_ascii_case(AI_OPENUI_KW_ON_MOUNT);
+                if !is_meta && (prog.entry_ident.is_empty() || name == AI_OPENUI_ROOT_IDENT) {
+                    prog.entry_ident = name.clone();
+                }
+                let _: Option<AiOpenUiExpr> = prog.bindings.insert(name, expr);
+            }
+        }
+        Err(err) => {
+            if !streaming {
+                prog.problems.push(err);
+            }
+        }
+    }
 }
 
 /// Parses an OpenUI-Lang source string into a hoisted [`AiOpenUiProgram`].
@@ -442,83 +541,31 @@ pub(crate) fn parse_ai_openui_program(raw: &str, streaming: bool) -> AiOpenUiPro
     let mut prog: AiOpenUiProgram = AiOpenUiProgram::default();
     let statements: Vec<String> = split_ai_openui_statements(&body, streaming);
     for stmt in statements {
-        let tokens: Vec<AiOpenUiToken> = match tokenize_ai_openui_statement(&stmt) {
-            Ok(toks) => toks,
-            Err(err) => {
-                if !streaming {
-                    prog.problems.push(err);
-                }
-                continue;
-            }
-        };
-        if tokens.len() < 3 {
-            continue;
-        }
-        let AiOpenUiToken::Ident(lhs_name) = &tokens[0] else {
-            continue;
-        };
-        if tokens[1] != AiOpenUiToken::Equals {
-            continue;
-        }
-        let mut cursor: AiOpenUiCursor<'_> = AiOpenUiCursor {
-            tokens: &tokens[2..],
-            pos: 0,
-        };
-        match cursor.parse_expr() {
-            Ok(expr) => {
-                let name: String = lhs_name.clone();
-                if let AiOpenUiExpr::Call {
-                    name: call_name,
-                    args,
-                } = &expr
-                    && call_name.eq_ignore_ascii_case(AI_OPENUI_KW_SCRIPT)
-                    && let Some(AiOpenUiExpr::String(code)) = args.first()
-                {
-                    let _: Option<String> = prog.scripts.insert(name.clone(), code.clone());
-                } else {
-                    let is_meta: bool = name.eq_ignore_ascii_case(AI_OPENUI_KW_STATE)
-                        || name.eq_ignore_ascii_case(AI_OPENUI_KW_TITLE)
-                        || name.eq_ignore_ascii_case(AI_OPENUI_KW_SUBTITLE)
-                        || name.eq_ignore_ascii_case(AI_OPENUI_KW_ON_MOUNT);
-                    if !is_meta && (prog.entry_ident.is_empty() || name == AI_OPENUI_ROOT_IDENT) {
-                        prog.entry_ident = name.clone();
-                    }
-                    let _: Option<AiOpenUiExpr> = prog.bindings.insert(name, expr);
-                }
-            }
-            Err(err) => {
-                if !streaming {
-                    prog.problems.push(err);
-                }
-            }
-        }
+        parse_and_insert_ai_openui_statement(&mut prog, &stmt, streaming);
     }
     prog
 }
 
-/// Compiles a zero-JSON OpenUI-Lang program into a validated [`AiDynamicSpec`].
+/// Lowers an already-parsed [`AiOpenUiProgram`] into a validated [`AiDynamicSpec`].
 ///
 /// # Arguments
 ///
-/// - `&str` - Raw or fenced OpenUI-Lang source.
-/// - `bool` - Enables progressive streaming tolerance when `true`.
+/// - `&AiOpenUiProgram` - Hoisted OpenUI-Lang AST program.
 ///
 /// # Returns
 ///
 /// - `Result<AiDynamicSpec, AiDynamicParseError>` - Validated native specification or parse error.
-pub(crate) fn compile_ai_openui_to_spec(
-    raw: &str,
-    streaming: bool,
+pub(crate) fn compile_ai_openui_program_to_spec(
+    prog: &AiOpenUiProgram,
 ) -> Result<AiDynamicSpec, AiDynamicParseError> {
-    let prog: AiOpenUiProgram = parse_ai_openui_program(raw, streaming);
     if prog.entry_ident.is_empty() {
         return Err(AiDynamicParseError::InvalidSpec(
             AI_OPENUI_ERR_EMPTY.to_string(),
         ));
     }
     let mut ctx: AiOpenUiCompileCtx = AiOpenUiCompileCtx {
-        bindings: prog.bindings,
-        scripts: prog.scripts,
+        bindings: prog.bindings.clone(),
+        scripts: prog.scripts.clone(),
         handlers: BTreeMap::new(),
         next_handler_id: 1,
     };
@@ -577,4 +624,84 @@ pub(crate) fn compile_ai_openui_to_spec(
     let mut total_nodes: usize = 0;
     validate_ai_dynamic_node(spec.get_root(), 1, &mut total_nodes)?;
     Ok(spec)
+}
+
+/// Compiles a zero-JSON OpenUI-Lang program into a validated [`AiDynamicSpec`].
+///
+/// # Arguments
+///
+/// - `&str` - Raw or fenced OpenUI-Lang source.
+/// - `bool` - Enables progressive streaming tolerance when `true`.
+///
+/// # Returns
+///
+/// - `Result<AiDynamicSpec, AiDynamicParseError>` - Validated native specification or parse error.
+pub(crate) fn compile_ai_openui_to_spec(
+    raw: &str,
+    streaming: bool,
+) -> Result<AiDynamicSpec, AiDynamicParseError> {
+    let prog: AiOpenUiProgram = parse_ai_openui_program(raw, streaming);
+    compile_ai_openui_program_to_spec(&prog)
+}
+
+/// Returns `true` when `raw` contains a structurally balanced JSON root object with closed strings and braces.
+///
+/// # Arguments
+///
+/// - `&str` - Raw or fenced JSON candidate text.
+///
+/// # Returns
+///
+/// - `bool` - `true` when root braces are closed and no string literal remains open.
+#[must_use]
+pub(crate) fn is_json_structurally_balanced(raw: &str) -> bool {
+    let trimmed: &str = raw.trim();
+    let body: &str = if let Some(pos) = trimmed.find(AI_DYNAMIC_FENCE_PREFIX) {
+        let after: &str = &trimmed[pos + AI_DYNAMIC_FENCE_PREFIX.len()..];
+        let Some(nl) = after.find('\n') else {
+            return false;
+        };
+        let rest: &str = &after[nl + 1..];
+        match rest.find(AI_DYNAMIC_FENCE_PREFIX) {
+            Some(close) => rest[..close].trim(),
+            None => rest.trim(),
+        }
+    } else {
+        trimmed
+    };
+    let Some(first_brace) = body.find('{') else {
+        return false;
+    };
+    let mut depth: usize = 0;
+    let mut in_string: bool = false;
+    let mut escaped: bool = false;
+    let mut closed_root: bool = false;
+    for b in body[first_brace..].bytes() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match b {
+            b'"' => in_string = true,
+            b'{' => depth += 1,
+            b'}' => {
+                if depth == 0 {
+                    return false;
+                }
+                depth -= 1;
+                if depth == 0 {
+                    closed_root = true;
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    closed_root && !in_string && depth == 0
 }

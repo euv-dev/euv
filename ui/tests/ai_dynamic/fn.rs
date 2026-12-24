@@ -2813,3 +2813,422 @@ fn ai_dynamic_run_script_error_rolls_back_state_and_emits_destructive_toast() {
     assert!(events.is_empty());
     assert!(toast.is_some_and(|t: AiDynamicToastState| t.get_tone() == AiDynamicTone::Destructive));
 }
+
+#[test]
+fn incremental_openui_stream_compiler_scales_linearly_and_caches_committed_statements() {
+    let mut src: String =
+        String::from("title = \"Live Stream\"\nsubtitle = \"Incremental\"\nstate = { count: 1 }\n");
+    let mut card_names: Vec<String> = Vec::new();
+    for idx in 0..48usize {
+        let name: String = format!("card_{idx}");
+        src.push_str(&format!(
+            "{name} = Card(\"Panel {idx}\", \"Sub {idx}\", [Text(\"Item {idx}\")])\n"
+        ));
+        card_names.push(name);
+    }
+    src.push_str(&format!("root = Column([{}])\n", card_names.join(", ")));
+    let mut compiler: AiDynamicStreamCompiler = AiDynamicStreamCompiler::new();
+    let bytes: &[u8] = src.as_bytes();
+    let mut offset: usize = 0;
+    while offset < bytes.len() {
+        let end: usize = (offset + 47).min(bytes.len());
+        let chunk: &str = &src[offset..end];
+        let _: bool = compiler.push_chunk(chunk);
+        offset = end;
+    }
+    assert_eq!(compiler.get_syntax_mode(), AiDynamicStreamSyntax::OpenUi);
+    assert_eq!(compiler.get_phase(), AiDynamicStreamPhase::Complete);
+    assert!(compiler.get_committed_statement_count() >= 50);
+    assert!(
+        compiler.get_reparse_bytes_total() < (src.len() as u64) * 3,
+        "expected linear O(N) scan, scanned {} bytes for {} byte source",
+        compiler.get_reparse_bytes_total(),
+        src.len()
+    );
+    let expected: AiDynamicSpec = EuvOpenUiParser::compile(&src, false).unwrap();
+    assert_eq!(compiler.latest_spec(), Some(&expected));
+    assert!(!compiler.update_source(&src));
+    let mut fenced: AiDynamicStreamCompiler = AiDynamicStreamCompiler::new();
+    let fenced_src: String = format!("```euv-ui\n{src}```");
+    assert!(fenced.update_source(&fenced_src[..180]));
+    assert!(fenced.update_source(&fenced_src));
+    assert_eq!(fenced.get_phase(), AiDynamicStreamPhase::Complete);
+    assert_eq!(fenced.latest_spec(), Some(&expected));
+    assert!(fenced.update_source("root = Text(\"Replaced\")"));
+    assert_eq!(fenced.get_phase(), AiDynamicStreamPhase::Complete);
+    assert!(fenced.update_source("   "));
+    assert_eq!(fenced.get_phase(), AiDynamicStreamPhase::Awaiting);
+    assert!(fenced.latest_spec().is_none());
+}
+
+#[test]
+fn incremental_json_stream_compiler_avoids_double_parse_until_balanced() {
+    let full_json: &str = r#"```json
+{
+  "version": 2,
+  "title": "JSON Stream",
+  "initial_state": { "x": 1 },
+  "root": {
+    "type": "column",
+    "children": [
+      { "type": "heading", "level": 2, "text": "Hello" },
+      { "type": "text", "text": "World" }
+    ]
+  }
+}
+```"#;
+    assert!(is_json_structurally_balanced(full_json));
+    assert!(!is_json_structurally_balanced("{\"title\": \"half\""));
+    assert!(!is_json_structurally_balanced("```json\n{\"a\": 1"));
+    let mut compiler: AiDynamicStreamCompiler = AiDynamicStreamCompiler::new();
+    let split_idx: usize = full_json.find("\"World\"").unwrap();
+    let _: bool = compiler.push_chunk(&full_json[..split_idx]);
+    assert_eq!(compiler.get_syntax_mode(), AiDynamicStreamSyntax::Json);
+    assert_eq!(compiler.get_phase(), AiDynamicStreamPhase::Streaming);
+    assert!(compiler.latest_spec().is_some());
+    assert!(compiler.push_chunk(&full_json[split_idx..]));
+    assert_eq!(compiler.get_phase(), AiDynamicStreamPhase::Complete);
+    let expected: AiDynamicSpec = AiDynamicSpec::parse(full_json).unwrap();
+    assert_eq!(compiler.latest_spec(), Some(&expected));
+}
+
+#[test]
+fn expr_token_cache_eliminates_relexing_and_evicts_bounded_capacity() {
+    AiDynamicSpec::clear_expr_cache();
+    let mut state: AiDynamicStateMap = AiDynamicStateMap::new();
+    let _: Option<Value> = state.insert("count".to_string(), json!(21));
+    let scope: AiDynamicEvalScope = AiDynamicEvalScope::default();
+    for _ in 0..100usize {
+        let val: Value = AiDynamicSpec::eval_expr("count * 2 + 1", &state, &scope);
+        assert_eq!(val, json!(43));
+    }
+    let (hits, misses): (u64, u64) = AiDynamicSpec::expr_cache_stats();
+    assert_eq!(hits, 99);
+    assert_eq!(misses, 1);
+    for idx in 0..(AI_DYNAMIC_EXPR_CACHE_CAPACITY + 24) {
+        let expr: String = format!("count + {idx}");
+        let val: Value = AiDynamicSpec::eval_expr(&expr, &state, &scope);
+        assert_eq!(val, json!(21 + idx));
+    }
+    let (_, misses_after): (u64, u64) = AiDynamicSpec::expr_cache_stats();
+    assert!(misses_after >= (AI_DYNAMIC_EXPR_CACHE_CAPACITY as u64) + 24);
+}
+
+#[test]
+fn state_snapshot_capture_and_migration_preserves_user_edits_on_hot_update() {
+    let mut live_state: AiDynamicStateMap = AiDynamicStateMap::new();
+    let _: Option<Value> = live_state.insert("username".to_string(), json!("Alice"));
+    let _: Option<Value> = live_state.insert("count".to_string(), json!(42));
+    let snap: AiDynamicStateSnapshot =
+        AiDynamicSpec::capture_state_snapshot(AI_DYNAMIC_SCHEMA_VERSION, 7, &live_state);
+    let encoded: String = serde_json::to_string(&snap).unwrap();
+    let decoded: AiDynamicStateSnapshot = serde_json::from_str(&encoded).unwrap();
+    assert_eq!(decoded, snap);
+    let mut next_initial: AiDynamicStateMap = AiDynamicStateMap::new();
+    let _: Option<Value> = next_initial.insert("username".to_string(), json!("DefaultUser"));
+    let _: Option<Value> = next_initial.insert("count".to_string(), json!(0));
+    let _: Option<Value> = next_initial.insert("theme_pref".to_string(), json!("dark"));
+    let migrated: AiDynamicStateMap =
+        AiDynamicSpec::migrate_state_snapshot(&decoded, &next_initial);
+    assert_eq!(migrated.get("username"), Some(&json!("Alice")));
+    assert_eq!(migrated.get("count"), Some(&json!(42)));
+    assert_eq!(migrated.get("theme_pref"), Some(&json!("dark")));
+}
+
+#[test]
+fn keyed_reconciliation_preserves_existing_node_ids_focus_and_scroll_across_streaming_updates() {
+    ReactiveRuntime::reset();
+    let theme_state: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
+    provide_theme(theme_state.clone());
+    let tokens: ThemeTokens = theme_state.current_tokens();
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(960, 720).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win).set_headless(true);
+    let mut app: App = App::new(cfg).unwrap();
+    let stream_sig: Signal<String> = Signal::new(String::new());
+    let state_sig: Signal<AiDynamicStateMap> = Signal::new(AiDynamicStateMap::new());
+    let _: NodeId = app.mount(move || {
+        EuvAiDynamicUi::new(AiDynamicSource::StreamSignal(stream_sig), tokens)
+            .state(state_sig)
+            .streaming_mode(true)
+            .render()
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let chunk1: &str = "title = \"Workspace\"\nstate = { name: \"Ada\" }\nscroll_box = Scroll(180, [Text(\"Row 1\"), Text(\"Row 2\"), Text(\"Row 3\"), Text(\"Row 4\"), Text(\"Row 5\"), Text(\"Row 6\"), Text(\"Row 7\"), Text(\"Row 8\")])\nfield = Input(\"name\", \"Name\")\ncard_a = Card(\"Alpha\", \"First\", [Text(\"Stable\")])\nroot = Column([scroll_box, field, card_a,\n";
+    let _: bool = stream_sig.set(chunk1.to_string());
+    let _: FrameStats = app.step_frame().unwrap();
+    let find_first_scroll_and_input: fn(&SceneTree) -> (Option<NodeId>, Option<NodeId>) =
+        |tree: &SceneTree| -> (Option<NodeId>, Option<NodeId>) {
+            let mut scroll_id: Option<NodeId> = None;
+            let mut input_id: Option<NodeId> = None;
+            let mut stack: Vec<NodeId> = vec![tree.get_root()];
+            while let Some(nid) = stack.pop() {
+                if let Some(node) = tree.get_node(nid) {
+                    if scroll_id.is_none()
+                        && node.style_ref().get_layout().get_overflow() == Overflow::Scroll
+                    {
+                        scroll_id = Some(nid);
+                    }
+                    if input_id.is_none() && matches!(node.get_kind(), NodeKind::Input(_)) {
+                        input_id = Some(nid);
+                    }
+                    for child in tree.children_iter(nid) {
+                        stack.push(child);
+                    }
+                }
+            }
+            (scroll_id, input_id)
+        };
+    let (scroll_before, input_before): (Option<NodeId>, Option<NodeId>) = app
+        .get_scene()
+        .with_read(find_first_scroll_and_input, (None, None));
+    let scroll_id_1: NodeId = scroll_before.expect("scroll container should mount");
+    let input_id_1: NodeId = input_before.expect("input control should mount");
+    app.get_scene().mutate(move |tree: &mut SceneTree| {
+        tree.set_scroll_offset(scroll_id_1, Point::new(0.0, 24.0));
+        tree.get_mut_focus().set_focused(Some(input_id_1));
+    });
+    let partial_append: &str = "title = \"Workspace\"\nstate = { name: \"Ada\" }\nscroll_box = Scroll(180, [Text(\"Row 1\"), Text(\"Row 2\"), Text(\"Row 3\"), Text(\"Row 4\"), Text(\"Row 5\"), Text(\"Row 6\"), Text(\"Row 7\"), Text(\"Row 8\")])\nfield = Input(\"name\", \"Name\")\ncard_a = Card(\"Alpha\", \"First\", [Text(\"Stable\")])\ncard_b = Card(\"Beta\", \"New\", [Row([Text(\"R1\"), Text(\"R2\")]), Grid(2, [Text(\"G1\"), Text(\"G2\")]), Box([Text(\"B1\")], { padding: 4 }), Stack([Text(\"S1\")], {})])\nroot = Column([scroll_box, field, card_a, card_b,\n";
+    let complete_src: String = "title = \"Workspace\"\nstate = { name: \"Ada\" }\nscroll_box = Scroll([Text(\"Row 1\"), Text(\"Row 2\")], 180)\nfield = Input(\"name\", \"Name\")\ncard_a = Card(\"Alpha\", \"First\", [Text(\"Stable\")])\ncard_b = Card(\"Beta\", \"New\", [Row([Text(\"R1\"), Text(\"R2\")]), Grid(2, [Text(\"G1\"), Text(\"G2\")]), Box([Text(\"B1\")], { padding: 4 }), Stack([Text(\"S1\")], {})])\nroot = Column([scroll_box, field, card_a, card_b])\n".to_string();
+    let _: bool = stream_sig.set(partial_append.to_string());
+    let _: FrameStats = app.step_frame().unwrap();
+    let (scroll_after, input_after): (Option<NodeId>, Option<NodeId>) = app
+        .get_scene()
+        .with_read(find_first_scroll_and_input, (None, None));
+    assert_eq!(scroll_after, Some(scroll_id_1));
+    assert_eq!(input_after, Some(input_id_1));
+    let (kept_scroll_y, kept_focus): (f32, Option<NodeId>) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let sy: f32 = tree
+                .get_node(scroll_id_1)
+                .map(|n: &SceneNode| n.get_layout_box().get_scroll_offset().get_y())
+                .unwrap_or(-1.0);
+            (sy, tree.get_focus().focused_node())
+        },
+        (-1.0, None),
+    );
+    assert!((kept_scroll_y - 24.0).abs() < 0.01);
+    assert_eq!(kept_focus, Some(input_id_1));
+    let _: bool = stream_sig.set(complete_src);
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: bool = stream_sig.set(
+        "title = \"Workspace\"\nroot = Column([Card(\"Alpha\", \"First\", [Text(\"Mutated\")])])\n"
+            .to_string(),
+    );
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: bool = theme_state.get_mode().set(ThemeMode::Dark);
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: bool = stream_sig.set("{invalid json".to_string());
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: bool = stream_sig.set(String::new());
+    let _: FrameStats = app.step_frame().unwrap();
+    clear_provided_theme();
+}
+
+#[test]
+fn round1_incremental_compiler_and_reconciler_cover_all_edge_branches() {
+    assert!(!is_json_structurally_balanced("```json"));
+    assert!(!is_json_structurally_balanced("no braces here"));
+    assert!(!is_json_structurally_balanced("} {"));
+    assert!(is_json_structurally_balanced("{\"s\": \"a\\\"b\\\\c\"}"));
+    let mut c: AiDynamicStreamCompiler = AiDynamicStreamCompiler::new();
+    assert!(!c.push_chunk("```euv-ui"));
+    assert!(!c.push_chunk("\n"));
+    assert!(!c.push_chunk("handler = Script(\"\"\"\nlet x = 1;\n\"\"\")\n"));
+    assert!(c.push_chunk("root = Column([Text(\"Ok\")])\n"));
+    assert_eq!(c.get_phase(), AiDynamicStreamPhase::Streaming);
+    assert!(c.push_chunk("```"));
+    assert_eq!(c.get_phase(), AiDynamicStreamPhase::Complete);
+    let mut c2: AiDynamicStreamCompiler = AiDynamicStreamCompiler::new();
+    assert!(c2.update_source("root = Text(\"OneLine\")"));
+    assert_eq!(c2.get_phase(), AiDynamicStreamPhase::Complete);
+    assert!(!c2.update_source("bad_line = "));
+    let all_nodes: Vec<AiDynamicNode> = vec![
+        AiDynamicNode::Column {
+            gap: -1.0,
+            padding: -1.0,
+            align: AiDynamicAlign::Start,
+            children: Vec::new(),
+        },
+        AiDynamicNode::Row {
+            gap: -1.0,
+            wrap: false,
+            align: AiDynamicAlign::End,
+            children: Vec::new(),
+        },
+        AiDynamicNode::Grid {
+            columns: 2,
+            gap: -1.0,
+            children: Vec::new(),
+        },
+        AiDynamicNode::Card {
+            title: "T".to_string(),
+            subtitle: "S".to_string(),
+            children: Vec::new(),
+        },
+        AiDynamicNode::Scroll {
+            max_height: 10.0,
+            children: Vec::new(),
+        },
+        AiDynamicNode::Box {
+            style: AiDynamicStyle::default(),
+            style_expr: "{ \"padding\": 4 }".to_string(),
+            on_click: vec![AiDynamicOp::ToggleState {
+                key: "flag".to_string(),
+            }],
+            children: Vec::new(),
+        },
+        AiDynamicNode::Stack {
+            style: AiDynamicStyle::default(),
+            children: Vec::new(),
+        },
+        AiDynamicNode::Input {
+            state_key: "k1".to_string(),
+            placeholder: String::new(),
+            password: false,
+            on_change: Vec::new(),
+            on_submit: Vec::new(),
+        },
+        AiDynamicNode::Textarea {
+            state_key: "k2".to_string(),
+            placeholder: String::new(),
+            height: 80.0,
+            on_change: Vec::new(),
+        },
+        AiDynamicNode::Switch {
+            state_key: "k3".to_string(),
+            label: String::new(),
+            on_change: Vec::new(),
+        },
+        AiDynamicNode::Checkbox {
+            state_key: "k4".to_string(),
+            label: String::new(),
+            checked_expr: String::new(),
+            on_change: Vec::new(),
+        },
+        AiDynamicNode::Slider {
+            state_key: "k5".to_string(),
+            label: String::new(),
+            min: 0.0,
+            max: 10.0,
+            step: 1.0,
+            on_change: Vec::new(),
+        },
+        AiDynamicNode::Select {
+            state_key: "k6".to_string(),
+            label: String::new(),
+            options: vec!["A".to_string()],
+            on_change: Vec::new(),
+        },
+        AiDynamicNode::Segmented {
+            state_key: "k7".to_string(),
+            options: vec!["A".to_string()],
+            on_change: Vec::new(),
+        },
+        AiDynamicNode::RadioGroup {
+            state_key: "k8".to_string(),
+            label: String::new(),
+            options: vec!["A".to_string()],
+            on_change: Vec::new(),
+        },
+        AiDynamicNode::Tabs {
+            state_key: "k9".to_string(),
+            tabs: Vec::new(),
+        },
+        AiDynamicNode::Collapsible {
+            title: "C".to_string(),
+            default_open: false,
+            state_key: "k10".to_string(),
+            children: Vec::new(),
+        },
+        AiDynamicNode::Canvas2d {
+            width: 100.0,
+            height: 100.0,
+            background: String::new(),
+            commands: Vec::new(),
+            draw_script: String::new(),
+            on_mount_handler: String::new(),
+            on_tick_handler: String::new(),
+            tick_ms: 0,
+            on_key_handler: String::new(),
+            on_pointer_down_handler: String::new(),
+            on_pointer_move_handler: String::new(),
+            on_pointer_up_handler: String::new(),
+            on_wheel_handler: String::new(),
+            interactive_controls: false,
+            allow_fullscreen: false,
+        },
+        AiDynamicNode::Viewport3d {
+            title: "V".to_string(),
+            shape: AiScene3dShape::Cube,
+            accent_hex: String::new(),
+            auto_rotate: false,
+            height: 120.0,
+            commands: Vec::new(),
+            draw_script: String::new(),
+            on_tick_handler: String::new(),
+            tick_ms: 0,
+            on_key_handler: String::new(),
+            on_pick_handler: String::new(),
+            allow_fullscreen: false,
+        },
+        AiDynamicNode::Modal {
+            title: "M".to_string(),
+            state_key: "k11".to_string(),
+            open_expr: String::new(),
+            children: Vec::new(),
+        },
+        AiDynamicNode::Spacer { size: 8.0 },
+    ];
+    for (idx, n) in all_nodes.iter().enumerate() {
+        let key: String = ai_dynamic_node_stable_key(n, idx);
+        assert!(!key.is_empty());
+        assert_eq!(
+            ai_dynamic_container_shell_eq(n, n),
+            ai_dynamic_reconcilable_children(n).is_some()
+        );
+    }
+    assert!(!ai_dynamic_container_shell_eq(&all_nodes[0], &all_nodes[1]));
+    ReactiveRuntime::reset();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(640, 480).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win).set_headless(true);
+    let mut app: App = App::new(cfg).unwrap();
+    let spec_sig: Signal<Option<AiDynamicSpec>> = Signal::new(Some(AiDynamicSpec::new(
+        AI_DYNAMIC_SCHEMA_VERSION,
+        "Shell".to_string(),
+        String::new(),
+        AiDynamicStateMap::new(),
+        AiDynamicNode::Column {
+            gap: -1.0,
+            padding: -1.0,
+            align: AiDynamicAlign::Start,
+            children: all_nodes[..7].to_vec(),
+        },
+    )));
+    let _: NodeId = app
+        .mount(move || EuvAiDynamicUi::new(AiDynamicSource::SpecSignal(spec_sig), tokens).render());
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: bool = spec_sig.set(Some(AiDynamicSpec::new(
+        AI_DYNAMIC_SCHEMA_VERSION,
+        "Shell".to_string(),
+        String::new(),
+        AiDynamicStateMap::new(),
+        AiDynamicNode::Row {
+            gap: 8.0,
+            wrap: false,
+            align: AiDynamicAlign::Center,
+            children: vec![AiDynamicNode::Text {
+                text: "Swapped Root".to_string(),
+                style: AiDynamicTextStyle::Body,
+                tone: AiDynamicTone::default(),
+            }],
+        },
+    )));
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: bool = spec_sig.set(None);
+    let _: FrameStats = app.step_frame().unwrap();
+}

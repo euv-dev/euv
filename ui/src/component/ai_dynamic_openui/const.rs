@@ -87,3 +87,9 @@ pub(crate) const AI_OPENUI_KW_DIFF_VIEWER: &str = "diffviewer";
 
 /// OpenUI-Lang component keyword `jsontree`.
 pub(crate) const AI_OPENUI_KW_JSON_TREE: &str = "jsontree";
+
+/// OpenUI-Lang component keyword `scroll`.
+pub(crate) const AI_OPENUI_KW_SCROLL: &str = "scroll";
+
+/// OpenUI-Lang component keyword `scrollview`.
+pub(crate) const AI_OPENUI_KW_SCROLL_VIEW: &str = "scrollview";

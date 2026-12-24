@@ -31,6 +31,46 @@ pub struct AiDynamicStreamCompiler {
     /// Monotonic revision counter incremented only when `latest_spec` structurally changes.
     #[get(type(copy))]
     pub(crate) revision: u64,
+    /// Detected stream syntax mode (`Unknown`, `OpenUi`, or `Json`).
+    #[get(type(copy))]
+    pub(crate) syntax_mode: AiDynamicStreamSyntax,
+    /// Byte offset inside `buffer` already committed into `committed_program`.
+    #[get(type(copy))]
+    pub(crate) committed_offset: usize,
+    /// Count of balanced OpenUI-Lang top-level statements committed once without reparsing.
+    #[get(type(copy))]
+    pub(crate) committed_statement_count: usize,
+    /// Incrementally accumulated hoisted OpenUI-Lang program across completed statements.
+    #[get(skip)]
+    pub(crate) committed_program: AiOpenUiProgram,
+    /// Total source bytes actually scanned across all incremental chunks.
+    #[get(type(copy))]
+    pub(crate) reparse_bytes_total: u64,
+    /// Total non-empty chunks or source updates processed by this compiler.
+    #[get(type(copy))]
+    pub(crate) total_chunks: u64,
+    /// Current in-flight balanced-scan statement accumulator.
+    pub(crate) pending_stmt: String,
+    /// Open delimiter stack for `pending_stmt`.
+    pub(crate) delim_stack: Vec<char>,
+    /// Whether `pending_stmt` is currently inside a triple-quoted script literal.
+    #[get(type(copy))]
+    pub(crate) in_triple: bool,
+    /// Active single or double quote delimiter inside `pending_stmt`.
+    #[get(type(copy))]
+    pub(crate) in_quote: Option<char>,
+    /// Whether the previous byte inside `pending_stmt` was a backslash escape.
+    #[get(type(copy))]
+    pub(crate) escaped: bool,
+    /// Cached byte offset where the unfenced OpenUI-Lang body starts inside `buffer`.
+    #[get(type(copy))]
+    pub(crate) fence_body_start: Option<usize>,
+    /// Whether the stream began with a Markdown code fence.
+    #[get(type(copy))]
+    pub(crate) has_opening_fence: bool,
+    /// Whether a closing Markdown code fence has been observed.
+    #[get(type(copy))]
+    pub(crate) fence_closed: bool,
 }
 
 /// Token lookahead cursor parsing one OpenUI-Lang expression.
