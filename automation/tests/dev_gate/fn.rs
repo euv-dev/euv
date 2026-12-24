@@ -406,3 +406,34 @@ fn dev_bridge_rejects_duplicate_host_and_origin_headers() {
         None
     );
 }
+
+#[test]
+fn dev_bridge_dynamic_ui_telemetry_endpoint() {
+    ReactiveRuntime::reset();
+    AiDynamicSpec::reset_telemetry();
+    let mut app: App = App::new({
+        let mut headless_cfg: AppConfig = AppConfig::default();
+        let _: &mut AppConfig = headless_cfg.set_mode(AppMode::Headless);
+        headless_cfg
+    })
+    .unwrap();
+    let mut bridge: DevAutomationBridge = DevAutomationBridge::start("127.0.0.1:0");
+    let addr: String = bridge.bound_address().unwrap().to_string();
+    let ok_resp: String = send_http_and_poll(
+        &addr,
+        b"GET /euv/dynamic-ui-telemetry HTTP/1.1\r\nHost: localhost\r\n\r\n".to_vec(),
+        &mut bridge,
+        &mut app,
+    );
+    assert!(ok_resp.starts_with("HTTP/1.1 200 OK"));
+    assert!(ok_resp.contains("total_executions"));
+    assert!(ok_resp.contains("policy_denials"));
+    assert!(ok_resp.contains("peak_heap_bytes"));
+    let denied_resp: String = send_http_and_poll(
+        &addr,
+        b"GET /euv/dynamic-ui-telemetry HTTP/1.1\r\nHost: evil.example\r\n\r\n".to_vec(),
+        &mut bridge,
+        &mut app,
+    );
+    assert!(denied_resp.starts_with("HTTP/1.1 403 Forbidden"));
+}

@@ -3248,6 +3248,78 @@ pub(crate) fn verify_run_config_from_request(request: &Value) -> VerifyRunConfig
     config
 }
 
+/// Verifies dynamic UI sandbox policy enforcement, observability telemetry capture, and clean native layout mounting.
+///
+/// # Arguments
+///
+/// - `&mut Vec<VerifyFailure>` - Failure collector updated when sandbox or layout invariants fail.
+///
+/// # Returns
+///
+/// - `bool` - `true` when all dynamic UI security and layout checks passed.
+fn probe_dynamic_ui_observability(failures: &mut Vec<VerifyFailure>) -> bool {
+    AiDynamicSpec::reset_telemetry();
+    let empty_state: BTreeMap<String, Value> = BTreeMap::new();
+    let empty_ev: BTreeMap<String, Value> = BTreeMap::new();
+    let strict_denied: bool = AiDynamicScriptVm::execute_with_policy(
+        VERIFY_DYNAMIC_PROBE_SCRIPT,
+        &empty_state,
+        &empty_ev,
+        (320.0, 200.0),
+        AiDynamicSandboxPolicy::strict(),
+    )
+    .is_err();
+    let default_ok: bool = AiDynamicScriptVm::execute_with_policy(
+        VERIFY_DYNAMIC_PROBE_SCRIPT,
+        &empty_state,
+        &empty_ev,
+        (320.0, 200.0),
+        AiDynamicSandboxPolicy::default(),
+    )
+    .is_ok();
+    let snap: AiDynamicTelemetrySnapshot = AiDynamicSpec::telemetry_snapshot();
+    let telemetry_ok: bool = strict_denied
+        && default_ok
+        && snap.get_policy_denials() >= 1
+        && snap.get_total_executions() >= 1;
+    let parsed_opt: Option<AiDynamicSpec> = AiDynamicSpec::parse(VERIFY_DYNAMIC_PROBE_SPEC).ok();
+    let layout_errors: usize = if let Some(spec) = parsed_opt {
+        let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
+        let mut win: WindowConfig = WindowConfig::default();
+        let _: &mut WindowConfig = win.set_size(720, 480).set_render(RenderConfig::software());
+        let mut cfg: AppConfig = AppConfig::default();
+        let _: &mut AppConfig = cfg.set_window(win).set_mode(AppMode::Headless);
+        if let Ok(mut app) = App::new(cfg) {
+            let _: NodeId = app.mount(move || {
+                EuvAiDynamicUi::from_spec(spec.clone(), tokens)
+                    .show_telemetry_hud(true)
+                    .render()
+            });
+            let _: Option<FrameStats> = app.step_frame().ok();
+            let audit: UiAnomalyReport =
+                UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::default());
+            audit.get_error_count()
+        } else {
+            1
+        }
+    } else {
+        1
+    };
+    if !telemetry_ok || layout_errors > 0 {
+        failures.push(VerifyFailure::new(
+            VERIFY_SUITE_KEY_UI.to_string(),
+            VERIFY_RULE_DYNAMIC_UI_SANDBOX.to_string(),
+            VerifySeverity::Error,
+            VERIFY_EXPECTED_DYNAMIC_PASS.to_string(),
+            format!("telemetry_ok={telemetry_ok},layout_errors={layout_errors}"),
+            VERIFY_ROUTE_DYNAMIC_UI.to_string(),
+            None,
+        ));
+        return false;
+    }
+    true
+}
+
 /// Runs the full deterministic in-process `EuvVerifyProtocol v1` headless probe suite.
 ///
 /// # Arguments
@@ -3269,7 +3341,7 @@ pub(crate) fn run_headless_verify_protocol(config: &VerifyRunConfig) -> VerifyPr
     let mut failures: Vec<VerifyFailure> = Vec::new();
     let mut cached_wcag_floor: Option<f64> = None;
     let mut aborted: bool = false;
-    let ui_report: UiConsistencySuiteReport = if filter.includes_ui() {
+    let mut ui_report: UiConsistencySuiteReport = if filter.includes_ui() {
         let (rep, wcag): (UiConsistencySuiteReport, f64) =
             probe_ui_consistency_suite(multi_viewport, &mut failures);
         cached_wcag_floor = Some(wcag);
@@ -3280,6 +3352,12 @@ pub(crate) fn run_headless_verify_protocol(config: &VerifyRunConfig) -> VerifyPr
     } else {
         UiConsistencySuiteReport::default()
     };
+    if !aborted && filter.includes_dynamic_ui() && !probe_dynamic_ui_observability(&mut failures) {
+        let _: &mut UiConsistencySuiteReport = ui_report.set_status(VerifySuiteStatus::Fail);
+        if fail_fast {
+            aborted = true;
+        }
+    }
     let interaction_report: InteractionLogicSuiteReport =
         if !aborted && filter.includes_interaction() {
             let rep: InteractionLogicSuiteReport =

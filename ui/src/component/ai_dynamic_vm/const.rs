@@ -37,6 +37,15 @@ pub const AI_DYNAMIC_MIN_TICK_MS: u32 = 4;
 /// Maximum permitted particles allocated or retained per `particle_burst` / `step_particles` call.
 pub const AI_SCRIPT_MAX_PARTICLES: usize = 256;
 
+/// Default maximum permitted estimated heap bytes allocated during a single dynamic script execution (512 KiB).
+pub const AI_SCRIPT_MAX_HEAP_BYTES: usize = 524_288;
+
+/// Default soft/hard frame execution budget in microseconds per script invocation (16 ms).
+pub const AI_SCRIPT_DEFAULT_FRAME_BUDGET_US: u64 = 16_000;
+
+/// Maximum retained recent execution records in the per-thread dynamic UI telemetry ring buffer.
+pub const AI_DYNAMIC_TELEMETRY_CAPACITY: usize = 64;
+
 /// Maximum inclusive range span iterated by a single `for x in start..end` loop.
 pub(crate) const AI_SCRIPT_MAX_RANGE_SPAN: i64 = 4_096;
 
@@ -598,3 +607,43 @@ pub(crate) const AI_SCRIPT_DIAG_THROW: &str = "E_SCRIPT_THROW";
 
 /// Structured diagnostic code for general script runtime errors.
 pub(crate) const AI_SCRIPT_DIAG_RUNTIME: &str = "E_SCRIPT_RUNTIME";
+
+/// Structured diagnostic code for script heap-byte quota violations.
+pub(crate) const AI_SCRIPT_DIAG_MEMORY: &str = "E_SCRIPT_MEMORY";
+
+/// Structured diagnostic code for script frame-budget watchdog timeouts.
+pub(crate) const AI_SCRIPT_DIAG_BUDGET: &str = "E_SCRIPT_BUDGET";
+
+/// Structured diagnostic code for capability sandbox policy denials.
+pub(crate) const AI_SCRIPT_DIAG_POLICY: &str = "E_SANDBOX_POLICY";
+
+/// Error returned when a script exceeds its sandbox heap-byte quota.
+pub(crate) const AI_SCRIPT_ERR_MEMORY_LIMIT: &str =
+    "dynamic script exceeded sandbox heap memory quota";
+
+/// Error returned when a script exceeds its sandbox frame time budget.
+pub(crate) const AI_SCRIPT_ERR_BUDGET_LIMIT: &str =
+    "dynamic script exceeded sandbox frame time budget";
+
+/// Error returned when script execution is disabled by [`AiDynamicSandboxPolicy`].
+pub(crate) const AI_SCRIPT_ERR_POLICY_SCRIPT: &str =
+    "sandbox policy denied dynamic script execution";
+
+/// Error returned when audio cues or tones are disabled by [`AiDynamicSandboxPolicy`].
+pub(crate) const AI_SCRIPT_ERR_POLICY_AUDIO: &str = "sandbox policy denied dynamic audio playback";
+
+/// Error returned when embedded WebView actions are disabled by [`AiDynamicSandboxPolicy`].
+pub(crate) const AI_SCRIPT_ERR_POLICY_WEBVIEW: &str =
+    "sandbox policy denied dynamic webview action";
+
+/// Error returned when host bridge actions are disabled by [`AiDynamicSandboxPolicy`].
+pub(crate) const AI_SCRIPT_ERR_POLICY_HOST: &str = "sandbox policy denied dynamic host action";
+
+/// Error returned when event bus emissions are disabled by [`AiDynamicSandboxPolicy`].
+pub(crate) const AI_SCRIPT_ERR_POLICY_BUS: &str = "sandbox policy denied dynamic event bus publish";
+
+/// Telemetry record kind for dynamic script executions.
+pub(crate) const AI_TELEMETRY_KIND_SCRIPT: &str = "script";
+
+/// Telemetry record kind for sandbox policy denials.
+pub(crate) const AI_TELEMETRY_KIND_POLICY: &str = "policy";

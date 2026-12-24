@@ -4373,3 +4373,350 @@ fn round4_dynamic_game_engine_pbr_240hz_scratch_physics_particles_and_audio() {
     let stats: FrameStats = app.step_frame().unwrap();
     assert!(stats.get_layout_nodes() > 6);
 }
+
+#[test]
+fn round5_sandbox_policy_heap_budget_telemetry_hud_and_fault_cards() {
+    AiDynamicSpec::reset_telemetry();
+    let empty_snap: AiDynamicTelemetrySnapshot = AiDynamicSpec::telemetry_snapshot();
+    assert_eq!(empty_snap.get_total_executions(), 0);
+    assert_eq!(empty_snap.get_total_faults(), 0);
+    assert_eq!(empty_snap.get_policy_denials(), 0);
+    let empty_state: BTreeMap<String, Value> = BTreeMap::new();
+    let empty_ev: BTreeMap<String, Value> = BTreeMap::new();
+    let strict_err: AiScriptDiagnostic = AiDynamicScriptVm::execute_with_policy(
+        "state.x = 1;",
+        &empty_state,
+        &empty_ev,
+        (320.0, 200.0),
+        AiDynamicSandboxPolicy::strict(),
+    )
+    .expect_err("strict policy must deny script execution");
+    assert_eq!(strict_err.get_code(), "E_SANDBOX_POLICY");
+    let compiled_simple: CompiledDynamicScript =
+        AiDynamicScriptVm::compile("state.x = 1;").expect("compile");
+    assert!(
+        AiDynamicScriptVm::execute_compiled_with_policy(
+            &compiled_simple,
+            &empty_state,
+            &empty_ev,
+            (320.0, 200.0),
+            AiDynamicSandboxPolicy::strict(),
+        )
+        .is_err()
+    );
+    let mut no_audio: AiDynamicSandboxPolicy = AiDynamicSandboxPolicy::default();
+    let _: &mut AiDynamicSandboxPolicy = no_audio.set_allow_audio(false);
+    assert_eq!(
+        AiDynamicScriptVm::execute_with_policy(
+            "play_sound(\"click\");",
+            &empty_state,
+            &empty_ev,
+            (320.0, 200.0),
+            no_audio,
+        )
+        .expect_err("audio denied")
+        .get_code(),
+        "E_SANDBOX_POLICY"
+    );
+    assert_eq!(
+        AiDynamicScriptVm::execute_with_policy(
+            "play_tone(440, 80, \"sine\", 0.5);",
+            &empty_state,
+            &empty_ev,
+            (320.0, 200.0),
+            no_audio,
+        )
+        .expect_err("tone denied")
+        .get_code(),
+        "E_SANDBOX_POLICY"
+    );
+    let mut no_wv: AiDynamicSandboxPolicy = AiDynamicSandboxPolicy::default();
+    let _: &mut AiDynamicSandboxPolicy = no_wv.set_allow_webview(false);
+    assert_eq!(
+        AiDynamicScriptVm::execute_with_policy(
+            "open_webview(\"https://example.com\", \"Ex\");",
+            &empty_state,
+            &empty_ev,
+            (320.0, 200.0),
+            no_wv,
+        )
+        .expect_err("open webview denied")
+        .get_code(),
+        "E_SANDBOX_POLICY"
+    );
+    assert_eq!(
+        AiDynamicScriptVm::execute_with_policy(
+            "close_webview();",
+            &empty_state,
+            &empty_ev,
+            (320.0, 200.0),
+            no_wv,
+        )
+        .expect_err("close webview denied")
+        .get_code(),
+        "E_SANDBOX_POLICY"
+    );
+    let mut no_host: AiDynamicSandboxPolicy = AiDynamicSandboxPolicy::default();
+    let _: &mut AiDynamicSandboxPolicy = no_host.set_allow_host_actions(false);
+    for host_code in [
+        "copy_text(\"abc\");",
+        "emit_action(\"run\", 1);",
+        "send_prompt(\"hello\");",
+    ] {
+        assert_eq!(
+            AiDynamicScriptVm::execute_with_policy(
+                host_code,
+                &empty_state,
+                &empty_ev,
+                (320.0, 200.0),
+                no_host,
+            )
+            .expect_err("host action denied")
+            .get_code(),
+            "E_SANDBOX_POLICY"
+        );
+    }
+    let mut no_bus: AiDynamicSandboxPolicy = AiDynamicSandboxPolicy::default();
+    let _: &mut AiDynamicSandboxPolicy = no_bus.set_allow_event_bus(false);
+    assert_eq!(
+        AiDynamicScriptVm::execute_with_policy(
+            "bus_emit(\"topic\", 1);",
+            &empty_state,
+            &empty_ev,
+            (320.0, 200.0),
+            no_bus,
+        )
+        .expect_err("bus denied")
+        .get_code(),
+        "E_SANDBOX_POLICY"
+    );
+    let mut tiny_heap: AiDynamicSandboxPolicy = AiDynamicSandboxPolicy::default();
+    let _: &mut AiDynamicSandboxPolicy = tiny_heap.set_max_heap_bytes(96);
+    let mem_err: AiScriptDiagnostic = AiDynamicScriptVm::execute_with_policy(
+        "try { let arr = [1, 2, 3, 4, 5, 6]; let obj = { a: \"long_payload_value\", b: arr }; state.v = obj; } catch (e) { state.caught = true; }",
+        &empty_state,
+        &empty_ev,
+        (320.0, 200.0),
+        tiny_heap,
+    )
+    .expect_err("heap quota must not be catchable");
+    assert_eq!(mem_err.get_code(), "E_SCRIPT_MEMORY");
+    let mut tiny_budget: AiDynamicSandboxPolicy = AiDynamicSandboxPolicy::default();
+    let _: &mut AiDynamicSandboxPolicy = tiny_budget
+        .set_max_frame_budget_us(1)
+        .set_max_script_steps(200_000);
+    let budget_err: AiScriptDiagnostic = AiDynamicScriptVm::execute_with_policy(
+        "let s = 0; for i in 0..4000 { s = s + i; } state.s = s;",
+        &empty_state,
+        &empty_ev,
+        (320.0, 200.0),
+        tiny_budget,
+    )
+    .expect_err("frame budget watchdog must halt slow loop");
+    assert_eq!(budget_err.get_code(), "E_SCRIPT_BUDGET");
+    let mut tiny_steps: AiDynamicSandboxPolicy = AiDynamicSandboxPolicy::default();
+    let _: &mut AiDynamicSandboxPolicy = tiny_steps
+        .set_max_script_steps(20)
+        .set_max_frame_budget_us(0);
+    assert_eq!(
+        AiDynamicScriptVm::execute_with_policy(
+            "let x = 0; for i in 0..100 { x = x + 1; }",
+            &empty_state,
+            &empty_ev,
+            (320.0, 200.0),
+            tiny_steps,
+        )
+        .expect_err("step cap")
+        .get_code(),
+        "E_SCRIPT_FUEL"
+    );
+    assert_eq!(
+        AiDynamicScriptVm::execute_with_policy(
+            "let bad = @;",
+            &empty_state,
+            &empty_ev,
+            (320.0, 200.0),
+            AiDynamicSandboxPolicy::default(),
+        )
+        .expect_err("syntax error")
+        .get_code(),
+        "E_SCRIPT_SYNTAX"
+    );
+    assert_eq!(
+        AiDynamicScriptVm::execute_with_policy(
+            "throw \"boom\";",
+            &empty_state,
+            &empty_ev,
+            (320.0, 200.0),
+            AiDynamicSandboxPolicy::default(),
+        )
+        .expect_err("uncaught throw")
+        .get_code(),
+        "E_SCRIPT_THROW"
+    );
+    for idx in 0..70_u32 {
+        let ok: AiScriptExecResult = AiDynamicScriptVm::execute_with_policy(
+            "let a = [1, 2]; state.n = 1;",
+            &empty_state,
+            &empty_ev,
+            (320.0, 200.0),
+            AiDynamicSandboxPolicy::default(),
+        )
+        .expect("ok telemetry fill");
+        assert!(ok.get_heap_bytes() > 0 || idx == 0);
+    }
+    let full_snap: AiDynamicTelemetrySnapshot = AiDynamicSpec::telemetry_snapshot();
+    assert!(full_snap.get_total_executions() >= 70);
+    assert!(full_snap.get_total_faults() >= 10);
+    assert!(full_snap.get_policy_denials() >= 8);
+    assert_eq!(full_snap.get_recent().len(), AI_DYNAMIC_TELEMETRY_CAPACITY);
+    let mut handlers: BTreeMap<String, Vec<AiDynamicOp>> = BTreeMap::new();
+    let _: Option<Vec<AiDynamicOp>> = handlers.insert(
+        "bus_h".to_string(),
+        vec![AiDynamicOp::EmitBus {
+            topic: "t".to_string(),
+            payload_expr: "1".to_string(),
+        }],
+    );
+    assert!(
+        find_ai_dynamic_policy_violation(
+            &[AiDynamicOp::RunScript {
+                code: "state.a = 1;".to_string(),
+            }],
+            &handlers,
+            AiDynamicSandboxPolicy::strict(),
+            AI_DYNAMIC_OP_CLASSIFY_MAX_DEPTH,
+        )
+        .is_none()
+    );
+    assert!(
+        find_ai_dynamic_policy_violation(
+            &[AiDynamicOp::PlaySound {
+                cue: "click".to_string(),
+                volume: 0.5,
+                pan: 0.0,
+                pitch: 1.0,
+            }],
+            &handlers,
+            no_audio,
+            0,
+        )
+        .is_some()
+    );
+    assert!(
+        find_ai_dynamic_policy_violation(
+            &[AiDynamicOp::OpenWebView {
+                url_expr: "https://example.com".to_string(),
+                title_expr: String::new(),
+            }],
+            &handlers,
+            no_wv,
+            0,
+        )
+        .is_some()
+    );
+    assert!(
+        find_ai_dynamic_policy_violation(
+            &[AiDynamicOp::CopyText {
+                text_expr: "x".to_string(),
+            }],
+            &handlers,
+            no_host,
+            0,
+        )
+        .is_some()
+    );
+    assert!(
+        find_ai_dynamic_policy_violation(
+            &[AiDynamicOp::If {
+                condition_expr: "true".to_string(),
+                then_ops: vec![AiDynamicOp::EmitBus {
+                    topic: "a".to_string(),
+                    payload_expr: "1".to_string(),
+                }],
+                else_ops: Vec::new(),
+            }],
+            &handlers,
+            no_bus,
+            0,
+        )
+        .is_some()
+    );
+    assert!(
+        find_ai_dynamic_policy_violation(
+            &[AiDynamicOp::If {
+                condition_expr: "false".to_string(),
+                then_ops: Vec::new(),
+                else_ops: vec![AiDynamicOp::CallHandler {
+                    handler_id: "bus_h".to_string(),
+                    args: BTreeMap::new(),
+                }],
+            }],
+            &handlers,
+            no_bus,
+            0,
+        )
+        .is_some()
+    );
+    assert!(
+        find_ai_dynamic_policy_violation(
+            &[AiDynamicOp::While {
+                condition_expr: "false".to_string(),
+                max_iterations: 1,
+                ops: vec![AiDynamicOp::EmitBus {
+                    topic: "b".to_string(),
+                    payload_expr: "1".to_string(),
+                }],
+            }],
+            &handlers,
+            no_bus,
+            0,
+        )
+        .is_some()
+    );
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
+    let spec_strict: AiDynamicSpec = AiDynamicSpec::parse(
+        r##"{
+            "version": 2,
+            "title": "Strict HUD Demo",
+            "initial_state": { "x": 0 },
+            "on_mount": [{ "op": "run_script", "code": "state.x = 99;" }],
+            "root": { "type": "text", "text": "x={{x}}" }
+        }"##,
+    )
+    .expect("parse strict spec");
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(720, 480).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win).set_mode(AppMode::Headless);
+    let mut app: App = App::new(cfg).unwrap();
+    let spec_clone: AiDynamicSpec = spec_strict.clone();
+    let _: NodeId = app.mount(move || {
+        EuvAiDynamicUi::from_spec(spec_clone.clone(), tokens)
+            .sandbox_policy(AiDynamicSandboxPolicy::strict())
+            .show_telemetry_hud(true)
+            .render()
+    });
+    let strict_frame: FrameStats = app.step_frame().unwrap();
+    assert!(strict_frame.get_layout_nodes() > 6);
+    AiDynamicSpec::reset_telemetry();
+    let spec_sig: Signal<Option<AiDynamicSpec>> = Signal::new(Some(spec_strict));
+    let _: NodeId = app.mount(move || {
+        EuvAiDynamicUi::from_spec_signal(spec_sig, tokens)
+            .sandbox_policy(tiny_heap)
+            .show_telemetry_hud(true)
+            .render()
+    });
+    let hud_frame: FrameStats = app.step_frame().unwrap();
+    assert!(hud_frame.get_layout_nodes() > 6);
+    let quota_diag: AiScriptDiagnostic = AiScriptDiagnostic::new(
+        "E_SCRIPT_MEMORY".to_string(),
+        "quota reached".to_string(),
+        0,
+        0,
+        String::new(),
+    );
+    let _: NodeId = app.mount(move || render_ai_dynamic_diagnostic_card(&quota_diag, tokens, None));
+    let quota_frame: FrameStats = app.step_frame().unwrap();
+    assert!(quota_frame.get_layout_nodes() >= 3);
+}

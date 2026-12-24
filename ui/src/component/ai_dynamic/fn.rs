@@ -2225,7 +2225,7 @@ pub(crate) fn reconcile_ai_dynamic_slot(
 /// - `Rc<RefCell<AudioBus>>` - Shared audio bus.
 /// - `Option<AiDynamicHostCallback>` - Optional host bridge callback.
 /// - `ThemeTokens` - Base theme tokens.
-/// - `bool` - Hides top title/subtitle/streaming header when `true`.
+/// - `(bool, bool, AiDynamicSandboxPolicy)` - `(hide_header, show_telemetry_hud, sandbox_policy)` options.
 /// - `F` - Reactive resolver returning `None` (empty), `Some(Ok((spec, is_streaming)))`, or `Some(Err(err_msg))`.
 ///
 /// # Returns
@@ -2236,7 +2236,7 @@ pub(crate) fn mount_ai_dynamic_reconciled_host<F>(
     shared_audio: Rc<RefCell<AudioBus>>,
     host_cb: Option<AiDynamicHostCallback>,
     base_tokens: ThemeTokens,
-    hide_header: bool,
+    (hide_header, show_telemetry_hud, sandbox_policy): (bool, bool, AiDynamicSandboxPolicy),
     mut resolve_spec: F,
 ) -> NodeId
 where
@@ -2245,7 +2245,7 @@ where
     let title_sig: Signal<String> = Signal::new(String::new());
     let subtitle_sig: Signal<String> = Signal::new(String::new());
     let streaming_sig: Signal<bool> = Signal::new(false);
-    let base_runtime: AiDynamicRuntime = AiDynamicRuntime::create(
+    let mut base_runtime: AiDynamicRuntime = AiDynamicRuntime::create(
         shared_state,
         Rc::new(AiDynamicStateMap::new()),
         Rc::new(BTreeMap::new()),
@@ -2253,7 +2253,18 @@ where
         host_cb.clone(),
         base_tokens,
     );
+    let _: &mut AiDynamicRuntime = base_runtime
+        .set_sandbox_policy(sandbox_policy)
+        .set_show_telemetry_hud(show_telemetry_hud);
     let mut top_nodes: Vec<NodeId> = Vec::new();
+    if show_telemetry_hud {
+        top_nodes.push(render_ai_dynamic_telemetry_hud(
+            base_tokens,
+            sandbox_policy,
+            shared_state,
+            base_runtime.get_diagnostic(),
+        ));
+    }
     if !hide_header {
         let header_slot = move || -> Vec<NodeId> {
             let title_tpl: String = title_sig.get();
@@ -3130,7 +3141,149 @@ fn run_ai_dynamic_readonly_ops_inner(
     }
 }
 
-/// Executes `ops` against `state`, skipping rollback snapshots for non-script ops and reporting whether any state key changed.
+/// Scans `ops` and nested handler references against `policy`, returning the first policy denial message if any capability is forbidden.
+///
+/// # Arguments
+///
+/// - `&[AiDynamicOp]` - Operations to inspect.
+/// - `&BTreeMap<String, Vec<AiDynamicOp>>` - Named reusable handlers map.
+/// - `AiDynamicSandboxPolicy` - Active capability policy.
+/// - `usize` - Current recursion depth.
+///
+/// # Returns
+///
+/// - `Option<&'static str>` - Policy denial error message or `None` when allowed.
+#[must_use]
+pub(crate) fn find_ai_dynamic_policy_violation(
+    ops: &[AiDynamicOp],
+    handlers: &BTreeMap<String, Vec<AiDynamicOp>>,
+    policy: AiDynamicSandboxPolicy,
+    depth: usize,
+) -> Option<&'static str> {
+    if depth >= AI_DYNAMIC_OP_CLASSIFY_MAX_DEPTH {
+        return None;
+    }
+    for op in ops {
+        match op {
+            AiDynamicOp::RunScript { .. } if !policy.get_allow_script() => {
+                return Some(AI_SCRIPT_ERR_POLICY_SCRIPT);
+            }
+            AiDynamicOp::PlaySound { .. } | AiDynamicOp::PlayTone { .. }
+                if !policy.get_allow_audio() =>
+            {
+                return Some(AI_SCRIPT_ERR_POLICY_AUDIO);
+            }
+            AiDynamicOp::OpenWebView { .. } | AiDynamicOp::CloseWebView
+                if !policy.get_allow_webview() =>
+            {
+                return Some(AI_SCRIPT_ERR_POLICY_WEBVIEW);
+            }
+            AiDynamicOp::EmitAction { .. }
+            | AiDynamicOp::CopyText { .. }
+            | AiDynamicOp::SendPrompt { .. }
+                if !policy.get_allow_host_actions() =>
+            {
+                return Some(AI_SCRIPT_ERR_POLICY_HOST);
+            }
+            AiDynamicOp::EmitBus { .. } if !policy.get_allow_event_bus() => {
+                return Some(AI_SCRIPT_ERR_POLICY_BUS);
+            }
+            AiDynamicOp::If {
+                then_ops, else_ops, ..
+            } => {
+                if let Some(err) =
+                    find_ai_dynamic_policy_violation(then_ops, handlers, policy, depth + 1)
+                {
+                    return Some(err);
+                }
+                if let Some(err) =
+                    find_ai_dynamic_policy_violation(else_ops, handlers, policy, depth + 1)
+                {
+                    return Some(err);
+                }
+            }
+            AiDynamicOp::ForEach { ops: body_ops, .. }
+            | AiDynamicOp::While { ops: body_ops, .. } => {
+                if let Some(err) =
+                    find_ai_dynamic_policy_violation(body_ops, handlers, policy, depth + 1)
+                {
+                    return Some(err);
+                }
+            }
+            AiDynamicOp::CallHandler { handler_id, .. } => {
+                if let Some(target) = handlers.get(handler_id)
+                    && let Some(err) =
+                        find_ai_dynamic_policy_violation(target, handlers, policy, depth + 1)
+                {
+                    return Some(err);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Executes `ops` against `state` under an explicit [`AiDynamicSandboxPolicy`], skipping rollback snapshots for non-script ops.
+///
+/// # Arguments
+///
+/// - `&[AiDynamicOp]` - Operations to execute.
+/// - `&mut AiDynamicStateMap` - Mutable reactive state map.
+/// - `&AiDynamicStateMap` - Immutable initial state snapshot for `ResetState`.
+/// - `&BTreeMap<String, Vec<AiDynamicOp>>` - Named reusable handlers.
+/// - `&AiDynamicEvalScope` - Active loop evaluation scope.
+/// - `&BTreeMap<String, Value>` - Active event payload map (`event.*`) exposed to `RunScript`.
+/// - `((f32, f32), AiDynamicSandboxPolicy)` - Active viewport dimensions `(width, height)` and capability/resource quota policy.
+///
+/// # Returns
+///
+/// - `AiDynamicTrackedExecOutcome` - `(state_mutated, latest_toast, host_events, script_diagnostic)`.
+pub(crate) fn execute_ai_dynamic_ops_tracked_with_policy(
+    ops: &[AiDynamicOp],
+    state: &mut AiDynamicStateMap,
+    initial_state: &AiDynamicStateMap,
+    handlers: &BTreeMap<String, Vec<AiDynamicOp>>,
+    scope: &AiDynamicEvalScope,
+    event_map: &BTreeMap<String, Value>,
+    (viewport_dims, policy): ((f32, f32), AiDynamicSandboxPolicy),
+) -> AiDynamicTrackedExecOutcome {
+    let rollback_state: Option<AiDynamicStateMap> = if ops_need_rollback(ops, handlers, 0) {
+        Some(state.clone())
+    } else {
+        None
+    };
+    let mut toast_out: Option<AiDynamicToastState> = None;
+    let mut events_out: Vec<AiDynamicHostEvent> = Vec::new();
+    let mut diag_out: Option<AiScriptDiagnostic> = None;
+    let mut mutated: bool = false;
+    let mut budget: usize = AI_DYNAMIC_MAX_OPS_PER_HANDLER.saturating_mul(16);
+    if let Err(diag) = run_ai_dynamic_ops_inner(
+        ops,
+        state,
+        (initial_state, handlers, policy),
+        (scope, event_map, viewport_dims),
+        (&mut budget, &mut mutated),
+        &mut toast_out,
+        &mut events_out,
+    ) {
+        if let Some(prev) = rollback_state {
+            *state = prev;
+        }
+        mutated = false;
+        events_out.clear();
+        let tone: AiDynamicTone = if diag.get_code() == AI_SCRIPT_DIAG_POLICY {
+            AiDynamicTone::Warning
+        } else {
+            AiDynamicTone::Destructive
+        };
+        toast_out = Some(AiDynamicToastState::new(diag.to_string(), tone, 0));
+        diag_out = Some(diag);
+    }
+    (mutated, toast_out, events_out, diag_out)
+}
+
+/// Executes `ops` against `state` under [`AiDynamicSandboxPolicy::default`], skipping rollback snapshots for non-script ops.
 ///
 /// # Arguments
 ///
@@ -3154,38 +3307,15 @@ pub(crate) fn execute_ai_dynamic_ops_tracked(
     event_map: &BTreeMap<String, Value>,
     viewport_dims: (f32, f32),
 ) -> AiDynamicTrackedExecOutcome {
-    let rollback_state: Option<AiDynamicStateMap> = if ops_need_rollback(ops, handlers, 0) {
-        Some(state.clone())
-    } else {
-        None
-    };
-    let mut toast_out: Option<AiDynamicToastState> = None;
-    let mut events_out: Vec<AiDynamicHostEvent> = Vec::new();
-    let mut diag_out: Option<AiScriptDiagnostic> = None;
-    let mut mutated: bool = false;
-    let mut budget: usize = AI_DYNAMIC_MAX_OPS_PER_HANDLER.saturating_mul(16);
-    if let Err(diag) = run_ai_dynamic_ops_inner(
+    execute_ai_dynamic_ops_tracked_with_policy(
         ops,
         state,
-        (initial_state, handlers),
-        (scope, event_map, viewport_dims),
-        (&mut budget, &mut mutated),
-        &mut toast_out,
-        &mut events_out,
-    ) {
-        if let Some(prev) = rollback_state {
-            *state = prev;
-        }
-        mutated = false;
-        events_out.clear();
-        toast_out = Some(AiDynamicToastState::new(
-            diag.to_string(),
-            AiDynamicTone::Destructive,
-            0,
-        ));
-        diag_out = Some(diag);
-    }
-    (mutated, toast_out, events_out, diag_out)
+        initial_state,
+        handlers,
+        scope,
+        event_map,
+        (viewport_dims, AiDynamicSandboxPolicy::default()),
+    )
 }
 
 /// Executes `ops` against `state` with full named handler, script VM, and event payload context.
@@ -3235,7 +3365,7 @@ pub(crate) fn execute_ai_dynamic_ops_with_context(
 ///
 /// - `&[AiDynamicOp]` - Operations to execute.
 /// - `&mut AiDynamicStateMap` - Mutable reactive state map.
-/// - `(&AiDynamicStateMap, &BTreeMap<String, Vec<AiDynamicOp>>)` - Immutable initial state snapshot and named handlers map.
+/// - `AiDynamicOpsEnv<'_>` - Immutable initial state snapshot, named handlers map, and active sandbox policy.
 /// - `(&AiDynamicEvalScope, &BTreeMap<String, Value>, (f32, f32))` - Active loop scope, event payload map, and viewport dimensions.
 /// - `(&mut usize, &mut bool)` - Remaining execution step budget and state-mutation dirty flag.
 /// - `&mut Option<AiDynamicToastState>` - Output toast slot.
@@ -3247,7 +3377,7 @@ pub(crate) fn execute_ai_dynamic_ops_with_context(
 pub(crate) fn run_ai_dynamic_ops_inner(
     ops: &[AiDynamicOp],
     state: &mut AiDynamicStateMap,
-    (initial_state, handlers): (&AiDynamicStateMap, &BTreeMap<String, Vec<AiDynamicOp>>),
+    (initial_state, handlers, policy): AiDynamicOpsEnv<'_>,
     (scope, event_map, viewport_dims): (&AiDynamicEvalScope, &BTreeMap<String, Value>, (f32, f32)),
     (budget, mutated): (&mut usize, &mut bool),
     toast_out: &mut Option<AiDynamicToastState>,
@@ -3408,7 +3538,7 @@ pub(crate) fn run_ai_dynamic_ops_inner(
                 run_ai_dynamic_ops_inner(
                     branch,
                     state,
-                    (initial_state, handlers),
+                    (initial_state, handlers, policy),
                     (scope, event_map, viewport_dims),
                     (budget, mutated),
                     toast_out,
@@ -3482,8 +3612,13 @@ pub(crate) fn run_ai_dynamic_ops_inner(
                 });
             }
             AiDynamicOp::RunScript { code } => {
-                let exec: AiScriptExecResult =
-                    AiDynamicScriptVm::execute_diagnostic(code, state, event_map, viewport_dims)?;
+                let exec: AiScriptExecResult = AiDynamicScriptVm::execute_with_policy(
+                    code,
+                    state,
+                    event_map,
+                    viewport_dims,
+                    policy,
+                )?;
                 if exec.get_state_changed() {
                     *state = exec.get_next_state().clone();
                     *mutated = true;
@@ -3572,7 +3707,7 @@ pub(crate) fn run_ai_dynamic_ops_inner(
                     run_ai_dynamic_ops_inner(
                         target_ops,
                         state,
-                        (initial_state, handlers),
+                        (initial_state, handlers, policy),
                         (scope, &child_ev, viewport_dims),
                         (budget, mutated),
                         toast_out,
@@ -3636,7 +3771,7 @@ pub(crate) fn run_ai_dynamic_ops_inner(
                         run_ai_dynamic_ops_inner(
                             body_ops,
                             state,
-                            (initial_state, handlers),
+                            (initial_state, handlers, policy),
                             (&loop_scope, event_map, viewport_dims),
                             (budget, mutated),
                             toast_out,
@@ -3658,7 +3793,7 @@ pub(crate) fn run_ai_dynamic_ops_inner(
                     run_ai_dynamic_ops_inner(
                         body_ops,
                         state,
-                        (initial_state, handlers),
+                        (initial_state, handlers, policy),
                         (scope, event_map, viewport_dims),
                         (budget, mutated),
                         toast_out,
@@ -4009,7 +4144,108 @@ pub(crate) fn build_ai_dynamic_chart_option(
     opt
 }
 
-/// Renders a high-contrast destructive inline diagnostic card with error code badge, source coordinates, message, monospace caret snippet, and optional dismiss control.
+/// Renders a compact single-row live observability telemetry and sandbox policy HUD strip.
+///
+/// # Arguments
+///
+/// - `ThemeTokens` - Base theme tokens resolved reactively.
+/// - `AiDynamicSandboxPolicy` - Active sandbox capability policy.
+/// - `Signal<AiDynamicStateMap>` - Reactive state signal triggering live HUD metric refresh.
+/// - `Signal<Option<AiScriptDiagnostic>>` - Reactive diagnostic signal triggering live fault refresh.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted telemetry HUD container node.
+pub(crate) fn render_ai_dynamic_telemetry_hud(
+    base_tokens: ThemeTokens,
+    policy: AiDynamicSandboxPolicy,
+    state_sig: Signal<AiDynamicStateMap>,
+    diag_sig: Signal<Option<AiScriptDiagnostic>>,
+) -> NodeId {
+    let policy_label: &'static str = if policy.get_allow_script() {
+        AI_DYNAMIC_HUD_POLICY_SANDBOX
+    } else {
+        AI_DYNAMIC_HUD_POLICY_STRICT
+    };
+    let policy_tone: EuvTone = if policy.get_allow_script() {
+        EuvTone::Primary
+    } else {
+        EuvTone::Warning
+    };
+    let hud_slot = move || -> Vec<NodeId> {
+        let _: AiDynamicStateMap = state_sig.get();
+        let _: Option<AiScriptDiagnostic> = diag_sig.get();
+        let live: ThemeTokens = use_live_tokens(base_tokens);
+        let pal: ThemePalette = live.get_palette();
+        let geom: ThemeGeometry = live.get_geometry();
+        let snap: AiDynamicTelemetrySnapshot = AiDynamicScriptVm::telemetry_snapshot();
+        let bar_style: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Row)
+            Flex::AlignItems(AlignItems::Center)
+            Flex::JustifyContent(JustifyContent::SpaceBetween)
+            Space::Gap(Length::Number(SPACE_SM))
+            Space::Padding(Edges::symmetric(SPACE_XS, SPACE_SM))
+            Paint::Background(pal.get_muted())
+            Paint::Border(Border::new(geom.get_border_width(), pal.get_border()))
+            Paint::Radius(Length::Number(geom.get_radius_sm()))
+            Layout::Overflow(Overflow::Hidden)
+        };
+        let metric_style: Style = style! {
+            Text::Size(Length::Number(11.0))
+            Text::Family(FontFamily::Monospace)
+            Text::Color(pal.get_muted_foreground())
+        };
+        let heap_kb: usize = snap.get_peak_heap_bytes().div_ceil(1024);
+        let stats_text: String = format!(
+            "execs={} · peak_steps={} · peak_heap={}KB · peak={}us",
+            snap.get_total_executions(),
+            snap.get_peak_steps(),
+            heap_kb,
+            snap.get_peak_elapsed_us()
+        );
+        let fault_label: String = if snap.get_total_faults() > 0 {
+            format!("{} faults", snap.get_total_faults())
+        } else {
+            AI_DYNAMIC_HUD_ZERO_FAULTS.to_string()
+        };
+        let fault_tone: EuvTone = if snap.get_total_faults() > 0 {
+            EuvTone::Destructive
+        } else {
+            EuvTone::Success
+        };
+        vec![view! {
+            row {
+                style: bar_style
+                EuvBadge {
+                    label: policy_label.to_string()
+                    tone: policy_tone
+                    tokens: live
+                }
+                text {
+                    style: metric_style
+                    { stats_text }
+                }
+                EuvBadge {
+                    label: fault_label
+                    tone: fault_tone
+                    tokens: live
+                }
+            }
+        }]
+    };
+    let host_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+    };
+    view! {
+        column {
+            style: host_style
+            bind_children: hud_slot
+        }
+    }
+}
+
+/// Renders a polished diagnostic or sandbox fault-isolation card with error code, optional line/column badge, recovery hint, and monospace source snippet.
 ///
 /// # Arguments
 ///
@@ -4027,7 +4263,21 @@ pub(crate) fn render_ai_dynamic_diagnostic_card(
 ) -> NodeId {
     let pal: ThemePalette = live.get_palette();
     let geom: ThemeGeometry = live.get_geometry();
-    let surf: SurfaceColors = pal.surface(SurfaceRole::Destructive);
+    let is_policy: bool = diag.get_code() == AI_SCRIPT_DIAG_POLICY;
+    let is_quota: bool = diag.get_code() == AI_SCRIPT_DIAG_MEMORY
+        || diag.get_code() == AI_SCRIPT_DIAG_BUDGET
+        || diag.get_code() == AI_SCRIPT_DIAG_FUEL;
+    let role: SurfaceRole = if is_policy {
+        SurfaceRole::Warning
+    } else {
+        SurfaceRole::Destructive
+    };
+    let badge_tone: EuvTone = if is_policy {
+        EuvTone::Warning
+    } else {
+        EuvTone::Destructive
+    };
+    let surf: SurfaceColors = pal.surface(role);
     let card_style: Style = style! {
         Width::Size(Length::Percent(100.0))
         Space::Padding(Edges::symmetric(SPACE_SM, SPACE_MD))
@@ -4062,7 +4312,7 @@ pub(crate) fn render_ai_dynamic_diagnostic_card(
     let mut left_items: Vec<NodeId> = vec![view! {
         EuvBadge {
             label: diag.get_code().clone()
-            tone: EuvTone::Destructive
+            tone: badge_tone
             tokens: live
         }
     }];
@@ -4116,6 +4366,24 @@ pub(crate) fn render_ai_dynamic_diagnostic_card(
             }
         },
     ];
+    if is_policy || is_quota {
+        let hint_text: &'static str = if is_policy {
+            AI_DYNAMIC_DIAG_HINT_POLICY
+        } else {
+            AI_DYNAMIC_DIAG_HINT_QUOTA
+        };
+        let hint_style: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Text::Size(Length::Number(11.5))
+            Text::Color(pal.get_muted_foreground())
+        };
+        card_children.push(view! {
+            text {
+                style: hint_style
+                { hint_text }
+            }
+        });
+    }
     if !diag.get_snippet().is_empty() {
         let snippet_box_style: Style = style! {
             Width::Size(Length::Percent(100.0))
@@ -4171,6 +4439,14 @@ pub(crate) fn mount_ai_dynamic_spec_body(
     let base_tokens: ThemeTokens = runtime.get_tokens();
     let empty_scope: AiDynamicEvalScope = AiDynamicEvalScope::default();
     let mut top_nodes: Vec<NodeId> = Vec::new();
+    if runtime.get_show_telemetry_hud() {
+        top_nodes.push(render_ai_dynamic_telemetry_hud(
+            base_tokens,
+            runtime.get_sandbox_policy(),
+            runtime.get_state(),
+            runtime.get_diagnostic(),
+        ));
+    }
     let has_title: bool = !spec.get_title().is_empty() || !spec.get_subtitle().is_empty();
     if !hide_header && (has_title || streaming_badge) {
         let title_tpl: String = spec.get_title().clone();

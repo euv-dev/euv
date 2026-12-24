@@ -58,6 +58,8 @@ pub enum VerifySuiteFilter {
     /// Run 3D-specific boost, NPC traffic, and 3D temporal anti-flicker checks only.
     #[serde(rename = "3d")]
     ThreeD,
+    /// Run dynamic UI sandbox policy, observability telemetry HUD, and UI consistency checks.
+    DynamicUi,
 }
 
 /// Execution environment classifying whether probes ran in-process headless CPU or against a live bridge host.

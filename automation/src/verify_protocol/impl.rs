@@ -278,10 +278,11 @@ impl VerifySuiteFilter {
             Self::Perf => VERIFY_SUITE_PERF,
             Self::Visual => VERIFY_SUITE_VISUAL,
             Self::ThreeD => VERIFY_SUITE_3D,
+            Self::DynamicUi => VERIFY_SUITE_DYNAMIC_UI,
         }
     }
 
-    /// Parses a case-insensitive suite selector string (`all|ui|interaction|perf|visual|3d`).
+    /// Parses a case-insensitive suite selector string (`all|ui|interaction|perf|visual|3d|dynamic_ui`).
     ///
     /// # Arguments
     ///
@@ -300,6 +301,7 @@ impl VerifySuiteFilter {
             VERIFY_SUITE_PERF => Some(Self::Perf),
             VERIFY_SUITE_VISUAL => Some(Self::Visual),
             VERIFY_SUITE_3D => Some(Self::ThreeD),
+            VERIFY_SUITE_DYNAMIC_UI | VERIFY_SUITE_DYNAMIC_UI_ALIAS => Some(Self::DynamicUi),
             _ => None,
         }
     }
@@ -315,7 +317,21 @@ impl VerifySuiteFilter {
     /// - `bool` - Whether UI consistency runs.
     #[must_use]
     pub const fn includes_ui(self) -> bool {
-        matches!(self, Self::All | Self::Ui)
+        matches!(self, Self::All | Self::Ui | Self::DynamicUi)
+    }
+
+    /// Returns `true` when the dynamic UI sandbox and observability probe should execute.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Suite filter value.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether dynamic UI verification runs.
+    #[must_use]
+    pub const fn includes_dynamic_ui(self) -> bool {
+        matches!(self, Self::All | Self::DynamicUi)
     }
 
     /// Returns `true` when Suite 2 (`interaction_logic`) should execute.

@@ -636,6 +636,17 @@ pub(crate) fn classify_ai_script_runtime_diagnostic(message: String) -> AiScript
         AI_SCRIPT_DIAG_FUEL
     } else if message == AI_SCRIPT_ERR_DEPTH_LIMIT {
         AI_SCRIPT_DIAG_DEPTH
+    } else if message == AI_SCRIPT_ERR_MEMORY_LIMIT {
+        AI_SCRIPT_DIAG_MEMORY
+    } else if message == AI_SCRIPT_ERR_BUDGET_LIMIT {
+        AI_SCRIPT_DIAG_BUDGET
+    } else if message == AI_SCRIPT_ERR_POLICY_SCRIPT
+        || message == AI_SCRIPT_ERR_POLICY_AUDIO
+        || message == AI_SCRIPT_ERR_POLICY_WEBVIEW
+        || message == AI_SCRIPT_ERR_POLICY_HOST
+        || message == AI_SCRIPT_ERR_POLICY_BUS
+    {
+        AI_SCRIPT_DIAG_POLICY
     } else if message == AI_SCRIPT_ERR_COLLECTION_LIMIT || message == AI_SCRIPT_ERR_SIZE_LIMIT {
         AI_SCRIPT_DIAG_LIMIT
     } else if message.starts_with(AI_SCRIPT_ERR_UNCAUGHT_PREFIX) {
@@ -644,6 +655,113 @@ pub(crate) fn classify_ai_script_runtime_diagnostic(message: String) -> AiScript
         AI_SCRIPT_DIAG_RUNTIME
     };
     AiScriptDiagnostic::new(code.to_string(), message, 0, 0, String::new())
+}
+
+/// Estimates shallow heap bytes occupied by a dynamic VM JSON value in `O(1)` time.
+///
+/// # Arguments
+///
+/// - `&Value` - Value to estimate.
+///
+/// # Returns
+///
+/// - `usize` - Conservative estimated heap byte cost.
+#[must_use]
+pub(crate) fn ai_script_estimate_val_bytes(val: &Value) -> usize {
+    match val {
+        Value::Null | Value::Bool(_) | Value::Number(_) => 16,
+        Value::String(s) => 24_usize.saturating_add(s.len()),
+        Value::Array(arr) => 32_usize.saturating_add(arr.len().saturating_mul(24)),
+        Value::Object(map) => 48_usize.saturating_add(map.len().saturating_mul(48)),
+    }
+}
+
+/// Records one execution or sandbox policy event into the bounded per-thread telemetry ring buffer.
+///
+/// # Arguments
+///
+/// - `&str` - Telemetry category (`"script"` or `"policy"`).
+/// - `usize` - Interpreter fuel steps consumed.
+/// - `usize` - Estimated heap bytes accounted.
+/// - `u64` - Measured execution duration in microseconds.
+/// - `&str` - Diagnostic code (`""` on success).
+/// - `bool` - `true` when this record represents a sandbox policy denial.
+pub(crate) fn record_ai_dynamic_telemetry(
+    kind: &str,
+    steps_used: usize,
+    heap_bytes: usize,
+    elapsed_us: u64,
+    diagnostic_code: &str,
+    is_policy_denial: bool,
+) {
+    let _: Result<(), _> =
+        AI_DYNAMIC_TELEMETRY.try_with(|cell: &RefCell<AiDynamicTelemetryRing>| {
+            let Ok(mut ring) = cell.try_borrow_mut() else {
+                return;
+            };
+            let ok: bool = diagnostic_code.is_empty();
+            if kind == AI_TELEMETRY_KIND_SCRIPT {
+                ring.total_executions = ring.total_executions.saturating_add(1);
+            }
+            if !ok {
+                ring.total_faults = ring.total_faults.saturating_add(1);
+            }
+            if is_policy_denial {
+                ring.policy_denials = ring.policy_denials.saturating_add(1);
+            }
+            ring.peak_steps = ring.peak_steps.max(steps_used);
+            ring.peak_heap_bytes = ring.peak_heap_bytes.max(heap_bytes);
+            ring.peak_elapsed_us = ring.peak_elapsed_us.max(elapsed_us);
+            ring.seq = ring.seq.saturating_add(1);
+            let seq: u64 = ring.seq;
+            if ring.recent.len() >= AI_DYNAMIC_TELEMETRY_CAPACITY {
+                let _: Option<AiDynamicTelemetryEntry> = ring.recent.pop_front();
+            }
+            ring.recent.push_back(AiDynamicTelemetryEntry::new(
+                kind.to_string(),
+                steps_used,
+                heap_bytes,
+                elapsed_us,
+                ok,
+                diagnostic_code.to_string(),
+                seq,
+            ));
+        });
+}
+
+/// Returns a cloned snapshot of the per-thread dynamic UI telemetry ring buffer.
+///
+/// # Returns
+///
+/// - `AiDynamicTelemetrySnapshot` - Aggregated counts, high-water marks, and recent execution entries.
+#[must_use]
+pub(crate) fn snapshot_ai_dynamic_telemetry() -> AiDynamicTelemetrySnapshot {
+    AI_DYNAMIC_TELEMETRY
+        .try_with(|cell: &RefCell<AiDynamicTelemetryRing>| {
+            let Ok(ring) = cell.try_borrow() else {
+                return AiDynamicTelemetrySnapshot::default();
+            };
+            AiDynamicTelemetrySnapshot::new(
+                ring.total_executions,
+                ring.total_faults,
+                ring.policy_denials,
+                ring.peak_steps,
+                ring.peak_heap_bytes,
+                ring.peak_elapsed_us,
+                ring.recent.iter().cloned().collect(),
+            )
+        })
+        .unwrap_or_default()
+}
+
+/// Clears all counters and recent entries in the per-thread dynamic UI telemetry ring buffer.
+pub(crate) fn reset_ai_dynamic_telemetry() {
+    let _: Result<(), _> =
+        AI_DYNAMIC_TELEMETRY.try_with(|cell: &RefCell<AiDynamicTelemetryRing>| {
+            if let Ok(mut ring) = cell.try_borrow_mut() {
+                *ring = AiDynamicTelemetryRing::default();
+            }
+        });
 }
 
 /// Compiles `code` through the bounded per-thread AST cache, avoiding repeated lexing and parsing on hot frames.

@@ -24,7 +24,7 @@ BASELINE_SCHEMA_VERSION = "euv-verify-baseline/v1"
 VALIDATOR_VERSION = "1.1.0"
 
 VALID_EXECUTION_MODES = {"headless_cpu", "live_bridge"}
-VALID_SUITE_FILTERS = {"all", "ui", "interaction", "perf", "visual", "3d"}
+VALID_SUITE_FILTERS = {"all", "ui", "interaction", "perf", "visual", "3d", "dynamic_ui"}
 VALID_VERDICTS = {"pass", "fail"}
 VALID_SUITE_STATUSES = {"pass", "fail", "skipped"}
 VALID_SEVERITIES = {"error", "warning"}
@@ -137,6 +137,7 @@ SUITE_FILTER_REQUIREMENTS: dict[str, set[str]] = {
     "perf": {"perf_non_regression"},
     "visual": {"visual_quality"},
     "3d": {"interaction_logic", "visual_quality"},
+    "dynamic_ui": {"ui_consistency"},
 }
 
 DEFAULT_TOLERANCES: dict[str, float | int] = {
@@ -553,7 +554,7 @@ def _check_suite_invariants(
                     f"{prefix}.{zero_field}: expected 0, got {measured[zero_field]}"
                 )
         if "theme_pairs_checked" in measured:
-            min_themes = 34 if suite_filter in ("all", "ui") else 1
+            min_themes = 34 if suite_filter in ("all", "ui", "dynamic_ui") else 1
             if measured["theme_pairs_checked"] < min_themes:
                 errors.append(
                     f"{prefix}.theme_pairs_checked: expected >= {min_themes}, "

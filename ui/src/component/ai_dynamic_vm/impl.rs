@@ -41,6 +41,49 @@ impl AiScriptExecResult {
     }
 }
 
+/// Default full-featured sandboxed policy permitting dynamic UI scripts, audio, WebViews, host actions, and event bus within strict resource quotas.
+impl Default for AiDynamicSandboxPolicy {
+    /// Creates a default [`AiDynamicSandboxPolicy`] with bounded fuel (`AI_SCRIPT_MAX_STEPS`), 512 KiB heap cap, and 16 ms frame-budget watchdog.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Default sandbox policy.
+    fn default() -> Self {
+        Self {
+            allow_script: true,
+            allow_audio: true,
+            allow_webview: true,
+            allow_host_actions: true,
+            allow_event_bus: true,
+            max_script_steps: AI_SCRIPT_MAX_STEPS,
+            max_heap_bytes: AI_SCRIPT_MAX_HEAP_BYTES,
+            max_frame_budget_us: AI_SCRIPT_DEFAULT_FRAME_BUDGET_US,
+        }
+    }
+}
+
+/// Security preset constructors for [`AiDynamicSandboxPolicy`].
+impl AiDynamicSandboxPolicy {
+    /// Returns a strict read-only untrusted policy disabling dynamic scripts, WebViews, host bridge actions, and event bus emissions while tightening resource quotas.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Strict untrusted sandbox policy.
+    #[must_use]
+    pub fn strict() -> Self {
+        Self {
+            allow_script: false,
+            allow_audio: false,
+            allow_webview: false,
+            allow_host_actions: false,
+            allow_event_bus: false,
+            max_script_steps: 20_000,
+            max_heap_bytes: 65_536,
+            max_frame_budget_us: 4_000,
+        }
+    }
+}
+
 /// Default 60Hz fixed-timestep game loop accumulator.
 impl Default for AiGameLoopAccumulator {
     /// Creates a default 60Hz [`AiGameLoopAccumulator`] with 4-substep spiral-of-death clamping.
@@ -258,7 +301,133 @@ impl AiDynamicScriptVm {
         clear_ai_dynamic_bus();
     }
 
-    /// Executes a pre-compiled script inside a copy-on-write execution environment.
+    /// Returns a snapshot of dynamic script execution counts, faults, policy denials, peak quotas, and recent history.
+    ///
+    /// # Returns
+    ///
+    /// - `AiDynamicTelemetrySnapshot` - Per-thread observability snapshot.
+    #[must_use]
+    pub fn telemetry_snapshot() -> AiDynamicTelemetrySnapshot {
+        snapshot_ai_dynamic_telemetry()
+    }
+
+    /// Resets all per-thread dynamic UI telemetry counters and clears the recent execution ring buffer.
+    pub fn reset_telemetry() {
+        reset_ai_dynamic_telemetry();
+    }
+
+    /// Executes a pre-compiled script inside a copy-on-write execution environment governed by `policy`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&'a CompiledDynamicScript` - Pre-compiled script AST.
+    /// - `&'a BTreeMap<String, Value>` - Borrowed initial reactive state map (`state.*`).
+    /// - `&'a BTreeMap<String, Value>` - Borrowed read-only event payload map (`event.*`).
+    /// - `(f32, f32)` - Logical viewport dimensions `(width, height)`.
+    /// - `AiDynamicSandboxPolicy` - Capability and resource quota policy.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(AiScriptExecEnv<'a>, AiScriptFlow), String>` - Final execution environment and control-flow result.
+    fn run_compiled_with_policy<'a>(
+        compiled: &'a CompiledDynamicScript,
+        state: &'a BTreeMap<String, Value>,
+        event: &'a BTreeMap<String, Value>,
+        canvas_size: (f32, f32),
+        policy: AiDynamicSandboxPolicy,
+    ) -> Result<(AiScriptExecEnv<'a>, AiScriptFlow), String> {
+        if !policy.get_allow_script() {
+            record_ai_dynamic_telemetry(
+                AI_TELEMETRY_KIND_POLICY,
+                0,
+                0,
+                0,
+                AI_SCRIPT_DIAG_POLICY,
+                true,
+            );
+            return Err(AI_SCRIPT_ERR_POLICY_SCRIPT.to_string());
+        }
+        let seed: u64 = state
+            .get(AI_SCRIPT_STATE_RNG_KEY)
+            .and_then(|v: &Value| v.as_u64())
+            .filter(|n: &u64| *n != 0)
+            .unwrap_or(AI_SCRIPT_DEFAULT_RNG_SEED);
+        let safe_w: f32 = if canvas_size.0 > 0.0 && canvas_size.0.is_finite() {
+            canvas_size.0
+        } else {
+            AI_SCRIPT_DEFAULT_CANVAS_W
+        };
+        let safe_h: f32 = if canvas_size.1 > 0.0 && canvas_size.1.is_finite() {
+            canvas_size.1
+        } else {
+            AI_SCRIPT_DEFAULT_CANVAS_H
+        };
+        let started_at: MonotonicInstant = MonotonicInstant::now();
+        let mut env: AiScriptExecEnv<'a> = AiScriptExecEnv {
+            base_state: state,
+            mutated_state: None,
+            event,
+            functions: &compiled.functions,
+            scopes: vec![BTreeMap::new()],
+            lambdas: Vec::new(),
+            canvas_size: (safe_w, safe_h),
+            draw_commands: Vec::new(),
+            scene3d_commands: Vec::new(),
+            audio_commands: Vec::new(),
+            host_commands: Vec::new(),
+            staged_bus: BTreeMap::new(),
+            bus_events: Vec::new(),
+            rng_state: seed,
+            steps: 0,
+            heap_bytes: 0,
+            policy,
+            started_at,
+            depth: 0,
+            pending_throw: None,
+        };
+        let flow: AiScriptFlow = match env.exec_block(&compiled.stmts) {
+            Ok(f) => f,
+            Err(err) => {
+                let diag: AiScriptDiagnostic = classify_ai_script_runtime_diagnostic(err.clone());
+                let elapsed_us: u64 = env.started_at.elapsed().as_micros() as u64;
+                let is_policy: bool = diag.get_code() == AI_SCRIPT_DIAG_POLICY;
+                record_ai_dynamic_telemetry(
+                    AI_TELEMETRY_KIND_SCRIPT,
+                    env.steps,
+                    env.heap_bytes,
+                    elapsed_us,
+                    diag.get_code(),
+                    is_policy,
+                );
+                return Err(err);
+            }
+        };
+        if let AiScriptFlow::Throw(val) = flow {
+            let err_msg: String = format!(
+                "{AI_SCRIPT_ERR_UNCAUGHT_PREFIX}{}",
+                ai_script_val_to_string(&val)
+            );
+            let elapsed_us: u64 = env.started_at.elapsed().as_micros() as u64;
+            record_ai_dynamic_telemetry(
+                AI_TELEMETRY_KIND_SCRIPT,
+                env.steps,
+                env.heap_bytes,
+                elapsed_us,
+                AI_SCRIPT_DIAG_THROW,
+                false,
+            );
+            return Err(err_msg);
+        }
+        if env.rng_state != seed {
+            let rng_val: Value = Value::from(env.rng_state);
+            let _: Option<Value> = env
+                .state_mut()
+                .insert(AI_SCRIPT_STATE_RNG_KEY.to_string(), rng_val);
+        }
+        Ok((env, flow))
+    }
+
+    /// Executes a pre-compiled script inside a copy-on-write execution environment using [`AiDynamicSandboxPolicy::default`].
     ///
     /// # Arguments
     ///
@@ -276,54 +445,70 @@ impl AiDynamicScriptVm {
         event: &'a BTreeMap<String, Value>,
         canvas_size: (f32, f32),
     ) -> Result<(AiScriptExecEnv<'a>, AiScriptFlow), String> {
-        let seed: u64 = state
-            .get(AI_SCRIPT_STATE_RNG_KEY)
-            .and_then(|v: &Value| v.as_u64())
-            .filter(|n: &u64| *n != 0)
-            .unwrap_or(AI_SCRIPT_DEFAULT_RNG_SEED);
-        let safe_w: f32 = if canvas_size.0 > 0.0 && canvas_size.0.is_finite() {
-            canvas_size.0
-        } else {
-            AI_SCRIPT_DEFAULT_CANVAS_W
-        };
-        let safe_h: f32 = if canvas_size.1 > 0.0 && canvas_size.1.is_finite() {
-            canvas_size.1
-        } else {
-            AI_SCRIPT_DEFAULT_CANVAS_H
-        };
-        let mut env: AiScriptExecEnv<'a> = AiScriptExecEnv {
-            base_state: state,
-            mutated_state: None,
+        Self::run_compiled_with_policy(
+            compiled,
+            state,
             event,
-            functions: &compiled.functions,
-            scopes: vec![BTreeMap::new()],
-            lambdas: Vec::new(),
-            canvas_size: (safe_w, safe_h),
-            draw_commands: Vec::new(),
-            scene3d_commands: Vec::new(),
-            audio_commands: Vec::new(),
-            host_commands: Vec::new(),
-            staged_bus: BTreeMap::new(),
-            bus_events: Vec::new(),
-            rng_state: seed,
-            steps: 0,
-            depth: 0,
-            pending_throw: None,
+            canvas_size,
+            AiDynamicSandboxPolicy::default(),
+        )
+    }
+
+    /// Executes a pre-compiled [`CompiledDynamicScript`] under an explicit [`AiDynamicSandboxPolicy`].
+    ///
+    /// # Arguments
+    ///
+    /// - `&CompiledDynamicScript` - Pre-compiled script AST.
+    /// - `&BTreeMap<String, Value>` - Active reactive state map (`state.*`).
+    /// - `&BTreeMap<String, Value>` - Event payload map (`event.*`).
+    /// - `(f32, f32)` - Logical viewport dimensions `(width, height)`.
+    /// - `AiDynamicSandboxPolicy` - Capability and resource quota policy.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<AiScriptExecResult, String>` - Execution outcome or safety diagnostic.
+    pub fn execute_compiled_with_policy(
+        compiled: &CompiledDynamicScript,
+        state: &BTreeMap<String, Value>,
+        event: &BTreeMap<String, Value>,
+        canvas_size: (f32, f32),
+        policy: AiDynamicSandboxPolicy,
+    ) -> Result<AiScriptExecResult, String> {
+        let (mut env, flow): (AiScriptExecEnv<'_>, AiScriptFlow) =
+            Self::run_compiled_with_policy(compiled, state, event, canvas_size, policy)?;
+        let elapsed_us: u64 = env.started_at.elapsed().as_micros() as u64;
+        let return_value: Option<Value> = match flow {
+            AiScriptFlow::Return(val) => Some(val),
+            _ => None,
         };
-        let flow: AiScriptFlow = env.exec_block(&compiled.stmts)?;
-        if let AiScriptFlow::Throw(val) = flow {
-            return Err(format!(
-                "{AI_SCRIPT_ERR_UNCAUGHT_PREFIX}{}",
-                ai_script_val_to_string(&val)
-            ));
+        let state_changed: bool = env.mutated_state.is_some();
+        let next_state: BTreeMap<String, Value> =
+            env.mutated_state.unwrap_or_else(|| state.clone());
+        for ev in env.bus_events.iter_mut() {
+            let seq: u64 = publish_ai_dynamic_bus_event(ev.get_topic(), ev.get_payload().clone());
+            let _: &mut AiScriptBusEvent = ev.set_seq(seq);
         }
-        if env.rng_state != seed {
-            let rng_val: Value = Value::from(env.rng_state);
-            let _: Option<Value> = env
-                .state_mut()
-                .insert(AI_SCRIPT_STATE_RNG_KEY.to_string(), rng_val);
-        }
-        Ok((env, flow))
+        record_ai_dynamic_telemetry(
+            AI_TELEMETRY_KIND_SCRIPT,
+            env.steps,
+            env.heap_bytes,
+            elapsed_us,
+            "",
+            false,
+        );
+        Ok(AiScriptExecResult {
+            next_state,
+            state_changed,
+            return_value,
+            draw_commands: env.draw_commands,
+            scene3d_commands: env.scene3d_commands,
+            audio_commands: env.audio_commands,
+            host_commands: env.host_commands,
+            bus_events: env.bus_events,
+            steps_used: env.steps,
+            heap_bytes: env.heap_bytes,
+            elapsed_us,
+        })
     }
 
     /// Executes a pre-compiled [`CompiledDynamicScript`] against `state` and `event` with zero re-parsing overhead.
@@ -344,30 +529,64 @@ impl AiDynamicScriptVm {
         event: &BTreeMap<String, Value>,
         canvas_size: (f32, f32),
     ) -> Result<AiScriptExecResult, String> {
-        let (mut env, flow): (AiScriptExecEnv<'_>, AiScriptFlow) =
-            Self::run_compiled(compiled, state, event, canvas_size)?;
-        let return_value: Option<Value> = match flow {
-            AiScriptFlow::Return(val) => Some(val),
-            _ => None,
-        };
-        let state_changed: bool = env.mutated_state.is_some();
-        let next_state: BTreeMap<String, Value> =
-            env.mutated_state.unwrap_or_else(|| state.clone());
-        for ev in env.bus_events.iter_mut() {
-            let seq: u64 = publish_ai_dynamic_bus_event(ev.get_topic(), ev.get_payload().clone());
-            let _: &mut AiScriptBusEvent = ev.set_seq(seq);
+        Self::execute_compiled_with_policy(
+            compiled,
+            state,
+            event,
+            canvas_size,
+            AiDynamicSandboxPolicy::default(),
+        )
+    }
+
+    /// Compiles (via the per-thread AST cache) and executes a dynamic script under an explicit [`AiDynamicSandboxPolicy`].
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Sandboxed script source code.
+    /// - `&BTreeMap<String, Value>` - Initial reactive state map (`state.*`).
+    /// - `&BTreeMap<String, Value>` - Event payload map (`event.*`).
+    /// - `(f32, f32)` - Logical viewport dimensions `(width, height)`.
+    /// - `AiDynamicSandboxPolicy` - Capability and resource quota policy.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<AiScriptExecResult, AiScriptDiagnostic>` - Execution outcome or structured diagnostic.
+    pub fn execute_with_policy(
+        code: &str,
+        state: &BTreeMap<String, Value>,
+        event: &BTreeMap<String, Value>,
+        canvas_size: (f32, f32),
+        policy: AiDynamicSandboxPolicy,
+    ) -> Result<AiScriptExecResult, AiScriptDiagnostic> {
+        if !policy.get_allow_script() {
+            record_ai_dynamic_telemetry(
+                AI_TELEMETRY_KIND_POLICY,
+                0,
+                0,
+                0,
+                AI_SCRIPT_DIAG_POLICY,
+                true,
+            );
+            return Err(classify_ai_script_runtime_diagnostic(
+                AI_SCRIPT_ERR_POLICY_SCRIPT.to_string(),
+            ));
         }
-        Ok(AiScriptExecResult {
-            next_state,
-            state_changed,
-            return_value,
-            draw_commands: env.draw_commands,
-            scene3d_commands: env.scene3d_commands,
-            audio_commands: env.audio_commands,
-            host_commands: env.host_commands,
-            bus_events: env.bus_events,
-            steps_used: env.steps,
-        })
+        let compiled: Rc<CompiledDynamicScript> = match Self::compile_cached(code) {
+            Ok(ast) => ast,
+            Err(diag) => {
+                record_ai_dynamic_telemetry(
+                    AI_TELEMETRY_KIND_SCRIPT,
+                    0,
+                    0,
+                    0,
+                    diag.get_code(),
+                    false,
+                );
+                return Err(diag);
+            }
+        };
+        Self::execute_compiled_with_policy(&compiled, state, event, canvas_size, policy)
+            .map_err(classify_ai_script_runtime_diagnostic)
     }
 
     /// Compiles (via the per-thread AST cache) and executes a dynamic script, returning a structured [`AiScriptDiagnostic`] on syntax or runtime failure.
@@ -388,9 +607,13 @@ impl AiDynamicScriptVm {
         event: &BTreeMap<String, Value>,
         canvas_size: (f32, f32),
     ) -> Result<AiScriptExecResult, AiScriptDiagnostic> {
-        let compiled: Rc<CompiledDynamicScript> = Self::compile_cached(code)?;
-        Self::execute_compiled(&compiled, state, event, canvas_size)
-            .map_err(classify_ai_script_runtime_diagnostic)
+        Self::execute_with_policy(
+            code,
+            state,
+            event,
+            canvas_size,
+            AiDynamicSandboxPolicy::default(),
+        )
     }
 
     /// Compiles (via the per-thread AST cache) and executes a sandboxed dynamic script in one call.
@@ -1554,16 +1777,48 @@ impl<'a> AiScriptExecEnv<'a> {
             .any(|frame: &BTreeMap<String, Value>| frame.contains_key(name))
     }
 
-    /// Consumes one fuel unit and aborts with `AI_SCRIPT_ERR_STEP_LIMIT` if exhausted.
+    /// Consumes one fuel unit and enforces step cap and periodic frame-budget watchdog checks.
     ///
     /// # Returns
     ///
-    /// - `Result<(), String>` - Unit when fuel remains.
+    /// - `Result<(), String>` - Unit when fuel and time budget remain.
     fn tick_fuel(&mut self) -> Result<(), String> {
-        let Self { steps, .. } = self;
+        let Self {
+            steps,
+            policy,
+            started_at,
+            ..
+        } = self;
         *steps = steps.saturating_add(1);
-        if *steps > AI_SCRIPT_MAX_STEPS {
+        let step_cap: usize = policy.get_max_script_steps().max(1);
+        if *steps > step_cap {
             return Err(AI_SCRIPT_ERR_STEP_LIMIT.to_string());
+        }
+        let max_us: u64 = policy.get_max_frame_budget_us();
+        if max_us > 0 && (*steps & 255) == 0 && (started_at.elapsed().as_micros() as u64) > max_us {
+            return Err(AI_SCRIPT_ERR_BUDGET_LIMIT.to_string());
+        }
+        Ok(())
+    }
+
+    /// Accounts `bytes` of heap allocation in `O(1)` time and aborts if `policy.max_heap_bytes` is exceeded.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable execution environment.
+    /// - `usize` - Estimated heap bytes to charge.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), String>` - Unit within quota or `AI_SCRIPT_ERR_MEMORY_LIMIT`.
+    fn charge_heap(&mut self, bytes: usize) -> Result<(), String> {
+        let Self {
+            heap_bytes, policy, ..
+        } = self;
+        *heap_bytes = heap_bytes.saturating_add(bytes);
+        let cap: usize = policy.get_max_heap_bytes();
+        if cap > 0 && *heap_bytes > cap {
+            return Err(AI_SCRIPT_ERR_MEMORY_LIMIT.to_string());
         }
         Ok(())
     }
@@ -1638,6 +1893,7 @@ impl<'a> AiScriptExecEnv<'a> {
             AiScriptStmt::FnDecl { .. } => Ok(AiScriptFlow::Next),
             AiScriptStmt::Let { name, value } => {
                 let val: Value = self.eval_expr(value)?;
+                self.charge_heap(ai_script_estimate_val_bytes(&val))?;
                 let Self { scopes, .. } = self;
                 if let Some(frame) = scopes.last_mut() {
                     let _: Option<Value> = frame.insert(name.clone(), val);
@@ -1660,6 +1916,7 @@ impl<'a> AiScriptExecEnv<'a> {
                     }
                 }
                 let rhs: Value = self.eval_expr(value)?;
+                self.charge_heap(ai_script_estimate_val_bytes(&rhs))?;
                 self.assign_path(root, &eval_segs, *op, rhs)?;
                 Ok(AiScriptFlow::Next)
             }
@@ -1952,7 +2209,9 @@ impl<'a> AiScriptExecEnv<'a> {
                 for item in items.iter() {
                     out.push(self.eval_expr(item)?);
                 }
-                Ok(Value::Array(out))
+                let val: Value = Value::Array(out);
+                self.charge_heap(ai_script_estimate_val_bytes(&val))?;
+                Ok(val)
             }
             AiScriptExpr::Object(pairs) => {
                 if pairs.len() > AI_SCRIPT_MAX_COLLECTION_LEN {
@@ -1963,7 +2222,9 @@ impl<'a> AiScriptExecEnv<'a> {
                     let val: Value = self.eval_expr(v_expr)?;
                     let _: Option<Value> = map.insert(k.clone(), val);
                 }
-                Ok(Value::Object(map))
+                let val: Value = Value::Object(map);
+                self.charge_heap(ai_script_estimate_val_bytes(&val))?;
+                Ok(val)
             }
             AiScriptExpr::Field { target, field } => {
                 if let AiScriptExpr::Ident(root_name) = target.as_ref() {
@@ -2483,13 +2744,17 @@ impl<'a> AiScriptExecEnv<'a> {
                 Ok(Value::Bool(true))
             }
             AI_SCRIPT_FN_BUS_EMIT => {
-                let topic: String = str_at(0).trim().to_string();
-                let payload: Value = vals.get(1).cloned().unwrap_or(Value::Null);
                 let Self {
+                    policy,
                     staged_bus,
                     bus_events,
                     ..
                 } = self;
+                if !policy.get_allow_event_bus() {
+                    return Err(AI_SCRIPT_ERR_POLICY_BUS.to_string());
+                }
+                let topic: String = str_at(0).trim().to_string();
+                let payload: Value = vals.get(1).cloned().unwrap_or(Value::Null);
                 if !topic.is_empty() && bus_events.len() < AI_SCRIPT_MAX_BUS_EVENTS {
                     let _: Option<Value> = staged_bus.insert(topic.clone(), payload.clone());
                     bus_events.push(AiScriptBusEvent::new(topic, payload, 0));
@@ -2914,14 +3179,28 @@ impl<'a> AiScriptExecEnv<'a> {
                 Ok(Value::Null)
             }
             AI_SCRIPT_FN_COPY_TEXT => {
-                let Self { host_commands, .. } = self;
+                let Self {
+                    policy,
+                    host_commands,
+                    ..
+                } = self;
+                if !policy.get_allow_host_actions() {
+                    return Err(AI_SCRIPT_ERR_POLICY_HOST.to_string());
+                }
                 if host_commands.len() < AI_SCRIPT_MAX_HOST_CMDS {
                     host_commands.push(AiScriptHostCmd::CopyText { text: str_at(0) });
                 }
                 Ok(Value::Null)
             }
             AI_SCRIPT_FN_EMIT_ACTION => {
-                let Self { host_commands, .. } = self;
+                let Self {
+                    policy,
+                    host_commands,
+                    ..
+                } = self;
+                if !policy.get_allow_host_actions() {
+                    return Err(AI_SCRIPT_ERR_POLICY_HOST.to_string());
+                }
                 if host_commands.len() < AI_SCRIPT_MAX_HOST_CMDS {
                     host_commands.push(AiScriptHostCmd::EmitAction {
                         action: str_at(0),
@@ -2931,7 +3210,14 @@ impl<'a> AiScriptExecEnv<'a> {
                 Ok(Value::Null)
             }
             AI_SCRIPT_FN_OPEN_WEBVIEW => {
-                let Self { host_commands, .. } = self;
+                let Self {
+                    policy,
+                    host_commands,
+                    ..
+                } = self;
+                if !policy.get_allow_webview() {
+                    return Err(AI_SCRIPT_ERR_POLICY_WEBVIEW.to_string());
+                }
                 if host_commands.len() < AI_SCRIPT_MAX_HOST_CMDS {
                     host_commands.push(AiScriptHostCmd::OpenWebView {
                         url: str_at(0),
@@ -2941,21 +3227,42 @@ impl<'a> AiScriptExecEnv<'a> {
                 Ok(Value::Null)
             }
             AI_SCRIPT_FN_CLOSE_WEBVIEW => {
-                let Self { host_commands, .. } = self;
+                let Self {
+                    policy,
+                    host_commands,
+                    ..
+                } = self;
+                if !policy.get_allow_webview() {
+                    return Err(AI_SCRIPT_ERR_POLICY_WEBVIEW.to_string());
+                }
                 if host_commands.len() < AI_SCRIPT_MAX_HOST_CMDS {
                     host_commands.push(AiScriptHostCmd::CloseWebView);
                 }
                 Ok(Value::Null)
             }
             AI_SCRIPT_FN_SEND_PROMPT => {
-                let Self { host_commands, .. } = self;
+                let Self {
+                    policy,
+                    host_commands,
+                    ..
+                } = self;
+                if !policy.get_allow_host_actions() {
+                    return Err(AI_SCRIPT_ERR_POLICY_HOST.to_string());
+                }
                 if host_commands.len() < AI_SCRIPT_MAX_HOST_CMDS {
                     host_commands.push(AiScriptHostCmd::SendPrompt { prompt: str_at(0) });
                 }
                 Ok(Value::Null)
             }
             AI_SCRIPT_FN_PLAY_SOUND => {
-                let Self { audio_commands, .. } = self;
+                let Self {
+                    policy,
+                    audio_commands,
+                    ..
+                } = self;
+                if !policy.get_allow_audio() {
+                    return Err(AI_SCRIPT_ERR_POLICY_AUDIO.to_string());
+                }
                 if audio_commands.len() < AI_SCRIPT_MAX_AUDIO_CMDS {
                     audio_commands.push(AiScriptAudioCmd::Cue {
                         cue: str_at(0),
@@ -2967,7 +3274,14 @@ impl<'a> AiScriptExecEnv<'a> {
                 Ok(Value::Null)
             }
             AI_SCRIPT_FN_PLAY_TONE => {
-                let Self { audio_commands, .. } = self;
+                let Self {
+                    policy,
+                    audio_commands,
+                    ..
+                } = self;
+                if !policy.get_allow_audio() {
+                    return Err(AI_SCRIPT_ERR_POLICY_AUDIO.to_string());
+                }
                 if audio_commands.len() < AI_SCRIPT_MAX_AUDIO_CMDS {
                     let wave_raw: String = str_at(2);
                     let wave: String = if wave_raw.trim().is_empty() {

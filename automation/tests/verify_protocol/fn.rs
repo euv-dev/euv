@@ -1116,3 +1116,29 @@ fn verify_protocol_checks_verifier_version_idle_rss_long_scroll_and_soak_gates()
         dispatch_ai_protocol_json(None, None, "{\"op\":\"compact_snapshot\"}");
     assert_eq!(from_str::<Value>(&compact_no_app).unwrap()["ok"], false);
 }
+
+#[test]
+fn verify_suite_filter_dynamic_ui_probe_and_schema() {
+    assert_eq!(VerifySuiteFilter::DynamicUi.as_str(), "dynamic_ui");
+    assert_eq!(
+        VerifySuiteFilter::parse_filter("dynamic_ui"),
+        Some(VerifySuiteFilter::DynamicUi)
+    );
+    assert_eq!(
+        VerifySuiteFilter::parse_filter("dynamic-ui"),
+        Some(VerifySuiteFilter::DynamicUi)
+    );
+    assert!(VerifySuiteFilter::DynamicUi.includes_ui());
+    assert!(VerifySuiteFilter::DynamicUi.includes_dynamic_ui());
+    assert!(!VerifySuiteFilter::Ui.includes_dynamic_ui());
+    let mut cfg: VerifyRunConfig = VerifyRunConfig::default();
+    let _: &mut VerifyRunConfig = cfg.set_suite_filter(VerifySuiteFilter::DynamicUi);
+    let report: VerifyProtocolReportV1 = VerifyProtocolReportV1::run_headless(&cfg);
+    assert_eq!(report.get_verdict(), VerifyVerdict::Pass);
+    assert_eq!(report.get_suite_filter(), VerifySuiteFilter::DynamicUi);
+    assert_eq!(
+        report.get_suites().get_ui_consistency().get_status(),
+        VerifySuiteStatus::Pass
+    );
+    assert!(report.get_failures().is_empty());
+}

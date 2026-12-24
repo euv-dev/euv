@@ -139,6 +139,11 @@ pub(crate) const HTTP_PATH_PANIC_FORENSICS: &str = "/euv/panic-forensics";
     any(debug_assertions, feature = "devtools"),
     not(target_arch = "wasm32")
 ))]
+pub(crate) const HTTP_PATH_DYNAMIC_UI_TELEMETRY: &str = "/euv/dynamic-ui-telemetry";
+#[cfg(all(
+    any(debug_assertions, feature = "devtools"),
+    not(target_arch = "wasm32")
+))]
 pub(crate) const HTTP_QUERY_SUITE_PREFIX: &str = "suite=";
 #[cfg(all(
     any(debug_assertions, feature = "devtools"),
