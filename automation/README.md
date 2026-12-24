@@ -20,7 +20,7 @@
 
 ## Overview
 
-`euv-automation` provides a complete headless UI testing and verification driver over `App::new` with `AppConfig::set_headless(true)`, covering pointer/secondary-click/touch/scroll/keyboard/modifier/IME input, window focus/resize/safe-area/theme/lifecycle/deep-link/system events, animation settling, RGBA framebuffer hashing and snapshots, compact single-line and `~/+/-` semantic-diff snapshots (`AiSchemaProtocol::compact_snapshot` and `AiSchemaRequest::CompactSnapshot`), declarative `UiTestScript` execution, 19 `UiAnomalyAuditor` layout/contrast/ghost/z-order checks, `euv-verify-protocol/v1` stability gates (idle CPU/RSS, long-scroll, and soak), and `euv.ui-e2e.v1` replay. Debug builds enable the live inspection bridge; optimized builds without debug assertions require the `devtools` feature.
+`euv-automation` provides a complete headless UI testing and verification driver over `App::new` with `AppConfig::set_mode(AppMode::Headless)`, covering pointer/secondary-click/touch/scroll/keyboard/modifier/IME input, window focus/resize/safe-area/theme/lifecycle/deep-link/system events, animation settling, RGBA framebuffer hashing and snapshots, compact single-line and `~/+/-` semantic-diff snapshots (`AiSchemaProtocol::compact_snapshot` and `AiSchemaRequest::CompactSnapshot`), declarative `UiTestScript` execution, 19 `UiAnomalyAuditor` layout/contrast/ghost/z-order checks, `euv-verify-protocol/v1` stability gates (idle CPU/RSS, long-scroll, and soak), and `euv.ui-e2e.v1` replay. Debug builds enable the live inspection bridge; optimized builds without debug assertions require the `devtools` feature.
 
 ## Installation
 
@@ -41,7 +41,7 @@ fn main() -> Result<(), String> {
     win.set_size(1280, 800).set_render(RenderConfig::software());
     let mut config: AppConfig = AppConfig::default();
     config.set_window(win);
-    let _: &mut AppConfig = config.set_headless(true);
+    let _: &mut AppConfig = config.set_mode(AppMode::Headless);
     let mut app: App = App::new(config).map_err(|err: PlatformError| err.to_string())?;
     let build_root = || -> NodeId { view! { text { "Ready" } } };
     let _: NodeId = app.mount(build_root);

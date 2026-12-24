@@ -226,7 +226,7 @@ fn qa_round1_static_idle_with_fps_hud_enters_true_zero_render_sleep() {
     win.set_size(640, 400).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(win);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).expect("headless app");
     app.set_telemetry_enabled(true);
     let _: NodeId = app.mount(|| {
@@ -395,7 +395,7 @@ fn static_scene_idle_settle_timer_paints_idle_badge_then_parks_at_zero_work() {
         .set_render(RenderConfig::software());
     let mut app_cfg: AppConfig = AppConfig::default();
     app_cfg.set_window(win_cfg);
-    let _: &mut AppConfig = app_cfg.set_headless(true);
+    let _: &mut AppConfig = app_cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(app_cfg).expect("headless idle pill app");
     let badge_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let badge_out: Rc<Cell<NodeId>> = Rc::clone(&badge_cell);

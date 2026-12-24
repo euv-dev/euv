@@ -36,7 +36,7 @@ This program renders a single headless frame and prints the selected backend. It
 use euv_core::{App, AppConfig, FrameStats, PlatformError};
 
 fn main() -> Result<(), PlatformError> {
-    let mut app: App = { let mut headless_cfg: AppConfig = App::new(AppConfig::default(); let _: &mut AppConfig = headless_cfg.set_headless(true); headless_cfg })?;
+    let mut app: App = { let mut headless_cfg: AppConfig = App::new(AppConfig::default(); let _: &mut AppConfig = headless_cfg.set_mode(AppMode::Headless); headless_cfg })?;
     let frame: FrameStats = app.step_frame()?;
     println!("Backend: {:?}", frame.get_active_backend());
     Ok(())

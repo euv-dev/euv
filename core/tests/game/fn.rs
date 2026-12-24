@@ -43,7 +43,7 @@ fn game_engine_host_fixed_timestep_input_and_viewport_rendering_work() {
     config_spec
         .set_window(win)
         .set_clear_color(COLOR_TRANSPARENT);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     let host_mount: GameEngineHost = host.clone();
     let _: NodeId = app.mount(move || {
@@ -79,7 +79,7 @@ fn scroll_container_clamps_offset_and_dispatches_on_scroll_callback() {
     win.set_size(300, 160).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     let mut scroll_id: NodeId = NodeId::default();
     let _: NodeId = app.mount(|| {
@@ -253,7 +253,7 @@ fn idle_frames_skip_rasterization_and_hover_uses_partial_dirty_rect() {
     win.set_size(400, 300).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     let _: NodeId = app.mount(|| {
         let mut ctx: Context = current_context();
@@ -1057,7 +1057,7 @@ fn game_zero_alloc_input_snapshot_pooled_frame_and_2d_engine_hot_paths() {
     win.set_size(160, 120).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     let host_c: GameEngineHost = gpu_host.clone();
     let _: NodeId = app.mount(move || {
@@ -3804,7 +3804,7 @@ fn racing_car_touch_reverse_steering_all_quadrants_and_pointer_cancel() {
         .set_render(RenderConfig::software());
     let mut app_cfg: AppConfig = AppConfig::default();
     app_cfg.set_window(win_cfg);
-    let _: &mut AppConfig = app_cfg.set_headless(true);
+    let _: &mut AppConfig = app_cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(app_cfg).expect("headless 3d host app");
     let host: GameEngineHost = GameEngineHost::new(
         TestBounceScene {

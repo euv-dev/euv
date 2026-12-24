@@ -345,7 +345,7 @@ fn shell_and_router_outlet_enforce_frameless_right_rail_top_safe_header_and_clip
     let _: &mut WindowConfig = win.set_size(466, 678).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).unwrap();
     let _: NodeId = app.mount(move || {
         let sidebar: NodeId = view! {
@@ -603,7 +603,7 @@ fn safe_area_dock_and_top_safe_header_never_auto_hide_on_scroll() {
     let _: &mut WindowConfig = win.set_size(466, 678).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).unwrap();
     let _: NodeId = app.mount(move || {
         let sidebar: NodeId = view! {
@@ -707,7 +707,7 @@ fn chrome_show_and_hide_never_jumps_content_position_across_postures() {
     let _: &mut WindowConfig = win.set_size(390, 844).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).unwrap();
     let _: NodeId = app.mount(move || {
         let sidebar: NodeId = view! {
@@ -872,7 +872,7 @@ fn frameless_command_and_landscape_drawer_clear_curved_corners() {
     let _: &mut WindowConfig = win.set_size(951, 669).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).unwrap();
     let _: NodeId = app.mount(move || {
         let sel_a: Signal<Option<usize>> = Signal::new(None);
@@ -1055,7 +1055,7 @@ fn sidebar_drawer_logo_matches_top_bar_logo_across_all_postures() {
     let _: &mut WindowConfig = win.set_size(951, 669).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let _: NodeId = app.mount(move || {
@@ -1209,7 +1209,7 @@ fn left_safe_rail_stays_visible_and_closes_drawer_on_tab_tap() {
     let _: &mut WindowConfig = win.set_size(678, 466).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let _: NodeId = app.mount(move || {
@@ -1356,7 +1356,7 @@ fn command_palette_modal_has_compact_height_and_zero_bottom_void() {
     let _: &mut WindowConfig = win.set_size(951, 669).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let _: NodeId = app.mount(move || {
@@ -1446,7 +1446,7 @@ fn standard_mobile_immersive_scroll_renders_behind_top_status_and_bottom_system_
     let _: &mut WindowConfig = win.set_size(393, 852).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let _: NodeId = app.mount(move || {
@@ -1648,7 +1648,7 @@ fn brand_logo_targets_have_symmetric_padding_centering_and_pc_topbar_never_auto_
     let _: &mut WindowConfig = win.set_size(1440, 900).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let _: NodeId = app.mount(move || {
@@ -1786,7 +1786,7 @@ fn pc_wide_and_ultrawide_euv_page_centers_within_max_width() {
         .set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let _: NodeId = app.mount(move || {
@@ -1853,7 +1853,7 @@ fn pc_docs_right_toc_stays_sticky_below_persistent_navbar_on_scroll() {
     let _: &mut WindowConfig = win.set_size(1440, 900).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let _: NodeId = app.mount(move || {
@@ -2380,7 +2380,7 @@ fn route_switch_always_reveals_hidden_top_and_bottom_chrome_across_all_triggers(
     let _: &mut WindowConfig = win.set_size(390, 844).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let router_for_app: EuvRouter = router.clone();
@@ -2559,7 +2559,7 @@ fn active_touch_fling_route_switch_cancels_inertia_and_keeps_chrome_revealed() {
     let _: &mut WindowConfig = win.set_size(390, 844).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let router_for_app: EuvRouter = router.clone();
@@ -2734,7 +2734,7 @@ fn route_switch_chrome_reveal_preserves_bottom_nav_indicator_transition() {
     let _: &mut WindowConfig = win.set_size(951, 669).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     app.dispatch_window_event(WindowEvent::SafeAreaChanged(
@@ -2933,7 +2933,7 @@ fn app_shell_hides_mobile_bottom_nav_while_soft_keyboard_visible_and_restores_on
         .set_render(RenderConfig::software());
     let mut app_cfg: AppConfig = AppConfig::default();
     app_cfg.set_window(win_cfg);
-    let _: &mut AppConfig = app_cfg.set_headless(true);
+    let _: &mut AppConfig = app_cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(app_cfg).expect("mobile keyboard shell app");
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let route_sig: Signal<String> = Signal::new("/".to_string());
@@ -3218,7 +3218,7 @@ fn route_switch_pre_reveals_top_and_bottom_chrome_before_destination_builder_exe
     let _: &mut WindowConfig = win.set_size(390, 844).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let bnav_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -3404,7 +3404,7 @@ fn horizontal_swipe_drag_pre_reveals_chrome_before_route_commits_and_ignores_inv
     let _: &mut WindowConfig = win.set_size(390, 844).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let bnav_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -3588,7 +3588,7 @@ fn standalone_shell_swipe_drag_and_swipe_gesture_pre_reveal_chrome_without_route
     let _: &mut WindowConfig = win.set_size(390, 844).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let bnav_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -3673,7 +3673,7 @@ fn chrome_pre_reveal_respects_fullscreen_soft_keyboard_and_keeps_same_page_scrol
     let _: &mut WindowConfig = win.set_size(390, 844).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let bnav_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -3900,7 +3900,7 @@ fn router_route_switch_clears_text_input_focus_and_hides_ime() {
         .set_render(RenderConfig::software());
     let mut app_cfg: AppConfig = AppConfig::default();
     app_cfg.set_window(win_cfg);
-    let _: &mut AppConfig = app_cfg.set_headless(true);
+    let _: &mut AppConfig = app_cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(app_cfg).expect("headless router ime app");
     let _: NodeId = app.mount(move || {
         router_mount
@@ -3973,7 +3973,7 @@ fn outside_tap_dispatches_ime_hide_even_after_hardware_kb_hide() {
         .set_render(RenderConfig::software());
     let mut app_cfg: AppConfig = AppConfig::default();
     app_cfg.set_window(win_cfg);
-    let _: &mut AppConfig = app_cfg.set_headless(true);
+    let _: &mut AppConfig = app_cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(app_cfg).expect("headless outside-tap ime app");
     let _: NodeId = app.mount(move || {
         let mut ctx: Context = Context::current();
@@ -4082,7 +4082,7 @@ fn frozen_route_reentry_does_not_restore_input_focus_or_pop_ime() {
         .set_render(RenderConfig::software());
     let mut app_cfg: AppConfig = AppConfig::default();
     app_cfg.set_window(win_cfg);
-    let _: &mut AppConfig = app_cfg.set_headless(true);
+    let _: &mut AppConfig = app_cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(app_cfg).expect("headless frozen reentry ime app");
     let _: NodeId = app.mount(move || {
         router_mount
@@ -4638,7 +4638,7 @@ fn modal_stop_event_and_composer_preedit_and_input_caret_preserved() {
         .get_mut_window()
         .set_size(800, 600)
         .set_render(RenderConfig::software());
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).expect("modal and input headless app");
     let wid: WindowId = app.get_window_state().get_id();
     let _: NodeId = app.mount(move || {
@@ -5001,7 +5001,7 @@ fn mobile_bottom_nav_auto_hide_collapses_height_releases_scroll_padding_and_sync
     let _: &mut WindowConfig = win.set_size(390, 844).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     app.dispatch_system_event(SystemEvent::SafeAreaChanged(safe_mobile));
@@ -5229,7 +5229,7 @@ fn headless_euv_ui_full_component_e2e_matrix_across_mobile_and_desktop() {
             .set_render(RenderConfig::software());
         let mut cfg: AppConfig = AppConfig::default();
         let _: &mut AppConfig = cfg.set_window(win);
-        let _: &mut AppConfig = cfg.set_headless(true);
+        let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
         let mut app: App = App::new(cfg).unwrap();
         let wid: WindowId = app.get_window_state().get_id();
         app.dispatch_system_event(SystemEvent::SafeAreaChanged(safe_insets));
@@ -5471,7 +5471,7 @@ fn narrow_mobile_320dp_wrapping_containment_and_iphone_duo_vertical_rail_divider
     let _: &mut WindowConfig = win.set_size(320, 640).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let safe_sig: Signal<SafeAreaInsets> = app.safe_area_signal();

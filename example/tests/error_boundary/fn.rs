@@ -69,7 +69,7 @@ fn showcase_error_boundary_page_isolates_all_crash_modes_and_preserves_siblings(
     let tokens: ThemeTokens = ReactiveRuntime::untracked(|| state.get_theme().get_tokens().get());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(WindowConfig::default().set_size(1280, 1800).clone());
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let _: NodeId = app.mount(move || mount_error_boundary_page(&state, tokens));
@@ -199,7 +199,7 @@ fn showcase_settings_page_renders_release_updater_card_and_reacts_to_snapshot() 
     let tokens: ThemeTokens = ReactiveRuntime::untracked(|| state.get_theme().get_tokens().get());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(WindowConfig::default().set_size(1280, 1800).clone());
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).unwrap();
     let _: NodeId = app.mount(move || mount_settings_page(&st_mount, tokens));
     let _: FrameStats = app.step_frame().unwrap();
@@ -312,7 +312,7 @@ fn showcase_inline_trailing_inputs_and_updater_pill_have_zero_wrap_or_clip() {
         let mut win: WindowConfig = WindowConfig::default();
         let _: &mut WindowConfig = win.set_size(vw, 2400).set_render(RenderConfig::software());
         let _: &mut AppConfig = cfg.set_window(win);
-        let _: &mut AppConfig = cfg.set_headless(true);
+        let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
         let mut app: App = App::new(cfg).unwrap();
         let _: NodeId = app.mount(move || {
             let forms_card: NodeId = mount_forms_text_card(&st_mount, tokens);
@@ -365,7 +365,7 @@ fn showcase_inline_trailing_inputs_and_updater_pill_have_zero_wrap_or_clip() {
     let mut win: WindowConfig = WindowConfig::default();
     let _: &mut WindowConfig = win.set_size(400, 120).set_render(RenderConfig::software());
     let _: &mut AppConfig = cfg.set_window(win);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).unwrap();
     let _: NodeId = app.mount(move || {
         let menu_open: Signal<bool> = Signal::new(false);
@@ -421,7 +421,7 @@ fn showcase_updater_phases_actions_topbar_click_and_fallback_route() {
         .set_size(1280, 4800)
         .set_render(RenderConfig::software());
     let _: &mut AppConfig = cfg.set_window(win);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let _: NodeId = app.mount(move || mount_settings_page(&st_mount, tokens));
@@ -625,7 +625,7 @@ fn showcase_updater_phases_actions_topbar_click_and_fallback_route() {
         .set_size(480, 900)
         .set_render(RenderConfig::software());
     let _: &mut AppConfig = bar_cfg.set_window(bar_win);
-    let _: &mut AppConfig = bar_cfg.set_headless(true);
+    let _: &mut AppConfig = bar_cfg.set_mode(AppMode::Headless);
     let mut bar_app: App = App::new(bar_cfg).unwrap();
     let bar_wid: WindowId = bar_app.get_window_state().get_id();
     let _: NodeId = bar_app.mount(move || {
@@ -688,7 +688,7 @@ fn showcase_updater_hides_downloads_when_up_to_date_and_reuses_ready_installer()
         .set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).unwrap();
     let _: NodeId = app.mount(move || mount_settings_hot_update_card(&st_mount, tokens));
     let _: FrameStats = app.step_frame().unwrap();

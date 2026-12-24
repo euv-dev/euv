@@ -108,7 +108,7 @@ fn fullscreen_button_is_icon_only_with_zero_text_children_and_matches_echart_ico
     let _: &mut WindowConfig = win.set_size(640, 480).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).expect("app init");
     let enter_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let exit_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -278,7 +278,7 @@ fn fullscreen_button_toggle_updates_mode_a11y_and_exits_on_escape_and_back() {
     let _: &mut WindowConfig = win.set_size(480, 320).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).expect("app init");
     let btn_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let btn_ref: Rc<Cell<NodeId>> = Rc::clone(&btn_cell);
@@ -388,7 +388,7 @@ fn all_ui_fullscreen_components_share_identical_icon_only_enter_and_exit_buttons
     let _: &mut WindowConfig = win.set_size(960, 1200).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).expect("app init");
     let vp3d_cam: Signal<EuvViewport3DCameraState> =
         Signal::new(EuvViewport3DCameraState::default());
@@ -626,7 +626,7 @@ fn toolbar_surfaces_fullscreen_transitions_and_copy_auto_reset_work_uniformly() 
     let _: &mut WindowConfig = win.set_size(900, 720).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).expect("app init");
     let copied_code_count: Rc<Cell<u32>> = Rc::new(Cell::new(0));
     let copied_code_ref: Rc<Cell<u32>> = Rc::clone(&copied_code_count);
@@ -727,7 +727,7 @@ fn fullscreen_portal_reduced_motion_and_modal_copy_auto_reset_cover_all_paths() 
     let _: &mut WindowConfig = win.set_size(960, 720).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).expect("headless app");
     let _: NodeId = app.mount(move || {
         let code_node: NodeId = EuvCodeBlock::new("let value: u32 = 42;".to_string(), tokens)
@@ -837,7 +837,7 @@ fn code_block_and_mermaid_top_right_buttons_share_radius_colors_icon_size_order_
     let _: &mut WindowConfig = win.set_size(960, 800).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).expect("headless app");
     let code_root_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let code_root_write: Rc<Cell<NodeId>> = Rc::clone(&code_root_cell);
@@ -1242,7 +1242,7 @@ fn diff_viewer_json_tree_and_success_icon_align_with_code_block_toolbar_spec() {
     let _: &mut WindowConfig = win.set_size(960, 800).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).expect("headless app");
     let diff_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let diff_write: Rc<Cell<NodeId>> = Rc::clone(&diff_cell);
@@ -1421,7 +1421,7 @@ fn code_block_fullscreen_long_content_scrolls_vertically_with_gutter_in_sync() {
     let _: &mut WindowConfig = win.set_size(390, 844).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).expect("headless app");
     let wid: WindowId = app.get_window_state().get_id();
     let long_code: String = (1..=140)
@@ -1551,7 +1551,7 @@ fn mermaid_fullscreen_fills_viewport_width_and_preserves_aspect_ratio_without_to
         .get_mut_window()
         .set_size(1200, 800)
         .set_render(RenderConfig::software());
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).expect("mermaid fullscreen app");
     let root_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let root_set: Rc<Cell<NodeId>> = Rc::clone(&root_slot);

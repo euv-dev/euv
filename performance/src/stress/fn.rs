@@ -200,7 +200,7 @@ fn build_partial_row_ab_app(partial_enabled: bool) -> Option<(App, Vec<(NodeId, 
     win.set_size(1280, 720).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).ok()?;
     app.set_partial_layout_damage(partial_enabled);
     app.set_telemetry_enabled(true);
@@ -3144,7 +3144,7 @@ pub(crate) fn stress_guest_wasm_hot_swap_240hz(iterations: usize) -> StressMatri
         .get_mut_window()
         .set_size(320, 180)
         .set_render(RenderConfig::software());
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let Ok(mut app) = App::new(cfg) else {
         return StressMatrixEntry::new(
             STRESS_GUEST_WASM_HOT_SWAP_240HZ_NAME.to_string(),

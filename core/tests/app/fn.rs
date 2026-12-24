@@ -32,7 +32,7 @@ fn background_freeze_suspends_logic_layout_paint_render_transitions_game_and_eff
     win.set_size(360, 240).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     app.set_telemetry_enabled(true);
     let wid: WindowId = app.get_window_state().get_id();
@@ -235,7 +235,7 @@ fn background_freeze_processes_lifecycle_and_system_events_wakes_and_handles_ter
     win.set_size(320, 240).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let term_hits: Rc<Cell<u32>> = Rc::new(Cell::new(0));
@@ -345,7 +345,7 @@ fn unresponsive_ui_recovers_from_swallowed_pointer_up_and_pointer_cancel() {
     win.set_size(360, 240).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let clicks: Rc<Cell<u32>> = Rc::new(Cell::new(0));
@@ -574,7 +574,7 @@ fn invisible_portals_never_swallow_clicks_while_visible_portal_enforces_tier0_ba
     win.set_size(360, 240).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let bg_clicks: Rc<Cell<u32>> = Rc::new(Cell::new(0));
@@ -839,7 +839,7 @@ fn fifty_cycle_rapid_exit_terminate_background_reentry_keeps_ui_100_percent_inte
     win.set_size(360, 320).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let click_sig: Signal<u32> = Signal::new(0);
@@ -1069,7 +1069,7 @@ fn gesture_arena_vertical_scroll_cancels_pressed_button_and_suppresses_click() {
     win.set_size(360, 240).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let clicks: Rc<Cell<u32>> = Rc::new(Cell::new(0));
@@ -1215,7 +1215,7 @@ fn gesture_arena_horizontal_scroll_beats_route_swipe_while_non_scrollable_allows
     win.set_size(360, 260).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let code_clicks: Rc<Cell<u32>> = Rc::new(Cell::new(0));
@@ -1374,7 +1374,7 @@ fn gesture_arena_inertial_fling_tap_to_stop_arrests_fling_and_suppresses_click()
     win.set_size(360, 260).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let clicks: Rc<Cell<u32>> = Rc::new(Cell::new(0));
@@ -1521,7 +1521,7 @@ fn gesture_arena_wheel_scroll_isolation_and_direct_drag_priority() {
     win.set_size(360, 260).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let clicks: Rc<Cell<u32>> = Rc::new(Cell::new(0));
@@ -1679,7 +1679,7 @@ fn reactive_safe_area_delayed_atomic_island_and_immersive_fullscreen_commands() 
     win.set_size(390, 844).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let safe_updates: Rc<Cell<u32>> = Rc::new(Cell::new(0));
@@ -1772,7 +1772,7 @@ fn horizontal_route_swipe_crossing_code_block_never_scrolls_code_block() {
     win.set_size(360, 320).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let code_scroll_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -1876,7 +1876,7 @@ fn horizontal_code_block_drag_past_edge_never_triggers_route_swipe_or_parent_scr
     win.set_size(360, 320).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let outer_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -2069,7 +2069,7 @@ fn diagonal_vertical_scroll_over_code_block_never_shifts_code_block_horizontally
     win.set_size(360, 320).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let page_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -2182,7 +2182,7 @@ fn wheel_horizontal_scroll_isolates_single_code_block_and_never_leaks_outside_ho
     win.set_size(360, 320).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let outer_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -2321,7 +2321,7 @@ fn newly_created_subtree_text_updates_never_skip_frames_after_initial_layout() {
     win.set_size(360, 240).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     let host_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let hc: Rc<Cell<NodeId>> = host_cell.clone();
@@ -2383,7 +2383,7 @@ fn scroll_chaining_rule_a_non_scrollable_nested_container_bubbles_wheel_and_touc
     win.set_size(400, 320).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let outer_v_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -2579,7 +2579,7 @@ fn scroll_chaining_rule_b_vertical_horizontal_and_cross_axis_boundaries_and_part
     win.set_size(400, 400).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let outer_v_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -3354,7 +3354,7 @@ fn route_prewarmer_enforces_budgets_invalidates_context_and_cancels_on_memory_pr
     reset_reactive_runtime();
     let mut app: App = App::new({
         let mut headless_cfg: AppConfig = AppConfig::default();
-        let _: &mut AppConfig = headless_cfg.set_headless(true);
+        let _: &mut AppConfig = headless_cfg.set_mode(AppMode::Headless);
         headless_cfg
     })
     .unwrap();
@@ -3568,7 +3568,7 @@ fn passive_canvas_in_scroll_view_scrolls_and_chains_while_interactive_canvas_kee
     win.set_size(360, 520).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     let page_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let inner_scroll_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -3881,7 +3881,7 @@ fn text_select_mode_none_blocks_drag_and_multi_span_multi_line_select_and_copy()
     win.set_size(640, 420).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     let sel_tint: Color = Color::rgba(37, 99, 235, 96);
     let ids: (
@@ -4266,7 +4266,7 @@ fn surgical_portal_backdrop_non_intersecting_damage_never_escalates_full_frame()
     win.set_size(1200, 800).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     let far_badge_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let near_badge_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -4386,7 +4386,7 @@ fn distant_small_dirty_rects_stay_multi_rect_instead_of_giant_merged_bbox() {
     win.set_size(1200, 800).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     let top_right_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let bottom_left_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -4728,7 +4728,7 @@ fn notify_surface_recreated_and_resize_sync_orientation_dirty_root_and_wakeup() 
     win.set_size(400, 800).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(win);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let _: NodeId = app.mount(|| {
@@ -4834,7 +4834,7 @@ fn app_handles_non_finite_events_zero_resize_cycle_rejection_stale_teardown_and_
     let mut win: WindowConfig = WindowConfig::default();
     let _: &mut WindowConfig = win.set_size(400, 600);
     let _: &mut AppConfig = cfg.set_window(win);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).expect("headless app");
     let clicked: Rc<Cell<bool>> = Rc::new(Cell::new(false));
     let clicked_cb: Rc<Cell<bool>> = Rc::clone(&clicked);
@@ -5131,7 +5131,7 @@ fn gpu_present_fault_recovery_and_scene_nan_text_hit_test_branches_stay_safe() {
 fn mobile_touch_long_press_word_select_handle_drag_crossing_and_copy() {
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut WindowConfig = cfg.get_mut_window().set_width(420).set_height(640);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).expect("headless app");
     let wid: WindowId = app.get_window_state().get_id();
     let clicks: Rc<Cell<u32>> = Rc::new(Cell::new(0));
@@ -5506,7 +5506,7 @@ fn mobile_touch_long_press_word_select_handle_drag_crossing_and_copy() {
 fn mobile_touch_selection_cross_node_paragraphs_and_toolbar_auto_flip() {
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut WindowConfig = cfg.get_mut_window().set_width(360).set_height(480);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).expect("headless app");
     let wid: WindowId = app.get_window_state().get_id();
     let p1_cell: Rc<Cell<Option<NodeId>>> = Rc::new(Cell::new(None));
@@ -5670,7 +5670,7 @@ fn mobile_touch_selection_cross_node_paragraphs_and_toolbar_auto_flip() {
 fn mobile_touch_selection_input_word_drag_select_all_and_copy() {
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut WindowConfig = cfg.get_mut_window().set_width(400).set_height(480);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).expect("headless app");
     let wid: WindowId = app.get_window_state().get_id();
     let input_cell: Rc<Cell<Option<NodeId>>> = Rc::new(Cell::new(None));
@@ -5860,7 +5860,7 @@ fn mobile_touch_selection_input_word_drag_select_all_and_copy() {
 fn mobile_touch_selection_edge_branches_and_overlay_invariants() {
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut WindowConfig = cfg.get_mut_window().set_width(420).set_height(640);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).expect("headless app");
     let wid: WindowId = app.get_window_state().get_id();
     let viewport: Size = Size::new(420.0, 640.0);
@@ -6198,7 +6198,7 @@ fn slide_fade_transition_invalidates_subtree_bounds_so_revealed_controls_stay_cl
     win.set_size(390, 844).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     let dock_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let dock_cell_build: Rc<Cell<NodeId>> = Rc::clone(&dock_cell);
@@ -6340,7 +6340,7 @@ fn secondary_right_click_dispatches_context_menu_without_triggering_click() {
     win.set_size(400, 240).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     let clicks: Rc<Cell<u32>> = Rc::new(Cell::new(0));
     let ctx_pos: Rc<Cell<Option<Point>>> = Rc::new(Cell::new(None));
@@ -6470,7 +6470,7 @@ fn input_select_all_cut_prioritizes_focused_input_and_spans_full_panned_width() 
     win.set_size(420, 220).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     let doc_text_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let input_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -6598,7 +6598,7 @@ fn take_cut_selection_returns_removed_text_and_none_when_unfocused() {
         .get_mut_window()
         .set_size(400, 200)
         .set_render(RenderConfig::software());
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).expect("take cut selection app");
     let input_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let input_set: Rc<Cell<NodeId>> = Rc::clone(&input_slot);
@@ -6667,7 +6667,7 @@ fn take_cut_selection_returns_removed_text_and_none_when_unfocused() {
         .get_mut_window()
         .set_size(400, 240)
         .set_render(RenderConfig::software());
-    let _: &mut AppConfig = cfg2.set_headless(true);
+    let _: &mut AppConfig = cfg2.set_mode(AppMode::Headless);
     let mut app2: App = App::new(cfg2).expect("context menu branches app");
     let mount_fn2 = move || -> NodeId {
         let mut ctx: Context = current_context();
@@ -6770,7 +6770,7 @@ fn scroll_into_view_and_keyboard_avoidance_emit_surgical_container_damage() {
     let _: &mut WindowConfig = win.set_size(800, 600).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).expect("app");
     app.set_telemetry_enabled(true);
     let scroll_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -6874,7 +6874,7 @@ fn clickable_row_with_pointer_move_inside_scroll_allows_vertical_touch_scroll() 
     win.set_size(320, 420).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     let scroll_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let row_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -7022,7 +7022,7 @@ fn static_associated_core_wrappers_smoke_cover_all_public_entry_points() {
     assert!(blended.get_alpha() > 0);
     let mut app: App = App::new({
         let mut headless_cfg: AppConfig = AppConfig::default();
-        let _: &mut AppConfig = headless_cfg.set_headless(true);
+        let _: &mut AppConfig = headless_cfg.set_mode(AppMode::Headless);
         headless_cfg
     })
     .unwrap();
@@ -7056,7 +7056,7 @@ fn window_min_size_toggle_maximize_and_resume_frame_needed_work() {
     assert_eq!(win.min_size_value(), Some((800, 600)));
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).expect("headless app");
     let _: NodeId = app.mount(|| -> NodeId {
         let ctx: Context = Context::current();
@@ -7130,7 +7130,7 @@ fn event_handlers_has_handler_for_and_spatial_runner_hit_test_match_semantics() 
     let _: &mut WindowConfig = win.set_size(320, 240).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).expect("headless app");
     let clicks: Rc<Cell<u32>> = Rc::new(Cell::new(0));
     let ctx_menus: Rc<Cell<u32>> = Rc::new(Cell::new(0));

@@ -610,7 +610,7 @@ fn focus_loss_cancels_active_pointers_and_modifier_copy_works() {
     win.set_size(480, 320).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     let cancelled: Rc<Cell<u32>> = Rc::new(Cell::new(0));
     let cancelled_cb: Rc<Cell<u32>> = cancelled.clone();

@@ -48,7 +48,7 @@ fn mermaid_component_propagates_live_scale_factor_across_dpi_transitions() {
     let tokens: ThemeTokens = ThemeTokens::default();
     let mut app_mut: App = App::new({
         let mut headless_cfg: AppConfig = AppConfig::default();
-        let _: &mut AppConfig = headless_cfg.set_headless(true);
+        let _: &mut AppConfig = headless_cfg.set_mode(AppMode::Headless);
         headless_cfg
     })
     .unwrap();

@@ -6,7 +6,7 @@ fn headless_app(width: u32, height: u32) -> App {
         .set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(win);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     App::new(cfg).expect("headless app")
 }
 

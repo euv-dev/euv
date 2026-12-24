@@ -314,7 +314,7 @@ fn display_snapshot_serializes_all_current_a11y_roles_distinctly() {
     let _: &mut WindowConfig = win.set_size(320, 480).set_render(RenderConfig::software());
     let mut app_cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = app_cfg.set_window(win);
-    let _: &mut AppConfig = app_cfg.set_headless(true);
+    let _: &mut AppConfig = app_cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(app_cfg).unwrap();
     let roles: [A11yRole; 24] = [
         A11yRole::Group,
@@ -386,7 +386,7 @@ fn display_snapshot_dark_theme_contrast_matches_anomaly_auditor() {
     let _: &mut AppConfig = app_cfg
         .set_window(win)
         .set_clear_color(Color::hex(0x111827));
-    let _: &mut AppConfig = app_cfg.set_headless(true);
+    let _: &mut AppConfig = app_cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(app_cfg).unwrap();
     let _: NodeId = app.mount(|| {
         let mut ctx: Context = Context::current();
@@ -449,7 +449,7 @@ fn display_snapshot_intersects_nested_scroll_and_hidden_clip_bounds() {
     let _: &mut WindowConfig = win.set_size(240, 240).set_render(RenderConfig::software());
     let mut app_cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = app_cfg.set_window(win);
-    let _: &mut AppConfig = app_cfg.set_headless(true);
+    let _: &mut AppConfig = app_cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(app_cfg).unwrap();
     let _: NodeId = app.mount(|| {
         let mut ctx: Context = Context::current();
@@ -517,7 +517,7 @@ fn live_verify_keeps_unobservable_gpu_and_console_metrics_unobservable() {
     ReactiveRuntime::reset();
     let mut app: App = App::new({
         let mut headless_cfg: AppConfig = AppConfig::default();
-        let _: &mut AppConfig = headless_cfg.set_headless(true);
+        let _: &mut AppConfig = headless_cfg.set_mode(AppMode::Headless);
         headless_cfg
     })
     .unwrap();
@@ -534,7 +534,7 @@ fn live_verify_protocol_preserves_caller_signals_effects_and_scopes() {
     ReactiveRuntime::reset();
     let mut app: App = App::new({
         let mut headless_cfg: AppConfig = AppConfig::default();
-        let _: &mut AppConfig = headless_cfg.set_headless(true);
+        let _: &mut AppConfig = headless_cfg.set_mode(AppMode::Headless);
         headless_cfg
     })
     .unwrap();
@@ -610,7 +610,7 @@ fn universal_ai_protocol_dispatcher_serves_all_six_operations() {
     let _: &mut WindowConfig = win.set_size(480, 320).set_render(RenderConfig::software());
     let mut app_cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = app_cfg.set_window(win);
-    let _: &mut AppConfig = app_cfg.set_headless(true);
+    let _: &mut AppConfig = app_cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(app_cfg).unwrap();
     app.set_telemetry_enabled(true);
     let _: NodeId = app.mount(|| {
@@ -689,7 +689,7 @@ fn dev_automation_bridge_exposes_all_five_verify_protocol_http_endpoints() {
     let _: &mut WindowConfig = win.set_size(400, 300).set_render(RenderConfig::software());
     let mut app_cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = app_cfg.set_window(win);
-    let _: &mut AppConfig = app_cfg.set_headless(true);
+    let _: &mut AppConfig = app_cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(app_cfg).unwrap();
     let _: NodeId = app.mount(|| {
         let mut ctx: Context = Context::current();
@@ -768,7 +768,7 @@ fn verify_protocol_three_d_ghost_unobservable_and_dispatch_new_ops() {
     let _: &mut WindowConfig = win.set_size(320, 180).set_render(RenderConfig::software());
     let mut app_cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = app_cfg.set_window(win).set_clear_color(COLOR_WHITE);
-    let _: &mut AppConfig = app_cfg.set_headless(true);
+    let _: &mut AppConfig = app_cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(app_cfg).unwrap();
     let _: NodeId = app.mount(|| {
         let mut ctx: Context = Context::current();
@@ -842,7 +842,7 @@ fn verify_protocol_three_d_ghost_unobservable_and_dispatch_new_ops() {
     let _: &mut WindowConfig = no_fb_win.set_size(120, 80).set_render(no_fb_rc);
     let mut no_fb_cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = no_fb_cfg.set_window(no_fb_win);
-    let _: &mut AppConfig = no_fb_cfg.set_headless(true);
+    let _: &mut AppConfig = no_fb_cfg.set_mode(AppMode::Headless);
     let mut no_fb_app: App = App::new(no_fb_cfg).unwrap();
     let live_nofb: VerifyProtocolReportV1 =
         VerifyProtocolReportV1::run_live(&mut no_fb_app, VerifySuiteFilter::Visual, None);
@@ -1039,7 +1039,7 @@ fn verify_protocol_checks_verifier_version_idle_rss_long_scroll_and_soak_gates()
     let _: &mut WindowConfig = win.set_size(160, 120).set_render(RenderConfig::software());
     let mut app_cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = app_cfg.set_window(win).set_clear_color(COLOR_WHITE);
-    let _: &mut AppConfig = app_cfg.set_headless(true);
+    let _: &mut AppConfig = app_cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(app_cfg).unwrap();
     let _: NodeId = app.mount(|| {
         let mut ctx: Context = Context::current();

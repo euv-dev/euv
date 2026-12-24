@@ -238,7 +238,7 @@ pub(crate) fn run_headless_stress_app<F>(mut config_spec: AppConfig, body: F) ->
 where
     F: FnOnce(App) -> (Vec<f64>, String),
 {
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     App::new(config_spec).map_or_else(
         |_: PlatformError| (Vec::new(), STRESS_UNIT_NA.to_string()),
         body,

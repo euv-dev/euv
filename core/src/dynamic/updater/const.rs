@@ -284,6 +284,10 @@ pub(crate) const UPDATER_CMD_CURL: &str = "curl";
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub(crate) const UPDATER_CURL_FLAGS: &str = "-fSL";
 
+/// `curl` unbuffered output flag ensuring `.part` file size updates smoothly during downloads.
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+pub(crate) const UPDATER_CURL_NO_BUFFER: &str = "-N";
+
 /// `curl` retry flag.
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub(crate) const UPDATER_CURL_RETRY: &str = "--retry";
@@ -355,6 +359,38 @@ pub(crate) const UPDATER_NOTIF_BODY_INSTALLING: &str = "Launching installer...";
 /// `Promise.then` method name invoked when attaching one-shot fetch callbacks on Web.
 #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const UPDATER_JS_METHOD_THEN: &str = "then";
+
+/// `Response.headers` property name inspected for HTTP `Content-Length` on Web.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const UPDATER_JS_PROP_HEADERS: &str = "headers";
+
+/// `Headers.get` method name invoked to read `content-length` on Web.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const UPDATER_JS_METHOD_GET: &str = "get";
+
+/// Lowercase HTTP `Content-Length` header name queried on Web `Response.headers`.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const UPDATER_JS_HDR_CONTENT_LENGTH: &str = "content-length";
+
+/// `Response.body` property name inspected for `ReadableStream` chunked progress on Web.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const UPDATER_JS_PROP_BODY: &str = "body";
+
+/// `ReadableStream.getReader` method name invoked to stream download chunks on Web.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const UPDATER_JS_METHOD_GET_READER: &str = "getReader";
+
+/// `ReadableStreamDefaultReader.read` method name invoked per download chunk on Web.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const UPDATER_JS_METHOD_READ: &str = "read";
+
+/// Chunk iterator result `done` boolean property name on Web `ReadableStream`.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const UPDATER_JS_PROP_DONE: &str = "done";
+
+/// Chunk iterator result `value` `Uint8Array` property name on Web `ReadableStream`.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const UPDATER_JS_PROP_VALUE: &str = "value";
 
 /// Error message returned when an ABI v2 full-app `.wasm` update cannot be staged into `GuestHotSwapManager`.
 pub(crate) const UPDATER_ERR_GUEST_STAGE_FAILED: &str = "failed to stage full-app .wasm update";

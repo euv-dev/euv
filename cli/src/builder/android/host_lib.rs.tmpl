@@ -20,7 +20,8 @@ use euv::{
     GPU_MATERIAL_NO_TEXTURE, GPU_PRIMITIVE_INSTANCE_BYTES, GlyphKey, GpuBackdropBlurPass, GpuBatch,
     GpuMaterialData3D, GpuOceanBoatVertex, GpuPackedLocalLight, GpuPbrDrawBatch,
     GpuPbrInstance3D, GpuPbrMeshBuffer, GpuPrimitiveInstance, GpuTextureMipUpload,
-    GpuWorld3dInstance, GpuWorld3dMeshRange, GpuWorld3dVertex, GraphicsBackend, ImeEvent,
+    GpuWorld3dInstance, GpuWorld3dMeshRange, GpuWorld3dVertex, GraphicsBackend,
+    GuestUpdaterSyncState, ImeEvent,
     IncrementalGpuGlyphAtlas,
     IncrementalGpuImageAtlas, KeyCode, KeyEvent, MIN_REFRESH_RATE_HZ, MemoryPressure,
     MobileFailoverAction, MobileFailoverController, MobilePresentPath, MobileSurfaceFault,
@@ -283,34 +284,44 @@ fn android_http_download_handler(
         }
     };
     let part_path: PathBuf = PathBuf::from(format!("{}.part", out_path.display()));
-    let _ = std::fs::remove_file(&part_path);
+    let total_path: PathBuf = PathBuf::from(format!("{}.total", out_path.display()));
+    let _ = std::fs::remove_file(&total_path);
     let url_owned: String = url.to_string();
-    let part_str: String = part_path.to_string_lossy().into_owned();
+    let dest_str: String = out_path.to_string_lossy().into_owned();
     let done_flag: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
     let res_slot: Arc<Mutex<Option<Result<Vec<u8>, String>>>> = Arc::new(Mutex::new(None));
     let d_clone: Arc<AtomicBool> = Arc::clone(&done_flag);
     let r_clone: Arc<Mutex<Option<Result<Vec<u8>, String>>>> = Arc::clone(&res_slot);
     std::thread::spawn(move || {
-        let res: Result<Vec<u8>, String> = android_call_http_download(&url_owned, &part_str);
+        let res: Result<Vec<u8>, String> = android_call_http_download(&url_owned, &dest_str);
         if let Ok(mut guard) = r_clone.lock() {
             *guard = Some(res);
         }
         d_clone.store(true, Ordering::Release);
     });
-    let mut last_len: u64 = 0;
+    let mut last_len: u64 = std::fs::metadata(&part_path).map(|m| m.len()).unwrap_or(0);
+    let mut last_total: u64 = 0;
     while !done_flag.load(Ordering::Acquire) {
         if cancel.load(Ordering::Acquire) {
+            let _ = std::fs::remove_file(&total_path);
             return Err("download cancelled".to_string());
         }
         let cur_len: u64 = std::fs::metadata(&part_path).map(|m| m.len()).unwrap_or(0);
-        if cur_len != last_len {
+        let cur_total: u64 = std::fs::read_to_string(&total_path)
+            .ok()
+            .and_then(|s: String| s.trim().parse::<u64>().ok())
+            .filter(|t: &u64| *t > 0)
+            .unwrap_or(last_total);
+        if cur_len != last_len || cur_total != last_total {
             last_len = cur_len;
-            on_progress(cur_len, 0);
+            last_total = cur_total;
+            on_progress(cur_len, cur_total);
         }
-        std::thread::sleep(Duration::from_millis(100));
+        std::thread::sleep(Duration::from_millis(80));
     }
+    let _ = std::fs::remove_file(&total_path);
     if cancel.load(Ordering::Acquire) {
-        let _ = std::fs::remove_file(&part_path);
+        let _ = std::fs::remove_file(&out_path);
         return Err("download cancelled".to_string());
     }
     let outcome: Result<Vec<u8>, String> = res_slot
@@ -319,16 +330,19 @@ fn android_http_download_handler(
         .and_then(|mut g| g.take())
         .unwrap_or_else(|| Err(format!("Android HTTPS download worker exited without result for {url}")));
     if let Err(err) = outcome {
-        let _ = std::fs::remove_file(&part_path);
+        if is_temp {
+            let _ = std::fs::remove_file(&part_path);
+            let _ = std::fs::remove_file(&out_path);
+        }
         return Err(err);
     }
     if is_temp {
-        let bytes: Vec<u8> = std::fs::read(&part_path).map_err(|e| e.to_string())?;
-        let _ = std::fs::remove_file(&part_path);
+        let bytes: Vec<u8> = std::fs::read(&out_path).map_err(|e| e.to_string())?;
+        let _ = std::fs::remove_file(&out_path);
+        let final_len: u64 = bytes.len() as u64;
+        on_progress(final_len, final_len);
         return Ok(bytes);
     }
-    let _ = std::fs::remove_file(&out_path);
-    std::fs::rename(&part_path, &out_path).map_err(|e| e.to_string())?;
     let final_len: u64 = std::fs::metadata(&out_path).map(|m| m.len()).unwrap_or(last_len);
     on_progress(final_len, final_len);
     Ok(Vec::new())
@@ -3794,6 +3808,19 @@ pub struct EuvAndroidHandle {
     last_blit_us: u64,
     present_telemetry: AndroidPresentTelemetry,
     failover: MobileFailoverController,
+    last_guest_updater_sync: Option<GuestUpdaterSyncState>,
+}
+
+fn sync_android_guest_updater(h: &mut EuvAndroidHandle) {
+    if h.app.is_guest_hot_swap_active() {
+        let sync_now: GuestUpdaterSyncState = h.state.build_guest_updater_sync_state();
+        if h.last_guest_updater_sync.as_ref() != Some(&sync_now) {
+            let _: bool = h.app.push_guest_updater_sync(&sync_now);
+            h.last_guest_updater_sync = Some(sync_now);
+        }
+    } else if h.last_guest_updater_sync.is_some() {
+        h.last_guest_updater_sync = None;
+    }
 }
 
 #[repr(C)]
@@ -4108,6 +4135,7 @@ fn native_create_inner(
             preferred_path == MobilePresentPath::GpuDirect,
             preferred_path != MobilePresentPath::Software,
         ),
+        last_guest_updater_sync: None,
     });
     Box::into_raw(handle) as i64
 }
@@ -4494,6 +4522,7 @@ unsafe fn native_step_surface_with_timestamp_inner(
         }
     }
     let _: bool = h.state.poll_async_loads();
+    sync_android_guest_updater(h);
     let t_step = std::time::Instant::now();
     let step_res = h.app.step_game_frame(dt.clamp(1.0e-5, 0.05));
     h.last_step_us = t_step.elapsed().as_micros() as u64;
@@ -5729,6 +5758,7 @@ unsafe fn native_step_frame_direct_inner(
     let step_res = {
         let _jni_guard: JniEnvGuard = JniEnvGuard::enter(env);
         let _: bool = h.state.poll_async_loads();
+        sync_android_guest_updater(h);
         h.app.step_game_frame(dt.clamp(1.0e-5, 0.05))
     };
     let Ok(stats) = step_res else {
@@ -5787,6 +5817,7 @@ unsafe fn native_step_frame_inner(
     let step_res = {
         let _jni_guard: JniEnvGuard = JniEnvGuard::enter(env);
         let _: bool = h.state.poll_async_loads();
+        sync_android_guest_updater(h);
         h.app.step_game_frame(dt.clamp(1.0e-5, 0.05))
     };
     let Ok(stats) = step_res else {

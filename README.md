@@ -59,8 +59,13 @@ use {euv::*, euv_ui::*};
 fn main() -> Result<(), PlatformError> {
     let is_headless_arg = |arg: OsString| -> bool { arg == "--headless" };
     let headless: bool = args_os().skip(1).any(is_headless_arg);
+    let mode: AppMode = if headless {
+        AppMode::Headless
+    } else {
+        AppMode::Windowed
+    };
     let mut config: AppConfig = AppConfig::default();
-    let _: &mut AppConfig = config.set_headless(headless);
+    let _: &mut AppConfig = config.set_mode(mode);
     let mut app: App = App::new(config)?;
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let count: Signal<u32> = Signal::new(0);

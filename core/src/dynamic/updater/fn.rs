@@ -820,18 +820,22 @@ pub(crate) fn extract_wasm_from_payload(bytes: &[u8]) -> Result<Vec<u8>, String>
     Err(UPDATER_ERR_NO_WASM_IN_TAR.to_string())
 }
 
-/// Parses the final non-redirect total entity byte length from a possibly redirect-chained HTTP header dump (`Content-Range` total takes precedence on HTTP 206 resumes over remaining `Content-Length`).
+/// Parses the final non-redirect total entity byte length from a possibly redirect-chained HTTP header dump (`Content-Range` total takes precedence on HTTP 206 resumes; when HTTP 206 omits `Content-Range`, `resume_offset` is added to remaining `Content-Length`).
 ///
 /// # Arguments
 ///
 /// - `&str` - Raw HTTP response header text written by `curl -D`.
+/// - `u64` - Existing `.part` resume byte offset before the transfer began.
 ///
 /// # Returns
 ///
 /// - `u64` - Final entity total length in bytes, or `0` when absent or still on a 3xx redirect hop.
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 #[must_use]
-pub(crate) fn parse_final_content_length(headers_text: &str) -> u64 {
+pub(crate) fn parse_final_content_length_with_resume(
+    headers_text: &str,
+    resume_offset: u64,
+) -> u64 {
     let mut final_total: u64 = 0;
     let mut current_status: u16 = 200;
     let mut block_content_length: u64 = 0;
@@ -843,6 +847,8 @@ pub(crate) fn parse_final_content_length(headers_text: &str) -> u64 {
             if (200..300).contains(&current_status) {
                 let candidate: u64 = if block_range_total > 0 {
                     block_range_total
+                } else if current_status == 206 && block_content_length > 0 {
+                    resume_offset.saturating_add(block_content_length)
                 } else {
                     block_content_length
                 };
@@ -873,6 +879,8 @@ pub(crate) fn parse_final_content_length(headers_text: &str) -> u64 {
     if (200..300).contains(&current_status) {
         let candidate: u64 = if block_range_total > 0 {
             block_range_total
+        } else if current_status == 206 && block_content_length > 0 {
+            resume_offset.saturating_add(block_content_length)
         } else {
             block_content_length
         };
@@ -945,6 +953,7 @@ pub(crate) fn build_curl_args(
 ) -> Vec<String> {
     let mut args: Vec<String> = vec![
         UPDATER_CURL_FLAGS.to_string(),
+        UPDATER_CURL_NO_BUFFER.to_string(),
         UPDATER_CURL_RETRY.to_string(),
         "2".to_string(),
         UPDATER_CURL_CONNECT_TIMEOUT.to_string(),
@@ -1256,7 +1265,14 @@ fn curl_download_native(
     }
     let part_path: PathBuf = PathBuf::from(format!("{}{RELEASE_PART_EXT}", target_file.display()));
     let hdr_path: PathBuf = PathBuf::from(format!("{}{RELEASE_HDR_EXT}", target_file.display()));
-    let resume: bool = !cleanup_target && part_path.is_file();
+    let initial_resume_offset: u64 = if !cleanup_target && part_path.is_file() {
+        fs::metadata(&part_path)
+            .map(|meta: fs::Metadata| meta.len())
+            .unwrap_or(0)
+    } else {
+        0
+    };
+    let resume: bool = initial_resume_offset > 0;
     let args: Vec<String> = build_curl_args(
         url,
         &hdr_path.to_string_lossy(),
@@ -1271,7 +1287,7 @@ fn curl_download_native(
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|err: io::Error| format!("failed to spawn curl: {err}"))?;
-    let mut last_bytes: u64 = 0;
+    let mut last_bytes: u64 = initial_resume_offset;
     let mut last_total: u64 = 0;
     loop {
         if cancel.load(Ordering::Acquire) {
@@ -1286,10 +1302,14 @@ fn curl_download_native(
         let cur_bytes: u64 = fs::metadata(&part_path)
             .map(|meta: fs::Metadata| meta.len())
             .unwrap_or(0);
-        let cur_total: u64 = fs::read_to_string(&hdr_path)
-            .map(|txt: String| parse_final_content_length(&txt))
-            .unwrap_or(0)
-            .max(last_total);
+        let parsed_total: u64 = fs::read_to_string(&hdr_path)
+            .map(|txt: String| parse_final_content_length_with_resume(&txt, initial_resume_offset))
+            .unwrap_or(0);
+        let cur_total: u64 = if parsed_total > 0 {
+            parsed_total
+        } else {
+            last_total
+        };
         if cur_bytes != last_bytes || cur_total != last_total {
             last_bytes = cur_bytes;
             last_total = cur_total;
@@ -1340,27 +1360,161 @@ fn curl_download_native(
     Ok(Vec::new())
 }
 
-/// Fetches a release URL asynchronously in the browser via `window.fetch` and delivers bytes to `on_done` (no-op under `guest-wasm` where the host manages update downloads).
+/// Reads HTTP `Content-Length` from a browser `Response` object via `Reflect`.
+///
+/// # Arguments
+///
+/// - `&Response` - Fulfilled browser Fetch `Response`.
+///
+/// # Returns
+///
+/// - `u64` - Parsed `Content-Length` in bytes, or `0` when absent or unavailable.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+fn web_response_content_length(resp: &Response) -> u64 {
+    let Ok(headers_val) = Reflect::get(resp.as_ref(), &JsValue::from_str(UPDATER_JS_PROP_HEADERS))
+    else {
+        return 0;
+    };
+    let Ok(get_val) = Reflect::get(&headers_val, &JsValue::from_str(UPDATER_JS_METHOD_GET)) else {
+        return 0;
+    };
+    let Ok(get_fn) = get_val.dyn_into::<Function>() else {
+        return 0;
+    };
+    let Ok(len_val) = get_fn.call1(
+        &headers_val,
+        &JsValue::from_str(UPDATER_JS_HDR_CONTENT_LENGTH),
+    ) else {
+        return 0;
+    };
+    len_val
+        .as_string()
+        .and_then(|txt: String| txt.trim().parse::<u64>().ok())
+        .unwrap_or(0)
+}
+
+/// Recursively pumps chunks from a browser `ReadableStreamDefaultReader` into `accum`, reporting live progress after every chunk.
+///
+/// # Arguments
+///
+/// - `JsValue` - Active browser `ReadableStreamDefaultReader` handle.
+/// - `Rc<RefCell<Vec<u8>>>` - Shared accumulated byte buffer.
+/// - `u64` - Authoritative `Content-Length` header value (`0` if unknown).
+/// - `WebUpdateEventQueue` - Shared UI-thread event queue.
+/// - `Arc<AtomicBool>` - Cooperative cancellation flag.
+/// - `Rc<dyn Fn(u64, u64, &WebUpdateEventQueue)>` - Live chunk progress callback.
+/// - `Rc<RefCell<Option<Box<dyn FnOnce(Vec<u8>, &WebUpdateEventQueue)>>>>` - Completion callback slot invoked once EOF arrives.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+fn web_pump_stream_reader(
+    reader: JsValue,
+    accum: Rc<RefCell<Vec<u8>>>,
+    header_total: u64,
+    queue: WebUpdateEventQueue,
+    cancel: Arc<AtomicBool>,
+    on_progress: Rc<dyn Fn(u64, u64, &WebUpdateEventQueue)>,
+    on_done_slot: Rc<RefCell<Option<Box<dyn FnOnce(Vec<u8>, &WebUpdateEventQueue)>>>>,
+) {
+    if cancel.load(Ordering::Acquire) {
+        return;
+    }
+    let Ok(read_val) = Reflect::get(&reader, &JsValue::from_str(UPDATER_JS_METHOD_READ)) else {
+        return;
+    };
+    let Ok(read_fn) = read_val.dyn_into::<Function>() else {
+        return;
+    };
+    let Ok(read_promise_val) = read_fn.call0(&reader) else {
+        return;
+    };
+    let Ok(read_promise) = read_promise_val.dyn_into::<Promise>() else {
+        return;
+    };
+    let q_ok: WebUpdateEventQueue = Rc::clone(&queue);
+    let c_ok: Arc<AtomicBool> = Arc::clone(&cancel);
+    let on_chunk: JsValue = Closure::once_into_js(move |chunk_res: JsValue| {
+        if c_ok.load(Ordering::Acquire) {
+            return;
+        }
+        let is_done: bool = Reflect::get(&chunk_res, &JsValue::from_str(UPDATER_JS_PROP_DONE))
+            .ok()
+            .and_then(|v: JsValue| v.as_bool())
+            .unwrap_or(true);
+        if is_done {
+            let final_bytes: Vec<u8> = accum
+                .try_borrow_mut()
+                .map(|mut g: RefMut<'_, Vec<u8>>| take(&mut *g))
+                .unwrap_or_default();
+            if let Ok(mut done_guard) = on_done_slot.try_borrow_mut()
+                && let Some(done_fn) = done_guard.take()
+            {
+                done_fn(final_bytes, &q_ok);
+            }
+            notify_frame_needed();
+            return;
+        }
+        if let Ok(val) = Reflect::get(&chunk_res, &JsValue::from_str(UPDATER_JS_PROP_VALUE))
+            && !val.is_null()
+            && !val.is_undefined()
+        {
+            let arr: Uint8Array = Uint8Array::new(&val);
+            let chunk_bytes: Vec<u8> = arr.to_vec();
+            let cur_len: u64 = if let Ok(mut buf) = accum.try_borrow_mut() {
+                buf.extend_from_slice(&chunk_bytes);
+                buf.len() as u64
+            } else {
+                0
+            };
+            on_progress(cur_len, header_total, &q_ok);
+            notify_frame_needed();
+        }
+        web_pump_stream_reader(
+            reader,
+            accum,
+            header_total,
+            q_ok,
+            c_ok,
+            on_progress,
+            on_done_slot,
+        );
+    });
+    let q_err: WebUpdateEventQueue = Rc::clone(&queue);
+    let c_err: Arc<AtomicBool> = Arc::clone(&cancel);
+    let on_err: JsValue = Closure::once_into_js(move |err_val: JsValue| {
+        if c_err.load(Ordering::Acquire) {
+            return;
+        }
+        if let Ok(mut guard) = q_err.try_borrow_mut() {
+            guard.push(ReleaseUpdateEvent::Failed(format!("{err_val:?}")));
+        }
+        notify_frame_needed();
+    });
+    web_attach_promise_then2(&read_promise, &on_chunk, &on_err);
+}
+
+/// Fetches a release URL asynchronously in the browser via `window.fetch`, streaming chunks via `ReadableStream` for live progress updates and delivering complete bytes to `on_done` (no-op under `guest-wasm` where the host manages update downloads).
 ///
 /// # Arguments
 ///
 /// - `String` - Validated `http://` or `https://` URL.
 /// - `WebUpdateEventQueue` - Shared UI-thread event queue.
 /// - `Arc<AtomicBool>` - Cancellation flag checked before emitting results.
+/// - `ProgFn` - Live chunk progress callback invoked with `(downloaded_bytes, header_total_bytes, queue)`.
 /// - `DoneFn` - Callback invoked with downloaded response bytes.
 #[cfg(target_arch = "wasm32")]
-pub(crate) fn web_fetch_bytes<DoneFn>(
+pub(crate) fn web_fetch_bytes_with_progress<ProgFn, DoneFn>(
     url: String,
     queue: WebUpdateEventQueue,
     cancel: Arc<AtomicBool>,
+    on_progress: ProgFn,
     on_done: DoneFn,
 ) where
+    ProgFn: Fn(u64, u64, &WebUpdateEventQueue) + 'static,
     DoneFn: FnOnce(Vec<u8>, &WebUpdateEventQueue) + 'static,
 {
     #[cfg(feature = "guest-wasm")]
     {
-        let _: (String, WebUpdateEventQueue, Arc<AtomicBool>, DoneFn) =
-            (url, queue, cancel, on_done);
+        let _: (String, WebUpdateEventQueue, Arc<AtomicBool>, ProgFn, DoneFn) =
+            (url, queue, cancel, on_progress, on_done);
     }
     #[cfg(not(feature = "guest-wasm"))]
     {
@@ -1375,6 +1529,7 @@ pub(crate) fn web_fetch_bytes<DoneFn>(
         let promise: Promise = win.fetch_with_str(&url);
         let q_ok: WebUpdateEventQueue = Rc::clone(&queue);
         let c_ok: Arc<AtomicBool> = Arc::clone(&cancel);
+        let prog_rc: Rc<dyn Fn(u64, u64, &WebUpdateEventQueue)> = Rc::new(on_progress);
         let on_resp: JsValue = Closure::once_into_js(move |resp_val: JsValue| {
             if c_ok.load(Ordering::Acquire) {
                 return;
@@ -1394,6 +1549,30 @@ pub(crate) fn web_fetch_bytes<DoneFn>(
                     guard.push(ReleaseUpdateEvent::Failed(format!("HTTP {status}")));
                 }
                 notify_frame_needed();
+                return;
+            }
+            let header_total: u64 = web_response_content_length(&resp);
+            if header_total > 0 {
+                prog_rc(0, header_total, &q_ok);
+                notify_frame_needed();
+            }
+            if let Ok(body_val) =
+                Reflect::get(resp.as_ref(), &JsValue::from_str(UPDATER_JS_PROP_BODY))
+                && !body_val.is_null()
+                && !body_val.is_undefined()
+                && let Ok(get_reader_val) =
+                    Reflect::get(&body_val, &JsValue::from_str(UPDATER_JS_METHOD_GET_READER))
+                && let Ok(get_reader_fn) = get_reader_val.dyn_into::<Function>()
+                && let Ok(reader) = get_reader_fn.call0(&body_val)
+            {
+                let initial_cap: usize = usize::try_from(header_total)
+                    .unwrap_or(0)
+                    .min(64 * 1024 * 1024);
+                let accum: Rc<RefCell<Vec<u8>>> =
+                    Rc::new(RefCell::new(Vec::with_capacity(initial_cap)));
+                let done_slot: Rc<RefCell<Option<Box<dyn FnOnce(Vec<u8>, &WebUpdateEventQueue)>>>> =
+                    Rc::new(RefCell::new(Some(Box::new(on_done))));
+                web_pump_stream_reader(reader, accum, header_total, q_ok, c_ok, prog_rc, done_slot);
                 return;
             }
             let Ok(buf_promise) = resp.array_buffer() else {
@@ -1433,6 +1612,32 @@ pub(crate) fn web_fetch_bytes<DoneFn>(
         });
         web_attach_promise_then2(&promise, &on_resp, &on_err);
     }
+}
+
+/// Fetches a release URL asynchronously in the browser via `window.fetch` and delivers bytes to `on_done` (no-op under `guest-wasm` where the host manages update downloads).
+///
+/// # Arguments
+///
+/// - `String` - Validated `http://` or `https://` URL.
+/// - `WebUpdateEventQueue` - Shared UI-thread event queue.
+/// - `Arc<AtomicBool>` - Cancellation flag checked before emitting results.
+/// - `DoneFn` - Callback invoked with downloaded response bytes.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn web_fetch_bytes<DoneFn>(
+    url: String,
+    queue: WebUpdateEventQueue,
+    cancel: Arc<AtomicBool>,
+    on_done: DoneFn,
+) where
+    DoneFn: FnOnce(Vec<u8>, &WebUpdateEventQueue) + 'static,
+{
+    web_fetch_bytes_with_progress(
+        url,
+        queue,
+        cancel,
+        |_: u64, _: u64, _: &WebUpdateEventQueue| {},
+        on_done,
+    );
 }
 
 /// Attaches one-shot JavaScript `resolve` and `reject` callbacks to a browser `Promise` via `Promise.prototype.then`.

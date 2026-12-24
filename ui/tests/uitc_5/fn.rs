@@ -109,7 +109,7 @@ fn all_34_themes_display_and_data_display_radii_and_contrast() {
             win.set_size(420, 680).set_render(RenderConfig::software());
             let mut config_spec: AppConfig = AppConfig::default();
             config_spec.set_window(win);
-            let _: &mut AppConfig = config_spec.set_headless(true);
+            let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
             let mut app: App = App::new(config_spec).unwrap();
             let badge_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
             let tag_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -248,7 +248,7 @@ fn progress_end_caps_and_live_theme_switch_for_progress_spinner_and_tree() {
     win.set_size(400, 600).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     let p0_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let p50_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -417,7 +417,7 @@ fn media_players_live_theme_switch_and_interaction_have_zero_stale_colors() {
     win.set_size(460, 720).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     let audio_sig: Signal<AudioTrack> = Signal::new(AudioTrack::sample_synth_wav());
     let audio_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -491,7 +491,7 @@ fn fullscreen_overlays_uniform_toolbar_heights_and_animated_close_and_reopen() {
     win.set_size(480, 720).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     let table_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let code_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -673,7 +673,7 @@ fn app_shell_mobile_drawer_scrim_tap_closes_after_grabber_drag() {
     win.set_size(390, 844).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     let _: NodeId = app.mount(move || {
         let column_sixth_style: Style = style! {
@@ -791,7 +791,7 @@ fn media_pdf_and_live_photo_ignore_hidden_or_out_of_bounds_gestures() {
     win.set_size(800, 900).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     let _: NodeId = app.mount(move || {
         let pdf_node: NodeId = EuvPdfViewer::new(pdf_sig, tokens).mount();
@@ -956,7 +956,7 @@ fn number_input_time_picker_pagination_and_resizable_boundary_safety() {
     win.set_size(640, 640).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     let _: NodeId = app.mount(move || {
         let num_node: NodeId = EuvNumberInput::new(num_sig, tokens)
@@ -1058,7 +1058,7 @@ fn inline_scrollable_wheel_chains_to_page_and_modal_backdrop_blocks() {
     win.set_size(640, 640).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     let _: NodeId = app.mount(move || {
         let short_area: NodeId = EuvScrollArea::new(tokens)
@@ -1176,7 +1176,7 @@ fn all_buttons_and_backgrounded_text_components_vertically_center_labels() {
     win.set_size(960, 720).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     let root_id: NodeId = app.mount(move || {
         let nav_items: Vec<EuvNavItem> = vec![
@@ -1441,7 +1441,7 @@ fn dropdown_select_and_combobox_scroll_only_within_popup_bounds() {
     let _: &mut WindowConfig = win.set_size(900, 680).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let select_open: Signal<bool> = Signal::new(false);

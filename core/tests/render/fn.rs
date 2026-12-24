@@ -141,7 +141,7 @@ fn app_run_frames_steps_multiple_frames_and_exits_on_close_event() {
     win.set_size(200, 120).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     let _: NodeId = app.mount(|| {
         let mut ctx: Context = current_context();
@@ -520,7 +520,7 @@ fn transparent_canvas_hover_skips_gray_box_and_hardware_has_readback_framebuffer
     win.set_size(240, 120).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     let _: NodeId = app.mount(|| {
         let mut ctx: Context = current_context();
@@ -587,7 +587,7 @@ fn lossless_multi_dpi_viewport_gaussian_shadow_and_supersampled_edges() {
     win.set_size(411, 914).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     let _: NodeId = app.mount(|| {
         let mut ctx: Context = current_context();
@@ -707,7 +707,7 @@ fn translucent_rounded_rect_has_uniform_interior_and_no_nested_hover_tint() {
     win.set_size(320, 200).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     let mut ids: (NodeId, NodeId, NodeId) =
         (NodeId::default(), NodeId::default(), NodeId::default());
@@ -775,7 +775,7 @@ fn portal_dismiss_wrapper_and_dialog_barrier_never_tint_backdrop_on_tab_hover() 
     win.set_size(400, 300).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     let _: NodeId = app.mount(|| {
         let mut ctx: Context = current_context();
@@ -864,7 +864,7 @@ fn touch_scroll_thumb_lift_reversal_never_flings_backward() {
     win.set_size(360, 640).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     let mut scroll_id: NodeId = NodeId::default();
     let _: NodeId = app.mount(|| {
@@ -947,7 +947,7 @@ fn keyboard_tab_cycling_and_enter_activation_drive_focus_and_scroll() {
     win.set_size(400, 320).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     let _: NodeId = app.mount(|| {
         let mut ctx: Context = current_context();
@@ -1182,7 +1182,7 @@ fn tap_jitter_and_right_edge_touch_cause_zero_scroll_drift_and_ime_focus_syncs()
     win.set_size(360, 640).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     let _: NodeId = app.mount(|| {
         let mut ctx: Context = current_context();
@@ -1357,7 +1357,7 @@ fn portal_base_scene_cache_matches_uncached_full_redraw_bit_identically() {
     win.set_size(320, 480).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     let mut panel_id: NodeId = NodeId::default();
     let _: NodeId = app.mount(|| {
@@ -1479,7 +1479,7 @@ fn focused_input_retap_reopens_ime_after_keyboard_dismissal_without_blurring() {
     win.set_size(360, 640).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     let _: NodeId = app.mount(|| {
         let mut ctx: Context = current_context();
@@ -1582,7 +1582,7 @@ fn rounded_overflow_hidden_clips_child_corners_inside_parent_border() {
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
     config_spec.set_clear_color(bg_blue);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     let _: NodeId = app.mount(|| {
         let mut ctx: Context = current_context();
@@ -1652,7 +1652,7 @@ fn native_display_refresh_rate_updates_context_and_telemetry_above_60hz() {
     win.set_size(320, 240).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     assert!(app.display_refresh_rate_hz() >= 60.0);
     app.update_display_refresh_rate_hz(180.0);
@@ -2501,7 +2501,7 @@ fn input_pointer_hit_test_respects_leading_caret_clearance() {
     let _: &mut WindowConfig = win.set_size(320, 220).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).unwrap();
     let (input_id, multi_id, narrow_id): (NodeId, NodeId, NodeId) = app.get_scene().with_write(
         |tree: &mut SceneTree| {
@@ -2656,7 +2656,7 @@ fn selectable_text_drag_double_triple_click_highlight_and_clipboard_copy() {
     win.set_size(480, 300).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     let sel_tint: Color = Color::rgba(37, 99, 235, 96);
     let (locked_txt, sel_txt, opt_out_txt): (NodeId, NodeId, NodeId) = app.get_scene().with_write(
@@ -5606,7 +5606,7 @@ fn dirty_rect_strategy_and_mobile_telemetry_bridge_into_unified_adaptive_metrics
         .set_size(320, 200)
         .set_render(RenderConfig::adaptive());
     app_cfg.set_window(win_cfg);
-    let _: &mut AppConfig = app_cfg.set_headless(true);
+    let _: &mut AppConfig = app_cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(app_cfg).unwrap();
     assert_eq!(
         app.adaptive_switch_mode(),
@@ -5681,7 +5681,7 @@ fn exact_physical_viewport_preserves_fractional_and_high_dpr_without_truncation(
         .set_render(RenderConfig::software());
     let mut app_cfg: AppConfig = AppConfig::default();
     app_cfg.set_window(win_cfg);
-    let _: &mut AppConfig = app_cfg.set_headless(true);
+    let _: &mut AppConfig = app_cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(app_cfg).unwrap();
     let cases: [(u32, u32, f32); 7] = [
         (1280, 800, 1.0),
@@ -6481,7 +6481,7 @@ fn translucent_portal_lightbox_pointer_sweep_zero_drift_and_zero_spurious_invali
         let _: &mut WindowConfig = win.set_size(640, 420).set_render(rcfg);
         let mut cfg: AppConfig = AppConfig::default();
         let _: &mut AppConfig = cfg.set_window(win);
-        let _: &mut AppConfig = cfg.set_headless(true);
+        let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
         let mut app: App = App::new(cfg).unwrap();
         let ids_slot: Rc<Cell<[NodeId; 7]>> = Rc::new(Cell::new([NodeId::default(); 7]));
         let ids_write: Rc<Cell<[NodeId; 7]>> = Rc::clone(&ids_slot);
@@ -6846,7 +6846,7 @@ fn uncapped_fps_default_present_mode_plumbing_and_sub_ms_transition_accuracy() {
         .set_render(RenderConfig::software().with_max_fps(Some(1440)));
     let mut app_cfg: AppConfig = AppConfig::default();
     app_cfg.set_window(win_cfg);
-    let _: &mut AppConfig = app_cfg.set_headless(true);
+    let _: &mut AppConfig = app_cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(app_cfg).unwrap();
     assert_eq!(app.present_mode(), PresentMode::VSync);
     assert_eq!(app.fps_limit(), Some(1440));
@@ -6899,7 +6899,7 @@ fn app_live_resize_renders_synchronously_updates_reactive_layout_and_wakes_idle(
         .set_render(RenderConfig::software());
     let mut app_cfg: AppConfig = AppConfig::default();
     app_cfg.set_window(win_cfg);
-    let _: &mut AppConfig = app_cfg.set_headless(true);
+    let _: &mut AppConfig = app_cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(app_cfg).unwrap();
     let box_node: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let box_node_c: Rc<Cell<NodeId>> = Rc::clone(&box_node);
@@ -6980,7 +6980,7 @@ fn app_coalesces_burst_resize_events_and_dispatches_single_system_resize_per_cha
         .set_render(RenderConfig::software());
     let mut app_cfg: AppConfig = AppConfig::default();
     app_cfg.set_window(win_cfg);
-    let _: &mut AppConfig = app_cfg.set_headless(true);
+    let _: &mut AppConfig = app_cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(app_cfg).unwrap();
     let resize_events: Rc<RefCell<Vec<(f32, f32, f32)>>> = Rc::new(RefCell::new(Vec::new()));
     let resize_events_c: Rc<RefCell<Vec<(f32, f32, f32)>>> = Rc::clone(&resize_events);
@@ -7211,7 +7211,7 @@ fn live_resize_trampoline_lifecycle_reentrancy_unwind_and_app_modal_dispatch() {
     vsync_win.set_size(320, 200).set_render(vsync_rc);
     let mut vsync_app_cfg: AppConfig = AppConfig::default();
     vsync_app_cfg.set_window(vsync_win);
-    let _: &mut AppConfig = vsync_app_cfg.set_headless(true);
+    let _: &mut AppConfig = vsync_app_cfg.set_mode(AppMode::Headless);
     let vsync_app: App = App::new(vsync_app_cfg).unwrap();
     assert!(vsync_app.target_hz() <= 60.0);
 
@@ -7731,7 +7731,7 @@ fn hover_style_without_radius_inherits_base_corner_radius() {
     win.set_size(240, 160).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     let mut btn_id: NodeId = NodeId::default();
     let bg_color: Color = Color::hex(0xFFFFFF);
@@ -8521,7 +8521,7 @@ fn app_runner_pointer_leave_ime_preedit_input_shortcuts_and_clipped_hscroll() {
         .set_render(RenderConfig::software());
     let mut app_cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = app_cfg.set_window(win_cfg);
-    let _: &mut AppConfig = app_cfg.set_headless(true);
+    let _: &mut AppConfig = app_cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(app_cfg).unwrap();
     let scene: SceneHandle = app.get_scene().clone();
     let wid: WindowId = app.get_window_state().get_id();
@@ -10470,7 +10470,7 @@ fn damage_region_normalized_rects_and_partial_text_repaint_match_fresh_full_redr
     let _: &mut WindowConfig = win.set_size(360, 140).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win).set_clear_color(COLOR_WHITE);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).unwrap();
     app.set_partial_layout_damage(true);
     let text_sig: Signal<String> =
@@ -10537,7 +10537,7 @@ fn modal_dialog_barrier_blocks_backdrop_press_tint_and_click_bubble() {
     let _: &mut WindowConfig = win.set_size(400, 300).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win).set_clear_color(COLOR_WHITE);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).unwrap();
     let dismiss_clicks: Rc<Cell<u32>> = Rc::new(Cell::new(0));
     let dismiss_clicks_cb: Rc<Cell<u32>> = Rc::clone(&dismiss_clicks);
@@ -10660,7 +10660,7 @@ fn scroll_clamp_dispatches_scroll_event_on_shrink_and_hidden_children() {
     let _: &mut WindowConfig = win.set_size(320, 200).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win).set_clear_color(COLOR_WHITE);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).unwrap();
     let last_dy: Rc<Cell<f32>> = Rc::new(Cell::new(0.0));
     let scroll_calls: Rc<Cell<u32>> = Rc::new(Cell::new(0));
@@ -10786,7 +10786,7 @@ fn input_caret_screen_rect_tracks_preedit_cursor_multiline_scroll_and_password_g
     let _: &mut WindowConfig = win.set_size(360, 240).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win).set_clear_color(COLOR_WHITE);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).unwrap();
     let enter_hits: Rc<Cell<u32>> = Rc::new(Cell::new(0));
     let enter_hits_cb: Rc<Cell<u32>> = Rc::clone(&enter_hits);
@@ -10991,7 +10991,7 @@ fn input_caret_screen_rect_accumulates_ancestor_scale_and_syncs_window_bg() {
     let _: &mut WindowConfig = win.set_size(400, 240).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win).set_clear_color(COLOR_WHITE);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).unwrap();
     let dark_bg: Color = Color::rgb(18, 22, 30);
     let unscaled_slot: Rc<Cell<Option<NodeId>>> = Rc::new(Cell::new(None));
@@ -11506,7 +11506,7 @@ fn input_ensure_caret_visible_auto_scrolls_on_nav_typing_preedit_and_paste() {
     let _: &mut WindowConfig = win.set_size(320, 260).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win).set_clear_color(COLOR_WHITE);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).unwrap();
     let root_slot: Rc<Cell<Option<NodeId>>> = Rc::new(Cell::new(None));
     let root_m: Rc<Cell<Option<NodeId>>> = Rc::clone(&root_slot);
@@ -11755,7 +11755,7 @@ fn input_move_vertical_wrapped_steps_soft_lines_and_preserves_goal_x() {
     let _: &mut WindowConfig = win.set_size(280, 140).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win).set_clear_color(COLOR_WHITE);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).unwrap();
     let inp_slot: Rc<Cell<Option<NodeId>>> = Rc::new(Cell::new(None));
     let inp_m: Rc<Cell<Option<NodeId>>> = Rc::clone(&inp_slot);
@@ -11851,7 +11851,7 @@ fn input_escape_enter_order_and_modal_dialog_escape_bubbling() {
     let _: &mut WindowConfig = win.set_size(320, 220).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win).set_clear_color(COLOR_WHITE);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).unwrap();
     let handled_esc: Rc<Cell<u32>> = Rc::new(Cell::new(0));
     let handled_esc_cb: Rc<Cell<u32>> = Rc::clone(&handled_esc);
@@ -12071,7 +12071,7 @@ fn context_current_works_inside_event_and_timeout_callbacks() {
     let _: &mut WindowConfig = win.set_size(120, 80).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win).set_clear_color(COLOR_WHITE);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).unwrap();
     let move_timer: Rc<Cell<u32>> = Rc::new(Cell::new(0));
     let move_timer_cb: Rc<Cell<u32>> = Rc::clone(&move_timer);
@@ -12261,7 +12261,7 @@ fn input_caret_screen_rect_and_paint_handle_rtl_and_mixed_bidi() {
     let _: &mut WindowConfig = win.set_size(260, 180).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win).set_clear_color(COLOR_WHITE);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).unwrap();
     let rtl_slot: Rc<Cell<Option<NodeId>>> = Rc::new(Cell::new(None));
     let rtl_m: Rc<Cell<Option<NodeId>>> = Rc::clone(&rtl_slot);
@@ -12601,7 +12601,7 @@ fn input_bidi_visual_arrow_navigation_and_vertical_goal_x() {
     let _: &mut WindowConfig = win.set_size(200, 80).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win).set_clear_color(COLOR_WHITE);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).unwrap();
     let inp_slot: Rc<Cell<Option<NodeId>>> = Rc::new(Cell::new(None));
     let inp_m: Rc<Cell<Option<NodeId>>> = Rc::clone(&inp_slot);

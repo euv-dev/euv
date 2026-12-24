@@ -195,3 +195,9 @@ pub(crate) const AI_CUE_SPLASH: &str = "splash";
 
 /// Flex alignment keyword `start`.
 pub(crate) const AI_STYLE_START: &str = "start";
+
+/// Pointer-events keyword `none`.
+pub(crate) const AI_STYLE_POINTER_NONE: &str = "none";
+
+/// Pointer-events keyword `auto`.
+pub(crate) const AI_STYLE_POINTER_AUTO: &str = "auto";

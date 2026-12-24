@@ -389,6 +389,11 @@ pub enum AiDynamicOp {
         /// Expression or template producing the prompt string.
         prompt_expr: String,
     },
+    /// Navigates the dynamic application to `route` by updating the reactive `__route` state key.
+    Navigate {
+        /// Destination route expression or literal path (for example `"/settings"`).
+        route: String,
+    },
 }
 
 /// Composable declarative UI node tree rendered natively via canonical `euv-ui` primitives.
@@ -985,6 +990,42 @@ pub enum AiDynamicNode {
         /// Optional caption displayed beside the spinner.
         #[serde(default)]
         label: String,
+    },
+    /// Native collapsible accordion powered by `EuvAccordion`.
+    Accordion {
+        /// Collapsible section items.
+        #[serde(default)]
+        items: Vec<AiDynamicAccordionItem>,
+        /// Optional reactive numeric state key tracking the expanded index (`-1` when collapsed).
+        #[serde(default)]
+        state_key: String,
+    },
+    /// Native chronological vertical timeline powered by `EuvTimeline`.
+    Timeline {
+        /// Ordered chronological milestone entries.
+        #[serde(default)]
+        items: Vec<AiDynamicTimelineItem>,
+    },
+    /// Native interactive breadcrumb navigation trail powered by `EuvBreadcrumb`.
+    Breadcrumb {
+        /// Ordered trail segment labels.
+        #[serde(default)]
+        items: Vec<String>,
+        /// Optional reactive numeric state key tracking the active segment index.
+        #[serde(default)]
+        state_key: String,
+        /// Optional operations executed when a breadcrumb segment is selected.
+        #[serde(default)]
+        on_select: Vec<AiDynamicOp>,
+    },
+    /// Native incremental streaming Markdown block powered by `EuvStreamingMarkdown`.
+    #[serde(rename = "streaming_markdown", alias = "stream_md")]
+    StreamingMarkdown {
+        /// Markdown source text or template interpolation string.
+        text: String,
+        /// Displays the live streaming caret when `true`.
+        #[serde(default)]
+        streaming: bool,
     },
 }
 

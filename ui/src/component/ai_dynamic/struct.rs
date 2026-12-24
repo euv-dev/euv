@@ -25,6 +25,18 @@ pub struct AiDynamicStyle {
     /// Vertical inner padding in logical pixels.
     #[get(type(copy))]
     pub(crate) padding_y: Option<f32>,
+    /// Top inner padding override in logical pixels.
+    #[get(type(copy))]
+    pub(crate) padding_top: Option<f32>,
+    /// Right inner padding override in logical pixels.
+    #[get(type(copy))]
+    pub(crate) padding_right: Option<f32>,
+    /// Bottom inner padding override in logical pixels.
+    #[get(type(copy))]
+    pub(crate) padding_bottom: Option<f32>,
+    /// Left inner padding override in logical pixels.
+    #[get(type(copy))]
+    pub(crate) padding_left: Option<f32>,
     /// Uniform outer margin in logical pixels.
     #[get(type(copy))]
     pub(crate) margin: Option<f32>,
@@ -82,9 +94,44 @@ pub struct AiDynamicStyle {
     /// Corner radius in logical pixels.
     #[get(type(copy))]
     pub(crate) radius: Option<f32>,
+    /// Top-left corner radius override in logical pixels.
+    #[get(type(copy))]
+    pub(crate) radius_tl: Option<f32>,
+    /// Top-right corner radius override in logical pixels.
+    #[get(type(copy))]
+    pub(crate) radius_tr: Option<f32>,
+    /// Bottom-right corner radius override in logical pixels.
+    #[get(type(copy))]
+    pub(crate) radius_br: Option<f32>,
+    /// Bottom-left corner radius override in logical pixels.
+    #[get(type(copy))]
+    pub(crate) radius_bl: Option<f32>,
     /// Element opacity multiplier in `0.0..=1.0`.
     #[get(type(copy))]
     pub(crate) opacity: Option<f32>,
+    /// Optional frosted-glass backdrop blur radius in logical pixels (`> 0.0` activates native backdrop blur).
+    #[get(type(copy))]
+    pub(crate) backdrop_blur: Option<f32>,
+    /// Optional 2D paint horizontal translation in logical pixels.
+    #[get(type(copy))]
+    pub(crate) translate_x: Option<f32>,
+    /// Optional 2D paint vertical translation in logical pixels.
+    #[get(type(copy))]
+    pub(crate) translate_y: Option<f32>,
+    /// Optional 2D paint horizontal scale multiplier (`1.0` = identity).
+    #[get(type(copy))]
+    pub(crate) scale_x: Option<f32>,
+    /// Optional 2D paint vertical scale multiplier (`1.0` = identity).
+    #[get(type(copy))]
+    pub(crate) scale_y: Option<f32>,
+    /// Optional 2D paint clockwise rotation angle in degrees.
+    #[get(type(copy))]
+    pub(crate) rotate_deg: Option<f32>,
+    /// Optional declarative mount entrance transition duration in milliseconds (honors reduced motion).
+    #[get(type(copy))]
+    pub(crate) transition_ms: Option<u32>,
+    /// Optional pointer hit-testing policy (`"none"` or `"auto"`).
+    pub(crate) pointer_events: String,
     /// Optional drop shadow blur radius in logical pixels.
     #[get(type(copy))]
     pub(crate) shadow_blur: Option<f32>,
@@ -145,6 +192,28 @@ pub struct AiDynamicTabPane {
     /// Child dynamic nodes rendered while this tab is active.
     #[serde(default)]
     pub(crate) children: Vec<AiDynamicNode>,
+}
+
+/// Single collapsible section entry inside `AiDynamicNode::Accordion`.
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
+pub struct AiDynamicAccordionItem {
+    /// Collapsible section title supporting template interpolation.
+    pub(crate) title: String,
+    /// Collapsible body text supporting template interpolation.
+    pub(crate) content: String,
+}
+
+/// Single chronological milestone entry inside `AiDynamicNode::Timeline`.
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
+pub struct AiDynamicTimelineItem {
+    /// Milestone heading label supporting template interpolation.
+    pub(crate) title: String,
+    /// Timestamp or version label supporting template interpolation.
+    #[serde(default)]
+    pub(crate) timestamp: String,
+    /// Milestone detail summary supporting template interpolation.
+    #[serde(default)]
+    pub(crate) detail: String,
 }
 
 /// Single label-value pair inside `AiDynamicNode::KeyValue`.

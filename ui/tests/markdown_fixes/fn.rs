@@ -75,7 +75,7 @@ fn utf8_char_boundary_autolink_and_code_highlight_never_panic() {
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(WindowConfig::default().set_size(800, 600).clone());
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).expect("headless app");
     let _: NodeId = app.mount(move || {
         EuvCodeBlock::new(tricky_code.to_string(), tokens)
@@ -148,7 +148,7 @@ fn inline_code_backticks_parse_cleanly_inside_bold_links_headings_tables_and_lis
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(WindowConfig::default().set_size(800, 600).clone());
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).expect("headless app");
     let doc_src: String = "## `Charset` Heading\n\nSee [`ctares`](https://example.com) and **`php webman build:bin` 编译失败**.".to_string();
     let root_id: NodeId = app.mount(move || EuvMarkdown::new(doc_src, tokens).mount());
@@ -286,7 +286,7 @@ fn markdown_asset_url_resolution_and_native_image_node_rendering() {
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(WindowConfig::default().set_size(800, 600).clone());
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).expect("headless app");
     let root_id: NodeId = app.mount(move || {
         EuvMarkdown::new("![Demo Caption](/img/demo.png)".to_string(), tokens)
@@ -441,7 +441,7 @@ fn markdown_image_click_opens_centered_lightbox_with_zoom_pan_double_click_and_d
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(WindowConfig::default().set_size(1000, 700).clone());
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).expect("headless app");
     let md_src: String =
         "![Architecture Diagram](/img/arch.png)\n\nInline ![Inline Icon](/img/icon.png) preview"
@@ -792,7 +792,7 @@ fn markdown_recursive_block_nesting_renders_code_blocks_inside_callouts_alerts_d
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(WindowConfig::default().set_size(960, 800).clone());
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).expect("headless app");
     let src_owned: String = real_warning.to_string();
     let root_id: NodeId = app.mount(move || EuvMarkdown::new(src_owned, tokens).mount());
@@ -824,7 +824,7 @@ fn code_block_fullscreen_fills_viewport_and_restores_chrome_without_dom_fullscre
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(WindowConfig::default().set_size(800, 600).clone());
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).expect("headless app");
     let code_sample: String =
         "fn main() {\n    println!(\"hello fullscreen world from euv-ui\");\n}\n".to_string();
@@ -920,7 +920,7 @@ fn code_block_fullscreen_scrolls_across_empty_rows_and_blank_area_without_stretc
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(WindowConfig::default().set_size(800, 600).clone());
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).expect("headless app");
     let wide_short_code: String = concat!(
         "pub fn long_fullscreen_scroll_probe(alpha_param: f32, beta_param: f32, gamma_param: f32, delta_param: f32, epsilon_param: f32, zeta_param: f32) -> f32 {\n",
@@ -1065,7 +1065,7 @@ fn code_block_sticky_left_gutter_stays_fixed_during_horizontal_scroll_with_tight
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(WindowConfig::default().set_size(390, 600).clone());
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).expect("headless app");
     let mut lines: Vec<String> = Vec::new();
     lines.push(
@@ -1246,7 +1246,7 @@ fn markdown_inline_badges_render_at_uniform_20px_height() {
     wcfg.set_size(960, 480).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(wcfg);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).expect("app");
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::default(), ThemeMode::Light);
     let _: NodeId = app.mount(move || EuvMarkdown::new(md, tokens).mount());
@@ -1298,7 +1298,7 @@ fn theme_switch_preserves_code_block_eva_syntax_colors() {
     wcfg.set_size(960, 480).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(wcfg);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).expect("app");
     let light: ThemeTokens = ThemeTokens::resolve(DesignScheme::default(), ThemeMode::Light);
     let dark: ThemeTokens = ThemeTokens::resolve(DesignScheme::default(), ThemeMode::Dark);
@@ -1382,7 +1382,7 @@ fn markdown_tip_quote_left_bar_is_inset_and_pill_rounded() {
     wcfg.set_size(800, 320).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(wcfg);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).expect("app");
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::default(), ThemeMode::Light);
     let quote_root: NodeId = app.mount(move || {
@@ -1435,7 +1435,7 @@ fn enter_fullscreen_for_portal_requires_visible_nonempty_portal() {
     wcfg.set_size(800, 480).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(wcfg);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).expect("app");
     let mut portal_id: NodeId = NodeId::default();
     let _: NodeId = app.mount(|| {
@@ -1538,7 +1538,7 @@ fn button_and_toggle_hover_press_click_keep_constant_width_border_and_scale() {
     win.set_size(800, 480).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let _: NodeId = app.mount(move || {
@@ -1673,7 +1673,7 @@ fn wheel_scroll_burst_keeps_mouse_hover_and_click_responsive() {
     win.set_size(800, 400).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let _: NodeId = app.mount(move || {
@@ -1777,7 +1777,7 @@ fn desktop_app_shell_sidebar_nav_rail_scrolls_overflowing_items() {
     win.set_size(1280, 520).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let _: NodeId = app.mount(move || {
@@ -1830,7 +1830,7 @@ fn markdown_inline_code_paragraph_has_no_double_gap_and_consistent_badge_padding
     win.set_size(900, 400).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     let para_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let badge_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -1890,7 +1890,7 @@ fn input_and_textarea_keep_semantic_focus_ring_and_stable_border_on_focus_click_
     win.set_size(800, 480).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let _: NodeId = app.mount(move || {
@@ -1995,7 +1995,7 @@ fn code_block_single_border_radius_md_zero_corner_bleed_and_hover_padding_spec()
             win.set_size(420, 260).set_render(RenderConfig::software());
             let mut config_spec: AppConfig = AppConfig::default();
             config_spec.set_window(win);
-            let _: &mut AppConfig = config_spec.set_headless(true);
+            let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
             let mut app: App = App::new(config_spec).unwrap();
             let cb_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
             let cb_capture: Rc<Cell<NodeId>> = Rc::clone(&cb_ref);
@@ -2090,7 +2090,7 @@ fn code_block_single_border_radius_md_zero_corner_bleed_and_hover_padding_spec()
         .set_render(RenderConfig::software());
     let mut hover_cfg: AppConfig = AppConfig::default();
     hover_cfg.set_window(hover_win);
-    let _: &mut AppConfig = hover_cfg.set_headless(true);
+    let _: &mut AppConfig = hover_cfg.set_mode(AppMode::Headless);
     let mut app_hover: App = App::new(hover_cfg).unwrap();
     let step_sig: Signal<usize> = Signal::new(0);
     let crumb_sig: Signal<usize> = Signal::new(0);
@@ -2193,7 +2193,7 @@ fn inline_links_highlights_pills_and_standalone_components_hug_text_across_theme
             let _: &mut WindowConfig = win.set_size(vw, 900).set_render(RenderConfig::software());
             let mut cfg: AppConfig = AppConfig::default();
             let _: &mut AppConfig = cfg.set_window(win);
-            let _: &mut AppConfig = cfg.set_headless(true);
+            let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
             let mut app: App = App::new(cfg).unwrap();
             let wid: WindowId = app.get_window_state().get_id();
             let ids_slot: Rc<RefCell<Vec<NodeId>>> = Rc::new(RefCell::new(Vec::new()));
@@ -2293,7 +2293,7 @@ fn multi_word_and_cjk_hyperlink_hover_highlights_entire_link_uniformly_with_seam
     let _: &mut WindowConfig = win.set_size(1200, 600).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let para_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -2552,7 +2552,7 @@ fn adjacent_footnote_citations_have_token_separation_and_markdown_blocks_share_4
     let _: &mut WindowConfig = win.set_size(960, 1200).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).unwrap();
     let md_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let md_write: Rc<Cell<NodeId>> = Rc::clone(&md_slot);
@@ -2650,7 +2650,7 @@ fn markdown_image_lightbox_mouse_sweep_has_zero_scrim_color_shift() {
     let _: &mut WindowConfig = win.set_size(960, 640).set_render(rcfg);
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).unwrap();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let doc: String = format!(
@@ -2946,7 +2946,7 @@ fn code_block_collapsed_by_default_toggles_cleanly_and_preserves_copy_and_fullsc
         win.set_size(vp_w, 640).set_render(RenderConfig::software());
         let mut cfg: AppConfig = AppConfig::default();
         cfg.set_window(win);
-        let _: &mut AppConfig = cfg.set_headless(true);
+        let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
         let mut app: App = App::new(cfg).expect("headless app");
         let cb_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
         let cb_set: Rc<Cell<NodeId>> = Rc::clone(&cb_slot);
@@ -3104,7 +3104,7 @@ fn markdown_and_chat_message_forward_code_blocks_collapsed_by_default() {
     win.set_size(800, 720).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(win);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).expect("headless app");
     let md_for_static: String = md_src.clone();
     let _: NodeId = app.mount(move || {
@@ -3135,7 +3135,7 @@ fn markdown_and_chat_message_forward_code_blocks_collapsed_by_default() {
         .set_render(RenderConfig::software());
     let mut chat_cfg: AppConfig = AppConfig::default();
     chat_cfg.set_window(chat_win);
-    let _: &mut AppConfig = chat_cfg.set_headless(true);
+    let _: &mut AppConfig = chat_cfg.set_mode(AppMode::Headless);
     let mut chat_app: App = App::new(chat_cfg).expect("chat headless app");
     let chat_content: Signal<String> = Signal::new(
         "Here is a snippet:\n\n```rust\nfn main() {\n    let x: i32 = 42;\n    println!(\"{x}\");\n}\n```"
@@ -3185,7 +3185,7 @@ fn markdown_image_loading_state_renders_zero_buttons_or_button_chrome() {
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(WindowConfig::default().set_size(900, 700).clone());
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).expect("headless app");
     let md_src: String = "![](/unloaded/photo-1.jpg)\n![Scenic View](/unloaded/photo-2.jpg)\n\nInline ![](/unloaded/inline-1.jpg) and ![Inline Alt](/unloaded/inline-2.jpg) text.".to_string();
     let root_id: NodeId =
@@ -3248,7 +3248,7 @@ fn markdown_image_loading_state_renders_zero_buttons_or_button_chrome() {
     Context::cache_network_image("./unloaded/photo-2.jpg", loaded_buf);
     let mut loaded_cfg: AppConfig = AppConfig::default();
     loaded_cfg.set_window(WindowConfig::default().set_size(900, 700).clone());
-    let _: &mut AppConfig = loaded_cfg.set_headless(true);
+    let _: &mut AppConfig = loaded_cfg.set_mode(AppMode::Headless);
     let mut loaded_app: App = App::new(loaded_cfg).expect("loaded headless app");
     let loaded_md: String = "![Scenic View](/unloaded/photo-2.jpg)".to_string();
     let _: NodeId =
@@ -3277,7 +3277,7 @@ fn markdown_image_lightbox_mouse_wheel_zoom_is_snappy_symmetric_and_clamped() {
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(WindowConfig::default().set_size(1000, 700).clone());
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).expect("headless app");
     let md_src: String = "![Wheel Photo](/img/wheel-zoom.png)".to_string();
     let _: NodeId = app.mount(move || EuvMarkdown::new(md_src, tokens).asset_base("./").mount());
@@ -3349,7 +3349,7 @@ fn markdown_code_block_fill_height_collapse_expand_and_inline_badge_placeholder_
     win.set_size(800, 720).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(win);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).expect("code block headless app");
     let md_badges: String = "Status ![](/img.shields.io/badge/ci-pass.svg) and ![CI](/img.shields.io/badge/build-ok.svg)".to_string();
     let theme_mount: UiThemeState = theme_state.clone();
@@ -3447,7 +3447,7 @@ fn code_block_only_right_toggle_button_controls_collapse_not_left_header() {
         .get_mut_window()
         .set_size(900, 620)
         .set_render(RenderConfig::software());
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).expect("headless code block dedup app");
     let root_id: NodeId = app.mount(move || {
         let block: NodeId = EuvCodeBlock::new(
@@ -3847,7 +3847,7 @@ fn eva_light_dark_bold_normal_and_diff_align_strictly_with_vscode_extension() {
         wcfg.set_size(960, 640).set_render(RenderConfig::software());
         let mut cfg: AppConfig = AppConfig::default();
         cfg.set_window(wcfg);
-        let _: &mut AppConfig = cfg.set_headless(true);
+        let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
         let mut app: App = App::new(cfg).expect("headless app");
         let root_id: NodeId = app.mount(move || {
             let col_st: Style = style! {
@@ -4062,7 +4062,7 @@ fn euv_code_language_enum_aliases_and_custom_passthrough_work_across_code_and_di
     wcfg.set_size(960, 640).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(wcfg);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).expect("headless app");
     let ids: Rc<RefCell<Vec<NodeId>>> = Rc::new(RefCell::new(Vec::new()));
     let ids_mount: Rc<RefCell<Vec<NodeId>>> = Rc::clone(&ids);
@@ -4255,7 +4255,7 @@ fn diff_viewer_responsive_columns_and_single_scrollbar_per_pane() {
         .set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(wcfg);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).expect("wide headless app");
     let old_auto: String = old_lines.clone();
     let new_auto: String = new_lines.clone();
@@ -4347,7 +4347,7 @@ fn diff_viewer_max_height_fill_height_single_sided_and_identical_edges() {
     let mut win: WindowConfig = WindowConfig::default();
     let _: &mut WindowConfig = win.set_size(1024, 640);
     let _: &mut AppConfig = cfg.set_window(win);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).unwrap();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
     let added_only: String = (0..12_usize)
@@ -4447,7 +4447,7 @@ fn markdown_code_tokenizer_covers_comments_inner_attrs_nested_params_diff_header
     wcfg.set_size(900, 640).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(wcfg);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).expect("headless app");
     let _: NodeId = app.mount(move || {
         let rust_block: NodeId = EuvCodeBlock::new(rust_code.clone(), tokens)
@@ -4525,7 +4525,7 @@ fn markdown_and_streaming_md_mixed_cjk_english_symbols_and_emoji_never_overlap()
             .set_render(RenderConfig::software());
         let mut cfg: AppConfig = AppConfig::default();
         cfg.set_window(wcfg);
-        let _: &mut AppConfig = cfg.set_headless(true);
+        let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
         let mut app: App = App::new(cfg).expect("headless app");
         let md_clone: String = md_src.clone();
         let stream_clone: String = stream_src.clone();
@@ -4646,7 +4646,7 @@ fn code_block_preview_toggle_supports_markdown_html_recursion_guard_and_hides_fo
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let mut cfg_rust: AppConfig = AppConfig::default();
     cfg_rust.set_window(WindowConfig::default().set_size(840, 640).clone());
-    let _: &mut AppConfig = cfg_rust.set_headless(true);
+    let _: &mut AppConfig = cfg_rust.set_mode(AppMode::Headless);
     let mut app_rust: App = App::new(cfg_rust).expect("rust app");
     let _: NodeId = app_rust.mount(move || {
         EuvCodeBlock::new("fn main() {}".to_string(), tokens)
@@ -4666,7 +4666,7 @@ fn code_block_preview_toggle_supports_markdown_html_recursion_guard_and_hides_fo
     .to_string();
     let mut cfg_md: AppConfig = AppConfig::default();
     cfg_md.set_window(WindowConfig::default().set_size(840, 720).clone());
-    let _: &mut AppConfig = cfg_md.set_headless(true);
+    let _: &mut AppConfig = cfg_md.set_mode(AppMode::Headless);
     let mut app_md: App = App::new(cfg_md).expect("md app");
     let md_src_mount: String = md_with_nested.clone();
     let _: NodeId = app_md.mount(move || {
@@ -4703,7 +4703,7 @@ fn code_block_preview_toggle_supports_markdown_html_recursion_guard_and_hides_fo
     .to_string();
     let mut cfg_html: AppConfig = AppConfig::default();
     cfg_html.set_window(WindowConfig::default().set_size(840, 720).clone());
-    let _: &mut AppConfig = cfg_html.set_headless(true);
+    let _: &mut AppConfig = cfg_html.set_mode(AppMode::Headless);
     let mut app_html: App = App::new(cfg_html).expect("html app");
     let html_src_mount: String = html_src.clone();
     let _: NodeId = app_html.mount(move || {
@@ -4720,7 +4720,7 @@ fn code_block_preview_toggle_supports_markdown_html_recursion_guard_and_hides_fo
     assert!(!html_texts.contains("alert('hidden')"));
     let mut cfg_disabled: AppConfig = AppConfig::default();
     cfg_disabled.set_window(WindowConfig::default().set_size(840, 640).clone());
-    let _: &mut AppConfig = cfg_disabled.set_headless(true);
+    let _: &mut AppConfig = cfg_disabled.set_mode(AppMode::Headless);
     let mut app_disabled: App = App::new(cfg_disabled).expect("disabled app");
     let _: NodeId = app_disabled.mount(move || {
         EuvCodeBlock::new(html_src.clone(), tokens)
@@ -4751,7 +4751,7 @@ fn markdown_hyperlink_click_dispatches_url_and_code_selection_can_be_disabled_in
     .to_string();
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(WindowConfig::default().set_size(960, 720).clone());
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).expect("markdown runtime app");
     let _: NodeId = app.mount(move || {
         EuvMarkdown::new(doc, tokens)
@@ -4831,7 +4831,7 @@ fn markdown_code_block_live_theme_switch_updates_inline_preview_and_fullscreen_c
     let code: String = "# Runtime preview\n\nLive **Markdown** preview body.".to_string();
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(WindowConfig::default().set_size(960, 720).clone());
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).expect("themed markdown code app");
     let root_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let root_mount: Rc<Cell<NodeId>> = Rc::clone(&root_slot);
@@ -5001,7 +5001,7 @@ fn code_block_hides_collapse_button_by_default_and_uses_icon_when_enabled() {
         .set_render(RenderConfig::software());
     let mut app_default: App = App::new({
         let mut headless_cfg: AppConfig = cfg.clone();
-        let _: &mut AppConfig = headless_cfg.set_headless(true);
+        let _: &mut AppConfig = headless_cfg.set_mode(AppMode::Headless);
         headless_cfg
     })
     .expect("default code block app");
@@ -5047,7 +5047,7 @@ fn code_block_hides_collapse_button_by_default_and_uses_icon_when_enabled() {
     );
 
     ReactiveRuntime::reset();
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app_opt_in: App = App::new(cfg).expect("opt-in collapse code block app");
     let opt_in_root: NodeId = app_opt_in.mount(move || {
         let block: NodeId = EuvCodeBlock::new(
@@ -5112,7 +5112,7 @@ fn code_block_renders_custom_header_actions_list_and_fires_callbacks() {
         .get_mut_window()
         .set_size(480, 520)
         .set_render(RenderConfig::software());
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).expect("custom actions code block app");
     let diff_hits: Rc<Cell<u32>> = Rc::new(Cell::new(0));
     let refresh_hits: Rc<Cell<u32>> = Rc::new(Cell::new(0));
@@ -5184,7 +5184,7 @@ fn euv_input_right_click_context_menu_supports_select_all_copy_cut_and_paste() {
         .get_mut_window()
         .set_size(480, 320)
         .set_render(RenderConfig::software());
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).expect("input context menu app");
     let value_sig: Signal<String> = Signal::new("Hello Native Input".to_string());
     let input_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -5272,7 +5272,7 @@ fn markdown_image_preserves_aspect_ratio_on_narrow_viewport_and_omits_caption_te
         .get_mut_window()
         .set_size(320, 480)
         .set_render(RenderConfig::software());
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).expect("narrow markdown image app");
     let root_builder = move || -> NodeId {
         let fig: NodeId =
@@ -5334,7 +5334,7 @@ fn markdown_image_preserves_aspect_ratio_on_narrow_viewport_and_omits_caption_te
         .get_mut_window()
         .set_size(420, 480)
         .set_render(RenderConfig::software());
-    let _: &mut AppConfig = cfg_empty.set_headless(true);
+    let _: &mut AppConfig = cfg_empty.set_mode(AppMode::Headless);
     let mut app_empty: App = App::new(cfg_empty).expect("empty alt lightbox app");
     let mount_empty = move || -> NodeId {
         EuvMarkdownImage::new(String::new(), img_url.to_string(), tokens).mount()
@@ -5370,7 +5370,7 @@ fn code_block_custom_header_actions_retheme_and_invoke_callbacks() {
         .get_mut_window()
         .set_size(960, 640)
         .set_render(RenderConfig::software());
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).expect("custom header actions app");
     let mount_fn = move || -> NodeId {
         provide_theme(theme_mount);
@@ -5527,7 +5527,7 @@ fn markdown_inline_code_symmetric_margins_and_eva_bold_tokens_align() {
         .get_mut_window()
         .set_size(640, 240)
         .set_render(RenderConfig::software());
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).expect("inline code spacing app");
     let root_id: NodeId = app.mount(move || {
         EuvMarkdown::new(
@@ -5577,7 +5577,7 @@ fn round4_markdown_heading_code_highlight_and_kbd_chips_use_symmetric_margins() 
         .get_mut_window()
         .set_size(640, 320)
         .set_render(RenderConfig::software());
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).expect("markdown chip spacing app");
     let root_id: NodeId = app.mount(move || {
         EuvMarkdown::new(
@@ -5645,7 +5645,7 @@ fn markdown_and_streaming_md_preserve_trailing_spaces_on_long_and_cjk_tokens() {
         .get_mut_window()
         .set_size(960, 480)
         .set_render(RenderConfig::software());
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).expect("markdown trailing space app");
     let _: NodeId = app.mount(move || {
         let md_src: String =
@@ -5813,7 +5813,7 @@ fn virtualized_code_block_five_thousand_lines_checkpoint_parity_and_fast_mount()
     win.set_size(960, 640).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(win);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).unwrap();
     let block_root_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let fill_root_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -5951,7 +5951,7 @@ fn code_block_virtual_scroll_hysteresis_overlap_reuse_and_virtual_fullscreen_tog
     win.set_size(960, 680).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(win);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).expect("headless app");
     let root_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let root_slot_c: Rc<Cell<NodeId>> = Rc::clone(&root_slot);

@@ -67,7 +67,7 @@ fn mount_responsive_app(
         .get_mut_window()
         .set_size(width, height)
         .set_render(RenderConfig::software());
-    let _: &mut AppConfig = config.set_headless(true);
+    let _: &mut AppConfig = config.set_mode(AppMode::Headless);
     let mut app: App = App::new(config)
         .unwrap_or_else(|_: PlatformError| panic!("responsive docs app must initialize"));
     let mount_state: DocsViewerState = state.clone();

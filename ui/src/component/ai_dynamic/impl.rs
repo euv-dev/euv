@@ -218,21 +218,43 @@ impl AiDynamicRuntime {
             host_callback,
             ..
         } = self;
-        let mut next_state: AiDynamicStateMap = state.get_untracked();
-        let prev_state: AiDynamicStateMap = next_state.clone();
         let (maybe_toast, host_events): (Option<AiDynamicToastState>, Vec<AiDynamicHostEvent>) =
-            execute_ai_dynamic_ops_with_context(
-                ops,
-                &mut next_state,
-                initial_state,
-                handlers,
-                scope,
-                event_map,
-                viewport_dims,
-            );
-        if next_state != prev_state {
-            let _: bool = state.set(next_state);
-        }
+            if !ops_can_mutate_state(ops, handlers, 0) {
+                AI_DYNAMIC_READONLY_DISPATCH_COUNT
+                    .with(|c: &Cell<u64>| c.set(c.get().saturating_add(1)));
+                state
+                    .try_with_ref_untracked(|cur_state: &AiDynamicStateMap| {
+                        execute_ai_dynamic_readonly_ops(
+                            ops,
+                            cur_state,
+                            handlers,
+                            scope,
+                            event_map,
+                            viewport_dims,
+                        )
+                    })
+                    .unwrap_or_default()
+            } else {
+                AI_DYNAMIC_STATE_CLONE_COUNT.with(|c: &Cell<u64>| c.set(c.get().saturating_add(1)));
+                let mut next_state: AiDynamicStateMap = state.get_untracked();
+                let (mutated, toast_res, ev_res): (
+                    bool,
+                    Option<AiDynamicToastState>,
+                    Vec<AiDynamicHostEvent>,
+                ) = execute_ai_dynamic_ops_tracked(
+                    ops,
+                    &mut next_state,
+                    initial_state,
+                    handlers,
+                    scope,
+                    event_map,
+                    viewport_dims,
+                );
+                if mutated {
+                    let _: bool = state.set(next_state);
+                }
+                (toast_res, ev_res)
+            };
         if let Some(mut next_toast) = maybe_toast {
             let seq: u64 = toast_seq.get().saturating_add(1);
             toast_seq.set(seq);
@@ -1381,5 +1403,23 @@ impl AiDynamicSpec {
     /// Clears the thread-local dynamic expression token cache and resets its telemetry counters.
     pub fn clear_expr_cache() {
         clear_ai_dynamic_expr_cache();
+    }
+
+    /// Returns cumulative `(state_clone_count, readonly_fast_path_count)` telemetry for reactive op dispatches on the current thread.
+    ///
+    /// # Returns
+    ///
+    /// - `(u64, u64)` - Tuple of `(state_clones, readonly_dispatches)`.
+    #[must_use]
+    pub fn dispatch_perf_stats() -> (u64, u64) {
+        let clones: u64 = AI_DYNAMIC_STATE_CLONE_COUNT.with(Cell::get);
+        let readonly: u64 = AI_DYNAMIC_READONLY_DISPATCH_COUNT.with(Cell::get);
+        (clones, readonly)
+    }
+
+    /// Resets per-thread reactive op dispatch clone and read-only fast-path telemetry counters to zero.
+    pub fn reset_dispatch_perf_stats() {
+        AI_DYNAMIC_STATE_CLONE_COUNT.with(|c: &Cell<u64>| c.set(0));
+        AI_DYNAMIC_READONLY_DISPATCH_COUNT.with(|c: &Cell<u64>| c.set(0));
     }
 }

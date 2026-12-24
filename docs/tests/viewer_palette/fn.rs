@@ -68,7 +68,7 @@ fn mount_palette_app(
         .get_mut_window()
         .set_size(width, height)
         .set_render(RenderConfig::software());
-    let _: &mut AppConfig = config.set_headless(true);
+    let _: &mut AppConfig = config.set_mode(AppMode::Headless);
     let mut app: App = App::new(config)
         .unwrap_or_else(|_: PlatformError| panic!("palette docs app must initialize"));
     let mount_state: DocsViewerState = state.clone();
@@ -739,7 +739,7 @@ fn docs_viewer_empty_site_standalone_page_locales_fallback_and_dropdown_escape()
         .get_mut_window()
         .set_size(960, 800)
         .set_render(RenderConfig::software());
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut standalone: App = App::new(cfg).unwrap();
     let _: NodeId = standalone.mount(move || mount_doc_page(&guide, tokens));
     step_palette_app(&mut standalone);

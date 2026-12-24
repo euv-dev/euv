@@ -14,7 +14,7 @@ mod verify;
 use clap::CommandFactory;
 #[cfg(feature = "update-server")]
 use euv_core::{
-    ActivationReport, App, AppConfig, ArtifactKind, BlobArtifact, BusinessCommand,
+    ActivationReport, App, AppConfig, AppMode, ArtifactKind, BlobArtifact, BusinessCommand,
     BusinessStateStore, CommandOutcome, Context, DefaultStateMigrator, DeliveryChannelMode,
     DynamicNodeSpec, DynamicPageUpdate, DynamicReleaseRuntime, DynamicUpdateBundle,
     DynamicUpdateHub, FrameStats, HarmonyPlatform, HeadlessPlatform, HotUpdateLiveStatus,
