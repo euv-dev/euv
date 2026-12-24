@@ -210,8 +210,8 @@ fn schema_and_prompt_contract_advertise_all_nodes_and_ops() {
     let op_enum: &Vec<Value> = schema["$defs"]["AiDynamicOp"]["properties"]["op"]["enum"]
         .as_array()
         .expect("op enum array");
-    assert_eq!(node_enum.len(), 45);
-    assert_eq!(op_enum.len(), 26);
+    assert_eq!(node_enum.len(), 49);
+    assert_eq!(op_enum.len(), 28);
     let contract: &str = AiDynamicSpec::prompt_contract();
     assert!(contract.contains("AiDynamicSpec v1/v2"));
     assert!(contract.contains("canvas2d"));
@@ -3709,30 +3709,38 @@ fn round2_branch_coverage_completeness() {
             route: "/home".to_string(),
         },
     ];
-    let (mutated_noop, _, _): (bool, Option<AiDynamicToastState>, Vec<AiDynamicHostEvent>) =
-        execute_ai_dynamic_ops_tracked(
-            &noop_ops,
-            &mut noop_state,
-            &base_state,
-            &handlers,
-            &scope,
-            &ev,
-            (320.0, 200.0),
-        );
+    let (mutated_noop, _, _, _): (
+        bool,
+        Option<AiDynamicToastState>,
+        Vec<AiDynamicHostEvent>,
+        Option<AiScriptDiagnostic>,
+    ) = execute_ai_dynamic_ops_tracked(
+        &noop_ops,
+        &mut noop_state,
+        &base_state,
+        &handlers,
+        &scope,
+        &ev,
+        (320.0, 200.0),
+    );
     assert!(!mutated_noop);
-    let (mutated_append, _, _): (bool, Option<AiDynamicToastState>, Vec<AiDynamicHostEvent>) =
-        execute_ai_dynamic_ops_tracked(
-            &[AiDynamicOp::AppendItem {
-                key: "scalar".to_string(),
-                value_expr: "1".to_string(),
-            }],
-            &mut noop_state,
-            &base_state,
-            &handlers,
-            &scope,
-            &ev,
-            (320.0, 200.0),
-        );
+    let (mutated_append, _, _, _): (
+        bool,
+        Option<AiDynamicToastState>,
+        Vec<AiDynamicHostEvent>,
+        Option<AiScriptDiagnostic>,
+    ) = execute_ai_dynamic_ops_tracked(
+        &[AiDynamicOp::AppendItem {
+            key: "scalar".to_string(),
+            value_expr: "1".to_string(),
+        }],
+        &mut noop_state,
+        &base_state,
+        &handlers,
+        &scope,
+        &ev,
+        (320.0, 200.0),
+    );
     assert!(mutated_append);
     let mut win: WindowConfig = WindowConfig::default();
     let _: &mut WindowConfig = win.set_size(800, 600).set_render(RenderConfig::software());
