@@ -3499,7 +3499,7 @@ fn settings_adaptive_render_diagnostics_and_toggle_pass_ui_anomaly_auditor() {
     win.set_size(1440, 900).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let state: ShowcaseState = ShowcaseState::default();
     state.set_default_host_platform_idx(0);
     let wid: WindowId = app.get_window_state().get_id();

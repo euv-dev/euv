@@ -10,7 +10,7 @@ fn password_input_initial_a11y_snapshot_contains_zero_plaintext_bytes() {
     let input_capture: Rc<Cell<NodeId>> = Rc::clone(&input_ref);
     let mut config: AppConfig = AppConfig::default();
     config.set_window(WindowConfig::default().set_size(640, 480).clone());
-    let mut app: App = App::headless(config).unwrap();
+    let mut app: App = App::new(config.with_headless(true)).unwrap();
     let _: NodeId = app.mount(move || {
         let input: NodeId = EuvInput::new(value, "Password".to_string(), tokens)
             .password(true)
@@ -57,7 +57,7 @@ fn focused_input_has_visible_semantic_ring_with_three_to_one_contrast_in_light_a
             let input_capture: Rc<Cell<NodeId>> = Rc::clone(&input_ref);
             let mut config: AppConfig = AppConfig::default();
             config.set_window(WindowConfig::default().set_size(640, 480).clone());
-            let mut app: App = App::headless(config).unwrap();
+            let mut app: App = App::new(config.with_headless(true)).unwrap();
             let _: NodeId = app.mount(move || {
                 let input: NodeId = EuvInput::new(value, "Email".to_string(), tokens).mount();
                 input_capture.set(input);
@@ -122,7 +122,7 @@ fn focused_textarea_has_visible_semantic_ring_with_three_to_one_contrast_in_ligh
             let area_capture: Rc<Cell<NodeId>> = Rc::clone(&area_ref);
             let mut config: AppConfig = AppConfig::default();
             config.set_window(WindowConfig::default().set_size(640, 480).clone());
-            let mut app: App = App::headless(config).unwrap();
+            let mut app: App = App::new(config.with_headless(true)).unwrap();
             let _: NodeId = app.mount(move || {
                 let area: NodeId = EuvTextarea::new(value, "Notes".to_string(), tokens).mount();
                 area_capture.set(area);
@@ -187,7 +187,7 @@ fn password_input_reactive_value_and_theme_updates_keep_a11y_plaintext_free() {
     let mounted_theme: UiThemeState = theme.clone();
     let mut config: AppConfig = AppConfig::default();
     config.set_window(WindowConfig::default().set_size(640, 480).clone());
-    let mut app: App = App::headless(config).unwrap();
+    let mut app: App = App::new(config.with_headless(true)).unwrap();
     let _: NodeId = app.mount(move || {
         provide_theme(mounted_theme);
         let input: NodeId = EuvInput::new(value, "Password".to_string(), tokens)
@@ -258,7 +258,7 @@ fn non_password_controls_keep_a11y_values_visible() {
     let area_capture: Rc<Cell<NodeId>> = Rc::clone(&area_ref);
     let mut config: AppConfig = AppConfig::default();
     config.set_window(WindowConfig::default().set_size(640, 480).clone());
-    let mut app: App = App::headless(config).unwrap();
+    let mut app: App = App::new(config.with_headless(true)).unwrap();
     let _: NodeId = app.mount(move || {
         let input: NodeId = EuvInput::new(input_value, "Email".to_string(), tokens).mount();
         let area: NodeId = EuvTextarea::new(area_value, "Notes".to_string(), tokens).mount();
@@ -325,7 +325,7 @@ fn focused_control_rings_track_theme_updates_across_all_schemes() {
         let mounted_theme: UiThemeState = theme.clone();
         let mut config: AppConfig = AppConfig::default();
         config.set_window(WindowConfig::default().set_size(640, 480).clone());
-        let mut app: App = App::headless(config).unwrap();
+        let mut app: App = App::new(config.with_headless(true)).unwrap();
         let _: NodeId = app.mount(move || {
             provide_theme(mounted_theme);
             let input: NodeId = EuvInput::new(input_value, "Email".to_string(), tokens).mount();
@@ -438,7 +438,7 @@ fn password_input_clears_placeholder_initial_value_and_toggles_plaintext_without
     let root_capture: Rc<Cell<NodeId>> = Rc::clone(&root_ref);
     let mut config: AppConfig = AppConfig::default();
     config.set_window(WindowConfig::default().set_size(480, 320).clone());
-    let mut app: App = App::headless(config).unwrap();
+    let mut app: App = App::new(config.with_headless(true)).unwrap();
     let _: NodeId = app.mount(move || {
         let pwd: NodeId = EuvInput::new(value, placeholder_text, tokens)
             .password(true)
@@ -543,7 +543,7 @@ fn input_trailing_slot_renders_inline_without_text_overlap_or_wrap() {
     let root_capture: Rc<Cell<NodeId>> = Rc::clone(&root_ref);
     let mut config: AppConfig = AppConfig::default();
     config.set_window(WindowConfig::default().set_size(420, 240).clone());
-    let mut app: App = App::headless(config).unwrap();
+    let mut app: App = App::new(config.with_headless(true)).unwrap();
     let _: NodeId = app.mount(move || {
         let on_go = move |_: &Event| {
             clicked_cb.set(true);
@@ -623,7 +623,7 @@ fn euv_textarea_vertical_scroll_advances_offset_and_repaints() {
         .get_mut_window()
         .set_size(480, 320)
         .set_render(RenderConfig::software());
-    let mut app: App = App::headless(config).expect("textarea app");
+    let mut app: App = App::new(config.with_headless(true)).expect("textarea app");
     let _: NodeId = app.mount(move || {
         let area: NodeId = EuvTextarea::new(text_sig, "Notes".to_string(), tokens).mount();
         area_capture.set(area);

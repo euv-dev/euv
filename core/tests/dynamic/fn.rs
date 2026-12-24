@@ -46,7 +46,7 @@ fn make_headless_app() -> App {
     win.set_size(640, 400).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    App::headless(config_spec).unwrap()
+    App::new(config_spec.with_headless(true)).unwrap()
 }
 
 #[test]
@@ -356,7 +356,7 @@ fn dynamic_wasm_partial_and_global_cover_all_production_cases() {
         .get_mut_window()
         .set_size(800, 600)
         .set_render(RenderConfig::software());
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let hub: DynamicUpdateHub = app.get_dynamic_hub().clone();
     let registry: RegistryWasmFetcher = RegistryWasmFetcher::default();
     let signing_key: &str = "test-prod-key";
@@ -680,7 +680,7 @@ fn http_wasm_fetcher_downloads_real_wasm_over_local_tcp_and_renders_natively() {
         .get_mut_window()
         .set_size(800, 600)
         .set_render(RenderConfig::software());
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let hub: DynamicUpdateHub = app.get_dynamic_hub().clone();
     let mgr: WasmDynamicManager = WasmDynamicManager::new(
         hub.clone(),

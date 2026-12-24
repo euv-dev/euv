@@ -238,7 +238,7 @@ fn run_stress_vlist_100k(entry: &mut StressCaseResult) {
         win.set_size(360, 640).set_render(RenderConfig::software());
         let mut config_spec: AppConfig = AppConfig::default();
         config_spec.set_window(win);
-        let Ok(mut app) = App::headless(config_spec) else {
+        let Ok(mut app) = App::new(config_spec.with_headless(true)) else {
             return (Vec::new(), STRESS_UNIT_NA.to_string());
         };
         let scroll_y: Signal<f32> = Signal::new(0.0);
@@ -431,7 +431,7 @@ fn run_stress_reactive_1000(entry: &mut StressCaseResult) {
         win.set_size(800, 600).set_render(RenderConfig::hardware());
         let mut config_spec: AppConfig = AppConfig::default();
         config_spec.set_window(win);
-        let Ok(mut app) = App::headless(config_spec) else {
+        let Ok(mut app) = App::new(config_spec.with_headless(true)) else {
             return (Vec::new(), STRESS_UNIT_NA.to_string());
         };
         let mut signals: Vec<Signal<u32>> = Vec::with_capacity(1_000);
@@ -502,7 +502,7 @@ fn run_stress_wasm_hotswap(entry: &mut StressCaseResult) {
         win.set_size(640, 480).set_render(RenderConfig::hardware());
         let mut config_spec: AppConfig = AppConfig::default();
         config_spec.set_window(win);
-        let Ok(mut app) = App::headless(config_spec) else {
+        let Ok(mut app) = App::new(config_spec.with_headless(true)) else {
             return (Vec::new(), STRESS_UNIT_NA.to_string());
         };
         let hub: DynamicUpdateHub = app.get_dynamic_hub().clone();
@@ -595,7 +595,7 @@ fn run_stress_drawer_anim(entry: &mut StressCaseResult) {
         win.set_size(360, 780).set_render(RenderConfig::software());
         let mut config_spec: AppConfig = AppConfig::default();
         config_spec.set_window(win);
-        let Ok(mut app) = App::headless(config_spec) else {
+        let Ok(mut app) = App::new(config_spec.with_headless(true)) else {
             return (Vec::new(), STRESS_UNIT_NA.to_string());
         };
         let drawer_open: Signal<bool> = Signal::new(false);
@@ -692,7 +692,7 @@ fn run_stress_touch_hittest(entry: &mut StressCaseResult) {
         win.set_size(400, 800).set_render(RenderConfig::hardware());
         let mut config_spec: AppConfig = AppConfig::default();
         config_spec.set_window(win);
-        let Ok(mut app) = App::headless(config_spec) else {
+        let Ok(mut app) = App::new(config_spec.with_headless(true)) else {
             return (Vec::new(), STRESS_UNIT_NA.to_string());
         };
         let mut scroll_id: NodeId = NodeId::default();
@@ -806,7 +806,7 @@ fn run_stress_hidpi_shadow(entry: &mut StressCaseResult) {
         win.set_size(360, 640).set_render(RenderConfig::software());
         let mut config_spec: AppConfig = AppConfig::default();
         config_spec.set_window(win);
-        let Ok(mut app) = App::headless(config_spec) else {
+        let Ok(mut app) = App::new(config_spec.with_headless(true)) else {
             return (Vec::new(), STRESS_UNIT_NA.to_string());
         };
         let mut scroll_id: NodeId = NodeId::default();

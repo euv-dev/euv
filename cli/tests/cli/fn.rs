@@ -767,7 +767,7 @@ fn hyperlane_sse_live_hot_swap_isolates_routes_preserves_state_on_rollback_and_c
     win.set_size(640, 400).set_render(RenderConfig::software());
     let mut app_cfg: AppConfig = AppConfig::default();
     app_cfg.set_window(win);
-    let mut app: App = App::headless(app_cfg).unwrap();
+    let mut app: App = App::new(app_cfg.with_headless(true)).unwrap();
     let hub: DynamicUpdateHub = app.get_dynamic_hub().clone();
     let business_store: BusinessStateStore = BusinessStateStore::default();
     assert_eq!(
@@ -2134,7 +2134,7 @@ fn cli_update_push_watch_live_app_step_frame_auto_sync_persistence_and_rollback_
         .set_render(RenderConfig::software());
     let mut app_cfg: AppConfig = AppConfig::default();
     app_cfg.set_window(win_cfg);
-    let mut app: App = App::headless(app_cfg).unwrap();
+    let mut app: App = App::new(app_cfg.with_headless(true)).unwrap();
     let hub: DynamicUpdateHub = app.get_dynamic_hub().clone();
     let client_cfg: UpdateClientConfig =
         HotUpdateProxyConfig::new(server_url.clone(), None, None, "prod".to_string(), true, 5)
@@ -2266,7 +2266,7 @@ fn cli_update_push_watch_live_app_step_frame_auto_sync_persistence_and_rollback_
         .set_heartbeat_ms(0)
         .set_watch_poll_ms(25);
     let mut server_2: UpdateServerHandle = start_update_server(srv_cfg_2).unwrap();
-    let mut app_2: App = App::headless(AppConfig::default()).unwrap();
+    let mut app_2: App = App::new(AppConfig::default().with_headless(true)).unwrap();
     let hub_2: DynamicUpdateHub = app_2.get_dynamic_hub().clone();
     let client_cfg_2: UpdateClientConfig =
         HotUpdateProxyConfig::new(server_2.url(), None, None, "prod".to_string(), true, 5)

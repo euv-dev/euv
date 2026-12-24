@@ -12,7 +12,7 @@ fn headless_app_with_safe_area(width: u32, height: u32, safe_area: SafeAreaInset
         .set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win).set_clear_color(COLOR_WHITE);
-    let app: App = App::headless(config_spec).unwrap();
+    let app: App = App::new(config_spec.with_headless(true)).unwrap();
     let _: bool = app.safe_area_signal().set_if_changed(safe_area);
     app
 }
@@ -2075,7 +2075,7 @@ fn orphan_input_action_button_and_interior_blank_void_rules() {
     let _: &mut WindowConfig = no_fb_win.set_size(64, 64).set_render(no_fb_rc);
     let mut no_fb_cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = no_fb_cfg.set_window(no_fb_win);
-    let mut no_fb_app: App = App::headless(no_fb_cfg).unwrap();
+    let mut no_fb_app: App = App::new(no_fb_cfg.with_headless(true)).unwrap();
     assert!(UiAnomalyAuditor::audit_framebuffer_ghost_pixels(&no_fb_app, 1).is_err());
     assert!(
         UiAnomalyAuditor::audit_update_no_ghost_pixels(&mut no_fb_app, 1, |_: &mut App| {})

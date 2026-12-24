@@ -8,7 +8,7 @@ fn mount_test_app() -> (App, Signal<i32>, Signal<String>) {
     win.set_size(640, 480).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let c_click: Signal<i32> = count;
     let c_text: Signal<i32> = count;
     let t_in: Signal<String> = typed;
@@ -396,7 +396,7 @@ fn ai_schema_v2_direct_query_parity_same_frame_layout_state_and_redaction() {
     win.set_size(640, 480).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let status_holder: Rc<RefCell<Option<NodeId>>> = Rc::new(RefCell::new(None));
     let status_holder_mount: Rc<RefCell<Option<NodeId>>> = Rc::clone(&status_holder);
     let _: NodeId = app.mount(move || {
@@ -1003,7 +1003,7 @@ fn headless_ui_automator_full_events_assertions_and_script_coverage() {
     win.set_size(640, 480).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let rc_sig: Signal<i32> = right_clicks;
     let t_sig: Signal<String> = typed;
     let _: NodeId = app.mount(move || {

@@ -685,7 +685,7 @@ fn runner_idle_has_pending_work_and_passive_hover_zero_dirty_paint() {
     win_cfg.set_render(RenderConfig::software());
     let mut app_cfg: AppConfig = AppConfig::default();
     app_cfg.set_window(win_cfg);
-    let mut app: App = App::headless(app_cfg).expect("headless app");
+    let mut app: App = App::new(app_cfg.with_headless(true)).expect("headless app");
     let (passive_id, hover_id): (NodeId, NodeId) = app.get_scene().with_write(
         |tree: &mut SceneTree| {
             let root: NodeId = tree.get_root();
@@ -783,7 +783,7 @@ fn clipped_scroll_fast_path_ignores_non_intersecting_and_hidden_portals() {
     win_cfg.set_render(RenderConfig::software());
     let mut app_cfg: AppConfig = AppConfig::default();
     app_cfg.set_window(win_cfg);
-    let mut app: App = App::headless(app_cfg).expect("scroll app");
+    let mut app: App = App::new(app_cfg.with_headless(true)).expect("scroll app");
     app.set_telemetry_enabled(true);
     let scroll_id: NodeId = app.get_scene().with_write(
         |tree: &mut SceneTree| {
@@ -878,7 +878,7 @@ fn set_direct_gpu_present_post_init_enables_per_glyph_atlas_and_emits_glyphs() {
     win_cfg.set_render(render_cfg);
     let mut app_cfg: AppConfig = AppConfig::default();
     app_cfg.set_window(win_cfg);
-    let mut app: App = App::headless(app_cfg).expect("hardware app");
+    let mut app: App = App::new(app_cfg.with_headless(true)).expect("hardware app");
     {
         let hw: &HardwareRenderer = app.get_renderer().hardware().expect("hardware renderer");
         assert!(!hw.get_per_glyph_atlas());

@@ -106,7 +106,7 @@ fn slider_end_caps_live_tokens_and_monochrome_thumb_ring_are_crisp() {
     let _: &mut WindowConfig = win.set_size(360, 200).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     let _: &mut AppConfig = config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let _: NodeId = app.mount(move || {
         provide_theme(theme_mount);
         let node_id: NodeId = view! {
@@ -247,7 +247,7 @@ fn select_equal_inset_concentric_radius_1to1_width_and_animated_close() {
     let _: &mut WindowConfig = win.set_size(360, 480).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     let _: &mut AppConfig = config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let _: NodeId = app.mount(move || {
         provide_theme(theme_mount);
         let node: NodeId = EuvSelect::new(
@@ -462,7 +462,7 @@ fn live_theme_switch_and_interactions_never_emit_stale_colors_across_slice() {
     let _: &mut WindowConfig = win.set_size(420, 960).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     let _: &mut AppConfig = config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let _: NodeId = app.mount(move || {
         provide_theme(theme_mount);
         let node_id: NodeId = EuvButton::new("Save".to_string(), init_tok)

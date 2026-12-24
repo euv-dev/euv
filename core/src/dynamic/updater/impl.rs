@@ -1061,13 +1061,21 @@ impl ReleaseUpdateController {
                         let tx_prog: Sender<ReleaseUpdateEvent> = tx.clone();
                         let name_prog: String = asset_name.clone();
                         let on_progress = move |done: u64, total: u64| {
-                            let effective_total: u64 =
-                                if total > 0 { total } else { declared_size };
+                            let effective_total: u64 = if total > 0 {
+                                total.max(declared_size)
+                            } else {
+                                declared_size
+                            };
+                            let clamped_done: u64 = if effective_total > 0 {
+                                done.min(effective_total)
+                            } else {
+                                done
+                            };
                             let _: Result<(), SendError<ReleaseUpdateEvent>> =
                                 tx_prog.send(ReleaseUpdateEvent::Progress {
                                     kind,
                                     asset_name: name_prog.clone(),
-                                    downloaded_bytes: done,
+                                    downloaded_bytes: clamped_done,
                                     total_bytes: effective_total,
                                 });
                             notify_frame_needed();
@@ -1168,6 +1176,20 @@ impl ReleaseUpdateController {
                 queue,
                 next_cancel,
                 move |bytes: Vec<u8>, q: &WebUpdateEventQueue| {
+                    let byte_len: u64 = bytes.len() as u64;
+                    let total_len: u64 = byte_len.max(declared_size);
+                    if let Ok(mut guard) = q.try_borrow_mut() {
+                        guard.push(ReleaseUpdateEvent::Progress {
+                            kind,
+                            asset_name: asset_name.clone(),
+                            downloaded_bytes: byte_len.min(total_len),
+                            total_bytes: total_len,
+                        });
+                        guard.push(ReleaseUpdateEvent::Verifying {
+                            kind,
+                            asset_name: asset_name.clone(),
+                        });
+                    }
                     let event: ReleaseUpdateEvent = match kind {
                         ReleaseUpdateKind::WasmDynamic => match extract_wasm_from_payload(&bytes) {
                             Ok(wasm_bytes) => ReleaseUpdateEvent::WasmReady {
@@ -1536,6 +1558,7 @@ impl ReleaseUpdateController {
         let history: Vec<GuestVersionHistoryEntry> = mgr.version_history();
         let active_src: String = mgr.active_source().to_string();
         let active_sha: String = mgr.active_sha256().to_string();
+        let prev_active_sha: String = snapshot.get_active_sha256().clone();
         let mut changed: bool = false;
         if snapshot.get_version_history() != &history {
             snapshot.set_version_history(history);
@@ -1546,17 +1569,16 @@ impl ReleaseUpdateController {
             changed = true;
         }
         if snapshot.get_active_sha256() != &active_sha {
-            snapshot.set_active_sha256(active_sha);
+            snapshot.set_active_sha256(active_sha.clone());
             changed = true;
         }
         match mgr.get_state() {
             GuestHotSwapState::Active { version, .. } => {
                 let ver_u64: u64 = semver_to_u64(version);
-                let state_changed: bool = !snapshot.get_full_app_wasm_active()
+                let newly_activated: bool = !snapshot.get_full_app_wasm_active()
                     || snapshot.get_wasm_version() != ver_u64
-                    || snapshot.get_phase() != ReleaseUpdatePhase::AppliedWasm
-                    || (!version.is_empty() && snapshot.get_latest_version() != version);
-                if state_changed {
+                    || prev_active_sha != active_sha;
+                if newly_activated {
                     snapshot.set_phase(ReleaseUpdatePhase::AppliedWasm);
                     if !version.is_empty() {
                         snapshot.set_latest_version(version.clone());
@@ -1672,7 +1694,6 @@ impl ReleaseUpdateController {
                     ReleaseUpdatePhase::UpToDate
                 });
             }
-            #[cfg(not(target_arch = "wasm32"))]
             ReleaseUpdateEvent::Progress {
                 kind,
                 asset_name,
@@ -1687,27 +1708,36 @@ impl ReleaseUpdateController {
                         ..
                     } = self;
                     *last_progress_ms = now_ms;
+                    let effective_total: u64 = if total_bytes > 0 {
+                        total_bytes.max(snapshot.get_total_bytes())
+                    } else {
+                        snapshot.get_total_bytes()
+                    };
+                    let clamped_done: u64 = if effective_total > 0 {
+                        downloaded_bytes.min(effective_total)
+                    } else {
+                        downloaded_bytes
+                    };
                     snapshot.set_phase(ReleaseUpdatePhase::Downloading);
                     snapshot.set_active_kind(Some(kind));
                     snapshot.set_asset_name(asset_name.clone());
-                    snapshot.set_downloaded_bytes(downloaded_bytes);
-                    snapshot.set_total_bytes(total_bytes);
+                    snapshot.set_downloaded_bytes(clamped_done);
+                    snapshot.set_total_bytes(effective_total);
                     let pct: Option<u8> = snapshot.progress_percent();
-                    let body: String = if total_bytes > 0 {
+                    let body: String = if effective_total > 0 {
                         format!(
                             "{asset_name} · {} / {} ({}%)",
-                            format_byte_size(downloaded_bytes),
-                            format_byte_size(total_bytes),
+                            format_byte_size(clamped_done),
+                            format_byte_size(effective_total),
                             pct.unwrap_or(0),
                         )
                     } else {
-                        format!("{asset_name} · {}", format_byte_size(downloaded_bytes))
+                        format!("{asset_name} · {}", format_byte_size(clamped_done))
                     };
                     (pct, body)
                 };
                 self.emit_notification(UPDATER_NOTIF_TITLE_DOWNLOADING, &body, pct, true, false);
             }
-            #[cfg(not(target_arch = "wasm32"))]
             ReleaseUpdateEvent::Verifying { kind, asset_name } => {
                 {
                     let Self { snapshot, .. } = self;

@@ -238,7 +238,7 @@ impl GuestApp for RealMountedAppGuest {
             .set_render(RenderConfig::software());
         let mut cfg: AppConfig = AppConfig::default();
         let _: &mut AppConfig = cfg.set_window(win);
-        let mut app: App = App::headless(cfg).unwrap();
+        let mut app: App = App::new(cfg.with_headless(true)).unwrap();
         let wid: WindowId = app.get_window_state().get_id();
         let route: Signal<String> = Signal::new("/overview".to_string());
         let clicks: Signal<u32> = Signal::new(0);

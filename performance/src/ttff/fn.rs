@@ -52,7 +52,7 @@ pub(crate) fn measure_single_cold_start_ttff() -> ColdStartTtffStages {
         .set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let Ok(mut app) = App::headless(config_spec) else {
+    let Ok(mut app) = App::new(config_spec.with_headless(true)) else {
         drop(guard);
         return ColdStartTtffStages::default();
     };

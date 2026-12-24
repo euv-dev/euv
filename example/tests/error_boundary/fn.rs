@@ -69,7 +69,7 @@ fn showcase_error_boundary_page_isolates_all_crash_modes_and_preserves_siblings(
     let tokens: ThemeTokens = ReactiveRuntime::untracked(|| state.get_theme().get_tokens().get());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(WindowConfig::default().set_size(1280, 1800).clone());
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut app: App = App::new(cfg.with_headless(true)).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let _: NodeId = app.mount(move || mount_error_boundary_page(&state, tokens));
     let _: FrameStats = app.step_frame().unwrap();
@@ -198,7 +198,7 @@ fn showcase_settings_page_renders_release_updater_card_and_reacts_to_snapshot() 
     let tokens: ThemeTokens = ReactiveRuntime::untracked(|| state.get_theme().get_tokens().get());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(WindowConfig::default().set_size(1280, 1800).clone());
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut app: App = App::new(cfg.with_headless(true)).unwrap();
     let _: NodeId = app.mount(move || mount_settings_page(&st_mount, tokens));
     let _: FrameStats = app.step_frame().unwrap();
     let init_texts: Vec<String> = app.get_scene().with_read(example_collect_texts, Vec::new());
@@ -310,7 +310,7 @@ fn showcase_inline_trailing_inputs_and_updater_pill_have_zero_wrap_or_clip() {
         let mut win: WindowConfig = WindowConfig::default();
         let _: &mut WindowConfig = win.set_size(vw, 2400).set_render(RenderConfig::software());
         let _: &mut AppConfig = cfg.set_window(win);
-        let mut app: App = App::headless(cfg).unwrap();
+        let mut app: App = App::new(cfg.with_headless(true)).unwrap();
         let _: NodeId = app.mount(move || {
             let forms_card: NodeId = mount_forms_text_card(&st_mount, tokens);
             let reactive_card: NodeId = mount_reactive_local_card(tokens);
@@ -362,7 +362,7 @@ fn showcase_inline_trailing_inputs_and_updater_pill_have_zero_wrap_or_clip() {
     let mut win: WindowConfig = WindowConfig::default();
     let _: &mut WindowConfig = win.set_size(400, 120).set_render(RenderConfig::software());
     let _: &mut AppConfig = cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut app: App = App::new(cfg.with_headless(true)).unwrap();
     let _: NodeId = app.mount(move || {
         let menu_open: Signal<bool> = Signal::new(false);
         let (bar, _): (NodeId, NodeId) = mount_topbar_actions(&st_bar, menu_open, tokens, true);
@@ -371,23 +371,10 @@ fn showcase_inline_trailing_inputs_and_updater_pill_have_zero_wrap_or_clip() {
     let _: FrameStats = app.step_frame().unwrap();
     app.get_scene().with_read(
         |tree: &SceneTree| {
-            let pill_id: NodeId =
-                example_find_a11y_node(tree, A11yRole::Button, BTN_UPDATE_PROGRESS_A11Y)
-                    .expect("topbar update pill missing");
-            let pill_node: &SceneNode = tree.get_node(pill_id).unwrap();
-            let pill_b: Rect = pill_node.get_layout_box().get_bounds();
-            let pill_pad: Edges = pill_node.style_ref().get_layout().get_padding();
-            let pill_r: f32 = pill_node
-                .style_ref()
-                .get_paint()
-                .get_radius()
-                .get_top_left();
-            assert!((pill_b.get_height() - 28.0).abs() <= 0.5);
-            assert!(pill_b.get_width() > 20.0);
-            assert!((pill_pad.get_top() - 0.0).abs() <= 0.01);
-            assert!((pill_pad.get_left() - SPACE_SM).abs() <= 0.01);
-            assert!(pill_r >= RADIUS_PILL * 0.5);
-            assert_eq!(pill_node.style_ref().get_layout().get_flex_shrink(), 0.0);
+            assert!(
+                example_find_a11y_node(tree, A11yRole::Button, BTN_UPDATE_PROGRESS_A11Y).is_none(),
+                "topbar must never render an update progress pill"
+            );
         },
         (),
     );
@@ -430,7 +417,7 @@ fn showcase_updater_phases_actions_topbar_click_and_fallback_route() {
         .set_size(1280, 4800)
         .set_render(RenderConfig::software());
     let _: &mut AppConfig = cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut app: App = App::new(cfg.with_headless(true)).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let _: NodeId = app.mount(move || mount_settings_page(&st_mount, tokens));
     let _: FrameStats = app.step_frame().unwrap();
@@ -633,7 +620,7 @@ fn showcase_updater_phases_actions_topbar_click_and_fallback_route() {
         .set_size(480, 900)
         .set_render(RenderConfig::software());
     let _: &mut AppConfig = bar_cfg.set_window(bar_win);
-    let mut bar_app: App = App::headless(bar_cfg).unwrap();
+    let mut bar_app: App = App::new(bar_cfg.with_headless(true)).unwrap();
     let bar_wid: WindowId = bar_app.get_window_state().get_id();
     let _: NodeId = bar_app.mount(move || {
         let (bar, _): (NodeId, NodeId) =
@@ -651,15 +638,16 @@ fn showcase_updater_phases_actions_topbar_click_and_fallback_route() {
         }
     });
     let _: FrameStats = bar_app.step_frame().unwrap();
-    let bar_texts: Vec<String> = bar_app
-        .get_scene()
-        .with_read(example_collect_texts, Vec::new());
-    assert!(
-        bar_texts
-            .iter()
-            .any(|t: &String| t == TOPBAR_UPDATE_VERIFYING)
+    bar_app.get_scene().with_read(
+        |tree: &SceneTree| {
+            assert!(
+                example_find_a11y_node(tree, A11yRole::Button, BTN_UPDATE_PROGRESS_A11Y).is_none(),
+                "topbar must not render update progress during Verifying"
+            );
+        },
+        (),
     );
-    example_click_a11y_button(&mut bar_app, bar_wid, BTN_UPDATE_PROGRESS_A11Y);
+    example_click_a11y_button(&mut bar_app, bar_wid, BTN_SETTINGS_A11Y);
     assert_eq!(state_bar.get_route().get_untracked(), ROUTE_SETTINGS);
     assert!(!menu_open.get_untracked());
     example_click_a11y_button(&mut bar_app, bar_wid, FORMS_BTN_RESET_HANDLE);
@@ -694,7 +682,7 @@ fn showcase_updater_hides_downloads_when_up_to_date_and_reuses_ready_installer()
         .set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut app: App = App::new(cfg.with_headless(true)).unwrap();
     let _: NodeId = app.mount(move || mount_settings_hot_update_card(&st_mount, tokens));
     let _: FrameStats = app.step_frame().unwrap();
     let wasm_asset: ReleaseAsset = ReleaseAsset::new(
@@ -2950,8 +2938,8 @@ fn showcase_topbar_scheme_dropdown_exit_animation_hot_update_pill_and_pc_hover_i
     let _: bool = state.get_release_update_snapshot().set(snap_dl);
     let _: FrameStats = app.step_frame().unwrap();
     assert!(
-        find_a11y_rect(&app, BTN_UPDATE_PROGRESS_A11Y).is_some(),
-        "topbar update pill must be visible during Downloading"
+        find_a11y_rect(&app, BTN_UPDATE_PROGRESS_A11Y).is_none(),
+        "topbar must not display download progress during Downloading"
     );
 
     let mut snap_ver: ReleaseUpdateSnapshot = state.get_release_update_snapshot().get_untracked();
@@ -2959,8 +2947,8 @@ fn showcase_topbar_scheme_dropdown_exit_animation_hot_update_pill_and_pc_hover_i
     let _: bool = state.get_release_update_snapshot().set(snap_ver);
     let _: FrameStats = app.step_frame().unwrap();
     assert!(
-        find_a11y_rect(&app, BTN_UPDATE_PROGRESS_A11Y).is_some(),
-        "topbar update pill must be visible during Verifying"
+        find_a11y_rect(&app, BTN_UPDATE_PROGRESS_A11Y).is_none(),
+        "topbar must not display download progress during Verifying"
     );
 
     for done_phase in [
@@ -3289,6 +3277,106 @@ fn showcase_a11y_page_exposes_landmarks_modal_trap_live_regions_and_automation_s
         .unwrap();
     ThemeTokens::set_reduced_motion(false);
     ThemeTokens::set_high_contrast(false);
+    ReactiveRuntime::reset();
+    EuvOverlayStack::clear();
+}
+
+#[test]
+fn guest_hot_swap_preserves_hidpi_viewport_game_ticks_and_interaction() {
+    ReactiveRuntime::reset();
+    EuvOverlayStack::clear();
+    let mut init: GuestHostInit = GuestHostInit::default();
+    let _: &mut GuestHostInit = init
+        .set_viewport_width(1280.0)
+        .set_viewport_height(800.0)
+        .set_scale_factor(2.0)
+        .set_safe_area([0.0; 4])
+        .set_dark_mode(false)
+        .set_locale("en-US".to_string())
+        .set_platform_name("macOS".to_string())
+        .set_app_version("0.77.1".to_string())
+        .set_unix_time_ms(1_798_087_000_000)
+        .set_host_arch("aarch64".to_string());
+    let mut guest: ExampleGuestApp = ExampleGuestApp::init(init);
+    let mut dl: DisplayList = DisplayList::default();
+    assert!(guest.render(1280.0, 800.0, 2.0, &mut dl));
+    assert!((dl.get_viewport().get_width() - 1280.0).abs() <= 0.5);
+    assert!((dl.get_viewport().get_height() - 800.0).abs() <= 0.5);
+    assert!((dl.get_scale_factor() - 2.0).abs() <= 0.01);
+    let (logical_w, logical_h, phys_w, phys_h): (f32, f32, u32, u32) = {
+        let app_ref: &App = guest.app.as_deref().expect("mounted guest app");
+        let ws: WindowState = app_ref.get_window_state();
+        (
+            ws.get_logical_width(),
+            ws.get_logical_height(),
+            ws.get_physical_width(),
+            ws.get_physical_height(),
+        )
+    };
+    assert!(
+        (logical_w - 1280.0).abs() <= 0.5 && (logical_h - 800.0).abs() <= 0.5,
+        "guest HiDPI logical viewport must not double-scale: got {logical_w}x{logical_h}"
+    );
+    assert_eq!(phys_w, 2560);
+    assert_eq!(phys_h, 1600);
+    guest.handle_event(GuestHostEvent::Custom {
+        channel: GUEST_CHANNEL_NAVIGATE.to_string(),
+        payload: ROUTE_GAME_3D.as_bytes().to_vec(),
+    });
+    assert!(guest.render(1280.0, 800.0, 2.0, &mut dl));
+    let tick_out: GuestTickOutcome = guest.tick(1.0 / 60.0, 1_798_087_000_016.0);
+    assert!(
+        tick_out.is_animating(),
+        "active /game3d inside hot-swapped guest must report animating=true"
+    );
+    assert!(
+        guest.render(1280.0, 800.0, 2.0, &mut dl),
+        "active /game3d inside hot-swapped guest must render continuous stepped frames"
+    );
+    let mut dl_next: DisplayList = DisplayList::default();
+    let _: GuestTickOutcome = guest.tick(1.0 / 60.0, 1_798_087_000_032.0);
+    assert!(guest.render(1280.0, 800.0, 2.0, &mut dl_next));
+    let has_rendered_frame_image: bool = dl_next.get_commands().iter().any(|cmd: &DrawCommand| {
+        matches!(
+            cmd,
+            DrawCommand::SharedImage { .. } | DrawCommand::Image { .. }
+        )
+    });
+    assert!(
+        has_rendered_frame_image,
+        "active /game3d inside hot-swapped guest must emit rendered game viewport frame"
+    );
+    guest.handle_event(GuestHostEvent::Custom {
+        channel: GUEST_CHANNEL_NAVIGATE.to_string(),
+        payload: ROUTE_SETTINGS.as_bytes().to_vec(),
+    });
+    let mut synced_snap: ReleaseUpdateSnapshot = ReleaseUpdateSnapshot::default();
+    let _: &mut ReleaseUpdateSnapshot = synced_snap
+        .set_phase(ReleaseUpdatePhase::Downloading)
+        .set_downloaded_bytes(3_000_000)
+        .set_total_bytes(10_000_000)
+        .set_full_app_wasm_active(true);
+    let sync_state: GuestUpdaterSyncState =
+        GuestUpdaterSyncState::new(synced_snap, HotUpdateLiveStatus::default());
+    let sync_bytes: Vec<u8> = sync_state.encode_json().expect("encode updater sync");
+    guest.handle_event(GuestHostEvent::Custom {
+        channel: GUEST_CHANNEL_UPDATER_SYNC.to_string(),
+        payload: sync_bytes,
+    });
+    assert!(guest.render(1280.0, 800.0, 2.0, &mut dl));
+    let guest_snap: ReleaseUpdateSnapshot = guest
+        .showcase_state
+        .as_ref()
+        .expect("guest showcase state")
+        .get_release_update_snapshot()
+        .get_untracked();
+    assert_eq!(guest_snap.get_phase(), ReleaseUpdatePhase::Downloading);
+    assert_eq!(guest_snap.progress_percent(), Some(30));
+    guest.handle_event(GuestHostEvent::Custom {
+        channel: GUEST_CHANNEL_TOGGLE_THEME.to_string(),
+        payload: Vec::new(),
+    });
+    assert!(guest.render(1280.0, 800.0, 2.0, &mut dl));
     ReactiveRuntime::reset();
     EuvOverlayStack::clear();
 }

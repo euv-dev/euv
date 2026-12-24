@@ -68,7 +68,7 @@ fn mount_palette_app(
         .get_mut_window()
         .set_size(width, height)
         .set_render(RenderConfig::software());
-    let mut app: App = App::headless(config)
+    let mut app: App = App::new(config.with_headless(true))
         .unwrap_or_else(|_: PlatformError| panic!("palette docs app must initialize"));
     let mount_state: DocsViewerState = state.clone();
     let root: NodeId = app.mount(move || mount_docs_viewer_with_state(&mount_state));
@@ -738,7 +738,7 @@ fn docs_viewer_empty_site_standalone_page_locales_fallback_and_dropdown_escape()
         .get_mut_window()
         .set_size(960, 800)
         .set_render(RenderConfig::software());
-    let mut standalone: App = App::headless(cfg).unwrap();
+    let mut standalone: App = App::new(cfg.with_headless(true)).unwrap();
     let _: NodeId = standalone.mount(move || mount_doc_page(&guide, tokens));
     step_palette_app(&mut standalone);
     assert!(visible_text_rect(&standalone, "Nested Guide").is_some());

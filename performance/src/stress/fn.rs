@@ -200,7 +200,7 @@ fn build_partial_row_ab_app(partial_enabled: bool) -> Option<(App, Vec<(NodeId, 
     win.set_size(1280, 720).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).ok()?;
+    let mut app: App = App::new(config_spec.with_headless(true)).ok()?;
     app.set_partial_layout_damage(partial_enabled);
     app.set_telemetry_enabled(true);
     let mut row_handles: Vec<(NodeId, NodeId)> = Vec::with_capacity(24);
@@ -533,7 +533,7 @@ pub(crate) fn stress_virtual_list_scroll_tail(iterations: usize) -> StressMatrix
     win.set_size(400, 720).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let Ok(mut app) = App::headless(config_spec) else {
+    let Ok(mut app) = App::new(config_spec.with_headless(true)) else {
         return StressMatrixEntry::new(
             STRESS_VIRTUAL_LIST_TAIL_NAME.to_string(),
             LatencyDistribution::default(),
@@ -649,7 +649,7 @@ pub(crate) fn stress_window_resize_reflow(iterations: usize) -> StressMatrixEntr
     win.set_size(800, 600).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let Ok(mut app) = App::headless(config_spec) else {
+    let Ok(mut app) = App::new(config_spec.with_headless(true)) else {
         return StressMatrixEntry::new(
             STRESS_WINDOW_RESIZE_NAME.to_string(),
             LatencyDistribution::default(),
@@ -3139,7 +3139,7 @@ pub(crate) fn stress_guest_wasm_hot_swap_240hz(iterations: usize) -> StressMatri
         .get_mut_window()
         .set_size(320, 180)
         .set_render(RenderConfig::software());
-    let Ok(mut app) = App::headless(cfg) else {
+    let Ok(mut app) = App::new(cfg.with_headless(true)) else {
         return StressMatrixEntry::new(
             STRESS_GUEST_WASM_HOT_SWAP_240HZ_NAME.to_string(),
             LatencyDistribution::default(),

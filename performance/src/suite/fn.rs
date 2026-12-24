@@ -211,7 +211,7 @@ pub(crate) fn bench_software_full_redraw(iterations: usize) -> BenchMetric {
     win.set_size(800, 600).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let Ok(mut app) = App::headless(config_spec) else {
+    let Ok(mut app) = App::new(config_spec.with_headless(true)) else {
         return build_metric(BENCH_SW_FULL_NAME, count, Duration::ZERO, String::new());
     };
     let _: NodeId = app.mount(|| {
@@ -710,7 +710,7 @@ pub(crate) fn bench_stress_long_list_100k(iterations: usize) -> BenchMetric {
     win.set_size(400, 720).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let Ok(mut app) = App::headless(config_spec) else {
+    let Ok(mut app) = App::new(config_spec.with_headless(true)) else {
         return build_metric(
             BENCH_STRESS_LONG_LIST_NAME,
             count,
@@ -919,7 +919,7 @@ pub(crate) fn bench_stress_bulk_reactive_1000(iterations: usize) -> BenchMetric 
     win.set_size(800, 600).set_render(RenderConfig::hardware());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let Ok(mut app) = App::headless(config_spec) else {
+    let Ok(mut app) = App::new(config_spec.with_headless(true)) else {
         return build_metric(
             BENCH_STRESS_BULK_REACTIVE_NAME,
             count,
@@ -997,7 +997,7 @@ pub(crate) fn bench_stress_wasm_dynamic_hotswap(iterations: usize) -> BenchMetri
     win.set_size(640, 480).set_render(RenderConfig::hardware());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let Ok(mut app) = App::headless(config_spec) else {
+    let Ok(mut app) = App::new(config_spec.with_headless(true)) else {
         return build_metric(
             BENCH_STRESS_WASM_LOAD_NAME,
             count,
@@ -1098,7 +1098,7 @@ pub(crate) fn bench_stress_hidpi_4x_1440x3168(iterations: usize) -> BenchMetric 
     win.set_size(360, 792).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let Ok(mut app) = App::headless(config_spec) else {
+    let Ok(mut app) = App::new(config_spec.with_headless(true)) else {
         return build_metric(
             BENCH_STRESS_HIDPI_4X_NAME,
             count,
@@ -1189,7 +1189,7 @@ pub(crate) fn bench_stress_scroll_physics_and_hittest(iterations: usize) -> Benc
     win.set_size(360, 792).set_render(RenderConfig::hardware());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let Ok(mut app) = App::headless(config_spec) else {
+    let Ok(mut app) = App::new(config_spec.with_headless(true)) else {
         return build_metric(
             BENCH_STRESS_INPUT_HITTEST_NAME,
             count,
@@ -1291,7 +1291,7 @@ pub(crate) fn bench_software_rounded_clip_cards(iterations: usize) -> BenchMetri
     win.set_size(800, 600).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let Ok(mut app) = App::headless(config_spec) else {
+    let Ok(mut app) = App::new(config_spec.with_headless(true)) else {
         return build_metric(
             BENCH_SW_ROUNDED_CLIP_NAME,
             count,
@@ -1403,7 +1403,7 @@ pub(crate) fn bench_software_primitives_image_vec(iterations: usize) -> BenchMet
     win.set_size(800, 600).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let Ok(mut app) = App::headless(config_spec) else {
+    let Ok(mut app) = App::new(config_spec.with_headless(true)) else {
         return build_metric(
             BENCH_SW_PRIMITIVES_NAME,
             count,
@@ -1623,7 +1623,7 @@ pub(crate) fn bench_software_portal_overlay_anim(iterations: usize) -> BenchMetr
     win.set_size(360, 640).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let Ok(mut app) = App::headless(config_spec) else {
+    let Ok(mut app) = App::new(config_spec.with_headless(true)) else {
         return build_metric(
             BENCH_SW_PORTAL_ANIM_NAME,
             count,
@@ -1756,7 +1756,7 @@ pub(crate) fn bench_hardware_active_batching(iterations: usize) -> BenchMetric {
     win.set_size(800, 600).set_render(RenderConfig::hardware());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let Ok(mut app) = App::headless(config_spec) else {
+    let Ok(mut app) = App::new(config_spec.with_headless(true)) else {
         return build_metric(
             BENCH_HW_ACTIVE_BATCH_NAME,
             count,
@@ -1920,7 +1920,7 @@ pub(crate) fn bench_app_smooth_scroll_fractional(iterations: usize) -> BenchMetr
     win.set_size(360, 792).set_render(RenderConfig::hardware());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let Ok(mut app) = App::headless(config_spec) else {
+    let Ok(mut app) = App::new(config_spec.with_headless(true)) else {
         return build_metric(
             BENCH_APP_SMOOTH_SCROLL_NAME,
             count,
@@ -2146,7 +2146,7 @@ pub(crate) fn bench_ui_router_freeze_switch(iterations: usize) -> BenchMetric {
     win.set_size(800, 600).set_render(RenderConfig::hardware());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let Ok(mut app) = App::headless(config_spec) else {
+    let Ok(mut app) = App::new(config_spec.with_headless(true)) else {
         return build_metric(
             BENCH_UI_ROUTER_FREEZE_NAME,
             count,
@@ -2282,7 +2282,7 @@ pub(crate) fn bench_ui_datatable_filter_select(iterations: usize) -> BenchMetric
     win.set_size(800, 600).set_render(RenderConfig::hardware());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let Ok(mut app) = App::headless(config_spec) else {
+    let Ok(mut app) = App::new(config_spec.with_headless(true)) else {
         return build_metric(
             BENCH_UI_DATATABLE_NAME,
             count,
@@ -2430,7 +2430,7 @@ pub(crate) fn bench_ui_input_trailing_and_chat_mount(iterations: usize) -> Bench
         let mut win: WindowConfig = WindowConfig::default();
         let _: &mut WindowConfig = win.set_size(420, 480);
         let _: &mut AppConfig = cfg.set_window(win);
-        rendered_nodes += App::headless(cfg)
+        rendered_nodes += App::new(cfg.with_headless(true))
             .map(|mut app: App| {
                 let _: NodeId = app.mount(move || {
                     let btn: NodeId = EuvButton::new(BENCH_TRAILING_BTN.to_string(), tokens)
@@ -2489,7 +2489,7 @@ pub(crate) fn bench_ui_error_boundary_happy_path(iterations: usize) -> BenchMetr
     let mut win: WindowConfig = WindowConfig::default();
     let _: &mut WindowConfig = win.set_size(400, 240);
     let _: &mut AppConfig = cfg.set_window(win);
-    let mut app: App = match App::headless(cfg) {
+    let mut app: App = match App::new(cfg.with_headless(true)) {
         Ok(app) => app,
         Err(_) => {
             return build_metric(
@@ -2554,7 +2554,7 @@ pub(crate) fn bench_app_close_teardown(iterations: usize) -> BenchMetric {
         let mut win: WindowConfig = WindowConfig::default();
         let _: &mut WindowConfig = win.set_size(320, 200);
         let _: &mut AppConfig = cfg.set_window(win);
-        if let Ok(mut app) = App::headless(cfg) {
+        if let Ok(mut app) = App::new(cfg.with_headless(true)) {
             let wid: WindowId = app.get_window_state().get_id();
             let _: NodeId = app.mount(|| -> NodeId {
                 view! {
@@ -2601,7 +2601,7 @@ pub(crate) fn bench_text_update_damage_repaint(iterations: usize) -> BenchMetric
     let _: &mut AppConfig = cfg
         .set_window(win)
         .set_clear_color(Color::rgb(250, 250, 252));
-    let Ok(mut app) = App::headless(cfg) else {
+    let Ok(mut app) = App::new(cfg.with_headless(true)) else {
         return build_metric(
             BENCH_TEXT_UPDATE_DAMAGE_NAME,
             count,
@@ -3012,7 +3012,7 @@ fn bench_render_pipeline(name: &str, render: RenderConfig, iterations: usize) ->
     win.set_size(800, 600).set_render(render);
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let Ok(mut app) = App::headless(config_spec) else {
+    let Ok(mut app) = App::new(config_spec.with_headless(true)) else {
         return build_metric(name, count, Duration::ZERO, String::new());
     };
     let mut accent_node: NodeId = NodeId::default();

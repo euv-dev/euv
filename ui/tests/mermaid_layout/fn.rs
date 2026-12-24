@@ -668,7 +668,7 @@ fn euv_mermaid_mounted_canvas_dimensions_match_intrinsic_bounds_with_zero_clippi
     win.set_size(340, 560).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut app: App = App::new(cfg.with_headless(true)).unwrap();
     let _: NodeId = app.mount(move || {
         let root_style: Style = style! {
             Width::Size(Length::Percent(100.0))
@@ -1630,7 +1630,7 @@ fn acm_ui_algorithms_mermaid_diff_fenwick_streaming_json_and_charts() {
     assert_eq!(bit.lower_bound(0.0), 0);
     assert_eq!(bit.lower_bound(35.0), 1);
     assert_eq!(bit.lower_bound(115.0), 3);
-    let mut app: App = App::headless(AppConfig::default()).expect("headless app");
+    let mut app: App = App::new(AppConfig::default().with_headless(true)).expect("headless app");
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let scroll_sig: Signal<f32> = Signal::new(40.0);
     let heights: Vec<f32> = vec![24.0, 60.0, 32.0, 90.0, 40.0, 50.0, 70.0, 36.0];

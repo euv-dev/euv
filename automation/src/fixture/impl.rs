@@ -378,7 +378,7 @@ impl OrderWorkspaceFixture {
             .set_render(RenderConfig::software());
         let mut app_cfg: AppConfig = AppConfig::default();
         let _: &mut AppConfig = app_cfg.set_window(win);
-        let mut app: App = App::headless(app_cfg)?;
+        let mut app: App = App::new(app_cfg.with_headless(true))?;
         app.attach_game_host(ticker_host.clone());
         let store_mount: Rc<RefCell<OrderStoreState>> = Rc::clone(&store);
         let cfg_mount: OrderFixtureConfig = config;

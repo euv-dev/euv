@@ -8799,13 +8799,9 @@ pub(crate) fn render_docs_app(
         .set_size(DOCS_WINDOW_WIDTH, DOCS_WINDOW_HEIGHT)
         .set_render(DocsViewerState::default_render_config(headless))
         .set_icon(Some(EuvBrandLogo::image()));
-    let mut app_cfg: AppConfig = AppConfig::default();
+    let mut app_cfg: AppConfig = AppConfig::default().with_headless(headless);
     app_cfg.set_window(window_cfg);
-    let mut app: App = if headless {
-        App::headless(app_cfg)?
-    } else {
-        App::new(app_cfg)?
-    };
+    let mut app: App = App::new(app_cfg)?;
     let initial_route: String = site
         .get_pages()
         .first()

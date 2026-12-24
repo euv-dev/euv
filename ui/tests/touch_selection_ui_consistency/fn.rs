@@ -6,7 +6,7 @@ fn headless_app(width: u32, height: u32) -> App {
         .set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(win);
-    App::headless(cfg).expect("headless app")
+    App::new(cfg.with_headless(true)).expect("headless app")
 }
 
 fn srgb_luminance(c: Color) -> f64 {

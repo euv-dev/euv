@@ -64,7 +64,7 @@ fn view_style_tokens_watch_and_computed_macros_work_end_to_end() {
     win.set_size(320, 200).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let _: NodeId = app.mount(|| {
         let column_tenth_style: Style = style! {
             c_card()
@@ -99,7 +99,7 @@ fn style_macro_supports_full_layout_rules_and_matches_builder_api() {
     let mut cfg_a: AppConfig = AppConfig::default();
     cfg_a.set_window(win_a);
     let cfg_b: AppConfig = cfg_a.clone();
-    let mut app_macro: App = App::headless(cfg_a).unwrap();
+    let mut app_macro: App = App::new(cfg_a.with_headless(true)).unwrap();
     let _: NodeId = app_macro.mount(|| {
         let column_ninth_style: Style = style! {
             c_panel()
@@ -118,7 +118,7 @@ fn style_macro_supports_full_layout_rules_and_matches_builder_api() {
             }
         }
     });
-    let mut app_builder: App = App::headless(cfg_b).unwrap();
+    let mut app_builder: App = App::new(cfg_b.with_headless(true)).unwrap();
     let _: NodeId = app_builder.mount(|| {
         let panel_style: Style = Style::default()
             .column()
@@ -151,7 +151,7 @@ fn view_slot_and_page_slot_macros_support_live_component_and_page_updates() {
     win.set_size(400, 260).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let hub: DynamicUpdateHub = app.get_dynamic_hub().clone();
     let _: NodeId = app.mount(|| {
         let column_eighth_style: Style = style! {
@@ -237,7 +237,7 @@ fn reactive_shorthand_and_extended_view_style_macros_work() {
     win.set_size(320, 180).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let _: NodeId = app.mount(|| {
         let column_seventh_style: Style = style! {
             c_extended()
@@ -357,7 +357,7 @@ fn view_v2_control_flow_spread_components_fragments_and_parity_work() {
     let mut cfg_a: AppConfig = AppConfig::default();
     cfg_a.set_window(win_a);
     let cfg_b: AppConfig = cfg_a.clone();
-    let mut app_macro: App = App::headless(cfg_a).unwrap();
+    let mut app_macro: App = App::new(cfg_a.with_headless(true)).unwrap();
     let active: Signal<bool> = Signal::new(false);
     let active_s: Signal<bool> = active;
     let active_t: Signal<bool> = active;
@@ -502,7 +502,7 @@ fn view_v2_control_flow_spread_components_fragments_and_parity_work() {
     let _: bool = items_sig.set(vec!["One", "Two", "Three"]);
     let f1: FrameStats = app_macro.step_frame().unwrap();
     assert_ne!(f1.get_frame_hash(), f0.get_frame_hash());
-    let mut app_in_ctx: App = App::headless(cfg_b.clone()).unwrap();
+    let mut app_in_ctx: App = App::new(cfg_b.clone().with_headless(true)).unwrap();
     let _: NodeId = app_in_ctx.mount(|| {
         let row_style: Style = style! {
             Space::Padding(Edges::all(8.0))
@@ -523,7 +523,7 @@ fn view_v2_control_flow_spread_components_fragments_and_parity_work() {
             }
         }
     });
-    let mut app_builder: App = App::headless(cfg_b).unwrap();
+    let mut app_builder: App = App::new(cfg_b.with_headless(true)).unwrap();
     let _: NodeId = app_builder.mount(|| {
         let mut ctx: Context = Context::current();
         let row_id: NodeId = ctx.view(
@@ -665,7 +665,7 @@ fn inline_style_event_global_local_state_and_component_macros_work_end_to_end() 
     win.set_size(320, 200).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let card_c: MacroFreezeCard = card.clone();
     let root_id: NodeId = app.mount(move || card_c.mount());
     assert_eq!(mounted_hits.get(), 1);
@@ -691,7 +691,7 @@ fn selectable_and_selection_color_work_in_style_and_view_macros() {
     win.set_size(320, 200).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let captured_txt: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let cap_c: Rc<Cell<NodeId>> = captured_txt.clone();
     let _: NodeId = app.mount(move || {
@@ -866,7 +866,7 @@ fn component_macro_wires_system_lifecycle_hooks_and_subtree_visibility() {
     win.set_size(320, 200).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let card_c: MacroSystemLifecycleCard = card.clone();
     let root_id: NodeId = app.mount(move || card_c.mount());
     let _: FrameStats = app.step_frame().unwrap();
@@ -976,7 +976,7 @@ fn euv_attr_macro_and_dsl_schemas_work_end_to_end() {
             win.set_size(240, 120).set_render(RenderConfig::software());
             let mut config_spec: AppConfig = AppConfig::default();
             config_spec.set_window(win);
-            let mut app: App = App::headless(config_spec)?;
+            let mut app: App = App::new(config_spec.with_headless(true))?;
             let _: NodeId = app.mount(|| view! { text { "Bootstrap Entry" } });
             Ok(app)
         }
@@ -989,7 +989,7 @@ fn euv_attr_macro_and_dsl_schemas_work_end_to_end() {
             win.set_size(240, 120).set_render(RenderConfig::software());
             let mut config_spec: AppConfig = AppConfig::default();
             config_spec.set_window(win);
-            let mut app: App = App::headless(config_spec)?;
+            let mut app: App = App::new(config_spec.with_headless(true))?;
             let _: NodeId = app.mount(|| view! { text { "Guest Entry" } });
             Ok(app)
         }
@@ -1025,7 +1025,7 @@ fn component_needs_lifecycle_fast_path_and_canvas_caching_dsl_work() {
     win.set_size(320, 200).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let badge_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let static_canvas_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let dyn_canvas_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -1122,7 +1122,7 @@ fn custom_component_accepts_inline_style_block_and_merges_overrides() {
     win.set_size(400, 300).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let inline_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let expr_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let none_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -1475,7 +1475,7 @@ fn struct_component_attr_supports_retention_lifecycle_and_generics() {
     win.set_size(240, 120).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let app: App = App::headless(config_spec).unwrap();
+    let app: App = App::new(config_spec.with_headless(true)).unwrap();
     let mounted_ids: (NodeId, NodeId) = Context::with(app.get_context().clone(), || {
         let id_a: NodeId = destroy_card.mount();
         let id_b: NodeId = alive_card.mount();

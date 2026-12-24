@@ -43,7 +43,7 @@ fn game_engine_host_fixed_timestep_input_and_viewport_rendering_work() {
     config_spec
         .set_window(win)
         .set_clear_color(COLOR_TRANSPARENT);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let host_mount: GameEngineHost = host.clone();
     let _: NodeId = app.mount(move || {
         host_mount.mount_viewport(
@@ -78,7 +78,7 @@ fn scroll_container_clamps_offset_and_dispatches_on_scroll_callback() {
     win.set_size(300, 160).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let mut scroll_id: NodeId = NodeId::default();
     let _: NodeId = app.mount(|| {
         let mut ctx: Context = current_context();
@@ -251,7 +251,7 @@ fn idle_frames_skip_rasterization_and_hover_uses_partial_dirty_rect() {
     win.set_size(400, 300).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let _: NodeId = app.mount(|| {
         let mut ctx: Context = current_context();
         let root: NodeId = ctx.view(
@@ -1053,7 +1053,7 @@ fn game_zero_alloc_input_snapshot_pooled_frame_and_2d_engine_hot_paths() {
     win.set_size(160, 120).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let host_c: GameEngineHost = gpu_host.clone();
     let _: NodeId = app.mount(move || {
         host_c.mount_viewport(
@@ -3791,7 +3791,7 @@ fn racing_car_touch_reverse_steering_all_quadrants_and_pointer_cancel() {
         .set_render(RenderConfig::software());
     let mut app_cfg: AppConfig = AppConfig::default();
     app_cfg.set_window(win_cfg);
-    let mut app: App = App::headless(app_cfg).expect("headless 3d host app");
+    let mut app: App = App::new(app_cfg.with_headless(true)).expect("headless 3d host app");
     let host: GameEngineHost = GameEngineHost::new(
         TestBounceScene {
             x: 16.0,
@@ -10036,4 +10036,64 @@ fn game_engine3d_neon_midnight_rainstorm_preserves_natural_dark_shadow_details()
         "hero supercar must retain clearly legible bodywork detail at night (visible_red={car_visible_red}, contrast={:.1})",
         car_max_luma - car_min_luma
     );
+}
+
+#[test]
+fn game_engine3d_rain_never_penetrates_overhead_canopies_tunnels_or_bus_shelters() {
+    let mut world: World3D = World3D::create_open_world_city();
+    let _: f32 = world.set_time_of_day_preset(TimeOfDayPreset3D::NeonMidnight);
+    world.set_weather_preset(WeatherPreset3D::Rainstorm);
+    let roofs: Vec<AxisAlignedBox3D> = world.collect_rain_roof_occluders();
+    assert!(
+        !roofs.is_empty(),
+        "city world must expose overhead tunnel, bus shelter, and bridge rain occluders"
+    );
+    let tunnel_roof: AxisAlignedBox3D = roofs
+        .iter()
+        .copied()
+        .find(|box_aabb: &AxisAlignedBox3D| {
+            let min_v: Vec3 = box_aabb.get_min();
+            let max_v: Vec3 = box_aabb.get_max();
+            min_v.get_x() <= -5.0
+                && max_v.get_x() >= 5.0
+                && min_v.get_z() <= -50.0
+                && max_v.get_z() >= -65.0
+        })
+        .expect("minato tunnel ceiling occluder must be collected");
+    let shelter_center: Vec3 = Vec3::new(
+        (tunnel_roof.get_min().get_x() + tunnel_roof.get_max().get_x()) * 0.5,
+        tunnel_roof.get_max().get_y() + 0.35,
+        (tunnel_roof.get_min().get_z() + tunnel_roof.get_max().get_z()) * 0.5,
+    );
+    world.get_mut_niagara().clear();
+    let mut drop_cfg: NiagaraEmitterConfig3D = NiagaraEmitterConfig3D::default();
+    let _: &mut NiagaraEmitterConfig3D = drop_cfg
+        .set_origin(shelter_center)
+        .set_base_velocity(Vec3::new(0.0, -22.0, 0.0))
+        .set_velocity_spread(0.0)
+        .set_min_lifetime(1.0)
+        .set_max_lifetime(1.0);
+    world.get_mut_niagara().emit_burst(16, &drop_cfg);
+    assert_eq!(world.get_niagara().get_active_count(), 16);
+    let remaining: usize = world
+        .get_mut_niagara()
+        .update_with_roofs(1.0 / 30.0, 0.0, &roofs);
+    assert_eq!(
+        remaining, 0,
+        "falling rain streaks must be culled at overhead roof/canopy surface instead of penetrating underneath"
+    );
+    let under_point: Vec3 = Vec3::new(
+        shelter_center.get_x(),
+        tunnel_roof.get_min().get_y() - 1.0,
+        shelter_center.get_z(),
+    );
+    assert!(World3D::is_point_under_rain_roof(under_point, &roofs));
+    assert!(!World3D::is_point_under_rain_roof(
+        Vec3::new(
+            shelter_center.get_x(),
+            tunnel_roof.get_max().get_y() + 5.0,
+            shelter_center.get_z()
+        ),
+        &roofs
+    ));
 }

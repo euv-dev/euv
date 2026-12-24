@@ -13,7 +13,7 @@ fn raytrace_viewport_presets_modes_orbit_and_single_fullscreen_button_work() {
     win.set_size(1280, 800).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(win);
-    let mut app: App = App::headless(cfg).expect("app init");
+    let mut app: App = App::new(cfg.with_headless(true)).expect("app init");
     let root: NodeId = app.mount(move || {
         EuvRaytraceViewport::new(tokens)
             .preset_sig(preset_sig)
@@ -85,7 +85,7 @@ fn fluid_viewport_switches_solvers_pulses_and_stays_idle_at_rest() {
     win.set_size(1280, 800).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(win);
-    let mut app: App = App::headless(cfg).expect("app init");
+    let mut app: App = App::new(cfg.with_headless(true)).expect("app init");
     let root: NodeId = app.mount(move || {
         EuvFluidViewport::new(tokens)
             .solver_sig(solver_sig)
@@ -123,7 +123,7 @@ fn scene_studio_composes_scaffold_toolbar_inspector_and_descriptions() {
     win.set_size(1280, 800).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(win);
-    let mut app: App = App::headless(cfg).expect("app init");
+    let mut app: App = App::new(cfg.with_headless(true)).expect("app init");
     let root: NodeId = app.mount(move || {
         let rt_vp: NodeId = EuvRaytraceViewport::new(tokens)
             .render_width(80)
@@ -362,7 +362,7 @@ fn raytrace_viewport_hidpi_anti_mosaic_and_crisp_frame_zero_across_presets() {
     win.set_size(1280, 800).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(win);
-    let mut app: App = App::headless(cfg).expect("app init");
+    let mut app: App = App::new(cfg.with_headless(true)).expect("app init");
     let root: NodeId = app.mount(move || {
         EuvRaytraceViewport::new(tokens)
             .preset_sig(preset_sig)
@@ -409,7 +409,7 @@ fn fluid_viewport_hidpi_anti_mosaic_across_ocean_sph_and_mac_solvers() {
     win.set_size(1280, 800).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(win);
-    let mut app: App = App::headless(cfg).expect("app init");
+    let mut app: App = App::new(cfg.with_headless(true)).expect("app init");
     let root: NodeId = app.mount(move || {
         EuvFluidViewport::new(tokens)
             .solver_sig(solver_sig)

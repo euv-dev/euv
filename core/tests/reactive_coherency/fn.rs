@@ -37,7 +37,7 @@ fn make_software_app(width: u32, height: u32) -> App {
         .set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    App::headless(config_spec).unwrap()
+    App::new(config_spec.with_headless(true)).unwrap()
 }
 
 #[test]

@@ -519,6 +519,7 @@ impl GuestApp for ExampleGuestApp {
             now_ms,
             event_count: 0,
             frame_count: 0,
+            pending_dt_secs: 0.0,
         };
         guest.sync_effective_version_to_showcase();
         guest.sync_state_from_showcase();
@@ -677,16 +678,20 @@ impl GuestApp for ExampleGuestApp {
     fn tick(&mut self, dt_secs: f32, now_ms: f64) -> GuestTickOutcome {
         if dt_secs.is_finite() && dt_secs > 0.0 {
             let next_elapsed: f32 = self.get_elapsed_secs() + dt_secs;
-            let _: &mut Self = self.set_elapsed_secs(next_elapsed);
+            let next_pending: f32 = (self.get_pending_dt_secs() + dt_secs).clamp(0.0, 0.05);
+            let _: &mut Self = self
+                .set_elapsed_secs(next_elapsed)
+                .set_pending_dt_secs(next_pending);
         }
         if now_ms.is_finite() {
             let _: &mut Self = self.set_now_ms(now_ms);
         }
-        let async_changed: bool = {
+        let (async_changed, async_busy): (bool, bool) = {
             let Self { showcase_state, .. } = self;
             showcase_state
                 .as_ref()
-                .is_some_and(ShowcaseState::poll_async_loads)
+                .map(|st: &ShowcaseState| (st.poll_async_loads(), st.has_pending_async_work()))
+                .unwrap_or((false, false))
         };
         if async_changed {
             let _: &mut Self = self.set_dirty(true);
@@ -695,11 +700,10 @@ impl GuestApp for ExampleGuestApp {
             let Self { app, .. } = self;
             app.as_deref()
                 .map(|real_app: &App| {
-                    let anim: bool =
-                        real_app.has_active_animations() || real_app.has_active_scroll_motion();
+                    let anim: bool = real_app.has_active_guest_animation() || async_busy;
                     (anim, anim || real_app.has_pending_work())
                 })
-                .unwrap_or((false, false))
+                .unwrap_or((async_busy, async_busy))
         };
         if is_animating {
             GuestTickOutcome::new(16, GUEST_TICK_FLAG_NEEDS_RENDER | GUEST_TICK_FLAG_ANIMATING)
@@ -749,18 +753,28 @@ impl GuestApp for ExampleGuestApp {
             || (self.get_viewport_height() - safe_h).abs() > 0.5
             || (self.get_scale_factor() - safe_scale).abs() > 0.01;
         let app_pending: bool = {
-            let Self { app, .. } = self;
-            app.as_deref().is_some_and(|real_app: &App| {
-                real_app.has_active_animations() || real_app.has_pending_work()
-            })
+            let Self {
+                app,
+                showcase_state,
+                ..
+            } = self;
+            let state_busy: bool = showcase_state
+                .as_ref()
+                .is_some_and(ShowcaseState::has_pending_async_work);
+            let app_busy: bool = app.as_deref().is_some_and(|real_app: &App| {
+                real_app.has_active_guest_animation() || real_app.has_pending_work()
+            });
+            state_busy || app_busy
         };
         if !self.get_dirty() && !resized && !app_pending {
             return false;
         }
+        let step_dt: f32 = self.get_pending_dt_secs();
         let _: &mut Self = self
             .set_viewport_width(safe_w)
             .set_viewport_height(safe_h)
             .set_scale_factor(safe_scale)
+            .set_pending_dt_secs(0.0)
             .set_dirty(false);
         let next_frames: u64 = self.get_frame_count().saturating_add(1);
         let _: &mut Self = self.set_frame_count(next_frames);
@@ -768,7 +782,11 @@ impl GuestApp for ExampleGuestApp {
             let Self { app, .. } = self;
             app.as_mut().map(|real_app: &mut Box<App>| {
                 real_app
-                    .render_guest_display_list(Size::new(safe_w, safe_h), safe_scale)
+                    .render_guest_display_list_with_dt(
+                        Size::new(safe_w, safe_h),
+                        safe_scale,
+                        step_dt,
+                    )
                     .clone()
             })
         };

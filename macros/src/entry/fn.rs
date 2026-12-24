@@ -116,11 +116,6 @@ pub(crate) fn expand_euv_attr(args: EuvAttrArgs, mut func: ItemFn) -> proc_macro
                 .headless
                 .map(|lit: LitBool| lit.value())
                 .unwrap_or(false);
-            let app_ctor: proc_macro2::TokenStream = if use_headless {
-                quote! { ::euv::App::headless }
-            } else {
-                quote! { ::euv::App::new }
-            };
             let win_init: proc_macro2::TokenStream = if win_stmts.is_empty() {
                 quote! {
                     let __euv_win: ::euv::WindowConfig = ::euv::WindowConfig::default();
@@ -133,9 +128,9 @@ pub(crate) fn expand_euv_attr(args: EuvAttrArgs, mut func: ItemFn) -> proc_macro
             };
             quote! {
                 #win_init
-                let mut __euv_cfg: ::euv::AppConfig = ::euv::AppConfig::default();
+                let mut __euv_cfg: ::euv::AppConfig = ::euv::AppConfig::default().with_headless(#use_headless);
                 __euv_cfg.set_window(__euv_win);
-                if let ::core::result::Result::Ok(mut __euv_app) = #app_ctor(__euv_cfg) {
+                if let ::core::result::Result::Ok(mut __euv_app) = ::euv::App::new(__euv_cfg) {
                     let _: ::euv::NodeId = __euv_app.mount(#call_ident);
                     let _ = __euv_app.step_frame();
                 }

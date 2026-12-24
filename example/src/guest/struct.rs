@@ -95,4 +95,7 @@ pub struct ExampleGuestApp {
     /// Total non-skipped display-list frames rendered by this guest instance.
     #[get(type(copy))]
     pub(crate) frame_count: u64,
+    /// Accumulated host frame delta in seconds forwarded from `tick` into the next `render` pass.
+    #[get(type(copy))]
+    pub(crate) pending_dt_secs: f32,
 }
