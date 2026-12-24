@@ -82,3 +82,17 @@ pub struct GestureEvent {
     #[get(type(copy))]
     pub(crate) device: PointerDevice,
 }
+
+/// Screen-space caret and composition anchor reported to OS IME candidate windows on desktop, mobile, and web.
+#[derive(Clone, Copy, Data, Debug, Default, New, PartialEq)]
+pub struct ImeCandidateAnchor {
+    /// Caret or active composition rectangle in logical window coordinates.
+    #[get(type(copy))]
+    pub(crate) rect: Rect,
+    /// Active text input font size in logical pixels for candidate bar vertical alignment.
+    #[get(type(copy))]
+    pub(crate) font_size: f32,
+    /// `true` when an editable `NodeKind::Input` currently holds focus and accepts IME composition.
+    #[get(type(copy))]
+    pub(crate) active: bool,
+}

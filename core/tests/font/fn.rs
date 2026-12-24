@@ -3499,3 +3499,59 @@ fn glyph_atlas_dpi_hysteresis_moves_entries_and_preserves_fence_deferral() {
     let _: usize = atlas.complete_fence(10);
     assert_eq!(atlas.get_pending_reclaim_bytes(), 0);
 }
+
+#[test]
+fn round7_bidi_cjk_fast_path_and_expanded_kinsoku() {
+    assert!(!BidiVisualRun::has_bidi_or_complex("Hello EUV 123"));
+    assert!(!BidiVisualRun::has_bidi_or_complex("日本語と中文テキスト"));
+    assert!(BidiVisualRun::has_bidi_or_complex("مرحبا بالعالم"));
+    assert!(BidiVisualRun::has_bidi_or_complex("שלום"));
+    let (cjk_rtl, cjk_runs): (bool, Vec<BidiVisualRun>) =
+        BidiVisualRun::analyze_line("工作区浏览器测试", None);
+    assert!(!cjk_rtl);
+    assert_eq!(cjk_runs.len(), 1);
+    assert!(!cjk_runs[0].get_is_rtl());
+    assert_eq!(cjk_runs[0].get_char_end(), 8);
+    let (ar_rtl, ar_runs): (bool, Vec<BidiVisualRun>) =
+        BidiVisualRun::analyze_line("مرحبا EUV 2026", None);
+    assert!(ar_rtl);
+    assert!(ar_runs.len() >= 2);
+    assert_eq!(BidiVisualRun::mirror_char('('), ')');
+    assert_eq!(BidiVisualRun::mirror_char('A'), 'A');
+    assert!(DeterministicTextMeasurer::is_kinsoku_line_start_forbidden(
+        'っ'
+    ));
+    assert!(DeterministicTextMeasurer::is_kinsoku_line_start_forbidden(
+        'ー'
+    ));
+    assert!(DeterministicTextMeasurer::is_kinsoku_line_start_forbidden(
+        '］'
+    ));
+    assert!(DeterministicTextMeasurer::is_kinsoku_line_start_forbidden(
+        '‼'
+    ));
+    assert!(DeterministicTextMeasurer::is_kinsoku_line_end_forbidden(
+        '〝'
+    ));
+    assert!(DeterministicTextMeasurer::is_kinsoku_line_end_forbidden(
+        '〖'
+    ));
+    assert!(DeterministicTextMeasurer::is_kinsoku_line_end_forbidden(
+        '€'
+    ));
+    let style: TextStyle = *TextStyle::default().set_font_size(14.0);
+    let measurer: DeterministicTextMeasurer = DeterministicTextMeasurer;
+    let wrapped: TextLayoutResult = measurer.measure(
+        "テストのメッセージって素敵ですー〖重要〗確認します",
+        style,
+        Some(120.0),
+    );
+    assert!(wrapped.get_lines().len() >= 2);
+    for line in wrapped.get_lines().iter().skip(1) {
+        if let Some(first_ch) = line.get_text().chars().next() {
+            assert!(!DeterministicTextMeasurer::is_kinsoku_line_start_forbidden(
+                first_ch
+            ));
+        }
+    }
+}

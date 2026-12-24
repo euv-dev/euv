@@ -117,6 +117,33 @@ pub(crate) fn default_ai_vm_shadow_opacity() -> f32 {
     0.38
 }
 
+/// Serde default helper returning `0.5` normalized gradient center/radius.
+///
+/// # Returns
+///
+/// - `f32` - Default normalized center or radius (`0.5`).
+pub(crate) fn default_ai_vm_half() -> f32 {
+    0.5
+}
+
+/// Serde default helper returning `6.0` logical pixels for dash length.
+///
+/// # Returns
+///
+/// - `f32` - Default dash segment length.
+pub(crate) fn default_ai_vm_dash() -> f32 {
+    6.0
+}
+
+/// Serde default helper returning `4.0` logical pixels for dash gap length.
+///
+/// # Returns
+///
+/// - `f32` - Default dash gap length.
+pub(crate) fn default_ai_vm_gap() -> f32 {
+    4.0
+}
+
 /// Parses a 3D mesh shape name string into an [`AiScene3dShape`].
 ///
 /// # Arguments

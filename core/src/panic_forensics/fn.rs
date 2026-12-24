@@ -306,6 +306,8 @@ pub(crate) fn record_window_event_breadcrumb(event: &WindowEvent) {
             WindowEvent::CloseRequested(_) => PANIC_EVENT_CLOSE_REQUEST,
             WindowEvent::Lifecycle(_) => PANIC_EVENT_LIFECYCLE,
             WindowEvent::DeepLink(_) => PANIC_EVENT_DEEP_LINK,
+            WindowEvent::FileDrop(..) => PANIC_EVENT_FILE_DROP,
+            WindowEvent::Gamepad(..) => PANIC_EVENT_GAMEPAD,
             WindowEvent::System(_) => PANIC_EVENT_SYSTEM_EVT,
             WindowEvent::PointerMove(..) => PANIC_EVENT_POINTER_MOVE,
             WindowEvent::PointerDown(..) => PANIC_EVENT_POINTER_DOWN,

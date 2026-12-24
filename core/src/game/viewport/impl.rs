@@ -418,6 +418,100 @@ impl<'a> GameRenderContext<'a> {
         });
     }
 
+    /// Draws an anti-aliased dashed line segment inside the game viewport.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable render context.
+    /// - `Point` - Segment start point.
+    /// - `Point` - Segment end point.
+    /// - `f32` - Line width in logical pixels.
+    /// - `Color` - Stroke color.
+    /// - `StrokeDash` - Repeating dash pattern.
+    pub fn draw_dashed_line(
+        &mut self,
+        from: Point,
+        to: Point,
+        width: f32,
+        color: Color,
+        dash: StrokeDash,
+    ) {
+        let Self {
+            bounds,
+            display_list,
+            ..
+        } = self;
+        display_list.push(DrawCommand::DashedLine {
+            from: Point::new(bounds.get_x() + from.get_x(), bounds.get_y() + from.get_y()),
+            to: Point::new(bounds.get_x() + to.get_x(), bounds.get_y() + to.get_y()),
+            color,
+            width,
+            dash,
+        });
+    }
+
+    /// Draws a radial-gradient rounded rectangle inside the game viewport.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable render context.
+    /// - `Rect` - Local bounds relative to the viewport origin.
+    /// - `RadialGradient` - Radial gradient parameters.
+    /// - `CornerRadius` - Corner radii in logical pixels.
+    pub fn draw_radial_gradient_rect(
+        &mut self,
+        rect: Rect,
+        gradient: RadialGradient,
+        radius: CornerRadius,
+    ) {
+        let Self {
+            bounds,
+            display_list,
+            ..
+        } = self;
+        display_list.push(DrawCommand::RadialGradientRect {
+            rect: Rect::new(
+                bounds.get_x() + rect.get_x(),
+                bounds.get_y() + rect.get_y(),
+                rect.get_width(),
+                rect.get_height(),
+            ),
+            gradient,
+            radius,
+        });
+    }
+
+    /// Draws an angular conic-gradient rounded rectangle inside the game viewport.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable render context.
+    /// - `Rect` - Local bounds relative to the viewport origin.
+    /// - `ConicGradient` - Conic gradient parameters.
+    /// - `CornerRadius` - Corner radii in logical pixels.
+    pub fn draw_conic_gradient_rect(
+        &mut self,
+        rect: Rect,
+        gradient: ConicGradient,
+        radius: CornerRadius,
+    ) {
+        let Self {
+            bounds,
+            display_list,
+            ..
+        } = self;
+        display_list.push(DrawCommand::ConicGradientRect {
+            rect: Rect::new(
+                bounds.get_x() + rect.get_x(),
+                bounds.get_y() + rect.get_y(),
+                rect.get_width(),
+                rect.get_height(),
+            ),
+            gradient,
+            radius,
+        });
+    }
+
     /// Draws HUD or debug text inside the game viewport.
     ///
     /// # Arguments

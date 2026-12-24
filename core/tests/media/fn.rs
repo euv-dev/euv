@@ -855,3 +855,104 @@ fn media_bmp_openexr_overflow_and_gif_lzw_reserve_regressions() {
         GifDecoder::decode_lzw_subblocks(&[1, 0x2C, 0], 2, 64, &mut lzw_out);
     assert!(lzw_out.capacity() >= 64);
 }
+
+#[test]
+fn round7_webp_lossless_and_compressed_wav_codecs() {
+    let solid_rgba: Vec<u8> = [42u8, 128, 220, 255].repeat(16);
+    let solid_webp: Vec<u8> =
+        DecodedRgbaImage::encode_webp_lossless_rgba(4, 4, &solid_rgba).unwrap();
+    let solid_dec: DecodedRgbaImage = DecodedRgbaImage::decode_webp_rgba(&solid_webp).unwrap();
+    assert_eq!(solid_dec.get_format(), DecodedImageFormat::WebP);
+    assert_eq!(solid_dec.get_width(), 4);
+    assert_eq!(solid_dec.get_height(), 4);
+    assert_eq!(solid_dec.get_pixels(), &solid_rgba);
+    let mut two_color_rgba: Vec<u8> = Vec::with_capacity(64);
+    for idx in 0..16usize {
+        if idx % 2 == 0 {
+            two_color_rgba.extend_from_slice(&[10, 20, 30, 255]);
+        } else {
+            two_color_rgba.extend_from_slice(&[240, 200, 100, 180]);
+        }
+    }
+    let two_webp: Vec<u8> =
+        DecodedRgbaImage::encode_webp_lossless_rgba(4, 4, &two_color_rgba).unwrap();
+    let two_asset: ImageAsset = MediaCodecRegistry::decode_image(&two_webp, "two").unwrap();
+    assert_eq!(two_asset.get_buffer().get_width(), 4);
+    assert_eq!(two_asset.get_buffer().get_height(), 4);
+    assert_eq!(two_asset.get_buffer().get_pixels(), &two_color_rgba);
+    let mut grad_rgba: Vec<u8> = Vec::with_capacity(8 * 8 * 4);
+    for y in 0..8u8 {
+        for x in 0..8u8 {
+            grad_rgba.extend_from_slice(&[x.wrapping_mul(31), y.wrapping_mul(29), x ^ y, 255]);
+        }
+    }
+    let grad_webp: Vec<u8> = DecodedRgbaImage::encode_webp_lossless_rgba(8, 8, &grad_rgba).unwrap();
+    let grad_asset: ImageAsset = MediaCodecRegistry::decode_webp(&grad_webp, "grad").unwrap();
+    assert_eq!(grad_asset.get_buffer().get_pixels(), &grad_rgba);
+    assert!(DecodedRgbaImage::encode_webp_lossless_rgba(0, 4, &[]).is_err());
+    assert!(DecodedRgbaImage::encode_webp_lossless_rgba(4, 4, &[0; 8]).is_err());
+    assert!(DecodedRgbaImage::decode_webp_rgba(b"not-webp").is_err());
+    assert!(
+        DecodedRgbaImage::decode_webp_rgba(b"RIFF\x0c\x00\x00\x00WEBPJUNK\x00\x00\x00\x00")
+            .is_err()
+    );
+    let mut sine_pcm: Vec<i16> = Vec::with_capacity(200);
+    for idx in 0..200usize {
+        let phase: f32 = (idx as f32) * 0.15;
+        sine_pcm.push((phase.sin() * 14_000.0) as i16);
+    }
+    let adpcm_wav: Vec<u8> = MediaCodecRegistry::encode_ima_adpcm_mono_wav(&sine_pcm, 16_000);
+    assert!(adpcm_wav.len() < sine_pcm.len() * 2);
+    let adpcm_asset: AudioTrack = MediaCodecRegistry::decode_wav(&adpcm_wav, "adpcm").unwrap();
+    assert_eq!(adpcm_asset.get_metadata().get_sample_rate_hz(), 16_000);
+    assert_eq!(adpcm_asset.get_metadata().get_channels(), 1);
+    assert!(adpcm_asset.get_samples().len() >= sine_pcm.len());
+    assert!(MediaCodecRegistry::encode_ima_adpcm_mono_wav(&[], 16_000).is_empty());
+    let build_wav: fn(u16, u16, u16, u16, &[u8]) -> Vec<u8> =
+        |audio_fmt: u16, ch: u16, bps: u16, block_align: u16, payload: &[u8]| -> Vec<u8> {
+            let mut out: Vec<u8> = Vec::new();
+            out.extend_from_slice(b"RIFF");
+            let total: u32 = 36u32.saturating_add(payload.len() as u32);
+            out.extend_from_slice(&total.to_le_bytes());
+            out.extend_from_slice(b"WAVEfmt ");
+            out.extend_from_slice(&16u32.to_le_bytes());
+            out.extend_from_slice(&audio_fmt.to_le_bytes());
+            out.extend_from_slice(&ch.to_le_bytes());
+            out.extend_from_slice(&8_000u32.to_le_bytes());
+            out.extend_from_slice(&(8_000u32 * u32::from(block_align)).to_le_bytes());
+            out.extend_from_slice(&block_align.to_le_bytes());
+            out.extend_from_slice(&bps.to_le_bytes());
+            out.extend_from_slice(b"data");
+            out.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+            out.extend_from_slice(payload);
+            out
+        };
+    let ulaw_wav: Vec<u8> = build_wav(0x0007, 1, 8, 1, &[0xFF, 0x80, 0x00, 0x7F, 0x55, 0xAA]);
+    let ulaw_audio: AudioTrack = MediaCodecRegistry::decode_wav(&ulaw_wav, "ulaw").unwrap();
+    assert_eq!(ulaw_audio.get_samples().len(), 6);
+    let alaw_wav: Vec<u8> = build_wav(0x0006, 1, 8, 1, &[0xD5, 0x55, 0x2A, 0xAA, 0x00, 0xFF]);
+    let alaw_audio: AudioTrack = MediaCodecRegistry::decode_wav(&alaw_wav, "alaw").unwrap();
+    assert_eq!(alaw_audio.get_samples().len(), 6);
+    let mut f32_bytes: Vec<u8> = Vec::new();
+    for sample in [0.0f32, 0.5, -0.5, 1.5] {
+        f32_bytes.extend_from_slice(&sample.to_le_bytes());
+    }
+    let f32_wav: Vec<u8> = build_wav(0x0003, 1, 32, 4, &f32_bytes);
+    let f32_audio: AudioTrack = MediaCodecRegistry::decode_wav(&f32_wav, "f32").unwrap();
+    assert_eq!(f32_audio.get_samples().len(), 4);
+    assert!((f32_audio.get_samples()[1] - 0.5).abs() < 1e-4);
+    let mut stereo_adpcm: Vec<u8> = Vec::new();
+    stereo_adpcm.extend_from_slice(&1000i16.to_le_bytes());
+    stereo_adpcm.push(4);
+    stereo_adpcm.push(0);
+    stereo_adpcm.extend_from_slice(&(-1000i16).to_le_bytes());
+    stereo_adpcm.push(4);
+    stereo_adpcm.push(0);
+    stereo_adpcm.extend_from_slice(&[0x12, 0x34, 0x56, 0x78, 0x89, 0xAB, 0xCD, 0xEF]);
+    let stereo_wav: Vec<u8> = build_wav(0x0011, 2, 4, 16, &stereo_adpcm);
+    let stereo_audio: AudioTrack = MediaCodecRegistry::decode_wav(&stereo_wav, "stereo").unwrap();
+    assert_eq!(stereo_audio.get_metadata().get_channels(), 2);
+    assert_eq!(stereo_audio.get_samples().len(), 18);
+    let bad_fmt_wav: Vec<u8> = build_wav(0x0099, 1, 16, 2, &[0, 0, 0, 0]);
+    assert!(MediaCodecRegistry::decode_wav(&bad_fmt_wav, "bad").is_err());
+}

@@ -31,12 +31,50 @@ impl KeyBitset {
             KeyCode::End => 13,
             KeyCode::PageUp => 14,
             KeyCode::PageDown => 15,
+            KeyCode::F1 => 16,
+            KeyCode::F2 => 17,
+            KeyCode::F3 => 18,
+            KeyCode::F4 => 19,
+            KeyCode::F5 => 20,
+            KeyCode::F6 => 21,
+            KeyCode::F7 => 22,
+            KeyCode::F8 => 23,
+            KeyCode::F9 => 24,
+            KeyCode::F10 => 25,
+            KeyCode::F11 => 26,
+            KeyCode::F12 => 27,
+            KeyCode::Insert => 28,
+            KeyCode::CapsLock => 29,
+            KeyCode::PrintScreen => 30,
+            KeyCode::NumpadEnter => 31,
+            KeyCode::Numpad0 => 224,
+            KeyCode::Numpad1 => 225,
+            KeyCode::Numpad2 => 226,
+            KeyCode::Numpad3 => 227,
+            KeyCode::Numpad4 => 228,
+            KeyCode::Numpad5 => 229,
+            KeyCode::Numpad6 => 230,
+            KeyCode::Numpad7 => 231,
+            KeyCode::Numpad8 => 232,
+            KeyCode::Numpad9 => 233,
+            KeyCode::NumpadAdd => 234,
+            KeyCode::NumpadSubtract => 235,
+            KeyCode::NumpadMultiply => 236,
+            KeyCode::NumpadDivide => 237,
+            KeyCode::NumpadDecimal => 238,
+            KeyCode::MediaPlayPause => 239,
+            KeyCode::MediaStop => 240,
+            KeyCode::MediaNextTrack => 241,
+            KeyCode::MediaPrevTrack => 242,
+            KeyCode::VolumeUp => 243,
+            KeyCode::VolumeDown => 244,
+            KeyCode::VolumeMute => 245,
             KeyCode::Character(ch) => {
                 let code: u32 = ch as u32;
                 if code < 128 {
                     32 + (code as usize)
                 } else {
-                    160 + ((code as usize) % 96)
+                    160 + ((code as usize) % 64)
                 }
             }
         }
@@ -382,6 +420,75 @@ impl InputState {
                 self.set_virtual_drift(false);
                 self.set_modifiers(Modifiers::default());
             }
+            WindowEvent::Gamepad(_, gp_event) => match gp_event {
+                GamepadEvent::Disconnected { .. } => {
+                    self.clear_virtual_stick();
+                    self.set_virtual_fire(false);
+                    self.set_virtual_dash(false);
+                    self.set_virtual_boost(false);
+                    self.set_virtual_drift(false);
+                }
+                GamepadEvent::Axis { axis, value, .. } => {
+                    let clamped: f32 = if value.is_finite() {
+                        value.clamp(-1.0, 1.0)
+                    } else {
+                        0.0
+                    };
+                    let deadzoned: f32 = if clamped.abs() < 0.08 { 0.0 } else { clamped };
+                    let cur: Point = self.get_virtual_axis();
+                    match axis {
+                        GamepadAxis::LeftStickX => {
+                            self.set_virtual_axis(Point::new(deadzoned, cur.get_y()));
+                        }
+                        GamepadAxis::LeftStickY => {
+                            self.set_virtual_axis(Point::new(cur.get_x(), deadzoned));
+                        }
+                        GamepadAxis::RightTrigger => {
+                            self.set_virtual_boost(clamped > 0.35);
+                        }
+                        GamepadAxis::LeftTrigger => {
+                            self.set_virtual_drift(clamped > 0.35);
+                        }
+                        GamepadAxis::RightStickX | GamepadAxis::RightStickY => {}
+                    }
+                }
+                GamepadEvent::Button {
+                    button, pressed, ..
+                } => match button {
+                    GamepadButton::South => {
+                        self.set_virtual_fire(*pressed);
+                    }
+                    GamepadButton::East => {
+                        self.set_virtual_dash(*pressed);
+                    }
+                    GamepadButton::RightTrigger | GamepadButton::RightBumper => {
+                        self.set_virtual_boost(*pressed);
+                    }
+                    GamepadButton::LeftTrigger | GamepadButton::LeftBumper => {
+                        self.set_virtual_drift(*pressed);
+                    }
+                    GamepadButton::DPadUp
+                    | GamepadButton::DPadDown
+                    | GamepadButton::DPadLeft
+                    | GamepadButton::DPadRight => {
+                        let mapped: KeyCode = match button {
+                            GamepadButton::DPadUp => KeyCode::ArrowUp,
+                            GamepadButton::DPadDown => KeyCode::ArrowDown,
+                            GamepadButton::DPadLeft => KeyCode::ArrowLeft,
+                            _ => KeyCode::ArrowRight,
+                        };
+                        if *pressed {
+                            if self.get_mut_keys_down().insert(mapped) {
+                                let _: bool = self.get_mut_keys_just_pressed().insert(mapped);
+                            }
+                        } else if self.get_mut_keys_down().remove(&mapped) {
+                            let _: bool = self.get_mut_keys_just_released().insert(mapped);
+                        }
+                    }
+                    _ => {}
+                },
+                GamepadEvent::Connected { .. } => {}
+            },
             _ => {}
         }
     }

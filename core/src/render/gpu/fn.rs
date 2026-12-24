@@ -6107,6 +6107,62 @@ pub(crate) fn compile_display_list_direct_gpu_batch_with_scratch(
                     phys_h,
                 );
             }
+            DrawCommand::RadialGradientRect {
+                rect,
+                gradient,
+                radius,
+            } => {
+                if active_clip.get_width() <= 0.0 {
+                    continue;
+                }
+                let fallback: LinearGradient = LinearGradient::new(
+                    90.0,
+                    gradient.get_inner_color(),
+                    gradient.get_outer_color(),
+                );
+                let quat_val: GpuQuadInstance = GpuQuadInstance::from_linear_gradient(
+                    *rect, fallback, *radius, clip_arr, scale,
+                );
+                if quat_val.rect[2] <= 0.0 || quat_val.rect[3] <= 0.0 {
+                    continue;
+                }
+                push_direct_gpu_primitive(
+                    &mut primitives,
+                    &mut draw_ranges,
+                    GpuPrimitiveInstance::from_quad_instance(&quat_val, 0, active_layer_id),
+                    active_clip,
+                    phys_w,
+                    phys_h,
+                );
+            }
+            DrawCommand::ConicGradientRect {
+                rect,
+                gradient,
+                radius,
+            } => {
+                if active_clip.get_width() <= 0.0 {
+                    continue;
+                }
+                let fallback: LinearGradient = LinearGradient::new(
+                    gradient.get_start_angle_deg(),
+                    gradient.get_start_color(),
+                    gradient.get_end_color(),
+                );
+                let quat_val: GpuQuadInstance = GpuQuadInstance::from_linear_gradient(
+                    *rect, fallback, *radius, clip_arr, scale,
+                );
+                if quat_val.rect[2] <= 0.0 || quat_val.rect[3] <= 0.0 {
+                    continue;
+                }
+                push_direct_gpu_primitive(
+                    &mut primitives,
+                    &mut draw_ranges,
+                    GpuPrimitiveInstance::from_quad_instance(&quat_val, 0, active_layer_id),
+                    active_clip,
+                    phys_w,
+                    phys_h,
+                );
+            }
             DrawCommand::BoxShadow {
                 rect,
                 radius,
@@ -6855,6 +6911,27 @@ pub(crate) fn compile_display_list_direct_gpu_batch_with_scratch(
                     phys_w,
                     phys_h,
                 );
+            }
+            DrawCommand::DashedLine {
+                from,
+                to,
+                color,
+                width,
+                dash,
+            } => {
+                let _: usize = dash.emit_segments(*from, *to, |seg_from: Point, seg_to: Point| {
+                    let seg_quad: GpuQuadInstance = GpuQuadInstance::from_line(
+                        seg_from, seg_to, *color, *width, clip_arr, scale,
+                    );
+                    push_direct_gpu_primitive(
+                        &mut primitives,
+                        &mut draw_ranges,
+                        GpuPrimitiveInstance::from_quad_instance(&seg_quad, 0, active_layer_id),
+                        active_clip,
+                        phys_w,
+                        phys_h,
+                    );
+                });
             }
             DrawCommand::Triangle { p0, p1, p2, color } => {
                 let query_val_cur: GpuQuadInstance =

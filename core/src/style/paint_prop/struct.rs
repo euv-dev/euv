@@ -45,6 +45,69 @@ pub struct LinearGradient {
     pub(crate) end_color: Color,
 }
 
+/// Two-stop radial gradient specification emanating outward from a normalized center `(center_x, center_y)`.
+#[derive(Clone, Copy, Data, Debug, New, PartialEq)]
+pub struct RadialGradient {
+    /// Normalized horizontal center in `[0.0, 1.0]` (`0.5` = horizontal box center).
+    #[get(type(copy))]
+    pub(crate) center_x: f32,
+    /// Normalized vertical center in `[0.0, 1.0]` (`0.5` = vertical box center).
+    #[get(type(copy))]
+    pub(crate) center_y: f32,
+    /// Normalized outer radius relative to `min(width, height)` (`0.5` = inscribed circle).
+    #[get(type(copy))]
+    pub(crate) radius: f32,
+    /// Inner color at stop `0.0`.
+    #[get(type(copy))]
+    pub(crate) inner_color: Color,
+    /// Outer color at stop `1.0`.
+    #[get(type(copy))]
+    pub(crate) outer_color: Color,
+}
+
+/// Two-stop angular conic gradient sweeping `360` degrees clockwise around `(center_x, center_y)`.
+#[derive(Clone, Copy, Data, Debug, New, PartialEq)]
+pub struct ConicGradient {
+    /// Normalized horizontal center in `[0.0, 1.0]` (`0.5` = horizontal box center).
+    #[get(type(copy))]
+    pub(crate) center_x: f32,
+    /// Normalized vertical center in `[0.0, 1.0]` (`0.5` = vertical box center).
+    #[get(type(copy))]
+    pub(crate) center_y: f32,
+    /// Starting sweep angle in degrees (`0.0` = 12 o'clock / top).
+    #[get(type(copy))]
+    pub(crate) start_angle_deg: f32,
+    /// Starting color at sweep angle `0.0`.
+    #[get(type(copy))]
+    pub(crate) start_color: Color,
+    /// Ending color at sweep angle `360.0`.
+    #[get(type(copy))]
+    pub(crate) end_color: Color,
+}
+
+/// Repeating dash pattern specification for stroked line segments.
+#[derive(Clone, Copy, Data, Debug, New, PartialEq)]
+pub struct StrokeDash {
+    /// Painted dash length in logical pixels.
+    #[get(type(copy))]
+    pub(crate) dash_len: f32,
+    /// Unpainted gap length between consecutive dashes in logical pixels.
+    #[get(type(copy))]
+    pub(crate) gap_len: f32,
+    /// Pattern starting phase offset in logical pixels.
+    #[get(type(copy))]
+    pub(crate) phase: f32,
+}
+
+/// Stack-resident 256-entry pre-interpolated RGBA8 gradient lookup table with ordered 4x4 Bayer micro-dithering.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GradientColorLut {
+    /// Pre-interpolated sRGB RGBA8 color entries spanning `[0.0, 1.0]`.
+    pub(crate) entries: [[u8; 4]; GRADIENT_LUT_LEN],
+    /// True when both endpoints are fully opaque (`alpha == 255`).
+    pub(crate) fully_opaque: bool,
+}
+
 /// 2D visual transform applied during painting without re-running layout.
 #[derive(Clone, Copy, Data, Debug, New, PartialEq)]
 pub struct Transform2D {

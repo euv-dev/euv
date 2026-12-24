@@ -387,22 +387,58 @@ impl MediaCodecRegistry {
         })
     }
 
-    /// Auto-detects and decodes PNG, JPEG, BMP, Radiance HDR, or OpenEXR bytes into an `ImageAsset`.
+    /// Decodes a Google WebP Lossless (`RIFF`/`WEBP`/`VP8L`) byte stream into an `ImageAsset`.
     ///
     /// # Arguments
     ///
-    /// - `&[u8]` - Raw image file bytes.
-    /// - `&str` - Accessibility alt text.
+    /// - `&[u8]` - Raw `.webp` bytes.
+    /// - `&str` - Accessible alternative text.
     ///
     /// # Returns
     ///
-    /// - `Result<ImageAsset, String>` - Decoded `ImageAsset` or format error.
+    /// - `Result<ImageAsset, String>` - Decoded `ImageAsset` or parse error.
+    pub fn decode_webp(bytes: &[u8], alt_text: &str) -> Result<ImageAsset, String> {
+        let decoded: DecodedRgbaImage = decode_webp_rgba(bytes)?;
+        let width: u32 = decoded.get_width();
+        let height: u32 = decoded.get_height();
+        let meta: MediaMetadata = MediaMetadata {
+            title: alt_text.to_string(),
+            width,
+            height,
+            duration_secs: 0.0,
+            page_count: 1,
+            frame_count: 1,
+            sample_rate_hz: 0,
+            channels: 0,
+            format_label: FORMAT_LABEL_WEBP.to_string(),
+        };
+        Ok(ImageAsset {
+            format: ImageFormat::WebP,
+            buffer: decoded.into_image_buffer(),
+            alt_text: alt_text.to_string(),
+            metadata: meta,
+        })
+    }
+
+    /// Decodes an image byte stream automatically detecting PNG, JPEG, WebP, BMP, Radiance HDR, and OpenEXR.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[u8]` - Raw encoded image file bytes.
+    /// - `&str` - Accessible alternative text.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<ImageAsset, String>` - Decoded `ImageAsset` or unsupported format error.
     pub fn decode_image(bytes: &[u8], alt_text: &str) -> Result<ImageAsset, String> {
         if bytes.starts_with(MAGIC_PNG) {
             return Self::decode_png(bytes, alt_text);
         }
         if bytes.len() >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF {
             return Self::decode_jpeg(bytes, alt_text);
+        }
+        if bytes.len() >= 12 && &bytes[0..4] == MAGIC_RIFF && &bytes[8..12] == MAGIC_WEBP {
+            return Self::decode_webp(bytes, alt_text);
         }
         if bytes.starts_with(MAGIC_BMP) {
             return Self::decode_bmp(bytes, alt_text);
@@ -481,8 +517,10 @@ impl MediaCodecRegistry {
             return Err("invalid RIFF WAVE header".to_string());
         }
         let mut cursor: usize = 12;
+        let mut audio_format: u16 = WAV_FORMAT_PCM;
         let mut channels: u16 = 1;
         let mut sample_rate: u32 = 44_100;
+        let mut block_align: u16 = 0;
         let mut bits_per_sample: u16 = 16;
         let mut pcm_bytes: &[u8] = &[];
         while cursor + 8 <= bytes.len() {
@@ -496,6 +534,7 @@ impl MediaCodecRegistry {
             let body_start: usize = cursor + 8;
             let body_end: usize = body_start.saturating_add(chunk_size).min(bytes.len());
             if chunk_id == MAGIC_WAV_FMT && body_end - body_start >= 16 {
+                audio_format = u16::from_le_bytes([bytes[body_start], bytes[body_start + 1]]);
                 channels =
                     u16::from_le_bytes([bytes[body_start + 2], bytes[body_start + 3]]).max(1);
                 sample_rate = u32::from_le_bytes([
@@ -505,6 +544,7 @@ impl MediaCodecRegistry {
                     bytes[body_start + 7],
                 ])
                 .max(8_000);
+                block_align = u16::from_le_bytes([bytes[body_start + 12], bytes[body_start + 13]]);
                 bits_per_sample =
                     u16::from_le_bytes([bytes[body_start + 14], bytes[body_start + 15]]);
             } else if chunk_id == MAGIC_WAV_DATA {
@@ -516,24 +556,74 @@ impl MediaCodecRegistry {
         if pcm_bytes.is_empty() {
             return Err("WAV file contained no data chunk".to_string());
         }
-        let samples: Vec<f32> = if bits_per_sample == 16 {
-            let inv_scale: f32 = 1.0 / 32_768.0;
-            let chunks: &[[u8; 2]] = pcm_bytes.as_chunks::<2>().0;
-            let mut out: Vec<f32> = Vec::with_capacity(chunks.len());
-            for pair in chunks.iter() {
-                let source_val: i16 = i16::from_le_bytes(*pair);
-                out.push((source_val as f32) * inv_scale);
+        let samples: Vec<f32> = match audio_format {
+            WAV_FORMAT_PCM if bits_per_sample == 16 => {
+                let inv_scale: f32 = 1.0 / 32_768.0;
+                let chunks: &[[u8; 2]] = pcm_bytes.as_chunks::<2>().0;
+                let mut out: Vec<f32> = Vec::with_capacity(chunks.len());
+                for pair in chunks.iter() {
+                    let source_val: i16 = i16::from_le_bytes(*pair);
+                    out.push((source_val as f32) * inv_scale);
+                }
+                out
             }
-            out
-        } else if bits_per_sample == 8 {
-            let inv_scale: f32 = 1.0 / 128.0;
-            let mut out: Vec<f32> = Vec::with_capacity(pcm_bytes.len());
-            for blue_val in pcm_bytes.iter().copied() {
-                out.push(((blue_val as f32) - 128.0) * inv_scale);
+            WAV_FORMAT_PCM if bits_per_sample == 8 => {
+                let inv_scale: f32 = 1.0 / 128.0;
+                let mut out: Vec<f32> = Vec::with_capacity(pcm_bytes.len());
+                for blue_val in pcm_bytes.iter().copied() {
+                    out.push(((blue_val as f32) - 128.0) * inv_scale);
+                }
+                out
             }
-            out
-        } else {
-            return Err("unsupported WAV bit depth (expected 8 or 16 bit PCM)".to_string());
+            WAV_FORMAT_IEEE_FLOAT if bits_per_sample == 32 => {
+                let chunks: &[[u8; 4]] = pcm_bytes.as_chunks::<4>().0;
+                let mut out: Vec<f32> = Vec::with_capacity(chunks.len());
+                for quad in chunks.iter() {
+                    let val: f32 = f32::from_le_bytes(*quad);
+                    out.push(if val.is_finite() {
+                        val.clamp(-1.0, 1.0)
+                    } else {
+                        0.0
+                    });
+                }
+                out
+            }
+            WAV_FORMAT_MULAW => {
+                let inv_scale: f32 = 1.0 / 32_768.0;
+                let mut out: Vec<f32> = Vec::with_capacity(pcm_bytes.len());
+                for byte in pcm_bytes.iter().copied() {
+                    let u: u8 = !byte;
+                    let sign: i32 = if (u & 0x80) != 0 { -1 } else { 1 };
+                    let exponent: i32 = ((u >> 4) & 0x07) as i32;
+                    let mantissa: i32 = (u & 0x0F) as i32;
+                    let mag: i32 = (((mantissa << 3) + 0x84) << exponent) - 0x84;
+                    out.push(((sign * mag) as f32) * inv_scale);
+                }
+                out
+            }
+            WAV_FORMAT_ALAW => {
+                let inv_scale: f32 = 1.0 / 32_768.0;
+                let mut out: Vec<f32> = Vec::with_capacity(pcm_bytes.len());
+                for byte in pcm_bytes.iter().copied() {
+                    let a: u8 = byte ^ 0x55;
+                    let sign: i32 = if (a & 0x80) != 0 { 1 } else { -1 };
+                    let exponent: i32 = ((a >> 4) & 0x07) as i32;
+                    let mantissa: i32 = (a & 0x0F) as i32;
+                    let mag: i32 = if exponent == 0 {
+                        (mantissa << 4) + 8
+                    } else {
+                        ((mantissa << 4) + 0x108) << (exponent - 1)
+                    };
+                    out.push(((sign * mag) as f32) * inv_scale);
+                }
+                out
+            }
+            WAV_FORMAT_IMA_ADPCM => {
+                Self::decode_ima_adpcm_blocks(pcm_bytes, channels, block_align)?
+            }
+            _ => {
+                return Err(ERR_WAV_UNSUPPORTED.to_string());
+            }
         };
         let frames_total: usize = samples.len() / (channels as usize).max(1);
         let duration_secs: f32 = (frames_total as f32) / (sample_rate as f32).max(1.0);
@@ -564,6 +654,221 @@ impl MediaCodecRegistry {
             playback_rate: 1.0,
             looping: true,
         })
+    }
+
+    /// Decodes one IMA-ADPCM 4-bit nibble updating `(predictor, step_index)` and returning normalized `f32`.
+    ///
+    /// # Arguments
+    ///
+    /// - `u8` - 4-bit IMA-ADPCM code (`0..=15`).
+    /// - `&mut i32` - Mutable predictor state (`-32768..=32767`).
+    /// - `&mut i32` - Mutable step-table index (`0..=88`).
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Normalized decoded audio sample in `[-1.0, 1.0]`.
+    fn decode_ima_nibble(nibble: u8, predictor: &mut i32, step_index: &mut i32) -> f32 {
+        let code: usize = (nibble & 0x0F) as usize;
+        let step: i32 = IMA_ADPCM_STEP_TABLE[(*step_index).clamp(0, 88) as usize];
+        let mut diff: i32 = step >> 3;
+        if (code & 1) != 0 {
+            diff += step >> 2;
+        }
+        if (code & 2) != 0 {
+            diff += step >> 1;
+        }
+        if (code & 4) != 0 {
+            diff += step;
+        }
+        if (code & 8) != 0 {
+            *predictor = (*predictor - diff).clamp(-32_768, 32_767);
+        } else {
+            *predictor = (*predictor + diff).clamp(-32_768, 32_767);
+        }
+        *step_index = (*step_index + IMA_ADPCM_INDEX_TABLE[code]).clamp(0, 88);
+        (*predictor as f32) / 32_768.0
+    }
+
+    /// Decodes Microsoft/DVI IMA-ADPCM (`0x0011`) WAV data blocks into interleaved normalized `f32` samples.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[u8]` - Raw `data` chunk bytes.
+    /// - `u16` - Channel count (`1` = mono, `2` = stereo).
+    /// - `u16` - WAV block alignment in bytes.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Vec<f32>, String>` - Interleaved normalized `f32` PCM samples or validation error.
+    fn decode_ima_adpcm_blocks(
+        data: &[u8],
+        channels: u16,
+        block_align: u16,
+    ) -> Result<Vec<f32>, String> {
+        let ch: usize = (channels as usize).clamp(1, 2);
+        let header_bytes: usize = ch * 4;
+        let blk: usize = if (block_align as usize) >= header_bytes {
+            block_align as usize
+        } else {
+            data.len()
+        };
+        if blk < header_bytes {
+            return Err(ERR_WAV_UNSUPPORTED.to_string());
+        }
+        let mut out: Vec<f32> = Vec::with_capacity(data.len() * 2);
+        let mut offset: usize = 0;
+        while offset + header_bytes <= data.len() {
+            let block_end: usize = (offset + blk).min(data.len());
+            let mut pred: [i32; 2] = [0; 2];
+            let mut step_idx: [i32; 2] = [0; 2];
+            for c in 0..ch {
+                let h_off: usize = offset + c * 4;
+                pred[c] = i16::from_le_bytes([data[h_off], data[h_off + 1]]) as i32;
+                step_idx[c] = (data[h_off + 2] as i32).clamp(0, 88);
+                out.push((pred[c] as f32) / 32_768.0);
+            }
+            let mut pos: usize = offset + header_bytes;
+            if ch == 1 {
+                while pos < block_end {
+                    let byte: u8 = data[pos];
+                    out.push(Self::decode_ima_nibble(
+                        byte & 0x0F,
+                        &mut pred[0],
+                        &mut step_idx[0],
+                    ));
+                    out.push(Self::decode_ima_nibble(
+                        (byte >> 4) & 0x0F,
+                        &mut pred[0],
+                        &mut step_idx[0],
+                    ));
+                    pos += 1;
+                }
+            } else {
+                while pos + 8 <= block_end {
+                    let mut left_s: [f32; 8] = [0.0; 8];
+                    let mut right_s: [f32; 8] = [0.0; 8];
+                    for i in 0..4usize {
+                        let lb: u8 = data[pos + i];
+                        left_s[i * 2] =
+                            Self::decode_ima_nibble(lb & 0x0F, &mut pred[0], &mut step_idx[0]);
+                        left_s[i * 2 + 1] = Self::decode_ima_nibble(
+                            (lb >> 4) & 0x0F,
+                            &mut pred[0],
+                            &mut step_idx[0],
+                        );
+                        let rb: u8 = data[pos + 4 + i];
+                        right_s[i * 2] =
+                            Self::decode_ima_nibble(rb & 0x0F, &mut pred[1], &mut step_idx[1]);
+                        right_s[i * 2 + 1] = Self::decode_ima_nibble(
+                            (rb >> 4) & 0x0F,
+                            &mut pred[1],
+                            &mut step_idx[1],
+                        );
+                    }
+                    for i in 0..8usize {
+                        out.push(left_s[i]);
+                        out.push(right_s[i]);
+                    }
+                    pos += 8;
+                }
+            }
+            offset = block_end;
+        }
+        Ok(out)
+    }
+
+    /// Encodes mono 16-bit PCM samples into a compressed 4:1 Microsoft/DVI IMA-ADPCM (`0x0011`) WAV byte vector.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[i16]` - Input mono 16-bit PCM samples.
+    /// - `u32` - Sample rate in Hertz.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<u8>` - Spec-compliant IMA-ADPCM RIFF/WAVE file bytes.
+    #[must_use]
+    pub fn encode_ima_adpcm_mono_wav(pcm_i16: &[i16], sample_rate: u32) -> Vec<u8> {
+        let rate: u32 = sample_rate.max(8_000);
+        if pcm_i16.is_empty() {
+            return Vec::new();
+        }
+        let mut predictor: i32 = pcm_i16[0] as i32;
+        let mut step_index: i32 = 0;
+        let payload_samples: usize = pcm_i16.len().saturating_sub(1);
+        let nibble_bytes: usize = payload_samples.div_ceil(2);
+        let block_align: u16 = (4 + nibble_bytes).min(u16::MAX as usize) as u16;
+        let mut data_chunk: Vec<u8> = Vec::with_capacity(4 + nibble_bytes);
+        data_chunk.extend_from_slice(&(predictor as i16).to_le_bytes());
+        data_chunk.push(step_index as u8);
+        data_chunk.push(0);
+        let mut idx: usize = 1;
+        while idx < pcm_i16.len() {
+            let mut packed: u8 = 0;
+            for shift in [0u8, 4u8] {
+                if idx >= pcm_i16.len() {
+                    break;
+                }
+                let sample: i32 = pcm_i16[idx] as i32;
+                let step: i32 = IMA_ADPCM_STEP_TABLE[step_index as usize];
+                let mut diff: i32 = sample - predictor;
+                let mut code: u8 = 0;
+                if diff < 0 {
+                    code = 8;
+                    diff = -diff;
+                }
+                let mut vpdiff: i32 = step >> 3;
+                if diff >= step {
+                    code |= 4;
+                    diff -= step;
+                    vpdiff += step;
+                }
+                if diff >= (step >> 1) {
+                    code |= 2;
+                    diff -= step >> 1;
+                    vpdiff += step >> 1;
+                }
+                if diff >= (step >> 2) {
+                    code |= 1;
+                    vpdiff += step >> 2;
+                }
+                if (code & 8) != 0 {
+                    predictor = (predictor - vpdiff).clamp(-32_768, 32_767);
+                } else {
+                    predictor = (predictor + vpdiff).clamp(-32_768, 32_767);
+                }
+                step_index = (step_index + IMA_ADPCM_INDEX_TABLE[code as usize]).clamp(0, 88);
+                packed |= code << shift;
+                idx += 1;
+            }
+            data_chunk.push(packed);
+        }
+        let samples_per_block: u16 = pcm_i16.len().min(u16::MAX as usize) as u16;
+        let data_len: u32 = data_chunk.len() as u32;
+        let byte_rate: u32 = (rate / 2).max(1);
+        let fmt_len: u32 = 20;
+        let riff_size: u32 = 4 + (8 + fmt_len) + (8 + data_len + (data_len & 1));
+        let mut out: Vec<u8> = Vec::with_capacity((riff_size + 8) as usize);
+        out.extend_from_slice(MAGIC_RIFF);
+        out.extend_from_slice(&riff_size.to_le_bytes());
+        out.extend_from_slice(MAGIC_WAVE);
+        out.extend_from_slice(MAGIC_WAV_FMT);
+        out.extend_from_slice(&fmt_len.to_le_bytes());
+        out.extend_from_slice(&WAV_FORMAT_IMA_ADPCM.to_le_bytes());
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&rate.to_le_bytes());
+        out.extend_from_slice(&byte_rate.to_le_bytes());
+        out.extend_from_slice(&block_align.to_le_bytes());
+        out.extend_from_slice(&4u16.to_le_bytes());
+        out.extend_from_slice(&2u16.to_le_bytes());
+        out.extend_from_slice(&samples_per_block.to_le_bytes());
+        out.extend_from_slice(MAGIC_WAV_DATA);
+        out.extend_from_slice(&data_len.to_le_bytes());
+        out.extend_from_slice(&data_chunk);
+        if (data_len & 1) == 1 {
+            out.push(0);
+        }
+        out
     }
 
     /// Parses a `%PDF-1.x` byte stream extracting version, info dictionary metadata, page count, and `Tj`/`TJ` text runs.

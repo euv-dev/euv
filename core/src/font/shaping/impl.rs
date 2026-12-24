@@ -1,5 +1,53 @@
 use super::*;
 
+/// UAX #9 BiDi line analysis, fast-path script detection, and RTL bracket mirroring helpers for `BidiVisualRun`.
+impl BidiVisualRun {
+    /// Returns `true` when `text` contains any RTL, BiDi format control, or complex shaping script requiring BiDi reordering or whole-run shaping.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Source UTF-8 text slice.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `false` in O(N) for pure ASCII, Latin, CJK, and LTR emoji strings.
+    #[must_use]
+    pub fn has_bidi_or_complex(text: &str) -> bool {
+        text_has_bidi_or_complex(text)
+    }
+
+    /// Computes UAX #9 BiDi paragraph direction and L2 visual left-to-right runs for `text`, short-circuiting pure ASCII and pure CJK/Latin LTR text without running multi-pass BiDi resolution.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Source UTF-8 line or paragraph slice.
+    /// - `Option<bool>` - Optional explicit base direction (`Some(true)` = RTL, `Some(false)` = LTR, `None` = auto P2/P3).
+    ///
+    /// # Returns
+    ///
+    /// - `(bool, Vec<BidiVisualRun>)` - Tuple `(resolved_base_rtl, visual_runs_l2)`.
+    #[must_use]
+    pub fn analyze_line(text: &str, base_rtl: Option<bool>) -> (bool, Vec<BidiVisualRun>) {
+        let (resolved_rtl, _, runs): (bool, Vec<u8>, Vec<BidiVisualRun>) =
+            compute_bidi_levels(text, base_rtl);
+        (resolved_rtl, runs)
+    }
+
+    /// Returns the UAX #9 L4 mirrored glyph counterpart of `ch` for RTL display, or `ch` unchanged when non-mirrored.
+    ///
+    /// # Arguments
+    ///
+    /// - `char` - Source Unicode scalar value.
+    ///
+    /// # Returns
+    ///
+    /// - `char` - Mirrored scalar value in RTL runs.
+    #[must_use]
+    pub fn mirror_char(ch: char) -> char {
+        bidi_mirror_char(ch)
+    }
+}
+
 /// Construction and fast-hashing helpers for `TextShapingKey`.
 impl TextShapingKey {
     /// Computes dual 64-bit FNV-1a hashes over `bytes` to form a 128-bit collision-resistant digest.

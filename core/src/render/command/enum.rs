@@ -25,6 +25,24 @@ pub enum DrawCommand {
         /// Corner radii.
         radius: CornerRadius,
     },
+    /// Draws a two-stop radial gradient inside a rounded rectangle.
+    RadialGradientRect {
+        /// Bounds in logical pixels.
+        rect: Rect,
+        /// Radial gradient specification.
+        gradient: RadialGradient,
+        /// Corner radii.
+        radius: CornerRadius,
+    },
+    /// Draws a two-stop angular conic gradient inside a rounded rectangle.
+    ConicGradientRect {
+        /// Bounds in logical pixels.
+        rect: Rect,
+        /// Conic gradient specification.
+        gradient: ConicGradient,
+        /// Corner radii.
+        radius: CornerRadius,
+    },
     /// Draws a soft drop shadow under a rounded rectangle.
     BoxShadow {
         /// Casting box bounds.
@@ -106,6 +124,19 @@ pub enum DrawCommand {
         /// Stroke width.
         width: f32,
     },
+    /// Draws a repeating dashed anti-aliased line segment using `StrokeDash`.
+    DashedLine {
+        /// Start point.
+        from: Point,
+        /// End point.
+        to: Point,
+        /// Stroke color.
+        color: Color,
+        /// Stroke width.
+        width: f32,
+        /// Repeating dash and gap pattern.
+        dash: StrokeDash,
+    },
     /// Draws a filled anti-aliased circle (used by badges, avatars, spinners, and custom canvases).
     Circle {
         /// Center point.
@@ -179,6 +210,24 @@ pub(crate) enum CachedDrawCommand {
         rect: Rect,
         /// Gradient specification.
         gradient: LinearGradient,
+        /// Corner radii.
+        radius: CornerRadius,
+    },
+    /// Draws a two-stop radial gradient inside a rounded rectangle.
+    RadialGradientRect {
+        /// Bounds in logical pixels.
+        rect: Rect,
+        /// Radial gradient specification.
+        gradient: RadialGradient,
+        /// Corner radii.
+        radius: CornerRadius,
+    },
+    /// Draws a two-stop angular conic gradient inside a rounded rectangle.
+    ConicGradientRect {
+        /// Bounds in logical pixels.
+        rect: Rect,
+        /// Conic gradient specification.
+        gradient: ConicGradient,
         /// Corner radii.
         radius: CornerRadius,
     },
@@ -266,6 +315,19 @@ pub(crate) enum CachedDrawCommand {
         color: Color,
         /// Stroke width.
         width: f32,
+    },
+    /// Draws a repeating dashed anti-aliased line segment.
+    DashedLine {
+        /// Start point.
+        from: Point,
+        /// End point.
+        to: Point,
+        /// Stroke color.
+        color: Color,
+        /// Stroke width.
+        width: f32,
+        /// Repeating dash and gap pattern.
+        dash: StrokeDash,
     },
     /// Draws a filled anti-aliased circle.
     Circle {

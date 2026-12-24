@@ -2685,6 +2685,8 @@ pub(crate) fn mermaid_commands_union_bounds(commands: &[DrawCommand]) -> Option<
                 max_y = max_y.max(rect.bottom() + pad);
             }
             DrawCommand::LinearGradientRect { rect, .. }
+            | DrawCommand::RadialGradientRect { rect, .. }
+            | DrawCommand::ConicGradientRect { rect, .. }
             | DrawCommand::BoxShadow { rect, .. }
             | DrawCommand::BackdropBlur { rect, .. }
             | DrawCommand::TextRun { rect, .. }
@@ -2698,6 +2700,9 @@ pub(crate) fn mermaid_commands_union_bounds(commands: &[DrawCommand]) -> Option<
                 max_y = max_y.max(rect.bottom());
             }
             DrawCommand::Line {
+                from, to, width, ..
+            }
+            | DrawCommand::DashedLine {
                 from, to, width, ..
             } => {
                 let half_w: f32 = *width * 0.5;
@@ -2827,6 +2832,8 @@ pub(crate) fn mermaid_transform_commands(
                 }
             }
             DrawCommand::LinearGradientRect { rect, radius, .. }
+            | DrawCommand::RadialGradientRect { rect, radius, .. }
+            | DrawCommand::ConicGradientRect { rect, radius, .. }
             | DrawCommand::BoxShadow { rect, radius, .. }
             | DrawCommand::Image { rect, radius, .. }
             | DrawCommand::SharedImage { rect, radius, .. }
@@ -2858,6 +2865,22 @@ pub(crate) fn mermaid_transform_commands(
                 *from = mermaid_affine_point(*from, src_origin, dst_origin, scale);
                 *to = mermaid_affine_point(*to, src_origin, dst_origin, scale);
                 *width = (*width * scale).max(0.6);
+            }
+            DrawCommand::DashedLine {
+                from,
+                to,
+                width,
+                dash,
+                ..
+            } => {
+                *from = mermaid_affine_point(*from, src_origin, dst_origin, scale);
+                *to = mermaid_affine_point(*to, src_origin, dst_origin, scale);
+                *width = (*width * scale).max(0.6);
+                *dash = StrokeDash::new(
+                    dash.get_dash_len() * scale,
+                    dash.get_gap_len() * scale,
+                    dash.get_phase() * scale,
+                );
             }
             DrawCommand::Circle { center, radius, .. } => {
                 *center = mermaid_affine_point(*center, src_origin, dst_origin, scale);
