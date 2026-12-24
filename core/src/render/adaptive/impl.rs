@@ -893,22 +893,6 @@ impl CandidateScore {
             sample_count,
         }
     }
-
-    /// Attaches the measured sparse-effect `Hybrid` net gain in milliseconds over pure GPU and pure CPU.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Base candidate score.
-    /// - `f64` - Net gain in milliseconds (`<= 0.0` disqualifies `Hybrid`).
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated candidate score.
-    #[must_use]
-    pub fn with_hybrid_net_gain_ms(mut self, net_gain_ms: f64) -> Self {
-        self.set_hybrid_net_gain_ms(net_gain_ms);
-        self
-    }
 }
 
 /// Default budget-sliced warmup and deferred-release settings for `HandoffBudgetConfig`.

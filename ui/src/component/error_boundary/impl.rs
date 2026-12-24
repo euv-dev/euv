@@ -158,14 +158,14 @@ impl EuvErrorBoundary {
         } else {
             history_limit
         };
-        let mut cfg: SceneErrorBoundaryConfig = SceneErrorBoundaryConfig::named(name)
-            .with_max_consecutive_faults(resolved_max)
-            .with_history_limit(resolved_history);
+        let mut cfg: SceneErrorBoundaryConfig =
+            SceneErrorBoundaryConfig::named(name).with_max_consecutive_faults(resolved_max);
+        let _: &mut SceneErrorBoundaryConfig = cfg.set_history_limit(resolved_history);
         if let Some(style_override) = style {
-            cfg = cfg.with_style(style_override);
+            let _: &mut SceneErrorBoundaryConfig = cfg.set_style(Some(style_override));
         }
         if let Some(key_sig) = reset_key {
-            cfg = cfg.with_reset_key(key_sig);
+            let _: &mut SceneErrorBoundaryConfig = cfg.set_reset_key(Some(key_sig));
         }
         if let Some(notice_cb) = on_error {
             cfg = cfg.with_on_error(notice_cb);

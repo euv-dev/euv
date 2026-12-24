@@ -642,60 +642,63 @@ pub(crate) fn hotspot_scene_pointer_move_5k(iterations: usize) -> HotspotStressE
     win.set_size(800, 600).set_render(RenderConfig::hardware());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(win);
-    let Ok(mut app) = App::new(cfg.with_headless(true)) else {
-        return build_hotspot_entry(
+    run_headless_bench_app(
+        cfg,
+        build_hotspot_entry(
             HOTSPOT_SCENE_POINTER_ROUTE_5K,
             HOTSPOT_SUBSYSTEM_SCENE,
             &[],
             AllocationSnapshot::default(),
             HOTSPOT_INIT_FAILED.to_string(),
-        );
-    };
-    let _: NodeId = app.mount(|| {
-        let scroll_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Height::Size(Length::Percent(100.0))
-        };
-        let row_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Height::Size(Length::Number(28.0))
-            Interact::Cursor(CursorIcon::Pointer)
-        };
-        view! {
-            scroll {
-                style: scroll_style
-                for idx in 0..5_000usize {
-                    row {
-                        style: row_style
-                        text {
-                            { format!("{HOTSPOT_ROW_PREFIX} #{idx}") }
+        ),
+        move |mut app: App| {
+            let _: NodeId = app.mount(|| {
+                let scroll_style: Style = style! {
+                    Width::Size(Length::Percent(100.0))
+                    Height::Size(Length::Percent(100.0))
+                };
+                let row_style: Style = style! {
+                    Width::Size(Length::Percent(100.0))
+                    Height::Size(Length::Number(28.0))
+                    Interact::Cursor(CursorIcon::Pointer)
+                };
+                view! {
+                    scroll {
+                        style: scroll_style
+                        for idx in 0..5_000usize {
+                            row {
+                                style: row_style
+                                text {
+                                    { format!("{HOTSPOT_ROW_PREFIX} #{idx}") }
+                                }
+                            }
                         }
                     }
                 }
+            });
+            let wid: WindowId = app.get_window_state().get_id();
+            let _: Result<FrameStats, PlatformError> = app.step_frame();
+            let mut samples_us: Vec<f64> = Vec::with_capacity(count);
+            let alloc_guard: AllocationScopeGuard = AllocationScopeGuard::enter();
+            for step in 0..count {
+                let pos_y: f32 = 14.0 + ((step % 18) as f32) * 28.0;
+                let start: Instant = Instant::now();
+                app.dispatch_window_event(WindowEvent::PointerMove(
+                    wid,
+                    PointerEvent::mouse(200.0, pos_y),
+                ));
+                samples_us.push(start.elapsed().as_secs_f64() * 1_000_000.0);
             }
-        }
-    });
-    let wid: WindowId = app.get_window_state().get_id();
-    let _: Result<FrameStats, PlatformError> = app.step_frame();
-    let mut samples_us: Vec<f64> = Vec::with_capacity(count);
-    let alloc_guard: AllocationScopeGuard = AllocationScopeGuard::enter();
-    for step in 0..count {
-        let pos_y: f32 = 14.0 + ((step % 18) as f32) * 28.0;
-        let start: Instant = Instant::now();
-        app.dispatch_window_event(WindowEvent::PointerMove(
-            wid,
-            PointerEvent::mouse(200.0, pos_y),
-        ));
-        samples_us.push(start.elapsed().as_secs_f64() * 1_000_000.0);
-    }
-    let alloc_snap: AllocationSnapshot = alloc_guard.elapsed_snapshot();
-    drop(alloc_guard);
-    build_hotspot_entry(
-        HOTSPOT_SCENE_POINTER_ROUTE_5K,
-        HOTSPOT_SUBSYSTEM_SCENE,
-        &samples_us,
-        alloc_snap,
-        format!("rows=5000 moves={count}"),
+            let alloc_snap: AllocationSnapshot = alloc_guard.elapsed_snapshot();
+            drop(alloc_guard);
+            build_hotspot_entry(
+                HOTSPOT_SCENE_POINTER_ROUTE_5K,
+                HOTSPOT_SUBSYSTEM_SCENE,
+                &samples_us,
+                alloc_snap,
+                format!("rows=5000 moves={count}"),
+            )
+        },
     )
 }
 
@@ -716,73 +719,76 @@ pub(crate) fn hotspot_scene_scroll_dispatch_10k(iterations: usize) -> HotspotStr
     win.set_size(800, 600).set_render(RenderConfig::hardware());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(win);
-    let Ok(mut app) = App::new(cfg.with_headless(true)) else {
-        return build_hotspot_entry(
+    run_headless_bench_app(
+        cfg,
+        build_hotspot_entry(
             HOTSPOT_SCENE_SCROLL_DISPATCH_10K,
             HOTSPOT_SUBSYSTEM_SCENE,
             &[],
             AllocationSnapshot::default(),
             HOTSPOT_INIT_FAILED.to_string(),
-        );
-    };
-    let mut scroll_id: NodeId = NodeId::default();
-    let _: NodeId = app.mount(|| {
-        let scroll_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Height::Size(Length::Percent(100.0))
-        };
-        let row_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Height::Size(Length::Number(28.0))
-        };
-        view! {
-            scroll {
-                node_ref: scroll_id
-                style: scroll_style
-                for idx in 0..10_000usize {
-                    row {
-                        style: row_style
-                        text {
-                            { format!("{HOTSPOT_ROW_PREFIX} #{idx}") }
+        ),
+        move |mut app: App| {
+            let mut scroll_id: NodeId = NodeId::default();
+            let _: NodeId = app.mount(|| {
+                let scroll_style: Style = style! {
+                    Width::Size(Length::Percent(100.0))
+                    Height::Size(Length::Percent(100.0))
+                };
+                let row_style: Style = style! {
+                    Width::Size(Length::Percent(100.0))
+                    Height::Size(Length::Number(28.0))
+                };
+                view! {
+                    scroll {
+                        node_ref: scroll_id
+                        style: scroll_style
+                        for idx in 0..10_000usize {
+                            row {
+                                style: row_style
+                                text {
+                                    { format!("{HOTSPOT_ROW_PREFIX} #{idx}") }
+                                }
+                            }
                         }
                     }
                 }
+            });
+            let wid: WindowId = app.get_window_state().get_id();
+            let _: Result<FrameStats, PlatformError> = app.step_frame();
+            app.dispatch_window_event(WindowEvent::PointerMove(
+                wid,
+                PointerEvent::mouse(200.0, 200.0),
+            ));
+            let mut samples_us: Vec<f64> = Vec::with_capacity(count);
+            let mut layout_nodes: usize = 0;
+            let alloc_guard: AllocationScopeGuard = AllocationScopeGuard::enter();
+            for _ in 0..count {
+                let start: Instant = Instant::now();
+                app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 48.0)));
+                layout_nodes += app
+                    .step_frame()
+                    .map_or(0, |stats: FrameStats| stats.get_layout_nodes());
+                samples_us.push(start.elapsed().as_secs_f64() * 1_000_000.0);
             }
-        }
-    });
-    let wid: WindowId = app.get_window_state().get_id();
-    let _: Result<FrameStats, PlatformError> = app.step_frame();
-    app.dispatch_window_event(WindowEvent::PointerMove(
-        wid,
-        PointerEvent::mouse(200.0, 200.0),
-    ));
-    let mut samples_us: Vec<f64> = Vec::with_capacity(count);
-    let mut layout_nodes: usize = 0;
-    let alloc_guard: AllocationScopeGuard = AllocationScopeGuard::enter();
-    for _ in 0..count {
-        let start: Instant = Instant::now();
-        app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 48.0)));
-        if let Ok(stats) = app.step_frame() {
-            layout_nodes += stats.get_layout_nodes();
-        }
-        samples_us.push(start.elapsed().as_secs_f64() * 1_000_000.0);
-    }
-    let alloc_snap: AllocationSnapshot = alloc_guard.elapsed_snapshot();
-    drop(alloc_guard);
-    let final_y: f32 = app.get_scene().with_read(
-        |tree: &SceneTree| {
-            tree.get_node(scroll_id).map_or(0.0, |node: &SceneNode| {
-                node.get_layout_box().get_scroll_offset().get_y()
-            })
+            let alloc_snap: AllocationSnapshot = alloc_guard.elapsed_snapshot();
+            drop(alloc_guard);
+            let final_y: f32 = app.get_scene().with_read(
+                |tree: &SceneTree| {
+                    tree.get_node(scroll_id).map_or(0.0, |node: &SceneNode| {
+                        node.get_layout_box().get_scroll_offset().get_y()
+                    })
+                },
+                0.0,
+            );
+            build_hotspot_entry(
+                HOTSPOT_SCENE_SCROLL_DISPATCH_10K,
+                HOTSPOT_SUBSYSTEM_SCENE,
+                &samples_us,
+                alloc_snap,
+                format!("rows=10000 final_scroll_y={final_y:.1} layout_nodes={layout_nodes}"),
+            )
         },
-        0.0,
-    );
-    build_hotspot_entry(
-        HOTSPOT_SCENE_SCROLL_DISPATCH_10K,
-        HOTSPOT_SUBSYSTEM_SCENE,
-        &samples_us,
-        alloc_snap,
-        format!("rows=10000 final_scroll_y={final_y:.1} layout_nodes={layout_nodes}"),
     )
 }
 

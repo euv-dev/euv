@@ -311,14 +311,14 @@ pub(crate) fn motion_duration(base_secs: f32) -> f32 {
 /// - `NodeTransition` - Monotonic paint-only composite fade transition respecting Reduced Motion.
 #[must_use]
 pub(crate) fn theme_surface_transition(node: NodeId) -> NodeTransition {
-    NodeTransition::fade(
+    *NodeTransition::fade(
         node,
         THEME_TRANSITION_FROM_OPACITY,
         1.0,
         motion_duration(MOTION_STANDARD_SECS),
         false,
     )
-    .with_easing(MOTION_EASE_ENTER)
+    .set_easing(MOTION_EASE_ENTER)
 }
 
 /// Builds the unified smooth theme icon or swatch transition (`MOTION_STANDARD_SECS`, `MOTION_EASE_ENTER`, zero overshoot).
@@ -340,7 +340,8 @@ pub(crate) fn theme_icon_transition(node: NodeId) -> NodeTransition {
         false,
     )
     .with_scale(THEME_ICON_FROM_SCALE, 1.0)
-    .with_easing(MOTION_EASE_ENTER)
+    .set_easing(MOTION_EASE_ENTER)
+    .to_owned()
 }
 
 /// Builds the unified smooth `EuvSegmented` active pill selection transition (`MOTION_STANDARD_SECS`, `MOTION_EASE_ENTER`, zero overshoot).
@@ -369,7 +370,8 @@ pub(crate) fn segmented_pill_transition(node: NodeId, from_offset_x: f32) -> Nod
         false,
     )
     .with_scale(SEGMENTED_PILL_FROM_SCALE, 1.0)
-    .with_easing(MOTION_EASE_ENTER)
+    .set_easing(MOTION_EASE_ENTER)
+    .to_owned()
 }
 
 /// Builds the unified smooth dropdown enter transition shared by theme palette selectors (`MOTION_STANDARD_SECS`, `MOTION_EASE_ENTER`).
@@ -393,7 +395,8 @@ pub(crate) fn theme_dropdown_enter_transition(node: NodeId) -> NodeTransition {
         false,
     )
     .with_scale(THEME_DROPDOWN_CLOSED_SCALE, 1.0)
-    .with_easing(MOTION_EASE_ENTER)
+    .set_easing(MOTION_EASE_ENTER)
+    .to_owned()
 }
 
 /// Starts `theme_surface_transition(node)` on `tree` only when `node` is alive and currently visible.

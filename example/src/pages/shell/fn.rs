@@ -443,8 +443,8 @@ pub(crate) fn mount_native_app_shell(
             }
         })
     });
-    let page_node: NodeId = router
-        .outlet(move |matched: &EuvRouteMatch| {
+    let page_node: NodeId = {
+        let mut outlet_val: EuvRouterOutlet = router.outlet(move |matched: &EuvRouteMatch| {
             let tok: ThemeTokens =
                 ReactiveRuntime::untracked(|| state_for_outlet.get_theme().get_tokens().get());
             let route_path: String = matched.get_path().to_string();
@@ -454,12 +454,14 @@ pub(crate) fn mount_native_app_shell(
             EuvErrorBoundary::new(route_scope, tok)
                 .content(route_content)
                 .mount()
-        })
-        .with_theme(state_shell.get_theme().clone())
-        .with_page_padding(page_pad_sig)
-        .with_route_order(swipe_order.clone())
-        .with_double_back_exit(true)
-        .mount();
+        });
+        let _: &mut EuvRouterOutlet = outlet_val.set_theme(Some(state_shell.get_theme().clone()));
+        let _: &mut EuvRouterOutlet = outlet_val.set_page_padding(Some(page_pad_sig));
+        let _: &mut EuvRouterOutlet = outlet_val.set_route_order(swipe_order.clone());
+        let _: &mut EuvRouterOutlet = outlet_val.set_double_back_exit(true);
+        outlet_val
+    }
+    .mount();
     ui_context.get_scene().with_write(
         |tree: &mut SceneTree| {
             tree.attach_scope(page_node, sync_scope);
@@ -1356,11 +1358,11 @@ pub(crate) fn mount_topbar_scheme_dropdown_portal(
                         tree.mark_dirty(card, DIRTY_PAINT);
                     }
                     tree.start_transition(
-                        NodeTransition::fade(portal, 1.0, 1.0, dur, true)
-                            .with_easing(Easing::Linear),
+                        *NodeTransition::fade(portal, 1.0, 1.0, dur, true)
+                            .set_easing(Easing::Linear),
                     );
                     tree.start_transition(
-                        NodeTransition::slide_fade(
+                        *NodeTransition::slide_fade(
                             card,
                             Point::new(0.0, cur_ty),
                             Point::new(0.0, -6.0),
@@ -1369,7 +1371,7 @@ pub(crate) fn mount_topbar_scheme_dropdown_portal(
                             dur,
                             true,
                         )
-                        .with_easing(MOTION_EASE_EXIT),
+                        .set_easing(MOTION_EASE_EXIT),
                     );
                 } else {
                     tree.clear_subtree_hover(portal);

@@ -104,38 +104,6 @@ impl RaytraceConfig {
         }
     }
 
-    /// Selects the active ray-tracing integrator mode.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Base configuration.
-    /// - `RtIntegratorMode` - Integrator mode to activate.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated configuration.
-    #[must_use]
-    pub fn with_integrator(mut self, integrator: RtIntegratorMode) -> Self {
-        self.set_integrator(integrator);
-        self
-    }
-
-    /// Selects the display tone-mapping operator.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Base configuration.
-    /// - `RtTonemapMode` - Tone-mapping curve.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated configuration.
-    #[must_use]
-    pub fn with_tonemap(mut self, tonemap: RtTonemapMode) -> Self {
-        self.set_tonemap(tonemap);
-        self
-    }
-
     /// Sets the linear HDR exposure multiplier.
     ///
     /// # Arguments
@@ -165,54 +133,6 @@ impl RaytraceConfig {
     #[must_use]
     pub fn with_tile_size(mut self, tile_size: u32) -> Self {
         self.set_tile_size(tile_size.max(1));
-        self
-    }
-
-    /// Enables or disables the multi-pass À-Trous SVGF spatial denoiser.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Base configuration.
-    /// - `bool` - Whether SVGF denoising runs after accumulation.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated configuration.
-    #[must_use]
-    pub fn with_denoiser(mut self, enabled: bool) -> Self {
-        self.set_enable_denoiser(enabled);
-        self
-    }
-
-    /// Overrides the SVGF denoiser configuration.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Base configuration.
-    /// - `SvgfConfig` - Denoiser edge-stopping parameters.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated configuration.
-    #[must_use]
-    pub fn with_svgf(mut self, svgf: SvgfConfig) -> Self {
-        self.set_svgf(svgf);
-        self
-    }
-
-    /// Overrides the deterministic base RNG seed.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Base configuration.
-    /// - `u32` - Seed integer.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated configuration.
-    #[must_use]
-    pub fn with_seed(mut self, seed: u32) -> Self {
-        self.set_seed(seed);
         self
     }
 }

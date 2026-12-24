@@ -36,7 +36,8 @@ fn ui_i18n_strings_high_contrast_and_component_a11y_semantics_work() {
     win.set_size(800, 640).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(win);
-    let mut app: App = App::new(cfg.with_headless(true)).unwrap();
+    let _: &mut AppConfig = cfg.set_headless(true);
+    let mut app: App = App::new(cfg).unwrap();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let modal_open: Signal<bool> = Signal::new(true);
     let toast_vis: Signal<bool> = Signal::new(true);
@@ -173,7 +174,8 @@ fn ui_i18n_markdown_streaming_and_alert_live_regions_work() {
     win.set_size(900, 720).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(win);
-    let mut app: App = App::new(cfg.with_headless(true)).unwrap();
+    let _: &mut AppConfig = cfg.set_headless(true);
+    let mut app: App = App::new(cfg).unwrap();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let md_sig: Signal<String> = Signal::new("```rust\nfn demo() {}\n```".to_string());
     let streaming_sig: Signal<bool> = Signal::new(false);
@@ -266,7 +268,12 @@ fn ui_i18n_markdown_streaming_and_alert_live_regions_work() {
 #[test]
 fn a11y_inferred_button_derives_label_from_descendant_text_without_focus_live_chatter() {
     ReactiveRuntime::reset();
-    let mut app: App = App::new(AppConfig::default().with_headless(true)).unwrap();
+    let mut app: App = App::new({
+        let mut headless_cfg: AppConfig = AppConfig::default();
+        let _: &mut AppConfig = headless_cfg.set_headless(true);
+        headless_cfg
+    })
+    .unwrap();
     app.mount(|| {
         let mut ctx: Context = Context::current();
         let btn_node: NodeId = view! {

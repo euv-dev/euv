@@ -367,7 +367,8 @@ fn water_motion_permission_retries_after_denial_in_both_viewports() {
         .set_size(800, 600)
         .set_render(RenderConfig::software());
     config_spec.set_window(window);
-    let mut app: App = App::new(config_spec.with_headless(true)).expect("water permission app");
+    let _: &mut AppConfig = config_spec.set_headless(true);
+    let mut app: App = App::new(config_spec).expect("water permission app");
     let mut inline_viewport: NodeId = NodeId::default();
     let mut fullscreen_viewport: NodeId = NodeId::default();
     let _: NodeId = app.mount(move || {

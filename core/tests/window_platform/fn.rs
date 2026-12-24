@@ -29,7 +29,8 @@ fn pointer_click_input_typing_window_commands_and_router_work_end_to_end() {
         .set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
+    let _: &mut AppConfig = config_spec.set_headless(true);
+    let mut app: App = App::new(config_spec).unwrap();
     let _: NodeId = app.mount(|| {
         let mut ctx: Context = current_context();
         let root: NodeId = ctx.view(
@@ -296,8 +297,8 @@ fn capture_last_frame_zero_clone_headless_harmony_wearable() {
         .present_framebuffer(h_wid, &framebuffer)
         .unwrap();
     assert!(headless_off.last_framebuffer(h_wid).is_none());
-    let mut headless_on: HeadlessPlatform =
-        HeadlessPlatform::default().with_capture_last_frame(true);
+    let mut headless_on: HeadlessPlatform = HeadlessPlatform::default();
+    let _: &mut HeadlessPlatform = headless_on.set_capture_last_frame(true);
     let h_wid2: WindowId = headless_on.create_window(&config_spec).unwrap().get_id();
     headless_on
         .present_framebuffer(h_wid2, &framebuffer)
@@ -317,7 +318,8 @@ fn capture_last_frame_zero_clone_headless_harmony_wearable() {
         .present_framebuffer(hm_wid, &framebuffer)
         .unwrap();
     assert!(harmony_off.last_framebuffer(hm_wid).is_none());
-    let mut harmony_on: HarmonyPlatform = HarmonyPlatform::default().with_capture_last_frame(true);
+    let mut harmony_on: HarmonyPlatform = HarmonyPlatform::default();
+    let _: &mut HarmonyPlatform = harmony_on.set_capture_last_frame(true);
     let hm_wid2: WindowId = harmony_on.create_window(&config_spec).unwrap().get_id();
     harmony_on
         .present_framebuffer(hm_wid2, &framebuffer)
@@ -337,8 +339,8 @@ fn capture_last_frame_zero_clone_headless_harmony_wearable() {
         .present_framebuffer(w_wid, &framebuffer)
         .unwrap();
     assert!(wearable_off.last_framebuffer(w_wid).is_none());
-    let mut wearable_on: WearablePlatform =
-        WearablePlatform::default().with_capture_last_frame(true);
+    let mut wearable_on: WearablePlatform = WearablePlatform::default();
+    let _: &mut WearablePlatform = wearable_on.set_capture_last_frame(true);
     let w_wid2: WindowId = wearable_on.create_window(&config_spec).unwrap().get_id();
     wearable_on
         .present_framebuffer(w_wid2, &framebuffer)
@@ -454,7 +456,8 @@ fn input_chinese_utf8_navigation_selection_delete_copy_cut_and_multiline_keys() 
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(480, 200).set_render(RenderConfig::software());
     config_spec.set_window(win);
-    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
+    let _: &mut AppConfig = config_spec.set_headless(true);
+    let mut app: App = App::new(config_spec).unwrap();
     let mut input_id: NodeId = NodeId::default();
     let _: NodeId = app.mount(|| {
         let tree_handle: SceneHandle = current_context().get_scene().clone();
@@ -573,7 +576,8 @@ fn input_chinese_utf8_navigation_selection_delete_copy_cut_and_multiline_keys() 
     );
     assert_eq!(after_word_bs, "A你好 hello ");
 
-    let mut ml: InputNodeState = InputNodeState::text("abcde\n你好世界\n12").with_multiline(true);
+    let mut ml: InputNodeState = InputNodeState::text("abcde\n你好世界\n12");
+    let _: &mut InputNodeState = ml.set_multiline(true);
     ml.move_home(false, false);
     ml.move_right(false, false, false);
     ml.move_right(false, false, false);
@@ -594,7 +598,8 @@ fn input_text_caret_prefix_and_selection_rects_update_on_arrow_left() {
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(480, 200).set_render(RenderConfig::software());
     config_spec.set_window(win);
-    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
+    let _: &mut AppConfig = config_spec.set_headless(true);
+    let mut app: App = App::new(config_spec).unwrap();
     let _: NodeId = app.mount(|| {
         let tree_handle: SceneHandle = current_context().get_scene().clone();
         let mut computed_style: Style = Style::default();

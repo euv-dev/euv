@@ -22,7 +22,8 @@ fn miniapp_and_quickapp_present_framebuffer_zero_clone_by_default() {
             }
         )
     }));
-    let mut mini_on: MiniAppPlatform = MiniAppPlatform::default().with_capture_last_frame(true);
+    let mut mini_on: MiniAppPlatform = MiniAppPlatform::default();
+    let _: &mut MiniAppPlatform = mini_on.set_capture_last_frame(true);
     assert!(mini_on.get_capture_last_frame());
     let mini_on_state: WindowState = mini_on.create_window(&cfg).unwrap();
     let mini_on_id: WindowId = mini_on_state.get_id();
@@ -47,7 +48,8 @@ fn miniapp_and_quickapp_present_framebuffer_zero_clone_by_default() {
             }
         )
     }));
-    let mut quick_on: QuickAppPlatform = QuickAppPlatform::default().with_capture_last_frame(true);
+    let mut quick_on: QuickAppPlatform = QuickAppPlatform::default();
+    let _: &mut QuickAppPlatform = quick_on.set_capture_last_frame(true);
     assert!(quick_on.get_capture_last_frame());
     let quick_on_state: WindowState = quick_on.create_window(&cfg).unwrap();
     let quick_on_id: WindowId = quick_on_state.get_id();
@@ -224,7 +226,8 @@ fn qa_round1_static_idle_with_fps_hud_enters_true_zero_render_sleep() {
     win.set_size(640, 400).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(win);
-    let mut app: App = App::new(cfg.with_headless(true)).expect("headless app");
+    let _: &mut AppConfig = cfg.set_headless(true);
+    let mut app: App = App::new(cfg).expect("headless app");
     app.set_telemetry_enabled(true);
     let _: NodeId = app.mount(|| {
         let mut ctx: Context = current_context();
@@ -392,7 +395,8 @@ fn static_scene_idle_settle_timer_paints_idle_badge_then_parks_at_zero_work() {
         .set_render(RenderConfig::software());
     let mut app_cfg: AppConfig = AppConfig::default();
     app_cfg.set_window(win_cfg);
-    let mut app: App = App::new(app_cfg.with_headless(true)).expect("headless idle pill app");
+    let _: &mut AppConfig = app_cfg.set_headless(true);
+    let mut app: App = App::new(app_cfg).expect("headless idle pill app");
     let badge_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let badge_out: Rc<Cell<NodeId>> = Rc::clone(&badge_cell);
     let _: NodeId = app.mount(move || {

@@ -314,7 +314,8 @@ fn display_snapshot_serializes_all_current_a11y_roles_distinctly() {
     let _: &mut WindowConfig = win.set_size(320, 480).set_render(RenderConfig::software());
     let mut app_cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = app_cfg.set_window(win);
-    let mut app: App = App::new(app_cfg.with_headless(true)).unwrap();
+    let _: &mut AppConfig = app_cfg.set_headless(true);
+    let mut app: App = App::new(app_cfg).unwrap();
     let roles: [A11yRole; 24] = [
         A11yRole::Group,
         A11yRole::Window,
@@ -385,7 +386,8 @@ fn display_snapshot_dark_theme_contrast_matches_anomaly_auditor() {
     let _: &mut AppConfig = app_cfg
         .set_window(win)
         .set_clear_color(Color::hex(0x111827));
-    let mut app: App = App::new(app_cfg.with_headless(true)).unwrap();
+    let _: &mut AppConfig = app_cfg.set_headless(true);
+    let mut app: App = App::new(app_cfg).unwrap();
     let _: NodeId = app.mount(|| {
         let mut ctx: Context = Context::current();
         let root: NodeId = ctx.view(style! {
@@ -447,7 +449,8 @@ fn display_snapshot_intersects_nested_scroll_and_hidden_clip_bounds() {
     let _: &mut WindowConfig = win.set_size(240, 240).set_render(RenderConfig::software());
     let mut app_cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = app_cfg.set_window(win);
-    let mut app: App = App::new(app_cfg.with_headless(true)).unwrap();
+    let _: &mut AppConfig = app_cfg.set_headless(true);
+    let mut app: App = App::new(app_cfg).unwrap();
     let _: NodeId = app.mount(|| {
         let mut ctx: Context = Context::current();
         let root: NodeId = ctx.view(style! {
@@ -512,7 +515,12 @@ fn live_ui_anomaly_counts_replace_headless_counts_without_double_counting() {
 #[test]
 fn live_verify_keeps_unobservable_gpu_and_console_metrics_unobservable() {
     ReactiveRuntime::reset();
-    let mut app: App = App::new(AppConfig::default().with_headless(true)).unwrap();
+    let mut app: App = App::new({
+        let mut headless_cfg: AppConfig = AppConfig::default();
+        let _: &mut AppConfig = headless_cfg.set_headless(true);
+        headless_cfg
+    })
+    .unwrap();
     let report: VerifyProtocolReportV1 =
         VerifyProtocolReportV1::run_live(&mut app, VerifySuiteFilter::Visual, None);
     let visual: &VisualQualitySuiteReport = report.get_suites().get_visual_quality();
@@ -524,7 +532,12 @@ fn live_verify_keeps_unobservable_gpu_and_console_metrics_unobservable() {
 #[test]
 fn live_verify_protocol_preserves_caller_signals_effects_and_scopes() {
     ReactiveRuntime::reset();
-    let mut app: App = App::new(AppConfig::default().with_headless(true)).unwrap();
+    let mut app: App = App::new({
+        let mut headless_cfg: AppConfig = AppConfig::default();
+        let _: &mut AppConfig = headless_cfg.set_headless(true);
+        headless_cfg
+    })
+    .unwrap();
     let fires: Rc<Cell<usize>> = Rc::new(Cell::new(0));
     let effect_fires: Rc<Cell<usize>> = Rc::clone(&fires);
     let (scope, signal): (Scope, Signal<u32>) = Scope::run(|_scope: Scope| {
@@ -597,7 +610,8 @@ fn universal_ai_protocol_dispatcher_serves_all_six_operations() {
     let _: &mut WindowConfig = win.set_size(480, 320).set_render(RenderConfig::software());
     let mut app_cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = app_cfg.set_window(win);
-    let mut app: App = App::new(app_cfg.with_headless(true)).unwrap();
+    let _: &mut AppConfig = app_cfg.set_headless(true);
+    let mut app: App = App::new(app_cfg).unwrap();
     app.set_telemetry_enabled(true);
     let _: NodeId = app.mount(|| {
         let mut ctx: Context = Context::current();
@@ -675,7 +689,8 @@ fn dev_automation_bridge_exposes_all_five_verify_protocol_http_endpoints() {
     let _: &mut WindowConfig = win.set_size(400, 300).set_render(RenderConfig::software());
     let mut app_cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = app_cfg.set_window(win);
-    let mut app: App = App::new(app_cfg.with_headless(true)).unwrap();
+    let _: &mut AppConfig = app_cfg.set_headless(true);
+    let mut app: App = App::new(app_cfg).unwrap();
     let _: NodeId = app.mount(|| {
         let mut ctx: Context = Context::current();
         let root: NodeId = ctx.view(style! {
@@ -753,7 +768,8 @@ fn verify_protocol_three_d_ghost_unobservable_and_dispatch_new_ops() {
     let _: &mut WindowConfig = win.set_size(320, 180).set_render(RenderConfig::software());
     let mut app_cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = app_cfg.set_window(win).set_clear_color(COLOR_WHITE);
-    let mut app: App = App::new(app_cfg.with_headless(true)).unwrap();
+    let _: &mut AppConfig = app_cfg.set_headless(true);
+    let mut app: App = App::new(app_cfg).unwrap();
     let _: NodeId = app.mount(|| {
         let mut ctx: Context = Context::current();
         let root: NodeId = ctx.view(
@@ -826,7 +842,8 @@ fn verify_protocol_three_d_ghost_unobservable_and_dispatch_new_ops() {
     let _: &mut WindowConfig = no_fb_win.set_size(120, 80).set_render(no_fb_rc);
     let mut no_fb_cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = no_fb_cfg.set_window(no_fb_win);
-    let mut no_fb_app: App = App::new(no_fb_cfg.with_headless(true)).unwrap();
+    let _: &mut AppConfig = no_fb_cfg.set_headless(true);
+    let mut no_fb_app: App = App::new(no_fb_cfg).unwrap();
     let live_nofb: VerifyProtocolReportV1 =
         VerifyProtocolReportV1::run_live(&mut no_fb_app, VerifySuiteFilter::Visual, None);
     assert!(
@@ -1022,7 +1039,8 @@ fn verify_protocol_checks_verifier_version_idle_rss_long_scroll_and_soak_gates()
     let _: &mut WindowConfig = win.set_size(160, 120).set_render(RenderConfig::software());
     let mut app_cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = app_cfg.set_window(win).set_clear_color(COLOR_WHITE);
-    let mut app: App = App::new(app_cfg.with_headless(true)).unwrap();
+    let _: &mut AppConfig = app_cfg.set_headless(true);
+    let mut app: App = App::new(app_cfg).unwrap();
     let _: NodeId = app.mount(|| {
         let mut ctx: Context = Context::current();
         ctx.text("LivePerf".to_string(), Style::default())

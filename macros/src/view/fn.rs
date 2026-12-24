@@ -1412,61 +1412,60 @@ fn expand_primitive_element(element: &ViewElement) -> proc_macro2::TokenStream {
         && !has_individual_a11y;
     if !only_on_click {
         if let Some(focusable_expr) = focusable {
-            patch_calls
-                .push(quote_spanned! {focusable_expr.span()=> .with_focusable(#focusable_expr) });
+            patch_calls.push(quote_spanned! {focusable_expr.span()=> .set_focusable(::core::option::Option::Some(#focusable_expr)) });
         }
         if let Some(callback) = on_click {
             patch_calls.push(
-                quote_spanned! {callback.span()=> .with_on_click(::euv::NodeInitPatch::into_ui_event_handler(#callback)) },
+                quote_spanned! {callback.span()=> .set_on_click(::core::option::Option::Some(::euv::NodeInitPatch::into_ui_event_handler(#callback))) },
             );
         }
         if let Some(callback) = on_change {
             patch_calls.push(
-                quote_spanned! {callback.span()=> .with_on_change(::euv::NodeInitPatch::into_ui_event_handler(#callback)) },
+                quote_spanned! {callback.span()=> .set_on_change(::core::option::Option::Some(::euv::NodeInitPatch::into_ui_event_handler(#callback))) },
             );
         }
         if let Some(callback) = on_scroll {
             patch_calls.push(
-                quote_spanned! {callback.span()=> .with_on_scroll(::euv::NodeInitPatch::into_ui_event_handler(#callback)) },
+                quote_spanned! {callback.span()=> .set_on_scroll(::core::option::Option::Some(::euv::NodeInitPatch::into_ui_event_handler(#callback))) },
             );
         }
         if let Some(callback) = on_pointer_down {
-            patch_calls.push(quote_spanned! {callback.span()=> .with_on_pointer_down(::euv::NodeInitPatch::into_ui_event_handler(#callback)) });
+            patch_calls.push(quote_spanned! {callback.span()=> .set_on_pointer_down(::core::option::Option::Some(::euv::NodeInitPatch::into_ui_event_handler(#callback))) });
         }
         if let Some(callback) = on_pointer_move {
-            patch_calls.push(quote_spanned! {callback.span()=> .with_on_pointer_move(::euv::NodeInitPatch::into_ui_event_handler(#callback)) });
+            patch_calls.push(quote_spanned! {callback.span()=> .set_on_pointer_move(::core::option::Option::Some(::euv::NodeInitPatch::into_ui_event_handler(#callback))) });
         }
         if let Some(callback) = on_pointer_up {
-            patch_calls.push(quote_spanned! {callback.span()=> .with_on_pointer_up(::euv::NodeInitPatch::into_ui_event_handler(#callback)) });
+            patch_calls.push(quote_spanned! {callback.span()=> .set_on_pointer_up(::core::option::Option::Some(::euv::NodeInitPatch::into_ui_event_handler(#callback))) });
         }
         if let Some(callback) = on_pointer_enter {
-            patch_calls.push(quote_spanned! {callback.span()=> .with_on_pointer_enter(::euv::NodeInitPatch::into_ui_event_handler(#callback)) });
+            patch_calls.push(quote_spanned! {callback.span()=> .set_on_pointer_enter(::core::option::Option::Some(::euv::NodeInitPatch::into_ui_event_handler(#callback))) });
         }
         if let Some(callback) = on_pointer_leave {
-            patch_calls.push(quote_spanned! {callback.span()=> .with_on_pointer_leave(::euv::NodeInitPatch::into_ui_event_handler(#callback)) });
+            patch_calls.push(quote_spanned! {callback.span()=> .set_on_pointer_leave(::core::option::Option::Some(::euv::NodeInitPatch::into_ui_event_handler(#callback))) });
         }
         if let Some(callback) = on_hover {
             patch_calls.push(
-                quote_spanned! {callback.span()=> .with_on_hover(::euv::NodeInitPatch::into_ui_event_handler(#callback)) },
+                quote_spanned! {callback.span()=> .set_on_hover(::euv::NodeInitPatch::into_ui_event_handler(#callback)) },
             );
         }
         if let Some(callback) = on_key {
             patch_calls.push(
-                quote_spanned! {callback.span()=> .with_on_key(::euv::NodeInitPatch::into_ui_event_handler(#callback)) },
+                quote_spanned! {callback.span()=> .set_on_key_down(::core::option::Option::Some(::euv::NodeInitPatch::into_ui_event_handler(#callback))) },
             );
         }
         if let Some(callback) = on_focus {
             patch_calls.push(
-                quote_spanned! {callback.span()=> .with_on_focus(::euv::NodeInitPatch::into_ui_event_handler(#callback)) },
+                quote_spanned! {callback.span()=> .set_on_focus(::core::option::Option::Some(::euv::NodeInitPatch::into_ui_event_handler(#callback))) },
             );
         }
         if let Some(callback) = on_blur {
             patch_calls.push(
-                quote_spanned! {callback.span()=> .with_on_blur(::euv::NodeInitPatch::into_ui_event_handler(#callback)) },
+                quote_spanned! {callback.span()=> .set_on_blur(::core::option::Option::Some(::euv::NodeInitPatch::into_ui_event_handler(#callback))) },
             );
         }
         if let Some(props_expr) = a11y_full {
-            patch_calls.push(quote_spanned! {props_expr.span()=> .with_a11y(#props_expr) });
+            patch_calls.push(quote_spanned! {props_expr.span()=> .set_a11y(::core::option::Option::Some(#props_expr)) });
         } else if has_individual_a11y {
             let role_expr: proc_macro2::TokenStream = match a11y_role {
                 Some(role_prop) => quote_spanned! {role_prop.span()=> #role_prop },
@@ -1521,7 +1520,7 @@ fn expand_primitive_element(element: &ViewElement) -> proc_macro2::TokenStream {
                 None => quote! {},
             };
             patch_calls.push(quote! {
-                .with_a11y({
+                .set_a11y(::core::option::Option::Some({
                     let mut __euv_a11y: ::euv::A11yProps = ::euv::A11yProps::new(#role_expr, #label_expr);
                     #hint_stmt
                     #val_stmt
@@ -1534,7 +1533,7 @@ fn expand_primitive_element(element: &ViewElement) -> proc_macro2::TokenStream {
                     #selected_stmt
                     #modal_stmt
                     __euv_a11y
-                })
+                }))
             });
         }
     }
@@ -1546,7 +1545,11 @@ fn expand_primitive_element(element: &ViewElement) -> proc_macro2::TokenStream {
         node_expr = quote! {
             ::euv::NodeInitPatch::finish_node_patch(
                 #node_expr,
-                ::euv::NodeInitPatch::default() #(#patch_calls)*,
+                {
+                    let mut __euv_patch: ::euv::NodeInitPatch = ::euv::NodeInitPatch::default();
+                    let _: &mut ::euv::NodeInitPatch = __euv_patch #(#patch_calls)*;
+                    __euv_patch
+                },
             )
         };
     }

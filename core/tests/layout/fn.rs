@@ -340,7 +340,8 @@ fn scroll_offset_preserved_across_freeze_resume_and_inplace_restyle() {
     win.set_size(480, 320).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
+    let _: &mut AppConfig = config_spec.set_headless(true);
+    let mut app: App = App::new(config_spec).unwrap();
     let (page_a, scroll_a, page_b, scroll_b): (NodeId, NodeId, NodeId, NodeId) =
         app.get_scene().with_write(
             |tree: &mut SceneTree| {
@@ -501,7 +502,8 @@ fn nested_bidirectional_scroll_container_scrolls_both_axes_and_chains_leftover_t
     win.set_size(1280, 720).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
+    let _: &mut AppConfig = config_spec.set_headless(true);
+    let mut app: App = App::new(config_spec).unwrap();
     let (outer_sc, inner_sc): (NodeId, NodeId) = app.get_scene().with_write(
         |tree: &mut SceneTree| {
             let root: NodeId = tree.get_root();
@@ -901,7 +903,8 @@ fn partial_layout_damage_matches_full_redraw_bit_exact_across_mutations() {
             .set_render(RenderConfig::software());
         let mut config_spec: AppConfig = AppConfig::default();
         config_spec.set_window(win_cfg);
-        let mut app: App = App::new(config_spec.with_headless(true)).expect("headless app");
+        let _: &mut AppConfig = config_spec.set_headless(true);
+        let mut app: App = App::new(config_spec).expect("headless app");
         app.set_partial_layout_damage(partial_enabled);
         app.set_telemetry_enabled(true);
         let mut ids: (NodeId, NodeId, NodeId, NodeId, NodeId, NodeId) = (
@@ -2111,7 +2114,8 @@ fn length_fit_content_hugs_in_column_and_centers_vertically_in_row() {
     let _: &mut WindowConfig = win.set_size(480, 320).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     let _: &mut AppConfig = config_spec.set_window(win);
-    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
+    let _: &mut AppConfig = config_spec.set_headless(true);
+    let mut app: App = App::new(config_spec).unwrap();
     let (col_pill, row_node, row_pill): (NodeId, NodeId, NodeId) = app.get_scene().with_write(
         |tree: &mut SceneTree| {
             let root: NodeId = tree.get_root();
@@ -2184,7 +2188,8 @@ fn context_schedule_timeout_fires_deterministically_and_honors_cancel() {
     let _: &mut WindowConfig = win.set_size(320, 200).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     let _: &mut AppConfig = config_spec.set_window(win);
-    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
+    let _: &mut AppConfig = config_spec.set_headless(true);
+    let mut app: App = App::new(config_spec).unwrap();
     let fired_count: Rc<Cell<u32>> = Rc::new(Cell::new(0));
     let cancelled_count: Rc<Cell<u32>> = Rc::new(Cell::new(0));
     let fired_clone: Rc<Cell<u32>> = Rc::clone(&fired_count);
@@ -2217,7 +2222,8 @@ fn single_line_clip_input_preserves_glyph_spacing_and_pans_long_value() {
     let _: &mut WindowConfig = win.set_size(320, 120).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     let _: &mut AppConfig = config_spec.set_window(win);
-    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
+    let _: &mut AppConfig = config_spec.set_headless(true);
+    let mut app: App = App::new(config_spec).unwrap();
     let long_value: String = "alpha_beta_gamma_delta_epsilon_zeta_eta_theta_iota".to_string();
     let input_id: NodeId = app.get_scene().with_write(
         |tree: &mut SceneTree| {
@@ -2295,7 +2301,8 @@ fn flex_grow_align_self_stretch_centers_nested_row_and_syncs_window_events() {
     let _: &mut WindowConfig = win.set_size(480, 200).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     let _: &mut AppConfig = config_spec.set_window(win);
-    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
+    let _: &mut AppConfig = config_spec.set_headless(true);
+    let mut app: App = App::new(config_spec).unwrap();
     let (outer_row, inner_text): (NodeId, NodeId) = app.get_scene().with_write(
         |tree: &mut SceneTree| {
             let root: NodeId = tree.get_root();

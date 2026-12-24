@@ -432,9 +432,12 @@ fn probe_ui_consistency_suite(
     let audit_cfg: UiAnomalyAuditConfig = if multi_viewport {
         UiAnomalyAuditConfig::strict()
     } else {
-        UiAnomalyAuditConfig::default()
-            .with_orphan_input_action_button(true)
-            .with_interior_blank_void(true)
+        {
+            let mut item_val: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default();
+            let _: &mut UiAnomalyAuditConfig = item_val.set_check_orphan_input_action_button(true);
+            let _: &mut UiAnomalyAuditConfig = item_val.set_check_interior_blank_void(true);
+            item_val
+        }
     };
     let full_matrix: [(PlatformKind, u32, u32, ThemeMode); 7] = [
         (PlatformKind::Ios, 320, 568, ThemeMode::Dark),
@@ -1037,14 +1040,16 @@ fn probe_route_pre_reveal() -> u64 {
                     }
                 },
             );
-        let outlet: NodeId = router
-            .outlet(|_: &EuvRouteMatch| {
+        let outlet: NodeId = {
+            let mut outlet_val: EuvRouterOutlet = router.outlet(|_: &EuvRouteMatch| {
                 view! {
                     text { { VERIFY_PROBE_FALLBACK } }
                 }
-            })
-            .with_page_padding(page_pad)
-            .mount();
+            });
+            let _: &mut EuvRouterOutlet = outlet_val.set_page_padding(Some(page_pad));
+            outlet_val
+        }
+        .mount();
         let sidebar: NodeId = view! {
             column {
                 text { { VERIFY_PROBE_SIDEBAR } }
@@ -3528,9 +3533,10 @@ pub(crate) fn run_live_verify_protocol_with_config(
                 .get_active_route()
                 .clone()
         });
-    let audit_cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default()
-        .with_orphan_input_action_button(true)
-        .with_interior_blank_void(true);
+    let mut audit_cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default();
+    let _: &mut UiAnomalyAuditConfig = audit_cfg
+        .set_check_orphan_input_action_button(true)
+        .set_check_interior_blank_void(true);
     let anomaly_report: UiAnomalyReport = UiAnomalyAuditor::audit_app(app, &audit_cfg);
     let live_orphan_buttons: u64 = anomaly_report
         .findings_for_rule(UiAnomalyRule::OrphanInputActionButton)

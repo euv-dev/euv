@@ -267,22 +267,6 @@ impl QuickAppPlatform {
         }
     }
 
-    /// Enables or disables retaining a cloned snapshot of the last presented framebuffer.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - QuickApp platform value.
-    /// - `bool` - `true` to capture snapshots on each present; `false` for zero-clone production mode.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated QuickApp platform backend.
-    #[must_use]
-    pub fn with_capture_last_frame(mut self, enabled: bool) -> Self {
-        self.set_capture_last_frame(enabled);
-        self
-    }
-
     /// Returns the last presented framebuffer snapshot for `id` when `capture_last_frame` is enabled.
     ///
     /// # Arguments

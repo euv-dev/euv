@@ -24,7 +24,8 @@ fn transition_to_idle_zeroes_live_and_present_fps_and_preserves_idle_across_badg
         .set_render(RenderConfig::software());
     let mut app_cfg: AppConfig = AppConfig::default();
     app_cfg.set_window(win_cfg);
-    let mut app: App = App::new(app_cfg.with_headless(true)).expect("headless idle settle app");
+    let _: &mut AppConfig = app_cfg.set_headless(true);
+    let mut app: App = App::new(app_cfg).expect("headless idle settle app");
     let badge_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let badge_out: Rc<Cell<NodeId>> = Rc::clone(&badge_cell);
     let _: NodeId = app.mount(move || {
@@ -107,7 +108,8 @@ fn benign_os_events_and_device_motion_do_not_block_idle_settle_or_revert_idle_pa
         .set_render(RenderConfig::software());
     let mut app_cfg: AppConfig = AppConfig::default();
     app_cfg.set_window(win_cfg);
-    let mut app: App = App::new(app_cfg.with_headless(true)).expect("headless benign wake app");
+    let _: &mut AppConfig = app_cfg.set_headless(true);
+    let mut app: App = App::new(app_cfg).expect("headless benign wake app");
     let wid: WindowId = app.get_window_state().get_id();
     let badge_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let badge_out: Rc<Cell<NodeId>> = Rc::clone(&badge_cell);
@@ -192,7 +194,8 @@ fn interactive_wake_restores_nonzero_live_fps_then_returns_cleanly_to_idle() {
         .set_render(RenderConfig::software());
     let mut app_cfg: AppConfig = AppConfig::default();
     app_cfg.set_window(win_cfg);
-    let mut app: App = App::new(app_cfg.with_headless(true)).expect("headless wake cycle app");
+    let _: &mut AppConfig = app_cfg.set_headless(true);
+    let mut app: App = App::new(app_cfg).expect("headless wake cycle app");
     let counter: Signal<u32> = Signal::new(0);
     let badge_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let badge_out: Rc<Cell<NodeId>> = Rc::clone(&badge_cell);
@@ -274,7 +277,8 @@ fn unchanged_safe_area_theme_resize_and_refresh_updates_preserve_idle_badge() {
         .set_render(RenderConfig::software());
     let mut app_cfg: AppConfig = AppConfig::default();
     app_cfg.set_window(win_cfg);
-    let mut app: App = App::new(app_cfg.with_headless(true)).expect("headless idempotent idle app");
+    let _: &mut AppConfig = app_cfg.set_headless(true);
+    let mut app: App = App::new(app_cfg).expect("headless idempotent idle app");
     let window_id: WindowId = app.get_window_state().get_id();
     let initial_safe_area: SafeAreaInsets = SafeAreaInsets::new(42.0, 0.0, 24.0, 0.0);
     app.dispatch_window_event(WindowEvent::SafeAreaChanged(window_id, initial_safe_area));

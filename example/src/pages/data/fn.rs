@@ -337,12 +337,22 @@ pub(crate) fn build_showcase_file_tree_nodes() -> Vec<EuvFileTreeNode> {
             DATA_EXP_DIR_SRC,
             DATA_EXP_DIR_SRC,
             vec![
-                EuvFileTreeNode::file(DATA_EXP_PATH_LIB_RS, DATA_EXP_NAME_LIB_RS)
-                    .with_git_status(VscodeGitStatus::Modified),
+                {
+                    let mut item_val: EuvFileTreeNode =
+                        EuvFileTreeNode::file(DATA_EXP_PATH_LIB_RS, DATA_EXP_NAME_LIB_RS);
+                    let _: &mut EuvFileTreeNode =
+                        item_val.set_git_status(VscodeGitStatus::Modified);
+                    item_val
+                },
                 EuvFileTreeNode::file(DATA_EXP_PATH_MAIN_RS, DATA_EXP_NAME_MAIN_RS),
                 EuvFileTreeNode::file(DATA_EXP_PATH_STYLES_CSS, DATA_EXP_NAME_STYLES_CSS),
-                EuvFileTreeNode::file(DATA_EXP_PATH_INDEX_HTML, DATA_EXP_NAME_INDEX_HTML)
-                    .with_git_status(VscodeGitStatus::Untracked),
+                {
+                    let mut item_val: EuvFileTreeNode =
+                        EuvFileTreeNode::file(DATA_EXP_PATH_INDEX_HTML, DATA_EXP_NAME_INDEX_HTML);
+                    let _: &mut EuvFileTreeNode =
+                        item_val.set_git_status(VscodeGitStatus::Untracked);
+                    item_val
+                },
             ],
         ),
         EuvFileTreeNode::dir(
@@ -353,10 +363,24 @@ pub(crate) fn build_showcase_file_tree_nodes() -> Vec<EuvFileTreeNode> {
                     DATA_EXP_DIR_CRATES_UI,
                     DATA_EXP_NAME_UI,
                     vec![
-                        EuvFileTreeNode::file(DATA_EXP_PATH_UI_CARGO, DATA_EXP_NAME_CARGO_TOML)
-                            .with_git_status(VscodeGitStatus::Modified),
-                        EuvFileTreeNode::file(DATA_EXP_PATH_UI_EXPLORER, DATA_EXP_NAME_EXPLORER_RS)
-                            .with_git_status(VscodeGitStatus::Added),
+                        {
+                            let mut item_val: EuvFileTreeNode = EuvFileTreeNode::file(
+                                DATA_EXP_PATH_UI_CARGO,
+                                DATA_EXP_NAME_CARGO_TOML,
+                            );
+                            let _: &mut EuvFileTreeNode =
+                                item_val.set_git_status(VscodeGitStatus::Modified);
+                            item_val
+                        },
+                        {
+                            let mut item_val: EuvFileTreeNode = EuvFileTreeNode::file(
+                                DATA_EXP_PATH_UI_EXPLORER,
+                                DATA_EXP_NAME_EXPLORER_RS,
+                            );
+                            let _: &mut EuvFileTreeNode =
+                                item_val.set_git_status(VscodeGitStatus::Added);
+                            item_val
+                        },
                     ],
                 ),
                 EuvFileTreeNode::dir(
@@ -374,8 +398,12 @@ pub(crate) fn build_showcase_file_tree_nodes() -> Vec<EuvFileTreeNode> {
             DATA_EXP_DIR_ASSETS,
             vec![
                 EuvFileTreeNode::file(DATA_EXP_PATH_SCHEMA_SQL, DATA_EXP_NAME_SCHEMA_SQL),
-                EuvFileTreeNode::file(DATA_EXP_PATH_DEPLOY_YML, DATA_EXP_NAME_DEPLOY_YML)
-                    .with_git_status(VscodeGitStatus::Added),
+                {
+                    let mut item_val: EuvFileTreeNode =
+                        EuvFileTreeNode::file(DATA_EXP_PATH_DEPLOY_YML, DATA_EXP_NAME_DEPLOY_YML);
+                    let _: &mut EuvFileTreeNode = item_val.set_git_status(VscodeGitStatus::Added);
+                    item_val
+                },
             ],
         ),
         EuvFileTreeNode::dir(
@@ -390,17 +418,27 @@ pub(crate) fn build_showcase_file_tree_nodes() -> Vec<EuvFileTreeNode> {
                 )],
             )],
         ),
-        EuvFileTreeNode::dir(
-            DATA_EXP_DIR_TARGET,
-            DATA_EXP_DIR_TARGET,
-            vec![
-                EuvFileTreeNode::file(DATA_EXP_PATH_DEBUG_LOG, DATA_EXP_NAME_DEBUG_LOG)
-                    .with_git_status(VscodeGitStatus::Ignored),
-            ],
-        )
-        .with_git_status(VscodeGitStatus::Ignored),
-        EuvFileTreeNode::file(DATA_EXP_NAME_CARGO_TOML, DATA_EXP_NAME_CARGO_TOML)
-            .with_git_status(VscodeGitStatus::Modified),
+        {
+            let mut item_val: EuvFileTreeNode = EuvFileTreeNode::dir(
+                DATA_EXP_DIR_TARGET,
+                DATA_EXP_DIR_TARGET,
+                vec![{
+                    let mut debug_node: EuvFileTreeNode =
+                        EuvFileTreeNode::file(DATA_EXP_PATH_DEBUG_LOG, DATA_EXP_NAME_DEBUG_LOG);
+                    let _: &mut EuvFileTreeNode =
+                        debug_node.set_git_status(VscodeGitStatus::Ignored);
+                    debug_node
+                }],
+            );
+            let _: &mut EuvFileTreeNode = item_val.set_git_status(VscodeGitStatus::Ignored);
+            item_val
+        },
+        {
+            let mut item_val: EuvFileTreeNode =
+                EuvFileTreeNode::file(DATA_EXP_NAME_CARGO_TOML, DATA_EXP_NAME_CARGO_TOML);
+            let _: &mut EuvFileTreeNode = item_val.set_git_status(VscodeGitStatus::Modified);
+            item_val
+        },
         EuvFileTreeNode::file(DATA_EXP_NAME_DOCKERFILE, DATA_EXP_NAME_DOCKERFILE),
         EuvFileTreeNode::file(DATA_EXP_NAME_README_MD, DATA_EXP_NAME_README_MD),
         EuvFileTreeNode::file(DATA_EXP_NAME_GITIGNORE, DATA_EXP_NAME_GITIGNORE),

@@ -180,22 +180,6 @@ impl SpatialAudioSource3D {
         }
     }
 
-    /// Sets linear velocity for Doppler pitch calculation.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Source emitter.
-    /// - `Vec3` - Velocity in meters/sec.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated spatial audio source.
-    #[must_use]
-    pub fn with_velocity(mut self, velocity: Vec3) -> Self {
-        self.set_velocity(velocity);
-        self
-    }
-
     /// Sets nominal volume and audible `[min_distance, max_distance]` range.
     ///
     /// # Arguments

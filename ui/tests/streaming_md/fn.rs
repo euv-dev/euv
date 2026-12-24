@@ -421,7 +421,8 @@ fn streaming_markdown_widget_mounts_incrementally_handles_citations_and_sticky_s
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
     let mut config: AppConfig = AppConfig::default();
     config.set_window(WindowConfig::default().set_size(900, 700).clone());
-    let mut app: App = App::new(config.with_headless(true)).expect("headless app");
+    let _: &mut AppConfig = config.set_headless(true);
+    let mut app: App = App::new(config).expect("headless app");
     let content_sig: Signal<String> =
         Signal::new("# Title\n\nFirst paragraph [1].\n\n".to_string());
     let streaming_sig: Signal<bool> = Signal::new(true);
@@ -538,7 +539,8 @@ fn ai_chat_thread_message_and_composer_mount_and_interact_cleanly() {
         let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, mode);
         let mut config: AppConfig = AppConfig::default();
         config.set_window(WindowConfig::default().set_size(960, 720).clone());
-        let mut app: App = App::new(config.with_headless(true)).expect("headless app");
+        let _: &mut AppConfig = config.set_headless(true);
+        let mut app: App = App::new(config).expect("headless app");
         let messages_sig: Signal<Vec<ChatMessageData>> = Signal::new(vec![
             ChatMessageData::new(
                 "m1".to_string(),
@@ -653,7 +655,8 @@ fn ai_chat_composer_ime_preedit_commit_and_window_enter_clear_cleanly() {
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
     let mut config: AppConfig = AppConfig::default();
     config.set_window(WindowConfig::default().set_size(960, 720).clone());
-    let mut app: App = App::new(config.with_headless(true)).expect("headless app");
+    let _: &mut AppConfig = config.set_headless(true);
+    let mut app: App = App::new(config).expect("headless app");
     let draft_sig: Signal<String> = Signal::new(String::new());
     let streaming_sig: Signal<bool> = Signal::new(false);
     let sent_msgs: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
@@ -828,7 +831,8 @@ fn diff_viewer_computes_word_diffs_passes_34_theme_wcag_and_mounts_modes() {
         let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Linear, mode);
         let mut config: AppConfig = AppConfig::default();
         config.set_window(WindowConfig::default().set_size(960, 640).clone());
-        let mut app: App = App::new(config.with_headless(true)).expect("headless app");
+        let _: &mut AppConfig = config.set_headless(true);
+        let mut app: App = App::new(config).expect("headless app");
         let root_id: NodeId = app.mount(move || {
             EuvDiffViewer::new(old_src.to_string(), new_src.to_string(), tokens)
                 .old_title("old.rs")
@@ -892,7 +896,8 @@ fn json_tree_parses_filters_and_mounts_across_themes() {
         let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Geist, mode);
         let mut config: AppConfig = AppConfig::default();
         config.set_window(WindowConfig::default().set_size(900, 640).clone());
-        let mut app: App = App::new(config.with_headless(true)).expect("headless app");
+        let _: &mut AppConfig = config.set_headless(true);
+        let mut app: App = App::new(config).expect("headless app");
         let copied_val: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
         let copied_cb: Rc<RefCell<String>> = Rc::clone(&copied_val);
         let root_id: NodeId = app.mount(move || {
@@ -961,7 +966,8 @@ fn log_viewer_virtualizes_ten_thousand_entries_and_filters_levels() {
         let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Supabase, mode);
         let mut config: AppConfig = AppConfig::default();
         config.set_window(WindowConfig::default().set_size(960, 640).clone());
-        let mut app: App = App::new(config.with_headless(true)).expect("headless app");
+        let _: &mut AppConfig = config.set_headless(true);
+        let mut app: App = App::new(config).expect("headless app");
         let entries_sig: Signal<Vec<LogEntry>> = Signal::new(entries.clone());
         let root_id: NodeId = app.mount(move || {
             EuvLogViewer::new(entries_sig, tokens)
@@ -1070,7 +1076,8 @@ fn rich_text_toolbar_formats_markdown_and_keeps_hover_invariant_buttons_across_3
         let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Radix, mode);
         let mut config: AppConfig = AppConfig::default();
         config.set_window(WindowConfig::default().set_size(900, 300).clone());
-        let mut app: App = App::new(config.with_headless(true)).expect("headless app");
+        let _: &mut AppConfig = config.set_headless(true);
+        let mut app: App = App::new(config).expect("headless app");
         let active_sig: Signal<Vec<RichFormatAction>> = Signal::new(vec![RichFormatAction::Bold]);
         let undo_sig: Signal<bool> = Signal::new(true);
         let redo_sig: Signal<bool> = Signal::new(false);
@@ -1174,7 +1181,8 @@ fn diff_viewer_uses_eva_code_theme_and_vscode_syntax_word_intersection() {
         ReactiveRuntime::reset();
         let mut config: AppConfig = AppConfig::default();
         config.set_window(WindowConfig::default().set_size(960, 640).clone());
-        let mut app: App = App::new(config.with_headless(true)).expect("headless app");
+        let _: &mut AppConfig = config.set_headless(true);
+        let mut app: App = App::new(config).expect("headless app");
         let root_id: NodeId = app.mount(move || {
             EuvDiffViewer::new("let a = 1;".to_string(), "let a = 2;".to_string(), tokens)
                 .old_title("old.rs")
@@ -1199,7 +1207,8 @@ fn tree_and_json_tree_vertically_center_disclosure_chevron_with_text_and_row() {
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Linear, ThemeMode::Dark);
     let mut config: AppConfig = AppConfig::default();
     config.set_window(WindowConfig::default().set_size(900, 640).clone());
-    let mut app: App = App::new(config.with_headless(true)).expect("headless app");
+    let _: &mut AppConfig = config.set_headless(true);
+    let mut app: App = App::new(config).expect("headless app");
     let tree_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let json_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let tree_ref: Rc<Cell<NodeId>> = Rc::clone(&tree_slot);
@@ -1326,7 +1335,8 @@ fn log_viewer_smooth_subpixel_scroll_avoids_rebuilds_on_ten_thousand_rows() {
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Linear, ThemeMode::Dark);
     let mut config: AppConfig = AppConfig::default();
     config.set_window(WindowConfig::default().set_size(960, 640).clone());
-    let mut app: App = App::new(config.with_headless(true)).expect("headless app");
+    let _: &mut AppConfig = config.set_headless(true);
+    let mut app: App = App::new(config).expect("headless app");
     let entries_sig: Signal<Vec<LogEntry>> = Signal::new(entries);
     let root_id: NodeId = app.mount(move || {
         EuvLogViewer::new(entries_sig, tokens)
@@ -1418,7 +1428,8 @@ fn diff_viewer_preserves_leading_and_inline_whitespace_in_layout() {
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let mut config: AppConfig = AppConfig::default();
     config.set_window(WindowConfig::default().set_size(960, 640).clone());
-    let mut app: App = App::new(config.with_headless(true)).expect("headless app");
+    let _: &mut AppConfig = config.set_headless(true);
+    let mut app: App = App::new(config).expect("headless app");
     let root_id: NodeId = app.mount(move || {
         EuvDiffViewer::new(old_src.to_string(), new_src.to_string(), tokens)
             .old_title("Before (src/lib.rs)")
@@ -1658,7 +1669,8 @@ fn vscode_explorer_mounts_rows_and_dispatches_clicks_in_light_and_dark() {
         let palette: VscodeExplorerPalette = VscodeIconTheme::active_explorer_palette(mode);
         let mut config: AppConfig = AppConfig::default();
         config.set_window(WindowConfig::default().set_size(320, 480).clone());
-        let mut app: App = App::new(config.with_headless(true)).expect("headless app");
+        let _: &mut AppConfig = config.set_headless(true);
+        let mut app: App = App::new(config).expect("headless app");
         let clicked: Rc<RefCell<Option<(String, bool)>>> = Rc::new(RefCell::new(None));
         let clicked_cb: Rc<RefCell<Option<(String, bool)>>> = Rc::clone(&clicked);
         let theme_for_mount: Arc<VscodeIconTheme> = Arc::clone(&icon_theme);
@@ -1764,7 +1776,8 @@ fn ai_chat_message_containers_auto_fit_text_width_height_and_streaming_growth() 
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let mut config: AppConfig = AppConfig::default();
     config.set_window(WindowConfig::default().set_size(900, 960).clone());
-    let mut app: App = App::new(config.with_headless(true)).expect("headless app");
+    let _: &mut AppConfig = config.set_headless(true);
+    let mut app: App = App::new(config).expect("headless app");
     let user_short_sig: Signal<String> = Signal::new("你好".to_string());
     let user_idle_sig: Signal<bool> = Signal::new(false);
     let asst_short_sig: Signal<String> = Signal::new("已收到".to_string());
@@ -1979,7 +1992,8 @@ fn streaming_markdown_supports_rich_inline_html_highlight_details_live_html_fenc
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
     let mut config: AppConfig = AppConfig::default();
     config.set_window(WindowConfig::default().set_size(900, 720).clone());
-    let mut app: App = App::new(config.with_headless(true)).expect("headless app");
+    let _: &mut AppConfig = config.set_headless(true);
+    let mut app: App = App::new(config).expect("headless app");
     let content_sig: Signal<String> = Signal::new("# Title\n\nHello".to_string());
     let streaming_sig: Signal<bool> = Signal::new(true);
     let root_id: NodeId =
@@ -2289,7 +2303,8 @@ fn streaming_widget_renders_rich_headings_and_toggles_details_and_links() {
     let primary: Color = tokens.get_palette().get_primary();
     let mut config: AppConfig = AppConfig::default();
     config.set_window(WindowConfig::default().set_size(900, 720).clone());
-    let mut app: App = App::new(config.with_headless(true)).expect("headless app");
+    let _: &mut AppConfig = config.set_headless(true);
+    let mut app: App = App::new(config).expect("headless app");
     let content_sig: Signal<String> = Signal::new(
         concat!(
             "# *Italic* ***BoldItalic*** [Docs](https://example.com) Note[^f1] ![Alt](https://example.com/a.png)\n\n",
@@ -2448,7 +2463,8 @@ fn streaming_markdown_in_place_code_block_and_formatted_paragraph_avoid_teardown
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
     let mut config: AppConfig = AppConfig::default();
     config.set_window(WindowConfig::default().set_size(900, 720).clone());
-    let mut app: App = App::new(config.with_headless(true)).expect("headless app");
+    let _: &mut AppConfig = config.set_headless(true);
+    let mut app: App = App::new(config).expect("headless app");
     let content_sig: Signal<String> = Signal::new("# Intro\n\n**Bold** start".to_string());
     let streaming_sig: Signal<bool> = Signal::new(true);
     let copied_buf: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
@@ -2581,7 +2597,8 @@ fn streaming_markdown_thinking_timer_ticks_only_mutate_header_leaf() {
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
     let mut config: AppConfig = AppConfig::default();
     config.set_window(WindowConfig::default().set_size(900, 720).clone());
-    let mut app: App = App::new(config.with_headless(true)).expect("headless app");
+    let _: &mut AppConfig = config.set_headless(true);
+    let mut app: App = App::new(config).expect("headless app");
     let content_sig: Signal<String> = Signal::new("<think>Analyzing step 1".to_string());
     let streaming_sig: Signal<bool> = Signal::new(true);
     let thinking_ms_sig: Signal<u64> = Signal::new(1000);
@@ -2703,7 +2720,8 @@ fn streaming_markdown_incremental_append_long_prefix_and_truncation_reset() {
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let mut config: AppConfig = AppConfig::default();
     config.set_window(WindowConfig::default().set_size(900, 720).clone());
-    let mut app: App = App::new(config.with_headless(true)).expect("headless app");
+    let _: &mut AppConfig = config.set_headless(true);
+    let mut app: App = App::new(config).expect("headless app");
     let long_prefix: String =
         "# Long Document\n\n".to_string() + &"Segment alpha beta gamma delta. ".repeat(14);
     let content_sig: Signal<String> = Signal::new(long_prefix.clone());
@@ -2771,7 +2789,8 @@ fn chat_message_expands_symmetrically_with_equal_margins_and_zero_text_truncatio
         .get_mut_window()
         .set_size(vp_w, 780)
         .set_render(RenderConfig::software());
-    let mut app: App = App::new(cfg.with_headless(true)).expect("symmetric chat card app");
+    let _: &mut AppConfig = cfg.set_headless(true);
+    let mut app: App = App::new(cfg).expect("symmetric chat card app");
     let user_sig: Signal<String> = Signal::new(
         "请帮我检查这段非常长的中文和英文混合消息在移动端的对话气泡宽度，确保左右边距完全一致并且末尾所有文字都完整换行展示绝对不被截断 END_MARKER_USER."
             .to_string(),
@@ -2878,7 +2897,8 @@ fn ai_chat_composer_allows_sending_via_enter_and_button_while_streaming() {
         .get_mut_window()
         .set_size(720, 480)
         .set_render(RenderConfig::software());
-    let mut app: App = App::new(cfg.with_headless(true)).expect("composer stream send app");
+    let _: &mut AppConfig = cfg.set_headless(true);
+    let mut app: App = App::new(cfg).expect("composer stream send app");
     let draft_sig: Signal<String> = Signal::new("follow-up one".to_string());
     let streaming_sig: Signal<bool> = Signal::new(true);
     let sent: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
@@ -2996,7 +3016,8 @@ fn chat_composer_height_accounts_for_soft_wrap_graphemes_and_preedit() {
     let _: &mut WindowConfig = win.set_size(400, 480).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let mut app: App = App::new(cfg.with_headless(true)).expect("composer wrap app");
+    let _: &mut AppConfig = cfg.set_headless(true);
+    let mut app: App = App::new(cfg).expect("composer wrap app");
     let wid: WindowId = app.get_window_state().get_id();
     let draft_sig: Signal<String> = Signal::new(String::new());
     let streaming_sig: Signal<bool> = Signal::new(false);
@@ -3055,7 +3076,8 @@ fn chat_message_align_with_author_indents_both_sides_on_author_vertical_line() {
     let _: &mut WindowConfig = win.set_size(800, 600).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let mut app: App = App::new(cfg.with_headless(true)).expect("chat align app");
+    let _: &mut AppConfig = cfg.set_headless(true);
+    let mut app: App = App::new(cfg).expect("chat align app");
     let user_sig: Signal<String> = Signal::new("Aligned user prompt".to_string());
     let asst_sig: Signal<String> = Signal::new("Aligned assistant reply".to_string());
     let idle_sig: Signal<bool> = Signal::new(false);
@@ -3182,7 +3204,8 @@ fn json_tree_virtualizes_large_payloads_and_exposes_tree_item_a11y() {
     let _: &mut WindowConfig = win.set_size(800, 480).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let mut app: App = App::new(cfg.with_headless(true)).expect("virtual json tree app");
+    let _: &mut AppConfig = cfg.set_headless(true);
+    let mut app: App = App::new(cfg).expect("virtual json tree app");
     let root_id: NodeId = app.mount(move || {
         let host_st: Style = style! {
             Width::Size(Length::Percent(100.0))

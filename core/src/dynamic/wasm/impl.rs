@@ -297,54 +297,6 @@ impl WasmDownloadRequest {
         Self::global(url, version)
     }
 
-    /// Attaches an expected FNV-1a checksum for integrity verification.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Source request.
-    /// - `u64` - Expected checksum.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated request.
-    #[must_use]
-    pub fn with_checksum(mut self, checksum: u64) -> Self {
-        self.set_expected_checksum(checksum);
-        self
-    }
-
-    /// Attaches an expected signature tag for authenticated verification.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Source request.
-    /// - `String` - Expected signature string.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated request.
-    #[must_use]
-    pub fn with_signature(mut self, signature: String) -> Self {
-        self.set_expected_signature(signature);
-        self
-    }
-
-    /// Allows installing a version lower than or equal to the currently mounted version.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Source request.
-    /// - `bool` - Downgrade permission flag.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated request.
-    #[must_use]
-    pub fn with_allow_downgrade(mut self, allow: bool) -> Self {
-        self.set_allow_downgrade(allow);
-        self
-    }
-
     /// Resolves the effective cache lookup key (`cache_key` if non-empty, otherwise `url`).
     ///
     /// # Arguments
@@ -514,38 +466,6 @@ impl WasmModuleBuilder {
         self
     }
 
-    /// Attaches a diagnostic log message emitted via `env::euv_log` during render.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Source builder.
-    /// - `String` - Log line text.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated builder.
-    #[must_use]
-    pub fn with_log(mut self, message: String) -> Self {
-        self.set_log_message(message);
-        self
-    }
-
-    /// Overrides the reported ABI version (used to test ABI mismatch rejection).
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Source builder.
-    /// - `u32` - ABI version returned by `euv_abi_version`.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated builder.
-    #[must_use]
-    pub fn with_abi_version(mut self, abi: u32) -> Self {
-        self.set_abi_version(abi);
-        self
-    }
-
     /// Omits the `euv_render` export (used to test missing export rejection).
     ///
     /// # Arguments
@@ -558,22 +478,6 @@ impl WasmModuleBuilder {
     #[must_use]
     pub fn without_render_export(mut self) -> Self {
         self.set_export_render(false);
-        self
-    }
-
-    /// Compiles a deterministic sandbox fault (`InfiniteLoopOutOfFuel` / `ExecutionTrap`) into `euv_render`.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Source builder.
-    /// - `WasmFaultKind` - Fault behavior to compile.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated builder.
-    #[must_use]
-    pub fn with_fault(mut self, fault: WasmFaultKind) -> Self {
-        self.set_fault(fault);
         self
     }
 
@@ -1461,10 +1365,11 @@ impl WasmDynamicManager {
         } else {
             trimmed_label.to_string()
         };
-        let request: WasmDownloadRequest =
-            WasmDownloadRequest::new(label, scope.clone(), version.max(1))
-                .with_checksum(computed_checksum)
-                .with_allow_downgrade(true);
+        let mut request: WasmDownloadRequest =
+            WasmDownloadRequest::new(label, scope.clone(), version.max(1));
+        let _: &mut WasmDownloadRequest = request
+            .set_expected_checksum(computed_checksum)
+            .set_allow_downgrade(true);
         if state_sig.has_subscribers() {
             let _: bool = state_sig.set(WasmLoadState::Compiling);
         }

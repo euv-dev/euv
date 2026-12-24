@@ -56,15 +56,15 @@ fn ltc_area_light_energy_conservation_and_horizon_clipping() {
     for vertex in clipped.iter().take(clipped_count) {
         assert!(vertex.get_z() >= -1.0e-5);
     }
-    let below_light: RigAreaLight3D = RigAreaLight3D::new_rect(
+    let mut below_light: RigAreaLight3D = RigAreaLight3D::new_rect(
         Vec3::new(0.0, -3.0, 0.0),
         Vec3::new(0.0, 1.0, 0.0),
         Vec3::splat(1.0),
         10.0,
         (2.0, 2.0),
         20.0,
-    )
-    .with_two_sided(true);
+    );
+    let _: &mut RigAreaLight3D = below_light.set_two_sided(true);
     let mat_default: PbrMaterial = PbrMaterial::default();
     let below_rad: Vec3 =
         evaluator.evaluate_rect(&below_light, world_pos, normal, view_dir, &mat_default);
@@ -170,21 +170,22 @@ fn forward_plus_light_grid_exact_cluster_parity_and_zero_steady_allocs() {
         10.0,
         3.0,
     ));
-    rig.add_spot(
-        RigSpotLight3D::from_kelvin(
+    rig.add_spot({
+        let mut item_val: RigSpotLight3D = RigSpotLight3D::from_kelvin(
             Vec3::new(3.0, 4.0, -10.0),
             Vec3::new(-0.2, -0.8, -0.5),
             4_800.0,
             24.0,
             9.0,
             (0.25, 0.55),
-        )
-        .with_cookie(SpotCookieMask::VenetianBlinds {
+        );
+        let _: &mut RigSpotLight3D = item_val.set_cookie(SpotCookieMask::VenetianBlinds {
             slat_count: 6,
             open_ratio: 0.5,
             tilt_rad: 0.1,
-        }),
-    );
+        });
+        item_val
+    });
     rig.add_area(RigAreaLight3D::new_tube(
         Vec3::new(-2.0, 3.0, -8.0),
         Vec3::new(2.0, 3.0, -8.0),

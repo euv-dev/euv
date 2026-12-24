@@ -32,15 +32,16 @@ pub(crate) fn run_dynamic_http_wasm(mgr: &WasmDynamicManager, status_sig: Signal
                     }
                 }));
                 let url: String = format!("http://127.0.0.1:{port}/live-module-v3.wasm");
-                let req: WasmDownloadRequest =
-                    WasmDownloadRequest::partial(url.clone(), SLOT_WASM_WIDGET.to_string(), 3)
-                        .with_checksum(WasmSandboxConfig::compute_checksum(&bytes))
-                        .with_signature(WasmSandboxConfig::compute_signature(
-                            &bytes,
-                            3,
-                            WASM_SHOWCASE_SIGNING_KEY,
-                        ))
-                        .with_allow_downgrade(true);
+                let mut req: WasmDownloadRequest =
+                    WasmDownloadRequest::partial(url.clone(), SLOT_WASM_WIDGET.to_string(), 3);
+                let _: &mut WasmDownloadRequest = req
+                    .set_expected_checksum(WasmSandboxConfig::compute_checksum(&bytes))
+                    .set_expected_signature(WasmSandboxConfig::compute_signature(
+                        &bytes,
+                        3,
+                        WASM_SHOWCASE_SIGNING_KEY,
+                    ))
+                    .set_allow_downgrade(true);
                 match mgr.load_and_mount(req, WASM_SHOWCASE_SIGNING_KEY) {
                     Ok(item_val) => {
                         let _: bool = status_sig.set(format!(
@@ -63,18 +64,19 @@ pub(crate) fn run_dynamic_http_wasm(mgr: &WasmDynamicManager, status_sig: Signal
     {
         let bytes: Vec<u8> =
             WasmSandboxConfig::build_partial_widget_wasm(TITLE_WASM_PARTIAL_V1, 1, 0x2563EB);
-        let req: WasmDownloadRequest = WasmDownloadRequest::partial(
+        let mut req: WasmDownloadRequest = WasmDownloadRequest::partial(
             URL_WASM_PARTIAL_V1.to_string(),
             SLOT_WASM_WIDGET.to_string(),
             1,
-        )
-        .with_checksum(WasmSandboxConfig::compute_checksum(&bytes))
-        .with_signature(WasmSandboxConfig::compute_signature(
-            &bytes,
-            1,
-            WASM_SHOWCASE_SIGNING_KEY,
-        ))
-        .with_allow_downgrade(true);
+        );
+        let _: &mut WasmDownloadRequest = req
+            .set_expected_checksum(WasmSandboxConfig::compute_checksum(&bytes))
+            .set_expected_signature(WasmSandboxConfig::compute_signature(
+                &bytes,
+                1,
+                WASM_SHOWCASE_SIGNING_KEY,
+            ))
+            .set_allow_downgrade(true);
         match mgr.load_and_mount(req, WASM_SHOWCASE_SIGNING_KEY) {
             Ok(tex_v) => {
                 let _: bool = status_sig.set(format!(
@@ -185,18 +187,19 @@ pub(crate) fn mount_dynamic_partial_wasm_card(
     let on_p1 = move |_: &Event| {
         let bytes: Vec<u8> =
             WasmSandboxConfig::build_partial_widget_wasm(TITLE_WASM_PARTIAL_V1, 1, 0x2563EB);
-        let req: WasmDownloadRequest = WasmDownloadRequest::partial(
+        let mut req: WasmDownloadRequest = WasmDownloadRequest::partial(
             URL_WASM_PARTIAL_V1.to_string(),
             SLOT_WASM_WIDGET.to_string(),
             1,
-        )
-        .with_checksum(WasmSandboxConfig::compute_checksum(&bytes))
-        .with_signature(WasmSandboxConfig::compute_signature(
-            &bytes,
-            1,
-            WASM_SHOWCASE_SIGNING_KEY,
-        ))
-        .with_allow_downgrade(true);
+        );
+        let _: &mut WasmDownloadRequest = req
+            .set_expected_checksum(WasmSandboxConfig::compute_checksum(&bytes))
+            .set_expected_signature(WasmSandboxConfig::compute_signature(
+                &bytes,
+                1,
+                WASM_SHOWCASE_SIGNING_KEY,
+            ))
+            .set_allow_downgrade(true);
         match m_p1.load_and_mount(req, WASM_SHOWCASE_SIGNING_KEY) {
             Ok(item_val) => {
                 let _: bool = wasm_status_sig.set(format!(
@@ -211,18 +214,19 @@ pub(crate) fn mount_dynamic_partial_wasm_card(
     let on_p2 = move |_: &Event| {
         let bytes: Vec<u8> =
             WasmSandboxConfig::build_partial_widget_wasm(DYNAMIC_PARTIAL_V2_TITLE, 2, 0x7C3AED);
-        let req: WasmDownloadRequest = WasmDownloadRequest::partial(
+        let mut req: WasmDownloadRequest = WasmDownloadRequest::partial(
             URL_WASM_PARTIAL_V2.to_string(),
             SLOT_WASM_WIDGET.to_string(),
             2,
-        )
-        .with_checksum(WasmSandboxConfig::compute_checksum(&bytes))
-        .with_signature(WasmSandboxConfig::compute_signature(
-            &bytes,
-            2,
-            WASM_SHOWCASE_SIGNING_KEY,
-        ))
-        .with_allow_downgrade(true);
+        );
+        let _: &mut WasmDownloadRequest = req
+            .set_expected_checksum(WasmSandboxConfig::compute_checksum(&bytes))
+            .set_expected_signature(WasmSandboxConfig::compute_signature(
+                &bytes,
+                2,
+                WASM_SHOWCASE_SIGNING_KEY,
+            ))
+            .set_allow_downgrade(true);
         match m_p2.load_and_mount(req, WASM_SHOWCASE_SIGNING_KEY) {
             Ok(tex_v) => {
                 let _: bool = wasm_status_sig.set(format!(
@@ -380,15 +384,16 @@ pub(crate) fn mount_dynamic_global_wasm_card(state: &ShowcaseState, tokens: Them
     let m_grb: WasmDynamicManager = wasm_mgr;
     let on_g1 = move |_: &Event| {
         let bytes: Vec<u8> = WasmSandboxConfig::build_global_app_wasm(DYNAMIC_GLOBAL_V1_TITLE, 1);
-        let req: WasmDownloadRequest =
-            WasmDownloadRequest::global(URL_WASM_GLOBAL_V1.to_string(), 1)
-                .with_checksum(WasmSandboxConfig::compute_checksum(&bytes))
-                .with_signature(WasmSandboxConfig::compute_signature(
-                    &bytes,
-                    1,
-                    WASM_SHOWCASE_SIGNING_KEY,
-                ))
-                .with_allow_downgrade(true);
+        let mut req: WasmDownloadRequest =
+            WasmDownloadRequest::global(URL_WASM_GLOBAL_V1.to_string(), 1);
+        let _: &mut WasmDownloadRequest = req
+            .set_expected_checksum(WasmSandboxConfig::compute_checksum(&bytes))
+            .set_expected_signature(WasmSandboxConfig::compute_signature(
+                &bytes,
+                1,
+                WASM_SHOWCASE_SIGNING_KEY,
+            ))
+            .set_allow_downgrade(true);
         match m_g1.load_and_mount(req, WASM_SHOWCASE_SIGNING_KEY) {
             Ok(item_val) => {
                 let _: bool = wasm_status_sig.set(format!(
@@ -402,15 +407,16 @@ pub(crate) fn mount_dynamic_global_wasm_card(state: &ShowcaseState, tokens: Them
     };
     let on_g2 = move |_: &Event| {
         let bytes: Vec<u8> = WasmSandboxConfig::build_global_app_wasm(DYNAMIC_GLOBAL_V2_TITLE, 2);
-        let req: WasmDownloadRequest =
-            WasmDownloadRequest::global(URL_WASM_GLOBAL_V2.to_string(), 2)
-                .with_checksum(WasmSandboxConfig::compute_checksum(&bytes))
-                .with_signature(WasmSandboxConfig::compute_signature(
-                    &bytes,
-                    2,
-                    WASM_SHOWCASE_SIGNING_KEY,
-                ))
-                .with_allow_downgrade(true);
+        let mut req: WasmDownloadRequest =
+            WasmDownloadRequest::global(URL_WASM_GLOBAL_V2.to_string(), 2);
+        let _: &mut WasmDownloadRequest = req
+            .set_expected_checksum(WasmSandboxConfig::compute_checksum(&bytes))
+            .set_expected_signature(WasmSandboxConfig::compute_signature(
+                &bytes,
+                2,
+                WASM_SHOWCASE_SIGNING_KEY,
+            ))
+            .set_allow_downgrade(true);
         match m_g2.load_and_mount(req, WASM_SHOWCASE_SIGNING_KEY) {
             Ok(tex_v) => {
                 let _: bool =
@@ -506,12 +512,12 @@ pub(crate) fn mount_dynamic_fault_card(state: &ShowcaseState, tokens: ThemeToken
     let wasm_status_sig: Signal<String> = state.get_wasm_fault_status();
     let m_retry: WasmDynamicManager = wasm_mgr.clone();
     let on_retry = move |_: &Event| {
-        let req: WasmDownloadRequest = WasmDownloadRequest::partial(
+        let mut req: WasmDownloadRequest = WasmDownloadRequest::partial(
             URL_WASM_TIMEOUT_RETRY.to_string(),
             SLOT_WASM_WIDGET.to_string(),
             10,
-        )
-        .with_allow_downgrade(true);
+        );
+        let _: &mut WasmDownloadRequest = req.set_allow_downgrade(true);
         match m_retry.load_and_mount(req, WASM_SHOWCASE_SIGNING_KEY) {
             Ok(item_val) => {
                 let _: bool = wasm_status_sig.set(format!(
@@ -527,13 +533,14 @@ pub(crate) fn mount_dynamic_fault_card(state: &ShowcaseState, tokens: ThemeToken
     let on_tamper = move |_: &Event| {
         let good: Vec<u8> =
             WasmSandboxConfig::build_partial_widget_wasm(TITLE_WASM_PARTIAL_V1, 1, 0x2563EB);
-        let req: WasmDownloadRequest = WasmDownloadRequest::partial(
+        let mut req: WasmDownloadRequest = WasmDownloadRequest::partial(
             URL_WASM_TAMPERED.to_string(),
             SLOT_WASM_WIDGET.to_string(),
             13,
-        )
-        .with_checksum(WasmSandboxConfig::compute_checksum(&good))
-        .with_allow_downgrade(true);
+        );
+        let _: &mut WasmDownloadRequest = req
+            .set_expected_checksum(WasmSandboxConfig::compute_checksum(&good))
+            .set_allow_downgrade(true);
         let res: String = format!(
             "Blocked Tampered Checksum -> {:?}",
             m_tamper.load_and_mount(req, WASM_SHOWCASE_SIGNING_KEY)
@@ -542,13 +549,14 @@ pub(crate) fn mount_dynamic_fault_card(state: &ShowcaseState, tokens: ThemeToken
     };
     let m_sig: WasmDynamicManager = wasm_mgr.clone();
     let on_sig = move |_: &Event| {
-        let req: WasmDownloadRequest = WasmDownloadRequest::partial(
+        let mut req: WasmDownloadRequest = WasmDownloadRequest::partial(
             URL_WASM_PARTIAL_V1.to_string(),
             SLOT_WASM_WIDGET.to_string(),
             14,
-        )
-        .with_signature(DYNAMIC_FORGED_SIG.to_string())
-        .with_allow_downgrade(true);
+        );
+        let _: &mut WasmDownloadRequest = req
+            .set_expected_signature(DYNAMIC_FORGED_SIG.to_string())
+            .set_allow_downgrade(true);
         let res: String = format!(
             "Blocked Forged Signature -> {:?}",
             m_sig.load_and_mount(req, WASM_SHOWCASE_SIGNING_KEY)
@@ -613,12 +621,12 @@ pub(crate) fn mount_dynamic_fault_card(state: &ShowcaseState, tokens: ThemeToken
         .map(|(label, url, ver, prefix): (&str, &str, u64, &str)| {
             let mgr_c: WasmDynamicManager = wasm_mgr.clone();
             let on_fault = move |_: &Event| {
-                let req: WasmDownloadRequest = WasmDownloadRequest::partial(
+                let mut req: WasmDownloadRequest = WasmDownloadRequest::partial(
                     url.to_string(),
                     SLOT_WASM_WIDGET.to_string(),
                     ver,
-                )
-                .with_allow_downgrade(true);
+                );
+                let _: &mut WasmDownloadRequest = req.set_allow_downgrade(true);
                 let res: String = format!(
                     "{prefix} -> {:?}",
                     mgr_c.load_and_mount(req, WASM_SHOWCASE_SIGNING_KEY)
@@ -1209,9 +1217,10 @@ pub(crate) fn apply_hot_update_deep_link(hub: &DynamicUpdateHub, query: &str) ->
             hub.disconnect_hot_updates();
             return open_dynamic;
         }
-        let cfg: HotUpdateProxyConfig =
-            HotUpdateProxyConfig::new(srv, proxy, None, channel, true, DEFAULT_POLL_FALLBACK_SECS)
-                .with_cache_dir(env_cfg.cache_dir_path().map(Path::to_path_buf));
+        let mut cfg: HotUpdateProxyConfig =
+            HotUpdateProxyConfig::new(srv, proxy, None, channel, true, DEFAULT_POLL_FALLBACK_SECS);
+        let _: &mut HotUpdateProxyConfig =
+            cfg.set_cache_dir(env_cfg.cache_dir_path().map(Path::to_path_buf));
         let client_cfg: UpdateClientConfig = cfg.to_client_config(
             DYNAMIC_PROXY_PROJECT.to_string(),
             WASM_SHOWCASE_SIGNING_KEY.as_bytes().to_vec(),
@@ -1524,15 +1533,15 @@ pub(crate) fn mount_dynamic_proxy_hot_update_card(
             } else {
                 Some(prx.trim().to_string())
             };
-            let config_spec: HotUpdateProxyConfig = HotUpdateProxyConfig::new(
+            let mut config_spec: HotUpdateProxyConfig = HotUpdateProxyConfig::new(
                 srv,
                 prx_opt,
                 None,
                 ch_pull.clone(),
                 true,
                 DEFAULT_POLL_FALLBACK_SECS,
-            )
-            .with_cache_dir(cache_pull.clone());
+            );
+            let _: &mut HotUpdateProxyConfig = config_spec.set_cache_dir(cache_pull.clone());
             let client_cfg: UpdateClientConfig = config_spec.to_client_config(
                 DYNAMIC_PROXY_PROJECT.to_string(),
                 WASM_SHOWCASE_SIGNING_KEY.as_bytes().to_vec(),
@@ -1706,15 +1715,15 @@ pub(crate) fn mount_dynamic_proxy_hot_update_card(
             } else {
                 Some(prx.trim().to_string())
             };
-            let config_spec_primary: HotUpdateProxyConfig = HotUpdateProxyConfig::new(
+            let mut config_spec_primary: HotUpdateProxyConfig = HotUpdateProxyConfig::new(
                 srv,
                 prx_opt.clone(),
                 None,
                 ch_cb.clone(),
                 true,
                 DEFAULT_POLL_FALLBACK_SECS,
-            )
-            .with_cache_dir(cache_cb.clone());
+            );
+            let _: &mut HotUpdateProxyConfig = config_spec_primary.set_cache_dir(cache_cb.clone());
             #[cfg(not(target_arch = "wasm32"))]
             {
                 let client_cfg: UpdateClientConfig = config_spec_primary.to_client_config(

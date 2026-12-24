@@ -72,22 +72,6 @@ impl HotUpdateProxyConfig {
         }
     }
 
-    /// Attaches an optional persistent on-device disk cache directory for verified blobs and manifests.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Source proxy configuration.
-    /// - `Option<PathBuf>` - Optional persistent cache directory path.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated proxy configuration.
-    #[must_use]
-    pub fn with_cache_dir(mut self, dir: Option<PathBuf>) -> Self {
-        let _: &mut Self = self.set_cache_dir(dir);
-        self
-    }
-
     /// Returns the optional persistent on-device cache directory path.
     ///
     /// # Arguments
@@ -236,7 +220,7 @@ impl HotUpdateProxyConfig {
             let _: &mut UpdateClientConfig = config_spec.set_proxy_auth(Some(auth.to_string()));
         }
         if let Some(dir) = self.cache_dir_path() {
-            config_spec = config_spec.with_cache_dir(Some(dir.to_path_buf()));
+            let _: &mut UpdateClientConfig = config_spec.set_cache_dir(Some(dir.to_path_buf()));
         }
         config_spec
     }
@@ -392,22 +376,6 @@ impl UpdateClientConfig {
         self
     }
 
-    /// Attaches an optional persistent on-device cache directory for verified OTA blobs and manifests.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Source client configuration.
-    /// - `Option<PathBuf>` - Optional cache directory path.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated client configuration.
-    #[must_use]
-    pub fn with_cache_dir(mut self, dir: Option<PathBuf>) -> Self {
-        let _: &mut Self = self.set_cache_dir(dir);
-        self
-    }
-
     /// Returns the optional persistent on-device cache directory path.
     ///
     /// # Arguments
@@ -434,10 +402,10 @@ impl UpdateClientConfig {
             DYNAMIC_PROTOCOL_VERSION_V1,
             self.get_host_abi(),
             self.get_delivery_mode(),
-        )
-        .with_capabilities(self.get_capabilities().clone());
+        );
+        let _: &mut ClientNegotiation = neg.set_capabilities(self.get_capabilities().clone());
         if let Some(track) = self.preferred_track_str() {
-            neg = neg.with_preferred_track(track.to_string());
+            let _: &mut ClientNegotiation = neg.set_preferred_track(Some(track.to_string()));
         }
         neg
     }

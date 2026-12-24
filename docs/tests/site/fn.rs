@@ -224,7 +224,8 @@ fn docs_showcase_viewer_supports_reactive_routes_search_toc_pager_and_theme() {
     win.set_size(1280, 820).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
+    let _: &mut AppConfig = config_spec.set_headless(true);
+    let mut app: App = App::new(config_spec).unwrap();
     let mount_state: DocsViewerState = state.clone();
     let _: NodeId = app.mount(move || mount_docs_viewer_with_state(&mount_state));
     let frame_home: FrameStats = app.step_frame().unwrap();
@@ -478,7 +479,8 @@ fn docs_viewer_back_forward_sync_repaints_and_clears_overlays() {
     win.set_size(1200, 800).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
+    let _: &mut AppConfig = config_spec.set_headless(true);
+    let mut app: App = App::new(config_spec).unwrap();
     let mount_state: DocsViewerState = state.clone();
     let _: NodeId = app.mount(move || mount_docs_viewer_with_state(&mount_state));
     let frame_home: FrameStats = app.step_frame().unwrap();

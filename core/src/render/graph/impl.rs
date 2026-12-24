@@ -1114,21 +1114,6 @@ impl RenderGraphFrameTarget {
             external_texture_handle: 0,
         }
     }
-
-    /// Attaches an external GPU texture handle for Pass 2 compositing.
-    ///
-    /// # Arguments
-    ///
-    /// - `usize` - External GPU texture handle (`0` disables Pass 2).
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated frame target descriptor.
-    #[must_use]
-    pub fn with_external_texture(mut self, external_texture_handle: usize) -> Self {
-        self.set_external_texture_handle(external_texture_handle);
-        self
-    }
 }
 
 /// Pass planning, coalesced dirty upload, Dual-Kawase blur orchestration, and submission for `RenderGraph`.

@@ -751,14 +751,14 @@ impl EuvAccordion {
                                 tree.mark_dirty(new_body, dirty_l | DIRTY_PAINT);
                             }
                             tree.start_transition(
-                                NodeTransition::fade(
+                                *NodeTransition::fade(
                                     new_body,
                                     0.0,
                                     1.0,
                                     motion_duration(MOTION_MICRO_SECS),
                                     false,
                                 )
-                                .with_easing(MOTION_EASE_ENTER),
+                                .set_easing(MOTION_EASE_ENTER),
                             );
                             tree.mark_dirty(new_chev, DIRTY_PAINT);
                         }

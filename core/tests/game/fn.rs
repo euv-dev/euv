@@ -43,7 +43,8 @@ fn game_engine_host_fixed_timestep_input_and_viewport_rendering_work() {
     config_spec
         .set_window(win)
         .set_clear_color(COLOR_TRANSPARENT);
-    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
+    let _: &mut AppConfig = config_spec.set_headless(true);
+    let mut app: App = App::new(config_spec).unwrap();
     let host_mount: GameEngineHost = host.clone();
     let _: NodeId = app.mount(move || {
         host_mount.mount_viewport(
@@ -78,7 +79,8 @@ fn scroll_container_clamps_offset_and_dispatches_on_scroll_callback() {
     win.set_size(300, 160).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
+    let _: &mut AppConfig = config_spec.set_headless(true);
+    let mut app: App = App::new(config_spec).unwrap();
     let mut scroll_id: NodeId = NodeId::default();
     let _: NodeId = app.mount(|| {
         let mut ctx: Context = current_context();
@@ -251,7 +253,8 @@ fn idle_frames_skip_rasterization_and_hover_uses_partial_dirty_rect() {
     win.set_size(400, 300).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
+    let _: &mut AppConfig = config_spec.set_headless(true);
+    let mut app: App = App::new(config_spec).unwrap();
     let _: NodeId = app.mount(|| {
         let mut ctx: Context = current_context();
         let root: NodeId = ctx.view(
@@ -364,24 +367,25 @@ fn engine3d_ue5_animation_physics_spatial_audio_camera_lens_and_meshlets_work() 
     assert!(ui_event > 9.0 && ui_event < 11.0);
     let exp: f32 = Camera3D::exposure_scale_from_ev100(ui_event);
     assert!(exp > 0.0 && exp <= 8.0);
-    let mat_chrome: PbrMaterial = PbrMaterial::metallic(Color::hex(0xE2E8F0), 0.08)
-        .with_surface_detail(SurfaceDetailMode::None);
-    let mesh_desc: BoxMeshDesc = BoxMeshDesc::new("cube_desc", Vec3::new(2.0, 2.0, 2.0))
-        .with_ground_pivot(true)
-        .with_material(mat_chrome);
+    let mut mat_chrome: PbrMaterial = PbrMaterial::metallic(Color::hex(0xE2E8F0), 0.08);
+    let _: &mut PbrMaterial = mat_chrome.set_surface_detail(SurfaceDetailMode::None);
+    let mut mesh_desc: BoxMeshDesc = BoxMeshDesc::new("cube_desc", Vec3::new(2.0, 2.0, 2.0));
+    let _: &mut BoxMeshDesc = mesh_desc.set_ground_pivot(true).set_material(mat_chrome);
     let box_mesh: Mesh3D = Mesh3D::from_box_desc(&mesh_desc);
     assert!(!box_mesh.get_meshlets().is_empty());
-    let ground_desc: GroundPlaneDesc = GroundPlaneDesc::new("ground_desc", 40.0, 40.0)
-        .with_subdivisions(6)
-        .with_material(PbrMaterial::dielectric(Color::hex(0x334155), 0.7));
+    let mut ground_desc: GroundPlaneDesc = GroundPlaneDesc::new("ground_desc", 40.0, 40.0);
+    let _: &mut GroundPlaneDesc = ground_desc
+        .set_subdivisions(6)
+        .set_material(PbrMaterial::dielectric(Color::hex(0x334155), 0.7));
     let ground_mesh: Mesh3D = Mesh3D::from_ground_desc(&ground_desc);
     assert!(ground_mesh.get_meshlets().len() >= 2);
     let mut world: World3D = World3D::default();
     let mid: usize = world.register_mesh(MeshLodChain::from_mesh(box_mesh));
-    let spawn_desc: SpawnObjectDesc = SpawnObjectDesc::new("hero_cube", mid)
-        .with_transform(Transform3D::default().with_euler(0.4, 0.2, 0.1))
-        .with_material(mat_chrome)
-        .with_spin(0.5);
+    let mut spawn_desc: SpawnObjectDesc = SpawnObjectDesc::new("hero_cube", mid);
+    let _: &mut SpawnObjectDesc = spawn_desc
+        .set_transform(Transform3D::default().with_euler(0.4, 0.2, 0.1))
+        .set_material(mat_chrome)
+        .set_spin_speed(0.5);
     let obj_idx: usize = world.spawn_with(&spawn_desc);
     assert_eq!(obj_idx, 0);
     world.set_camera_mode_enum(CameraMode3D::CinematicDolly);
@@ -436,7 +440,7 @@ fn engine3d_ue5_animation_physics_spatial_audio_camera_lens_and_meshlets_work() 
         SoundCue::Explosion,
         cam.get_position().add(cam.right().scale(8.0)),
     )
-    .with_velocity(Vec3::new(-15.0, 0.0, 0.0))
+    .set_velocity(Vec3::new(-15.0, 0.0, 0.0))
     .with_range(0.9, 2.0, 60.0);
     let mut bus: AudioBus = AudioBus::default();
     bus.play_spatial_3d(&listener, &src);
@@ -1053,7 +1057,8 @@ fn game_zero_alloc_input_snapshot_pooled_frame_and_2d_engine_hot_paths() {
     win.set_size(160, 120).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
+    let _: &mut AppConfig = config_spec.set_headless(true);
+    let mut app: App = App::new(config_spec).unwrap();
     let host_c: GameEngineHost = gpu_host.clone();
     let _: NodeId = app.mount(move || {
         host_c.mount_viewport(
@@ -1071,28 +1076,33 @@ fn game_zero_alloc_input_snapshot_pooled_frame_and_2d_engine_hot_paths() {
 #[test]
 fn game_engine3d_interpolated_object_space_dynamic_rt_zero_bvh_rebuilds() {
     let mut world: World3D = World3D::default();
-    let ground_mesh: Mesh3D = Mesh3D::from_ground_desc(
-        &GroundPlaneDesc::new("rt_ground", 60.0, 60.0)
-            .with_subdivisions(2)
-            .with_material(PbrMaterial::dielectric(Color::hex(0x475569), 0.7)),
-    );
-    let cube_mesh: Mesh3D = Mesh3D::from_box_desc(
-        &BoxMeshDesc::new("moving_cube", Vec3::new(2.0, 2.0, 2.0))
-            .with_ground_pivot(true)
-            .with_material(PbrMaterial::metallic(Color::hex(0xF43F5E), 0.2)),
-    );
+    let ground_mesh: Mesh3D = Mesh3D::from_ground_desc(&{
+        let mut item_val: GroundPlaneDesc = GroundPlaneDesc::new("rt_ground", 60.0, 60.0);
+        let _: &mut GroundPlaneDesc = item_val.set_subdivisions(2);
+        let _: &mut GroundPlaneDesc =
+            item_val.set_material(PbrMaterial::dielectric(Color::hex(0x475569), 0.7));
+        item_val
+    });
+    let cube_mesh: Mesh3D = Mesh3D::from_box_desc(&{
+        let mut item_val: BoxMeshDesc = BoxMeshDesc::new("moving_cube", Vec3::new(2.0, 2.0, 2.0));
+        let _: &mut BoxMeshDesc = item_val.set_ground_pivot(true);
+        let _: &mut BoxMeshDesc =
+            item_val.set_material(PbrMaterial::metallic(Color::hex(0xF43F5E), 0.2));
+        item_val
+    });
     let ground_id: usize = world.register_mesh(MeshLodChain::from_mesh(ground_mesh));
     let cube_id: usize = world.register_mesh(MeshLodChain::from_mesh(cube_mesh));
     let _: usize = world.spawn_with(&SpawnObjectDesc::new("ground", ground_id));
-    let dyn_idx: usize = world.spawn_with(
-        &SpawnObjectDesc::new("mover", cube_id)
-            .with_transform(Transform3D::new(
-                Vec3::new(0.0, 0.0, -8.0),
-                0.0,
-                Vec3::splat(1.0),
-            ))
-            .with_dynamic(true),
-    );
+    let dyn_idx: usize = world.spawn_with(&{
+        let mut item_val: SpawnObjectDesc = SpawnObjectDesc::new("mover", cube_id);
+        let _: &mut SpawnObjectDesc = item_val.set_transform(Transform3D::new(
+            Vec3::new(0.0, 0.0, -8.0),
+            0.0,
+            Vec3::splat(1.0),
+        ));
+        let _: &mut SpawnObjectDesc = item_val.set_is_dynamic(true);
+        item_val
+    });
     world.ensure_bvh();
     let snap0: World3DSnapshot = World3DSnapshot::capture(&world, 0, false, Vec::new(), Vec::new());
     let mut snaps: DoubleBufferedSnapshot<World3DSnapshot> = DoubleBufferedSnapshot::new(snap0);
@@ -1693,13 +1703,16 @@ f 17 22 21
         PbrMaterial::default(),
     )));
     let spin_idx: usize = wall_world.spawn_with(
-        &SpawnObjectDesc::new("spinner", bar_mesh)
-            .with_transform(Transform3D::new(
+        &{
+            let mut item_val: SpawnObjectDesc = SpawnObjectDesc::new("spinner", bar_mesh);
+            let _: &mut SpawnObjectDesc = item_val.set_transform(Transform3D::new(
                 Vec3::new(20.0, 0.0, 20.0),
                 0.0,
                 Vec3::splat(1.0),
-            ))
-            .with_spin(3.0),
+            ));
+            item_val
+        }
+        .with_spin(3.0),
     );
     let spin_z_before: f32 = wall_world.get_objects()[spin_idx]
         .get_world_bounds()
@@ -3490,8 +3503,8 @@ fn game_engine3d_aventador_and_shelby_cobra_sculpted_meshes_and_live_switch() {
 
 #[test]
 fn game_engine3d_six_building_archetypes_sculpted_closed_and_unit_aligned() {
-    let base_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x1D4E89), 0.78, 0.12, 0.76)
-        .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade);
+    let mut base_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x1D4E89), 0.78, 0.12, 0.76);
+    let _: &mut PbrMaterial = base_mat.set_surface_detail(SurfaceDetailMode::ArchitecturalFacade);
     let archetypes: [Mesh3D; 6] = [
         Mesh3D::building_art_deco_tower("a1", base_mat),
         Mesh3D::building_chamfered_glass_tower("a2", base_mat),
@@ -3791,7 +3804,8 @@ fn racing_car_touch_reverse_steering_all_quadrants_and_pointer_cancel() {
         .set_render(RenderConfig::software());
     let mut app_cfg: AppConfig = AppConfig::default();
     app_cfg.set_window(win_cfg);
-    let mut app: App = App::new(app_cfg.with_headless(true)).expect("headless 3d host app");
+    let _: &mut AppConfig = app_cfg.set_headless(true);
+    let mut app: App = App::new(app_cfg).expect("headless 3d host app");
     let host: GameEngineHost = GameEngineHost::new(
         TestBounceScene {
             x: 16.0,
@@ -7083,9 +7097,8 @@ fn deferred_game_scene_zero_hitch_first_frame_and_sync_hydration() {
     let rn_ref: Rc<Cell<u32>> = Rc::clone(&renders);
     let observed_states: Rc<RefCell<Vec<DeferredSceneState>>> = Rc::new(RefCell::new(Vec::new()));
     let states_ref: Rc<RefCell<Vec<DeferredSceneState>>> = Rc::clone(&observed_states);
-    let cfg: DeferredSceneConfig = DeferredSceneConfig::new("Loading test arena...")
-        .with_entry_defer_frames(1)
-        .with_background_loading(false);
+    let mut cfg: DeferredSceneConfig = DeferredSceneConfig::new("Loading test arena...");
+    let _: &mut DeferredSceneConfig = cfg.set_entry_defer_frames(1).set_background_loading(false);
     let mut deferred: DeferredGameScene<CountingTestScene, u32> = DeferredGameScene::new(
         cfg,
         move || -> u32 {
@@ -7170,9 +7183,13 @@ fn deferred_game_scene_background_worker_fast_cache_and_custom_placeholder() {
     let custom_draws_ref: Rc<Cell<u32>> = Rc::clone(&custom_draws);
     let bg_flag: Rc<Cell<bool>> = Rc::new(Cell::new(true));
     let mut bg_scene: DeferredGameScene<PayloadScene, usize> = DeferredGameScene::new(
-        DeferredSceneConfig::new("Loading async scene...")
-            .with_entry_defer_frames(1)
-            .with_background_loading(true),
+        {
+            let mut item_val: DeferredSceneConfig =
+                DeferredSceneConfig::new("Loading async scene...");
+            let _: &mut DeferredSceneConfig = item_val.set_entry_defer_frames(1);
+            let _: &mut DeferredSceneConfig = item_val.set_background_loading(true);
+            item_val
+        },
         move || -> usize {
             let _: usize = bg_builds_ref.fetch_add(1, Ordering::SeqCst);
             77
@@ -7212,9 +7229,13 @@ fn deferred_game_scene_background_worker_fast_cache_and_custom_placeholder() {
     let fast_builds: Arc<AtomicUsize> = Arc::new(AtomicUsize::new(0));
     let fast_builds_ref: Arc<AtomicUsize> = Arc::clone(&fast_builds);
     let mut fast_scene: DeferredGameScene<PayloadScene, usize> = DeferredGameScene::new(
-        DeferredSceneConfig::new("Loading cached scene...")
-            .with_entry_defer_frames(1)
-            .with_background_loading(true),
+        {
+            let mut item_val: DeferredSceneConfig =
+                DeferredSceneConfig::new("Loading cached scene...");
+            let _: &mut DeferredSceneConfig = item_val.set_entry_defer_frames(1);
+            let _: &mut DeferredSceneConfig = item_val.set_background_loading(true);
+            item_val
+        },
         move || -> usize {
             let _: usize = fast_builds_ref.fetch_add(1, Ordering::SeqCst);
             99
@@ -7237,7 +7258,11 @@ fn deferred_game_scene_background_worker_fast_cache_and_custom_placeholder() {
     assert_eq!(fast_builds.load(Ordering::SeqCst), 1);
     let mut force_scene: DeferredGameScene<PayloadScene, PayloadScene> =
         DeferredGameScene::from_scene_builder(
-            DeferredSceneConfig::default().with_entry_defer_frames(2),
+            {
+                let mut item_val: DeferredSceneConfig = DeferredSceneConfig::default();
+                let _: &mut DeferredSceneConfig = item_val.set_entry_defer_frames(2);
+                item_val
+            },
             || -> PayloadScene { PayloadScene { value: 5 } },
         );
     assert!(force_scene.hydrate_now());
@@ -8968,7 +8993,11 @@ fn game_physics2d_particles_camera_input_tilemap_pacing_audio_safety_regressions
     #[cfg(not(target_arch = "wasm32"))]
     {
         let mut inflight: DeferredGameScene<UnitScene, u32> = DeferredGameScene::new(
-            DeferredSceneConfig::new("Loading").with_entry_defer_frames(1),
+            {
+                let mut item_val: DeferredSceneConfig = DeferredSceneConfig::new("Loading");
+                let _: &mut DeferredSceneConfig = item_val.set_entry_defer_frames(1);
+                item_val
+            },
             || -> u32 {
                 sleep(Duration::from_millis(5));
                 42

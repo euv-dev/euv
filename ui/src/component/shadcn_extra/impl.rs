@@ -208,19 +208,19 @@ impl EuvAlertDialog {
                             let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                             tree.mark_dirty(scrim, dirty_l | DIRTY_PAINT);
                             tree.start_transition(
-                                NodeTransition::fade(
+                                *NodeTransition::fade(
                                     scrim,
                                     start_scrim_op,
                                     1.0,
                                     motion_duration(MOTION_STANDARD_SECS),
                                     false,
                                 )
-                                .with_easing(MOTION_EASE_ENTER),
+                                .set_easing(MOTION_EASE_ENTER),
                             );
                             tree.start_transition(
-                                NodeTransition::modal_enter(card)
+                                *NodeTransition::modal_enter(card)
                                     .with_duration(motion_duration(MOTION_STANDARD_SECS))
-                                    .with_easing(MOTION_EASE_ENTER),
+                                    .set_easing(MOTION_EASE_ENTER),
                             );
                         },
                         (),
@@ -271,25 +271,25 @@ impl EuvAlertDialog {
                             }
                             tree.mark_dirty(scrim, DIRTY_PAINT);
                             tree.start_transition(
-                                NodeTransition::fade(
+                                *NodeTransition::fade(
                                     scrim,
                                     cur_scrim_op,
                                     0.0,
                                     motion_duration(MOTION_STANDARD_SECS),
                                     true,
                                 )
-                                .with_easing(MOTION_EASE_EXIT),
+                                .set_easing(MOTION_EASE_EXIT),
                             );
                             tree.start_transition(
-                                NodeTransition::modal_exit(card)
+                                *NodeTransition::modal_exit(card)
                                     .with_duration(motion_duration(MOTION_STANDARD_SECS))
-                                    .with_easing(MOTION_EASE_EXIT)
                                     .with_opacity(cur_card_op, 0.0)
                                     .with_offset(
                                         Point::new(0.0, cur_card_ty),
                                         Point::new(0.0, 10.0),
                                     )
-                                    .with_scale(cur_card_scale, 0.96),
+                                    .with_scale(cur_card_scale, 0.96)
+                                    .set_easing(MOTION_EASE_EXIT),
                             );
                         },
                         (),
@@ -476,14 +476,14 @@ impl EuvCollapsible {
                     }
                     if is_open {
                         tree.start_transition(
-                            NodeTransition::fade(
+                            *NodeTransition::fade(
                                 body,
                                 0.0,
                                 1.0,
                                 motion_duration(MOTION_MICRO_SECS),
                                 false,
                             )
-                            .with_easing(MOTION_EASE_ENTER),
+                            .set_easing(MOTION_EASE_ENTER),
                         );
                     }
                 };

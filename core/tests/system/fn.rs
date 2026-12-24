@@ -7,7 +7,8 @@ fn accessibility_tree_compiles_scene_and_maps_roles_across_all_seven_platforms()
     win.set_size(400, 240).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
+    let _: &mut AppConfig = config_spec.set_headless(true);
+    let mut app: App = App::new(config_spec).unwrap();
     let mut btn_id: NodeId = NodeId::default();
     let mut hidden_id: NodeId = NodeId::default();
     let _: NodeId = app.mount(|| {
@@ -88,7 +89,8 @@ fn protocol_registration_and_deep_link_dispatch_work_across_all_seven_platforms(
     win.set_size(240, 120).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
+    let _: &mut AppConfig = config_spec.set_headless(true);
+    let mut app: App = App::new(config_spec).unwrap();
     app.dispatch_window_event(WindowEvent::DeepLink(parsed.clone()));
     assert_eq!(app.get_deep_link().get_untracked(), Some(parsed));
 }
@@ -438,7 +440,8 @@ fn scoped_system_event_hooks_reactive_signals_cleanup_and_freeze_work_end_to_end
     win.set_size(400, 700).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
+    let _: &mut AppConfig = config_spec.set_headless(true);
+    let mut app: App = App::new(config_spec).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let all_count: Rc<Cell<u32>> = Rc::new(Cell::new(0));
     let appear_count: Rc<Cell<u32>> = Rc::new(Cell::new(0));
@@ -706,7 +709,8 @@ fn page_and_subtree_visibility_dispatch_isolates_target_subtree() {
     win.set_size(320, 240).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
+    let _: &mut AppConfig = config_spec.set_headless(true);
+    let mut app: App = App::new(config_spec).unwrap();
     let log: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
     let page_a_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let page_b_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -1039,7 +1043,8 @@ fn with_current_context_bind_children_scope_cleanup_and_keyed_reconciliation_wor
     win.set_size(320, 240).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
+    let _: &mut AppConfig = config_spec.set_headless(true);
+    let mut app: App = App::new(config_spec).unwrap();
     let list_sig: Signal<Vec<u32>> = Signal::new(vec![1, 2]);
     let keyed_sig: Signal<Vec<u32>> = Signal::new(vec![10, 20, 30]);
     let unkeyed_drops: Rc<Cell<u32>> = Rc::new(Cell::new(0));
@@ -1240,18 +1245,21 @@ fn a11y_roles_props_diff_json_and_desktop_preferences_cover_all_platforms() {
     assert_eq!(A11yLiveRegion::Off.as_str(), "off");
     assert_eq!(A11yLiveRegion::Polite.as_str(), "polite");
     assert_eq!(A11yLiveRegion::Assertive.as_str(), "assertive");
-    let mut props: A11yProps =
-        A11yProps::new(A11yRole::Slider, "Volume \"Main\"\n\\1\t\r".to_string())
-            .with_live_region(A11yLiveRegion::Polite)
-            .with_heading_level(2)
-            .with_hidden(false)
-            .with_disabled(false)
-            .with_checked(Some(true))
-            .with_expanded(Some(false))
-            .with_selected(Some(true))
-            .with_modal(true)
-            .with_busy(true)
-            .with_value_range(0.0, 100.0, 42.0);
+    let mut props: A11yProps = {
+        let mut item_val: A11yProps =
+            A11yProps::new(A11yRole::Slider, "Volume \"Main\"\n\\1\t\r".to_string());
+        let _: &mut A11yProps = item_val.set_live_region(A11yLiveRegion::Polite);
+        item_val = item_val.with_heading_level(2);
+        let _: &mut A11yProps = item_val.set_hidden(false);
+        let _: &mut A11yProps = item_val.set_disabled(false);
+        let _: &mut A11yProps = item_val.set_checked(Some(true));
+        let _: &mut A11yProps = item_val.set_expanded(Some(false));
+        let _: &mut A11yProps = item_val.set_selected(Some(true));
+        let _: &mut A11yProps = item_val.set_modal(true);
+        let _: &mut A11yProps = item_val.set_busy(true);
+        item_val
+    }
+    .with_value_range(0.0, 100.0, 42.0);
     let ctrl_id: NodeId = NodeId::new(7, 1);
     let desc_id: NodeId = NodeId::new(8, 1);
     let _: &mut A11yProps = props
@@ -1397,10 +1405,11 @@ fn app_a11y_modal_focus_trap_restore_actions_and_headless_bridge_sync() {
                 .height(Length::Number(32.0)),
         );
         ctx.set_focusable(btn_disabled, true);
-        ctx.set_a11y(
-            btn_disabled,
-            A11yProps::new(A11yRole::Button, "Disabled".to_string()).with_disabled(true),
-        );
+        ctx.set_a11y(btn_disabled, {
+            let mut item_val: A11yProps = A11yProps::new(A11yRole::Button, "Disabled".to_string());
+            let _: &mut A11yProps = item_val.set_disabled(true);
+            item_val
+        });
         input_id = ctx.input(
             InputNodeState::new(
                 "init".to_string(),
@@ -1451,10 +1460,12 @@ fn app_a11y_modal_focus_trap_restore_actions_and_headless_bridge_sync() {
                 .width(Length::Number(240.0))
                 .height(Length::Number(120.0)),
         );
-        ctx.set_a11y(
-            modal_root,
-            A11yProps::new(A11yRole::Dialog, "Confirm Dialog".to_string()).with_modal(true),
-        );
+        ctx.set_a11y(modal_root, {
+            let mut item_val: A11yProps =
+                A11yProps::new(A11yRole::Dialog, "Confirm Dialog".to_string());
+            let _: &mut A11yProps = item_val.set_modal(true);
+            item_val
+        });
         ctx.on_key(modal_root, move |ev: &Event| {
             if let EventKind::KeyDown(KeyCode::Escape, _) = ev.get_kind() {
                 dismissed_cb.set(true);

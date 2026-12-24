@@ -655,22 +655,6 @@ impl EuvList {
 
 /// Builder helpers for `EuvTreeNode`.
 impl EuvTreeNode {
-    /// Attaches an explicit selection identifier to this tree node.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Source tree node.
-    /// - `impl Into<String>` - Stable selection identifier or route path.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated tree node carrying the configured identifier.
-    #[must_use]
-    pub fn with_id(mut self, id: impl Into<String>) -> Self {
-        let _: &mut Self = self.set_id(Some(id.into()));
-        self
-    }
-
     /// Returns the optional explicit selection identifier attached to this tree node.
     ///
     /// # Arguments

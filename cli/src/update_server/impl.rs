@@ -2276,7 +2276,7 @@ impl ServerHook for ManifestRouteHook {
         if let Some(track) = ctx.get_request().try_get_query_front(QUERY_KEY_TRACK)
             && !track.is_empty()
         {
-            neg = neg.with_preferred_track(track);
+            let _: &mut ClientNegotiation = neg.set_preferred_track(Some(track));
         }
         match state
             .store()

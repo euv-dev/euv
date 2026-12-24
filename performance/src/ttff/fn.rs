@@ -52,166 +52,168 @@ pub(crate) fn measure_single_cold_start_ttff() -> ColdStartTtffStages {
         .set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let Ok(mut app) = App::new(config_spec.with_headless(true)) else {
-        drop(guard);
-        return ColdStartTtffStages::default();
-    };
-    app.set_telemetry_enabled(true);
-    let t1: Instant = Instant::now();
-    let font: NativeSystemFont = NativeSystemFont::system();
-    let mut probe_atlas: GlyphAtlas = GlyphAtlas::default();
-    for ch in TTFF_FONT_PROBE_CHARS.iter() {
-        let key: GlyphKey = GlyphKey::new(*ch, 140, false);
-        let _: &RasterizedGlyph = probe_atlas.get_or_rasterize_with(key, &font);
-    }
-    let t2: Instant = Instant::now();
-    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
-    let palette: ThemePalette = tokens.get_palette();
-    let geometry: ThemeGeometry = tokens.get_geometry();
-    let _: NodeId = app.mount(|| {
-        let column_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Height::Size(Length::Percent(100.0))
-            Space::Padding(Edges::all(SPACE_MD))
-            Space::Gap(Length::Number(SPACE_SM))
-            Layout::Overflow(Overflow::Hidden)
-            Paint::Background(palette.get_background())
-        };
-        let grid_style: Style = style! {
-            Layout::GridColumns(GridTracks::Count(3))
-            Width::Size(Length::Percent(100.0))
-            Space::Gap(Length::Number(SPACE_SM))
-        };
-        let column_secondary_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Space::Padding(Edges::all(SPACE_SM))
-            Space::Gap(Length::Number(SPACE_XS))
-            Layout::Overflow(Overflow::Hidden)
-            Paint::Background(palette.get_card())
-            Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
-            Paint::Radius(Length::Number(geometry.get_radius_md()))
-            Paint::Shadow(geometry.get_shadow_sm())
-        };
-        let text_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Text::Size(Length::Number(13.0))
-            Text::Weight(FontWeight::SemiBold)
-            Text::Color(palette.get_card_foreground())
-        };
-        let text_secondary_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Text::Size(Length::Number(11.0))
-            Text::Color(palette.get_muted_foreground())
-        };
-        let row_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Flex::JustifyContent(JustifyContent::SpaceBetween)
-            Flex::AlignItems(AlignItems::Center)
-        };
-        view! {
-            column {
-                style: column_style
-                EuvHeader {
-                    title: TTFF_HEADER_TITLE.to_string()
-                    subtitle: TTFF_HEADER_SUBTITLE.to_string()
-                    tokens: tokens
-                }
-                grid {
-                    style: grid_style
-                    for idx in 0..TTFF_CARD_COUNT {
-                        column {
-                            style: column_secondary_style
-                            text {
-                                style: text_style
-                                { format!("{BENCH_TITLE} #{idx}") }
-                            }
-                            text {
-                                style: text_secondary_style
-                                { BENCH_CARD_WRAP_COPY }
-                            }
-                            row {
-                                style: row_style
-                                EuvBadge {
-                                    label: BENCH_BADGE.to_string()
-                                    tone: EuvTone::Primary
-                                    tokens: tokens
+    run_headless_bench_app(
+        config_spec,
+        ColdStartTtffStages::default(),
+        move |mut app: App| {
+            app.set_telemetry_enabled(true);
+            let t1: Instant = Instant::now();
+            let font: NativeSystemFont = NativeSystemFont::system();
+            let mut probe_atlas: GlyphAtlas = GlyphAtlas::default();
+            for ch in TTFF_FONT_PROBE_CHARS.iter() {
+                let key: GlyphKey = GlyphKey::new(*ch, 140, false);
+                let _: &RasterizedGlyph = probe_atlas.get_or_rasterize_with(key, &font);
+            }
+            let t2: Instant = Instant::now();
+            let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+            let palette: ThemePalette = tokens.get_palette();
+            let geometry: ThemeGeometry = tokens.get_geometry();
+            let _: NodeId = app.mount(|| {
+                let column_style: Style = style! {
+                    Width::Size(Length::Percent(100.0))
+                    Height::Size(Length::Percent(100.0))
+                    Space::Padding(Edges::all(SPACE_MD))
+                    Space::Gap(Length::Number(SPACE_SM))
+                    Layout::Overflow(Overflow::Hidden)
+                    Paint::Background(palette.get_background())
+                };
+                let grid_style: Style = style! {
+                    Layout::GridColumns(GridTracks::Count(3))
+                    Width::Size(Length::Percent(100.0))
+                    Space::Gap(Length::Number(SPACE_SM))
+                };
+                let column_secondary_style: Style = style! {
+                    Width::Size(Length::Percent(100.0))
+                    Space::Padding(Edges::all(SPACE_SM))
+                    Space::Gap(Length::Number(SPACE_XS))
+                    Layout::Overflow(Overflow::Hidden)
+                    Paint::Background(palette.get_card())
+                    Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
+                    Paint::Radius(Length::Number(geometry.get_radius_md()))
+                    Paint::Shadow(geometry.get_shadow_sm())
+                };
+                let text_style: Style = style! {
+                    Width::Size(Length::Percent(100.0))
+                    Text::Size(Length::Number(13.0))
+                    Text::Weight(FontWeight::SemiBold)
+                    Text::Color(palette.get_card_foreground())
+                };
+                let text_secondary_style: Style = style! {
+                    Width::Size(Length::Percent(100.0))
+                    Text::Size(Length::Number(11.0))
+                    Text::Color(palette.get_muted_foreground())
+                };
+                let row_style: Style = style! {
+                    Width::Size(Length::Percent(100.0))
+                    Flex::JustifyContent(JustifyContent::SpaceBetween)
+                    Flex::AlignItems(AlignItems::Center)
+                };
+                view! {
+                    column {
+                        style: column_style
+                        EuvHeader {
+                            title: TTFF_HEADER_TITLE.to_string()
+                            subtitle: TTFF_HEADER_SUBTITLE.to_string()
+                            tokens: tokens
+                        }
+                        grid {
+                            style: grid_style
+                            for idx in 0..TTFF_CARD_COUNT {
+                                column {
+                                    style: column_secondary_style
+                                    text {
+                                        style: text_style
+                                        { format!("{BENCH_TITLE} #{idx}") }
+                                    }
+                                    text {
+                                        style: text_secondary_style
+                                        { BENCH_CARD_WRAP_COPY }
+                                    }
+                                    row {
+                                        style: row_style
+                                        EuvBadge {
+                                            label: BENCH_BADGE.to_string()
+                                            tone: EuvTone::Primary
+                                            tokens: tokens
+                                        }
+                                        EuvButton {
+                                            label: BENCH_BTN_LABEL.to_string()
+                                            variant: EuvButtonVariant::Secondary
+                                            size: EuvButtonSize::Small
+                                            tokens: tokens
+                                        }
+                                    }
+                                    EuvProgress {
+                                        value: ((idx as f32) + 1.0) * 0.14
+                                        tokens: tokens
+                                    }
                                 }
-                                EuvButton {
-                                    label: BENCH_BTN_LABEL.to_string()
-                                    variant: EuvButtonVariant::Secondary
-                                    size: EuvButtonSize::Small
-                                    tokens: tokens
-                                }
-                            }
-                            EuvProgress {
-                                value: ((idx as f32) + 1.0) * 0.14
-                                tokens: tokens
                             }
                         }
                     }
                 }
+            });
+            let t3: Instant = Instant::now();
+            let viewport: Size = Size::new(TTFF_VIEWPORT_W as f32, TTFF_VIEWPORT_H as f32);
+            let scene: SceneHandle = app.get_scene().clone();
+            let layout_stats: LayoutStats = scene.with_write(
+                |tree: &mut SceneTree| app.get_mut_layout_engine().compute(tree, viewport),
+                LayoutStats::default(),
+            );
+            let t4: Instant = Instant::now();
+            let mut display_list: DisplayList = DisplayList::default();
+            scene.with_read(
+                |tree: &SceneTree| {
+                    PaintPass::build(tree, viewport, 1.0, COLOR_WHITE, &mut display_list);
+                },
+                (),
+            );
+            let paint_commands: usize = display_list.len();
+            let t5: Instant = Instant::now();
+            let wid: WindowId = app.get_window_state().get_id();
+            app.dispatch_window_event(WindowEvent::RedrawRequested(wid));
+            let frame_stats: FrameStats = app.step_frame().unwrap_or_default();
+            let t6: Instant = Instant::now();
+            let alloc_snap: AllocationSnapshot = guard.elapsed_snapshot();
+            drop(guard);
+            let non_blank_pixels: usize = app
+                .get_renderer()
+                .framebuffer()
+                .map(|fb: &Framebuffer| {
+                    fb.get_pixels()
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .filter(|px: &&[u8; 4]| [px[0], px[1], px[2]] != [255, 255, 255])
+                        .count()
+                })
+                .unwrap_or(0);
+            let app_renderer_init_ms: f64 = duration_ms(t1.saturating_duration_since(t0));
+            let font_ready_ms: f64 = duration_ms(t2.saturating_duration_since(t1));
+            let initial_mount_ms: f64 = duration_ms(t3.saturating_duration_since(t2));
+            let first_layout_ms: f64 = duration_ms(t4.saturating_duration_since(t3));
+            let first_paint_ms: f64 = duration_ms(t5.saturating_duration_since(t4));
+            let first_present_ms: f64 = duration_ms(t6.saturating_duration_since(t5));
+            let ready_ms: f64 = duration_ms(t3.saturating_duration_since(t0));
+            let total_ttff_ms: f64 = duration_ms(t6.saturating_duration_since(t0));
+            ColdStartTtffStages {
+                app_renderer_init_ms,
+                font_ready_ms,
+                initial_mount_ms,
+                first_layout_ms,
+                first_paint_ms,
+                first_present_ms,
+                ready_ms,
+                total_ttff_ms,
+                layout_nodes: layout_stats.get_nodes_computed(),
+                paint_commands,
+                draw_batches: frame_stats.get_draw_batches(),
+                non_blank_pixels,
+                alloc_count: alloc_snap.get_alloc_count(),
+                bytes_allocated: alloc_snap.get_bytes_allocated(),
             }
-        }
-    });
-    let t3: Instant = Instant::now();
-    let viewport: Size = Size::new(TTFF_VIEWPORT_W as f32, TTFF_VIEWPORT_H as f32);
-    let scene: SceneHandle = app.get_scene().clone();
-    let layout_stats: LayoutStats = scene.with_write(
-        |tree: &mut SceneTree| app.get_mut_layout_engine().compute(tree, viewport),
-        LayoutStats::default(),
-    );
-    let t4: Instant = Instant::now();
-    let mut display_list: DisplayList = DisplayList::default();
-    scene.with_read(
-        |tree: &SceneTree| {
-            PaintPass::build(tree, viewport, 1.0, COLOR_WHITE, &mut display_list);
         },
-        (),
-    );
-    let paint_commands: usize = display_list.len();
-    let t5: Instant = Instant::now();
-    let wid: WindowId = app.get_window_state().get_id();
-    app.dispatch_window_event(WindowEvent::RedrawRequested(wid));
-    let frame_stats: FrameStats = app.step_frame().unwrap_or_default();
-    let t6: Instant = Instant::now();
-    let alloc_snap: AllocationSnapshot = guard.elapsed_snapshot();
-    drop(guard);
-    let non_blank_pixels: usize = app
-        .get_renderer()
-        .framebuffer()
-        .map(|fb: &Framebuffer| {
-            fb.get_pixels()
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .filter(|px: &&[u8; 4]| [px[0], px[1], px[2]] != [255, 255, 255])
-                .count()
-        })
-        .unwrap_or(0);
-    let app_renderer_init_ms: f64 = duration_ms(t1.saturating_duration_since(t0));
-    let font_ready_ms: f64 = duration_ms(t2.saturating_duration_since(t1));
-    let initial_mount_ms: f64 = duration_ms(t3.saturating_duration_since(t2));
-    let first_layout_ms: f64 = duration_ms(t4.saturating_duration_since(t3));
-    let first_paint_ms: f64 = duration_ms(t5.saturating_duration_since(t4));
-    let first_present_ms: f64 = duration_ms(t6.saturating_duration_since(t5));
-    let ready_ms: f64 = duration_ms(t3.saturating_duration_since(t0));
-    let total_ttff_ms: f64 = duration_ms(t6.saturating_duration_since(t0));
-    ColdStartTtffStages {
-        app_renderer_init_ms,
-        font_ready_ms,
-        initial_mount_ms,
-        first_layout_ms,
-        first_paint_ms,
-        first_present_ms,
-        ready_ms,
-        total_ttff_ms,
-        layout_nodes: layout_stats.get_nodes_computed(),
-        paint_commands,
-        draw_batches: frame_stats.get_draw_batches(),
-        non_blank_pixels,
-        alloc_count: alloc_snap.get_alloc_count(),
-        bytes_allocated: alloc_snap.get_bytes_allocated(),
-    }
+    )
 }
 
 /// Runs `iterations` independent cold-start TTFF measurements and summarizes per-stage medians and tail totals.

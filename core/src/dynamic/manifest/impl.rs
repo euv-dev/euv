@@ -131,21 +131,6 @@ impl BlobArtifact {
         self
     }
 
-    /// Sets the logical entrypoint symbol on this artifact.
-    ///
-    /// # Arguments
-    ///
-    /// - `String` - Entrypoint symbol name.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated artifact descriptor.
-    #[must_use]
-    pub fn with_entrypoint(mut self, entrypoint: String) -> Self {
-        self.set_entrypoint(entrypoint);
-        self
-    }
-
     /// Appends a required host capability string to this artifact.
     ///
     /// # Arguments
@@ -491,36 +476,6 @@ impl ClientNegotiation {
             preferred_track, ..
         } = self;
         preferred_track.as_deref()
-    }
-
-    /// Attaches a preferred track name to this negotiation descriptor.
-    ///
-    /// # Arguments
-    ///
-    /// - `String` - Compatibility track identifier.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated negotiation descriptor.
-    #[must_use]
-    pub fn with_preferred_track(mut self, track: String) -> Self {
-        self.set_preferred_track(Some(track));
-        self
-    }
-
-    /// Attaches host capabilities to this negotiation descriptor.
-    ///
-    /// # Arguments
-    ///
-    /// - `Vec<String>` - Capability names exposed by the host.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated negotiation descriptor.
-    #[must_use]
-    pub fn with_capabilities(mut self, capabilities: Vec<String>) -> Self {
-        self.set_capabilities(capabilities);
-        self
     }
 }
 

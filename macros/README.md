@@ -36,7 +36,7 @@ This headless example mounts a card. Bind the style before `view!` and put each 
 use euv::*;
 
 fn main() -> Result<(), PlatformError> {
-    let mut app: App = App::new(AppConfig::default().with_headless(true))?;
+    let mut app: App = { let mut headless_cfg: AppConfig = App::new(AppConfig::default(); let _: &mut AppConfig = headless_cfg.set_headless(true); headless_cfg })?;
     let build_root = || -> NodeId {
         let card: Style = style! {
             Width::Size(Length::Percent(100.0))

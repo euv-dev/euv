@@ -2,9 +2,12 @@ use super::*;
 
 #[test]
 fn orders_closed_loop_happy_path_updates_ui_and_authoritative_store() {
-    let (mut app, store): (App, OrderStoreHandle) =
-        OrderWorkspaceFixture::mount(OrderFixtureConfig::default().with_save_delay_frames(2))
-            .unwrap();
+    let (mut app, store): (App, OrderStoreHandle) = OrderWorkspaceFixture::mount({
+        let mut item_val: OrderFixtureConfig = OrderFixtureConfig::default();
+        let _: &mut OrderFixtureConfig = item_val.set_save_delay_frames(2);
+        item_val
+    })
+    .unwrap();
     assert_eq!(store.quantity_of("demo-001"), Some(2));
     assert_eq!(store.save_count(), 0);
     let flow: UiE2eFlowV1 = OrderWorkspaceFixture::happy_path_flow();
@@ -39,9 +42,12 @@ fn orders_closed_loop_happy_path_updates_ui_and_authoritative_store() {
 
 #[test]
 fn orders_negative_occluded_save_button_fails_safely_with_occluded() {
-    let (mut app, store): (App, OrderStoreHandle) =
-        OrderWorkspaceFixture::mount(OrderFixtureConfig::default().with_occlude_save_button(true))
-            .unwrap();
+    let (mut app, store): (App, OrderStoreHandle) = OrderWorkspaceFixture::mount({
+        let mut item_val: OrderFixtureConfig = OrderFixtureConfig::default();
+        let _: &mut OrderFixtureConfig = item_val.set_occlude_save_button(true);
+        item_val
+    })
+    .unwrap();
     let flow: UiE2eFlowV1 = OrderWorkspaceFixture::happy_path_flow();
     let replayer: UiE2eReplayer = UiE2eReplayer::for_build("build-occluded");
     let result: UiE2eResultV1 = replayer.replay_once(&mut app, &flow, "run-occluded");
@@ -60,9 +66,12 @@ fn orders_negative_occluded_save_button_fails_safely_with_occluded() {
 
 #[test]
 fn orders_negative_renamed_locator_migration_preserves_assertions_and_yaml_json_html() {
-    let (mut app, _store): (App, OrderStoreHandle) = OrderWorkspaceFixture::mount(
-        OrderFixtureConfig::default().with_save_button_test_id("orders.editor.save_v2"),
-    )
+    let (mut app, _store): (App, OrderStoreHandle) = OrderWorkspaceFixture::mount({
+        let mut item_val: OrderFixtureConfig = OrderFixtureConfig::default();
+        let _: &mut OrderFixtureConfig =
+            item_val.set_save_button_test_id(("orders.editor.save_v2").to_string());
+        item_val
+    })
     .unwrap();
     let flow: UiE2eFlowV1 = OrderWorkspaceFixture::happy_path_flow();
     let replayer: UiE2eReplayer = UiE2eReplayer::for_build("build-v2");
@@ -76,9 +85,12 @@ fn orders_negative_renamed_locator_migration_preserves_assertions_and_yaml_json_
         Some(UiE2eFailureCategory::LocatorNotFound)
     );
     let (mut candidate_app, candidate_store): (App, OrderStoreHandle) =
-        OrderWorkspaceFixture::mount(
-            OrderFixtureConfig::default().with_save_button_test_id("orders.editor.save_v2"),
-        )
+        OrderWorkspaceFixture::mount({
+            let mut item_val: OrderFixtureConfig = OrderFixtureConfig::default();
+            let _: &mut OrderFixtureConfig =
+                item_val.set_save_button_test_id(("orders.editor.save_v2").to_string());
+            item_val
+        })
         .unwrap();
     let (proposal, migrated_flow): (UiE2eMigrationProposal, UiE2eFlowV1) =
         UiE2eMigrationProposal::propose_and_verify(
@@ -110,9 +122,12 @@ fn orders_negative_renamed_locator_migration_preserves_assertions_and_yaml_json_
     assert_eq!(failed.get_verdict(), UiE2eVerdict::Failed);
     let html: String = UiE2eHtmlReport::render(&failed, None);
     assert!(html.contains("orders.editor.save_v2"));
-    let (mut bad_app, _): (App, OrderStoreHandle) = OrderWorkspaceFixture::mount(
-        OrderFixtureConfig::default().with_save_button_test_id("orders.editor.save_v2"),
-    )
+    let (mut bad_app, _): (App, OrderStoreHandle) = OrderWorkspaceFixture::mount({
+        let mut item_val: OrderFixtureConfig = OrderFixtureConfig::default();
+        let _: &mut OrderFixtureConfig =
+            item_val.set_save_button_test_id(("orders.editor.save_v2").to_string());
+        item_val
+    })
     .unwrap();
     let mut_err: String = UiE2eMigrationProposal::propose_and_verify(
         &flow,
@@ -133,8 +148,12 @@ fn orders_negative_renamed_locator_migration_preserves_assertions_and_yaml_json_
 
 #[test]
 fn orders_negative_broken_save_fails_assertion_and_preserves_store() {
-    let (mut app, store): (App, OrderStoreHandle) =
-        OrderWorkspaceFixture::mount(OrderFixtureConfig::default().with_break_save(true)).unwrap();
+    let (mut app, store): (App, OrderStoreHandle) = OrderWorkspaceFixture::mount({
+        let mut item_val: OrderFixtureConfig = OrderFixtureConfig::default();
+        let _: &mut OrderFixtureConfig = item_val.set_break_save(true);
+        item_val
+    })
+    .unwrap();
     let flow: UiE2eFlowV1 = UiE2eFlowV1::new(
         "orders-broken-save",
         1,
@@ -181,9 +200,12 @@ fn orders_negative_broken_save_fails_assertion_and_preserves_store() {
 #[test]
 fn orders_negative_delayed_load_consumes_step_timeout_with_virtual_and_monotonic_clock() {
     let clock_short: UiE2eVirtualClock = UiE2eVirtualClock::start_at(0);
-    let (mut app_short, _): (App, OrderStoreHandle) =
-        OrderWorkspaceFixture::mount(OrderFixtureConfig::default().with_load_delay_frames(5))
-            .unwrap();
+    let (mut app_short, _): (App, OrderStoreHandle) = OrderWorkspaceFixture::mount({
+        let mut item_val: OrderFixtureConfig = OrderFixtureConfig::default();
+        let _: &mut OrderFixtureConfig = item_val.set_load_delay_frames(5);
+        item_val
+    })
+    .unwrap();
     let short_flow: UiE2eFlowV1 = OrderWorkspaceFixture::happy_path_flow_with_load_timeout(120);
     let replayer_short: UiE2eReplayer = UiE2eReplayer::for_build("build-delay")
         .with_virtual_clock(clock_short, 50)
@@ -200,9 +222,12 @@ fn orders_negative_delayed_load_consumes_step_timeout_with_virtual_and_monotonic
     );
     assert!(fail.get_duration_ms() >= 120);
     let clock_long: UiE2eVirtualClock = UiE2eVirtualClock::start_at(0);
-    let (mut app_long, store_long): (App, OrderStoreHandle) =
-        OrderWorkspaceFixture::mount(OrderFixtureConfig::default().with_load_delay_frames(5))
-            .unwrap();
+    let (mut app_long, store_long): (App, OrderStoreHandle) = OrderWorkspaceFixture::mount({
+        let mut item_val: OrderFixtureConfig = OrderFixtureConfig::default();
+        let _: &mut OrderFixtureConfig = item_val.set_load_delay_frames(5);
+        item_val
+    })
+    .unwrap();
     let long_flow: UiE2eFlowV1 = OrderWorkspaceFixture::happy_path_flow_with_load_timeout(500);
     let replayer_long: UiE2eReplayer = UiE2eReplayer::for_build("build-delay")
         .with_virtual_clock(clock_long, 50)
@@ -211,9 +236,12 @@ fn orders_negative_delayed_load_consumes_step_timeout_with_virtual_and_monotonic
         replayer_long.replay_once(&mut app_long, &long_flow, "run-long-timeout");
     assert_eq!(long_res.get_verdict(), UiE2eVerdict::Passed);
     assert_eq!(store_long.quantity_of("demo-001"), Some(7));
-    let (mut app_real, _): (App, OrderStoreHandle) =
-        OrderWorkspaceFixture::mount(OrderFixtureConfig::default().with_load_delay_frames(50_000))
-            .unwrap();
+    let (mut app_real, _): (App, OrderStoreHandle) = OrderWorkspaceFixture::mount({
+        let mut item_val: OrderFixtureConfig = OrderFixtureConfig::default();
+        let _: &mut OrderFixtureConfig = item_val.set_load_delay_frames(50_000);
+        item_val
+    })
+    .unwrap();
     let real_clock_flow: UiE2eFlowV1 = OrderWorkspaceFixture::happy_path_flow_with_load_timeout(2);
     let real_replayer: UiE2eReplayer =
         UiE2eReplayer::for_build("build-real-clock").with_max_wait_frames(100_000);
@@ -231,9 +259,12 @@ fn orders_negative_delayed_load_consumes_step_timeout_with_virtual_and_monotonic
 
 #[test]
 fn orders_negative_ambiguous_retired_and_flaky_classifications_work() {
-    let (mut dup_app, _): (App, OrderStoreHandle) =
-        OrderWorkspaceFixture::mount(OrderFixtureConfig::default().with_duplicate_row_button(true))
-            .unwrap();
+    let (mut dup_app, _): (App, OrderStoreHandle) = OrderWorkspaceFixture::mount({
+        let mut item_val: OrderFixtureConfig = OrderFixtureConfig::default();
+        let _: &mut OrderFixtureConfig = item_val.set_duplicate_row_button(true);
+        item_val
+    })
+    .unwrap();
     let flow: UiE2eFlowV1 = OrderWorkspaceFixture::happy_path_flow();
     let replayer: UiE2eReplayer = UiE2eReplayer::for_build("build-dup-row");
     let dup_res: UiE2eResultV1 = replayer.replay_once(&mut dup_app, &flow, "run-dup-row");
@@ -244,12 +275,13 @@ fn orders_negative_ambiguous_retired_and_flaky_classifications_work() {
         dup_fail.failure_category_value(),
         Some(UiE2eFailureCategory::AmbiguousLocator)
     );
-    let retired_flow: UiE2eFlowV1 = flow.clone().with_retirement(UiE2eRetirementRecord::new(
+    let mut retired_flow: UiE2eFlowV1 = flow.clone();
+    let _: &mut UiE2eFlowV1 = retired_flow.set_retirement(Some(UiE2eRetirementRecord::new(
         "release-manager".to_string(),
         "v0.46.0".to_string(),
         "Legacy order editor replaced by inline grid".to_string(),
         Some("orders-inline-grid-v2".to_string()),
-    ));
+    )));
     let retired_res: UiE2eResultV1 =
         replayer.replay_once(&mut dup_app, &retired_flow, "run-orders-retired");
     assert_eq!(retired_res.get_verdict(), UiE2eVerdict::Retired);
@@ -268,9 +300,11 @@ fn orders_negative_ambiguous_retired_and_flaky_classifications_work() {
         "run-orders-flaky",
         |attempt: u32| {
             let delay: u32 = if attempt == 1 { 6 } else { 1 };
-            let (app, _): (App, OrderStoreHandle) = OrderWorkspaceFixture::mount(
-                OrderFixtureConfig::default().with_load_delay_frames(delay),
-            )
+            let (app, _): (App, OrderStoreHandle) = OrderWorkspaceFixture::mount({
+                let mut item_val: OrderFixtureConfig = OrderFixtureConfig::default();
+                let _: &mut OrderFixtureConfig = item_val.set_load_delay_frames(delay);
+                item_val
+            })
             .unwrap();
             app
         },

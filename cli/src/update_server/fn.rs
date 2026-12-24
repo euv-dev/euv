@@ -1756,7 +1756,7 @@ pub(crate) fn handle_embedded_v1_ota_request(
             if let Some(track) = query_map.get(OTA_HTTP_QUERY_TRACK)
                 && !track.is_empty()
             {
-                neg = neg.with_preferred_track(track.clone());
+                let _: &mut ClientNegotiation = neg.set_preferred_track(Some(track.clone()));
             }
             return match store.read_compatible_manifest(project, channel, &neg) {
                 Ok(Ok(manifest)) => {

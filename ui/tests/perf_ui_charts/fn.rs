@@ -29,7 +29,8 @@ fn new_headless_app(width: u32, height: u32) -> App {
         .set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     let _: &mut AppConfig = config_spec.set_window(win);
-    App::new(config_spec.with_headless(true)).unwrap()
+    let _: &mut AppConfig = config_spec.set_headless(true);
+    App::new(config_spec).unwrap()
 }
 
 #[test]

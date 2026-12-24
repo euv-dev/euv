@@ -173,8 +173,9 @@ impl PrincipledMaterial3D {
         let mut out: PbrMaterial = PbrMaterial::default()
             .with_metallic(self.get_metallic_factor().clamp(0.0, 1.0))
             .with_roughness(rough)
-            .with_reflectivity(refl)
-            .with_emissive(Vec3::new(em[0] * em_str, em[1] * em_str, em[2] * em_str));
+            .with_reflectivity(refl);
+        let _: &mut PbrMaterial =
+            out.set_emissive(Vec3::new(em[0] * em_str, em[1] * em_str, em[2] * em_str));
         out.set_base_color(Vec3::new(base[0], base[1], base[2]));
         out
     }

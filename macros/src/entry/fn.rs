@@ -128,8 +128,8 @@ pub(crate) fn expand_euv_attr(args: EuvAttrArgs, mut func: ItemFn) -> proc_macro
             };
             quote! {
                 #win_init
-                let mut __euv_cfg: ::euv::AppConfig = ::euv::AppConfig::default().with_headless(#use_headless);
-                __euv_cfg.set_window(__euv_win);
+                let mut __euv_cfg: ::euv::AppConfig = ::euv::AppConfig::default();
+                let _: &mut ::euv::AppConfig = __euv_cfg.set_window(__euv_win).set_headless(#use_headless);
                 if let ::core::result::Result::Ok(mut __euv_app) = ::euv::App::new(__euv_cfg) {
                     let _: ::euv::NodeId = __euv_app.mount(#call_ident);
                     let _ = __euv_app.step_frame();

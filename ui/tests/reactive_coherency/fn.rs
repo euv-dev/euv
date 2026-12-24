@@ -25,7 +25,8 @@ fn make_ui_app(width: u32, height: u32) -> App {
         .set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    App::new(config_spec.with_headless(true)).unwrap()
+    let _: &mut AppConfig = config_spec.set_headless(true);
+    App::new(config_spec).unwrap()
 }
 
 fn click_point(app: &mut App, pos_x: f32, pos_y: f32) {
@@ -251,44 +252,48 @@ fn switch_after_freeze_route_switch_and_multihop_theme_switch_updates_pixels() {
     let sw_c: Rc<Cell<NodeId>> = switch_cell.clone();
     let mut app: App = make_ui_app(420, 240);
     let _: NodeId = app.mount(move || {
-        router_c
-            .outlet(move |matrix_elems: &EuvRouteMatch| {
-                if matrix_elems.get_path() == "/" {
-                    let node_id: NodeId = view! {
-                        EuvSwitch {
-                            checked: checked
-                            label: "Route Switch".to_string()
-                            tokens: tokens_init
-                        }
-                    };
-                    sw_c.set(node_id);
-                    let mut ctx: Context = Context::current();
-                    let page: NodeId = ctx.view(style! {
-                        Flex::Direction(FlexDirection::Column)
-                        Width::Size(Length::Percent(100.0))
-                        Height::Size(Length::Percent(100.0))
-                        Space::Padding(Edges::all(20.0))
-                        Paint::Background(tokens_init.get_palette().get_background())
-                    });
-                    ctx.append(page, node_id);
-                    page
-                } else {
-                    let column_style: Style = style! {
-                        Width::Size(Length::Percent(100.0))
-                        Height::Size(Length::Percent(100.0))
-                        Space::Padding(Edges::all(20.0))
-                    };
-                    view! {
-                        column {
-                            style: column_style
-                            text { "Other Page" }
+        {
+            let mut outlet_val: EuvRouterOutlet =
+                router_c.outlet(move |matrix_elems: &EuvRouteMatch| {
+                    if matrix_elems.get_path() == "/" {
+                        let node_id: NodeId = view! {
+                            EuvSwitch {
+                                checked: checked
+                                label: "Route Switch".to_string()
+                                tokens: tokens_init
+                            }
+                        };
+                        sw_c.set(node_id);
+                        let mut ctx: Context = Context::current();
+                        let page: NodeId = ctx.view(style! {
+                            Flex::Direction(FlexDirection::Column)
+                            Width::Size(Length::Percent(100.0))
+                            Height::Size(Length::Percent(100.0))
+                            Space::Padding(Edges::all(20.0))
+                            Paint::Background(tokens_init.get_palette().get_background())
+                        });
+                        ctx.append(page, node_id);
+                        page
+                    } else {
+                        let column_style: Style = style! {
+                            Width::Size(Length::Percent(100.0))
+                            Height::Size(Length::Percent(100.0))
+                            Space::Padding(Edges::all(20.0))
+                        };
+                        view! {
+                            column {
+                                style: column_style
+                                text { "Other Page" }
+                            }
                         }
                     }
-                }
-            })
-            .with_theme(theme_c)
-            .with_route_order(vec!["/".to_string(), "/other".to_string()])
-            .mount()
+                });
+            let _: &mut EuvRouterOutlet = outlet_val.set_theme(Some(theme_c));
+            let _: &mut EuvRouterOutlet =
+                outlet_val.set_route_order(vec!["/".to_string(), "/other".to_string()]);
+            outlet_val
+        }
+        .mount()
     });
     let _: FrameStats = app.step_frame().unwrap();
     router.push("/other");

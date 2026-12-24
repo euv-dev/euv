@@ -6,30 +6,42 @@ fn build_sample_tree() -> Vec<EuvFileTreeNode> {
             "src",
             "src",
             vec![
-                EuvFileTreeNode::file("src/lib.rs", "lib.rs")
-                    .with_git_status(VscodeGitStatus::Modified),
+                {
+                    let mut item_val: EuvFileTreeNode =
+                        EuvFileTreeNode::file("src/lib.rs", "lib.rs");
+                    let _: &mut EuvFileTreeNode =
+                        item_val.set_git_status(VscodeGitStatus::Modified);
+                    item_val
+                },
                 EuvFileTreeNode::file("src/main.rs", "main.rs"),
                 EuvFileTreeNode::dir(
                     "src/ui",
                     "ui",
-                    vec![
-                        EuvFileTreeNode::file("src/ui/explorer.rs", "explorer.rs")
-                            .with_git_status(VscodeGitStatus::Added),
-                    ],
+                    vec![{
+                        let mut item_val: EuvFileTreeNode =
+                            EuvFileTreeNode::file("src/ui/explorer.rs", "explorer.rs");
+                        let _: &mut EuvFileTreeNode =
+                            item_val.set_git_status(VscodeGitStatus::Added);
+                        item_val
+                    }],
                 ),
             ],
         ),
         EuvFileTreeNode::dir(
             "assets",
             "assets",
-            vec![
-                EuvFileTreeNode::file("assets/schema.sql", "schema.sql"),
-                EuvFileTreeNode::file("assets/deploy.yml", "deploy.yml")
-                    .with_git_status(VscodeGitStatus::Untracked),
-            ],
+            vec![EuvFileTreeNode::file("assets/schema.sql", "schema.sql"), {
+                let mut item_val: EuvFileTreeNode =
+                    EuvFileTreeNode::file("assets/deploy.yml", "deploy.yml");
+                let _: &mut EuvFileTreeNode = item_val.set_git_status(VscodeGitStatus::Untracked);
+                item_val
+            }],
         ),
-        EuvFileTreeNode::file("Cargo.toml", "Cargo.toml")
-            .with_git_status(VscodeGitStatus::Modified),
+        {
+            let mut item_val: EuvFileTreeNode = EuvFileTreeNode::file("Cargo.toml", "Cargo.toml");
+            let _: &mut EuvFileTreeNode = item_val.set_git_status(VscodeGitStatus::Modified);
+            item_val
+        },
         EuvFileTreeNode::file("Dockerfile", "Dockerfile"),
         EuvFileTreeNode::file("tsconfig.json", "tsconfig.json"),
         EuvFileTreeNode::file("README.md", "README.md"),
@@ -281,7 +293,8 @@ fn euv_file_explorer_mounts_headlessly_and_handles_click_expand_collapse_filter_
             .set_render(RenderConfig::software());
         let mut cfg: AppConfig = AppConfig::default();
         let _: &mut AppConfig = cfg.set_window(win);
-        let mut app: App = App::new(cfg.with_headless(true)).expect("headless app");
+        let _: &mut AppConfig = cfg.set_headless(true);
+        let mut app: App = App::new(cfg).expect("headless app");
         let root_id: NodeId = app.mount(move || {
             EuvFileExplorer::new(nodes.clone(), tokens)
                 .title("WORKSPACE")
@@ -441,7 +454,8 @@ fn vscode_explorer_git_porcelain_theme_json_and_minimal_chrome_coverage() {
         .get_mut_window()
         .set_size(640, 480)
         .set_render(RenderConfig::software());
-    let mut app: App = App::new(cfg.with_headless(true)).expect("minimal explorer app");
+    let _: &mut AppConfig = cfg.set_headless(true);
+    let mut app: App = App::new(cfg).expect("minimal explorer app");
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
     let nodes: Vec<EuvFileTreeNode> = build_sample_tree();
     let _: NodeId = app.mount(move || {
@@ -472,7 +486,8 @@ fn vscode_explorer_hd_raster_px_and_hidpi_paint_scale_lock() {
             .get_mut_window()
             .set_size(360, 240)
             .set_render(RenderConfig::software());
-        let mut app: App = App::new(cfg.with_headless(true)).expect("hidpi explorer app");
+        let _: &mut AppConfig = cfg.set_headless(true);
+        let mut app: App = App::new(cfg).expect("hidpi explorer app");
         let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
         let nodes: Vec<EuvFileTreeNode> = vec![
             EuvFileTreeNode::dir(
@@ -639,7 +654,8 @@ fn vscode_explorer_reactive_theme_switch_refreshes_light_and_dark_icons() {
         .get_mut_window()
         .set_size(360, 240)
         .set_render(RenderConfig::software());
-    let mut app: App = App::new(cfg.with_headless(true)).expect("reactive theme explorer app");
+    let _: &mut AppConfig = cfg.set_headless(true);
+    let mut app: App = App::new(cfg).expect("reactive theme explorer app");
     let init_tokens: ThemeTokens = theme_state.current_tokens();
     let nodes: Vec<EuvFileTreeNode> = vec![
         EuvFileTreeNode::file("lib.rs", "lib.rs"),

@@ -19,36 +19,6 @@ impl Default for AppConfig {
 
 /// Fluent builder helpers for `AppConfig`.
 impl AppConfig {
-    /// Configures whether persistent user preferences should survive app uninstall and reinstall cycles where supported by the OS.
-    ///
-    /// # Arguments
-    ///
-    /// - `bool` - `true` to enable OS data retention on uninstall (default), `false` to opt out.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated application configuration.
-    #[must_use]
-    pub fn retain_data_on_uninstall(mut self, retain: bool) -> Self {
-        let _: &mut Self = self.set_retain_data_on_uninstall(retain);
-        self
-    }
-
-    /// Sets whether the application should run against a deterministic offscreen `HeadlessPlatform` instead of a native OS/Web window.
-    ///
-    /// # Arguments
-    ///
-    /// - `bool` - `true` for offscreen headless execution, `false` for native OS/Web window execution (default).
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated application configuration.
-    #[must_use]
-    pub fn with_headless(mut self, headless: bool) -> Self {
-        let _: &mut Self = self.set_headless(headless);
-        self
-    }
-
     /// Sets the initial cold-start clear color to match `mode` (`#09090B` for dark, white for light).
     ///
     /// # Arguments
@@ -5857,12 +5827,10 @@ impl App {
                     let final_composite_only: bool = pre_opt_composite_only
                         && effect_report.get_expanded_regions() == 0
                         && !damage.get_full_damage();
-                    let render_params: FrameRenderParams = FrameRenderParams::new(viewport)
+                    let mut render_params: FrameRenderParams = FrameRenderParams::new(viewport)
                         .with_scale(scale)
-                        .with_physical_size(phys_w, phys_h)
-                        .with_clear(clear)
-                        .with_layout_stats(layout_stats)
-                        .with_damage(damage);
+                        .with_physical_size(phys_w, phys_h);
+                    let _: &mut FrameRenderParams = render_params.set_clear_color(clear).set_layout_stats(layout_stats).set_damage(damage);
                     let stats: FrameStats = renderer.render_frame_composite_aware(
                         tree,
                         &render_params,
@@ -5913,12 +5881,14 @@ impl App {
                 } = self;
                 frame_stats = scene.with_read(
                     |tree: &SceneTree| -> Result<FrameStats, PlatformError> {
-                        let recovery_params: FrameRenderParams = FrameRenderParams::new(viewport)
-                            .with_scale(scale)
-                            .with_physical_size(phys_w, phys_h)
-                            .with_clear(clear)
-                            .with_layout_stats(recovery_layout)
-                            .with_damage(DamageRegion::full());
+                        let mut recovery_params: FrameRenderParams =
+                            FrameRenderParams::new(viewport)
+                                .with_scale(scale)
+                                .with_physical_size(phys_w, phys_h);
+                        let _: &mut FrameRenderParams = recovery_params
+                            .set_clear_color(clear)
+                            .set_layout_stats(recovery_layout)
+                            .set_damage(DamageRegion::full());
                         renderer.render_frame_composite_aware(tree, &recovery_params, false)
                     },
                     Ok(frame_stats),
@@ -12854,11 +12824,12 @@ impl App {
                 Some(DrawCommand::Clear(guest_clear)) => *guest_clear,
                 _ => clear,
             };
-            let params: FrameRenderParams = FrameRenderParams::new(viewport)
+            let mut params: FrameRenderParams = FrameRenderParams::new(viewport)
                 .with_scale(scale)
-                .with_physical_size(phys_w, phys_h)
-                .with_clear(effective_clear)
-                .with_damage(DamageRegion::full());
+                .with_physical_size(phys_w, phys_h);
+            let _: &mut FrameRenderParams = params
+                .set_clear_color(effective_clear)
+                .set_damage(DamageRegion::full());
             let frame_stats: FrameStats = self
                 .get_mut_renderer()
                 .render_display_list(&staged_dl, &params)?;
@@ -12916,11 +12887,12 @@ impl App {
                     Some(DrawCommand::Clear(guest_clear)) => *guest_clear,
                     _ => clear,
                 };
-                let params: FrameRenderParams = FrameRenderParams::new(viewport)
+                let mut params: FrameRenderParams = FrameRenderParams::new(viewport)
                     .with_scale(scale)
-                    .with_physical_size(phys_w, phys_h)
-                    .with_clear(effective_clear)
-                    .with_damage(DamageRegion::full());
+                    .with_physical_size(phys_w, phys_h);
+                let _: &mut FrameRenderParams = params
+                    .set_clear_color(effective_clear)
+                    .set_damage(DamageRegion::full());
                 let frame_stats: FrameStats = self
                     .get_mut_renderer()
                     .render_current_display_list(&params)?;

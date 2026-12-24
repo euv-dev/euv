@@ -7,7 +7,8 @@ fn headless_app() -> App {
         .set_render(RenderConfig::software());
     let mut config: AppConfig = AppConfig::default();
     let _: &mut AppConfig = config.set_window(window);
-    App::new(config.with_headless(true)).unwrap()
+    let _: &mut AppConfig = config.set_headless(true);
+    App::new(config).unwrap()
 }
 
 fn button_center(app: &App, node: NodeId) -> Point {
