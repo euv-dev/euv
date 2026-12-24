@@ -4091,7 +4091,7 @@ fn guest_persistence_version_history_controller_sync_and_v1_compat_coverage() {
     win.set_size(320, 240).set_render(RenderConfig::software());
     let mut app_cfg: AppConfig = AppConfig::default();
     app_cfg.set_window(win);
-    let mut app: App = App::headless(app_cfg).expect("headless runner app");
+    let mut app: App = App::new(app_cfg.with_headless(true)).expect("headless runner app");
     let sync_payload: GuestUpdaterSyncState =
         GuestUpdaterSyncState::new(ctrl.snapshot(), HotUpdateLiveStatus::default());
     assert!(!app.push_guest_updater_sync(&sync_payload));

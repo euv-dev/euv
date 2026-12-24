@@ -65,7 +65,7 @@ fn device_motion_sample_orientation_transforms_and_system_event_signal_pipeline(
     win.set_size(320, 240).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let observed_count: Rc<Cell<u32>> = Rc::new(Cell::new(0));
     let obs_clone: Rc<Cell<u32>> = observed_count.clone();
     let motion_sig: Rc<RefCell<Option<Signal<DeviceMotionSample>>>> = Rc::new(RefCell::new(None));
@@ -345,7 +345,7 @@ fn fluid_optical_renderer_refracts_caustics_resizes_and_supports_fullscreen_via_
     win.set_size(640, 400).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let host_mount: GameEngineHost = host.clone();
     let _: NodeId = app.mount(move || {
         host_mount.mount_viewport(

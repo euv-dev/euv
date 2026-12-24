@@ -46,7 +46,7 @@ fn brand_logo_vector_and_scaled_raster_preserve_full_dpi_resolution() {
 #[test]
 fn mermaid_component_propagates_live_scale_factor_across_dpi_transitions() {
     let tokens: ThemeTokens = ThemeTokens::default();
-    let mut app_mut: App = App::headless(AppConfig::default()).unwrap();
+    let mut app_mut: App = App::new(AppConfig::default().with_headless(true)).unwrap();
     let _: NodeId = app_mut.mount(|| {
         view! {
             EuvMermaid {

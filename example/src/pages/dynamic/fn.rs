@@ -1570,7 +1570,8 @@ pub(crate) fn mount_dynamic_proxy_hot_update_card(
         {
             let _: (&DynamicUpdateHub, &String, &Option<PathBuf>) =
                 (&hub_pull, &ch_pull, &cache_pull);
-            let _: bool = detail_sig.set(DYNAMIC_PROXY_IDLE_DETAIL.to_string());
+            let _: bool = GuestSdkHost::host_send_updater_command(&GuestUpdaterCommand::PullProxy);
+            let _: bool = detail_sig.set(DYNAMIC_PROXY_RECONCILE_SENT_MSG.to_string());
         }
     };
     let hub_rb: DynamicUpdateHub = hub.clone();
@@ -1688,6 +1689,12 @@ pub(crate) fn mount_dynamic_proxy_hot_update_card(
                 {
                     es.close();
                 }
+                #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+                {
+                    let _: bool = GuestSdkHost::host_send_updater_command(
+                        &GuestUpdaterCommand::DisconnectProxy,
+                    );
+                }
                 hub_cb.disconnect_hot_updates();
                 let _: bool = detail_sig.set(DYNAMIC_PROXY_DISCONNECTED_MSG.to_string());
                 return;
@@ -1774,8 +1781,16 @@ pub(crate) fn mount_dynamic_proxy_hot_update_card(
             }
             #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
             {
-                let _: (&HotUpdateProxyConfig, &Option<String>) = (&config_spec_primary, &prx_opt);
-                let _: bool = detail_sig.set(DYNAMIC_PROXY_IDLE_DETAIL.to_string());
+                let _: bool =
+                    GuestSdkHost::host_send_updater_command(&GuestUpdaterCommand::ConnectProxy {
+                        server_url: config_spec_primary.get_server_url().clone(),
+                        proxy_url: prx_opt.unwrap_or_default(),
+                        channel: ch_cb.clone(),
+                    });
+                let _: bool = detail_sig.set(format!(
+                    "{}/v1/projects/{DYNAMIC_PROXY_PROJECT}/channels/{ch_cb}/events",
+                    config_spec_primary.get_server_url()
+                ));
             }
         };
         let live_tok: ThemeTokens = UiThemeState::live_tokens_untracked(tokens);

@@ -266,32 +266,14 @@ pub(crate) fn find_scroll_chain_target(
         }
         cursor = node.parent_id();
     }
-    if let Some(container_id) = first_scroll_box.or(start) {
-        let allow_descendant_fallback: bool = tree.child_count(container_id) <= 1
-            || tree
-                .get_node(container_id)
-                .is_some_and(|scene_node: &SceneNode| {
-                    matches!(
-                        scene_node.style_ref().get_layout().get_flex_direction(),
-                        FlexDirection::Row | FlexDirection::RowReverse
-                    )
-                });
-        if !allow_descendant_fallback {
-            return None;
-        }
-        let (allow_x, allow_y): (bool, bool) = match first_scroll_box
-            .and_then(|id: NodeId| tree.get_node(id))
+    if let Some(container_id) = first_scroll_box
+        && dx.abs() > SCROLL_DELTA_EPS
+        && tree.child_count(container_id) == 1
+        && tree
+            .get_node(container_id)
             .map(node_scroll_metrics)
-        {
-            Some(matrix_elems) => (
-                dx.abs() > SCROLL_DELTA_EPS && matrix_elems.get_max_x() <= SCROLL_OVERFLOW_EPS,
-                dy.abs() > SCROLL_DELTA_EPS && matrix_elems.get_max_y() <= SCROLL_OVERFLOW_EPS,
-            ),
-            None => (dx.abs() > SCROLL_DELTA_EPS, dy.abs() > SCROLL_DELTA_EPS),
-        };
-        if !allow_x && !allow_y {
-            return None;
-        }
+            .is_some_and(|m: ScrollAxisMetrics| m.get_max_x() <= SCROLL_OVERFLOW_EPS)
+    {
         for child_id in tree.children_iter(container_id) {
             if !tree.is_node_visible(child_id) {
                 continue;
@@ -304,12 +286,16 @@ pub(crate) fn find_scroll_chain_target(
                 }
                 let cmetrics: ScrollAxisMetrics = node_scroll_metrics(child);
                 if cmetrics.get_is_scroll_box()
-                    && ((allow_x
-                        && axis_can_scroll(cmetrics.get_cur_x(), cmetrics.get_max_x(), dx))
-                        || (allow_y
-                            && axis_can_scroll(cmetrics.get_cur_y(), cmetrics.get_max_y(), dy)))
+                    && cmetrics.get_max_y() <= SCROLL_OVERFLOW_EPS
+                    && axis_can_scroll(cmetrics.get_cur_x(), cmetrics.get_max_x(), dx)
                 {
                     return Some(child_id);
+                }
+                if !matches!(
+                    child.style_ref().layout_ref().get_flex_direction(),
+                    FlexDirection::Row | FlexDirection::RowReverse
+                ) {
+                    continue;
                 }
                 for grand_id in tree.children_iter(child_id) {
                     if !tree.is_node_visible(grand_id) {
@@ -323,14 +309,8 @@ pub(crate) fn find_scroll_chain_target(
                         }
                         let gmetrics: ScrollAxisMetrics = node_scroll_metrics(grand);
                         if gmetrics.get_is_scroll_box()
-                            && ((allow_x
-                                && axis_can_scroll(gmetrics.get_cur_x(), gmetrics.get_max_x(), dx))
-                                || (allow_y
-                                    && axis_can_scroll(
-                                        gmetrics.get_cur_y(),
-                                        gmetrics.get_max_y(),
-                                        dy,
-                                    )))
+                            && gmetrics.get_max_y() <= SCROLL_OVERFLOW_EPS
+                            && axis_can_scroll(gmetrics.get_cur_x(), gmetrics.get_max_x(), dx)
                         {
                             return Some(grand_id);
                         }

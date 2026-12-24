@@ -42,7 +42,7 @@ fn mount_and_step_html(html: &str, mode: ThemeMode, width: u32, height: u32) -> 
     let owned_html: String = html.to_string();
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(WindowConfig::default().set_size(width, height).clone());
-    let mut app: App = App::headless(cfg).expect("headless app");
+    let mut app: App = App::new(cfg.with_headless(true)).expect("headless app");
     let root: NodeId = app.mount(move || {
         let ctx: Context = Context::current();
         crate::component::render_html_preview(&ctx, owned_html.as_str(), tokens)

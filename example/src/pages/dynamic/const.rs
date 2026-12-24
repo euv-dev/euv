@@ -134,7 +134,7 @@ pub(crate) const DYNAMIC_PROXY_ROLLBACK_OK_MSG: &str = "Rolled back active hot-u
 pub(crate) const DYNAMIC_PROXY_ROLLBACK_EMPTY_MSG: &str =
     "No prior hot-update revision to roll back.";
 /// Detail message when a manual reconcile trigger was dispatched to the live worker.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(not(target_arch = "wasm32"), feature = "guest-wasm"))]
 pub(crate) const DYNAMIC_PROXY_RECONCILE_SENT_MSG: &str =
     "Reconcile requested — incoming verified releases auto-apply at the next safe frame.";
 /// Detail prefix when a release was restored offline from disk cache.

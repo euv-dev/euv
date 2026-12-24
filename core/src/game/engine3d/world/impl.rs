@@ -4092,7 +4092,7 @@ impl World3D {
         let tunnel_z_mid: f32 = -58.5;
         let tunnel_len: f32 = 36.0;
         let _: usize = world.spawn_object(
-            "minato_tunnel_ceiling",
+            CITY_OBJ_MINATO_TUNNEL_CEILING,
             unit_box,
             Transform3D::new(
                 Vec3::new(0.0, 6.56, tunnel_z_mid),
@@ -5779,16 +5779,16 @@ impl World3D {
             ),
             TimeOfDayPreset3D::NeonMidnight => (
                 Vec3::new(-0.40, 0.60, -0.69).normalize(),
-                Vec3::new(0.14, 0.17, 0.24),
-                Vec3::new(0.004, 0.006, 0.012),
-                Vec3::new(0.014, 0.019, 0.030),
+                Vec3::new(0.46, 0.54, 0.74),
+                Vec3::new(0.018, 0.028, 0.056),
+                Vec3::new(0.054, 0.072, 0.112),
                 ATMOSPHERE_HOUR_MIDNIGHT,
-                0.072,
-                0.78,
-                2.75,
-                3.20,
-                46.0,
-                2.50,
+                0.24,
+                1.14,
+                2.85,
+                3.40,
+                52.0,
+                2.55,
             ),
         };
         let sky_luma: f32 = (base_horizon.get_x() * 0.30
@@ -5822,12 +5822,26 @@ impl World3D {
                     lamp_scale *= 1.45;
                     headlight_scale *= 1.40;
                     neon_scale *= 1.40;
+                    let is_night_rain: bool = tod == TimeOfDayPreset3D::NeonMidnight;
+                    let rain_sun_scale: f32 = if is_night_rain { 0.64 } else { 0.42 };
+                    let rain_zenith_target: Vec3 = if is_night_rain {
+                        Vec3::new(0.022, 0.032, 0.058)
+                    } else {
+                        Vec3::new(0.038, 0.052, 0.082)
+                    };
+                    let rain_horizon_target: Vec3 = if is_night_rain {
+                        Vec3::new(0.068, 0.088, 0.128)
+                    } else {
+                        Vec3::new(0.11, 0.14, 0.19)
+                    };
+                    let rain_amb_scale: f32 = if is_night_rain { 1.05 } else { 0.92 };
+                    let rain_exp_scale: f32 = if is_night_rain { 1.08 } else { 1.02 };
                     (
-                        base_sun_col.scale(0.34),
-                        base_zenith.lerp(Vec3::new(0.006, 0.009, 0.016), 0.65),
-                        base_horizon.lerp(Vec3::new(0.018, 0.024, 0.036), 0.65),
-                        base_ambient * 0.80,
-                        base_exposure * 0.95,
+                        base_sun_col.scale(rain_sun_scale),
+                        base_zenith.lerp(rain_zenith_target, 0.55),
+                        base_horizon.lerp(rain_horizon_target, 0.55),
+                        base_ambient * rain_amb_scale,
+                        base_exposure * rain_exp_scale,
                     )
                 }
             };
@@ -5871,13 +5885,13 @@ impl World3D {
                 continue;
             }
             if l_idx == 0 {
-                light_mut.set_intensity((1.85 * lamp_scale).clamp(0.75, 3.6));
+                light_mut.set_intensity((2.05 * lamp_scale).clamp(0.75, 4.2));
             } else {
-                light_mut.set_intensity((2.35 * lamp_scale).clamp(0.25, 5.2));
+                light_mut.set_intensity((2.55 * lamp_scale).clamp(0.25, 5.8));
             }
         }
         for spot_mut in self.get_mut_spot_lights().iter_mut() {
-            spot_mut.set_intensity((2.8 * headlight_scale).clamp(0.75, 7.2));
+            spot_mut.set_intensity((3.1 * headlight_scale).clamp(0.75, 8.4));
             spot_mut.set_range(headlight_range);
         }
         let road_idx_opt: Option<usize> = {
@@ -5892,7 +5906,7 @@ impl World3D {
         {
             let road_mat: PbrMaterial = match weather {
                 WeatherPreset3D::Rainstorm => {
-                    PbrMaterial::pbr(Color::hex(0x363D46), 0.28, 0.08, 0.94)
+                    PbrMaterial::pbr(Color::hex(0x3E4652), 0.24, 0.09, 0.92)
                         .with_surface_detail(SurfaceDetailMode::RoadSurface)
                 }
                 WeatherPreset3D::MistyFog => {
@@ -5937,13 +5951,13 @@ impl World3D {
                 Vec3::new(0.16, 0.34, 0.45),
             ),
             TimeOfDayPreset3D::NeonMidnight => (
-                Vec3::new(0.014, 0.018, 0.028),
-                Vec3::new(0.0, 0.0, 0.0),
-                Vec3::new(0.03, 0.11, 0.22),
+                Vec3::new(0.048, 0.062, 0.096),
+                Vec3::new(0.014, 0.019, 0.030),
+                Vec3::new(0.05, 0.16, 0.28),
             ),
         };
         let storm_cloud_target: Vec3 = if tod == TimeOfDayPreset3D::NeonMidnight {
-            Vec3::new(0.010, 0.014, 0.022)
+            Vec3::new(0.038, 0.052, 0.082)
         } else {
             Vec3::new(0.16, 0.21, 0.29)
         };
@@ -5996,26 +6010,90 @@ impl World3D {
         if weather == WeatherPreset3D::Rainstorm
             && self.get_niagara().get_active_count() < RAINY_NIGHT_MAX_PARTICLES
         {
+            let roofs: Vec<AxisAlignedBox3D> = self.collect_rain_roof_occluders();
             let cam_pos: Vec3 = self.get_camera().get_position();
             let cam_fwd: Vec3 = self.get_camera().forward();
-            let mut rain_cfg: NiagaraEmitterConfig3D = NiagaraEmitterConfig3D::default();
-            rain_cfg.set_origin(
-                cam_pos
-                    .add(cam_fwd.scale(14.0))
-                    .add(Vec3::new(0.0, 6.5, 0.0)),
-            );
-            rain_cfg.set_base_velocity(Vec3::new(-3.2, -21.0, 1.6));
-            rain_cfg.set_velocity_spread(3.8);
-            rain_cfg.set_start_color(Color::rgba(92, 122, 162, 68));
-            rain_cfg.set_end_color(Color::rgba(48, 72, 110, 18));
-            rain_cfg.set_start_size_m(0.024);
-            rain_cfg.set_end_size_m(0.012);
-            rain_cfg.set_min_lifetime(0.45);
-            rain_cfg.set_max_lifetime(0.85);
-            rain_cfg.set_emissive_boost(0.18);
-            self.get_mut_niagara().emit_burst(12, &rain_cfg);
+            let spawn_origin: Vec3 = cam_pos
+                .add(cam_fwd.scale(14.0))
+                .add(Vec3::new(0.0, 6.5, 0.0));
+            if !Self::is_point_under_rain_roof(spawn_origin, &roofs) {
+                let mut rain_cfg: NiagaraEmitterConfig3D = NiagaraEmitterConfig3D::default();
+                rain_cfg.set_origin(spawn_origin);
+                rain_cfg.set_base_velocity(Vec3::new(-3.2, -21.0, 1.6));
+                rain_cfg.set_velocity_spread(3.8);
+                rain_cfg.set_start_color(Color::rgba(92, 122, 162, 68));
+                rain_cfg.set_end_color(Color::rgba(48, 72, 110, 18));
+                rain_cfg.set_start_size_m(0.024);
+                rain_cfg.set_end_size_m(0.012);
+                rain_cfg.set_min_lifetime(0.45);
+                rain_cfg.set_max_lifetime(0.85);
+                rain_cfg.set_emissive_boost(0.18);
+                self.get_mut_niagara().emit_burst(12, &rain_cfg);
+            }
         }
         self.bump_world_revision();
+    }
+
+    /// Collects world-space AABBs of overhead tunnels, bus shelters, canopies, bridge decks, arches, and buildings that occlude falling rain.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - World reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<AxisAlignedBox3D>` - Overhead rain occluder bounding boxes.
+    #[must_use]
+    pub fn collect_rain_roof_occluders(&self) -> Vec<AxisAlignedBox3D> {
+        let mut roofs: Vec<AxisAlignedBox3D> = Vec::new();
+        for obj in self.get_objects().iter() {
+            let name: &str = obj.get_name().as_str();
+            let is_named_shelter: bool = name.starts_with(CITY_OBJ_MINATO_TUNNEL_CEILING)
+                || name.starts_with(ECO_PREFIX_BUS_SHELTER)
+                || name.starts_with(ECO_PREFIX_BRIDGE_DECK)
+                || name.starts_with(CITY_OBJ_ARCH_BEAM_PREFIX)
+                || name.starts_with(ECO_PREFIX_PERIMETER_BLDG)
+                || name.starts_with(CITY_OBJ_TOWER_PREFIX)
+                || name.starts_with(DENSE_TOWER_MESH_NAME);
+            if !is_named_shelter {
+                continue;
+            }
+            let bounds: AxisAlignedBox3D = obj.get_world_bounds();
+            let bmin: Vec3 = bounds.get_min();
+            let bmax: Vec3 = bounds.get_max();
+            let span_x: f32 = bmax.get_x() - bmin.get_x();
+            let span_z: f32 = bmax.get_z() - bmin.get_z();
+            if bmax.get_y() >= 1.8 && span_x >= 1.0 && span_z >= 1.0 {
+                roofs.push(bounds);
+            }
+        }
+        roofs
+    }
+
+    /// Returns `true` when `point` lies horizontally inside and vertically beneath any overhead rain occluder AABB.
+    ///
+    /// # Arguments
+    ///
+    /// - `Vec3` - Candidate world-space raindrop position.
+    /// - `&[AxisAlignedBox3D]` - Overhead roof/canopy occluder boxes.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when sheltered beneath a roof or canopy.
+    #[must_use]
+    pub fn is_point_under_rain_roof(point: Vec3, roofs: &[AxisAlignedBox3D]) -> bool {
+        let px: f32 = point.get_x();
+        let py: f32 = point.get_y();
+        let pz: f32 = point.get_z();
+        roofs.iter().any(|roof: &AxisAlignedBox3D| {
+            let rmin: Vec3 = roof.get_min();
+            let rmax: Vec3 = roof.get_max();
+            px >= rmin.get_x()
+                && px <= rmax.get_x()
+                && pz >= rmin.get_z()
+                && pz <= rmax.get_z()
+                && py <= rmax.get_y()
+        })
     }
 
     /// Applies an explicit `TimeOfDayPreset3D`, updating sun direction, sky gradients, shadows, streetlamps, and car lights.
@@ -10398,38 +10476,49 @@ impl World3D {
                 }
             }
         }
-        if self.weather_preset() == WeatherPreset3D::Rainstorm
-            && self.get_niagara().get_active_count() < RAINY_NIGHT_MAX_PARTICLES
-        {
+        let is_rainstorm: bool = self.weather_preset() == WeatherPreset3D::Rainstorm;
+        let rain_roofs: Vec<AxisAlignedBox3D> = if is_rainstorm {
+            self.collect_rain_roof_occluders()
+        } else {
+            Vec::new()
+        };
+        if is_rainstorm && self.get_niagara().get_active_count() < RAINY_NIGHT_MAX_PARTICLES {
             let cam_now: Camera3D = self.get_camera();
             let cam_pos: Vec3 = cam_now.get_position();
             let cam_fwd: Vec3 = cam_now.forward();
             let cam_right: Vec3 = cam_now.right();
             let phase: f32 = ((sim_tick % 11) as f32) - 5.0;
-            let mut rain_cfg: NiagaraEmitterConfig3D = NiagaraEmitterConfig3D::default();
-            rain_cfg.set_origin(
-                cam_pos
-                    .add(cam_fwd.scale(14.0 + (phase.abs() * 1.4)))
-                    .add(cam_right.scale(phase * 1.8))
-                    .add(Vec3::new(0.0, 8.5, 0.0)),
-            );
-            rain_cfg.set_base_velocity(Vec3::new(-3.4, -22.5, 1.8));
-            rain_cfg.set_velocity_spread(4.2);
-            rain_cfg.set_start_color(Color::rgba(168, 224, 255, 210));
-            rain_cfg.set_end_color(Color::rgba(76, 158, 240, 55));
-            rain_cfg.set_start_size_m(0.058);
-            rain_cfg.set_end_size_m(0.022);
-            rain_cfg.set_min_lifetime(0.42);
-            rain_cfg.set_max_lifetime(0.82);
-            rain_cfg.set_emissive_boost(1.25);
-            self.get_mut_niagara().emit_burst(4, &rain_cfg);
+            let spawn_origin: Vec3 = cam_pos
+                .add(cam_fwd.scale(14.0 + (phase.abs() * 1.4)))
+                .add(cam_right.scale(phase * 1.8))
+                .add(Vec3::new(0.0, 8.5, 0.0));
+            let spawn_ground_probe: Vec3 =
+                Vec3::new(spawn_origin.get_x(), cam_pos.get_y(), spawn_origin.get_z());
+            if !Self::is_point_under_rain_roof(spawn_origin, &rain_roofs)
+                && !Self::is_point_under_rain_roof(spawn_ground_probe, &rain_roofs)
+            {
+                let mut rain_cfg: NiagaraEmitterConfig3D = NiagaraEmitterConfig3D::default();
+                rain_cfg.set_origin(spawn_origin);
+                rain_cfg.set_base_velocity(Vec3::new(-3.4, -22.5, 1.8));
+                rain_cfg.set_velocity_spread(4.2);
+                rain_cfg.set_start_color(Color::rgba(168, 224, 255, 210));
+                rain_cfg.set_end_color(Color::rgba(76, 158, 240, 55));
+                rain_cfg.set_start_size_m(0.058);
+                rain_cfg.set_end_size_m(0.022);
+                rain_cfg.set_min_lifetime(0.42);
+                rain_cfg.set_max_lifetime(0.82);
+                rain_cfg.set_emissive_boost(1.25);
+                self.get_mut_niagara().emit_burst(4, &rain_cfg);
+            }
         }
         if self.get_niagara().get_active_count() > 0 {
             let niagara_floor_elev: f32 = car_opt
                 .and_then(|car_idx: usize| self.get_objects().get(car_idx))
                 .map(|obj: &SceneObject3D| obj.get_transform().get_position().get_y().min(0.0))
                 .unwrap_or(0.0);
-            let _: usize = self.get_mut_niagara().update(dt, niagara_floor_elev);
+            let _: usize =
+                self.get_mut_niagara()
+                    .update_with_roofs(dt, niagara_floor_elev, &rain_roofs);
         }
         if !self.get_animation_mixer().get_layers().is_empty() {
             let anim_updates: usize = self.tick_animations(dt);

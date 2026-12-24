@@ -69,7 +69,7 @@ fn euv_error_boundary_default_fallback_details_retry_and_circuit_breaker_flow() 
     let armed: Signal<bool> = Signal::new(true);
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(WindowConfig::default().set_size(720, 480).clone());
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut app: App = App::new(cfg.with_headless(true)).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let _: NodeId = app.mount(move || {
         EuvErrorBoundary::new("ui-card-eb".to_string(), tokens)
@@ -185,7 +185,7 @@ fn input_trailing_action_button_updates_concentric_radius_on_live_theme_switch()
     let btn_capture: Rc<Cell<NodeId>> = Rc::clone(&btn_ref);
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(WindowConfig::default().set_size(640, 240).clone());
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut app: App = App::new(cfg.with_headless(true)).unwrap();
     let _: NodeId = app.mount(move || {
         let action_btn: NodeId = EuvButton::new("Save".to_string(), init_tokens)
             .size(EuvButtonSize::Small)

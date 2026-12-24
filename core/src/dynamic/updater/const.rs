@@ -130,6 +130,10 @@ pub(crate) const GH_KEY_CONTENT_TYPE: &str = "content_type";
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub(crate) const HTTP_HDR_CONTENT_LENGTH: &str = "content-length:";
 
+/// Lowercase HTTP header prefix for `Content-Range`.
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+pub(crate) const HTTP_HDR_CONTENT_RANGE: &str = "content-range:";
+
 /// USTAR POSIX tar header block size in bytes.
 pub(crate) const USTAR_BLOCK_BYTES: usize = 512;
 
@@ -331,7 +335,6 @@ pub(crate) const UPDATER_ACCEPT_HEADER: &str = "Accept: application/vnd.github+j
 pub(crate) const UPDATER_NOTIF_TITLE_DOWNLOADING: &str = "Downloading Update";
 
 /// Notification title used when verifying a downloaded package.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const UPDATER_NOTIF_TITLE_VERIFYING: &str = "Verifying Update";
 
 /// Notification title used when an update is ready or applied.
@@ -344,7 +347,6 @@ pub(crate) const UPDATER_NOTIF_TITLE_FAILED: &str = "Update Failed";
 pub(crate) const UPDATER_NOTIF_BODY_PREPARING: &str = "Preparing download...";
 
 /// Notification body emitted while verifying SHA-256 checksum integrity.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const UPDATER_NOTIF_BODY_VERIFYING: &str = "Verifying SHA-256 checksum...";
 
 /// Notification body emitted when an installer is launched.

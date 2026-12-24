@@ -1197,6 +1197,9 @@ fn multitouch_lifecycle_stale_cleanup_and_smooth_scroll_inertia_never_freeze() {
     app.dispatch_window_event(WindowEvent::Resized(wid, 390, 844, 2.0));
     let _: bool = state.get_route().set_if_changed(ROUTE_FORMS.to_string());
     let _: FrameStats = app.step_frame().unwrap();
+    for _ in 0..30usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
     app.dispatch_window_event(WindowEvent::PointerDown(
         wid,
         PointerEvent::touch(1, 195.0, 500.0),
@@ -3496,7 +3499,7 @@ fn settings_adaptive_render_diagnostics_and_toggle_pass_ui_anomaly_auditor() {
     win.set_size(1440, 900).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let state: ShowcaseState = ShowcaseState::default();
     state.set_default_host_platform_idx(0);
     let wid: WindowId = app.get_window_state().get_id();
@@ -5717,4 +5720,112 @@ fn showcase_all_26_pages_headless_ui_full_events_and_audit() {
         failures.join("\n")
     );
     ReactiveRuntime::reset();
+}
+
+#[test]
+fn showcase_dropdown_and_select_scroll_only_within_component_bounds() {
+    ReactiveRuntime::reset();
+    EuvOverlayStack::clear();
+    let (mut app, _state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    app.queue_window_command(WindowCommand::SetSize(wid, 1280, 220));
+    app.dispatch_window_event(WindowEvent::Resized(wid, 1280, 220, 1.0));
+    let _: FrameStats = app.step_frame().unwrap();
+    let palette_btn: Point = find_a11y_center(&app, BTN_SCHEME_A11Y);
+    assert!(
+        palette_btn.get_x() >= 0.0,
+        "topbar Palette dropdown trigger must be visible"
+    );
+    let _: FrameStats = click_at(&mut app, palette_btn);
+    for _ in 0..24usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let popup_info: Option<(NodeId, Rect, f32)> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.scroll_nodes().iter().copied().find_map(|nid: NodeId| {
+                if !tree.is_node_visible(nid) {
+                    return None;
+                }
+                let mut cur: Option<NodeId> = Some(nid);
+                let mut in_floating_portal: bool = false;
+                while let Some(anc) = cur {
+                    let Some(anc_node) = tree.get_node(anc) else {
+                        break;
+                    };
+                    if anc_node.style_ref().get_layout().get_z_index() >= Z_INDEX_FLOATING {
+                        in_floating_portal = true;
+                        break;
+                    }
+                    cur = anc_node.parent_id();
+                }
+                if !in_floating_portal {
+                    return None;
+                }
+                let node: &SceneNode = tree.get_node(nid)?;
+                let max_y: f32 = node.get_layout_box().get_content_size().get_height()
+                    - node.get_layout_box().get_content_bounds().get_height();
+                if max_y > 8.0 {
+                    tree.node_screen_bounds(nid)
+                        .map(|rect: Rect| (nid, rect, max_y))
+                } else {
+                    None
+                }
+            })
+        },
+        None,
+    );
+    let (popup_id, popup_rect, _max_y): (NodeId, Rect, f32) = popup_info
+        .expect("showcase topbar Palette dropdown must overflow at compact viewport height");
+    let outside_x: f32 = if popup_rect.get_x() > 160.0 {
+        (popup_rect.get_x() - 120.0).max(16.0)
+    } else {
+        (popup_rect.right() + 120.0).min(1240.0)
+    };
+    let outside_y: f32 = (popup_rect.get_y() + 24.0).min(200.0);
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(outside_x, outside_y),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 96.0)));
+    for _ in 0..20usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let outside_y_offset: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(popup_id)
+                .map(|node: &SceneNode| node.get_layout_box().get_scroll_offset().get_y())
+                .unwrap_or(0.0)
+        },
+        0.0,
+    );
+    assert!(
+        outside_y_offset.abs() <= 0.01,
+        "showcase dropdown scrolled from outside at ({outside_x},{outside_y}): y={outside_y_offset}"
+    );
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(
+            popup_rect.get_x() + popup_rect.get_width() * 0.5,
+            popup_rect.get_y() + popup_rect.get_height() * 0.5,
+        ),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 96.0)));
+    for _ in 0..20usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let inside_y_offset: f32 = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(popup_id)
+                .map(|node: &SceneNode| node.get_layout_box().get_scroll_offset().get_y())
+                .unwrap_or(0.0)
+        },
+        0.0,
+    );
+    assert!(
+        inside_y_offset > 4.0,
+        "showcase dropdown must still scroll inside bounds: y={inside_y_offset}"
+    );
+    ReactiveRuntime::reset();
+    EuvOverlayStack::clear();
 }

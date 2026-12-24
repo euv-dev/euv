@@ -9,12 +9,9 @@ pub(crate) const BTN_SEARCH_A11Y: &str = "Search";
 pub(crate) const BTN_SCHEME_A11Y: &str = "Switch Theme Color";
 pub(crate) const BTN_MODE_A11Y: &str = "Toggle Theme Mode";
 pub(crate) const BTN_SETTINGS_A11Y: &str = "Open Settings";
-/// Accessibility label for the topbar release-download progress pill.
+/// Accessibility label checked by regression tests ensuring the topbar never mounts an update progress pill.
+#[cfg(test)]
 pub(crate) const BTN_UPDATE_PROGRESS_A11Y: &str = "View Update Download Progress";
-/// Short status label shown in the topbar pill while verifying a downloaded release package.
-pub(crate) const TOPBAR_UPDATE_VERIFYING: &str = "Verifying";
-/// Short status label shown in the topbar pill when download total size is unknown.
-pub(crate) const TOPBAR_UPDATE_DOWNLOADING: &str = "Updating...";
 pub(crate) const BNAV_HOME_LABEL: &str = "Home";
 pub(crate) const BNAV_DOCS_LABEL: &str = "Docs";
 pub(crate) const BNAV_CASES_LABEL: &str = "Cases";

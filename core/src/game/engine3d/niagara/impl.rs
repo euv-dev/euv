@@ -193,6 +193,26 @@ impl NiagaraSystem3D {
     ///
     /// - `usize` - Remaining active particle count.
     pub fn update(&mut self, dt_secs: f32, ground_y: f32) -> usize {
+        self.update_with_roofs(dt_secs, ground_y, &[])
+    }
+
+    /// Advances all active 3D particles by `dt_secs` with gravity, drag, curl-noise turbulence, overhead roof/canopy rain occlusion, and ground bounce.
+    ///
+    /// # Arguments
+    ///
+    /// - `f32` - Simulation timestep in seconds.
+    /// - `f32` - Ground plane Y elevation in meters for bounce collision.
+    /// - `&[AxisAlignedBox3D]` - World-space AABBs of overhead roofs, canopies, bus shelters, tunnels, and bridge decks blocking falling rain streaks.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Remaining active particle count.
+    pub fn update_with_roofs(
+        &mut self,
+        dt_secs: f32,
+        ground_y: f32,
+        roof_aabbs: &[AxisAlignedBox3D],
+    ) -> usize {
         let safe_dt: f32 = dt_secs.clamp(0.0, 0.1);
         if safe_dt <= 0.0 || self.get_active_count() == 0 {
             return self.get_active_count();
@@ -273,6 +293,44 @@ impl NiagaraSystem3D {
             let npx: f32 = nvx * safe_dt + px;
             let mut npy: f32 = nvy * safe_dt + py;
             let npz: f32 = nvz * safe_dt + pz;
+            if nvy < -8.0 && !roof_aabbs.is_empty() {
+                let hit_roof: bool = roof_aabbs.iter().any(|roof: &AxisAlignedBox3D| {
+                    let rmin: Vec3 = roof.get_min();
+                    let rmax: Vec3 = roof.get_max();
+                    let in_xz_next: bool = npx >= rmin.get_x()
+                        && npx <= rmax.get_x()
+                        && npz >= rmin.get_z()
+                        && npz <= rmax.get_z();
+                    let in_xz_prev: bool = px >= rmin.get_x()
+                        && px <= rmax.get_x()
+                        && pz >= rmin.get_z()
+                        && pz <= rmax.get_z();
+                    let under_or_hit: bool = npy <= rmax.get_y();
+                    (in_xz_next || in_xz_prev) && under_or_hit
+                });
+                if hit_roof {
+                    live -= 1;
+                    if idx < live {
+                        pos_x[idx] = pos_x[live];
+                        pos_y[idx] = pos_y[live];
+                        pos_z[idx] = pos_z[live];
+                        vel_x[idx] = vel_x[live];
+                        vel_y[idx] = vel_y[live];
+                        vel_z[idx] = vel_z[live];
+                        age[idx] = age[live];
+                        lifetime[idx] = lifetime[live];
+                        start_size[idx] = start_size[live];
+                        end_size[idx] = end_size[live];
+                        drag[idx] = drag[live];
+                        turbulence[idx] = turbulence[live];
+                        restitution[idx] = restitution[live];
+                        emissive_boost[idx] = emissive_boost[live];
+                        start_color[idx] = start_color[live];
+                        end_color[idx] = end_color[live];
+                    }
+                    continue;
+                }
+            }
             if npy < ground_y {
                 npy = ground_y;
                 if nvy < 0.0 {

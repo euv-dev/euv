@@ -31,7 +31,7 @@ fn nested_scroll_view_without_overflow_passes_full_delta_to_outer() {
     win.set_size(400, 320).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let outer_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let inner_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -243,7 +243,7 @@ fn horizontal_only_inner_chains_vertical_wheel_to_outer_while_consuming_dx() {
     win.set_size(400, 320).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let outer_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let inner_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -328,7 +328,7 @@ fn portal_backdrop_with_stop_scroll_propagation_blocks_background_scroll() {
     win.set_size(400, 320).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let outer_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let portal_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -407,6 +407,7 @@ fn portal_backdrop_with_stop_scroll_propagation_blocks_background_scroll() {
     app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 120.0)));
     let _: FrameStats = app.step_frame().unwrap();
     assert!(read_scroll_offset(&app, outer).get_y().abs() <= 0.01);
+    assert!(read_scroll_offset(&app, modal_scroll).get_y().abs() <= 0.01);
     app.dispatch_window_event(WindowEvent::PointerDown(
         wid,
         PointerEvent::touch(4, 340.0, 260.0),
@@ -421,6 +422,7 @@ fn portal_backdrop_with_stop_scroll_propagation_blocks_background_scroll() {
     ));
     let _: FrameStats = app.step_frame().unwrap();
     assert!(read_scroll_offset(&app, outer).get_y().abs() <= 0.01);
+    assert!(read_scroll_offset(&app, modal_scroll).get_y().abs() <= 0.01);
     let modal_pt: Point = read_node_center(&app, modal_scroll);
     app.dispatch_window_event(WindowEvent::PointerMove(
         wid,
@@ -464,7 +466,7 @@ fn keyboard_home_end_and_page_keys_scroll_container_when_no_input_focused() {
     win.set_size(480, 320).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let scroll_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let node_id: Rc<Cell<NodeId>> = Rc::clone(&scroll_cell);
     let _: NodeId = app.mount(move || {
@@ -686,7 +688,7 @@ fn scroll_anchoring_and_non_destructive_clamping_across_dynamic_height_changes()
     win.set_size(400, 320).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let top_h_sig: Signal<f32> = Signal::new(160.0);
     let bottom_h_sig: Signal<f32> = Signal::new(600.0);
     let outer_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -849,7 +851,7 @@ fn mobile_and_compact_viewports_hide_all_scrollbars_and_block_track_grab_while_d
         win.set_size(vw, vh).set_render(RenderConfig::software());
         let mut config_spec: AppConfig = AppConfig::default();
         config_spec.set_window(win);
-        let mut app: App = App::headless(config_spec).unwrap();
+        let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
         let wid: WindowId = app.get_window_state().get_id();
         let scroller_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
         let sc_ref: Rc<Cell<NodeId>> = Rc::clone(&scroller_cell);
@@ -1004,7 +1006,7 @@ fn mobile_and_compact_viewports_hide_all_scrollbars_and_block_track_grab_while_d
         .set_render(RenderConfig::software());
     let mut desk_cfg: AppConfig = AppConfig::default();
     desk_cfg.set_window(desk_win);
-    let mut desk_app: App = App::headless(desk_cfg).unwrap();
+    let mut desk_app: App = App::new(desk_cfg.with_headless(true)).unwrap();
     let desk_wid: WindowId = desk_app.get_window_state().get_id();
     let desk_sc_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let desk_sc_ref: Rc<Cell<NodeId>> = Rc::clone(&desk_sc_cell);
@@ -1067,7 +1069,7 @@ fn hidden_or_non_interactive_scroll_target_cancels_fling_without_leaking_to_sibl
     let _: &mut WindowConfig = win.set_size(390, 844).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut app: App = App::new(cfg.with_headless(true)).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let page_a_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let page_b_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -1184,7 +1186,7 @@ fn focused_input_lifts_above_soft_keyboard_with_clearance_and_clamps_on_hide() {
         .set_render(RenderConfig::software());
     let mut app_cfg: AppConfig = AppConfig::default();
     app_cfg.set_window(win_cfg);
-    let mut app: App = App::headless(app_cfg).expect("keyboard clearance app");
+    let mut app: App = App::new(app_cfg.with_headless(true)).expect("keyboard clearance app");
     let scroll_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let input_a_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let input_b_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -1387,7 +1389,7 @@ fn pointer_click_survives_mid_tap_node_rebuild_within_slop() {
     let _: &mut WindowConfig = win.set_size(320, 240).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let mut app: App = App::headless(cfg).expect("headless app");
+    let mut app: App = App::new(cfg.with_headless(true)).expect("headless app");
     let wid: WindowId = app.get_window_state().get_id();
     let clicks: Rc<Cell<u32>> = Rc::new(Cell::new(0));
     let clicks_cb: Rc<Cell<u32>> = Rc::clone(&clicks);
@@ -1904,7 +1906,7 @@ fn scroll_clamp_oscillation_breaker_and_dirty_scroll_anchor_skip() {
     let _: &mut WindowConfig = win.set_size(400, 300).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let mut app: App = App::headless(cfg).expect("headless app");
+    let mut app: App = App::new(cfg.with_headless(true)).expect("headless app");
     let scroll_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let body_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let anchor_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -2685,7 +2687,7 @@ fn small_pointer_map_inline_overflow_and_app_multitouch_scroll_paths() {
     win.set_size(400, 320).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut app: App = App::new(cfg.with_headless(true)).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let _: NodeId = app.mount(|| {
         let mut ctx: Context = current_context();
@@ -2887,5 +2889,187 @@ fn hit_test_z_order_portal_fast_paths_and_effect_damage_scratch() {
     );
     assert!(report.get_expanded_regions() >= 1);
     assert!(scratch.capacity() >= 70);
+    reset_reactive_runtime();
+}
+
+#[test]
+fn scroll_outside_component_bounds_never_scrolls_dropdown_modal_or_sibling_list() {
+    reset_reactive_runtime();
+    let backend: HeadlessPlatform =
+        HeadlessPlatform::emulating(PlatformKind::MacOs, 2.0, SafeAreaInsets::default());
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(600, 420).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let mut app: App = App::with_platform(cfg, Box::new(backend)).expect("macos app");
+    let wid: WindowId = app.get_window_state().get_id();
+    let sib_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let dd_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let bd_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let sib_out: Rc<Cell<NodeId>> = Rc::clone(&sib_cell);
+    let dd_out: Rc<Cell<NodeId>> = Rc::clone(&dd_cell);
+    let bd_out: Rc<Cell<NodeId>> = Rc::clone(&bd_cell);
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = current_context();
+        let root: NodeId = ctx.view(
+            Style::default()
+                .row()
+                .width(Length::Number(600.0))
+                .height(Length::Number(420.0)),
+        );
+        let left_panel: NodeId = ctx.view(
+            Style::default()
+                .column()
+                .width(Length::Number(300.0))
+                .height(Length::Number(420.0))
+                .background(Color::hex(0x0F172A)),
+        );
+        let right_list: NodeId = ctx.scroll_view(
+            Style::default()
+                .column()
+                .width(Length::Number(300.0))
+                .height(Length::Number(240.0))
+                .background(Color::hex(0x1E293B)),
+        );
+        let right_body: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Number(280.0))
+                .height(Length::Number(900.0))
+                .background(Color::hex(0x334155)),
+        );
+        ctx.append(right_list, right_body);
+        let mut backdrop_st: Style = Style::default().column().stop_scroll_propagation(true);
+        let _: &mut LayoutStyle = backdrop_st
+            .get_mut_layout()
+            .set_display(Display::None)
+            .set_position(Position::Fixed)
+            .set_top(Some(0.0))
+            .set_left(Some(0.0))
+            .set_width(Length::Number(600.0))
+            .set_height(Length::Number(420.0))
+            .set_z_index(1200);
+        let backdrop: NodeId = ctx.portal(backdrop_st);
+        let mut dd_st: Style = Style::default()
+            .column()
+            .background(Color::hex(0x1E293B))
+            .stop_scroll_propagation(true);
+        let _: &mut LayoutStyle = dd_st
+            .get_mut_layout()
+            .set_position(Position::Absolute)
+            .set_top(Some(40.0))
+            .set_left(Some(40.0))
+            .set_width(Length::Number(200.0))
+            .set_height(Length::Number(140.0))
+            .set_overflow(Overflow::Scroll);
+        let dropdown_list: NodeId = ctx.scroll_view(dd_st);
+        let dd_body: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Number(180.0))
+                .height(Length::Number(600.0))
+                .background(Color::hex(0x475569)),
+        );
+        ctx.append(dropdown_list, dd_body);
+        ctx.append(backdrop, dropdown_list);
+        ctx.append_many(root, &[left_panel, right_list, backdrop]);
+        sib_out.set(right_list);
+        dd_out.set(dropdown_list);
+        bd_out.set(backdrop);
+        root
+    });
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    let right_list: NodeId = sib_cell.get();
+    let dropdown_list: NodeId = dd_cell.get();
+    let backdrop: NodeId = bd_cell.get();
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(100.0, 200.0),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 120.0)));
+    for _ in 0..20usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    assert!(read_scroll_offset(&app, right_list).get_y().abs() <= 0.01);
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::touch(1, 100.0, 300.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::touch(1, 100.0, 150.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::touch(1, 100.0, 150.0),
+    ));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    assert!(read_scroll_offset(&app, right_list).get_y().abs() <= 0.01);
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(900.0, 900.0),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 120.0)));
+    for _ in 0..20usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    assert!(read_scroll_offset(&app, right_list).get_y().abs() <= 0.01);
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            if let Some(bnode) = tree.get_node_mut(backdrop) {
+                let _: &mut LayoutStyle = bnode
+                    .get_mut_style()
+                    .get_mut_layout()
+                    .set_display(Display::Flex);
+            }
+            let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+            tree.mark_dirty(backdrop, dirty_l | DIRTY_PAINT);
+        },
+        (),
+    );
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(450.0, 320.0),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 120.0)));
+    for _ in 0..20usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    assert!(read_scroll_offset(&app, dropdown_list).get_y().abs() <= 0.01);
+    assert!(read_scroll_offset(&app, right_list).get_y().abs() <= 0.01);
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::touch(2, 450.0, 320.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::touch(2, 450.0, 180.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::touch(2, 450.0, 180.0),
+    ));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    assert!(read_scroll_offset(&app, dropdown_list).get_y().abs() <= 0.01);
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(120.0, 100.0),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 90.0)));
+    for _ in 0..20usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let inside_y: f32 = read_scroll_offset(&app, dropdown_list).get_y();
+    assert!(inside_y > 40.0);
+    app.set_smooth_scroll_target(Some(dropdown_list));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(450.0, 320.0),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 120.0)));
+    for _ in 0..20usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    assert!((read_scroll_offset(&app, dropdown_list).get_y() - inside_y).abs() <= 0.01);
+    assert!(read_scroll_offset(&app, right_list).get_y().abs() <= 0.01);
     reset_reactive_runtime();
 }

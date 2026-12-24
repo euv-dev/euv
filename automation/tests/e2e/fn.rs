@@ -7,7 +7,7 @@ fn mount_orders_app(button_test_id: &str, button_works: bool, duplicate_button: 
     win.set_size(640, 480).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let btn_id_str: String = button_test_id.to_string();
     let title_click: Signal<String> = page_title;
     let title_text: Signal<String> = page_title;

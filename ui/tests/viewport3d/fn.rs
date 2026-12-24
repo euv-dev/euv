@@ -94,7 +94,7 @@ fn viewport3d_game_mode_exposes_only_single_fullscreen_button_without_inspector(
     let _: &mut WindowConfig = win.set_size(800, 600).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut app: App = App::new(cfg.with_headless(true)).unwrap();
     let root_id: NodeId = app.mount(|| {
         let on_key = move |code: KeyCode, _: Modifiers| {
             if let Ok(mut guard) = keys_hook.try_borrow_mut() {
@@ -221,7 +221,7 @@ fn viewport3d_studio_mode_renders_collapsible_inspector_and_scene_summary() {
     let _: &mut WindowConfig = win.set_size(1024, 720).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut app: App = App::new(cfg.with_headless(true)).unwrap();
     let root_id: NodeId = app.mount(|| {
         view! {
             EuvViewport3D {
@@ -361,7 +361,7 @@ fn viewport3d_raycast_click_to_pick_debug_views_and_theme_switch_work() {
     let _: &mut WindowConfig = win.set_size(1024, 680).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut app: App = App::new(cfg.with_headless(true)).unwrap();
     let root_id: NodeId = app.mount(|| {
         provide_theme(theme.clone());
         let on_pick_cb = move |hit: Option<ScenePickHit3D>| {
@@ -470,7 +470,7 @@ fn viewport3d_defer_host_reuses_cached_cpu_frame_across_deferred_resume() {
     let _: &mut WindowConfig = wcfg.set_size(640, 400).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(wcfg);
-    let mut app: App = App::headless(cfg).expect("headless app");
+    let mut app: App = App::new(cfg.with_headless(true)).expect("headless app");
     app.attach_game_host(host.clone());
     let cam_sig: Signal<EuvViewport3DCameraState> =
         Signal::new(EuvViewport3DCameraState::default());

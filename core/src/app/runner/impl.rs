@@ -12,6 +12,7 @@ impl Default for AppConfig {
             window: WindowConfig::default(),
             clear_color: COLOR_WHITE,
             retain_data_on_uninstall: true,
+            headless: false,
         }
     }
 }
@@ -30,6 +31,21 @@ impl AppConfig {
     #[must_use]
     pub fn retain_data_on_uninstall(mut self, retain: bool) -> Self {
         let _: &mut Self = self.set_retain_data_on_uninstall(retain);
+        self
+    }
+
+    /// Sets whether the application should run against a deterministic offscreen `HeadlessPlatform` instead of a native OS/Web window.
+    ///
+    /// # Arguments
+    ///
+    /// - `bool` - `true` for offscreen headless execution, `false` for native OS/Web window execution (default).
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated application configuration.
+    #[must_use]
+    pub fn with_headless(mut self, headless: bool) -> Self {
+        let _: &mut Self = self.set_headless(headless);
         self
     }
 
@@ -216,7 +232,7 @@ impl AncestorChain {
 
 /// Core lifecycle, event dispatch, and frame rendering pipeline for `App`.
 impl App {
-    /// Creates an `App` bound to the active native OS/Web platform backend.
+    /// Creates an `App` bound to the active native OS/Web platform backend, or a deterministic offscreen `HeadlessPlatform` when `config.get_headless()` is `true`.
     ///
     /// # Arguments
     ///
@@ -226,21 +242,11 @@ impl App {
     ///
     /// - `Result<Self, PlatformError>` - Initialized cross-platform app.
     pub fn new(config: AppConfig) -> Result<Self, PlatformError> {
-        let backend: Box<dyn PlatformBackend> = create_native_platform();
-        Self::with_platform(config, backend)
-    }
-
-    /// Creates an `App` backed by a deterministic offscreen `HeadlessPlatform`.
-    ///
-    /// # Arguments
-    ///
-    /// - `AppConfig` - Declarative application configuration.
-    ///
-    /// # Returns
-    ///
-    /// - `Result<Self, PlatformError>` - Initialized headless app.
-    pub fn headless(config: AppConfig) -> Result<Self, PlatformError> {
-        let backend: Box<dyn PlatformBackend> = Box::new(HeadlessPlatform::default());
+        let backend: Box<dyn PlatformBackend> = if config.get_headless() {
+            Box::new(HeadlessPlatform::default())
+        } else {
+            create_native_platform()
+        };
         Self::with_platform(config, backend)
     }
 
@@ -7461,7 +7467,7 @@ impl App {
         if mag <= SMOOTH_SCROLL_SETTLE_EPS {
             let target_pos: Point = self.get_smooth_scroll_pos();
             let _: ScrollDispatchOutcome =
-                self.handle_scroll_on_target(pending, locked, target_pos);
+                self.handle_scroll_on_target(pending, locked, target_pos, false);
             self.set_smooth_scroll_pending(Point::default());
             self.set_smooth_scroll_velocity(Point::default());
             self.set_smooth_scroll_target(None);
@@ -7519,7 +7525,7 @@ impl App {
         }
         let target_pos: Point = self.get_smooth_scroll_pos();
         let outcome: ScrollDispatchOutcome =
-            self.handle_scroll_on_target(Point::new(eff_dx, eff_dy), locked, target_pos);
+            self.handle_scroll_on_target(Point::new(eff_dx, eff_dy), locked, target_pos, false);
         let has_step: bool = eff_dx != 0.0 || eff_dy != 0.0;
         if settles_now || (!outcome.get_moved() && has_step) {
             self.set_smooth_scroll_pending(Point::default());
@@ -7598,7 +7604,7 @@ impl App {
         }
         let fling_pos: Point = self.get_scroll_fling_pos();
         let outcome: ScrollDispatchOutcome =
-            self.handle_scroll_on_target(Point::new(dx, dy), locked_target, fling_pos);
+            self.handle_scroll_on_target(Point::new(dx, dy), locked_target, fling_pos, false);
         let next_vx: f32 = vel.get_x() * decay;
         let next_vy: f32 = vel.get_y() * decay;
         let hit_boundary: bool = step_mag > SCROLL_DELTA_EPS && !outcome.get_moved();
@@ -8749,6 +8755,7 @@ impl App {
                             Point::new(dispatch_dx, raw_dy),
                             Some(preferred_target),
                             pos,
+                            false,
                         );
                         if outcome.get_moved() {
                             if let Some(next_owner) = outcome.active_target()
@@ -8817,6 +8824,7 @@ impl App {
                             Point::new(raw_dx, dispatch_dy),
                             Some(preferred_target),
                             pos,
+                            false,
                         );
                         if outcome.get_moved() {
                             if let Some(next_owner) = outcome.active_target()
@@ -8940,6 +8948,7 @@ impl App {
                                                     Point::new(init_dx, raw_dy),
                                                     Some(init_target),
                                                     pos,
+                                                    false,
                                                 );
                                             if outcome.get_moved() {
                                                 if let Some(next_owner) = outcome.active_target()
@@ -8986,6 +8995,7 @@ impl App {
                                                     Point::new(raw_dx, init_dy),
                                                     Some(scroll_node),
                                                     pos,
+                                                    false,
                                                 );
                                             if outcome.get_moved() {
                                                 if let Some(next_owner) = outcome.active_target()
@@ -9093,6 +9103,7 @@ impl App {
                                     Point::new(-total_dx, -total_dy),
                                     Some(scroll_node),
                                     pos,
+                                    false,
                                 );
                                 if let Some(next_owner) = outcome.active_target()
                                     && next_owner != scroll_node
@@ -10263,7 +10274,7 @@ impl App {
         if let Some((sb_id, track_delta)) = scrollbar_track_scroll {
             if self.platform_kind() == PlatformKind::Headless {
                 let _: ScrollDispatchOutcome =
-                    self.handle_scroll_on_target(track_delta, Some(sb_id), pos);
+                    self.handle_scroll_on_target(track_delta, Some(sb_id), pos, false);
             } else {
                 if prev_smooth_target == Some(sb_id) {
                     self.set_smooth_scroll_pending(prev_smooth_pending);
@@ -10827,7 +10838,8 @@ impl App {
             self.set_smooth_scroll_velocity(Point::default());
             self.set_smooth_scroll_target(None);
             let cur_pos: Point = self.get_input_state().get_pointer_position();
-            let _: ScrollDispatchOutcome = self.handle_scroll_on_target(delta, None, cur_pos);
+            let _: ScrollDispatchOutcome =
+                self.handle_scroll_on_target(delta, None, cur_pos, false);
             return;
         }
         let now_ns: u64 = self.get_monotonic_clock_ns();
@@ -10858,7 +10870,8 @@ impl App {
             self.set_smooth_scroll_velocity(Point::default());
             self.set_smooth_scroll_target(None);
             let cur_pos: Point = self.get_input_state().get_pointer_position();
-            let _: ScrollDispatchOutcome = self.handle_scroll_on_target(apply_delta, None, cur_pos);
+            let _: ScrollDispatchOutcome =
+                self.handle_scroll_on_target(apply_delta, None, cur_pos, false);
             return;
         }
         self.clear_input_resample_ring();
@@ -10905,8 +10918,8 @@ impl App {
                     }
                     let hit_barrier: Option<NodeId> = GestureArena::find_overlay_barrier(tree, hit);
                     let fallback: Option<NodeId> = prev_smooth_target.filter(|id: &NodeId| {
-                        tree.get_node(*id).is_some()
-                            && tree.is_node_visible(*id)
+                        tree.is_node_interactive(*id)
+                            && Self::has_ancestor(tree, hit, *id)
                             && hit_barrier.is_none_or(|barrier_id: NodeId| {
                                 Self::has_ancestor(tree, Some(*id), barrier_id)
                             })
@@ -10919,7 +10932,13 @@ impl App {
             self.set_smooth_scroll_pending(Point::default());
             self.set_smooth_scroll_velocity(Point::default());
             self.set_smooth_scroll_target(None);
-            let _: ScrollDispatchOutcome = self.handle_scroll_on_target(delta, None, pos);
+            let _: ScrollDispatchOutcome = self.handle_scroll_on_target(delta, None, pos, false);
+            return;
+        }
+        if locked.is_none() {
+            self.set_smooth_scroll_pending(Point::default());
+            self.set_smooth_scroll_velocity(Point::default());
+            self.set_smooth_scroll_target(None);
             return;
         }
         self.enqueue_smooth_scroll(delta, pos, locked, SMOOTH_SCROLL_MAX_PENDING_DP);
@@ -11006,19 +11025,24 @@ impl App {
     /// - `Point` - Logical scroll delta `(dx, dy)`.
     /// - `bool` - Whether this command targets a full-document extent (`Home`/`End`) that replaces pending backlog without truncation.
     fn dispatch_keyboard_scroll(&mut self, delta: Point, allow_large_extent: bool) {
-        if self.platform_kind() == PlatformKind::Headless {
-            self.handle_scroll(delta);
-            return;
-        }
         let mag: f32 = delta.get_x().hypot(delta.get_y());
         if mag <= 0.0001 {
+            return;
+        }
+        let pos: Point = self.get_input_state().get_pointer_position();
+        if self.platform_kind() == PlatformKind::Headless {
+            self.set_scroll_velocity(Point::default());
+            self.set_touch_scroll_target(None);
+            self.set_smooth_scroll_pending(Point::default());
+            self.set_smooth_scroll_velocity(Point::default());
+            self.set_smooth_scroll_target(None);
+            let _: ScrollDispatchOutcome = self.handle_scroll_on_target(delta, None, pos, true);
             return;
         }
         self.clear_hover_for_scroll();
         self.clear_input_resample_ring();
         self.set_scroll_velocity(Point::default());
         self.set_touch_scroll_target(None);
-        let pos: Point = self.get_input_state().get_pointer_position();
         let prev_smooth_target: Option<NodeId> = {
             let Self {
                 smooth_scroll_target,
@@ -11029,19 +11053,32 @@ impl App {
         let locked: Option<NodeId> = self.get_scene().with_read(
             |tree: &SceneTree| {
                 let hit: Option<NodeId> = self.get_layout_engine().hit_test(tree, pos);
-                find_scroll_chain_target(tree, hit, delta).or_else(|| {
-                    let hit_barrier: Option<NodeId> = GestureArena::find_overlay_barrier(tree, hit);
-                    prev_smooth_target.filter(|id: &NodeId| {
-                        tree.get_node(*id).is_some()
-                            && tree.is_node_visible(*id)
-                            && hit_barrier.is_none_or(|barrier_id: NodeId| {
-                                Self::has_ancestor(tree, Some(*id), barrier_id)
-                            })
+                let hit_barrier: Option<NodeId> = GestureArena::find_overlay_barrier(tree, hit);
+                find_scroll_chain_target(tree, hit, delta)
+                    .or_else(|| {
+                        prev_smooth_target.filter(|id: &NodeId| {
+                            tree.is_node_interactive(*id)
+                                && hit_barrier.is_none_or(|barrier_id: NodeId| {
+                                    Self::has_ancestor(tree, Some(*id), barrier_id)
+                                })
+                        })
                     })
-                })
+                    .or_else(|| {
+                        if hit_barrier.is_none() && delta.get_y().abs() > SCROLL_DELTA_EPS {
+                            Self::find_fallback_vertical_scroll_node(tree, delta.get_y())
+                        } else {
+                            None
+                        }
+                    })
             },
             None,
         );
+        if locked.is_none() {
+            self.set_smooth_scroll_pending(Point::default());
+            self.set_smooth_scroll_velocity(Point::default());
+            self.set_smooth_scroll_target(None);
+            return;
+        }
         if allow_large_extent {
             let cur_vel: Point = self.get_smooth_scroll_velocity();
             let keep_vy: f32 = if cur_vel.get_y() * delta.get_y() > 0.0 {
@@ -11066,6 +11103,7 @@ impl App {
     /// - `Point` - Logical scroll delta `(dx, dy)`.
     /// - `Option<NodeId>` - Optional starting scroll target captured by gesture arbitration or smooth scroll.
     /// - `Point` - Logical coordinates used to resolve the target scroll container when `locked_target` is absent.
+    /// - `bool` - Whether keyboard-initiated scrolling may fall back to the first visible vertical scroll container when the pointer is not over a scroll chain.
     ///
     /// # Returns
     ///
@@ -11075,6 +11113,7 @@ impl App {
         delta: Point,
         locked_target: Option<NodeId>,
         lookup_pos: Point,
+        allow_scene_fallback: bool,
     ) -> ScrollDispatchOutcome {
         let outcome: ScrollDispatchOutcome = {
             let Self {
@@ -11095,21 +11134,24 @@ impl App {
                     }
                     let live_locked: Option<NodeId> =
                         locked_target.filter(|id: &NodeId| tree.is_node_interactive(*id));
-                    let mut cursor: Option<NodeId> = live_locked
-                        .or_else(|| {
-                            let hit: Option<NodeId> = layout_engine.hit_test(tree, lookup_pos);
-                            find_scroll_chain_target(tree, hit, delta).or(hit)
-                        })
-                        .or_else(|| {
-                            tree.get_focus().hovered_node().filter(|id: &NodeId| {
-                                tree.get_node(*id).is_some() && tree.is_node_visible(*id)
-                            })
+                    let mut cursor: Option<NodeId> = live_locked.or_else(|| {
+                        let hit: Option<NodeId> = layout_engine.hit_test(tree, lookup_pos);
+                        find_scroll_chain_target(tree, hit, delta).or(hit)
+                    });
+                    if cursor.is_none() && allow_scene_fallback {
+                        cursor = tree.get_focus().hovered_node().filter(|id: &NodeId| {
+                            tree.get_node(*id).is_some() && tree.is_node_visible(*id)
                         });
+                    }
                     let hit_overlay_barrier: bool =
                         GestureArena::find_overlay_barrier(tree, cursor).is_some();
                     let is_pure_horizontal: bool = delta.get_x().abs() > SCROLL_DELTA_EPS
                         && delta.get_y().abs() <= SCROLL_DELTA_EPS;
-                    if cursor.is_none() && live_locked.is_none() && !is_pure_horizontal {
+                    if allow_scene_fallback
+                        && cursor.is_none()
+                        && live_locked.is_none()
+                        && !is_pure_horizontal
+                    {
                         cursor = Self::find_fallback_vertical_scroll_node(tree, delta.get_y());
                     }
                     let mut rem_dx: f32 = delta.get_x();
@@ -11293,7 +11335,8 @@ impl App {
                             None
                         };
                     }
-                    if any_moved
+                    if !allow_scene_fallback
+                        || any_moved
                         || live_locked.is_some()
                         || saw_scroll_box
                         || hit_overlay_barrier
@@ -12833,8 +12876,9 @@ impl App {
             } else {
                 false
             };
-            self.set_guest_needs_redraw(still_confirming);
-            if still_confirming {
+            let keep_pumping: bool = guest_tick_animating || still_confirming;
+            self.set_guest_needs_redraw(keep_pumping);
+            if keep_pumping {
                 notify_frame_needed();
             }
             return Ok(Some(presented));
@@ -12881,8 +12925,9 @@ impl App {
                     .get_mut_renderer()
                     .render_current_display_list(&params)?;
                 let raster_us: u64 = Self::phase_lap_us(phase_mark);
-                self.set_guest_needs_redraw(guest_tick_animating || still_confirming);
-                if still_confirming {
+                let keep_pumping: bool = guest_tick_animating || still_confirming;
+                self.set_guest_needs_redraw(keep_pumping);
+                if keep_pumping {
                     notify_frame_needed();
                 }
                 self.present_guest_rendered_frame(
@@ -13160,7 +13205,23 @@ impl App {
         *guest_http_handler = handler;
     }
 
-    /// Runs reactive flush, layout, and retained paint compilation for `(viewport, scale_factor)` without pixel rasterization, returning the complete backend-agnostic `DisplayList` for `guest-wasm` hosts.
+    /// Returns `true` when the guest application has active UI transitions, scroll inertia, or a visible interactive game viewport requiring continuous frame ticking.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Application reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether the guest needs continuous frame ticks.
+    #[must_use]
+    pub fn has_active_guest_animation(&self) -> bool {
+        self.has_active_animations()
+            || self.has_active_scroll_motion()
+            || self.has_active_game_viewport()
+    }
+
+    /// Runs reactive flush, layout, active game host ticks, and retained paint compilation for `(viewport, scale_factor)` without pixel rasterization, returning the complete backend-agnostic `DisplayList` for `guest-wasm` hosts.
     ///
     /// # Arguments
     ///
@@ -13172,6 +13233,27 @@ impl App {
     ///
     /// - `&DisplayList` - Compiled retained `DisplayList` ready for Guest ABI v2 serialization.
     pub fn render_guest_display_list(&mut self, viewport: Size, scale_factor: f32) -> &DisplayList {
+        self.render_guest_display_list_with_dt(viewport, scale_factor, 0.0)
+    }
+
+    /// Runs reactive flush, layout, active game host ticks with explicit `dt_secs`, and retained paint compilation for `(viewport, scale_factor)` without pixel rasterization.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable application reference.
+    /// - `Size` - Target logical viewport dimensions in logical pixels.
+    /// - `f32` - Active host DPI scale factor.
+    /// - `f32` - Host-supplied elapsed frame delta in seconds (`<= 0.0` falls back to frame clock / refresh cadence).
+    ///
+    /// # Returns
+    ///
+    /// - `&DisplayList` - Compiled retained `DisplayList` ready for Guest ABI v2 serialization.
+    pub fn render_guest_display_list_with_dt(
+        &mut self,
+        viewport: Size,
+        scale_factor: f32,
+        dt_secs: f32,
+    ) -> &DisplayList {
         let safe_w: f32 = if viewport.get_width().is_finite() {
             viewport.get_width().max(1.0)
         } else {
@@ -13188,6 +13270,8 @@ impl App {
         } else {
             1.0
         };
+        let logical_w: u32 = safe_w.round().max(1.0) as u32;
+        let logical_h: u32 = safe_h.round().max(1.0) as u32;
         let phys_w: u32 = (safe_w * safe_scale).round().max(1.0) as u32;
         let phys_h: u32 = (safe_h * safe_scale).round().max(1.0) as u32;
         let ws_before: WindowState = self.get_window_state();
@@ -13196,12 +13280,19 @@ impl App {
             || (ws_before.get_scale_factor() - safe_scale).abs() > 0.001;
         if size_changed {
             let local_wid: WindowId = ws_before.get_id();
-            self.dispatch_window_event(WindowEvent::Resized(local_wid, phys_w, phys_h, safe_scale));
+            self.dispatch_window_event(WindowEvent::Resized(
+                local_wid, logical_w, logical_h, safe_scale,
+            ));
+            self.set_exact_physical_viewport(phys_w, phys_h, safe_scale);
         }
         self.flush_reactive_and_scene_updates();
         self.prune_dead_or_hidden_gesture_targets();
         let native_hz: f32 = self.get_display_refresh_rate_hz().max(MIN_REFRESH_RATE_HZ);
-        let raw_dt: f32 = self.get_frame_clock().get_delta_secs();
+        let raw_dt: f32 = if dt_secs.is_finite() && dt_secs > RUNNER_MIN_FRAME_DT_SECS {
+            dt_secs
+        } else {
+            self.get_frame_clock().get_delta_secs()
+        };
         let step_dt: f32 = if raw_dt > RUNNER_MIN_FRAME_DT_SECS {
             raw_dt.clamp(RUNNER_MIN_FRAME_DT_SECS, 0.05)
         } else {
@@ -13209,9 +13300,67 @@ impl App {
         };
         let dt_ns: u64 = ((step_dt.max(0.0) as f64) * 1_000_000_000.0).round() as u64;
         self.set_monotonic_clock_ns(self.get_monotonic_clock_ns().saturating_add(dt_ns.max(1)));
+        let (has_focused_input, active_host_indices): (bool, Vec<usize>) = {
+            let Self {
+                scene, game_hosts, ..
+            } = self;
+            scene.with_read(
+                |tree: &SceneTree| {
+                    let focused_input: bool = tree
+                        .get_focus()
+                        .focused_node()
+                        .and_then(|fid: NodeId| tree.get_node(fid))
+                        .is_some_and(|node: &SceneNode| {
+                            matches!(node.get_kind(), NodeKind::Input(_))
+                        });
+                    let mut indices: Vec<usize> = Vec::new();
+                    let mut scratch_bounds: Vec<Rect> = Vec::new();
+                    for (host_idx, host) in game_hosts.iter().enumerate() {
+                        if host.collect_active_viewport_bounds(tree, &mut scratch_bounds) {
+                            indices.push(host_idx);
+                        }
+                    }
+                    (focused_input, indices)
+                },
+                (false, Vec::new()),
+            )
+        };
+        if has_focused_input {
+            let next_blink: f32 = (self.get_caret_blink_secs() + step_dt) % 1.06;
+            self.set_caret_blink_secs(next_blink);
+            let next_caret_vis: bool = next_blink < 0.53;
+            let Self { scene, .. } = self;
+            scene.with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(fid) = tree.get_focus().focused_node()
+                        && tree.get_caret_visible() != next_caret_vis
+                    {
+                        tree.set_caret_visible(next_caret_vis);
+                        tree.mark_dirty_paint_only(fid, DIRTY_PAINT);
+                    }
+                },
+                (),
+            );
+        } else if self.get_caret_blink_secs() > 0.0 {
+            self.set_caret_blink_secs(0.0);
+        }
+        for host_idx in active_host_indices.into_iter() {
+            if let Some(host) = self.get_game_hosts().get(host_idx) {
+                let _: u32 = host.step(step_dt);
+            }
+        }
         self.get_context()
             .advance_clock_ms((step_dt.max(0.0) * 1000.0).round() as u64);
         let _: usize = self.get_context().drain_due_timeouts();
+        if self.get_context().get_exit_requested().get_untracked() && self.get_running() {
+            let wid: WindowId = self.get_window_state().get_id();
+            self.queue_window_command(WindowCommand::Close(wid));
+            self.set_running(false);
+        }
+        if take_toggle_window_maximize_request() && self.get_running() {
+            let wid: WindowId = self.get_window_state().get_id();
+            self.queue_window_command(WindowCommand::ToggleMaximize(wid));
+        }
         let anim_ticked: bool = {
             let Self { scene, .. } = self;
             scene.with_write(
@@ -13227,6 +13376,9 @@ impl App {
         };
         if anim_ticked {
             self.prune_dead_or_hidden_gesture_targets();
+        } else if take_cancel_scroll_inertia_request() {
+            self.set_scroll_velocity(Point::default());
+            self.set_touch_scroll_target(None);
         }
         self.tick_gesture_timers(step_dt);
         self.sample_touch_drag_velocity(step_dt);

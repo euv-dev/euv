@@ -29,7 +29,7 @@ fn pointer_click_input_typing_window_commands_and_router_work_end_to_end() {
         .set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let _: NodeId = app.mount(|| {
         let mut ctx: Context = current_context();
         let root: NodeId = ctx.view(
@@ -454,7 +454,7 @@ fn input_chinese_utf8_navigation_selection_delete_copy_cut_and_multiline_keys() 
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(480, 200).set_render(RenderConfig::software());
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let mut input_id: NodeId = NodeId::default();
     let _: NodeId = app.mount(|| {
         let tree_handle: SceneHandle = current_context().get_scene().clone();
@@ -594,7 +594,7 @@ fn input_text_caret_prefix_and_selection_rects_update_on_arrow_left() {
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(480, 200).set_render(RenderConfig::software());
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let _: NodeId = app.mount(|| {
         let tree_handle: SceneHandle = current_context().get_scene().clone();
         let mut computed_style: Style = Style::default();

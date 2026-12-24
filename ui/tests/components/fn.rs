@@ -14,7 +14,7 @@ fn ui_components_render_deterministically_across_desktop_and_mobile_breakpoints(
     win.set_size(900, 600).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let _: NodeId = app.mount(|| {
         let nav: NodeId = view! {
             EuvSidebarNav {
@@ -145,7 +145,7 @@ fn full_production_component_suite_and_hooks_mount_and_render_cleanly() {
     win.set_size(1024, 768).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let _: NodeId = app.mount(|| {
         let bp_sig: Signal<Breakpoint> = use_breakpoint();
         let (_safe_sig, _mode_sig): (Signal<SafeAreaInsets>, Signal<ThemeMode>) = use_window();
@@ -430,7 +430,7 @@ fn interactive_widgets_and_virtual_scroll_list_respond_to_events_and_update_pixe
     win.set_size(640, 560).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let _: NodeId = app.mount(|| {
         let vlist: EuvVirtualList =
             EuvVirtualList::new(10_000, 28.0, scroll_y, tokens).viewport_height(140.0);
@@ -592,7 +592,7 @@ fn shadcn_extra_components_and_responsive_shell_adapt_across_mobile_tablet_deskt
         win.set_size(vw, vh).set_render(RenderConfig::software());
         let mut config_spec: AppConfig = AppConfig::default();
         config_spec.set_window(win);
-        let mut app: App = App::headless(config_spec).unwrap();
+        let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
         let _: NodeId = app.mount(move || {
             assert_eq!(use_breakpoint().get_untracked(), expected_bp);
             let vp_size: Size = use_viewport_size().get_untracked();
@@ -734,7 +734,7 @@ fn hover_bubbling_and_hover_card_pointer_enter_leave_update_visual_state() {
     win.set_size(640, 480).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let _: NodeId = app.mount(|| {
         let column_group_pi_style: Style = style! {
             Width::Size(Length::Number(640.0))
@@ -805,7 +805,7 @@ fn full_media_component_suite_renders_image_svg_gif_live_video_audio_pdf_and_htm
     win.set_size(960, 1400).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let _: NodeId = app.mount(|| {
         view! {
             EuvPage {
@@ -866,7 +866,7 @@ fn rating_tooltip_context_menu_and_input_external_sync_update_pixels() {
     win.set_size(640, 480).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let _: NodeId = app.mount(|| {
         let trig: NodeId = view! {
             EuvButton {
@@ -954,7 +954,7 @@ fn color_picker_time_picker_tag_input_interactive_tree_and_breadcrumb_work() {
     win.set_size(800, 900).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let _: NodeId = app.mount(|| {
         let column_group_xi_style: Style = style! {
             Width::Size(Length::Number(800.0))
@@ -1039,7 +1039,7 @@ fn buttons_center_without_overflow_and_dropdowns_match_trigger_width() {
     win.set_size(360, 844).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let _: NodeId = app.mount(|| {
         let b1: NodeId = EuvButton::new("Shadcn".to_string(), tokens)
             .outline()
@@ -1237,7 +1237,7 @@ fn router_lazy_mounting_freeze_destroy_alive_and_double_back_exit_work() {
     win.set_size(420, 800).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let router_m: EuvRouter = router.clone();
     let _: NodeId = app.mount(move || {
         let outlet: NodeId = router_m
@@ -1365,7 +1365,7 @@ fn eva_code_block_full_markdown_suite_and_fullscreen_swipe_gesture_work() {
     win.set_size(360, 800).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let _: NodeId = app.mount(move || {
         let nav: NodeId = view! {
             EuvSidebarNav {
@@ -1437,7 +1437,7 @@ fn floating_bottom_nav_is_centered_with_side_margins_and_bottom_lift() {
     win.set_size(768, 1024).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let _: NodeId = app.mount(move || {
         let nav: NodeId = view! {
             EuvSidebarNav {
@@ -1813,7 +1813,7 @@ fn router_preserves_per_page_scroll_on_freeze_and_theme_toggle_and_resets_on_des
     win.set_size(640, 400).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let outlet_id: NodeId = app.mount(move || {
         router_c
             .outlet(move |matrix_elems: &EuvRouteMatch| {
@@ -1987,7 +1987,7 @@ fn code_block_supports_hv_scroll_fullscreen_modal_clipboard_and_selectable() {
     win.set_size(360, 600).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let _: NodeId = app.mount(move || {
         let column_group_epsilon_style: Style = style! {
             Width::Size(Length::Percent(100.0))
@@ -2321,7 +2321,7 @@ fn full_markdown_and_vector_mermaid_parse_and_render_all_constructs() {
     win.set_size(800, 900).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let _: NodeId = app.mount(move || {
         let scroll_sixth_style: Style = style! {
             Flex::Direction(FlexDirection::Column)
@@ -2393,7 +2393,7 @@ fn bottom_nav_uses_disciplined_radii_and_slides_active_indicator() {
     win.set_size(768, 1024).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let _: NodeId = app.mount(move || {
         let nav: NodeId = view! {
             EuvSidebarNav {
@@ -2583,7 +2583,7 @@ fn bottom_nav_active_label_stays_contrasting_after_route_switch_and_dark_toggle(
     win.set_size(768, 1024).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let _: NodeId = app.mount(move || {
         let nav: NodeId = view! {
             EuvSidebarNav {
@@ -2691,7 +2691,7 @@ fn mermaid_state_cycle_and_markdown_heading_emoji_and_def_list_render_cleanly() 
     win.set_size(800, 900).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let _: NodeId = app.mount(move || {
         let column_group_beta_style: Style = style! {
             Width::Size(Length::Percent(100.0))
@@ -2928,7 +2928,7 @@ fn router_outlet_emits_subtree_appear_and_disappear_hooks_on_route_transitions()
     win.set_size(640, 480).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let _: NodeId = app.mount(move || {
         router_c
             .outlet(move |_: &EuvRouteMatch| view! { column {} })
@@ -3035,7 +3035,7 @@ fn fullscreen_code_and_mermaid_edge_to_edge_hides_app_shell_chrome_and_restores_
     win.set_size(390, 844).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let clicks_cb: Signal<u32> = clicks;
     let _: NodeId = app.mount(move || {
         let on_ping = move |_: &Event| {
@@ -3297,7 +3297,7 @@ fn reactive_safe_area_updates_app_shell_header_and_content_on_atomic_island_chan
     win.set_size(390, 844).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let _: NodeId = app.mount(move || {
         let sidebar: NodeId = view! {
@@ -3500,7 +3500,7 @@ fn rapid_overlays_and_interrupted_route_swipe_never_leave_ui_unclickable() {
     win.set_size(420, 800).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let _: NodeId = app.mount(move || {
         let outlet: NodeId = router_m
             .outlet(move |_: &EuvRouteMatch| view! { column {} })
@@ -3629,7 +3629,7 @@ fn horizontal_scroll_and_route_swipe_isolation_for_code_block_table_and_scroll_a
     win.set_size(390, 844).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
     let code_a_scroll_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let code_b_scroll_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -3979,7 +3979,7 @@ fn auto_fill_wrapped_button_row_packs_and_fills_every_row_without_trailing_gap()
     win.set_size(720, 640).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let narrow_row_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let narrow_btns_ref: Rc<RefCell<Vec<NodeId>>> = Rc::new(RefCell::new(Vec::new()));
@@ -4250,7 +4250,7 @@ fn bottom_nav_resize_orientation_dpr_and_safe_area_keep_active_pill_locked_with_
     win.set_size(360, 800).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let _: NodeId = app.mount(move || {
         let nav: NodeId = view! {
@@ -4374,7 +4374,7 @@ fn standalone_bottom_nav_tabs_segmented_drawer_and_sheet_resize_without_drift_or
     win.set_size(420, 760).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let host_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let tabs_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -4533,7 +4533,7 @@ fn ui_scrollable_widgets_chain_overscroll_and_non_overflow_to_parent_page() {
     win.set_size(390, 640).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let page_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let code_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -4819,7 +4819,7 @@ fn markdown_fullscreenable_components_scroll_over_canvas_center_inline_and_fulls
     win.set_size(390, 640).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let page_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let page_c: Rc<Cell<NodeId>> = Rc::clone(&page_slot);
     let _: NodeId = app.mount(move || {
@@ -5507,7 +5507,7 @@ fn code_block_size_modes_expand_and_scroll_cleanly_across_mobile_and_desktop() {
             .set_render(RenderConfig::software());
         let mut config_spec: AppConfig = AppConfig::default();
         config_spec.set_window(win);
-        let mut app: App = App::headless(config_spec).unwrap();
+        let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
         let code_src: String = sample_code.to_string();
         let card_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
         let code_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -5777,7 +5777,7 @@ fn code_block_size_modes_expand_and_scroll_cleanly_across_mobile_and_desktop() {
         win.set_size(360, 640).set_render(RenderConfig::software());
         let mut config_spec: AppConfig = AppConfig::default();
         config_spec.set_window(win);
-        let mut app: App = App::headless(config_spec).unwrap();
+        let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
         let doc: String = md_doc.to_string();
         let _: NodeId = app.mount(move || {
             let mut md: EuvMarkdown = EuvMarkdown::new(doc, tokens);
@@ -5878,7 +5878,7 @@ fn doc_kit_toc_pager_section_nav_and_meta_bar_work_reactively() {
     win.set_size(1024, 768).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let _: NodeId = app.mount(move || {
         let on_toc = move |slug: &str| {
             toc_log.borrow_mut().push(format!("toc:{slug}"));
@@ -6236,7 +6236,7 @@ fn markdown_complete_syntax_code_meta_indented_echart_and_tables_render() {
     win.set_size(960, 1200).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let _: NodeId = app.mount(move || {
         view! {
             EuvMarkdown {
@@ -6258,7 +6258,7 @@ fn euv_table_and_markdown_table_support_fullscreen_2d_scroll_and_zero_ellipsis()
     win.set_size(390, 640).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let table_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let md_table_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -6507,7 +6507,7 @@ fn navigation_menu_active_highlight_uniform_spacing_and_sonner_no_double_gap() {
     win.set_size(480, 640).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let active_sig: Signal<Option<usize>> = Signal::new(None);
     let messages_sig: Signal<Vec<(String, String)>> = Signal::new(Vec::new());
     let nav_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -6699,7 +6699,7 @@ fn app_shell_topbar_reacts_to_theme_mode_and_design_scheme_switches() {
         win.set_size(390, 844).set_render(RenderConfig::software());
         let mut config_spec: AppConfig = AppConfig::default();
         config_spec.set_window(win);
-        let mut app: App = App::headless(config_spec).unwrap();
+        let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
         let action_btn_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
         let action_btn_c: Rc<Cell<NodeId>> = Rc::clone(&action_btn_ref);
         let ts_mount: UiThemeState = theme_state.clone();
@@ -6832,7 +6832,7 @@ fn app_shell_twitter_style_auto_hide_chrome_on_scroll_and_restore() {
     win.set_size(390, 844).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let _: NodeId = app.mount(move || {
         let nav_items: Vec<EuvNavItem> = vec![
@@ -7063,7 +7063,7 @@ fn app_shell_sidebar_overflow_scrolls_with_bottom_safe_area_clearance() {
     win.set_size(390, 844).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let _: NodeId = app.mount(move || {
         let mut nav_items: Vec<EuvNavItem> = Vec::with_capacity(28);
@@ -7251,7 +7251,7 @@ fn app_shell_brand_click_opens_sidebar_by_default_and_custom_hook_keeps_menu_but
     win.set_size(390, 844).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win.clone());
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let _: NodeId = app.mount(move || {
         let nav_items: Vec<EuvNavItem> = vec![
@@ -7325,7 +7325,7 @@ fn app_shell_brand_click_opens_sidebar_by_default_and_custom_hook_keeps_menu_but
     let custom_hits_c: Rc<Cell<usize>> = Rc::clone(&custom_hits);
     let mut cfg2: AppConfig = AppConfig::default();
     cfg2.set_window(win);
-    let mut app2: App = App::headless(cfg2).unwrap();
+    let mut app2: App = App::new(cfg2.with_headless(true)).unwrap();
     let wid2: WindowId = app2.get_window_state().get_id();
     let route2: Signal<String> = Signal::new("/".to_string());
     let _: NodeId = app2.mount(move || {
@@ -7437,7 +7437,7 @@ fn app_shell_reactive_auto_hide_fps_and_swipe_signals_toggle_live() {
     win.set_size(390, 844).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let _: NodeId = app.mount(move || {
         let nav_items: Vec<EuvNavItem> = vec![
@@ -7609,7 +7609,7 @@ fn router_page_switch_prewarms_and_preserves_scroll_focus_timeline_and_retained_
     win.set_size(640, 420).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let outlet_id: NodeId = app.mount(move || {
         router_c
             .outlet(|_: &EuvRouteMatch| view! { text { "Fallback" } })
@@ -7705,7 +7705,7 @@ fn app_shell_dual_pc_mobile_layout_breakpoints_sidebar_bottom_nav_and_safe_area(
     win.set_size(1440, 900).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let sidebar_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let sidebar_c: Rc<Cell<NodeId>> = Rc::clone(&sidebar_ref);
@@ -7971,7 +7971,7 @@ fn app_shell_fullscreen_exit_immediately_restores_pc_and_mobile_chrome() {
     win.set_size(1440, 900).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let sidebar_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let sidebar_c: Rc<Cell<NodeId>> = Rc::clone(&sidebar_ref);
@@ -8070,7 +8070,7 @@ fn doc_pager_pc_50_50_split_single_slot_and_compact_height() {
     win.set_size(1200, 800).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let both_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let prev_only_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let next_only_ref: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -8207,7 +8207,7 @@ fn app_shell_sidebar_last_item_bottom_gap_is_compact_on_desktop_and_mobile() {
             .set_render(RenderConfig::software());
         let mut config_spec: AppConfig = AppConfig::default();
         config_spec.set_window(win);
-        let mut app: App = App::headless(config_spec).unwrap();
+        let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
         let wid: WindowId = app.get_window_state().get_id();
         let nav_items: Vec<EuvNavItem> = (0..22)
             .map(|item_index: usize| {
@@ -8750,7 +8750,7 @@ fn webview_sheet_matches_euv_sheet_enter_exit_retarget_and_frame_sync_spec() {
         .set_render(RenderConfig::software());
     let mut lazy_cfg: AppConfig = AppConfig::default();
     lazy_cfg.set_window(lazy_win);
-    let mut lazy_app: App = App::headless(lazy_cfg).unwrap();
+    let mut lazy_app: App = App::new(lazy_cfg.with_headless(true)).unwrap();
     let lazy_tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let lazy_open_sig: Signal<bool> = Signal::new(true);
     let lazy_url_sig: Signal<String> = Signal::new("https://euv-dev.github.io/euv/".to_string());
@@ -8800,7 +8800,7 @@ fn app_shell_chrome_z_index_paints_above_scrolled_content_backdrop_blur() {
         .set_render(RenderConfig::software());
     let mut app_cfg: AppConfig = AppConfig::default();
     app_cfg.set_window(win_cfg);
-    let mut app: App = App::headless(app_cfg).expect("shell zindex app");
+    let mut app: App = App::new(app_cfg.with_headless(true)).expect("shell zindex app");
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let route_sig: Signal<String> = Signal::new("/".to_string());
     let root_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -8884,7 +8884,7 @@ fn webview_sheet_zero_dt_open_survives_and_header_is_single_aligned_row_without_
         .set_render(RenderConfig::software());
     let mut app_cfg: AppConfig = AppConfig::default();
     app_cfg.set_window(win_cfg);
-    let mut app: App = App::headless(app_cfg).expect("webview sheet app");
+    let mut app: App = App::new(app_cfg.with_headless(true)).expect("webview sheet app");
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let open_sig: Signal<bool> = Signal::new(false);
     let url_sig: Signal<String> = Signal::new("https://euv-dev.github.io/euv/".to_string());
@@ -8979,7 +8979,7 @@ fn wrapped_header_h1_accent_bars_stretch_full_height_and_timeline_dot_aligns() {
         .set_render(RenderConfig::software());
     let mut app_cfg: AppConfig = AppConfig::default();
     app_cfg.set_window(win_cfg);
-    let mut app: App = App::headless(app_cfg).expect("header timeline app");
+    let mut app: App = App::new(app_cfg.with_headless(true)).expect("header timeline app");
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let hdr_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let md_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -9098,7 +9098,7 @@ fn ui_consistency_field_reactive_error_hover_card_stack_command_scroll_and_doc_t
     win.set_size(240, 820).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut app: App = App::new(cfg.with_headless(true)).unwrap();
     let err_sig: Signal<Option<String>> = Signal::new(Some("Invalid address".to_string()));
     let val_sig: Signal<String> = Signal::new("bad".to_string());
     let hover_open: Signal<bool> = Signal::new(false);
@@ -9326,7 +9326,7 @@ fn fill_button_inside_column_never_collapses_below_control_height() {
         .set_render(RenderConfig::software());
     let mut app_cfg: AppConfig = AppConfig::default();
     app_cfg.set_window(win_cfg);
-    let mut app: App = App::headless(app_cfg).expect("column fill button app");
+    let mut app: App = App::new(app_cfg.with_headless(true)).expect("column fill button app");
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let expected_min_h: f32 = tokens.get_geometry().get_control_md();
     let btn_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -9389,7 +9389,7 @@ fn router_inactive_app_state_preserves_webview_sheet_enter_transitions() {
         .set_render(RenderConfig::software());
     let mut app_cfg: AppConfig = AppConfig::default();
     app_cfg.set_window(win_cfg);
-    let mut app: App = App::headless(app_cfg).expect("inactive router webview app");
+    let mut app: App = App::new(app_cfg.with_headless(true)).expect("inactive router webview app");
     let _: NodeId = app.mount(move || {
         router_mount
             .outlet(move |route_match: &EuvRouteMatch| {
@@ -9475,7 +9475,7 @@ fn app_shell_route_switch_reveals_hidden_chrome_with_managed_outlet_and_desktop(
     win.set_size(390, 844).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut app: App = App::new(cfg.with_headless(true)).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let router: EuvRouter = EuvRouter::new("/")
         .route_with_retention(
@@ -9638,7 +9638,7 @@ fn setting_row_with_switch_and_segmented_never_collapses_copy_column_or_inflates
     win.set_size(1280, 820).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let mut sw_row_id: NodeId = NodeId::default();
     let mut cb_row_id: NodeId = NodeId::default();
     let mut seg_row_id: NodeId = NodeId::default();
@@ -9746,7 +9746,7 @@ fn chat_message_thread_and_composer_cover_interactive_actions_auto_height_status
     win.set_size(1024, 900).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(win);
-    let mut app: App = App::headless(cfg).expect("chat headless app");
+    let mut app: App = App::new(cfg.with_headless(true)).expect("chat headless app");
     let user_text_sig: Signal<String> = Signal::new("Initial prompt".to_string());
     let user_stream_sig: Signal<bool> = Signal::new(false);
     let asst_text_sig: Signal<String> = Signal::new(
@@ -10335,7 +10335,7 @@ fn vscode_explorer_full_palette_manifest_git_status_and_row_interactions() {
     ReactiveRuntime::reset();
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(WindowConfig::default().set_size(320, 400).clone());
-    let mut app: App = App::headless(cfg).expect("vscode fallback app");
+    let mut app: App = App::new(cfg.with_headless(true)).expect("vscode fallback app");
     let pal: VscodeExplorerPalette = VscodeExplorerPalette::eva_defaults(ThemeMode::Dark);
     let clicked: Rc<RefCell<Vec<(String, bool)>>> = Rc::new(RefCell::new(Vec::new()));
     let clicked_cb: Rc<RefCell<Vec<(String, bool)>>> = Rc::clone(&clicked);
@@ -10446,7 +10446,7 @@ fn floating_dropdowns_zero_layout_shift_zero_close_void_and_escape_card_clip() {
         .get_mut_window()
         .set_size(960, 760)
         .set_render(RenderConfig::software());
-    let mut app: App = App::headless(cfg).expect("headless floating dropdown app");
+    let mut app: App = App::new(cfg.with_headless(true)).expect("headless floating dropdown app");
     let sel_idx: Signal<usize> = Signal::new(0);
     let sel_open: Signal<bool> = Signal::new(false);
     let dd_open: Signal<bool> = Signal::new(false);
@@ -10856,7 +10856,7 @@ fn floating_portal_flip_above_resize_escape_and_form_input_variants_coverage() {
         .get_mut_window()
         .set_size(480, 260)
         .set_render(RenderConfig::software());
-    let mut app: App = App::headless(cfg).expect("headless flip portal app");
+    let mut app: App = App::new(cfg.with_headless(true)).expect("headless flip portal app");
     let sel_idx: Signal<usize> = Signal::new(0);
     let sel_open: Signal<bool> = Signal::new(false);
     let in_sm: Signal<String> = Signal::new("sm".to_string());
@@ -11207,7 +11207,7 @@ fn ui_panic_free_nan_zoom_inverted_slider_reentrant_vlist_and_nan_chart_sort() {
     let _: &mut WindowConfig = win.set_size(480, 420).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let mut app: App = App::headless(cfg).expect("headless app");
+    let mut app: App = App::new(cfg.with_headless(true)).expect("headless app");
     let tokens: ThemeTokens = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light)
         .get_tokens()
         .get();
@@ -11281,7 +11281,7 @@ fn round4_tooltip_portal_zero_reflow_hovercard_escape_and_live_theme_hover_style
     let _: &mut WindowConfig = win.set_size(900, 700).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let mut app: App = App::headless(cfg).expect("headless app");
+    let mut app: App = App::new(cfg.with_headless(true)).expect("headless app");
     let tip_wrap_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let sibling_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let hc_root_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));

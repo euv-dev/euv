@@ -1173,6 +1173,7 @@ pub(crate) fn mount_topbar_scheme_dropdown_portal(
         Width::Size(Length::Percent(100.0))
         Height::Max(Length::Number(SCHEME_DROPDOWN_MAX_HEIGHT))
         Space::Gap(Length::Number(CONTROL_INSET))
+        Interact::StopScroll(Toggle::On)
     };
     let portal: NodeId = view! {
         portal {
@@ -1666,69 +1667,6 @@ pub(crate) fn mount_topbar_actions(
     };
     let mut settings_pair: Option<(NodeId, NodeId)> = None;
     let mut extra_action_nodes: Vec<NodeId> = Vec::new();
-    let update_snap_sig: Signal<ReleaseUpdateSnapshot> = state.get_release_update_snapshot();
-    let on_open_update_settings = move |_: &Event| {
-        let _: bool = scheme_menu_open.set_if_changed(false);
-        let _: bool = route_sig.set_if_changed(ROUTE_SETTINGS.to_string());
-        EuvFullscreenContext::request_shell_chrome_reveal();
-    };
-    let update_pill_style = move || -> Style {
-        let snap: ReleaseUpdateSnapshot = update_snap_sig.get();
-        let active: bool = matches!(
-            snap.get_phase(),
-            ReleaseUpdatePhase::Downloading | ReleaseUpdatePhase::Verifying
-        );
-        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
-        let pal: ThemePalette = live_tok.get_palette();
-        style! {
-            Layout::Display(if active { Display::Flex } else { Display::None })
-            Width::Size(Length::FitContent)
-            Height::Size(Length::Number(28.0))
-            Flex::Shrink(FlexFactor::None)
-            Flex::AlignItems(AlignItems::Center)
-            Flex::JustifyContent(JustifyContent::Center)
-            Space::Padding(Edges::symmetric(0.0, SPACE_SM))
-            Paint::Radius(Length::Number(RADIUS_PILL))
-            Paint::Background(pal.get_primary())
-            Interact::Cursor(CursorIcon::Pointer)
-        }
-        .disable_auto_interactive_tint(!allow_hover_bg)
-    };
-    let update_pill_text_style = move || -> Style {
-        let live_tok: ThemeTokens = UiThemeState::use_live_tokens(tokens);
-        style! {
-            Text::Size(Length::Number(12.0))
-            Text::Weight(FontWeight::SemiBold)
-            Text::Color(live_tok.get_palette().get_primary_foreground())
-            Text::Overflow(TextOverflow::Ellipsis)
-        }
-    };
-    let update_pill_text = move || -> String {
-        let snap: ReleaseUpdateSnapshot = update_snap_sig.get();
-        if snap.get_phase() == ReleaseUpdatePhase::Verifying {
-            TOPBAR_UPDATE_VERIFYING.to_string()
-        } else if snap.get_phase() == ReleaseUpdatePhase::Downloading {
-            if let Some(pct) = snap.progress_percent() {
-                format!("{pct}%")
-            } else {
-                TOPBAR_UPDATE_DOWNLOADING.to_string()
-            }
-        } else {
-            TOPBAR_UPDATE_DOWNLOADING.to_string()
-        }
-    };
-    let update_pill: NodeId = view! {
-        row {
-            bind_style: update_pill_style
-            role: A11yRole::Button
-            a11y_label: BTN_UPDATE_PROGRESS_A11Y.to_string()
-            on_click: on_open_update_settings
-            text {
-                bind_style: update_pill_text_style
-                { update_pill_text }
-            }
-        }
-    };
     if include_settings {
         let mut settings_icon_canvas: NodeId = NodeId::default();
         let settings_btn: NodeId = view! {
@@ -1755,7 +1693,6 @@ pub(crate) fn mount_topbar_actions(
     let cluster: NodeId = view! {
         row {
             style: row_style
-            { update_pill }
             row {
                 node_ref: search_btn
                 bind_style: search_btn_style
@@ -1811,7 +1748,6 @@ pub(crate) fn mount_topbar_actions(
         }
     };
     let mut owned_nodes: Vec<NodeId> = vec![
-        update_pill,
         search_btn,
         search_icon_canvas,
         palette_btn,

@@ -820,7 +820,7 @@ pub(crate) fn extract_wasm_from_payload(bytes: &[u8]) -> Result<Vec<u8>, String>
     Err(UPDATER_ERR_NO_WASM_IN_TAR.to_string())
 }
 
-/// Parses the final `Content-Length` header value from a possibly redirect-chained HTTP header dump.
+/// Parses the final non-redirect total entity byte length from a possibly redirect-chained HTTP header dump (`Content-Range` total takes precedence on HTTP 206 resumes over remaining `Content-Length`).
 ///
 /// # Arguments
 ///
@@ -828,20 +828,59 @@ pub(crate) fn extract_wasm_from_payload(bytes: &[u8]) -> Result<Vec<u8>, String>
 ///
 /// # Returns
 ///
-/// - `u64` - Last parsed `Content-Length` value in bytes, or `0` when absent.
+/// - `u64` - Final entity total length in bytes, or `0` when absent or still on a 3xx redirect hop.
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 #[must_use]
 pub(crate) fn parse_final_content_length(headers_text: &str) -> u64 {
-    let mut last_len: u64 = 0;
-    for line in headers_text.lines() {
-        let lower: String = line.trim().to_ascii_lowercase();
-        if let Some(rest) = lower.strip_prefix(HTTP_HDR_CONTENT_LENGTH)
+    let mut final_total: u64 = 0;
+    let mut current_status: u16 = 200;
+    let mut block_content_length: u64 = 0;
+    let mut block_range_total: u64 = 0;
+    for raw_line in headers_text.lines() {
+        let trimmed: &str = raw_line.trim();
+        let lower: String = trimmed.to_ascii_lowercase();
+        if lower.starts_with("http/") {
+            if (200..300).contains(&current_status) {
+                let candidate: u64 = if block_range_total > 0 {
+                    block_range_total
+                } else {
+                    block_content_length
+                };
+                if candidate > 0 {
+                    final_total = candidate;
+                }
+            }
+            current_status = lower
+                .split_whitespace()
+                .nth(1)
+                .and_then(|code: &str| code.parse::<u16>().ok())
+                .unwrap_or(0);
+            block_content_length = 0;
+            block_range_total = 0;
+        } else if let Some(rest) = lower.strip_prefix(HTTP_HDR_CONTENT_RANGE) {
+            if let Some((_, total_str)) = rest.rsplit_once('/')
+                && let Ok(parsed) = total_str.trim().parse::<u64>()
+                && parsed > 0
+            {
+                block_range_total = parsed;
+            }
+        } else if let Some(rest) = lower.strip_prefix(HTTP_HDR_CONTENT_LENGTH)
             && let Ok(parsed) = rest.trim().parse::<u64>()
         {
-            last_len = parsed;
+            block_content_length = parsed;
         }
     }
-    last_len
+    if (200..300).contains(&current_status) {
+        let candidate: u64 = if block_range_total > 0 {
+            block_range_total
+        } else {
+            block_content_length
+        };
+        if candidate > 0 {
+            final_total = candidate;
+        }
+    }
+    final_total
 }
 
 /// Determines whether an updated OS progress notification should be emitted now without spamming the OS bar.

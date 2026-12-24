@@ -69,4 +69,6 @@ thread_local! {
     pub(crate) static WEB_DPR_WATCHER: WebDprWatcher = const { RefCell::new(None) };
     /// Reusable no-op Promise rejection handler preventing unhandled rejection logs under strict CSP.
     pub(crate) static WEB_NOOP_PROMISE_CATCH: Closure<dyn FnMut(JsValue)> = Closure::wrap(Box::new(|_: JsValue| {}) as Box<dyn FnMut(JsValue)>);
+    /// Last `GuestUpdaterSyncState` pushed from the Web/Host runtime into an active hot-swapped guest WASM app.
+    pub(crate) static WEB_LAST_GUEST_UPDATER_SYNC: RefCell<Option<GuestUpdaterSyncState>> = const { RefCell::new(None) };
 }

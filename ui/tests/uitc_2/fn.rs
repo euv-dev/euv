@@ -6,7 +6,7 @@ fn build_headless_app(width: u32, height: u32) -> App {
         .set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    App::headless(config_spec).unwrap()
+    App::new(config_spec.with_headless(true)).unwrap()
 }
 
 fn step_frames(app: &mut App, count: usize) {
@@ -1369,7 +1369,7 @@ fn streaming_markdown_and_chat_message_text_select_prop_forwards_to_prose_and_co
     win.set_size(960, 720).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(win);
-    let mut app: App = App::headless(cfg).unwrap();
+    let mut app: App = App::new(cfg.with_headless(true)).unwrap();
     let user_sig: Signal<String> = Signal::new("User selectable body".to_string());
     let assist_sig: Signal<String> = Signal::new(
         "Assistant selectable prose\n\n```rust\nfn native_select_probe() -> i32 { 7 }\n```"

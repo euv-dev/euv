@@ -16,7 +16,7 @@ fn build_inline_canvas_app(stop_scroll: bool) -> InlineCanvasHarness {
     let _: &mut WindowConfig = win.set_size(300, 160).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     let _: &mut AppConfig = config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let _: NodeId = app.mount(move || {
         let mut ctx: Context = current_context();
         let scroll_id: NodeId = ctx.scroll_view(

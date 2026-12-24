@@ -5,7 +5,7 @@ fn headless_test_app() -> (App, WindowId) {
     win.set_size(640, 400).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(win);
-    let app: App = App::headless(cfg).expect("headless app should initialize");
+    let app: App = App::new(cfg.with_headless(true)).expect("headless app should initialize");
     let wid: WindowId = app.get_window_state().get_id();
     (app, wid)
 }
@@ -2741,7 +2741,8 @@ fn indefinite_column_ignores_percent_flex_basis_on_mobile_portrait() {
     let _: &mut WindowConfig = win.set_size(412, 915).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let mut app: App = App::headless(cfg).expect("portrait headless app should initialize");
+    let mut app: App =
+        App::new(cfg.with_headless(true)).expect("portrait headless app should initialize");
     let cards_cell: Rc<RefCell<Vec<NodeId>>> = Rc::new(RefCell::new(Vec::new()));
     let def_child_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let cards_set: Rc<RefCell<Vec<NodeId>>> = Rc::clone(&cards_cell);
@@ -3307,7 +3308,7 @@ fn app_guest_hot_swap_lifecycle_native_handoff_swap_clipboard_and_trap_rollback(
         .get_mut_window()
         .set_size(240, 160)
         .set_render(RenderConfig::software());
-    let mut app: App = App::headless(cfg).expect("headless app");
+    let mut app: App = App::new(cfg.with_headless(true)).expect("headless app");
     let _: NodeId = app.mount(|| {
         let mut ctx: Context = Context::current();
         ctx.view(Style::default().background(Color::rgba(200, 50, 50, 255)))
@@ -3782,7 +3783,7 @@ fn app_guest_runner_platform_inits_event_traps_render_paths_and_gpu_present_reco
         .get_mut_window()
         .set_size(240, 160)
         .set_render(RenderConfig::software());
-    let mut app: App = App::headless(cfg).expect("headless app");
+    let mut app: App = App::new(cfg.with_headless(true)).expect("headless app");
     let wid: WindowId = app.get_window_state().get_id();
     let _: NodeId = app.mount(|| {
         let mut ctx: Context = Context::current();
@@ -5919,7 +5920,7 @@ fn app_guest_host_bridge_and_event_rebind_covers_all_variants_and_local_curl() {
     win.set_size(360, 240).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(win);
-    let mut app: App = App::headless(cfg).expect("headless guest rebind app");
+    let mut app: App = App::new(cfg.with_headless(true)).expect("headless guest rebind app");
     let _: NodeId = app.mount(|| {
         let mut ctx: Context = current_context();
         ctx.view(
@@ -6380,7 +6381,7 @@ fn touch_drag_engages_at_six_dp_slop_without_ten_dp_dead_zone() {
     let _: &mut WindowConfig = win.set_size(360, 640).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let mut app: App = App::headless(cfg).expect("headless scroll app");
+    let mut app: App = App::new(cfg.with_headless(true)).expect("headless scroll app");
     let wid: WindowId = app.get_window_state().get_id();
     let scroll_node_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let scroll_node_capture: Rc<Cell<NodeId>> = Rc::clone(&scroll_node_cell);
@@ -6622,4 +6623,118 @@ fn assert_release_updater_resumes_stalled_and_failed_downloads_on_foreground_ret
     assert!(ready_after_fail);
     ReleaseUpdateController::register_http_handler(None);
     let _: io::Result<()> = fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
+fn updater_content_length_handles_redirects_206_resume_and_active_wasm_check() {
+    let redirect_only: &str =
+        "HTTP/2 302 \r\nlocation: https://objects.example/app.wasm\r\ncontent-length: 562\r\n\r\n";
+    assert_eq!(parse_final_content_length(redirect_only), 0);
+    let redirect_then_200: &str =
+        "HTTP/2 302 \r\ncontent-length: 562\r\n\r\nHTTP/2 200 \r\ncontent-length: 10485760\r\n\r\n";
+    assert_eq!(parse_final_content_length(redirect_then_200), 10_485_760);
+    let resumed_206: &str = "HTTP/2 302 \r\ncontent-length: 0\r\n\r\nHTTP/2 206 \r\ncontent-length: 4000000\r\ncontent-range: bytes 6000000-9999999/10000000\r\n\r\n";
+    assert_eq!(parse_final_content_length(resumed_206), 10_000_000);
+    let mut snap: ReleaseUpdateSnapshot = ReleaseUpdateSnapshot::default();
+    let _: &mut ReleaseUpdateSnapshot = snap
+        .set_phase(ReleaseUpdatePhase::Downloading)
+        .set_downloaded_bytes(6_000_000)
+        .set_total_bytes(10_000_000);
+    assert_eq!(snap.progress_percent(), Some(60));
+    assert!((snap.progress_fraction() - 0.60).abs() < 0.001);
+    let headless_cfg: AppConfig = AppConfig::default().with_headless(true);
+    assert!(headless_cfg.get_headless());
+    let headless_app: App = App::new(headless_cfg).expect("unified App::new headless");
+    assert_eq!(headless_app.platform_kind(), PlatformKind::Headless);
+    let stamp: u128 = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d: Duration| d.as_nanos())
+        .unwrap_or(1);
+    let tmp_dir: PathBuf = env::temp_dir().join(format!("euv-active-guest-poll-{stamp}"));
+    let _: io::Result<()> = fs::create_dir_all(&tmp_dir);
+    let wasm_v1: Vec<u8> =
+        build_eb_guest_v2_wasm("0.77.1", Color::rgba(16, 48, 96, 255), false, false);
+    let mut ctrl: ReleaseUpdateController =
+        ReleaseUpdateController::new("euv-dev/euv".to_string(), "0.77.0".to_string());
+    ctrl.set_download_dir(tmp_dir.clone());
+    let mgr_rc: Rc<RefCell<GuestHotSwapManager>> = Rc::new(RefCell::new(GuestHotSwapManager::new(
+        GuestRuntimeConfig::default(),
+    )));
+    ctrl.bind_guest_hot_swap(Rc::clone(&mgr_rc));
+    mgr_rc
+        .borrow_mut()
+        .stage_wasm_bytes_async(wasm_v1, "0.77.1".to_string(), None, None)
+        .expect("stage active guest");
+    assert!(wait_eb_guest_staged(&mgr_rc));
+    let _: DisplayList = mgr_rc
+        .borrow_mut()
+        .commit_staged_swap(
+            &GuestHostInit::default(),
+            Box::new(AppGuestHostBridge::new()),
+            Size::new(320.0, 200.0),
+            1.0,
+        )
+        .expect("commit active guest");
+    assert!(ctrl.poll(None, "").is_some());
+    assert_eq!(ctrl.snapshot().get_phase(), ReleaseUpdatePhase::AppliedWasm);
+    assert!(ctrl.snapshot().get_full_app_wasm_active());
+    assert!(ctrl.poll(None, "").is_none());
+    let _: io::Result<()> = fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
+fn guest_display_list_ticks_caret_blink_maximize_scroll_cancel_and_exit() {
+    let mut cfg: AppConfig = AppConfig::default().with_headless(true);
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(400, 300);
+    let _: &mut AppConfig = cfg.set_window(win);
+    let mut app: App = App::new(cfg).expect("headless guest runner app");
+    let inp_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let inp_slot: Rc<Cell<NodeId>> = Rc::clone(&inp_cell);
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = Context::current();
+        let root_style: Style = Style::default()
+            .width(Length::Percent(100.0))
+            .height(Length::Percent(100.0));
+        let root: NodeId = ctx.view(root_style);
+        let inp_style: Style = Style::default()
+            .width(Length::Number(240.0))
+            .height(Length::Number(36.0));
+        let inp: NodeId = ctx.input(InputNodeState::default(), inp_style);
+        inp_slot.set(inp);
+        ctx.append(root, inp);
+        root
+    });
+    let _: &DisplayList = app.render_guest_display_list(Size::new(400.0, 300.0), 2.0);
+    assert!(!app.has_active_guest_animation());
+    let real_inp: NodeId = inp_cell.get();
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            let _: Vec<(EventHandler, Event)> = tree.update_focus(Some(real_inp));
+        },
+        (),
+    );
+    for _ in 0..16 {
+        let _: &DisplayList =
+            app.render_guest_display_list_with_dt(Size::new(400.0, 300.0), 2.0, 0.04);
+    }
+    assert!(app.get_caret_blink_secs() > 0.0);
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            let _: Vec<(EventHandler, Event)> = tree.update_focus(None);
+        },
+        (),
+    );
+    let _: &DisplayList =
+        app.render_guest_display_list_with_dt(Size::new(400.0, 300.0), 2.0, 0.016);
+    assert_eq!(app.get_caret_blink_secs(), 0.0);
+    request_toggle_window_maximize();
+    request_cancel_scroll_inertia();
+    let _: &DisplayList =
+        app.render_guest_display_list_with_dt(Size::new(400.0, 300.0), 2.0, 0.016);
+    assert!(app.get_running());
+    let _: bool = app.get_context().get_exit_requested().set(true);
+    let _: &DisplayList =
+        app.render_guest_display_list_with_dt(Size::new(400.0, 300.0), 2.0, 0.016);
+    assert!(!app.get_running());
 }

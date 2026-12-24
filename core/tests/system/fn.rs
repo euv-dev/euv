@@ -7,7 +7,7 @@ fn accessibility_tree_compiles_scene_and_maps_roles_across_all_seven_platforms()
     win.set_size(400, 240).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let mut btn_id: NodeId = NodeId::default();
     let mut hidden_id: NodeId = NodeId::default();
     let _: NodeId = app.mount(|| {
@@ -88,7 +88,7 @@ fn protocol_registration_and_deep_link_dispatch_work_across_all_seven_platforms(
     win.set_size(240, 120).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     app.dispatch_window_event(WindowEvent::DeepLink(parsed.clone()));
     assert_eq!(app.get_deep_link().get_untracked(), Some(parsed));
 }
@@ -438,7 +438,7 @@ fn scoped_system_event_hooks_reactive_signals_cleanup_and_freeze_work_end_to_end
     win.set_size(400, 700).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let all_count: Rc<Cell<u32>> = Rc::new(Cell::new(0));
     let appear_count: Rc<Cell<u32>> = Rc::new(Cell::new(0));
@@ -706,7 +706,7 @@ fn page_and_subtree_visibility_dispatch_isolates_target_subtree() {
     win.set_size(320, 240).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let log: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
     let page_a_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let page_b_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -1039,7 +1039,7 @@ fn with_current_context_bind_children_scope_cleanup_and_keyed_reconciliation_wor
     win.set_size(320, 240).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let list_sig: Signal<Vec<u32>> = Signal::new(vec![1, 2]);
     let keyed_sig: Signal<Vec<u32>> = Signal::new(vec![10, 20, 30]);
     let unkeyed_drops: Rc<Cell<u32>> = Rc::new(Cell::new(0));

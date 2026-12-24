@@ -642,7 +642,7 @@ pub(crate) fn hotspot_scene_pointer_move_5k(iterations: usize) -> HotspotStressE
     win.set_size(800, 600).set_render(RenderConfig::hardware());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(win);
-    let Ok(mut app) = App::headless(cfg) else {
+    let Ok(mut app) = App::new(cfg.with_headless(true)) else {
         return build_hotspot_entry(
             HOTSPOT_SCENE_POINTER_ROUTE_5K,
             HOTSPOT_SUBSYSTEM_SCENE,
@@ -716,7 +716,7 @@ pub(crate) fn hotspot_scene_scroll_dispatch_10k(iterations: usize) -> HotspotStr
     win.set_size(800, 600).set_render(RenderConfig::hardware());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(win);
-    let Ok(mut app) = App::headless(cfg) else {
+    let Ok(mut app) = App::new(cfg.with_headless(true)) else {
         return build_hotspot_entry(
             HOTSPOT_SCENE_SCROLL_DISPATCH_10K,
             HOTSPOT_SUBSYSTEM_SCENE,

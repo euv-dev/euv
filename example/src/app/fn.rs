@@ -233,14 +233,11 @@ pub(crate) fn create_showcase_app_with_viewport(
     if !headless {
         window_cfg.set_min_window_size(800, 600);
     }
-    let mut app_cfg: AppConfig =
-        AppConfig::default().with_theme_clear_color(SystemCapabilities::query_system_theme_mode());
+    let mut app_cfg: AppConfig = AppConfig::default()
+        .with_headless(headless)
+        .with_theme_clear_color(SystemCapabilities::query_system_theme_mode());
     app_cfg.set_window(window_cfg);
-    let mut app: App = if headless {
-        App::headless(app_cfg)?
-    } else {
-        App::new(app_cfg)?
-    };
+    let mut app: App = App::new(app_cfg)?;
     if (init_scale - 1.0).abs() > 0.005 {
         let phys_w: u32 = ((init_w as f64) * (init_scale as f64)).round().max(1.0) as u32;
         let phys_h: u32 = ((init_h as f64) * (init_scale as f64)).round().max(1.0) as u32;
@@ -3870,6 +3867,34 @@ fn web_flush_frame(dt_secs: f32) -> u64 {
             return 0;
         };
         let _: bool = state.poll_async_loads();
+        if app.is_guest_hot_swap_active() {
+            let sync_now: GuestUpdaterSyncState = state.build_guest_updater_sync_state();
+            let should_push: bool = WEB_LAST_GUEST_UPDATER_SYNC.with(
+                |cell: &RefCell<Option<GuestUpdaterSyncState>>| {
+                    if let Ok(mut guard) = cell.try_borrow_mut() {
+                        if guard.as_ref() != Some(&sync_now) {
+                            *guard = Some(sync_now.clone());
+                            true
+                        } else {
+                            false
+                        }
+                    } else {
+                        false
+                    }
+                },
+            );
+            if should_push {
+                let _: bool = app.push_guest_updater_sync(&sync_now);
+            }
+        } else {
+            WEB_LAST_GUEST_UPDATER_SYNC.with(|cell: &RefCell<Option<GuestUpdaterSyncState>>| {
+                if let Ok(mut guard) = cell.try_borrow_mut()
+                    && guard.is_some()
+                {
+                    *guard = None;
+                }
+            });
+        }
         let auto_switch: bool = state.get_adaptive_auto_switch().get_untracked();
         let desired_mode: AdaptiveSwitchMode = if auto_switch {
             AdaptiveSwitchMode::AutoSwitch
@@ -4844,12 +4869,35 @@ pub fn euv_host_step(dt_secs: f32, force_render: bool) -> u32 {
         } else {
             1.0 / WEB_RAF_MEASURED_HZ.with(Cell::get).max(1.0)
         };
+        let async_loaded: bool = runtime_ref.get_state().poll_async_loads();
+        if runtime_ref.get_app().is_guest_hot_swap_active() {
+            let sync_now: GuestUpdaterSyncState =
+                runtime_ref.get_state().build_guest_updater_sync_state();
+            let should_push: bool = WEB_LAST_GUEST_UPDATER_SYNC.with(
+                |cell: &RefCell<Option<GuestUpdaterSyncState>>| {
+                    if let Ok(mut guard) = cell.try_borrow_mut() {
+                        if guard.as_ref() != Some(&sync_now) {
+                            *guard = Some(sync_now.clone());
+                            true
+                        } else {
+                            false
+                        }
+                    } else {
+                        false
+                    }
+                },
+            );
+            if should_push {
+                let _: bool = runtime_ref.get_mut_app().push_guest_updater_sync(&sync_now);
+            }
+        }
         let cur_route: String = runtime_ref.get_state().get_route().get_untracked();
         let on_2d_or_3d_game: bool = cur_route == ROUTE_GAME || cur_route == ROUTE_GAME_3D;
         let on_game: bool =
             on_2d_or_3d_game || cur_route == ROUTE_WATER || cur_route == ROUTE_BLENDER;
         let animating: bool = runtime_ref.get_app().has_active_animations();
         let host_needs_frame: bool = force_render
+            || async_loaded
             || runtime_ref.get_dirty()
             || runtime_ref.get_app().has_pending_work()
             || !runtime_ref.get_app().is_idle()

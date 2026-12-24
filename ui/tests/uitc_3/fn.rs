@@ -6,7 +6,7 @@ fn headless_app(width_val: u32, height_val: u32) -> App {
         .set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    App::headless(config_spec).expect("headless app")
+    App::new(config_spec.with_headless(true)).expect("headless app")
 }
 
 fn mouse_ev(point_coords: Point) -> PointerEvent {

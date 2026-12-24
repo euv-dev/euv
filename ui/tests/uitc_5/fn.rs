@@ -109,7 +109,7 @@ fn all_34_themes_display_and_data_display_radii_and_contrast() {
             win.set_size(420, 680).set_render(RenderConfig::software());
             let mut config_spec: AppConfig = AppConfig::default();
             config_spec.set_window(win);
-            let mut app: App = App::headless(config_spec).unwrap();
+            let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
             let badge_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
             let tag_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
             let avatar_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -247,7 +247,7 @@ fn progress_end_caps_and_live_theme_switch_for_progress_spinner_and_tree() {
     win.set_size(400, 600).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let p0_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let p50_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let p100_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -415,7 +415,7 @@ fn media_players_live_theme_switch_and_interaction_have_zero_stale_colors() {
     win.set_size(460, 720).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let audio_sig: Signal<AudioTrack> = Signal::new(AudioTrack::sample_synth_wav());
     let audio_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let a_c: Rc<Cell<NodeId>> = Rc::clone(&audio_slot);
@@ -488,7 +488,7 @@ fn fullscreen_overlays_uniform_toolbar_heights_and_animated_close_and_reopen() {
     win.set_size(480, 720).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let table_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let code_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let mermaid_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -669,7 +669,7 @@ fn app_shell_mobile_drawer_scrim_tap_closes_after_grabber_drag() {
     win.set_size(390, 844).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let _: NodeId = app.mount(move || {
         let column_sixth_style: Style = style! {
             Width::Size(Length::Percent(100.0))
@@ -786,7 +786,7 @@ fn media_pdf_and_live_photo_ignore_hidden_or_out_of_bounds_gestures() {
     win.set_size(800, 900).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let _: NodeId = app.mount(move || {
         let pdf_node: NodeId = EuvPdfViewer::new(pdf_sig, tokens).mount();
         let live_node: NodeId = EuvLivePhoto::new(live_sig, tokens).mount();
@@ -950,7 +950,7 @@ fn number_input_time_picker_pagination_and_resizable_boundary_safety() {
     win.set_size(640, 640).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let _: NodeId = app.mount(move || {
         let num_node: NodeId = EuvNumberInput::new(num_sig, tokens)
             .range(10, 5)
@@ -1051,7 +1051,7 @@ fn inline_scrollable_wheel_chains_to_page_and_modal_backdrop_blocks() {
     win.set_size(640, 640).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let _: NodeId = app.mount(move || {
         let short_area: NodeId = EuvScrollArea::new(tokens)
             .style(style! {
@@ -1168,7 +1168,7 @@ fn all_buttons_and_backgrounded_text_components_vertically_center_labels() {
     win.set_size(960, 720).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::headless(config_spec).unwrap();
+    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
     let root_id: NodeId = app.mount(move || {
         let nav_items: Vec<EuvNavItem> = vec![
             EuvNavItem::new("/overview".to_string(), "Overview".to_string()).section("CORE"),
@@ -1419,4 +1419,164 @@ fn all_euv_and_bottom_nav_vector_icons_render_continuous_in_bounds_geometry() {
             && (stress_lines[5].1.get_y() - stress_lines[0].0.get_y()).abs() <= 1e-4,
         "lightning bolt contour must close back onto start vertex"
     );
+}
+
+#[test]
+fn dropdown_select_and_combobox_scroll_only_within_popup_bounds() {
+    ReactiveRuntime::reset();
+    EuvOverlayStack::clear();
+    reset_fullscreen_state();
+    clear_provided_theme();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(900, 680).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let mut app: App = App::new(cfg.with_headless(true)).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let select_open: Signal<bool> = Signal::new(false);
+    let select_idx: Signal<usize> = Signal::new(0);
+    let dropdown_open: Signal<bool> = Signal::new(false);
+    let dropdown_sel: Signal<Option<usize>> = Signal::new(None);
+    let combo_open: Signal<bool> = Signal::new(false);
+    let combo_idx: Signal<usize> = Signal::new(0);
+    let ctx_open: Signal<bool> = Signal::new(false);
+    let page_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let page_out: Rc<Cell<NodeId>> = Rc::clone(&page_cell);
+    let options: Vec<String> = (1..=20usize)
+        .map(|i: usize| format!("Option Item {i}"))
+        .collect();
+    let dd_items: Vec<String> = (1..=20usize)
+        .map(|i: usize| format!("Menu Action {i}"))
+        .collect();
+    let combo_options: Vec<String> = options.clone();
+    let ctx_items: Vec<String> = dd_items.clone();
+    let _root: NodeId = app.mount(move || {
+        let mut page_id: NodeId = NodeId::default();
+        let page_style: Style = style! {
+            Width::Size(Length::Number(900.0))
+            Height::Size(Length::Number(680.0))
+            Flex::Direction(FlexDirection::Column)
+            Space::Padding(Edges::all(SPACE_LG))
+            Space::Gap(Length::Number(SPACE_MD))
+            Layout::Overflow(Overflow::Scroll)
+        };
+        let box_style: Style = style! {
+            Width::Size(Length::Number(280.0))
+            Flex::Direction(FlexDirection::Column)
+            Space::Gap(Length::Number(SPACE_MD))
+            Flex::Shrink(FlexFactor::None)
+        };
+        let filler_style: Style = style! {
+            Width::Size(Length::Number(800.0))
+            Height::Size(Length::Number(1200.0))
+            Flex::Shrink(FlexFactor::None)
+        };
+        let root_node: NodeId = view! {
+            scroll {
+                node_ref: page_id
+                style: page_style
+                column {
+                    style: box_style
+                    EuvSelect {
+                        options: options.clone()
+                        selected: select_idx
+                        open: select_open
+                        tokens: tokens
+                    }
+                    EuvDropdown {
+                        label: "Actions".to_string()
+                        items: dd_items.clone()
+                        open: dropdown_open
+                        last_selected: Some(dropdown_sel)
+                        tokens: tokens
+                    }
+                    EuvCombobox {
+                        options: combo_options.clone()
+                        selected: combo_idx
+                        open: combo_open
+                        tokens: tokens
+                    }
+                    EuvContextMenu {
+                        trigger_label: "Context".to_string()
+                        items: ctx_items.clone()
+                        open: ctx_open
+                        tokens: tokens
+                    }
+                }
+                view {
+                    style: filler_style
+                }
+            }
+        };
+        page_out.set(page_id);
+        root_node
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let page_id: NodeId = page_cell.get();
+    for toggle_sig in [select_open, dropdown_open, combo_open, ctx_open] {
+        let _: bool = toggle_sig.set(true);
+        for _ in 0..20usize {
+            let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        }
+        let popup_opt: Option<(NodeId, Rect)> = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                tree.scroll_nodes().iter().copied().find_map(|nid: NodeId| {
+                    if nid == page_id || !tree.is_node_visible(nid) {
+                        return None;
+                    }
+                    let node: &SceneNode = tree.get_node(nid)?;
+                    let max_y: f32 = node.get_layout_box().get_content_size().get_height()
+                        - node.get_layout_box().get_content_bounds().get_height();
+                    if max_y > 20.0 {
+                        tree.node_screen_bounds(nid).map(|rect: Rect| (nid, rect))
+                    } else {
+                        None
+                    }
+                })
+            },
+            None,
+        );
+        let (popup_id, popup_rect): (NodeId, Rect) = popup_opt.expect("scrollable popup menu");
+        let outside_x: f32 = (popup_rect.right() + 180.0).min(860.0);
+        let outside_y: f32 = (popup_rect.get_y() + 40.0).min(640.0);
+        app.dispatch_window_event(WindowEvent::PointerMove(
+            wid,
+            PointerEvent::mouse(outside_x, outside_y),
+        ));
+        app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 120.0)));
+        let _: FrameStats = app.step_frame().unwrap();
+        let popup_y_outside: f32 = uitc_page_scroll_y(&app, popup_id);
+        let page_y_outside: f32 = uitc_page_scroll_y(&app, page_id);
+        assert!(
+            popup_y_outside.abs() <= 0.01,
+            "popup {popup_id:?} rect={popup_rect:?} scrolled outside at ({outside_x},{outside_y}): y={popup_y_outside}"
+        );
+        assert!(page_y_outside.abs() <= 0.01);
+        app.dispatch_window_event(WindowEvent::PointerMove(
+            wid,
+            PointerEvent::mouse(
+                popup_rect.get_x() + popup_rect.get_width() * 0.5,
+                popup_rect.get_y() + popup_rect.get_height() * 0.5,
+            ),
+        ));
+        app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 120.0)));
+        let _: FrameStats = app.step_frame().unwrap();
+        let popup_y_inside: f32 = uitc_page_scroll_y(&app, popup_id);
+        assert!(popup_y_inside > 40.0);
+        assert!(uitc_page_scroll_y(&app, page_id).abs() <= 0.01);
+        app.dispatch_window_event(WindowEvent::PointerMove(
+            wid,
+            PointerEvent::mouse(outside_x, outside_y),
+        ));
+        app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 120.0)));
+        let _: FrameStats = app.step_frame().unwrap();
+        assert!((uitc_page_scroll_y(&app, popup_id) - popup_y_inside).abs() <= 0.01);
+        let _: bool = toggle_sig.set(false);
+        for _ in 0..25usize {
+            let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+        }
+    }
+    ReactiveRuntime::reset();
+    EuvOverlayStack::clear();
 }

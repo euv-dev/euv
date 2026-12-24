@@ -11,6 +11,9 @@ pub struct AppConfig {
     /// Preserves persistent user preferences across app uninstall and reinstall cycles where supported by the OS.
     #[get(type(copy))]
     pub(crate) retain_data_on_uninstall: bool,
+    /// Runs the application against a deterministic offscreen `HeadlessPlatform` instead of a native OS/Web window.
+    #[get(type(copy))]
+    pub(crate) headless: bool,
 }
 
 /// Opt-in per-phase microsecond breakdown for a single `App::step_frame` execution.

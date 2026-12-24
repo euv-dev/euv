@@ -8,7 +8,7 @@ fn diag_app(width: u32, height: u32) -> App {
         .set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win).set_clear_color(COLOR_WHITE);
-    App::headless(cfg).unwrap()
+    App::new(cfg.with_headless(true)).unwrap()
 }
 
 fn with_test_id(role: A11yRole, label: &str, test_id: &str) -> A11yProps {
@@ -1020,7 +1020,7 @@ fn diagnostics_covers_accessors_labels_multiline_caret_portals_and_all_ai_action
     let _: &mut WindowConfig = no_fb_win.set_size(64, 64).set_render(no_fb_rc);
     let mut no_fb_cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = no_fb_cfg.set_window(no_fb_win);
-    let no_fb_app: App = App::headless(no_fb_cfg).unwrap();
+    let no_fb_app: App = App::new(no_fb_cfg.with_headless(true)).unwrap();
     let no_fb_shot: AiScreenshotCaptureResult =
         AiSchemaProtocol::capture_screenshot_result(&no_fb_app, false, true, None, false);
     assert!(!no_fb_shot.get_captured());

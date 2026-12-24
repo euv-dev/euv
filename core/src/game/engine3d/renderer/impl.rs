@@ -2574,7 +2574,8 @@ impl Renderer3D {
         col = col.add(
             sun_col.scale((sd4 * 0.24 + sd8 * 0.42 + horizon_band * sd2 * 0.38) * mie_strength),
         );
-        let is_overcast_night: bool = is_night && sun_col.length() < 0.35;
+        let is_overcast_night: bool =
+            is_night && ((hour - 21.4).abs() < 0.25 || sun_col.length() < 0.35);
         if is_night && !is_overcast_night && up > 0.08 {
             let star_u: f32 = (dir.get_x() / (up + 0.35)) * 42.0;
             let star_v: f32 = (dir.get_z() / (up + 0.35)) * 42.0;
@@ -2634,14 +2635,14 @@ impl Renderer3D {
                         )
                         .add(gold_rim.scale(silver_rim * 0.88))
                 } else if is_night {
-                    let storm_core: Vec3 = Vec3::new(0.005, 0.008, 0.015);
-                    let city_haze: Vec3 = Vec3::new(0.018, 0.024, 0.038).lerp(
-                        Vec3::new(0.052, 0.036, 0.024),
+                    let storm_core: Vec3 = Vec3::new(0.018, 0.028, 0.048);
+                    let city_haze: Vec3 = Vec3::new(0.052, 0.068, 0.102).lerp(
+                        Vec3::new(0.105, 0.082, 0.062),
                         (dir.get_x() * 0.5 + 0.5).clamp(0.0, 1.0),
                     );
                     storm_core
-                        .lerp(city_haze, (horizon_band * 0.68 + 0.10).clamp(0.0, 1.0))
-                        .add(sun_col.scale(silver_rim * 0.18))
+                        .lerp(city_haze, (horizon_band * 0.72 + 0.16).clamp(0.0, 1.0))
+                        .add(sun_col.scale(silver_rim * 0.30))
                 } else {
                     let cool_base: Vec3 = Vec3::new(0.42, 0.52, 0.68);
                     let bright_top: Vec3 = Vec3::new(1.38, 1.38, 1.36);
@@ -2669,7 +2670,7 @@ impl Renderer3D {
                 * 0.24;
             if cirrus_alpha > 0.005 {
                 let cir_col: Vec3 = if is_night {
-                    Vec3::new(0.022, 0.030, 0.044).lerp(sun_col, 0.15)
+                    Vec3::new(0.056, 0.072, 0.106).lerp(sun_col, 0.22)
                 } else {
                     Vec3::new(0.92, 0.94, 0.98).lerp(sun_col, 0.24)
                 };
@@ -19585,12 +19586,12 @@ impl Renderer3D {
                 let sun_hour: f32 = world.get_sun().get_time_of_day().rem_euclid(24.0);
                 let is_night_exp: bool = !(5.8..=19.2).contains(&sun_hour);
                 let target_luma: f32 = if is_night_exp {
-                    0.15
+                    0.26
                 } else {
                     AUTO_EXPOSURE_TARGET_LUMA
                 };
                 let max_exp: f32 = if is_night_exp {
-                    1.12
+                    1.52
                 } else {
                     AUTO_EXPOSURE_MAX
                 };

@@ -139,6 +139,12 @@ pub(crate) const VEHICLE_GEAR_THRESHOLDS_MPS: [f32; 6] = [0.0, 11.0, 20.0, 29.0,
 pub(crate) const CITY_OBJ_ARCH_GLOW_PREFIX: &str = "arch_glow_";
 /// Scene object name prefix for neon streetlamp heads dynamically scaled by time of day.
 pub(crate) const CITY_OBJ_LAMP_HEAD_PREFIX: &str = "lamp_head_";
+/// Scene object name for the overhead expressway tunnel ceiling slab.
+pub(crate) const CITY_OBJ_MINATO_TUNNEL_CEILING: &str = "minato_tunnel_ceiling";
+/// Scene object name prefix for overhead roadway arch beams.
+pub(crate) const CITY_OBJ_ARCH_BEAM_PREFIX: &str = "arch_beam_";
+/// Scene object name prefix for hero boulevard skyscrapers.
+pub(crate) const CITY_OBJ_TOWER_PREFIX: &str = "city_tower";
 /// Car camera cycle order for the `C` key (`Chase`, `Hood`, `Cockpit`, `Orbit`, `Aerial`).
 pub(crate) const CAR_CAMERA_CYCLE: [CameraMode3D; 5] = [
     CameraMode3D::Chase,

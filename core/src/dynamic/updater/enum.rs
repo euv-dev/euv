@@ -42,7 +42,6 @@ pub(crate) enum ReleaseUpdateEvent {
     /// Latest release metadata resolved cleanly.
     Checked(Box<ReleaseInfo>),
     /// Streaming byte progress sample.
-    #[cfg(not(target_arch = "wasm32"))]
     Progress {
         /// Artifact kind currently downloading.
         kind: ReleaseUpdateKind,
@@ -54,7 +53,6 @@ pub(crate) enum ReleaseUpdateEvent {
         total_bytes: u64,
     },
     /// Download finished and SHA-256 verification started.
-    #[cfg(not(target_arch = "wasm32"))]
     Verifying {
         /// Artifact kind under verification.
         kind: ReleaseUpdateKind,
