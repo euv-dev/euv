@@ -383,6 +383,56 @@ pub enum AiScene3dCmd {
         /// Renders wireframe edges only when `true`.
         #[serde(default)]
         wireframe: bool,
+        /// Metallic PBR factor in `0.0..=1.0` (`0.0` dielectric, `1.0` conductor).
+        #[serde(default)]
+        metallic: f32,
+        /// Surface roughness PBR factor in `0.05..=1.0` controlling specular highlight sharpness.
+        #[serde(default = "default_ai_vm_roughness")]
+        roughness: f32,
+        /// Self-illuminating emissive boost in `0.0..=2.0`.
+        #[serde(default)]
+        emissive: f32,
+    },
+    /// Adds a local attenuated colored 3D point light affecting nearby PBR meshes.
+    PointLight {
+        /// World light position `[x, y, z]`.
+        pos: [f32; 3],
+        /// Hex light color tint.
+        #[serde(default)]
+        color: String,
+        /// Light intensity multiplier in `0.0..=5.0`.
+        #[serde(default = "default_ai_vm_one")]
+        intensity: f32,
+        /// Attenuation falloff radius in world units.
+        #[serde(default = "default_ai_vm_point_radius")]
+        radius: f32,
+    },
+    /// Configures atmospheric distance fog blending far triangles into the horizon tint.
+    Fog {
+        /// Fog horizon hex color.
+        #[serde(default)]
+        color: String,
+        /// Start distance in camera-space units where fog begins.
+        #[serde(default = "default_ai_vm_fog_near")]
+        near: f32,
+        /// End distance in camera-space units where fog reaches full density.
+        #[serde(default = "default_ai_vm_fog_far")]
+        far: f32,
+        /// Maximum fog blend density in `0.0..=1.0`.
+        #[serde(default = "default_ai_vm_one")]
+        density: f32,
+    },
+    /// Projects soft planar contact shadows from scene meshes onto a horizontal ground plane.
+    ShadowPlane {
+        /// Horizontal ground plane world height `y`.
+        #[serde(default)]
+        y: f32,
+        /// Maximum contact shadow alpha opacity in `0.0..=0.85`.
+        #[serde(default = "default_ai_vm_shadow_opacity")]
+        opacity: f32,
+        /// Softness expansion scale factor in `0.8..=2.0`.
+        #[serde(default = "default_ai_vm_one")]
+        blur: f32,
     },
     /// Draws a 3D world-space line segment.
     Line3d {

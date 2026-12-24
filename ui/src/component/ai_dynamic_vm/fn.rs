@@ -72,6 +72,51 @@ pub(crate) fn default_ai_vm_scale3() -> [f32; 3] {
     [1.0, 1.0, 1.0]
 }
 
+/// Serde default helper returning `0.45` PBR surface roughness.
+///
+/// # Returns
+///
+/// - `f32` - Default PBR roughness factor.
+pub(crate) fn default_ai_vm_roughness() -> f32 {
+    0.45
+}
+
+/// Serde default helper returning `8.0` world units for point light falloff radius.
+///
+/// # Returns
+///
+/// - `f32` - Default point light radius.
+pub(crate) fn default_ai_vm_point_radius() -> f32 {
+    8.0
+}
+
+/// Serde default helper returning `6.0` world units for atmospheric fog start distance.
+///
+/// # Returns
+///
+/// - `f32` - Default fog near plane.
+pub(crate) fn default_ai_vm_fog_near() -> f32 {
+    6.0
+}
+
+/// Serde default helper returning `24.0` world units for atmospheric fog end distance.
+///
+/// # Returns
+///
+/// - `f32` - Default fog far plane.
+pub(crate) fn default_ai_vm_fog_far() -> f32 {
+    24.0
+}
+
+/// Serde default helper returning `0.38` default contact shadow opacity.
+///
+/// # Returns
+///
+/// - `f32` - Default planar shadow opacity.
+pub(crate) fn default_ai_vm_shadow_opacity() -> f32 {
+    0.38
+}
+
 /// Parses a 3D mesh shape name string into an [`AiScene3dShape`].
 ///
 /// # Arguments
@@ -1047,4 +1092,417 @@ pub(crate) fn ai_script_val_vec3(val: Option<&Value>, fallback: [f32; 3]) -> [f3
             .map(|v: f64| v as f32)
             .unwrap_or(fallback[2]),
     ]
+}
+
+/// Advances a Xorshift64* PRNG seed and returns a uniform pseudo-random value in `[0.0, 1.0)`.
+///
+/// # Arguments
+///
+/// - `&mut u64` - Mutable PRNG state seed.
+///
+/// # Returns
+///
+/// - `f64` - Uniform pseudo-random scalar in `[0.0, 1.0)`.
+fn ai_script_next_unit_f64(seed: &mut u64) -> f64 {
+    let mut x: u64 = if *seed == 0 {
+        AI_SCRIPT_DEFAULT_RNG_SEED
+    } else {
+        *seed
+    };
+    x ^= x >> 12;
+    x ^= x << 25;
+    x ^= x >> 27;
+    *seed = x;
+    let mixed: u64 = x.wrapping_mul(0x2545_F491_4F6C_DD1D);
+    ((mixed >> 11) as f64) / ((1_u64 << 53) as f64)
+}
+
+/// Computes an analytical 3D ray-vs-sphere intersection returning `{ hit, t, x, y, z, nx, ny, nz }`.
+///
+/// # Arguments
+///
+/// - `[f32; 3]` - Ray origin `[ox, oy, oz]`.
+/// - `[f32; 3]` - Ray direction `[dx, dy, dz]` (normalized internally).
+/// - `[f32; 3]` - Sphere center `[cx, cy, cz]`.
+/// - `f32` - Sphere radius (must be positive).
+///
+/// # Returns
+///
+/// - `Value` - Structured JSON object describing the hit outcome and surface normal.
+#[must_use]
+pub(crate) fn ai_script_ray_sphere_hit(
+    origin: [f32; 3],
+    dir: [f32; 3],
+    center: [f32; 3],
+    radius: f32,
+) -> Value {
+    let d_len: f32 = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt();
+    if d_len <= 1e-6 || radius <= 0.0 || !radius.is_finite() {
+        return json!({ "hit": false, "t": 0.0, "x": 0.0, "y": 0.0, "z": 0.0, "nx": 0.0, "ny": 1.0, "nz": 0.0 });
+    }
+    let dn: [f32; 3] = [dir[0] / d_len, dir[1] / d_len, dir[2] / d_len];
+    let oc: [f32; 3] = [
+        origin[0] - center[0],
+        origin[1] - center[1],
+        origin[2] - center[2],
+    ];
+    let b: f32 = oc[0] * dn[0] + oc[1] * dn[1] + oc[2] * dn[2];
+    let c: f32 = oc[0] * oc[0] + oc[1] * oc[1] + oc[2] * oc[2] - radius * radius;
+    let disc: f32 = b * b - c;
+    if disc < 0.0 {
+        return json!({ "hit": false, "t": 0.0, "x": 0.0, "y": 0.0, "z": 0.0, "nx": 0.0, "ny": 1.0, "nz": 0.0 });
+    }
+    let sqrt_d: f32 = disc.sqrt();
+    let t0: f32 = -b - sqrt_d;
+    let t1: f32 = -b + sqrt_d;
+    let t: f32 = if t0 >= 0.0 {
+        t0
+    } else if t1 >= 0.0 {
+        t1
+    } else {
+        return json!({ "hit": false, "t": 0.0, "x": 0.0, "y": 0.0, "z": 0.0, "nx": 0.0, "ny": 1.0, "nz": 0.0 });
+    };
+    let hx: f32 = origin[0] + dn[0] * t;
+    let hy: f32 = origin[1] + dn[1] * t;
+    let hz: f32 = origin[2] + dn[2] * t;
+    let inv_r: f32 = 1.0 / radius;
+    json!({
+        "hit": true,
+        "t": t,
+        "x": hx,
+        "y": hy,
+        "z": hz,
+        "nx": (hx - center[0]) * inv_r,
+        "ny": (hy - center[1]) * inv_r,
+        "nz": (hz - center[2]) * inv_r,
+    })
+}
+
+/// Computes a slab-method 3D ray-vs-AABB intersection returning `{ hit, t, x, y, z }`.
+///
+/// # Arguments
+///
+/// - `[f32; 3]` - Ray origin `[ox, oy, oz]`.
+/// - `[f32; 3]` - Ray direction `[dx, dy, dz]` (normalized internally).
+/// - `[f32; 3]` - Axis-aligned box minimum corner `[min_x, min_y, min_z]`.
+/// - `[f32; 3]` - Axis-aligned box maximum corner `[max_x, max_y, max_z]`.
+///
+/// # Returns
+///
+/// - `Value` - Structured JSON object describing the hit distance and world intersection point.
+#[must_use]
+pub(crate) fn ai_script_ray_aabb_hit(
+    origin: [f32; 3],
+    dir: [f32; 3],
+    bmin: [f32; 3],
+    bmax: [f32; 3],
+) -> Value {
+    let d_len: f32 = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt();
+    if d_len <= 1e-6 {
+        return json!({ "hit": false, "t": 0.0, "x": 0.0, "y": 0.0, "z": 0.0 });
+    }
+    let dn: [f32; 3] = [dir[0] / d_len, dir[1] / d_len, dir[2] / d_len];
+    let mut tmin: f32 = f32::NEG_INFINITY;
+    let mut tmax: f32 = f32::INFINITY;
+    for axis in 0..3 {
+        let lo: f32 = bmin[axis].min(bmax[axis]);
+        let hi: f32 = bmin[axis].max(bmax[axis]);
+        if dn[axis].abs() < 1e-7 {
+            if origin[axis] < lo || origin[axis] > hi {
+                return json!({ "hit": false, "t": 0.0, "x": 0.0, "y": 0.0, "z": 0.0 });
+            }
+        } else {
+            let inv: f32 = 1.0 / dn[axis];
+            let t1: f32 = (lo - origin[axis]) * inv;
+            let t2: f32 = (hi - origin[axis]) * inv;
+            tmin = tmin.max(t1.min(t2));
+            tmax = tmax.min(t1.max(t2));
+            if tmin > tmax {
+                return json!({ "hit": false, "t": 0.0, "x": 0.0, "y": 0.0, "z": 0.0 });
+            }
+        }
+    }
+    let t: f32 = if tmin >= 0.0 {
+        tmin
+    } else if tmax >= 0.0 {
+        tmax
+    } else {
+        return json!({ "hit": false, "t": 0.0, "x": 0.0, "y": 0.0, "z": 0.0 });
+    };
+    json!({
+        "hit": true,
+        "t": t,
+        "x": origin[0] + dn[0] * t,
+        "y": origin[1] + dn[1] * t,
+        "z": origin[2] + dn[2] * t,
+    })
+}
+
+/// Resolves an equal-mass 2D elastic circle-circle collision with positional separation and impulse response.
+///
+/// # Arguments
+///
+/// - `(f64, f64, f64, f64, f64)` - First circle `(ax, ay, avx, avy, ar)`.
+/// - `(f64, f64, f64, f64, f64)` - Second circle `(bx, by, bvx, bvy, br)`.
+/// - `f64` - Restitution coefficient in `0.0..=1.0`.
+///
+/// # Returns
+///
+/// - `Value` - Structured JSON object containing `hit`, `overlap`, updated positions, and updated velocities.
+#[must_use]
+pub(crate) fn ai_script_resolve_circle_collision(
+    a: (f64, f64, f64, f64, f64),
+    b: (f64, f64, f64, f64, f64),
+    restitution: f64,
+) -> Value {
+    let (ax, ay, avx, avy, ar): (f64, f64, f64, f64, f64) = a;
+    let (bx, by, bvx, bvy, br): (f64, f64, f64, f64, f64) = b;
+    let r_sum: f64 = ar.max(0.0) + br.max(0.0);
+    let dx: f64 = bx - ax;
+    let dy: f64 = by - ay;
+    let dist_sq: f64 = dx * dx + dy * dy;
+    let mut out: Map<String, Value> = Map::with_capacity(10);
+    if dist_sq >= r_sum * r_sum || r_sum <= 0.0 {
+        let _: Option<Value> = out.insert("hit".to_string(), Value::Bool(false));
+        let _: Option<Value> =
+            out.insert(AI_SCRIPT_KEY_OVERLAP.to_string(), ai_script_num_to_val(0.0));
+        let _: Option<Value> = out.insert("ax".to_string(), ai_script_num_to_val(ax));
+        let _: Option<Value> = out.insert("ay".to_string(), ai_script_num_to_val(ay));
+        let _: Option<Value> = out.insert("avx".to_string(), ai_script_num_to_val(avx));
+        let _: Option<Value> = out.insert("avy".to_string(), ai_script_num_to_val(avy));
+        let _: Option<Value> = out.insert("bx".to_string(), ai_script_num_to_val(bx));
+        let _: Option<Value> = out.insert("by".to_string(), ai_script_num_to_val(by));
+        let _: Option<Value> = out.insert("bvx".to_string(), ai_script_num_to_val(bvx));
+        let _: Option<Value> = out.insert("bvy".to_string(), ai_script_num_to_val(bvy));
+        return Value::Object(out);
+    }
+    let dist: f64 = dist_sq.sqrt();
+    let (nx, ny): (f64, f64) = if dist > 1e-6 {
+        (dx / dist, dy / dist)
+    } else {
+        (1.0, 0.0)
+    };
+    let overlap: f64 = r_sum - dist;
+    let half_sep: f64 = overlap * 0.5;
+    let next_ax: f64 = ax - nx * half_sep;
+    let next_ay: f64 = ay - ny * half_sep;
+    let next_bx: f64 = bx + nx * half_sep;
+    let next_by: f64 = by + ny * half_sep;
+    let rvx: f64 = bvx - avx;
+    let rvy: f64 = bvy - avy;
+    let vel_along_normal: f64 = rvx * nx + rvy * ny;
+    let (next_avx, next_avy, next_bvx, next_bvy): (f64, f64, f64, f64) = if vel_along_normal < 0.0 {
+        let e: f64 = restitution.clamp(0.0, 1.0);
+        let j: f64 = -0.5 * (1.0 + e) * vel_along_normal;
+        (avx - j * nx, avy - j * ny, bvx + j * nx, bvy + j * ny)
+    } else {
+        (avx, avy, bvx, bvy)
+    };
+    let _: Option<Value> = out.insert("hit".to_string(), Value::Bool(true));
+    let _: Option<Value> = out.insert(
+        AI_SCRIPT_KEY_OVERLAP.to_string(),
+        ai_script_num_to_val(overlap),
+    );
+    let _: Option<Value> = out.insert("ax".to_string(), ai_script_num_to_val(next_ax));
+    let _: Option<Value> = out.insert("ay".to_string(), ai_script_num_to_val(next_ay));
+    let _: Option<Value> = out.insert("avx".to_string(), ai_script_num_to_val(next_avx));
+    let _: Option<Value> = out.insert("avy".to_string(), ai_script_num_to_val(next_avy));
+    let _: Option<Value> = out.insert("bx".to_string(), ai_script_num_to_val(next_bx));
+    let _: Option<Value> = out.insert("by".to_string(), ai_script_num_to_val(next_by));
+    let _: Option<Value> = out.insert("bvx".to_string(), ai_script_num_to_val(next_bvx));
+    let _: Option<Value> = out.insert("bvy".to_string(), ai_script_num_to_val(next_bvy));
+    Value::Object(out)
+}
+
+/// Emits a deterministic radial burst of 2D particle objects bounded by `AI_SCRIPT_MAX_PARTICLES`.
+///
+/// # Arguments
+///
+/// - `&mut u64` - Mutable script PRNG seed.
+/// - `(f64, f64)` - Emitter origin `(x, y)`.
+/// - `usize` - Requested particle count.
+/// - `(f64, f64, f64)` - Tuple of `(speed, life_secs, radius_px)`.
+/// - `String` - Hex color string for emitted particles.
+///
+/// # Returns
+///
+/// - `Value` - JSON array of structured particle objects.
+#[must_use]
+pub(crate) fn ai_script_particle_burst(
+    rng: &mut u64,
+    origin: (f64, f64),
+    count: usize,
+    params: (f64, f64, f64),
+    color: String,
+) -> Value {
+    let clamped: usize = count.min(AI_SCRIPT_MAX_PARTICLES);
+    let (speed, life, size): (f64, f64, f64) = (
+        params.0.clamp(1.0, 2000.0),
+        params.1.clamp(0.05, 12.0),
+        params.2.clamp(1.0, 32.0),
+    );
+    let col: String = if color.trim().is_empty() {
+        AI_SCRIPT_DEFAULT_PARTICLE_COLOR.to_string()
+    } else {
+        color
+    };
+    let mut list: Vec<Value> = Vec::with_capacity(clamped);
+    for idx in 0..clamped {
+        let frac: f64 = if clamped > 0 {
+            (idx as f64) / (clamped as f64)
+        } else {
+            0.0
+        };
+        let jitter: f64 = ai_script_next_unit_f64(rng);
+        let speed_scale: f64 = 0.55 + 0.7 * ai_script_next_unit_f64(rng);
+        let angle: f64 = (frac + jitter * 0.12) * (TAU as f64);
+        let vx: f64 = angle.cos() * speed * speed_scale;
+        let vy: f64 = angle.sin() * speed * speed_scale;
+        let p_life: f64 = life * (0.7 + 0.5 * ai_script_next_unit_f64(rng));
+        let mut obj: Map<String, Value> = Map::with_capacity(8);
+        let _: Option<Value> = obj.insert("x".to_string(), ai_script_num_to_val(origin.0));
+        let _: Option<Value> = obj.insert("y".to_string(), ai_script_num_to_val(origin.1));
+        let _: Option<Value> = obj.insert("vx".to_string(), ai_script_num_to_val(vx));
+        let _: Option<Value> = obj.insert("vy".to_string(), ai_script_num_to_val(vy));
+        let _: Option<Value> =
+            obj.insert(AI_SCRIPT_KEY_LIFE.to_string(), ai_script_num_to_val(p_life));
+        let _: Option<Value> = obj.insert(
+            AI_SCRIPT_KEY_MAX_LIFE.to_string(),
+            ai_script_num_to_val(p_life),
+        );
+        let _: Option<Value> =
+            obj.insert(AI_SCRIPT_KEY_SIZE.to_string(), ai_script_num_to_val(size));
+        let _: Option<Value> =
+            obj.insert(AI_SCRIPT_KEY_COLOR.to_string(), Value::String(col.clone()));
+        list.push(Value::Object(obj));
+    }
+    Value::Array(list)
+}
+
+/// Integrates a particle array by `dt` seconds with gravity and linear velocity drag, pruning expired particles.
+///
+/// # Arguments
+///
+/// - `&[Value]` - Existing particle JSON array slice.
+/// - `f64` - Timestep delta in seconds.
+/// - `f64` - Vertical gravitational acceleration in logical pixels/sec^2.
+/// - `f64` - Per-step damping multiplier in `0.0..=1.0`.
+///
+/// # Returns
+///
+/// - `Value` - Filtered and integrated JSON array of surviving particles.
+#[must_use]
+pub(crate) fn ai_script_step_particles(
+    particles: &[Value],
+    dt: f64,
+    gravity: f64,
+    drag: f64,
+) -> Value {
+    let step: f64 = dt.clamp(0.0, 0.25);
+    let damp: f64 = drag.clamp(0.0, 1.0);
+    let mut alive: Vec<Value> = Vec::with_capacity(particles.len().min(AI_SCRIPT_MAX_PARTICLES));
+    for item in particles.iter().take(AI_SCRIPT_MAX_PARTICLES) {
+        let Some(obj) = item.as_object() else {
+            continue;
+        };
+        let life: f64 = obj
+            .get(AI_SCRIPT_KEY_LIFE)
+            .map(ai_script_val_as_f64)
+            .unwrap_or(0.0)
+            - step;
+        if life <= 0.0 {
+            continue;
+        }
+        let max_life: f64 = obj
+            .get(AI_SCRIPT_KEY_MAX_LIFE)
+            .map(ai_script_val_as_f64)
+            .unwrap_or(life)
+            .max(1e-4);
+        let vx: f64 = obj.get("vx").map(ai_script_val_as_f64).unwrap_or(0.0) * damp;
+        let vy: f64 =
+            (obj.get("vy").map(ai_script_val_as_f64).unwrap_or(0.0) + gravity * step) * damp;
+        let x: f64 = obj.get("x").map(ai_script_val_as_f64).unwrap_or(0.0) + vx * step;
+        let y: f64 = obj.get("y").map(ai_script_val_as_f64).unwrap_or(0.0) + vy * step;
+        let size: f64 = obj
+            .get(AI_SCRIPT_KEY_SIZE)
+            .map(ai_script_val_as_f64)
+            .unwrap_or(3.0);
+        let col: String = obj
+            .get(AI_SCRIPT_KEY_COLOR)
+            .and_then(Value::as_str)
+            .unwrap_or(AI_SCRIPT_DEFAULT_PARTICLE_COLOR)
+            .to_string();
+        let mut next: Map<String, Value> = Map::with_capacity(8);
+        let _: Option<Value> = next.insert("x".to_string(), ai_script_num_to_val(x));
+        let _: Option<Value> = next.insert("y".to_string(), ai_script_num_to_val(y));
+        let _: Option<Value> = next.insert("vx".to_string(), ai_script_num_to_val(vx));
+        let _: Option<Value> = next.insert("vy".to_string(), ai_script_num_to_val(vy));
+        let _: Option<Value> =
+            next.insert(AI_SCRIPT_KEY_LIFE.to_string(), ai_script_num_to_val(life));
+        let _: Option<Value> = next.insert(
+            AI_SCRIPT_KEY_MAX_LIFE.to_string(),
+            ai_script_num_to_val(max_life),
+        );
+        let _: Option<Value> =
+            next.insert(AI_SCRIPT_KEY_SIZE.to_string(), ai_script_num_to_val(size));
+        let _: Option<Value> = next.insert(AI_SCRIPT_KEY_COLOR.to_string(), Value::String(col));
+        alive.push(Value::Object(next));
+    }
+    Value::Array(alive)
+}
+
+/// Emits tapered soft-fading `AiCanvasDrawCmd::Circle` primitives for a particle array.
+///
+/// # Arguments
+///
+/// - `&[Value]` - Active particle JSON array slice.
+/// - `&mut Vec<AiCanvasDrawCmd>` - Target frame draw command list.
+pub(crate) fn ai_script_draw_particles(particles: &[Value], out: &mut Vec<AiCanvasDrawCmd>) {
+    for item in particles.iter().take(AI_SCRIPT_MAX_PARTICLES) {
+        if out.len() >= AI_SCRIPT_MAX_DRAW_CMDS {
+            break;
+        }
+        let Some(obj) = item.as_object() else {
+            continue;
+        };
+        let life: f64 = obj
+            .get(AI_SCRIPT_KEY_LIFE)
+            .map(ai_script_val_as_f64)
+            .unwrap_or(0.0);
+        if life <= 0.0 {
+            continue;
+        }
+        let max_life: f64 = obj
+            .get(AI_SCRIPT_KEY_MAX_LIFE)
+            .map(ai_script_val_as_f64)
+            .unwrap_or(1.0)
+            .max(1e-4);
+        let ratio: f32 = (life / max_life).clamp(0.0, 1.0) as f32;
+        let x: f32 = obj.get("x").map(ai_script_val_as_f64).unwrap_or(0.0) as f32;
+        let y: f32 = obj.get("y").map(ai_script_val_as_f64).unwrap_or(0.0) as f32;
+        let base_r: f32 = obj
+            .get(AI_SCRIPT_KEY_SIZE)
+            .map(ai_script_val_as_f64)
+            .unwrap_or(3.0) as f32;
+        let r: f32 = (base_r * (0.35 + 0.65 * ratio)).clamp(0.75, 32.0);
+        let raw_col: &str = obj
+            .get(AI_SCRIPT_KEY_COLOR)
+            .and_then(Value::as_str)
+            .unwrap_or(AI_SCRIPT_DEFAULT_PARTICLE_COLOR)
+            .trim();
+        let alpha_u8: u8 = (ratio * 240.0).clamp(24.0, 255.0) as u8;
+        let tinted: String = if raw_col.starts_with('#') && raw_col.len() == 7 {
+            format!("{raw_col}{alpha_u8:02x}")
+        } else {
+            raw_col.to_string()
+        };
+        out.push(AiCanvasDrawCmd::Circle {
+            cx: x,
+            cy: y,
+            r,
+            color: tinted,
+            filled: true,
+            stroke_width: 1.0,
+        });
+    }
 }

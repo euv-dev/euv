@@ -4,6 +4,32 @@ use super::*;
 #[derive(Clone, Copy, Debug, Default)]
 pub struct AiDynamicScriptVm;
 
+/// Fixed-timestep 60-240Hz game loop accumulator clamping raw frame deltas to prevent spiral-of-death stalls.
+#[derive(Clone, Copy, Data, Debug, PartialEq)]
+pub struct AiGameLoopAccumulator {
+    /// Fixed simulation step duration in seconds (`1.0 / 60.0` to `1.0 / 240.0`).
+    #[get(type(copy))]
+    pub(crate) fixed_dt: f64,
+    /// Unconsumed accumulated simulation time in seconds.
+    #[get(type(copy))]
+    pub(crate) accumulator: f64,
+    /// Maximum clamped raw delta accepted per frame in seconds.
+    #[get(type(copy))]
+    pub(crate) max_frame_dt: f64,
+    /// Maximum fixed substeps permitted in a single advance call.
+    #[get(type(copy))]
+    pub(crate) max_substeps: u32,
+    /// Total elapsed simulated seconds across all executed fixed steps.
+    #[get(type(copy))]
+    pub(crate) elapsed_secs: f64,
+    /// Total executed fixed simulation steps.
+    #[get(type(copy))]
+    pub(crate) total_steps: u64,
+    /// Smoothed instantaneous frames-per-second telemetry estimate.
+    #[get(type(copy))]
+    pub(crate) smoothed_fps: f64,
+}
+
 /// Pre-compiled dynamic script AST cached once per mounted component for zero-reparse 60fps execution.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CompiledDynamicScript {

@@ -112,6 +112,21 @@ pub(crate) const AI_EV_DELTA_X: &str = "delta_x";
 /// Event payload key for scroll wheel delta Y (`delta_y`).
 pub(crate) const AI_EV_DELTA_Y: &str = "delta_y";
 
+/// Event payload key for fixed simulation timestep seconds (`fixed_dt`).
+pub(crate) const AI_EV_FIXED_DT: &str = "fixed_dt";
+
+/// Event payload key for frame render interpolation factor (`alpha`).
+pub(crate) const AI_EV_ALPHA: &str = "alpha";
+
+/// Event payload key for smoothed loop frames per second (`fps`).
+pub(crate) const AI_EV_FPS: &str = "fps";
+
+/// Default 3D viewport primary mesh identifier.
+pub(crate) const AI_SCENE_PRIMARY_MESH_ID: &str = "primary_mesh";
+
+/// Maximum concurrent local 3D point lights evaluated per frame.
+pub(crate) const AI_S3D_MAX_POINT_LIGHTS: usize = 8;
+
 /// Semantic color token name `primary`.
 pub(crate) const AI_TOK_PRIMARY: &str = "primary";
 

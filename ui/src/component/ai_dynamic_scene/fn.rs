@@ -857,16 +857,60 @@ fn transform_mesh_vert(v: [f32; 3], scale: [f32; 3], rot: [f32; 3], pos: [f32; 3
     [x3 + pos[0], y3 + pos[1], z2 + pos[2]]
 }
 
-/// Renders a complete interactive 3D scene (`AiScene3dCmd` list) with look-at camera, interactive orbit/zoom, directional + specular lighting, depth-sorted meshes, ground grid, 3D lines, billboard labels, and raycast hitboxes.
+/// Converts an `euv::Color` into normalized linear-like `[r, g, b]` floats in `0.0..=1.0`.
 ///
 /// # Arguments
 ///
-/// - `&mut DisplayList` - Destination native GPU display list.
-/// - `Rect` - Viewport bounds in logical pixels.
+/// - `Color` - Source RGBA color.
+///
+/// # Returns
+///
+/// - `[f32; 3]` - Normalized RGB components.
+#[must_use]
+fn color_to_rgb_norm(col: Color) -> [f32; 3] {
+    [
+        (col.get_red() as f32) / 255.0,
+        (col.get_green() as f32) / 255.0,
+        (col.get_blue() as f32) / 255.0,
+    ]
+}
+
+/// Returns `(frames_rendered, peak_triangle_capacity)` from the thread-local reusable 3D scratch buffers.
+///
+/// # Returns
+///
+/// - `(u64, usize)` - Cumulative 3D frame count and retained triangle capacity high-water mark.
+#[must_use]
+pub(crate) fn ai_scene3d_scratch_stats() -> (u64, usize) {
+    AI_SCENE3D_SCRATCH.with(|cell: &RefCell<AiScene3dScratchBuffers>| {
+        let guard: Ref<'_, AiScene3dScratchBuffers> = cell.borrow();
+        (guard.frames_rendered, guard.peak_tris)
+    })
+}
+
+/// Resets the thread-local 3D rendering scratch telemetry counters while clearing cached per-frame buffers.
+pub(crate) fn reset_ai_scene3d_scratch_stats() {
+    AI_SCENE3D_SCRATCH.with(|cell: &RefCell<AiScene3dScratchBuffers>| {
+        let mut guard: RefMut<'_, AiScene3dScratchBuffers> = cell.borrow_mut();
+        guard.tris_out.clear();
+        guard.world_verts.clear();
+        guard.projected.clear();
+        guard.point_lights.clear();
+        guard.frames_rendered = 0;
+        guard.peak_tris = 0;
+    });
+}
+
+/// Renders a scriptable 3D scene using thread-local zero-alloc scratch buffers, PBR multi-light shading, atmospheric fog, and contact shadows.
+///
+/// # Arguments
+///
+/// - `&mut DisplayList` - Target GPU display list.
+/// - `Rect` - Viewport logical bounds.
 /// - `&[AiScene3dCmd]` - Ordered 3D scene commands.
-/// - `(f32, f32, f32)` - Interactive `(orbit_yaw_rad, orbit_pitch_rad, zoom_factor)`.
-/// - `ThemePalette` - Live theme palette for fallbacks.
-/// - `&mut Vec<AiScene3dHitBox>` - Output buffer receiving front-to-back projected pick hitboxes.
+/// - `(f32, f32, f32)` - Camera orbit `(yaw, pitch, zoom)`.
+/// - `ThemePalette` - Live theme color palette.
+/// - `&mut Vec<AiScene3dHitBox>` - Output projected picking hitboxes sorted nearest-first.
 pub(crate) fn paint_ai_scene3d_commands(
     dl: &mut DisplayList,
     bounds: Rect,
@@ -875,7 +919,37 @@ pub(crate) fn paint_ai_scene3d_commands(
     pal: ThemePalette,
     hitboxes_out: &mut Vec<AiScene3dHitBox>,
 ) {
+    AI_SCENE3D_SCRATCH.with(|cell: &RefCell<AiScene3dScratchBuffers>| {
+        let mut scratch: RefMut<'_, AiScene3dScratchBuffers> = cell.borrow_mut();
+        paint_ai_scene3d_with_scratch(dl, bounds, cmds, orbit, pal, hitboxes_out, &mut scratch);
+    });
+}
+
+/// Inner zero-allocation 3D frame renderer operating directly on reusable `AiScene3dScratchBuffers`.
+///
+/// # Arguments
+///
+/// - `&mut DisplayList` - Target GPU display list.
+/// - `Rect` - Viewport logical bounds.
+/// - `&[AiScene3dCmd]` - Ordered 3D scene commands.
+/// - `(f32, f32, f32)` - Camera orbit `(yaw, pitch, zoom)`.
+/// - `ThemePalette` - Live theme color palette.
+/// - `&mut Vec<AiScene3dHitBox>` - Output projected picking hitboxes sorted nearest-first.
+/// - `&mut AiScene3dScratchBuffers` - Reusable per-thread scratch buffers.
+fn paint_ai_scene3d_with_scratch(
+    dl: &mut DisplayList,
+    bounds: Rect,
+    cmds: &[AiScene3dCmd],
+    orbit: (f32, f32, f32),
+    pal: ThemePalette,
+    hitboxes_out: &mut Vec<AiScene3dHitBox>,
+    scratch: &mut AiScene3dScratchBuffers,
+) {
     hitboxes_out.clear();
+    scratch.tris_out.clear();
+    scratch.world_verts.clear();
+    scratch.projected.clear();
+    scratch.point_lights.clear();
     let ox: f32 = bounds.get_x();
     let oy: f32 = bounds.get_y();
     let bw: f32 = bounds.get_width().max(1.0);
@@ -886,7 +960,10 @@ pub(crate) fn paint_ai_scene3d_commands(
     let mut cam_target: [f32; 3] = [0.0, 0.0, 0.0];
     let mut fov_deg: f32 = 50.0;
     let mut light_dir: [f32; 3] = vec3_norm([0.45, 0.85, 0.55]);
+    let mut light_rgb: [f32; 3] = [1.0, 0.98, 0.95];
     let mut light_intensity: f32 = 1.0;
+    let mut fog_opt: Option<AiScene3dFog> = None;
+    let mut shadow_opt: Option<AiScene3dShadowPlane> = None;
     for cmd in cmds.iter() {
         match cmd {
             AiScene3dCmd::Sky {
@@ -909,13 +986,62 @@ pub(crate) fn paint_ai_scene3d_commands(
                 cam_target = *target;
                 fov_deg = f.clamp(20.0, 110.0);
             }
-            AiScene3dCmd::Light { dir, intensity, .. } => {
+            AiScene3dCmd::Light {
+                dir,
+                color,
+                intensity,
+            } => {
                 light_dir = vec3_norm(*dir);
+                if let Some(c) = parse_ai_dynamic_color(color, pal) {
+                    light_rgb = color_to_rgb_norm(c);
+                }
                 light_intensity = intensity.clamp(0.1, 3.0);
+            }
+            AiScene3dCmd::PointLight {
+                pos,
+                color,
+                intensity,
+                radius,
+            } => {
+                if scratch.point_lights.len() < AI_S3D_MAX_POINT_LIGHTS {
+                    let col: Color =
+                        parse_ai_dynamic_color(color, pal).unwrap_or_else(|| pal.get_primary());
+                    scratch.point_lights.push(AiScene3dPointLight {
+                        pos: *pos,
+                        rgb: color_to_rgb_norm(col),
+                        intensity: intensity.clamp(0.0, 5.0),
+                        radius: radius.clamp(0.5, 60.0),
+                    });
+                }
+            }
+            AiScene3dCmd::Fog {
+                color,
+                near,
+                far,
+                density,
+            } => {
+                let col: Color = parse_ai_dynamic_color(color, pal).unwrap_or(sky_bot);
+                let n: f32 = near.clamp(0.5, 80.0);
+                let f: f32 = far.clamp(n + 0.5, 200.0);
+                fog_opt = Some(AiScene3dFog {
+                    rgb: color_to_rgb_norm(col),
+                    near: n,
+                    far: f,
+                    density: density.clamp(0.0, 1.0),
+                });
+            }
+            AiScene3dCmd::ShadowPlane { y, opacity, blur } => {
+                shadow_opt = Some(AiScene3dShadowPlane {
+                    y: y.clamp(-50.0, 50.0),
+                    opacity: opacity.clamp(0.0, 0.85),
+                    blur: blur.clamp(0.8, 2.0),
+                });
             }
             _ => {}
         }
     }
+    let sky_top_rgb: [f32; 3] = color_to_rgb_norm(sky_top);
+    let sky_bot_rgb: [f32; 3] = color_to_rgb_norm(sky_bot);
     let rel: [f32; 3] = [
         cam_eye[0] - cam_target[0],
         cam_eye[1] - cam_target[1],
@@ -1003,9 +1129,65 @@ pub(crate) fn paint_ai_scene3d_commands(
             }
         }
     }
-    let mut tris_out: Vec<AiScene3dProjectedTri> = Vec::new();
-    let mut world_verts: Vec<[f32; 3]> = Vec::new();
-    let mut projected: Vec<Option<(Point, f32)>> = Vec::new();
+    if let Some(shadow) = shadow_opt
+        && shadow.opacity > 0.01
+    {
+        for cmd in cmds.iter() {
+            if let AiScene3dCmd::Mesh {
+                shape,
+                pos,
+                scale,
+                wireframe,
+                ..
+            } = cmd
+                && !*wireframe
+                && *shape != AiScene3dShape::Plane
+            {
+                let height_above: f32 = (pos[1] - shadow.y).max(0.0);
+                let fade: f32 = (1.0 - height_above / 8.0).clamp(0.18, 1.0);
+                let spread: f32 = (1.0 + height_above * 0.14) * shadow.blur;
+                let rx: f32 = scale[0].abs().max(0.25) * 0.58 * spread;
+                let rz: f32 = scale[2].abs().max(0.25) * 0.58 * spread;
+                let sy: f32 = shadow.y + 0.004;
+                let rings: [(f32, f32); 2] = [(1.0, 0.45), (0.62, 1.0)];
+                for (scale_mul, ring_weight) in rings {
+                    let a_u8: u8 =
+                        (shadow.opacity * fade * ring_weight * 255.0).clamp(6.0, 210.0) as u8;
+                    let col: Color = Color::rgba(8, 12, 20, a_u8);
+                    let rxx: f32 = rx * scale_mul;
+                    let rzz: f32 = rz * scale_mul;
+                    let Some((c_pt, _)) = project([pos[0], sy, pos[2]]) else {
+                        continue;
+                    };
+                    let mut ring_pts: [Option<Point>; 8] = [None; 8];
+                    for (slot, pt_out) in ring_pts.iter_mut().enumerate() {
+                        let ang: f32 = (slot as f32) * (TAU / 8.0);
+                        *pt_out = project([pos[0] + rxx * ang.cos(), sy, pos[2] + rzz * ang.sin()])
+                            .map(|p: (Point, f32)| p.0);
+                    }
+                    for slot in 0..8 {
+                        let next_slot: usize = (slot + 1) % 8;
+                        if let (Some(p1), Some(p2)) = (ring_pts[slot], ring_pts[next_slot]) {
+                            dl.push(DrawCommand::Triangle {
+                                p0: c_pt,
+                                p1,
+                                p2,
+                                color: col,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let AiScene3dScratchBuffers {
+        tris_out,
+        world_verts,
+        projected,
+        point_lights,
+        frames_rendered,
+        peak_tris,
+    } = scratch;
     for cmd in cmds.iter() {
         if let AiScene3dCmd::Mesh {
             id,
@@ -1015,10 +1197,24 @@ pub(crate) fn paint_ai_scene3d_commands(
             scale,
             color,
             wireframe,
+            metallic,
+            roughness,
+            emissive,
         } = cmd
         {
             let base_col: Color =
                 parse_ai_dynamic_color(color, pal).unwrap_or_else(|| pal.get_primary());
+            let albedo: [f32; 3] = color_to_rgb_norm(base_col);
+            let metal: f32 = metallic.clamp(0.0, 1.0);
+            let rough: f32 = roughness.clamp(0.05, 1.0);
+            let emis: f32 = emissive.clamp(0.0, 2.0);
+            let spec_exp: f32 = 4.0 + (1.0 - rough) * (1.0 - rough) * 92.0;
+            let diff_k: f32 = 1.0 - metal * 0.78;
+            let f0: [f32; 3] = [
+                0.04 + (albedo[0] - 0.04) * metal,
+                0.04 + (albedo[1] - 0.04) * metal,
+                0.04 + (albedo[2] - 0.04) * metal,
+            ];
             let cached_mesh: &AiScene3dUnitMesh = cached_ai_scene3d_mesh(*shape);
             let local_verts: &[[f32; 3]] = cached_mesh.verts.as_slice();
             let indices: &[[usize; 3]] = cached_mesh.tris.as_slice();
@@ -1090,20 +1286,76 @@ pub(crate) fn paint_ai_scene3d_commands(
                 if !*wireframe && *shape != AiScene3dShape::Plane && ndotv < -0.1 {
                     continue;
                 }
+                let hemi_t: f32 = (normal[1] * 0.5 + 0.5).clamp(0.0, 1.0);
+                let amb_r: f32 =
+                    0.24 + 0.14 * (sky_bot_rgb[0] * (1.0 - hemi_t) + sky_top_rgb[0] * hemi_t);
+                let amb_g: f32 =
+                    0.24 + 0.14 * (sky_bot_rgb[1] * (1.0 - hemi_t) + sky_top_rgb[1] * hemi_t);
+                let amb_b: f32 =
+                    0.24 + 0.14 * (sky_bot_rgb[2] * (1.0 - hemi_t) + sky_top_rgb[2] * hemi_t);
                 let ndotl: f32 = vec3_dot(normal, light_dir).abs();
                 let half_v: [f32; 3] = vec3_norm([
                     light_dir[0] + view_dir[0],
                     light_dir[1] + view_dir[1],
                     light_dir[2] + view_dir[2],
                 ]);
-                let spec: f32 = vec3_dot(normal, half_v).max(0.0).powi(16) * 0.28 * light_intensity;
-                let shade: f32 = (0.32 + 0.68 * ndotl * light_intensity).clamp(0.18, 1.35);
-                let r: u8 =
-                    ((base_col.get_red() as f32) * shade + spec * 255.0).clamp(0.0, 255.0) as u8;
-                let g: u8 =
-                    ((base_col.get_green() as f32) * shade + spec * 255.0).clamp(0.0, 255.0) as u8;
-                let b: u8 =
-                    ((base_col.get_blue() as f32) * shade + spec * 255.0).clamp(0.0, 255.0) as u8;
+                let spec_s: f32 = vec3_dot(normal, half_v).max(0.0).powf(spec_exp)
+                    * (0.35 + 0.85 * (1.0 - rough))
+                    * light_intensity;
+                let mut out_r: f32 = albedo[0]
+                    * (amb_r + 0.72 * diff_k * ndotl * light_intensity * light_rgb[0] + emis)
+                    + (0.35 + f0[0]) * spec_s * light_rgb[0];
+                let mut out_g: f32 = albedo[1]
+                    * (amb_g + 0.72 * diff_k * ndotl * light_intensity * light_rgb[1] + emis)
+                    + (0.35 + f0[1]) * spec_s * light_rgb[1];
+                let mut out_b: f32 = albedo[2]
+                    * (amb_b + 0.72 * diff_k * ndotl * light_intensity * light_rgb[2] + emis)
+                    + (0.35 + f0[2]) * spec_s * light_rgb[2];
+                for pl in point_lights.iter() {
+                    let to_l: [f32; 3] = [
+                        pl.pos[0] - center_w[0],
+                        pl.pos[1] - center_w[1],
+                        pl.pos[2] - center_w[2],
+                    ];
+                    let d_sq: f32 = to_l[0] * to_l[0] + to_l[1] * to_l[1] + to_l[2] * to_l[2];
+                    let r_sq: f32 = pl.radius * pl.radius;
+                    if d_sq >= r_sq || d_sq <= 1e-6 {
+                        continue;
+                    }
+                    let inv_d: f32 = 1.0 / d_sq.sqrt();
+                    let ldir: [f32; 3] = [to_l[0] * inv_d, to_l[1] * inv_d, to_l[2] * inv_d];
+                    let atten_w: f32 = 1.0 - d_sq / r_sq;
+                    let atten: f32 = atten_w * atten_w * pl.intensity;
+                    let p_ndotl: f32 = vec3_dot(normal, ldir).max(0.0);
+                    let phalf: [f32; 3] = vec3_norm([
+                        ldir[0] + view_dir[0],
+                        ldir[1] + view_dir[1],
+                        ldir[2] + view_dir[2],
+                    ]);
+                    let p_spec: f32 = vec3_dot(normal, phalf).max(0.0).powf(spec_exp)
+                        * (0.3 + 0.7 * (1.0 - rough));
+                    out_r += (albedo[0] * diff_k * p_ndotl + (0.35 + f0[0]) * p_spec)
+                        * atten
+                        * pl.rgb[0];
+                    out_g += (albedo[1] * diff_k * p_ndotl + (0.35 + f0[1]) * p_spec)
+                        * atten
+                        * pl.rgb[1];
+                    out_b += (albedo[2] * diff_k * p_ndotl + (0.35 + f0[2]) * p_spec)
+                        * atten
+                        * pl.rgb[2];
+                }
+                let tri_depth: f32 = (z0 + z1 + z2) / 3.0;
+                if let Some(fog) = fog_opt {
+                    let fog_t: f32 = ((tri_depth - fog.near) / (fog.far - fog.near).max(0.01))
+                        .clamp(0.0, 1.0)
+                        * fog.density;
+                    out_r = out_r * (1.0 - fog_t) + fog.rgb[0] * fog_t;
+                    out_g = out_g * (1.0 - fog_t) + fog.rgb[1] * fog_t;
+                    out_b = out_b * (1.0 - fog_t) + fog.rgb[2] * fog_t;
+                }
+                let r: u8 = (out_r * 255.0).clamp(0.0, 255.0) as u8;
+                let g: u8 = (out_g * 255.0).clamp(0.0, 255.0) as u8;
+                let b: u8 = (out_b * 255.0).clamp(0.0, 255.0) as u8;
                 let fill: Color = Color::rgba(r, g, b, base_col.get_alpha());
                 let edge: Color = if *wireframe {
                     base_col
@@ -1119,7 +1371,7 @@ pub(crate) fn paint_ai_scene3d_commands(
                     p0,
                     p1,
                     p2,
-                    depth: (z0 + z1 + z2) / 3.0,
+                    depth: tri_depth,
                     fill,
                     edge,
                     wireframe: *wireframe,
@@ -1127,6 +1379,8 @@ pub(crate) fn paint_ai_scene3d_commands(
             }
         }
     }
+    *frames_rendered = frames_rendered.saturating_add(1);
+    *peak_tris = (*peak_tris).max(tris_out.capacity());
     tris_out.sort_by(|a: &AiScene3dProjectedTri, b: &AiScene3dProjectedTri| {
         b.depth.partial_cmp(&a.depth).unwrap_or(Ordering::Equal)
     });
@@ -1525,16 +1779,16 @@ pub(crate) fn dispatch_ai_scene_handler(
     runtime.execute_ops_with_event(ops, &AiDynamicEvalScope::default(), &event_map, dims);
 }
 
-/// Schedules the next lifecycle-safe interactive 60fps tick for a mounted `Canvas2d` or `Viewport3d`, automatically halting when unmounted.
+/// Schedules the next lifecycle-safe interactive 60-240Hz fixed-timestep tick for a mounted `Canvas2d` or `Viewport3d`, automatically halting when unmounted.
 ///
 /// # Arguments
 ///
 /// - `(Context, NodeId)` - UI context and live target scene node.
-/// - `(String, u64)` - Tick handler name and interval in milliseconds (`16..=1000`).
+/// - `(String, u64)` - Tick handler name and interval in milliseconds (`4..=1000`).
 /// - `Signal<bool>` - Running/paused toggle signal.
 /// - `Rc<RefCell<BTreeSet<String>>>` - Live held keyboard keys set.
 /// - `Rc<Cell<(f32, f32, bool)>>` - Live pointer `(x, y, down)` state.
-/// - `Rc<Cell<(u64, f64)>>` - Monotonic `(frame, elapsed_secs)` counters.
+/// - `Rc<Cell<AiGameLoopAccumulator>>` - Fixed-timestep accumulator and FPS telemetry state.
 /// - `AiDynamicRuntime` - Shared dynamic runtime.
 fn schedule_ai_scene_tick(
     (ctx, target_node): (Context, NodeId),
@@ -1542,7 +1796,7 @@ fn schedule_ai_scene_tick(
     running_sig: Signal<bool>,
     held_keys: Rc<RefCell<BTreeSet<String>>>,
     pointer_cell: Rc<Cell<(f32, f32, bool)>>,
-    clock_cell: Rc<Cell<(u64, f64)>>,
+    clock_cell: Rc<Cell<AiGameLoopAccumulator>>,
     runtime: AiDynamicRuntime,
 ) {
     let scene: SceneHandle = ctx.get_scene().clone();
@@ -1562,10 +1816,13 @@ fn schedule_ai_scene_tick(
         };
         if running_sig.get_untracked() {
             let dt: f64 = (tick_ms as f64) / 1000.0;
-            let (prev_frame, prev_time): (u64, f64) = clock_cell.get();
-            let frame: u64 = prev_frame.saturating_add(1);
-            let elapsed: f64 = prev_time + dt;
-            clock_cell.set((frame, elapsed));
+            let mut acc: AiGameLoopAccumulator = clock_cell.get();
+            let (_steps, alpha): (u32, f64) = acc.advance(dt);
+            let frame: u64 = acc.get_total_steps();
+            let elapsed: f64 = acc.get_elapsed_secs();
+            let fixed_dt: f64 = acc.get_fixed_dt();
+            let fps: f64 = acc.get_smoothed_fps();
+            clock_cell.set(acc);
             let keys_val: Value = held_keys
                 .try_borrow()
                 .map(|g: Ref<'_, BTreeSet<String>>| held_keys_to_json(&g))
@@ -1573,6 +1830,10 @@ fn schedule_ai_scene_tick(
             let (px, py, pdown): (f32, f32, bool) = pointer_cell.get();
             let mut ev: BTreeMap<String, Value> = BTreeMap::new();
             let _: Option<Value> = ev.insert(AI_EV_DT.to_string(), ai_script_num_to_val(dt));
+            let _: Option<Value> =
+                ev.insert(AI_EV_FIXED_DT.to_string(), ai_script_num_to_val(fixed_dt));
+            let _: Option<Value> = ev.insert(AI_EV_ALPHA.to_string(), ai_script_num_to_val(alpha));
+            let _: Option<Value> = ev.insert(AI_EV_FPS.to_string(), ai_script_num_to_val(fps));
             let _: Option<Value> = ev.insert(AI_EV_TIME.to_string(), ai_script_num_to_val(elapsed));
             let _: Option<Value> = ev.insert(AI_EV_FRAME.to_string(), Value::from(frame));
             let _: Option<Value> = ev.insert(AI_EV_KEYS.to_string(), keys_val);
@@ -1644,7 +1905,13 @@ pub(crate) fn mount_ai_dynamic_canvas2d(node: &AiDynamicNode, runtime: AiDynamic
     let running_sig: Signal<bool> = Signal::new(true);
     let held_keys: Rc<RefCell<BTreeSet<String>>> = Rc::new(RefCell::new(BTreeSet::new()));
     let pointer_cell: Rc<Cell<(f32, f32, bool)>> = Rc::new(Cell::new((0.0, 0.0, false)));
-    let clock_cell: Rc<Cell<(u64, f64)>> = Rc::new(Cell::new((0, 0.0)));
+    let target_hz: f64 = if *tick_ms > 0 {
+        1000.0 / ((*tick_ms).clamp(AI_DYNAMIC_MIN_TICK_MS, 1000) as f64)
+    } else {
+        60.0
+    };
+    let clock_cell: Rc<Cell<AiGameLoopAccumulator>> =
+        Rc::new(Cell::new(AiGameLoopAccumulator::for_hz(target_hz)));
     if !on_mount_handler.trim().is_empty() {
         let mut init_ev: BTreeMap<String, Value> = BTreeMap::new();
         let _: Option<Value> =
@@ -1894,7 +2161,7 @@ pub(crate) fn mount_ai_dynamic_canvas2d(node: &AiDynamicNode, runtime: AiDynamic
         }
     });
     let clamped_tick: u64 = if !tick_h.is_empty() && *tick_ms > 0 {
-        (*tick_ms).clamp(16, 1000) as u64
+        (*tick_ms).clamp(AI_DYNAMIC_MIN_TICK_MS, 1000) as u64
     } else {
         0
     };
@@ -1975,7 +2242,7 @@ pub(crate) fn mount_ai_dynamic_canvas2d(node: &AiDynamicNode, runtime: AiDynamic
             };
             let rt_reset: AiDynamicRuntime = runtime.clone();
             let reset_mount_h: String = on_mount_handler.trim().to_string();
-            let reset_clk: Rc<Cell<(u64, f64)>> = Rc::clone(&clock_cell);
+            let reset_clk: Rc<Cell<AiGameLoopAccumulator>> = Rc::clone(&clock_cell);
             let reset_btn: NodeId = view! {
                 EuvButton {
                     label: AI_SCENE_BTN_RESET.to_string()
@@ -1983,7 +2250,9 @@ pub(crate) fn mount_ai_dynamic_canvas2d(node: &AiDynamicNode, runtime: AiDynamic
                     outline()
                     small()
                     on_click: move |_: &Event| {
-                        reset_clk.set((0, 0.0));
+                        let mut next_acc: AiGameLoopAccumulator = reset_clk.get();
+                        next_acc.reset();
+                        reset_clk.set(next_acc);
                         let _: bool = rt_reset.get_state().set(rt_reset.get_initial_state().as_ref().clone());
                         let _: bool = rt_reset.get_toast().set(None);
                         if !reset_mount_h.is_empty() {
@@ -2121,7 +2390,13 @@ pub(crate) fn mount_ai_dynamic_viewport3d(
     let hitboxes: Rc<RefCell<Vec<AiScene3dHitBox>>> = Rc::new(RefCell::new(Vec::new()));
     let held_keys: Rc<RefCell<BTreeSet<String>>> = Rc::new(RefCell::new(BTreeSet::new()));
     let pointer_cell: Rc<Cell<(f32, f32, bool)>> = Rc::new(Cell::new((0.0, 0.0, false)));
-    let clock_cell: Rc<Cell<(u64, f64)>> = Rc::new(Cell::new((0, 0.0)));
+    let vp_hz: f64 = if *tick_ms > 0 {
+        1000.0 / ((*tick_ms).clamp(AI_DYNAMIC_MIN_TICK_MS, 1000) as f64)
+    } else {
+        60.0
+    };
+    let clock_cell: Rc<Cell<AiGameLoopAccumulator>> =
+        Rc::new(Cell::new(AiGameLoopAccumulator::for_hz(vp_hz)));
     let canvas_style_fn = move || -> Style {
         let live: ThemeTokens = use_live_tokens(base_tokens);
         let pal: ThemePalette = live.get_palette();
@@ -2163,6 +2438,11 @@ pub(crate) fn mount_ai_dynamic_viewport3d(
             frame_cmds.extend(script_cmds);
         }
         if frame_cmds.is_empty() {
+            frame_cmds.push(AiScene3dCmd::ShadowPlane {
+                y: -0.9,
+                opacity: 0.34,
+                blur: 1.15,
+            });
             frame_cmds.push(AiScene3dCmd::Grid {
                 size: 5.0,
                 step: 1.0,
@@ -2170,13 +2450,16 @@ pub(crate) fn mount_ai_dynamic_viewport3d(
                 color: String::new(),
             });
             frame_cmds.push(AiScene3dCmd::Mesh {
-                id: "primary_mesh".to_string(),
+                id: AI_SCENE_PRIMARY_MESH_ID.to_string(),
                 shape: shape_val,
                 pos: [0.0, 0.0, 0.0],
                 rot: [0.0, 0.0, 0.0],
                 scale: [1.6, 1.6, 1.6],
                 color: accent_str.clone(),
                 wireframe: false,
+                metallic: 0.18,
+                roughness: 0.36,
+                emissive: 0.0,
             });
         }
         let orbit: (f32, f32, f32) = (
@@ -2336,7 +2619,10 @@ pub(crate) fn mount_ai_dynamic_viewport3d(
     if !tick_h.is_empty() && *tick_ms > 0 {
         schedule_ai_scene_tick(
             (ctx.clone(), canvas_node),
-            (tick_h, (*tick_ms).clamp(16, 1000) as u64),
+            (
+                tick_h,
+                (*tick_ms).clamp(AI_DYNAMIC_MIN_TICK_MS, 1000) as u64,
+            ),
             running_sig,
             Rc::clone(&held_keys),
             Rc::clone(&pointer_cell),

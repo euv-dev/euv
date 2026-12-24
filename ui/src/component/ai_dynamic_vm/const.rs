@@ -31,6 +31,12 @@ pub const AI_SCRIPT_EVENT_BUS_CAPACITY: usize = 256;
 /// Maximum permitted bus events queued during a single script execution.
 pub const AI_SCRIPT_MAX_BUS_EVENTS: usize = 32;
 
+/// Minimum permitted dynamic canvas or 3D viewport tick interval in milliseconds (240 Hz ceiling).
+pub const AI_DYNAMIC_MIN_TICK_MS: u32 = 4;
+
+/// Maximum permitted particles allocated or retained per `particle_burst` / `step_particles` call.
+pub const AI_SCRIPT_MAX_PARTICLES: usize = 256;
+
 /// Maximum inclusive range span iterated by a single `for x in start..end` loop.
 pub(crate) const AI_SCRIPT_MAX_RANGE_SPAN: i64 = 4_096;
 
@@ -462,6 +468,54 @@ pub(crate) const AI_SCRIPT_S3D_LINE: &str = "scene3d_line";
 
 /// Builtin 3D scene function `scene3d_text`.
 pub(crate) const AI_SCRIPT_S3D_TEXT: &str = "scene3d_text";
+
+/// Builtin 3D scene function `scene3d_pbr_mesh`.
+pub(crate) const AI_SCRIPT_S3D_PBR_MESH: &str = "scene3d_pbr_mesh";
+
+/// Builtin 3D scene function `scene3d_point_light`.
+pub(crate) const AI_SCRIPT_S3D_POINT_LIGHT: &str = "scene3d_point_light";
+
+/// Builtin 3D scene function `scene3d_fog`.
+pub(crate) const AI_SCRIPT_S3D_FOG: &str = "scene3d_fog";
+
+/// Builtin 3D scene function `scene3d_shadow_plane`.
+pub(crate) const AI_SCRIPT_S3D_SHADOW_PLANE: &str = "scene3d_shadow_plane";
+
+/// Builtin 3D physics ray-vs-sphere intersection function `ray_sphere_hit`.
+pub(crate) const AI_SCRIPT_FN_RAY_SPHERE_HIT: &str = "ray_sphere_hit";
+
+/// Builtin 3D physics ray-vs-AABB intersection function `ray_aabb_hit`.
+pub(crate) const AI_SCRIPT_FN_RAY_AABB_HIT: &str = "ray_aabb_hit";
+
+/// Builtin 2D elastic circle collision solver `resolve_circle_collision`.
+pub(crate) const AI_SCRIPT_FN_RESOLVE_CIRCLE: &str = "resolve_circle_collision";
+
+/// Builtin 2D particle emitter `particle_burst`.
+pub(crate) const AI_SCRIPT_FN_PARTICLE_BURST: &str = "particle_burst";
+
+/// Builtin 2D particle integrator `step_particles`.
+pub(crate) const AI_SCRIPT_FN_STEP_PARTICLES: &str = "step_particles";
+
+/// Builtin 2D particle renderer `draw_particles`.
+pub(crate) const AI_SCRIPT_FN_DRAW_PARTICLES: &str = "draw_particles";
+
+/// Particle object JSON field `life`.
+pub(crate) const AI_SCRIPT_KEY_LIFE: &str = "life";
+
+/// Particle object JSON field `max_life`.
+pub(crate) const AI_SCRIPT_KEY_MAX_LIFE: &str = "max_life";
+
+/// Particle object JSON field `size`.
+pub(crate) const AI_SCRIPT_KEY_SIZE: &str = "size";
+
+/// Particle object JSON field `color`.
+pub(crate) const AI_SCRIPT_KEY_COLOR: &str = "color";
+
+/// Collision response JSON field `overlap`.
+pub(crate) const AI_SCRIPT_KEY_OVERLAP: &str = "overlap";
+
+/// Default particle hex color fallback.
+pub(crate) const AI_SCRIPT_DEFAULT_PARTICLE_COLOR: &str = "#38bdf8";
 
 /// Default audio synth waveform name (`sine`).
 pub(crate) const AI_SCRIPT_WAVE_SINE: &str = "sine";

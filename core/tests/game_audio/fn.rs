@@ -1332,3 +1332,38 @@ fn linux_alsa_pcm_sink_covers_open_params_nonblock_write_errors_and_drop() {
     );
     drop(sink);
 }
+
+#[test]
+fn audio_bus_play_tone_synthesis_and_waveforms() {
+    assert_eq!(ToneWave::from_name("sine"), ToneWave::Sine);
+    assert_eq!(ToneWave::from_name("SQUARE"), ToneWave::Square);
+    assert_eq!(ToneWave::from_name(" triangle "), ToneWave::Triangle);
+    assert_eq!(ToneWave::from_name("saw"), ToneWave::Saw);
+    assert_eq!(ToneWave::from_name("sawtooth"), ToneWave::Saw);
+    assert_eq!(ToneWave::from_name("custom"), ToneWave::Sine);
+    let mut bus: AudioBus = AudioBus::default();
+    assert!(bus.drain_tones().is_empty());
+    bus.play_tone(440.0, 60, ToneWave::Sine, 0.0);
+    assert!(bus.drain_tones().is_empty());
+    bus.set_muted(true);
+    bus.play_tone(440.0, 60, ToneWave::Square, 0.8);
+    assert!(bus.drain_tones().is_empty());
+    bus.set_muted(false);
+    bus.play_tone(440.0, 40, ToneWave::Sine, 0.9);
+    bus.play_tone(880.0, 40, ToneWave::Square, 0.7);
+    bus.play_tone(220.0, 40, ToneWave::Triangle, 0.6);
+    bus.play_tone(330.0, 40, ToneWave::Saw, 0.8);
+    let drained: Vec<ToneCommand> = bus.drain_tones();
+    assert_eq!(drained.len(), 4);
+    assert_eq!(bus.get_total_played(), 4);
+    for cmd in drained.iter() {
+        let pcm: Vec<f32> = cmd.synthesize_pcm_f32(24_000);
+        assert_eq!(pcm.len(), 960);
+        assert!(pcm.iter().all(|s: &f32| s.is_finite() && s.abs() <= 1.0));
+        assert!(pcm.iter().any(|s: &f32| s.abs() > 0.05));
+        assert!(pcm[0].abs() <= 0.001);
+    }
+    bus.play_tone(520.0, 30, ToneWave::Sine, 0.5);
+    bus.clear_queue();
+    assert!(bus.drain_tones().is_empty());
+}

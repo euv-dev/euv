@@ -1520,6 +1520,9 @@ extras = Column([Textarea("bio", "Notes"), RadioGroup("choice", ["Alpha", "Beta"
             scale: [1.2, 1.2, 1.2],
             color: "#38bdf8".to_string(),
             wireframe: false,
+            metallic: 0.0,
+            roughness: 0.45,
+            emissive: 0.0,
         },
         AiScene3dCmd::Line3d {
             from: [0.0, 0.0, 0.0],
@@ -2649,6 +2652,9 @@ fn ai_scene3d_cached_meshes_reuse_static_geometry_and_cull_offscreen_meshes() {
             scale: [1.0, 1.0, 1.0],
             color: "#38bdf8".to_string(),
             wireframe: false,
+            metallic: 0.0,
+            roughness: 0.45,
+            emissive: 0.0,
         },
         AiScene3dCmd::Mesh {
             id: "far_offscreen".to_string(),
@@ -2658,6 +2664,9 @@ fn ai_scene3d_cached_meshes_reuse_static_geometry_and_cull_offscreen_meshes() {
             scale: [1.0, 1.0, 1.0],
             color: "#f43f5e".to_string(),
             wireframe: false,
+            metallic: 0.0,
+            roughness: 0.45,
+            emissive: 0.0,
         },
         AiScene3dCmd::Mesh {
             id: "behind_camera".to_string(),
@@ -2667,6 +2676,9 @@ fn ai_scene3d_cached_meshes_reuse_static_geometry_and_cull_offscreen_meshes() {
             scale: [1.0, 1.0, 1.0],
             color: "#22c55e".to_string(),
             wireframe: false,
+            metallic: 0.0,
+            roughness: 0.45,
+            emissive: 0.0,
         },
     ];
     let mut dl: DisplayList = DisplayList::default();
@@ -4164,4 +4176,200 @@ state.topics_now = topics_now;
         .mount(move || EuvAiDynamicUi::new(AiDynamicSource::JsonSignal(json_sig), tokens).render());
     let err_card_stats: FrameStats = app.step_frame().unwrap();
     assert!(err_card_stats.get_layout_nodes() > 4);
+}
+
+#[test]
+fn round4_dynamic_game_engine_pbr_240hz_scratch_physics_particles_and_audio() {
+    let mut acc_default: AiGameLoopAccumulator = AiGameLoopAccumulator::default();
+    assert!((acc_default.get_fixed_dt() - (1.0 / 60.0)).abs() < 1e-6);
+    let (steps_zero, alpha_zero): (u32, f64) = acc_default.advance(0.0);
+    assert_eq!(steps_zero, 0);
+    assert_eq!(alpha_zero, 0.0);
+    let mut acc_nan: AiGameLoopAccumulator = AiGameLoopAccumulator::for_hz(f64::NAN);
+    assert!((acc_nan.get_fixed_dt() - (1.0 / 60.0)).abs() < 1e-6);
+    let (steps_nan, _): (u32, f64) = acc_nan.advance(f64::NAN);
+    assert_eq!(steps_nan, 0);
+    let mut acc_240: AiGameLoopAccumulator = AiGameLoopAccumulator::for_hz(240.0);
+    assert!((acc_240.get_fixed_dt() - (1.0 / 240.0)).abs() < 1e-6);
+    let (s1, a1): (u32, f64) = acc_240.advance(0.006);
+    assert_eq!(s1, 1);
+    assert!(a1 > 0.0 && a1 < 1.0);
+    let (s_cap, _): (u32, f64) = acc_240.advance(0.5);
+    assert_eq!(s_cap, 4);
+    assert!(acc_240.get_elapsed_secs() > 0.015);
+    assert_eq!(acc_240.get_total_steps(), 5);
+    acc_240.reset();
+    assert_eq!(acc_240.get_total_steps(), 0);
+    assert_eq!(acc_240.get_elapsed_secs(), 0.0);
+    let phys_script: &str = r##"
+        let rs_hit = ray_sphere_hit([0, 0, 5], [0, 0, -1], [0, 0, 0], 1.0);
+        let rs_miss = ray_sphere_hit([0, 5, 5], [0, 0, -1], [0, 0, 0], 1.0);
+        let rs_behind = ray_sphere_hit([0, 0, -5], [0, 0, -1], [0, 0, 0], 1.0);
+        let rs_zero = ray_sphere_hit([0, 0, 5], [0, 0, 0], [0, 0, 0], 1.0);
+        let rb_hit = ray_aabb_hit([0, 0, 5], [0, 0, -1], [-1, -1, -1], [1, 1, 1]);
+        let rb_miss = ray_aabb_hit([5, 0, 5], [0, 0, -1], [-1, -1, -1], [1, 1, 1]);
+        let rb_par = ray_aabb_hit([5, 0, 0], [0, 1, 0], [-1, -1, -1], [1, 1, 1]);
+        let rb_behind = ray_aabb_hit([0, 0, -5], [0, 0, -1], [-1, -1, -1], [1, 1, 1]);
+        let rb_zero = ray_aabb_hit([0, 0, 5], [0, 0, 0], [-1, -1, -1], [1, 1, 1]);
+        let col_hit = resolve_circle_collision(0, 0, 10, 0, 10, 15, 0, -10, 0, 10, 1.0);
+        let col_sep = resolve_circle_collision(0, 0, -10, 0, 10, 15, 0, 10, 0, 10, 1.0);
+        let col_same = resolve_circle_collision(5, 5, 0, 0, 10, 5, 5, 0, 0, 10, 0.8);
+        let col_miss = resolve_circle_collision(0, 0, 0, 0, 5, 50, 0, 0, 0, 5, 0.9);
+        let burst = particle_burst(100, 100, 12, 80, 0.4, 4, "#f97316");
+        let burst_def = particle_burst(50, 50, 4, 60, 0.05, 2, "");
+        let stepped = step_particles(burst, 0.1, 120, 0.96);
+        let expired = step_particles(burst_def, 0.25, 120, 0.96);
+        draw_particles(stepped);
+        draw_particles([{ "x": 10, "y": 10, "life": 0.5, "max_life": 1.0, "size": 3, "color": "primary" }]);
+        scene3d_sky("#0b1220", "#1e293b");
+        scene3d_camera([0, 2.2, 5.2], [0, 0, 0], 48);
+        scene3d_light(0.4, 0.9, 0.5, "#fff7ed", 1.25);
+        scene3d_point_light([1.8, 1.4, 1.6], "#38bdf8", 2.2, 7.5);
+        scene3d_point_light(-2.0, 1.2, 1.5, "#f43f5e", 1.8, 7.0);
+        scene3d_point_light([40.0, 40.0, 40.0], "#ffffff", 1.0, 2.0);
+        scene3d_fog("#1e293b", 3.5, 14.0, 0.65);
+        scene3d_shadow_plane(-1.0, 0.42, 1.15);
+        scene3d_grid(6, 1, -1.0, "#334155");
+        scene3d_pbr_mesh("hero_sphere", "sphere", [0, 0.2, 0], [0, 0.3, 0], [1.2, 1.2, 1.2], "#38bdf8", 0.85, 0.18, 0.15);
+        scene3d_mesh("wire_cube", "cube", [2.0, 0.0, -1.0], [0, 0.4, 0], [0.8, 0.8, 0.8], "#22c55e", true, 0.1, 0.6, 0.0);
+        scene3d_mesh("plane", 0, -1.0, 0, 0, 0, 0, 4, 1, 4, "#334155", false, "floor_pad", 0.0, 0.9, 0.0);
+        state.rs_hit = rs_hit.hit;
+        state.rs_t = rs_hit.t;
+        state.rs_miss = rs_miss.hit;
+        state.rs_behind = rs_behind.hit;
+        state.rs_zero = rs_zero.hit;
+        state.rb_hit = rb_hit.hit;
+        state.rb_miss = rb_miss.hit;
+        state.rb_par = rb_par.hit;
+        state.rb_behind = rb_behind.hit;
+        state.rb_zero = rb_zero.hit;
+        state.col_hit = col_hit.hit;
+        state.col_avx = col_hit.avx;
+        state.col_sep = col_sep.hit;
+        state.col_same = col_same.hit;
+        state.col_miss = col_miss.hit;
+        state.part_cnt = len(stepped);
+        state.exp_cnt = len(expired);
+    "##;
+    let empty_state: BTreeMap<String, Value> = BTreeMap::new();
+    let empty_ev: BTreeMap<String, Value> = BTreeMap::new();
+    let res: AiScriptExecResult =
+        AiDynamicScriptVm::execute(phys_script, &empty_state, &empty_ev, (400.0, 260.0))
+            .expect("round4 physics/pbr script");
+    assert_eq!(res.get_next_state().get("rs_hit"), Some(&json!(true)));
+    assert_eq!(res.get_next_state().get("rs_miss"), Some(&json!(false)));
+    assert_eq!(res.get_next_state().get("rs_behind"), Some(&json!(false)));
+    assert_eq!(res.get_next_state().get("rs_zero"), Some(&json!(false)));
+    assert_eq!(res.get_next_state().get("rb_hit"), Some(&json!(true)));
+    assert_eq!(res.get_next_state().get("rb_miss"), Some(&json!(false)));
+    assert_eq!(res.get_next_state().get("rb_par"), Some(&json!(false)));
+    assert_eq!(res.get_next_state().get("rb_behind"), Some(&json!(false)));
+    assert_eq!(res.get_next_state().get("rb_zero"), Some(&json!(false)));
+    assert_eq!(res.get_next_state().get("col_hit"), Some(&json!(true)));
+    assert!(
+        res.get_next_state()
+            .get("col_avx")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0)
+            < 0.0
+    );
+    assert_eq!(res.get_next_state().get("col_sep"), Some(&json!(true)));
+    assert_eq!(res.get_next_state().get("col_same"), Some(&json!(true)));
+    assert_eq!(res.get_next_state().get("col_miss"), Some(&json!(false)));
+    assert_eq!(res.get_next_state().get("part_cnt"), Some(&json!(12)));
+    assert_eq!(res.get_next_state().get("exp_cnt"), Some(&json!(0)));
+    assert!(res.get_draw_commands().len() >= 13);
+    assert_eq!(res.get_scene3d_commands().len(), 12);
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
+    AiDynamicSpec::reset_scene3d_scratch_stats();
+    let mut dl1: DisplayList = DisplayList::default();
+    let mut hits1: Vec<AiScene3dHitBox> = Vec::new();
+    paint_ai_scene3d_commands(
+        &mut dl1,
+        Rect::new(0.0, 0.0, 420.0, 280.0),
+        res.get_scene3d_commands(),
+        (0.25, 0.15, 1.0),
+        tokens.get_palette(),
+        &mut hits1,
+    );
+    let (frames_1, peak_1): (u64, usize) = AiDynamicSpec::scene3d_scratch_stats();
+    assert_eq!(frames_1, 1);
+    assert!(peak_1 > 0);
+    assert!(
+        hits1
+            .iter()
+            .any(|h: &AiScene3dHitBox| h.object_id == "hero_sphere")
+    );
+    let mut dl2: DisplayList = DisplayList::default();
+    paint_ai_scene3d_commands(
+        &mut dl2,
+        Rect::new(0.0, 0.0, 420.0, 280.0),
+        res.get_scene3d_commands(),
+        (0.35, 0.15, 1.0),
+        tokens.get_palette(),
+        &mut hits1,
+    );
+    let (frames_2, peak_2): (u64, usize) = AiDynamicSpec::scene3d_scratch_stats();
+    assert_eq!(frames_2, 2);
+    assert_eq!(peak_2, peak_1);
+    assert!(dl2.get_commands().len() > 20);
+    let audio_bus: Rc<RefCell<AudioBus>> = Rc::new(RefCell::new(AudioBus::default()));
+    let state_sig: Signal<AiDynamicStateMap> = Signal::new(AiDynamicStateMap::new());
+    let runtime: AiDynamicRuntime = AiDynamicRuntime::create(
+        state_sig,
+        Rc::new(AiDynamicStateMap::new()),
+        Rc::new(BTreeMap::new()),
+        Rc::clone(&audio_bus),
+        None,
+        tokens,
+    );
+    let tone_ops: Vec<AiDynamicOp> = vec![AiDynamicOp::PlayTone {
+        freq_hz: 660.0,
+        duration_ms: 80,
+        wave: "triangle".to_string(),
+        volume: 0.75,
+    }];
+    runtime.execute_ops(&tone_ops, &AiDynamicEvalScope::default());
+    let queued_tones: Vec<ToneCommand> = audio_bus.borrow_mut().drain_tones();
+    assert_eq!(queued_tones.len(), 1);
+    assert_eq!(queued_tones[0].get_wave(), ToneWave::Triangle);
+    let spec_240: AiDynamicSpec = AiDynamicSpec::parse(
+        r##"{
+            "version": 2,
+            "title": "240Hz Arena",
+            "initial_state": { "ticks": 0 },
+            "handlers": {
+                "step": [{ "op": "run_script", "code": "state.ticks = state.ticks + 1;" }]
+            },
+            "root": {
+                "type": "column",
+                "children": [
+                    {
+                        "type": "canvas2d",
+                        "width": 320,
+                        "height": 180,
+                        "tick_ms": 4,
+                        "on_tick_handler": "step",
+                        "interactive_controls": true
+                    },
+                    {
+                        "type": "viewport3d",
+                        "title": "PBR Stage",
+                        "height": 180,
+                        "tick_ms": 4,
+                        "on_tick_handler": "step"
+                    }
+                ]
+            }
+        }"##,
+    )
+    .expect("parse 240hz spec");
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(640, 480).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win).set_mode(AppMode::Headless);
+    let mut app: App = App::new(cfg).unwrap();
+    let _: NodeId = app.mount(move || EuvAiDynamicUi::from_spec(spec_240.clone(), tokens).render());
+    let stats: FrameStats = app.step_frame().unwrap();
+    assert!(stats.get_layout_nodes() > 6);
 }
