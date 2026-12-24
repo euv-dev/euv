@@ -756,6 +756,7 @@ public final class EuvNativeBridge {
         boolean toFile = destPath != null && !destPath.isEmpty();
         File outFile = toFile ? new File(destPath) : null;
         File partFile = toFile ? new File(destPath + ".part") : null;
+        File totalFile = toFile ? new File(destPath + ".total") : null;
         Proxy proxy = resolveEnvProxy();
         String lastError = "Android HTTPS download failed for " + urlStr;
         for (int attempt = 0; attempt < 3; attempt++) {
@@ -781,6 +782,7 @@ public final class EuvNativeBridge {
                     conn.setConnectTimeout(15000);
                     conn.setReadTimeout(15000);
                     conn.setRequestProperty("User-Agent", "euv-updater/1.0");
+                    conn.setRequestProperty("Accept-Encoding", "identity");
                     boolean isApiMeta = (currentUrl.contains("api.github.com") || currentUrl.contains("/repos/"))
                         && currentUrl.contains("/releases")
                         && !currentUrl.contains("/releases/download/")
@@ -829,6 +831,31 @@ public final class EuvNativeBridge {
                     }
                     if (toFile && outFile != null && partFile != null) {
                         boolean appendMode = (code == 206 && resumeOffset > 0L);
+                        long contentLen = conn.getContentLengthLong();
+                        long totalBytes = 0L;
+                        String contentRange = conn.getHeaderField("Content-Range");
+                        if (contentRange != null) {
+                            int slashIdx = contentRange.lastIndexOf('/');
+                            if (slashIdx >= 0 && slashIdx + 1 < contentRange.length()) {
+                                try {
+                                    long parsedRangeTotal = Long.parseLong(contentRange.substring(slashIdx + 1).trim());
+                                    if (parsedRangeTotal > 0L) {
+                                        totalBytes = parsedRangeTotal;
+                                    }
+                                } catch (NumberFormatException ignored) {
+                                }
+                            }
+                        }
+                        if (totalBytes <= 0L && contentLen > 0L) {
+                            totalBytes = appendMode ? (resumeOffset + contentLen) : contentLen;
+                        }
+                        if (totalBytes > 0L && totalFile != null) {
+                            try (FileOutputStream tfos = new FileOutputStream(totalFile, false)) {
+                                tfos.write(Long.toString(totalBytes).getBytes(StandardCharsets.UTF_8));
+                                tfos.flush();
+                            } catch (Throwable ignored) {
+                            }
+                        }
                         try (InputStream in = conn.getInputStream();
                              FileOutputStream out = new FileOutputStream(partFile, appendMode)) {
                             byte[] buf = new byte[32768];
@@ -856,6 +883,9 @@ public final class EuvNativeBridge {
                                 fos.flush();
                             }
                             partFile.delete();
+                        }
+                        if (totalFile != null && totalFile.exists()) {
+                            totalFile.delete();
                         }
                         return new byte[] { 0 };
                     } else {

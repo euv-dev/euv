@@ -16,7 +16,7 @@ pub(crate) fn run_headless_bench_app<R, F>(mut config_spec: AppConfig, fallback:
 where
     F: FnOnce(App) -> R,
 {
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     App::new(config_spec).map_or(fallback, body)
 }
 
@@ -2491,7 +2491,7 @@ pub(crate) fn bench_ui_input_trailing_and_chat_mount(iterations: usize) -> Bench
         let mut win: WindowConfig = WindowConfig::default();
         let _: &mut WindowConfig = win.set_size(420, 480);
         let _: &mut AppConfig = cfg.set_window(win);
-        let _: &mut AppConfig = cfg.set_headless(true);
+        let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
         rendered_nodes += App::new(cfg)
             .map(|mut app: App| {
                 let _: NodeId = app.mount(move || {
@@ -2664,7 +2664,7 @@ pub(crate) fn bench_text_update_damage_repaint(iterations: usize) -> BenchMetric
     let _: &mut AppConfig = cfg
         .set_window(win)
         .set_clear_color(Color::rgb(250, 250, 252));
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let Ok(mut app) = App::new(cfg) else {
         return build_metric(
             BENCH_TEXT_UPDATE_DAMAGE_NAME,

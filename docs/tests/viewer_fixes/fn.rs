@@ -100,7 +100,7 @@ fn docs_footer_renders_icp_last_repo_links_and_symmetrical_pipe_separators() {
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(WindowConfig::default().set_size(1200, 800).clone());
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).expect("headless app");
     let footer_root: NodeId = app.mount(move || DocsViewerState::mount_footer(&site, tokens));
     let _: FrameStats = app.step_frame().expect("frame");
@@ -288,7 +288,7 @@ fn docs_home_cards_have_zero_open_button_and_click_opens_new_tab() {
         )]);
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(WindowConfig::default().set_size(1280, 800).clone());
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).expect("headless app");
     let st_mount: DocsViewerState = state.clone();
     let root_id: NodeId = app.mount(move || mount_docs_viewer_with_state(&st_mount));
@@ -353,7 +353,7 @@ fn docs_topbar_locale_dropdown_palette_dropdown_brand_home_and_no_sidebar_search
         DocsViewerState::new(site, active_route, Signal::new(String::new()), tokens);
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(WindowConfig::default().set_size(1440, 900).clone());
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).expect("headless app");
     let st_mount: DocsViewerState = state.clone();
     let _: NodeId = app.mount(move || mount_docs_viewer_with_state(&st_mount));
@@ -541,7 +541,7 @@ fn docs_filesystem_catalog_tree_frontmatter_password_and_right_tree_toc() {
     );
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(WindowConfig::default().set_size(1280, 800).clone());
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).expect("headless app");
     let st_mount: DocsViewerState = state.clone();
     let root_id: NodeId = app.mount(move || mount_docs_viewer_with_state(&st_mount));
@@ -670,7 +670,7 @@ fn docs_cohesion_non_bold_sticky_toc_scrollspy_sidebar_scroll_autohide_and_logo(
     assert_eq!(state.get_active_toc_slug().get_untracked(), "alpha-section");
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(WindowConfig::default().set_size(1440, 800).clone());
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).expect("headless cohesion app");
     let st_mount: DocsViewerState = state.clone();
     let root_id: NodeId = app.mount(move || mount_docs_viewer_with_state(&st_mount));
@@ -1013,7 +1013,7 @@ fn docs_right_toc_click_matches_active_and_refresh_restores_and_sidebar_centers_
     config_spec.set_window(WindowConfig::default().set_size(1440, 800).clone());
     let mut app: App = App::new({
         let mut headless_cfg: AppConfig = config_spec.clone();
-        let _: &mut AppConfig = headless_cfg.set_headless(true);
+        let _: &mut AppConfig = headless_cfg.set_mode(AppMode::Headless);
         headless_cfg
     })
     .expect("headless docs toc app");
@@ -1153,7 +1153,7 @@ fn docs_right_toc_click_matches_active_and_refresh_restores_and_sidebar_centers_
     let _: bool = state_reload
         .get_pending_anchor_scroll()
         .set_if_changed(Some("bottom-second-last".to_string()));
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app_reload: App = App::new(config_spec).expect("headless reload app");
     let st_reload_m: DocsViewerState = state_reload.clone();
     let _: NodeId = app_reload.mount(move || mount_docs_viewer_with_state(&st_reload_m));
@@ -1220,7 +1220,7 @@ fn docs_sidebar_last_item_bottom_gap_matches_compact_spacer() {
     );
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(WindowConfig::default().set_size(1440, 600).clone());
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).expect("headless docs app");
     let state_mount: DocsViewerState = state.clone();
     let _: NodeId = app.mount(move || mount_docs_viewer_with_state(&state_mount));
@@ -1307,7 +1307,7 @@ fn docs_pc_persistent_navbar_sticky_toc_and_ultrawide_centered_layout() {
         );
         let mut config_spec: AppConfig = AppConfig::default();
         config_spec.set_window(WindowConfig::default().set_size(vp_w, vp_h).clone());
-        let _: &mut AppConfig = config_spec.set_headless(true);
+        let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
         let mut app: App = App::new(config_spec).expect("headless pc layout app");
         let state_mount: DocsViewerState = state.clone();
         let root_id: NodeId = app.mount(move || mount_docs_viewer_with_state(&state_mount));
@@ -1479,7 +1479,7 @@ fn docs_footer_hyperlink_hover_highlights_whole_link_uniformly() {
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(WindowConfig::default().set_size(1200, 800).clone());
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).expect("headless footer hover app");
     let footer_root: NodeId = app.mount(move || DocsViewerState::mount_footer(&site, tokens));
     let _: FrameStats = app.step_frame().expect("initial footer frame");
@@ -1755,7 +1755,7 @@ fn docs_hover_invariance_css_and_toc_scroll_chain_consistency() {
     let _: &mut WindowConfig = win.set_size(1280, 800).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).expect("docs viewer app");
     let st_mount: DocsViewerState = state.clone();
     let _: NodeId = app.mount(move || mount_docs_viewer_with_state(&st_mount));
@@ -1852,7 +1852,7 @@ fn docs_home_hides_sidebar_projects_scope_sidebar_and_topbar_directory_page_show
     assert!(!state.is_sidebar_hidden_route("/alpha/guide"));
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(WindowConfig::default().set_size(1440, 900).clone());
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).expect("headless docs app");
     let st_mount: DocsViewerState = state.clone();
     let _: NodeId = app.mount(move || mount_docs_viewer_with_state(&st_mount));
@@ -1942,7 +1942,7 @@ fn docs_catalog_sha_copy_auto_resets_and_topbar_controls_share_outline_surface()
         )]);
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(WindowConfig::default().set_size(1280, 900).clone());
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).expect("catalog app");
     let st_mount: DocsViewerState = state.clone();
     let root_id: NodeId = app.mount(move || mount_docs_viewer_with_state(&st_mount));
@@ -2152,7 +2152,7 @@ fn docs_no_toc_caps_content_and_blocks_auto_expand_vertically_with_horizontal_sc
     );
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(WindowConfig::default().set_size(1440, 800).clone());
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).expect("headless no-toc docs app");
     let st_mount: DocsViewerState = state.clone();
     let _: NodeId = app.mount(move || mount_docs_viewer_with_state(&st_mount));
@@ -2398,7 +2398,7 @@ fn docs_multi_route_sticky_toc_viewport_clamp_section_pagination_home_directory_
     assert!(swipe_barriers.iter().any(|s: &String| s.is_empty()));
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(WindowConfig::default().set_size(1280, 760).clone());
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).expect("headless multi-route app");
     let st_mount: DocsViewerState = state.clone();
     let root_id: NodeId = app.mount(move || mount_docs_viewer_with_state(&st_mount));
@@ -2748,7 +2748,7 @@ fn docs_no_toc_long_code_block_page_scrolls_vertically() {
     );
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(WindowConfig::default().set_size(1440, 800).clone());
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).expect("headless app");
     let st_mount: DocsViewerState = state.clone();
     let _: NodeId = app.mount(move || mount_docs_viewer_with_state(&st_mount));
@@ -2900,7 +2900,7 @@ fn docs_no_toc_long_code_block_scrolls_inside_capped_prose_and_mobile() {
     );
     let mut desktop_cfg: AppConfig = AppConfig::default();
     desktop_cfg.set_window(WindowConfig::default().set_size(1440, 800).clone());
-    let _: &mut AppConfig = desktop_cfg.set_headless(true);
+    let _: &mut AppConfig = desktop_cfg.set_mode(AppMode::Headless);
     let mut desktop_app: App = App::new(desktop_cfg).expect("headless desktop app");
     let desktop_mount_state: DocsViewerState = desktop_state.clone();
     let _: NodeId = desktop_app.mount(move || mount_docs_viewer_with_state(&desktop_mount_state));
@@ -3005,7 +3005,7 @@ fn docs_no_toc_long_code_block_scrolls_inside_capped_prose_and_mobile() {
     );
     let mut mobile_cfg: AppConfig = AppConfig::default();
     mobile_cfg.set_window(WindowConfig::default().set_size(390, 844).clone());
-    let _: &mut AppConfig = mobile_cfg.set_headless(true);
+    let _: &mut AppConfig = mobile_cfg.set_mode(AppMode::Headless);
     let mut mobile_app: App = App::new(mobile_cfg).expect("headless mobile app");
     let mobile_mount_state: DocsViewerState = mobile_state.clone();
     let _: NodeId = mobile_app.mount(move || mount_docs_viewer_with_state(&mobile_mount_state));
@@ -3097,7 +3097,7 @@ fn docs_right_toc_row_text_is_vertically_centered_in_idle_hover_and_active_state
     );
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(WindowConfig::default().set_size(1440, 800).clone());
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).expect("headless app");
     let mount_state: DocsViewerState = state.clone();
     let mount_root: NodeId = app.mount(move || mount_docs_viewer_with_state(&mount_state));
@@ -3290,7 +3290,7 @@ fn docs_multi_image_article_scroll_preserves_all_fourteen_images_without_flicker
     );
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(WindowConfig::default().set_size(1440, 800).clone());
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).expect("headless app");
     let mount_state: DocsViewerState = state.clone();
     let _: NodeId = app.mount(move || mount_docs_viewer_with_state(&mount_state));
@@ -3326,7 +3326,7 @@ fn docs_multi_image_article_scroll_preserves_all_fourteen_images_without_flicker
     }
     let mut cfg_loaded: AppConfig = AppConfig::default();
     cfg_loaded.set_window(WindowConfig::default().set_size(1440, 800).clone());
-    let _: &mut AppConfig = cfg_loaded.set_headless(true);
+    let _: &mut AppConfig = cfg_loaded.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg_loaded).expect("headless loaded app");
     let loaded_state: DocsViewerState = state.clone();
     let mount_root: NodeId = app.mount(move || mount_docs_viewer_with_state(&loaded_state));
@@ -3473,7 +3473,7 @@ fn docs_home_tiles_have_uniform_fixed_height_and_exact_card_hover_bounds() {
     );
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(WindowConfig::default().set_size(1440, 800).clone());
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).expect("headless home app");
     let st_mount: DocsViewerState = state.clone();
     let _: NodeId = app.mount(move || mount_docs_viewer_with_state(&st_mount));
@@ -3647,7 +3647,7 @@ fn docs_home_directory_uses_euv_tree_collapsed_to_level_one_by_default() {
     );
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(WindowConfig::default().set_size(1440, 900).clone());
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).expect("headless home tree app");
     let st_mount: DocsViewerState = state.clone();
     let _: NodeId = app.mount(move || mount_docs_viewer_with_state(&st_mount));
@@ -3741,7 +3741,7 @@ fn docs_directory_large_hub_collapses_cleanly_filters_live_and_avoids_stretched_
     );
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(WindowConfig::default().set_size(1440, 800).clone());
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).expect("headless directory app");
     let st_mount: DocsViewerState = state.clone();
     let _: NodeId = app.mount(move || mount_docs_viewer_with_state(&st_mount));
@@ -3861,7 +3861,7 @@ fn docs_portable_absolute_path_and_site_origin_navigation_work_without_hardcoded
     );
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(WindowConfig::default().set_size(1440, 800).clone());
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).expect("headless portal app");
     let st_mount: DocsViewerState = state.clone();
     let _: NodeId = app.mount(move || mount_docs_viewer_with_state(&st_mount));
@@ -3916,7 +3916,7 @@ fn docs_hover_styles_are_consistent_across_home_directory_sidebar_and_toc() {
     );
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(WindowConfig::default().set_size(1440, 1100).clone());
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).expect("headless consistency app");
     let st_mount: DocsViewerState = state.clone();
     let _: NodeId = app.mount(move || mount_docs_viewer_with_state(&st_mount));
@@ -4097,7 +4097,7 @@ fn docs_portable_href_navigation_and_directory_quick_chips_clear_and_toggle_all(
         .set_if_changed(DOCS_DIRECTORY_ROUTE.to_string());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(WindowConfig::default().set_size(1440, 800).clone());
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).expect("dir hub app");
     let mount_state: DocsViewerState = state.clone();
     let theme_mount: UiThemeState = theme_state.clone();
@@ -4751,7 +4751,7 @@ fn docs_toc_vertical_centering_and_clickable_topbar_and_article_breadcrumbs() {
         .get_mut_window()
         .set_size(1440, 900)
         .set_render(RenderConfig::software());
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).expect("docs desktop app");
     let mount_state: DocsViewerState = state.clone();
     let _: NodeId = app.mount(move || mount_docs_viewer_with_state(&mount_state));
@@ -4908,7 +4908,7 @@ fn docs_mobile_directory_button_opens_scoped_sidebar_drawer_and_omits_bottom_nav
         .get_mut_window()
         .set_size(390, 844)
         .set_render(RenderConfig::software());
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).expect("docs mobile drawer app");
     let mount_state: DocsViewerState = state.clone();
     let mount_fn = move || -> NodeId { mount_docs_viewer_with_state(&mount_state) };
@@ -4984,7 +4984,7 @@ fn docs_mobile_directory_button_opens_scoped_sidebar_drawer_and_omits_bottom_nav
         .get_mut_window()
         .set_size(1280, 820)
         .set_render(RenderConfig::software());
-    let _: &mut AppConfig = cfg_home.set_headless(true);
+    let _: &mut AppConfig = cfg_home.set_mode(AppMode::Headless);
     let mut app_home: App = App::new(cfg_home).expect("docs home tree app");
     let mount_home_state: DocsViewerState = state_home.clone();
     let mount_home_fn = move || -> NodeId { mount_docs_viewer_with_state(&mount_home_state) };
@@ -5105,7 +5105,7 @@ fn docs_home_balanced_card_rows_equal_widths_tree_directory_and_no_post_contact_
         );
         let mut cfg: AppConfig = AppConfig::default();
         cfg.set_window(WindowConfig::default().set_size(1280, 1400).clone());
-        let _: &mut AppConfig = cfg.set_headless(true);
+        let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
         let mut app: App = App::new(cfg).expect("balanced home app");
         let st_mount: DocsViewerState = state.clone();
         let root_id: NodeId = app.mount(move || mount_docs_viewer_with_state(&st_mount));

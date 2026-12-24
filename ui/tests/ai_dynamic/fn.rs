@@ -465,7 +465,7 @@ fn headless_interactive_mount_click_conditional_repeat_and_light_dark_render() {
         win.set_size(960, 720).set_render(RenderConfig::software());
         let mut cfg: AppConfig = AppConfig::default();
         cfg.set_window(win);
-        let _: &mut AppConfig = cfg.set_headless(true);
+        let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
         let mut app: App = App::new(cfg).expect("headless app");
         let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, mode);
         let events_log: Rc<RefCell<Vec<AiDynamicHostEvent>>> = Rc::new(RefCell::new(Vec::new()));
@@ -548,7 +548,7 @@ fn headless_streaming_json_signal_upgrades_live_from_partial_to_complete() {
     win.set_size(800, 600).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(win);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).expect("headless app");
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let json_sig: Signal<String> = Signal::new(
@@ -956,7 +956,7 @@ fn ai_dynamic_mounts_every_node_variant_interactive_control_and_theme_switch() {
     win.set_size(1200, 960).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(win);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).expect("headless kitchen sink app");
     let ext_state: Signal<AiDynamicStateMap> = Signal::new(spec.get_initial_state().clone());
     let host_events: Rc<RefCell<Vec<AiDynamicHostEvent>>> = Rc::new(RefCell::new(Vec::new()));
@@ -1032,7 +1032,7 @@ fn ai_dynamic_mounts_every_node_variant_interactive_control_and_theme_switch() {
         .get_mut_window()
         .set_size(640, 480)
         .set_render(RenderConfig::software());
-    let _: &mut AppConfig = cfg2.set_headless(true);
+    let _: &mut AppConfig = cfg2.set_mode(AppMode::Headless);
     let mut app2: App = App::new(cfg2).expect("headless err json app");
     let err_root: NodeId = app2.mount(move || {
         EuvAiDynamicUi::from_json_signal(json_err_sig, tokens)
@@ -1374,7 +1374,7 @@ badge_b = Badge("Ready", "primary")
     win.set_size(800, 600).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(win);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).expect("create headless app");
     let stream_sig: Signal<String> = Signal::new(full_openui[..cut].to_string());
     let state_sig: Signal<AiDynamicStateMap> = Signal::new(AiDynamicStateMap::new());
@@ -1451,7 +1451,7 @@ extras = Column([Textarea("bio", "Notes"), RadioGroup("choice", ["Alpha", "Beta"
     win.set_size(800, 600).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(win);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).expect("create headless app");
     let state_sig: Signal<AiDynamicStateMap> = Signal::new(spec.get_initial_state().clone());
     let _: NodeId = app.mount(move || {
@@ -1996,7 +1996,7 @@ play_tone(440, 50, 0.2, "square");
     win.set_size(800, 600).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(win);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).expect("headless app");
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::default(), ThemeMode::Light);
     let spec_sig: Signal<Option<AiDynamicSpec>> = Signal::new(None);
@@ -2112,7 +2112,7 @@ s3d_auto = Viewport3d("Auto3D", { shape: "cube", accent: "#22c55e", auto_rotate:
     win.set_size(960, 800).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(win);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).expect("headless app");
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::default(), ThemeMode::Dark);
     let state_sig: Signal<AiDynamicStateMap> = Signal::new(spec.get_initial_state().clone());
@@ -2241,7 +2241,7 @@ fn ai_dynamic_vm_openui_and_serde_defaults_full_branch_coverage() {
     win.set_size(900, 700).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(win);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).expect("headless defaults app");
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::default(), ThemeMode::Light);
     let _: NodeId = app.mount(move || EuvAiDynamicUi::from_spec(minimal_spec, tokens).mount());
@@ -2944,7 +2944,7 @@ fn keyed_reconciliation_preserves_existing_node_ids_focus_and_scroll_across_stre
     let mut win: WindowConfig = WindowConfig::default();
     let _: &mut WindowConfig = win.set_size(960, 720).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
-    let _: &mut AppConfig = cfg.set_window(win).set_headless(true);
+    let _: &mut AppConfig = cfg.set_window(win).set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).unwrap();
     let stream_sig: Signal<String> = Signal::new(String::new());
     let state_sig: Signal<AiDynamicStateMap> = Signal::new(AiDynamicStateMap::new());
@@ -3195,7 +3195,7 @@ fn round1_incremental_compiler_and_reconciler_cover_all_edge_branches() {
     let mut win: WindowConfig = WindowConfig::default();
     let _: &mut WindowConfig = win.set_size(640, 480).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
-    let _: &mut AppConfig = cfg.set_window(win).set_headless(true);
+    let _: &mut AppConfig = cfg.set_window(win).set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).unwrap();
     let spec_sig: Signal<Option<AiDynamicSpec>> = Signal::new(Some(AiDynamicSpec::new(
         AI_DYNAMIC_SCHEMA_VERSION,
@@ -3231,4 +3231,612 @@ fn round1_incremental_compiler_and_reconciler_cover_all_edge_branches() {
     let _: FrameStats = app.step_frame().unwrap();
     let _: bool = spec_sig.set(None);
     let _: FrameStats = app.step_frame().unwrap();
+}
+
+#[test]
+fn round2_zero_clone_readonly_dispatch_style_effects_and_new_widgets() {
+    ReactiveRuntime::reset();
+    AiDynamicSpec::reset_dispatch_perf_stats();
+    let mut init_state: AiDynamicStateMap = AiDynamicStateMap::new();
+    let _: Option<Value> = init_state.insert("count".to_string(), Value::from(10_i64));
+    let _: Option<Value> = init_state.insert("acc_idx".to_string(), Value::from(0_i64));
+    let _: Option<Value> = init_state.insert("bc_idx".to_string(), Value::from(1_i64));
+    let mut handlers: BTreeMap<String, Vec<AiDynamicOp>> = BTreeMap::new();
+    let _: Option<Vec<AiDynamicOp>> = handlers.insert(
+        "ro_handler".to_string(),
+        vec![
+            AiDynamicOp::Toast {
+                message_expr: "Read {{count}}".to_string(),
+                tone: AiDynamicTone::Primary,
+            },
+            AiDynamicOp::CopyText {
+                text_expr: "{{count}}".to_string(),
+            },
+            AiDynamicOp::OpenWebView {
+                url_expr: "https://example.com".to_string(),
+                title_expr: "Docs".to_string(),
+            },
+            AiDynamicOp::OpenWebView {
+                url_expr: "javascript:alert(1)".to_string(),
+                title_expr: String::new(),
+            },
+            AiDynamicOp::CloseWebView,
+            AiDynamicOp::EmitAction {
+                action: "ping".to_string(),
+                payload_expr: "count".to_string(),
+            },
+            AiDynamicOp::PlaySound {
+                cue: "click".to_string(),
+                volume: 0.5,
+                pan: 0.0,
+                pitch: 1.0,
+            },
+            AiDynamicOp::PlayTone {
+                freq_hz: 440.0,
+                duration_ms: 80,
+                wave: "sine".to_string(),
+                volume: 0.4,
+            },
+            AiDynamicOp::SendPrompt {
+                prompt_expr: "Hello {{count}}".to_string(),
+            },
+        ],
+    );
+    let _: Option<Vec<AiDynamicOp>> = handlers.insert(
+        "mut_handler".to_string(),
+        vec![
+            AiDynamicOp::Increment {
+                key: "count".to_string(),
+                delta: 2.0,
+            },
+            AiDynamicOp::Navigate {
+                route: "/detail/{{count}}".to_string(),
+            },
+        ],
+    );
+    let _: Option<Vec<AiDynamicOp>> = handlers.insert(
+        "script_handler".to_string(),
+        vec![AiDynamicOp::RunScript {
+            code: "state.count = state.count + 1;".to_string(),
+        }],
+    );
+    let state_sig: Signal<AiDynamicStateMap> = Signal::new(init_state.clone());
+    let emitted: Rc<RefCell<Vec<AiDynamicHostEvent>>> = Rc::new(RefCell::new(Vec::new()));
+    let emitted_cb: Rc<RefCell<Vec<AiDynamicHostEvent>>> = Rc::clone(&emitted);
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let runtime: AiDynamicRuntime = AiDynamicRuntime::create(
+        state_sig,
+        Rc::new(init_state),
+        Rc::new(handlers),
+        Rc::new(RefCell::new(AudioBus::default())),
+        Some(Rc::new(RefCell::new(move |ev: AiDynamicHostEvent| {
+            emitted_cb.borrow_mut().push(ev);
+        }))),
+        tokens,
+    );
+    let ro_ops: Vec<AiDynamicOp> = vec![AiDynamicOp::If {
+        condition_expr: "count == 10".to_string(),
+        then_ops: vec![AiDynamicOp::CallHandler {
+            handler_id: "ro_handler".to_string(),
+            args: BTreeMap::from([("arg".to_string(), "count".to_string())]),
+        }],
+        else_ops: Vec::new(),
+    }];
+    runtime.execute_ops(&ro_ops, &AiDynamicEvalScope::default());
+    let (clones_after_ro, readonly_after_ro): (u64, u64) = AiDynamicSpec::dispatch_perf_stats();
+    assert_eq!(clones_after_ro, 0);
+    assert_eq!(readonly_after_ro, 1);
+    assert!(emitted.borrow().len() >= 6);
+    let mut_ops: Vec<AiDynamicOp> = vec![AiDynamicOp::CallHandler {
+        handler_id: "mut_handler".to_string(),
+        args: BTreeMap::new(),
+    }];
+    runtime.execute_ops(&mut_ops, &AiDynamicEvalScope::default());
+    let (clones_after_mut, _): (u64, u64) = AiDynamicSpec::dispatch_perf_stats();
+    assert_eq!(clones_after_mut, 1);
+    let st_after: AiDynamicStateMap = state_sig.get_untracked();
+    assert_eq!(st_after.get("count"), Some(&Value::from(12)));
+    assert_eq!(
+        st_after.get(AI_DYNAMIC_ROUTE_STATE_KEY),
+        Some(&Value::String("/detail/12".to_string()))
+    );
+    let script_ops: Vec<AiDynamicOp> = vec![AiDynamicOp::CallHandler {
+        handler_id: "script_handler".to_string(),
+        args: BTreeMap::new(),
+    }];
+    runtime.execute_ops(&script_ops, &AiDynamicEvalScope::default());
+    assert_eq!(
+        state_sig.get_untracked().get("count"),
+        Some(&Value::from(13))
+    );
+    let noop_set: Vec<AiDynamicOp> = vec![AiDynamicOp::SetState {
+        key: "count".to_string(),
+        value: Value::from(13),
+    }];
+    runtime.execute_ops(&noop_set, &AiDynamicEvalScope::default());
+    let mut style_spec: AiDynamicStyle = AiDynamicStyle::default();
+    let _: &mut AiDynamicStyle = style_spec
+        .set_padding(Some(8.0))
+        .set_padding_top(Some(12.0))
+        .set_padding_right(Some(16.0))
+        .set_padding_bottom(Some(10.0))
+        .set_padding_left(Some(14.0))
+        .set_radius(Some(6.0))
+        .set_radius_tl(Some(12.0))
+        .set_radius_tr(Some(10.0))
+        .set_radius_br(Some(8.0))
+        .set_radius_bl(Some(4.0))
+        .set_backdrop_blur(Some(16.0))
+        .set_translate_x(Some(4.0))
+        .set_translate_y(Some(-2.0))
+        .set_scale_x(Some(1.05))
+        .set_scale_y(Some(1.05))
+        .set_rotate_deg(Some(3.0))
+        .set_transition_ms(Some(180))
+        .set_pointer_events("none".to_string());
+    let compiled_none: Style = compile_ai_dynamic_style(&style_spec, tokens);
+    assert_eq!(
+        compiled_none.get_paint().get_pointer_events(),
+        PointerEvents::None
+    );
+    assert!((compiled_none.get_paint().get_transform().get_translate_x() - 4.0).abs() < 0.01);
+    assert!((compiled_none.get_paint().get_radius().get_top_left() - 12.0).abs() < 0.01);
+    let _: &mut AiDynamicStyle = style_spec.set_pointer_events("auto".to_string());
+    let compiled_auto: Style = compile_ai_dynamic_style(&style_spec, tokens);
+    assert_eq!(
+        compiled_auto.get_paint().get_pointer_events(),
+        PointerEvents::Auto
+    );
+    let openui_src: &str = r###"
+title = "Round 2 Parity"
+state = { "acc": 0, "bc": 1 }
+root = Column([
+  Accordion([{"title": "FAQ 1", "content": "Answer 1"}], "acc"),
+  Timeline([{"title": "v0.77.4", "timestamp": "Now", "detail": "Shipped"}]),
+  Breadcrumb(["Home", "Settings", "Updates"], "bc"),
+  StreamingMarkdown("## Live Markdown\n\n- Ready", true)
+])
+"###;
+    let parsed_spec: AiDynamicSpec = AiDynamicSpec::parse(openui_src).expect("parse round2 openui");
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(800, 600).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win).set_mode(AppMode::Headless);
+    let mut app: App = App::new(cfg).unwrap();
+    let glass_spec: AiDynamicSpec = AiDynamicSpec::new(
+        AI_DYNAMIC_SCHEMA_VERSION,
+        "Glass".to_string(),
+        String::new(),
+        AiDynamicStateMap::new(),
+        AiDynamicNode::Column {
+            gap: 8.0,
+            padding: 8.0,
+            align: AiDynamicAlign::Stretch,
+            children: vec![
+                AiDynamicNode::Box {
+                    style: style_spec.clone(),
+                    style_expr: String::new(),
+                    on_click: Vec::new(),
+                    children: vec![parsed_spec.get_root().clone()],
+                },
+                AiDynamicNode::Stack {
+                    style: style_spec,
+                    children: vec![AiDynamicNode::Breadcrumb {
+                        items: vec!["A".to_string(), "B".to_string()],
+                        state_key: "bc_idx".to_string(),
+                        on_select: vec![AiDynamicOp::Navigate {
+                            route: "/crumb".to_string(),
+                        }],
+                    }],
+                },
+            ],
+        },
+    );
+    let _: NodeId = app.mount(move || {
+        EuvAiDynamicUi::new(AiDynamicSource::Spec(Box::new(glass_spec.clone())), tokens).render()
+    });
+    let stats: FrameStats = app.step_frame().unwrap();
+    assert!(stats.get_layout_nodes() > 10);
+}
+
+#[test]
+fn round2_branch_coverage_completeness() {
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
+    let mut handlers: BTreeMap<String, Vec<AiDynamicOp>> = BTreeMap::new();
+    let _: Option<Vec<AiDynamicOp>> = handlers.insert(
+        "ro_child".to_string(),
+        vec![AiDynamicOp::Toast {
+            message_expr: "ro".to_string(),
+            tone: AiDynamicTone::default(),
+        }],
+    );
+    let _: Option<Vec<AiDynamicOp>> = handlers.insert(
+        "mut_child".to_string(),
+        vec![AiDynamicOp::SetState {
+            key: "k".to_string(),
+            value: json!(1),
+        }],
+    );
+    let _: Option<Vec<AiDynamicOp>> = handlers.insert(
+        "script_child".to_string(),
+        vec![AiDynamicOp::RunScript {
+            code: "state.k = 2;".to_string(),
+        }],
+    );
+    let _: Option<Vec<AiDynamicOp>> = handlers.insert(
+        "ro_loop".to_string(),
+        vec![AiDynamicOp::CallHandler {
+            handler_id: "ro_loop".to_string(),
+            args: BTreeMap::new(),
+        }],
+    );
+    assert!(ops_can_mutate_state(
+        &[],
+        &handlers,
+        AI_DYNAMIC_OP_CLASSIFY_MAX_DEPTH
+    ));
+    assert!(ops_can_mutate_state(
+        &[AiDynamicOp::If {
+            condition_expr: "true".to_string(),
+            then_ops: vec![AiDynamicOp::SetState {
+                key: "a".to_string(),
+                value: json!(1),
+            }],
+            else_ops: Vec::new(),
+        }],
+        &handlers,
+        0,
+    ));
+    assert!(ops_can_mutate_state(
+        &[AiDynamicOp::If {
+            condition_expr: "true".to_string(),
+            then_ops: Vec::new(),
+            else_ops: vec![AiDynamicOp::SetState {
+                key: "a".to_string(),
+                value: json!(1),
+            }],
+        }],
+        &handlers,
+        0,
+    ));
+    assert!(!ops_can_mutate_state(
+        &[AiDynamicOp::CallHandler {
+            handler_id: "missing".to_string(),
+            args: BTreeMap::new(),
+        }],
+        &handlers,
+        0,
+    ));
+    assert!(!ops_can_mutate_state(
+        &[AiDynamicOp::CallHandler {
+            handler_id: "ro_child".to_string(),
+            args: BTreeMap::new(),
+        }],
+        &handlers,
+        0,
+    ));
+    assert!(ops_can_mutate_state(
+        &[AiDynamicOp::CallHandler {
+            handler_id: "mut_child".to_string(),
+            args: BTreeMap::new(),
+        }],
+        &handlers,
+        0,
+    ));
+    assert!(ops_need_rollback(
+        &[],
+        &handlers,
+        AI_DYNAMIC_OP_CLASSIFY_MAX_DEPTH
+    ));
+    assert!(ops_need_rollback(
+        &[AiDynamicOp::If {
+            condition_expr: "true".to_string(),
+            then_ops: vec![AiDynamicOp::RunScript {
+                code: "state.a = 1;".to_string(),
+            }],
+            else_ops: Vec::new(),
+        }],
+        &handlers,
+        0,
+    ));
+    assert!(ops_need_rollback(
+        &[AiDynamicOp::If {
+            condition_expr: "true".to_string(),
+            then_ops: Vec::new(),
+            else_ops: vec![AiDynamicOp::RunScript {
+                code: "state.a = 1;".to_string(),
+            }],
+        }],
+        &handlers,
+        0,
+    ));
+    assert!(ops_need_rollback(
+        &[AiDynamicOp::ForEach {
+            items_expr: "arr".to_string(),
+            item_var: "it".to_string(),
+            index_var: "i".to_string(),
+            ops: vec![AiDynamicOp::RunScript {
+                code: "state.a = 1;".to_string(),
+            }],
+        }],
+        &handlers,
+        0,
+    ));
+    assert!(!ops_need_rollback(
+        &[AiDynamicOp::While {
+            condition_expr: "false".to_string(),
+            max_iterations: 2,
+            ops: vec![AiDynamicOp::ToggleState {
+                key: "flag".to_string(),
+            }],
+        }],
+        &handlers,
+        0,
+    ));
+    assert!(!ops_need_rollback(
+        &[AiDynamicOp::CallHandler {
+            handler_id: "missing".to_string(),
+            args: BTreeMap::new(),
+        }],
+        &handlers,
+        0,
+    ));
+    assert!(!ops_need_rollback(
+        &[AiDynamicOp::CallHandler {
+            handler_id: "mut_child".to_string(),
+            args: BTreeMap::new(),
+        }],
+        &handlers,
+        0,
+    ));
+    assert!(ops_need_rollback(
+        &[AiDynamicOp::CallHandler {
+            handler_id: "script_child".to_string(),
+            args: BTreeMap::new(),
+        }],
+        &handlers,
+        0,
+    ));
+    let mut base_state: AiDynamicStateMap = AiDynamicStateMap::new();
+    let _: Option<Value> = base_state.insert("k".to_string(), json!(5));
+    let _: Option<Value> = base_state.insert("scalar".to_string(), json!("not_array"));
+    let _: Option<Value> =
+        base_state.insert(AI_DYNAMIC_ROUTE_STATE_KEY.to_string(), json!("/home"));
+    let scope: AiDynamicEvalScope = AiDynamicEvalScope::default();
+    let ev: BTreeMap<String, Value> = BTreeMap::new();
+    let mut ro_args: BTreeMap<String, String> = BTreeMap::new();
+    let _: Option<String> = ro_args.insert("x".to_string(), "1 + 2".to_string());
+    let ro_ops: Vec<AiDynamicOp> = vec![
+        AiDynamicOp::If {
+            condition_expr: "false".to_string(),
+            then_ops: vec![AiDynamicOp::Toast {
+                message_expr: "skip".to_string(),
+                tone: AiDynamicTone::default(),
+            }],
+            else_ops: vec![AiDynamicOp::Toast {
+                message_expr: String::new(),
+                tone: AiDynamicTone::default(),
+            }],
+        },
+        AiDynamicOp::CallHandler {
+            handler_id: "missing".to_string(),
+            args: BTreeMap::new(),
+        },
+        AiDynamicOp::CallHandler {
+            handler_id: "ro_child".to_string(),
+            args: ro_args,
+        },
+        AiDynamicOp::CopyText {
+            text_expr: "hello".to_string(),
+        },
+        AiDynamicOp::OpenWebView {
+            url_expr: "https://example.com".to_string(),
+            title_expr: String::new(),
+        },
+        AiDynamicOp::OpenWebView {
+            url_expr: "ftp://invalid".to_string(),
+            title_expr: "Bad".to_string(),
+        },
+        AiDynamicOp::CloseWebView,
+        AiDynamicOp::EmitAction {
+            action: "ping".to_string(),
+            payload_expr: String::new(),
+        },
+        AiDynamicOp::EmitAction {
+            action: "pong".to_string(),
+            payload_expr: "k + 1".to_string(),
+        },
+        AiDynamicOp::PlaySound {
+            cue: "click".to_string(),
+            volume: 0.5,
+            pan: 0.0,
+            pitch: 1.0,
+        },
+        AiDynamicOp::PlayTone {
+            freq_hz: 440.0,
+            duration_ms: 50,
+            wave: "sine".to_string(),
+            volume: 0.5,
+        },
+        AiDynamicOp::SendPrompt {
+            prompt_expr: String::new(),
+        },
+        AiDynamicOp::SendPrompt {
+            prompt_expr: "hi".to_string(),
+        },
+        AiDynamicOp::ResetState,
+    ];
+    let (ro_toast, ro_events): (Option<AiDynamicToastState>, Vec<AiDynamicHostEvent>) =
+        execute_ai_dynamic_readonly_ops(
+            &ro_ops,
+            &base_state,
+            &handlers,
+            &scope,
+            &ev,
+            (320.0, 200.0),
+        );
+    assert!(ro_toast.is_some());
+    assert!(ro_events.len() >= 6);
+    let (_, loop_ev): (Option<AiDynamicToastState>, Vec<AiDynamicHostEvent>) =
+        execute_ai_dynamic_readonly_ops(
+            &[AiDynamicOp::CallHandler {
+                handler_id: "ro_loop".to_string(),
+                args: BTreeMap::new(),
+            }],
+            &base_state,
+            &handlers,
+            &scope,
+            &ev,
+            (320.0, 200.0),
+        );
+    assert!(loop_ev.is_empty());
+    let mut noop_state: AiDynamicStateMap = base_state.clone();
+    let noop_ops: Vec<AiDynamicOp> = vec![
+        AiDynamicOp::SetState {
+            key: "k".to_string(),
+            value: json!(5),
+        },
+        AiDynamicOp::Increment {
+            key: "k".to_string(),
+            delta: 0.0,
+        },
+        AiDynamicOp::EvalExpr {
+            key: "k".to_string(),
+            expr: "k".to_string(),
+        },
+        AiDynamicOp::ResetState,
+        AiDynamicOp::Navigate {
+            route: "/home".to_string(),
+        },
+    ];
+    let (mutated_noop, _, _): (bool, Option<AiDynamicToastState>, Vec<AiDynamicHostEvent>) =
+        execute_ai_dynamic_ops_tracked(
+            &noop_ops,
+            &mut noop_state,
+            &base_state,
+            &handlers,
+            &scope,
+            &ev,
+            (320.0, 200.0),
+        );
+    assert!(!mutated_noop);
+    let (mutated_append, _, _): (bool, Option<AiDynamicToastState>, Vec<AiDynamicHostEvent>) =
+        execute_ai_dynamic_ops_tracked(
+            &[AiDynamicOp::AppendItem {
+                key: "scalar".to_string(),
+                value_expr: "1".to_string(),
+            }],
+            &mut noop_state,
+            &base_state,
+            &handlers,
+            &scope,
+            &ev,
+            (320.0, 200.0),
+        );
+    assert!(mutated_append);
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(800, 600).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win).set_mode(AppMode::Headless);
+    let mut app: App = App::new(cfg).unwrap();
+    let mut edge_style_1: AiDynamicStyle = AiDynamicStyle::default();
+    let _: &mut AiDynamicStyle = edge_style_1
+        .set_backdrop_blur(Some(f32::NAN))
+        .set_transition_ms(Some(0));
+    let mut edge_style_2: AiDynamicStyle = AiDynamicStyle::default();
+    let _: &mut AiDynamicStyle = edge_style_2
+        .set_backdrop_blur(Some(0.0))
+        .set_transition_ms(Some(120));
+    let mut edge_style_3: AiDynamicStyle = AiDynamicStyle::default();
+    let _: &mut AiDynamicStyle = edge_style_3
+        .set_backdrop_blur(Some(10.0))
+        .set_transition_ms(Some(120));
+    let edge_spec: AiDynamicSpec = AiDynamicSpec::new(
+        AI_DYNAMIC_SCHEMA_VERSION,
+        "Edge".to_string(),
+        String::new(),
+        AiDynamicStateMap::new(),
+        AiDynamicNode::Column {
+            gap: 6.0,
+            padding: 6.0,
+            align: AiDynamicAlign::Stretch,
+            children: vec![
+                AiDynamicNode::Box {
+                    style: edge_style_1,
+                    style_expr: String::new(),
+                    on_click: Vec::new(),
+                    children: vec![AiDynamicNode::Accordion {
+                        items: vec![
+                            AiDynamicAccordionItem::new("S1".to_string(), "Body1".to_string()),
+                            AiDynamicAccordionItem::new("S2".to_string(), "Body2".to_string()),
+                        ],
+                        state_key: String::new(),
+                    }],
+                },
+                AiDynamicNode::Box {
+                    style: edge_style_2,
+                    style_expr: String::new(),
+                    on_click: Vec::new(),
+                    children: vec![AiDynamicNode::Breadcrumb {
+                        items: vec!["Root".to_string(), "Leaf".to_string()],
+                        state_key: String::new(),
+                        on_select: Vec::new(),
+                    }],
+                },
+                AiDynamicNode::Box {
+                    style: edge_style_3,
+                    style_expr: String::new(),
+                    on_click: Vec::new(),
+                    children: vec![
+                        AiDynamicNode::Accordion {
+                            items: vec![
+                                AiDynamicAccordionItem::new("A1".to_string(), "C1".to_string()),
+                                AiDynamicAccordionItem::new("A2".to_string(), "C2".to_string()),
+                            ],
+                            state_key: "acc_open".to_string(),
+                        },
+                        AiDynamicNode::Breadcrumb {
+                            items: vec!["One".to_string(), "Two".to_string()],
+                            state_key: "bc_active".to_string(),
+                            on_select: vec![AiDynamicOp::Navigate {
+                                route: "/picked".to_string(),
+                            }],
+                        },
+                    ],
+                },
+            ],
+        },
+    );
+    set_reduced_motion(true);
+    let spec_rm: AiDynamicSpec = edge_spec.clone();
+    let _: NodeId = app.mount(move || {
+        EuvAiDynamicUi::new(AiDynamicSource::Spec(Box::new(spec_rm.clone())), tokens).render()
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    set_reduced_motion(false);
+    let state_sig: Signal<AiDynamicStateMap> = Signal::new(AiDynamicStateMap::new());
+    let root_mounted: NodeId = app.mount(move || {
+        EuvAiDynamicUi::new(AiDynamicSource::Spec(Box::new(edge_spec.clone())), tokens)
+            .state(state_sig)
+            .render()
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let click_nodes: Vec<NodeId> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut out: Vec<NodeId> = Vec::new();
+            let mut stack: Vec<NodeId> = vec![root_mounted];
+            while let Some(nid) = stack.pop() {
+                out.push(nid);
+                for child in tree.children_vec(nid) {
+                    stack.push(child);
+                }
+            }
+            out
+        },
+        Vec::new(),
+    );
+    for nid in click_nodes.iter() {
+        let _: bool = fire_event_on_node(&app, *nid, EventKind::Click(Point::new(0.0, 0.0)));
+        let _: FrameStats = app.step_frame().unwrap();
+    }
 }

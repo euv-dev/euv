@@ -12,7 +12,7 @@ impl Default for AppConfig {
             window: WindowConfig::default(),
             clear_color: COLOR_WHITE,
             retain_data_on_uninstall: true,
-            headless: false,
+            mode: AppMode::default(),
         }
     }
 }
@@ -202,7 +202,7 @@ impl AncestorChain {
 
 /// Core lifecycle, event dispatch, and frame rendering pipeline for `App`.
 impl App {
-    /// Creates an `App` bound to the active native OS/Web platform backend, or a deterministic offscreen `HeadlessPlatform` when `config.get_headless()` is `true`.
+    /// Creates an `App` bound to the active native OS/Web platform backend (`AppMode::Windowed`), or a deterministic offscreen `HeadlessPlatform` (`AppMode::Headless`).
     ///
     /// # Arguments
     ///
@@ -212,10 +212,9 @@ impl App {
     ///
     /// - `Result<Self, PlatformError>` - Initialized cross-platform app.
     pub fn new(config: AppConfig) -> Result<Self, PlatformError> {
-        let backend: Box<dyn PlatformBackend> = if config.get_headless() {
-            Box::new(HeadlessPlatform::default())
-        } else {
-            create_native_platform()
+        let backend: Box<dyn PlatformBackend> = match config.get_mode() {
+            AppMode::Headless => Box::new(HeadlessPlatform::default()),
+            AppMode::Windowed => create_native_platform(),
         };
         Self::with_platform(config, backend)
     }

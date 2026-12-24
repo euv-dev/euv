@@ -113,7 +113,7 @@ fn webview_sheet_early_close_before_settle_cancels_pending_attach_with_zero_nati
     win.set_size(430, 844).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(win);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).unwrap();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let open_sig: Signal<bool> = Signal::new(false);
@@ -192,7 +192,7 @@ fn webview_sheet_repeated_open_close_cycles_across_180hz_app_state_and_route_vis
         .set_render(RenderConfig::software());
     let mut app_cfg: AppConfig = AppConfig::default();
     app_cfg.set_window(win_cfg);
-    let _: &mut AppConfig = app_cfg.set_headless(true);
+    let _: &mut AppConfig = app_cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(app_cfg).unwrap();
     let _: NodeId = app.mount(move || {
         {
@@ -335,7 +335,7 @@ fn webview_sheet_live_url_change_reload_and_url_validation_work_immediately() {
     win.set_size(430, 844).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(win);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).unwrap();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let open_sig: Signal<bool> = Signal::new(false);
@@ -487,7 +487,7 @@ fn webview_sheet_mid_close_reopen_reuses_attached_native_webview_without_duplica
     win.set_size(430, 844).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(win);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).unwrap();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
     let open_sig: Signal<bool> = Signal::new(false);

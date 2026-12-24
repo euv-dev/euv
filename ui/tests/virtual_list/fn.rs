@@ -22,7 +22,7 @@ fn mount_list(total_items: usize, initial_scroll: f32) -> VirtualListHarness {
         .set_render(RenderConfig::software());
     let mut config: AppConfig = AppConfig::default();
     config.set_window(window);
-    let _: &mut AppConfig = config.set_headless(true);
+    let _: &mut AppConfig = config.set_mode(AppMode::Headless);
     let mut app: App = match App::new(config) {
         Ok(app) => app,
         Err(error) => panic!("{}", error),

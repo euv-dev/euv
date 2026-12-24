@@ -105,7 +105,7 @@ fn dev_bridge_rejects_evil_origin_for_read_action_and_preflight() {
     ReactiveRuntime::reset();
     let mut app: App = App::new({
         let mut headless_cfg: AppConfig = AppConfig::default();
-        let _: &mut AppConfig = headless_cfg.set_headless(true);
+        let _: &mut AppConfig = headless_cfg.set_mode(AppMode::Headless);
         headless_cfg
     })
     .unwrap();
@@ -161,7 +161,7 @@ fn dev_bridge_rejects_non_loopback_and_malformed_host_headers() {
     ReactiveRuntime::reset();
     let mut app: App = App::new({
         let mut headless_cfg: AppConfig = AppConfig::default();
-        let _: &mut AppConfig = headless_cfg.set_headless(true);
+        let _: &mut AppConfig = headless_cfg.set_mode(AppMode::Headless);
         headless_cfg
     })
     .unwrap();
@@ -217,7 +217,7 @@ fn dev_bridge_preserves_no_origin_loopback_read_action_and_preflight() {
     ReactiveRuntime::reset();
     let mut app: App = App::new({
         let mut headless_cfg: AppConfig = AppConfig::default();
-        let _: &mut AppConfig = headless_cfg.set_headless(true);
+        let _: &mut AppConfig = headless_cfg.set_mode(AppMode::Headless);
         headless_cfg
     })
     .unwrap();
@@ -267,7 +267,7 @@ fn dev_bridge_reflects_only_allowlisted_loopback_origins() {
     ReactiveRuntime::reset();
     let mut app: App = App::new({
         let mut headless_cfg: AppConfig = AppConfig::default();
-        let _: &mut AppConfig = headless_cfg.set_headless(true);
+        let _: &mut AppConfig = headless_cfg.set_mode(AppMode::Headless);
         headless_cfg
     })
     .unwrap();
@@ -334,7 +334,7 @@ fn dev_bridge_rejects_origin_allowlist_bypass_attempts() {
     ReactiveRuntime::reset();
     let mut app: App = App::new({
         let mut headless_cfg: AppConfig = AppConfig::default();
-        let _: &mut AppConfig = headless_cfg.set_headless(true);
+        let _: &mut AppConfig = headless_cfg.set_mode(AppMode::Headless);
         headless_cfg
     })
     .unwrap();
@@ -379,7 +379,7 @@ fn dev_bridge_rejects_duplicate_host_and_origin_headers() {
     ReactiveRuntime::reset();
     let mut app: App = App::new({
         let mut headless_cfg: AppConfig = AppConfig::default();
-        let _: &mut AppConfig = headless_cfg.set_headless(true);
+        let _: &mut AppConfig = headless_cfg.set_mode(AppMode::Headless);
         headless_cfg
     })
     .unwrap();

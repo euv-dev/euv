@@ -767,7 +767,7 @@ fn hyperlane_sse_live_hot_swap_isolates_routes_preserves_state_on_rollback_and_c
     win.set_size(640, 400).set_render(RenderConfig::software());
     let mut app_cfg: AppConfig = AppConfig::default();
     app_cfg.set_window(win);
-    let _: &mut AppConfig = app_cfg.set_headless(true);
+    let _: &mut AppConfig = app_cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(app_cfg).unwrap();
     let hub: DynamicUpdateHub = app.get_dynamic_hub().clone();
     let business_store: BusinessStateStore = BusinessStateStore::default();
@@ -2140,7 +2140,7 @@ fn cli_update_push_watch_live_app_step_frame_auto_sync_persistence_and_rollback_
         .set_render(RenderConfig::software());
     let mut app_cfg: AppConfig = AppConfig::default();
     app_cfg.set_window(win_cfg);
-    let _: &mut AppConfig = app_cfg.set_headless(true);
+    let _: &mut AppConfig = app_cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(app_cfg).unwrap();
     let hub: DynamicUpdateHub = app.get_dynamic_hub().clone();
     let mut proxy_cfg: HotUpdateProxyConfig =
@@ -2276,7 +2276,7 @@ fn cli_update_push_watch_live_app_step_frame_auto_sync_persistence_and_rollback_
     let mut server_2: UpdateServerHandle = start_update_server(srv_cfg_2).unwrap();
     let mut app_2: App = App::new({
         let mut headless_cfg: AppConfig = AppConfig::default();
-        let _: &mut AppConfig = headless_cfg.set_headless(true);
+        let _: &mut AppConfig = headless_cfg.set_mode(AppMode::Headless);
         headless_cfg
     })
     .unwrap();
@@ -2326,4 +2326,25 @@ fn cli_update_push_watch_live_app_step_frame_auto_sync_persistence_and_rollback_
     drop(app_2);
     server_2.shutdown();
     drop(fs::remove_dir_all(&base));
+}
+
+#[test]
+fn round2_mobile_host_templates_expose_live_updater_progress_and_guest_sync() {
+    let android_rs: &str = include_str!("../../src/builder/android/host_lib.rs.tmpl");
+    assert!(android_rs.contains("sync_android_guest_updater"));
+    assert!(android_rs.contains("push_guest_updater_sync"));
+    assert!(android_rs.contains(".total"));
+    assert!(android_rs.contains("android_call_http_download(&url_owned, &dest_str)"));
+    let android_java: &str = include_str!("../../src/builder/android/euv_native_bridge.java.tmpl");
+    assert!(android_java.contains("Accept-Encoding"));
+    assert!(android_java.contains("destPath + \".total\""));
+    assert!(android_java.contains("Content-Range"));
+    let ios_rs: &str = include_str!("../../src/builder/apple/ios_host_lib.rs.tmpl");
+    assert!(ios_rs.contains("sync_ios_guest_updater"));
+    assert!(ios_rs.contains("push_guest_updater_sync"));
+    assert!(ios_rs.contains("euv_ios_http_download_progress"));
+    let ios_m: &str = include_str!("../../src/builder/apple/ios_main.m.tmpl");
+    assert!(ios_m.contains("euv_ios_http_download_progress"));
+    assert!(ios_m.contains("Accept-Encoding"));
+    assert!(ios_m.contains("countOfBytesReceived"));
 }

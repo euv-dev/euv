@@ -5,7 +5,7 @@ fn headless_test_app() -> (App, WindowId) {
     win.set_size(640, 400).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(win);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let app: App = App::new(cfg).expect("headless app should initialize");
     let wid: WindowId = app.get_window_state().get_id();
     (app, wid)
@@ -1516,6 +1516,7 @@ fn release_updater_covers_parsing_selection_verification_lifecycle_and_local_cur
     assert_updater_cache_reuse_and_semver_rules();
     assert_updater_published_artifact_rules();
     assert_updater_wasm_live_mount_persistence_and_abi_rejection();
+    assert_updater_round2_authoritative_progress_and_stale_part_cleanup();
     ReleaseUpdateController::register_http_handler(None);
     if let Ok(listener) = TcpListener::bind("127.0.0.1:0")
         && let Ok(addr) = listener.local_addr()
@@ -2746,7 +2747,7 @@ fn indefinite_column_ignores_percent_flex_basis_on_mobile_portrait() {
     let _: &mut WindowConfig = win.set_size(412, 915).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).expect("portrait headless app should initialize");
     let cards_cell: Rc<RefCell<Vec<NodeId>>> = Rc::new(RefCell::new(Vec::new()));
     let def_child_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -3316,7 +3317,7 @@ fn app_guest_hot_swap_lifecycle_native_handoff_swap_clipboard_and_trap_rollback(
         .get_mut_window()
         .set_size(240, 160)
         .set_render(RenderConfig::software());
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).expect("headless app");
     let _: NodeId = app.mount(|| {
         let mut ctx: Context = Context::current();
@@ -3792,7 +3793,7 @@ fn app_guest_runner_platform_inits_event_traps_render_paths_and_gpu_present_reco
         .get_mut_window()
         .set_size(240, 160)
         .set_render(RenderConfig::software());
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).expect("headless app");
     let wid: WindowId = app.get_window_state().get_id();
     let _: NodeId = app.mount(|| {
@@ -5930,7 +5931,7 @@ fn app_guest_host_bridge_and_event_rebind_covers_all_variants_and_local_curl() {
     win.set_size(360, 240).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(win);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).expect("headless guest rebind app");
     let _: NodeId = app.mount(|| {
         let mut ctx: Context = current_context();
@@ -6392,7 +6393,7 @@ fn touch_drag_engages_at_six_dp_slop_without_ten_dp_dead_zone() {
     let _: &mut WindowConfig = win.set_size(360, 640).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).expect("headless scroll app");
     let wid: WindowId = app.get_window_state().get_id();
     let scroll_node_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -6641,12 +6642,18 @@ fn assert_release_updater_resumes_stalled_and_failed_downloads_on_foreground_ret
 fn updater_content_length_handles_redirects_206_resume_and_active_wasm_check() {
     let redirect_only: &str =
         "HTTP/2 302 \r\nlocation: https://objects.example/app.wasm\r\ncontent-length: 562\r\n\r\n";
-    assert_eq!(parse_final_content_length(redirect_only), 0);
+    assert_eq!(parse_final_content_length_with_resume(redirect_only, 0), 0);
     let redirect_then_200: &str =
         "HTTP/2 302 \r\ncontent-length: 562\r\n\r\nHTTP/2 200 \r\ncontent-length: 10485760\r\n\r\n";
-    assert_eq!(parse_final_content_length(redirect_then_200), 10_485_760);
+    assert_eq!(
+        parse_final_content_length_with_resume(redirect_then_200, 0),
+        10_485_760
+    );
     let resumed_206: &str = "HTTP/2 302 \r\ncontent-length: 0\r\n\r\nHTTP/2 206 \r\ncontent-length: 4000000\r\ncontent-range: bytes 6000000-9999999/10000000\r\n\r\n";
-    assert_eq!(parse_final_content_length(resumed_206), 10_000_000);
+    assert_eq!(
+        parse_final_content_length_with_resume(resumed_206, 0),
+        10_000_000
+    );
     let mut snap: ReleaseUpdateSnapshot = ReleaseUpdateSnapshot::default();
     let _: &mut ReleaseUpdateSnapshot = snap
         .set_phase(ReleaseUpdatePhase::Downloading)
@@ -6655,8 +6662,8 @@ fn updater_content_length_handles_redirects_206_resume_and_active_wasm_check() {
     assert_eq!(snap.progress_percent(), Some(60));
     assert!((snap.progress_fraction() - 0.60).abs() < 0.001);
     let mut headless_cfg: AppConfig = AppConfig::default();
-    let _: &mut AppConfig = headless_cfg.set_headless(true);
-    assert!(headless_cfg.get_headless());
+    let _: &mut AppConfig = headless_cfg.set_mode(AppMode::Headless);
+    assert!(headless_cfg.get_mode() == AppMode::Headless);
     let headless_app: App = App::new(headless_cfg).expect("unified App::new headless");
     assert_eq!(headless_app.platform_kind(), PlatformKind::Headless);
     let stamp: u128 = SystemTime::now()
@@ -6698,7 +6705,7 @@ fn updater_content_length_handles_redirects_206_resume_and_active_wasm_check() {
 #[test]
 fn guest_display_list_ticks_caret_blink_maximize_scroll_cancel_and_exit() {
     let mut cfg: AppConfig = AppConfig::default();
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut win: WindowConfig = WindowConfig::default();
     let _: &mut WindowConfig = win.set_size(400, 300);
     let _: &mut AppConfig = cfg.set_window(win);
@@ -6751,4 +6758,146 @@ fn guest_display_list_ticks_caret_blink_maximize_scroll_cancel_and_exit() {
     let _: &DisplayList =
         app.render_guest_display_list_with_dt(Size::new(400.0, 300.0), 2.0, 0.016);
     assert!(!app.get_running());
+}
+
+#[test]
+fn round2_app_mode_enum_and_updater_progress_and_size_invariants() {
+    assert_eq!(AppMode::default(), AppMode::Windowed);
+    let default_cfg: AppConfig = AppConfig::default();
+    assert_eq!(default_cfg.get_mode(), AppMode::Windowed);
+    let mut headless_cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = headless_cfg.set_mode(AppMode::Headless);
+    assert_eq!(headless_cfg.get_mode(), AppMode::Headless);
+    let headless_app: App = App::new(headless_cfg).expect("AppMode::Headless app");
+    assert_eq!(headless_app.platform_kind(), PlatformKind::Headless);
+    let partial_no_range: &str = "HTTP/2 206 \r\ncontent-length: 2500\r\n\r\n";
+    assert_eq!(
+        parse_final_content_length_with_resume(partial_no_range, 1000),
+        3500
+    );
+    let partial_with_range: &str =
+        "HTTP/2 206 \r\ncontent-length: 2500\r\ncontent-range: bytes 1000-3499/4000\r\n\r\n";
+    assert_eq!(
+        parse_final_content_length_with_resume(partial_with_range, 1000),
+        4000
+    );
+    let redirect_then_206: &str =
+        "HTTP/2 302 \r\ncontent-length: 120\r\n\r\nHTTP/2 206 \r\ncontent-length: 500\r\n\r\n";
+    assert_eq!(
+        parse_final_content_length_with_resume(redirect_then_206, 200),
+        700
+    );
+    let curl_args: Vec<String> = build_curl_args(
+        "https://example.com/a.wasm",
+        "/tmp/h",
+        "/tmp/p",
+        true,
+        false,
+    );
+    assert!(
+        curl_args
+            .iter()
+            .any(|arg: &String| arg == UPDATER_CURL_NO_BUFFER)
+    );
+    let mut snap: ReleaseUpdateSnapshot = ReleaseUpdateSnapshot::default();
+    let _: &mut ReleaseUpdateSnapshot = snap
+        .set_phase(ReleaseUpdatePhase::Downloading)
+        .set_downloaded_bytes(0)
+        .set_total_bytes(0);
+    assert_eq!(snap.progress_fraction(), 0.0);
+    assert_eq!(snap.progress_percent(), None);
+    let _: &mut ReleaseUpdateSnapshot = snap
+        .set_phase(ReleaseUpdatePhase::Verifying)
+        .set_downloaded_bytes(400)
+        .set_total_bytes(1000);
+    assert_eq!(snap.progress_fraction(), 1.0);
+    assert_eq!(snap.progress_percent(), Some(100));
+    let _: &mut ReleaseUpdateSnapshot = snap.set_total_bytes(0);
+    assert_eq!(snap.progress_fraction(), 1.0);
+    assert_eq!(snap.progress_percent(), None);
+}
+
+fn assert_updater_round2_authoritative_progress_and_stale_part_cleanup() {
+    let stamp: u128 = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d: Duration| d.as_nanos())
+        .unwrap_or(2);
+    let tmp_dir: PathBuf = env::temp_dir().join(format!("euv-r2-updater-prog-{stamp}"));
+    let ver_dir: PathBuf = tmp_dir.join("0.77.9");
+    let _: io::Result<()> = fs::create_dir_all(&ver_dir);
+    let stale_part: PathBuf = ver_dir.join("euv-showcase-guest.wasm.part");
+    let _: io::Result<()> = fs::write(&stale_part, vec![0xAAu8; 2048]);
+    let wasm_payload: Vec<u8> =
+        build_eb_guest_v2_wasm("0.77.9", Color::rgba(20, 40, 80, 255), false, false);
+    let actual_len: u64 = wasm_payload.len() as u64;
+    let fake_declared: u64 = actual_len.saturating_add(500);
+    let wasm_clone: Vec<u8> = wasm_payload.clone();
+    let asset_url: String = format!(
+        "{}{}{}",
+        "https:", "/", "/example.invalid/euv-showcase-guest.wasm"
+    );
+    ReleaseUpdateController::register_http_handler(Some(Arc::new(
+        move |url: &str,
+              dest: Option<&Path>,
+              on_progress: &dyn Fn(u64, u64),
+              _cancel: &AtomicBool| {
+            if url.contains("/releases") {
+                let json: String = format!(
+                    r#"[{{"tag_name":"v0.77.9","name":"v0.77.9","draft":false,"prerelease":false,"assets":[{{"name":"euv-showcase-guest.wasm","browser_download_url":"{asset_url}","size":{fake_declared}}}]}}]"#
+                );
+                return Ok(json.into_bytes());
+            }
+            let half: u64 = actual_len / 2;
+            on_progress(half, actual_len);
+            on_progress(actual_len, actual_len);
+            if let Some(path) = dest {
+                let _: io::Result<()> = fs::write(path, &wasm_clone);
+                return Ok(Vec::new());
+            }
+            Ok(wasm_clone.clone())
+        },
+    )));
+    let mut ctrl: ReleaseUpdateController =
+        ReleaseUpdateController::new("euv-dev/euv".to_string(), "0.77.0".to_string());
+    ctrl.set_download_dir(tmp_dir.clone());
+    assert!(ctrl.start_check());
+    let mut available: bool = false;
+    for _ in 0..80 {
+        if let Some(s) = ctrl.poll(None, RELEASE_HOT_UPDATE_SLOT)
+            && s.get_phase() == ReleaseUpdatePhase::Available
+        {
+            available = true;
+            break;
+        }
+        sleep(Duration::from_millis(10));
+    }
+    assert!(available);
+    let mgr_rc: Rc<RefCell<GuestHotSwapManager>> = Rc::new(RefCell::new(GuestHotSwapManager::new(
+        GuestRuntimeConfig::default(),
+    )));
+    ctrl.bind_guest_hot_swap(Rc::clone(&mgr_rc));
+    assert!(ctrl.start_download(ReleaseUpdateKind::WasmDynamic));
+    assert!(!stale_part.exists());
+    let mut saw_authoritative_total: bool = false;
+    let mut saw_complete: bool = false;
+    for _ in 0..120 {
+        if let Some(s) = ctrl.poll(None, RELEASE_HOT_UPDATE_SLOT) {
+            if s.get_total_bytes() == actual_len && s.get_downloaded_bytes() > 0 {
+                saw_authoritative_total = true;
+            }
+            if matches!(
+                s.get_phase(),
+                ReleaseUpdatePhase::Verifying | ReleaseUpdatePhase::AppliedWasm
+            ) {
+                assert_eq!(s.progress_fraction(), 1.0);
+                saw_complete = true;
+                break;
+            }
+        }
+        sleep(Duration::from_millis(10));
+    }
+    assert!(saw_authoritative_total);
+    assert!(saw_complete);
+    ReleaseUpdateController::register_http_handler(None);
+    let _: io::Result<()> = fs::remove_dir_all(&tmp_dir);
 }

@@ -224,7 +224,7 @@ fn external_fullscreen_exit_dismisses_component_portal_and_restores_inline_layou
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(1280, 800).set_render(RenderConfig::software());
     config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let fs_open: Signal<bool> = Signal::new(false);

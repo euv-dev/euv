@@ -10,7 +10,7 @@ fn mount_plain_virtual_list() -> (App, Signal<f32>) {
         .set_render(RenderConfig::software());
     let mut config: AppConfig = AppConfig::default();
     config.set_window(window);
-    let _: &mut AppConfig = config.set_headless(true);
+    let _: &mut AppConfig = config.set_mode(AppMode::Headless);
     let mut app: App = match App::new(config) {
         Ok(app) => app,
         Err(error) => panic!("{}", error),
@@ -70,7 +70,7 @@ fn mount_label_virtual_list() -> (App, Signal<f32>) {
         .set_render(RenderConfig::software());
     let mut config: AppConfig = AppConfig::default();
     config.set_window(window);
-    let _: &mut AppConfig = config.set_headless(true);
+    let _: &mut AppConfig = config.set_mode(AppMode::Headless);
     let mut app: App = match App::new(config) {
         Ok(app) => app,
         Err(error) => panic!("{}", error),

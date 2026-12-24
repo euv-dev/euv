@@ -849,7 +849,8 @@ pub(crate) fn validate_ai_dynamic_node(
                 ));
             }
         }
-        AiDynamicNode::FileExplorer { on_select, .. } => {
+        AiDynamicNode::FileExplorer { on_select, .. }
+        | AiDynamicNode::Breadcrumb { on_select, .. } => {
             if count_handler_ops(on_select) > AI_DYNAMIC_MAX_OPS_PER_HANDLER {
                 return Err(AiDynamicParseError::BudgetExceeded(
                     AI_DYNAMIC_ERR_OPS_LIMIT.to_string(),
@@ -1919,6 +1920,7 @@ pub(crate) fn mount_ai_dynamic_container_shell(
                     bind_style: dynamic_style_fn
                 }
             };
+            apply_ai_dynamic_style_scene_effects(&Context::current(), box_node, box_spec);
             if !on_click.is_empty() {
                 let ops_owned: Vec<AiDynamicOp> = on_click.clone();
                 let rt_clk: AiDynamicRuntime = runtime.clone();
@@ -1948,9 +1950,47 @@ pub(crate) fn mount_ai_dynamic_container_shell(
                     bind_style: stack_style_fn
                 }
             };
+            apply_ai_dynamic_style_scene_effects(&Context::current(), stack_node, stack_spec);
             Some((stack_node, stack_node))
         }
         _ => None,
+    }
+}
+
+/// Applies optional scene-level visual effects (`backdrop_blur` glassmorphism and declarative `transition_ms` entrance) declared on `spec` to `node_id`.
+///
+/// # Arguments
+///
+/// - `&Context` - Active UI mounting context.
+/// - `NodeId` - Target mounted scene node.
+/// - `&AiDynamicStyle` - Declarative dynamic style descriptor.
+pub(crate) fn apply_ai_dynamic_style_scene_effects(
+    ctx: &Context,
+    node_id: NodeId,
+    spec: &AiDynamicStyle,
+) {
+    if let Some(blur) = spec.get_backdrop_blur()
+        && blur.is_finite()
+        && blur > 0.0
+    {
+        ctx.get_scene().mutate(move |tree: &mut SceneTree| {
+            tree.set_backdrop_blur(node_id, blur.clamp(0.0, 64.0));
+        });
+    }
+    if let Some(ms) = spec.get_transition_ms()
+        && ms > 0
+    {
+        let secs: f32 = (ms.clamp(16, 2000) as f32) / 1000.0;
+        let dur: f32 = motion_duration(secs);
+        if dur > 0.0 {
+            ctx.get_scene().mutate(move |tree: &mut SceneTree| {
+                let mut transition: NodeTransition = NodeTransition::for_node(node_id)
+                    .with_duration(dur)
+                    .with_opacity(0.0, 1.0);
+                let _: &mut NodeTransition = transition.set_easing(MOTION_EASE_ENTER);
+                tree.start_transition(transition);
+            });
+        }
     }
 }
 
@@ -2748,14 +2788,374 @@ pub(crate) fn execute_ai_dynamic_ops(
     )
 }
 
-/// Executes a sequence of deterministic sandboxed `AiDynamicOp` mutations with full named handlers, script VM, and event payload context.
+/// Returns `true` when any operation in `ops` (or a referenced named handler) can mutate reactive state.
 ///
 /// # Arguments
 ///
-/// - `&[AiDynamicOp]` - Ordered operations to execute.
+/// - `&[AiDynamicOp]` - Operations to classify.
+/// - `&BTreeMap<String, Vec<AiDynamicOp>>` - Named handler pipelines.
+/// - `usize` - Current recursion depth.
+///
+/// # Returns
+///
+/// - `bool` - `false` when the pipeline is strictly read-only and eligible for the zero-clone dispatch fast path.
+#[must_use]
+pub(crate) fn ops_can_mutate_state(
+    ops: &[AiDynamicOp],
+    handlers: &BTreeMap<String, Vec<AiDynamicOp>>,
+    depth: usize,
+) -> bool {
+    if depth >= AI_DYNAMIC_OP_CLASSIFY_MAX_DEPTH {
+        return true;
+    }
+    for op in ops {
+        match op {
+            AiDynamicOp::Toast { .. }
+            | AiDynamicOp::CopyText { .. }
+            | AiDynamicOp::OpenWebView { .. }
+            | AiDynamicOp::CloseWebView
+            | AiDynamicOp::EmitAction { .. }
+            | AiDynamicOp::PlaySound { .. }
+            | AiDynamicOp::PlayTone { .. }
+            | AiDynamicOp::SendPrompt { .. } => {}
+            AiDynamicOp::If {
+                then_ops, else_ops, ..
+            } => {
+                if ops_can_mutate_state(then_ops, handlers, depth + 1)
+                    || ops_can_mutate_state(else_ops, handlers, depth + 1)
+                {
+                    return true;
+                }
+            }
+            AiDynamicOp::CallHandler { handler_id, .. } => {
+                if let Some(target) = handlers.get(handler_id)
+                    && ops_can_mutate_state(target, handlers, depth + 1)
+                {
+                    return true;
+                }
+            }
+            _ => return true,
+        }
+    }
+    false
+}
+
+/// Returns `true` when `ops` can invoke a fallible `RunScript` step requiring a transactional rollback snapshot.
+///
+/// # Arguments
+///
+/// - `&[AiDynamicOp]` - Operations to classify.
+/// - `&BTreeMap<String, Vec<AiDynamicOp>>` - Named handler pipelines.
+/// - `usize` - Current recursion depth.
+///
+/// # Returns
+///
+/// - `bool` - `true` when a rollback snapshot must be captured before execution.
+#[must_use]
+pub(crate) fn ops_need_rollback(
+    ops: &[AiDynamicOp],
+    handlers: &BTreeMap<String, Vec<AiDynamicOp>>,
+    depth: usize,
+) -> bool {
+    if depth >= AI_DYNAMIC_OP_CLASSIFY_MAX_DEPTH {
+        return true;
+    }
+    for op in ops {
+        match op {
+            AiDynamicOp::RunScript { .. } => return true,
+            AiDynamicOp::If {
+                then_ops, else_ops, ..
+            } => {
+                if ops_need_rollback(then_ops, handlers, depth + 1)
+                    || ops_need_rollback(else_ops, handlers, depth + 1)
+                {
+                    return true;
+                }
+            }
+            AiDynamicOp::ForEach { ops: body_ops, .. }
+            | AiDynamicOp::While { ops: body_ops, .. } => {
+                if ops_need_rollback(body_ops, handlers, depth + 1) {
+                    return true;
+                }
+            }
+            AiDynamicOp::CallHandler { handler_id, .. } => {
+                if let Some(target) = handlers.get(handler_id)
+                    && ops_need_rollback(target, handlers, depth + 1)
+                {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// Executes a strictly read-only operation slice directly against a borrowed `AiDynamicStateMap` without cloning state.
+///
+/// # Arguments
+///
+/// - `&[AiDynamicOp]` - Read-only operations to execute.
+/// - `&AiDynamicStateMap` - Borrowed immutable reactive state map.
+/// - `&BTreeMap<String, Vec<AiDynamicOp>>` - Named handler pipelines.
+/// - `&AiDynamicEvalScope` - Active loop evaluation scope.
+/// - `&BTreeMap<String, Value>` - Active event payload map.
+/// - `(f32, f32)` - Active viewport dimensions.
+///
+/// # Returns
+///
+/// - `(Option<AiDynamicToastState>, Vec<AiDynamicHostEvent>)` - Latest toast banner and emitted host events.
+pub(crate) fn execute_ai_dynamic_readonly_ops(
+    ops: &[AiDynamicOp],
+    state: &AiDynamicStateMap,
+    handlers: &BTreeMap<String, Vec<AiDynamicOp>>,
+    scope: &AiDynamicEvalScope,
+    event_map: &BTreeMap<String, Value>,
+    viewport_dims: (f32, f32),
+) -> (Option<AiDynamicToastState>, Vec<AiDynamicHostEvent>) {
+    let mut toast_out: Option<AiDynamicToastState> = None;
+    let mut events_out: Vec<AiDynamicHostEvent> = Vec::new();
+    let mut budget: usize = AI_DYNAMIC_MAX_OPS_PER_HANDLER.saturating_mul(16);
+    run_ai_dynamic_readonly_ops_inner(
+        ops,
+        state,
+        handlers,
+        (scope, event_map, viewport_dims),
+        &mut budget,
+        &mut toast_out,
+        &mut events_out,
+    );
+    (toast_out, events_out)
+}
+
+/// Recursive bounded zero-clone execution kernel for read-only `AiDynamicOp` pipelines.
+///
+/// # Arguments
+///
+/// - `&[AiDynamicOp]` - Read-only operations to execute.
+/// - `&AiDynamicStateMap` - Borrowed immutable reactive state map.
+/// - `&BTreeMap<String, Vec<AiDynamicOp>>` - Named handler pipelines.
+/// - `(&AiDynamicEvalScope, &BTreeMap<String, Value>, (f32, f32))` - Active loop scope, event payload map, and viewport dimensions.
+/// - `&mut usize` - Remaining step budget.
+/// - `&mut Option<AiDynamicToastState>` - Output toast slot.
+/// - `&mut Vec<AiDynamicHostEvent>` - Output host event buffer.
+fn run_ai_dynamic_readonly_ops_inner(
+    ops: &[AiDynamicOp],
+    state: &AiDynamicStateMap,
+    handlers: &BTreeMap<String, Vec<AiDynamicOp>>,
+    (scope, event_map, viewport_dims): (&AiDynamicEvalScope, &BTreeMap<String, Value>, (f32, f32)),
+    budget: &mut usize,
+    toast_out: &mut Option<AiDynamicToastState>,
+    events_out: &mut Vec<AiDynamicHostEvent>,
+) {
+    for op in ops {
+        if *budget == 0 {
+            break;
+        }
+        *budget -= 1;
+        match op {
+            AiDynamicOp::If {
+                condition_expr,
+                then_ops,
+                else_ops,
+            } => {
+                let branch: &[AiDynamicOp] =
+                    if AiDynamicSpec::eval_bool(condition_expr, state, scope) {
+                        then_ops
+                    } else {
+                        else_ops
+                    };
+                run_ai_dynamic_readonly_ops_inner(
+                    branch,
+                    state,
+                    handlers,
+                    (scope, event_map, viewport_dims),
+                    budget,
+                    toast_out,
+                    events_out,
+                );
+            }
+            AiDynamicOp::CallHandler { handler_id, args } => {
+                if let Some(target_ops) = handlers.get(handler_id) {
+                    let mut child_ev: BTreeMap<String, Value> = event_map.clone();
+                    for (k, expr_str) in args.iter() {
+                        let v: Value = eval_ai_dynamic_expr(expr_str, state, scope);
+                        let _: Option<Value> = child_ev.insert(k.clone(), v);
+                    }
+                    run_ai_dynamic_readonly_ops_inner(
+                        target_ops,
+                        state,
+                        handlers,
+                        (scope, &child_ev, viewport_dims),
+                        budget,
+                        toast_out,
+                        events_out,
+                    );
+                }
+            }
+            AiDynamicOp::Toast { message_expr, tone } => {
+                let msg: String = eval_ai_dynamic_text(message_expr, state, scope);
+                if !msg.is_empty() {
+                    *toast_out = Some(AiDynamicToastState::new(msg, *tone, 0));
+                }
+            }
+            AiDynamicOp::CopyText { text_expr } => {
+                let text: String = eval_ai_dynamic_text(text_expr, state, scope);
+                events_out.push(AiDynamicHostEvent::CopyText { text: text.clone() });
+                *toast_out = Some(AiDynamicToastState::new(
+                    format!("{AI_DYNAMIC_COPIED_PREFIX} {text}"),
+                    AiDynamicTone::Success,
+                    0,
+                ));
+            }
+            AiDynamicOp::OpenWebView {
+                url_expr,
+                title_expr,
+            } => {
+                let url: String = eval_ai_dynamic_text(url_expr, state, scope);
+                let title_raw: String = eval_ai_dynamic_text(title_expr, state, scope);
+                let title: String = if title_raw.is_empty() {
+                    AI_DYNAMIC_WEBVIEW_DEFAULT_TITLE.to_string()
+                } else {
+                    title_raw
+                };
+                if is_valid_webview_url(&url, false) {
+                    events_out.push(AiDynamicHostEvent::OpenWebView {
+                        url: url.clone(),
+                        title: title.clone(),
+                    });
+                    *toast_out = Some(AiDynamicToastState::new(
+                        format!("{AI_DYNAMIC_WEBVIEW_OPENED_PREFIX} {title} ({url})"),
+                        AiDynamicTone::Primary,
+                        0,
+                    ));
+                } else {
+                    *toast_out = Some(AiDynamicToastState::new(
+                        AI_DYNAMIC_ERR_INVALID_URL.to_string(),
+                        AiDynamicTone::Destructive,
+                        0,
+                    ));
+                }
+            }
+            AiDynamicOp::CloseWebView => {
+                events_out.push(AiDynamicHostEvent::CloseWebView);
+                *toast_out = Some(AiDynamicToastState::new(
+                    AI_DYNAMIC_WEBVIEW_CLOSED_MSG.to_string(),
+                    AiDynamicTone::Neutral,
+                    0,
+                ));
+            }
+            AiDynamicOp::EmitAction {
+                action,
+                payload_expr,
+            } => {
+                let payload: Value = if payload_expr.trim().is_empty() {
+                    Value::Null
+                } else {
+                    eval_ai_dynamic_expr(payload_expr, state, scope)
+                };
+                events_out.push(AiDynamicHostEvent::EmitAction {
+                    action: action.clone(),
+                    payload,
+                });
+            }
+            AiDynamicOp::PlaySound {
+                cue,
+                volume,
+                pan,
+                pitch,
+            } => {
+                events_out.push(AiDynamicHostEvent::PlaySound {
+                    cue: cue.clone(),
+                    volume: volume.clamp(0.0, 1.0),
+                    pan: pan.clamp(-1.0, 1.0),
+                    pitch: pitch.clamp(0.25, 4.0),
+                });
+            }
+            AiDynamicOp::PlayTone {
+                freq_hz,
+                duration_ms,
+                wave,
+                volume,
+            } => {
+                events_out.push(AiDynamicHostEvent::PlayTone {
+                    freq_hz: freq_hz.clamp(40.0, 8000.0),
+                    duration_ms: (*duration_ms).clamp(10, 2000),
+                    wave: wave.clone(),
+                    volume: volume.clamp(0.0, 1.0),
+                });
+            }
+            AiDynamicOp::SendPrompt { prompt_expr } => {
+                let prompt: String = eval_ai_dynamic_text(prompt_expr, state, scope);
+                if !prompt.is_empty() {
+                    events_out.push(AiDynamicHostEvent::SendPrompt { prompt });
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Executes `ops` against `state`, skipping rollback snapshots for non-script ops and reporting whether any state key changed.
+///
+/// # Arguments
+///
+/// - `&[AiDynamicOp]` - Operations to execute.
 /// - `&mut AiDynamicStateMap` - Mutable reactive state map.
-/// - `&AiDynamicStateMap` - Immutable initial state snapshot used by `ResetState`.
-/// - `&BTreeMap<String, Vec<AiDynamicOp>>` - Named reusable handlers map.
+/// - `&AiDynamicStateMap` - Immutable initial state snapshot for `ResetState`.
+/// - `&BTreeMap<String, Vec<AiDynamicOp>>` - Named reusable handlers.
+/// - `&AiDynamicEvalScope` - Active loop evaluation scope.
+/// - `&BTreeMap<String, Value>` - Active event payload map (`event.*`) exposed to `RunScript`.
+/// - `(f32, f32)` - Active viewport dimensions `(width, height)`.
+///
+/// # Returns
+///
+/// - `(bool, Option<AiDynamicToastState>, Vec<AiDynamicHostEvent>)` - `(state_mutated, latest_toast, host_events)`.
+pub(crate) fn execute_ai_dynamic_ops_tracked(
+    ops: &[AiDynamicOp],
+    state: &mut AiDynamicStateMap,
+    initial_state: &AiDynamicStateMap,
+    handlers: &BTreeMap<String, Vec<AiDynamicOp>>,
+    scope: &AiDynamicEvalScope,
+    event_map: &BTreeMap<String, Value>,
+    viewport_dims: (f32, f32),
+) -> (bool, Option<AiDynamicToastState>, Vec<AiDynamicHostEvent>) {
+    let rollback_state: Option<AiDynamicStateMap> = if ops_need_rollback(ops, handlers, 0) {
+        Some(state.clone())
+    } else {
+        None
+    };
+    let mut toast_out: Option<AiDynamicToastState> = None;
+    let mut events_out: Vec<AiDynamicHostEvent> = Vec::new();
+    let mut mutated: bool = false;
+    let mut budget: usize = AI_DYNAMIC_MAX_OPS_PER_HANDLER.saturating_mul(16);
+    if let Err(err) = run_ai_dynamic_ops_inner(
+        ops,
+        state,
+        (initial_state, handlers),
+        (scope, event_map, viewport_dims),
+        (&mut budget, &mut mutated),
+        &mut toast_out,
+        &mut events_out,
+    ) {
+        if let Some(prev) = rollback_state {
+            *state = prev;
+        }
+        mutated = false;
+        events_out.clear();
+        toast_out = Some(AiDynamicToastState::new(err, AiDynamicTone::Destructive, 0));
+    }
+    (mutated, toast_out, events_out)
+}
+
+/// Executes `ops` against `state` with full named handler, script VM, and event payload context.
+///
+/// # Arguments
+///
+/// - `&[AiDynamicOp]` - Operations to execute.
+/// - `&mut AiDynamicStateMap` - Mutable reactive state map.
+/// - `&AiDynamicStateMap` - Immutable initial state snapshot for `ResetState`.
+/// - `&BTreeMap<String, Vec<AiDynamicOp>>` - Named reusable handlers.
 /// - `&AiDynamicEvalScope` - Active loop evaluation scope.
 /// - `&BTreeMap<String, Value>` - Active event payload map (`event.*`) exposed to `RunScript`.
 /// - `(f32, f32)` - Active viewport dimensions `(width, height)`.
@@ -2772,23 +3172,16 @@ pub(crate) fn execute_ai_dynamic_ops_with_context(
     event_map: &BTreeMap<String, Value>,
     viewport_dims: (f32, f32),
 ) -> (Option<AiDynamicToastState>, Vec<AiDynamicHostEvent>) {
-    let rollback_state: AiDynamicStateMap = state.clone();
-    let mut toast_out: Option<AiDynamicToastState> = None;
-    let mut events_out: Vec<AiDynamicHostEvent> = Vec::new();
-    let mut budget: usize = AI_DYNAMIC_MAX_OPS_PER_HANDLER.saturating_mul(16);
-    if let Err(err) = run_ai_dynamic_ops_inner(
-        ops,
-        state,
-        (initial_state, handlers),
-        (scope, event_map, viewport_dims),
-        &mut budget,
-        &mut toast_out,
-        &mut events_out,
-    ) {
-        *state = rollback_state;
-        events_out.clear();
-        toast_out = Some(AiDynamicToastState::new(err, AiDynamicTone::Destructive, 0));
-    }
+    let (_, toast_out, events_out): (bool, Option<AiDynamicToastState>, Vec<AiDynamicHostEvent>) =
+        execute_ai_dynamic_ops_tracked(
+            ops,
+            state,
+            initial_state,
+            handlers,
+            scope,
+            event_map,
+            viewport_dims,
+        );
     (toast_out, events_out)
 }
 
@@ -2800,7 +3193,7 @@ pub(crate) fn execute_ai_dynamic_ops_with_context(
 /// - `&mut AiDynamicStateMap` - Mutable reactive state map.
 /// - `(&AiDynamicStateMap, &BTreeMap<String, Vec<AiDynamicOp>>)` - Immutable initial state snapshot and named handlers map.
 /// - `(&AiDynamicEvalScope, &BTreeMap<String, Value>, (f32, f32))` - Active loop scope, event payload map, and viewport dimensions.
-/// - `&mut usize` - Remaining execution step budget.
+/// - `(&mut usize, &mut bool)` - Remaining execution step budget and state-mutation dirty flag.
 /// - `&mut Option<AiDynamicToastState>` - Output toast slot.
 /// - `&mut Vec<AiDynamicHostEvent>` - Output host event buffer.
 ///
@@ -2812,7 +3205,7 @@ pub(crate) fn run_ai_dynamic_ops_inner(
     state: &mut AiDynamicStateMap,
     (initial_state, handlers): (&AiDynamicStateMap, &BTreeMap<String, Vec<AiDynamicOp>>),
     (scope, event_map, viewport_dims): (&AiDynamicEvalScope, &BTreeMap<String, Value>, (f32, f32)),
-    budget: &mut usize,
+    (budget, mutated): (&mut usize, &mut bool),
     toast_out: &mut Option<AiDynamicToastState>,
     events_out: &mut Vec<AiDynamicHostEvent>,
 ) -> Result<(), String> {
@@ -2823,27 +3216,36 @@ pub(crate) fn run_ai_dynamic_ops_inner(
         *budget -= 1;
         match op {
             AiDynamicOp::SetState { key, value } => {
-                if !key.is_empty() {
+                if !key.is_empty() && state.get(key) != Some(value) {
                     let _: Option<Value> = state.insert(key.clone(), value.clone());
+                    *mutated = true;
                 }
             }
             AiDynamicOp::ToggleState { key } => {
                 if !key.is_empty() {
                     let current: bool = state.get(key).map(value_to_bool).unwrap_or(false);
                     let _: Option<Value> = state.insert(key.clone(), Value::Bool(!current));
+                    *mutated = true;
                 }
             }
             AiDynamicOp::Increment { key, delta } => {
                 if !key.is_empty() {
                     let current: f64 = state.get(key).map(value_to_f64).unwrap_or(0.0);
                     let next: f64 = current + *delta;
-                    let _: Option<Value> = state.insert(key.clone(), f64_to_json_value(next));
+                    let next_val: Value = f64_to_json_value(next);
+                    if state.get(key) != Some(&next_val) {
+                        let _: Option<Value> = state.insert(key.clone(), next_val);
+                        *mutated = true;
+                    }
                 }
             }
             AiDynamicOp::EvalExpr { key, expr } => {
                 if !key.is_empty() {
                     let evaluated: Value = eval_ai_dynamic_expr(expr, state, scope);
-                    let _: Option<Value> = state.insert(key.clone(), evaluated);
+                    if state.get(key) != Some(&evaluated) {
+                        let _: Option<Value> = state.insert(key.clone(), evaluated);
+                        *mutated = true;
+                    }
                 }
             }
             AiDynamicOp::AppendItem { key, value_expr } => {
@@ -2855,9 +3257,11 @@ pub(crate) fn run_ai_dynamic_ops_inner(
                     if let Some(arr) = entry.as_array_mut() {
                         if arr.len() < AI_DYNAMIC_MAX_REPEAT_ITEMS {
                             arr.push(next_item);
+                            *mutated = true;
                         }
                     } else {
                         *entry = Value::Array(vec![next_item]);
+                        *mutated = true;
                     }
                 }
             }
@@ -2871,6 +3275,7 @@ pub(crate) fn run_ai_dynamic_ops_inner(
                         let idx: usize = raw_idx.round() as usize;
                         if idx < arr.len() {
                             let _: Value = arr.remove(idx);
+                            *mutated = true;
                         }
                     }
                 }
@@ -2891,6 +3296,7 @@ pub(crate) fn run_ai_dynamic_ops_inner(
                         let idx: usize = raw_idx.round() as usize;
                         if let Some(obj) = arr.get_mut(idx).and_then(Value::as_object_mut) {
                             let _: Option<Value> = obj.insert(field.clone(), next_val);
+                            *mutated = true;
                         }
                     }
                 }
@@ -2910,6 +3316,7 @@ pub(crate) fn run_ai_dynamic_ops_inner(
                         if let Some(obj) = arr.get_mut(idx).and_then(Value::as_object_mut) {
                             let cur: bool = obj.get(field).map(value_to_bool).unwrap_or(false);
                             let _: Option<Value> = obj.insert(field.clone(), Value::Bool(!cur));
+                            *mutated = true;
                         }
                     }
                 }
@@ -2934,10 +3341,14 @@ pub(crate) fn run_ai_dynamic_ops_inner(
                         }
                     }
                     let _: Option<Value> = state.insert(key.clone(), Value::Array(filtered));
+                    *mutated = true;
                 }
             }
             AiDynamicOp::ResetState => {
-                *state = initial_state.clone();
+                if state != initial_state {
+                    *state = initial_state.clone();
+                    *mutated = true;
+                }
             }
             AiDynamicOp::If {
                 condition_expr,
@@ -2955,7 +3366,7 @@ pub(crate) fn run_ai_dynamic_ops_inner(
                     state,
                     (initial_state, handlers),
                     (scope, event_map, viewport_dims),
-                    budget,
+                    (budget, mutated),
                     toast_out,
                     events_out,
                 )?;
@@ -3031,6 +3442,7 @@ pub(crate) fn run_ai_dynamic_ops_inner(
                     AiDynamicScriptVm::execute(code, state, event_map, viewport_dims)?;
                 if exec.get_state_changed() {
                     *state = exec.get_next_state().clone();
+                    *mutated = true;
                 }
                 for audio_cmd in exec.get_audio_commands().iter() {
                     match audio_cmd {
@@ -3118,7 +3530,7 @@ pub(crate) fn run_ai_dynamic_ops_inner(
                         state,
                         (initial_state, handlers),
                         (scope, &child_ev, viewport_dims),
-                        budget,
+                        (budget, mutated),
                         toast_out,
                         events_out,
                     )?;
@@ -3152,6 +3564,7 @@ pub(crate) fn run_ai_dynamic_ops_inner(
                         AiScriptAssignOp::Set,
                         next_val,
                     );
+                    *mutated = true;
                 }
             }
             AiDynamicOp::ForEach {
@@ -3181,7 +3594,7 @@ pub(crate) fn run_ai_dynamic_ops_inner(
                             state,
                             (initial_state, handlers),
                             (&loop_scope, event_map, viewport_dims),
-                            budget,
+                            (budget, mutated),
                             toast_out,
                             events_out,
                         )?;
@@ -3203,7 +3616,7 @@ pub(crate) fn run_ai_dynamic_ops_inner(
                         state,
                         (initial_state, handlers),
                         (scope, event_map, viewport_dims),
-                        budget,
+                        (budget, mutated),
                         toast_out,
                         events_out,
                     )?;
@@ -3235,6 +3648,7 @@ pub(crate) fn run_ai_dynamic_ops_inner(
                         mapped.push(eval_ai_dynamic_expr(value_expr, state, &loop_scope));
                     }
                     let _: Option<Value> = state.insert(target_key.clone(), Value::Array(mapped));
+                    *mutated = true;
                 }
             }
             AiDynamicOp::SortItems {
@@ -3259,6 +3673,7 @@ pub(crate) fn run_ai_dynamic_ops_inner(
                         let ord: Ordering = ai_script_cmp_values(va, vb);
                         if *descending { ord.reverse() } else { ord }
                     });
+                    *mutated = true;
                 }
             }
             AiDynamicOp::PlaySound {
@@ -3291,6 +3706,15 @@ pub(crate) fn run_ai_dynamic_ops_inner(
                 let prompt: String = eval_ai_dynamic_text(prompt_expr, state, scope);
                 if !prompt.is_empty() {
                     events_out.push(AiDynamicHostEvent::SendPrompt { prompt });
+                }
+            }
+            AiDynamicOp::Navigate { route } => {
+                let resolved: String = eval_ai_dynamic_text(route, state, scope);
+                let next_val: Value = Value::String(resolved);
+                if state.get(AI_DYNAMIC_ROUTE_STATE_KEY) != Some(&next_val) {
+                    let _: Option<Value> =
+                        state.insert(AI_DYNAMIC_ROUTE_STATE_KEY.to_string(), next_val);
+                    *mutated = true;
                 }
             }
         }
@@ -5737,6 +6161,7 @@ pub(crate) fn mount_ai_dynamic_node(
                     ..mounted_children
                 }
             };
+            apply_ai_dynamic_style_scene_effects(&Context::current(), box_node, box_spec);
             if !on_click.is_empty() {
                 let ops_owned: Vec<AiDynamicOp> = on_click.clone();
                 let rt_clk: AiDynamicRuntime = runtime.clone();
@@ -5768,12 +6193,14 @@ pub(crate) fn mount_ai_dynamic_node(
                     mount_ai_dynamic_node(c, runtime.clone(), scope.clone(), depth + 1)
                 })
                 .collect();
-            view! {
+            let stack_node: NodeId = view! {
                 view {
                     bind_style: stack_style_fn
                     ..mounted_children
                 }
-            }
+            };
+            apply_ai_dynamic_style_scene_effects(&Context::current(), stack_node, stack_spec);
+            stack_node
         }
         AiDynamicNode::Canvas2d { .. } => mount_ai_dynamic_canvas2d(node, runtime),
         AiDynamicNode::Viewport3d { .. } => mount_ai_dynamic_viewport3d(node, runtime),
@@ -6106,6 +6533,172 @@ pub(crate) fn mount_ai_dynamic_node(
                     }
                 }
             }
+        }
+        AiDynamicNode::Accordion { items, state_key } => {
+            let st_now: AiDynamicStateMap = runtime.get_state().get_untracked();
+            let resolved_items: Vec<EuvAccordionItem> = items
+                .iter()
+                .map(|item: &AiDynamicAccordionItem| {
+                    let t: String =
+                        interpolate_ai_dynamic_template(item.get_title(), &st_now, &scope);
+                    let c: String =
+                        interpolate_ai_dynamic_template(item.get_content(), &st_now, &scope);
+                    EuvAccordionItem::new(t, c)
+                })
+                .collect();
+            let init_open: Option<usize> = if state_key.is_empty() {
+                None
+            } else {
+                st_now
+                    .get(state_key)
+                    .and_then(Value::as_i64)
+                    .filter(|v: &i64| *v >= 0)
+                    .map(|v: i64| v as usize)
+            };
+            let open_sig: Signal<Option<usize>> = Signal::new(init_open);
+            let node: NodeId = view! {
+                EuvAccordion {
+                    items: resolved_items
+                    open_index: open_sig
+                    tokens: base_tokens
+                }
+            };
+            if !state_key.is_empty() {
+                let key_owned: String = state_key.clone();
+                let rt_acc: AiDynamicRuntime = runtime.clone();
+                let (sync_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+                    Effect::new(move || {
+                        let cur: Option<usize> = open_sig.get();
+                        let val: Value = match cur {
+                            Some(idx) => Value::from(idx as i64),
+                            None => Value::from(-1_i64),
+                        };
+                        let mut st_map: AiDynamicStateMap = rt_acc.get_state().get_untracked();
+                        if st_map.get(&key_owned) != Some(&val) {
+                            let _: Option<Value> = st_map.insert(key_owned.clone(), val);
+                            let _: bool = rt_acc.get_state().set(st_map);
+                        }
+                    })
+                });
+                let ctx: Context = Context::current();
+                ctx.get_scene().with_write(
+                    |tree: &mut SceneTree| {
+                        tree.attach_scope(node, sync_scope);
+                    },
+                    (),
+                );
+            }
+            node
+        }
+        AiDynamicNode::Timeline { items } => {
+            let st_now: AiDynamicStateMap = runtime.get_state().get_untracked();
+            let resolved_items: Vec<EuvTimelineItem> = items
+                .iter()
+                .map(|item: &AiDynamicTimelineItem| {
+                    let t: String =
+                        interpolate_ai_dynamic_template(item.get_title(), &st_now, &scope);
+                    let ts: String =
+                        interpolate_ai_dynamic_template(item.get_timestamp(), &st_now, &scope);
+                    let d: String =
+                        interpolate_ai_dynamic_template(item.get_detail(), &st_now, &scope);
+                    EuvTimelineItem::new(t, ts, d)
+                })
+                .collect();
+            view! {
+                EuvTimeline {
+                    items: resolved_items
+                    tokens: base_tokens
+                }
+            }
+        }
+        AiDynamicNode::Breadcrumb {
+            items,
+            state_key,
+            on_select,
+        } => {
+            let st_now: AiDynamicStateMap = runtime.get_state().get_untracked();
+            let segments: Vec<String> = items
+                .iter()
+                .map(|seg: &String| interpolate_ai_dynamic_template(seg, &st_now, &scope))
+                .collect();
+            let init_idx: usize = if state_key.is_empty() {
+                segments.len().saturating_sub(1)
+            } else {
+                resolve_option_index(st_now.get(state_key), &segments)
+            };
+            let active_sig: Signal<usize> = Signal::new(init_idx);
+            let node: NodeId = view! {
+                EuvBreadcrumb {
+                    segments: segments
+                    tokens: base_tokens
+                    active: active_sig
+                }
+            };
+            if !state_key.is_empty() || !on_select.is_empty() {
+                let key_owned: String = state_key.clone();
+                let ops_owned: Vec<AiDynamicOp> = on_select.clone();
+                let rt_bc: AiDynamicRuntime = runtime.clone();
+                let sc_bc: AiDynamicEvalScope = scope.clone();
+                let first_run: Cell<bool> = Cell::new(true);
+                let (sync_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+                    Effect::new(move || {
+                        let idx: usize = active_sig.get();
+                        if first_run.replace(false) {
+                            return;
+                        }
+                        if !key_owned.is_empty() {
+                            let val: Value = Value::from(idx as u64);
+                            let mut st_map: AiDynamicStateMap = rt_bc.get_state().get_untracked();
+                            if st_map.get(&key_owned) != Some(&val) {
+                                let _: Option<Value> = st_map.insert(key_owned.clone(), val);
+                                let _: bool = rt_bc.get_state().set(st_map);
+                            }
+                        }
+                        if !ops_owned.is_empty() {
+                            rt_bc.execute_ops(&ops_owned, &sc_bc);
+                        }
+                    })
+                });
+                let ctx: Context = Context::current();
+                ctx.get_scene().with_write(
+                    |tree: &mut SceneTree| {
+                        tree.attach_scope(node, sync_scope);
+                    },
+                    (),
+                );
+            }
+            node
+        }
+        AiDynamicNode::StreamingMarkdown { text, streaming } => {
+            let tpl: String = text.clone();
+            let rt_md: AiDynamicRuntime = runtime.clone();
+            let sc_md: AiDynamicEvalScope = scope.clone();
+            let init_st: AiDynamicStateMap = runtime.get_state().get_untracked();
+            let content_sig: Signal<String> =
+                Signal::new(interpolate_ai_dynamic_template(&tpl, &init_st, &scope));
+            let streaming_sig: Signal<bool> = Signal::new(*streaming);
+            let node: NodeId = view! {
+                EuvStreamingMarkdown {
+                    content: content_sig
+                    is_streaming: streaming_sig
+                    tokens: base_tokens
+                }
+            };
+            let (sync_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+                Effect::new(move || {
+                    let st_map: AiDynamicStateMap = rt_md.get_state().get();
+                    let next_md: String = interpolate_ai_dynamic_template(&tpl, &st_map, &sc_md);
+                    let _: bool = content_sig.set_if_changed(next_md);
+                })
+            });
+            let ctx: Context = Context::current();
+            ctx.get_scene().with_write(
+                |tree: &mut SceneTree| {
+                    tree.attach_scope(node, sync_scope);
+                },
+                (),
+            );
+            node
         }
     }
 }

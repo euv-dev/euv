@@ -235,7 +235,12 @@ pub(crate) fn create_showcase_app_with_viewport(
     }
     let mut app_cfg: AppConfig =
         AppConfig::default().with_theme_clear_color(SystemCapabilities::query_system_theme_mode());
-    let _: &mut AppConfig = app_cfg.set_window(window_cfg).set_headless(headless);
+    let app_mode: AppMode = if headless {
+        AppMode::Headless
+    } else {
+        AppMode::Windowed
+    };
+    let _: &mut AppConfig = app_cfg.set_window(window_cfg).set_mode(app_mode);
     let mut app: App = App::new(app_cfg)?;
     if (init_scale - 1.0).abs() > 0.005 {
         let phys_w: u32 = ((init_w as f64) * (init_scale as f64)).round().max(1.0) as u32;

@@ -1743,6 +1743,95 @@ impl AiOpenUiCompileCtx {
                         .unwrap_or(AI_DYNAMIC_DEFAULT_SPINNER_SZ as f64) as f32;
                 Some(AiDynamicNode::Spinner { size, label })
             }
+            AI_OPENUI_KW_ACCORDION => {
+                let raw_items: Vec<Value> = args
+                    .first()
+                    .map(|a: &AiOpenUiExpr| self.expr_to_json(a, depth + 1))
+                    .and_then(|v: Value| v.as_array().cloned())
+                    .unwrap_or_default();
+                let items: Vec<AiDynamicAccordionItem> = raw_items
+                    .iter()
+                    .filter_map(|v: &Value| {
+                        let obj: &Map<String, Value> = v.as_object()?;
+                        let title: String = obj
+                            .get(AI_OPENUI_KW_TITLE)
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string();
+                        let content: String = obj
+                            .get(AI_OPENUI_KEY_CONTENT)
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string();
+                        Some(AiDynamicAccordionItem::new(title, content))
+                    })
+                    .collect();
+                let state_key: String = args
+                    .get(1)
+                    .and_then(|a: &AiOpenUiExpr| self.resolve_string(a, depth + 1))
+                    .unwrap_or_default();
+                Some(AiDynamicNode::Accordion { items, state_key })
+            }
+            AI_OPENUI_KW_TIMELINE => {
+                let raw_items: Vec<Value> = args
+                    .first()
+                    .map(|a: &AiOpenUiExpr| self.expr_to_json(a, depth + 1))
+                    .and_then(|v: Value| v.as_array().cloned())
+                    .unwrap_or_default();
+                let items: Vec<AiDynamicTimelineItem> = raw_items
+                    .iter()
+                    .filter_map(|v: &Value| {
+                        let obj: &Map<String, Value> = v.as_object()?;
+                        let title: String = obj
+                            .get(AI_OPENUI_KW_TITLE)
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string();
+                        let timestamp: String = obj
+                            .get(AI_OPENUI_KEY_TIMESTAMP)
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string();
+                        let detail: String = obj
+                            .get(AI_OPENUI_KEY_DETAIL)
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string();
+                        Some(AiDynamicTimelineItem::new(title, timestamp, detail))
+                    })
+                    .collect();
+                Some(AiDynamicNode::Timeline { items })
+            }
+            AI_OPENUI_KW_BREADCRUMB => {
+                let items: Vec<String> = args
+                    .first()
+                    .map(|a: &AiOpenUiExpr| self.expr_to_json(a, depth + 1))
+                    .and_then(|v: Value| v.as_array().cloned())
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter_map(|v: Value| v.as_str().map(str::to_string))
+                    .collect();
+                let state_key: String = args
+                    .get(1)
+                    .and_then(|a: &AiOpenUiExpr| self.resolve_string(a, depth + 1))
+                    .unwrap_or_default();
+                Some(AiDynamicNode::Breadcrumb {
+                    items,
+                    state_key,
+                    on_select: Vec::new(),
+                })
+            }
+            AI_OPENUI_KW_STREAMING_MD => {
+                let text: String = args
+                    .first()
+                    .and_then(|a: &AiOpenUiExpr| self.resolve_string(a, depth + 1))
+                    .unwrap_or_default();
+                let streaming: bool = args
+                    .get(1)
+                    .and_then(|a: &AiOpenUiExpr| self.resolve_bool(a, depth + 1))
+                    .unwrap_or(false);
+                Some(AiDynamicNode::StreamingMarkdown { text, streaming })
+            }
             _ => None,
         }
     }

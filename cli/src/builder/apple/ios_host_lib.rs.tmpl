@@ -8,7 +8,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use euv::{
     AdaptiveUploadPlan, App, Color, Context, DamageRegion, DeviceMotionSample, DirectGpuScenePass,
     Framebuffer, GlyphKey, GpuAtlasPixelFormat, GpuBatch, GpuDriver, GpuFrameSubmission,
-    GraphicsBackend, ImeEvent, InputNodeState, IosPlatform, IosPresentTelemetry, KeyCode, KeyEvent,
+    GraphicsBackend, GuestUpdaterSyncState, ImeEvent, InputNodeState, IosPlatform,
+    IosPresentTelemetry, KeyCode, KeyEvent,
     MIN_REFRESH_RATE_HZ, MemoryPressure, MobileFailoverAction, MobileFailoverController,
     MobilePresentPath, MobileSurfaceFault, MobileUploadStrategy, Modifiers, NativeGpuDriver,
     NetworkStatus, NodeKind, PixelDirtyRect, PlatformKind, PointerEvent, PresentOutcome,
@@ -24,7 +25,34 @@ unsafe extern "C" {
         arg2: *const c_char,
     ) -> i32;
     fn euv_ios_request_frame_wakeup();
-    fn euv_ios_http_download(url: *const c_char, dest_path: *const c_char) -> i32;
+    fn euv_ios_http_download_progress(
+        url: *const c_char,
+        dest_path: *const c_char,
+        progress_cb: Option<extern "C" fn(u64, u64, *mut c_void)>,
+        cancel_cb: Option<extern "C" fn(*mut c_void) -> i32>,
+        ctx: *mut c_void,
+    ) -> i32;
+}
+
+struct IosDownloadCbCtx<'a> {
+    on_progress: &'a dyn Fn(u64, u64),
+    cancel: &'a AtomicBool,
+}
+
+extern "C" fn ios_download_progress_trampoline(done: u64, total: u64, ctx: *mut c_void) {
+    if ctx.is_null() {
+        return;
+    }
+    let state: &IosDownloadCbCtx<'_> = unsafe { &*(ctx as *const IosDownloadCbCtx<'_>) };
+    (state.on_progress)(done, total);
+}
+
+extern "C" fn ios_download_cancel_trampoline(ctx: *mut c_void) -> i32 {
+    if ctx.is_null() {
+        return 0;
+    }
+    let state: &IosDownloadCbCtx<'_> = unsafe { &*(ctx as *const IosDownloadCbCtx<'_>) };
+    if state.cancel.load(Ordering::Acquire) { 1 } else { 0 }
 }
 
 static IOS_HTTP_TMP_SEQ: AtomicU64 = AtomicU64::new(1);
@@ -55,8 +83,19 @@ fn ios_http_download_handler(
     ) else {
         return Err("invalid download URL or path".to_string());
     };
-    on_progress(0, 0);
-    let ok: i32 = unsafe { euv_ios_http_download(c_url.as_ptr(), c_dest.as_ptr()) };
+    let mut cb_ctx: IosDownloadCbCtx<'_> = IosDownloadCbCtx {
+        on_progress,
+        cancel,
+    };
+    let ok: i32 = unsafe {
+        euv_ios_http_download_progress(
+            c_url.as_ptr(),
+            c_dest.as_ptr(),
+            Some(ios_download_progress_trampoline),
+            Some(ios_download_cancel_trampoline),
+            (&mut cb_ctx as *mut IosDownloadCbCtx<'_>).cast::<c_void>(),
+        )
+    };
     if cancel.load(Ordering::Acquire) {
         let _ = std::fs::remove_file(&out_path);
         return Err("download cancelled".to_string());
@@ -131,6 +170,19 @@ pub struct EuvIosHandle {
     upload_plan: AdaptiveUploadPlan,
     present_telemetry: IosPresentTelemetry,
     failover: MobileFailoverController,
+    last_guest_updater_sync: Option<GuestUpdaterSyncState>,
+}
+
+fn sync_ios_guest_updater(h: &mut EuvIosHandle) {
+    if h.app.is_guest_hot_swap_active() {
+        let sync_now: GuestUpdaterSyncState = h.state.build_guest_updater_sync_state();
+        if h.last_guest_updater_sync.as_ref() != Some(&sync_now) {
+            let _: bool = h.app.push_guest_updater_sync(&sync_now);
+            h.last_guest_updater_sync = Some(sync_now);
+        }
+    } else if h.last_guest_updater_sync.is_some() {
+        h.last_guest_updater_sync = None;
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -233,6 +285,7 @@ fn euv_ios_create_inner(
             preferred_path == MobilePresentPath::GpuDirect,
             preferred_path != MobilePresentPath::Software,
         ),
+        last_guest_updater_sync: None,
     });
     Box::into_raw(handle)
 }
@@ -991,6 +1044,7 @@ unsafe fn euv_ios_step_inner(
     }
     let h: &mut EuvIosHandle = unsafe { &mut *handle };
     let _: bool = h.state.poll_async_loads();
+    sync_ios_guest_updater(h);
     let Ok(stats) = h.app.step_game_frame(normalize_ios_dt(dt)) else {
         return 0;
     };
@@ -1286,6 +1340,7 @@ unsafe fn euv_ios_step_direct_gpu_inner(
         h.app.get_mut_renderer().set_direct_gpu_present(true);
     }
     let _: bool = h.state.poll_async_loads();
+    sync_ios_guest_updater(h);
     let Ok(stats) = h.app.step_game_frame(normalize_ios_dt(dt)) else {
         return 0;
     };
@@ -1577,6 +1632,7 @@ unsafe fn euv_ios_step_upload_plan_inner(
         h.app.get_mut_renderer().set_direct_gpu_present(false);
     }
     let _: bool = h.state.poll_async_loads();
+    sync_ios_guest_updater(h);
     let Ok(stats) = h.app.step_game_frame(normalize_ios_dt(dt)) else {
         return 0;
     };

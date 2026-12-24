@@ -868,7 +868,7 @@ fn euv_echart_widget_mounts_reactively_in_headless_app() {
     win.set_size(800, 520).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     let _: NodeId = app.mount(|| {
         let column_sixth_style: Style = style! {
@@ -961,7 +961,7 @@ fn euv_echart_fullscreen_edge_to_edge_hides_app_shell_chrome_and_restores_on_exi
     win.set_size(390, 844).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     let clicks_cb: Signal<u32> = clicks;
     let _: NodeId = app.mount(move || {
@@ -1201,7 +1201,7 @@ fn echart_inline_chains_and_fullscreen_scrolls_over_canvas_center_with_zoom() {
     win.set_size(390, 640).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     let page_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let page_c: Rc<Cell<NodeId>> = Rc::clone(&page_slot);
@@ -1605,7 +1605,7 @@ fn data_zoom_slider_handles_window_brush_track_click_and_pixel_repaint_work() {
     win.set_size(720, 480).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     let _: NodeId = app.mount(move || {
         let on_zoom: Rc<dyn Fn(f32, f32)> = Rc::new(move |lo: f32, hi: f32| {
@@ -1702,7 +1702,7 @@ fn data_zoom_full_span_brush_drag_and_out_of_bounds_continuation_after_page_scro
     win.set_size(720, 520).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     let _: NodeId = app.mount(move || {
         let on_zoom: Rc<dyn Fn(f32, f32)> = Rc::new(move |lo: f32, hi: f32| {
@@ -1849,7 +1849,7 @@ fn dense_chart_overflows_inner_scroll_dataview_is_inset_and_fullscreen_scrolls_w
     win.set_size(390, 700).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     let _: NodeId = app.mount(move || {
         let chart_node: NodeId = EuvEChart::new(opt, tokens)
@@ -2436,7 +2436,7 @@ fn echart_horizontal_scroll_and_inside_pan_follow_canonical_non_inverted_directi
     win.set_size(640, 420).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     let _: NodeId = app.mount(move || {
         let on_zoom = move |lo: f32, hi: f32| {
@@ -2512,7 +2512,7 @@ fn scrollable_components_virtual_list_scroll_area_mermaid_and_dataview_follow_ca
     win.set_size(420, 640).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     let scroll_area_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let sa_ref: Rc<Cell<NodeId>> = Rc::clone(&scroll_area_slot);
@@ -2636,7 +2636,7 @@ fn euv_echart_header_aligns_title_with_toolbox_on_single_row_and_exits_fullscree
     win.set_size(720, 480).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     let _: NodeId = app.mount(move || {
         let opt: EuvChartOption = EuvChartOption::default()
@@ -2872,7 +2872,7 @@ fn stacked_bar_seams_background_radius_single_scroll_and_hover_split_cache() {
     win.set_size(480, 360).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     let _: NodeId = app.mount(move || {
         let ch: NodeId = EuvEChart::new(opt, tokens)
@@ -2950,7 +2950,7 @@ fn echart_hidpi_hover_updates_display_list_digest_and_preserves_rounded_card_cor
     let _: &mut WindowConfig = win.set_size(640, 420).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     let _: &mut AppConfig = config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     app.set_exact_physical_viewport(1280, 840, 2.0);
     let _: NodeId = app.mount(move || {
@@ -3405,7 +3405,7 @@ fn all_echarts_families_have_zero_top_text_or_icon_clipping_on_mobile_and_deskto
         let _: &mut WindowConfig = win.set_size(vw, vh).set_render(RenderConfig::software());
         let mut cfg: AppConfig = AppConfig::default();
         let _: &mut AppConfig = cfg.set_window(win);
-        let _: &mut AppConfig = cfg.set_headless(true);
+        let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
         let mut app: App = App::new(cfg).unwrap();
         let opt_clone: EuvChartOption = families[0].1.clone().toolbox(EuvChartToolbox::default());
         let _: NodeId = app.mount(move || {
@@ -3992,7 +3992,7 @@ fn echart_viewport_clip_and_narrow_card_containment_never_overflow() {
     let chart_capture: Rc<Cell<NodeId>> = Rc::clone(&chart_ref);
     let mut config: AppConfig = AppConfig::default();
     config.set_window(WindowConfig::default().set_size(360, 480).clone());
-    let _: &mut AppConfig = config.set_headless(true);
+    let _: &mut AppConfig = config.set_mode(AppMode::Headless);
     let mut app: App = App::new(config).unwrap();
     let _: NodeId = app.mount(move || {
         let chart_node: NodeId = EuvEChart::new(opt, tokens)

@@ -846,7 +846,22 @@ fn build_settings_update_body(
             }
         };
         let prog_caption: String = if phase == ReleaseUpdatePhase::Verifying {
-            SETTINGS_UPD_NOTIFY_NOTE.to_string()
+            if snap.get_total_bytes() > 0 {
+                format!(
+                    "{} · {} / {} (100%) · {SETTINGS_UPD_NOTIFY_NOTE}",
+                    snap.get_asset_name(),
+                    ReleaseInfo::format_bytes(snap.get_total_bytes()),
+                    ReleaseInfo::format_bytes(snap.get_total_bytes()),
+                )
+            } else if snap.get_downloaded_bytes() > 0 {
+                format!(
+                    "{} · {} · {SETTINGS_UPD_NOTIFY_NOTE}",
+                    snap.get_asset_name(),
+                    ReleaseInfo::format_bytes(snap.get_downloaded_bytes()),
+                )
+            } else {
+                SETTINGS_UPD_NOTIFY_NOTE.to_string()
+            }
         } else if snap.get_total_bytes() > 0 {
             format!(
                 "{} · {} / {} ({}%)",

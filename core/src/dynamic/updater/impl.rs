@@ -306,19 +306,18 @@ impl ReleaseUpdateSnapshot {
     /// - `f32` - Normalized download fraction.
     #[must_use]
     pub fn progress_fraction(&self) -> f32 {
+        if matches!(
+            self.get_phase(),
+            ReleaseUpdatePhase::Verifying
+                | ReleaseUpdatePhase::ReadyToInstall
+                | ReleaseUpdatePhase::AppliedWasm
+                | ReleaseUpdatePhase::Installing
+        ) {
+            return 1.0;
+        }
         let total: u64 = self.get_total_bytes();
         if total == 0 {
-            if matches!(
-                self.get_phase(),
-                ReleaseUpdatePhase::Verifying
-                    | ReleaseUpdatePhase::ReadyToInstall
-                    | ReleaseUpdatePhase::AppliedWasm
-                    | ReleaseUpdatePhase::Installing
-            ) {
-                1.0
-            } else {
-                0.0
-            }
+            0.0
         } else {
             ((self.get_downloaded_bytes() as f64) / (total as f64)).clamp(0.0, 1.0) as f32
         }
@@ -332,6 +331,15 @@ impl ReleaseUpdateSnapshot {
     #[must_use]
     pub fn progress_percent(&self) -> Option<u8> {
         let total: u64 = self.get_total_bytes();
+        if matches!(
+            self.get_phase(),
+            ReleaseUpdatePhase::Verifying
+                | ReleaseUpdatePhase::ReadyToInstall
+                | ReleaseUpdatePhase::AppliedWasm
+                | ReleaseUpdatePhase::Installing
+        ) {
+            return if total > 0 { Some(100) } else { None };
+        }
         if total == 0 {
             None
         } else {
@@ -986,9 +994,15 @@ impl ReleaseUpdateController {
                     .join(sanitize_path_segment(&asset_name));
                 let part_file: PathBuf =
                     PathBuf::from(format!("{}{RELEASE_PART_EXT}", dest_file.display()));
-                fs::metadata(&part_file)
+                let raw_part_len: u64 = fs::metadata(&part_file)
                     .map(|meta: fs::Metadata| meta.len())
-                    .unwrap_or(0)
+                    .unwrap_or(0);
+                if declared_size > 0 && raw_part_len > declared_size {
+                    let _: io::Result<()> = fs::remove_file(&part_file);
+                    0
+                } else {
+                    raw_part_len
+                }
             }
             #[cfg(target_arch = "wasm32")]
             {
@@ -1061,10 +1075,11 @@ impl ReleaseUpdateController {
                         let tx_prog: Sender<ReleaseUpdateEvent> = tx.clone();
                         let name_prog: String = asset_name.clone();
                         let on_progress = move |done: u64, total: u64| {
-                            let effective_total: u64 = if total > 0 {
-                                total.max(declared_size)
+                            let base_total: u64 = if total > 0 { total } else { declared_size };
+                            let effective_total: u64 = if base_total > 0 && done > base_total {
+                                done
                             } else {
-                                declared_size
+                                base_total
                             };
                             let clamped_done: u64 = if effective_total > 0 {
                                 done.min(effective_total)
@@ -1171,19 +1186,44 @@ impl ReleaseUpdateController {
             let _: Option<String> = checksums_url;
             let Self { web_queue, .. } = self;
             let queue: WebUpdateEventQueue = Rc::clone(web_queue);
-            web_fetch_bytes(
+            let name_prog: String = asset_name.clone();
+            web_fetch_bytes_with_progress(
                 asset_url.clone(),
                 queue,
                 next_cancel,
+                move |done: u64, header_total: u64, q: &WebUpdateEventQueue| {
+                    let base_total: u64 = if header_total > 0 {
+                        header_total
+                    } else {
+                        declared_size
+                    };
+                    let effective_total: u64 = if base_total > 0 && done > base_total {
+                        done
+                    } else {
+                        base_total
+                    };
+                    let clamped_done: u64 = if effective_total > 0 {
+                        done.min(effective_total)
+                    } else {
+                        done
+                    };
+                    if let Ok(mut guard) = q.try_borrow_mut() {
+                        guard.push(ReleaseUpdateEvent::Progress {
+                            kind,
+                            asset_name: name_prog.clone(),
+                            downloaded_bytes: clamped_done,
+                            total_bytes: effective_total,
+                        });
+                    }
+                },
                 move |bytes: Vec<u8>, q: &WebUpdateEventQueue| {
                     let byte_len: u64 = bytes.len() as u64;
-                    let total_len: u64 = byte_len.max(declared_size);
                     if let Ok(mut guard) = q.try_borrow_mut() {
                         guard.push(ReleaseUpdateEvent::Progress {
                             kind,
                             asset_name: asset_name.clone(),
-                            downloaded_bytes: byte_len.min(total_len),
-                            total_bytes: total_len,
+                            downloaded_bytes: byte_len,
+                            total_bytes: byte_len,
                         });
                         guard.push(ReleaseUpdateEvent::Verifying {
                             kind,
@@ -1708,10 +1748,15 @@ impl ReleaseUpdateController {
                         ..
                     } = self;
                     *last_progress_ms = now_ms;
-                    let effective_total: u64 = if total_bytes > 0 {
-                        total_bytes.max(snapshot.get_total_bytes())
+                    let base_total: u64 = if total_bytes > 0 {
+                        total_bytes
                     } else {
                         snapshot.get_total_bytes()
+                    };
+                    let effective_total: u64 = if base_total > 0 && downloaded_bytes > base_total {
+                        downloaded_bytes
+                    } else {
+                        base_total
                     };
                     let clamped_done: u64 = if effective_total > 0 {
                         downloaded_bytes.min(effective_total)
@@ -1741,6 +1786,13 @@ impl ReleaseUpdateController {
             ReleaseUpdateEvent::Verifying { kind, asset_name } => {
                 {
                     let Self { snapshot, .. } = self;
+                    let final_total: u64 = snapshot
+                        .get_total_bytes()
+                        .max(snapshot.get_downloaded_bytes());
+                    if final_total > 0 {
+                        snapshot.set_downloaded_bytes(final_total);
+                        snapshot.set_total_bytes(final_total);
+                    }
                     snapshot.set_phase(ReleaseUpdatePhase::Verifying);
                     snapshot.set_active_kind(Some(kind));
                     snapshot.set_asset_name(asset_name);

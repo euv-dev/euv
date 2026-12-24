@@ -7,7 +7,7 @@ fn headless_app(width: u32, height: u32) -> App {
         .set_render(RenderConfig::software());
     let mut config: AppConfig = AppConfig::default();
     let _: &mut AppConfig = config.set_window(window);
-    let _: &mut AppConfig = config.set_headless(true);
+    let _: &mut AppConfig = config.set_mode(AppMode::Headless);
     match App::new(config) {
         Ok(app) => app,
         Err(error) => panic!("{}", error),

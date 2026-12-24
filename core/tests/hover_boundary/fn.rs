@@ -29,7 +29,7 @@ fn build_headless_hover_app(width: u32, height: u32) -> (App, WindowId) {
         .set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(win);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let app: App = App::new(cfg).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     (app, wid)
@@ -858,7 +858,7 @@ fn test_window_resize_and_live_resize_always_render_non_blank_pixels() {
         let _: &mut WindowConfig = win.set_size(800, 600).set_render(render_cfg);
         let mut cfg: AppConfig = AppConfig::default();
         let _: &mut AppConfig = cfg.set_window(win).set_clear_color(COLOR_WHITE);
-        let _: &mut AppConfig = cfg.set_headless(true);
+        let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
         let mut app: App = App::new(cfg).unwrap();
         let wid: WindowId = app.get_window_state().get_id();
         let root_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -1060,7 +1060,7 @@ fn test_context_system_prefers_dark_initializes_and_reacts_to_live_theme_changes
     assert_eq!(ctx.get_theme_mode().get_untracked(), ThemeMode::Dark);
     assert_eq!(*observed.borrow(), vec![true, false, true]);
     effect_handle.dispose();
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let light_app: App = App::new(cfg).unwrap();
     assert!(!light_app.get_context().system_prefers_dark());
     assert_eq!(
@@ -1118,12 +1118,12 @@ fn test_context_persistent_storage_round_trip_empty_key_and_simulated_restart() 
     );
     let isolated_a: App = App::new({
         let mut headless_cfg: AppConfig = cfg.clone();
-        let _: &mut AppConfig = headless_cfg.set_headless(true);
+        let _: &mut AppConfig = headless_cfg.set_mode(AppMode::Headless);
         headless_cfg
     })
     .unwrap();
     assert!(isolated_a.get_context().storage_set("isolated.key", "v1"));
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let isolated_b: App = App::new(cfg).unwrap();
     assert_eq!(isolated_b.get_context().storage_get("isolated.key"), None);
 }

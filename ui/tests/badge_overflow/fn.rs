@@ -22,7 +22,7 @@ fn euv_badge_short_label_remains_compact_without_ellipsis() {
     let _: &mut WindowConfig = win.set_size(400, 200).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     let _: &mut AppConfig = config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     let col_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let badge_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -97,7 +97,7 @@ fn euv_badge_long_label_in_narrow_column_clamps_to_parent_and_renders_ellipsis()
     let _: &mut WindowConfig = win.set_size(400, 200).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     let _: &mut AppConfig = config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     let col_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let badge_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -197,7 +197,7 @@ fn euv_badge_long_label_in_narrow_row_with_sibling_shrinks_and_renders_ellipsis(
     let _: &mut WindowConfig = win.set_size(400, 200).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     let _: &mut AppConfig = config_spec.set_window(win);
-    let _: &mut AppConfig = config_spec.set_headless(true);
+    let _: &mut AppConfig = config_spec.set_mode(AppMode::Headless);
     let mut app: App = App::new(config_spec).unwrap();
     let row_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let sibling_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));

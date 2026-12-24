@@ -112,10 +112,15 @@ pub(crate) fn expand_euv_attr(args: EuvAttrArgs, mut func: ItemFn) -> proc_macro
                     });
                 }
             }
-            let use_headless: bool = args
+            let mode_tokens: proc_macro2::TokenStream = if args
                 .headless
                 .map(|lit: LitBool| lit.value())
-                .unwrap_or(false);
+                .unwrap_or(false)
+            {
+                quote! { ::euv::AppMode::Headless }
+            } else {
+                quote! { ::euv::AppMode::Windowed }
+            };
             let win_init: proc_macro2::TokenStream = if win_stmts.is_empty() {
                 quote! {
                     let __euv_win: ::euv::WindowConfig = ::euv::WindowConfig::default();
@@ -129,7 +134,7 @@ pub(crate) fn expand_euv_attr(args: EuvAttrArgs, mut func: ItemFn) -> proc_macro
             quote! {
                 #win_init
                 let mut __euv_cfg: ::euv::AppConfig = ::euv::AppConfig::default();
-                let _: &mut ::euv::AppConfig = __euv_cfg.set_window(__euv_win).set_headless(#use_headless);
+                let _: &mut ::euv::AppConfig = __euv_cfg.set_window(__euv_win).set_mode(#mode_tokens);
                 if let ::core::result::Result::Ok(mut __euv_app) = ::euv::App::new(__euv_cfg) {
                     let _: ::euv::NodeId = __euv_app.mount(#call_ident);
                     let _ = __euv_app.step_frame();

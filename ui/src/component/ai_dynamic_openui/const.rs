@@ -93,3 +93,24 @@ pub(crate) const AI_OPENUI_KW_SCROLL: &str = "scroll";
 
 /// OpenUI-Lang component keyword `scrollview`.
 pub(crate) const AI_OPENUI_KW_SCROLL_VIEW: &str = "scrollview";
+
+/// OpenUI-Lang component keyword `accordion`.
+pub(crate) const AI_OPENUI_KW_ACCORDION: &str = "accordion";
+
+/// OpenUI-Lang component keyword `timeline`.
+pub(crate) const AI_OPENUI_KW_TIMELINE: &str = "timeline";
+
+/// OpenUI-Lang component keyword `breadcrumb`.
+pub(crate) const AI_OPENUI_KW_BREADCRUMB: &str = "breadcrumb";
+
+/// OpenUI-Lang component keyword `streamingmarkdown`.
+pub(crate) const AI_OPENUI_KW_STREAMING_MD: &str = "streamingmarkdown";
+
+/// OpenUI-Lang object key `content` for accordion items.
+pub(crate) const AI_OPENUI_KEY_CONTENT: &str = "content";
+
+/// OpenUI-Lang object key `timestamp` for timeline items.
+pub(crate) const AI_OPENUI_KEY_TIMESTAMP: &str = "timestamp";
+
+/// OpenUI-Lang object key `detail` for timeline items.
+pub(crate) const AI_OPENUI_KEY_DETAIL: &str = "detail";

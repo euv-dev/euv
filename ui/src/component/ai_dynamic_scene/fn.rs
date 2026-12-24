@@ -1289,11 +1289,19 @@ pub(crate) fn compile_ai_dynamic_style(spec: &AiDynamicStyle, live: ThemeTokens)
     if spec.get_padding().is_some()
         || spec.get_padding_x().is_some()
         || spec.get_padding_y().is_some()
+        || spec.get_padding_top().is_some()
+        || spec.get_padding_right().is_some()
+        || spec.get_padding_bottom().is_some()
+        || spec.get_padding_left().is_some()
     {
         let base_p: f32 = spec.get_padding().unwrap_or(0.0).max(0.0);
         let px: f32 = spec.get_padding_x().unwrap_or(base_p).max(0.0);
         let py: f32 = spec.get_padding_y().unwrap_or(base_p).max(0.0);
-        st = st.apply(Space::Padding(Edges::symmetric(py, px)));
+        let pt: f32 = spec.get_padding_top().unwrap_or(py).max(0.0);
+        let pr: f32 = spec.get_padding_right().unwrap_or(px).max(0.0);
+        let pb: f32 = spec.get_padding_bottom().unwrap_or(py).max(0.0);
+        let pl: f32 = spec.get_padding_left().unwrap_or(px).max(0.0);
+        st = st.apply(Space::Padding(Edges::new(pt, pr, pb, pl)));
     }
     if let Some(m) = spec.get_margin() {
         st = st.apply(Space::Margin(Edges::all(m)));
@@ -1393,8 +1401,42 @@ pub(crate) fn compile_ai_dynamic_style(spec: &AiDynamicStyle, live: ThemeTokens)
             bc,
         )));
     }
-    if let Some(rad) = spec.get_radius() {
+    if spec.get_radius_tl().is_some()
+        || spec.get_radius_tr().is_some()
+        || spec.get_radius_br().is_some()
+        || spec.get_radius_bl().is_some()
+    {
+        let base_r: f32 = spec.get_radius().unwrap_or(0.0).max(0.0);
+        let tl: f32 = spec.get_radius_tl().unwrap_or(base_r).max(0.0);
+        let tr: f32 = spec.get_radius_tr().unwrap_or(base_r).max(0.0);
+        let br: f32 = spec.get_radius_br().unwrap_or(base_r).max(0.0);
+        let bl: f32 = spec.get_radius_bl().unwrap_or(base_r).max(0.0);
+        st = st.apply(Paint::CornerRadius(CornerRadius::new(tl, tr, br, bl)));
+    } else if let Some(rad) = spec.get_radius() {
         st = st.apply(Paint::Radius(Length::Number(rad.max(0.0))));
+    }
+    if spec.get_translate_x().is_some()
+        || spec.get_translate_y().is_some()
+        || spec.get_scale_x().is_some()
+        || spec.get_scale_y().is_some()
+        || spec.get_rotate_deg().is_some()
+    {
+        let tx: f32 = spec.get_translate_x().unwrap_or(0.0);
+        let ty: f32 = spec.get_translate_y().unwrap_or(0.0);
+        let sx: f32 = spec.get_scale_x().unwrap_or(1.0);
+        let sy: f32 = spec.get_scale_y().unwrap_or(1.0);
+        let rot: f32 = spec.get_rotate_deg().unwrap_or(0.0).to_radians();
+        st = st.transform(Transform2D::new(tx, ty, sx, sy, rot));
+    }
+    match spec
+        .get_pointer_events()
+        .trim()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        AI_STYLE_POINTER_NONE => st = st.apply(Interact::PointerEvents(PointerEvents::None)),
+        AI_STYLE_POINTER_AUTO => st = st.apply(Interact::PointerEvents(PointerEvents::Auto)),
+        _ => {}
     }
     if let Some(op) = spec.get_opacity() {
         st = st.apply(Paint::Opacity(Opacity::Number(op.clamp(0.0, 1.0))));

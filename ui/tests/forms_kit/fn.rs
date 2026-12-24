@@ -5,7 +5,7 @@ fn headless_test_app() -> App {
     let _: &mut WindowConfig = win.set_size(800, 640).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     App::new(cfg).unwrap()
 }
 
@@ -1814,7 +1814,7 @@ fn input_otp_uses_real_input_for_typing_paste_backspace_arrows_and_ime() {
     let _: &mut WindowConfig = win.set_size(400, 300).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).expect("otp app");
     let wid: WindowId = app.get_window_state().get_id();
     let _: NodeId = app.mount(move || {
@@ -2023,7 +2023,7 @@ fn number_input_uses_real_input_for_typing_validation_keys_blur_and_steppers() {
     let _: &mut WindowConfig = win.set_size(400, 300).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).expect("number app");
     let wid: WindowId = app.get_window_state().get_id();
     let _: NodeId = app.mount(move || {

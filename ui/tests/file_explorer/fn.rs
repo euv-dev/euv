@@ -293,7 +293,7 @@ fn euv_file_explorer_mounts_headlessly_and_handles_click_expand_collapse_filter_
             .set_render(RenderConfig::software());
         let mut cfg: AppConfig = AppConfig::default();
         let _: &mut AppConfig = cfg.set_window(win);
-        let _: &mut AppConfig = cfg.set_headless(true);
+        let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
         let mut app: App = App::new(cfg).expect("headless app");
         let root_id: NodeId = app.mount(move || {
             EuvFileExplorer::new(nodes.clone(), tokens)
@@ -454,7 +454,7 @@ fn vscode_explorer_git_porcelain_theme_json_and_minimal_chrome_coverage() {
         .get_mut_window()
         .set_size(640, 480)
         .set_render(RenderConfig::software());
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).expect("minimal explorer app");
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
     let nodes: Vec<EuvFileTreeNode> = build_sample_tree();
@@ -486,7 +486,7 @@ fn vscode_explorer_hd_raster_px_and_hidpi_paint_scale_lock() {
             .get_mut_window()
             .set_size(360, 240)
             .set_render(RenderConfig::software());
-        let _: &mut AppConfig = cfg.set_headless(true);
+        let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
         let mut app: App = App::new(cfg).expect("hidpi explorer app");
         let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
         let nodes: Vec<EuvFileTreeNode> = vec![
@@ -654,7 +654,7 @@ fn vscode_explorer_reactive_theme_switch_refreshes_light_and_dark_icons() {
         .get_mut_window()
         .set_size(360, 240)
         .set_render(RenderConfig::software());
-    let _: &mut AppConfig = cfg.set_headless(true);
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
     let mut app: App = App::new(cfg).expect("reactive theme explorer app");
     let init_tokens: ThemeTokens = theme_state.current_tokens();
     let nodes: Vec<EuvFileTreeNode> = vec![

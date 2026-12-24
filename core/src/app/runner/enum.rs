@@ -1,3 +1,13 @@
+/// Application execution and presentation mode selecting between a native windowed backend and an offscreen headless backend.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum AppMode {
+    /// Interactive windowed OS or Web presentation mode (default fallback).
+    #[default]
+    Windowed,
+    /// Deterministic offscreen headless mode backed by `HeadlessPlatform`.
+    Headless,
+}
+
 /// Diagnostic reason explaining why a rendered frame promoted to full-viewport damage.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub enum FullRedrawReason {
