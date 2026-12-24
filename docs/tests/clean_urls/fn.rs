@@ -25,13 +25,13 @@ fn write_clean_url_fixture(src_dir: &Path) {
     );
 }
 
-fn build_clean_url_fixture() -> (PathBuf, PathBuf) {
+fn build_clean_url_fixture(tag: &str) -> (PathBuf, PathBuf) {
     let stamp: u128 = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|elapsed: Duration| elapsed.as_nanos())
         .unwrap_or(0);
-    let src_dir: PathBuf = env::temp_dir().join(format!("euv_docs_html_urls_src_{stamp}"));
-    let out_dir: PathBuf = env::temp_dir().join(format!("euv_docs_html_urls_out_{stamp}"));
+    let src_dir: PathBuf = env::temp_dir().join(format!("euv_docs_html_urls_src_{tag}_{stamp}"));
+    let out_dir: PathBuf = env::temp_dir().join(format!("euv_docs_html_urls_out_{tag}_{stamp}"));
     let _: io::Result<()> = fs::remove_dir_all(&src_dir);
     let _: io::Result<()> = fs::remove_dir_all(&out_dir);
     write_clean_url_fixture(&src_dir);
@@ -264,7 +264,7 @@ fn directory_readmes_and_index_pages_resolve_sibling_links_and_images() {
 
 #[test]
 fn clean_urls_false_emits_resolvable_html_paths_for_every_internal_link() {
-    let (src_dir, out_dir): (PathBuf, PathBuf) = build_clean_url_fixture();
+    let (src_dir, out_dir): (PathBuf, PathBuf) = build_clean_url_fixture("links");
     let mut html_files: Vec<PathBuf> = Vec::new();
     collect_html_files(&out_dir, &out_dir, &mut html_files);
     html_files.sort();
@@ -314,7 +314,7 @@ fn clean_urls_false_emits_resolvable_html_paths_for_every_internal_link() {
 
 #[test]
 fn clean_urls_false_search_index_sitemap_and_mobile_drawer_use_emitted_html_paths() {
-    let (src_dir, out_dir): (PathBuf, PathBuf) = build_clean_url_fixture();
+    let (src_dir, out_dir): (PathBuf, PathBuf) = build_clean_url_fixture("search");
     let search_index: String =
         fs::read_to_string(out_dir.join(INDEX_JSON_NAME)).expect("read search index");
     let routes: Vec<String> = extract_json_string_field(&search_index, "route");

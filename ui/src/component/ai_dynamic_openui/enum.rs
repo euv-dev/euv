@@ -12,6 +12,18 @@ pub enum AiDynamicStreamPhase {
     Complete,
 }
 
+/// Detected source syntax tracked incrementally by [`AiDynamicStreamCompiler`].
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum AiDynamicStreamSyntax {
+    /// Source syntax has not been identified yet.
+    #[default]
+    Unknown,
+    /// Line-oriented zero-JSON OpenUI-Lang program.
+    OpenUi,
+    /// Standard JSON `AiDynamicSpec` document.
+    Json,
+}
+
 /// Lexical token produced by the OpenUI-Lang statement tokenizer.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum AiOpenUiToken {

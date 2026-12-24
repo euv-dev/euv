@@ -1141,50 +1141,20 @@ impl EuvAiDynamicUi {
                     external_state.unwrap_or_else(|| Signal::new(AiDynamicStateMap::new()));
                 let shared_audio: Rc<RefCell<AudioBus>> =
                     Rc::new(RefCell::new(AudioBus::default()));
-                let build_spec = move || -> Vec<NodeId> {
-                    let live: ThemeTokens = use_live_tokens(base_tokens);
-                    let Some(spec) = spec_sig.get() else {
-                        return vec![view! {
-                            EuvEmpty {
-                                title: AI_DYNAMIC_EMPTY_SPEC_TITLE.to_string()
-                                description: AI_DYNAMIC_EMPTY_SPEC_DESC.to_string()
-                                tokens: live
-                            }
-                        }];
-                    };
-                    let mut merged_state: AiDynamicStateMap = shared_state.get_untracked();
-                    let mut changed: bool = false;
-                    for (k, v) in spec.get_initial_state().iter() {
-                        if !merged_state.contains_key(k) {
-                            let _: Option<Value> = merged_state.insert(k.clone(), v.clone());
-                            changed = true;
-                        }
-                    }
-                    if changed {
-                        let _: bool = shared_state.set(merged_state);
-                    }
-                    let runtime: AiDynamicRuntime = AiDynamicRuntime::create(
-                        shared_state,
-                        Rc::new(spec.get_initial_state().clone()),
-                        Rc::new(spec.get_handlers().clone()),
-                        Rc::clone(&shared_audio),
-                        host_cb.clone(),
-                        base_tokens,
-                    );
-                    if !spec.get_on_mount().is_empty() {
-                        runtime.execute_ops(spec.get_on_mount(), &AiDynamicEvalScope::default());
-                    }
-                    vec![mount_ai_dynamic_spec_body(
-                        &spec,
-                        runtime,
-                        hide_header,
-                        false,
-                    )]
-                };
+                let body: NodeId = mount_ai_dynamic_reconciled_host(
+                    shared_state,
+                    shared_audio,
+                    host_cb,
+                    base_tokens,
+                    hide_header,
+                    move |_: ThemeTokens| {
+                        spec_sig.get().map(|spec: AiDynamicSpec| Ok((spec, false)))
+                    },
+                );
                 view! {
                     column {
                         bind_style: root_style
-                        bind_children: build_spec
+                        { body }
                     }
                 }
             }
@@ -1194,102 +1164,41 @@ impl EuvAiDynamicUi {
                     external_state.unwrap_or_else(|| Signal::new(AiDynamicStateMap::new()));
                 let shared_audio: Rc<RefCell<AudioBus>> =
                     Rc::new(RefCell::new(AudioBus::default()));
-                let mounted_on_complete: Rc<Cell<bool>> = Rc::new(Cell::new(false));
-                let build_json = move || -> Vec<NodeId> {
-                    let live: ThemeTokens = use_live_tokens(base_tokens);
-                    let raw: String = json_sig.get();
-                    if raw.trim().is_empty() {
-                        mounted_on_complete.set(false);
-                        return vec![view! {
-                            EuvEmpty {
-                                title: AI_DYNAMIC_EMPTY_SPEC_TITLE.to_string()
-                                description: AI_DYNAMIC_EMPTY_SPEC_DESC.to_string()
-                                tokens: live
-                            }
-                        }];
-                    }
-                    match parse_ai_dynamic_spec(&raw) {
-                        Ok(spec) => {
-                            let mut cur_state: AiDynamicStateMap = shared_state.get_untracked();
-                            let mut changed: bool = false;
-                            for (k, v) in spec.get_initial_state().iter() {
-                                if !cur_state.contains_key(k) {
-                                    let _: Option<Value> = cur_state.insert(k.clone(), v.clone());
-                                    changed = true;
-                                }
-                            }
-                            if changed {
-                                let _: bool = shared_state.set(cur_state);
-                            }
-                            let runtime: AiDynamicRuntime = AiDynamicRuntime::create(
-                                shared_state,
-                                Rc::new(spec.get_initial_state().clone()),
-                                Rc::new(spec.get_handlers().clone()),
-                                Rc::clone(&shared_audio),
-                                host_cb.clone(),
-                                base_tokens,
-                            );
-                            if !spec.get_on_mount().is_empty() && !mounted_on_complete.get() {
-                                mounted_on_complete.set(true);
-                                runtime.execute_ops(
-                                    spec.get_on_mount(),
-                                    &AiDynamicEvalScope::default(),
-                                );
-                            }
-                            vec![mount_ai_dynamic_spec_body(
-                                &spec,
-                                runtime,
-                                hide_header,
-                                false,
-                            )]
+                let mut compiler: AiDynamicStreamCompiler = AiDynamicStreamCompiler::new();
+                let body: NodeId = mount_ai_dynamic_reconciled_host(
+                    shared_state,
+                    shared_audio,
+                    host_cb,
+                    base_tokens,
+                    hide_header,
+                    move |_: ThemeTokens| {
+                        let raw: String = json_sig.get();
+                        if raw.trim().is_empty() {
+                            let _: bool = compiler.update_source("");
+                            return None;
                         }
-                        Err(err) => {
-                            mounted_on_complete.set(false);
-                            if is_stream_mode
-                                && let Some(partial_spec) = parse_streaming_ai_dynamic_spec(&raw)
-                            {
-                                let mut cur_state: AiDynamicStateMap = shared_state.get_untracked();
-                                let mut changed: bool = false;
-                                for (k, v) in partial_spec.get_initial_state().iter() {
-                                    if !cur_state.contains_key(k) {
-                                        let _: Option<Value> =
-                                            cur_state.insert(k.clone(), v.clone());
-                                        changed = true;
-                                    }
-                                }
-                                if changed {
-                                    let _: bool = shared_state.set(cur_state);
-                                }
-                                let runtime: AiDynamicRuntime = AiDynamicRuntime::create(
-                                    shared_state,
-                                    Rc::new(partial_spec.get_initial_state().clone()),
-                                    Rc::new(partial_spec.get_handlers().clone()),
-                                    Rc::clone(&shared_audio),
-                                    host_cb.clone(),
-                                    base_tokens,
-                                );
-                                return vec![mount_ai_dynamic_spec_body(
-                                    &partial_spec,
-                                    runtime,
-                                    hide_header,
-                                    true,
-                                )];
-                            }
-                            vec![view! {
-                                EuvAlert {
-                                    title: AI_DYNAMIC_ERR_TITLE.to_string()
-                                    description: err.to_string()
-                                    tone: EuvTone::Destructive
-                                    tokens: live
-                                }
-                            }]
+                        let _: bool = compiler.update_source(&raw);
+                        if compiler.get_phase() == AiDynamicStreamPhase::Complete
+                            && let Some(spec) = compiler.latest_spec().cloned()
+                        {
+                            return Some(Ok((spec, false)));
                         }
-                    }
-                };
+                        if is_stream_mode
+                            && compiler.get_phase() == AiDynamicStreamPhase::Streaming
+                            && let Some(spec) = compiler.latest_spec().cloned()
+                        {
+                            return Some(Ok((spec, true)));
+                        }
+                        match parse_ai_dynamic_spec(&raw) {
+                            Ok(spec) => Some(Ok((spec, false))),
+                            Err(err) => Some(Err(err.to_string())),
+                        }
+                    },
+                );
                 view! {
                     column {
                         bind_style: root_style
-                        bind_children: build_json
+                        { body }
                     }
                 }
             }
@@ -1419,5 +1328,58 @@ impl AiDynamicSpec {
         scope: &AiDynamicEvalScope,
     ) -> (Option<AiDynamicToastState>, Vec<AiDynamicHostEvent>) {
         execute_ai_dynamic_ops(ops, state, initial_state, scope)
+    }
+
+    /// Captures a serializable schema-versioned state snapshot for hot-update state preservation.
+    ///
+    /// # Arguments
+    ///
+    /// - `u32` - Specification schema version.
+    /// - `u64` - Monotonic revision counter.
+    /// - `&AiDynamicStateMap` - Live reactive state map.
+    ///
+    /// # Returns
+    ///
+    /// - `AiDynamicStateSnapshot` - Captured state snapshot.
+    #[must_use]
+    pub fn capture_state_snapshot(
+        version: u32,
+        revision: u64,
+        state: &AiDynamicStateMap,
+    ) -> AiDynamicStateSnapshot {
+        capture_ai_dynamic_state_snapshot(version, revision, state)
+    }
+
+    /// Merges a captured [`AiDynamicStateSnapshot`] onto a newly updated specification's initial state while preserving user-edited entries.
+    ///
+    /// # Arguments
+    ///
+    /// - `&AiDynamicStateSnapshot` - Previously captured state snapshot.
+    /// - `&AiDynamicStateMap` - Target specification initial state map.
+    ///
+    /// # Returns
+    ///
+    /// - `AiDynamicStateMap` - Migrated state map.
+    #[must_use]
+    pub fn migrate_state_snapshot(
+        snapshot: &AiDynamicStateSnapshot,
+        target_initial: &AiDynamicStateMap,
+    ) -> AiDynamicStateMap {
+        migrate_ai_dynamic_state_snapshot(snapshot, target_initial)
+    }
+
+    /// Returns `(hits, misses)` counters from the thread-local dynamic expression token cache.
+    ///
+    /// # Returns
+    ///
+    /// - `(u64, u64)` - Expression token cache hit and miss counts.
+    #[must_use]
+    pub fn expr_cache_stats() -> (u64, u64) {
+        ai_dynamic_expr_cache_stats()
+    }
+
+    /// Clears the thread-local dynamic expression token cache and resets its telemetry counters.
+    pub fn clear_expr_cache() {
+        clear_ai_dynamic_expr_cache();
     }
 }

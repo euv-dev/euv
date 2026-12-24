@@ -76,6 +76,9 @@ pub const AI_DYNAMIC_DEFAULT_TONE_MS: u32 = 120;
 /// Default audio playback volume in `0.0..=1.0`.
 pub const AI_DYNAMIC_DEFAULT_SOUND_VOL: f32 = 0.8;
 
+/// Maximum cached tokenized expression entries retained per thread.
+pub const AI_DYNAMIC_EXPR_CACHE_CAPACITY: usize = 512;
+
 /// Concise machine-readable LLM prompt contract describing the `euv-ui` AI Dynamic UI v2 schema and OpenUI-Lang streaming syntax.
 pub const AI_DYNAMIC_PROMPT_CONTRACT: &str = r#"Output either a zero-JSON OpenUI-Lang program (`root = Column([...])`) OR a JSON object matching the euv-ui AiDynamicSpec v1/v2 schema:
 {
@@ -100,6 +103,8 @@ Script VM (`run_script` / `draw_script`) supports user-defined `fn name(a, b) { 
 Limits: max depth 16, max nodes 512, max 64 ops per handler, 250k script fuel steps."#;
 
 pub(crate) const AI_DYNAMIC_ERR_EMPTY: &str = "AI dynamic UI input is empty";
+pub(crate) const AI_DYNAMIC_STREAM_ENTER_SECS: f32 = 0.16;
+pub(crate) const AI_DYNAMIC_STREAM_ENTER_Y_OFFSET: f32 = 6.0;
 pub(crate) const AI_DYNAMIC_ERR_NOT_OBJECT: &str =
     "AI dynamic UI root payload must be a JSON object";
 pub(crate) const AI_DYNAMIC_ERR_DEPTH_LIMIT: &str =

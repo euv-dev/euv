@@ -68,6 +68,8 @@ impl AiDynamicStreamCompiler {
         if delta.is_empty() {
             return false;
         }
+        let next_chunks: u64 = self.get_total_chunks().saturating_add(1);
+        let _: &mut Self = self.set_total_chunks(next_chunks);
         self.get_mut_buffer().push_str(delta);
         self.recompile_current_buffer()
     }
@@ -83,11 +85,236 @@ impl AiDynamicStreamCompiler {
     ///
     /// - `bool` - `true` when the compiled specification or phase changed.
     pub fn update_source(&mut self, source: &str) -> bool {
-        let _: &mut Self = self.set_buffer(source.to_string());
+        if source == self.get_buffer() {
+            return false;
+        }
+        if !self.get_buffer().is_empty() && source.starts_with(self.get_buffer()) {
+            let prefix_len: usize = self.get_buffer().len();
+            let delta: &str = &source[prefix_len..];
+            return self.push_chunk(delta);
+        }
+        self.reset_incremental_state();
+        let next_chunks: u64 = self.get_total_chunks().saturating_add(1);
+        let _: &mut Self = self
+            .set_total_chunks(next_chunks)
+            .set_buffer(source.to_string());
         self.recompile_current_buffer()
     }
 
-    /// Compiles the current buffered source without double-cloning and preserves `latest_spec` across transient mid-stream syntax errors.
+    /// Resets incremental cursor caches when the stream source is replaced non-monotonically.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable stream compiler.
+    fn reset_incremental_state(&mut self) {
+        let _: &mut Self = self
+            .set_syntax_mode(AiDynamicStreamSyntax::Unknown)
+            .set_committed_offset(0)
+            .set_committed_statement_count(0)
+            .set_in_triple(false)
+            .set_in_quote(None)
+            .set_escaped(false)
+            .set_fence_body_start(None)
+            .set_has_opening_fence(false)
+            .set_fence_closed(false);
+        self.get_mut_pending_stmt().clear();
+        self.get_mut_delim_stack().clear();
+        let Self {
+            committed_program, ..
+        } = self;
+        *committed_program = AiOpenUiProgram::default();
+    }
+
+    /// Commits a freshly compiled specification and updates streaming phase and revision monotonically.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable stream compiler.
+    /// - `AiDynamicSpec` - Newly compiled specification.
+    /// - `AiDynamicStreamPhase` - Target lifecycle phase (`Streaming` or `Complete`).
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when phase or specification changed.
+    fn commit_compiled_spec(
+        &mut self,
+        spec: AiDynamicSpec,
+        next_phase: AiDynamicStreamPhase,
+    ) -> bool {
+        let prev_phase: AiDynamicStreamPhase = self.get_phase();
+        let changed: bool = prev_phase != next_phase || self.latest_spec() != Some(&spec);
+        let _: &mut Self = self.set_phase(next_phase);
+        if changed {
+            let next_rev: u64 = self.get_revision().saturating_add(1);
+            let _: &mut Self = self.set_revision(next_rev);
+            let Self { latest_spec, .. } = self;
+            *latest_spec = Some(spec);
+        }
+        changed
+    }
+
+    /// Advances the OpenUI-Lang incremental statement cursor over newly arrived complete lines and compiles the current snapshot in O(1) amortized work per chunk.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable stream compiler.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the compiled specification or phase changed.
+    fn compile_openui_incremental(&mut self) -> bool {
+        if self.get_fence_body_start().is_none() {
+            let buf_view: &str = self.get_buffer();
+            let trimmed_start: usize = buf_view.len().saturating_sub(buf_view.trim_start().len());
+            let rest: &str = &buf_view[trimmed_start..];
+            if let Some(after_open) = rest.strip_prefix(AI_DYNAMIC_FENCE_PREFIX) {
+                let Some(nl_idx) = after_open.find('\n') else {
+                    return false;
+                };
+                let body_start: usize = trimmed_start + AI_DYNAMIC_FENCE_PREFIX.len() + nl_idx + 1;
+                let _: &mut Self = self
+                    .set_has_opening_fence(true)
+                    .set_fence_body_start(Some(body_start))
+                    .set_committed_offset(body_start);
+            } else {
+                let _: &mut Self = self
+                    .set_has_opening_fence(false)
+                    .set_fence_body_start(Some(trimmed_start))
+                    .set_committed_offset(trimmed_start);
+            }
+        }
+        let committed_start: usize = self.get_committed_offset();
+        let mut scan_end: usize = self.get_buffer().len();
+        if self.get_has_opening_fence() && !self.get_fence_closed() {
+            let tail_slice: &str = &self.get_buffer()[committed_start..];
+            if let Some(close_rel) = tail_slice.find(AI_DYNAMIC_FENCE_PREFIX) {
+                scan_end = committed_start + close_rel;
+                let _: &mut Self = self.set_fence_closed(true);
+            }
+        }
+        if committed_start < scan_end {
+            let unscanned: String = self.get_buffer()[committed_start..scan_end].to_string();
+            let mut local_consumed: usize = 0;
+            while let Some(nl_rel) = unscanned[local_consumed..].find('\n') {
+                let line_end: usize = local_consumed + nl_rel;
+                let line_raw: &str = unscanned[local_consumed..line_end].trim_end_matches('\r');
+                local_consumed = line_end + 1;
+                let scanned_bytes: u64 = self
+                    .get_reparse_bytes_total()
+                    .saturating_add((line_raw.len() + 1) as u64);
+                let _: &mut Self = self.set_reparse_bytes_total(scanned_bytes);
+                let Self {
+                    pending_stmt,
+                    delim_stack,
+                    in_triple,
+                    in_quote,
+                    escaped,
+                    committed_program,
+                    committed_statement_count,
+                    ..
+                } = self;
+                if let Some(stmt) = feed_ai_openui_line(
+                    line_raw,
+                    pending_stmt,
+                    delim_stack,
+                    in_triple,
+                    in_quote,
+                    escaped,
+                ) {
+                    parse_and_insert_ai_openui_statement(committed_program, &stmt, false);
+                    *committed_statement_count = committed_statement_count.saturating_add(1);
+                }
+            }
+            if local_consumed > 0 {
+                let _: &mut Self = self.set_committed_offset(committed_start + local_consumed);
+            }
+        }
+        let tail_start: usize = self.get_committed_offset();
+        let tail_end: usize = if self.get_has_opening_fence() && self.get_fence_closed() {
+            let body_start: usize = self.get_fence_body_start().unwrap_or(0);
+            self.get_buffer()[body_start..]
+                .find(AI_DYNAMIC_FENCE_PREFIX)
+                .map(|rel: usize| body_start + rel)
+                .unwrap_or_else(|| self.get_buffer().len())
+        } else {
+            self.get_buffer().len()
+        };
+        let trailing_line: String = if tail_start < tail_end {
+            self.get_buffer()[tail_start..tail_end]
+                .trim_end_matches('\r')
+                .to_string()
+        } else {
+            String::new()
+        };
+        let fence_complete: bool = !self.get_has_opening_fence() || self.get_fence_closed();
+        if trailing_line.trim().is_empty() && self.get_pending_stmt().trim().is_empty() {
+            let Self {
+                committed_program, ..
+            } = self;
+            if let Ok(spec) = compile_ai_openui_program_to_spec(committed_program) {
+                let phase: AiDynamicStreamPhase =
+                    if fence_complete && committed_program.problems.is_empty() {
+                        AiDynamicStreamPhase::Complete
+                    } else {
+                        AiDynamicStreamPhase::Streaming
+                    };
+                return self.commit_compiled_spec(spec, phase);
+            }
+            return false;
+        }
+        let scanned_tail: u64 = self
+            .get_reparse_bytes_total()
+            .saturating_add(trailing_line.len() as u64);
+        let _: &mut Self = self.set_reparse_bytes_total(scanned_tail);
+        let mut temp_stmt: String = self.get_pending_stmt().clone();
+        let mut temp_stack: Vec<char> = self.get_delim_stack().clone();
+        let mut temp_triple: bool = self.get_in_triple();
+        let mut temp_quote: Option<char> = self.get_in_quote();
+        let mut temp_escaped: bool = self.get_escaped();
+        let mut preview_prog: AiOpenUiProgram = {
+            let Self {
+                committed_program, ..
+            } = self;
+            committed_program.clone()
+        };
+        if !trailing_line.is_empty()
+            && let Some(completed_tail) = feed_ai_openui_line(
+                &trailing_line,
+                &mut temp_stmt,
+                &mut temp_stack,
+                &mut temp_triple,
+                &mut temp_quote,
+                &mut temp_escaped,
+            )
+        {
+            parse_and_insert_ai_openui_statement(&mut preview_prog, &completed_tail, false);
+            if let Ok(spec) = compile_ai_openui_program_to_spec(&preview_prog) {
+                let phase: AiDynamicStreamPhase =
+                    if fence_complete && preview_prog.problems.is_empty() {
+                        AiDynamicStreamPhase::Complete
+                    } else {
+                        AiDynamicStreamPhase::Streaming
+                    };
+                return self.commit_compiled_spec(spec, phase);
+            }
+            return false;
+        }
+        if !temp_stmt.trim().is_empty()
+            && let Some(salvaged) = salvage_streaming_ai_openui_stmt(&temp_stmt)
+        {
+            parse_and_insert_ai_openui_statement(&mut preview_prog, &salvaged, true);
+        }
+        if let Ok(partial) = compile_ai_openui_program_to_spec(&preview_prog) {
+            return self.commit_compiled_spec(partial, AiDynamicStreamPhase::Streaming);
+        }
+        false
+    }
+
+    /// Compiles the current buffered source incrementally without double-parsing and preserves `latest_spec` across transient mid-stream syntax errors.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable stream compiler.
     ///
     /// # Returns
     ///
@@ -98,36 +325,44 @@ impl AiDynamicStreamCompiler {
         if trimmed_empty {
             let changed: bool =
                 prev_phase != AiDynamicStreamPhase::Awaiting || self.latest_spec().is_some();
+            self.reset_incremental_state();
             let _: &mut Self = self.set_phase(AiDynamicStreamPhase::Awaiting);
             let Self { latest_spec, .. } = self;
             *latest_spec = None;
             return changed;
         }
-        let complete_res: Result<AiDynamicSpec, AiDynamicParseError> =
-            parse_ai_dynamic_spec(self.get_buffer());
-        if let Ok(complete) = complete_res {
-            let changed: bool = prev_phase != AiDynamicStreamPhase::Complete
-                || self.latest_spec() != Some(&complete);
-            let _: &mut Self = self.set_phase(AiDynamicStreamPhase::Complete);
-            if changed {
-                let next_rev: u64 = self.get_revision().saturating_add(1);
-                let _: &mut Self = self.set_revision(next_rev);
-                let Self { latest_spec, .. } = self;
-                *latest_spec = Some(complete);
+        if self.get_syntax_mode() == AiDynamicStreamSyntax::Unknown {
+            if looks_like_ai_openui(self.get_buffer()) {
+                let _: &mut Self = self.set_syntax_mode(AiDynamicStreamSyntax::OpenUi);
+            } else {
+                let stripped: String = strip_openui_fence(self.get_buffer());
+                let first_meaningful: Option<&str> = stripped
+                    .lines()
+                    .map(str::trim)
+                    .find(|l: &&str| !l.is_empty() && !l.starts_with("//") && !l.starts_with('#'));
+                if let Some(first_line) = first_meaningful
+                    && (first_line.starts_with('{') || first_line.starts_with('['))
+                {
+                    let _: &mut Self = self.set_syntax_mode(AiDynamicStreamSyntax::Json);
+                }
             }
-            return changed;
+        }
+        if self.get_syntax_mode() == AiDynamicStreamSyntax::OpenUi {
+            return self.compile_openui_incremental();
+        }
+        let scanned_bytes: u64 = self
+            .get_reparse_bytes_total()
+            .saturating_add(self.get_buffer().len() as u64);
+        let _: &mut Self = self.set_reparse_bytes_total(scanned_bytes);
+        if is_json_structurally_balanced(self.get_buffer()) {
+            let complete_res: Result<AiDynamicSpec, AiDynamicParseError> =
+                parse_ai_dynamic_spec(self.get_buffer());
+            if let Ok(complete) = complete_res {
+                return self.commit_compiled_spec(complete, AiDynamicStreamPhase::Complete);
+            }
         }
         if let Some(partial) = parse_streaming_ai_dynamic_spec(self.get_buffer()) {
-            let changed: bool = prev_phase != AiDynamicStreamPhase::Streaming
-                || self.latest_spec() != Some(&partial);
-            let _: &mut Self = self.set_phase(AiDynamicStreamPhase::Streaming);
-            if changed {
-                let next_rev: u64 = self.get_revision().saturating_add(1);
-                let _: &mut Self = self.set_revision(next_rev);
-                let Self { latest_spec, .. } = self;
-                *latest_spec = Some(partial);
-            }
-            return changed;
+            return self.commit_compiled_spec(partial, AiDynamicStreamPhase::Streaming);
         }
         false
     }
@@ -767,6 +1002,39 @@ impl AiOpenUiCompileCtx {
                     gap,
                     wrap,
                     align: AiDynamicAlign::Center,
+                    children,
+                })
+            }
+            AI_OPENUI_KW_SCROLL | AI_OPENUI_KW_SCROLL_VIEW => {
+                let first_is_num: bool = args
+                    .first()
+                    .and_then(|a: &AiOpenUiExpr| self.resolve_number(a, depth + 1))
+                    .is_some();
+                let (children, max_height): (Vec<AiDynamicNode>, f32) = if first_is_num {
+                    let h: f32 = args
+                        .first()
+                        .and_then(|a: &AiOpenUiExpr| self.resolve_number(a, depth + 1))
+                        .unwrap_or(AI_DYNAMIC_DEFAULT_SCROLL_MAX_H as f64)
+                        as f32;
+                    let ch: Vec<AiDynamicNode> = args
+                        .get(1)
+                        .map(|a: &AiOpenUiExpr| self.compile_children(a, depth + 1))
+                        .unwrap_or_default();
+                    (ch, h)
+                } else {
+                    let ch: Vec<AiDynamicNode> = args
+                        .first()
+                        .map(|a: &AiOpenUiExpr| self.compile_children(a, depth + 1))
+                        .unwrap_or_default();
+                    let h: f32 = args
+                        .get(1)
+                        .and_then(|a: &AiOpenUiExpr| self.resolve_number(a, depth + 1))
+                        .unwrap_or(AI_DYNAMIC_DEFAULT_SCROLL_MAX_H as f64)
+                        as f32;
+                    (ch, h)
+                };
+                Some(AiDynamicNode::Scroll {
+                    max_height,
                     children,
                 })
             }
