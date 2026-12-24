@@ -394,6 +394,14 @@ pub enum AiDynamicOp {
         /// Destination route expression or literal path (for example `"/settings"`).
         route: String,
     },
+    /// Publishes an evaluated JSON payload onto `topic` in the cross-component dynamic UI event bus.
+    EmitBus {
+        /// Destination event bus topic identifier.
+        topic: String,
+        /// Optional expression producing the JSON payload (`null` when empty).
+        #[serde(default)]
+        payload_expr: String,
+    },
 }
 
 /// Composable declarative UI node tree rendered natively via canonical `euv-ui` primitives.

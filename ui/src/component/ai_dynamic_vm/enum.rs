@@ -566,6 +566,8 @@ pub(crate) enum AiScriptToken {
     Shl,
     /// `>>`
     Shr,
+    /// `=>`
+    FatArrow,
 }
 
 /// Binary operator inside a sandboxed script expression.
@@ -712,6 +714,22 @@ pub(crate) enum AiScriptExpr {
         /// Argument expressions.
         args: Vec<AiScriptExpr>,
     },
+    /// First-class arrow lambda expression `(a, b) => expr` or `x => expr`.
+    Lambda {
+        /// Ordered parameter identifiers.
+        params: Vec<String>,
+        /// Body expression evaluated on invocation.
+        body: Box<AiScriptExpr>,
+    },
+}
+
+/// Pattern matched by a single arm of [`AiScriptStmt::Match`].
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum AiScriptMatchPattern {
+    /// Catch-all wildcard pattern `_`.
+    Wildcard,
+    /// One or more OR-separated expressions (`"a" | "b"`).
+    Values(Vec<AiScriptExpr>),
 }
 
 /// Parsed statement AST node for the sandboxed dynamic script VM.
@@ -788,6 +806,24 @@ pub(crate) enum AiScriptStmt {
     Continue,
     /// Returns early from a function or script entrypoint.
     Return(Option<AiScriptExpr>),
+    /// Structured exception handler `try { ... } catch (err) { ... }`.
+    TryCatch {
+        /// Guarded statement block.
+        try_body: Vec<AiScriptStmt>,
+        /// Optional variable name bound to the caught value.
+        catch_var: Option<String>,
+        /// Recovery statement block executed when `try_body` throws.
+        catch_body: Vec<AiScriptStmt>,
+    },
+    /// Raises a structured runtime exception value caught by the nearest `try`/`catch`.
+    Throw(AiScriptExpr),
+    /// Multi-arm pattern match statement `match expr { pat => { ... }, _ => { ... } }`.
+    Match {
+        /// Scrutinee expression evaluated once.
+        scrutinee: AiScriptExpr,
+        /// Ordered match arms checked top-to-bottom.
+        arms: Vec<AiScriptMatchArm>,
+    },
 }
 
 /// Control-flow unwinding signal propagated during statement execution.
@@ -801,4 +837,6 @@ pub(crate) enum AiScriptFlow {
     Continue,
     /// Active `return` unwinding to current function or script entrypoint.
     Return(Value),
+    /// Active `throw` unwinding to the nearest `try`/`catch` or script entrypoint.
+    Throw(Value),
 }

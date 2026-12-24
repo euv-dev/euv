@@ -1638,7 +1638,7 @@ pub(crate) fn mount_ai_dynamic_canvas2d(node: &AiDynamicNode, runtime: AiDynamic
     let compiled_draw: Option<Rc<CompiledDynamicScript>> = if draw_script.trim().is_empty() {
         None
     } else {
-        AiDynamicScriptVm::compile(draw_script).ok().map(Rc::new)
+        AiDynamicScriptVm::compile_cached(draw_script).ok()
     };
     let fullscreen_sig: Signal<bool> = Signal::new(false);
     let running_sig: Signal<bool> = Signal::new(true);
@@ -2108,7 +2108,7 @@ pub(crate) fn mount_ai_dynamic_viewport3d(
     let compiled_3d: Option<Rc<CompiledDynamicScript>> = if draw_script.trim().is_empty() {
         None
     } else {
-        AiDynamicScriptVm::compile(draw_script).ok().map(Rc::new)
+        AiDynamicScriptVm::compile_cached(draw_script).ok()
     };
     let yaw_sig: Signal<f32> = Signal::new(AI_S3D_DEFAULT_YAW);
     let pitch_sig: Signal<f32> = Signal::new(AI_S3D_DEFAULT_PITCH);

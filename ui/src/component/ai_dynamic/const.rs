@@ -93,16 +93,16 @@ pub const AI_DYNAMIC_PROMPT_CONTRACT: &str = r#"Output either a zero-JSON OpenUI
   "handlers": { "tick": [ { "op": "run_script", "code": "..." } ] },
   "root": { "type": "column", "children": [...] }
 }
-Supported node types (45):
-- Layout: box (full native style + style_expr + on_click), stack (Z-overlay absolute positioning), column, row, grid (columns 1..=6), card, tabs, collapsible, scroll, divider, spacer, modal
-- Display: heading (level 1..=4), text (style: body|muted|bold|mono|code), badge, alert, stat, progress (value_expr 0..=1), key_value, steps (active_expr), table, empty, avatar, spinner
-- Rich: markdown, code_block, diff_viewer, json_tree, mermaid, chart (bar|line|area), file_explorer, web_view
+Supported node types (49):
+- Layout: box (full native style + style_expr + on_click), stack (Z-overlay absolute positioning), column, row, grid (columns 1..=6), card, tabs, collapsible, accordion, scroll, divider, spacer, modal
+- Display: heading (level 1..=4), text (style: body|muted|bold|mono|code), badge, alert, stat, progress (value_expr 0..=1), key_value, steps (active_expr), timeline, breadcrumb, table, empty, avatar, spinner
+- Rich: markdown, streaming_markdown, code_block, diff_viewer, json_tree, mermaid, chart (bar|line|area), file_explorer, web_view
 - Graphics & 60fps Games: canvas2d (GameCanvas with pre-compiled draw_script, on_mount_handler, on_tick_handler, tick_ms 16..=1000, on_key_handler with held event.keys, pointer down/move/up, wheel, controls, fullscreen), viewport3d (Scene3d with 3D scriptable meshes/camera/light/grid/orbit/zoom/pick/tick/fullscreen)
 - Interactive: button (on_click ops), input (state_key, on_submit), textarea, switch, checkbox, radio_group, slider, select, segmented
 - Control Flow: conditional (when_expr, then_nodes, else_nodes), repeat (items_key, item_var, index_var, template, empty_text)
-Supported ops (26, tag "op"):
-set_state, toggle_state, increment, eval_expr, append_item, remove_item, update_item_field, toggle_item_field, filter_items, reset_state, if, toast, copy_text, open_web_view, close_web_view, emit_action, run_script, call_handler, set_path, for_each, while, map_items, sort_items, play_sound, play_tone, send_prompt.
-Script VM (`run_script` / `draw_script`) supports user-defined `fn name(a, b) { ... }`, `let`, `if/else`, `while`, `for i in 0..n`, `for x in arr`, ternary `a ? b : c`, `??`, method calls (`arr.push(x)`, `arr.len()`), full math + `noise2d`, 2D DisplayList (`clear`, `rect`, `rect_stroke`, `gradient_rect`, `shadow`, `circle`, `circle_stroke`, `ellipse`, `triangle`, `polygon`, `polyline`, `line`, `arc`, `text`, `grid`, `sprite_grid`, `clip_rect`, `clip_rounded`, `pop_clip`), 3D Scene (`scene3d_sky`, `scene3d_camera`, `scene3d_light`, `scene3d_grid`, `scene3d_mesh`, `scene3d_line`, `scene3d_text`), and audio (`play_sound`, `play_tone`).
+Supported ops (28, tag "op"):
+set_state, toggle_state, increment, eval_expr, append_item, remove_item, update_item_field, toggle_item_field, filter_items, reset_state, if, toast, copy_text, open_web_view, close_web_view, emit_action, run_script, call_handler, set_path, for_each, while, map_items, sort_items, play_sound, play_tone, send_prompt, navigate, emit_bus.
+Script VM (`run_script` / `draw_script`) supports user-defined `fn name(a, b) { ... }`, arrow lambdas (`x => expr`, `(a, b) => expr`), `let`, `if/else`, `match`, `try/catch/throw`, `while`, `for i in 0..n`, `for x in arr`, ternary `a ? b : c`, `??`, method calls (`arr.push(x)`, `arr.len()`, `arr.map(fn)`, `arr.filter(fn)`, `arr.reduce(fn, init)`, `arr.find(fn)`, `arr.some(fn)`, `arr.every(fn)`), cross-component event bus (`bus_emit`, `bus_last`, `bus_topics`), full math + `noise2d`, 2D DisplayList (`clear`, `rect`, `rect_stroke`, `gradient_rect`, `shadow`, `circle`, `circle_stroke`, `ellipse`, `triangle`, `polygon`, `polyline`, `line`, `arc`, `text`, `grid`, `sprite_grid`, `clip_rect`, `clip_rounded`, `pop_clip`), 3D Scene (`scene3d_sky`, `scene3d_camera`, `scene3d_light`, `scene3d_grid`, `scene3d_mesh`, `scene3d_line`, `scene3d_text`), and audio (`play_sound`, `play_tone`).
 Limits: max depth 16, max nodes 512, max 64 ops per handler, 250k script fuel steps."#;
 
 pub(crate) const AI_DYNAMIC_ERR_EMPTY: &str = "AI dynamic UI input is empty";
@@ -119,7 +119,6 @@ pub(crate) const AI_DYNAMIC_ERR_OPS_LIMIT: &str =
     "AI dynamic UI event handler exceeded maximum operation count limit (64)";
 pub(crate) const AI_DYNAMIC_ERR_INVALID_URL: &str =
     "WebView URL must start with http:// or https://";
-pub(crate) const AI_DYNAMIC_ERR_TITLE: &str = "Dynamic UI Parse Error";
 pub(crate) const AI_DYNAMIC_EMPTY_SPEC_TITLE: &str = "Awaiting Dynamic UI Specification";
 pub(crate) const AI_DYNAMIC_EMPTY_SPEC_DESC: &str = "Provide a valid JSON AiDynamicSpec payload or stream tokens to render native euv-ui components live.";
 pub(crate) const AI_DYNAMIC_STREAMING_BADGE: &str = "Streaming Live";
@@ -315,6 +314,10 @@ pub(crate) const AI_DYNAMIC_NODE_TYPES: &[&str] = &[
     "segmented",
     "conditional",
     "repeat",
+    "accordion",
+    "timeline",
+    "breadcrumb",
+    "streaming_markdown",
 ];
 pub(crate) const AI_DYNAMIC_OP_TYPES: &[&str] = &[
     "set_state",
@@ -343,6 +346,8 @@ pub(crate) const AI_DYNAMIC_OP_TYPES: &[&str] = &[
     "play_sound",
     "play_tone",
     "send_prompt",
+    "navigate",
+    "emit_bus",
 ];
 pub(crate) const AI_DYNAMIC_KEY_HANDLERS: &str = "handlers";
 pub(crate) const AI_DYNAMIC_KEY_ON_MOUNT: &str = "on_mount";
@@ -361,6 +366,9 @@ pub(crate) const AI_DYNAMIC_OP_SORT_ITEMS: &str = "sort_items";
 pub(crate) const AI_DYNAMIC_OP_PLAY_SOUND: &str = "play_sound";
 pub(crate) const AI_DYNAMIC_OP_PLAY_TONE: &str = "play_tone";
 pub(crate) const AI_DYNAMIC_OP_SEND_PROMPT: &str = "send_prompt";
+pub(crate) const AI_DYNAMIC_OP_EMIT_BUS: &str = "emit_bus";
+pub(crate) const AI_DYNAMIC_DIAG_CODE_PARSE: &str = "E_SPEC_PARSE";
+pub(crate) const AI_DYNAMIC_DIAG_LINE_PREFIX: &str = "Line";
 pub(crate) const AI_DYNAMIC_DEFAULT_OLD_TITLE: &str = "Before";
 pub(crate) const AI_DYNAMIC_DEFAULT_NEW_TITLE: &str = "After";
 pub(crate) const AI_DYNAMIC_DEFAULT_MODAL_TITLE: &str = "Dialog";

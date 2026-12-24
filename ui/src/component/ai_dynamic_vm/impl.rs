@@ -1,5 +1,32 @@
 use super::*;
 
+/// Display implementation formatting [`AiScriptDiagnostic`] into a concise single-line summary.
+impl fmt::Display for AiScriptDiagnostic {
+    /// Formats a structured dynamic script diagnostic.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Diagnostic instance.
+    /// - `&mut fmt::Formatter<'_>` - Output formatter.
+    ///
+    /// # Returns
+    ///
+    /// - `fmt::Result` - Formatting outcome.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.line > 0 {
+            write!(
+                f,
+                "[{}] line {}:{}: {}",
+                self.code, self.line, self.column, self.message
+            )
+        } else {
+            write!(f, "[{}] {}", self.code, self.message)
+        }
+    }
+}
+
+impl error::Error for AiScriptDiagnostic {}
+
 /// Accessors for optional fields on [`AiScriptExecResult`].
 impl AiScriptExecResult {
     /// Returns the optional explicit return value emitted by `return expr;`.
@@ -16,7 +43,7 @@ impl AiScriptExecResult {
 
 /// Public static sandboxed micro-VM entrypoints for compiling and executing dynamic scripts.
 impl AiDynamicScriptVm {
-    /// Parses and pre-compiles a sandboxed script into a reusable [`CompiledDynamicScript`] AST with hoisted user functions.
+    /// Parses and pre-compiles a sandboxed script into a reusable [`CompiledDynamicScript`] AST, returning a structured [`AiScriptDiagnostic`] on failure.
     ///
     /// # Arguments
     ///
@@ -24,11 +51,12 @@ impl AiDynamicScriptVm {
     ///
     /// # Returns
     ///
-    /// - `Result<CompiledDynamicScript, String>` - Pre-compiled AST ready for 60fps execution, or a syntax diagnostic.
-    pub fn compile(code: &str) -> Result<CompiledDynamicScript, String> {
-        let tokens: Vec<AiScriptToken> = lex_ai_script_source(code)?;
+    /// - `Result<CompiledDynamicScript, AiScriptDiagnostic>` - Pre-compiled AST or structured syntax diagnostic.
+    pub fn compile_diagnostic(code: &str) -> Result<CompiledDynamicScript, AiScriptDiagnostic> {
+        let tokens: Vec<AiScriptSpannedToken> = lex_ai_script_source(code)?;
         let mut parser: AiScriptParser<'_> = AiScriptParser {
             tokens: tokens.as_slice(),
+            source: code,
             pos: 0,
             depth: 0,
         };
@@ -45,6 +73,90 @@ impl AiDynamicScriptVm {
             }
         }
         Ok(CompiledDynamicScript { stmts, functions })
+    }
+
+    /// Parses and pre-compiles a sandboxed script into a reusable [`CompiledDynamicScript`] AST with hoisted user functions.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Sandboxed script source code.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<CompiledDynamicScript, String>` - Pre-compiled AST ready for 60fps execution, or a syntax diagnostic.
+    pub fn compile(code: &str) -> Result<CompiledDynamicScript, String> {
+        Self::compile_diagnostic(code).map_err(|diag: AiScriptDiagnostic| diag.to_string())
+    }
+
+    /// Compiles `code` through the bounded per-thread AST cache, returning a shared `Rc<CompiledDynamicScript>`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Sandboxed script source code.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Rc<CompiledDynamicScript>, AiScriptDiagnostic>` - Cached compiled AST or structured syntax diagnostic.
+    pub fn compile_cached(code: &str) -> Result<Rc<CompiledDynamicScript>, AiScriptDiagnostic> {
+        compile_ai_script_cached(code)
+    }
+
+    /// Returns cumulative `(hits, misses)` for the thread-local compiled dynamic script AST cache.
+    ///
+    /// # Returns
+    ///
+    /// - `(u64, u64)` - `(cache_hits, cache_misses)`.
+    #[must_use]
+    pub fn ast_cache_stats() -> (u64, u64) {
+        ai_script_ast_cache_stats()
+    }
+
+    /// Clears the thread-local compiled dynamic script AST cache and resets telemetry counters.
+    pub fn clear_ast_cache() {
+        clear_ai_script_ast_cache();
+    }
+
+    /// Publishes `payload` onto `topic` in the cross-component dynamic UI event bus.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Destination topic name.
+    /// - `Value` - Arbitrary JSON event payload.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Monotonic publication sequence number (`0` for empty topics).
+    pub fn publish_bus_event(topic: &str, payload: Value) -> u64 {
+        publish_ai_dynamic_bus_event(topic, payload)
+    }
+
+    /// Reads the latest published payload for `topic` from the cross-component dynamic UI event bus.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Topic name.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Value>` - Latest payload if present.
+    #[must_use]
+    pub fn latest_bus_event(topic: &str) -> Option<Value> {
+        latest_ai_dynamic_bus_event(topic)
+    }
+
+    /// Lists all active topic identifiers currently retained on the cross-component event bus.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<String>` - Sorted topic names.
+    #[must_use]
+    pub fn bus_topics() -> Vec<String> {
+        list_ai_dynamic_bus_topics()
+    }
+
+    /// Clears all retained topics and resets sequence counters on the cross-component event bus.
+    pub fn clear_bus() {
+        clear_ai_dynamic_bus();
     }
 
     /// Executes a pre-compiled script inside a copy-on-write execution environment.
@@ -86,16 +198,26 @@ impl AiDynamicScriptVm {
             event,
             functions: &compiled.functions,
             scopes: vec![BTreeMap::new()],
+            lambdas: Vec::new(),
             canvas_size: (safe_w, safe_h),
             draw_commands: Vec::new(),
             scene3d_commands: Vec::new(),
             audio_commands: Vec::new(),
             host_commands: Vec::new(),
+            staged_bus: BTreeMap::new(),
+            bus_events: Vec::new(),
             rng_state: seed,
             steps: 0,
             depth: 0,
+            pending_throw: None,
         };
         let flow: AiScriptFlow = env.exec_block(&compiled.stmts)?;
+        if let AiScriptFlow::Throw(val) = flow {
+            return Err(format!(
+                "{AI_SCRIPT_ERR_UNCAUGHT_PREFIX}{}",
+                ai_script_val_to_string(&val)
+            ));
+        }
         if env.rng_state != seed {
             let rng_val: Value = Value::from(env.rng_state);
             let _: Option<Value> = env
@@ -123,7 +245,7 @@ impl AiDynamicScriptVm {
         event: &BTreeMap<String, Value>,
         canvas_size: (f32, f32),
     ) -> Result<AiScriptExecResult, String> {
-        let (env, flow): (AiScriptExecEnv<'_>, AiScriptFlow) =
+        let (mut env, flow): (AiScriptExecEnv<'_>, AiScriptFlow) =
             Self::run_compiled(compiled, state, event, canvas_size)?;
         let return_value: Option<Value> = match flow {
             AiScriptFlow::Return(val) => Some(val),
@@ -132,6 +254,10 @@ impl AiDynamicScriptVm {
         let state_changed: bool = env.mutated_state.is_some();
         let next_state: BTreeMap<String, Value> =
             env.mutated_state.unwrap_or_else(|| state.clone());
+        for ev in env.bus_events.iter_mut() {
+            let seq: u64 = publish_ai_dynamic_bus_event(ev.get_topic(), ev.get_payload().clone());
+            let _: &mut AiScriptBusEvent = ev.set_seq(seq);
+        }
         Ok(AiScriptExecResult {
             next_state,
             state_changed,
@@ -140,11 +266,35 @@ impl AiDynamicScriptVm {
             scene3d_commands: env.scene3d_commands,
             audio_commands: env.audio_commands,
             host_commands: env.host_commands,
+            bus_events: env.bus_events,
             steps_used: env.steps,
         })
     }
 
-    /// Compiles and executes a sandboxed dynamic script in one call.
+    /// Compiles (via the per-thread AST cache) and executes a dynamic script, returning a structured [`AiScriptDiagnostic`] on syntax or runtime failure.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Sandboxed script source code.
+    /// - `&BTreeMap<String, Value>` - Initial reactive state map (`state.*`).
+    /// - `&BTreeMap<String, Value>` - Event payload map (`event.*`).
+    /// - `(f32, f32)` - Logical viewport dimensions `(width, height)`.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<AiScriptExecResult, AiScriptDiagnostic>` - Execution outcome or structured diagnostic.
+    pub fn execute_diagnostic(
+        code: &str,
+        state: &BTreeMap<String, Value>,
+        event: &BTreeMap<String, Value>,
+        canvas_size: (f32, f32),
+    ) -> Result<AiScriptExecResult, AiScriptDiagnostic> {
+        let compiled: Rc<CompiledDynamicScript> = Self::compile_cached(code)?;
+        Self::execute_compiled(&compiled, state, event, canvas_size)
+            .map_err(classify_ai_script_runtime_diagnostic)
+    }
+
+    /// Compiles (via the per-thread AST cache) and executes a sandboxed dynamic script in one call.
     ///
     /// # Arguments
     ///
@@ -162,8 +312,8 @@ impl AiDynamicScriptVm {
         event: &BTreeMap<String, Value>,
         canvas_size: (f32, f32),
     ) -> Result<AiScriptExecResult, String> {
-        let compiled: CompiledDynamicScript = Self::compile(code)?;
-        Self::execute_compiled(&compiled, state, event, canvas_size)
+        Self::execute_diagnostic(code, state, event, canvas_size)
+            .map_err(|diag: AiScriptDiagnostic| diag.to_string())
     }
 
     /// Evaluates a pre-compiled 2D draw script against live reactive state, returning bounded GPU draw commands.
@@ -188,7 +338,7 @@ impl AiDynamicScriptVm {
         Ok(env.draw_commands)
     }
 
-    /// Evaluates a 2D draw script source string against live reactive state.
+    /// Evaluates a 2D draw script source string (via the per-thread AST cache) against live reactive state.
     ///
     /// # Arguments
     ///
@@ -204,7 +354,8 @@ impl AiDynamicScriptVm {
         state: &BTreeMap<String, Value>,
         canvas_size: (f32, f32),
     ) -> Result<Vec<AiCanvasDrawCmd>, String> {
-        let compiled: CompiledDynamicScript = Self::compile(draw_script)?;
+        let compiled: Rc<CompiledDynamicScript> =
+            Self::compile_cached(draw_script).map_err(|d: AiScriptDiagnostic| d.to_string())?;
         Self::render_canvas_compiled(&compiled, state, canvas_size)
     }
 
@@ -247,6 +398,31 @@ impl AiDynamicScriptVm {
 
 /// Recursive-descent parser methods for [`AiScriptParser`].
 impl<'a> AiScriptParser<'a> {
+    /// Builds a structured syntax diagnostic anchored at the current (or previous) token position.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Machine-readable diagnostic code.
+    /// - `String` - Human-readable error description.
+    ///
+    /// # Returns
+    ///
+    /// - `AiScriptDiagnostic` - Diagnostic with 1-based coordinates and source caret snippet.
+    fn diag_here(&self, code: &str, message: String) -> AiScriptDiagnostic {
+        let Self {
+            tokens,
+            source,
+            pos,
+            ..
+        } = self;
+        let (line, col): (u32, u32) = tokens
+            .get(*pos)
+            .or_else(|| tokens.get(pos.saturating_sub(1)))
+            .map(|sp: &AiScriptSpannedToken| (sp.line, sp.column))
+            .unwrap_or((1, 1));
+        build_ai_script_diagnostic(code, message, source, line, col)
+    }
+
     /// Peeks the current token without advancing.
     ///
     /// # Returns
@@ -254,7 +430,25 @@ impl<'a> AiScriptParser<'a> {
     /// - `Option<&'a AiScriptToken>` - Current token or `None` at EOF.
     fn peek(&self) -> Option<&'a AiScriptToken> {
         let Self { tokens, pos, .. } = self;
-        tokens.get(*pos)
+        tokens
+            .get(*pos)
+            .map(|sp: &'a AiScriptSpannedToken| &sp.token)
+    }
+
+    /// Peeks the token at `pos + offset` without advancing.
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Relative lookahead offset.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<&'a AiScriptToken>` - Token at offset or `None`.
+    fn peek_offset(&self, offset: usize) -> Option<&'a AiScriptToken> {
+        let Self { tokens, pos, .. } = self;
+        tokens
+            .get(pos.saturating_add(offset))
+            .map(|sp: &'a AiScriptSpannedToken| &sp.token)
     }
 
     /// Consumes and returns the current token.
@@ -264,14 +458,16 @@ impl<'a> AiScriptParser<'a> {
     /// - `Option<&'a AiScriptToken>` - Consumed token or `None` at EOF.
     fn advance(&mut self) -> Option<&'a AiScriptToken> {
         let Self { tokens, pos, .. } = self;
-        let tok: Option<&'a AiScriptToken> = tokens.get(*pos);
+        let tok: Option<&'a AiScriptToken> = tokens
+            .get(*pos)
+            .map(|sp: &'a AiScriptSpannedToken| &sp.token);
         if tok.is_some() {
             *pos += 1;
         }
         tok
     }
 
-    /// Consumes `expected` or returns a syntax diagnostic.
+    /// Consumes `expected` or returns a structured syntax diagnostic.
     ///
     /// # Arguments
     ///
@@ -279,11 +475,14 @@ impl<'a> AiScriptParser<'a> {
     ///
     /// # Returns
     ///
-    /// - `Result<(), String>` - Unit on match or diagnostic.
-    fn consume_token(&mut self, expected: &AiScriptToken) -> Result<(), String> {
+    /// - `Result<(), AiScriptDiagnostic>` - Unit on match or diagnostic.
+    fn consume_token(&mut self, expected: &AiScriptToken) -> Result<(), AiScriptDiagnostic> {
         match self.advance() {
             Some(tok) if tok == expected => Ok(()),
-            other => Err(format!("expected `{expected:?}`, found `{other:?}`")),
+            other => Err(self.diag_here(
+                AI_SCRIPT_DIAG_SYNTAX,
+                format!("expected `{expected:?}`, found `{other:?}`"),
+            )),
         }
     }
 
@@ -298,12 +497,16 @@ impl<'a> AiScriptParser<'a> {
     ///
     /// # Returns
     ///
-    /// - `Result<(), String>` - Unit when within depth limit.
-    fn enter_depth(&mut self) -> Result<(), String> {
-        let Self { depth, .. } = self;
-        if *depth >= AI_SCRIPT_MAX_DEPTH {
-            return Err(AI_SCRIPT_ERR_DEPTH_LIMIT.to_string());
+    /// - `Result<(), AiScriptDiagnostic>` - Unit when within depth limit.
+    fn enter_depth(&mut self) -> Result<(), AiScriptDiagnostic> {
+        let is_over: bool = {
+            let Self { depth, .. } = self;
+            *depth >= AI_SCRIPT_MAX_DEPTH
+        };
+        if is_over {
+            return Err(self.diag_here(AI_SCRIPT_DIAG_DEPTH, AI_SCRIPT_ERR_DEPTH_LIMIT.to_string()));
         }
+        let Self { depth, .. } = self;
         *depth += 1;
         Ok(())
     }
@@ -318,8 +521,8 @@ impl<'a> AiScriptParser<'a> {
     ///
     /// # Returns
     ///
-    /// - `Result<Vec<AiScriptStmt>, String>` - Parsed statement sequence.
-    pub(crate) fn parse_program(&mut self) -> Result<Vec<AiScriptStmt>, String> {
+    /// - `Result<Vec<AiScriptStmt>, AiScriptDiagnostic>` - Parsed statement sequence.
+    pub(crate) fn parse_program(&mut self) -> Result<Vec<AiScriptStmt>, AiScriptDiagnostic> {
         let mut stmts: Vec<AiScriptStmt> = Vec::new();
         while let Some(tok) = self.peek() {
             if *tok == AiScriptToken::Semi {
@@ -335,8 +538,8 @@ impl<'a> AiScriptParser<'a> {
     ///
     /// # Returns
     ///
-    /// - `Result<Vec<AiScriptStmt>, String>` - Block statements.
-    fn parse_block(&mut self) -> Result<Vec<AiScriptStmt>, String> {
+    /// - `Result<Vec<AiScriptStmt>, AiScriptDiagnostic>` - Block statements.
+    fn parse_block(&mut self) -> Result<Vec<AiScriptStmt>, AiScriptDiagnostic> {
         self.enter_depth()?;
         self.consume_token(&AiScriptToken::LBrace)?;
         let mut stmts: Vec<AiScriptStmt> = Vec::new();
@@ -353,15 +556,15 @@ impl<'a> AiScriptParser<'a> {
             stmts.push(self.parse_stmt()?);
         }
         self.leave_depth();
-        Err(AI_SCRIPT_ERR_EOF.to_string())
+        Err(self.diag_here(AI_SCRIPT_DIAG_SYNTAX, AI_SCRIPT_ERR_EOF.to_string()))
     }
 
     /// Parses one statement.
     ///
     /// # Returns
     ///
-    /// - `Result<AiScriptStmt, String>` - Parsed statement node.
-    fn parse_stmt(&mut self) -> Result<AiScriptStmt, String> {
+    /// - `Result<AiScriptStmt, AiScriptDiagnostic>` - Parsed statement node.
+    fn parse_stmt(&mut self) -> Result<AiScriptStmt, AiScriptDiagnostic> {
         if let Some(AiScriptToken::Ident(word)) = self.peek() {
             match word.as_str() {
                 AI_SCRIPT_KW_FN | AI_SCRIPT_KW_FUNCTION => return self.parse_fn_decl(),
@@ -369,6 +572,9 @@ impl<'a> AiScriptParser<'a> {
                 AI_SCRIPT_KW_IF => return self.parse_if_stmt(),
                 AI_SCRIPT_KW_WHILE => return self.parse_while_stmt(),
                 AI_SCRIPT_KW_FOR => return self.parse_for_stmt(),
+                AI_SCRIPT_KW_TRY => return self.parse_try_catch_stmt(),
+                AI_SCRIPT_KW_THROW => return self.parse_throw_stmt(),
+                AI_SCRIPT_KW_MATCH => return self.parse_match_stmt(),
                 AI_SCRIPT_KW_BREAK => {
                     let _: Option<&'a AiScriptToken> = self.advance();
                     self.consume_optional_semi();
@@ -405,7 +611,7 @@ impl<'a> AiScriptParser<'a> {
             let _: Option<&'a AiScriptToken> = self.advance();
             let rhs: AiScriptExpr = self.parse_expr()?;
             self.consume_optional_semi();
-            let (root, path): (String, Vec<AiScriptPathSeg>) = Self::extract_lvalue(expr)?;
+            let (root, path): (String, Vec<AiScriptPathSeg>) = self.extract_lvalue(expr)?;
             return Ok(AiScriptStmt::Assign {
                 root,
                 path,
@@ -417,16 +623,126 @@ impl<'a> AiScriptParser<'a> {
         Ok(AiScriptStmt::Expr(expr))
     }
 
+    /// Parses `try { ... } catch (err) { ... }` (with optional `(err)` binding).
+    ///
+    /// # Returns
+    ///
+    /// - `Result<AiScriptStmt, AiScriptDiagnostic>` - Structured try/catch statement.
+    fn parse_try_catch_stmt(&mut self) -> Result<AiScriptStmt, AiScriptDiagnostic> {
+        let _: Option<&'a AiScriptToken> = self.advance();
+        let try_body: Vec<AiScriptStmt> = self.parse_block()?;
+        match self.advance() {
+            Some(AiScriptToken::Ident(w)) if w == AI_SCRIPT_KW_CATCH => {}
+            _ => {
+                return Err(self.diag_here(AI_SCRIPT_DIAG_SYNTAX, AI_SCRIPT_ERR_CATCH.to_string()));
+            }
+        }
+        let catch_var: Option<String> = if self.peek() == Some(&AiScriptToken::LParen) {
+            let _: Option<&'a AiScriptToken> = self.advance();
+            let var_name: String = match self.advance() {
+                Some(AiScriptToken::Ident(n)) => n.clone(),
+                _ => {
+                    return Err(
+                        self.diag_here(AI_SCRIPT_DIAG_SYNTAX, AI_SCRIPT_ERR_IDENT.to_string())
+                    );
+                }
+            };
+            self.consume_token(&AiScriptToken::RParen)?;
+            Some(var_name)
+        } else {
+            None
+        };
+        let catch_body: Vec<AiScriptStmt> = self.parse_block()?;
+        Ok(AiScriptStmt::TryCatch {
+            try_body,
+            catch_var,
+            catch_body,
+        })
+    }
+
+    /// Parses `throw expr;`.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<AiScriptStmt, AiScriptDiagnostic>` - Throw statement.
+    fn parse_throw_stmt(&mut self) -> Result<AiScriptStmt, AiScriptDiagnostic> {
+        let _: Option<&'a AiScriptToken> = self.advance();
+        let expr: AiScriptExpr = self.parse_expr()?;
+        self.consume_optional_semi();
+        Ok(AiScriptStmt::Throw(expr))
+    }
+
+    /// Parses `match scrutinee { pat1 | pat2 => { ... }, _ => { ... } }`.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<AiScriptStmt, AiScriptDiagnostic>` - Pattern match statement.
+    fn parse_match_stmt(&mut self) -> Result<AiScriptStmt, AiScriptDiagnostic> {
+        let _: Option<&'a AiScriptToken> = self.advance();
+        let scrutinee: AiScriptExpr = if self.peek() == Some(&AiScriptToken::LParen) {
+            let _: Option<&'a AiScriptToken> = self.advance();
+            let inner: AiScriptExpr = self.parse_expr()?;
+            self.consume_token(&AiScriptToken::RParen)?;
+            inner
+        } else {
+            self.parse_expr()?
+        };
+        self.enter_depth()?;
+        self.consume_token(&AiScriptToken::LBrace)?;
+        let mut arms: Vec<AiScriptMatchArm> = Vec::new();
+        while let Some(tok) = self.peek() {
+            if *tok == AiScriptToken::RBrace {
+                let _: Option<&'a AiScriptToken> = self.advance();
+                self.leave_depth();
+                return Ok(AiScriptStmt::Match { scrutinee, arms });
+            }
+            if *tok == AiScriptToken::Comma || *tok == AiScriptToken::Semi {
+                let _: Option<&'a AiScriptToken> = self.advance();
+                continue;
+            }
+            let pattern: AiScriptMatchPattern = if matches!(self.peek(), Some(AiScriptToken::Ident(w)) if w == AI_SCRIPT_KW_WILDCARD)
+            {
+                let _: Option<&'a AiScriptToken> = self.advance();
+                AiScriptMatchPattern::Wildcard
+            } else {
+                let mut values: Vec<AiScriptExpr> = vec![self.parse_equality()?];
+                while self.peek() == Some(&AiScriptToken::BitOr) {
+                    let _: Option<&'a AiScriptToken> = self.advance();
+                    values.push(self.parse_equality()?);
+                }
+                AiScriptMatchPattern::Values(values)
+            };
+            if self.peek() != Some(&AiScriptToken::FatArrow) {
+                self.leave_depth();
+                return Err(
+                    self.diag_here(AI_SCRIPT_DIAG_SYNTAX, AI_SCRIPT_ERR_MATCH_ARROW.to_string())
+                );
+            }
+            let _: Option<&'a AiScriptToken> = self.advance();
+            let body: Vec<AiScriptStmt> = if self.peek() == Some(&AiScriptToken::LBrace) {
+                self.parse_block()?
+            } else {
+                vec![self.parse_stmt()?]
+            };
+            if self.peek() == Some(&AiScriptToken::Comma) {
+                let _: Option<&'a AiScriptToken> = self.advance();
+            }
+            arms.push(AiScriptMatchArm { pattern, body });
+        }
+        self.leave_depth();
+        Err(self.diag_here(AI_SCRIPT_DIAG_SYNTAX, AI_SCRIPT_ERR_EOF.to_string()))
+    }
+
     /// Parses a user-defined function declaration `fn name(a, b) { ... }`.
     ///
     /// # Returns
     ///
-    /// - `Result<AiScriptStmt, String>` - Function declaration statement.
-    fn parse_fn_decl(&mut self) -> Result<AiScriptStmt, String> {
+    /// - `Result<AiScriptStmt, AiScriptDiagnostic>` - Function declaration statement.
+    fn parse_fn_decl(&mut self) -> Result<AiScriptStmt, AiScriptDiagnostic> {
         let _: Option<&'a AiScriptToken> = self.advance();
         let name: String = match self.advance() {
             Some(AiScriptToken::Ident(n)) => n.clone(),
-            _ => return Err(AI_SCRIPT_ERR_IDENT.to_string()),
+            _ => return Err(self.diag_here(AI_SCRIPT_DIAG_SYNTAX, AI_SCRIPT_ERR_IDENT.to_string())),
         };
         self.consume_token(&AiScriptToken::LParen)?;
         let mut params: Vec<String> = Vec::new();
@@ -437,7 +753,11 @@ impl<'a> AiScriptParser<'a> {
             }
             let param_name: String = match self.advance() {
                 Some(AiScriptToken::Ident(p)) => p.clone(),
-                _ => return Err(AI_SCRIPT_ERR_IDENT.to_string()),
+                _ => {
+                    return Err(
+                        self.diag_here(AI_SCRIPT_DIAG_SYNTAX, AI_SCRIPT_ERR_IDENT.to_string())
+                    );
+                }
             };
             params.push(param_name);
             if self.peek() == Some(&AiScriptToken::Comma) {
@@ -446,7 +766,7 @@ impl<'a> AiScriptParser<'a> {
                 let _: Option<&'a AiScriptToken> = self.advance();
                 break;
             } else {
-                return Err(AI_SCRIPT_ERR_IDENT.to_string());
+                return Err(self.diag_here(AI_SCRIPT_DIAG_SYNTAX, AI_SCRIPT_ERR_IDENT.to_string()));
             }
         }
         let body: Vec<AiScriptStmt> = self.parse_block()?;
@@ -461,8 +781,11 @@ impl<'a> AiScriptParser<'a> {
     ///
     /// # Returns
     ///
-    /// - `Result<(String, Vec<AiScriptPathSeg>), String>` - Root variable and nested path.
-    fn extract_lvalue(expr: AiScriptExpr) -> Result<(String, Vec<AiScriptPathSeg>), String> {
+    /// - `Result<(String, Vec<AiScriptPathSeg>), AiScriptDiagnostic>` - Root variable and nested path.
+    fn extract_lvalue(
+        &self,
+        expr: AiScriptExpr,
+    ) -> Result<(String, Vec<AiScriptPathSeg>), AiScriptDiagnostic> {
         let mut rev_segs: Vec<AiScriptPathSeg> = Vec::new();
         let mut cur: AiScriptExpr = expr;
         loop {
@@ -479,7 +802,11 @@ impl<'a> AiScriptParser<'a> {
                     rev_segs.push(AiScriptPathSeg::Index(*index));
                     cur = *target;
                 }
-                _ => return Err(AI_SCRIPT_ERR_LVALUE.to_string()),
+                _ => {
+                    return Err(
+                        self.diag_here(AI_SCRIPT_DIAG_SYNTAX, AI_SCRIPT_ERR_LVALUE.to_string())
+                    );
+                }
             }
         }
     }
@@ -488,12 +815,12 @@ impl<'a> AiScriptParser<'a> {
     ///
     /// # Returns
     ///
-    /// - `Result<AiScriptStmt, String>` - Local variable declaration.
-    fn parse_let_stmt(&mut self) -> Result<AiScriptStmt, String> {
+    /// - `Result<AiScriptStmt, AiScriptDiagnostic>` - Local variable declaration.
+    fn parse_let_stmt(&mut self) -> Result<AiScriptStmt, AiScriptDiagnostic> {
         let _: Option<&'a AiScriptToken> = self.advance();
         let name: String = match self.advance() {
             Some(AiScriptToken::Ident(n)) => n.clone(),
-            _ => return Err(AI_SCRIPT_ERR_IDENT.to_string()),
+            _ => return Err(self.diag_here(AI_SCRIPT_DIAG_SYNTAX, AI_SCRIPT_ERR_IDENT.to_string())),
         };
         self.consume_token(&AiScriptToken::Assign)?;
         let value: AiScriptExpr = self.parse_expr()?;
@@ -505,8 +832,8 @@ impl<'a> AiScriptParser<'a> {
     ///
     /// # Returns
     ///
-    /// - `Result<AiScriptStmt, String>` - Conditional statement.
-    fn parse_if_stmt(&mut self) -> Result<AiScriptStmt, String> {
+    /// - `Result<AiScriptStmt, AiScriptDiagnostic>` - Conditional statement.
+    fn parse_if_stmt(&mut self) -> Result<AiScriptStmt, AiScriptDiagnostic> {
         let _: Option<&'a AiScriptToken> = self.advance();
         let cond: AiScriptExpr = if self.peek() == Some(&AiScriptToken::LParen) {
             let _: Option<&'a AiScriptToken> = self.advance();
@@ -539,8 +866,8 @@ impl<'a> AiScriptParser<'a> {
     ///
     /// # Returns
     ///
-    /// - `Result<AiScriptStmt, String>` - While loop statement.
-    fn parse_while_stmt(&mut self) -> Result<AiScriptStmt, String> {
+    /// - `Result<AiScriptStmt, AiScriptDiagnostic>` - While loop statement.
+    fn parse_while_stmt(&mut self) -> Result<AiScriptStmt, AiScriptDiagnostic> {
         let _: Option<&'a AiScriptToken> = self.advance();
         let cond: AiScriptExpr = if self.peek() == Some(&AiScriptToken::LParen) {
             let _: Option<&'a AiScriptToken> = self.advance();
@@ -558,8 +885,8 @@ impl<'a> AiScriptParser<'a> {
     ///
     /// # Returns
     ///
-    /// - `Result<AiScriptStmt, String>` - For loop statement.
-    fn parse_for_stmt(&mut self) -> Result<AiScriptStmt, String> {
+    /// - `Result<AiScriptStmt, AiScriptDiagnostic>` - For loop statement.
+    fn parse_for_stmt(&mut self) -> Result<AiScriptStmt, AiScriptDiagnostic> {
         let _: Option<&'a AiScriptToken> = self.advance();
         let has_paren: bool = self.peek() == Some(&AiScriptToken::LParen);
         if has_paren {
@@ -567,11 +894,13 @@ impl<'a> AiScriptParser<'a> {
         }
         let var: String = match self.advance() {
             Some(AiScriptToken::Ident(n)) => n.clone(),
-            _ => return Err(AI_SCRIPT_ERR_IDENT.to_string()),
+            _ => return Err(self.diag_here(AI_SCRIPT_DIAG_SYNTAX, AI_SCRIPT_ERR_IDENT.to_string())),
         };
         match self.advance() {
             Some(AiScriptToken::Ident(w)) if w == AI_SCRIPT_KW_IN => {}
-            _ => return Err(AI_SCRIPT_ERR_FOR_IN.to_string()),
+            _ => {
+                return Err(self.diag_here(AI_SCRIPT_DIAG_SYNTAX, AI_SCRIPT_ERR_FOR_IN.to_string()));
+            }
         }
         let first_expr: AiScriptExpr = self.parse_expr()?;
         if self.peek() == Some(&AiScriptToken::DotDot) {
@@ -603,10 +932,10 @@ impl<'a> AiScriptParser<'a> {
     ///
     /// # Returns
     ///
-    /// - `Result<AiScriptExpr, String>` - Parsed expression.
-    fn parse_expr(&mut self) -> Result<AiScriptExpr, String> {
+    /// - `Result<AiScriptExpr, AiScriptDiagnostic>` - Parsed expression.
+    fn parse_expr(&mut self) -> Result<AiScriptExpr, AiScriptDiagnostic> {
         self.enter_depth()?;
-        let out: Result<AiScriptExpr, String> = self.parse_ternary();
+        let out: Result<AiScriptExpr, AiScriptDiagnostic> = self.parse_ternary();
         self.leave_depth();
         out
     }
@@ -615,8 +944,8 @@ impl<'a> AiScriptParser<'a> {
     ///
     /// # Returns
     ///
-    /// - `Result<AiScriptExpr, String>` - Parsed expression.
-    fn parse_ternary(&mut self) -> Result<AiScriptExpr, String> {
+    /// - `Result<AiScriptExpr, AiScriptDiagnostic>` - Parsed expression.
+    fn parse_ternary(&mut self) -> Result<AiScriptExpr, AiScriptDiagnostic> {
         let cond: AiScriptExpr = self.parse_null_coalesce()?;
         if self.peek() == Some(&AiScriptToken::Question) {
             let _: Option<&'a AiScriptToken> = self.advance();
@@ -636,8 +965,8 @@ impl<'a> AiScriptParser<'a> {
     ///
     /// # Returns
     ///
-    /// - `Result<AiScriptExpr, String>` - Parsed expression.
-    fn parse_null_coalesce(&mut self) -> Result<AiScriptExpr, String> {
+    /// - `Result<AiScriptExpr, AiScriptDiagnostic>` - Parsed expression.
+    fn parse_null_coalesce(&mut self) -> Result<AiScriptExpr, AiScriptDiagnostic> {
         let mut left: AiScriptExpr = self.parse_or()?;
         while self.peek() == Some(&AiScriptToken::NullCoalesce) {
             let _: Option<&'a AiScriptToken> = self.advance();
@@ -655,8 +984,8 @@ impl<'a> AiScriptParser<'a> {
     ///
     /// # Returns
     ///
-    /// - `Result<AiScriptExpr, String>` - Parsed expression.
-    fn parse_or(&mut self) -> Result<AiScriptExpr, String> {
+    /// - `Result<AiScriptExpr, AiScriptDiagnostic>` - Parsed expression.
+    fn parse_or(&mut self) -> Result<AiScriptExpr, AiScriptDiagnostic> {
         let mut left: AiScriptExpr = self.parse_and()?;
         while self.peek() == Some(&AiScriptToken::Or) {
             let _: Option<&'a AiScriptToken> = self.advance();
@@ -674,8 +1003,8 @@ impl<'a> AiScriptParser<'a> {
     ///
     /// # Returns
     ///
-    /// - `Result<AiScriptExpr, String>` - Parsed expression.
-    fn parse_and(&mut self) -> Result<AiScriptExpr, String> {
+    /// - `Result<AiScriptExpr, AiScriptDiagnostic>` - Parsed expression.
+    fn parse_and(&mut self) -> Result<AiScriptExpr, AiScriptDiagnostic> {
         let mut left: AiScriptExpr = self.parse_bitwise()?;
         while self.peek() == Some(&AiScriptToken::And) {
             let _: Option<&'a AiScriptToken> = self.advance();
@@ -693,8 +1022,8 @@ impl<'a> AiScriptParser<'a> {
     ///
     /// # Returns
     ///
-    /// - `Result<AiScriptExpr, String>` - Parsed expression.
-    fn parse_bitwise(&mut self) -> Result<AiScriptExpr, String> {
+    /// - `Result<AiScriptExpr, AiScriptDiagnostic>` - Parsed expression.
+    fn parse_bitwise(&mut self) -> Result<AiScriptExpr, AiScriptDiagnostic> {
         let mut left: AiScriptExpr = self.parse_equality()?;
         loop {
             let op: AiScriptBinOp = match self.peek() {
@@ -718,8 +1047,8 @@ impl<'a> AiScriptParser<'a> {
     ///
     /// # Returns
     ///
-    /// - `Result<AiScriptExpr, String>` - Parsed expression.
-    fn parse_equality(&mut self) -> Result<AiScriptExpr, String> {
+    /// - `Result<AiScriptExpr, AiScriptDiagnostic>` - Parsed expression.
+    fn parse_equality(&mut self) -> Result<AiScriptExpr, AiScriptDiagnostic> {
         let mut left: AiScriptExpr = self.parse_comparison()?;
         loop {
             let op: AiScriptBinOp = match self.peek() {
@@ -742,8 +1071,8 @@ impl<'a> AiScriptParser<'a> {
     ///
     /// # Returns
     ///
-    /// - `Result<AiScriptExpr, String>` - Parsed expression.
-    fn parse_comparison(&mut self) -> Result<AiScriptExpr, String> {
+    /// - `Result<AiScriptExpr, AiScriptDiagnostic>` - Parsed expression.
+    fn parse_comparison(&mut self) -> Result<AiScriptExpr, AiScriptDiagnostic> {
         let mut left: AiScriptExpr = self.parse_shift()?;
         loop {
             let op: AiScriptBinOp = match self.peek() {
@@ -768,8 +1097,8 @@ impl<'a> AiScriptParser<'a> {
     ///
     /// # Returns
     ///
-    /// - `Result<AiScriptExpr, String>` - Parsed expression.
-    fn parse_shift(&mut self) -> Result<AiScriptExpr, String> {
+    /// - `Result<AiScriptExpr, AiScriptDiagnostic>` - Parsed expression.
+    fn parse_shift(&mut self) -> Result<AiScriptExpr, AiScriptDiagnostic> {
         let mut left: AiScriptExpr = self.parse_additive()?;
         loop {
             let op: AiScriptBinOp = match self.peek() {
@@ -792,8 +1121,8 @@ impl<'a> AiScriptParser<'a> {
     ///
     /// # Returns
     ///
-    /// - `Result<AiScriptExpr, String>` - Parsed expression.
-    fn parse_additive(&mut self) -> Result<AiScriptExpr, String> {
+    /// - `Result<AiScriptExpr, AiScriptDiagnostic>` - Parsed expression.
+    fn parse_additive(&mut self) -> Result<AiScriptExpr, AiScriptDiagnostic> {
         let mut left: AiScriptExpr = self.parse_multiplicative()?;
         loop {
             let op: AiScriptBinOp = match self.peek() {
@@ -816,8 +1145,8 @@ impl<'a> AiScriptParser<'a> {
     ///
     /// # Returns
     ///
-    /// - `Result<AiScriptExpr, String>` - Parsed expression.
-    fn parse_multiplicative(&mut self) -> Result<AiScriptExpr, String> {
+    /// - `Result<AiScriptExpr, AiScriptDiagnostic>` - Parsed expression.
+    fn parse_multiplicative(&mut self) -> Result<AiScriptExpr, AiScriptDiagnostic> {
         let mut left: AiScriptExpr = self.parse_unary()?;
         loop {
             let op: AiScriptBinOp = match self.peek() {
@@ -841,8 +1170,8 @@ impl<'a> AiScriptParser<'a> {
     ///
     /// # Returns
     ///
-    /// - `Result<AiScriptExpr, String>` - Parsed expression.
-    fn parse_unary(&mut self) -> Result<AiScriptExpr, String> {
+    /// - `Result<AiScriptExpr, AiScriptDiagnostic>` - Parsed expression.
+    fn parse_unary(&mut self) -> Result<AiScriptExpr, AiScriptDiagnostic> {
         match self.peek() {
             Some(AiScriptToken::Minus) => {
                 let _: Option<&'a AiScriptToken> = self.advance();
@@ -868,8 +1197,8 @@ impl<'a> AiScriptParser<'a> {
     ///
     /// # Returns
     ///
-    /// - `Result<AiScriptExpr, String>` - Parsed expression.
-    fn parse_postfix(&mut self) -> Result<AiScriptExpr, String> {
+    /// - `Result<AiScriptExpr, AiScriptDiagnostic>` - Parsed expression.
+    fn parse_postfix(&mut self) -> Result<AiScriptExpr, AiScriptDiagnostic> {
         let mut expr: AiScriptExpr = self.parse_primary()?;
         loop {
             match self.peek() {
@@ -877,7 +1206,12 @@ impl<'a> AiScriptParser<'a> {
                     let _: Option<&'a AiScriptToken> = self.advance();
                     let field: String = match self.advance() {
                         Some(AiScriptToken::Ident(name)) => name.clone(),
-                        _ => return Err(AI_SCRIPT_ERR_IDENT.to_string()),
+                        _ => {
+                            return Err(self.diag_here(
+                                AI_SCRIPT_DIAG_SYNTAX,
+                                AI_SCRIPT_ERR_IDENT.to_string(),
+                            ));
+                        }
                     };
                     if self.peek() == Some(&AiScriptToken::LParen) {
                         let _: Option<&'a AiScriptToken> = self.advance();
@@ -910,14 +1244,51 @@ impl<'a> AiScriptParser<'a> {
         Ok(expr)
     }
 
-    /// Parses primary literals, identifiers, calls, parenthesized expressions, arrays, and objects.
+    /// Checks whether the tokens immediately following `(` form an arrow-lambda parameter list ending with `) =>`, consuming them on match.
     ///
     /// # Returns
     ///
-    /// - `Result<AiScriptExpr, String>` - Parsed primary expression.
-    fn parse_primary(&mut self) -> Result<AiScriptExpr, String> {
+    /// - `Option<Vec<String>>` - Parameter names when a parenthesized lambda header matched.
+    fn try_consume_paren_lambda_params(&mut self) -> Option<Vec<String>> {
+        let mut offset: usize = 0;
+        let mut params: Vec<String> = Vec::new();
+        if self.peek_offset(0) == Some(&AiScriptToken::RParen) {
+            offset = 1;
+        } else {
+            loop {
+                let Some(AiScriptToken::Ident(p)) = self.peek_offset(offset) else {
+                    return None;
+                };
+                params.push(p.clone());
+                offset += 1;
+                match self.peek_offset(offset) {
+                    Some(AiScriptToken::Comma) => {
+                        offset += 1;
+                    }
+                    Some(AiScriptToken::RParen) => {
+                        offset += 1;
+                        break;
+                    }
+                    _ => return None,
+                }
+            }
+        }
+        if self.peek_offset(offset) != Some(&AiScriptToken::FatArrow) {
+            return None;
+        }
+        let Self { pos, .. } = self;
+        *pos += offset + 1;
+        Some(params)
+    }
+
+    /// Parses primary literals, identifiers, arrow lambdas, calls, parenthesized expressions, arrays, and objects.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<AiScriptExpr, AiScriptDiagnostic>` - Parsed primary expression.
+    fn parse_primary(&mut self) -> Result<AiScriptExpr, AiScriptDiagnostic> {
         let Some(tok) = self.advance() else {
-            return Err(AI_SCRIPT_ERR_EOF.to_string());
+            return Err(self.diag_here(AI_SCRIPT_DIAG_SYNTAX, AI_SCRIPT_ERR_EOF.to_string()));
         };
         match tok {
             AiScriptToken::Number(n) => Ok(AiScriptExpr::Literal(ai_script_num_to_val(*n))),
@@ -926,7 +1297,14 @@ impl<'a> AiScriptParser<'a> {
             AiScriptToken::Null => Ok(AiScriptExpr::Literal(Value::Null)),
             AiScriptToken::Ident(name) => {
                 let ident: String = name.clone();
-                if self.peek() == Some(&AiScriptToken::LParen) {
+                if self.peek() == Some(&AiScriptToken::FatArrow) {
+                    let _: Option<&'a AiScriptToken> = self.advance();
+                    let body: AiScriptExpr = self.parse_expr()?;
+                    Ok(AiScriptExpr::Lambda {
+                        params: vec![ident],
+                        body: Box::new(body),
+                    })
+                } else if self.peek() == Some(&AiScriptToken::LParen) {
                     let _: Option<&'a AiScriptToken> = self.advance();
                     let args: Vec<AiScriptExpr> = self.parse_arg_list(&AiScriptToken::RParen)?;
                     Ok(AiScriptExpr::Call { name: ident, args })
@@ -935,6 +1313,13 @@ impl<'a> AiScriptParser<'a> {
                 }
             }
             AiScriptToken::LParen => {
+                if let Some(params) = self.try_consume_paren_lambda_params() {
+                    let body: AiScriptExpr = self.parse_expr()?;
+                    return Ok(AiScriptExpr::Lambda {
+                        params,
+                        body: Box::new(body),
+                    });
+                }
                 let inner: AiScriptExpr = self.parse_expr()?;
                 self.consume_token(&AiScriptToken::RParen)?;
                 Ok(inner)
@@ -952,7 +1337,12 @@ impl<'a> AiScriptParser<'a> {
                     }
                     let key: String = match self.advance() {
                         Some(AiScriptToken::Ident(k)) | Some(AiScriptToken::String(k)) => k.clone(),
-                        _ => return Err(AI_SCRIPT_ERR_IDENT.to_string()),
+                        _ => {
+                            return Err(self.diag_here(
+                                AI_SCRIPT_DIAG_SYNTAX,
+                                AI_SCRIPT_ERR_IDENT.to_string(),
+                            ));
+                        }
                     };
                     self.consume_token(&AiScriptToken::Colon)?;
                     let val: AiScriptExpr = self.parse_expr()?;
@@ -963,12 +1353,18 @@ impl<'a> AiScriptParser<'a> {
                         let _: Option<&'a AiScriptToken> = self.advance();
                         return Ok(AiScriptExpr::Object(pairs));
                     } else {
-                        return Err(AI_SCRIPT_ERR_OBJ_DELIM.to_string());
+                        return Err(self.diag_here(
+                            AI_SCRIPT_DIAG_SYNTAX,
+                            AI_SCRIPT_ERR_OBJ_DELIM.to_string(),
+                        ));
                     }
                 }
-                Err(AI_SCRIPT_ERR_EOF.to_string())
+                Err(self.diag_here(AI_SCRIPT_DIAG_SYNTAX, AI_SCRIPT_ERR_EOF.to_string()))
             }
-            other => Err(format!("unexpected token `{other:?}`")),
+            other => Err(self.diag_here(
+                AI_SCRIPT_DIAG_SYNTAX,
+                format!("unexpected token `{other:?}`"),
+            )),
         }
     }
 
@@ -980,8 +1376,11 @@ impl<'a> AiScriptParser<'a> {
     ///
     /// # Returns
     ///
-    /// - `Result<Vec<AiScriptExpr>, String>` - Parsed list elements.
-    fn parse_arg_list(&mut self, closing: &AiScriptToken) -> Result<Vec<AiScriptExpr>, String> {
+    /// - `Result<Vec<AiScriptExpr>, AiScriptDiagnostic>` - Parsed list elements.
+    fn parse_arg_list(
+        &mut self,
+        closing: &AiScriptToken,
+    ) -> Result<Vec<AiScriptExpr>, AiScriptDiagnostic> {
         let mut items: Vec<AiScriptExpr> = Vec::new();
         while let Some(tok) = self.peek() {
             if tok == closing {
@@ -999,10 +1398,13 @@ impl<'a> AiScriptParser<'a> {
                 let _: Option<&'a AiScriptToken> = self.advance();
                 return Ok(items);
             } else {
-                return Err(format!("expected `,` or `{closing:?}`"));
+                return Err(self.diag_here(
+                    AI_SCRIPT_DIAG_SYNTAX,
+                    format!("expected `,` or `{closing:?}`"),
+                ));
             }
         }
-        Err(AI_SCRIPT_ERR_EOF.to_string())
+        Err(self.diag_here(AI_SCRIPT_DIAG_SYNTAX, AI_SCRIPT_ERR_EOF.to_string()))
     }
 }
 
@@ -1191,6 +1593,7 @@ impl<'a> AiScriptExecEnv<'a> {
                         AiScriptFlow::Next | AiScriptFlow::Continue => {}
                         AiScriptFlow::Break => break,
                         AiScriptFlow::Return(val) => return Ok(AiScriptFlow::Return(val)),
+                        AiScriptFlow::Throw(val) => return Ok(AiScriptFlow::Throw(val)),
                     }
                 }
                 Ok(AiScriptFlow::Next)
@@ -1222,6 +1625,7 @@ impl<'a> AiScriptExecEnv<'a> {
                         AiScriptFlow::Next | AiScriptFlow::Continue => {}
                         AiScriptFlow::Break => break,
                         AiScriptFlow::Return(val) => return Ok(AiScriptFlow::Return(val)),
+                        AiScriptFlow::Throw(val) => return Ok(AiScriptFlow::Throw(val)),
                     }
                     cur += 1;
                 }
@@ -1255,6 +1659,7 @@ impl<'a> AiScriptExecEnv<'a> {
                         AiScriptFlow::Next | AiScriptFlow::Continue => {}
                         AiScriptFlow::Break => break,
                         AiScriptFlow::Return(val) => return Ok(AiScriptFlow::Return(val)),
+                        AiScriptFlow::Throw(val) => return Ok(AiScriptFlow::Throw(val)),
                     }
                 }
                 Ok(AiScriptFlow::Next)
@@ -1267,6 +1672,72 @@ impl<'a> AiScriptExecEnv<'a> {
                     None => Value::Null,
                 };
                 Ok(AiScriptFlow::Return(val))
+            }
+            AiScriptStmt::Throw(expr) => {
+                let val: Value = self.eval_expr(expr)?;
+                Ok(AiScriptFlow::Throw(val))
+            }
+            AiScriptStmt::TryCatch {
+                try_body,
+                catch_var,
+                catch_body,
+            } => {
+                let caught_val: Option<Value> = match self.exec_block(try_body) {
+                    Ok(AiScriptFlow::Throw(val)) => Some(val),
+                    Ok(other) => return Ok(other),
+                    Err(err) => {
+                        let thrown: Option<Value> = {
+                            let Self { pending_throw, .. } = self;
+                            pending_throw.take()
+                        };
+                        if let Some(val) = thrown {
+                            Some(val)
+                        } else {
+                            return Err(err);
+                        }
+                    }
+                };
+                if let Some(val) = caught_val {
+                    if let Some(var_name) = catch_var {
+                        let mut frame: BTreeMap<String, Value> = BTreeMap::new();
+                        let _: Option<Value> = frame.insert(var_name.clone(), val);
+                        {
+                            let Self { scopes, .. } = self;
+                            scopes.push(frame);
+                        }
+                        let flow: Result<AiScriptFlow, String> = self.exec_block(catch_body);
+                        {
+                            let Self { scopes, .. } = self;
+                            let _: Option<BTreeMap<String, Value>> = scopes.pop();
+                        }
+                        return flow;
+                    }
+                    return self.exec_block(catch_body);
+                }
+                Ok(AiScriptFlow::Next)
+            }
+            AiScriptStmt::Match { scrutinee, arms } => {
+                let target: Value = self.eval_expr(scrutinee)?;
+                for arm in arms.iter() {
+                    let matched: bool = match &arm.pattern {
+                        AiScriptMatchPattern::Wildcard => true,
+                        AiScriptMatchPattern::Values(exprs) => {
+                            let mut any_eq: bool = false;
+                            for pat_expr in exprs.iter() {
+                                let pat_val: Value = self.eval_expr(pat_expr)?;
+                                if ai_script_cmp_values(&target, &pat_val) == Ordering::Equal {
+                                    any_eq = true;
+                                    break;
+                                }
+                            }
+                            any_eq
+                        }
+                    };
+                    if matched {
+                        return self.exec_block(&arm.body);
+                    }
+                }
+                Ok(AiScriptFlow::Next)
             }
         }
     }
@@ -1329,6 +1800,7 @@ impl<'a> AiScriptExecEnv<'a> {
         let state: &BTreeMap<String, Value> = self.state_ref();
         let Self {
             event,
+            functions,
             scopes,
             canvas_size,
             ..
@@ -1349,7 +1821,13 @@ impl<'a> AiScriptExecEnv<'a> {
                 .get(name)
                 .or_else(|| event.get(name))
                 .cloned()
-                .unwrap_or(Value::Null),
+                .unwrap_or_else(|| {
+                    if functions.contains_key(name) {
+                        Value::String(name.to_string())
+                    } else {
+                        Value::Null
+                    }
+                }),
         }
     }
 
@@ -1550,6 +2028,35 @@ impl<'a> AiScriptExecEnv<'a> {
                 }
                 Ok(out)
             }
+            AiScriptExpr::Lambda { params, body } => {
+                let mut captured: BTreeMap<String, Value> = BTreeMap::new();
+                let lambda_id: usize = {
+                    let Self {
+                        scopes, lambdas, ..
+                    } = self;
+                    if lambdas.len() >= AI_SCRIPT_MAX_COLLECTION_LEN {
+                        return Err(AI_SCRIPT_ERR_COLLECTION_LIMIT.to_string());
+                    }
+                    for frame in scopes.iter() {
+                        for (k, v) in frame.iter() {
+                            let _: Option<Value> = captured.insert(k.clone(), v.clone());
+                        }
+                    }
+                    let id: usize = lambdas.len();
+                    lambdas.push(AiScriptLambdaDef {
+                        params: params.clone(),
+                        body: (**body).clone(),
+                        captured,
+                    });
+                    id
+                };
+                let mut tag: Map<String, Value> = Map::with_capacity(1);
+                let _: Option<Value> = tag.insert(
+                    AI_SCRIPT_LAMBDA_TAG_KEY.to_string(),
+                    Value::from(lambda_id as u64),
+                );
+                Ok(Value::Object(tag))
+            }
         }
     }
 
@@ -1586,7 +2093,7 @@ impl<'a> AiScriptExecEnv<'a> {
         }
     }
 
-    /// Dispatches a user-defined function or builtin helper with already-evaluated arguments.
+    /// Dispatches a local closure, user-defined function, or builtin helper with already-evaluated arguments.
     ///
     /// # Arguments
     ///
@@ -1597,6 +2104,21 @@ impl<'a> AiScriptExecEnv<'a> {
     ///
     /// - `Result<Value, String>` - Return value or error.
     fn dispatch_call(&mut self, name: &str, vals: Vec<Value>) -> Result<Value, String> {
+        let local_callee: Option<Value> = {
+            let Self { scopes, .. } = self;
+            scopes
+                .iter()
+                .rev()
+                .find_map(|frame: &BTreeMap<String, Value>| frame.get(name).cloned())
+                .filter(|v: &Value| {
+                    v.as_object()
+                        .and_then(|m: &Map<String, Value>| m.get(AI_SCRIPT_LAMBDA_TAG_KEY))
+                        .is_some()
+                })
+        };
+        if let Some(callee) = local_callee {
+            return self.call_callable(&callee, vals);
+        }
         let user_fn: Option<&'a AiScriptFnDef> = {
             let Self { functions, .. } = self;
             functions.get(name)
@@ -1605,6 +2127,62 @@ impl<'a> AiScriptExecEnv<'a> {
             return self.call_user_fn(fn_def, vals);
         }
         self.eval_builtin_values(name, vals)
+    }
+
+    /// Invokes a first-class lambda closure or hoisted function reference by value.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Value` - Closure handle or hoisted function name.
+    /// - `Vec<Value>` - Positional argument values.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Value, String>` - Callable return value or diagnostic.
+    fn call_callable(&mut self, callee: &Value, args: Vec<Value>) -> Result<Value, String> {
+        if let Some(id_u64) = callee
+            .as_object()
+            .and_then(|m: &Map<String, Value>| m.get(AI_SCRIPT_LAMBDA_TAG_KEY))
+            .and_then(Value::as_u64)
+        {
+            let def: AiScriptLambdaDef = {
+                let Self { lambdas, .. } = self;
+                let Some(found) = lambdas.get(id_u64 as usize) else {
+                    return Err(AI_SCRIPT_ERR_NOT_CALLABLE.to_string());
+                };
+                found.clone()
+            };
+            let mut frame: BTreeMap<String, Value> = def.captured;
+            for (idx, param) in def.params.iter().enumerate() {
+                let arg_val: Value = args.get(idx).cloned().unwrap_or(Value::Null);
+                let _: Option<Value> = frame.insert(param.clone(), arg_val);
+            }
+            let saved_scopes: Vec<BTreeMap<String, Value>> = {
+                let Self { depth, scopes, .. } = self;
+                if *depth >= AI_SCRIPT_MAX_DEPTH {
+                    return Err(AI_SCRIPT_ERR_DEPTH_LIMIT.to_string());
+                }
+                *depth += 1;
+                replace(scopes, vec![frame])
+            };
+            let out: Result<Value, String> = self.eval_expr(&def.body);
+            {
+                let Self { depth, scopes, .. } = self;
+                *scopes = saved_scopes;
+                *depth = depth.saturating_sub(1);
+            }
+            return out;
+        }
+        if let Some(fn_name) = callee.as_str() {
+            let user_fn: Option<&'a AiScriptFnDef> = {
+                let Self { functions, .. } = self;
+                functions.get(fn_name)
+            };
+            if let Some(fn_def) = user_fn {
+                return self.call_user_fn(fn_def, args);
+            }
+        }
+        Err(AI_SCRIPT_ERR_NOT_CALLABLE.to_string())
     }
 
     /// Executes a hoisted user-defined function in an isolated parameter scope frame.
@@ -1643,6 +2221,15 @@ impl<'a> AiScriptExecEnv<'a> {
         }
         match flow? {
             AiScriptFlow::Return(val) => Ok(val),
+            AiScriptFlow::Throw(val) => {
+                let msg: String = format!(
+                    "{AI_SCRIPT_ERR_UNCAUGHT_PREFIX}{}",
+                    ai_script_val_to_string(&val)
+                );
+                let Self { pending_throw, .. } = self;
+                *pending_throw = Some(val);
+                Err(msg)
+            }
             _ => Ok(Value::Null),
         }
     }
@@ -1672,6 +2259,164 @@ impl<'a> AiScriptExecEnv<'a> {
                 .unwrap_or(fallback)
         };
         match name {
+            AI_SCRIPT_FN_MAP => {
+                let items: Vec<Value> = match vals.first() {
+                    Some(Value::Array(a)) => a.clone(),
+                    _ => Vec::new(),
+                };
+                let callee: Value = vals.get(1).cloned().unwrap_or(Value::Null);
+                let mut out: Vec<Value> = Vec::with_capacity(items.len());
+                for (idx, item) in items
+                    .into_iter()
+                    .take(AI_SCRIPT_MAX_COLLECTION_LEN)
+                    .enumerate()
+                {
+                    self.tick_fuel()?;
+                    out.push(self.call_callable(&callee, vec![item, Value::from(idx as u64)])?);
+                }
+                Ok(Value::Array(out))
+            }
+            AI_SCRIPT_FN_FILTER => {
+                let items: Vec<Value> = match vals.first() {
+                    Some(Value::Array(a)) => a.clone(),
+                    _ => Vec::new(),
+                };
+                let callee: Value = vals.get(1).cloned().unwrap_or(Value::Null);
+                let mut out: Vec<Value> = Vec::new();
+                for (idx, item) in items
+                    .into_iter()
+                    .take(AI_SCRIPT_MAX_COLLECTION_LEN)
+                    .enumerate()
+                {
+                    self.tick_fuel()?;
+                    let keep: Value =
+                        self.call_callable(&callee, vec![item.clone(), Value::from(idx as u64)])?;
+                    if ai_script_val_is_truthy(&keep) {
+                        out.push(item);
+                    }
+                }
+                Ok(Value::Array(out))
+            }
+            AI_SCRIPT_FN_REDUCE => {
+                let items: Vec<Value> = match vals.first() {
+                    Some(Value::Array(a)) => a.clone(),
+                    _ => Vec::new(),
+                };
+                let callee: Value = vals.get(1).cloned().unwrap_or(Value::Null);
+                let mut capped: Vec<Value> = items
+                    .into_iter()
+                    .take(AI_SCRIPT_MAX_COLLECTION_LEN)
+                    .collect();
+                let (mut acc, start_idx): (Value, usize) = if let Some(init) = vals.get(2) {
+                    (init.clone(), 0)
+                } else if !capped.is_empty() {
+                    (capped.remove(0), 1)
+                } else {
+                    return Ok(Value::Null);
+                };
+                for (offset, item) in capped.into_iter().enumerate() {
+                    self.tick_fuel()?;
+                    acc = self.call_callable(
+                        &callee,
+                        vec![acc, item, Value::from((start_idx + offset) as u64)],
+                    )?;
+                }
+                Ok(acc)
+            }
+            AI_SCRIPT_FN_FIND => {
+                let items: Vec<Value> = match vals.first() {
+                    Some(Value::Array(a)) => a.clone(),
+                    _ => Vec::new(),
+                };
+                let callee: Value = vals.get(1).cloned().unwrap_or(Value::Null);
+                for (idx, item) in items
+                    .into_iter()
+                    .take(AI_SCRIPT_MAX_COLLECTION_LEN)
+                    .enumerate()
+                {
+                    self.tick_fuel()?;
+                    let hit: Value =
+                        self.call_callable(&callee, vec![item.clone(), Value::from(idx as u64)])?;
+                    if ai_script_val_is_truthy(&hit) {
+                        return Ok(item);
+                    }
+                }
+                Ok(Value::Null)
+            }
+            AI_SCRIPT_FN_SOME => {
+                let items: Vec<Value> = match vals.first() {
+                    Some(Value::Array(a)) => a.clone(),
+                    _ => Vec::new(),
+                };
+                let callee: Value = vals.get(1).cloned().unwrap_or(Value::Null);
+                for (idx, item) in items
+                    .into_iter()
+                    .take(AI_SCRIPT_MAX_COLLECTION_LEN)
+                    .enumerate()
+                {
+                    self.tick_fuel()?;
+                    let hit: Value =
+                        self.call_callable(&callee, vec![item, Value::from(idx as u64)])?;
+                    if ai_script_val_is_truthy(&hit) {
+                        return Ok(Value::Bool(true));
+                    }
+                }
+                Ok(Value::Bool(false))
+            }
+            AI_SCRIPT_FN_EVERY => {
+                let items: Vec<Value> = match vals.first() {
+                    Some(Value::Array(a)) => a.clone(),
+                    _ => Vec::new(),
+                };
+                let callee: Value = vals.get(1).cloned().unwrap_or(Value::Null);
+                for (idx, item) in items
+                    .into_iter()
+                    .take(AI_SCRIPT_MAX_COLLECTION_LEN)
+                    .enumerate()
+                {
+                    self.tick_fuel()?;
+                    let hit: Value =
+                        self.call_callable(&callee, vec![item, Value::from(idx as u64)])?;
+                    if !ai_script_val_is_truthy(&hit) {
+                        return Ok(Value::Bool(false));
+                    }
+                }
+                Ok(Value::Bool(true))
+            }
+            AI_SCRIPT_FN_BUS_EMIT => {
+                let topic: String = str_at(0).trim().to_string();
+                let payload: Value = vals.get(1).cloned().unwrap_or(Value::Null);
+                let Self {
+                    staged_bus,
+                    bus_events,
+                    ..
+                } = self;
+                if !topic.is_empty() && bus_events.len() < AI_SCRIPT_MAX_BUS_EVENTS {
+                    let _: Option<Value> = staged_bus.insert(topic.clone(), payload.clone());
+                    bus_events.push(AiScriptBusEvent::new(topic, payload, 0));
+                    Ok(Value::Bool(true))
+                } else {
+                    Ok(Value::Bool(false))
+                }
+            }
+            AI_SCRIPT_FN_BUS_LAST => {
+                let topic: String = str_at(0).trim().to_string();
+                let Self { staged_bus, .. } = self;
+                let found: Value = staged_bus
+                    .get(&topic)
+                    .cloned()
+                    .or_else(|| latest_ai_dynamic_bus_event(&topic))
+                    .unwrap_or(Value::Null);
+                Ok(found)
+            }
+            AI_SCRIPT_FN_BUS_TOPICS => {
+                let Self { staged_bus, .. } = self;
+                let mut set: BTreeSet<String> = list_ai_dynamic_bus_topics().into_iter().collect();
+                for topic in staged_bus.keys() {
+                    let _: bool = set.insert(topic.clone());
+                }
+                Ok(Value::Array(set.into_iter().map(Value::String).collect()))
+            }
             AI_SCRIPT_FN_LEN | AI_SCRIPT_FN_LENGTH => {
                 let count: usize = match vals.first() {
                     Some(Value::Array(a)) => a.len(),
