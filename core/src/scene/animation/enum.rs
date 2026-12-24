@@ -19,3 +19,27 @@ pub enum Easing {
     /// Crisp high-stiffness spring curve for responsive modals, popovers, and pill transitions.
     SpringSnappy,
 }
+
+/// Application-wide reduced-motion accessibility preference.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum ReducedMotion {
+    /// Follow the operating system accessibility reduced-motion preference.
+    #[default]
+    System,
+    /// Force reduced motion on (collapses spatial glide, spring overshoot, and FLIP animations).
+    Enabled,
+    /// Force full motion enabled even when the OS requests reduced motion.
+    Disabled,
+}
+
+/// Playback repetition mode for a multi-stop `KeyframeTrack`.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum KeyframeRepeat {
+    /// Play once from `0.0` to `1.0` and clamp on the final stop.
+    #[default]
+    Once,
+    /// Repeat cyclically from `0.0` back to `0.0`.
+    Loop,
+    /// Alternate forward (`0.0 -> 1.0`) and reverse (`1.0 -> 0.0`) seamlessly.
+    PingPong,
+}

@@ -1399,7 +1399,7 @@ impl ParallelLayoutSolver {
                 continue;
             }
             match child_layout.get_position() {
-                Position::Relative => {
+                Position::Relative | Position::Sticky => {
                     if single_pass_ok {
                         if parent_bounded_main && child_layout.get_flex_shrink() > 0.0 {
                             let can_shrink_child: bool = if is_row_dir {
@@ -1421,15 +1421,12 @@ impl ParallelLayoutSolver {
                         {
                             single_pass_ok = false;
                         } else {
-                            let align: AlignItems = match child_layout.get_align_self() {
-                                AlignSelf::Auto => parent_align,
-                                AlignSelf::Stretch => AlignItems::Stretch,
-                                AlignSelf::Start => AlignItems::Start,
-                                AlignSelf::Center => AlignItems::Center,
-                                AlignSelf::End => AlignItems::End,
-                            };
-                            let non_start_align: bool =
-                                matches!(align, AlignItems::Center | AlignItems::End);
+                            let align: AlignItems =
+                                resolve_align_self(child_layout.get_align_self(), parent_align);
+                            let non_start_align: bool = matches!(
+                                align,
+                                AlignItems::Center | AlignItems::End | AlignItems::Baseline
+                            );
                             let auto_row_stretch: bool = align == AlignItems::Stretch
                                 && is_row_dir
                                 && child_layout.get_height() == Length::Auto
@@ -1673,26 +1670,37 @@ impl ParallelLayoutSolver {
         let inner_avail: Size = frame.get_inner_avail();
         let viewport: Size = frame.get_viewport();
         let content_origin: Point = frame.get_content_origin();
-        let cols: usize = (parent_layout.get_grid_columns() as usize).max(1);
-        let col_gap: f32 = parent_layout.get_column_gap();
+        let metrics: GridTrackMetrics =
+            GridTrackMetrics::from_layout(parent_layout, inner_avail.get_width());
+        let cols: usize = metrics.col_count();
         let row_gap: f32 = parent_layout.get_row_gap();
-        let total_col_gaps: f32 = col_gap * ((cols.saturating_sub(1)) as f32);
-        let col_w: f32 = ((inner_avail.get_width() - total_col_gaps) / (cols as f32)).max(0.0);
-        let col_step: f32 = col_w + col_gap;
         let origin_x: f32 = content_origin.get_x();
         let origin_y: f32 = content_origin.get_y();
         let inner_h: f32 = inner_avail.get_height();
         let bfs_to_arena: &[u32] = soa.get_topology().get_bfs_to_arena().as_slice();
         let layout_styles: &[LayoutStyle] = soa.get_layout_styles().as_slice();
+        let mut has_custom_span: bool = false;
+        for item_pos in 0..flow_len {
+            let child_bfs: u32 = fork_ctx.dispatch_flow_scratch[flow_start + item_pos];
+            let arena_idx: usize = bfs_to_arena[child_bfs as usize] as usize;
+            if layout_styles[arena_idx].get_grid_col_span() > 1 {
+                has_custom_span = true;
+                break;
+            }
+        }
+        if has_custom_span {
+            return Self::solve_grid_recurse(fork_ctx, flow_range, frame, mode);
+        }
         fork_ctx.child_tasks.clear();
         for item_pos in 0..flow_len {
             let child_bfs: u32 = fork_ctx.dispatch_flow_scratch[flow_start + item_pos];
             let arena_idx: usize = bfs_to_arena[child_bfs as usize] as usize;
             let auto_w: bool = layout_styles[arena_idx].get_width() == Length::Auto;
             let col_idx: usize = item_pos % cols;
-            let pos_x: f32 = origin_x + (col_idx as f32) * col_step;
+            let cell_w: f32 = metrics.span_width(col_idx, 1);
+            let pos_x: f32 = origin_x + metrics.col_offset(col_idx);
             let cell_space: AvailableSpace =
-                AvailableSpace::new(col_w, inner_h, viewport, pos_x, 0.0)
+                AvailableSpace::new(cell_w, inner_h, viewport, pos_x, 0.0)
                     .with_stretch(auto_w, false);
             fork_ctx.child_tasks.push(ParallelChildTask {
                 bfs_index: child_bfs,
@@ -1721,6 +1729,7 @@ impl ParallelLayoutSolver {
                 for pos in idx..row_end {
                     let child_bfs: u32 = fork_ctx.dispatch_flow_scratch[flow_start + pos];
                     let outcome: ParallelChildOutcome = fork_ctx.child_outcomes[pos];
+                    let cell_w: f32 = metrics.span_width(pos - idx, 1);
                     if pos_y.abs() > 0.0001 {
                         fork_ctx.shift_tasks_scratch.push(ParallelShiftTask {
                             bfs_index: child_bfs,
@@ -1728,7 +1737,8 @@ impl ParallelLayoutSolver {
                             delta_y: pos_y,
                         });
                     }
-                    let width_needs_adjust: bool = (outcome.size.get_width() - col_w).abs() > 0.001;
+                    let width_needs_adjust: bool =
+                        (outcome.size.get_width() - cell_w).abs() > 0.001;
                     let height_needs_adjust: bool =
                         row_end - idx > 1 && min_row_h < row_h && outcome.size.get_height() < row_h;
                     if width_needs_adjust || height_needs_adjust {
@@ -1759,8 +1769,9 @@ impl ParallelLayoutSolver {
                         let child_bfs: u32 = fork_ctx.dispatch_flow_scratch[flow_start + pos];
                         let outcome: ParallelChildOutcome = fork_ctx.child_outcomes[pos];
                         let arena_idx: usize = bfs_to_arena[child_bfs as usize] as usize;
+                        let cell_w: f32 = metrics.span_width(pos - stretch_idx, 1);
                         let width_needs_adjust: bool =
-                            (outcome.size.get_width() - col_w).abs() > 0.001;
+                            (outcome.size.get_width() - cell_w).abs() > 0.001;
                         let height_needs_adjust: bool = row_end - stretch_idx > 1
                             && min_row_h < row_h
                             && outcome.size.get_height() < row_h;
@@ -1770,7 +1781,7 @@ impl ParallelLayoutSolver {
                                 output_view,
                                 arena_idx,
                                 if width_needs_adjust {
-                                    Some(col_w)
+                                    Some(cell_w)
                                 } else {
                                     None
                                 },
@@ -1816,12 +1827,10 @@ impl ParallelLayoutSolver {
         let inner_avail: Size = frame.get_inner_avail();
         let viewport: Size = frame.get_viewport();
         let content_origin: Point = frame.get_content_origin();
-        let cols: usize = (parent_layout.get_grid_columns() as usize).max(1);
-        let col_gap: f32 = parent_layout.get_column_gap();
+        let metrics: GridTrackMetrics =
+            GridTrackMetrics::from_layout(parent_layout, inner_avail.get_width());
+        let cols: usize = metrics.col_count();
         let row_gap: f32 = parent_layout.get_row_gap();
-        let total_col_gaps: f32 = col_gap * ((cols.saturating_sub(1)) as f32);
-        let col_w: f32 = ((inner_avail.get_width() - total_col_gaps) / (cols as f32)).max(0.0);
-        let col_step: f32 = col_w + col_gap;
         let origin_x: f32 = content_origin.get_x();
         let origin_y: f32 = content_origin.get_y();
         let inner_h: f32 = inner_avail.get_height();
@@ -1831,30 +1840,41 @@ impl ParallelLayoutSolver {
         let mut grid_deps: u8 = LAYOUT_DEP_AVAIL_W;
         let mut idx: usize = 0;
         while idx < flow_len {
-            let row_end: usize = (idx + cols).min(flow_len);
+            let mut row_end: usize = idx;
+            let mut col_cursor: usize = 0;
             let mut row_h: f32 = 0.0;
             let mut min_row_h: f32 = f32::INFINITY;
             let pos_y: f32 = origin_y + y_cursor;
-            let mut pos_x: f32 = origin_x;
-            for pos in idx..row_end {
-                let child_bfs: u32 = fork_ctx.dispatch_flow_scratch[flow_start + pos];
+            while row_end < flow_len {
+                let child_bfs: u32 = fork_ctx.dispatch_flow_scratch[flow_start + row_end];
                 let arena_idx: usize = bfs_to_arena[child_bfs as usize] as usize;
-                let auto_w: bool = layout_styles[arena_idx].get_width() == Length::Auto;
+                let c_layout: LayoutStyle = layout_styles[arena_idx];
+                let span: usize = (c_layout.get_grid_col_span() as usize).clamp(1, cols);
+                if col_cursor > 0 && col_cursor + span > cols {
+                    break;
+                }
+                let auto_w: bool = c_layout.get_width() == Length::Auto;
+                let cell_w: f32 = metrics.span_width(col_cursor, span);
+                let pos_x: f32 = origin_x + metrics.col_offset(col_cursor);
                 let cell_space: AvailableSpace =
-                    AvailableSpace::new(col_w, inner_h, viewport, pos_x, pos_y)
+                    AvailableSpace::new(cell_w, inner_h, viewport, pos_x, pos_y)
                         .with_stretch(auto_w, false);
                 let (child_size, c_deps, _): (Size, u8, f32) =
                     Self::solve_node_dispatch(fork_ctx, child_bfs, cell_space, mode);
                 grid_deps |= c_deps;
                 if mode == LayoutRunMode::PerformLayout
-                    && (child_size.get_width() - col_w).abs() > 0.001
+                    && (child_size.get_width() - cell_w).abs() > 0.001
                 {
-                    Self::apply_post_stretch(soa, output_view, arena_idx, Some(col_w), None);
+                    Self::apply_post_stretch(soa, output_view, arena_idx, Some(cell_w), None);
                 }
                 let child_h: f32 = child_size.get_height();
                 row_h = row_h.max(child_h);
                 min_row_h = min_row_h.min(child_h);
-                pos_x += col_step;
+                col_cursor += span;
+                row_end += 1;
+                if col_cursor >= cols {
+                    break;
+                }
             }
             if mode == LayoutRunMode::PerformLayout && row_end - idx > 1 && min_row_h < row_h {
                 for pos in idx..row_end {
@@ -1932,13 +1952,7 @@ impl ParallelLayoutSolver {
             let arena_idx: usize = bfs_to_arena[child_bfs as usize] as usize;
             let child_layout: LayoutStyle = layout_styles[arena_idx];
             let margin: Edges = child_layout.get_margin();
-            let align: AlignItems = match child_layout.get_align_self() {
-                AlignSelf::Auto => parent_align,
-                AlignSelf::Stretch => AlignItems::Stretch,
-                AlignSelf::Start => AlignItems::Start,
-                AlignSelf::Center => AlignItems::Center,
-                AlignSelf::End => AlignItems::End,
-            };
+            let align: AlignItems = resolve_align_self(child_layout.get_align_self(), parent_align);
             let stretch_w: bool =
                 !is_row && align == AlignItems::Stretch && child_layout.get_width() == Length::Auto;
             let stretch_h: bool =
@@ -2158,13 +2172,7 @@ impl ParallelLayoutSolver {
             let arena_idx: usize = bfs_to_arena[child_bfs as usize] as usize;
             let child_layout: LayoutStyle = layout_styles[arena_idx];
             let margin: Edges = child_layout.get_margin();
-            let align: AlignItems = match child_layout.get_align_self() {
-                AlignSelf::Auto => parent_align,
-                AlignSelf::Stretch => AlignItems::Stretch,
-                AlignSelf::Start => AlignItems::Start,
-                AlignSelf::Center => AlignItems::Center,
-                AlignSelf::End => AlignItems::End,
-            };
+            let align: AlignItems = resolve_align_self(child_layout.get_align_self(), parent_align);
             let (pos_x, pos_y): (f32, f32) = if is_row {
                 (
                     content_origin.get_x() + main_cursor + margin.get_left(),
@@ -2688,13 +2696,7 @@ impl ParallelLayoutSolver {
             } else {
                 child_size.get_width()
             };
-            let align: AlignItems = match rec.get_align_self() {
-                AlignSelf::Auto => parent_align,
-                AlignSelf::Stretch => AlignItems::Stretch,
-                AlignSelf::Start => AlignItems::Start,
-                AlignSelf::Center => AlignItems::Center,
-                AlignSelf::End => AlignItems::End,
-            };
+            let align: AlignItems = resolve_align_self(rec.get_align_self(), parent_align);
             let avail_item_cross: f32 = (effective_line_cross
                 - if is_row {
                     margin.vertical()
@@ -2706,6 +2708,52 @@ impl ParallelLayoutSolver {
                 AlignItems::Start | AlignItems::Stretch => 0.0,
                 AlignItems::Center => ((avail_item_cross - item_cross) * 0.5).max(0.0),
                 AlignItems::End => (avail_item_cross - item_cross).max(0.0),
+                AlignItems::Baseline => {
+                    if is_row {
+                        let bfs_to_arena_b: &[u32] =
+                            soa.get_topology().get_bfs_to_arena().as_slice();
+                        let text_styles_b: &[TextStyle] = soa.get_text_styles().as_slice();
+                        let layout_styles_b: &[LayoutStyle] = soa.get_layout_styles().as_slice();
+                        let node_kinds_b: &[SoaNodeKindTag] = soa.get_node_kinds().as_slice();
+                        let mut max_bl: f32 = 0.0;
+                        for b_idx in 0..count {
+                            let b_rec: ParallelFlexItem =
+                                fork_ctx.two_pass_records_scratch[line_start + b_idx];
+                            if resolve_align_self(b_rec.get_align_self(), parent_align)
+                                == AlignItems::Baseline
+                            {
+                                let b_arena: usize =
+                                    bfs_to_arena_b[b_rec.get_bfs_index() as usize] as usize;
+                                let b_is_text: bool = matches!(
+                                    node_kinds_b[b_arena],
+                                    SoaNodeKindTag::Text | SoaNodeKindTag::Input
+                                );
+                                let bl: f32 = estimate_baseline_from_text_style(
+                                    &text_styles_b[b_arena],
+                                    layout_styles_b[b_arena].get_padding().get_top(),
+                                    b_rec.get_size().get_height(),
+                                    b_is_text,
+                                );
+                                max_bl = max_bl.max(bl + b_rec.get_margin().get_top());
+                            }
+                        }
+                        let cur_arena: usize =
+                            bfs_to_arena_b[rec.get_bfs_index() as usize] as usize;
+                        let cur_is_text: bool = matches!(
+                            node_kinds_b[cur_arena],
+                            SoaNodeKindTag::Text | SoaNodeKindTag::Input
+                        );
+                        let cur_bl: f32 = estimate_baseline_from_text_style(
+                            &text_styles_b[cur_arena],
+                            layout_styles_b[cur_arena].get_padding().get_top(),
+                            item_cross,
+                            cur_is_text,
+                        );
+                        (max_bl - (cur_bl + margin.get_top())).max(0.0)
+                    } else {
+                        0.0
+                    }
+                }
             };
             let main_resized_item: bool = rec.get_flex_grow() > 0.0 || line_shrunk;
             let auto_cross_grow: bool = main_resized_item
@@ -2811,7 +2859,7 @@ impl ParallelLayoutSolver {
                 let refined_offset: f32 = match align {
                     AlignItems::Center => ((avail_item_cross - actual_item_cross) * 0.5).max(0.0),
                     AlignItems::End => (avail_item_cross - actual_item_cross).max(0.0),
-                    AlignItems::Start | AlignItems::Stretch => cross_offset,
+                    AlignItems::Start | AlignItems::Stretch | AlignItems::Baseline => cross_offset,
                 };
                 let delta_cross: f32 = refined_offset - cross_offset;
                 if delta_cross.abs() > 0.001 {
@@ -3429,7 +3477,7 @@ impl ParallelLayoutSolver {
                 continue;
             }
             match child_layout.get_position() {
-                Position::Relative => {
+                Position::Relative | Position::Sticky => {
                     if single_pass_ok {
                         if parent_bounded_main && child_layout.get_flex_shrink() > 0.0 {
                             let can_shrink_child: bool = if is_row_dir {
@@ -3451,15 +3499,12 @@ impl ParallelLayoutSolver {
                         {
                             single_pass_ok = false;
                         } else {
-                            let align: AlignItems = match child_layout.get_align_self() {
-                                AlignSelf::Auto => parent_align,
-                                AlignSelf::Stretch => AlignItems::Stretch,
-                                AlignSelf::Start => AlignItems::Start,
-                                AlignSelf::Center => AlignItems::Center,
-                                AlignSelf::End => AlignItems::End,
-                            };
-                            let non_start_align: bool =
-                                matches!(align, AlignItems::Center | AlignItems::End);
+                            let align: AlignItems =
+                                resolve_align_self(child_layout.get_align_self(), parent_align);
+                            let non_start_align: bool = matches!(
+                                align,
+                                AlignItems::Center | AlignItems::End | AlignItems::Baseline
+                            );
                             let auto_row_stretch: bool = align == AlignItems::Stretch
                                 && is_row_dir
                                 && child_layout.get_height() == Length::Auto
@@ -3954,13 +3999,8 @@ impl ParallelLayoutSolver {
                 let arena_idx: usize = bfs_to_arena[child_bfs as usize] as usize;
                 let child_layout: LayoutStyle = layout_styles[arena_idx];
                 let margin: Edges = child_layout.get_margin();
-                let align: AlignItems = match child_layout.get_align_self() {
-                    AlignSelf::Auto => parent_align,
-                    AlignSelf::Stretch => AlignItems::Stretch,
-                    AlignSelf::Start => AlignItems::Start,
-                    AlignSelf::Center => AlignItems::Center,
-                    AlignSelf::End => AlignItems::End,
-                };
+                let align: AlignItems =
+                    resolve_align_self(child_layout.get_align_self(), parent_align);
                 let (pos_x, pos_y): (f32, f32) = if is_row {
                     (
                         content_origin.get_x() + main_cursor + margin.get_left(),
@@ -4394,13 +4434,7 @@ impl ParallelLayoutSolver {
             } else {
                 child_size.get_width()
             };
-            let align: AlignItems = match rec.get_align_self() {
-                AlignSelf::Auto => parent_align,
-                AlignSelf::Stretch => AlignItems::Stretch,
-                AlignSelf::Start => AlignItems::Start,
-                AlignSelf::Center => AlignItems::Center,
-                AlignSelf::End => AlignItems::End,
-            };
+            let align: AlignItems = resolve_align_self(rec.get_align_self(), parent_align);
             let avail_item_cross: f32 = (effective_line_cross
                 - if is_row {
                     margin.vertical()
@@ -4412,6 +4446,49 @@ impl ParallelLayoutSolver {
                 AlignItems::Start | AlignItems::Stretch => 0.0,
                 AlignItems::Center => ((avail_item_cross - item_cross) * 0.5).max(0.0),
                 AlignItems::End => (avail_item_cross - item_cross).max(0.0),
+                AlignItems::Baseline => {
+                    if is_row {
+                        let bfs_to_arena_b: &[u32] =
+                            soa.get_topology().get_bfs_to_arena().as_slice();
+                        let text_styles_b: &[TextStyle] = soa.get_text_styles().as_slice();
+                        let layout_styles_b: &[LayoutStyle] = soa.get_layout_styles().as_slice();
+                        let node_kinds_b: &[SoaNodeKindTag] = soa.get_node_kinds().as_slice();
+                        let mut max_bl: f32 = 0.0;
+                        for &b_rec in local_items.iter().take(count) {
+                            if resolve_align_self(b_rec.get_align_self(), parent_align)
+                                == AlignItems::Baseline
+                            {
+                                let b_arena: usize =
+                                    bfs_to_arena_b[b_rec.get_bfs_index() as usize] as usize;
+                                let b_is_text: bool = matches!(
+                                    node_kinds_b[b_arena],
+                                    SoaNodeKindTag::Text | SoaNodeKindTag::Input
+                                );
+                                let bl: f32 = estimate_baseline_from_text_style(
+                                    &text_styles_b[b_arena],
+                                    layout_styles_b[b_arena].get_padding().get_top(),
+                                    b_rec.get_size().get_height(),
+                                    b_is_text,
+                                );
+                                max_bl = max_bl.max(bl + b_rec.get_margin().get_top());
+                            }
+                        }
+                        let cur_arena: usize = bfs_to_arena_b[child_bfs as usize] as usize;
+                        let cur_is_text: bool = matches!(
+                            node_kinds_b[cur_arena],
+                            SoaNodeKindTag::Text | SoaNodeKindTag::Input
+                        );
+                        let cur_bl: f32 = estimate_baseline_from_text_style(
+                            &text_styles_b[cur_arena],
+                            layout_styles_b[cur_arena].get_padding().get_top(),
+                            item_cross,
+                            cur_is_text,
+                        );
+                        (max_bl - (cur_bl + margin.get_top())).max(0.0)
+                    } else {
+                        0.0
+                    }
+                }
             };
             let main_resized_item: bool = rec.get_flex_grow() > 0.0 || line_shrunk;
             let auto_cross_grow: bool = main_resized_item
@@ -4484,7 +4561,7 @@ impl ParallelLayoutSolver {
                 let refined_offset: f32 = match align {
                     AlignItems::Center => ((avail_item_cross - actual_item_cross) * 0.5).max(0.0),
                     AlignItems::End => (avail_item_cross - actual_item_cross).max(0.0),
-                    AlignItems::Start | AlignItems::Stretch => cross_offset,
+                    AlignItems::Start | AlignItems::Stretch | AlignItems::Baseline => cross_offset,
                 };
                 let delta_cross: f32 = refined_offset - cross_offset;
                 if delta_cross.abs() > 0.001 {
@@ -4580,12 +4657,10 @@ impl ParallelLayoutSolver {
         let inner_avail: Size = frame.get_inner_avail();
         let viewport: Size = frame.get_viewport();
         let content_origin: Point = frame.get_content_origin();
-        let cols: usize = (parent_layout.get_grid_columns() as usize).max(1);
-        let col_gap: f32 = parent_layout.get_column_gap();
+        let metrics: GridTrackMetrics =
+            GridTrackMetrics::from_layout(parent_layout, inner_avail.get_width());
+        let cols: usize = metrics.col_count();
         let row_gap: f32 = parent_layout.get_row_gap();
-        let total_col_gaps: f32 = col_gap * ((cols.saturating_sub(1)) as f32);
-        let col_w: f32 = ((inner_avail.get_width() - total_col_gaps) / (cols as f32)).max(0.0);
-        let col_step: f32 = col_w + col_gap;
         let origin_x: f32 = content_origin.get_x();
         let origin_y: f32 = content_origin.get_y();
         let inner_h: f32 = inner_avail.get_height();
@@ -4595,30 +4670,41 @@ impl ParallelLayoutSolver {
         let mut idx: usize = flow_start;
         let mut grid_deps: u8 = LAYOUT_DEP_AVAIL_W;
         while idx < flow_end {
-            let row_end: usize = (idx + cols).min(flow_end);
+            let mut row_end: usize = idx;
+            let mut col_cursor: usize = 0;
             let mut row_h: f32 = 0.0;
             let mut min_row_h: f32 = f32::INFINITY;
             let pos_y: f32 = origin_y + y_cursor;
-            let mut pos_x: f32 = origin_x;
-            for pos in idx..row_end {
-                let child_bfs: u32 = scratch.flow_scratch[pos];
+            while row_end < flow_end {
+                let child_bfs: u32 = scratch.flow_scratch[row_end];
                 let arena_idx: usize = bfs_to_arena[child_bfs as usize] as usize;
-                let auto_w: bool = layout_styles[arena_idx].get_width() == Length::Auto;
+                let c_layout: LayoutStyle = layout_styles[arena_idx];
+                let span: usize = (c_layout.get_grid_col_span() as usize).clamp(1, cols);
+                if col_cursor > 0 && col_cursor + span > cols {
+                    break;
+                }
+                let auto_w: bool = c_layout.get_width() == Length::Auto;
+                let cell_w: f32 = metrics.span_width(col_cursor, span);
+                let pos_x: f32 = origin_x + metrics.col_offset(col_cursor);
                 let cell_space: AvailableSpace =
-                    AvailableSpace::new(col_w, inner_h, viewport, pos_x, pos_y)
+                    AvailableSpace::new(cell_w, inner_h, viewport, pos_x, pos_y)
                         .with_stretch(auto_w, false);
                 let (child_size, c_deps, _): (Size, u8, f32) =
                     Self::solve_node_serial(soa, output_view, scratch, child_bfs, cell_space, mode);
                 grid_deps |= c_deps;
                 if mode == LayoutRunMode::PerformLayout
-                    && (child_size.get_width() - col_w).abs() > 0.001
+                    && (child_size.get_width() - cell_w).abs() > 0.001
                 {
-                    Self::apply_post_stretch(soa, output_view, arena_idx, Some(col_w), None);
+                    Self::apply_post_stretch(soa, output_view, arena_idx, Some(cell_w), None);
                 }
                 let child_h: f32 = child_size.get_height();
                 row_h = row_h.max(child_h);
                 min_row_h = min_row_h.min(child_h);
-                pos_x += col_step;
+                col_cursor += span;
+                row_end += 1;
+                if col_cursor >= cols {
+                    break;
+                }
             }
             if mode == LayoutRunMode::PerformLayout && row_end - idx > 1 && min_row_h < row_h {
                 for &child_bfs in &scratch.flow_scratch[idx..row_end] {

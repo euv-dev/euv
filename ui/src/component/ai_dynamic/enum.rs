@@ -87,6 +87,8 @@ pub enum AiDynamicAlign {
     End,
     /// Stretch items to fill available cross-axis space.
     Stretch,
+    /// Align items along their first text baseline.
+    Baseline,
 }
 
 /// Input specification source consumed by `EuvAiDynamicUi`.
@@ -438,11 +440,14 @@ pub enum AiDynamicNode {
         #[serde(default)]
         children: Vec<Self>,
     },
-    /// Responsive multi-column grid layout (`1..=6` columns).
+    /// Responsive multi-column grid layout (`1..=6` columns or explicit CSS `template` tracks).
     Grid {
         /// Target column count clamped to `1..=6`.
         #[serde(default = "default_ai_dynamic_grid_cols")]
         columns: usize,
+        /// Optional CSS `grid-template-columns` specification (`"220px 1fr 2fr"`, `"minmax(160px, 1fr) 2fr"`, `"repeat(3, 1fr)"`).
+        #[serde(default)]
+        template: String,
         /// Spacing between grid cells in logical pixels.
         #[serde(default = "default_ai_dynamic_gap")]
         gap: f32,

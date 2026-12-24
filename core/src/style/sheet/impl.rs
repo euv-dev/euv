@@ -1599,15 +1599,91 @@ impl GridTracks {
     ///
     /// - `u16` - Column count clamped to at least `1`.
     #[must_use]
-    #[inline(always)]
-    pub const fn count(self) -> u16 {
+    pub fn count(self) -> u16 {
         match self {
             Self::Single => 1,
-            Self::Count(columns) => {
-                if columns < 1 {
+            Self::Count(columns) => columns.max(1),
+            Self::Template(id) => GridTrackTemplate::lookup(id)
+                .map_or(1, |tpl: GridTrackTemplate| (tpl.get_count() as u16).max(1)),
+        }
+    }
+
+    /// Parses and interns a CSS `grid-template-columns` string (`"220px 1fr 2fr"`, `"repeat(3, 1fr)"`, `"minmax(160px, 1fr) 2fr"`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - CSS Grid column template specification.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - `GridTracks::Template` when parsed, falling back to `GridTracks::Single`.
+    #[must_use]
+    pub fn template(spec: &str) -> Self {
+        match GridTrackTemplate::parse(spec) {
+            Some(tpl) => Self::from_template(tpl),
+            None => Self::Single,
+        }
+    }
+
+    /// Interns an explicit `GridTrackTemplate` into a lightweight `Copy` `GridTracks::Template` handle.
+    ///
+    /// # Arguments
+    ///
+    /// - `GridTrackTemplate` - Explicit track template.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Interned `GridTracks::Template` variant.
+    #[must_use]
+    pub fn from_template(template: GridTrackTemplate) -> Self {
+        let id: u16 = template.intern();
+        if id == 0 {
+            Self::Count((template.get_count() as u16).max(1))
+        } else {
+            Self::Template(id)
+        }
+    }
+
+    /// Returns the interned `GridTrackTemplate` identifier (`0` for uniform equal-width tracks).
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Typed grid column tracks.
+    ///
+    /// # Returns
+    ///
+    /// - `u16` - Interned template identifier or `0`.
+    #[must_use]
+    #[inline(always)]
+    pub const fn template_id(self) -> u16 {
+        match self {
+            Self::Template(id) => id,
+            Self::Single | Self::Count(_) => 0,
+        }
+    }
+}
+
+/// Scalar resolution helpers for `GridSpan`.
+impl GridSpan {
+    /// Resolves this typed grid span into a column count `>= 1`.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Typed grid span.
+    ///
+    /// # Returns
+    ///
+    /// - `u16` - Column span clamped to at least `1`.
+    #[must_use]
+    #[inline(always)]
+    pub const fn columns(self) -> u16 {
+        match self {
+            Self::Single => 1,
+            Self::Columns(span) => {
+                if span < 1 {
                     1
                 } else {
-                    columns
+                    span
                 }
             }
         }
@@ -1797,6 +1873,12 @@ impl StyleApply for Layout {
             }
             Self::GridColumns(columns) => {
                 let _: &mut Style = style.set_grid_in_place(columns.count());
+                let _: &mut LayoutStyle = style
+                    .get_mut_layout()
+                    .set_grid_template_id(columns.template_id());
+            }
+            Self::GridSpan(span) => {
+                let _: &mut LayoutStyle = style.get_mut_layout().set_grid_col_span(span.columns());
             }
             Self::Transform(transform) => {
                 let _: &mut PaintStyle = style.get_mut_paint().set_transform(transform);

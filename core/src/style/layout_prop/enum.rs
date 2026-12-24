@@ -22,6 +22,8 @@ pub enum Position {
     Absolute,
     /// Positioned relative to the root viewport.
     Fixed,
+    /// Normal flow participation clamped to ancestor scroll container edges while scrolled.
+    Sticky,
 }
 
 /// Main-axis direction for flex containers.
@@ -78,6 +80,8 @@ pub enum AlignItems {
     Center,
     /// Align items at cross-axis end.
     End,
+    /// Align items along their first text baseline across the cross axis.
+    Baseline,
 }
 
 /// Per-item cross-axis alignment override.
@@ -94,6 +98,8 @@ pub enum AlignSelf {
     Center,
     /// Align at cross-axis end.
     End,
+    /// Align this item along its first text baseline across the cross axis.
+    Baseline,
 }
 
 /// Overflow clipping and scrolling behavior.
@@ -118,4 +124,20 @@ pub enum Breakpoint {
     /// Expanded viewport (`>= 1024px`, desktops and iPadOS landscape).
     #[default]
     Expanded,
+}
+
+/// Sizing specification for a single explicit CSS Grid column track.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum GridTrack {
+    /// Fixed width in logical pixels (clamped to `>= 0.0`).
+    Fixed(f32),
+    /// Flexible share of remaining free space (`fr`, clamped to `>= 0.0`).
+    Fr(f32),
+    /// Clamped track sizing with minimum logical pixels and either maximum pixels (`>= 0.0`) or `1fr` when negative sentinel is omitted; `MinMax(min_px, max_fr)` resolves a flexible track with minimum floor `min_px` and flex weight `max_fr` when `max_fr <= 0.0` falls back to fixed `min_px`, or use `MinMaxPx` via `MinMax`.
+    MinMax(f32, f32),
+    /// Clamped pixel range `[min_px, max_px]` with `min_px` floor and `max_px` ceiling.
+    MinMaxPx(f32, f32),
+    /// Intrinsic auto track taking an equal share of remaining space with a minimum readability floor.
+    #[default]
+    Auto,
 }

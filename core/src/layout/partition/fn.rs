@@ -237,7 +237,7 @@ fn map_justify_to_gpu(justify: JustifyContent) -> GpuJustifyMode {
 fn map_align_to_gpu(align: AlignItems) -> GpuAlignMode {
     match align {
         AlignItems::Stretch => GpuAlignMode::Stretch,
-        AlignItems::Start => GpuAlignMode::Start,
+        AlignItems::Start | AlignItems::Baseline => GpuAlignMode::Start,
         AlignItems::Center => GpuAlignMode::Center,
         AlignItems::End => GpuAlignMode::End,
     }

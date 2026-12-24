@@ -67,4 +67,18 @@ pub struct LayoutStyle {
     /// Explicit grid column count when `display == Display::Grid`.
     #[get(type(copy))]
     pub(crate) grid_columns: u16,
+    /// Number of grid columns spanned by this item when placed inside a `Display::Grid` container (minimum `1`).
+    #[get(type(copy))]
+    pub(crate) grid_col_span: u16,
+}
+
+/// Zero-allocation inline CSS Grid column track template supporting up to `MAX_GRID_TEMPLATE_TRACKS` explicit tracks.
+#[derive(Clone, Copy, Data, Debug, PartialEq)]
+pub struct GridTrackTemplate {
+    /// Active number of tracks in `tracks` (`1..=MAX_GRID_TEMPLATE_TRACKS`).
+    #[get(type(copy))]
+    pub(crate) count: u8,
+    /// Fixed-capacity inline array of track descriptors.
+    #[get(type(copy))]
+    pub(crate) tracks: [GridTrack; MAX_GRID_TEMPLATE_TRACKS],
 }
