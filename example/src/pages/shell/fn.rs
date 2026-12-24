@@ -1173,6 +1173,7 @@ pub(crate) fn mount_topbar_scheme_dropdown_portal(
         Width::Size(Length::Percent(100.0))
         Height::Max(Length::Number(SCHEME_DROPDOWN_MAX_HEIGHT))
         Space::Gap(Length::Number(CONTROL_INSET))
+        Interact::StopScroll(Toggle::On)
     };
     let portal: NodeId = view! {
         portal {

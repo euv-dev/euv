@@ -9969,3 +9969,71 @@ fn tilemap_dirty_chunk_bitset_rebuilds_only_modified_chunks_incrementally() {
     assert_eq!(map.get_last_rebuilt_chunk_count(), 16);
     assert_eq!(map.cached_chunks().len(), 2);
 }
+
+#[test]
+fn game_engine3d_neon_midnight_rainstorm_preserves_natural_dark_shadow_details() {
+    let mut world: World3D = World3D::create_open_world_city();
+    let _: f32 = world.set_time_of_day_preset(TimeOfDayPreset3D::NeonMidnight);
+    world.set_weather_preset(WeatherPreset3D::Rainstorm);
+    let mut renderer: Renderer3D = Renderer3D::default();
+    let quality: RenderQualityConfig = RenderQualityConfig::from_preset(QualityPreset::High);
+    let mut frame: ImageBuffer = renderer.render_world(&mut world, 320, 180, &quality);
+    for _ in 0..8usize {
+        frame = renderer.render_world(&mut world, 320, 180, &quality);
+    }
+    let w: usize = frame.get_width() as usize;
+    let h: usize = frame.get_height() as usize;
+    let px: &[u8] = frame.get_pixels();
+    let total_px: usize = w * h;
+    let mut luma_sum: f64 = 0.0;
+    let mut crushed_black_px: usize = 0;
+    let mut distinct_luma: [bool; 256] = [false; 256];
+    for idx in (0..px.len()).step_by(4) {
+        let luma: f64 = 0.2126 * (px[idx] as f64)
+            + 0.7152 * (px[idx + 1] as f64)
+            + 0.0722 * (px[idx + 2] as f64);
+        luma_sum += luma;
+        let bucket: usize = (luma.round() as usize).min(255);
+        distinct_luma[bucket] = true;
+        if luma < 8.0 {
+            crushed_black_px += 1;
+        }
+    }
+    let mean_luma: f64 = luma_sum / (total_px.max(1) as f64);
+    let crushed_ratio: f64 = (crushed_black_px as f64) / (total_px.max(1) as f64);
+    let distinct_count: usize = distinct_luma.iter().filter(|used: &&bool| **used).count();
+    assert!(
+        (26.0..=98.0).contains(&mean_luma),
+        "NeonMidnight+Rainstorm must remain natural dark night with legible details (mean_luma={mean_luma:.1})"
+    );
+    assert!(
+        crushed_ratio < 0.22,
+        "NeonMidnight+Rainstorm must avoid crushed pitch-black shadows (crushed_ratio={crushed_ratio:.3})"
+    );
+    assert!(
+        distinct_count >= 55,
+        "NeonMidnight+Rainstorm must preserve rich tonal detail gradation (distinct_luma={distinct_count})"
+    );
+    let mut car_min_luma: f64 = 255.0;
+    let mut car_max_luma: f64 = 0.0;
+    let mut car_visible_red: usize = 0;
+    for py in ((h * 56) / 100)..((h * 86) / 100) {
+        for pxx in ((w * 38) / 100)..((w * 62) / 100) {
+            let idx: usize = (py * w + pxx) * 4;
+            let r: f64 = px[idx] as f64;
+            let g: f64 = px[idx + 1] as f64;
+            let b: f64 = px[idx + 2] as f64;
+            let luma: f64 = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+            car_min_luma = car_min_luma.min(luma);
+            car_max_luma = car_max_luma.max(luma);
+            if r > 32.0 && r > g * 1.25 && r > b * 1.15 {
+                car_visible_red += 1;
+            }
+        }
+    }
+    assert!(
+        car_visible_red >= 40 && (car_max_luma - car_min_luma) >= 45.0,
+        "hero supercar must retain clearly legible bodywork detail at night (visible_red={car_visible_red}, contrast={:.1})",
+        car_max_luma - car_min_luma
+    );
+}

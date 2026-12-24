@@ -5779,16 +5779,16 @@ impl World3D {
             ),
             TimeOfDayPreset3D::NeonMidnight => (
                 Vec3::new(-0.40, 0.60, -0.69).normalize(),
-                Vec3::new(0.14, 0.17, 0.24),
-                Vec3::new(0.004, 0.006, 0.012),
-                Vec3::new(0.014, 0.019, 0.030),
+                Vec3::new(0.46, 0.54, 0.74),
+                Vec3::new(0.018, 0.028, 0.056),
+                Vec3::new(0.054, 0.072, 0.112),
                 ATMOSPHERE_HOUR_MIDNIGHT,
-                0.072,
-                0.78,
-                2.75,
-                3.20,
-                46.0,
-                2.50,
+                0.24,
+                1.14,
+                2.85,
+                3.40,
+                52.0,
+                2.55,
             ),
         };
         let sky_luma: f32 = (base_horizon.get_x() * 0.30
@@ -5822,12 +5822,26 @@ impl World3D {
                     lamp_scale *= 1.45;
                     headlight_scale *= 1.40;
                     neon_scale *= 1.40;
+                    let is_night_rain: bool = tod == TimeOfDayPreset3D::NeonMidnight;
+                    let rain_sun_scale: f32 = if is_night_rain { 0.64 } else { 0.42 };
+                    let rain_zenith_target: Vec3 = if is_night_rain {
+                        Vec3::new(0.022, 0.032, 0.058)
+                    } else {
+                        Vec3::new(0.038, 0.052, 0.082)
+                    };
+                    let rain_horizon_target: Vec3 = if is_night_rain {
+                        Vec3::new(0.068, 0.088, 0.128)
+                    } else {
+                        Vec3::new(0.11, 0.14, 0.19)
+                    };
+                    let rain_amb_scale: f32 = if is_night_rain { 1.05 } else { 0.92 };
+                    let rain_exp_scale: f32 = if is_night_rain { 1.08 } else { 1.02 };
                     (
-                        base_sun_col.scale(0.34),
-                        base_zenith.lerp(Vec3::new(0.006, 0.009, 0.016), 0.65),
-                        base_horizon.lerp(Vec3::new(0.018, 0.024, 0.036), 0.65),
-                        base_ambient * 0.80,
-                        base_exposure * 0.95,
+                        base_sun_col.scale(rain_sun_scale),
+                        base_zenith.lerp(rain_zenith_target, 0.55),
+                        base_horizon.lerp(rain_horizon_target, 0.55),
+                        base_ambient * rain_amb_scale,
+                        base_exposure * rain_exp_scale,
                     )
                 }
             };
@@ -5871,13 +5885,13 @@ impl World3D {
                 continue;
             }
             if l_idx == 0 {
-                light_mut.set_intensity((1.85 * lamp_scale).clamp(0.75, 3.6));
+                light_mut.set_intensity((2.05 * lamp_scale).clamp(0.75, 4.2));
             } else {
-                light_mut.set_intensity((2.35 * lamp_scale).clamp(0.25, 5.2));
+                light_mut.set_intensity((2.55 * lamp_scale).clamp(0.25, 5.8));
             }
         }
         for spot_mut in self.get_mut_spot_lights().iter_mut() {
-            spot_mut.set_intensity((2.8 * headlight_scale).clamp(0.75, 7.2));
+            spot_mut.set_intensity((3.1 * headlight_scale).clamp(0.75, 8.4));
             spot_mut.set_range(headlight_range);
         }
         let road_idx_opt: Option<usize> = {
@@ -5892,7 +5906,7 @@ impl World3D {
         {
             let road_mat: PbrMaterial = match weather {
                 WeatherPreset3D::Rainstorm => {
-                    PbrMaterial::pbr(Color::hex(0x363D46), 0.28, 0.08, 0.94)
+                    PbrMaterial::pbr(Color::hex(0x3E4652), 0.24, 0.09, 0.92)
                         .with_surface_detail(SurfaceDetailMode::RoadSurface)
                 }
                 WeatherPreset3D::MistyFog => {
@@ -5937,13 +5951,13 @@ impl World3D {
                 Vec3::new(0.16, 0.34, 0.45),
             ),
             TimeOfDayPreset3D::NeonMidnight => (
-                Vec3::new(0.014, 0.018, 0.028),
-                Vec3::new(0.0, 0.0, 0.0),
-                Vec3::new(0.03, 0.11, 0.22),
+                Vec3::new(0.048, 0.062, 0.096),
+                Vec3::new(0.014, 0.019, 0.030),
+                Vec3::new(0.05, 0.16, 0.28),
             ),
         };
         let storm_cloud_target: Vec3 = if tod == TimeOfDayPreset3D::NeonMidnight {
-            Vec3::new(0.010, 0.014, 0.022)
+            Vec3::new(0.038, 0.052, 0.082)
         } else {
             Vec3::new(0.16, 0.21, 0.29)
         };

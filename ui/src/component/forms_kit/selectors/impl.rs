@@ -196,7 +196,11 @@ impl EuvMultiSelect {
         };
         let list_col_style: Style = style! {
             Width::Size(Length::Percent(100.0))
+            Height::Min(Length::Number(0.0))
+            Flex::Shrink(FlexFactor::One)
             Space::Gap(Length::Number(CONTROL_INSET))
+            Layout::Overflow(Overflow::Scroll)
+            Interact::StopScroll(Toggle::On)
         };
         let opts_for_chips: Rc<[String]> = Rc::clone(&options_rc);
         let ph_for_chips: String = resolved_placeholder;
@@ -843,7 +847,7 @@ impl EuvRichSelect {
             Paint::Background(card_surface.get_bg())
             Paint::Border(Border::new(init_geometry.get_border_width(), card_surface.get_border()))
             Paint::Radius(Length::Number(init_geometry.get_radius_lg()))
-            Layout::Overflow(Overflow::Hidden)
+            Layout::Overflow(Overflow::Scroll)
             Interact::StopEvent(Toggle::On)
             Interact::StopScroll(Toggle::On)
             Layout::ZIndex(ZIndex::Layer(Z_INDEX_FLOATING))
@@ -1611,7 +1615,8 @@ impl EuvCascader {
                     Flex::Shrink(FlexFactor::One)
                     Flex::Basis(Length::Number(0.0))
                     Width::Min(Length::Number(0.0))
-                    Layout::Overflow(Overflow::Hidden)
+                    Layout::Overflow(Overflow::Scroll)
+                    Interact::StopScroll(Toggle::On)
                     Space::Gap(Length::Number(CONTROL_INSET))
                     Space::Padding(Edges::all(CONTROL_INSET))
                     Paint::Border(Border::new(live_g.get_border_width(), live_p.get_border()))

@@ -1448,7 +1448,7 @@ impl EuvSelect {
             Paint::Background(card_surface.get_bg())
             Paint::Border(Border::new(geometry.get_border_width(), card_surface.get_border()))
             Paint::Radius(Length::Number(menu_radius))
-            Layout::Overflow(Overflow::Hidden)
+            Layout::Overflow(Overflow::Scroll)
             Interact::StopEvent(Toggle::On)
             Interact::StopScroll(Toggle::On)
             Layout::ZIndex(ZIndex::Layer(Z_INDEX_FLOATING))

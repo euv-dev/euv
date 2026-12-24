@@ -475,7 +475,11 @@ impl EuvCombobox {
         };
         let column_group_alpha_style: Style = style! {
             Width::Size(Length::Percent(100.0))
+            Height::Min(Length::Number(0.0))
+            Flex::Shrink(FlexFactor::One)
             Space::Gap(Length::Number(CONTROL_INSET))
+            Layout::Overflow(Overflow::Scroll)
+            Interact::StopScroll(Toggle::On)
         };
         let backdrop: NodeId =
             mount_floating_portal_backdrop(&mut ctx, open, Z_INDEX_FLOATING, init_open);
@@ -3487,7 +3491,7 @@ impl EuvContextMenu {
             Paint::Background(palette.get_card())
             Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
             Paint::Radius(Length::Number(menu_radius))
-            Layout::Overflow(Overflow::Hidden)
+            Layout::Overflow(Overflow::Scroll)
             Interact::StopEvent(Toggle::On)
             Interact::StopScroll(Toggle::On)
             Layout::ZIndex(ZIndex::Layer(Z_INDEX_DRAWER - 10))

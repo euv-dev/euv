@@ -751,7 +751,7 @@ impl EuvDropdown {
             Paint::Background(card_s.get_bg())
             Paint::Border(Border::new(geometry.get_border_width(), card_s.get_border()))
             Paint::Radius(Length::Number(menu_r))
-            Layout::Overflow(Overflow::Hidden)
+            Layout::Overflow(Overflow::Scroll)
             Interact::PointerEvents(if init_open { PointerEvents::Auto } else { PointerEvents::None })
             Interact::StopEvent(Toggle::On)
             Interact::StopScroll(Toggle::On)

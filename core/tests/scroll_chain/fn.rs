@@ -407,6 +407,7 @@ fn portal_backdrop_with_stop_scroll_propagation_blocks_background_scroll() {
     app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 120.0)));
     let _: FrameStats = app.step_frame().unwrap();
     assert!(read_scroll_offset(&app, outer).get_y().abs() <= 0.01);
+    assert!(read_scroll_offset(&app, modal_scroll).get_y().abs() <= 0.01);
     app.dispatch_window_event(WindowEvent::PointerDown(
         wid,
         PointerEvent::touch(4, 340.0, 260.0),
@@ -421,6 +422,7 @@ fn portal_backdrop_with_stop_scroll_propagation_blocks_background_scroll() {
     ));
     let _: FrameStats = app.step_frame().unwrap();
     assert!(read_scroll_offset(&app, outer).get_y().abs() <= 0.01);
+    assert!(read_scroll_offset(&app, modal_scroll).get_y().abs() <= 0.01);
     let modal_pt: Point = read_node_center(&app, modal_scroll);
     app.dispatch_window_event(WindowEvent::PointerMove(
         wid,
@@ -2887,5 +2889,187 @@ fn hit_test_z_order_portal_fast_paths_and_effect_damage_scratch() {
     );
     assert!(report.get_expanded_regions() >= 1);
     assert!(scratch.capacity() >= 70);
+    reset_reactive_runtime();
+}
+
+#[test]
+fn scroll_outside_component_bounds_never_scrolls_dropdown_modal_or_sibling_list() {
+    reset_reactive_runtime();
+    let backend: HeadlessPlatform =
+        HeadlessPlatform::emulating(PlatformKind::MacOs, 2.0, SafeAreaInsets::default());
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(600, 420).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win);
+    let mut app: App = App::with_platform(cfg, Box::new(backend)).expect("macos app");
+    let wid: WindowId = app.get_window_state().get_id();
+    let sib_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let dd_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let bd_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let sib_out: Rc<Cell<NodeId>> = Rc::clone(&sib_cell);
+    let dd_out: Rc<Cell<NodeId>> = Rc::clone(&dd_cell);
+    let bd_out: Rc<Cell<NodeId>> = Rc::clone(&bd_cell);
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = current_context();
+        let root: NodeId = ctx.view(
+            Style::default()
+                .row()
+                .width(Length::Number(600.0))
+                .height(Length::Number(420.0)),
+        );
+        let left_panel: NodeId = ctx.view(
+            Style::default()
+                .column()
+                .width(Length::Number(300.0))
+                .height(Length::Number(420.0))
+                .background(Color::hex(0x0F172A)),
+        );
+        let right_list: NodeId = ctx.scroll_view(
+            Style::default()
+                .column()
+                .width(Length::Number(300.0))
+                .height(Length::Number(240.0))
+                .background(Color::hex(0x1E293B)),
+        );
+        let right_body: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Number(280.0))
+                .height(Length::Number(900.0))
+                .background(Color::hex(0x334155)),
+        );
+        ctx.append(right_list, right_body);
+        let mut backdrop_st: Style = Style::default().column().stop_scroll_propagation(true);
+        let _: &mut LayoutStyle = backdrop_st
+            .get_mut_layout()
+            .set_display(Display::None)
+            .set_position(Position::Fixed)
+            .set_top(Some(0.0))
+            .set_left(Some(0.0))
+            .set_width(Length::Number(600.0))
+            .set_height(Length::Number(420.0))
+            .set_z_index(1200);
+        let backdrop: NodeId = ctx.portal(backdrop_st);
+        let mut dd_st: Style = Style::default()
+            .column()
+            .background(Color::hex(0x1E293B))
+            .stop_scroll_propagation(true);
+        let _: &mut LayoutStyle = dd_st
+            .get_mut_layout()
+            .set_position(Position::Absolute)
+            .set_top(Some(40.0))
+            .set_left(Some(40.0))
+            .set_width(Length::Number(200.0))
+            .set_height(Length::Number(140.0))
+            .set_overflow(Overflow::Scroll);
+        let dropdown_list: NodeId = ctx.scroll_view(dd_st);
+        let dd_body: NodeId = ctx.view(
+            Style::default()
+                .width(Length::Number(180.0))
+                .height(Length::Number(600.0))
+                .background(Color::hex(0x475569)),
+        );
+        ctx.append(dropdown_list, dd_body);
+        ctx.append(backdrop, dropdown_list);
+        ctx.append_many(root, &[left_panel, right_list, backdrop]);
+        sib_out.set(right_list);
+        dd_out.set(dropdown_list);
+        bd_out.set(backdrop);
+        root
+    });
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    let right_list: NodeId = sib_cell.get();
+    let dropdown_list: NodeId = dd_cell.get();
+    let backdrop: NodeId = bd_cell.get();
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(100.0, 200.0),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 120.0)));
+    for _ in 0..20usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    assert!(read_scroll_offset(&app, right_list).get_y().abs() <= 0.01);
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::touch(1, 100.0, 300.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::touch(1, 100.0, 150.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::touch(1, 100.0, 150.0),
+    ));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    assert!(read_scroll_offset(&app, right_list).get_y().abs() <= 0.01);
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(900.0, 900.0),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 120.0)));
+    for _ in 0..20usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    assert!(read_scroll_offset(&app, right_list).get_y().abs() <= 0.01);
+    app.get_scene().with_write(
+        |tree: &mut SceneTree| {
+            if let Some(bnode) = tree.get_node_mut(backdrop) {
+                let _: &mut LayoutStyle = bnode
+                    .get_mut_style()
+                    .get_mut_layout()
+                    .set_display(Display::Flex);
+            }
+            let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+            tree.mark_dirty(backdrop, dirty_l | DIRTY_PAINT);
+        },
+        (),
+    );
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(450.0, 320.0),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 120.0)));
+    for _ in 0..20usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    assert!(read_scroll_offset(&app, dropdown_list).get_y().abs() <= 0.01);
+    assert!(read_scroll_offset(&app, right_list).get_y().abs() <= 0.01);
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::touch(2, 450.0, 320.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::touch(2, 450.0, 180.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::touch(2, 450.0, 180.0),
+    ));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    assert!(read_scroll_offset(&app, dropdown_list).get_y().abs() <= 0.01);
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(120.0, 100.0),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 90.0)));
+    for _ in 0..20usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let inside_y: f32 = read_scroll_offset(&app, dropdown_list).get_y();
+    assert!(inside_y > 40.0);
+    app.set_smooth_scroll_target(Some(dropdown_list));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(450.0, 320.0),
+    ));
+    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 120.0)));
+    for _ in 0..20usize {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    assert!((read_scroll_offset(&app, dropdown_list).get_y() - inside_y).abs() <= 0.01);
+    assert!(read_scroll_offset(&app, right_list).get_y().abs() <= 0.01);
     reset_reactive_runtime();
 }

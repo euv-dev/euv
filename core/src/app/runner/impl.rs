@@ -7461,7 +7461,7 @@ impl App {
         if mag <= SMOOTH_SCROLL_SETTLE_EPS {
             let target_pos: Point = self.get_smooth_scroll_pos();
             let _: ScrollDispatchOutcome =
-                self.handle_scroll_on_target(pending, locked, target_pos);
+                self.handle_scroll_on_target(pending, locked, target_pos, false);
             self.set_smooth_scroll_pending(Point::default());
             self.set_smooth_scroll_velocity(Point::default());
             self.set_smooth_scroll_target(None);
@@ -7519,7 +7519,7 @@ impl App {
         }
         let target_pos: Point = self.get_smooth_scroll_pos();
         let outcome: ScrollDispatchOutcome =
-            self.handle_scroll_on_target(Point::new(eff_dx, eff_dy), locked, target_pos);
+            self.handle_scroll_on_target(Point::new(eff_dx, eff_dy), locked, target_pos, false);
         let has_step: bool = eff_dx != 0.0 || eff_dy != 0.0;
         if settles_now || (!outcome.get_moved() && has_step) {
             self.set_smooth_scroll_pending(Point::default());
@@ -7598,7 +7598,7 @@ impl App {
         }
         let fling_pos: Point = self.get_scroll_fling_pos();
         let outcome: ScrollDispatchOutcome =
-            self.handle_scroll_on_target(Point::new(dx, dy), locked_target, fling_pos);
+            self.handle_scroll_on_target(Point::new(dx, dy), locked_target, fling_pos, false);
         let next_vx: f32 = vel.get_x() * decay;
         let next_vy: f32 = vel.get_y() * decay;
         let hit_boundary: bool = step_mag > SCROLL_DELTA_EPS && !outcome.get_moved();
@@ -8749,6 +8749,7 @@ impl App {
                             Point::new(dispatch_dx, raw_dy),
                             Some(preferred_target),
                             pos,
+                            false,
                         );
                         if outcome.get_moved() {
                             if let Some(next_owner) = outcome.active_target()
@@ -8817,6 +8818,7 @@ impl App {
                             Point::new(raw_dx, dispatch_dy),
                             Some(preferred_target),
                             pos,
+                            false,
                         );
                         if outcome.get_moved() {
                             if let Some(next_owner) = outcome.active_target()
@@ -8940,6 +8942,7 @@ impl App {
                                                     Point::new(init_dx, raw_dy),
                                                     Some(init_target),
                                                     pos,
+                                                    false,
                                                 );
                                             if outcome.get_moved() {
                                                 if let Some(next_owner) = outcome.active_target()
@@ -8986,6 +8989,7 @@ impl App {
                                                     Point::new(raw_dx, init_dy),
                                                     Some(scroll_node),
                                                     pos,
+                                                    false,
                                                 );
                                             if outcome.get_moved() {
                                                 if let Some(next_owner) = outcome.active_target()
@@ -9093,6 +9097,7 @@ impl App {
                                     Point::new(-total_dx, -total_dy),
                                     Some(scroll_node),
                                     pos,
+                                    false,
                                 );
                                 if let Some(next_owner) = outcome.active_target()
                                     && next_owner != scroll_node
@@ -10263,7 +10268,7 @@ impl App {
         if let Some((sb_id, track_delta)) = scrollbar_track_scroll {
             if self.platform_kind() == PlatformKind::Headless {
                 let _: ScrollDispatchOutcome =
-                    self.handle_scroll_on_target(track_delta, Some(sb_id), pos);
+                    self.handle_scroll_on_target(track_delta, Some(sb_id), pos, false);
             } else {
                 if prev_smooth_target == Some(sb_id) {
                     self.set_smooth_scroll_pending(prev_smooth_pending);
@@ -10827,7 +10832,8 @@ impl App {
             self.set_smooth_scroll_velocity(Point::default());
             self.set_smooth_scroll_target(None);
             let cur_pos: Point = self.get_input_state().get_pointer_position();
-            let _: ScrollDispatchOutcome = self.handle_scroll_on_target(delta, None, cur_pos);
+            let _: ScrollDispatchOutcome =
+                self.handle_scroll_on_target(delta, None, cur_pos, false);
             return;
         }
         let now_ns: u64 = self.get_monotonic_clock_ns();
@@ -10858,7 +10864,8 @@ impl App {
             self.set_smooth_scroll_velocity(Point::default());
             self.set_smooth_scroll_target(None);
             let cur_pos: Point = self.get_input_state().get_pointer_position();
-            let _: ScrollDispatchOutcome = self.handle_scroll_on_target(apply_delta, None, cur_pos);
+            let _: ScrollDispatchOutcome =
+                self.handle_scroll_on_target(apply_delta, None, cur_pos, false);
             return;
         }
         self.clear_input_resample_ring();
@@ -10905,8 +10912,8 @@ impl App {
                     }
                     let hit_barrier: Option<NodeId> = GestureArena::find_overlay_barrier(tree, hit);
                     let fallback: Option<NodeId> = prev_smooth_target.filter(|id: &NodeId| {
-                        tree.get_node(*id).is_some()
-                            && tree.is_node_visible(*id)
+                        tree.is_node_interactive(*id)
+                            && Self::has_ancestor(tree, hit, *id)
                             && hit_barrier.is_none_or(|barrier_id: NodeId| {
                                 Self::has_ancestor(tree, Some(*id), barrier_id)
                             })
@@ -10919,7 +10926,13 @@ impl App {
             self.set_smooth_scroll_pending(Point::default());
             self.set_smooth_scroll_velocity(Point::default());
             self.set_smooth_scroll_target(None);
-            let _: ScrollDispatchOutcome = self.handle_scroll_on_target(delta, None, pos);
+            let _: ScrollDispatchOutcome = self.handle_scroll_on_target(delta, None, pos, false);
+            return;
+        }
+        if locked.is_none() {
+            self.set_smooth_scroll_pending(Point::default());
+            self.set_smooth_scroll_velocity(Point::default());
+            self.set_smooth_scroll_target(None);
             return;
         }
         self.enqueue_smooth_scroll(delta, pos, locked, SMOOTH_SCROLL_MAX_PENDING_DP);
@@ -11006,19 +11019,24 @@ impl App {
     /// - `Point` - Logical scroll delta `(dx, dy)`.
     /// - `bool` - Whether this command targets a full-document extent (`Home`/`End`) that replaces pending backlog without truncation.
     fn dispatch_keyboard_scroll(&mut self, delta: Point, allow_large_extent: bool) {
-        if self.platform_kind() == PlatformKind::Headless {
-            self.handle_scroll(delta);
-            return;
-        }
         let mag: f32 = delta.get_x().hypot(delta.get_y());
         if mag <= 0.0001 {
+            return;
+        }
+        let pos: Point = self.get_input_state().get_pointer_position();
+        if self.platform_kind() == PlatformKind::Headless {
+            self.set_scroll_velocity(Point::default());
+            self.set_touch_scroll_target(None);
+            self.set_smooth_scroll_pending(Point::default());
+            self.set_smooth_scroll_velocity(Point::default());
+            self.set_smooth_scroll_target(None);
+            let _: ScrollDispatchOutcome = self.handle_scroll_on_target(delta, None, pos, true);
             return;
         }
         self.clear_hover_for_scroll();
         self.clear_input_resample_ring();
         self.set_scroll_velocity(Point::default());
         self.set_touch_scroll_target(None);
-        let pos: Point = self.get_input_state().get_pointer_position();
         let prev_smooth_target: Option<NodeId> = {
             let Self {
                 smooth_scroll_target,
@@ -11029,19 +11047,32 @@ impl App {
         let locked: Option<NodeId> = self.get_scene().with_read(
             |tree: &SceneTree| {
                 let hit: Option<NodeId> = self.get_layout_engine().hit_test(tree, pos);
-                find_scroll_chain_target(tree, hit, delta).or_else(|| {
-                    let hit_barrier: Option<NodeId> = GestureArena::find_overlay_barrier(tree, hit);
-                    prev_smooth_target.filter(|id: &NodeId| {
-                        tree.get_node(*id).is_some()
-                            && tree.is_node_visible(*id)
-                            && hit_barrier.is_none_or(|barrier_id: NodeId| {
-                                Self::has_ancestor(tree, Some(*id), barrier_id)
-                            })
+                let hit_barrier: Option<NodeId> = GestureArena::find_overlay_barrier(tree, hit);
+                find_scroll_chain_target(tree, hit, delta)
+                    .or_else(|| {
+                        prev_smooth_target.filter(|id: &NodeId| {
+                            tree.is_node_interactive(*id)
+                                && hit_barrier.is_none_or(|barrier_id: NodeId| {
+                                    Self::has_ancestor(tree, Some(*id), barrier_id)
+                                })
+                        })
                     })
-                })
+                    .or_else(|| {
+                        if hit_barrier.is_none() && delta.get_y().abs() > SCROLL_DELTA_EPS {
+                            Self::find_fallback_vertical_scroll_node(tree, delta.get_y())
+                        } else {
+                            None
+                        }
+                    })
             },
             None,
         );
+        if locked.is_none() {
+            self.set_smooth_scroll_pending(Point::default());
+            self.set_smooth_scroll_velocity(Point::default());
+            self.set_smooth_scroll_target(None);
+            return;
+        }
         if allow_large_extent {
             let cur_vel: Point = self.get_smooth_scroll_velocity();
             let keep_vy: f32 = if cur_vel.get_y() * delta.get_y() > 0.0 {
@@ -11066,6 +11097,7 @@ impl App {
     /// - `Point` - Logical scroll delta `(dx, dy)`.
     /// - `Option<NodeId>` - Optional starting scroll target captured by gesture arbitration or smooth scroll.
     /// - `Point` - Logical coordinates used to resolve the target scroll container when `locked_target` is absent.
+    /// - `bool` - Whether keyboard-initiated scrolling may fall back to the first visible vertical scroll container when the pointer is not over a scroll chain.
     ///
     /// # Returns
     ///
@@ -11075,6 +11107,7 @@ impl App {
         delta: Point,
         locked_target: Option<NodeId>,
         lookup_pos: Point,
+        allow_scene_fallback: bool,
     ) -> ScrollDispatchOutcome {
         let outcome: ScrollDispatchOutcome = {
             let Self {
@@ -11095,21 +11128,24 @@ impl App {
                     }
                     let live_locked: Option<NodeId> =
                         locked_target.filter(|id: &NodeId| tree.is_node_interactive(*id));
-                    let mut cursor: Option<NodeId> = live_locked
-                        .or_else(|| {
-                            let hit: Option<NodeId> = layout_engine.hit_test(tree, lookup_pos);
-                            find_scroll_chain_target(tree, hit, delta).or(hit)
-                        })
-                        .or_else(|| {
-                            tree.get_focus().hovered_node().filter(|id: &NodeId| {
-                                tree.get_node(*id).is_some() && tree.is_node_visible(*id)
-                            })
+                    let mut cursor: Option<NodeId> = live_locked.or_else(|| {
+                        let hit: Option<NodeId> = layout_engine.hit_test(tree, lookup_pos);
+                        find_scroll_chain_target(tree, hit, delta).or(hit)
+                    });
+                    if cursor.is_none() && allow_scene_fallback {
+                        cursor = tree.get_focus().hovered_node().filter(|id: &NodeId| {
+                            tree.get_node(*id).is_some() && tree.is_node_visible(*id)
                         });
+                    }
                     let hit_overlay_barrier: bool =
                         GestureArena::find_overlay_barrier(tree, cursor).is_some();
                     let is_pure_horizontal: bool = delta.get_x().abs() > SCROLL_DELTA_EPS
                         && delta.get_y().abs() <= SCROLL_DELTA_EPS;
-                    if cursor.is_none() && live_locked.is_none() && !is_pure_horizontal {
+                    if allow_scene_fallback
+                        && cursor.is_none()
+                        && live_locked.is_none()
+                        && !is_pure_horizontal
+                    {
                         cursor = Self::find_fallback_vertical_scroll_node(tree, delta.get_y());
                     }
                     let mut rem_dx: f32 = delta.get_x();
@@ -11293,7 +11329,8 @@ impl App {
                             None
                         };
                     }
-                    if any_moved
+                    if !allow_scene_fallback
+                        || any_moved
                         || live_locked.is_some()
                         || saw_scroll_box
                         || hit_overlay_barrier
