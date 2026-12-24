@@ -22,6 +22,93 @@ pub(crate) struct AiScriptFnDef {
     pub(crate) body: Vec<AiScriptStmt>,
 }
 
+/// Structured compile-time or runtime diagnostic emitted by [`AiDynamicScriptVm`].
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
+pub struct AiScriptDiagnostic {
+    /// Stable machine-readable error code (for example `E_SCRIPT_SYNTAX`, `E_SCRIPT_THROW`, `E_SCRIPT_FUEL`).
+    pub(crate) code: String,
+    /// Human-readable error message.
+    pub(crate) message: String,
+    /// 1-based source line number (`0` when unavailable).
+    #[get(type(copy))]
+    pub(crate) line: u32,
+    /// 1-based source column number (`0` when unavailable).
+    #[get(type(copy))]
+    pub(crate) column: u32,
+    /// Optional offending source line snippet with caret indicator.
+    pub(crate) snippet: String,
+}
+
+/// Cross-component reactive event emitted onto the shared [`AiDynamicScriptVm`] event bus.
+#[derive(Clone, Data, Debug, Default, Deserialize, New, PartialEq, Serialize)]
+pub struct AiScriptBusEvent {
+    /// Destination topic identifier.
+    pub(crate) topic: String,
+    /// Arbitrary JSON event payload.
+    pub(crate) payload: Value,
+    /// Monotonic bus sequence number assigned on publication.
+    #[get(type(copy))]
+    pub(crate) seq: u64,
+}
+
+/// Lexical token paired with its 1-based `(line, column)` source coordinates.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct AiScriptSpannedToken {
+    /// Lexed token payload.
+    pub(crate) token: AiScriptToken,
+    /// 1-based source line number.
+    pub(crate) line: u32,
+    /// 1-based source column number.
+    pub(crate) column: u32,
+}
+
+/// Single `pattern => body` arm inside [`AiScriptStmt::Match`].
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct AiScriptMatchArm {
+    /// Wildcard or OR-separated value expressions matched against the scrutinee.
+    pub(crate) pattern: AiScriptMatchPattern,
+    /// Statements executed when this arm matches.
+    pub(crate) body: Vec<AiScriptStmt>,
+}
+
+/// Runtime closure record backing first-class arrow lambdas inside [`AiScriptExecEnv`].
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct AiScriptLambdaDef {
+    /// Ordered parameter identifiers.
+    pub(crate) params: Vec<String>,
+    /// Expression evaluated when the lambda is called.
+    pub(crate) body: AiScriptExpr,
+    /// Snapshot of lexical variables captured at closure creation time.
+    pub(crate) captured: BTreeMap<String, Value>,
+}
+
+/// Bounded per-thread FIFO cache of pre-compiled dynamic script ASTs.
+#[derive(Clone, Data, Debug, Default)]
+pub(crate) struct AiScriptAstCache {
+    /// Cached compiled scripts indexed by exact source string.
+    pub(crate) entries: HashMap<String, Rc<CompiledDynamicScript>>,
+    /// FIFO insertion queue for bounded eviction.
+    pub(crate) order: VecDeque<String>,
+    /// Cumulative AST cache hits avoiding lexing and parsing.
+    #[get(type(copy))]
+    pub(crate) hits: u64,
+    /// Cumulative AST cache misses requiring fresh compilation.
+    #[get(type(copy))]
+    pub(crate) misses: u64,
+}
+
+/// Bounded per-thread state backing the cross-component dynamic UI event bus.
+#[derive(Clone, Data, Debug, Default)]
+pub(crate) struct AiDynamicEventBusState {
+    /// Latest JSON payload published per topic.
+    pub(crate) entries: HashMap<String, Value>,
+    /// FIFO insertion order queue capping retained topics.
+    pub(crate) order: VecDeque<String>,
+    /// Monotonic publication sequence counter.
+    #[get(type(copy))]
+    pub(crate) seq: u64,
+}
+
 /// Deterministic output returned by executing a sandboxed dynamic script.
 #[derive(Clone, Data, Debug, Default, PartialEq)]
 pub struct AiScriptExecResult {
@@ -41,6 +128,8 @@ pub struct AiScriptExecResult {
     pub(crate) audio_commands: Vec<AiScriptAudioCmd>,
     /// Ordered host bridge actions (`toast`, `copy_text`, `emit_action`, `open_webview`, `send_prompt`) queued during execution.
     pub(crate) host_commands: Vec<AiScriptHostCmd>,
+    /// Ordered cross-component event bus emissions committed on clean completion.
+    pub(crate) bus_events: Vec<AiScriptBusEvent>,
     /// Number of fuel steps consumed during execution.
     #[get(type(copy))]
     pub(crate) steps_used: usize,
@@ -48,8 +137,10 @@ pub struct AiScriptExecResult {
 
 /// Recursive-descent token cursor parsing sandboxed dynamic scripts into AST nodes.
 pub(crate) struct AiScriptParser<'a> {
-    /// Token slice produced by the lexer.
-    pub(crate) tokens: &'a [AiScriptToken],
+    /// Spanned token slice produced by the lexer.
+    pub(crate) tokens: &'a [AiScriptSpannedToken],
+    /// Raw script source used to render structured syntax diagnostics.
+    pub(crate) source: &'a str,
     /// Current token offset.
     pub(crate) pos: usize,
     /// Current nesting depth enforcing `AI_SCRIPT_MAX_DEPTH`.
@@ -68,6 +159,8 @@ pub(crate) struct AiScriptExecEnv<'a> {
     pub(crate) functions: &'a BTreeMap<String, AiScriptFnDef>,
     /// Lexical local variable frames.
     pub(crate) scopes: Vec<BTreeMap<String, Value>>,
+    /// First-class closures created during this script invocation.
+    pub(crate) lambdas: Vec<AiScriptLambdaDef>,
     /// Logical viewport dimensions `(width, height)`.
     pub(crate) canvas_size: (f32, f32),
     /// Emitted 2D draw commands.
@@ -78,10 +171,16 @@ pub(crate) struct AiScriptExecEnv<'a> {
     pub(crate) audio_commands: Vec<AiScriptAudioCmd>,
     /// Queued host bridge commands.
     pub(crate) host_commands: Vec<AiScriptHostCmd>,
+    /// Transactionally staged bus topic payloads committed only when execution succeeds.
+    pub(crate) staged_bus: BTreeMap<String, Value>,
+    /// Ordered bus events queued during execution.
+    pub(crate) bus_events: Vec<AiScriptBusEvent>,
     /// Deterministic Xorshift64* PRNG state.
     pub(crate) rng_state: u64,
     /// Consumed fuel step count.
     pub(crate) steps: usize,
     /// Active call/block recursion depth.
     pub(crate) depth: usize,
+    /// Structured thrown payload unwinding across function call boundaries into an enclosing `try`/`catch`.
+    pub(crate) pending_throw: Option<Value>,
 }

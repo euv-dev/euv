@@ -22,6 +22,15 @@ pub const AI_SCRIPT_MAX_AUDIO_CMDS: usize = 16;
 /// Maximum permitted host bridge actions queued during a single script execution.
 pub const AI_SCRIPT_MAX_HOST_CMDS: usize = 16;
 
+/// Maximum compiled dynamic script AST entries cached per thread.
+pub const AI_SCRIPT_AST_CACHE_CAPACITY: usize = 256;
+
+/// Maximum retained cross-component event bus topics per thread.
+pub const AI_SCRIPT_EVENT_BUS_CAPACITY: usize = 256;
+
+/// Maximum permitted bus events queued during a single script execution.
+pub const AI_SCRIPT_MAX_BUS_EVENTS: usize = 32;
+
 /// Maximum inclusive range span iterated by a single `for x in start..end` loop.
 pub(crate) const AI_SCRIPT_MAX_RANGE_SPAN: i64 = 4_096;
 
@@ -97,6 +106,21 @@ pub(crate) const AI_SCRIPT_KW_CONTINUE: &str = "continue";
 /// Script keyword `return`.
 pub(crate) const AI_SCRIPT_KW_RETURN: &str = "return";
 
+/// Script keyword `try`.
+pub(crate) const AI_SCRIPT_KW_TRY: &str = "try";
+
+/// Script keyword `catch`.
+pub(crate) const AI_SCRIPT_KW_CATCH: &str = "catch";
+
+/// Script keyword `throw`.
+pub(crate) const AI_SCRIPT_KW_THROW: &str = "throw";
+
+/// Script keyword `match`.
+pub(crate) const AI_SCRIPT_KW_MATCH: &str = "match";
+
+/// Wildcard pattern identifier `_` inside `match` arms.
+pub(crate) const AI_SCRIPT_KW_WILDCARD: &str = "_";
+
 /// Script literal keyword `true`.
 pub(crate) const AI_SCRIPT_KW_TRUE: &str = "true";
 
@@ -156,6 +180,36 @@ pub(crate) const AI_SCRIPT_FN_RANGE: &str = "range";
 
 /// Builtin function name `fill`.
 pub(crate) const AI_SCRIPT_FN_FILL: &str = "fill";
+
+/// Builtin higher-order array transform `map`.
+pub(crate) const AI_SCRIPT_FN_MAP: &str = "map";
+
+/// Builtin higher-order array predicate `filter`.
+pub(crate) const AI_SCRIPT_FN_FILTER: &str = "filter";
+
+/// Builtin higher-order array fold `reduce`.
+pub(crate) const AI_SCRIPT_FN_REDUCE: &str = "reduce";
+
+/// Builtin higher-order array search `find`.
+pub(crate) const AI_SCRIPT_FN_FIND: &str = "find";
+
+/// Builtin higher-order array existential check `some`.
+pub(crate) const AI_SCRIPT_FN_SOME: &str = "some";
+
+/// Builtin higher-order array universal check `every`.
+pub(crate) const AI_SCRIPT_FN_EVERY: &str = "every";
+
+/// Builtin cross-component event bus publisher `bus_emit`.
+pub(crate) const AI_SCRIPT_FN_BUS_EMIT: &str = "bus_emit";
+
+/// Builtin cross-component event bus reader `bus_last`.
+pub(crate) const AI_SCRIPT_FN_BUS_LAST: &str = "bus_last";
+
+/// Builtin cross-component event bus topic lister `bus_topics`.
+pub(crate) const AI_SCRIPT_FN_BUS_TOPICS: &str = "bus_topics";
+
+/// Internal tagged JSON key referencing a closure stored inside `AiScriptExecEnv::lambdas`.
+pub(crate) const AI_SCRIPT_LAMBDA_TAG_KEY: &str = "__euv_lambda__";
 
 /// Builtin function name `abs`.
 pub(crate) const AI_SCRIPT_FN_ABS: &str = "abs";
@@ -460,3 +514,33 @@ pub(crate) const AI_SCRIPT_ERR_FOR_IN: &str = "expected `in` keyword in for loop
 
 /// Error returned on invalid numeric literal.
 pub(crate) const AI_SCRIPT_ERR_NUMBER: &str = "invalid numeric literal in dynamic script";
+
+/// Error returned when `try` is not followed by a `catch` block.
+pub(crate) const AI_SCRIPT_ERR_CATCH: &str = "expected `catch` block after `try` in dynamic script";
+
+/// Error returned when a `match` arm omits `=>`.
+pub(crate) const AI_SCRIPT_ERR_MATCH_ARROW: &str = "expected `=>` in match arm in dynamic script";
+
+/// Error prefix returned when a `throw` escapes top-level script execution.
+pub(crate) const AI_SCRIPT_ERR_UNCAUGHT_PREFIX: &str = "uncaught script error: ";
+
+/// Error returned when invoking a non-callable value in a higher-order helper.
+pub(crate) const AI_SCRIPT_ERR_NOT_CALLABLE: &str = "value is not callable in dynamic script";
+
+/// Structured diagnostic code for syntax and parse failures.
+pub(crate) const AI_SCRIPT_DIAG_SYNTAX: &str = "E_SCRIPT_SYNTAX";
+
+/// Structured diagnostic code for execution fuel exhaustion.
+pub(crate) const AI_SCRIPT_DIAG_FUEL: &str = "E_SCRIPT_FUEL";
+
+/// Structured diagnostic code for AST or call-stack recursion limit errors.
+pub(crate) const AI_SCRIPT_DIAG_DEPTH: &str = "E_SCRIPT_DEPTH";
+
+/// Structured diagnostic code for collection or source size limit errors.
+pub(crate) const AI_SCRIPT_DIAG_LIMIT: &str = "E_SCRIPT_LIMIT";
+
+/// Structured diagnostic code for uncaught `throw` values.
+pub(crate) const AI_SCRIPT_DIAG_THROW: &str = "E_SCRIPT_THROW";
+
+/// Structured diagnostic code for general script runtime errors.
+pub(crate) const AI_SCRIPT_DIAG_RUNTIME: &str = "E_SCRIPT_RUNTIME";

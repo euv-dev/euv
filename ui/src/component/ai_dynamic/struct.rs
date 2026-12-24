@@ -405,6 +405,9 @@ pub(crate) struct AiDynamicRuntime {
     pub(crate) toast: Signal<Option<AiDynamicToastState>>,
     /// Monotonic toast sequence counter.
     pub(crate) toast_seq: Rc<Cell<u64>>,
+    /// Latest structured script diagnostic rendered as a dismissible inline error card.
+    #[get(type(copy))]
+    pub(crate) diagnostic: Signal<Option<AiScriptDiagnostic>>,
     /// Active inline WebView preview target `(title, url)` toggled by `OpenWebView` / `CloseWebView`.
     #[get(type(copy))]
     pub(crate) active_webview: Signal<Option<(String, String)>>,

@@ -556,6 +556,7 @@ pub(crate) fn normalize_op_alias(raw: &str) -> String {
         "sound" => AI_DYNAMIC_OP_PLAY_SOUND,
         "tone" => AI_DYNAMIC_OP_PLAY_TONE,
         "prompt" => AI_DYNAMIC_OP_SEND_PROMPT,
+        "bus" => AI_DYNAMIC_OP_EMIT_BUS,
         other => other,
     };
     mapped.to_string()
@@ -2408,6 +2409,27 @@ where
             bind_children: toast_slot
         }
     });
+    let rt_diag: AiDynamicRuntime = base_runtime.clone();
+    let diag_slot = move || -> Vec<NodeId> {
+        let Some(diag) = rt_diag.get_diagnostic().get() else {
+            return Vec::new();
+        };
+        let live: ThemeTokens = use_live_tokens(base_tokens);
+        vec![render_ai_dynamic_diagnostic_card(
+            &diag,
+            live,
+            Some(rt_diag.get_diagnostic()),
+        )]
+    };
+    let diag_host_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+    };
+    top_nodes.push(view! {
+        column {
+            style: diag_host_style
+            bind_children: diag_slot
+        }
+    });
     let rt_wv: AiDynamicRuntime = base_runtime.clone();
     let webview_slot = move || -> Vec<NodeId> {
         let Some((wv_title, wv_url)) = rt_wv.get_active_webview().get() else {
@@ -2560,15 +2582,15 @@ where
                         if let Some(prev_fb) = state_ref.fallback_scope.take() {
                             prev_fb.dispose();
                         }
+                        let parse_diag: AiScriptDiagnostic = AiScriptDiagnostic::new(
+                            AI_DYNAMIC_DIAG_CODE_PARSE.to_string(),
+                            err_msg,
+                            0,
+                            0,
+                            String::new(),
+                        );
                         let (fb_scope, alert_node): (Scope, NodeId) = Scope::run(|_: Scope| {
-                            view! {
-                                EuvAlert {
-                                    title: AI_DYNAMIC_ERR_TITLE.to_string()
-                                    description: err_msg
-                                    tone: EuvTone::Destructive
-                                    tokens: live
-                                }
-                            }
+                            render_ai_dynamic_diagnostic_card(&parse_diag, live, None)
                         });
                         state_ref.fallback_scope = Some(fb_scope);
                         state_ref.tokens = Some(live);
@@ -2817,7 +2839,8 @@ pub(crate) fn ops_can_mutate_state(
             | AiDynamicOp::EmitAction { .. }
             | AiDynamicOp::PlaySound { .. }
             | AiDynamicOp::PlayTone { .. }
-            | AiDynamicOp::SendPrompt { .. } => {}
+            | AiDynamicOp::SendPrompt { .. }
+            | AiDynamicOp::EmitBus { .. } => {}
             AiDynamicOp::If {
                 then_ops, else_ops, ..
             } => {
@@ -3091,6 +3114,17 @@ fn run_ai_dynamic_readonly_ops_inner(
                     events_out.push(AiDynamicHostEvent::SendPrompt { prompt });
                 }
             }
+            AiDynamicOp::EmitBus {
+                topic,
+                payload_expr,
+            } => {
+                let payload: Value = if payload_expr.trim().is_empty() {
+                    Value::Null
+                } else {
+                    eval_ai_dynamic_expr(payload_expr, state, scope)
+                };
+                let _: u64 = AiDynamicScriptVm::publish_bus_event(topic, payload);
+            }
             _ => {}
         }
     }
@@ -3110,7 +3144,7 @@ fn run_ai_dynamic_readonly_ops_inner(
 ///
 /// # Returns
 ///
-/// - `(bool, Option<AiDynamicToastState>, Vec<AiDynamicHostEvent>)` - `(state_mutated, latest_toast, host_events)`.
+/// - `AiDynamicTrackedExecOutcome` - `(state_mutated, latest_toast, host_events, script_diagnostic)`.
 pub(crate) fn execute_ai_dynamic_ops_tracked(
     ops: &[AiDynamicOp],
     state: &mut AiDynamicStateMap,
@@ -3119,7 +3153,7 @@ pub(crate) fn execute_ai_dynamic_ops_tracked(
     scope: &AiDynamicEvalScope,
     event_map: &BTreeMap<String, Value>,
     viewport_dims: (f32, f32),
-) -> (bool, Option<AiDynamicToastState>, Vec<AiDynamicHostEvent>) {
+) -> AiDynamicTrackedExecOutcome {
     let rollback_state: Option<AiDynamicStateMap> = if ops_need_rollback(ops, handlers, 0) {
         Some(state.clone())
     } else {
@@ -3127,9 +3161,10 @@ pub(crate) fn execute_ai_dynamic_ops_tracked(
     };
     let mut toast_out: Option<AiDynamicToastState> = None;
     let mut events_out: Vec<AiDynamicHostEvent> = Vec::new();
+    let mut diag_out: Option<AiScriptDiagnostic> = None;
     let mut mutated: bool = false;
     let mut budget: usize = AI_DYNAMIC_MAX_OPS_PER_HANDLER.saturating_mul(16);
-    if let Err(err) = run_ai_dynamic_ops_inner(
+    if let Err(diag) = run_ai_dynamic_ops_inner(
         ops,
         state,
         (initial_state, handlers),
@@ -3143,9 +3178,14 @@ pub(crate) fn execute_ai_dynamic_ops_tracked(
         }
         mutated = false;
         events_out.clear();
-        toast_out = Some(AiDynamicToastState::new(err, AiDynamicTone::Destructive, 0));
+        toast_out = Some(AiDynamicToastState::new(
+            diag.to_string(),
+            AiDynamicTone::Destructive,
+            0,
+        ));
+        diag_out = Some(diag);
     }
-    (mutated, toast_out, events_out)
+    (mutated, toast_out, events_out, diag_out)
 }
 
 /// Executes `ops` against `state` with full named handler, script VM, and event payload context.
@@ -3172,16 +3212,20 @@ pub(crate) fn execute_ai_dynamic_ops_with_context(
     event_map: &BTreeMap<String, Value>,
     viewport_dims: (f32, f32),
 ) -> (Option<AiDynamicToastState>, Vec<AiDynamicHostEvent>) {
-    let (_, toast_out, events_out): (bool, Option<AiDynamicToastState>, Vec<AiDynamicHostEvent>) =
-        execute_ai_dynamic_ops_tracked(
-            ops,
-            state,
-            initial_state,
-            handlers,
-            scope,
-            event_map,
-            viewport_dims,
-        );
+    let (_, toast_out, events_out, _): (
+        bool,
+        Option<AiDynamicToastState>,
+        Vec<AiDynamicHostEvent>,
+        Option<AiScriptDiagnostic>,
+    ) = execute_ai_dynamic_ops_tracked(
+        ops,
+        state,
+        initial_state,
+        handlers,
+        scope,
+        event_map,
+        viewport_dims,
+    );
     (toast_out, events_out)
 }
 
@@ -3199,7 +3243,7 @@ pub(crate) fn execute_ai_dynamic_ops_with_context(
 ///
 /// # Returns
 ///
-/// - `Result<(), String>` - `Ok(())` when all operations completed cleanly, or `Err` triggering transactional rollback.
+/// - `Result<(), AiScriptDiagnostic>` - `Ok(())` when all operations completed cleanly, or `Err` triggering transactional rollback.
 pub(crate) fn run_ai_dynamic_ops_inner(
     ops: &[AiDynamicOp],
     state: &mut AiDynamicStateMap,
@@ -3208,7 +3252,7 @@ pub(crate) fn run_ai_dynamic_ops_inner(
     (budget, mutated): (&mut usize, &mut bool),
     toast_out: &mut Option<AiDynamicToastState>,
     events_out: &mut Vec<AiDynamicHostEvent>,
-) -> Result<(), String> {
+) -> Result<(), AiScriptDiagnostic> {
     for op in ops {
         if *budget == 0 {
             break;
@@ -3439,7 +3483,7 @@ pub(crate) fn run_ai_dynamic_ops_inner(
             }
             AiDynamicOp::RunScript { code } => {
                 let exec: AiScriptExecResult =
-                    AiDynamicScriptVm::execute(code, state, event_map, viewport_dims)?;
+                    AiDynamicScriptVm::execute_diagnostic(code, state, event_map, viewport_dims)?;
                 if exec.get_state_changed() {
                     *state = exec.get_next_state().clone();
                     *mutated = true;
@@ -3717,6 +3761,17 @@ pub(crate) fn run_ai_dynamic_ops_inner(
                     *mutated = true;
                 }
             }
+            AiDynamicOp::EmitBus {
+                topic,
+                payload_expr,
+            } => {
+                let payload: Value = if payload_expr.trim().is_empty() {
+                    Value::Null
+                } else {
+                    eval_ai_dynamic_expr(payload_expr, state, scope)
+                };
+                let _: u64 = AiDynamicScriptVm::publish_bus_event(topic, payload);
+            }
         }
     }
     Ok(())
@@ -3954,7 +4009,148 @@ pub(crate) fn build_ai_dynamic_chart_option(
     opt
 }
 
-/// Mounts the complete body of an `AiDynamicSpec` (optional header, live toast banner, inline WebView strip, and root tree).
+/// Renders a high-contrast destructive inline diagnostic card with error code badge, source coordinates, message, monospace caret snippet, and optional dismiss control.
+///
+/// # Arguments
+///
+/// - `&AiScriptDiagnostic` - Structured diagnostic details to display.
+/// - `ThemeTokens` - Live resolved theme tokens.
+/// - `Option<Signal<Option<AiScriptDiagnostic>>>` - Optional reactive signal cleared when the user dismisses the card.
+///
+/// # Returns
+///
+/// - `NodeId` - Mounted diagnostic card node.
+pub(crate) fn render_ai_dynamic_diagnostic_card(
+    diag: &AiScriptDiagnostic,
+    live: ThemeTokens,
+    dismiss_sig: Option<Signal<Option<AiScriptDiagnostic>>>,
+) -> NodeId {
+    let pal: ThemePalette = live.get_palette();
+    let geom: ThemeGeometry = live.get_geometry();
+    let surf: SurfaceColors = pal.surface(SurfaceRole::Destructive);
+    let card_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Space::Padding(Edges::symmetric(SPACE_SM, SPACE_MD))
+        Space::Gap(Length::Number(SPACE_XS))
+        Paint::Background(surf.get_bg())
+        Paint::Border(Border::new(geom.get_border_width(), surf.get_border()))
+        Paint::Radius(Length::Number(geom.get_radius_md()))
+        Layout::Overflow(Overflow::Hidden)
+    };
+    let head_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Flex::AlignItems(AlignItems::Center)
+        Flex::JustifyContent(JustifyContent::SpaceBetween)
+        Space::Gap(Length::Number(SPACE_SM))
+    };
+    let left_meta_style: Style = style! {
+        Flex::AlignItems(AlignItems::Center)
+        Space::Gap(Length::Number(SPACE_XS))
+    };
+    let loc_style: Style = style! {
+        Text::Size(Length::Number(11.5))
+        Text::Family(FontFamily::Monospace)
+        Text::Weight(FontWeight::SemiBold)
+        Text::Color(surf.get_fg())
+    };
+    let msg_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+        Text::Size(Length::Number(12.5))
+        Text::Weight(FontWeight::Medium)
+        Text::Color(surf.get_fg())
+    };
+    let mut left_items: Vec<NodeId> = vec![view! {
+        EuvBadge {
+            label: diag.get_code().clone()
+            tone: EuvTone::Destructive
+            tokens: live
+        }
+    }];
+    if diag.get_line() > 0 {
+        let loc_text: String = format!(
+            "{AI_DYNAMIC_DIAG_LINE_PREFIX} {}:{}",
+            diag.get_line(),
+            diag.get_column()
+        );
+        left_items.push(view! {
+            text {
+                style: loc_style
+                { loc_text }
+            }
+        });
+    }
+    let left_group: NodeId = view! {
+        row {
+            style: left_meta_style
+            ..left_items
+        }
+    };
+    let mut head_items: Vec<NodeId> = vec![left_group];
+    if let Some(sig) = dismiss_sig {
+        let on_dismiss = move |_: &Event| {
+            let _: bool = sig.set(None);
+        };
+        head_items.push(view! {
+            EuvButton {
+                label: AI_DYNAMIC_DISMISS_LABEL.to_string()
+                tokens: live
+                outline()
+                small()
+                on_click: on_dismiss
+            }
+        });
+    }
+    let header_row: NodeId = view! {
+        row {
+            style: head_style
+            ..head_items
+        }
+    };
+    let msg_text: String = diag.get_message().clone();
+    let mut card_children: Vec<NodeId> = vec![
+        header_row,
+        view! {
+            text {
+                style: msg_style
+                { msg_text }
+            }
+        },
+    ];
+    if !diag.get_snippet().is_empty() {
+        let snippet_box_style: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Space::Padding(Edges::symmetric(SPACE_XS, SPACE_SM))
+            Paint::Background(pal.get_card())
+            Paint::Border(Border::new(geom.get_border_width(), surf.get_border()))
+            Paint::Radius(Length::Number(geom.get_radius_sm()))
+            Layout::Overflow(Overflow::Hidden)
+        };
+        let snippet_text_style: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Text::Size(Length::Number(11.5))
+            Text::Family(FontFamily::Monospace)
+            Text::Color(pal.get_foreground())
+        };
+        let snippet_str: String = diag.get_snippet().clone();
+        card_children.push(view! {
+            column {
+                style: snippet_box_style
+                text {
+                    style: snippet_text_style
+                    { snippet_str }
+                }
+            }
+        });
+    }
+    view! {
+        column {
+            style: card_style
+            ..card_children
+        }
+    }
+}
+
+/// Mounts the complete body of an `AiDynamicSpec` (optional header, live toast banner, inline diagnostic card, inline WebView strip, and root tree).
 ///
 /// # Arguments
 ///
@@ -4114,6 +4310,27 @@ pub(crate) fn mount_ai_dynamic_spec_body(
         column {
             style: toast_host_style
             bind_children: toast_slot
+        }
+    });
+    let rt_diag: AiDynamicRuntime = runtime.clone();
+    let diag_slot = move || -> Vec<NodeId> {
+        let Some(diag) = rt_diag.get_diagnostic().get() else {
+            return Vec::new();
+        };
+        let live: ThemeTokens = use_live_tokens(base_tokens);
+        vec![render_ai_dynamic_diagnostic_card(
+            &diag,
+            live,
+            Some(rt_diag.get_diagnostic()),
+        )]
+    };
+    let diag_host_style: Style = style! {
+        Width::Size(Length::Percent(100.0))
+    };
+    top_nodes.push(view! {
+        column {
+            style: diag_host_style
+            bind_children: diag_slot
         }
     });
     let rt_wv: AiDynamicRuntime = runtime.clone();

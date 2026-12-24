@@ -210,8 +210,8 @@ fn schema_and_prompt_contract_advertise_all_nodes_and_ops() {
     let op_enum: &Vec<Value> = schema["$defs"]["AiDynamicOp"]["properties"]["op"]["enum"]
         .as_array()
         .expect("op enum array");
-    assert_eq!(node_enum.len(), 45);
-    assert_eq!(op_enum.len(), 26);
+    assert_eq!(node_enum.len(), 49);
+    assert_eq!(op_enum.len(), 28);
     let contract: &str = AiDynamicSpec::prompt_contract();
     assert!(contract.contains("AiDynamicSpec v1/v2"));
     assert!(contract.contains("canvas2d"));
@@ -3709,30 +3709,38 @@ fn round2_branch_coverage_completeness() {
             route: "/home".to_string(),
         },
     ];
-    let (mutated_noop, _, _): (bool, Option<AiDynamicToastState>, Vec<AiDynamicHostEvent>) =
-        execute_ai_dynamic_ops_tracked(
-            &noop_ops,
-            &mut noop_state,
-            &base_state,
-            &handlers,
-            &scope,
-            &ev,
-            (320.0, 200.0),
-        );
+    let (mutated_noop, _, _, _): (
+        bool,
+        Option<AiDynamicToastState>,
+        Vec<AiDynamicHostEvent>,
+        Option<AiScriptDiagnostic>,
+    ) = execute_ai_dynamic_ops_tracked(
+        &noop_ops,
+        &mut noop_state,
+        &base_state,
+        &handlers,
+        &scope,
+        &ev,
+        (320.0, 200.0),
+    );
     assert!(!mutated_noop);
-    let (mutated_append, _, _): (bool, Option<AiDynamicToastState>, Vec<AiDynamicHostEvent>) =
-        execute_ai_dynamic_ops_tracked(
-            &[AiDynamicOp::AppendItem {
-                key: "scalar".to_string(),
-                value_expr: "1".to_string(),
-            }],
-            &mut noop_state,
-            &base_state,
-            &handlers,
-            &scope,
-            &ev,
-            (320.0, 200.0),
-        );
+    let (mutated_append, _, _, _): (
+        bool,
+        Option<AiDynamicToastState>,
+        Vec<AiDynamicHostEvent>,
+        Option<AiScriptDiagnostic>,
+    ) = execute_ai_dynamic_ops_tracked(
+        &[AiDynamicOp::AppendItem {
+            key: "scalar".to_string(),
+            value_expr: "1".to_string(),
+        }],
+        &mut noop_state,
+        &base_state,
+        &handlers,
+        &scope,
+        &ev,
+        (320.0, 200.0),
+    );
     assert!(mutated_append);
     let mut win: WindowConfig = WindowConfig::default();
     let _: &mut WindowConfig = win.set_size(800, 600).set_render(RenderConfig::software());
@@ -3839,4 +3847,321 @@ fn round2_branch_coverage_completeness() {
         let _: bool = fire_event_on_node(&app, *nid, EventKind::Click(Point::new(0.0, 0.0)));
         let _: FrameStats = app.step_frame().unwrap();
     }
+}
+
+#[test]
+fn round3_script_vm_v2_ast_cache_hofs_event_bus_and_diagnostic_cards() {
+    AiDynamicScriptVm::clear_ast_cache();
+    AiDynamicScriptVm::clear_bus();
+    assert_eq!(AiDynamicScriptVm::ast_cache_stats(), (0, 0));
+    let empty: AiDynamicStateMap = AiDynamicStateMap::new();
+    let hot_script: &str = "state.total = (state.total ?? 0) + 1; return state.total;";
+    let mut cur_state: AiDynamicStateMap = AiDynamicStateMap::new();
+    for step in 1..=5_u64 {
+        let out: AiScriptExecResult =
+            AiDynamicScriptVm::execute(hot_script, &cur_state, &empty, (320.0, 200.0))
+                .expect("execute cached hot script");
+        assert_eq!(out.return_value(), Some(&Value::from(step)));
+        cur_state = out.get_next_state().clone();
+    }
+    assert_eq!(AiDynamicScriptVm::ast_cache_stats(), (4, 1));
+    let draw_src: &str = r##"clear("#111827"); rect(4, 4, 20, 20, "#38bdf8", 4);"##;
+    let d1: Vec<AiCanvasDrawCmd> =
+        AiDynamicScriptVm::render_canvas(draw_src, &empty, (120.0, 80.0)).expect("render 1");
+    let d2: Vec<AiCanvasDrawCmd> =
+        AiDynamicScriptVm::render_canvas(draw_src, &empty, (120.0, 80.0)).expect("render 2");
+    assert_eq!(d1.len(), 2);
+    assert_eq!(d2.len(), 2);
+    assert_eq!(AiDynamicScriptVm::ast_cache_stats(), (5, 2));
+    for idx in 0..260_u32 {
+        let unique_code: String = format!("return {idx};");
+        let _: Rc<CompiledDynamicScript> =
+            AiDynamicScriptVm::compile_cached(&unique_code).expect("compile eviction probe");
+    }
+    let (_, misses_after_evict): (u64, u64) = AiDynamicScriptVm::ast_cache_stats();
+    assert!(misses_after_evict >= 262);
+    let lang_script: &str = r##"
+fn double_val(v) {
+    return v * 2;
+}
+fn risky(flag) {
+    if (flag) {
+        throw "nested_boom";
+    }
+    return 7;
+}
+let factor = 3;
+let nums = [1, 2, 3, 4];
+let scaled = nums.map(x => x * factor);
+let doubled_fn = nums.map(double_val);
+let doubled_str = nums.map("double_val");
+let evens = nums.filter((n, idx) => n % 2 == 0 && idx >= 1);
+let sum_init = nums.reduce((acc, n, i) => acc + n + i, 10);
+let sum_no_init = nums.reduce((acc, n) => acc + n);
+let empty_red = [].reduce((acc, n) => acc + n);
+let found = nums.find(x => x > 2);
+let missing = nums.find(x => x > 99);
+let has_big = nums.some(x => x == 4);
+let has_huge = nums.some(x => x == 99);
+let all_pos = nums.every(x => x > 0);
+let all_even = nums.every(x => x % 2 == 0);
+let zero_fn = () => 42;
+let add_fn = (a, b) => a + b;
+let closure_sum = zero_fn() + add_fn(5, 8);
+let caught_direct = "";
+try {
+    throw "direct_err";
+} catch (err) {
+    caught_direct = err;
+}
+let caught_no_var = false;
+try {
+    throw "ignored";
+} catch {
+    caught_no_var = true;
+}
+let caught_fn = "";
+try {
+    let ok_v = risky(false);
+    let _ = risky(true);
+    caught_fn = str(ok_v);
+} catch (e) {
+    caught_fn = e;
+}
+let dir = "w";
+let matched = "";
+match dir {
+    "up" | "w" => {
+        matched = "north";
+    },
+    "down" => matched = "south",
+    _ => {
+        matched = "other";
+    }
+}
+let fallback_match = "";
+match (99) {
+    1 => fallback_match = "one",
+    _ => fallback_match = "wild"
+}
+let loop_caught = "";
+try {
+    for i in 0..5 {
+        if (i == 2) { throw "range_throw"; }
+    }
+} catch (e) {
+    loop_caught = e;
+}
+let while_caught = "";
+try {
+    let k = 0;
+    while (k < 4) {
+        k += 1;
+        if (k == 2) { throw "while_throw"; }
+    }
+} catch (e) {
+    while_caught = e;
+}
+let for_in_caught = "";
+try {
+    for item in [10, 20] {
+        if (item == 20) { throw "forin_throw"; }
+    }
+} catch (e) {
+    for_in_caught = e;
+}
+let emitted = bus_emit("score", 123);
+let empty_emit = bus_emit("", 1);
+let same_bus = bus_last("score");
+let topics_now = bus_topics();
+state.scaled = scaled;
+state.doubled_fn = doubled_fn;
+state.doubled_str = doubled_str;
+state.evens = evens;
+state.sum_init = sum_init;
+state.sum_no_init = sum_no_init;
+state.empty_red = empty_red;
+state.found = found;
+state.missing = missing;
+state.has_big = has_big;
+state.has_huge = has_huge;
+state.all_pos = all_pos;
+state.all_even = all_even;
+state.closure_sum = closure_sum;
+state.caught_direct = caught_direct;
+state.caught_no_var = caught_no_var;
+state.caught_fn = caught_fn;
+state.matched = matched;
+state.fallback_match = fallback_match;
+state.loop_caught = loop_caught;
+state.while_caught = while_caught;
+state.for_in_caught = for_in_caught;
+state.emitted = emitted;
+state.empty_emit = empty_emit;
+state.same_bus = same_bus;
+state.topics_now = topics_now;
+"##;
+    let exec: AiScriptExecResult =
+        AiDynamicScriptVm::execute_diagnostic(lang_script, &empty, &empty, (320.0, 200.0))
+            .expect("execute round3 language suite");
+    let st: &BTreeMap<String, Value> = exec.get_next_state();
+    assert_eq!(st.get("scaled"), Some(&json!([3, 6, 9, 12])));
+    assert_eq!(st.get("doubled_fn"), Some(&json!([2, 4, 6, 8])));
+    assert_eq!(st.get("doubled_str"), Some(&json!([2, 4, 6, 8])));
+    assert_eq!(st.get("evens"), Some(&json!([2, 4])));
+    assert_eq!(st.get("sum_init"), Some(&json!(26)));
+    assert_eq!(st.get("sum_no_init"), Some(&json!(10)));
+    assert_eq!(st.get("empty_red"), Some(&Value::Null));
+    assert_eq!(st.get("found"), Some(&json!(3)));
+    assert_eq!(st.get("missing"), Some(&Value::Null));
+    assert_eq!(st.get("has_big"), Some(&json!(true)));
+    assert_eq!(st.get("has_huge"), Some(&json!(false)));
+    assert_eq!(st.get("all_pos"), Some(&json!(true)));
+    assert_eq!(st.get("all_even"), Some(&json!(false)));
+    assert_eq!(st.get("closure_sum"), Some(&json!(55)));
+    assert_eq!(st.get("caught_direct"), Some(&json!("direct_err")));
+    assert_eq!(st.get("caught_no_var"), Some(&json!(true)));
+    assert_eq!(st.get("caught_fn"), Some(&json!("nested_boom")));
+    assert_eq!(st.get("matched"), Some(&json!("north")));
+    assert_eq!(st.get("fallback_match"), Some(&json!("wild")));
+    assert_eq!(st.get("loop_caught"), Some(&json!("range_throw")));
+    assert_eq!(st.get("while_caught"), Some(&json!("while_throw")));
+    assert_eq!(st.get("for_in_caught"), Some(&json!("forin_throw")));
+    assert_eq!(st.get("emitted"), Some(&json!(true)));
+    assert_eq!(st.get("empty_emit"), Some(&json!(false)));
+    assert_eq!(st.get("same_bus"), Some(&json!(123)));
+    assert_eq!(st.get("topics_now"), Some(&json!(["score"])));
+    assert_eq!(exec.get_bus_events().len(), 1);
+    assert!(exec.get_bus_events()[0].get_seq() >= 1);
+    assert_eq!(
+        AiDynamicScriptVm::latest_bus_event("score"),
+        Some(json!(123))
+    );
+    assert_eq!(AiDynamicScriptVm::latest_bus_event(""), None);
+    assert_eq!(AiDynamicScriptVm::bus_topics(), vec!["score".to_string()]);
+    assert_eq!(AiDynamicScriptVm::publish_bus_event("", json!(1)), 0);
+    let atomic_err: AiScriptDiagnostic = AiDynamicScriptVm::execute_diagnostic(
+        r##"bus_emit("aborted_topic", 999); throw "rollback_now";"##,
+        &empty,
+        &empty,
+        (320.0, 200.0),
+    )
+    .expect_err("uncaught throw must fail");
+    assert_eq!(atomic_err.get_code(), "E_SCRIPT_THROW");
+    assert!(atomic_err.to_string().contains("rollback_now"));
+    assert_eq!(AiDynamicScriptVm::latest_bus_event("aborted_topic"), None);
+    let fuel_err: AiScriptDiagnostic = AiDynamicScriptVm::execute_diagnostic(
+        "try { while (true) {} } catch (e) { state.escaped = true; }",
+        &empty,
+        &empty,
+        (320.0, 200.0),
+    )
+    .expect_err("fuel limit must bypass try/catch");
+    assert_eq!(fuel_err.get_code(), "E_SCRIPT_FUEL");
+    let non_call_err: AiScriptDiagnostic =
+        AiDynamicScriptVm::execute_diagnostic("[1, 2].map(123);", &empty, &empty, (320.0, 200.0))
+            .expect_err("non-callable HOF argument must fail");
+    assert_eq!(non_call_err.get_code(), "E_SCRIPT_RUNTIME");
+    let syntax_err: AiScriptDiagnostic =
+        AiDynamicScriptVm::compile_diagnostic("let a = 1;\nlet b = @;")
+            .expect_err("invalid char must produce syntax diagnostic");
+    assert_eq!(syntax_err.get_code(), "E_SCRIPT_SYNTAX");
+    assert_eq!(syntax_err.get_line(), 2);
+    assert_eq!(syntax_err.get_column(), 9);
+    assert!(syntax_err.get_snippet().contains('^'));
+    assert!(syntax_err.to_string().contains("line 2:9"));
+    let missing_catch: AiScriptDiagnostic =
+        AiDynamicScriptVm::compile_diagnostic("try { let a = 1; }")
+            .expect_err("missing catch must fail");
+    assert_eq!(missing_catch.get_code(), "E_SCRIPT_SYNTAX");
+    let bad_match: AiScriptDiagnostic =
+        AiDynamicScriptVm::compile_diagnostic("match 1 { 1 { let a = 1; } }")
+            .expect_err("missing match arrow must fail");
+    assert_eq!(bad_match.get_code(), "E_SCRIPT_SYNTAX");
+    let bad_str: AiScriptDiagnostic =
+        AiDynamicScriptVm::compile_diagnostic("let x = 1;\nlet s = \"unterminated")
+            .expect_err("unterminated string must fail");
+    assert_eq!(bad_str.get_line(), 2);
+    let tokens: ThemeTokens = ThemeTokens::default();
+    let bus_spec_json: &str = r##"{
+        "version": 2,
+        "title": "Round 3 Diagnostics & Bus",
+        "initial_state": { "x": 1 },
+        "root": {
+            "type": "column",
+            "children": [
+                {
+                    "type": "button",
+                    "label": "EmitBus",
+                    "on_click": [
+                        { "op": "bus", "topic": "nav", "payload_expr": "x + 9" }
+                    ]
+                },
+                {
+                    "type": "button",
+                    "label": "FailScript",
+                    "on_click": [
+                        { "op": "run_script", "code": "let a = 1;\nlet bad = @;" }
+                    ]
+                },
+                {
+                    "type": "button",
+                    "label": "GoodScript",
+                    "on_click": [
+                        { "op": "run_script", "code": "state.x = 42;" }
+                    ]
+                }
+            ]
+        }
+    }"##;
+    let parsed: AiDynamicSpec = AiDynamicSpec::parse(bus_spec_json).expect("parse round3 spec");
+    AiDynamicSpec::reset_dispatch_perf_stats();
+    let state_sig: Signal<AiDynamicStateMap> = Signal::new(parsed.get_initial_state().clone());
+    let runtime: AiDynamicRuntime = AiDynamicRuntime::create(
+        state_sig,
+        Rc::new(parsed.get_initial_state().clone()),
+        Rc::new(parsed.get_handlers().clone()),
+        Rc::new(RefCell::new(AudioBus::default())),
+        None,
+        tokens,
+    );
+    let bus_ops: Vec<AiDynamicOp> = vec![AiDynamicOp::EmitBus {
+        topic: "nav".to_string(),
+        payload_expr: "x + 9".to_string(),
+    }];
+    runtime.execute_ops(&bus_ops, &AiDynamicEvalScope::default());
+    assert_eq!(AiDynamicSpec::dispatch_perf_stats(), (0, 1));
+    assert_eq!(AiDynamicScriptVm::latest_bus_event("nav"), Some(json!(10)));
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(800, 600).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win).set_mode(AppMode::Headless);
+    let mut app: App = App::new(cfg).unwrap();
+    let rt_mount: AiDynamicRuntime = runtime.clone();
+    let spec_mount: AiDynamicSpec = parsed.clone();
+    let _: NodeId =
+        app.mount(move || mount_ai_dynamic_spec_body(&spec_mount, rt_mount.clone(), false, false));
+    let _: FrameStats = app.step_frame().unwrap();
+    let fail_ops: Vec<AiDynamicOp> = vec![AiDynamicOp::RunScript {
+        code: "let a = 1;\nlet bad = @;".to_string(),
+    }];
+    runtime.execute_ops(&fail_ops, &AiDynamicEvalScope::default());
+    let diag_live: AiScriptDiagnostic = runtime
+        .get_diagnostic()
+        .get_untracked()
+        .expect("runtime must record structured diagnostic");
+    assert_eq!(diag_live.get_code(), "E_SCRIPT_SYNTAX");
+    assert_eq!(diag_live.get_line(), 2);
+    let fail_stats: FrameStats = app.step_frame().unwrap();
+    assert!(fail_stats.get_layout_nodes() > 6);
+    let good_ops: Vec<AiDynamicOp> = vec![AiDynamicOp::RunScript {
+        code: "state.x = 42;".to_string(),
+    }];
+    runtime.execute_ops(&good_ops, &AiDynamicEvalScope::default());
+    assert!(runtime.get_diagnostic().get_untracked().is_none());
+    let json_sig: Signal<String> = Signal::new("{ invalid json".to_string());
+    let _: NodeId = app
+        .mount(move || EuvAiDynamicUi::new(AiDynamicSource::JsonSignal(json_sig), tokens).render());
+    let err_card_stats: FrameStats = app.step_frame().unwrap();
+    assert!(err_card_stats.get_layout_nodes() > 4);
 }

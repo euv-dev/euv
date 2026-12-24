@@ -165,6 +165,7 @@ impl AiDynamicRuntime {
             audio_bus,
             toast: Signal::new(None),
             toast_seq: Rc::new(Cell::new(0)),
+            diagnostic: Signal::new(None),
             active_webview: Signal::new(None),
             host_callback,
             tokens,
@@ -214,47 +215,58 @@ impl AiDynamicRuntime {
             audio_bus,
             toast,
             toast_seq,
+            diagnostic,
             active_webview,
             host_callback,
             ..
         } = self;
-        let (maybe_toast, host_events): (Option<AiDynamicToastState>, Vec<AiDynamicHostEvent>) =
-            if !ops_can_mutate_state(ops, handlers, 0) {
-                AI_DYNAMIC_READONLY_DISPATCH_COUNT
-                    .with(|c: &Cell<u64>| c.set(c.get().saturating_add(1)));
-                state
-                    .try_with_ref_untracked(|cur_state: &AiDynamicStateMap| {
-                        execute_ai_dynamic_readonly_ops(
-                            ops,
-                            cur_state,
-                            handlers,
-                            scope,
-                            event_map,
-                            viewport_dims,
-                        )
-                    })
-                    .unwrap_or_default()
-            } else {
-                AI_DYNAMIC_STATE_CLONE_COUNT.with(|c: &Cell<u64>| c.set(c.get().saturating_add(1)));
-                let mut next_state: AiDynamicStateMap = state.get_untracked();
-                let (mutated, toast_res, ev_res): (
-                    bool,
-                    Option<AiDynamicToastState>,
-                    Vec<AiDynamicHostEvent>,
-                ) = execute_ai_dynamic_ops_tracked(
-                    ops,
-                    &mut next_state,
-                    initial_state,
-                    handlers,
-                    scope,
-                    event_map,
-                    viewport_dims,
-                );
-                if mutated {
-                    let _: bool = state.set(next_state);
-                }
-                (toast_res, ev_res)
-            };
+        let (maybe_toast, host_events, maybe_diag): (
+            Option<AiDynamicToastState>,
+            Vec<AiDynamicHostEvent>,
+            Option<AiScriptDiagnostic>,
+        ) = if !ops_can_mutate_state(ops, handlers, 0) {
+            AI_DYNAMIC_READONLY_DISPATCH_COUNT
+                .with(|c: &Cell<u64>| c.set(c.get().saturating_add(1)));
+            let (toast_res, ev_res): (Option<AiDynamicToastState>, Vec<AiDynamicHostEvent>) = state
+                .try_with_ref_untracked(|cur_state: &AiDynamicStateMap| {
+                    execute_ai_dynamic_readonly_ops(
+                        ops,
+                        cur_state,
+                        handlers,
+                        scope,
+                        event_map,
+                        viewport_dims,
+                    )
+                })
+                .unwrap_or_default();
+            (toast_res, ev_res, None)
+        } else {
+            AI_DYNAMIC_STATE_CLONE_COUNT.with(|c: &Cell<u64>| c.set(c.get().saturating_add(1)));
+            let mut next_state: AiDynamicStateMap = state.get_untracked();
+            let (mutated, toast_res, ev_res, diag_res): (
+                bool,
+                Option<AiDynamicToastState>,
+                Vec<AiDynamicHostEvent>,
+                Option<AiScriptDiagnostic>,
+            ) = execute_ai_dynamic_ops_tracked(
+                ops,
+                &mut next_state,
+                initial_state,
+                handlers,
+                scope,
+                event_map,
+                viewport_dims,
+            );
+            if mutated {
+                let _: bool = state.set(next_state);
+            }
+            (toast_res, ev_res, diag_res)
+        };
+        if let Some(next_diag) = maybe_diag {
+            let _: bool = diagnostic.set(Some(next_diag));
+        } else if ops_need_rollback(ops, handlers, 0) && diagnostic.get_untracked().is_some() {
+            let _: bool = diagnostic.set(None);
+        }
         if let Some(mut next_toast) = maybe_toast {
             let seq: u64 = toast_seq.get().saturating_add(1);
             toast_seq.set(seq);

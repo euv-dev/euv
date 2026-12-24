@@ -538,7 +538,234 @@ pub(crate) fn extract_ai_script_points2d(val: &Value) -> Vec<[f32; 2]> {
     pts
 }
 
-/// Tokenizes sandboxed dynamic script source into [`AiScriptToken`] items.
+/// Builds a structured [`AiScriptDiagnostic`] with a trimmed source-line caret snippet.
+///
+/// # Arguments
+///
+/// - `&str` - Machine-readable diagnostic code.
+/// - `String` - Human-readable diagnostic message.
+/// - `&str` - Original script source text.
+/// - `u32` - 1-based line number (`0` when unknown).
+/// - `u32` - 1-based column number (`0` when unknown).
+///
+/// # Returns
+///
+/// - `AiScriptDiagnostic` - Populated diagnostic record.
+#[must_use]
+pub(crate) fn build_ai_script_diagnostic(
+    code: &str,
+    message: String,
+    source: &str,
+    line: u32,
+    column: u32,
+) -> AiScriptDiagnostic {
+    let snippet: String = if line > 0 {
+        source
+            .lines()
+            .nth(line.saturating_sub(1) as usize)
+            .map(|raw_line: &str| {
+                let clean: &str = raw_line.trim_end_matches('\r');
+                let caret_pad: usize = column.saturating_sub(1).min(clean.len() as u32) as usize;
+                let spaces: String = " ".repeat(caret_pad);
+                format!("{clean}\n{spaces}^")
+            })
+            .unwrap_or_default()
+    } else {
+        String::new()
+    };
+    AiScriptDiagnostic::new(code.to_string(), message, line, column, snippet)
+}
+
+/// Maps a runtime error string into a structured [`AiScriptDiagnostic`] with an exact error code.
+///
+/// # Arguments
+///
+/// - `String` - Runtime error message.
+///
+/// # Returns
+///
+/// - `AiScriptDiagnostic` - Classified diagnostic record.
+#[must_use]
+pub(crate) fn classify_ai_script_runtime_diagnostic(message: String) -> AiScriptDiagnostic {
+    let code: &str = if message == AI_SCRIPT_ERR_STEP_LIMIT {
+        AI_SCRIPT_DIAG_FUEL
+    } else if message == AI_SCRIPT_ERR_DEPTH_LIMIT {
+        AI_SCRIPT_DIAG_DEPTH
+    } else if message == AI_SCRIPT_ERR_COLLECTION_LIMIT || message == AI_SCRIPT_ERR_SIZE_LIMIT {
+        AI_SCRIPT_DIAG_LIMIT
+    } else if message.starts_with(AI_SCRIPT_ERR_UNCAUGHT_PREFIX) {
+        AI_SCRIPT_DIAG_THROW
+    } else {
+        AI_SCRIPT_DIAG_RUNTIME
+    };
+    AiScriptDiagnostic::new(code.to_string(), message, 0, 0, String::new())
+}
+
+/// Compiles `code` through the bounded per-thread AST cache, avoiding repeated lexing and parsing on hot frames.
+///
+/// # Arguments
+///
+/// - `&str` - Sandboxed script source text.
+///
+/// # Returns
+///
+/// - `Result<Rc<CompiledDynamicScript>, AiScriptDiagnostic>` - Shared compiled AST or structured syntax diagnostic.
+pub(crate) fn compile_ai_script_cached(
+    code: &str,
+) -> Result<Rc<CompiledDynamicScript>, AiScriptDiagnostic> {
+    let cached: Option<Rc<CompiledDynamicScript>> = AI_SCRIPT_AST_CACHE
+        .try_with(|cell: &RefCell<AiScriptAstCache>| {
+            let Ok(mut cache) = cell.try_borrow_mut() else {
+                return None;
+            };
+            if let Some(hit) = cache.entries.get(code).cloned() {
+                cache.hits = cache.hits.saturating_add(1);
+                return Some(hit);
+            }
+            cache.misses = cache.misses.saturating_add(1);
+            None
+        })
+        .unwrap_or(None);
+    if let Some(hit) = cached {
+        return Ok(hit);
+    }
+    let compiled: Rc<CompiledDynamicScript> = Rc::new(AiDynamicScriptVm::compile_diagnostic(code)?);
+    let _: Result<(), _> = AI_SCRIPT_AST_CACHE.try_with(|cell: &RefCell<AiScriptAstCache>| {
+        if let Ok(mut cache) = cell.try_borrow_mut() {
+            if cache.entries.len() >= AI_SCRIPT_AST_CACHE_CAPACITY
+                && let Some(oldest) = cache.order.pop_front()
+            {
+                let _: Option<Rc<CompiledDynamicScript>> = cache.entries.remove(&oldest);
+            }
+            if !cache.entries.contains_key(code) {
+                cache.order.push_back(code.to_string());
+            }
+            let _: Option<Rc<CompiledDynamicScript>> =
+                cache.entries.insert(code.to_string(), Rc::clone(&compiled));
+        }
+    });
+    Ok(compiled)
+}
+
+/// Returns cumulative `(hits, misses)` for the thread-local compiled dynamic script AST cache.
+///
+/// # Returns
+///
+/// - `(u64, u64)` - `(cache_hits, cache_misses)`.
+#[must_use]
+pub(crate) fn ai_script_ast_cache_stats() -> (u64, u64) {
+    AI_SCRIPT_AST_CACHE
+        .try_with(|cell: &RefCell<AiScriptAstCache>| {
+            cell.try_borrow()
+                .map(|c: Ref<'_, AiScriptAstCache>| (c.hits, c.misses))
+                .unwrap_or((0, 0))
+        })
+        .unwrap_or((0, 0))
+}
+
+/// Clears the thread-local compiled dynamic script AST cache and resets its counters.
+pub(crate) fn clear_ai_script_ast_cache() {
+    let _: Result<(), _> = AI_SCRIPT_AST_CACHE.try_with(|cell: &RefCell<AiScriptAstCache>| {
+        if let Ok(mut cache) = cell.try_borrow_mut() {
+            cache.entries.clear();
+            cache.order.clear();
+            cache.hits = 0;
+            cache.misses = 0;
+        }
+    });
+}
+
+/// Publishes `payload` onto `topic` in the thread-local dynamic UI event bus and returns the assigned monotonic sequence number.
+///
+/// # Arguments
+///
+/// - `&str` - Non-empty topic identifier.
+/// - `Value` - Arbitrary JSON payload.
+///
+/// # Returns
+///
+/// - `u64` - Assigned sequence number (`0` when `topic` is empty).
+pub(crate) fn publish_ai_dynamic_bus_event(topic: &str, payload: Value) -> u64 {
+    let clean: &str = topic.trim();
+    if clean.is_empty() {
+        return 0;
+    }
+    AI_DYNAMIC_EVENT_BUS
+        .try_with(|cell: &RefCell<AiDynamicEventBusState>| {
+            let Ok(mut bus) = cell.try_borrow_mut() else {
+                return 0;
+            };
+            if !bus.entries.contains_key(clean) {
+                if bus.entries.len() >= AI_SCRIPT_EVENT_BUS_CAPACITY
+                    && let Some(oldest) = bus.order.pop_front()
+                {
+                    let _: Option<Value> = bus.entries.remove(&oldest);
+                }
+                bus.order.push_back(clean.to_string());
+            }
+            let _: Option<Value> = bus.entries.insert(clean.to_string(), payload);
+            bus.seq = bus.seq.saturating_add(1);
+            bus.seq
+        })
+        .unwrap_or(0)
+}
+
+/// Reads the most recently published payload for `topic` from the thread-local dynamic UI event bus.
+///
+/// # Arguments
+///
+/// - `&str` - Topic identifier.
+///
+/// # Returns
+///
+/// - `Option<Value>` - Latest payload if the topic has been published.
+#[must_use]
+pub(crate) fn latest_ai_dynamic_bus_event(topic: &str) -> Option<Value> {
+    let clean: &str = topic.trim();
+    if clean.is_empty() {
+        return None;
+    }
+    AI_DYNAMIC_EVENT_BUS
+        .try_with(|cell: &RefCell<AiDynamicEventBusState>| {
+            cell.try_borrow()
+                .ok()
+                .and_then(|bus: Ref<'_, AiDynamicEventBusState>| bus.entries.get(clean).cloned())
+        })
+        .unwrap_or(None)
+}
+
+/// Returns a sorted list of active topics in the thread-local dynamic UI event bus.
+///
+/// # Returns
+///
+/// - `Vec<String>` - Active topic names.
+#[must_use]
+pub(crate) fn list_ai_dynamic_bus_topics() -> Vec<String> {
+    AI_DYNAMIC_EVENT_BUS
+        .try_with(|cell: &RefCell<AiDynamicEventBusState>| {
+            let Ok(bus) = cell.try_borrow() else {
+                return Vec::new();
+            };
+            let mut topics: Vec<String> = bus.entries.keys().cloned().collect();
+            topics.sort();
+            topics
+        })
+        .unwrap_or_default()
+}
+
+/// Clears all retained topics and resets the sequence counter on the thread-local dynamic UI event bus.
+pub(crate) fn clear_ai_dynamic_bus() {
+    let _: Result<(), _> =
+        AI_DYNAMIC_EVENT_BUS.try_with(|cell: &RefCell<AiDynamicEventBusState>| {
+            if let Ok(mut bus) = cell.try_borrow_mut() {
+                bus.entries.clear();
+                bus.order.clear();
+                bus.seq = 0;
+            }
+        });
+}
+
+/// Tokenizes sandboxed dynamic script source into spanned [`AiScriptSpannedToken`] items with 1-based line and column coordinates.
 ///
 /// # Arguments
 ///
@@ -546,45 +773,76 @@ pub(crate) fn extract_ai_script_points2d(val: &Value) -> Vec<[f32; 2]> {
 ///
 /// # Returns
 ///
-/// - `Result<Vec<AiScriptToken>, String>` - Token stream or syntax diagnostic.
-pub(crate) fn lex_ai_script_source(code: &str) -> Result<Vec<AiScriptToken>, String> {
+/// - `Result<Vec<AiScriptSpannedToken>, AiScriptDiagnostic>` - Spanned token stream or structured syntax diagnostic.
+pub(crate) fn lex_ai_script_source(
+    code: &str,
+) -> Result<Vec<AiScriptSpannedToken>, AiScriptDiagnostic> {
     if code.len() > AI_SCRIPT_MAX_BYTES {
-        return Err(AI_SCRIPT_ERR_SIZE_LIMIT.to_string());
+        return Err(build_ai_script_diagnostic(
+            AI_SCRIPT_DIAG_LIMIT,
+            AI_SCRIPT_ERR_SIZE_LIMIT.to_string(),
+            code,
+            1,
+            1,
+        ));
     }
     let bytes: &[u8] = code.as_bytes();
     let len: usize = bytes.len();
     let mut i: usize = 0;
-    let mut out: Vec<AiScriptToken> = Vec::new();
+    let mut line: u32 = 1;
+    let mut col: u32 = 1;
+    let mut out: Vec<AiScriptSpannedToken> = Vec::new();
     while i < len {
         let b: u8 = bytes[i];
         if b.is_ascii_whitespace() {
+            if b == b'\n' {
+                line += 1;
+                col = 1;
+            } else {
+                col += 1;
+            }
             i += 1;
             continue;
         }
         if b == b'/' && i + 1 < len && bytes[i + 1] == b'/' {
             i += 2;
+            col += 2;
             while i < len && bytes[i] != b'\n' {
                 i += 1;
+                col += 1;
             }
             continue;
         }
         if b == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
             i += 2;
+            col += 2;
             while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                if bytes[i] == b'\n' {
+                    line += 1;
+                    col = 1;
+                } else {
+                    col += 1;
+                }
                 i += 1;
             }
-            i = (i + 2).min(len);
+            let adv: usize = (i + 2).min(len) - i;
+            i += adv;
+            col += adv as u32;
             continue;
         }
+        let tok_line: u32 = line;
+        let tok_col: u32 = col;
         if b == b'"' || b == b'\'' {
             let quote: u8 = b;
             i += 1;
+            col += 1;
             let mut buf: String = String::new();
             let mut closed: bool = false;
             while i < len {
                 let c: u8 = bytes[i];
                 if c == b'\\' && i + 1 < len {
                     i += 1;
+                    col += 1;
                     match bytes[i] {
                         b'n' => buf.push('\n'),
                         b'r' => buf.push('\r'),
@@ -595,41 +853,72 @@ pub(crate) fn lex_ai_script_source(code: &str) -> Result<Vec<AiScriptToken>, Str
                         other => buf.push(other as char),
                     }
                     i += 1;
+                    col += 1;
                     continue;
                 }
                 if c == quote {
                     closed = true;
                     i += 1;
+                    col += 1;
                     break;
                 }
                 let Some(ch) = code[i..].chars().next() else {
                     break;
                 };
+                if ch == '\n' {
+                    line += 1;
+                    col = 1;
+                } else {
+                    col += 1;
+                }
                 buf.push(ch);
                 i += ch.len_utf8();
             }
             if !closed {
-                return Err(AI_SCRIPT_ERR_STRING.to_string());
+                return Err(build_ai_script_diagnostic(
+                    AI_SCRIPT_DIAG_SYNTAX,
+                    AI_SCRIPT_ERR_STRING.to_string(),
+                    code,
+                    tok_line,
+                    tok_col,
+                ));
             }
-            out.push(AiScriptToken::String(buf));
+            out.push(AiScriptSpannedToken {
+                token: AiScriptToken::String(buf),
+                line: tok_line,
+                column: tok_col,
+            });
             continue;
         }
         if b.is_ascii_digit() {
             let start: usize = i;
             while i < len && bytes[i].is_ascii_digit() {
                 i += 1;
+                col += 1;
             }
             if i < len && bytes[i] == b'.' && !(i + 1 < len && bytes[i + 1] == b'.') {
                 i += 1;
+                col += 1;
                 while i < len && bytes[i].is_ascii_digit() {
                     i += 1;
+                    col += 1;
                 }
             }
             let raw_num: &str = &code[start..i];
-            let parsed: f64 = raw_num
-                .parse::<f64>()
-                .map_err(|_| AI_SCRIPT_ERR_NUMBER.to_string())?;
-            out.push(AiScriptToken::Number(parsed));
+            let parsed: f64 = raw_num.parse::<f64>().map_err(|_| {
+                build_ai_script_diagnostic(
+                    AI_SCRIPT_DIAG_SYNTAX,
+                    AI_SCRIPT_ERR_NUMBER.to_string(),
+                    code,
+                    tok_line,
+                    tok_col,
+                )
+            })?;
+            out.push(AiScriptSpannedToken {
+                token: AiScriptToken::Number(parsed),
+                line: tok_line,
+                column: tok_col,
+            });
             continue;
         }
         if b.is_ascii_alphabetic() || b == b'_' || b == b'$' {
@@ -638,111 +927,93 @@ pub(crate) fn lex_ai_script_source(code: &str) -> Result<Vec<AiScriptToken>, Str
                 && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' || bytes[i] == b'$')
             {
                 i += 1;
+                col += 1;
             }
             let ident: &str = &code[start..i];
-            match ident {
-                AI_SCRIPT_KW_TRUE => out.push(AiScriptToken::Bool(true)),
-                AI_SCRIPT_KW_FALSE => out.push(AiScriptToken::Bool(false)),
-                AI_SCRIPT_KW_NULL => out.push(AiScriptToken::Null),
-                _ => out.push(AiScriptToken::Ident(ident.to_string())),
-            }
+            let token: AiScriptToken = match ident {
+                AI_SCRIPT_KW_TRUE => AiScriptToken::Bool(true),
+                AI_SCRIPT_KW_FALSE => AiScriptToken::Bool(false),
+                AI_SCRIPT_KW_NULL => AiScriptToken::Null,
+                _ => AiScriptToken::Ident(ident.to_string()),
+            };
+            out.push(AiScriptSpannedToken {
+                token,
+                line: tok_line,
+                column: tok_col,
+            });
             continue;
         }
         let next_b: u8 = if i + 1 < len { bytes[i + 1] } else { 0 };
-        match (b, next_b) {
-            (b'.', b'.') => {
-                out.push(AiScriptToken::DotDot);
-                i += 2;
-            }
-            (b'?', b'?') => {
-                out.push(AiScriptToken::NullCoalesce);
-                i += 2;
-            }
-            (b'=', b'=') => {
-                out.push(AiScriptToken::Eq);
-                i += 2;
-            }
-            (b'!', b'=') => {
-                out.push(AiScriptToken::Ne);
-                i += 2;
-            }
-            (b'<', b'=') => {
-                out.push(AiScriptToken::Le);
-                i += 2;
-            }
-            (b'>', b'=') => {
-                out.push(AiScriptToken::Ge);
-                i += 2;
-            }
-            (b'<', b'<') => {
-                out.push(AiScriptToken::Shl);
-                i += 2;
-            }
-            (b'>', b'>') => {
-                out.push(AiScriptToken::Shr);
-                i += 2;
-            }
-            (b'&', b'&') => {
-                out.push(AiScriptToken::And);
-                i += 2;
-            }
-            (b'|', b'|') => {
-                out.push(AiScriptToken::Or);
-                i += 2;
-            }
-            (b'+', b'=') => {
-                out.push(AiScriptToken::PlusAssign);
-                i += 2;
-            }
-            (b'-', b'=') => {
-                out.push(AiScriptToken::MinusAssign);
-                i += 2;
-            }
-            (b'*', b'=') => {
-                out.push(AiScriptToken::StarAssign);
-                i += 2;
-            }
-            (b'/', b'=') => {
-                out.push(AiScriptToken::SlashAssign);
-                i += 2;
-            }
-            (b'%', b'=') => {
-                out.push(AiScriptToken::RemAssign);
-                i += 2;
-            }
-            _ => {
-                let tok: AiScriptToken = match b {
-                    b'(' => AiScriptToken::LParen,
-                    b')' => AiScriptToken::RParen,
-                    b'[' => AiScriptToken::LBracket,
-                    b']' => AiScriptToken::RBracket,
-                    b'{' => AiScriptToken::LBrace,
-                    b'}' => AiScriptToken::RBrace,
-                    b',' => AiScriptToken::Comma,
-                    b':' => AiScriptToken::Colon,
-                    b';' => AiScriptToken::Semi,
-                    b'.' => AiScriptToken::Dot,
-                    b'?' => AiScriptToken::Question,
-                    b'=' => AiScriptToken::Assign,
-                    b'+' => AiScriptToken::Plus,
-                    b'-' => AiScriptToken::Minus,
-                    b'*' => AiScriptToken::Star,
-                    b'/' => AiScriptToken::Slash,
-                    b'%' => AiScriptToken::Percent,
-                    b'<' => AiScriptToken::Lt,
-                    b'>' => AiScriptToken::Gt,
-                    b'!' => AiScriptToken::Not,
-                    b'&' => AiScriptToken::BitAnd,
-                    b'|' => AiScriptToken::BitOr,
-                    b'^' => AiScriptToken::BitXor,
-                    other => {
-                        return Err(format!("unexpected character `{}`", other as char));
-                    }
-                };
-                out.push(tok);
-                i += 1;
-            }
+        let two_char: Option<AiScriptToken> = match (b, next_b) {
+            (b'.', b'.') => Some(AiScriptToken::DotDot),
+            (b'?', b'?') => Some(AiScriptToken::NullCoalesce),
+            (b'=', b'=') => Some(AiScriptToken::Eq),
+            (b'=', b'>') => Some(AiScriptToken::FatArrow),
+            (b'!', b'=') => Some(AiScriptToken::Ne),
+            (b'<', b'=') => Some(AiScriptToken::Le),
+            (b'>', b'=') => Some(AiScriptToken::Ge),
+            (b'<', b'<') => Some(AiScriptToken::Shl),
+            (b'>', b'>') => Some(AiScriptToken::Shr),
+            (b'&', b'&') => Some(AiScriptToken::And),
+            (b'|', b'|') => Some(AiScriptToken::Or),
+            (b'+', b'=') => Some(AiScriptToken::PlusAssign),
+            (b'-', b'=') => Some(AiScriptToken::MinusAssign),
+            (b'*', b'=') => Some(AiScriptToken::StarAssign),
+            (b'/', b'=') => Some(AiScriptToken::SlashAssign),
+            (b'%', b'=') => Some(AiScriptToken::RemAssign),
+            _ => None,
+        };
+        if let Some(token) = two_char {
+            out.push(AiScriptSpannedToken {
+                token,
+                line: tok_line,
+                column: tok_col,
+            });
+            i += 2;
+            col += 2;
+            continue;
         }
+        let token: AiScriptToken = match b {
+            b'(' => AiScriptToken::LParen,
+            b')' => AiScriptToken::RParen,
+            b'[' => AiScriptToken::LBracket,
+            b']' => AiScriptToken::RBracket,
+            b'{' => AiScriptToken::LBrace,
+            b'}' => AiScriptToken::RBrace,
+            b',' => AiScriptToken::Comma,
+            b':' => AiScriptToken::Colon,
+            b';' => AiScriptToken::Semi,
+            b'.' => AiScriptToken::Dot,
+            b'?' => AiScriptToken::Question,
+            b'=' => AiScriptToken::Assign,
+            b'+' => AiScriptToken::Plus,
+            b'-' => AiScriptToken::Minus,
+            b'*' => AiScriptToken::Star,
+            b'/' => AiScriptToken::Slash,
+            b'%' => AiScriptToken::Percent,
+            b'<' => AiScriptToken::Lt,
+            b'>' => AiScriptToken::Gt,
+            b'!' => AiScriptToken::Not,
+            b'&' => AiScriptToken::BitAnd,
+            b'|' => AiScriptToken::BitOr,
+            b'^' => AiScriptToken::BitXor,
+            other => {
+                return Err(build_ai_script_diagnostic(
+                    AI_SCRIPT_DIAG_SYNTAX,
+                    format!("unexpected character `{}`", other as char),
+                    code,
+                    tok_line,
+                    tok_col,
+                ));
+            }
+        };
+        out.push(AiScriptSpannedToken {
+            token,
+            line: tok_line,
+            column: tok_col,
+        });
+        i += 1;
+        col += 1;
     }
     Ok(out)
 }
