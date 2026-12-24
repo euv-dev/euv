@@ -2768,3 +2768,39 @@ fn ai_dynamic_vm_cow_state_tracking_direct_lookups_and_game_math_builtins() {
         Some(13.0)
     );
 }
+
+#[test]
+fn ai_dynamic_run_script_error_rolls_back_state_and_emits_destructive_toast() {
+    let mut state: AiDynamicStateMap = AiDynamicStateMap::new();
+    let _: Option<Value> = state.insert("score".to_string(), json!(10));
+    let initial: AiDynamicStateMap = state.clone();
+    let ops: Vec<AiDynamicOp> = vec![
+        AiDynamicOp::Increment {
+            key: "score".to_string(),
+            delta: 5.0,
+        },
+        AiDynamicOp::CopyText {
+            text_expr: "should-rollback".to_string(),
+        },
+        AiDynamicOp::RunScript {
+            code: "let broken = ;".to_string(),
+        },
+        AiDynamicOp::Increment {
+            key: "score".to_string(),
+            delta: 99.0,
+        },
+    ];
+    let (toast, events): (Option<AiDynamicToastState>, Vec<AiDynamicHostEvent>) =
+        execute_ai_dynamic_ops_with_context(
+            &ops,
+            &mut state,
+            &initial,
+            &BTreeMap::new(),
+            &AiDynamicEvalScope::default(),
+            &BTreeMap::new(),
+            (320.0, 240.0),
+        );
+    assert_eq!(state.get("score"), Some(&json!(10)));
+    assert!(events.is_empty());
+    assert!(toast.is_some_and(|t: AiDynamicToastState| t.get_tone() == AiDynamicTone::Destructive));
+}

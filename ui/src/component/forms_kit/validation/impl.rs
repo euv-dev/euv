@@ -616,6 +616,11 @@ impl EuvFormField {
                     style: caption_style
                     role: if init_caption_state.2 { A11yRole::Alert } else { A11yRole::Text }
                     a11y_label: init_caption_a11y
+                    a11y_live_region: if init_caption_state.2 {
+                        A11yLiveRegion::Assertive
+                    } else {
+                        A11yLiveRegion::Off
+                    }
                     { init_caption_state.0 }
                 }
             }

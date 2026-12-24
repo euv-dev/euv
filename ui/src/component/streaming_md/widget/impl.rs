@@ -295,19 +295,22 @@ impl EuvStreamingMarkdown {
         let mut jump_row_node: NodeId = NodeId::default();
         let root: NodeId = if use_inner_scroll {
             let handle_jump: WeakSceneHandle = ctx.get_scene().downgrade();
-            let jump_btn: NodeId = EuvButton::new(SMD_BTN_JUMP_LATEST.to_string(), base_tokens)
-                .small()
-                .on_click(move |_: &Event| {
-                    let _: bool = sticky_bottom.set_if_changed(true);
-                    let _: bool = show_jump_pill.set_if_changed(false);
-                    handle_jump.with_write(
-                        |tree: &mut SceneTree| {
-                            tree.request_scroll_into_view(tail_anchor);
-                        },
-                        (),
-                    );
-                })
-                .mount();
+            let jump_btn: NodeId = EuvButton::new(
+                UiI18nStrings::current().get_jump_to_latest().clone(),
+                base_tokens,
+            )
+            .small()
+            .on_click(move |_: &Event| {
+                let _: bool = sticky_bottom.set_if_changed(true);
+                let _: bool = show_jump_pill.set_if_changed(false);
+                handle_jump.with_write(
+                    |tree: &mut SceneTree| {
+                        tree.request_scroll_into_view(tail_anchor);
+                    },
+                    (),
+                );
+            })
+            .mount();
             view! {
                 column {
                     style: root_st

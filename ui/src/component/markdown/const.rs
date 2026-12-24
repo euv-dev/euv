@@ -216,14 +216,14 @@ pub(crate) const CODE_HINT_IMPL: &str = "impl ";
 pub(crate) const CODE_HINT_PUB: &str = "pub ";
 pub(crate) const CODE_HINT_GET: &str = "GET ";
 pub(crate) const CODE_HINT_POST: &str = "POST ";
+#[cfg(test)]
 pub(crate) const CODE_BUTTON_COPY: &str = "Copy";
-pub(crate) const CODE_BUTTON_COPIED: &str = "Copied";
+#[cfg(test)]
 pub(crate) const CODE_BUTTON_EXPAND: &str = "Expand";
+#[cfg(test)]
 pub(crate) const CODE_BUTTON_COLLAPSE: &str = "Collapse";
-pub(crate) const CODE_BUTTON_PREVIEW: &str = "Preview";
-pub(crate) const CODE_BUTTON_CODE: &str = "Code";
+#[cfg(test)]
 pub(crate) const CODE_BUTTON_FULLSCREEN: &str = "Fullscreen";
-pub(crate) const CODE_BUTTON_CLOSE: &str = "Close";
 pub(crate) const CODE_FULLSCREEN_OVERLAY_NAME: &str = "EuvCodeBlockFullscreen";
 pub(crate) const CODE_THEME_LABEL_LIGHT: &str = "Eva Light Bold";
 pub(crate) const CODE_THEME_LABEL_DARK: &str = "Eva Dark Bold";

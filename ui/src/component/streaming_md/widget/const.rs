@@ -8,10 +8,6 @@ pub(crate) const SMD_LABEL_THOUGHT_PROCESS: &str = "Thought process";
 pub(crate) const SMD_BTN_EXPAND: &str = "Show";
 /// Toggle label shown when a reasoning card is expanded.
 pub(crate) const SMD_BTN_COLLAPSE: &str = "Hide";
-/// Label on the sticky auto-scroll jump pill button.
-pub(crate) const SMD_BTN_JUMP_LATEST: &str = "Jump to latest";
-/// Label on the citation source preview dismiss button.
-pub(crate) const SMD_BTN_CLOSE: &str = "Close";
 /// Label on the citation source preview open-link button.
 pub(crate) const SMD_BTN_OPEN_SOURCE: &str = "Open source";
 /// Fallback citation title when no external `CitationSource` entry matches the index.
@@ -32,8 +28,6 @@ pub(crate) const SMD_A11Y_DETAILS: &str = "Collapsible details";
 pub(crate) const SMD_A11Y_HTML_PREVIEW: &str = "Embedded HTML preview";
 /// Accessible role label for a live streaming fenced code card.
 pub(crate) const SMD_A11Y_STREAMING_CODE: &str = "Streaming code block";
-/// Copy button label on a live streaming fenced code card.
-pub(crate) const SMD_BTN_COPY: &str = "Copy";
 /// Fallback header language label when a streaming fenced code block omits a language tag.
 pub(crate) const SMD_CODE_LABEL_FALLBACK: &str = "code";
 /// Width of stretched heading left accent bar in logical pixels.
@@ -46,9 +40,5 @@ pub(crate) const SMD_CARET_HEIGHT: f32 = 16.0;
 pub(crate) const SMD_ECHART_HEIGHT: f32 = 300.0;
 /// Upward scroll delta threshold that unpins sticky auto-scroll.
 pub(crate) const SMD_SCROLL_UNPIN_THRESHOLD: f32 = -1.0;
-/// Maximum previous byte length verified with exact byte comparison during O(1) incremental prefix checks.
+/// Maximum previous byte threshold for incremental prefix verification helpers.
 pub(crate) const SMD_PREFIX_EXACT_MAX_BYTES: usize = 256;
-/// Leading and trailing window size in bytes verified during O(1) incremental prefix checks for long streams.
-pub(crate) const SMD_PREFIX_EDGE_BYTES: usize = 64;
-/// Interior checkpoint window size in bytes verified at 25%, 50%, and 75% offsets for long streams.
-pub(crate) const SMD_PREFIX_MID_BYTES: usize = 32;

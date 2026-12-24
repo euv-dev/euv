@@ -91,11 +91,12 @@ impl SystemPermission {
             },
             PlatformKind::Linux => match *self {
                 Self::Camera => "org.freedesktop.portal.Camera",
-                Self::Microphone => "org.freedesktop.portal.GlobalShortcuts",
+                Self::Microphone => "org.freedesktop.portal.Audio",
                 Self::LocationWhenInUse | Self::LocationAlways => "org.freedesktop.portal.Location",
                 Self::Notifications => "org.freedesktop.portal.Notification",
                 Self::Photos | Self::FileStorage => "org.freedesktop.portal.FileChooser",
-                Self::Contacts | Self::Calendar => "org.freedesktop.portal.Secret",
+                Self::Contacts => "org.freedesktop.portal.Contacts",
+                Self::Calendar => "org.freedesktop.portal.Calendar",
                 Self::Bluetooth => "org.bluez.Adapter1",
                 Self::Biometrics => "net.reactivated.Fprint.Device",
                 Self::ClipboardRead => "org.freedesktop.portal.Clipboard",
@@ -212,7 +213,6 @@ impl PermissionManager {
         platform: PlatformKind,
     ) -> PermissionDescriptor {
         let native_key: String = permission.native_key(platform).to_string();
-        let _: bool = dispatch_native_action(NATIVE_ACTION_PERMISSION, &native_key, &rationale);
         let _: Option<String> = self
             .get_mut_rationales()
             .insert(permission, rationale.clone());
@@ -221,11 +221,10 @@ impl PermissionManager {
         } else {
             let current: PermissionStatus = self.check(permission, platform);
             if current == PermissionStatus::NotDetermined {
-                self.set_status(permission, PermissionStatus::Granted);
-                PermissionStatus::Granted
-            } else {
-                current
+                let _: bool =
+                    dispatch_native_action(NATIVE_ACTION_PERMISSION, &native_key, &rationale);
             }
+            current
         };
         PermissionDescriptor::new(permission, platform, native_key, rationale, status)
     }

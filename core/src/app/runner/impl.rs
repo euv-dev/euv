@@ -2695,6 +2695,10 @@ impl App {
             }
             SystemEvent::Terminate => {
                 self.cancel_all_active_pointers();
+                let _: usize = self.get_mut_route_prewarmer().cancel_all();
+                let _: usize = self
+                    .get_mut_page_lifecycle()
+                    .apply_boundary_event(LifecycleBoundaryEvent::OsBackground);
                 self.set_running(false);
             }
             SystemEvent::Appear => {
@@ -3676,16 +3680,33 @@ impl App {
     /// - `A11yTreeDiff` - Computed accessibility diff sent to the platform backend.
     pub fn sync_accessibility_to_platform(&mut self) -> A11yTreeDiff {
         self.sync_modal_focus_restoration();
-        let next_tree: A11yTree = self.a11y_tree();
+        let scene: SceneHandle = self.get_scene().clone();
         let diff: A11yTreeDiff = {
             let Self { last_a11y_tree, .. } = self;
-            A11yTree::diff(last_a11y_tree.as_ref(), &next_tree)
+            if let Some(existing) = last_a11y_tree.as_mut() {
+                scene.with_read(
+                    |tree: &SceneTree| existing.sync_in_place(tree),
+                    A11yTreeDiff::default(),
+                )
+            } else {
+                let next_tree: A11yTree =
+                    scene.with_read(A11yTree::from_scene, A11yTree::default());
+                let initial_diff: A11yTreeDiff = A11yTree::diff(None, &next_tree);
+                *last_a11y_tree = Some(next_tree);
+                initial_diff
+            }
         };
         let queued: Vec<A11yAnnouncement> = self.get_mut_services().drain_a11y_announcements();
         let wid: WindowId = self.get_window_state().get_id();
         if !diff.is_empty() {
-            let Self { platform, .. } = self;
-            platform.sync_accessibility(wid, &next_tree, &diff);
+            let Self {
+                platform,
+                last_a11y_tree,
+                ..
+            } = self;
+            if let Some(active_tree) = last_a11y_tree.as_ref() {
+                platform.sync_accessibility(wid, active_tree, &diff);
+            }
             for ann in diff.get_live_announcements().iter() {
                 platform.announce_accessibility(wid, ann);
             }
@@ -3696,8 +3717,6 @@ impl App {
                 platform.announce_accessibility(wid, ann);
             }
         }
-        let Self { last_a11y_tree, .. } = self;
-        *last_a11y_tree = Some(next_tree);
         diff
     }
 
@@ -6058,6 +6077,7 @@ impl App {
             && viewport == self.get_last_rendered_viewport()
             && scale.to_bits() == self.get_last_rendered_scale().to_bits();
         self.set_idle_badge_paint_pending(false);
+        let prev_rendered_rev: u64 = self.get_last_rendered_revision();
         self.set_last_frame_damage(damage);
         self.set_last_rendered_revision(scene_rev);
         self.set_last_rendered_viewport(viewport);
@@ -6065,7 +6085,23 @@ impl App {
         self.set_last_native_text_metrics(use_native_text_metrics);
         self.set_pending_damage(DamageRegion::default());
         self.set_pending_full_redraw_reason(FullRedrawReason::None);
-        let _: A11yTreeDiff = self.sync_accessibility_to_platform();
+        let (has_prev_a11y, prev_focus_id): (bool, Option<NodeId>) = {
+            let Self { last_a11y_tree, .. } = self;
+            (
+                last_a11y_tree.is_some(),
+                last_a11y_tree.as_ref().and_then(A11yTree::focused_node),
+            )
+        };
+        let cur_focus_id: Option<NodeId> = self
+            .get_scene()
+            .with_read(|tree: &SceneTree| tree.get_focus().focused_node(), None);
+        let a11y_needs_sync: bool = !has_prev_a11y
+            || prev_rendered_rev != scene_rev
+            || prev_focus_id != cur_focus_id
+            || !self.get_services().get_announcements().is_empty();
+        if a11y_needs_sync {
+            let _: A11yTreeDiff = self.sync_accessibility_to_platform();
+        }
         let post_rev: u64 = self
             .get_scene()
             .with_read(SceneTree::get_revision, scene_rev);

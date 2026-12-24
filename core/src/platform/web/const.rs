@@ -168,8 +168,25 @@ pub(crate) const WEB_A11Y_LIVE_ASSERTIVE_ID: &str = "euv-a11y-live-assertive";
 /// CSS class name applied to visually hidden screen-reader-only ARIA DOM elements.
 pub(crate) const WEB_A11Y_SR_ONLY_CLASS: &str = "euv-sr-only";
 
-/// HTML tag name for ARIA mirror nodes.
+/// HTML tag names for semantic ARIA mirror nodes.
 pub(crate) const WEB_A11Y_DIV_TAG: &str = "div";
+pub(crate) const WEB_A11Y_BUTTON_TAG: &str = "button";
+pub(crate) const WEB_A11Y_INPUT_TAG: &str = "input";
+pub(crate) const WEB_A11Y_TYPE_BUTTON: &str = "button";
+pub(crate) const WEB_ATTR_TYPE: &str = "type";
+pub(crate) const WEB_ATTR_VALUE: &str = "value";
+pub(crate) const WEB_ATTR_ARIA_VALUETEXT: &str = "aria-valuetext";
+pub(crate) const WEB_ATTR_ARIA_DESCRIPTION: &str = "aria-description";
+pub(crate) const WEB_ATTR_DATA_NODE_GEN: &str = "data-euv-gen";
+pub(crate) const WEB_ATTR_DATA_FOCUSED: &str = "data-euv-focused";
+pub(crate) const WEB_ATTR_TABINDEX_NEG_ONE: &str = "-1";
+pub(crate) const WEB_A11Y_ROOT_LABEL: &str = "Application";
+pub(crate) const WEB_EVENT_CLICK: &str = "click";
+pub(crate) const WEB_EVENT_FOCUSIN: &str = "focusin";
+pub(crate) const WEB_EVENT_KEYDOWN: &str = "keydown";
+pub(crate) const WEB_KEY_ENTER: &str = "Enter";
+pub(crate) const WEB_KEY_SPACE: &str = " ";
+pub(crate) const WEB_A11Y_ROOT_STYLE: &str = "position:fixed;inset:0;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0;margin:0;padding:0;";
 
 /// HTML attribute names used for ARIA mirror synchronization.
 pub(crate) const WEB_ATTR_ROLE: &str = "role";

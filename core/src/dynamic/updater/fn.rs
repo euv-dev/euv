@@ -1446,7 +1446,12 @@ pub(crate) fn remove_cached_artifact(artifact: &Path) {
 /// - `&str` - Verified lowercase 64-hex SHA-256 digest.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn write_sha256_sidecar(artifact: &Path, digest: &str) {
-    let _: io::Result<()> = fs::write(sha256_sidecar_path(artifact), digest);
+    let sidecar: PathBuf = sha256_sidecar_path(artifact);
+    let tmp_path: PathBuf = sidecar.with_extension("sha256.tmp");
+    if fs::write(&tmp_path, digest).is_ok() && fs::rename(&tmp_path, &sidecar).is_err() {
+        let _: io::Result<()> = fs::remove_file(&tmp_path);
+        let _: io::Result<()> = fs::write(&sidecar, digest);
+    }
 }
 
 /// Reads and validates a persisted lowercase 64-hex SHA-256 sidecar digest for `artifact`.

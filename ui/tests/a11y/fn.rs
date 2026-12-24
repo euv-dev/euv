@@ -152,3 +152,143 @@ fn ui_i18n_strings_high_contrast_and_component_a11y_semantics_work() {
     ThemeTokens::set_reduced_motion(false);
     ThemeTokens::set_high_contrast(false);
 }
+
+#[test]
+fn ui_i18n_markdown_streaming_and_alert_live_regions_work() {
+    ReactiveRuntime::reset();
+    let mut ja: UiI18nStrings = UiI18nStrings::default();
+    let _: &mut UiI18nStrings = ja
+        .set_copy("コピー".to_string())
+        .set_copied("コピー済み".to_string())
+        .set_expand("展開".to_string())
+        .set_collapse("折りたたむ".to_string())
+        .set_preview("プレビュー".to_string())
+        .set_code("コード".to_string())
+        .set_fullscreen("全画面".to_string())
+        .set_close("閉じる".to_string())
+        .set_jump_to_latest("最新へ移動".to_string());
+    UiI18nStrings::set_global(ja);
+
+    let mut win: WindowConfig = WindowConfig::default();
+    win.set_size(900, 720).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    cfg.set_window(win);
+    let mut app: App = App::headless(cfg).unwrap();
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let md_sig: Signal<String> = Signal::new("```rust\nfn demo() {}\n```".to_string());
+    let streaming_sig: Signal<bool> = Signal::new(false);
+    let notif_vis: Signal<bool> = Signal::new(true);
+    let form_err: Signal<Option<String>> = Signal::new(Some("Required field".to_string()));
+    let _: NodeId = app.mount(move || {
+        let code_blk: NodeId = EuvCodeBlock::new("fn main() {}".to_string(), tokens)
+            .language("rust")
+            .show_collapse_button(true)
+            .mount();
+        let table: NodeId = EuvMarkdownTable::new(
+            vec!["Col".to_string()],
+            vec![EuvMarkdownAlign::Left],
+            vec![vec!["Val".to_string()]],
+            tokens,
+        )
+        .mount();
+        let smd: NodeId = EuvStreamingMarkdown::new(md_sig, streaming_sig, tokens)
+            .max_height(240.0)
+            .mount();
+        let res_card: NodeId = EuvResult::new(
+            EuvResultStatus::Success,
+            "Operation Complete".to_string(),
+            tokens,
+        )
+        .mount();
+        let notif: NodeId = EuvNotification::new(
+            notif_vis,
+            "Sync Notice".to_string(),
+            "Background sync finished".to_string(),
+            tokens,
+        )
+        .mount();
+        let field_child: NodeId = view! { text { "Input" } };
+        let form_field: NodeId = EuvFormField::new("Email".to_string(), tokens)
+            .error(Some(form_err))
+            .children(vec![field_child])
+            .mount();
+        let root_st: Style = style! {
+            Width::Size(Length::Percent(100.0))
+            Flex::Direction(FlexDirection::Column)
+        };
+        view! {
+            column {
+                style: root_st
+                { code_blk }
+                { table }
+                { smd }
+                { res_card }
+                { notif }
+                { form_field }
+            }
+        }
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let tree: A11yTree = app.a11y_tree();
+    assert!(
+        tree.get_nodes()
+            .iter()
+            .any(|n: &A11yNode| n.get_props().get_label() == "コピー")
+    );
+    assert!(
+        tree.get_nodes()
+            .iter()
+            .any(|n: &A11yNode| n.get_props().get_label() == "全画面")
+    );
+    assert!(
+        tree.get_nodes()
+            .iter()
+            .any(|n: &A11yNode| n.get_props().get_label() == "折りたたむ")
+    );
+    assert!(tree.get_nodes().iter().any(|n: &A11yNode| {
+        n.get_props().get_role() == A11yRole::Alert
+            && n.get_props().get_label() == "Operation Complete"
+            && n.get_props().get_live_region() == A11yLiveRegion::Polite
+    }));
+    assert!(tree.get_nodes().iter().any(|n: &A11yNode| {
+        n.get_props().get_role() == A11yRole::Alert
+            && n.get_props().get_label() == "Sync Notice"
+            && n.get_props().get_live_region() == A11yLiveRegion::Polite
+    }));
+    assert!(tree.get_nodes().iter().any(|n: &A11yNode| {
+        n.get_props().get_role() == A11yRole::Alert
+            && n.get_props().get_label() == "Required field"
+            && n.get_props().get_live_region() == A11yLiveRegion::Assertive
+    }));
+    UiI18nStrings::reset_default();
+}
+
+#[test]
+fn a11y_inferred_button_derives_label_from_descendant_text_without_focus_live_chatter() {
+    ReactiveRuntime::reset();
+    let mut app: App = App::headless(AppConfig::default()).unwrap();
+    app.mount(|| {
+        let mut ctx: Context = Context::current();
+        let btn_node: NodeId = view! {
+            row {
+                text { "Launch Mission" }
+            }
+        };
+        ctx.on_click(btn_node, |_: &Event| {});
+        btn_node
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let tree: A11yTree = app.a11y_tree();
+    let inferred_btn: &A11yNode = tree
+        .get_nodes()
+        .iter()
+        .find(|n: &&A11yNode| {
+            n.get_props().get_role() == A11yRole::Button
+                && n.get_props().get_label() == "Launch Mission"
+        })
+        .expect("inferred clickable button should derive accessible label from text child");
+    assert_eq!(
+        inferred_btn.get_props().get_live_region(),
+        A11yLiveRegion::Off
+    );
+}
