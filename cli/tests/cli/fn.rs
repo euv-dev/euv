@@ -767,7 +767,8 @@ fn hyperlane_sse_live_hot_swap_isolates_routes_preserves_state_on_rollback_and_c
     win.set_size(640, 400).set_render(RenderConfig::software());
     let mut app_cfg: AppConfig = AppConfig::default();
     app_cfg.set_window(win);
-    let mut app: App = App::new(app_cfg.with_headless(true)).unwrap();
+    let _: &mut AppConfig = app_cfg.set_headless(true);
+    let mut app: App = App::new(app_cfg).unwrap();
     let hub: DynamicUpdateHub = app.get_dynamic_hub().clone();
     let business_store: BusinessStateStore = BusinessStateStore::default();
     assert_eq!(
@@ -871,13 +872,16 @@ fn hyperlane_sse_live_hot_swap_isolates_routes_preserves_state_on_rollback_and_c
     assert_ne!(f_102.get_frame_hash(), f_101.get_frame_hash());
     let commit_res: CommandOutcome = business_store
         .commit_command(
-            BusinessCommand::new(
-                "order:99".to_string(),
-                "SetQuantity".to_string(),
-                json!({ "quantity": 7 }),
-            )
-            .with_expected_revision(1)
-            .with_idempotency_key("qty-99-7".to_string()),
+            {
+                let mut item_val: BusinessCommand = BusinessCommand::new(
+                    "order:99".to_string(),
+                    "SetQuantity".to_string(),
+                    json!({ "quantity": 7 }),
+                );
+                let _: &mut BusinessCommand = item_val.set_expected_revision(Some(1));
+                let _: &mut BusinessCommand = item_val.set_idempotency_key("qty-99-7".to_string());
+                item_val
+            },
             json!({ "quantity": 7, "note": "updated-on-v2" }),
             vec!["quantity".to_string()],
         )
@@ -1716,10 +1720,12 @@ fn multi_platform_proxy_hot_update_across_all_13_hosts_and_headless_chrome_passe
                 cli_host.set_emit_os_streams(false);
                 Box::new(cli_host)
             }
-            other_kind => Box::new(
-                HeadlessPlatform::emulating(other_kind, 2.0, SafeAreaInsets::default())
-                    .with_capture_last_frame(true),
-            ),
+            other_kind => Box::new({
+                let mut item_val: HeadlessPlatform =
+                    HeadlessPlatform::emulating(other_kind, 2.0, SafeAreaInsets::default());
+                let _: &mut HeadlessPlatform = item_val.set_capture_last_frame(true);
+                item_val
+            }),
         };
         let mut win_cfg: WindowConfig = WindowConfig::default();
         win_cfg
@@ -2134,12 +2140,14 @@ fn cli_update_push_watch_live_app_step_frame_auto_sync_persistence_and_rollback_
         .set_render(RenderConfig::software());
     let mut app_cfg: AppConfig = AppConfig::default();
     app_cfg.set_window(win_cfg);
-    let mut app: App = App::new(app_cfg.with_headless(true)).unwrap();
+    let _: &mut AppConfig = app_cfg.set_headless(true);
+    let mut app: App = App::new(app_cfg).unwrap();
     let hub: DynamicUpdateHub = app.get_dynamic_hub().clone();
+    let mut proxy_cfg: HotUpdateProxyConfig =
+        HotUpdateProxyConfig::new(server_url.clone(), None, None, "prod".to_string(), true, 5);
+    let _: &mut HotUpdateProxyConfig = proxy_cfg.set_cache_dir(Some(cache_dir.clone()));
     let client_cfg: UpdateClientConfig =
-        HotUpdateProxyConfig::new(server_url.clone(), None, None, "prod".to_string(), true, 5)
-            .with_cache_dir(Some(cache_dir.clone()))
-            .to_client_config("euv-showcase".to_string(), secret.as_bytes().to_vec());
+        proxy_cfg.to_client_config("euv-showcase".to_string(), secret.as_bytes().to_vec());
     app.enable_hot_updates(client_cfg.clone()).unwrap();
     let _: FrameStats = app.step_frame().unwrap();
 
@@ -2266,12 +2274,18 @@ fn cli_update_push_watch_live_app_step_frame_auto_sync_persistence_and_rollback_
         .set_heartbeat_ms(0)
         .set_watch_poll_ms(25);
     let mut server_2: UpdateServerHandle = start_update_server(srv_cfg_2).unwrap();
-    let mut app_2: App = App::new(AppConfig::default().with_headless(true)).unwrap();
+    let mut app_2: App = App::new({
+        let mut headless_cfg: AppConfig = AppConfig::default();
+        let _: &mut AppConfig = headless_cfg.set_headless(true);
+        headless_cfg
+    })
+    .unwrap();
     let hub_2: DynamicUpdateHub = app_2.get_dynamic_hub().clone();
+    let mut proxy_cfg_2: HotUpdateProxyConfig =
+        HotUpdateProxyConfig::new(server_2.url(), None, None, "prod".to_string(), true, 5);
+    let _: &mut HotUpdateProxyConfig = proxy_cfg_2.set_cache_dir(Some(cache_dir.clone()));
     let client_cfg_2: UpdateClientConfig =
-        HotUpdateProxyConfig::new(server_2.url(), None, None, "prod".to_string(), true, 5)
-            .with_cache_dir(Some(cache_dir.clone()))
-            .to_client_config("euv-showcase".to_string(), secret.as_bytes().to_vec());
+        proxy_cfg_2.to_client_config("euv-showcase".to_string(), secret.as_bytes().to_vec());
     app_2.enable_hot_updates(client_cfg_2).unwrap();
     let _: FrameStats = app_2.step_frame().unwrap();
     assert_eq!(hub_2.component_version("promo_banner"), 3);

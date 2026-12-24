@@ -78,54 +78,6 @@ impl FrameRenderParams {
         self.set_physical_height(physical_height);
         self
     }
-
-    /// Sets the surface clear color.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Base parameters.
-    /// - `Color` - Clear color.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated parameters.
-    #[must_use]
-    pub fn with_clear(mut self, clear_color: Color) -> Self {
-        self.set_clear_color(clear_color);
-        self
-    }
-
-    /// Attaches layout telemetry from the current frame.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Base parameters.
-    /// - `LayoutStats` - Layout pass statistics.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated parameters.
-    #[must_use]
-    pub fn with_layout_stats(mut self, layout_stats: LayoutStats) -> Self {
-        self.set_layout_stats(layout_stats);
-        self
-    }
-
-    /// Sets the active dirty damage region.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Base parameters.
-    /// - `DamageRegion` - Damage region.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated parameters.
-    #[must_use]
-    pub fn with_damage(mut self, damage: DamageRegion) -> Self {
-        self.set_damage(damage);
-        self
-    }
 }
 
 /// Single-backend pipeline construction, live mode switching, and frame rendering for `Renderer`.
@@ -1087,11 +1039,12 @@ impl Renderer {
         layout_stats: LayoutStats,
         damage: DamageRegion,
     ) -> Result<FrameStats, PlatformError> {
-        let params: FrameRenderParams = FrameRenderParams::new(viewport)
-            .with_scale(scale_factor)
-            .with_clear(clear_color)
-            .with_layout_stats(layout_stats)
-            .with_damage(damage);
+        let mut params: FrameRenderParams =
+            FrameRenderParams::new(viewport).with_scale(scale_factor);
+        let _: &mut FrameRenderParams = params
+            .set_clear_color(clear_color)
+            .set_layout_stats(layout_stats)
+            .set_damage(damage);
         self.render_frame_composite_aware(tree, &params, false)
     }
 

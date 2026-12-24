@@ -36,7 +36,7 @@ This headless example mounts a primary button, then switches to dark mode withou
 use {euv::*, euv_ui::*};
 
 fn main() -> Result<(), PlatformError> {
-    let mut app: App = App::new(AppConfig::default().with_headless(true))?;
+    let mut app: App = { let mut headless_cfg: AppConfig = App::new(AppConfig::default(); let _: &mut AppConfig = headless_cfg.set_headless(true); headless_cfg })?;
     let theme: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
     let theme_mount: UiThemeState = theme.clone();
     let build_root = move || -> NodeId {

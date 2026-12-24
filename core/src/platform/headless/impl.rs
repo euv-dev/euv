@@ -129,22 +129,6 @@ impl HeadlessPlatform {
         self
     }
 
-    /// Attaches a custom `PlatformStorageHandle` (shared in-memory or disk-backed) for simulated app-restart persistence tests.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Headless platform builder.
-    /// - `PlatformStorageHandle` - Persistent storage handle to bind.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated headless backend.
-    #[must_use]
-    pub fn with_storage(mut self, storage: PlatformStorageHandle) -> Self {
-        self.set_storage(storage);
-        self
-    }
-
     /// Configures initial simulated OS light/dark appearance mode on builder startup.
     ///
     /// # Arguments
@@ -214,21 +198,6 @@ impl HeadlessPlatform {
     pub fn push_system_event(&mut self, event: SystemEvent) {
         self.get_mut_pending_events()
             .push(WindowEvent::System(event));
-    }
-
-    /// Enables or disables per-frame `Framebuffer` snapshot capture (`false` by default to avoid dead multi-MB clones).
-    ///
-    /// # Arguments
-    ///
-    /// - `bool` - `true` to capture each presented framebuffer for pixel inspection; `false` for zero-clone presentation.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated headless backend.
-    #[must_use]
-    pub fn with_capture_last_frame(mut self, enabled: bool) -> Self {
-        self.set_capture_last_frame(enabled);
-        self
     }
 
     /// Returns a reference to the last presented `Framebuffer` for `id` when `capture_last_frame` is enabled.

@@ -6461,14 +6461,14 @@ pub(crate) fn attach_image_lightbox_trigger(
                             let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                             blend_factor.mark_dirty(lb_portal, dirty_l | DIRTY_PAINT);
                             blend_factor.start_transition(
-                                NodeTransition::fade(
+                                *NodeTransition::fade(
                                     lb_portal,
                                     from_op,
                                     1.0,
                                     motion_duration(MOTION_STANDARD_SECS),
                                     false,
                                 )
-                                .with_easing(MOTION_EASE_ENTER),
+                                .set_easing(MOTION_EASE_ENTER),
                             );
                         },
                         (),

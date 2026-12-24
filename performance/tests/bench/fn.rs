@@ -161,8 +161,8 @@ fn stress_matrix_reports_tail_percentiles_ab_parity_and_json() {
                 .get_baseline_full_redraw()
                 .get_mean_dirty_area_ratio()
     );
-    let vlist_entry: StressMatrixEntry = stress_virtual_list_scroll_tail(6);
-    assert_eq!(vlist_entry.get_latency().get_iterations(), 6);
+    let vlist_entry: StressMatrixEntry = stress_virtual_list_scroll_tail(20);
+    assert_eq!(vlist_entry.get_latency().get_iterations(), 20);
     assert!(vlist_entry.get_latency().get_p50_us() > 0.0);
     let resize_entry: StressMatrixEntry = stress_window_resize_reflow(6);
     assert_eq!(resize_entry.get_latency().get_iterations(), 6);

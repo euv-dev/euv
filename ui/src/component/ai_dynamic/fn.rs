@@ -2275,11 +2275,18 @@ pub(crate) fn convert_ai_dynamic_file_nodes(nodes: &[AiDynamicFileNode]) -> Vec<
             if node.get_is_dir() {
                 let children: Vec<EuvFileTreeNode> =
                     convert_ai_dynamic_file_nodes(node.get_children());
-                EuvFileTreeNode::dir(node.get_path().clone(), node.get_name().clone(), children)
-                    .with_git_status(status)
+                let mut dir_node: EuvFileTreeNode = EuvFileTreeNode::dir(
+                    node.get_path().clone(),
+                    node.get_name().clone(),
+                    children,
+                );
+                let _: &mut EuvFileTreeNode = dir_node.set_git_status(status);
+                dir_node
             } else {
-                EuvFileTreeNode::file(node.get_path().clone(), node.get_name().clone())
-                    .with_git_status(status)
+                let mut file_node: EuvFileTreeNode =
+                    EuvFileTreeNode::file(node.get_path().clone(), node.get_name().clone());
+                let _: &mut EuvFileTreeNode = file_node.set_git_status(status);
+                file_node
             }
         })
         .collect()

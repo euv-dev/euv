@@ -240,7 +240,7 @@ pub(crate) fn sync_floating_portal_open(
         }
         tree.mark_dirty(popup_id, dirty_all);
         tree.start_transition(
-            NodeTransition::slide_fade(
+            *NodeTransition::slide_fade(
                 popup_id,
                 Point::new(0.0, start_ty),
                 Point::new(0.0, 0.0),
@@ -249,7 +249,7 @@ pub(crate) fn sync_floating_portal_open(
                 dur,
                 false,
             )
-            .with_easing(MOTION_EASE_ENTER),
+            .set_easing(MOTION_EASE_ENTER),
         );
     } else {
         let (cur_op, _, cur_ty, _): (f32, f32, f32, f32) =
@@ -273,7 +273,7 @@ pub(crate) fn sync_floating_portal_open(
         }
         tree.mark_dirty(popup_id, DIRTY_PAINT);
         tree.start_transition(
-            NodeTransition::slide_fade(
+            *NodeTransition::slide_fade(
                 popup_id,
                 Point::new(0.0, cur_ty),
                 Point::new(0.0, -6.0),
@@ -282,7 +282,7 @@ pub(crate) fn sync_floating_portal_open(
                 motion_duration(MOTION_STANDARD_SECS),
                 true,
             )
-            .with_easing(MOTION_EASE_EXIT),
+            .set_easing(MOTION_EASE_EXIT),
         );
     }
     if let Some(dirty_id) = anchor.get_extra_dirty() {
@@ -688,18 +688,17 @@ pub(crate) fn bind_modal_open_effect(
                     }
                     if !skip_bg_fade {
                         tree.start_transition(
-                            NodeTransition::fade(backdrop, start_bg_op, 1.0, dur, false)
-                                .with_easing(MOTION_EASE_ENTER),
+                            *NodeTransition::fade(backdrop, start_bg_op, 1.0, dur, false)
+                                .set_easing(MOTION_EASE_ENTER),
                         );
                     }
-                    tree.start_transition(
-                        NodeTransition::modal_enter(card)
-                            .with_duration(dur)
-                            .with_easing(MOTION_EASE_ENTER)
-                            .with_opacity(op, 1.0)
-                            .with_offset(Point::new(tx, ty), Point::new(0.0, 0.0))
-                            .with_scale(sc, 1.0),
-                    );
+                    let mut enter_tr: NodeTransition = NodeTransition::modal_enter(card)
+                        .with_duration(dur)
+                        .with_opacity(op, 1.0)
+                        .with_offset(Point::new(tx, ty), Point::new(0.0, 0.0))
+                        .with_scale(sc, 1.0);
+                    let _: &mut NodeTransition = enter_tr.set_easing(MOTION_EASE_ENTER);
+                    tree.start_transition(enter_tr);
                 } else {
                     if is_node_hidden(tree, backdrop) {
                         if let Some(bd_node) = tree.get_node_mut(backdrop) {
@@ -724,17 +723,16 @@ pub(crate) fn bind_modal_open_effect(
                         tree.mark_dirty(backdrop, DIRTY_PAINT);
                     }
                     tree.start_transition(
-                        NodeTransition::fade(backdrop, cur_bg_op, 0.0, dur, true)
-                            .with_easing(MOTION_EASE_EXIT),
+                        *NodeTransition::fade(backdrop, cur_bg_op, 0.0, dur, true)
+                            .set_easing(MOTION_EASE_EXIT),
                     );
-                    tree.start_transition(
-                        NodeTransition::modal_exit(card)
-                            .with_duration(dur)
-                            .with_easing(MOTION_EASE_EXIT)
-                            .with_opacity(op, 0.0)
-                            .with_offset(Point::new(tx, ty), Point::new(0.0, 10.0))
-                            .with_scale(sc, 0.96),
-                    );
+                    let mut exit_tr: NodeTransition = NodeTransition::modal_exit(card)
+                        .with_duration(dur)
+                        .with_opacity(op, 0.0)
+                        .with_offset(Point::new(tx, ty), Point::new(0.0, 10.0))
+                        .with_scale(sc, 0.96);
+                    let _: &mut NodeTransition = exit_tr.set_easing(MOTION_EASE_EXIT);
+                    tree.start_transition(exit_tr);
                 }
             },
             (),
@@ -828,7 +826,7 @@ fn snap_back_sliding_panel(tree: &mut SceneTree, panel: NodeId, is_horizontal: b
     };
     if cur_offset.abs() > 0.5 {
         tree.start_transition(
-            NodeTransition::slide_fade(
+            *NodeTransition::slide_fade(
                 panel,
                 Point::new(cur_tx, cur_ty),
                 Point::new(rest_x, rest_y),
@@ -837,7 +835,7 @@ fn snap_back_sliding_panel(tree: &mut SceneTree, panel: NodeId, is_horizontal: b
                 motion_duration(MOTION_EMPHASIZED_SECS),
                 false,
             )
-            .with_easing(MOTION_EASE_ENTER),
+            .set_easing(MOTION_EASE_ENTER),
         );
     } else if let Some(node_entry) = tree.get_node_mut(panel) {
         let _: &mut PaintStyle = node_entry
@@ -1366,11 +1364,11 @@ pub(crate) fn render_sliding_overlay(
                         tree.mark_dirty(scrim, dirty_l | DIRTY_PAINT);
                         let enter_dur: f32 = motion_duration(MOTION_EMPHASIZED_SECS);
                         tree.start_transition(
-                            NodeTransition::fade(scrim, start_scrim_op, 1.0, enter_dur, false)
-                                .with_easing(MOTION_EASE_ENTER),
+                            *NodeTransition::fade(scrim, start_scrim_op, 1.0, enter_dur, false)
+                                .set_easing(MOTION_EASE_ENTER),
                         );
                         tree.start_transition(
-                            NodeTransition::slide_fade(
+                            *NodeTransition::slide_fade(
                                 panel,
                                 start_pt,
                                 Point::new(0.0, 0.0),
@@ -1379,7 +1377,7 @@ pub(crate) fn render_sliding_overlay(
                                 enter_dur,
                                 false,
                             )
-                            .with_easing(MOTION_EASE_ENTER),
+                            .set_easing(MOTION_EASE_ENTER),
                         );
                     } else {
                         if is_node_hidden(tree, scrim) {
@@ -1459,11 +1457,11 @@ pub(crate) fn render_sliding_overlay(
                             Point::new(cur_tx, panel_ext)
                         };
                         tree.start_transition(
-                            NodeTransition::fade(scrim, cur_scrim_op, 0.0, exit_dur, true)
-                                .with_easing(MOTION_EASE_EXIT),
+                            *NodeTransition::fade(scrim, cur_scrim_op, 0.0, exit_dur, true)
+                                .set_easing(MOTION_EASE_EXIT),
                         );
                         tree.start_transition(
-                            NodeTransition::slide_fade(
+                            *NodeTransition::slide_fade(
                                 panel,
                                 Point::new(cur_tx, cur_ty),
                                 end_pt,
@@ -1472,7 +1470,7 @@ pub(crate) fn render_sliding_overlay(
                                 exit_dur,
                                 false,
                             )
-                            .with_easing(MOTION_EASE_EXIT),
+                            .set_easing(MOTION_EASE_EXIT),
                         );
                     }
                 },

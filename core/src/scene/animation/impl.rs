@@ -130,22 +130,6 @@ impl NodeTransition {
         self
     }
 
-    /// Sets the interpolation easing curve.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Source transition.
-    /// - `Easing` - Easing curve variant.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated transition.
-    #[must_use]
-    pub fn with_easing(mut self, easing: Easing) -> Self {
-        self.set_easing(easing);
-        self
-    }
-
     /// Configures start and end opacity values in `[0.0, 1.0]`.
     ///
     /// # Arguments
@@ -199,22 +183,6 @@ impl NodeTransition {
     pub fn with_scale(mut self, from: f32, to: f32) -> Self {
         self.set_from_scale(from.clamp(0.05, 4.0));
         self.set_to_scale(to.clamp(0.05, 4.0));
-        self
-    }
-
-    /// Configures whether the node switches to `Display::None` when the transition completes.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Source transition.
-    /// - `bool` - Hide-on-complete flag.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated transition.
-    #[must_use]
-    pub fn with_hide_on_complete(mut self, hide: bool) -> Self {
-        self.set_hide_on_complete(hide);
         self
     }
 

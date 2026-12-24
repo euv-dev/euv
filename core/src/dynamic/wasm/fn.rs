@@ -1478,10 +1478,11 @@ pub(crate) fn build_partial_widget_wasm(title: &str, version: u64, accent_hex: u
         .set_background_hex(Some(0xECFDF5))
         .set_border_width(Some(1.0))
         .set_border_hex(Some(0x10B981));
-    WasmModuleBuilder::partial_spec(&root_even)
-        .with_alt_spec(&root_odd)
-        .with_log(format!("partial wasm v{version} rendered natively"))
-        .build()
+    let mut builder: WasmModuleBuilder =
+        WasmModuleBuilder::partial_spec(&root_even).with_alt_spec(&root_odd);
+    let _: &mut WasmModuleBuilder =
+        builder.set_log_message(format!("partial wasm v{version} rendered natively"));
+    builder.build()
 }
 
 /// Builds one deterministic state bundle (`state_idx = 0 | 1`) embedded inside a global full-app `.wasm` release.
@@ -1620,10 +1621,11 @@ fn build_global_state_bundle(title: &str, version: u64, state_idx: u8) -> Dynami
 pub(crate) fn build_global_app_wasm(title: &str, version: u64) -> Vec<u8> {
     let bundle_even: DynamicUpdateBundle = build_global_state_bundle(title, version, 0);
     let bundle_odd: DynamicUpdateBundle = build_global_state_bundle(title, version, 1);
-    WasmModuleBuilder::global_bundle(&bundle_even)
-        .with_alt_bundle(&bundle_odd)
-        .with_log(format!("global wasm bundle v{version} mounted natively"))
-        .build()
+    let mut builder: WasmModuleBuilder =
+        WasmModuleBuilder::global_bundle(&bundle_even).with_alt_bundle(&bundle_odd);
+    let _: &mut WasmModuleBuilder =
+        builder.set_log_message(format!("global wasm bundle v{version} mounted natively"));
+    builder.build()
 }
 
 /// Builds a faulty `.wasm` binary exercising a specific security, integrity, ABI, or sandbox trap case.
@@ -1640,9 +1642,11 @@ pub(crate) fn build_faulty_wasm(fault: WasmFaultKind) -> Vec<u8> {
     match fault {
         WasmFaultKind::CorruptedMagic => b"NOT_A_VALID_WASM_BINARY".to_vec(),
         WasmFaultKind::AbiMismatch => {
-            WasmModuleBuilder::partial_spec(&DynamicNodeSpec::text("Incompatible ABI".to_string()))
-                .with_abi_version(99)
-                .build()
+            let mut builder: WasmModuleBuilder = WasmModuleBuilder::partial_spec(
+                &DynamicNodeSpec::text("Incompatible ABI".to_string()),
+            );
+            let _: &mut WasmModuleBuilder = builder.set_abi_version(99);
+            builder.build()
         }
         WasmFaultKind::MissingExport => {
             WasmModuleBuilder::partial_spec(&DynamicNodeSpec::text("Missing Export".to_string()))
@@ -1650,14 +1654,17 @@ pub(crate) fn build_faulty_wasm(fault: WasmFaultKind) -> Vec<u8> {
                 .build()
         }
         WasmFaultKind::InfiniteLoopOutOfFuel => {
-            WasmModuleBuilder::partial_spec(&DynamicNodeSpec::text("Infinite Loop".to_string()))
-                .with_fault(WasmFaultKind::InfiniteLoopOutOfFuel)
-                .build()
+            let mut builder: WasmModuleBuilder = WasmModuleBuilder::partial_spec(
+                &DynamicNodeSpec::text("Infinite Loop".to_string()),
+            );
+            let _: &mut WasmModuleBuilder = builder.set_fault(WasmFaultKind::InfiniteLoopOutOfFuel);
+            builder.build()
         }
         WasmFaultKind::ExecutionTrap => {
-            WasmModuleBuilder::partial_spec(&DynamicNodeSpec::text("Trap".to_string()))
-                .with_fault(WasmFaultKind::ExecutionTrap)
-                .build()
+            let mut builder: WasmModuleBuilder =
+                WasmModuleBuilder::partial_spec(&DynamicNodeSpec::text("Trap".to_string()));
+            let _: &mut WasmModuleBuilder = builder.set_fault(WasmFaultKind::ExecutionTrap);
+            builder.build()
         }
         WasmFaultKind::OversizedBinary => {
             let mut big: Vec<u8> = build_partial_widget_wasm("Oversized", 1, 0xDC2626);

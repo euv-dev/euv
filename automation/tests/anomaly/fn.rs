@@ -12,7 +12,8 @@ fn headless_app_with_safe_area(width: u32, height: u32, safe_area: SafeAreaInset
         .set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win).set_clear_color(COLOR_WHITE);
-    let app: App = App::new(config_spec.with_headless(true)).unwrap();
+    let _: &mut AppConfig = config_spec.set_headless(true);
+    let app: App = App::new(config_spec).unwrap();
     let _: bool = app.safe_area_signal().set_if_changed(safe_area);
     app
 }
@@ -1372,8 +1373,8 @@ fn painted_text_overlap_detector_catches_mixed_cjk_overflow_and_respects_shields
         UiAnomalyRule::PaintedTextOverlap.code(),
         "painted_text_overlap"
     );
-    let cfg_disabled: UiAnomalyAuditConfig =
-        UiAnomalyAuditConfig::default().with_painted_text_overlap(false);
+    let mut cfg_disabled: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default();
+    let _: &mut UiAnomalyAuditConfig = cfg_disabled.set_check_painted_text_overlap(false);
     assert!(!cfg_disabled.get_check_painted_text_overlap());
 }
 
@@ -1506,12 +1507,12 @@ fn round4_viewport_horizontal_overflow_row_alignment_and_excessive_blank_void_ru
         &default_cfg,
     );
     assert!(overflow_report.has_rule(UiAnomalyRule::ViewportHorizontalOverflow));
-    let disabled_cfg: UiAnomalyAuditConfig = default_cfg
-        .clone()
-        .with_viewport_horizontal_overflow(false)
-        .with_row_control_alignment_drift(false)
-        .with_text_native_box_overflow(false)
-        .with_excessive_blank_void(false);
+    let mut disabled_cfg: UiAnomalyAuditConfig = default_cfg.clone();
+    let _: &mut UiAnomalyAuditConfig = disabled_cfg
+        .set_check_viewport_horizontal_overflow(false)
+        .set_check_row_control_alignment_drift(false)
+        .set_check_text_native_box_overflow(false)
+        .set_check_excessive_blank_void(false);
     assert!(!disabled_cfg.get_check_viewport_horizontal_overflow());
     assert!(!disabled_cfg.get_check_row_control_alignment_drift());
     assert!(!disabled_cfg.get_check_text_native_box_overflow());
@@ -1557,8 +1558,8 @@ fn round4_viewport_horizontal_overflow_row_alignment_and_excessive_blank_void_ru
     row_tree.append_child(row_root, btn_a);
     row_tree.append_child(row_root, btn_b);
     let _: LayoutStats = layout_engine.compute(&mut row_tree, viewport);
-    let drift_cfg: UiAnomalyAuditConfig =
-        UiAnomalyAuditConfig::default().with_max_row_alignment_drift(4.0);
+    let mut drift_cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default();
+    let _: &mut UiAnomalyAuditConfig = drift_cfg.set_max_row_alignment_drift(4.0);
     let drift_report: UiAnomalyReport = UiAnomalyAuditor::audit_scene_tree(
         &row_tree,
         viewport,
@@ -1601,8 +1602,8 @@ fn round4_viewport_horizontal_overflow_row_alignment_and_excessive_blank_void_ru
     );
     void_tree.append_child(void_root, body_text);
     let _: LayoutStats = layout_engine.compute(&mut void_tree, viewport);
-    let strict_cfg: UiAnomalyAuditConfig =
-        UiAnomalyAuditConfig::strict().with_max_top_blank_void(120.0);
+    let mut strict_cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::strict();
+    let _: &mut UiAnomalyAuditConfig = strict_cfg.set_max_top_blank_void(120.0);
     let void_report: UiAnomalyReport = UiAnomalyAuditor::audit_scene_tree(
         &void_tree,
         viewport,
@@ -1795,7 +1796,8 @@ fn ghost_pixel_diff_detects_stale_and_mismatched_pixels_and_passes_clean_updates
         })
         .unwrap();
     assert!(clear_rep.is_clean(), "{clear_rep:?}");
-    let cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default().with_stale_ghost_pixels(true);
+    let mut cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default();
+    let _: &mut UiAnomalyAuditConfig = cfg.set_check_stale_ghost_pixels(true);
     let app_rep: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &cfg);
     assert!(!app_rep.has_rule(UiAnomalyRule::StaleGhostPixels));
 }
@@ -2059,10 +2061,11 @@ fn orphan_input_action_button_and_interior_blank_void_rules() {
     let compact_voids: Vec<UiAnomalyFinding> =
         UiAnomalyAuditor::audit_interior_blank_voids(&compact_tree, COLOR_WHITE, 180.0, 0.45);
     assert!(compact_voids.is_empty());
-    let custom_cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default()
-        .with_max_orphan_input_button_gap(16.0)
-        .with_max_interior_blank_void(120.0)
-        .with_min_interior_void_ratio(0.3);
+    let mut custom_cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default();
+    let _: &mut UiAnomalyAuditConfig = custom_cfg
+        .set_max_orphan_input_button_gap(16.0)
+        .set_max_interior_blank_void(120.0)
+        .set_min_interior_void_ratio(0.3);
     assert_eq!(custom_cfg.get_max_orphan_input_button_gap(), 16.0);
     assert_eq!(custom_cfg.get_max_interior_blank_void(), 120.0);
     assert_eq!(custom_cfg.get_min_interior_void_ratio(), 0.3);
@@ -2075,7 +2078,8 @@ fn orphan_input_action_button_and_interior_blank_void_rules() {
     let _: &mut WindowConfig = no_fb_win.set_size(64, 64).set_render(no_fb_rc);
     let mut no_fb_cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = no_fb_cfg.set_window(no_fb_win);
-    let mut no_fb_app: App = App::new(no_fb_cfg.with_headless(true)).unwrap();
+    let _: &mut AppConfig = no_fb_cfg.set_headless(true);
+    let mut no_fb_app: App = App::new(no_fb_cfg).unwrap();
     assert!(UiAnomalyAuditor::audit_framebuffer_ghost_pixels(&no_fb_app, 1).is_err());
     assert!(
         UiAnomalyAuditor::audit_update_no_ghost_pixels(&mut no_fb_app, 1, |_: &mut App| {})
@@ -2326,7 +2330,8 @@ fn interior_blank_void_catches_stretched_starter_card_with_small_icon_and_respec
     let strict_report: UiAnomalyReport =
         UiAnomalyAuditor::audit_app(&app, &UiAnomalyAuditConfig::strict());
     assert!(strict_report.has_rule(UiAnomalyRule::InteriorBlankVoid));
-    let disabled_cfg: UiAnomalyAuditConfig = default_cfg.clone().with_interior_blank_void(false);
+    let mut disabled_cfg: UiAnomalyAuditConfig = default_cfg.clone();
+    let _: &mut UiAnomalyAuditConfig = disabled_cfg.set_check_interior_blank_void(false);
     assert!(!disabled_cfg.get_check_interior_blank_void());
     let disabled_report: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &disabled_cfg);
     assert!(!disabled_report.has_rule(UiAnomalyRule::InteriorBlankVoid));

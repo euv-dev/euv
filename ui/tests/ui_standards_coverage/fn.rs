@@ -7,7 +7,8 @@ fn make_headless_app(width: u32, height: u32) -> App {
         .set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    App::new(cfg.with_headless(true)).expect("headless app")
+    let _: &mut AppConfig = cfg.set_headless(true);
+    App::new(cfg).expect("headless app")
 }
 
 fn find_viewport_horizontal_overflows(app: &App, max_width: f32) -> Vec<(u32, f32, f32)> {

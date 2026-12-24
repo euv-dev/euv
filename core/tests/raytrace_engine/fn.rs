@@ -331,9 +331,10 @@ fn path_tracer_white_furnace_and_cornell_box_converge_without_nan_or_energy_gain
     assert!(avg_diff > 0.90 && avg_diff <= 1.05);
     assert!(avg_metal > 0.65 && avg_metal <= 1.05);
     let cornell: RaytraceScene = RaytraceSceneBuilder::cornell_box(1.0);
-    let cfg: RaytraceConfig = RaytraceConfig::new(24, 24)
-        .with_integrator(RtIntegratorMode::PathTrace)
-        .with_denoiser(false);
+    let mut cfg: RaytraceConfig = RaytraceConfig::new(24, 24);
+    let _: &mut RaytraceConfig = cfg
+        .set_integrator(RtIntegratorMode::PathTrace)
+        .set_enable_denoiser(false);
     let mut session: RaytraceSession = RaytraceSession::new(cfg);
     let stats: RaytraceStats = session.render_samples(&cornell, 4);
     assert_eq!(stats.get_completed_passes(), 4);
@@ -507,11 +508,11 @@ fn raytrace_session_zero_alloc_progressive_stepping_thin_lens_and_world3d_bridge
     let focus_b: Vec3 = ray_b.get_origin().add(ray_b.get_direction().scale(t_b));
     assert!(focus_a.sub(focus_b).length() < 1e-3);
     let scene: RaytraceScene = RaytraceSceneBuilder::lit_outdoor(1.0);
-    let cfg: RaytraceConfig = RaytraceConfig::new(24, 24)
-        .with_tile_size(8)
-        .with_integrator(RtIntegratorMode::HybridPreview)
-        .with_tonemap(RtTonemapMode::Agx)
-        .with_denoiser(true);
+    let mut cfg: RaytraceConfig = RaytraceConfig::new(24, 24).with_tile_size(8);
+    let _: &mut RaytraceConfig = cfg
+        .set_integrator(RtIntegratorMode::HybridPreview)
+        .set_tonemap(RtTonemapMode::Agx)
+        .set_enable_denoiser(true);
     let mut session: RaytraceSession = RaytraceSession::new(cfg);
     let hdr_ptr_before: usize = session.hdr_slice().as_ptr() as usize;
     let rgba_ptr_before: usize = session.rgba8_slice().as_ptr() as usize;
@@ -571,9 +572,9 @@ fn raytrace_session_zero_alloc_progressive_stepping_thin_lens_and_world3d_bridge
     assert!(bridged.get_tlas().instance_count() >= 1);
     assert!(bridged.get_lights().len() >= 2);
     let mut bridge_session: RaytraceSession = RaytraceSession::new(
-        RaytraceConfig::new(16, 16)
-            .with_integrator(RtIntegratorMode::Whitted)
-            .with_tonemap(RtTonemapMode::Aces),
+        *RaytraceConfig::new(16, 16)
+            .set_integrator(RtIntegratorMode::Whitted)
+            .set_tonemap(RtTonemapMode::Aces),
     );
     let bridge_stats: RaytraceStats = bridge_session.render_full_pass(&bridged);
     assert_eq!(bridge_stats.get_completed_passes(), 1);
@@ -597,11 +598,12 @@ fn glass_gallery_preset_balance_mis_and_albedo_demod_svgf_render_cleanly() {
     let mut svgf: SvgfConfig = SvgfConfig::default();
     svgf.set_demodulate_albedo(true);
     svgf.set_iterations(3);
-    let mut cfg: RaytraceConfig = RaytraceConfig::new(20, 15)
-        .with_integrator(RtIntegratorMode::PathTrace)
-        .with_tonemap(RtTonemapMode::Linear)
-        .with_svgf(svgf)
-        .with_denoiser(true);
+    let mut cfg: RaytraceConfig = RaytraceConfig::new(20, 15);
+    let _: &mut RaytraceConfig = cfg
+        .set_integrator(RtIntegratorMode::PathTrace)
+        .set_tonemap(RtTonemapMode::Linear)
+        .set_svgf(svgf)
+        .set_enable_denoiser(true);
     cfg.set_path_trace(pt);
     let mut session: RaytraceSession = RaytraceSession::new(cfg);
     let stats: RaytraceStats = session.render_samples(&gallery, 2);

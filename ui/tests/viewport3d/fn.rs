@@ -94,7 +94,8 @@ fn viewport3d_game_mode_exposes_only_single_fullscreen_button_without_inspector(
     let _: &mut WindowConfig = win.set_size(800, 600).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let mut app: App = App::new(cfg.with_headless(true)).unwrap();
+    let _: &mut AppConfig = cfg.set_headless(true);
+    let mut app: App = App::new(cfg).unwrap();
     let root_id: NodeId = app.mount(|| {
         let on_key = move |code: KeyCode, _: Modifiers| {
             if let Ok(mut guard) = keys_hook.try_borrow_mut() {
@@ -221,7 +222,8 @@ fn viewport3d_studio_mode_renders_collapsible_inspector_and_scene_summary() {
     let _: &mut WindowConfig = win.set_size(1024, 720).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let mut app: App = App::new(cfg.with_headless(true)).unwrap();
+    let _: &mut AppConfig = cfg.set_headless(true);
+    let mut app: App = App::new(cfg).unwrap();
     let root_id: NodeId = app.mount(|| {
         view! {
             EuvViewport3D {
@@ -270,9 +272,12 @@ fn viewport3d_emits_hardware_pbr_scene_pass_and_falls_back_to_cpu_on_software() 
     let mut world: World3D = World3D::default();
     let mesh: Mesh3D = Mesh3D::box_mesh("TestCube", 1.5, 1.5, 1.5, false, PbrMaterial::default());
     let mesh_id: usize = world.register_mesh(MeshLodChain::from_mesh(mesh));
-    let desc: SpawnObjectDesc = SpawnObjectDesc::new("HeroCube", mesh_id).with_transform(
-        Transform3D::new(Vec3::new(0.0, 0.5, 0.0), 0.0, Vec3::new(1.0, 1.0, 1.0)),
-    );
+    let mut desc: SpawnObjectDesc = SpawnObjectDesc::new("HeroCube", mesh_id);
+    let _: &mut SpawnObjectDesc = desc.set_transform(Transform3D::new(
+        Vec3::new(0.0, 0.5, 0.0),
+        0.0,
+        Vec3::new(1.0, 1.0, 1.0),
+    ));
     let _: usize = world.spawn_with(&desc);
     let world_rc: Rc<RefCell<World3D>> = Rc::new(RefCell::new(world));
     let renderer_rc: Rc<RefCell<Option<Box<Renderer3D>>>> = Rc::new(RefCell::new(None));
@@ -344,9 +349,12 @@ fn viewport3d_raycast_click_to_pick_debug_views_and_theme_switch_work() {
     let mut world: World3D = World3D::default();
     let mesh: Mesh3D = Mesh3D::box_mesh("PickCube", 2.2, 2.2, 2.2, false, PbrMaterial::default());
     let mesh_id: usize = world.register_mesh(MeshLodChain::from_mesh(mesh));
-    let desc: SpawnObjectDesc = SpawnObjectDesc::new("PickTarget", mesh_id).with_transform(
-        Transform3D::new(Vec3::new(0.0, 0.5, 0.0), 0.0, Vec3::new(1.0, 1.0, 1.0)),
-    );
+    let mut desc: SpawnObjectDesc = SpawnObjectDesc::new("PickTarget", mesh_id);
+    let _: &mut SpawnObjectDesc = desc.set_transform(Transform3D::new(
+        Vec3::new(0.0, 0.5, 0.0),
+        0.0,
+        Vec3::new(1.0, 1.0, 1.0),
+    ));
     let _: usize = world.spawn_with(&desc);
     let world_rc: Rc<RefCell<World3D>> = Rc::new(RefCell::new(world));
     let picked_sig: Signal<Option<ScenePickHit3D>> = Signal::new(None);
@@ -361,7 +369,8 @@ fn viewport3d_raycast_click_to_pick_debug_views_and_theme_switch_work() {
     let _: &mut WindowConfig = win.set_size(1024, 680).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let mut app: App = App::new(cfg.with_headless(true)).unwrap();
+    let _: &mut AppConfig = cfg.set_headless(true);
+    let mut app: App = App::new(cfg).unwrap();
     let root_id: NodeId = app.mount(|| {
         provide_theme(theme.clone());
         let on_pick_cb = move |hit: Option<ScenePickHit3D>| {
@@ -456,9 +465,12 @@ fn viewport3d_defer_host_reuses_cached_cpu_frame_across_deferred_resume() {
     let mesh: Mesh3D =
         Mesh3D::box_mesh("DeferredCube", 1.2, 1.2, 1.2, false, PbrMaterial::default());
     let mesh_id: usize = world.register_mesh(MeshLodChain::from_mesh(mesh));
-    let desc: SpawnObjectDesc = SpawnObjectDesc::new("DeferredCube", mesh_id).with_transform(
-        Transform3D::new(Vec3::new(0.0, 0.5, 0.0), 0.0, Vec3::new(1.0, 1.0, 1.0)),
-    );
+    let mut desc: SpawnObjectDesc = SpawnObjectDesc::new("DeferredCube", mesh_id);
+    let _: &mut SpawnObjectDesc = desc.set_transform(Transform3D::new(
+        Vec3::new(0.0, 0.5, 0.0),
+        0.0,
+        Vec3::new(1.0, 1.0, 1.0),
+    ));
     let _: usize = world.spawn_with(&desc);
     let world_rc: Rc<RefCell<World3D>> = Rc::new(RefCell::new(world));
     let host: GameEngineHost = GameEngineHost::new(NoopDeferredScene, 1.0 / 60.0)
@@ -470,7 +482,8 @@ fn viewport3d_defer_host_reuses_cached_cpu_frame_across_deferred_resume() {
     let _: &mut WindowConfig = wcfg.set_size(640, 400).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(wcfg);
-    let mut app: App = App::new(cfg.with_headless(true)).expect("headless app");
+    let _: &mut AppConfig = cfg.set_headless(true);
+    let mut app: App = App::new(cfg).expect("headless app");
     app.attach_game_host(host.clone());
     let cam_sig: Signal<EuvViewport3DCameraState> =
         Signal::new(EuvViewport3DCameraState::default());

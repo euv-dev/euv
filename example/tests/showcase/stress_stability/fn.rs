@@ -552,8 +552,8 @@ fn showcase_theme_and_settings_persist_across_simulated_restart_and_follow_syste
             state.get_theme().get_mode().get_untracked(),
             ThemeMode::Dark
         );
-        let audit_cfg: UiAnomalyAuditConfig =
-            UiAnomalyAuditConfig::default().with_display_list_z_order(true);
+        let mut audit_cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default();
+        let _: &mut UiAnomalyAuditConfig = audit_cfg.set_check_display_list_z_order(true);
         let themes_report: UiAnomalyReport = UiAnomalyAuditor::audit_app(&app, &audit_cfg);
         assert_eq!(
             themes_report.get_error_count(),

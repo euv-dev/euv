@@ -345,21 +345,25 @@ fn shell_and_router_outlet_enforce_frameless_right_rail_top_safe_header_and_clip
     let _: &mut WindowConfig = win.set_size(466, 678).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let mut app: App = App::new(cfg.with_headless(true)).unwrap();
+    let _: &mut AppConfig = cfg.set_headless(true);
+    let mut app: App = App::new(cfg).unwrap();
     let _: NodeId = app.mount(move || {
         let sidebar: NodeId = view! {
             column {
                 text { "Nav" }
             }
         };
-        let outlet: NodeId = router_mount
-            .outlet(|_: &EuvRouteMatch| {
+        let outlet: NodeId = {
+            let mut outlet_val: EuvRouterOutlet = router_mount.outlet(|_: &EuvRouteMatch| {
                 view! {
                     text { "Fallback" }
                 }
-            })
-            .with_route_order(vec!["/home".to_string(), "/explore".to_string()])
-            .mount();
+            });
+            let _: &mut EuvRouterOutlet =
+                outlet_val.set_route_order(vec!["/home".to_string(), "/explore".to_string()]);
+            outlet_val
+        }
+        .mount();
         outlet_writer.set(outlet);
         let nav: NodeId = EuvBottomNav::new(
             vec![
@@ -599,7 +603,8 @@ fn safe_area_dock_and_top_safe_header_never_auto_hide_on_scroll() {
     let _: &mut WindowConfig = win.set_size(466, 678).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let mut app: App = App::new(cfg.with_headless(true)).unwrap();
+    let _: &mut AppConfig = cfg.set_headless(true);
+    let mut app: App = App::new(cfg).unwrap();
     let _: NodeId = app.mount(move || {
         let sidebar: NodeId = view! {
             column {
@@ -702,7 +707,8 @@ fn chrome_show_and_hide_never_jumps_content_position_across_postures() {
     let _: &mut WindowConfig = win.set_size(390, 844).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let mut app: App = App::new(cfg.with_headless(true)).unwrap();
+    let _: &mut AppConfig = cfg.set_headless(true);
+    let mut app: App = App::new(cfg).unwrap();
     let _: NodeId = app.mount(move || {
         let sidebar: NodeId = view! {
             column {
@@ -866,7 +872,8 @@ fn frameless_command_and_landscape_drawer_clear_curved_corners() {
     let _: &mut WindowConfig = win.set_size(951, 669).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let mut app: App = App::new(cfg.with_headless(true)).unwrap();
+    let _: &mut AppConfig = cfg.set_headless(true);
+    let mut app: App = App::new(cfg).unwrap();
     let _: NodeId = app.mount(move || {
         let sel_a: Signal<Option<usize>> = Signal::new(None);
         let sel_b: Signal<Option<usize>> = Signal::new(None);
@@ -1048,7 +1055,8 @@ fn sidebar_drawer_logo_matches_top_bar_logo_across_all_postures() {
     let _: &mut WindowConfig = win.set_size(951, 669).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let mut app: App = App::new(cfg.with_headless(true)).unwrap();
+    let _: &mut AppConfig = cfg.set_headless(true);
+    let mut app: App = App::new(cfg).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let _: NodeId = app.mount(move || {
         let route: Signal<String> = Signal::new("/home".to_string());
@@ -1201,7 +1209,8 @@ fn left_safe_rail_stays_visible_and_closes_drawer_on_tab_tap() {
     let _: &mut WindowConfig = win.set_size(678, 466).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let mut app: App = App::new(cfg.with_headless(true)).unwrap();
+    let _: &mut AppConfig = cfg.set_headless(true);
+    let mut app: App = App::new(cfg).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let _: NodeId = app.mount(move || {
         let route: Signal<String> = Signal::new("/home".to_string());
@@ -1347,7 +1356,8 @@ fn command_palette_modal_has_compact_height_and_zero_bottom_void() {
     let _: &mut WindowConfig = win.set_size(951, 669).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let mut app: App = App::new(cfg.with_headless(true)).unwrap();
+    let _: &mut AppConfig = cfg.set_headless(true);
+    let mut app: App = App::new(cfg).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let _: NodeId = app.mount(move || {
         let open: Signal<bool> = Signal::new(true);
@@ -1436,7 +1446,8 @@ fn standard_mobile_immersive_scroll_renders_behind_top_status_and_bottom_system_
     let _: &mut WindowConfig = win.set_size(393, 852).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let mut app: App = App::new(cfg.with_headless(true)).unwrap();
+    let _: &mut AppConfig = cfg.set_headless(true);
+    let mut app: App = App::new(cfg).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let _: NodeId = app.mount(move || {
         let page_pad: Signal<Edges> = Signal::new(Edges::all(SPACE_MD));
@@ -1471,14 +1482,16 @@ fn standard_mobile_immersive_scroll_renders_behind_top_status_and_bottom_system_
                     }
                 }
             });
-        let outlet: NodeId = router
-            .outlet(|_: &EuvRouteMatch| {
+        let outlet: NodeId = {
+            let mut outlet_val: EuvRouterOutlet = router.outlet(|_: &EuvRouteMatch| {
                 view! {
                     text { "Fallback" }
                 }
-            })
-            .with_page_padding(page_pad)
-            .mount();
+            });
+            let _: &mut EuvRouterOutlet = outlet_val.set_page_padding(Some(page_pad));
+            outlet_val
+        }
+        .mount();
         outlet_writer.set(outlet);
         let sidebar: NodeId = view! {
             column {
@@ -1635,7 +1648,8 @@ fn brand_logo_targets_have_symmetric_padding_centering_and_pc_topbar_never_auto_
     let _: &mut WindowConfig = win.set_size(1440, 900).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let mut app: App = App::new(cfg.with_headless(true)).unwrap();
+    let _: &mut AppConfig = cfg.set_headless(true);
+    let mut app: App = App::new(cfg).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let _: NodeId = app.mount(move || {
         let items: Vec<EuvNavItem> = vec![
@@ -1772,7 +1786,8 @@ fn pc_wide_and_ultrawide_euv_page_centers_within_max_width() {
         .set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let mut app: App = App::new(cfg.with_headless(true)).unwrap();
+    let _: &mut AppConfig = cfg.set_headless(true);
+    let mut app: App = App::new(cfg).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let _: NodeId = app.mount(move || {
         let sb: NodeId = EuvSidebarNav::new(
@@ -1838,7 +1853,8 @@ fn pc_docs_right_toc_stays_sticky_below_persistent_navbar_on_scroll() {
     let _: &mut WindowConfig = win.set_size(1440, 900).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let mut app: App = App::new(cfg.with_headless(true)).unwrap();
+    let _: &mut AppConfig = cfg.set_headless(true);
+    let mut app: App = App::new(cfg).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let _: NodeId = app.mount(move || {
         let mut ctx: Context = Context::current();
@@ -2364,7 +2380,8 @@ fn route_switch_always_reveals_hidden_top_and_bottom_chrome_across_all_triggers(
     let _: &mut WindowConfig = win.set_size(390, 844).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let mut app: App = App::new(cfg.with_headless(true)).unwrap();
+    let _: &mut AppConfig = cfg.set_headless(true);
+    let mut app: App = App::new(cfg).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let router_for_app: EuvRouter = router.clone();
     let router_sync: EuvRouter = router.clone();
@@ -2392,22 +2409,25 @@ fn route_switch_always_reveals_hidden_top_and_bottom_chrome_across_all_triggers(
                 }
             })
         });
-        let outlet: NodeId = router_for_app
-            .outlet(move |matched: &EuvRouteMatch| {
-                let label: String = format!("Route {}", matched.get_path());
-                let body_st: Style = style! {
-                    Width::Size(Length::Percent(100.0))
-                    Height::Size(Length::Number(2600.0))
-                };
-                view! {
-                    column {
-                        style: body_st
-                        text { { label } }
+        let outlet: NodeId = {
+            let mut outlet_val: EuvRouterOutlet =
+                router_for_app.outlet(move |matched: &EuvRouteMatch| {
+                    let label: String = format!("Route {}", matched.get_path());
+                    let body_st: Style = style! {
+                        Width::Size(Length::Percent(100.0))
+                        Height::Size(Length::Number(2600.0))
+                    };
+                    view! {
+                        column {
+                            style: body_st
+                            text { { label } }
+                        }
                     }
-                }
-            })
-            .with_page_padding(page_pad)
-            .mount();
+                });
+            let _: &mut EuvRouterOutlet = outlet_val.set_page_padding(Some(page_pad));
+            outlet_val
+        }
+        .mount();
         Context::current().get_scene().with_write(
             |tree: &mut SceneTree| {
                 tree.attach_scope(outlet, sync_scope);
@@ -2539,7 +2559,8 @@ fn active_touch_fling_route_switch_cancels_inertia_and_keeps_chrome_revealed() {
     let _: &mut WindowConfig = win.set_size(390, 844).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let mut app: App = App::new(cfg.with_headless(true)).unwrap();
+    let _: &mut AppConfig = cfg.set_headless(true);
+    let mut app: App = App::new(cfg).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let router_for_app: EuvRouter = router.clone();
     let router_sync: EuvRouter = router.clone();
@@ -2566,22 +2587,25 @@ fn active_touch_fling_route_switch_cancels_inertia_and_keeps_chrome_revealed() {
                 }
             })
         });
-        let outlet: NodeId = router_for_app
-            .outlet(move |matched: &EuvRouteMatch| {
-                let label: String = format!("Route {}", matched.get_path());
-                let body_st: Style = style! {
-                    Width::Size(Length::Percent(100.0))
-                    Height::Size(Length::Number(3200.0))
-                };
-                view! {
-                    column {
-                        style: body_st
-                        text { { label } }
+        let outlet: NodeId = {
+            let mut outlet_val: EuvRouterOutlet =
+                router_for_app.outlet(move |matched: &EuvRouteMatch| {
+                    let label: String = format!("Route {}", matched.get_path());
+                    let body_st: Style = style! {
+                        Width::Size(Length::Percent(100.0))
+                        Height::Size(Length::Number(3200.0))
+                    };
+                    view! {
+                        column {
+                            style: body_st
+                            text { { label } }
+                        }
                     }
-                }
-            })
-            .with_page_padding(page_pad)
-            .mount();
+                });
+            let _: &mut EuvRouterOutlet = outlet_val.set_page_padding(Some(page_pad));
+            outlet_val
+        }
+        .mount();
         Context::current().get_scene().with_write(
             |tree: &mut SceneTree| {
                 tree.attach_scope(outlet, sync_scope);
@@ -2710,7 +2734,8 @@ fn route_switch_chrome_reveal_preserves_bottom_nav_indicator_transition() {
     let _: &mut WindowConfig = win.set_size(951, 669).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let mut app: App = App::new(cfg.with_headless(true)).unwrap();
+    let _: &mut AppConfig = cfg.set_headless(true);
+    let mut app: App = App::new(cfg).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     app.dispatch_window_event(WindowEvent::SafeAreaChanged(
         wid,
@@ -2745,22 +2770,25 @@ fn route_switch_chrome_reveal_preserves_bottom_nav_indicator_transition() {
                 }
             })
         });
-        let outlet: NodeId = router_for_app
-            .outlet(move |matched: &EuvRouteMatch| {
-                let label: String = format!("Route {}", matched.get_path());
-                let body_st: Style = style! {
-                    Width::Size(Length::Percent(100.0))
-                    Height::Size(Length::Number(2800.0))
-                };
-                view! {
-                    column {
-                        style: body_st
-                        text { { label } }
+        let outlet: NodeId = {
+            let mut outlet_val: EuvRouterOutlet =
+                router_for_app.outlet(move |matched: &EuvRouteMatch| {
+                    let label: String = format!("Route {}", matched.get_path());
+                    let body_st: Style = style! {
+                        Width::Size(Length::Percent(100.0))
+                        Height::Size(Length::Number(2800.0))
+                    };
+                    view! {
+                        column {
+                            style: body_st
+                            text { { label } }
+                        }
                     }
-                }
-            })
-            .with_page_padding(page_pad)
-            .mount();
+                });
+            let _: &mut EuvRouterOutlet = outlet_val.set_page_padding(Some(page_pad));
+            outlet_val
+        }
+        .mount();
         Context::current().get_scene().with_write(
             |tree: &mut SceneTree| {
                 tree.attach_scope(outlet, sync_scope);
@@ -2905,7 +2933,8 @@ fn app_shell_hides_mobile_bottom_nav_while_soft_keyboard_visible_and_restores_on
         .set_render(RenderConfig::software());
     let mut app_cfg: AppConfig = AppConfig::default();
     app_cfg.set_window(win_cfg);
-    let mut app: App = App::new(app_cfg.with_headless(true)).expect("mobile keyboard shell app");
+    let _: &mut AppConfig = app_cfg.set_headless(true);
+    let mut app: App = App::new(app_cfg).expect("mobile keyboard shell app");
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let route_sig: Signal<String> = Signal::new("/".to_string());
     let nav_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -3189,7 +3218,8 @@ fn route_switch_pre_reveals_top_and_bottom_chrome_before_destination_builder_exe
     let _: &mut WindowConfig = win.set_size(390, 844).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let mut app: App = App::new(cfg.with_headless(true)).unwrap();
+    let _: &mut AppConfig = cfg.set_headless(true);
+    let mut app: App = App::new(cfg).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let bnav_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let bnav_write: Rc<Cell<NodeId>> = Rc::clone(&bnav_cell);
@@ -3232,57 +3262,60 @@ fn route_switch_pre_reveals_top_and_bottom_chrome_before_destination_builder_exe
                 }
             })
         });
-        let outlet: NodeId = router_for_app
-            .outlet(move |matched: &EuvRouteMatch| {
-                let top_id: NodeId = top_bar_read.get();
-                let bot_id: NodeId = bot_host_read.get();
-                let portal_id: NodeId = top_portal_read.get();
-                if top_id != NodeId::default() && bot_id != NodeId::default() {
-                    let record: BuilderChromeRecord = Context::current().get_scene().with_read(
-                        |tree: &SceneTree| {
-                            let (p_disp, p_pe): (Display, PointerEvents) = tree
-                                .get_node(portal_id)
-                                .map(|n: &SceneNode| {
-                                    (
-                                        n.style_ref().get_layout().get_display(),
-                                        n.style_ref().get_paint().get_pointer_events(),
-                                    )
-                                })
-                                .unwrap_or((Display::None, PointerEvents::None));
+        let outlet: NodeId = {
+            let mut outlet_val: EuvRouterOutlet =
+                router_for_app.outlet(move |matched: &EuvRouteMatch| {
+                    let top_id: NodeId = top_bar_read.get();
+                    let bot_id: NodeId = bot_host_read.get();
+                    let portal_id: NodeId = top_portal_read.get();
+                    if top_id != NodeId::default() && bot_id != NodeId::default() {
+                        let record: BuilderChromeRecord = Context::current().get_scene().with_read(
+                            |tree: &SceneTree| {
+                                let (p_disp, p_pe): (Display, PointerEvents) = tree
+                                    .get_node(portal_id)
+                                    .map(|n: &SceneNode| {
+                                        (
+                                            n.style_ref().get_layout().get_display(),
+                                            n.style_ref().get_paint().get_pointer_events(),
+                                        )
+                                    })
+                                    .unwrap_or((Display::None, PointerEvents::None));
+                                BuilderChromeRecord {
+                                    path: matched.get_path().clone(),
+                                    portal_display: p_disp,
+                                    portal_pointer_events: p_pe,
+                                    top: capture_chrome_node_snapshot(tree, top_id),
+                                    bottom: capture_chrome_node_snapshot(tree, bot_id),
+                                }
+                            },
                             BuilderChromeRecord {
                                 path: matched.get_path().clone(),
-                                portal_display: p_disp,
-                                portal_pointer_events: p_pe,
-                                top: capture_chrome_node_snapshot(tree, top_id),
-                                bottom: capture_chrome_node_snapshot(tree, bot_id),
-                            }
-                        },
-                        BuilderChromeRecord {
-                            path: matched.get_path().clone(),
-                            portal_display: Display::None,
-                            portal_pointer_events: PointerEvents::None,
-                            top: empty_chrome_snapshot(),
-                            bottom: empty_chrome_snapshot(),
-                        },
-                    );
-                    if let Ok(mut list) = builder_snaps_write.try_borrow_mut() {
-                        list.push(record);
+                                portal_display: Display::None,
+                                portal_pointer_events: PointerEvents::None,
+                                top: empty_chrome_snapshot(),
+                                bottom: empty_chrome_snapshot(),
+                            },
+                        );
+                        if let Ok(mut list) = builder_snaps_write.try_borrow_mut() {
+                            list.push(record);
+                        }
                     }
-                }
-                let label: String = format!("Route {}", matched.get_path());
-                let body_st: Style = style! {
-                    Width::Size(Length::Percent(100.0))
-                    Height::Size(Length::Number(2800.0))
-                };
-                view! {
-                    column {
-                        style: body_st
-                        text { { label } }
+                    let label: String = format!("Route {}", matched.get_path());
+                    let body_st: Style = style! {
+                        Width::Size(Length::Percent(100.0))
+                        Height::Size(Length::Number(2800.0))
+                    };
+                    view! {
+                        column {
+                            style: body_st
+                            text { { label } }
+                        }
                     }
-                }
-            })
-            .with_page_padding(page_pad)
-            .mount();
+                });
+            let _: &mut EuvRouterOutlet = outlet_val.set_page_padding(Some(page_pad));
+            outlet_val
+        }
+        .mount();
         Context::current().get_scene().with_write(
             |tree: &mut SceneTree| {
                 tree.attach_scope(outlet, sync_scope);
@@ -3371,7 +3404,8 @@ fn horizontal_swipe_drag_pre_reveals_chrome_before_route_commits_and_ignores_inv
     let _: &mut WindowConfig = win.set_size(390, 844).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let mut app: App = App::new(cfg.with_headless(true)).unwrap();
+    let _: &mut AppConfig = cfg.set_headless(true);
+    let mut app: App = App::new(cfg).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let bnav_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let bnav_write: Rc<Cell<NodeId>> = Rc::clone(&bnav_cell);
@@ -3412,46 +3446,49 @@ fn horizontal_swipe_drag_pre_reveals_chrome_before_route_commits_and_ignores_inv
                 }
             })
         });
-        let outlet: NodeId = router_for_app
-            .outlet(move |matched: &EuvRouteMatch| {
-                let top_id: NodeId = top_bar_read.get();
-                let bot_id: NodeId = bot_host_read.get();
-                if top_id != NodeId::default() && bot_id != NodeId::default() {
-                    let record: BuilderChromeRecord = Context::current().get_scene().with_read(
-                        |tree: &SceneTree| BuilderChromeRecord {
-                            path: matched.get_path().clone(),
-                            portal_display: Display::Flex,
-                            portal_pointer_events: PointerEvents::Auto,
-                            top: capture_chrome_node_snapshot(tree, top_id),
-                            bottom: capture_chrome_node_snapshot(tree, bot_id),
-                        },
-                        BuilderChromeRecord {
-                            path: matched.get_path().clone(),
-                            portal_display: Display::None,
-                            portal_pointer_events: PointerEvents::None,
-                            top: empty_chrome_snapshot(),
-                            bottom: empty_chrome_snapshot(),
-                        },
-                    );
-                    if let Ok(mut list) = preview_snaps_write.try_borrow_mut() {
-                        list.push(record);
+        let outlet: NodeId = {
+            let mut outlet_val: EuvRouterOutlet =
+                router_for_app.outlet(move |matched: &EuvRouteMatch| {
+                    let top_id: NodeId = top_bar_read.get();
+                    let bot_id: NodeId = bot_host_read.get();
+                    if top_id != NodeId::default() && bot_id != NodeId::default() {
+                        let record: BuilderChromeRecord = Context::current().get_scene().with_read(
+                            |tree: &SceneTree| BuilderChromeRecord {
+                                path: matched.get_path().clone(),
+                                portal_display: Display::Flex,
+                                portal_pointer_events: PointerEvents::Auto,
+                                top: capture_chrome_node_snapshot(tree, top_id),
+                                bottom: capture_chrome_node_snapshot(tree, bot_id),
+                            },
+                            BuilderChromeRecord {
+                                path: matched.get_path().clone(),
+                                portal_display: Display::None,
+                                portal_pointer_events: PointerEvents::None,
+                                top: empty_chrome_snapshot(),
+                                bottom: empty_chrome_snapshot(),
+                            },
+                        );
+                        if let Ok(mut list) = preview_snaps_write.try_borrow_mut() {
+                            list.push(record);
+                        }
                     }
-                }
-                let label: String = format!("Swipe {}", matched.get_path());
-                let body_st: Style = style! {
-                    Width::Size(Length::Percent(100.0))
-                    Height::Size(Length::Number(2800.0))
-                };
-                view! {
-                    column {
-                        style: body_st
-                        text { { label } }
+                    let label: String = format!("Swipe {}", matched.get_path());
+                    let body_st: Style = style! {
+                        Width::Size(Length::Percent(100.0))
+                        Height::Size(Length::Number(2800.0))
+                    };
+                    view! {
+                        column {
+                            style: body_st
+                            text { { label } }
+                        }
                     }
-                }
-            })
-            .with_route_order(order_for_outlet)
-            .with_page_padding(page_pad)
-            .mount();
+                });
+            let _: &mut EuvRouterOutlet = outlet_val.set_route_order(order_for_outlet);
+            let _: &mut EuvRouterOutlet = outlet_val.set_page_padding(Some(page_pad));
+            outlet_val
+        }
+        .mount();
         Context::current().get_scene().with_write(
             |tree: &mut SceneTree| {
                 tree.attach_scope(outlet, sync_scope);
@@ -3551,7 +3588,8 @@ fn standalone_shell_swipe_drag_and_swipe_gesture_pre_reveal_chrome_without_route
     let _: &mut WindowConfig = win.set_size(390, 844).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let mut app: App = App::new(cfg.with_headless(true)).unwrap();
+    let _: &mut AppConfig = cfg.set_headless(true);
+    let mut app: App = App::new(cfg).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let bnav_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let bnav_write: Rc<Cell<NodeId>> = Rc::clone(&bnav_cell);
@@ -3635,7 +3673,8 @@ fn chrome_pre_reveal_respects_fullscreen_soft_keyboard_and_keeps_same_page_scrol
     let _: &mut WindowConfig = win.set_size(390, 844).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let mut app: App = App::new(cfg.with_headless(true)).unwrap();
+    let _: &mut AppConfig = cfg.set_headless(true);
+    let mut app: App = App::new(cfg).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let bnav_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let bnav_write: Rc<Cell<NodeId>> = Rc::clone(&bnav_cell);
@@ -3668,23 +3707,26 @@ fn chrome_pre_reveal_respects_fullscreen_soft_keyboard_and_keeps_same_page_scrol
                 }
             })
         });
-        let outlet: NodeId = router_for_app
-            .outlet(move |matched: &EuvRouteMatch| {
-                let label: String = format!("Guard {}", matched.get_path());
-                let body_st: Style = style! {
-                    Width::Size(Length::Percent(100.0))
-                    Height::Size(Length::Number(2800.0))
-                };
-                view! {
-                    column {
-                        style: body_st
-                        text { { label } }
+        let outlet: NodeId = {
+            let mut outlet_val: EuvRouterOutlet =
+                router_for_app.outlet(move |matched: &EuvRouteMatch| {
+                    let label: String = format!("Guard {}", matched.get_path());
+                    let body_st: Style = style! {
+                        Width::Size(Length::Percent(100.0))
+                        Height::Size(Length::Number(2800.0))
+                    };
+                    view! {
+                        column {
+                            style: body_st
+                            text { { label } }
+                        }
                     }
-                }
-            })
-            .with_route_order(order_for_outlet)
-            .with_page_padding(page_pad)
-            .mount();
+                });
+            let _: &mut EuvRouterOutlet = outlet_val.set_route_order(order_for_outlet);
+            let _: &mut EuvRouterOutlet = outlet_val.set_page_padding(Some(page_pad));
+            outlet_val
+        }
+        .mount();
         Context::current().get_scene().with_write(
             |tree: &mut SceneTree| {
                 tree.attach_scope(outlet, sync_scope);
@@ -3858,7 +3900,8 @@ fn router_route_switch_clears_text_input_focus_and_hides_ime() {
         .set_render(RenderConfig::software());
     let mut app_cfg: AppConfig = AppConfig::default();
     app_cfg.set_window(win_cfg);
-    let mut app: App = App::new(app_cfg.with_headless(true)).expect("headless router ime app");
+    let _: &mut AppConfig = app_cfg.set_headless(true);
+    let mut app: App = App::new(app_cfg).expect("headless router ime app");
     let _: NodeId = app.mount(move || {
         router_mount
             .outlet(|_: &EuvRouteMatch| {
@@ -3930,7 +3973,8 @@ fn outside_tap_dispatches_ime_hide_even_after_hardware_kb_hide() {
         .set_render(RenderConfig::software());
     let mut app_cfg: AppConfig = AppConfig::default();
     app_cfg.set_window(win_cfg);
-    let mut app: App = App::new(app_cfg.with_headless(true)).expect("headless outside-tap ime app");
+    let _: &mut AppConfig = app_cfg.set_headless(true);
+    let mut app: App = App::new(app_cfg).expect("headless outside-tap ime app");
     let _: NodeId = app.mount(move || {
         let mut ctx: Context = Context::current();
         let root: NodeId = ctx.view(
@@ -4038,8 +4082,8 @@ fn frozen_route_reentry_does_not_restore_input_focus_or_pop_ime() {
         .set_render(RenderConfig::software());
     let mut app_cfg: AppConfig = AppConfig::default();
     app_cfg.set_window(win_cfg);
-    let mut app: App =
-        App::new(app_cfg.with_headless(true)).expect("headless frozen reentry ime app");
+    let _: &mut AppConfig = app_cfg.set_headless(true);
+    let mut app: App = App::new(app_cfg).expect("headless frozen reentry ime app");
     let _: NodeId = app.mount(move || {
         router_mount
             .outlet(|_: &EuvRouteMatch| {
@@ -4594,7 +4638,8 @@ fn modal_stop_event_and_composer_preedit_and_input_caret_preserved() {
         .get_mut_window()
         .set_size(800, 600)
         .set_render(RenderConfig::software());
-    let mut app: App = App::new(cfg.with_headless(true)).expect("modal and input headless app");
+    let _: &mut AppConfig = cfg.set_headless(true);
+    let mut app: App = App::new(cfg).expect("modal and input headless app");
     let wid: WindowId = app.get_window_state().get_id();
     let _: NodeId = app.mount(move || {
         let body: NodeId = view! { text { "Dialog Content" } };
@@ -4956,7 +5001,8 @@ fn mobile_bottom_nav_auto_hide_collapses_height_releases_scroll_padding_and_sync
     let _: &mut WindowConfig = win.set_size(390, 844).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let mut app: App = App::new(cfg.with_headless(true)).unwrap();
+    let _: &mut AppConfig = cfg.set_headless(true);
+    let mut app: App = App::new(cfg).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     app.dispatch_system_event(SystemEvent::SafeAreaChanged(safe_mobile));
     let _: NodeId = app.mount(move || {
@@ -5183,7 +5229,8 @@ fn headless_euv_ui_full_component_e2e_matrix_across_mobile_and_desktop() {
             .set_render(RenderConfig::software());
         let mut cfg: AppConfig = AppConfig::default();
         let _: &mut AppConfig = cfg.set_window(win);
-        let mut app: App = App::new(cfg.with_headless(true)).unwrap();
+        let _: &mut AppConfig = cfg.set_headless(true);
+        let mut app: App = App::new(cfg).unwrap();
         let wid: WindowId = app.get_window_state().get_id();
         app.dispatch_system_event(SystemEvent::SafeAreaChanged(safe_insets));
 
@@ -5424,7 +5471,8 @@ fn narrow_mobile_320dp_wrapping_containment_and_iphone_duo_vertical_rail_divider
     let _: &mut WindowConfig = win.set_size(320, 640).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let mut app: App = App::new(cfg.with_headless(true)).unwrap();
+    let _: &mut AppConfig = cfg.set_headless(true);
+    let mut app: App = App::new(cfg).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
     let safe_sig: Signal<SafeAreaInsets> = app.safe_area_signal();
     let _: bool = safe_sig.set(SafeAreaInsets::new(24.0, 0.0, 16.0, 0.0));

@@ -46,7 +46,8 @@ fn make_headless_app() -> App {
     win.set_size(640, 400).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    App::new(config_spec.with_headless(true)).unwrap()
+    let _: &mut AppConfig = config_spec.set_headless(true);
+    App::new(config_spec).unwrap()
 }
 
 #[test]
@@ -356,7 +357,8 @@ fn dynamic_wasm_partial_and_global_cover_all_production_cases() {
         .get_mut_window()
         .set_size(800, 600)
         .set_render(RenderConfig::software());
-    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
+    let _: &mut AppConfig = config_spec.set_headless(true);
+    let mut app: App = App::new(config_spec).unwrap();
     let hub: DynamicUpdateHub = app.get_dynamic_hub().clone();
     let registry: RegistryWasmFetcher = RegistryWasmFetcher::default();
     let signing_key: &str = "test-prod-key";
@@ -466,10 +468,11 @@ fn dynamic_wasm_partial_and_global_cover_all_production_cases() {
         global_cfg.mount()
     });
     let _: FrameStats = app.step_frame().unwrap();
-    let req_p1: WasmDownloadRequest =
-        WasmDownloadRequest::partial("euv-cdn://p/v1.wasm".to_string(), "slot_a".to_string(), 1)
-            .with_checksum(compute_wasm_checksum(&p_v1))
-            .with_signature(compute_wasm_signature(&p_v1, 1, signing_key));
+    let mut req_p1: WasmDownloadRequest =
+        WasmDownloadRequest::partial("euv-cdn://p/v1.wasm".to_string(), "slot_a".to_string(), 1);
+    let _: &mut WasmDownloadRequest = req_p1
+        .set_expected_checksum(compute_wasm_checksum(&p_v1))
+        .set_expected_signature(compute_wasm_signature(&p_v1, 1, signing_key));
     assert_eq!(mgr.load_and_mount(req_p1.clone(), signing_key).unwrap(), 1);
     let _: FrameStats = app.step_frame().unwrap();
     assert_eq!(hub.component_version("slot_a"), 1);
@@ -487,16 +490,18 @@ fn dynamic_wasm_partial_and_global_cover_all_production_cases() {
             incoming: 1
         })
     ));
-    let req_p2: WasmDownloadRequest =
-        WasmDownloadRequest::partial("euv-cdn://p/v2.wasm".to_string(), "slot_a".to_string(), 2)
-            .with_checksum(compute_wasm_checksum(&p_v2))
-            .with_signature(compute_wasm_signature(&p_v2, 2, signing_key));
+    let mut req_p2: WasmDownloadRequest =
+        WasmDownloadRequest::partial("euv-cdn://p/v2.wasm".to_string(), "slot_a".to_string(), 2);
+    let _: &mut WasmDownloadRequest = req_p2
+        .set_expected_checksum(compute_wasm_checksum(&p_v2))
+        .set_expected_signature(compute_wasm_signature(&p_v2, 2, signing_key));
     assert_eq!(mgr.load_and_mount(req_p2, signing_key).unwrap(), 2);
     assert_eq!(mgr.rollback_partial("slot_a", "test").unwrap(), 1);
     registry.set_offline(true);
+    let mut req_p1_downgrade: WasmDownloadRequest = req_p1;
+    let _: &mut WasmDownloadRequest = req_p1_downgrade.set_allow_downgrade(true);
     assert_eq!(
-        mgr.load_and_mount(req_p1.with_allow_downgrade(true), signing_key)
-            .unwrap(),
+        mgr.load_and_mount(req_p1_downgrade, signing_key).unwrap(),
         1
     );
     assert!(mgr.telemetry().get_untracked().get_cache_hits() >= 1);
@@ -539,24 +544,32 @@ fn dynamic_wasm_partial_and_global_cover_all_production_cases() {
     ));
     assert!(matches!(
         mgr.load_and_mount(
-            WasmDownloadRequest::partial(
-                "euv-cdn://f/tamper.wasm".to_string(),
-                "slot_a".to_string(),
-                4
-            )
-            .with_checksum(compute_wasm_checksum(&p_v1)),
+            {
+                let mut item_val: WasmDownloadRequest = WasmDownloadRequest::partial(
+                    "euv-cdn://f/tamper.wasm".to_string(),
+                    "slot_a".to_string(),
+                    4,
+                );
+                let _: &mut WasmDownloadRequest =
+                    item_val.set_expected_checksum(compute_wasm_checksum(&p_v1));
+                item_val
+            },
             signing_key
         ),
         Err(WasmDynamicError::ChecksumMismatch { .. })
     ));
     assert!(matches!(
         mgr.load_and_mount(
-            WasmDownloadRequest::partial(
-                "euv-cdn://p/v1.wasm".to_string(),
-                "slot_a".to_string(),
-                4
-            )
-            .with_signature("euv-sig-v1:invalid".to_string()),
+            {
+                let mut item_val: WasmDownloadRequest = WasmDownloadRequest::partial(
+                    "euv-cdn://p/v1.wasm".to_string(),
+                    "slot_a".to_string(),
+                    4,
+                );
+                let _: &mut WasmDownloadRequest =
+                    item_val.set_expected_signature("euv-sig-v1:invalid".to_string());
+                item_val
+            },
             signing_key
         ),
         Err(WasmDynamicError::SignatureInvalid { .. })
@@ -623,17 +636,19 @@ fn dynamic_wasm_partial_and_global_cover_all_production_cases() {
     assert!(cancel_gen > 0);
     mgr.unmount_partial("slot_a");
     assert_eq!(hub.component_version("slot_a"), 0);
-    let req_g1: WasmDownloadRequest =
-        WasmDownloadRequest::global("euv-cdn://g/v1.wasm".to_string(), 1)
-            .with_checksum(compute_wasm_checksum(&g_v1))
-            .with_signature(compute_wasm_signature(&g_v1, 1, signing_key));
+    let mut req_g1: WasmDownloadRequest =
+        WasmDownloadRequest::global("euv-cdn://g/v1.wasm".to_string(), 1);
+    let _: &mut WasmDownloadRequest = req_g1
+        .set_expected_checksum(compute_wasm_checksum(&g_v1))
+        .set_expected_signature(compute_wasm_signature(&g_v1, 1, signing_key));
     assert_eq!(mgr.load_and_mount(req_g1, signing_key).unwrap(), 1);
     let _: FrameStats = app.step_frame().unwrap();
     assert_eq!(mgr.global_version_signal().get_untracked(), 1);
-    let req_g2: WasmDownloadRequest =
-        WasmDownloadRequest::global("euv-cdn://g/v2.wasm".to_string(), 2)
-            .with_checksum(compute_wasm_checksum(&g_v2))
-            .with_signature(compute_wasm_signature(&g_v2, 2, signing_key));
+    let mut req_g2: WasmDownloadRequest =
+        WasmDownloadRequest::global("euv-cdn://g/v2.wasm".to_string(), 2);
+    let _: &mut WasmDownloadRequest = req_g2
+        .set_expected_checksum(compute_wasm_checksum(&g_v2))
+        .set_expected_signature(compute_wasm_signature(&g_v2, 2, signing_key));
     assert_eq!(mgr.load_and_mount(req_g2, signing_key).unwrap(), 2);
     assert!(
         mgr.load_and_mount(
@@ -680,7 +695,8 @@ fn http_wasm_fetcher_downloads_real_wasm_over_local_tcp_and_renders_natively() {
         .get_mut_window()
         .set_size(800, 600)
         .set_render(RenderConfig::software());
-    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
+    let _: &mut AppConfig = config_spec.set_headless(true);
+    let mut app: App = App::new(config_spec).unwrap();
     let hub: DynamicUpdateHub = app.get_dynamic_hub().clone();
     let mgr: WasmDynamicManager = WasmDynamicManager::new(
         hub.clone(),
@@ -688,8 +704,9 @@ fn http_wasm_fetcher_downloads_real_wasm_over_local_tcp_and_renders_natively() {
         WasmSandboxConfig::default(),
     );
     let url: String = format!("http://127.0.0.1:{}/widget.wasm", addr.port());
-    let req: WasmDownloadRequest = WasmDownloadRequest::partial(url, "http_slot".to_string(), 1)
-        .with_checksum(compute_wasm_checksum(&wasm_bytes));
+    let mut req: WasmDownloadRequest =
+        WasmDownloadRequest::partial(url, "http_slot".to_string(), 1);
+    let _: &mut WasmDownloadRequest = req.set_expected_checksum(compute_wasm_checksum(&wasm_bytes));
     assert_eq!(mgr.load_and_mount(req, "").unwrap(), 1);
     assert_eq!(hub.component_version("http_slot"), 1);
     let _: Result<(), Box<dyn Any + Send>> = handle.join();
@@ -1074,16 +1091,18 @@ fn host_business_state_survives_hot_swap_and_rollback_with_nested_safe_point_rec
         .subscribe_entity("order:42", 101, vec!["quantity".to_string()])
         .unwrap();
     let begin: CommandOutcome = store
-        .begin_operation(
-            BusinessCommand::new(
+        .begin_operation({
+            let mut item_val: BusinessCommand = BusinessCommand::new(
                 "order:42".to_string(),
                 "SaveOrder".to_string(),
                 json!({ "quantity": 5 }),
-            )
-            .with_expected_revision(1)
-            .with_idempotency_key("save-order-42-v1".to_string())
-            .with_origin_generation(101),
-        )
+            );
+            let _: &mut BusinessCommand = item_val.set_expected_revision(Some(1));
+            let _: &mut BusinessCommand =
+                item_val.set_idempotency_key("save-order-42-v1".to_string());
+            let _: &mut BusinessCommand = item_val.set_origin_generation(101);
+            item_val
+        })
         .unwrap();
     let in_flight_op: OperationId = match begin {
         CommandOutcome::Pending { operation_id, .. } => operation_id,
@@ -1097,10 +1116,14 @@ fn host_business_state_survives_hot_swap_and_rollback_with_nested_safe_point_rec
     );
     assert_eq!(addr.canonical(), "A#tab-1/order:42/editor/address");
     assert_eq!(StableAddress::parse(&addr.canonical()).unwrap(), addr);
-    let ui_snap_v1: ComponentUiStateSnapshot = ComponentUiStateSnapshot::new(addr.clone(), 1)
-        .with_scroll("item-10".to_string(), 144.5)
-        .with_focus("street_input".to_string())
-        .with_draft_field("street".to_string(), "123 Main St".to_string());
+    let ui_snap_v1: ComponentUiStateSnapshot = {
+        let mut item_val: ComponentUiStateSnapshot = ComponentUiStateSnapshot::new(addr.clone(), 1)
+            .with_scroll("item-10".to_string(), 144.5);
+        let _: &mut ComponentUiStateSnapshot =
+            item_val.set_focused_node_key(Some("street_input".to_string()));
+        item_val
+    }
+    .with_draft_field("street".to_string(), "123 Main St".to_string());
     let mut ui_map: BTreeMap<String, ComponentUiStateSnapshot> = BTreeMap::new();
     let _: Option<ComponentUiStateSnapshot> = ui_map.insert(addr.canonical(), ui_snap_v1.clone());
     let nested_snap: NestedStateSnapshot = runtime.capture_nested_snapshot("/route-a", ui_map);
@@ -1136,12 +1159,16 @@ fn host_business_state_survives_hot_swap_and_rollback_with_nested_safe_point_rec
     ));
     let replay_idem: CommandOutcome = store
         .commit_command(
-            BusinessCommand::new(
-                "order:42".to_string(),
-                "SaveOrder".to_string(),
-                json!({ "quantity": 5 }),
-            )
-            .with_idempotency_key("save-order-42-v1".to_string()),
+            {
+                let mut item_val: BusinessCommand = BusinessCommand::new(
+                    "order:42".to_string(),
+                    "SaveOrder".to_string(),
+                    json!({ "quantity": 5 }),
+                );
+                let _: &mut BusinessCommand =
+                    item_val.set_idempotency_key("save-order-42-v1".to_string());
+                item_val
+            },
             json!({ "quantity": 99 }),
             vec!["quantity".to_string()],
         )
@@ -1156,12 +1183,15 @@ fn host_business_state_survives_hot_swap_and_rollback_with_nested_safe_point_rec
     ));
     let conflict: CommandOutcome = store
         .commit_command(
-            BusinessCommand::new(
-                "order:42".to_string(),
-                "SetQuantity".to_string(),
-                json!({ "quantity": 4 }),
-            )
-            .with_expected_revision(1),
+            {
+                let mut item_val: BusinessCommand = BusinessCommand::new(
+                    "order:42".to_string(),
+                    "SetQuantity".to_string(),
+                    json!({ "quantity": 4 }),
+                );
+                let _: &mut BusinessCommand = item_val.set_expected_revision(Some(1));
+                item_val
+            },
             json!({ "quantity": 4 }),
             vec!["quantity".to_string()],
         )
@@ -1620,13 +1650,13 @@ fn hub_apply_prepared_release_handles_wasm_and_disk_cache_cold_start_with_previo
 
     let cache_dir: PathBuf = env::temp_dir().join("euv_core_ota_cache_fallback_test");
     let _: io::Result<()> = fs::remove_dir_all(&cache_dir);
-    let client_cfg: UpdateClientConfig = UpdateClientConfig::with_defaults(
+    let mut client_cfg: UpdateClientConfig = UpdateClientConfig::with_defaults(
         "http://127.0.0.1:8787".to_string(),
         "euv-showcase".to_string(),
         "prod".to_string(),
         key.to_vec(),
-    )
-    .with_cache_dir(Some(cache_dir.clone()));
+    );
+    let _: &mut UpdateClientConfig = client_cfg.set_cache_dir(Some(cache_dir.clone()));
 
     let cand1: PreparedReleaseCandidate =
         UpdateClientConfig::prepare_verified_release_from_blobs(&client_cfg, &m1_json, &blobs_v1)

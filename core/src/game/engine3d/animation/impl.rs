@@ -452,22 +452,6 @@ impl Skin3D {
         }
     }
 
-    /// Returns a copy of this skin configured with `mode` (`LinearBlend` or `DualQuaternion`).
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Base skin descriptor.
-    /// - `SkinningMode` - Desired vertex deformation algorithm.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated skin descriptor.
-    #[must_use]
-    pub fn with_skinning_mode(mut self, mode: SkinningMode) -> Self {
-        self.set_skinning_mode(mode);
-        self
-    }
-
     /// Computes exact per-joint skin matrices `inv(M_mesh_world) * M_joint_world[j] * M_inv_bind[j]`, cofactor normal bases, and dual quaternions into `scratch` with zero steady-state allocations.
     ///
     /// # Arguments
@@ -876,70 +860,6 @@ impl NlaLayer3D {
         self.set_weight(clamped);
         self.set_fade_start_weight(clamped);
         self.set_fade_target_weight(clamped);
-        self
-    }
-
-    /// Sets the composition blend mode (`Override` or `Additive`).
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Base NLA layer.
-    /// - `NlaBlendMode` - Blend composition mode.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated NLA layer.
-    #[must_use]
-    pub fn with_blend_mode(mut self, blend_mode: NlaBlendMode) -> Self {
-        self.set_blend_mode(blend_mode);
-        self
-    }
-
-    /// Sets the playback repeat policy (`Loop`, `Clamp`, or `PingPong`).
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Base NLA layer.
-    /// - `NlaRepeatMode` - Playback wrap policy.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated NLA layer.
-    #[must_use]
-    pub fn with_repeat_mode(mut self, repeat_mode: NlaRepeatMode) -> Self {
-        self.set_repeat_mode(repeat_mode);
-        self
-    }
-
-    /// Sets the playback speed multiplier.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Base NLA layer.
-    /// - `f32` - Time scale multiplier.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated NLA layer.
-    #[must_use]
-    pub fn with_time_scale(mut self, time_scale: f32) -> Self {
-        self.set_time_scale(time_scale);
-        self
-    }
-
-    /// Restricts this layer to scene nodes matching `joint_mask` (`(1 << (node_id & 63)) & joint_mask != 0`).
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Base NLA layer.
-    /// - `u64` - Node eligibility bitmask.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated NLA layer.
-    #[must_use]
-    pub fn with_joint_mask(mut self, joint_mask: u64) -> Self {
-        self.set_joint_mask(joint_mask);
         self
     }
 

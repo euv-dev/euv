@@ -299,7 +299,8 @@ impl EuvToast {
                                     false,
                                 )
                                 .with_scale(scale_factor, 1.0)
-                                .with_easing(MOTION_EASE_ENTER),
+                                .set_easing(MOTION_EASE_ENTER)
+                                .to_owned(),
                             );
                         },
                         (),
@@ -324,7 +325,8 @@ impl EuvToast {
                                     true,
                                 )
                                 .with_scale(dpi_scale, 0.94)
-                                .with_easing(MOTION_EASE_EXIT),
+                                .set_easing(MOTION_EASE_EXIT)
+                                .to_owned(),
                             );
                         },
                         (),

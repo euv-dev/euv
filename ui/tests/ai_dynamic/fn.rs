@@ -465,7 +465,8 @@ fn headless_interactive_mount_click_conditional_repeat_and_light_dark_render() {
         win.set_size(960, 720).set_render(RenderConfig::software());
         let mut cfg: AppConfig = AppConfig::default();
         cfg.set_window(win);
-        let mut app: App = App::new(cfg.with_headless(true)).expect("headless app");
+        let _: &mut AppConfig = cfg.set_headless(true);
+        let mut app: App = App::new(cfg).expect("headless app");
         let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, mode);
         let events_log: Rc<RefCell<Vec<AiDynamicHostEvent>>> = Rc::new(RefCell::new(Vec::new()));
         let events_cb: Rc<RefCell<Vec<AiDynamicHostEvent>>> = Rc::clone(&events_log);
@@ -547,7 +548,8 @@ fn headless_streaming_json_signal_upgrades_live_from_partial_to_complete() {
     win.set_size(800, 600).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(win);
-    let mut app: App = App::new(cfg.with_headless(true)).expect("headless app");
+    let _: &mut AppConfig = cfg.set_headless(true);
+    let mut app: App = App::new(cfg).expect("headless app");
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let json_sig: Signal<String> = Signal::new(
         r#"{"title":"Stream Demo","root":{"type":"column","children":[{"type":"text","text":"First Token"}"#
@@ -954,7 +956,8 @@ fn ai_dynamic_mounts_every_node_variant_interactive_control_and_theme_switch() {
     win.set_size(1200, 960).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(win);
-    let mut app: App = App::new(cfg.with_headless(true)).expect("headless kitchen sink app");
+    let _: &mut AppConfig = cfg.set_headless(true);
+    let mut app: App = App::new(cfg).expect("headless kitchen sink app");
     let ext_state: Signal<AiDynamicStateMap> = Signal::new(spec.get_initial_state().clone());
     let host_events: Rc<RefCell<Vec<AiDynamicHostEvent>>> = Rc::new(RefCell::new(Vec::new()));
     let host_cb: Rc<RefCell<Vec<AiDynamicHostEvent>>> = Rc::clone(&host_events);
@@ -1029,7 +1032,8 @@ fn ai_dynamic_mounts_every_node_variant_interactive_control_and_theme_switch() {
         .get_mut_window()
         .set_size(640, 480)
         .set_render(RenderConfig::software());
-    let mut app2: App = App::new(cfg2.with_headless(true)).expect("headless err json app");
+    let _: &mut AppConfig = cfg2.set_headless(true);
+    let mut app2: App = App::new(cfg2).expect("headless err json app");
     let err_root: NodeId = app2.mount(move || {
         EuvAiDynamicUi::from_json_signal(json_err_sig, tokens)
             .hide_header(true)
@@ -1370,7 +1374,8 @@ badge_b = Badge("Ready", "primary")
     win.set_size(800, 600).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(win);
-    let mut app: App = App::new(cfg.with_headless(true)).expect("create headless app");
+    let _: &mut AppConfig = cfg.set_headless(true);
+    let mut app: App = App::new(cfg).expect("create headless app");
     let stream_sig: Signal<String> = Signal::new(full_openui[..cut].to_string());
     let state_sig: Signal<AiDynamicStateMap> = Signal::new(AiDynamicStateMap::new());
     let root_id: NodeId = app.mount(move || {
@@ -1446,7 +1451,8 @@ extras = Column([Textarea("bio", "Notes"), RadioGroup("choice", ["Alpha", "Beta"
     win.set_size(800, 600).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(win);
-    let mut app: App = App::new(cfg.with_headless(true)).expect("create headless app");
+    let _: &mut AppConfig = cfg.set_headless(true);
+    let mut app: App = App::new(cfg).expect("create headless app");
     let state_sig: Signal<AiDynamicStateMap> = Signal::new(spec.get_initial_state().clone());
     let _: NodeId = app.mount(move || {
         EuvAiDynamicUi::from_spec(spec, tokens)
@@ -1990,7 +1996,8 @@ play_tone(440, 50, 0.2, "square");
     win.set_size(800, 600).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(win);
-    let mut app: App = App::new(cfg.with_headless(true)).expect("headless app");
+    let _: &mut AppConfig = cfg.set_headless(true);
+    let mut app: App = App::new(cfg).expect("headless app");
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::default(), ThemeMode::Light);
     let spec_sig: Signal<Option<AiDynamicSpec>> = Signal::new(None);
     let root_id: NodeId =
@@ -2105,7 +2112,8 @@ s3d_auto = Viewport3d("Auto3D", { shape: "cube", accent: "#22c55e", auto_rotate:
     win.set_size(960, 800).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(win);
-    let mut app: App = App::new(cfg.with_headless(true)).expect("headless app");
+    let _: &mut AppConfig = cfg.set_headless(true);
+    let mut app: App = App::new(cfg).expect("headless app");
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::default(), ThemeMode::Dark);
     let state_sig: Signal<AiDynamicStateMap> = Signal::new(spec.get_initial_state().clone());
     let root_id: NodeId = app.mount(move || {
@@ -2233,7 +2241,8 @@ fn ai_dynamic_vm_openui_and_serde_defaults_full_branch_coverage() {
     win.set_size(900, 700).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(win);
-    let mut app: App = App::new(cfg.with_headless(true)).expect("headless defaults app");
+    let _: &mut AppConfig = cfg.set_headless(true);
+    let mut app: App = App::new(cfg).expect("headless defaults app");
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::default(), ThemeMode::Light);
     let _: NodeId = app.mount(move || EuvAiDynamicUi::from_spec(minimal_spec, tokens).mount());
     let _: FrameStats = app.step_frame().expect("defaults render frame");

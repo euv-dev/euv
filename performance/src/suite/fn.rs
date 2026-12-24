@@ -1,5 +1,25 @@
 use super::*;
 
+/// Initializes a headless `App` from `config_spec` and invokes `body`, returning `fallback` on platform error.
+///
+/// # Arguments
+///
+/// - `AppConfig` - Application configuration whose headless flag will be enabled.
+/// - `R` - Fallback result returned if initialization fails.
+/// - `F` - Benchmark closure receiving the initialized headless `App`.
+///
+/// # Returns
+///
+/// - `R` - Value returned by `body`, or `fallback` when initialization fails.
+#[must_use]
+pub(crate) fn run_headless_bench_app<R, F>(mut config_spec: AppConfig, fallback: R, body: F) -> R
+where
+    F: FnOnce(App) -> R,
+{
+    let _: &mut AppConfig = config_spec.set_headless(true);
+    App::new(config_spec).map_or(fallback, body)
+}
+
 /// Benchmarks fine-grained `Signal` updates propagating through a diamond `Memo` graph.
 ///
 /// # Arguments
@@ -211,75 +231,77 @@ pub(crate) fn bench_software_full_redraw(iterations: usize) -> BenchMetric {
     win.set_size(800, 600).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let Ok(mut app) = App::new(config_spec.with_headless(true)) else {
-        return build_metric(BENCH_SW_FULL_NAME, count, Duration::ZERO, String::new());
-    };
-    let _: NodeId = app.mount(|| {
-        let column_twelfth_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Space::Padding(Edges::all(SPACE_LG))
-            Space::Gap(Length::Number(SPACE_MD))
-        };
-        view! {
-            column {
-                style: column_twelfth_style
-                EuvHeader {
-                    title: BENCH_TITLE.to_string()
-                    subtitle: BENCH_SUBTITLE.to_string()
-                    tokens: tokens
-                }
-                EuvCard {
-                    title: BENCH_TITLE.to_string()
-                    tokens: tokens
-                    subtitle: BENCH_SUBTITLE
-                    EuvBadge {
-                        label: BENCH_BADGE.to_string()
-                        tone: EuvTone::Primary
-                        tokens: tokens
+    run_headless_bench_app(
+        config_spec,
+        build_metric(BENCH_SW_FULL_NAME, count, Duration::ZERO, String::new()),
+        move |mut app: App| {
+            let _: NodeId = app.mount(|| {
+                let column_twelfth_style: Style = style! {
+                    Width::Size(Length::Percent(100.0))
+                    Space::Padding(Edges::all(SPACE_LG))
+                    Space::Gap(Length::Number(SPACE_MD))
+                };
+                view! {
+                    column {
+                        style: column_twelfth_style
+                        EuvHeader {
+                            title: BENCH_TITLE.to_string()
+                            subtitle: BENCH_SUBTITLE.to_string()
+                            tokens: tokens
+                        }
+                        EuvCard {
+                            title: BENCH_TITLE.to_string()
+                            tokens: tokens
+                            subtitle: BENCH_SUBTITLE
+                            EuvBadge {
+                                label: BENCH_BADGE.to_string()
+                                tone: EuvTone::Primary
+                                tokens: tokens
+                            }
+                            EuvProgress {
+                                value: 0.72
+                                tokens: tokens
+                            }
+                        }
                     }
-                    EuvProgress {
-                        value: 0.72
-                        tokens: tokens
-                    }
                 }
+            });
+            let wid: WindowId = app.get_window_state().get_id();
+            for _ in 0..BENCH_RENDER_WARMUP_FRAMES {
+                app.dispatch_window_event(WindowEvent::RedrawRequested(wid));
+                let _: Result<FrameStats, PlatformError> = app.step_frame();
             }
-        }
-    });
-    let wid: WindowId = app.get_window_state().get_id();
-    for _ in 0..BENCH_RENDER_WARMUP_FRAMES {
-        app.dispatch_window_event(WindowEvent::RedrawRequested(wid));
-        let _: Result<FrameStats, PlatformError> = app.step_frame();
-    }
-    let alloc_guard: AllocationScopeGuard = AllocationScopeGuard::enter();
-    let start: Instant = Instant::now();
-    let mut last_hash: u64 = 0;
-    let mut last_batches: usize = 0;
-    for _ in 0..count {
-        app.dispatch_window_event(WindowEvent::RedrawRequested(wid));
-        if let Ok(stats) = app.step_frame() {
-            last_hash = stats.get_frame_hash();
-            last_batches = stats.get_draw_batches();
-        }
-    }
-    let elapsed: Duration = start.elapsed();
-    let alloc_snap: AllocationSnapshot = alloc_guard.elapsed_snapshot();
-    drop(alloc_guard);
-    assert!(
-        last_batches > 0,
-        "render_software_full_redraw must execute non-zero draw batches"
-    );
-    let denom: f64 = count as f64;
-    build_metric(
-        BENCH_SW_FULL_NAME,
-        count,
-        elapsed,
-        format!(
-            "batches={last_batches} allocs={:.1}/f bytes={:.0}B/f hash={last_hash:#018x}",
-            (alloc_snap.get_alloc_count() as f64) / denom,
-            (alloc_snap.get_bytes_allocated() as f64) / denom,
-        ),
+            let alloc_guard: AllocationScopeGuard = AllocationScopeGuard::enter();
+            let start: Instant = Instant::now();
+            let mut last_hash: u64 = 0;
+            let mut last_batches: usize = 0;
+            for _ in 0..count {
+                app.dispatch_window_event(WindowEvent::RedrawRequested(wid));
+                let stats: FrameStats = app.step_frame().unwrap_or_default();
+                last_hash = stats.get_frame_hash();
+                last_batches = stats.get_draw_batches();
+            }
+            let elapsed: Duration = start.elapsed();
+            let alloc_snap: AllocationSnapshot = alloc_guard.elapsed_snapshot();
+            drop(alloc_guard);
+            assert!(
+                last_batches > 0,
+                "render_software_full_redraw must execute non-zero draw batches"
+            );
+            let denom: f64 = count as f64;
+            build_metric(
+                BENCH_SW_FULL_NAME,
+                count,
+                elapsed,
+                format!(
+                    "batches={last_batches} allocs={:.1}/f bytes={:.0}B/f hash={last_hash:#018x}",
+                    (alloc_snap.get_alloc_count() as f64) / denom,
+                    (alloc_snap.get_bytes_allocated() as f64) / denom,
+                ),
+            )
+            .with_allocations(alloc_snap)
+        },
     )
-    .with_allocations(alloc_snap)
 }
 
 /// Benchmarks 256 dynamic 2D rigid bodies stepping through spatial-hash broad-phase and narrow-phase collision resolution.
@@ -710,68 +732,71 @@ pub(crate) fn bench_stress_long_list_100k(iterations: usize) -> BenchMetric {
     win.set_size(400, 720).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let Ok(mut app) = App::new(config_spec.with_headless(true)) else {
-        return build_metric(
+    run_headless_bench_app(
+        config_spec,
+        build_metric(
             BENCH_STRESS_LONG_LIST_NAME,
             count,
             Duration::ZERO,
             String::new(),
-        );
-    };
-    let scroll_y: Signal<f32> = Signal::new(0.0);
-    let _: NodeId = app.mount(|| {
-        let vlist: EuvVirtualList =
-            EuvVirtualList::new(100_000, 36.0, scroll_y, tokens).viewport_height(680.0);
-        vlist.mount_with(move |idx: usize| {
-            let row_seventh_style: Style = style! {
-                Width::Size(Length::Percent(100.0))
-                Height::Size(Length::Number(36.0))
-                Space::Padding(Edges::symmetric(SPACE_XS, SPACE_MD))
-                Flex::AlignItems(AlignItems::Center)
-                Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
-            };
-            let text_eleventh_style: Style = style! {
-                Text::Size(Length::Number(13.0))
-                Text::Color(palette.get_foreground())
-            };
-            view! {
-                row {
-                    style: row_seventh_style
-                    text {
-                        style: text_eleventh_style
-                        { format!("{BENCH_ROW_LABEL} #{idx}") }
+        ),
+        move |mut app: App| {
+            let scroll_y: Signal<f32> = Signal::new(0.0);
+            let _: NodeId = app.mount(|| {
+                let vlist: EuvVirtualList =
+                    EuvVirtualList::new(100_000, 36.0, scroll_y, tokens).viewport_height(680.0);
+                vlist.mount_with(move |idx: usize| {
+                let row_seventh_style: Style = style! {
+                    Width::Size(Length::Percent(100.0))
+                    Height::Size(Length::Number(36.0))
+                    Space::Padding(Edges::symmetric(SPACE_XS, SPACE_MD))
+                    Flex::AlignItems(AlignItems::Center)
+                    Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
+                };
+                let text_eleventh_style: Style = style! {
+                    Text::Size(Length::Number(13.0))
+                    Text::Color(palette.get_foreground())
+                };
+                view! {
+                    row {
+                        style: row_seventh_style
+                        text {
+                            style: text_eleventh_style
+                            { format!("{BENCH_ROW_LABEL} #{idx}") }
+                        }
                     }
                 }
+            })
+            });
+            let _: Result<FrameStats, PlatformError> = app.step_frame();
+            let alloc_guard: AllocationScopeGuard = AllocationScopeGuard::enter();
+            let start: Instant = Instant::now();
+            let mut last_shaded: usize = 0;
+            for step in 1..=count {
+                let next_y: f32 = ((step as f32) * 144.0) % 3_500_000.0;
+                let _: bool = scroll_y.set_if_changed(next_y);
+                last_shaded = app
+                    .step_frame()
+                    .map_or(last_shaded, |stats: FrameStats| stats.get_pixels_shaded());
             }
-        })
-    });
-    let _: Result<FrameStats, PlatformError> = app.step_frame();
-    let alloc_guard: AllocationScopeGuard = AllocationScopeGuard::enter();
-    let start: Instant = Instant::now();
-    let mut last_shaded: usize = 0;
-    for step in 1..=count {
-        let next_y: f32 = ((step as f32) * 144.0) % 3_500_000.0;
-        let _: bool = scroll_y.set_if_changed(next_y);
-        if let Ok(stats) = app.step_frame() {
-            last_shaded = stats.get_pixels_shaded();
-        }
-    }
-    let elapsed: Duration = start.elapsed();
-    let alloc_snap: AllocationSnapshot = alloc_guard.elapsed_snapshot();
-    drop(alloc_guard);
-    let denom: f64 = count as f64;
-    build_metric(
-        BENCH_STRESS_LONG_LIST_NAME,
-        count,
-        elapsed,
-        format!(
-            "rows=100000 scroll_y={:.0}px shaded={last_shaded} allocs={:.1}/f bytes={:.0}B/f",
-            scroll_y.get_untracked(),
-            (alloc_snap.get_alloc_count() as f64) / denom,
-            (alloc_snap.get_bytes_allocated() as f64) / denom,
-        ),
+            let elapsed: Duration = start.elapsed();
+            let alloc_snap: AllocationSnapshot = alloc_guard.elapsed_snapshot();
+            drop(alloc_guard);
+            let denom: f64 = count as f64;
+            build_metric(
+            BENCH_STRESS_LONG_LIST_NAME,
+            count,
+            elapsed,
+            format!(
+                "rows=100000 scroll_y={:.0}px shaded={last_shaded} allocs={:.1}/f bytes={:.0}B/f",
+                scroll_y.get_untracked(),
+                (alloc_snap.get_alloc_count() as f64) / denom,
+                (alloc_snap.get_bytes_allocated() as f64) / denom,
+            ),
+        )
+        .with_allocations(alloc_snap)
+        },
     )
-    .with_allocations(alloc_snap)
 }
 
 /// Stress-benchmarks a deeply nested 2,000-node Flex/Grid layout tree under repeated full and dirty-subtree layout passes.
@@ -919,64 +944,68 @@ pub(crate) fn bench_stress_bulk_reactive_1000(iterations: usize) -> BenchMetric 
     win.set_size(800, 600).set_render(RenderConfig::hardware());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let Ok(mut app) = App::new(config_spec.with_headless(true)) else {
-        return build_metric(
+    run_headless_bench_app(
+        config_spec,
+        build_metric(
             BENCH_STRESS_BULK_REACTIVE_NAME,
             count,
             Duration::ZERO,
             String::new(),
-        );
-    };
-    let mut signals: Vec<Signal<u32>> = Vec::with_capacity(1_000);
-    for idx in 0..1_000u32 {
-        signals.push(Signal::new(idx));
-    }
-    let signals_mount: Vec<Signal<u32>> = signals.clone();
-    let _: NodeId = app.mount(move || {
-        let derived_memos: Vec<Memo<u32>> = signals_mount
-            .into_iter()
-            .map(|sig: Signal<u32>| Memo::new(move || sig.get().wrapping_mul(3).wrapping_add(1)))
-            .collect();
-        let scroll_fifth_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Height::Size(Length::Percent(100.0))
-            Space::Gap(Length::Number(2.0))
-        };
-        let text_eighth_style: Style = style! {
-            Text::Size(Length::Number(12.0))
-            Text::Color(palette.get_foreground())
-        };
-        view! {
-            scroll {
-                style: scroll_fifth_style
-                for derived in derived_memos.into_iter() {
-                    text {
-                        style: text_eighth_style
-                        { move || format!("{BENCH_CELL_LABEL} {}", derived.get()) }
+        ),
+        move |mut app: App| {
+            let mut signals: Vec<Signal<u32>> = Vec::with_capacity(1_000);
+            for idx in 0..1_000u32 {
+                signals.push(Signal::new(idx));
+            }
+            let signals_mount: Vec<Signal<u32>> = signals.clone();
+            let _: NodeId = app.mount(move || {
+                let derived_memos: Vec<Memo<u32>> = signals_mount
+                    .into_iter()
+                    .map(|sig: Signal<u32>| {
+                        Memo::new(move || sig.get().wrapping_mul(3).wrapping_add(1))
+                    })
+                    .collect();
+                let scroll_fifth_style: Style = style! {
+                    Width::Size(Length::Percent(100.0))
+                    Height::Size(Length::Percent(100.0))
+                    Space::Gap(Length::Number(2.0))
+                };
+                let text_eighth_style: Style = style! {
+                    Text::Size(Length::Number(12.0))
+                    Text::Color(palette.get_foreground())
+                };
+                view! {
+                    scroll {
+                        style: scroll_fifth_style
+                        for derived in derived_memos.into_iter() {
+                            text {
+                                style: text_eighth_style
+                                { move || format!("{BENCH_CELL_LABEL} {}", derived.get()) }
+                            }
+                        }
                     }
                 }
+            });
+            let _: Result<FrameStats, PlatformError> = app.step_frame();
+            let start: Instant = Instant::now();
+            let mut last_rev: u64 = 0;
+            for tick in 1..=(count as u32) {
+                ReactiveRuntime::batch(|| {
+                    for (idx, sig) in signals.iter().enumerate() {
+                        let _: bool = sig.set_if_changed(tick.wrapping_add(idx as u32));
+                    }
+                });
+                ReactiveRuntime::flush_effects();
+                let _: Result<FrameStats, PlatformError> = app.step_frame();
+                last_rev = app.get_last_rendered_revision();
             }
-        }
-    });
-    let _: Result<FrameStats, PlatformError> = app.step_frame();
-    let start: Instant = Instant::now();
-    let mut last_rev: u64 = 0;
-    for tick in 1..=(count as u32) {
-        ReactiveRuntime::batch(|| {
-            for (idx, sig) in signals.iter().enumerate() {
-                let _: bool = sig.set_if_changed(tick.wrapping_add(idx as u32));
-            }
-        });
-        ReactiveRuntime::flush_effects();
-        if app.step_frame().is_ok() {
-            last_rev = app.get_last_rendered_revision();
-        }
-    }
-    build_metric(
-        BENCH_STRESS_BULK_REACTIVE_NAME,
-        count,
-        start.elapsed(),
-        format!("components=1000 final_rev={last_rev}"),
+            build_metric(
+                BENCH_STRESS_BULK_REACTIVE_NAME,
+                count,
+                start.elapsed(),
+                format!("components=1000 final_rev={last_rev}"),
+            )
+        },
     )
 }
 
@@ -997,86 +1026,92 @@ pub(crate) fn bench_stress_wasm_dynamic_hotswap(iterations: usize) -> BenchMetri
     win.set_size(640, 480).set_render(RenderConfig::hardware());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let Ok(mut app) = App::new(config_spec.with_headless(true)) else {
-        return build_metric(
+    run_headless_bench_app(
+        config_spec,
+        build_metric(
             BENCH_STRESS_WASM_LOAD_NAME,
             count,
             Duration::ZERO,
             String::new(),
-        );
-    };
-    let hub: DynamicUpdateHub = app.get_dynamic_hub().clone();
-    let registry: RegistryWasmFetcher = RegistryWasmFetcher::default();
-    let wasm_v1: Vec<u8> =
-        WasmSandboxConfig::build_partial_widget_wasm(BENCH_WASM_TITLE_V1, 1, 0x2563EB);
-    let wasm_v2: Vec<u8> =
-        WasmSandboxConfig::build_partial_widget_wasm(BENCH_WASM_TITLE_V2, 2, 0x7C3AED);
-    let csum_v1: u64 = WasmSandboxConfig::compute_checksum(&wasm_v1);
-    let csum_v2: u64 = WasmSandboxConfig::compute_checksum(&wasm_v2);
-    registry.register(
-        BENCH_WASM_URL_V1.to_string(),
-        wasm_v1,
-        BENCH_WASM_ETAG_V1.to_string(),
-        WasmFaultKind::None,
-    );
-    registry.register(
-        BENCH_WASM_URL_V2.to_string(),
-        wasm_v2,
-        BENCH_WASM_ETAG_V2.to_string(),
-        WasmFaultKind::None,
-    );
-    let manager: WasmDynamicManager =
-        WasmDynamicManager::new(hub.clone(), Rc::new(registry), WasmSandboxConfig::default());
-    let hub_slot: DynamicUpdateHub = hub;
-    let _: NodeId = app.mount(move || {
-        let text_seventh_style: Style = style! {
-            Text::Size(Length::Number(14.0))
-        };
-        view! {
-            slot {
-                id: BENCH_WASM_SLOT
-                hub: hub_slot
-                text {
-                    style: text_seventh_style
-                    { BENCH_TITLE }
+        ),
+        move |mut app: App| {
+            let hub: DynamicUpdateHub = app.get_dynamic_hub().clone();
+            let registry: RegistryWasmFetcher = RegistryWasmFetcher::default();
+            let wasm_v1: Vec<u8> =
+                WasmSandboxConfig::build_partial_widget_wasm(BENCH_WASM_TITLE_V1, 1, 0x2563EB);
+            let wasm_v2: Vec<u8> =
+                WasmSandboxConfig::build_partial_widget_wasm(BENCH_WASM_TITLE_V2, 2, 0x7C3AED);
+            let csum_v1: u64 = WasmSandboxConfig::compute_checksum(&wasm_v1);
+            let csum_v2: u64 = WasmSandboxConfig::compute_checksum(&wasm_v2);
+            registry.register(
+                BENCH_WASM_URL_V1.to_string(),
+                wasm_v1,
+                BENCH_WASM_ETAG_V1.to_string(),
+                WasmFaultKind::None,
+            );
+            registry.register(
+                BENCH_WASM_URL_V2.to_string(),
+                wasm_v2,
+                BENCH_WASM_ETAG_V2.to_string(),
+                WasmFaultKind::None,
+            );
+            let manager: WasmDynamicManager = WasmDynamicManager::new(
+                hub.clone(),
+                Rc::new(registry),
+                WasmSandboxConfig::default(),
+            );
+            let hub_slot: DynamicUpdateHub = hub;
+            let _: NodeId = app.mount(move || {
+                let text_seventh_style: Style = style! {
+                    Text::Size(Length::Number(14.0))
+                };
+                view! {
+                    slot {
+                        id: BENCH_WASM_SLOT
+                        hub: hub_slot
+                        text {
+                            style: text_seventh_style
+                            { BENCH_TITLE }
+                        }
+                    }
                 }
-            }
-        }
-    });
-    let _: Result<FrameStats, PlatformError> = app.step_frame();
-    let start: Instant = Instant::now();
-    let mut completed: usize = 0;
-    for cycle in 0..count {
-        let base_ver: u64 = ((cycle as u64) * 2) + 1;
-        let req_v1: WasmDownloadRequest = WasmDownloadRequest::partial(
-            BENCH_WASM_URL_V1.to_string(),
-            BENCH_WASM_SLOT.to_string(),
-            base_ver,
-        )
-        .with_checksum(csum_v1)
-        .with_allow_downgrade(true);
-        let req_v2: WasmDownloadRequest = WasmDownloadRequest::partial(
-            BENCH_WASM_URL_V2.to_string(),
-            BENCH_WASM_SLOT.to_string(),
-            base_ver + 1,
-        )
-        .with_checksum(csum_v2)
-        .with_allow_downgrade(true);
-        if manager.load_and_mount(req_v1, BENCH_WASM_SIGN_KEY).is_ok()
-            && manager.load_and_mount(req_v2, BENCH_WASM_SIGN_KEY).is_ok()
-            && manager
-                .rollback_partial(BENCH_WASM_SLOT, BENCH_WASM_ROLLBACK_REASON)
-                .is_ok()
-        {
+            });
             let _: Result<FrameStats, PlatformError> = app.step_frame();
-            completed += 1;
-        }
-    }
-    build_metric(
-        BENCH_STRESS_WASM_LOAD_NAME,
-        count,
-        start.elapsed(),
-        format!("cycles={completed} cache={}", manager.cache_len()),
+            let start: Instant = Instant::now();
+            let mut completed: usize = 0;
+            for cycle in 0..count {
+                let base_ver: u64 = ((cycle as u64) * 2) + 1;
+                let mut req_v1: WasmDownloadRequest = WasmDownloadRequest::partial(
+                    BENCH_WASM_URL_V1.to_string(),
+                    BENCH_WASM_SLOT.to_string(),
+                    base_ver,
+                );
+                let _: &mut WasmDownloadRequest = req_v1
+                    .set_expected_checksum(csum_v1)
+                    .set_allow_downgrade(true);
+                let mut req_v2: WasmDownloadRequest = WasmDownloadRequest::partial(
+                    BENCH_WASM_URL_V2.to_string(),
+                    BENCH_WASM_SLOT.to_string(),
+                    base_ver + 1,
+                );
+                let _: &mut WasmDownloadRequest = req_v2
+                    .set_expected_checksum(csum_v2)
+                    .set_allow_downgrade(true);
+                let swapped: bool = manager.load_and_mount(req_v1, BENCH_WASM_SIGN_KEY).is_ok()
+                    & manager.load_and_mount(req_v2, BENCH_WASM_SIGN_KEY).is_ok()
+                    & manager
+                        .rollback_partial(BENCH_WASM_SLOT, BENCH_WASM_ROLLBACK_REASON)
+                        .is_ok();
+                let _: Result<FrameStats, PlatformError> = app.step_frame();
+                completed += usize::from(swapped);
+            }
+            build_metric(
+                BENCH_STRESS_WASM_LOAD_NAME,
+                count,
+                start.elapsed(),
+                format!("cycles={completed} cache={}", manager.cache_len()),
+            )
+        },
     )
 }
 
@@ -1098,78 +1133,81 @@ pub(crate) fn bench_stress_hidpi_4x_1440x3168(iterations: usize) -> BenchMetric 
     win.set_size(360, 792).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let Ok(mut app) = App::new(config_spec.with_headless(true)) else {
-        return build_metric(
+    run_headless_bench_app(
+        config_spec,
+        build_metric(
             BENCH_STRESS_HIDPI_4X_NAME,
             count,
             Duration::ZERO,
             String::new(),
-        );
-    };
-    let mut scroll_id: NodeId = NodeId::default();
-    let _: NodeId = app.mount(|| {
-        let scroll_quaternary_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Height::Size(Length::Percent(100.0))
-            Space::Padding(Edges::all(SPACE_MD))
-            Space::Gap(Length::Number(SPACE_MD))
-            Paint::Background(tokens.get_palette().get_background())
-        };
-        view! {
-            scroll {
-                node_ref: scroll_id
-                style: scroll_quaternary_style
-                for idx in 0..16usize {
-                    EuvCard {
-                        title: format!("{BENCH_TITLE} #{idx}")
-                        tokens: tokens
-                        subtitle: BENCH_CARD_CAPTION
-                        EuvBadge {
-                            label: BENCH_BADGE.to_string()
-                            tone: EuvTone::Primary
-                            tokens: tokens
-                        }
-                        EuvProgress {
-                            value: ((idx % 9) as f32 + 1.0) * 0.1
-                            tokens: tokens
+        ),
+        move |mut app: App| {
+            let mut scroll_id: NodeId = NodeId::default();
+            let _: NodeId = app.mount(|| {
+                let scroll_quaternary_style: Style = style! {
+                    Width::Size(Length::Percent(100.0))
+                    Height::Size(Length::Percent(100.0))
+                    Space::Padding(Edges::all(SPACE_MD))
+                    Space::Gap(Length::Number(SPACE_MD))
+                    Paint::Background(tokens.get_palette().get_background())
+                };
+                view! {
+                    scroll {
+                        node_ref: scroll_id
+                        style: scroll_quaternary_style
+                        for idx in 0..16usize {
+                            EuvCard {
+                                title: format!("{BENCH_TITLE} #{idx}")
+                                tokens: tokens
+                                subtitle: BENCH_CARD_CAPTION
+                                EuvBadge {
+                                    label: BENCH_BADGE.to_string()
+                                    tone: EuvTone::Primary
+                                    tokens: tokens
+                                }
+                                EuvProgress {
+                                    value: ((idx % 9) as f32 + 1.0) * 0.1
+                                    tokens: tokens
+                                }
+                            }
                         }
                     }
                 }
+            });
+            app.set_exact_physical_viewport(1440, 3168, 4.0);
+            let _: Result<FrameStats, PlatformError> = app.step_frame();
+            let alloc_guard: AllocationScopeGuard = AllocationScopeGuard::enter();
+            let start: Instant = Instant::now();
+            let mut last_shaded: usize = 0;
+            for step in 1..=count {
+                let offset_y: f32 = ((step as f32) * 18.5) % 800.0;
+                app.get_scene().with_write(
+                    |tree: &mut SceneTree| {
+                        tree.set_scroll_offset(scroll_id, Point::new(0.0, offset_y));
+                    },
+                    (),
+                );
+                last_shaded = app
+                    .step_frame()
+                    .map_or(last_shaded, |stats: FrameStats| stats.get_pixels_shaded());
             }
-        }
-    });
-    app.set_exact_physical_viewport(1440, 3168, 4.0);
-    let _: Result<FrameStats, PlatformError> = app.step_frame();
-    let alloc_guard: AllocationScopeGuard = AllocationScopeGuard::enter();
-    let start: Instant = Instant::now();
-    let mut last_shaded: usize = 0;
-    for step in 1..=count {
-        let offset_y: f32 = ((step as f32) * 18.5) % 800.0;
-        app.get_scene().with_write(
-            |tree: &mut SceneTree| {
-                tree.set_scroll_offset(scroll_id, Point::new(0.0, offset_y));
-            },
-            (),
-        );
-        if let Ok(stats) = app.step_frame() {
-            last_shaded = stats.get_pixels_shaded();
-        }
-    }
-    let elapsed: Duration = start.elapsed();
-    let alloc_snap: AllocationSnapshot = alloc_guard.elapsed_snapshot();
-    drop(alloc_guard);
-    let denom: f64 = count as f64;
-    build_metric(
-        BENCH_STRESS_HIDPI_4X_NAME,
-        count,
-        elapsed,
-        format!(
-            "res=1440x3168@4x shaded={last_shaded} allocs={:.1}/f bytes={:.0}B/f",
-            (alloc_snap.get_alloc_count() as f64) / denom,
-            (alloc_snap.get_bytes_allocated() as f64) / denom,
-        ),
+            let elapsed: Duration = start.elapsed();
+            let alloc_snap: AllocationSnapshot = alloc_guard.elapsed_snapshot();
+            drop(alloc_guard);
+            let denom: f64 = count as f64;
+            build_metric(
+                BENCH_STRESS_HIDPI_4X_NAME,
+                count,
+                elapsed,
+                format!(
+                    "res=1440x3168@4x shaded={last_shaded} allocs={:.1}/f bytes={:.0}B/f",
+                    (alloc_snap.get_alloc_count() as f64) / denom,
+                    (alloc_snap.get_bytes_allocated() as f64) / denom,
+                ),
+            )
+            .with_allocations(alloc_snap)
+        },
     )
-    .with_allocations(alloc_snap)
 }
 
 /// Stress-benchmarks 240Hz touch-pan scroll physics, thumb-lift anti-reversal filtering, and 1,000-node scene hit-testing.
@@ -1189,86 +1227,87 @@ pub(crate) fn bench_stress_scroll_physics_and_hittest(iterations: usize) -> Benc
     win.set_size(360, 792).set_render(RenderConfig::hardware());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let Ok(mut app) = App::new(config_spec.with_headless(true)) else {
-        return build_metric(
+    run_headless_bench_app(
+        config_spec,
+        build_metric(
             BENCH_STRESS_INPUT_HITTEST_NAME,
             count,
             Duration::ZERO,
             String::new(),
-        );
-    };
-    let _: NodeId = app.mount(|| {
-        let scroll_tertiary_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Height::Size(Length::Percent(100.0))
-            Space::Gap(Length::Number(4.0))
-        };
-        let row_fifth_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Height::Size(Length::Number(32.0))
-            Interact::Cursor(CursorIcon::Pointer)
-        };
-        view! {
-            scroll {
-                style: scroll_tertiary_style
-                for idx in 0..1_000usize {
-                    row {
-                        style: row_fifth_style
-                        text {
-                            { format!("{BENCH_ROW_LABEL} {idx}") }
+        ),
+        move |mut app: App| {
+            let _: NodeId = app.mount(|| {
+                let scroll_tertiary_style: Style = style! {
+                    Width::Size(Length::Percent(100.0))
+                    Height::Size(Length::Percent(100.0))
+                    Space::Gap(Length::Number(4.0))
+                };
+                let row_fifth_style: Style = style! {
+                    Width::Size(Length::Percent(100.0))
+                    Height::Size(Length::Number(32.0))
+                    Interact::Cursor(CursorIcon::Pointer)
+                };
+                view! {
+                    scroll {
+                        style: scroll_tertiary_style
+                        for idx in 0..1_000usize {
+                            row {
+                                style: row_fifth_style
+                                text {
+                                    { format!("{BENCH_ROW_LABEL} {idx}") }
+                                }
+                            }
                         }
                     }
                 }
+            });
+            let wid: WindowId = app.get_window_state().get_id();
+            let _: Result<FrameStats, PlatformError> = app.step_game_frame(1.0 / 120.0);
+            let alloc_guard: AllocationScopeGuard = AllocationScopeGuard::enter();
+            let start: Instant = Instant::now();
+            let mut hits: usize = 0;
+            app.dispatch_window_event(WindowEvent::PointerDown(
+                wid,
+                PointerEvent::touch(1, 180.0, 620.0),
+            ));
+            for step in 0..count {
+                let pos_y: f32 = 620.0 - ((step % 48) as f32) * 8.0;
+                app.dispatch_window_event(WindowEvent::PointerMove(
+                    wid,
+                    PointerEvent::touch(1, 180.0, pos_y),
+                ));
+                let found: bool = app.get_scene().with_read(
+                    |tree: &SceneTree| {
+                        LayoutEngine::hit_test_tree(tree, Point::new(180.0, 320.0)).is_some()
+                    },
+                    false,
+                );
+                hits += usize::from(found);
+                if step % 2 == 0 {
+                    let _: Result<FrameStats, PlatformError> = app.step_game_frame(1.0 / 240.0);
+                }
             }
-        }
-    });
-    let wid: WindowId = app.get_window_state().get_id();
-    let _: Result<FrameStats, PlatformError> = app.step_game_frame(1.0 / 120.0);
-    let alloc_guard: AllocationScopeGuard = AllocationScopeGuard::enter();
-    let start: Instant = Instant::now();
-    let mut hits: usize = 0;
-    app.dispatch_window_event(WindowEvent::PointerDown(
-        wid,
-        PointerEvent::touch(1, 180.0, 620.0),
-    ));
-    for step in 0..count {
-        let pos_y: f32 = 620.0 - ((step % 48) as f32) * 8.0;
-        app.dispatch_window_event(WindowEvent::PointerMove(
-            wid,
-            PointerEvent::touch(1, 180.0, pos_y),
-        ));
-        let found: bool = app.get_scene().with_read(
-            |tree: &SceneTree| {
-                LayoutEngine::hit_test_tree(tree, Point::new(180.0, 320.0)).is_some()
-            },
-            false,
-        );
-        if found {
-            hits += 1;
-        }
-        if step % 2 == 0 {
-            let _: Result<FrameStats, PlatformError> = app.step_game_frame(1.0 / 240.0);
-        }
-    }
-    app.dispatch_window_event(WindowEvent::PointerUp(
-        wid,
-        PointerEvent::touch(1, 180.0, 240.0),
-    ));
-    let elapsed: Duration = start.elapsed();
-    let alloc_snap: AllocationSnapshot = alloc_guard.elapsed_snapshot();
-    drop(alloc_guard);
-    let denom: f64 = count as f64;
-    build_metric(
-        BENCH_STRESS_INPUT_HITTEST_NAME,
-        count,
-        elapsed,
-        format!(
-            "nodes=1000 hits={hits} allocs={:.1}/f bytes={:.0}B/f",
-            (alloc_snap.get_alloc_count() as f64) / denom,
-            (alloc_snap.get_bytes_allocated() as f64) / denom,
-        ),
+            app.dispatch_window_event(WindowEvent::PointerUp(
+                wid,
+                PointerEvent::touch(1, 180.0, 240.0),
+            ));
+            let elapsed: Duration = start.elapsed();
+            let alloc_snap: AllocationSnapshot = alloc_guard.elapsed_snapshot();
+            drop(alloc_guard);
+            let denom: f64 = count as f64;
+            build_metric(
+                BENCH_STRESS_INPUT_HITTEST_NAME,
+                count,
+                elapsed,
+                format!(
+                    "nodes=1000 hits={hits} allocs={:.1}/f bytes={:.0}B/f",
+                    (alloc_snap.get_alloc_count() as f64) / denom,
+                    (alloc_snap.get_bytes_allocated() as f64) / denom,
+                ),
+            )
+            .with_allocations(alloc_snap)
+        },
     )
-    .with_allocations(alloc_snap)
 }
 
 /// Benchmarks forced 800x600 software redraw of 12 `Overflow::Hidden` rounded cards with borders, shadows, badges, progress bars, and wrapped text.
@@ -1291,23 +1330,24 @@ pub(crate) fn bench_software_rounded_clip_cards(iterations: usize) -> BenchMetri
     win.set_size(800, 600).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let Ok(mut app) = App::new(config_spec.with_headless(true)) else {
-        return build_metric(
+    run_headless_bench_app(
+        config_spec,
+        build_metric(
             BENCH_SW_ROUNDED_CLIP_NAME,
             count,
             Duration::ZERO,
             String::new(),
-        );
-    };
-    let _: NodeId = app.mount(|| {
-        let grid_quaternary_style: Style = style! {
-            Layout::GridColumns(GridTracks::Count(3))
-            Width::Size(Length::Percent(100.0))
-            Height::Size(Length::Percent(100.0))
-            Space::Padding(Edges::all(SPACE_SM))
-            Space::Gap(Length::Number(SPACE_SM))
-            Paint::Background(palette.get_background())
-        };
+        ),
+        move |mut app: App| {
+            let _: NodeId = app.mount(|| {
+                let grid_quaternary_style: Style = style! {
+                    Layout::GridColumns(GridTracks::Count(3))
+                    Width::Size(Length::Percent(100.0))
+                    Height::Size(Length::Percent(100.0))
+                    Space::Padding(Edges::all(SPACE_SM))
+                    Space::Gap(Length::Number(SPACE_SM))
+                    Paint::Background(palette.get_background())
+                };
         let column_ninth_style: Style = style! {
             Width::Size(Length::Percent(100.0))
             Space::Padding(Edges::all(SPACE_SM))
@@ -1366,23 +1406,24 @@ pub(crate) fn bench_software_rounded_clip_cards(iterations: usize) -> BenchMetri
             }
         }
     });
-    let wid: WindowId = app.get_window_state().get_id();
-    let _: Result<FrameStats, PlatformError> = app.step_frame();
-    let start: Instant = Instant::now();
-    let mut last_hash: u64 = 0;
-    let mut last_shaded: usize = 0;
-    for _ in 0..count {
-        app.dispatch_window_event(WindowEvent::RedrawRequested(wid));
-        if let Ok(stats) = app.step_frame() {
-            last_hash = stats.get_frame_hash();
-            last_shaded = stats.get_pixels_shaded();
-        }
-    }
-    build_metric(
-        BENCH_SW_ROUNDED_CLIP_NAME,
-        count,
-        start.elapsed(),
-        format!("cards=12 shaded={last_shaded} hash={last_hash:#018x}"),
+            let wid: WindowId = app.get_window_state().get_id();
+            let _: Result<FrameStats, PlatformError> = app.step_frame();
+            let start: Instant = Instant::now();
+            let mut last_hash: u64 = 0;
+            let mut last_shaded: usize = 0;
+            for _ in 0..count {
+                app.dispatch_window_event(WindowEvent::RedrawRequested(wid));
+                let stats: FrameStats = app.step_frame().unwrap_or_default();
+                last_hash = stats.get_frame_hash();
+                last_shaded = stats.get_pixels_shaded();
+            }
+            build_metric(
+                BENCH_SW_ROUNDED_CLIP_NAME,
+                count,
+                start.elapsed(),
+                format!("cards=12 shaded={last_shaded} hash={last_hash:#018x}"),
+            )
+        },
     )
 }
 
@@ -1403,204 +1444,211 @@ pub(crate) fn bench_software_primitives_image_vec(iterations: usize) -> BenchMet
     win.set_size(800, 600).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let Ok(mut app) = App::new(config_spec.with_headless(true)) else {
-        return build_metric(
+    run_headless_bench_app(
+        config_spec,
+        build_metric(
             BENCH_SW_PRIMITIVES_NAME,
             count,
             Duration::ZERO,
             String::new(),
-        );
-    };
-    let img_opaque: ImageBuffer = build_test_image_buffer(128, 128, 255);
-    let img_rounded: ImageBuffer = build_test_image_buffer(96, 96, 224);
-    let sprite_sheet: ImageBuffer = build_test_image_buffer(128, 128, 255);
-    let img_canvas_opaque: ImageBuffer = img_opaque.clone();
-    let img_canvas_scaled: ImageBuffer = img_rounded.clone();
-    let canvas_sprites: ImageBuffer = sprite_sheet;
-    let _: NodeId = app.mount(move || {
-        let painter = move |bounds: Rect, display_list: &mut DisplayList| {
-            let bx: f32 = bounds.get_x();
-            let by: f32 = bounds.get_y();
-            display_list.push(DrawCommand::LinearGradientRect {
-                rect: Rect::new(bx + 8.0, by + 8.0, 240.0, 110.0),
-                gradient: LinearGradient::new(
-                    0.0,
-                    Color::rgb(37, 99, 235),
-                    Color::rgb(124, 58, 237),
-                ),
-                radius: CornerRadius::all(14.0),
-            });
-            display_list.push(DrawCommand::LinearGradientRect {
-                rect: Rect::new(bx + 260.0, by + 8.0, 240.0, 110.0),
-                gradient: LinearGradient::new(
-                    45.0,
-                    Color::rgb(16, 185, 129),
-                    Color::rgb(14, 165, 233),
-                ),
-                radius: CornerRadius::all(14.0),
-            });
-            display_list.push(DrawCommand::Image {
-                rect: Rect::new(bx + 516.0, by + 8.0, 128.0, 128.0),
-                buffer: img_canvas_opaque.clone(),
-                radius: CornerRadius::all(0.0),
-                opacity: 1.0,
-            });
-            display_list.push(DrawCommand::Image {
-                rect: Rect::new(bx + 654.0, by + 8.0, 130.0, 116.0),
-                buffer: img_canvas_scaled.clone(),
-                radius: CornerRadius::all(18.0),
-                opacity: 1.0,
-            });
-            for idx in 0..8usize {
-                let fx: f32 = bx + 12.0 + (idx as f32) * 94.0;
-                let tint: Color = if idx % 2 == 0 {
-                    Color::rgb(255, 255, 255)
-                } else {
-                    Color::rgba(220, 235, 255, 220)
+        ),
+        move |mut app: App| {
+            let img_opaque: ImageBuffer = build_test_image_buffer(128, 128, 255);
+            let img_rounded: ImageBuffer = build_test_image_buffer(96, 96, 224);
+            let sprite_sheet: ImageBuffer = build_test_image_buffer(128, 128, 255);
+            let img_canvas_opaque: ImageBuffer = img_opaque.clone();
+            let img_canvas_scaled: ImageBuffer = img_rounded.clone();
+            let canvas_sprites: ImageBuffer = sprite_sheet;
+            let _: NodeId = app.mount(move || {
+                let painter = move |bounds: Rect, display_list: &mut DisplayList| {
+                    let bx: f32 = bounds.get_x();
+                    let by: f32 = bounds.get_y();
+                    display_list.push(DrawCommand::LinearGradientRect {
+                        rect: Rect::new(bx + 8.0, by + 8.0, 240.0, 110.0),
+                        gradient: LinearGradient::new(
+                            0.0,
+                            Color::rgb(37, 99, 235),
+                            Color::rgb(124, 58, 237),
+                        ),
+                        radius: CornerRadius::all(14.0),
+                    });
+                    display_list.push(DrawCommand::LinearGradientRect {
+                        rect: Rect::new(bx + 260.0, by + 8.0, 240.0, 110.0),
+                        gradient: LinearGradient::new(
+                            45.0,
+                            Color::rgb(16, 185, 129),
+                            Color::rgb(14, 165, 233),
+                        ),
+                        radius: CornerRadius::all(14.0),
+                    });
+                    display_list.push(DrawCommand::Image {
+                        rect: Rect::new(bx + 516.0, by + 8.0, 128.0, 128.0),
+                        buffer: img_canvas_opaque.clone(),
+                        radius: CornerRadius::all(0.0),
+                        opacity: 1.0,
+                    });
+                    display_list.push(DrawCommand::Image {
+                        rect: Rect::new(bx + 654.0, by + 8.0, 130.0, 116.0),
+                        buffer: img_canvas_scaled.clone(),
+                        radius: CornerRadius::all(18.0),
+                        opacity: 1.0,
+                    });
+                    for idx in 0..8usize {
+                        let fx: f32 = bx + 12.0 + (idx as f32) * 94.0;
+                        let tint: Color = if idx % 2 == 0 {
+                            Color::rgb(255, 255, 255)
+                        } else {
+                            Color::rgba(220, 235, 255, 220)
+                        };
+                        display_list.push(DrawCommand::SpriteRegion {
+                            rect: Rect::new(fx, by + 150.0, 76.0, 64.0),
+                            buffer: canvas_sprites.clone(),
+                            src_rect: Rect::new(
+                                ((idx % 4) as f32) * 32.0,
+                                ((idx / 4) as f32) * 64.0,
+                                32.0,
+                                64.0,
+                            ),
+                            tint,
+                        });
+                    }
+                    for idx in 0..12usize {
+                        let cx: f32 = bx + 42.0 + (idx as f32) * 62.0;
+                        let cy: f32 = by + 258.0 + ((idx % 2) as f32) * 26.0;
+                        display_list.push(DrawCommand::Circle {
+                            center: Point::new(cx, cy),
+                            radius: 14.0 + ((idx % 4) as f32) * 4.0,
+                            color: Color::rgba(
+                                59 + ((idx as u8) * 14),
+                                130,
+                                246 - ((idx as u8) * 12),
+                                235,
+                            ),
+                        });
+                    }
+                    for idx in 0..16usize {
+                        let lx: f32 = bx + 16.0 + (idx as f32) * 46.0;
+                        display_list.push(DrawCommand::Line {
+                            from: Point::new(lx, by + 312.0),
+                            to: Point::new(lx + 72.0, by + 372.0),
+                            color: Color::rgba(244, 63, 94, 230),
+                            width: 2.5 + ((idx % 3) as f32) * 1.5,
+                        });
+                    }
+                    for idx in 0..12usize {
+                        let tx: f32 = bx + 18.0 + (idx as f32) * 62.0;
+                        let ty: f32 = by + 392.0;
+                        let (p0, p1, p2): (Point, Point, Point) = if idx % 2 == 0 {
+                            (
+                                Point::new(tx, ty + 48.0),
+                                Point::new(tx + 28.0, ty),
+                                Point::new(tx + 54.0, ty + 48.0),
+                            )
+                        } else {
+                            (
+                                Point::new(tx, ty),
+                                Point::new(tx + 54.0, ty),
+                                Point::new(tx + 27.0, ty + 48.0),
+                            )
+                        };
+                        display_list.push(DrawCommand::Triangle {
+                            p0,
+                            p1,
+                            p2,
+                            color: Color::rgba(234, 179, 8, 225),
+                        });
+                    }
                 };
-                display_list.push(DrawCommand::SpriteRegion {
-                    rect: Rect::new(fx, by + 150.0, 76.0, 64.0),
-                    buffer: canvas_sprites.clone(),
-                    src_rect: Rect::new(
-                        ((idx % 4) as f32) * 32.0,
-                        ((idx / 4) as f32) * 64.0,
-                        32.0,
-                        64.0,
-                    ),
-                    tint,
-                });
-            }
-            for idx in 0..12usize {
-                let cx: f32 = bx + 42.0 + (idx as f32) * 62.0;
-                let cy: f32 = by + 258.0 + ((idx % 2) as f32) * 26.0;
-                display_list.push(DrawCommand::Circle {
-                    center: Point::new(cx, cy),
-                    radius: 14.0 + ((idx % 4) as f32) * 4.0,
-                    color: Color::rgba(59 + ((idx as u8) * 14), 130, 246 - ((idx as u8) * 12), 235),
-                });
-            }
-            for idx in 0..16usize {
-                let lx: f32 = bx + 16.0 + (idx as f32) * 46.0;
-                display_list.push(DrawCommand::Line {
-                    from: Point::new(lx, by + 312.0),
-                    to: Point::new(lx + 72.0, by + 372.0),
-                    color: Color::rgba(244, 63, 94, 230),
-                    width: 2.5 + ((idx % 3) as f32) * 1.5,
-                });
-            }
-            for idx in 0..12usize {
-                let tx: f32 = bx + 18.0 + (idx as f32) * 62.0;
-                let ty: f32 = by + 392.0;
-                let (p0, p1, p2): (Point, Point, Point) = if idx % 2 == 0 {
-                    (
-                        Point::new(tx, ty + 48.0),
-                        Point::new(tx + 28.0, ty),
-                        Point::new(tx + 54.0, ty + 48.0),
-                    )
-                } else {
-                    (
-                        Point::new(tx, ty),
-                        Point::new(tx + 54.0, ty),
-                        Point::new(tx + 27.0, ty + 48.0),
-                    )
+                let column_eighth_style: Style = style! {
+                    Width::Size(Length::Percent(100.0))
+                    Height::Size(Length::Percent(100.0))
+                    Space::Padding(Edges::all(SPACE_SM))
+                    Space::Gap(Length::Number(SPACE_SM))
+                    Paint::Background(Color::rgb(15, 23, 42))
                 };
-                display_list.push(DrawCommand::Triangle {
-                    p0,
-                    p1,
-                    p2,
-                    color: Color::rgba(234, 179, 8, 225),
-                });
-            }
-        };
-        let column_eighth_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Height::Size(Length::Percent(100.0))
-            Space::Padding(Edges::all(SPACE_SM))
-            Space::Gap(Length::Number(SPACE_SM))
-            Paint::Background(Color::rgb(15, 23, 42))
-        };
-        let row_tertiary_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Height::Size(Length::Number(104.0))
-            Space::Gap(Length::Number(SPACE_SM))
-        };
-        let view_tertiary_style: Style = style! {
-            Flex::Grow(FlexFactor::One)
-            Height::Size(Length::Percent(100.0))
-            Paint::Gradient(LinearGradient::new(
-                0.0,
-                Color::rgb(30, 64, 175),
-                Color::rgb(15, 23, 42),
-            ))
-            Paint::Radius(Length::Number(12.0))
-        };
-        let view_quaternary_style: Style = style! {
-            Flex::Grow(FlexFactor::One)
-            Height::Size(Length::Percent(100.0))
-            Paint::Gradient(LinearGradient::new(
-                135.0,
-                Color::rgb(168, 85, 247),
-                Color::rgb(236, 72, 153),
-            ))
-            Paint::Radius(Length::Number(12.0))
-        };
-        let image_style: Style = style! {
-            Width::Size(Length::Number(96.0))
-            Height::Size(Length::Number(96.0))
-        };
-        let image_secondary_style: Style = style! {
-            Width::Size(Length::Number(132.0))
-            Height::Size(Length::Number(96.0))
-            Paint::Radius(Length::Number(14.0))
-        };
-        let canvas_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Flex::Grow(FlexFactor::One)
-        };
-        view! {
-            column {
-                style: column_eighth_style
-                row {
-                    style: row_tertiary_style
-                    view {
-                        style: view_tertiary_style
-                    }
-                    view {
-                        style: view_quaternary_style
-                    }
-                    image {
-                        source: img_opaque
-                        style: image_style
-                    }
-                    image {
-                        source: img_rounded
-                        style: image_secondary_style
+                let row_tertiary_style: Style = style! {
+                    Width::Size(Length::Percent(100.0))
+                    Height::Size(Length::Number(104.0))
+                    Space::Gap(Length::Number(SPACE_SM))
+                };
+                let view_tertiary_style: Style = style! {
+                    Flex::Grow(FlexFactor::One)
+                    Height::Size(Length::Percent(100.0))
+                    Paint::Gradient(LinearGradient::new(
+                        0.0,
+                        Color::rgb(30, 64, 175),
+                        Color::rgb(15, 23, 42),
+                    ))
+                    Paint::Radius(Length::Number(12.0))
+                };
+                let view_quaternary_style: Style = style! {
+                    Flex::Grow(FlexFactor::One)
+                    Height::Size(Length::Percent(100.0))
+                    Paint::Gradient(LinearGradient::new(
+                        135.0,
+                        Color::rgb(168, 85, 247),
+                        Color::rgb(236, 72, 153),
+                    ))
+                    Paint::Radius(Length::Number(12.0))
+                };
+                let image_style: Style = style! {
+                    Width::Size(Length::Number(96.0))
+                    Height::Size(Length::Number(96.0))
+                };
+                let image_secondary_style: Style = style! {
+                    Width::Size(Length::Number(132.0))
+                    Height::Size(Length::Number(96.0))
+                    Paint::Radius(Length::Number(14.0))
+                };
+                let canvas_style: Style = style! {
+                    Width::Size(Length::Percent(100.0))
+                    Flex::Grow(FlexFactor::One)
+                };
+                view! {
+                    column {
+                        style: column_eighth_style
+                        row {
+                            style: row_tertiary_style
+                            view {
+                                style: view_tertiary_style
+                            }
+                            view {
+                                style: view_quaternary_style
+                            }
+                            image {
+                                source: img_opaque
+                                style: image_style
+                            }
+                            image {
+                                source: img_rounded
+                                style: image_secondary_style
+                            }
+                        }
+                        canvas {
+                            style: canvas_style
+                            painter: painter
+                        }
                     }
                 }
-                canvas {
-                    style: canvas_style
-                    painter: painter
-                }
+            });
+            let wid: WindowId = app.get_window_state().get_id();
+            let _: Result<FrameStats, PlatformError> = app.step_frame();
+            let start: Instant = Instant::now();
+            let mut last_hash: u64 = 0;
+            let mut last_shaded: usize = 0;
+            for _ in 0..count {
+                app.dispatch_window_event(WindowEvent::RedrawRequested(wid));
+                let stats: FrameStats = app.step_frame().unwrap_or_default();
+                last_hash = stats.get_frame_hash();
+                last_shaded = stats.get_pixels_shaded();
             }
-        }
-    });
-    let wid: WindowId = app.get_window_state().get_id();
-    let _: Result<FrameStats, PlatformError> = app.step_frame();
-    let start: Instant = Instant::now();
-    let mut last_hash: u64 = 0;
-    let mut last_shaded: usize = 0;
-    for _ in 0..count {
-        app.dispatch_window_event(WindowEvent::RedrawRequested(wid));
-        if let Ok(stats) = app.step_frame() {
-            last_hash = stats.get_frame_hash();
-            last_shaded = stats.get_pixels_shaded();
-        }
-    }
-    build_metric(
-        BENCH_SW_PRIMITIVES_NAME,
-        count,
-        start.elapsed(),
-        format!("shaded={last_shaded} hash={last_hash:#018x}"),
+            build_metric(
+                BENCH_SW_PRIMITIVES_NAME,
+                count,
+                start.elapsed(),
+                format!("shaded={last_shaded} hash={last_hash:#018x}"),
+            )
+        },
     )
 }
 
@@ -1623,108 +1671,108 @@ pub(crate) fn bench_software_portal_overlay_anim(iterations: usize) -> BenchMetr
     win.set_size(360, 640).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let Ok(mut app) = App::new(config_spec.with_headless(true)) else {
-        return build_metric(
+    run_headless_bench_app(
+        config_spec,
+        build_metric(
             BENCH_SW_PORTAL_ANIM_NAME,
             count,
             Duration::ZERO,
             String::new(),
-        );
-    };
-    let drawer_open: Signal<bool> = Signal::new(false);
-    let _: NodeId = app.mount(move || {
-        let column_seventh_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Space::Gap(Length::Number(SPACE_SM))
-        };
-        let text_quaternary_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Text::Size(Length::Number(13.0))
-            Text::Color(palette.get_muted_foreground())
-        };
-        let drawer_body: NodeId = view! {
-            column {
-                style: column_seventh_style
-                text {
-                    style: text_quaternary_style
-                    { BENCH_DRAWER_BODY }
-                }
-                EuvBadge {
-                    label: BENCH_BADGE.to_string()
-                    tone: EuvTone::Primary
-                    tokens: tokens
-                }
-                EuvProgress {
-                    value: 0.68
-                    tokens: tokens
-                }
-            }
-        };
-        let column_sixth_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Height::Size(Length::Percent(100.0))
-            Space::Padding(Edges::all(SPACE_SM))
-            Space::Gap(Length::Number(SPACE_SM))
-            Paint::Background(palette.get_background())
-        };
-        let grid_tertiary_style: Style = style! {
-            Layout::GridColumns(GridTracks::Count(2))
-            Width::Size(Length::Percent(100.0))
-            Space::Gap(Length::Number(SPACE_SM))
-        };
-        view! {
-            column {
-                style: column_sixth_style
-                grid {
-                    style: grid_tertiary_style
-                    for idx in 0..8usize {
-                        EuvCard {
-                            title: format!("{BENCH_TITLE} #{idx}")
+        ),
+        move |mut app: App| {
+            let drawer_open: Signal<bool> = Signal::new(false);
+            let _: NodeId = app.mount(move || {
+                let column_seventh_style: Style = style! {
+                    Width::Size(Length::Percent(100.0))
+                    Space::Gap(Length::Number(SPACE_SM))
+                };
+                let text_quaternary_style: Style = style! {
+                    Width::Size(Length::Percent(100.0))
+                    Text::Size(Length::Number(13.0))
+                    Text::Color(palette.get_muted_foreground())
+                };
+                let drawer_body: NodeId = view! {
+                    column {
+                        style: column_seventh_style
+                        text {
+                            style: text_quaternary_style
+                            { BENCH_DRAWER_BODY }
+                        }
+                        EuvBadge {
+                            label: BENCH_BADGE.to_string()
+                            tone: EuvTone::Primary
                             tokens: tokens
-                            subtitle: BENCH_CARD_CAPTION
-                            EuvBadge {
-                                label: BENCH_BADGE.to_string()
-                                tone: EuvTone::Primary
-                                tokens: tokens
+                        }
+                        EuvProgress {
+                            value: 0.68
+                            tokens: tokens
+                        }
+                    }
+                };
+                let column_sixth_style: Style = style! {
+                    Width::Size(Length::Percent(100.0))
+                    Height::Size(Length::Percent(100.0))
+                    Space::Padding(Edges::all(SPACE_SM))
+                    Space::Gap(Length::Number(SPACE_SM))
+                    Paint::Background(palette.get_background())
+                };
+                let grid_tertiary_style: Style = style! {
+                    Layout::GridColumns(GridTracks::Count(2))
+                    Width::Size(Length::Percent(100.0))
+                    Space::Gap(Length::Number(SPACE_SM))
+                };
+                view! {
+                    column {
+                        style: column_sixth_style
+                        grid {
+                            style: grid_tertiary_style
+                            for idx in 0..8usize {
+                                EuvCard {
+                                    title: format!("{BENCH_TITLE} #{idx}")
+                                    tokens: tokens
+                                    subtitle: BENCH_CARD_CAPTION
+                                    EuvBadge {
+                                        label: BENCH_BADGE.to_string()
+                                        tone: EuvTone::Primary
+                                        tokens: tokens
+                                    }
+                                    EuvProgress {
+                                        value: ((idx % 7) as f32 + 1.0) * 0.12
+                                        tokens: tokens
+                                    }
+                                }
                             }
-                            EuvProgress {
-                                value: ((idx % 7) as f32 + 1.0) * 0.12
-                                tokens: tokens
-                            }
+                        }
+                        EuvDrawer {
+                            open: drawer_open
+                            title: BENCH_DRAWER_TITLE.to_string()
+                            body: drawer_body
+                            tokens: tokens
                         }
                     }
                 }
-                EuvDrawer {
-                    open: drawer_open
-                    title: BENCH_DRAWER_TITLE.to_string()
-                    body: drawer_body
-                    tokens: tokens
+            });
+            app.set_exact_physical_viewport(720, 1280, 2.0);
+            let _: Result<FrameStats, PlatformError> = app.step_frame();
+            let toggle_step: usize = (count / 2).max(1);
+            let alloc_guard: AllocationScopeGuard = AllocationScopeGuard::enter();
+            let start: Instant = Instant::now();
+            let mut last_hash: u64 = 0;
+            let mut last_shaded: usize = 0;
+            let _: bool = drawer_open.set_if_changed(true);
+            for step in 0..count {
+                if step == toggle_step {
+                    let _: bool = drawer_open.set_if_changed(false);
                 }
+                let stats: FrameStats = app.step_game_frame(1.0 / 120.0).unwrap_or_default();
+                last_hash = stats.get_frame_hash();
+                last_shaded = stats.get_pixels_shaded();
             }
-        }
-    });
-    app.set_exact_physical_viewport(720, 1280, 2.0);
-    let _: Result<FrameStats, PlatformError> = app.step_frame();
-    let toggle_step: usize = (count / 2).max(1);
-    let alloc_guard: AllocationScopeGuard = AllocationScopeGuard::enter();
-    let start: Instant = Instant::now();
-    let mut last_hash: u64 = 0;
-    let mut last_shaded: usize = 0;
-    let _: bool = drawer_open.set_if_changed(true);
-    for step in 0..count {
-        if step == toggle_step && count > 1 {
-            let _: bool = drawer_open.set_if_changed(false);
-        }
-        if let Ok(stats) = app.step_game_frame(1.0 / 120.0) {
-            last_hash = stats.get_frame_hash();
-            last_shaded = stats.get_pixels_shaded();
-        }
-    }
-    let elapsed: Duration = start.elapsed();
-    let alloc_snap: AllocationSnapshot = alloc_guard.elapsed_snapshot();
-    drop(alloc_guard);
-    let denom: f64 = count as f64;
-    build_metric(
+            let elapsed: Duration = start.elapsed();
+            let alloc_snap: AllocationSnapshot = alloc_guard.elapsed_snapshot();
+            drop(alloc_guard);
+            let denom: f64 = count as f64;
+            build_metric(
         BENCH_SW_PORTAL_ANIM_NAME,
         count,
         elapsed,
@@ -1735,6 +1783,8 @@ pub(crate) fn bench_software_portal_overlay_anim(iterations: usize) -> BenchMetr
         ),
     )
     .with_allocations(alloc_snap)
+        },
+    )
 }
 
 /// Benchmarks active per-frame dirty mutation through `PaintPass::build` and `HardwareRenderer::render` on every iteration.
@@ -1756,95 +1806,95 @@ pub(crate) fn bench_hardware_active_batching(iterations: usize) -> BenchMetric {
     win.set_size(800, 600).set_render(RenderConfig::hardware());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let Ok(mut app) = App::new(config_spec.with_headless(true)) else {
-        return build_metric(
+    run_headless_bench_app(
+        config_spec,
+        build_metric(
             BENCH_HW_ACTIVE_BATCH_NAME,
             count,
             Duration::ZERO,
             String::new(),
-        );
-    };
-    let mut accent_node: NodeId = NodeId::default();
-    let _: NodeId = app.mount(|| {
-        let column_fifth_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Height::Size(Length::Percent(100.0))
-            Space::Padding(Edges::all(SPACE_MD))
-            Space::Gap(Length::Number(SPACE_SM))
-            Paint::Background(palette.get_background())
-        };
-        let view_secondary_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Height::Size(Length::Number(12.0))
-            Paint::Radius(Length::Number(6.0))
-            Paint::Background(palette.get_primary())
-        };
-        let grid_secondary_style: Style = style! {
-            Layout::GridColumns(GridTracks::Count(2))
-            Width::Size(Length::Percent(100.0))
-            Space::Gap(Length::Number(SPACE_SM))
-        };
-        view! {
-            column {
-                style: column_fifth_style
-                EuvHeader {
-                    title: BENCH_TITLE.to_string()
-                    subtitle: BENCH_SUBTITLE.to_string()
-                    tokens: tokens
-                }
-                view {
-                    node_ref: accent_node
-                    style: view_secondary_style
-                }
-                grid {
-                    style: grid_secondary_style
-                    for idx in 0..8usize {
-                        EuvCard {
-                            title: format!("{BENCH_TITLE} #{idx}")
+        ),
+        move |mut app: App| {
+            let mut accent_node: NodeId = NodeId::default();
+            let _: NodeId = app.mount(|| {
+                let column_fifth_style: Style = style! {
+                    Width::Size(Length::Percent(100.0))
+                    Height::Size(Length::Percent(100.0))
+                    Space::Padding(Edges::all(SPACE_MD))
+                    Space::Gap(Length::Number(SPACE_SM))
+                    Paint::Background(palette.get_background())
+                };
+                let view_secondary_style: Style = style! {
+                    Width::Size(Length::Percent(100.0))
+                    Height::Size(Length::Number(12.0))
+                    Paint::Radius(Length::Number(6.0))
+                    Paint::Background(palette.get_primary())
+                };
+                let grid_secondary_style: Style = style! {
+                    Layout::GridColumns(GridTracks::Count(2))
+                    Width::Size(Length::Percent(100.0))
+                    Space::Gap(Length::Number(SPACE_SM))
+                };
+                view! {
+                    column {
+                        style: column_fifth_style
+                        EuvHeader {
+                            title: BENCH_TITLE.to_string()
+                            subtitle: BENCH_SUBTITLE.to_string()
                             tokens: tokens
-                            subtitle: BENCH_SUBTITLE
-                            EuvBadge {
-                                label: BENCH_BADGE.to_string()
-                                tone: EuvTone::Primary
-                                tokens: tokens
-                            }
-                            EuvProgress {
-                                value: ((idx % 7) as f32 + 1.0) * 0.12
-                                tokens: tokens
+                        }
+                        view {
+                            node_ref: accent_node
+                            style: view_secondary_style
+                        }
+                        grid {
+                            style: grid_secondary_style
+                            for idx in 0..8usize {
+                                EuvCard {
+                                    title: format!("{BENCH_TITLE} #{idx}")
+                                    tokens: tokens
+                                    subtitle: BENCH_SUBTITLE
+                                    EuvBadge {
+                                        label: BENCH_BADGE.to_string()
+                                        tone: EuvTone::Primary
+                                        tokens: tokens
+                                    }
+                                    EuvProgress {
+                                        value: ((idx % 7) as f32 + 1.0) * 0.12
+                                        tokens: tokens
+                                    }
+                                }
                             }
                         }
                     }
                 }
+            });
+            let _: Result<FrameStats, PlatformError> = app.step_frame();
+            let alloc_guard: AllocationScopeGuard = AllocationScopeGuard::enter();
+            let start: Instant = Instant::now();
+            let mut last_batches: usize = 0;
+            let mut total_batches: usize = 0;
+            for step in 0..count {
+                let next_opacity: f32 = if step % 2 == 0 { 0.85 } else { 1.0 };
+                app.get_scene().with_write(
+                    |tree: &mut SceneTree| {
+                        let _: bool =
+                            tree.mutate_style(accent_node, |computed_style: &mut Style| {
+                                let _: &mut PaintStyle =
+                                    computed_style.get_mut_paint().set_opacity(next_opacity);
+                            });
+                    },
+                    (),
+                );
+                let stats: FrameStats = app.step_frame().unwrap_or_default();
+                last_batches = stats.get_draw_batches();
+                total_batches += last_batches;
             }
-        }
-    });
-    let _: Result<FrameStats, PlatformError> = app.step_frame();
-    let alloc_guard: AllocationScopeGuard = AllocationScopeGuard::enter();
-    let start: Instant = Instant::now();
-    let mut last_batches: usize = 0;
-    let mut total_batches: usize = 0;
-    for step in 0..count {
-        let next_opacity: f32 = if step % 2 == 0 { 0.85 } else { 1.0 };
-        app.get_scene().with_write(
-            |tree: &mut SceneTree| {
-                if let Some(node) = tree.get_node(accent_node) {
-                    let mut computed_style: Style = *node.style_ref();
-                    computed_style.get_mut_paint().set_opacity(next_opacity);
-                    tree.set_style(accent_node, computed_style);
-                }
-            },
-            (),
-        );
-        if let Ok(stats) = app.step_frame() {
-            last_batches = stats.get_draw_batches();
-            total_batches += last_batches;
-        }
-    }
-    let elapsed: Duration = start.elapsed();
-    let alloc_snap: AllocationSnapshot = alloc_guard.elapsed_snapshot();
-    drop(alloc_guard);
-    let denom: f64 = count as f64;
-    build_metric(
+            let elapsed: Duration = start.elapsed();
+            let alloc_snap: AllocationSnapshot = alloc_guard.elapsed_snapshot();
+            drop(alloc_guard);
+            let denom: f64 = count as f64;
+            build_metric(
         BENCH_HW_ACTIVE_BATCH_NAME,
         count,
         elapsed,
@@ -1855,6 +1905,8 @@ pub(crate) fn bench_hardware_active_batching(iterations: usize) -> BenchMetric {
         ),
     )
     .with_allocations(alloc_snap)
+        },
+    )
 }
 
 /// Benchmarks `DeterministicTextMeasurer::measure` and `measure_size` on mixed ASCII/CJK paragraphs alongside hot `GlyphAtlas` hits.
@@ -1920,72 +1972,74 @@ pub(crate) fn bench_app_smooth_scroll_fractional(iterations: usize) -> BenchMetr
     win.set_size(360, 792).set_render(RenderConfig::hardware());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let Ok(mut app) = App::new(config_spec.with_headless(true)) else {
-        return build_metric(
+    run_headless_bench_app(
+        config_spec,
+        build_metric(
             BENCH_APP_SMOOTH_SCROLL_NAME,
             count,
             Duration::ZERO,
             String::new(),
-        );
-    };
-    let _: NodeId = app.mount(|| {
-        let scroll_secondary_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Height::Size(Length::Percent(100.0))
-            Space::Gap(Length::Number(4.0))
-        };
-        let row_secondary_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Height::Size(Length::Number(32.0))
-            Interact::Cursor(CursorIcon::Pointer)
-        };
-        view! {
-            scroll {
-                style: scroll_secondary_style
-                for idx in 0..1_000usize {
-                    row {
-                        style: row_secondary_style
-                        text {
-                            { format!("{BENCH_ROW_LABEL} #{idx}") }
+        ),
+        move |mut app: App| {
+            let _: NodeId = app.mount(|| {
+                let scroll_secondary_style: Style = style! {
+                    Width::Size(Length::Percent(100.0))
+                    Height::Size(Length::Percent(100.0))
+                    Space::Gap(Length::Number(4.0))
+                };
+                let row_secondary_style: Style = style! {
+                    Width::Size(Length::Percent(100.0))
+                    Height::Size(Length::Number(32.0))
+                    Interact::Cursor(CursorIcon::Pointer)
+                };
+                view! {
+                    scroll {
+                        style: scroll_secondary_style
+                        for idx in 0..1_000usize {
+                            row {
+                                style: row_secondary_style
+                                text {
+                                    { format!("{BENCH_ROW_LABEL} #{idx}") }
+                                }
+                            }
                         }
                     }
                 }
+            });
+            let wid: WindowId = app.get_window_state().get_id();
+            let _: Result<FrameStats, PlatformError> = app.step_game_frame(1.0 / 120.0);
+            let alloc_guard: AllocationScopeGuard = AllocationScopeGuard::enter();
+            let start: Instant = Instant::now();
+            let mut total_layout_nodes: usize = 0;
+            let mut total_batches: usize = 0;
+            for step in 0..count {
+                let hover_y: f32 = 120.0 + ((step % 40) as f32) * 8.0;
+                app.dispatch_window_event(WindowEvent::PointerMove(
+                    wid,
+                    PointerEvent::mouse(180.0, hover_y),
+                ));
+                app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 3.7)));
+                let stats: FrameStats = app.step_game_frame(1.0 / 240.0).unwrap_or_default();
+                total_layout_nodes += stats.get_layout_nodes();
+                total_batches += stats.get_draw_batches();
             }
-        }
-    });
-    let wid: WindowId = app.get_window_state().get_id();
-    let _: Result<FrameStats, PlatformError> = app.step_game_frame(1.0 / 120.0);
-    let alloc_guard: AllocationScopeGuard = AllocationScopeGuard::enter();
-    let start: Instant = Instant::now();
-    let mut total_layout_nodes: usize = 0;
-    let mut total_batches: usize = 0;
-    for step in 0..count {
-        let hover_y: f32 = 120.0 + ((step % 40) as f32) * 8.0;
-        app.dispatch_window_event(WindowEvent::PointerMove(
-            wid,
-            PointerEvent::mouse(180.0, hover_y),
-        ));
-        app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 3.7)));
-        if let Ok(stats) = app.step_game_frame(1.0 / 240.0) {
-            total_layout_nodes += stats.get_layout_nodes();
-            total_batches += stats.get_draw_batches();
-        }
-    }
-    let elapsed: Duration = start.elapsed();
-    let alloc_snap: AllocationSnapshot = alloc_guard.elapsed_snapshot();
-    drop(alloc_guard);
-    let denom: f64 = count as f64;
-    build_metric(
-        BENCH_APP_SMOOTH_SCROLL_NAME,
-        count,
-        elapsed,
-        format!(
-            "rows=1000 layout_nodes={total_layout_nodes} batches={total_batches} allocs={:.1}/f bytes={:.0}B/f",
-            (alloc_snap.get_alloc_count() as f64) / denom,
-            (alloc_snap.get_bytes_allocated() as f64) / denom,
-        ),
+            let elapsed: Duration = start.elapsed();
+            let alloc_snap: AllocationSnapshot = alloc_guard.elapsed_snapshot();
+            drop(alloc_guard);
+            let denom: f64 = count as f64;
+            build_metric(
+            BENCH_APP_SMOOTH_SCROLL_NAME,
+            count,
+            elapsed,
+            format!(
+                "rows=1000 layout_nodes={total_layout_nodes} batches={total_batches} allocs={:.1}/f bytes={:.0}B/f",
+                (alloc_snap.get_alloc_count() as f64) / denom,
+                (alloc_snap.get_bytes_allocated() as f64) / denom,
+            ),
+        )
+        .with_allocations(alloc_snap)
+        },
     )
-    .with_allocations(alloc_snap)
 }
 
 /// Benchmarks parsing, mounting, and disposing a full GFM `EuvMarkdown` document containing a 6x4 table, task list, alert, and 60-line Rust `EuvCodeBlock`.
@@ -2146,121 +2200,125 @@ pub(crate) fn bench_ui_router_freeze_switch(iterations: usize) -> BenchMetric {
     win.set_size(800, 600).set_render(RenderConfig::hardware());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let Ok(mut app) = App::new(config_spec.with_headless(true)) else {
-        return build_metric(
+    run_headless_bench_app(
+        config_spec,
+        build_metric(
             BENCH_UI_ROUTER_FREEZE_NAME,
             count,
             Duration::ZERO,
             String::new(),
-        );
-    };
-    let mut router: EuvRouter =
-        EuvRouter::new(BENCH_ROUTE_PATHS[0]).with_default_retention(PageRetention::Freeze);
-    for idx in 0..BENCH_ROUTE_PATHS.len() {
-        let route_label: &'static str = BENCH_ROUTE_LABELS[idx];
-        router = router.route(
-            BENCH_ROUTE_PATHS[idx],
-            route_label,
-            move |_matched: &EuvRouteMatch| {
-                let counter: Signal<u32> = Signal::new(idx as u32);
-                let label_text: Box<dyn Fn() -> String> =
-                    Box::new(move || format!("{route_label} active={}", counter.get()));
-                let text_tertiary_style: Style = style! {
+        ),
+        move |mut app: App| {
+            let mut router: EuvRouter =
+                EuvRouter::new(BENCH_ROUTE_PATHS[0]).with_default_retention(PageRetention::Freeze);
+            for idx in 0..BENCH_ROUTE_PATHS.len() {
+                let route_label: &'static str = BENCH_ROUTE_LABELS[idx];
+                router = router.route(
+                    BENCH_ROUTE_PATHS[idx],
+                    route_label,
+                    move |_matched: &EuvRouteMatch| {
+                        let counter: Signal<u32> = Signal::new(idx as u32);
+                        let label_text: Box<dyn Fn() -> String> =
+                            Box::new(move || format!("{route_label} active={}", counter.get()));
+                        let text_tertiary_style: Style = style! {
+                            Width::Size(Length::Percent(100.0))
+                            Text::Size(Length::Number(13.0))
+                        };
+                        view! {
+                            EuvCard {
+                                title: route_label.to_string()
+                                tokens: tokens
+                                subtitle: BENCH_SUBTITLE
+                                text {
+                                    style: text_tertiary_style
+                                    { label_text }
+                                }
+                                EuvProgress {
+                                    value: ((idx as f32) + 1.0) * 0.11
+                                    tokens: tokens
+                                }
+                            }
+                        }
+                    },
+                );
+            }
+            let active_tab: Signal<usize> = Signal::new(0);
+            let router_mount: EuvRouter = router.clone();
+            let _: NodeId = app.mount(move || {
+                let nav_items: Vec<EuvNavItem> = BENCH_ROUTE_PATHS
+                    .iter()
+                    .zip(BENCH_ROUTE_LABELS.iter())
+                    .map(|(path, label): (&&str, &&str)| {
+                        EuvNavItem::new((*path).to_string(), (*label).to_string())
+                    })
+                    .collect();
+                let tab_labels: Vec<String> = BENCH_ROUTE_LABELS
+                    .iter()
+                    .map(|label: &&str| (*label).to_string())
+                    .collect();
+                let outlet: EuvRouterOutlet =
+                    router_mount.outlet(|_matrix_elems: &EuvRouteMatch| {
+                        view! {
+                            text {
+                                { BENCH_FALLBACK_LABEL }
+                            }
+                        }
+                    });
+                let outlet_node: NodeId = outlet.mount();
+                let row_style: Style = style! {
                     Width::Size(Length::Percent(100.0))
-                    Text::Size(Length::Number(13.0))
+                    Height::Size(Length::Percent(100.0))
+                    Space::Padding(Edges::all(SPACE_SM))
+                    Space::Gap(Length::Number(SPACE_MD))
+                };
+                let column_tertiary_style: Style = style! {
+                    Width::Size(Length::Number(180.0))
+                };
+                let column_quaternary_style: Style = style! {
+                    Flex::Grow(FlexFactor::One)
+                    Space::Gap(Length::Number(SPACE_SM))
                 };
                 view! {
-                    EuvCard {
-                        title: route_label.to_string()
-                        tokens: tokens
-                        subtitle: BENCH_SUBTITLE
-                        text {
-                            style: text_tertiary_style
-                            { label_text }
+                    row {
+                        style: row_style
+                        column {
+                            style: column_tertiary_style
+                            EuvSidebarNav {
+                                items: nav_items
+                                active_route: router_mount.get_current_path()
+                                tokens: tokens
+                            }
                         }
-                        EuvProgress {
-                            value: ((idx as f32) + 1.0) * 0.11
-                            tokens: tokens
+                        column {
+                            style: column_quaternary_style
+                            EuvTabs {
+                                labels: tab_labels
+                                active: active_tab
+                                tokens: tokens
+                            }
+                            { outlet_node }
                         }
                     }
                 }
-            },
-        );
-    }
-    let active_tab: Signal<usize> = Signal::new(0);
-    let router_mount: EuvRouter = router.clone();
-    let _: NodeId = app.mount(move || {
-        let nav_items: Vec<EuvNavItem> = BENCH_ROUTE_PATHS
-            .iter()
-            .zip(BENCH_ROUTE_LABELS.iter())
-            .map(|(path, label): (&&str, &&str)| {
-                EuvNavItem::new((*path).to_string(), (*label).to_string())
-            })
-            .collect();
-        let tab_labels: Vec<String> = BENCH_ROUTE_LABELS
-            .iter()
-            .map(|label: &&str| (*label).to_string())
-            .collect();
-        let outlet: EuvRouterOutlet = router_mount.outlet(|_matrix_elems: &EuvRouteMatch| {
-            view! {
-                text {
-                    { BENCH_FALLBACK_LABEL }
-                }
+            });
+            let _: Result<FrameStats, PlatformError> = app.step_frame();
+            let start: Instant = Instant::now();
+            for step in 0..count {
+                let idx: usize = (step + 1) % BENCH_ROUTE_PATHS.len();
+                router.push(BENCH_ROUTE_PATHS[idx]);
+                let _: bool = active_tab.set_if_changed(idx);
+                let _: Result<FrameStats, PlatformError> = app.step_frame();
             }
-        });
-        let outlet_node: NodeId = outlet.mount();
-        let row_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Height::Size(Length::Percent(100.0))
-            Space::Padding(Edges::all(SPACE_SM))
-            Space::Gap(Length::Number(SPACE_MD))
-        };
-        let column_tertiary_style: Style = style! {
-            Width::Size(Length::Number(180.0))
-        };
-        let column_quaternary_style: Style = style! {
-            Flex::Grow(FlexFactor::One)
-            Space::Gap(Length::Number(SPACE_SM))
-        };
-        view! {
-            row {
-                style: row_style
-                column {
-                    style: column_tertiary_style
-                    EuvSidebarNav {
-                        items: nav_items
-                        active_route: router_mount.get_current_path()
-                        tokens: tokens
-                    }
-                }
-                column {
-                    style: column_quaternary_style
-                    EuvTabs {
-                        labels: tab_labels
-                        active: active_tab
-                        tokens: tokens
-                    }
-                    { outlet_node }
-                }
-            }
-        }
-    });
-    let _: Result<FrameStats, PlatformError> = app.step_frame();
-    let start: Instant = Instant::now();
-    for step in 0..count {
-        let idx: usize = (step + 1) % BENCH_ROUTE_PATHS.len();
-        router.push(BENCH_ROUTE_PATHS[idx]);
-        let _: bool = active_tab.set_if_changed(idx);
-        let _: Result<FrameStats, PlatformError> = app.step_frame();
-    }
-    build_metric(
-        BENCH_UI_ROUTER_FREEZE_NAME,
-        count,
-        start.elapsed(),
-        format!(
-            "routes=8 frozen={} switches={count}",
-            router.get_frozen_count().get_untracked()
-        ),
+            build_metric(
+                BENCH_UI_ROUTER_FREEZE_NAME,
+                count,
+                start.elapsed(),
+                format!(
+                    "routes=8 frozen={} switches={count}",
+                    router.get_frozen_count().get_untracked()
+                ),
+            )
+        },
     )
 }
 
@@ -2282,77 +2340,80 @@ pub(crate) fn bench_ui_datatable_filter_select(iterations: usize) -> BenchMetric
     win.set_size(800, 600).set_render(RenderConfig::hardware());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let Ok(mut app) = App::new(config_spec.with_headless(true)) else {
-        return build_metric(
+    run_headless_bench_app(
+        config_spec,
+        build_metric(
             BENCH_UI_DATATABLE_NAME,
             count,
             Duration::ZERO,
             String::new(),
-        );
-    };
-    let headers: Vec<String> = BENCH_TABLE_HEADERS
-        .iter()
-        .map(|height_val: &&str| (*height_val).to_string())
-        .collect();
-    let mut rows: Vec<Vec<String>> = Vec::with_capacity(120);
-    for idx in 0..120usize {
-        let team: &'static str = BENCH_TABLE_TEAMS[idx % BENCH_TABLE_TEAMS.len()];
-        let status: &'static str = BENCH_TABLE_STATUSES[idx % BENCH_TABLE_STATUSES.len()];
-        rows.push(vec![
-            format!("{idx:03}"),
-            format!("{team}-{idx:03}"),
-            team.to_string(),
-            format!("{}.{}ms", 1 + (idx % 9), idx % 10),
-            status.to_string(),
-        ]);
-    }
-    let filter_sig: Signal<String> = Signal::new(String::new());
-    let sort_sig: Signal<bool> = Signal::new(true);
-    let selected_sig: Signal<Option<usize>> = Signal::new(None);
-    let _: NodeId = app.mount(move || {
-        let scroll_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Height::Size(Length::Percent(100.0))
-            Space::Padding(Edges::all(SPACE_SM))
-        };
-        view! {
-            scroll {
-                style: scroll_style
-                EuvDataTable {
-                    headers: headers
-                    rows: rows
-                    filter: filter_sig
-                    sort_ascending: sort_sig
-                    selected_row: selected_sig
-                    tokens: tokens
+        ),
+        move |mut app: App| {
+            let headers: Vec<String> = BENCH_TABLE_HEADERS
+                .iter()
+                .map(|height_val: &&str| (*height_val).to_string())
+                .collect();
+            let mut rows: Vec<Vec<String>> = Vec::with_capacity(120);
+            for idx in 0..120usize {
+                let team: &'static str = BENCH_TABLE_TEAMS[idx % BENCH_TABLE_TEAMS.len()];
+                let status: &'static str = BENCH_TABLE_STATUSES[idx % BENCH_TABLE_STATUSES.len()];
+                rows.push(vec![
+                    format!("{idx:03}"),
+                    format!("{team}-{idx:03}"),
+                    team.to_string(),
+                    format!("{}.{}ms", 1 + (idx % 9), idx % 10),
+                    status.to_string(),
+                ]);
+            }
+            let filter_sig: Signal<String> = Signal::new(String::new());
+            let sort_sig: Signal<bool> = Signal::new(true);
+            let selected_sig: Signal<Option<usize>> = Signal::new(None);
+            let _: NodeId = app.mount(move || {
+                let scroll_style: Style = style! {
+                    Width::Size(Length::Percent(100.0))
+                    Height::Size(Length::Percent(100.0))
+                    Space::Padding(Edges::all(SPACE_SM))
+                };
+                view! {
+                    scroll {
+                        style: scroll_style
+                        EuvDataTable {
+                            headers: headers
+                            rows: rows
+                            filter: filter_sig
+                            sort_ascending: sort_sig
+                            selected_row: selected_sig
+                            tokens: tokens
+                        }
+                    }
                 }
+            });
+            let _: Result<FrameStats, PlatformError> = app.step_frame();
+            let start: Instant = Instant::now();
+            for step in 0..count {
+                match step % 3 {
+                    0 => {
+                        let query: &'static str =
+                            BENCH_TABLE_FILTERS[(step / 3) % BENCH_TABLE_FILTERS.len()];
+                        let _: bool = filter_sig.set_if_changed(query.to_string());
+                    }
+                    1 => {
+                        let next_sort: bool = !sort_sig.get_untracked();
+                        let _: bool = sort_sig.set_if_changed(next_sort);
+                    }
+                    _ => {
+                        let _: bool = selected_sig.set_if_changed(Some(step % 40));
+                    }
+                }
+                let _: Result<FrameStats, PlatformError> = app.step_frame();
             }
-        }
-    });
-    let _: Result<FrameStats, PlatformError> = app.step_frame();
-    let start: Instant = Instant::now();
-    for step in 0..count {
-        match step % 3 {
-            0 => {
-                let query: &'static str =
-                    BENCH_TABLE_FILTERS[(step / 3) % BENCH_TABLE_FILTERS.len()];
-                let _: bool = filter_sig.set_if_changed(query.to_string());
-            }
-            1 => {
-                let next_sort: bool = !sort_sig.get_untracked();
-                let _: bool = sort_sig.set_if_changed(next_sort);
-            }
-            _ => {
-                let _: bool = selected_sig.set_if_changed(Some(step % 40));
-            }
-        }
-        let _: Result<FrameStats, PlatformError> = app.step_frame();
-    }
-    build_metric(
-        BENCH_UI_DATATABLE_NAME,
-        count,
-        start.elapsed(),
-        format!("rows=120 cols=5 updates={count}"),
+            build_metric(
+                BENCH_UI_DATATABLE_NAME,
+                count,
+                start.elapsed(),
+                format!("rows=120 cols=5 updates={count}"),
+            )
+        },
     )
 }
 
@@ -2430,7 +2491,8 @@ pub(crate) fn bench_ui_input_trailing_and_chat_mount(iterations: usize) -> Bench
         let mut win: WindowConfig = WindowConfig::default();
         let _: &mut WindowConfig = win.set_size(420, 480);
         let _: &mut AppConfig = cfg.set_window(win);
-        rendered_nodes += App::new(cfg.with_headless(true))
+        let _: &mut AppConfig = cfg.set_headless(true);
+        rendered_nodes += App::new(cfg)
             .map(|mut app: App| {
                 let _: NodeId = app.mount(move || {
                     let btn: NodeId = EuvButton::new(BENCH_TRAILING_BTN.to_string(), tokens)
@@ -2489,48 +2551,48 @@ pub(crate) fn bench_ui_error_boundary_happy_path(iterations: usize) -> BenchMetr
     let mut win: WindowConfig = WindowConfig::default();
     let _: &mut WindowConfig = win.set_size(400, 240);
     let _: &mut AppConfig = cfg.set_window(win);
-    let mut app: App = match App::new(cfg.with_headless(true)) {
-        Ok(app) => app,
-        Err(_) => {
-            return build_metric(
+    run_headless_bench_app(
+        cfg,
+        build_metric(
+            BENCH_UI_ERROR_BOUNDARY_HAPPY_NAME,
+            count,
+            Duration::ZERO,
+            BENCH_EB_ZERO_FAULTS.to_string(),
+        ),
+        move |mut app: App| {
+            let wid: WindowId = app.get_window_state().get_id();
+            let _: NodeId = app.mount(move || -> NodeId {
+                let on_err = move |_rec: &FaultRecord, _tel: ErrorBoundaryTelemetry| {
+                    faults_cb.set(faults_cb.get().saturating_add(1));
+                };
+                let content_fn = move || -> NodeId {
+                    EuvButton::new(BENCH_EB_LABEL.to_string(), tokens)
+                        .small()
+                        .mount()
+                };
+                EuvErrorBoundary::new(BENCH_EB_NAME.to_string(), tokens)
+                    .on_error(on_err)
+                    .content(content_fn)
+                    .mount()
+            });
+            let _: Result<FrameStats, PlatformError> = app.step_frame();
+            let ptr: PointerEvent = PointerEvent::mouse(24.0, 20.0);
+            let start: Instant = Instant::now();
+            for _ in 0..count {
+                app.dispatch_window_event(WindowEvent::PointerDown(wid, ptr));
+                app.dispatch_window_event(WindowEvent::PointerUp(wid, ptr));
+                let _: Result<FrameStats, PlatformError> = app.step_frame();
+            }
+            let elapsed: Duration = start.elapsed();
+            let fault_count: u32 = faults.get();
+            drop(app);
+            build_metric(
                 BENCH_UI_ERROR_BOUNDARY_HAPPY_NAME,
                 count,
-                Duration::ZERO,
-                BENCH_EB_ZERO_FAULTS.to_string(),
-            );
-        }
-    };
-    let wid: WindowId = app.get_window_state().get_id();
-    let _: NodeId = app.mount(move || -> NodeId {
-        let on_err = move |_rec: &FaultRecord, _tel: ErrorBoundaryTelemetry| {
-            faults_cb.set(faults_cb.get().saturating_add(1));
-        };
-        let content_fn = move || -> NodeId {
-            EuvButton::new(BENCH_EB_LABEL.to_string(), tokens)
-                .small()
-                .mount()
-        };
-        EuvErrorBoundary::new(BENCH_EB_NAME.to_string(), tokens)
-            .on_error(on_err)
-            .content(content_fn)
-            .mount()
-    });
-    let _: Result<FrameStats, PlatformError> = app.step_frame();
-    let ptr: PointerEvent = PointerEvent::mouse(24.0, 20.0);
-    let start: Instant = Instant::now();
-    for _ in 0..count {
-        app.dispatch_window_event(WindowEvent::PointerDown(wid, ptr));
-        app.dispatch_window_event(WindowEvent::PointerUp(wid, ptr));
-        let _: Result<FrameStats, PlatformError> = app.step_frame();
-    }
-    let elapsed: Duration = start.elapsed();
-    let fault_count: u32 = faults.get();
-    drop(app);
-    build_metric(
-        BENCH_UI_ERROR_BOUNDARY_HAPPY_NAME,
-        count,
-        elapsed,
-        format!("faults={fault_count}"),
+                elapsed,
+                format!("faults={fault_count}"),
+            )
+        },
     )
 }
 
@@ -2554,25 +2616,26 @@ pub(crate) fn bench_app_close_teardown(iterations: usize) -> BenchMetric {
         let mut win: WindowConfig = WindowConfig::default();
         let _: &mut WindowConfig = win.set_size(320, 200);
         let _: &mut AppConfig = cfg.set_window(win);
-        if let Ok(mut app) = App::new(cfg.with_headless(true)) {
-            let wid: WindowId = app.get_window_state().get_id();
-            let _: NodeId = app.mount(|| -> NodeId {
-                view! {
-                    text {
-                        { BENCH_CLOSE_LABEL }
+        let (stopped, elapsed): (usize, Duration) =
+            run_headless_bench_app(cfg, (0usize, Duration::ZERO), |mut app: App| {
+                let wid: WindowId = app.get_window_state().get_id();
+                let _: NodeId = app.mount(|| -> NodeId {
+                    view! {
+                        text {
+                            { BENCH_CLOSE_LABEL }
+                        }
                     }
-                }
+                });
+                let _: Result<FrameStats, PlatformError> = app.step_frame();
+                let start: Instant = Instant::now();
+                app.dispatch_window_event(WindowEvent::CloseRequested(wid));
+                let _: Result<FrameStats, PlatformError> = app.step_frame();
+                let did_stop: usize = usize::from(!app.get_running());
+                drop(app);
+                (did_stop, start.elapsed())
             });
-            let _: Result<FrameStats, PlatformError> = app.step_frame();
-            let start: Instant = Instant::now();
-            app.dispatch_window_event(WindowEvent::CloseRequested(wid));
-            let _: Result<FrameStats, PlatformError> = app.step_frame();
-            if !app.get_running() {
-                stopped_count = stopped_count.saturating_add(1);
-            }
-            drop(app);
-            total_elapsed = total_elapsed.saturating_add(start.elapsed());
-        }
+        stopped_count = stopped_count.saturating_add(stopped);
+        total_elapsed = total_elapsed.saturating_add(elapsed);
     }
     build_metric(
         BENCH_APP_CLOSE_TEARDOWN_NAME,
@@ -2601,7 +2664,8 @@ pub(crate) fn bench_text_update_damage_repaint(iterations: usize) -> BenchMetric
     let _: &mut AppConfig = cfg
         .set_window(win)
         .set_clear_color(Color::rgb(250, 250, 252));
-    let Ok(mut app) = App::new(cfg.with_headless(true)) else {
+    let _: &mut AppConfig = cfg.set_headless(true);
+    let Ok(mut app) = App::new(cfg) else {
         return build_metric(
             BENCH_TEXT_UPDATE_DAMAGE_NAME,
             count,
@@ -3012,134 +3076,137 @@ fn bench_render_pipeline(name: &str, render: RenderConfig, iterations: usize) ->
     win.set_size(800, 600).set_render(render);
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let Ok(mut app) = App::new(config_spec.with_headless(true)) else {
-        return build_metric(name, count, Duration::ZERO, String::new());
-    };
-    let mut accent_node: NodeId = NodeId::default();
-    let _: NodeId = app.mount(|| {
-        let column_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Height::Size(Length::Percent(100.0))
-            Space::Padding(Edges::all(SPACE_MD))
-            Space::Gap(Length::Number(SPACE_SM))
-            Layout::Overflow(Overflow::Hidden)
-            Paint::Background(palette.get_background())
-        };
-        let view_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Height::Size(Length::Number(10.0))
-            Paint::Radius(Length::Number(5.0))
-            Paint::Background(palette.get_primary())
-            Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
-        };
-        let grid_style: Style = style! {
-            Layout::GridColumns(GridTracks::Count(2))
-            Width::Size(Length::Percent(100.0))
-            Space::Gap(Length::Number(SPACE_SM))
-        };
-        let column_secondary_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Space::Padding(Edges::all(SPACE_SM))
-            Space::Gap(Length::Number(SPACE_XS))
-            Layout::Overflow(Overflow::Hidden)
-            Paint::Background(palette.get_card())
-            Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
-            Paint::Radius(Length::Number(geometry.get_radius_md()))
-            Paint::Shadow(geometry.get_shadow_md())
-        };
-        let text_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Text::Size(Length::Number(13.0))
-            Text::Weight(FontWeight::SemiBold)
-            Text::Color(palette.get_card_foreground())
-        };
-        let text_secondary_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Text::Size(Length::Number(11.0))
-            Text::Color(palette.get_muted_foreground())
-        };
-        view! {
-            column {
-                style: column_style
-                EuvHeader {
-                    title: BENCH_TITLE.to_string()
-                    subtitle: BENCH_SUBTITLE.to_string()
-                    tokens: tokens
-                }
-                view {
-                    node_ref: accent_node
-                    style: view_style
-                }
-                grid {
-                    style: grid_style
-                    for idx in 0..4usize {
-                        column {
-                            style: column_secondary_style
-                            text {
-                                style: text_style
-                                { format!("{BENCH_TITLE} #{idx}") }
-                            }
-                            text {
-                                style: text_secondary_style
-                                { BENCH_CARD_WRAP_COPY }
-                            }
-                            EuvBadge {
-                                label: BENCH_BADGE.to_string()
-                                tone: EuvTone::Primary
-                                tokens: tokens
-                            }
-                            EuvProgress {
-                                value: 0.72
-                                tokens: tokens
+    run_headless_bench_app(
+        config_spec,
+        build_metric(name, count, Duration::ZERO, String::new()),
+        move |mut app: App| {
+            let mut accent_node: NodeId = NodeId::default();
+            let _: NodeId = app.mount(|| {
+                let column_style: Style = style! {
+                    Width::Size(Length::Percent(100.0))
+                    Height::Size(Length::Percent(100.0))
+                    Space::Padding(Edges::all(SPACE_MD))
+                    Space::Gap(Length::Number(SPACE_SM))
+                    Layout::Overflow(Overflow::Hidden)
+                    Paint::Background(palette.get_background())
+                };
+                let view_style: Style = style! {
+                    Width::Size(Length::Percent(100.0))
+                    Height::Size(Length::Number(10.0))
+                    Paint::Radius(Length::Number(5.0))
+                    Paint::Background(palette.get_primary())
+                    Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
+                };
+                let grid_style: Style = style! {
+                    Layout::GridColumns(GridTracks::Count(2))
+                    Width::Size(Length::Percent(100.0))
+                    Space::Gap(Length::Number(SPACE_SM))
+                };
+                let column_secondary_style: Style = style! {
+                    Width::Size(Length::Percent(100.0))
+                    Space::Padding(Edges::all(SPACE_SM))
+                    Space::Gap(Length::Number(SPACE_XS))
+                    Layout::Overflow(Overflow::Hidden)
+                    Paint::Background(palette.get_card())
+                    Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
+                    Paint::Radius(Length::Number(geometry.get_radius_md()))
+                    Paint::Shadow(geometry.get_shadow_md())
+                };
+                let text_style: Style = style! {
+                    Width::Size(Length::Percent(100.0))
+                    Text::Size(Length::Number(13.0))
+                    Text::Weight(FontWeight::SemiBold)
+                    Text::Color(palette.get_card_foreground())
+                };
+                let text_secondary_style: Style = style! {
+                    Width::Size(Length::Percent(100.0))
+                    Text::Size(Length::Number(11.0))
+                    Text::Color(palette.get_muted_foreground())
+                };
+                view! {
+                    column {
+                        style: column_style
+                        EuvHeader {
+                            title: BENCH_TITLE.to_string()
+                            subtitle: BENCH_SUBTITLE.to_string()
+                            tokens: tokens
+                        }
+                        view {
+                            node_ref: accent_node
+                            style: view_style
+                        }
+                        grid {
+                            style: grid_style
+                            for idx in 0..4usize {
+                                column {
+                                    style: column_secondary_style
+                                    text {
+                                        style: text_style
+                                        { format!("{BENCH_TITLE} #{idx}") }
+                                    }
+                                    text {
+                                        style: text_secondary_style
+                                        { BENCH_CARD_WRAP_COPY }
+                                    }
+                                    EuvBadge {
+                                        label: BENCH_BADGE.to_string()
+                                        tone: EuvTone::Primary
+                                        tokens: tokens
+                                    }
+                                    EuvProgress {
+                                        value: 0.72
+                                        tokens: tokens
+                                    }
+                                }
                             }
                         }
                     }
                 }
+            });
+            let wid: WindowId = app.get_window_state().get_id();
+            for _ in 0..BENCH_RENDER_WARMUP_FRAMES {
+                app.dispatch_window_event(WindowEvent::RedrawRequested(wid));
+                let _: Result<FrameStats, PlatformError> = app.step_frame();
             }
-        }
-    });
-    let wid: WindowId = app.get_window_state().get_id();
-    for _ in 0..BENCH_RENDER_WARMUP_FRAMES {
-        app.dispatch_window_event(WindowEvent::RedrawRequested(wid));
-        let _: Result<FrameStats, PlatformError> = app.step_frame();
-    }
-    let alloc_guard: AllocationScopeGuard = AllocationScopeGuard::enter();
-    let start: Instant = Instant::now();
-    let mut last_hash: u64 = 0;
-    let mut last_batches: usize = 0;
-    let mut min_batches: usize = usize::MAX;
-    let mut total_batches: usize = 0;
-    for step in 0..count {
-        let next_opacity: f32 = if step % 2 == 0 { 0.85 } else { 1.0 };
-        app.get_scene().with_write(
-            |tree: &mut SceneTree| {
-                let _: bool = tree.mutate_style(accent_node, |computed_style: &mut Style| {
-                    let _: &mut PaintStyle =
-                        computed_style.get_mut_paint().set_opacity(next_opacity);
-                });
-            },
-            (),
-        );
-        app.dispatch_window_event(WindowEvent::RedrawRequested(wid));
-        if let Ok(stats) = app.step_frame() {
-            last_hash = stats.get_frame_hash();
-            last_batches = stats.get_draw_batches();
-            min_batches = min_batches.min(last_batches);
-            total_batches = total_batches.saturating_add(last_batches);
-        }
-    }
-    let elapsed: Duration = start.elapsed();
-    let alloc_snap: AllocationSnapshot = alloc_guard.elapsed_snapshot();
-    drop(alloc_guard);
-    if min_batches == usize::MAX {
-        min_batches = 0;
-    }
-    assert!(
-        last_batches > 0 && min_batches > 0,
-        "render benchmark {name} must execute non-zero draw batches (last={last_batches}, min={min_batches})"
-    );
-    let denom: f64 = count as f64;
-    build_metric(
+            let alloc_guard: AllocationScopeGuard = AllocationScopeGuard::enter();
+            let start: Instant = Instant::now();
+            let mut last_hash: u64 = 0;
+            let mut last_batches: usize = 0;
+            let mut min_batches: usize = usize::MAX;
+            let mut total_batches: usize = 0;
+            for step in 0..count {
+                let next_opacity: f32 = if step % 2 == 0 { 0.85 } else { 1.0 };
+                app.get_scene().with_write(
+                    |tree: &mut SceneTree| {
+                        let _: bool =
+                            tree.mutate_style(accent_node, |computed_style: &mut Style| {
+                                let _: &mut PaintStyle =
+                                    computed_style.get_mut_paint().set_opacity(next_opacity);
+                            });
+                    },
+                    (),
+                );
+                app.dispatch_window_event(WindowEvent::RedrawRequested(wid));
+                let stats: FrameStats = app.step_frame().unwrap_or_default();
+                last_hash = stats.get_frame_hash();
+                last_batches = stats.get_draw_batches();
+                min_batches = min_batches.min(last_batches);
+                total_batches = total_batches.saturating_add(last_batches);
+            }
+            let elapsed: Duration = start.elapsed();
+            let alloc_snap: AllocationSnapshot = alloc_guard.elapsed_snapshot();
+            drop(alloc_guard);
+            min_batches = if min_batches != usize::MAX {
+                min_batches
+            } else {
+                0
+            };
+            assert!(
+                last_batches > 0 && min_batches > 0,
+                "render benchmark {name} must execute non-zero draw batches (last={last_batches}, min={min_batches})"
+            );
+            let denom: f64 = count as f64;
+            build_metric(
         name,
         count,
         elapsed,
@@ -3150,6 +3217,8 @@ fn bench_render_pipeline(name: &str, render: RenderConfig, iterations: usize) ->
         ),
     )
     .with_allocations(alloc_snap)
+        },
+    )
 }
 
 /// Constructs a `BenchMetric` from elapsed wall time and iteration count.

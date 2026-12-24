@@ -36,38 +36,6 @@ impl DeferredSceneConfig {
         config
     }
 
-    /// Sets how many presentation frames are deferred on initial entry before hydrating (`1` recommended).
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Configuration value.
-    /// - `u8` - Number of deferred presentation frames.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated configuration.
-    #[must_use]
-    pub fn with_entry_defer_frames(mut self, frames: u8) -> Self {
-        self.set_entry_defer_frames(frames);
-        self
-    }
-
-    /// Enables or disables background worker thread hydration for cold scene bundles.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Configuration value.
-    /// - `bool` - `true` to allow off-thread bundle creation on native platforms.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated configuration.
-    #[must_use]
-    pub fn with_background_loading(mut self, enabled: bool) -> Self {
-        self.set_background_loading(enabled);
-        self
-    }
-
     /// Sets custom backdrop and accent text colors for the built-in loading placeholder.
     ///
     /// # Arguments

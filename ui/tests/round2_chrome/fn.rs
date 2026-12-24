@@ -147,7 +147,8 @@ fn euv_icon_foreground_matches_explicit_dark_light_theme_tokens() {
         let mut config: AppConfig = AppConfig::default();
         let _: &mut AppConfig =
             config.set_window(WindowConfig::default().set_size(160, 160).clone());
-        let mut app: App = App::new(config.with_headless(true)).expect("headless icon app");
+        let _: &mut AppConfig = config.set_headless(true);
+        let mut app: App = App::new(config).expect("headless icon app");
         let root: NodeId = app.mount(move || {
             provide_theme(theme_mount);
             view! {
@@ -182,7 +183,8 @@ fn euv_icon_context_dark_mode_uses_dark_default_tokens_without_provider() {
         ThemeTokens::resolve(ThemeTokens::default().get_scheme(), ThemeMode::Dark);
     let mut config: AppConfig = AppConfig::default();
     let _: &mut AppConfig = config.set_window(WindowConfig::default().set_size(160, 160).clone());
-    let mut app: App = App::new(config.with_headless(true)).expect("headless icon app");
+    let _: &mut AppConfig = config.set_headless(true);
+    let mut app: App = App::new(config).expect("headless icon app");
     let root: NodeId = app.mount(|| {
         let ctx: Context = Context::current();
         let _: bool = ctx.get_theme_mode().set(ThemeMode::Dark);
@@ -225,7 +227,8 @@ fn euv_icon_explicit_style_color_survives_dark_light_theme_switch() {
         let mut config: AppConfig = AppConfig::default();
         let _: &mut AppConfig =
             config.set_window(WindowConfig::default().set_size(160, 160).clone());
-        let mut app: App = App::new(config.with_headless(true)).expect("headless icon app");
+        let _: &mut AppConfig = config.set_headless(true);
+        let mut app: App = App::new(config).expect("headless icon app");
         let root: NodeId = app.mount(move || {
             provide_theme(theme_mount);
             view! {
@@ -274,7 +277,8 @@ fn markdown_highlight_uses_warning_surface_tokens_across_all_34_themes() {
             let mut config: AppConfig = AppConfig::default();
             let _: &mut AppConfig =
                 config.set_window(WindowConfig::default().set_size(320, 160).clone());
-            let mut app: App = App::new(config.with_headless(true)).expect("headless markdown app");
+            let _: &mut AppConfig = config.set_headless(true);
+            let mut app: App = App::new(config).expect("headless markdown app");
             let root: NodeId = app.mount(move || {
                 EuvMarkdownParagraph::new(
                     vec![EuvMarkdownInline::Highlight("highlight".to_string())],
@@ -321,7 +325,8 @@ fn markdown_fullscreen_dots_use_semantic_status_colors_in_dark_light() {
         let mut config: AppConfig = AppConfig::default();
         let _: &mut AppConfig =
             config.set_window(WindowConfig::default().set_size(800, 600).clone());
-        let mut app: App = App::new(config.with_headless(true)).expect("headless code block app");
+        let _: &mut AppConfig = config.set_headless(true);
+        let mut app: App = App::new(config).expect("headless code block app");
         let _: NodeId = app.mount(move || {
             EuvCodeBlock::new("fn main() {}".to_string(), tokens)
                 .language("rust")
@@ -410,8 +415,8 @@ fn html_preview_blockquote_uses_muted_surface_tokens_across_all_34_themes() {
             let mut config: AppConfig = AppConfig::default();
             let _: &mut AppConfig =
                 config.set_window(WindowConfig::default().set_size(320, 160).clone());
-            let mut app: App =
-                App::new(config.with_headless(true)).expect("headless html preview app");
+            let _: &mut AppConfig = config.set_headless(true);
+            let mut app: App = App::new(config).expect("headless html preview app");
             let root: NodeId = app.mount(move || {
                 let ctx: Context = Context::current();
                 crate::component::render_html_preview(
@@ -453,7 +458,8 @@ fn euv_tooltip_tracks_live_cursor_position_on_pointer_move() {
         .get_mut_window()
         .set_size(800, 600)
         .set_render(RenderConfig::software());
-    let mut app: App = App::new(cfg.with_headless(true)).expect("tooltip app");
+    let _: &mut AppConfig = cfg.set_headless(true);
+    let mut app: App = App::new(cfg).expect("tooltip app");
     let wrap_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let wrap_set: Rc<Cell<NodeId>> = Rc::clone(&wrap_slot);
     let _: NodeId = app.mount(move || {
@@ -549,7 +555,8 @@ fn euv_app_shell_desktop_header_double_click_requests_toggle_maximize() {
         .get_mut_window()
         .set_size(1200, 800)
         .set_render(RenderConfig::software());
-    let mut app: App = App::new(cfg.with_headless(true)).expect("shell app");
+    let _: &mut AppConfig = cfg.set_headless(true);
+    let mut app: App = App::new(cfg).expect("shell app");
     let _: NodeId = app.mount(move || {
         let nav: NodeId = view! { text { "Nav" } };
         let content: NodeId = view! { text { "Body" } };

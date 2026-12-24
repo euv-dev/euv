@@ -96,15 +96,16 @@ where
         .or_else(|| lookup_non_empty(&get_var, ENV_HTTP_PROXY))
         .or_else(|| lookup_non_empty(&get_var, ENV_HTTPS_PROXY_LOWER))
         .or_else(|| lookup_non_empty(&get_var, ENV_HTTP_PROXY_LOWER));
-    HotUpdateProxyConfig::new(
+    let mut cfg: HotUpdateProxyConfig = HotUpdateProxyConfig::new(
         server_url,
         proxy_url,
         None,
         channel,
         true,
         DEFAULT_POLL_FALLBACK_SECS,
-    )
-    .with_cache_dir(cache_dir)
+    );
+    let _: &mut HotUpdateProxyConfig = cfg.set_cache_dir(cache_dir);
+    cfg
 }
 
 /// Resolves a `HotUpdateProxyConfig` from standard process environment variables (`EUV_UPDATE_URL`, `EUV_PROXY_URL`, `HTTPS_PROXY`, `HTTP_PROXY`).

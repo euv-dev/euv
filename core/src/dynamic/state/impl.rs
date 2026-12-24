@@ -14,51 +14,6 @@ impl BusinessCommand {
         } = *self;
         expected_revision
     }
-
-    /// Attaches an optimistic concurrency expected revision to this command.
-    ///
-    /// # Arguments
-    ///
-    /// - `u64` - Expected live entity revision.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated command.
-    #[must_use]
-    pub fn with_expected_revision(mut self, revision: u64) -> Self {
-        self.set_expected_revision(Some(revision));
-        self
-    }
-
-    /// Attaches a caller-supplied idempotency key for deduplication across retries.
-    ///
-    /// # Arguments
-    ///
-    /// - `String` - Stable idempotency key.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated command.
-    #[must_use]
-    pub fn with_idempotency_key(mut self, key: String) -> Self {
-        self.set_idempotency_key(key);
-        self
-    }
-
-    /// Records the release generation active on the originating route when this command was issued.
-    ///
-    /// # Arguments
-    ///
-    /// - `u64` - Originating release generation identifier.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated command.
-    #[must_use]
-    pub fn with_origin_generation(mut self, generation: u64) -> Self {
-        self.set_origin_generation(generation);
-        self
-    }
 }
 
 /// Accessor helper for `InFlightOperation`.
@@ -681,21 +636,6 @@ impl ComponentUiStateSnapshot {
     pub fn with_scroll(mut self, anchor_key: String, offset_y: f32) -> Self {
         self.set_scroll_anchor_key(Some(anchor_key))
             .set_scroll_offset_y(offset_y);
-        self
-    }
-
-    /// Sets the focused logical node key on this snapshot.
-    ///
-    /// # Arguments
-    ///
-    /// - `String` - Focused node key.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated snapshot.
-    #[must_use]
-    pub fn with_focus(mut self, node_key: String) -> Self {
-        self.set_focused_node_key(Some(node_key));
         self
     }
 

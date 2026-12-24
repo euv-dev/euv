@@ -15,8 +15,8 @@ impl Default for SkyscraperConfig {
             floor_height: 3.2,
             has_spire: true,
             frame_material: PbrMaterial::metallic(Color::rgb(132, 140, 152), 0.34),
-            glass_material: PbrMaterial::glass(Color::rgb(112, 168, 212), 0.08)
-                .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade),
+            glass_material: *PbrMaterial::glass(Color::rgb(112, 168, 212), 0.08)
+                .set_surface_detail(SurfaceDetailMode::ArchitecturalFacade),
         }
     }
 }
@@ -55,8 +55,8 @@ impl Default for BridgeConfig {
             arch_rise: 6.5,
             hanger_count: 9,
             structure_material: PbrMaterial::metallic(Color::rgb(164, 58, 52), 0.42),
-            deck_material: PbrMaterial::dielectric(Color::rgb(78, 82, 88), 0.86)
-                .with_surface_detail(SurfaceDetailMode::RoadSurface),
+            deck_material: *PbrMaterial::dielectric(Color::rgb(78, 82, 88), 0.86)
+                .set_surface_detail(SurfaceDetailMode::RoadSurface),
         }
     }
 }

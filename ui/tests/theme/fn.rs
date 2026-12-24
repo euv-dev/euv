@@ -306,7 +306,8 @@ fn multi_hop_theme_switch_preserves_radii_layout_contrast_and_live_form_controls
     win.set_size(640, 480).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
+    let _: &mut AppConfig = config_spec.set_headless(true);
+    let mut app: App = App::new(config_spec).unwrap();
     let mut primary_btn: NodeId = NodeId::default();
     let mut primary_btn_txt: NodeId = NodeId::default();
     let mut switch_root: NodeId = NodeId::default();
@@ -618,7 +619,8 @@ fn hard_contrast_safety_net_repairs_clashing_text_and_hover_backgrounds() {
     win.set_size(400, 200).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
+    let _: &mut AppConfig = config_spec.set_headless(true);
+    let mut app: App = App::new(config_spec).unwrap();
     let mut bad_text: NodeId = NodeId::default();
     let mut bad_hover_box: NodeId = NodeId::default();
     let root: NodeId = app.mount(|| {
@@ -712,7 +714,8 @@ fn kitchen_sink_scene_tree_wcag_contrast_and_invariance_across_switches_and_trig
     win.set_size(1280, 900).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
+    let _: &mut AppConfig = config_spec.set_headless(true);
+    let mut app: App = App::new(config_spec).unwrap();
     let mut icon_node: NodeId = NodeId::default();
     let root: NodeId = app.mount(|| {
         let theme_palette: ThemePalette = init_tok.get_palette();
@@ -1259,7 +1262,8 @@ fn segmented_pill_dark_mode_elevated_contrast_and_external_signal_transition_syn
     win.set_size(480, 200).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(win);
-    let mut app: App = App::new(cfg.with_headless(true)).unwrap();
+    let _: &mut AppConfig = cfg.set_headless(true);
+    let mut app: App = App::new(cfg).unwrap();
     let seg_root: NodeId = app.mount(|| {
         let options: Vec<String> = vec![
             "Light".to_string(),
@@ -1407,7 +1411,8 @@ fn zero_blur_crisp_flat_elevation_across_all_thirty_four_themes_and_core_compone
     win.set_size(800, 600).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(win);
-    let mut app: App = App::new(cfg.with_headless(true)).unwrap();
+    let _: &mut AppConfig = cfg.set_headless(true);
+    let mut app: App = App::new(cfg).unwrap();
     let checked_sig: Signal<bool> = Signal::new(true);
     let modal_open: Signal<bool> = Signal::new(true);
     let toast_vis: Signal<bool> = Signal::new(true);

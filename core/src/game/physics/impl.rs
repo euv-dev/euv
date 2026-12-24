@@ -66,22 +66,6 @@ impl RaycastQuery2D {
         self.set_max_distance(max_distance.max(0.0));
         self
     }
-
-    /// Sets the collision layer filter bitmask for the raycast.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Source query.
-    /// - `u32` - Collision layer bitmask.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated query.
-    #[must_use]
-    pub fn with_layer_mask(mut self, layer_mask: u32) -> Self {
-        self.set_layer_mask(layer_mask);
-        self
-    }
 }
 
 /// Broad-phase flat spatial grid, narrow-phase contact resolution, and raycasting for `PhysicsWorld2D`.

@@ -2848,13 +2848,13 @@ pub(crate) fn build_jianlai_hero_scene() -> (World3D, JianlaiSceneController) {
     }
     let _: usize = world.get_mut_scene_graph().propagate_world_matrices();
     let hero_skin_idx: usize = world.get_skins().len();
-    let skin: Skin3D = Skin3D::new(
+    let mut skin: Skin3D = Skin3D::new(
         SKIN_NAME_JIANLAI_ARMATURE,
         bone_node_ids.to_vec(),
         Some(bone_node_ids[BONE_ROOT]),
         inv_bind_mats,
-    )
-    .with_skinning_mode(SkinningMode::DualQuaternion);
+    );
+    let _: &mut Skin3D = skin.set_skinning_mode(SkinningMode::DualQuaternion);
     world.get_mut_skins().push(skin);
     // Register all 5 NLA clips onto `World3D::animation_mixer`.
     let clips: Vec<ImportedAnimationClip3D> =
@@ -3475,9 +3475,11 @@ pub(crate) fn build_jianlai_stress_vortex_world() -> World3D {
             .get_principled_materials()
             .get(mat_id as usize)
             .map_or_else(PbrMaterial::default, PrincipledMaterial3D::to_legacy_pbr);
-        let desc: SpawnObjectDesc = SpawnObjectDesc::new(&format!("SwordVortex_{idx:03}"), mesh_id)
-            .with_transform(Transform3D::from_trs(Vec3::new(px, py, pz), rot, scale_v))
-            .with_material(legacy);
+        let mut desc: SpawnObjectDesc =
+            SpawnObjectDesc::new(&format!("SwordVortex_{idx:03}"), mesh_id);
+        let _: &mut SpawnObjectDesc = desc
+            .set_transform(Transform3D::from_trs(Vec3::new(px, py, pz), rot, scale_v))
+            .set_material(legacy);
         let obj_idx: usize = world.spawn_with(&desc);
         if let Some(obj_mut) = world.get_mut_objects().get_mut(obj_idx) {
             let _: &mut SceneObject3D = obj_mut.set_principled_material_id(Some(mat_id));

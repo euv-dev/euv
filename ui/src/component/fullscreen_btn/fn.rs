@@ -887,13 +887,12 @@ pub(crate) fn animate_fullscreen_portal_enter(tree: &mut SceneTree, portal: Node
                 0.0,
             ));
     }
-    tree.start_transition(
-        NodeTransition::for_node(portal)
-            .with_duration(dur)
-            .with_easing(MOTION_EASE_ENTER)
-            .with_opacity(enter_start_opacity, 1.0)
-            .with_scale(FULLSCREEN_PORTAL_ENTER_SCALE, 1.0),
-    );
+    let mut enter_tr: NodeTransition = NodeTransition::for_node(portal)
+        .with_duration(dur)
+        .with_opacity(enter_start_opacity, 1.0)
+        .with_scale(FULLSCREEN_PORTAL_ENTER_SCALE, 1.0);
+    let _: &mut NodeTransition = enter_tr.set_easing(MOTION_EASE_ENTER);
+    tree.start_transition(enter_tr);
 }
 
 /// Starts the unified smooth monotonic exit transition (`opacity cur -> 0`, `scale cur -> 0.96`, `MOTION_EASE_EXIT`, `hide_on_complete = true`) on a fullscreen portal and releases pointer hit-testing immediately.
@@ -956,14 +955,14 @@ pub(crate) fn animate_fullscreen_portal_exit(
                     .get_mut_paint()
                     .set_pointer_events(PointerEvents::None);
             }
-            tree.start_transition(
-                NodeTransition::for_node(portal)
-                    .with_duration(dur)
-                    .with_easing(MOTION_EASE_EXIT)
-                    .with_opacity(cur_op, 0.0)
-                    .with_scale(cur_sc, FULLSCREEN_PORTAL_EXIT_SCALE)
-                    .with_hide_on_complete(true),
-            );
+            let mut exit_tr: NodeTransition = NodeTransition::for_node(portal)
+                .with_duration(dur)
+                .with_opacity(cur_op, 0.0)
+                .with_scale(cur_sc, FULLSCREEN_PORTAL_EXIT_SCALE);
+            let _: &mut NodeTransition = exit_tr
+                .set_easing(MOTION_EASE_EXIT)
+                .set_hide_on_complete(true);
+            tree.start_transition(exit_tr);
             tree.mark_dirty(portal, DIRTY_COMPOSITE | DIRTY_PAINT);
             true
         },

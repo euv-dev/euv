@@ -608,20 +608,20 @@ fn test_gltf_interpolation_modes_and_nla_mixer_crossfade_additive_mask() {
     let idx_over: usize = mixer.add_clip(clip_override);
     let idx_add: usize = mixer.add_clip(clip_additive);
     let _: usize = mixer.push_layer(
-        NlaLayer3D::new(idx_base)
+        *NlaLayer3D::new(idx_base)
             .with_weight(1.0)
-            .with_blend_mode(NlaBlendMode::Override),
+            .set_blend_mode(NlaBlendMode::Override),
     );
-    let layer_cross: NlaLayer3D = NlaLayer3D::new(idx_over)
-        .with_weight(0.0)
-        .with_blend_mode(NlaBlendMode::Override)
-        .with_joint_mask(1_u64 << (node_a as u64));
+    let mut layer_cross: NlaLayer3D = NlaLayer3D::new(idx_over).with_weight(0.0);
+    let _: &mut NlaLayer3D = layer_cross
+        .set_blend_mode(NlaBlendMode::Override)
+        .set_joint_mask(1_u64 << (node_a as u64));
     let cross_idx: usize = mixer.push_layer(layer_cross);
     let _: bool = mixer.crossfade_layer(cross_idx, 1.0, 1.0);
     let _: usize = mixer.push_layer(
-        NlaLayer3D::new(idx_add)
+        *NlaLayer3D::new(idx_add)
             .with_weight(0.5)
-            .with_blend_mode(NlaBlendMode::Additive),
+            .set_blend_mode(NlaBlendMode::Additive),
     );
     let touched: usize = mixer.advance_and_apply(0.5, &mut graph);
     assert!(touched >= 2);

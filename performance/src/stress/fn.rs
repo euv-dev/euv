@@ -200,7 +200,8 @@ fn build_partial_row_ab_app(partial_enabled: bool) -> Option<(App, Vec<(NodeId, 
     win.set_size(1280, 720).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::new(config_spec.with_headless(true)).ok()?;
+    let _: &mut AppConfig = config_spec.set_headless(true);
+    let mut app: App = App::new(config_spec).ok()?;
     app.set_partial_layout_damage(partial_enabled);
     app.set_telemetry_enabled(true);
     let mut row_handles: Vec<(NodeId, NodeId)> = Vec::with_capacity(24);
@@ -533,19 +534,20 @@ pub(crate) fn stress_virtual_list_scroll_tail(iterations: usize) -> StressMatrix
     win.set_size(400, 720).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let Ok(mut app) = App::new(config_spec.with_headless(true)) else {
-        return StressMatrixEntry::new(
+    run_headless_bench_app(
+        config_spec,
+        StressMatrixEntry::new(
             STRESS_VIRTUAL_LIST_TAIL_NAME.to_string(),
             LatencyDistribution::default(),
             String::from(STRESS_INIT_FAILED),
-        );
-    };
-    app.set_telemetry_enabled(true);
-    let scroll_y: Signal<f32> = Signal::new(0.0);
-    let _: NodeId = app.mount(|| {
-        let vlist: EuvVirtualList =
-            EuvVirtualList::new(100_000, 36.0, scroll_y, tokens).viewport_height(680.0);
-        vlist.mount_pooled(
+        ),
+        move |mut app: App| {
+            app.set_telemetry_enabled(true);
+            let scroll_y: Signal<f32> = Signal::new(0.0);
+            let _: NodeId = app.mount(|| {
+                let vlist: EuvVirtualList =
+                    EuvVirtualList::new(100_000, 36.0, scroll_y, tokens).viewport_height(680.0);
+                vlist.mount_pooled(
             move || -> (NodeId, NodeId) {
                 let mut label_node: NodeId = NodeId::default();
                 let mut row_label: String = String::with_capacity(32);
@@ -579,54 +581,56 @@ pub(crate) fn stress_virtual_list_scroll_tail(iterations: usize) -> StressMatrix
             |label_node: &mut NodeId, idx: usize, tree: &mut SceneTree| {
                 tree.mutate_text(*label_node, |buf: &mut String| {
                     buf.clear();
-                    if write!(buf, "{BENCH_ROW_LABEL} #{idx:06}").is_err() {}
+                    let _: bool = write!(buf, "{BENCH_ROW_LABEL} #{idx:06}").is_ok();
                 });
             },
         )
-    });
-    for warm in 0..6usize {
-        if warm > 0 {
-            let _: bool = scroll_y.set_if_changed((warm as f32) * 72.0);
-        }
-        let _: Result<FrameStats, PlatformError> = app.step_frame();
-    }
-    let _: bool = scroll_y.set_if_changed(0.0);
-    let _: Result<FrameStats, PlatformError> = app.step_frame();
-    let mut accum: FrameMeasureAccum = FrameMeasureAccum::with_capacity(count);
-    let layout_before: LayoutTelemetry = app.last_frame_telemetry().get_layout_telemetry();
-    let alloc_guard: AllocationScopeGuard = AllocationScopeGuard::enter();
-    let mut last_shaded: usize = 0;
-    for step in 1..=count {
-        let delta: f32 = if step % 20 == 0 { 1_440.0 } else { 72.0 };
-        let next_y: f32 = (scroll_y.get_untracked() + delta) % 3_500_000.0;
-        let _: bool = scroll_y.set_if_changed(next_y);
-        let alloc_before: RawAllocCounters = snapshot_raw_alloc_counters();
-        let started: Instant = Instant::now();
-        if let Ok(stats) = app.step_frame() {
-            last_shaded = stats.get_pixels_shaded();
-        }
-        let elapsed_us: f64 = (started.elapsed().as_nanos() as f64) / 1_000.0;
-        let alloc_delta: AllocationSnapshot =
-            snapshot_raw_alloc_counters().delta_since(alloc_before);
-        let tel: FrameTelemetry = app.last_frame_telemetry();
-        accum.record_frame(elapsed_us, alloc_delta);
-        accum.record_frame_telemetry(&tel);
-    }
-    drop(alloc_guard);
-    accum.set_layout_delta(
-        layout_before,
-        app.last_frame_telemetry().get_layout_telemetry(),
-    );
-    let latency: LatencyDistribution = accum.finish();
-    let detail: String = format!(
-        "rows=100000 scroll_y={:.0}px shaded={last_shaded} dirty={:.3} full_redraws={} allocs={:.1}/f bytes={:.0}B/f",
-        scroll_y.get_untracked(),
-        latency.get_mean_dirty_area_ratio(),
-        latency.get_full_redraw_count(),
-        latency.get_mean_allocs_per_frame(),
-        latency.get_mean_bytes_per_frame(),
-    );
-    StressMatrixEntry::new(STRESS_VIRTUAL_LIST_TAIL_NAME.to_string(), latency, detail)
+            });
+            for warm in 0..6usize {
+                if warm > 0 {
+                    let _: bool = scroll_y.set_if_changed((warm as f32) * 72.0);
+                }
+                let _: Result<FrameStats, PlatformError> = app.step_frame();
+            }
+            let _: bool = scroll_y.set_if_changed(0.0);
+            let _: Result<FrameStats, PlatformError> = app.step_frame();
+            let mut accum: FrameMeasureAccum = FrameMeasureAccum::with_capacity(count);
+            let layout_before: LayoutTelemetry = app.last_frame_telemetry().get_layout_telemetry();
+            let alloc_guard: AllocationScopeGuard = AllocationScopeGuard::enter();
+            let mut last_shaded: usize = 0;
+            for step in 1..=count {
+                let delta: f32 = if step % 20 == 0 { 1_440.0 } else { 72.0 };
+                let next_y: f32 = (scroll_y.get_untracked() + delta) % 3_500_000.0;
+                let _: bool = scroll_y.set_if_changed(next_y);
+                let alloc_before: RawAllocCounters = snapshot_raw_alloc_counters();
+                let started: Instant = Instant::now();
+                last_shaded = app
+                    .step_frame()
+                    .map_or(last_shaded, |stats: FrameStats| stats.get_pixels_shaded());
+                let elapsed_us: f64 = (started.elapsed().as_nanos() as f64) / 1_000.0;
+                let alloc_delta: AllocationSnapshot =
+                    snapshot_raw_alloc_counters().delta_since(alloc_before);
+                let tel: FrameTelemetry = app.last_frame_telemetry();
+                accum.record_frame(elapsed_us, alloc_delta);
+                accum.record_frame_telemetry(&tel);
+            }
+            drop(alloc_guard);
+            accum.set_layout_delta(
+                layout_before,
+                app.last_frame_telemetry().get_layout_telemetry(),
+            );
+            let latency: LatencyDistribution = accum.finish();
+            let detail: String = format!(
+                "rows=100000 scroll_y={:.0}px shaded={last_shaded} dirty={:.3} full_redraws={} allocs={:.1}/f bytes={:.0}B/f",
+                scroll_y.get_untracked(),
+                latency.get_mean_dirty_area_ratio(),
+                latency.get_full_redraw_count(),
+                latency.get_mean_allocs_per_frame(),
+                latency.get_mean_bytes_per_frame(),
+            );
+            StressMatrixEntry::new(STRESS_VIRTUAL_LIST_TAIL_NAME.to_string(), latency, detail)
+        },
+    )
 }
 
 /// Stress-tests continuous window resize reflow bursts across mobile, tablet, and desktop viewports while asserting zero stale bounds.
@@ -649,131 +653,132 @@ pub(crate) fn stress_window_resize_reflow(iterations: usize) -> StressMatrixEntr
     win.set_size(800, 600).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let Ok(mut app) = App::new(config_spec.with_headless(true)) else {
-        return StressMatrixEntry::new(
+    run_headless_bench_app(
+        config_spec,
+        StressMatrixEntry::new(
             STRESS_WINDOW_RESIZE_NAME.to_string(),
             LatencyDistribution::default(),
             String::from(STRESS_INIT_FAILED),
-        );
-    };
-    app.set_telemetry_enabled(true);
-    let shell_node: NodeId = app.mount(|| {
-        let column_quaternary_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Height::Size(Length::Percent(100.0))
-            Space::Padding(Edges::all(SPACE_MD))
-            Space::Gap(Length::Number(SPACE_SM))
-            Layout::Overflow(Overflow::Hidden)
-            Paint::Background(palette.get_background())
-        };
-        let grid_quaternary_style: Style = style! {
-            Layout::GridColumns(GridTracks::Count(3))
-            Width::Size(Length::Percent(100.0))
-            Space::Gap(Length::Number(SPACE_SM))
-        };
-        let column_fifth_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Space::Padding(Edges::all(SPACE_SM))
-            Space::Gap(Length::Number(SPACE_XS))
-            Layout::Overflow(Overflow::Hidden)
-            Paint::Background(palette.get_card())
-            Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
-            Paint::Radius(Length::Number(geometry.get_radius_md()))
-        };
-        let text_tertiary_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Text::Size(Length::Number(13.0))
-            Text::Color(palette.get_foreground())
-        };
-        let text_quaternary_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Text::Size(Length::Number(11.0))
-            Text::Color(palette.get_muted_foreground())
-        };
-        view! {
-            column {
-                style: column_quaternary_style
-                EuvHeader {
-                    title: BENCH_TITLE.to_string()
-                    subtitle: BENCH_SUBTITLE.to_string()
-                    tokens: tokens
-                }
-                grid {
-                    style: grid_quaternary_style
-                    for idx in 0..12usize {
-                        column {
-                            style: column_fifth_style
-                            text {
-                                style: text_tertiary_style
-                                { format!("{BENCH_CELL_LABEL} #{idx:02} — Responsive Card") }
-                            }
-                            text {
-                                style: text_quaternary_style
-                                { BENCH_CARD_WRAP_COPY }
+        ),
+        move |mut app: App| {
+            app.set_telemetry_enabled(true);
+            let shell_node: NodeId = app.mount(|| {
+            let column_quaternary_style: Style = style! {
+                Width::Size(Length::Percent(100.0))
+                Height::Size(Length::Percent(100.0))
+                Space::Padding(Edges::all(SPACE_MD))
+                Space::Gap(Length::Number(SPACE_SM))
+                Layout::Overflow(Overflow::Hidden)
+                Paint::Background(palette.get_background())
+            };
+            let grid_quaternary_style: Style = style! {
+                Layout::GridColumns(GridTracks::Count(3))
+                Width::Size(Length::Percent(100.0))
+                Space::Gap(Length::Number(SPACE_SM))
+            };
+            let column_fifth_style: Style = style! {
+                Width::Size(Length::Percent(100.0))
+                Space::Padding(Edges::all(SPACE_SM))
+                Space::Gap(Length::Number(SPACE_XS))
+                Layout::Overflow(Overflow::Hidden)
+                Paint::Background(palette.get_card())
+                Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
+                Paint::Radius(Length::Number(geometry.get_radius_md()))
+            };
+            let text_tertiary_style: Style = style! {
+                Width::Size(Length::Percent(100.0))
+                Text::Size(Length::Number(13.0))
+                Text::Color(palette.get_foreground())
+            };
+            let text_quaternary_style: Style = style! {
+                Width::Size(Length::Percent(100.0))
+                Text::Size(Length::Number(11.0))
+                Text::Color(palette.get_muted_foreground())
+            };
+            view! {
+                column {
+                    style: column_quaternary_style
+                    EuvHeader {
+                        title: BENCH_TITLE.to_string()
+                        subtitle: BENCH_SUBTITLE.to_string()
+                        tokens: tokens
+                    }
+                    grid {
+                        style: grid_quaternary_style
+                        for idx in 0..12usize {
+                            column {
+                                style: column_fifth_style
+                                text {
+                                    style: text_tertiary_style
+                                    { format!("{BENCH_CELL_LABEL} #{idx:02} — Responsive Card") }
+                                }
+                                text {
+                                    style: text_quaternary_style
+                                    { BENCH_CARD_WRAP_COPY }
+                                }
                             }
                         }
                     }
                 }
             }
-        }
-    });
-    let wid: WindowId = app.get_window_state().get_id();
-    let _: Result<FrameStats, PlatformError> = app.step_frame();
-    let presets: [(u32, u32); 6] = [
-        (390, 780),
-        (540, 720),
-        (768, 900),
-        (1024, 720),
-        (1280, 720),
-        (960, 640),
-    ];
-    let mut accum: FrameMeasureAccum = FrameMeasureAccum::with_capacity(count);
-    let layout_before: LayoutTelemetry = app.last_frame_telemetry().get_layout_telemetry();
-    let alloc_guard: AllocationScopeGuard = AllocationScopeGuard::enter();
-    let mut stale_bounds_count: usize = 0;
-    for step in 0..count {
-        let (base_w, base_h): (u32, u32) = presets[step % presets.len()];
-        let jitter: u32 = ((step / presets.len()) as u32) * 12;
-        let next_w: u32 = base_w + (jitter % 96);
-        let next_h: u32 = base_h + (jitter % 64);
-        let alloc_before: RawAllocCounters = snapshot_raw_alloc_counters();
-        let started: Instant = Instant::now();
-        app.dispatch_window_event(WindowEvent::Resized(wid, next_w, next_h, 1.0));
-        let _: Result<FrameStats, PlatformError> = app.step_frame();
-        let elapsed_us: f64 = (started.elapsed().as_nanos() as f64) / 1_000.0;
-        let alloc_delta: AllocationSnapshot =
-            snapshot_raw_alloc_counters().delta_since(alloc_before);
-        let tel: FrameTelemetry = app.last_frame_telemetry();
-        accum.record_frame(elapsed_us, alloc_delta);
-        accum.record_frame_telemetry(&tel);
-        let bounds: Rect = app.get_scene().with_read(
-            |tree: &SceneTree| {
-                tree.get_node(shell_node)
-                    .map(|node: &SceneNode| node.get_layout_box().get_bounds())
-                    .unwrap_or_default()
-            },
-            Rect::default(),
-        );
-        if (bounds.get_width() - (next_w as f32)).abs() > 1.0
-            || (bounds.get_height() - (next_h as f32)).abs() > 1.0
-        {
-            stale_bounds_count += 1;
-        }
-    }
-    drop(alloc_guard);
-    accum.set_layout_delta(
-        layout_before,
-        app.last_frame_telemetry().get_layout_telemetry(),
-    );
-    let latency: LatencyDistribution = accum.finish();
-    let detail: String = format!(
-        "stale_bounds={stale_bounds_count} dirty={:.3} full_redraws={} allocs={:.1}/f bytes={:.0}B/f",
-        latency.get_mean_dirty_area_ratio(),
-        latency.get_full_redraw_count(),
-        latency.get_mean_allocs_per_frame(),
-        latency.get_mean_bytes_per_frame(),
-    );
-    StressMatrixEntry::new(STRESS_WINDOW_RESIZE_NAME.to_string(), latency, detail)
+        });
+            let wid: WindowId = app.get_window_state().get_id();
+            let _: Result<FrameStats, PlatformError> = app.step_frame();
+            let presets: [(u32, u32); 6] = [
+                (390, 780),
+                (540, 720),
+                (768, 900),
+                (1024, 720),
+                (1280, 720),
+                (960, 640),
+            ];
+            let mut accum: FrameMeasureAccum = FrameMeasureAccum::with_capacity(count);
+            let layout_before: LayoutTelemetry = app.last_frame_telemetry().get_layout_telemetry();
+            let alloc_guard: AllocationScopeGuard = AllocationScopeGuard::enter();
+            let mut stale_bounds_count: usize = 0;
+            for step in 0..count {
+                let (base_w, base_h): (u32, u32) = presets[step % presets.len()];
+                let jitter: u32 = ((step / presets.len()) as u32) * 12;
+                let next_w: u32 = base_w + (jitter % 96);
+                let next_h: u32 = base_h + (jitter % 64);
+                let alloc_before: RawAllocCounters = snapshot_raw_alloc_counters();
+                let started: Instant = Instant::now();
+                app.dispatch_window_event(WindowEvent::Resized(wid, next_w, next_h, 1.0));
+                let _: Result<FrameStats, PlatformError> = app.step_frame();
+                let elapsed_us: f64 = (started.elapsed().as_nanos() as f64) / 1_000.0;
+                let alloc_delta: AllocationSnapshot =
+                    snapshot_raw_alloc_counters().delta_since(alloc_before);
+                let tel: FrameTelemetry = app.last_frame_telemetry();
+                accum.record_frame(elapsed_us, alloc_delta);
+                accum.record_frame_telemetry(&tel);
+                let bounds: Rect = app.get_scene().with_read(
+                    |tree: &SceneTree| {
+                        tree.get_node(shell_node)
+                            .map(|node: &SceneNode| node.get_layout_box().get_bounds())
+                            .unwrap_or_default()
+                    },
+                    Rect::default(),
+                );
+                let width_stale: bool = (bounds.get_width() - (next_w as f32)).abs() > 1.0;
+                let height_stale: bool = (bounds.get_height() - (next_h as f32)).abs() > 1.0;
+                stale_bounds_count += usize::from(width_stale | height_stale);
+            }
+            drop(alloc_guard);
+            accum.set_layout_delta(
+                layout_before,
+                app.last_frame_telemetry().get_layout_telemetry(),
+            );
+            let latency: LatencyDistribution = accum.finish();
+            let detail: String = format!(
+                "stale_bounds={stale_bounds_count} dirty={:.3} full_redraws={} allocs={:.1}/f bytes={:.0}B/f",
+                latency.get_mean_dirty_area_ratio(),
+                latency.get_full_redraw_count(),
+                latency.get_mean_allocs_per_frame(),
+                latency.get_mean_bytes_per_frame(),
+            );
+            StressMatrixEntry::new(STRESS_WINDOW_RESIZE_NAME.to_string(), latency, detail)
+        },
+    )
 }
 
 /// Stress-tests §06 `TerminalRenderer` full-sync, 1-cell incremental ANSI diff bytes, and 0-byte idle flush throughput.
@@ -3139,7 +3144,8 @@ pub(crate) fn stress_guest_wasm_hot_swap_240hz(iterations: usize) -> StressMatri
         .get_mut_window()
         .set_size(320, 180)
         .set_render(RenderConfig::software());
-    let Ok(mut app) = App::new(cfg.with_headless(true)) else {
+    let _: &mut AppConfig = cfg.set_headless(true);
+    let Ok(mut app) = App::new(cfg) else {
         return StressMatrixEntry::new(
             STRESS_GUEST_WASM_HOT_SWAP_240HZ_NAME.to_string(),
             LatencyDistribution::default(),

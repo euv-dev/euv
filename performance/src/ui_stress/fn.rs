@@ -44,7 +44,8 @@ where
     win.set_size(1280, 720).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let Ok(mut app) = App::new(config_spec.with_headless(true)) else {
+    let _: &mut AppConfig = config_spec.set_headless(true);
+    let Ok(mut app) = App::new(config_spec) else {
         return StressMatrixEntry::new(
             name.to_string(),
             LatencyDistribution::default(),
@@ -794,7 +795,8 @@ pub(crate) fn stress_ui_codeblock_scroll_fullscreen_240hz(iterations: usize) -> 
     win.set_size(1280, 720).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let Ok(mut app) = App::new(config_spec.with_headless(true)) else {
+    let _: &mut AppConfig = config_spec.set_headless(true);
+    let Ok(mut app) = App::new(config_spec) else {
         return StressMatrixEntry::new(
             STRESS_UI_CODEBLOCK_SCROLL_FS_NAME.to_string(),
             LatencyDistribution::default(),

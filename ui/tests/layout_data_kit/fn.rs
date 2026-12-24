@@ -100,7 +100,8 @@ fn layout_kit_all_components_mount_and_render_cleanly() {
     win.set_size(1280, 820).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(win);
-    let mut app: App = App::new(cfg.with_headless(true)).unwrap();
+    let _: &mut AppConfig = cfg.set_headless(true);
+    let mut app: App = App::new(cfg).unwrap();
     let _: NodeId = app.mount(move || {
         let header_btn: NodeId = view! {
             EuvButton {
@@ -322,7 +323,8 @@ fn stat_grid_constrains_card_content_and_reflows_on_resize() {
     win.set_size(1280, 820).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(win);
-    let mut app: App = App::new(cfg.with_headless(true)).unwrap();
+    let _: &mut AppConfig = cfg.set_headless(true);
+    let mut app: App = App::new(cfg).unwrap();
     let saved: Rc<RefCell<Vec<NodeId>>> = Rc::new(RefCell::new(Vec::new()));
     let capture: Rc<RefCell<Vec<NodeId>>> = Rc::clone(&saved);
     let _: NodeId = app.mount(move || {
@@ -401,7 +403,8 @@ fn responsive_grid_only_mounts_rows_reachable_by_its_breakpoints() {
     win.set_size(1280, 820).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(win);
-    let mut app: App = App::new(cfg.with_headless(true)).unwrap();
+    let _: &mut AppConfig = cfg.set_headless(true);
+    let mut app: App = App::new(cfg).unwrap();
     let root: NodeId = app.mount(|| {
         let mut grid: EuvResponsiveGrid = EuvResponsiveGrid::new(ThemeTokens::default())
             .cols_compact(4)
@@ -527,7 +530,8 @@ fn data_grid_multi_sort_filter_selection_and_pagination_work() {
     win.set_size(1024, 720).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(win);
-    let mut app: App = App::new(cfg.with_headless(true)).unwrap();
+    let _: &mut AppConfig = cfg.set_headless(true);
+    let mut app: App = App::new(cfg).unwrap();
     let _: NodeId = app.mount(move || {
         EuvDataGrid::new(columns.clone(), rows.clone(), tokens)
             .page_size(2)
@@ -620,7 +624,8 @@ fn kanban_feedback_tour_notifications_and_inspector_exercise_state() {
     win.set_size(1200, 900).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(win);
-    let mut app: App = App::new(cfg.with_headless(true)).unwrap();
+    let _: &mut AppConfig = cfg.set_headless(true);
+    let mut app: App = App::new(cfg).unwrap();
     let _: NodeId = app.mount(move || {
         let kanban: NodeId = EuvKanbanBoard::new(kanban_sig, tokens).render();
         let descs: NodeId = EuvDescriptions::new(
@@ -867,7 +872,8 @@ fn split_pane_drag_clamping_double_click_reset_and_vertical_mode() {
     win.set_size(800, 500).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(win);
-    let mut app: App = App::new(cfg.with_headless(true)).unwrap();
+    let _: &mut AppConfig = cfg.set_headless(true);
+    let mut app: App = App::new(cfg).unwrap();
     let _: NodeId = app.mount(move || {
         let a: NodeId = view! { text { "Pane A" } };
         let b: NodeId = view! { text { "Pane B" } };
@@ -923,7 +929,8 @@ fn split_pane_drag_clamping_double_click_reset_and_vertical_mode() {
     win2.set_size(600, 400).set_render(RenderConfig::software());
     let mut cfg2: AppConfig = AppConfig::default();
     cfg2.set_window(win2);
-    let mut app2: App = App::new(cfg2.with_headless(true)).unwrap();
+    let _: &mut AppConfig = cfg2.set_headless(true);
+    let mut app2: App = App::new(cfg2).unwrap();
     let _: NodeId = app2.mount(move || {
         let top: NodeId = view! { text { "Top Pane" } };
         let bot: NodeId = view! { text { "Bottom Pane" } };
@@ -983,7 +990,8 @@ fn interactive_clicks_drive_section_anchor_copy_back_to_top_and_tour() {
     win.set_size(1024, 900).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(win);
-    let mut app: App = App::new(cfg.with_headless(true)).unwrap();
+    let _: &mut AppConfig = cfg.set_headless(true);
+    let mut app: App = App::new(cfg).unwrap();
     let _: NodeId = app.mount(move || {
         let sec: NodeId = EuvSection::new("General".to_string(), tokens)
             .collapsible(true)
@@ -1136,7 +1144,8 @@ fn interactive_clicks_drive_datagrid_kanban_notifications_and_inspector() {
         .set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(win);
-    let mut app: App = App::new(cfg.with_headless(true)).unwrap();
+    let _: &mut AppConfig = cfg.set_headless(true);
+    let mut app: App = App::new(cfg).unwrap();
     let _: NodeId = app.mount(move || {
         let grid: NodeId = EuvDataGrid::new(columns.clone(), rows.clone(), tokens)
             .page_size(2)
@@ -1234,7 +1243,8 @@ fn datagrid_clear_outline_vector_check_badge_centering_and_split_pane_auto_heigh
         .set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let mut app: App = App::new(cfg.with_headless(true)).unwrap();
+    let _: &mut AppConfig = cfg.set_headless(true);
+    let mut app: App = App::new(cfg).unwrap();
     let _: NodeId = app.mount(move || {
         let grid: NodeId = EuvDataGrid::new(
             vec![EuvDataGridColumn::new(
@@ -1406,7 +1416,8 @@ fn adaptive_split_pane_and_masonry_tightly_hug_content_height_across_breakpoints
             .set_render(RenderConfig::software());
         let mut cfg: AppConfig = AppConfig::default();
         cfg.set_window(win);
-        let mut app: App = App::new(cfg.with_headless(true)).unwrap();
+        let _: &mut AppConfig = cfg.set_headless(true);
+        let mut app: App = App::new(cfg).unwrap();
         let _: NodeId = app.mount(move || {
             let left_card: NodeId = view! {
                 EuvCard {
@@ -1552,7 +1563,8 @@ fn section_header_keeps_title_and_trailing_actions_on_one_row_and_wraps_narrow()
             .set_render(RenderConfig::software());
         let mut cfg: AppConfig = AppConfig::default();
         let _: &mut AppConfig = cfg.set_window(win);
-        let mut app: App = App::new(cfg.with_headless(true)).expect("section header headless app");
+        let _: &mut AppConfig = cfg.set_headless(true);
+        let mut app: App = App::new(cfg).expect("section header headless app");
         let _: NodeId = app.mount(move || {
             let status_badge: NodeId =
                 EuvBadge::new("Active".to_string(), EuvTone::Success, tokens).mount();
@@ -1674,7 +1686,8 @@ fn hot_path_media_inplace_updates_datagrid_hover_selectors_closed_portal_and_cha
     win.set_size(960, 1200).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(win);
-    let mut app: App = App::new(cfg.with_headless(true)).unwrap();
+    let _: &mut AppConfig = cfg.set_headless(true);
+    let mut app: App = App::new(cfg).unwrap();
     let _: NodeId = app.mount(move || {
         let g: NodeId = EuvGifPlayer::new(gif_sig, tokens).mount();
         let g_paused: NodeId = EuvGifPlayer::new(gif_paused_sig, tokens).mount();
@@ -1859,7 +1872,8 @@ fn datagrid_rc_sharing_hashset_selection_ascii_filter_and_keyboard_paging() {
     let _: &mut WindowConfig = win.set_size(960, 720).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let mut app: App = App::new(cfg.with_headless(true)).expect("datagrid keyboard paging app");
+    let _: &mut AppConfig = cfg.set_headless(true);
+    let mut app: App = App::new(cfg).expect("datagrid keyboard paging app");
     let root_id: NodeId = app.mount(move || {
         EuvDataGrid::new(cols.clone(), rows.clone(), tokens)
             .page_size(5)

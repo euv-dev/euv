@@ -8069,7 +8069,9 @@ impl SceneHandle {
                 if demoted_fixed {
                     tree.sync_portal_registration(root, false);
                 }
-                tree.start_transition(exit_transition.with_hide_on_complete(true));
+                let mut hide_transition: NodeTransition = exit_transition;
+                let _: &mut NodeTransition = hide_transition.set_hide_on_complete(true);
+                tree.start_transition(hide_transition);
                 tree.mark_dirty(root, DIRTY_LAYOUT | DIRTY_PAINT);
                 obs
             },

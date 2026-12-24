@@ -103,7 +103,12 @@ fn verify_http_options_parse_query_and_body_with_query_precedence() {
 #[test]
 fn dev_bridge_rejects_evil_origin_for_read_action_and_preflight() {
     ReactiveRuntime::reset();
-    let mut app: App = App::new(AppConfig::default().with_headless(true)).unwrap();
+    let mut app: App = App::new({
+        let mut headless_cfg: AppConfig = AppConfig::default();
+        let _: &mut AppConfig = headless_cfg.set_headless(true);
+        headless_cfg
+    })
+    .unwrap();
     let mut bridge: DevAutomationBridge = DevAutomationBridge::start("127.0.0.1:0");
     let addr: String = bridge.bound_address().unwrap().to_string();
     let action_body: &str = r#"{"kind":"SetFpsLimit","fps":60}"#;
@@ -154,7 +159,12 @@ fn dev_bridge_rejects_evil_origin_for_read_action_and_preflight() {
 #[test]
 fn dev_bridge_rejects_non_loopback_and_malformed_host_headers() {
     ReactiveRuntime::reset();
-    let mut app: App = App::new(AppConfig::default().with_headless(true)).unwrap();
+    let mut app: App = App::new({
+        let mut headless_cfg: AppConfig = AppConfig::default();
+        let _: &mut AppConfig = headless_cfg.set_headless(true);
+        headless_cfg
+    })
+    .unwrap();
     let mut bridge: DevAutomationBridge = DevAutomationBridge::start("127.0.0.1:0");
     let addr: String = bridge.bound_address().unwrap().to_string();
     let hosts: [&str; 6] = [
@@ -205,7 +215,12 @@ fn dev_bridge_rejects_non_loopback_and_malformed_host_headers() {
 #[test]
 fn dev_bridge_preserves_no_origin_loopback_read_action_and_preflight() {
     ReactiveRuntime::reset();
-    let mut app: App = App::new(AppConfig::default().with_headless(true)).unwrap();
+    let mut app: App = App::new({
+        let mut headless_cfg: AppConfig = AppConfig::default();
+        let _: &mut AppConfig = headless_cfg.set_headless(true);
+        headless_cfg
+    })
+    .unwrap();
     let mut bridge: DevAutomationBridge = DevAutomationBridge::start("127.0.0.1:0");
     let addr: String = bridge.bound_address().unwrap().to_string();
     let read_response: String = send_http_and_poll(
@@ -250,7 +265,12 @@ fn dev_bridge_preserves_no_origin_loopback_read_action_and_preflight() {
 #[test]
 fn dev_bridge_reflects_only_allowlisted_loopback_origins() {
     ReactiveRuntime::reset();
-    let mut app: App = App::new(AppConfig::default().with_headless(true)).unwrap();
+    let mut app: App = App::new({
+        let mut headless_cfg: AppConfig = AppConfig::default();
+        let _: &mut AppConfig = headless_cfg.set_headless(true);
+        headless_cfg
+    })
+    .unwrap();
     let mut bridge: DevAutomationBridge = DevAutomationBridge::start("127.0.0.1:0");
     let addr: String = bridge.bound_address().unwrap().to_string();
     let port: &str = addr
@@ -312,7 +332,12 @@ fn dev_bridge_reflects_only_allowlisted_loopback_origins() {
 #[test]
 fn dev_bridge_rejects_origin_allowlist_bypass_attempts() {
     ReactiveRuntime::reset();
-    let mut app: App = App::new(AppConfig::default().with_headless(true)).unwrap();
+    let mut app: App = App::new({
+        let mut headless_cfg: AppConfig = AppConfig::default();
+        let _: &mut AppConfig = headless_cfg.set_headless(true);
+        headless_cfg
+    })
+    .unwrap();
     let mut bridge: DevAutomationBridge = DevAutomationBridge::start("127.0.0.1:0");
     let addr: String = bridge.bound_address().unwrap().to_string();
     let origins: [&str; 10] = [
@@ -352,7 +377,12 @@ fn dev_bridge_rejects_origin_allowlist_bypass_attempts() {
 #[test]
 fn dev_bridge_rejects_duplicate_host_and_origin_headers() {
     ReactiveRuntime::reset();
-    let mut app: App = App::new(AppConfig::default().with_headless(true)).unwrap();
+    let mut app: App = App::new({
+        let mut headless_cfg: AppConfig = AppConfig::default();
+        let _: &mut AppConfig = headless_cfg.set_headless(true);
+        headless_cfg
+    })
+    .unwrap();
     let mut bridge: DevAutomationBridge = DevAutomationBridge::start("127.0.0.1:0");
     let addr: String = bridge.bound_address().unwrap().to_string();
     let duplicate_host: String = send_http_and_poll(

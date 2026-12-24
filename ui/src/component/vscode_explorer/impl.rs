@@ -930,21 +930,6 @@ impl EuvFileTreeNode {
             children,
         }
     }
-
-    /// Attaches a Git decoration status to this tree node fluently.
-    ///
-    /// # Arguments
-    ///
-    /// - `VscodeGitStatus` - Git status badge or dim state (`Modified`, `Untracked`, `Added`, `Ignored`, etc.).
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated tree node with `git_status` assigned.
-    #[must_use]
-    pub fn with_git_status(mut self, status: VscodeGitStatus) -> Self {
-        let _: &mut Self = self.set_git_status(status);
-        self
-    }
 }
 
 /// Fluent configuration builders for `EuvFileExplorer`.

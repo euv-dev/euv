@@ -460,10 +460,9 @@ impl EuvTabs {
                             .set_on_pointer_enter(Some(enter_handler))
                             .set_on_pointer_leave(Some(leave_handler));
                         node.get_mut_interaction().set_focusable(true);
-                        node.set_a11y(Some(
-                            A11yProps::new(A11yRole::Tab, label.clone())
-                                .with_selected(Some(selected)),
-                        ));
+                        let mut tab_a11y: A11yProps = A11yProps::new(A11yRole::Tab, label.clone());
+                        let _: &mut A11yProps = tab_a11y.set_selected(Some(selected));
+                        node.set_a11y(Some(tab_a11y));
                     }
                     let mut lbl_st: Style = base_lbl_st;
                     lbl_st.get_mut_text().set_color(lbl_fg);
@@ -1135,7 +1134,7 @@ impl EuvBottomNav {
                                 && from_axis.abs() > 0.5
                             {
                                 tree.start_transition(
-                                    NodeTransition::slide_fade(
+                                    *NodeTransition::slide_fade(
                                         indicator_node,
                                         start_pt,
                                         Point::new(0.0, 0.0),
@@ -1144,11 +1143,11 @@ impl EuvBottomNav {
                                         motion_duration(MOTION_STANDARD_SECS),
                                         false,
                                     )
-                                    .with_easing(MOTION_EASE_ENTER),
+                                    .set_easing(MOTION_EASE_ENTER),
                                 );
                             } else if from_axis.abs() > 0.5 {
                                 tree.start_transition(
-                                    NodeTransition::slide_fade(
+                                    *NodeTransition::slide_fade(
                                         indicator_node,
                                         start_pt,
                                         Point::new(0.0, 0.0),
@@ -1157,7 +1156,7 @@ impl EuvBottomNav {
                                         motion_duration(MOTION_STANDARD_SECS),
                                         false,
                                     )
-                                    .with_easing(MOTION_EASE_EXIT),
+                                    .set_easing(MOTION_EASE_EXIT),
                                 );
                             }
                         } else {
@@ -1378,7 +1377,7 @@ impl EuvBottomNav {
                         ctx_drag.get_scene().with_write(
                             |tree: &mut SceneTree| {
                                 tree.start_transition(
-                                    NodeTransition::slide_fade(
+                                    *NodeTransition::slide_fade(
                                         indicator_node,
                                         start_pt,
                                         Point::new(0.0, 0.0),
@@ -1387,7 +1386,7 @@ impl EuvBottomNav {
                                         motion_duration(MOTION_STANDARD_SECS),
                                         false,
                                     )
-                                    .with_easing(MOTION_EASE_EXIT),
+                                    .set_easing(MOTION_EASE_EXIT),
                                 );
                             },
                             (),

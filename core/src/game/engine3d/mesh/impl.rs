@@ -215,22 +215,6 @@ impl PbrMaterial {
         }
     }
 
-    /// Returns a copy of this material with custom linear HDR emissive radiance.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Base material.
-    /// - `Vec3` - Emissive HDR RGB radiance.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated material.
-    #[must_use]
-    pub fn with_emissive(mut self, emissive: Vec3) -> Self {
-        self.set_emissive(emissive);
-        self
-    }
-
     /// Returns a copy of this material with adjusted surface roughness.
     ///
     /// # Arguments
@@ -278,22 +262,6 @@ impl PbrMaterial {
         self.set_reflectivity(reflectivity.clamp(0.0, 1.0));
         self
     }
-
-    /// Returns a copy of this material with the requested procedural surface detail overlay.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Base material.
-    /// - `SurfaceDetailMode` - Procedural surface detail mode.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated material.
-    #[must_use]
-    pub fn with_surface_detail(mut self, mode: SurfaceDetailMode) -> Self {
-        self.set_surface_detail(mode);
-        self
-    }
 }
 
 /// Fluent constructors for `BoxMeshDesc`.
@@ -316,38 +284,6 @@ impl BoxMeshDesc {
             ground_pivot: true,
             material: PbrMaterial::default(),
         }
-    }
-
-    /// Sets whether the box rests on `y = 0` or is centered at the origin.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Base descriptor.
-    /// - `bool` - Ground pivot toggle.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated descriptor.
-    #[must_use]
-    pub fn with_ground_pivot(mut self, ground_pivot: bool) -> Self {
-        self.set_ground_pivot(ground_pivot);
-        self
-    }
-
-    /// Assigns the PBR material for the generated box mesh.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Base descriptor.
-    /// - `PbrMaterial` - Surface material.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated descriptor.
-    #[must_use]
-    pub fn with_material(mut self, material: PbrMaterial) -> Self {
-        self.set_material(material);
-        self
     }
 }
 
@@ -373,38 +309,6 @@ impl GroundPlaneDesc {
             subdivisions: 8,
             material: PbrMaterial::default(),
         }
-    }
-
-    /// Sets the grid subdivision count along each axis.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Base descriptor.
-    /// - `usize` - Subdivision count.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated descriptor.
-    #[must_use]
-    pub fn with_subdivisions(mut self, subdivisions: usize) -> Self {
-        self.set_subdivisions(subdivisions);
-        self
-    }
-
-    /// Assigns the PBR material for the generated ground plane.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Base descriptor.
-    /// - `PbrMaterial` - Surface material.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated descriptor.
-    #[must_use]
-    pub fn with_material(mut self, material: PbrMaterial) -> Self {
-        self.set_material(material);
-        self
     }
 }
 
@@ -2387,10 +2291,14 @@ impl Mesh3D {
     #[must_use]
     pub fn palm_tree(name: &str) -> Self {
         let bark_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x6E5640), 0.90);
-        let frond_top_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x2E7432), 0.02, 0.66, 0.05)
-            .with_surface_detail(SurfaceDetailMode::OrganicFoliage);
-        let frond_under_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x1E5824), 0.02, 0.72, 0.04)
-            .with_surface_detail(SurfaceDetailMode::OrganicFoliage);
+        let mut frond_top_mat: PbrMaterial =
+            PbrMaterial::pbr(Color::hex(0x2E7432), 0.02, 0.66, 0.05);
+        let _: &mut PbrMaterial =
+            frond_top_mat.set_surface_detail(SurfaceDetailMode::OrganicFoliage);
+        let mut frond_under_mat: PbrMaterial =
+            PbrMaterial::pbr(Color::hex(0x1E5824), 0.02, 0.72, 0.04);
+        let _: &mut PbrMaterial =
+            frond_under_mat.set_surface_detail(SurfaceDetailMode::OrganicFoliage);
         let crownshaft_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x427A34), 0.74);
         let coconut_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x644428), 0.80);
         let sub_materials: Vec<PbrMaterial> =
@@ -2672,10 +2580,12 @@ impl Mesh3D {
     #[must_use]
     pub fn palm_tree_lod1(name: &str) -> Self {
         let bark_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x6E5640), 0.90);
-        let frond_sun_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x327834), 0.66)
-            .with_surface_detail(SurfaceDetailMode::OrganicFoliage);
-        let frond_shade_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x205C26), 0.72)
-            .with_surface_detail(SurfaceDetailMode::OrganicFoliage);
+        let mut frond_sun_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x327834), 0.66);
+        let _: &mut PbrMaterial =
+            frond_sun_mat.set_surface_detail(SurfaceDetailMode::OrganicFoliage);
+        let mut frond_shade_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x205C26), 0.72);
+        let _: &mut PbrMaterial =
+            frond_shade_mat.set_surface_detail(SurfaceDetailMode::OrganicFoliage);
         let crown_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x447C36), 0.74);
         let sub_materials: Vec<PbrMaterial> = vec![bark_mat, frond_shade_mat, crown_mat];
         let mut vertices: Vec<Vertex3D> = Vec::with_capacity(280);

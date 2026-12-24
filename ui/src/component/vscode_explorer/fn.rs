@@ -1734,10 +1734,10 @@ where
                 }
             },
         };
-        let mut row_a11y: A11yProps =
-            A11yProps::new(A11yRole::TreeItem, a11y_item_label).with_selected(Some(is_selected));
+        let mut row_a11y: A11yProps = A11yProps::new(A11yRole::TreeItem, a11y_item_label);
+        let _: &mut A11yProps = row_a11y.set_selected(Some(is_selected));
         if is_dir {
-            row_a11y = row_a11y.with_expanded(Some(is_expanded));
+            let _: &mut A11yProps = row_a11y.set_expanded(Some(is_expanded));
         }
         let mut hov_paint: PaintStyle = row_style.get_paint();
         let _: &mut PaintStyle = hov_paint.set_background(Some(palette.get_hover_bg()));

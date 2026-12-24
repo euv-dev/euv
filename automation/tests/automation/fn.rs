@@ -8,7 +8,8 @@ fn mount_test_app() -> (App, Signal<i32>, Signal<String>) {
     win.set_size(640, 480).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
+    let _: &mut AppConfig = config_spec.set_headless(true);
+    let mut app: App = App::new(config_spec).unwrap();
     let c_click: Signal<i32> = count;
     let c_text: Signal<i32> = count;
     let t_in: Signal<String> = typed;
@@ -396,7 +397,8 @@ fn ai_schema_v2_direct_query_parity_same_frame_layout_state_and_redaction() {
     win.set_size(640, 480).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
+    let _: &mut AppConfig = config_spec.set_headless(true);
+    let mut app: App = App::new(config_spec).unwrap();
     let status_holder: Rc<RefCell<Option<NodeId>>> = Rc::new(RefCell::new(None));
     let status_holder_mount: Rc<RefCell<Option<NodeId>>> = Rc::clone(&status_holder);
     let _: NodeId = app.mount(move || {
@@ -628,9 +630,12 @@ fn ai_schema_hooks_gestures_clear_input_a11y_and_reactive_telemetry_work() {
 
 #[test]
 fn ai_schema_v2_identity_unmeasured_pixel_redaction_subtree_projection_and_delta_work() {
-    let (mut app_a, _): (App, OrderStoreHandle) = OrderWorkspaceFixture::mount(
-        OrderFixtureConfig::default().with_secret_api_token("sk_live_alpha_11111"),
-    )
+    let (mut app_a, _): (App, OrderStoreHandle) = OrderWorkspaceFixture::mount({
+        let mut item_val: OrderFixtureConfig = OrderFixtureConfig::default();
+        let _: &mut OrderFixtureConfig =
+            item_val.set_secret_api_token(("sk_live_alpha_11111").to_string());
+        item_val
+    })
     .unwrap();
     let cap_a: AiSameFrameCapture = AiSchemaProtocol::capture_same_frame(&app_a, true, true, None);
     assert!(cap_a.get_synced());
@@ -646,9 +651,12 @@ fn ai_schema_v2_identity_unmeasured_pixel_redaction_subtree_projection_and_delta
         cap_a.get_masked_regions()[0].get_reason().as_str(),
         "password_input"
     );
-    let (app_b, _): (App, OrderStoreHandle) = OrderWorkspaceFixture::mount(
-        OrderFixtureConfig::default().with_secret_api_token("sk_live_omega_99999"),
-    )
+    let (app_b, _): (App, OrderStoreHandle) = OrderWorkspaceFixture::mount({
+        let mut item_val: OrderFixtureConfig = OrderFixtureConfig::default();
+        let _: &mut OrderFixtureConfig =
+            item_val.set_secret_api_token(("sk_live_omega_99999").to_string());
+        item_val
+    })
     .unwrap();
     let cap_b: AiSameFrameCapture = AiSchemaProtocol::capture_same_frame(&app_b, true, true, None);
     assert_eq!(cap_a.rgba_fnv1a_value(), cap_b.rgba_fnv1a_value());
@@ -1003,7 +1011,8 @@ fn headless_ui_automator_full_events_assertions_and_script_coverage() {
     win.set_size(640, 480).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
+    let _: &mut AppConfig = config_spec.set_headless(true);
+    let mut app: App = App::new(config_spec).unwrap();
     let rc_sig: Signal<i32> = right_clicks;
     let t_sig: Signal<String> = typed;
     let _: NodeId = app.mount(move || {

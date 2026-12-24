@@ -1782,7 +1782,7 @@ fn build_home_catalog_tree_nodes(
                     };
                 let mut leaf: EuvTreeNode = EuvTreeNode::new(node.get_title().clone(), Vec::new());
                 if let Some(route) = target_route {
-                    leaf = leaf.with_id(route);
+                    let _: &mut EuvTreeNode = leaf.set_id(Some(route.to_string()));
                 }
                 out.push(leaf);
             } else {
@@ -1793,17 +1793,19 @@ fn build_home_catalog_tree_nodes(
                         .iter()
                         .any(|child: &EuvTreeNode| child.node_id() == Some(own_route))
                 {
-                    children.insert(
-                        0,
-                        EuvTreeNode::new(node.get_title().clone(), Vec::new()).with_id(own_route),
-                    );
+                    children.insert(0, {
+                        let mut item_val: EuvTreeNode =
+                            EuvTreeNode::new(node.get_title().clone(), Vec::new());
+                        let _: &mut EuvTreeNode = item_val.set_id(Some((own_route).into()));
+                        item_val
+                    });
                 }
                 out.push(EuvTreeNode::new(node.get_title().clone(), children));
             }
         } else {
             let mut leaf: EuvTreeNode = EuvTreeNode::new(node.get_title().clone(), Vec::new());
             if let Some(route) = node.try_get_route().as_deref() {
-                leaf = leaf.with_id(route);
+                let _: &mut EuvTreeNode = leaf.set_id(Some(route.to_string()));
             }
             out.push(leaf);
         }
@@ -7749,8 +7751,8 @@ pub(crate) fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
         })
     });
     let state_fallback: DocsViewerState = state.clone();
-    let outlet_node: NodeId = router
-        .outlet(move |matched: &EuvRouteMatch| {
+    let outlet_node: NodeId = {
+        let mut outlet_val: EuvRouterOutlet = router.outlet(move |matched: &EuvRouteMatch| {
             let tok: ThemeTokens =
                 ReactiveRuntime::untracked(|| state_fallback.get_theme().get_tokens().get());
             let matched_path: String = matched.get_path().to_string();
@@ -7775,11 +7777,13 @@ pub(crate) fn mount_docs_viewer_with_state(state: &DocsViewerState) -> NodeId {
                     }
                 },
             )
-        })
-        .with_theme(state.get_theme().clone())
-        .with_page_padding(page_pad_sig)
-        .with_route_order(swipe_routes.clone())
-        .mount();
+        });
+        let _: &mut EuvRouterOutlet = outlet_val.set_theme(Some(state.get_theme().clone()));
+        let _: &mut EuvRouterOutlet = outlet_val.set_page_padding(Some(page_pad_sig));
+        let _: &mut EuvRouterOutlet = outlet_val.set_route_order(swipe_routes.clone());
+        outlet_val
+    }
+    .mount();
     rctx.get_scene().with_write(
         |tree: &mut SceneTree| {
             tree.attach_scope(outlet_node, sync_scope);
@@ -8799,8 +8803,8 @@ pub(crate) fn render_docs_app(
         .set_size(DOCS_WINDOW_WIDTH, DOCS_WINDOW_HEIGHT)
         .set_render(DocsViewerState::default_render_config(headless))
         .set_icon(Some(EuvBrandLogo::image()));
-    let mut app_cfg: AppConfig = AppConfig::default().with_headless(headless);
-    app_cfg.set_window(window_cfg);
+    let mut app_cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = app_cfg.set_window(window_cfg).set_headless(headless);
     let mut app: App = App::new(app_cfg)?;
     let initial_route: String = site
         .get_pages()

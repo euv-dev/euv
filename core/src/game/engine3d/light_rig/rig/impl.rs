@@ -381,21 +381,6 @@ impl RigPointLight3D {
         self
     }
 
-    /// Enables or disables 6-face omnidirectional cube shadows for this point light.
-    ///
-    /// # Arguments
-    ///
-    /// - `bool` - Whether cube shadows are enabled.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated point light.
-    #[must_use]
-    pub fn with_shadows(mut self, enabled: bool) -> Self {
-        self.set_cast_shadows(enabled);
-        self
-    }
-
     /// Evaluates Lagarde-windowed inverse-square attenuation at squared distance `distance_sq`.
     ///
     /// # Arguments
@@ -713,21 +698,6 @@ impl RigSpotLight3D {
         )
     }
 
-    /// Attaches a 2D cookie/gobo projection mask to this spotlight.
-    ///
-    /// # Arguments
-    ///
-    /// - `SpotCookieMask` - Procedural or custom-grid cookie mask.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated spotlight.
-    #[must_use]
-    pub fn with_cookie(mut self, cookie: SpotCookieMask) -> Self {
-        self.set_cookie(cookie);
-        self
-    }
-
     /// Computes a tight bounding sphere enclosing this spotlight's cone for Forward+ clustering.
     ///
     /// # Returns
@@ -1020,21 +990,6 @@ impl RigAreaLight3D {
             shape: RigAreaLightShape3D::Tube,
             two_sided: true,
         }
-    }
-
-    /// Sets whether this area light emits from both front and back faces.
-    ///
-    /// # Arguments
-    ///
-    /// - `bool` - Two-sided emission flag.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated area light.
-    #[must_use]
-    pub fn with_two_sided(mut self, enabled: bool) -> Self {
-        self.set_two_sided(enabled);
-        self
     }
 
     /// Returns the four world-space quad corners wound counter-clockwise when viewed from the lit front side.
@@ -1742,26 +1697,25 @@ impl LightRig3D {
             9.0,
             18.0,
         ));
-        rig.add_point(
+        let mut point: RigPointLight3D =
             RigPointLight3D::from_kelvin(Vec3::new(0.0, 6.2, -6.5), 2_200.0, 38.0, 22.0)
-                .with_source_radius(0.18)
-                .with_shadows(true),
+                .with_source_radius(0.18);
+        let _: &mut RigPointLight3D = point.set_cast_shadows(true);
+        rig.add_point(point);
+        let mut spot: RigSpotLight3D = RigSpotLight3D::from_kelvin(
+            Vec3::new(4.5, 4.2, 2.5),
+            Vec3::new(-0.68, -0.58, -0.45),
+            5_200.0,
+            32.0,
+            20.0,
+            (0.28, 0.56),
         );
-        rig.add_spot(
-            RigSpotLight3D::from_kelvin(
-                Vec3::new(4.5, 4.2, 2.5),
-                Vec3::new(-0.68, -0.58, -0.45),
-                5_200.0,
-                32.0,
-                20.0,
-                (0.28, 0.56),
-            )
-            .with_cookie(SpotCookieMask::VenetianBlinds {
-                slat_count: 8,
-                open_ratio: 0.52,
-                tilt_rad: 0.15,
-            }),
-        );
+        let _: &mut RigSpotLight3D = spot.set_cookie(SpotCookieMask::VenetianBlinds {
+            slat_count: 8,
+            open_ratio: 0.52,
+            tilt_rad: 0.15,
+        });
+        rig.add_spot(spot);
         rig
     }
 
@@ -1775,21 +1729,20 @@ impl LightRig3D {
         let mut rig: Self = Self::default();
         rig.set_ambient_color(Vec3::new(0.02, 0.022, 0.028));
         rig.set_ambient_intensity(0.08);
-        rig.add_spot(
-            RigSpotLight3D::from_kelvin(
-                Vec3::new(0.0, 6.0, 1.2),
-                Vec3::new(0.0, -0.97, -0.24),
-                3_200.0,
-                55.0,
-                16.0,
-                (0.16, 0.34),
-            )
-            .with_cookie(SpotCookieMask::RadialWindow {
-                panes_x: 2,
-                panes_y: 2,
-                mullion_width: 0.06,
-            }),
+        let mut key_spot: RigSpotLight3D = RigSpotLight3D::from_kelvin(
+            Vec3::new(0.0, 6.0, 1.2),
+            Vec3::new(0.0, -0.97, -0.24),
+            3_200.0,
+            55.0,
+            16.0,
+            (0.16, 0.34),
         );
+        let _: &mut RigSpotLight3D = key_spot.set_cookie(SpotCookieMask::RadialWindow {
+            panes_x: 2,
+            panes_y: 2,
+            mullion_width: 0.06,
+        });
+        rig.add_spot(key_spot);
         rig.add_spot(RigSpotLight3D::from_kelvin(
             Vec3::new(-2.8, 4.2, -2.5),
             Vec3::new(0.55, -0.68, 0.48),

@@ -6810,9 +6810,10 @@ impl AiSchemaProtocol {
                 } else {
                     UiAnomalyAuditConfig::default()
                 };
-                let cfg: UiAnomalyAuditConfig = base_cfg
-                    .with_stale_ghost_pixels(include_ghost_diff)
-                    .with_ghost_channel_tolerance(channel_tolerance);
+                let mut cfg: UiAnomalyAuditConfig = base_cfg;
+                let _: &mut UiAnomalyAuditConfig = cfg
+                    .set_check_stale_ghost_pixels(include_ghost_diff)
+                    .set_ghost_channel_tolerance(channel_tolerance);
                 let report: UiAnomalyReport = UiAnomalyAuditor::audit_app(app, &cfg);
                 Self::serialize_json_response(&report, true)
             }

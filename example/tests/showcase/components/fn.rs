@@ -456,8 +456,8 @@ fn settings_navbar_mode_toggle_updates_active_theme_with_consistent_transition_a
     let (mut app, state): (App, ShowcaseState) =
         create_showcase_app(true, RenderMode::Software).unwrap();
     let wid: WindowId = app.get_window_state().get_id();
-    let audit_cfg: UiAnomalyAuditConfig =
-        UiAnomalyAuditConfig::default().with_display_list_z_order(true);
+    let mut audit_cfg: UiAnomalyAuditConfig = UiAnomalyAuditConfig::default();
+    let _: &mut UiAnomalyAuditConfig = audit_cfg.set_check_display_list_z_order(true);
     fn inspect_segment(
         app_ref: &App,
         label: &str,

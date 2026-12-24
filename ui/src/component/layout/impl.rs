@@ -788,7 +788,7 @@ impl EuvAppShell {
                 }
                 tree.mark_dirty(chrome_node, mask_all);
                 tree.start_transition(
-                    NodeTransition::slide_fade(
+                    *NodeTransition::slide_fade(
                         chrome_node,
                         Point::new(0.0, 0.0),
                         Point::new(0.0, -slide_h),
@@ -797,7 +797,7 @@ impl EuvAppShell {
                         motion_duration(MOTION_EMPHASIZED_SECS),
                         true,
                     )
-                    .with_easing(MOTION_EASE_EXIT),
+                    .set_easing(MOTION_EASE_EXIT),
                 );
             } else {
                 tree.cancel_node_transitions(chrome_node);
@@ -841,7 +841,7 @@ impl EuvAppShell {
         tree.mark_dirty(chrome_node, mask_all);
         if toggled {
             tree.start_transition(
-                NodeTransition::slide_fade(
+                *NodeTransition::slide_fade(
                     chrome_node,
                     Point::new(0.0, -slide_h),
                     Point::new(0.0, 0.0),
@@ -850,7 +850,7 @@ impl EuvAppShell {
                     motion_duration(MOTION_EMPHASIZED_SECS),
                     false,
                 )
-                .with_easing(MOTION_EASE_ENTER),
+                .set_easing(MOTION_EASE_ENTER),
             );
         }
     }
@@ -2794,7 +2794,7 @@ impl EuvAppShell {
                         }
                         if cur_tx.abs() > 0.5 {
                             tree.start_transition(
-                                NodeTransition::slide_fade(
+                                *NodeTransition::slide_fade(
                                     drawer_panel,
                                     Point::new(cur_tx, 0.0),
                                     Point::default(),
@@ -2803,7 +2803,7 @@ impl EuvAppShell {
                                     motion_duration(MOTION_EMPHASIZED_SECS),
                                     false,
                                 )
-                                .with_easing(MOTION_EASE_ENTER),
+                                .set_easing(MOTION_EASE_ENTER),
                             );
                         }
                     },
@@ -3825,7 +3825,7 @@ impl EuvAppShell {
                                     }
                                     tree.mark_dirty(bottom_bar_host, mask_all);
                                     tree.start_transition(
-                                        NodeTransition::slide_fade(
+                                        *NodeTransition::slide_fade(
                                             bottom_bar_host,
                                             Point::new(0.0, 0.0),
                                             Point::new(dock_hide_dx, dock_hide_dy),
@@ -3834,7 +3834,7 @@ impl EuvAppShell {
                                             motion_duration(MOTION_EMPHASIZED_SECS),
                                             true,
                                         )
-                                        .with_easing(MOTION_EASE_EXIT),
+                                        .set_easing(MOTION_EASE_EXIT),
                                     );
                                 } else {
                                     tree.cancel_node_transitions(bottom_bar_host);
@@ -3923,7 +3923,7 @@ impl EuvAppShell {
                                 }
                                 if dock_toggled {
                                     tree.start_transition(
-                                        NodeTransition::slide_fade(
+                                        *NodeTransition::slide_fade(
                                             bottom_bar_host,
                                             Point::new(dock_hide_dx, dock_hide_dy),
                                             Point::new(0.0, 0.0),
@@ -3932,7 +3932,7 @@ impl EuvAppShell {
                                             motion_duration(MOTION_EMPHASIZED_SECS),
                                             false,
                                         )
-                                        .with_easing(MOTION_EASE_ENTER),
+                                        .set_easing(MOTION_EASE_ENTER),
                                     );
                                 }
                             }
@@ -4205,7 +4205,7 @@ impl EuvAppShell {
                                     .unwrap_or(0.0);
                                 if cur_tx.abs() > 0.5 {
                                     tree.start_transition(
-                                        NodeTransition::slide_fade(
+                                        *NodeTransition::slide_fade(
                                             main_area,
                                             Point::new(cur_tx, 0.0),
                                             Point::new(0.0, 0.0),
@@ -4214,7 +4214,7 @@ impl EuvAppShell {
                                             motion_duration(MOTION_STANDARD_SECS),
                                             false,
                                         )
-                                        .with_easing(MOTION_EASE_ENTER),
+                                        .set_easing(MOTION_EASE_ENTER),
                                     );
                                 }
                             },
@@ -4859,17 +4859,17 @@ impl EuvAppShell {
                             }
                             drop(tree.update_focus(None));
                             tree.start_transition(
-                                NodeTransition::fade(
+                                *NodeTransition::fade(
                                     drawer_portal,
                                     start_opacity,
                                     1.0,
                                     motion_duration(MOTION_EMPHASIZED_SECS),
                                     false,
                                 )
-                                .with_easing(MOTION_EASE_ENTER),
+                                .set_easing(MOTION_EASE_ENTER),
                             );
                             tree.start_transition(
-                                NodeTransition::slide_fade(
+                                *NodeTransition::slide_fade(
                                     drawer_panel,
                                     Point::new(start_tx, 0.0),
                                     Point::new(0.0, 0.0),
@@ -4878,7 +4878,7 @@ impl EuvAppShell {
                                     motion_duration(MOTION_EMPHASIZED_SECS),
                                     false,
                                 )
-                                .with_easing(MOTION_EASE_ENTER),
+                                .set_easing(MOTION_EASE_ENTER),
                             );
                         },
                         (),
@@ -4962,17 +4962,17 @@ impl EuvAppShell {
                             }
                             tree.mark_dirty(drawer_portal, DIRTY_PAINT);
                             tree.start_transition(
-                                NodeTransition::fade(
+                                *NodeTransition::fade(
                                     drawer_portal,
                                     cur_opacity,
                                     0.0,
                                     motion_duration(MOTION_EMPHASIZED_SECS),
                                     true,
                                 )
-                                .with_easing(MOTION_EASE_EXIT),
+                                .set_easing(MOTION_EASE_EXIT),
                             );
                             tree.start_transition(
-                                NodeTransition::slide_fade(
+                                *NodeTransition::slide_fade(
                                     drawer_panel,
                                     Point::new(cur_tx, 0.0),
                                     Point::new(-panel_w, 0.0),
@@ -4981,7 +4981,7 @@ impl EuvAppShell {
                                     motion_duration(MOTION_EMPHASIZED_SECS),
                                     false,
                                 )
-                                .with_easing(MOTION_EASE_EXIT),
+                                .set_easing(MOTION_EASE_EXIT),
                             );
                         },
                         (),

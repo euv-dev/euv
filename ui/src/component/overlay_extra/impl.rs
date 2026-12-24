@@ -342,14 +342,14 @@ impl EuvTooltip {
                             tree.cancel_subtree_transitions(tip);
                             tree.clear_subtree_hover(tip);
                             tree.start_transition(
-                                NodeTransition::fade(
+                                *NodeTransition::fade(
                                     tip,
                                     cur_op,
                                     0.0,
                                     motion_duration(MOTION_MICRO_SECS),
                                     true,
                                 )
-                                .with_easing(MOTION_EASE_EXIT),
+                                .set_easing(MOTION_EASE_EXIT),
                             );
                         },
                         (),
@@ -427,14 +427,14 @@ impl EuvTooltip {
                                 tree.mark_dirty(tip, dirty_l | DIRTY_PAINT);
                             }
                             tree.start_transition(
-                                NodeTransition::fade(
+                                *NodeTransition::fade(
                                     tip,
                                     start_op,
                                     1.0,
                                     motion_duration(MOTION_MICRO_SECS),
                                     false,
                                 )
-                                .with_easing(MOTION_EASE_ENTER),
+                                .set_easing(MOTION_EASE_ENTER),
                             );
                         } else if let Some(node) = tree.get_node_mut(tip) {
                             let style: &mut Style = node.get_mut_style();
@@ -1157,7 +1157,8 @@ impl EuvNotification {
                                     false,
                                 )
                                 .with_scale(scale_factor, 1.0)
-                                .with_easing(MOTION_EASE_ENTER),
+                                .set_easing(MOTION_EASE_ENTER)
+                                .to_owned(),
                             );
                         },
                         (),
@@ -1197,7 +1198,8 @@ impl EuvNotification {
                                     true,
                                 )
                                 .with_scale(dpi_scale, 0.96)
-                                .with_easing(MOTION_EASE_EXIT),
+                                .set_easing(MOTION_EASE_EXIT)
+                                .to_owned(),
                             );
                         },
                         (),
@@ -1839,7 +1841,7 @@ impl EuvWebViewSheet {
                             .unwrap_or(0.0);
                         if cur_ty.abs() > 0.5 {
                             tree.start_transition(
-                                NodeTransition::slide_fade(
+                                *NodeTransition::slide_fade(
                                     sheet_panel_node,
                                     Point::new(0.0, cur_ty),
                                     Point::new(0.0, 0.0),
@@ -1848,7 +1850,7 @@ impl EuvWebViewSheet {
                                     motion_duration(MOTION_EMPHASIZED_SECS),
                                     false,
                                 )
-                                .with_easing(MOTION_EASE_ENTER),
+                                .set_easing(MOTION_EASE_ENTER),
                             );
                         } else if let Some(panel_mut) = tree.get_node_mut(sheet_panel_node) {
                             let _: &mut PaintStyle = panel_mut
@@ -1913,7 +1915,7 @@ impl EuvWebViewSheet {
                         }
                         if cur_ty.abs() > 0.5 {
                             tree.start_transition(
-                                NodeTransition::slide_fade(
+                                *NodeTransition::slide_fade(
                                     sheet_panel_node,
                                     Point::new(0.0, cur_ty),
                                     Point::new(0.0, 0.0),
@@ -1922,7 +1924,7 @@ impl EuvWebViewSheet {
                                     motion_duration(MOTION_EMPHASIZED_SECS),
                                     false,
                                 )
-                                .with_easing(MOTION_EASE_ENTER),
+                                .set_easing(MOTION_EASE_ENTER),
                             );
                         } else if let Some(panel_mut) = tree.get_node_mut(sheet_panel_node) {
                             let _: &mut PaintStyle = panel_mut
@@ -2207,18 +2209,18 @@ impl EuvWebViewSheet {
                                 let enter_dur: f32 = motion_duration(MOTION_EMPHASIZED_SECS);
                                 if !skip_scrim_fade {
                                     tree.start_transition(
-                                        NodeTransition::fade(
+                                        *NodeTransition::fade(
                                             scrim_node,
                                             start_scrim_op,
                                             1.0,
                                             enter_dur,
                                             false,
                                         )
-                                        .with_easing(MOTION_EASE_ENTER),
+                                        .set_easing(MOTION_EASE_ENTER),
                                     );
                                 }
                                 tree.start_transition(
-                                    NodeTransition::slide_fade(
+                                    *NodeTransition::slide_fade(
                                         sheet_panel_node,
                                         Point::new(0.0, start_ty),
                                         Point::new(0.0, 0.0),
@@ -2227,7 +2229,7 @@ impl EuvWebViewSheet {
                                         enter_dur,
                                         false,
                                     )
-                                    .with_easing(MOTION_EASE_ENTER),
+                                    .set_easing(MOTION_EASE_ENTER),
                                 );
                             },
                             (),
@@ -2349,11 +2351,17 @@ impl EuvWebViewSheet {
                                 return true;
                             }
                             tree.start_transition(
-                                NodeTransition::fade(scrim_node, cur_scrim_op, 0.0, exit_dur, true)
-                                    .with_easing(MOTION_EASE_EXIT),
+                                *NodeTransition::fade(
+                                    scrim_node,
+                                    cur_scrim_op,
+                                    0.0,
+                                    exit_dur,
+                                    true,
+                                )
+                                .set_easing(MOTION_EASE_EXIT),
                             );
                             tree.start_transition(
-                                NodeTransition::slide_fade(
+                                *NodeTransition::slide_fade(
                                     sheet_panel_node,
                                     Point::new(0.0, cur_ty),
                                     Point::new(0.0, panel_h),
@@ -2362,7 +2370,7 @@ impl EuvWebViewSheet {
                                     exit_dur,
                                     false,
                                 )
-                                .with_easing(MOTION_EASE_EXIT),
+                                .set_easing(MOTION_EASE_EXIT),
                             );
                             false
                         },

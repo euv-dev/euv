@@ -750,22 +750,6 @@ impl UiE2eFlowV1 {
         }
     }
 
-    /// Attaches deterministic fixture seed and reset/cleanup metadata fluently.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Source flow.
-    /// - `UiE2eFixtureMeta` - Fixture metadata contract.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated flow.
-    #[must_use]
-    pub fn with_fixture(mut self, fixture: UiE2eFixtureMeta) -> Self {
-        self.set_fixture(Some(fixture));
-        self
-    }
-
     /// Returns the optional fixture metadata attached to this flow.
     ///
     /// # Arguments
@@ -779,22 +763,6 @@ impl UiE2eFlowV1 {
     pub fn fixture_meta(&self) -> Option<&UiE2eFixtureMeta> {
         let Self { fixture, .. } = self;
         fixture.as_ref()
-    }
-
-    /// Attaches an explicit retirement record to this flow fluently.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Source flow.
-    /// - `UiE2eRetirementRecord` - Approved retirement metadata.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated flow with retirement metadata.
-    #[must_use]
-    pub fn with_retirement(mut self, record: UiE2eRetirementRecord) -> Self {
-        self.set_retirement(Some(record));
-        self
     }
 
     /// Returns the optional retirement approval record attached to this flow.
@@ -994,22 +962,6 @@ impl UiE2eStepResultV1 {
             scene_revision: None,
             evidence: None,
         }
-    }
-
-    /// Attaches same-frame evidence links to this step result fluently.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Source step result.
-    /// - `UiE2eStepEvidence` - Same-frame screenshot/layout/event evidence metadata.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated step result.
-    #[must_use]
-    pub fn with_evidence(mut self, evidence: UiE2eStepEvidence) -> Self {
-        self.set_evidence(Some(evidence));
-        self
     }
 
     /// Returns the optional error code slice.
@@ -1861,38 +1813,6 @@ impl UiE2eReplayer {
         self
     }
 
-    /// Restricts execution to the given list of supported adapter identifiers.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Source replayer.
-    /// - `Vec<String>` - Supported adapter names (e.g. `vec!["headless".into()]`).
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated replayer.
-    #[must_use]
-    pub fn with_supported_adapters(mut self, adapters: Vec<String>) -> Self {
-        self.set_supported_adapters(adapters);
-        self
-    }
-
-    /// Marks the runtime environment as blocked with `reason`, causing runs to report `UiE2eVerdict::Blocked`.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Source replayer.
-    /// - `&str` - Blocker diagnostic reason.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated replayer.
-    #[must_use]
-    pub fn with_blocked_reason(mut self, reason: &str) -> Self {
-        self.set_blocked_reason(Some(reason.to_string()));
-        self
-    }
-
     /// Returns the optional environment blocker reason.
     ///
     /// # Arguments
@@ -2068,7 +1988,7 @@ impl UiE2eReplayer {
             ),
         };
         if let Some(ui_event) = evidence {
-            step_res = step_res.with_evidence(ui_event);
+            let _: &mut UiE2eStepResultV1 = step_res.set_evidence(Some(ui_event));
         }
         step_res
     }
@@ -3873,14 +3793,15 @@ impl LivePlatformAiSession {
                 terminal_cli.set_emit_os_streams(false);
                 Box::new(terminal_cli)
             }
-            other => Box::new(
-                HeadlessPlatform::emulating(
+            other => Box::new({
+                let mut item_val: HeadlessPlatform = HeadlessPlatform::emulating(
                     other.to_platform_kind(),
                     profile.get_scale_factor(),
                     profile.get_safe_area(),
-                )
-                .with_capture_last_frame(true),
-            ),
+                );
+                let _: &mut HeadlessPlatform = item_val.set_capture_last_frame(true);
+                item_val
+            }),
         };
         let mut window_config: WindowConfig = WindowConfig::default();
         let _: &mut WindowConfig = window_config

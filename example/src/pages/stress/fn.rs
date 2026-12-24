@@ -224,6 +224,27 @@ fn finalize_case(entry: &mut StressCaseResult, samples: &[f64], is_fps: bool, de
         .set_runs(next_runs);
 }
 
+/// Runs a headless showcase stress closure inside an isolated reactive `Scope`.
+///
+/// # Arguments
+///
+/// - `AppConfig` - Application configuration whose headless flag will be enabled.
+/// - `F` - Stress scenario body receiving the initialized headless `App`.
+///
+/// # Returns
+///
+/// - `(Vec<f64>, String)` - Measured frame latency samples and formatted detail text.
+pub(crate) fn run_headless_stress_app<F>(mut config_spec: AppConfig, body: F) -> (Vec<f64>, String)
+where
+    F: FnOnce(App) -> (Vec<f64>, String),
+{
+    let _: &mut AppConfig = config_spec.set_headless(true);
+    App::new(config_spec).map_or_else(
+        |_: PlatformError| (Vec::new(), STRESS_UNIT_NA.to_string()),
+        body,
+    )
+}
+
 /// Runs Scenario 1: continuous scrolling across a 100,000-row virtualized list.
 ///
 /// # Arguments
@@ -238,58 +259,57 @@ fn run_stress_vlist_100k(entry: &mut StressCaseResult) {
         win.set_size(360, 640).set_render(RenderConfig::software());
         let mut config_spec: AppConfig = AppConfig::default();
         config_spec.set_window(win);
-        let Ok(mut app) = App::new(config_spec.with_headless(true)) else {
-            return (Vec::new(), STRESS_UNIT_NA.to_string());
-        };
-        let scroll_y: Signal<f32> = Signal::new(0.0);
-        let _: NodeId = app.mount(|| {
-            let vlist: EuvVirtualList =
-                EuvVirtualList::new(100_000, 36.0, scroll_y, tokens).viewport_height(600.0);
-            vlist.mount_with(move |idx: usize| {
-                let row_sixth_style: Style = style! {
-                    Width::Size(Length::Percent(100.0))
-                    Height::Size(Length::Number(36.0))
-                    Space::Padding(Edges::symmetric(SPACE_XS, SPACE_MD))
-                    Flex::AlignItems(AlignItems::Center)
-                    Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
-                };
-                let text_thirteenth_style: Style = style! {
-                    Text::Size(Length::Number(13.0))
-                    Text::Color(palette.get_foreground())
-                };
-                view! {
-                    row {
-                        style: row_sixth_style
-                        text {
-                            style: text_thirteenth_style
-                            { format!("{STRESS_ROW_PREFIX} #{idx}") }
+        run_headless_stress_app(config_spec, move |mut app: App| {
+            let scroll_y: Signal<f32> = Signal::new(0.0);
+            let _: NodeId = app.mount(|| {
+                let vlist: EuvVirtualList =
+                    EuvVirtualList::new(100_000, 36.0, scroll_y, tokens).viewport_height(600.0);
+                vlist.mount_with(move |idx: usize| {
+                    let row_sixth_style: Style = style! {
+                        Width::Size(Length::Percent(100.0))
+                        Height::Size(Length::Number(36.0))
+                        Space::Padding(Edges::symmetric(SPACE_XS, SPACE_MD))
+                        Flex::AlignItems(AlignItems::Center)
+                        Paint::Border(Border::new(geometry.get_border_width(), palette.get_border()))
+                    };
+                    let text_thirteenth_style: Style = style! {
+                        Text::Size(Length::Number(13.0))
+                        Text::Color(palette.get_foreground())
+                    };
+                    view! {
+                        row {
+                            style: row_sixth_style
+                            text {
+                                style: text_thirteenth_style
+                                { format!("{STRESS_ROW_PREFIX} #{idx}") }
+                            }
                         }
                     }
-                }
-            })
-        });
-        let _: Result<FrameStats, PlatformError> = app.step_frame();
-        let mut samples: Vec<f64> = Vec::with_capacity(24);
-        let mut last_shaded: usize = 0;
-        let mut mounted_nodes: usize = 0;
-        for step in 1..=24usize {
-            let next_y: f32 = ((step as f32) * 144.0) % 3_500_000.0;
-            let dt: f64 = measure_ms(|| {
-                let _: bool = scroll_y.set_if_changed(next_y);
-                if let Ok(stats) = app.step_frame() {
-                    last_shaded = stats.get_pixels_shaded();
-                }
+                })
             });
-            samples.push(dt);
-        }
-        mounted_nodes = app
-            .get_scene()
-            .with_read(SceneTree::live_node_count, mounted_nodes);
-        let info: String = format!(
-            "rows=100k mounted_nodes={mounted_nodes} scroll={:.0}px shaded={last_shaded}",
-            scroll_y.get_untracked()
-        );
-        (samples, info)
+            let _: Result<FrameStats, PlatformError> = app.step_frame();
+            let mut samples: Vec<f64> = Vec::with_capacity(24);
+            let mut last_shaded: usize = 0;
+            let mut mounted_nodes: usize = 0;
+            for step in 1..=24usize {
+                let next_y: f32 = ((step as f32) * 144.0) % 3_500_000.0;
+                let dt: f64 = measure_ms(|| {
+                    let _: bool = scroll_y.set_if_changed(next_y);
+                    last_shaded = app
+                        .step_frame()
+                        .map_or(last_shaded, |stats: FrameStats| stats.get_pixels_shaded());
+                });
+                samples.push(dt);
+            }
+            mounted_nodes = app
+                .get_scene()
+                .with_read(SceneTree::live_node_count, mounted_nodes);
+            let info: String = format!(
+                "rows=100k mounted_nodes={mounted_nodes} scroll={:.0}px shaded={last_shaded}",
+                scroll_y.get_untracked()
+            );
+            (samples, info)
+        })
     });
     scope.dispose();
     finalize_case(entry, &samples, true, details);
@@ -431,61 +451,59 @@ fn run_stress_reactive_1000(entry: &mut StressCaseResult) {
         win.set_size(800, 600).set_render(RenderConfig::hardware());
         let mut config_spec: AppConfig = AppConfig::default();
         config_spec.set_window(win);
-        let Ok(mut app) = App::new(config_spec.with_headless(true)) else {
-            return (Vec::new(), STRESS_UNIT_NA.to_string());
-        };
-        let mut signals: Vec<Signal<u32>> = Vec::with_capacity(1_000);
-        for idx in 0..1_000u32 {
-            signals.push(Signal::new(idx));
-        }
-        let signals_mount: Vec<Signal<u32>> = signals.clone();
-        let _: NodeId = app.mount(move || {
-            let derived_memos: Vec<Memo<u32>> = signals_mount
-                .into_iter()
-                .map(|sig: Signal<u32>| {
-                    Memo::new(move || sig.get().wrapping_mul(3).wrapping_add(1))
-                })
-                .collect();
-            let scroll_tertiary_style: Style = style! {
-                Width::Size(Length::Percent(100.0))
-                Height::Size(Length::Percent(100.0))
-                Space::Gap(Length::Number(2.0))
-            };
-            let text_tenth_style: Style = style! {
-                Text::Size(Length::Number(12.0))
-                Text::Color(palette.get_foreground())
-            };
-            view! {
-                scroll {
-                    style: scroll_tertiary_style
-                    for derived in derived_memos.into_iter() {
-                        text {
-                            style: text_tenth_style
-                            { move || format!("{STRESS_CELL_PREFIX} {}", derived.get()) }
+        run_headless_stress_app(config_spec, move |mut app: App| {
+            let mut signals: Vec<Signal<u32>> = Vec::with_capacity(1_000);
+            for idx in 0..1_000u32 {
+                signals.push(Signal::new(idx));
+            }
+            let signals_mount: Vec<Signal<u32>> = signals.clone();
+            let _: NodeId = app.mount(move || {
+                let derived_memos: Vec<Memo<u32>> = signals_mount
+                    .into_iter()
+                    .map(|sig: Signal<u32>| {
+                        Memo::new(move || sig.get().wrapping_mul(3).wrapping_add(1))
+                    })
+                    .collect();
+                let scroll_tertiary_style: Style = style! {
+                    Width::Size(Length::Percent(100.0))
+                    Height::Size(Length::Percent(100.0))
+                    Space::Gap(Length::Number(2.0))
+                };
+                let text_tenth_style: Style = style! {
+                    Text::Size(Length::Number(12.0))
+                    Text::Color(palette.get_foreground())
+                };
+                view! {
+                    scroll {
+                        style: scroll_tertiary_style
+                        for derived in derived_memos.into_iter() {
+                            text {
+                                style: text_tenth_style
+                                { move || format!("{STRESS_CELL_PREFIX} {}", derived.get()) }
+                            }
                         }
                     }
                 }
-            }
-        });
-        let _: Result<FrameStats, PlatformError> = app.step_frame();
-        let mut samples: Vec<f64> = Vec::with_capacity(16);
-        let mut last_rev: u64 = 0;
-        for tick in 1..=16u32 {
-            let dt: f64 = measure_ms(|| {
-                ReactiveRuntime::batch(|| {
-                    for (idx, sig) in signals.iter().enumerate() {
-                        let _: bool = sig.set_if_changed(tick.wrapping_add(idx as u32));
-                    }
-                });
-                ReactiveRuntime::flush_effects();
-                if app.step_frame().is_ok() {
-                    last_rev = app.get_last_rendered_revision();
-                }
             });
-            samples.push(dt);
-        }
-        let info: String = format!("signals=1000 memos=1000 rev={last_rev}");
-        (samples, info)
+            let _: Result<FrameStats, PlatformError> = app.step_frame();
+            let mut samples: Vec<f64> = Vec::with_capacity(16);
+            let mut last_rev: u64 = 0;
+            for tick in 1..=16u32 {
+                let dt: f64 = measure_ms(|| {
+                    ReactiveRuntime::batch(|| {
+                        for (idx, sig) in signals.iter().enumerate() {
+                            let _: bool = sig.set_if_changed(tick.wrapping_add(idx as u32));
+                        }
+                    });
+                    ReactiveRuntime::flush_effects();
+                    let _: Result<FrameStats, PlatformError> = app.step_frame();
+                    last_rev = app.get_last_rendered_revision();
+                });
+                samples.push(dt);
+            }
+            let info: String = format!("signals=1000 memos=1000 rev={last_rev}");
+            (samples, info)
+        })
     });
     scope.dispose();
     finalize_case(entry, &samples, false, details);
@@ -502,81 +520,83 @@ fn run_stress_wasm_hotswap(entry: &mut StressCaseResult) {
         win.set_size(640, 480).set_render(RenderConfig::hardware());
         let mut config_spec: AppConfig = AppConfig::default();
         config_spec.set_window(win);
-        let Ok(mut app) = App::new(config_spec.with_headless(true)) else {
-            return (Vec::new(), STRESS_UNIT_NA.to_string());
-        };
-        let hub: DynamicUpdateHub = app.get_dynamic_hub().clone();
-        let registry: RegistryWasmFetcher = RegistryWasmFetcher::default();
-        let wasm_v1: Vec<u8> =
-            WasmSandboxConfig::build_partial_widget_wasm(STRESS_WASM_TITLE_V1, 1, 0x2563EB);
-        let wasm_v2: Vec<u8> =
-            WasmSandboxConfig::build_partial_widget_wasm(STRESS_WASM_TITLE_V2, 2, 0x7C3AED);
-        let csum_v1: u64 = WasmSandboxConfig::compute_checksum(&wasm_v1);
-        let csum_v2: u64 = WasmSandboxConfig::compute_checksum(&wasm_v2);
-        registry.register(
-            STRESS_WASM_URL_V1.to_string(),
-            wasm_v1,
-            STRESS_WASM_ETAG_V1.to_string(),
-            WasmFaultKind::None,
-        );
-        registry.register(
-            STRESS_WASM_URL_V2.to_string(),
-            wasm_v2,
-            STRESS_WASM_ETAG_V2.to_string(),
-            WasmFaultKind::None,
-        );
-        let manager: WasmDynamicManager =
-            WasmDynamicManager::new(hub.clone(), Rc::new(registry), WasmSandboxConfig::default());
-        let hub_slot: DynamicUpdateHub = hub;
-        let _: NodeId = app.mount(move || {
-            let text_ninth_style: Style = style! {
-                Text::Size(Length::Number(14.0))
-            };
-            view! {
-                slot {
-                    id: STRESS_WASM_SLOT
-                    hub: hub_slot
-                    text {
-                        style: text_ninth_style
-                        { STRESS_WASM_FALLBACK }
+        run_headless_stress_app(config_spec, move |mut app: App| {
+            let hub: DynamicUpdateHub = app.get_dynamic_hub().clone();
+            let registry: RegistryWasmFetcher = RegistryWasmFetcher::default();
+            let wasm_v1: Vec<u8> =
+                WasmSandboxConfig::build_partial_widget_wasm(STRESS_WASM_TITLE_V1, 1, 0x2563EB);
+            let wasm_v2: Vec<u8> =
+                WasmSandboxConfig::build_partial_widget_wasm(STRESS_WASM_TITLE_V2, 2, 0x7C3AED);
+            let csum_v1: u64 = WasmSandboxConfig::compute_checksum(&wasm_v1);
+            let csum_v2: u64 = WasmSandboxConfig::compute_checksum(&wasm_v2);
+            registry.register(
+                STRESS_WASM_URL_V1.to_string(),
+                wasm_v1,
+                STRESS_WASM_ETAG_V1.to_string(),
+                WasmFaultKind::None,
+            );
+            registry.register(
+                STRESS_WASM_URL_V2.to_string(),
+                wasm_v2,
+                STRESS_WASM_ETAG_V2.to_string(),
+                WasmFaultKind::None,
+            );
+            let manager: WasmDynamicManager = WasmDynamicManager::new(
+                hub.clone(),
+                Rc::new(registry),
+                WasmSandboxConfig::default(),
+            );
+            let hub_slot: DynamicUpdateHub = hub;
+            let _: NodeId = app.mount(move || {
+                let text_ninth_style: Style = style! {
+                    Text::Size(Length::Number(14.0))
+                };
+                view! {
+                    slot {
+                        id: STRESS_WASM_SLOT
+                        hub: hub_slot
+                        text {
+                            style: text_ninth_style
+                            { STRESS_WASM_FALLBACK }
+                        }
                     }
                 }
-            }
-        });
-        let _: Result<FrameStats, PlatformError> = app.step_frame();
-        let mut samples: Vec<f64> = Vec::with_capacity(12);
-        let mut completed: usize = 0;
-        for cycle in 0..12usize {
-            let base_ver: u64 = ((cycle as u64) * 2) + 1;
-            let dt: f64 = measure_ms(|| {
-                let req_v1: WasmDownloadRequest = WasmDownloadRequest::partial(
-                    STRESS_WASM_URL_V1.to_string(),
-                    STRESS_WASM_SLOT.to_string(),
-                    base_ver,
-                )
-                .with_checksum(csum_v1)
-                .with_allow_downgrade(true);
-                let req_v2: WasmDownloadRequest = WasmDownloadRequest::partial(
-                    STRESS_WASM_URL_V2.to_string(),
-                    STRESS_WASM_SLOT.to_string(),
-                    base_ver + 1,
-                )
-                .with_checksum(csum_v2)
-                .with_allow_downgrade(true);
-                if manager.load_and_mount(req_v1, STRESS_WASM_KEY).is_ok()
-                    && manager.load_and_mount(req_v2, STRESS_WASM_KEY).is_ok()
-                    && manager
-                        .rollback_partial(STRESS_WASM_SLOT, STRESS_WASM_RB_REASON)
-                        .is_ok()
-                {
-                    let _: Result<FrameStats, PlatformError> = app.step_frame();
-                    completed += 1;
-                }
             });
-            samples.push(dt);
-        }
-        let info: String = format!("cycles={completed}/12 cache={}", manager.cache_len());
-        (samples, info)
+            let _: Result<FrameStats, PlatformError> = app.step_frame();
+            let mut samples: Vec<f64> = Vec::with_capacity(12);
+            let mut completed: usize = 0;
+            for cycle in 0..12usize {
+                let base_ver: u64 = ((cycle as u64) * 2) + 1;
+                let dt: f64 = measure_ms(|| {
+                    let mut req_v1: WasmDownloadRequest = WasmDownloadRequest::partial(
+                        STRESS_WASM_URL_V1.to_string(),
+                        STRESS_WASM_SLOT.to_string(),
+                        base_ver,
+                    );
+                    let _: &mut WasmDownloadRequest = req_v1
+                        .set_expected_checksum(csum_v1)
+                        .set_allow_downgrade(true);
+                    let mut req_v2: WasmDownloadRequest = WasmDownloadRequest::partial(
+                        STRESS_WASM_URL_V2.to_string(),
+                        STRESS_WASM_SLOT.to_string(),
+                        base_ver + 1,
+                    );
+                    let _: &mut WasmDownloadRequest = req_v2
+                        .set_expected_checksum(csum_v2)
+                        .set_allow_downgrade(true);
+                    let swapped: bool = manager.load_and_mount(req_v1, STRESS_WASM_KEY).is_ok()
+                        & manager.load_and_mount(req_v2, STRESS_WASM_KEY).is_ok()
+                        & manager
+                            .rollback_partial(STRESS_WASM_SLOT, STRESS_WASM_RB_REASON)
+                            .is_ok();
+                    let _: Result<FrameStats, PlatformError> = app.step_frame();
+                    completed += usize::from(swapped);
+                });
+                samples.push(dt);
+            }
+            let info: String = format!("cycles={completed}/12 cache={}", manager.cache_len());
+            (samples, info)
+        })
     });
     scope.dispose();
     finalize_case(entry, &samples, false, details);
@@ -595,85 +615,84 @@ fn run_stress_drawer_anim(entry: &mut StressCaseResult) {
         win.set_size(360, 780).set_render(RenderConfig::software());
         let mut config_spec: AppConfig = AppConfig::default();
         config_spec.set_window(win);
-        let Ok(mut app) = App::new(config_spec.with_headless(true)) else {
-            return (Vec::new(), STRESS_UNIT_NA.to_string());
-        };
-        let drawer_open: Signal<bool> = Signal::new(false);
-        let _: NodeId = app.mount(|| {
-            let column_fifth_style: Style = style! {
-                Width::Size(Length::Percent(100.0))
-                Space::Gap(Length::Number(SPACE_SM))
-            };
-            let text_eighth_style: Style = style! {
-                Text::Size(Length::Number(14.0))
-                Text::Color(palette.get_foreground())
-            };
-            let drawer_body: NodeId = view! {
-                column {
-                    style: column_fifth_style
-                    for idx in 0..8usize {
-                        text {
-                            style: text_eighth_style
-                            { format!("{STRESS_DRAWER_ITEM} {idx}") }
-                        }
-                    }
-                }
-            };
-            let column_quaternary_style: Style = style! {
-                Width::Size(Length::Percent(100.0))
-                Height::Size(Length::Percent(100.0))
-                Space::Padding(Edges::all(SPACE_MD))
-                Space::Gap(Length::Number(SPACE_MD))
-                Paint::Background(palette.get_background())
-            };
-            let badge_row_style: Style = style! {
-                Flex::AlignItems(AlignItems::Center)
-            };
-            view! {
-                column {
-                    style: column_quaternary_style
-                    for idx in 0..6usize {
-                        EuvCard {
-                            title: format!("{STRESS_CARD_PREFIX} #{idx}")
-                            tokens: tokens
-                            subtitle: STRESS_CARD_SUB
-                            row {
-                                style: badge_row_style
-                                EuvBadge {
-                                    label: STRESS_BADGE_TXT.to_string()
-                                    tone: EuvTone::Primary
-                                    tokens: tokens
-                                }
+        run_headless_stress_app(config_spec, move |mut app: App| {
+            let drawer_open: Signal<bool> = Signal::new(false);
+            let _: NodeId = app.mount(|| {
+                let column_fifth_style: Style = style! {
+                    Width::Size(Length::Percent(100.0))
+                    Space::Gap(Length::Number(SPACE_SM))
+                };
+                let text_eighth_style: Style = style! {
+                    Text::Size(Length::Number(14.0))
+                    Text::Color(palette.get_foreground())
+                };
+                let drawer_body: NodeId = view! {
+                    column {
+                        style: column_fifth_style
+                        for idx in 0..8usize {
+                            text {
+                                style: text_eighth_style
+                                { format!("{STRESS_DRAWER_ITEM} {idx}") }
                             }
                         }
                     }
-                    EuvDrawer {
-                        open: drawer_open
-                        title: STRESS_DRAWER_TITLE.to_string()
-                        body: drawer_body
-                        tokens: tokens
+                };
+                let column_quaternary_style: Style = style! {
+                    Width::Size(Length::Percent(100.0))
+                    Height::Size(Length::Percent(100.0))
+                    Space::Padding(Edges::all(SPACE_MD))
+                    Space::Gap(Length::Number(SPACE_MD))
+                    Paint::Background(palette.get_background())
+                };
+                let badge_row_style: Style = style! {
+                    Flex::AlignItems(AlignItems::Center)
+                };
+                view! {
+                    column {
+                        style: column_quaternary_style
+                        for idx in 0..6usize {
+                            EuvCard {
+                                title: format!("{STRESS_CARD_PREFIX} #{idx}")
+                                tokens: tokens
+                                subtitle: STRESS_CARD_SUB
+                                row {
+                                    style: badge_row_style
+                                    EuvBadge {
+                                        label: STRESS_BADGE_TXT.to_string()
+                                        tone: EuvTone::Primary
+                                        tokens: tokens
+                                    }
+                                }
+                            }
+                        }
+                        EuvDrawer {
+                            open: drawer_open
+                            title: STRESS_DRAWER_TITLE.to_string()
+                            body: drawer_body
+                            tokens: tokens
+                        }
                     }
                 }
-            }
-        });
-        app.set_exact_physical_viewport(720, 1560, 2.0);
-        let _: Result<FrameStats, PlatformError> = app.step_frame();
-        let _: bool = drawer_open.set_if_changed(true);
-        let mut samples: Vec<f64> = Vec::with_capacity(30);
-        let mut active_frames: usize = 0;
-        for step in 0..30usize {
-            if step == 16 {
-                let _: bool = drawer_open.set_if_changed(false);
-            }
-            let dt: f64 = measure_ms(|| {
-                if app.step_game_frame(1.0 / 120.0).is_ok() && app.has_active_animations() {
-                    active_frames += 1;
-                }
             });
-            samples.push(dt);
-        }
-        let info: String = format!("720x1560@2x anim_frames={active_frames} backdrop_cache=on");
-        (samples, info)
+            app.set_exact_physical_viewport(720, 1560, 2.0);
+            let _: Result<FrameStats, PlatformError> = app.step_frame();
+            let _: bool = drawer_open.set_if_changed(true);
+            let mut samples: Vec<f64> = Vec::with_capacity(30);
+            let mut active_frames: usize = 0;
+            for step in 0..30usize {
+                if step == 16 {
+                    let _: bool = drawer_open.set_if_changed(false);
+                }
+                let dt: f64 = measure_ms(|| {
+                    let frame_active: bool =
+                        app.step_game_frame(1.0 / 120.0).is_ok() & app.has_active_animations();
+                    active_frames += usize::from(frame_active);
+                });
+                samples.push(dt);
+            }
+            let info: String = format!("720x1560@2x anim_frames={active_frames} backdrop_cache=on");
+            (samples, info)
+        })
     });
     scope.dispose();
     finalize_case(entry, &samples, true, details);
@@ -692,103 +711,102 @@ fn run_stress_touch_hittest(entry: &mut StressCaseResult) {
         win.set_size(400, 800).set_render(RenderConfig::hardware());
         let mut config_spec: AppConfig = AppConfig::default();
         config_spec.set_window(win);
-        let Ok(mut app) = App::new(config_spec.with_headless(true)) else {
-            return (Vec::new(), STRESS_UNIT_NA.to_string());
-        };
-        let mut scroll_id: NodeId = NodeId::default();
-        let _: NodeId = app.mount(|| {
-            let scroll_secondary_style: Style = style! {
-                Width::Size(Length::Percent(100.0))
-                Height::Size(Length::Percent(100.0))
-                Space::Gap(Length::Number(SPACE_XS))
-                Space::Padding(Edges::all(SPACE_SM))
-            };
-            let row_quaternary_style: Style = style! {
-                Width::Size(Length::Percent(100.0))
-                Height::Size(Length::Number(32.0))
-                Space::Gap(Length::Number(SPACE_XS))
-            };
-            let text_fifth_style: Style = style! {
-                Text::Size(Length::Number(12.0))
-                Text::Color(palette.get_foreground())
-            };
-            let text_sixth_style: Style = style! {
-                Text::Size(Length::Number(11.0))
-                Text::Color(palette.get_muted_foreground())
-            };
-            let text_seventh_style: Style = style! {
-                Text::Size(Length::Number(11.0))
-                Text::Color(palette.get_primary())
-            };
-            view! {
-                scroll {
-                    node_ref: scroll_id
-                    style: scroll_secondary_style
-                    for idx in 0..250usize {
-                        row {
-                            style: row_quaternary_style
-                            text { style: text_fifth_style
-                                { format!("{STRESS_ROW_PREFIX} {idx}") } }
-                            text { style: text_sixth_style
-                                { STRESS_BADGE_TXT } }
-                            text { style: text_seventh_style
-                                { format!("#{idx}") } }
+        run_headless_stress_app(config_spec, move |mut app: App| {
+            let mut scroll_id: NodeId = NodeId::default();
+            let _: NodeId = app.mount(|| {
+                let scroll_secondary_style: Style = style! {
+                    Width::Size(Length::Percent(100.0))
+                    Height::Size(Length::Percent(100.0))
+                    Space::Gap(Length::Number(SPACE_XS))
+                    Space::Padding(Edges::all(SPACE_SM))
+                };
+                let row_quaternary_style: Style = style! {
+                    Width::Size(Length::Percent(100.0))
+                    Height::Size(Length::Number(32.0))
+                    Space::Gap(Length::Number(SPACE_XS))
+                };
+                let text_fifth_style: Style = style! {
+                    Text::Size(Length::Number(12.0))
+                    Text::Color(palette.get_foreground())
+                };
+                let text_sixth_style: Style = style! {
+                    Text::Size(Length::Number(11.0))
+                    Text::Color(palette.get_muted_foreground())
+                };
+                let text_seventh_style: Style = style! {
+                    Text::Size(Length::Number(11.0))
+                    Text::Color(palette.get_primary())
+                };
+                view! {
+                    scroll {
+                        node_ref: scroll_id
+                        style: scroll_secondary_style
+                        for idx in 0..250usize {
+                            row {
+                                style: row_quaternary_style
+                                text { style: text_fifth_style
+                                    { format!("{STRESS_ROW_PREFIX} {idx}") } }
+                                text { style: text_sixth_style
+                                    { STRESS_BADGE_TXT } }
+                                text { style: text_seventh_style
+                                    { format!("#{idx}") } }
+                            }
                         }
                     }
                 }
-            }
-        });
-        let _: Result<FrameStats, PlatformError> = app.step_frame();
-        let wid: WindowId = app.get_window_state().get_id();
-        app.dispatch_window_event(WindowEvent::PointerDown(
-            wid,
-            PointerEvent::touch(99, 200.0, 400.0),
-        ));
-        app.dispatch_window_event(WindowEvent::PointerMove(
-            wid,
-            PointerEvent::touch(99, 204.0, 406.0),
-        ));
-        app.dispatch_window_event(WindowEvent::PointerUp(
-            wid,
-            PointerEvent::touch(99, 204.0, 406.0),
-        ));
-        let _: Result<FrameStats, PlatformError> = app.step_frame();
-        let tap_drift: f32 = app.get_scene().with_read(
-            |tree: &SceneTree| {
-                tree.get_node(scroll_id)
-                    .map(|scene_node: &SceneNode| {
-                        scene_node.get_layout_box().get_scroll_offset().get_y()
-                    })
-                    .unwrap_or(0.0)
-            },
-            0.0,
-        );
-        let mut samples: Vec<f64> = Vec::with_capacity(120);
-        for step in 0..120usize {
-            let pos_y: f32 = 120.0 + ((step * 19) % 580) as f32;
-            let dt: f64 = measure_ms(|| {
-                app.dispatch_window_event(WindowEvent::PointerMove(
-                    wid,
-                    PointerEvent::mouse(200.0, pos_y),
-                ));
-                app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 14.0)));
-                let _: Result<FrameStats, PlatformError> = app.step_game_frame(1.0 / 240.0);
             });
-            samples.push(dt);
-        }
-        let final_scroll: f32 = app.get_scene().with_read(
-            |tree: &SceneTree| {
-                tree.get_node(scroll_id)
-                    .map(|target_node: &SceneNode| {
-                        target_node.get_layout_box().get_scroll_offset().get_y()
-                    })
-                    .unwrap_or(0.0)
-            },
-            0.0,
-        );
-        let info: String =
-            format!("nodes=1000 tap_drift={tap_drift:.2}px scrolled={final_scroll:.0}px");
-        (samples, info)
+            let _: Result<FrameStats, PlatformError> = app.step_frame();
+            let wid: WindowId = app.get_window_state().get_id();
+            app.dispatch_window_event(WindowEvent::PointerDown(
+                wid,
+                PointerEvent::touch(99, 200.0, 400.0),
+            ));
+            app.dispatch_window_event(WindowEvent::PointerMove(
+                wid,
+                PointerEvent::touch(99, 204.0, 406.0),
+            ));
+            app.dispatch_window_event(WindowEvent::PointerUp(
+                wid,
+                PointerEvent::touch(99, 204.0, 406.0),
+            ));
+            let _: Result<FrameStats, PlatformError> = app.step_frame();
+            let tap_drift: f32 = app.get_scene().with_read(
+                |tree: &SceneTree| {
+                    tree.get_node(scroll_id)
+                        .map(|scene_node: &SceneNode| {
+                            scene_node.get_layout_box().get_scroll_offset().get_y()
+                        })
+                        .unwrap_or(0.0)
+                },
+                0.0,
+            );
+            let mut samples: Vec<f64> = Vec::with_capacity(120);
+            for step in 0..120usize {
+                let pos_y: f32 = 120.0 + ((step * 19) % 580) as f32;
+                let dt: f64 = measure_ms(|| {
+                    app.dispatch_window_event(WindowEvent::PointerMove(
+                        wid,
+                        PointerEvent::mouse(200.0, pos_y),
+                    ));
+                    app.dispatch_window_event(WindowEvent::Scroll(wid, Point::new(0.0, 14.0)));
+                    let _: Result<FrameStats, PlatformError> = app.step_game_frame(1.0 / 240.0);
+                });
+                samples.push(dt);
+            }
+            let final_scroll: f32 = app.get_scene().with_read(
+                |tree: &SceneTree| {
+                    tree.get_node(scroll_id)
+                        .map(|target_node: &SceneNode| {
+                            target_node.get_layout_box().get_scroll_offset().get_y()
+                        })
+                        .unwrap_or(0.0)
+                },
+                0.0,
+            );
+            let info: String =
+                format!("nodes=1000 tap_drift={tap_drift:.2}px scrolled={final_scroll:.0}px");
+            (samples, info)
+        })
     });
     scope.dispose();
     finalize_case(entry, &samples, false, details);
@@ -806,68 +824,67 @@ fn run_stress_hidpi_shadow(entry: &mut StressCaseResult) {
         win.set_size(360, 640).set_render(RenderConfig::software());
         let mut config_spec: AppConfig = AppConfig::default();
         config_spec.set_window(win);
-        let Ok(mut app) = App::new(config_spec.with_headless(true)) else {
-            return (Vec::new(), STRESS_UNIT_NA.to_string());
-        };
-        let mut scroll_id: NodeId = NodeId::default();
-        let _: NodeId = app.mount(|| {
-            let scroll_style: Style = style! {
-                Width::Size(Length::Percent(100.0))
-                Height::Size(Length::Percent(100.0))
-                Space::Padding(Edges::all(SPACE_MD))
-                Space::Gap(Length::Number(SPACE_MD))
-                Paint::Background(tokens.get_palette().get_background())
-            };
-            let badge_row_style: Style = style! {
-                Flex::AlignItems(AlignItems::Center)
-            };
-            view! {
-                scroll {
-                    node_ref: scroll_id
-                    style: scroll_style
-                    for idx in 0..12usize {
-                        EuvCard {
-                            title: format!("{STRESS_CARD_PREFIX} #{idx}")
-                            tokens: tokens
-                            subtitle: STRESS_CARD_SUB
-                            row {
-                                style: badge_row_style
-                                EuvBadge {
-                                    label: STRESS_BADGE_TXT.to_string()
-                                    tone: EuvTone::Primary
+        run_headless_stress_app(config_spec, move |mut app: App| {
+            let mut scroll_id: NodeId = NodeId::default();
+            let _: NodeId = app.mount(|| {
+                let scroll_style: Style = style! {
+                    Width::Size(Length::Percent(100.0))
+                    Height::Size(Length::Percent(100.0))
+                    Space::Padding(Edges::all(SPACE_MD))
+                    Space::Gap(Length::Number(SPACE_MD))
+                    Paint::Background(tokens.get_palette().get_background())
+                };
+                let badge_row_style: Style = style! {
+                    Flex::AlignItems(AlignItems::Center)
+                };
+                view! {
+                    scroll {
+                        node_ref: scroll_id
+                        style: scroll_style
+                        for idx in 0..12usize {
+                            EuvCard {
+                                title: format!("{STRESS_CARD_PREFIX} #{idx}")
+                                tokens: tokens
+                                subtitle: STRESS_CARD_SUB
+                                row {
+                                    style: badge_row_style
+                                    EuvBadge {
+                                        label: STRESS_BADGE_TXT.to_string()
+                                        tone: EuvTone::Primary
+                                        tokens: tokens
+                                    }
+                                }
+                                EuvProgress {
+                                    value: ((idx % 9) as f32 + 1.0) * 0.1
                                     tokens: tokens
                                 }
-                            }
-                            EuvProgress {
-                                value: ((idx % 9) as f32 + 1.0) * 0.1
-                                tokens: tokens
                             }
                         }
                     }
                 }
-            }
-        });
-        app.set_exact_physical_viewport(1080, 1920, 3.0);
-        let _: Result<FrameStats, PlatformError> = app.step_frame();
-        let mut samples: Vec<f64> = Vec::with_capacity(12);
-        let mut last_shaded: usize = 0;
-        for step in 1..=12usize {
-            let offset_y: f32 = ((step as f32) * 24.0) % 600.0;
-            let dt: f64 = measure_ms(|| {
-                app.get_scene().with_write(
-                    |tree: &mut SceneTree| {
-                        tree.set_scroll_offset(scroll_id, Point::new(0.0, offset_y));
-                    },
-                    (),
-                );
-                if let Ok(stats) = app.step_frame() {
-                    last_shaded = stats.get_pixels_shaded();
-                }
             });
-            samples.push(dt);
-        }
-        let info: String = format!("1080x1920@3x shaded={last_shaded}px/f");
-        (samples, info)
+            app.set_exact_physical_viewport(1080, 1920, 3.0);
+            let _: Result<FrameStats, PlatformError> = app.step_frame();
+            let mut samples: Vec<f64> = Vec::with_capacity(12);
+            let mut last_shaded: usize = 0;
+            for step in 1..=12usize {
+                let offset_y: f32 = ((step as f32) * 24.0) % 600.0;
+                let dt: f64 = measure_ms(|| {
+                    app.get_scene().with_write(
+                        |tree: &mut SceneTree| {
+                            tree.set_scroll_offset(scroll_id, Point::new(0.0, offset_y));
+                        },
+                        (),
+                    );
+                    last_shaded = app
+                        .step_frame()
+                        .map_or(last_shaded, |stats: FrameStats| stats.get_pixels_shaded());
+                });
+                samples.push(dt);
+            }
+            let info: String = format!("1080x1920@3x shaded={last_shaded}px/f");
+            (samples, info)
+        })
     });
     scope.dispose();
     finalize_case(entry, &samples, true, details);

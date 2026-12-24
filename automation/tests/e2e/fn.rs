@@ -7,7 +7,8 @@ fn mount_orders_app(button_test_id: &str, button_works: bool, duplicate_button: 
     win.set_size(640, 480).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
+    let _: &mut AppConfig = config_spec.set_headless(true);
+    let mut app: App = App::new(config_spec).unwrap();
     let btn_id_str: String = button_test_id.to_string();
     let title_click: Signal<String> = page_title;
     let title_text: Signal<String> = page_title;
@@ -298,7 +299,7 @@ fn e2e_fixture_b_broken_button_failure_marks_trailing_steps_not_run() {
 #[test]
 fn e2e_fixture_c_approved_retired_flow_classification() {
     let mut app: App = mount_orders_app("nav.orders", true, false);
-    let retired_flow: UiE2eFlowV1 = UiE2eFlowV1::new(
+    let mut retired_flow: UiE2eFlowV1 = UiE2eFlowV1::new(
         "legacy-promo",
         2,
         default_target(),
@@ -306,13 +307,13 @@ fn e2e_fixture_c_approved_retired_flow_classification() {
             "promo",
             UiE2eLocator::TestId("promo.removed".to_string()),
         )],
-    )
-    .with_retirement(UiE2eRetirementRecord::new(
+    );
+    let _: &mut UiE2eFlowV1 = retired_flow.set_retirement(Some(UiE2eRetirementRecord::new(
         "product-lead".to_string(),
         "v0.45.0".to_string(),
         "Legacy promo drawer retired".to_string(),
         Some("modern-offers".to_string()),
-    ));
+    )));
     let replayer: UiE2eReplayer = UiE2eReplayer::for_build("v0.45.0");
     let retired_res: UiE2eResultV1 = replayer.replay_once(&mut app, &retired_flow, "run-retired");
     assert_eq!(retired_res.get_verdict(), UiE2eVerdict::Retired);
@@ -320,7 +321,7 @@ fn e2e_fixture_c_approved_retired_flow_classification() {
         retired_res.get_steps()[0].get_status(),
         UiE2eStepStatus::NotRun
     );
-    let unapproved_flow: UiE2eFlowV1 = UiE2eFlowV1::new(
+    let mut unapproved_flow: UiE2eFlowV1 = UiE2eFlowV1::new(
         "unapproved-retire",
         2,
         default_target(),
@@ -328,13 +329,13 @@ fn e2e_fixture_c_approved_retired_flow_classification() {
             "promo",
             UiE2eLocator::TestId("promo.removed".to_string()),
         )],
-    )
-    .with_retirement(UiE2eRetirementRecord::new(
+    );
+    let _: &mut UiE2eFlowV1 = unapproved_flow.set_retirement(Some(UiE2eRetirementRecord::new(
         String::new(),
         "v0.45.0".to_string(),
         "Missing approval".to_string(),
         None,
-    ));
+    )));
     let unapproved_res: UiE2eResultV1 =
         replayer.replay_once(&mut app, &unapproved_flow, "run-unapproved");
     assert_eq!(unapproved_res.get_verdict(), UiE2eVerdict::Failed);
@@ -342,13 +343,15 @@ fn e2e_fixture_c_approved_retired_flow_classification() {
         unapproved_res.get_steps()[0].code_value(),
         Some(E2E_ERR_LOCATOR_NOT_FOUND)
     );
-    let blocked_replayer: UiE2eReplayer =
-        UiE2eReplayer::for_build("v0.45.0").with_blocked_reason("fixture server offline");
+    let mut blocked_replayer: UiE2eReplayer = UiE2eReplayer::for_build("v0.45.0");
+    let _: &mut UiE2eReplayer =
+        blocked_replayer.set_blocked_reason(Some(("fixture server offline").to_string()));
     let blocked_res: UiE2eResultV1 =
         blocked_replayer.replay_once(&mut app, &unapproved_flow, "run-blocked");
     assert_eq!(blocked_res.get_verdict(), UiE2eVerdict::Blocked);
-    let unsupported_replayer: UiE2eReplayer = UiE2eReplayer::for_build("v0.45.0")
-        .with_supported_adapters(vec!["native-window".to_string()]);
+    let mut unsupported_replayer: UiE2eReplayer = UiE2eReplayer::for_build("v0.45.0");
+    let _: &mut UiE2eReplayer =
+        unsupported_replayer.set_supported_adapters(vec!["native-window".to_string()]);
     let unsupported_res: UiE2eResultV1 =
         unsupported_replayer.replay_once(&mut app, &unapproved_flow, "run-unsupported");
     assert_eq!(unsupported_res.get_verdict(), UiE2eVerdict::Unsupported);

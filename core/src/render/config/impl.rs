@@ -82,22 +82,6 @@ impl RenderConfig {
         self
     }
 
-    /// Configures the swapchain presentation synchronization mode (`Immediate` uncapped default, `Mailbox`, or `VSync`).
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Base render configuration.
-    /// - `PresentMode` - Desired presentation synchronization mode.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated render configuration.
-    #[must_use]
-    pub fn with_present_mode(mut self, present_mode: PresentMode) -> Self {
-        self.set_present_mode(present_mode);
-        self
-    }
-
     /// Returns the configured optional frame-rate cap (`None` when uncapped).
     ///
     /// # Arguments

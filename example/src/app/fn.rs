@@ -233,10 +233,9 @@ pub(crate) fn create_showcase_app_with_viewport(
     if !headless {
         window_cfg.set_min_window_size(800, 600);
     }
-    let mut app_cfg: AppConfig = AppConfig::default()
-        .with_headless(headless)
-        .with_theme_clear_color(SystemCapabilities::query_system_theme_mode());
-    app_cfg.set_window(window_cfg);
+    let mut app_cfg: AppConfig =
+        AppConfig::default().with_theme_clear_color(SystemCapabilities::query_system_theme_mode());
+    let _: &mut AppConfig = app_cfg.set_window(window_cfg).set_headless(headless);
     let mut app: App = App::new(app_cfg)?;
     if (init_scale - 1.0).abs() > 0.005 {
         let phys_w: u32 = ((init_w as f64) * (init_scale as f64)).round().max(1.0) as u32;
@@ -320,9 +319,12 @@ pub(crate) fn create_showcase_app_with_storage(
     let mut app_cfg: AppConfig = AppConfig::default();
     app_cfg.set_window(window_cfg);
     let backend: Box<dyn PlatformBackend> = Box::new(
-        HeadlessPlatform::default()
-            .with_storage(storage)
-            .with_system_dark_mode(system_prefers_dark),
+        {
+            let mut item_val: HeadlessPlatform = HeadlessPlatform::default();
+            let _: &mut HeadlessPlatform = item_val.set_storage(storage);
+            item_val
+        }
+        .with_system_dark_mode(system_prefers_dark),
     );
     let mut app: App = App::with_platform(app_cfg, backend)?;
     let state: ShowcaseState = ShowcaseState::with_game_audio(

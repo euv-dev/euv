@@ -610,7 +610,8 @@ fn focus_loss_cancels_active_pointers_and_modifier_copy_works() {
     win.set_size(480, 320).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(win);
-    let mut app: App = App::new(config_spec.with_headless(true)).unwrap();
+    let _: &mut AppConfig = config_spec.set_headless(true);
+    let mut app: App = App::new(config_spec).unwrap();
     let cancelled: Rc<Cell<u32>> = Rc::new(Cell::new(0));
     let cancelled_cb: Rc<Cell<u32>> = cancelled.clone();
     let text_id_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
@@ -3278,9 +3279,12 @@ fn cross_platform_prefs_storage_and_os_dark_mode_parsers_cover_all_platforms() {
 #[test]
 fn platform_backends_persist_preferences_and_emit_system_dark_mode_changes() {
     let shared_storage: PlatformStorageHandle = PlatformStorageHandle::in_memory();
-    let mut headless_a: HeadlessPlatform = HeadlessPlatform::default()
-        .with_storage(shared_storage.clone())
-        .with_system_dark_mode(true);
+    let mut headless_a: HeadlessPlatform = {
+        let mut item_val: HeadlessPlatform = HeadlessPlatform::default();
+        let _: &mut HeadlessPlatform = item_val.set_storage(shared_storage.clone());
+        item_val
+    }
+    .with_system_dark_mode(true);
     assert!(headless_a.system_prefers_dark());
     headless_a.set_system_dark_mode(true);
     assert!(headless_a.poll_events().is_empty());
@@ -3309,7 +3313,8 @@ fn platform_backends_persist_preferences_and_emit_system_dark_mode_changes() {
             .write_persisted_value("pref.mode", "system")
             .is_ok()
     );
-    let mut headless_b: HeadlessPlatform = HeadlessPlatform::default().with_storage(shared_storage);
+    let mut headless_b: HeadlessPlatform = HeadlessPlatform::default();
+    let _: &mut HeadlessPlatform = headless_b.set_storage(shared_storage);
     assert_eq!(
         headless_b.storage_get("pref.scheme"),
         Some("obsidian".to_string())
@@ -3612,9 +3617,17 @@ fn win32_dxgi_hr_classification_detects_device_removed_and_reset() {
 fn app_config_retain_data_on_uninstall_defaults_true_and_desktop_prefs_survive_reinstall() {
     let default_cfg: AppConfig = AppConfig::default();
     assert!(default_cfg.get_retain_data_on_uninstall());
-    let disabled_cfg: AppConfig = AppConfig::default().retain_data_on_uninstall(false);
+    let disabled_cfg: AppConfig = {
+        let mut retain_cfg: AppConfig = AppConfig::default();
+        let _: &mut AppConfig = retain_cfg.set_retain_data_on_uninstall(false);
+        retain_cfg
+    };
     assert!(!disabled_cfg.get_retain_data_on_uninstall());
-    let reenabled_cfg: AppConfig = disabled_cfg.retain_data_on_uninstall(true);
+    let reenabled_cfg: AppConfig = {
+        let mut retain_cfg: AppConfig = disabled_cfg;
+        let _: &mut AppConfig = retain_cfg.set_retain_data_on_uninstall(true);
+        retain_cfg
+    };
     assert!(reenabled_cfg.get_retain_data_on_uninstall());
     let mut mut_cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = mut_cfg.set_retain_data_on_uninstall(false);

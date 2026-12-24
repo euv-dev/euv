@@ -899,7 +899,12 @@ impl ShowcaseState {
         let game_fullscreen_open_cell: Rc<Cell<Option<Signal<bool>>>> = Rc::new(Cell::new(None));
         let fs_cell_2d: Rc<Cell<Option<Signal<bool>>>> = Rc::clone(&game_fullscreen_open_cell);
         let deferred_game2d: DeferredGameScene<DemoPhysicsScene, ()> = DeferredGameScene::new(
-            DeferredSceneConfig::new(HUD_2D_LOADING_TITLE).with_background_loading(false),
+            {
+                let mut item_val: DeferredSceneConfig =
+                    DeferredSceneConfig::new(HUD_2D_LOADING_TITLE);
+                let _: &mut DeferredSceneConfig = item_val.set_background_loading(false);
+                item_val
+            },
             || {},
             move |(): ()| -> DemoPhysicsScene {
                 let mut arena: DemoPhysicsScene = DemoPhysicsScene::create_arena();
@@ -960,7 +965,12 @@ impl ShowcaseState {
             Rc::clone(&water_motion_sig);
         let deferred_water: DeferredGameScene<LazyWaterScene, GyroLiquidConfig> =
             DeferredGameScene::new(
-                DeferredSceneConfig::new(HUD_WATER_LOADING_TITLE).with_background_loading(false),
+                {
+                    let mut item_val: DeferredSceneConfig =
+                        DeferredSceneConfig::new(HUD_WATER_LOADING_TITLE);
+                    let _: &mut DeferredSceneConfig = item_val.set_background_loading(false);
+                    item_val
+                },
                 LazyWaterScene::max_quality_config,
                 move |cfg: GyroLiquidConfig| -> LazyWaterScene {
                     LazyWaterScene::create_hydrated(
@@ -4331,15 +4341,16 @@ impl ShowcaseState {
         {
             let env_cfg: HotUpdateProxyConfig = UpdateClientConfig::resolve_proxy_env();
             let proxy_opt: Option<String> = (!clean_proxy.is_empty()).then_some(clean_proxy);
-            let cfg: HotUpdateProxyConfig = HotUpdateProxyConfig::new(
+            let mut cfg: HotUpdateProxyConfig = HotUpdateProxyConfig::new(
                 clean_server,
                 proxy_opt,
                 None,
                 clean_channel,
                 true,
                 DEFAULT_POLL_FALLBACK_SECS,
-            )
-            .with_cache_dir(env_cfg.cache_dir_path().map(Path::to_path_buf));
+            );
+            let _: &mut HotUpdateProxyConfig =
+                cfg.set_cache_dir(env_cfg.cache_dir_path().map(Path::to_path_buf));
             let client_cfg: UpdateClientConfig = cfg.to_full_app_client_config(
                 DYNAMIC_PROXY_PROJECT.to_string(),
                 WASM_SHOWCASE_SIGNING_KEY.as_bytes().to_vec(),

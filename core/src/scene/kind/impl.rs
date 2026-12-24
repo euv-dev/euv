@@ -584,54 +584,6 @@ impl InputNodeState {
         self
     }
 
-    /// Toggles masked password rendering.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Source input state.
-    /// - `bool` - Password mode flag.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated input state.
-    #[must_use]
-    pub fn with_password(mut self, password: bool) -> Self {
-        self.set_password(password);
-        self
-    }
-
-    /// Toggles multi-line text editing.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Source input state.
-    /// - `bool` - Multiline flag.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated input state.
-    #[must_use]
-    pub fn with_multiline(mut self, multiline: bool) -> Self {
-        self.set_multiline(multiline);
-        self
-    }
-
-    /// Toggles disabled state preventing user edits.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Source input state.
-    /// - `bool` - Disabled flag.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated input state.
-    #[must_use]
-    pub fn with_disabled(mut self, disabled: bool) -> Self {
-        self.set_disabled(disabled);
-        self
-    }
-
     /// Clamps `caret` and `selection_anchor` to valid UTF-8 char boundaries inside `value`.
     ///
     /// # Arguments

@@ -113,7 +113,8 @@ fn webview_sheet_early_close_before_settle_cancels_pending_attach_with_zero_nati
     win.set_size(430, 844).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(win);
-    let mut app: App = App::new(cfg.with_headless(true)).unwrap();
+    let _: &mut AppConfig = cfg.set_headless(true);
+    let mut app: App = App::new(cfg).unwrap();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let open_sig: Signal<bool> = Signal::new(false);
     let url_sig: Signal<String> = Signal::new("https://euv-dev.github.io/euv/".to_string());
@@ -191,43 +192,47 @@ fn webview_sheet_repeated_open_close_cycles_across_180hz_app_state_and_route_vis
         .set_render(RenderConfig::software());
     let mut app_cfg: AppConfig = AppConfig::default();
     app_cfg.set_window(win_cfg);
-    let mut app: App = App::new(app_cfg.with_headless(true)).unwrap();
+    let _: &mut AppConfig = app_cfg.set_headless(true);
+    let mut app: App = App::new(app_cfg).unwrap();
     let _: NodeId = app.mount(move || {
-        router_mount
-            .outlet(move |route_match: &EuvRouteMatch| {
-                let page_style: Style = style! {
-                    Width::Size(Length::Percent(100.0))
-                    Height::Size(Length::Percent(100.0))
-                };
-                if route_match.get_path() == "/docs" {
-                    let sheet_node: NodeId = view! {
-                        EuvWebViewSheet {
-                            open: open_sig
-                            url: url_sig
-                            title: "Repeated Docs".to_string()
-                            tokens: tokens
-                        }
+        {
+            let mut outlet_val: EuvRouterOutlet =
+                router_mount.outlet(move |route_match: &EuvRouteMatch| {
+                    let page_style: Style = style! {
+                        Width::Size(Length::Percent(100.0))
+                        Height::Size(Length::Percent(100.0))
                     };
-                    scrim_capture.set(sheet_node);
-                    view! {
-                        column {
-                            style: page_style
-                            text { "Docs Route" }
-                            { sheet_node }
+                    if route_match.get_path() == "/docs" {
+                        let sheet_node: NodeId = view! {
+                            EuvWebViewSheet {
+                                open: open_sig
+                                url: url_sig
+                                title: "Repeated Docs".to_string()
+                                tokens: tokens
+                            }
+                        };
+                        scrim_capture.set(sheet_node);
+                        view! {
+                            column {
+                                style: page_style
+                                text { "Docs Route" }
+                                { sheet_node }
+                            }
+                        }
+                    } else {
+                        view! {
+                            column {
+                                style: page_style
+                                text { "Home Route" }
+                            }
                         }
                     }
-                } else {
-                    view! {
-                        column {
-                            style: page_style
-                            text { "Home Route" }
-                        }
-                    }
-                }
-            })
-            .with_theme(theme_mount)
-            .with_route_order(order)
-            .mount()
+                });
+            let _: &mut EuvRouterOutlet = outlet_val.set_theme(Some(theme_mount));
+            let _: &mut EuvRouterOutlet = outlet_val.set_route_order(order);
+            outlet_val
+        }
+        .mount()
     });
     let _: FrameStats = app.step_frame().unwrap();
     router.push("/docs");
@@ -330,7 +335,8 @@ fn webview_sheet_live_url_change_reload_and_url_validation_work_immediately() {
     win.set_size(430, 844).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(win);
-    let mut app: App = App::new(cfg.with_headless(true)).unwrap();
+    let _: &mut AppConfig = cfg.set_headless(true);
+    let mut app: App = App::new(cfg).unwrap();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
     let open_sig: Signal<bool> = Signal::new(false);
     let url_sig: Signal<String> = Signal::new("https://euv-dev.github.io/euv/".to_string());
@@ -481,7 +487,8 @@ fn webview_sheet_mid_close_reopen_reuses_attached_native_webview_without_duplica
     win.set_size(430, 844).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(win);
-    let mut app: App = App::new(cfg.with_headless(true)).unwrap();
+    let _: &mut AppConfig = cfg.set_headless(true);
+    let mut app: App = App::new(cfg).unwrap();
     let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
     let open_sig: Signal<bool> = Signal::new(false);
     let url_sig: Signal<String> = Signal::new("https://euv-dev.github.io/euv/".to_string());

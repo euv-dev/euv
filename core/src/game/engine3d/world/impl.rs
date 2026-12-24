@@ -1467,70 +1467,6 @@ impl SpawnObjectDesc {
         }
     }
 
-    /// Sets the world-space transform for the spawned object.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Base descriptor.
-    /// - `Transform3D` - World-space transform.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated descriptor.
-    #[must_use]
-    pub fn with_transform(mut self, transform: Transform3D) -> Self {
-        self.set_transform(transform);
-        self
-    }
-
-    /// Sets the PBR surface material override for the spawned object.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Base descriptor.
-    /// - `PbrMaterial` - PBR material.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated descriptor.
-    #[must_use]
-    pub fn with_material(mut self, material: PbrMaterial) -> Self {
-        self.set_material(material);
-        self
-    }
-
-    /// Sets whether this object casts BVH shadows and appears in reflections.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Base descriptor.
-    /// - `bool` - Ray-trace caster toggle.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated descriptor.
-    #[must_use]
-    pub fn with_ray_trace(mut self, ray_trace_caster: bool) -> Self {
-        self.set_ray_trace_caster(ray_trace_caster);
-        self
-    }
-
-    /// Sets whether this object participates in solid vehicle and camera collision detection.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Base descriptor.
-    /// - `bool` - Solid collider toggle.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated descriptor.
-    #[must_use]
-    pub fn with_solid_collider(mut self, solid_collider: bool) -> Self {
-        self.set_solid_collider(solid_collider);
-        self
-    }
-
     /// Sets continuous Y-axis spin speed in radians per second.
     ///
     /// # Arguments
@@ -1547,22 +1483,6 @@ impl SpawnObjectDesc {
         if spin_speed.abs() > 0.001 {
             self.set_is_dynamic(true);
         }
-        self
-    }
-
-    /// Explicitly marks whether this object belongs in the incrementally refitted dynamic BVH.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Base descriptor.
-    /// - `bool` - Dynamic caster flag.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated descriptor.
-    #[must_use]
-    pub fn with_dynamic(mut self, is_dynamic: bool) -> Self {
-        self.set_is_dynamic(is_dynamic);
         self
     }
 }
@@ -1588,54 +1508,6 @@ impl ImportModelDesc {
             fallback_material: PbrMaterial::default(),
             spin_speed: 0.0,
         }
-    }
-
-    /// Sets the placement transform for the imported model.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Base descriptor.
-    /// - `Transform3D` - Placement transform.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated descriptor.
-    #[must_use]
-    pub fn with_transform(mut self, transform: Transform3D) -> Self {
-        self.set_transform(transform);
-        self
-    }
-
-    /// Sets the fallback PBR material when source omits material metadata.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Base descriptor.
-    /// - `PbrMaterial` - Fallback PBR material.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated descriptor.
-    #[must_use]
-    pub fn with_material(mut self, fallback_material: PbrMaterial) -> Self {
-        self.set_fallback_material(fallback_material);
-        self
-    }
-
-    /// Sets continuous Y-axis turntable spin speed in radians per second.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Base descriptor.
-    /// - `f32` - Spin speed in radians/sec.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated descriptor.
-    #[must_use]
-    pub fn with_spin(mut self, spin_speed: f32) -> Self {
-        self.set_spin_speed(spin_speed);
-        self
     }
 }
 
@@ -3363,18 +3235,18 @@ impl World3D {
     #[must_use]
     fn curated_skyline_palettes() -> [PbrMaterial; 6] {
         [
-            PbrMaterial::pbr(Color::hex(0x464B54), 0.14, 0.54, 0.24)
-                .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade),
-            PbrMaterial::pbr(Color::hex(0x161E2A), 0.72, 0.12, 0.84)
-                .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade),
-            PbrMaterial::pbr(Color::hex(0x1C2430), 0.76, 0.10, 0.86)
-                .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade),
-            PbrMaterial::pbr(Color::hex(0x524D48), 0.10, 0.62, 0.20)
-                .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade),
-            PbrMaterial::pbr(Color::hex(0x141A22), 0.68, 0.14, 0.80)
-                .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade),
-            PbrMaterial::pbr(Color::hex(0x5E646C), 0.12, 0.58, 0.22)
-                .with_surface_detail(SurfaceDetailMode::ArchitecturalFacade),
+            *PbrMaterial::pbr(Color::hex(0x464B54), 0.14, 0.54, 0.24)
+                .set_surface_detail(SurfaceDetailMode::ArchitecturalFacade),
+            *PbrMaterial::pbr(Color::hex(0x161E2A), 0.72, 0.12, 0.84)
+                .set_surface_detail(SurfaceDetailMode::ArchitecturalFacade),
+            *PbrMaterial::pbr(Color::hex(0x1C2430), 0.76, 0.10, 0.86)
+                .set_surface_detail(SurfaceDetailMode::ArchitecturalFacade),
+            *PbrMaterial::pbr(Color::hex(0x524D48), 0.10, 0.62, 0.20)
+                .set_surface_detail(SurfaceDetailMode::ArchitecturalFacade),
+            *PbrMaterial::pbr(Color::hex(0x141A22), 0.68, 0.14, 0.80)
+                .set_surface_detail(SurfaceDetailMode::ArchitecturalFacade),
+            *PbrMaterial::pbr(Color::hex(0x5E646C), 0.12, 0.58, 0.22)
+                .set_surface_detail(SurfaceDetailMode::ArchitecturalFacade),
         ]
     }
 
@@ -3749,8 +3621,8 @@ impl World3D {
         let ground_d: f32 = CITY_GROUND_Z_MAX - CITY_GROUND_Z_MIN;
         let ground_cx: f32 = (CITY_GROUND_X_MIN + CITY_GROUND_X_MAX) * 0.5;
         let ground_cz: f32 = (CITY_GROUND_Z_MIN + CITY_GROUND_Z_MAX) * 0.5;
-        let asphalt_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x424D5C), 0.08, 0.24, 0.62)
-            .with_surface_detail(SurfaceDetailMode::RoadSurface);
+        let mut asphalt_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x424D5C), 0.08, 0.24, 0.62);
+        let _: &mut PbrMaterial = asphalt_mat.set_surface_detail(SurfaceDetailMode::RoadSurface);
         let road_mesh: usize =
             world.register_mesh(MeshLodChain::from_mesh(build_carved_city_ground_mesh(
                 CITY_GROUND_MESH_NAME,
@@ -3773,8 +3645,8 @@ impl World3D {
             } = &mut world;
             *road_ground_object_index = Some(road_ground_idx);
         }
-        let ocean_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x2E808E), 0.05, 0.06, 0.86)
-            .with_surface_detail(SurfaceDetailMode::OceanWater);
+        let mut ocean_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x2E808E), 0.05, 0.06, 0.86);
+        let _: &mut PbrMaterial = ocean_mat.set_surface_detail(SurfaceDetailMode::OceanWater);
         let ocean_mesh: usize =
             world.register_mesh(MeshLodChain::from_mesh(Mesh3D::coastal_ocean_ring(
                 CITY_OCEAN_MESH_NAME,
@@ -4002,8 +3874,10 @@ impl World3D {
             .get_mut_levels()
             .push(Mesh3D::palm_tree_lod1(CITY_PALM_MESH_NAME));
         let palm_mesh: usize = world.register_mesh(palm_chain);
-        let palm_frond_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x2E7432), 0.02, 0.66, 0.05)
-            .with_surface_detail(SurfaceDetailMode::OrganicFoliage);
+        let mut palm_frond_mat: PbrMaterial =
+            PbrMaterial::pbr(Color::hex(0x2E7432), 0.02, 0.66, 0.05);
+        let _: &mut PbrMaterial =
+            palm_frond_mat.set_surface_detail(SurfaceDetailMode::OrganicFoliage);
         let palm_z_positions: [f32; 6] = [-102.0, 94.0, 66.0, 124.0, -134.0, 146.0];
         for (palm_row, &palm_z) in palm_z_positions.iter().enumerate() {
             for side_idx in 0..2usize {
@@ -4087,8 +3961,9 @@ impl World3D {
         let barrier_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0x464B52), 0.78);
         let barrier_amber_mat: PbrMaterial = PbrMaterial::neon(Color::hex(0xF5B856), 2.8);
         let sign_light_mat: PbrMaterial = PbrMaterial::neon(Color::hex(0xE8EEF6), 1.45);
-        let sign_slate_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x283C54), 0.24, 0.28, 0.42)
-            .with_emissive(Vec3::new(0.14, 0.22, 0.34));
+        let mut sign_slate_mat: PbrMaterial =
+            PbrMaterial::pbr(Color::hex(0x283C54), 0.24, 0.28, 0.42);
+        let _: &mut PbrMaterial = sign_slate_mat.set_emissive(Vec3::new(0.14, 0.22, 0.34));
         let tunnel_z_mid: f32 = -58.5;
         let tunnel_len: f32 = 36.0;
         let _: usize = world.spawn_object(
@@ -5906,15 +5781,15 @@ impl World3D {
         {
             let road_mat: PbrMaterial = match weather {
                 WeatherPreset3D::Rainstorm => {
-                    PbrMaterial::pbr(Color::hex(0x3E4652), 0.24, 0.09, 0.92)
-                        .with_surface_detail(SurfaceDetailMode::RoadSurface)
+                    *PbrMaterial::pbr(Color::hex(0x3E4652), 0.24, 0.09, 0.92)
+                        .set_surface_detail(SurfaceDetailMode::RoadSurface)
                 }
                 WeatherPreset3D::MistyFog => {
-                    PbrMaterial::pbr(Color::hex(0x3C444F), 0.18, 0.15, 0.82)
-                        .with_surface_detail(SurfaceDetailMode::RoadSurface)
+                    *PbrMaterial::pbr(Color::hex(0x3C444F), 0.18, 0.15, 0.82)
+                        .set_surface_detail(SurfaceDetailMode::RoadSurface)
                 }
-                _ => PbrMaterial::pbr(Color::hex(0x404956), 0.10, 0.24, 0.68)
-                    .with_surface_detail(SurfaceDetailMode::RoadSurface),
+                _ => *PbrMaterial::pbr(Color::hex(0x404956), 0.10, 0.24, 0.68)
+                    .set_surface_detail(SurfaceDetailMode::RoadSurface),
             };
             road_obj.set_material(road_mat);
         }
@@ -5982,13 +5857,13 @@ impl World3D {
                 0.045,
             ),
         };
-        let mut cloud_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0xDDDAD4), 0.92)
-            .with_surface_detail(SurfaceDetailMode::VolumetricCloud);
+        let mut cloud_mat: PbrMaterial = PbrMaterial::dielectric(Color::hex(0xDDDAD4), 0.92);
+        let _: &mut PbrMaterial = cloud_mat.set_surface_detail(SurfaceDetailMode::VolumetricCloud);
         cloud_mat.set_base_color(cloud_rgb);
         cloud_mat.set_emissive(cloud_em);
         let mut river_mat: PbrMaterial =
-            PbrMaterial::pbr(Color::hex(0x40AEBE), 0.08, river_rough, 0.86)
-                .with_surface_detail(SurfaceDetailMode::RiverWater);
+            PbrMaterial::pbr(Color::hex(0x40AEBE), 0.08, river_rough, 0.86);
+        let _: &mut PbrMaterial = river_mat.set_surface_detail(SurfaceDetailMode::RiverWater);
         river_mat.set_base_color(river_rgb);
         {
             let Self {

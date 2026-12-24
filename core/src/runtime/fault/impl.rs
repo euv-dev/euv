@@ -344,54 +344,6 @@ impl SceneErrorBoundaryConfig {
         self
     }
 
-    /// Sets the maximum number of recent `FaultRecord` items retained in ring history.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Configuration value.
-    /// - `usize` - Ring history capacity.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated configuration.
-    #[must_use]
-    pub fn with_history_limit(mut self, limit: usize) -> Self {
-        self.set_history_limit(limit);
-        self
-    }
-
-    /// Sets optional style overrides applied to the error boundary host container.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Configuration value.
-    /// - `Style` - Container style overrides.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated configuration.
-    #[must_use]
-    pub fn with_style(mut self, style: Style) -> Self {
-        self.set_style(Some(style));
-        self
-    }
-
-    /// Attaches an external reactive reset key that automatically clears faults when changed.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Configuration value.
-    /// - `Signal<u64>` - Reactive reset key signal.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated configuration.
-    #[must_use]
-    pub fn with_reset_key(mut self, reset_key: Signal<u64>) -> Self {
-        self.set_reset_key(Some(reset_key));
-        self
-    }
-
     /// Attaches an isolated notification callback invoked whenever a fault is intercepted.
     ///
     /// # Arguments

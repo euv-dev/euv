@@ -5,7 +5,8 @@ fn headless_test_app() -> (App, WindowId) {
     win.set_size(640, 400).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(win);
-    let app: App = App::new(cfg.with_headless(true)).expect("headless app should initialize");
+    let _: &mut AppConfig = cfg.set_headless(true);
+    let app: App = App::new(cfg).expect("headless app should initialize");
     let wid: WindowId = app.get_window_state().get_id();
     (app, wid)
 }
@@ -88,15 +89,18 @@ fn scene_error_boundary_isolates_mount_panic_and_recovers_on_retry_and_reset_key
         });
         sibling_id_mount.set(sibling_btn);
         ctx.append(root_node, sibling_btn);
-        let cfg: SceneErrorBoundaryConfig = SceneErrorBoundaryConfig::named("mount-iso")
-            .with_max_consecutive_faults(2)
-            .with_reset_key(reset_key)
-            .with_on_error(Rc::new(
-                move |rec: &FaultRecord, _: ErrorBoundaryTelemetry| {
-                    assert_eq!(rec.get_origin(), FaultOrigin::ComponentMount);
-                    notice_clone.set(notice_clone.get().saturating_add(1));
-                },
-            ));
+        let cfg: SceneErrorBoundaryConfig = {
+            let mut item_val: SceneErrorBoundaryConfig =
+                SceneErrorBoundaryConfig::named("mount-iso").with_max_consecutive_faults(2);
+            let _: &mut SceneErrorBoundaryConfig = item_val.set_reset_key(Some(reset_key));
+            item_val
+        }
+        .with_on_error(Rc::new(
+            move |rec: &FaultRecord, _: ErrorBoundaryTelemetry| {
+                assert_eq!(rec.get_origin(), FaultOrigin::ComponentMount);
+                notice_clone.set(notice_clone.get().saturating_add(1));
+            },
+        ));
         let boundary_host: NodeId = ctx.mount_error_boundary(
             cfg,
             move || {
@@ -569,7 +573,8 @@ fn scene_error_boundary_edge_paths_cover_empty_stale_disposed_sync_fault_and_sty
         let mut ctx: Context = current_context();
         let root_node: NodeId = ctx.view(Style::default());
         let mut eb_cfg: SceneErrorBoundaryConfig =
-            SceneErrorBoundaryConfig::named("edge-sync-fault").with_reset_key(reset_key);
+            SceneErrorBoundaryConfig::named("edge-sync-fault");
+        let _: &mut SceneErrorBoundaryConfig = eb_cfg.set_reset_key(Some(reset_key));
         let _: &mut SceneErrorBoundaryConfig = eb_cfg.set_style(Some(Style::default()));
         let eb_host: NodeId = ctx.mount_error_boundary(
             eb_cfg,
@@ -2741,8 +2746,8 @@ fn indefinite_column_ignores_percent_flex_basis_on_mobile_portrait() {
     let _: &mut WindowConfig = win.set_size(412, 915).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let mut app: App =
-        App::new(cfg.with_headless(true)).expect("portrait headless app should initialize");
+    let _: &mut AppConfig = cfg.set_headless(true);
+    let mut app: App = App::new(cfg).expect("portrait headless app should initialize");
     let cards_cell: Rc<RefCell<Vec<NodeId>>> = Rc::new(RefCell::new(Vec::new()));
     let def_child_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let cards_set: Rc<RefCell<Vec<NodeId>>> = Rc::clone(&cards_cell);
@@ -3237,20 +3242,22 @@ fn renderer_render_display_list_executes_software_hardware_dpi_and_skip_paths() 
         96,
         RenderConfig::software(),
     );
-    let params_1x: FrameRenderParams = FrameRenderParams::new(Size::new(160.0, 96.0))
-        .with_scale(1.0)
-        .with_clear(Color::rgba(12, 18, 28, 255))
-        .with_damage(DamageRegion::full());
+    let mut params_1x: FrameRenderParams =
+        FrameRenderParams::new(Size::new(160.0, 96.0)).with_scale(1.0);
+    let _: &mut FrameRenderParams = params_1x
+        .set_clear_color(Color::rgba(12, 18, 28, 255))
+        .set_damage(DamageRegion::full());
     let stats_1: FrameStats = sw_renderer
         .render_display_list(&dl, &params_1x)
         .expect("software render_display_list 1x");
     assert_eq!(stats_1.get_draw_commands(), 3);
     assert!(stats_1.get_pixels_shaded() > 0);
     assert_eq!(stats_1.get_submit_outcome(), FrameSubmitOutcome::Submitted);
-    let params_empty: FrameRenderParams = FrameRenderParams::new(Size::new(160.0, 96.0))
-        .with_scale(1.0)
-        .with_clear(Color::rgba(12, 18, 28, 255))
-        .with_damage(DamageRegion::default());
+    let mut params_empty: FrameRenderParams =
+        FrameRenderParams::new(Size::new(160.0, 96.0)).with_scale(1.0);
+    let _: &mut FrameRenderParams = params_empty
+        .set_clear_color(Color::rgba(12, 18, 28, 255))
+        .set_damage(DamageRegion::default());
     let stats_skip: FrameStats = sw_renderer
         .render_current_display_list(&params_empty)
         .expect("empty damage skip");
@@ -3258,10 +3265,11 @@ fn renderer_render_display_list_executes_software_hardware_dpi_and_skip_paths() 
         stats_skip.get_submit_outcome(),
         FrameSubmitOutcome::SkippedNoDamage
     );
-    let params_2x: FrameRenderParams = FrameRenderParams::new(Size::new(160.0, 96.0))
-        .with_scale(2.0)
-        .with_clear(Color::rgba(12, 18, 28, 255))
-        .with_damage(DamageRegion::full());
+    let mut params_2x: FrameRenderParams =
+        FrameRenderParams::new(Size::new(160.0, 96.0)).with_scale(2.0);
+    let _: &mut FrameRenderParams = params_2x
+        .set_clear_color(Color::rgba(12, 18, 28, 255))
+        .set_damage(DamageRegion::full());
     let stats_2x: FrameStats = sw_renderer
         .render_display_list(&dl, &params_2x)
         .expect("software render_display_list 2x");
@@ -3308,7 +3316,8 @@ fn app_guest_hot_swap_lifecycle_native_handoff_swap_clipboard_and_trap_rollback(
         .get_mut_window()
         .set_size(240, 160)
         .set_render(RenderConfig::software());
-    let mut app: App = App::new(cfg.with_headless(true)).expect("headless app");
+    let _: &mut AppConfig = cfg.set_headless(true);
+    let mut app: App = App::new(cfg).expect("headless app");
     let _: NodeId = app.mount(|| {
         let mut ctx: Context = Context::current();
         ctx.view(Style::default().background(Color::rgba(200, 50, 50, 255)))
@@ -3783,7 +3792,8 @@ fn app_guest_runner_platform_inits_event_traps_render_paths_and_gpu_present_reco
         .get_mut_window()
         .set_size(240, 160)
         .set_render(RenderConfig::software());
-    let mut app: App = App::new(cfg.with_headless(true)).expect("headless app");
+    let _: &mut AppConfig = cfg.set_headless(true);
+    let mut app: App = App::new(cfg).expect("headless app");
     let wid: WindowId = app.get_window_state().get_id();
     let _: NodeId = app.mount(|| {
         let mut ctx: Context = Context::current();
@@ -5920,7 +5930,8 @@ fn app_guest_host_bridge_and_event_rebind_covers_all_variants_and_local_curl() {
     win.set_size(360, 240).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     cfg.set_window(win);
-    let mut app: App = App::new(cfg.with_headless(true)).expect("headless guest rebind app");
+    let _: &mut AppConfig = cfg.set_headless(true);
+    let mut app: App = App::new(cfg).expect("headless guest rebind app");
     let _: NodeId = app.mount(|| {
         let mut ctx: Context = current_context();
         ctx.view(
@@ -6381,7 +6392,8 @@ fn touch_drag_engages_at_six_dp_slop_without_ten_dp_dead_zone() {
     let _: &mut WindowConfig = win.set_size(360, 640).set_render(RenderConfig::software());
     let mut cfg: AppConfig = AppConfig::default();
     let _: &mut AppConfig = cfg.set_window(win);
-    let mut app: App = App::new(cfg.with_headless(true)).expect("headless scroll app");
+    let _: &mut AppConfig = cfg.set_headless(true);
+    let mut app: App = App::new(cfg).expect("headless scroll app");
     let wid: WindowId = app.get_window_state().get_id();
     let scroll_node_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
     let scroll_node_capture: Rc<Cell<NodeId>> = Rc::clone(&scroll_node_cell);
@@ -6642,7 +6654,8 @@ fn updater_content_length_handles_redirects_206_resume_and_active_wasm_check() {
         .set_total_bytes(10_000_000);
     assert_eq!(snap.progress_percent(), Some(60));
     assert!((snap.progress_fraction() - 0.60).abs() < 0.001);
-    let headless_cfg: AppConfig = AppConfig::default().with_headless(true);
+    let mut headless_cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = headless_cfg.set_headless(true);
     assert!(headless_cfg.get_headless());
     let headless_app: App = App::new(headless_cfg).expect("unified App::new headless");
     assert_eq!(headless_app.platform_kind(), PlatformKind::Headless);
@@ -6684,7 +6697,8 @@ fn updater_content_length_handles_redirects_206_resume_and_active_wasm_check() {
 
 #[test]
 fn guest_display_list_ticks_caret_blink_maximize_scroll_cancel_and_exit() {
-    let mut cfg: AppConfig = AppConfig::default().with_headless(true);
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_headless(true);
     let mut win: WindowConfig = WindowConfig::default();
     let _: &mut WindowConfig = win.set_size(400, 300);
     let _: &mut AppConfig = cfg.set_window(win);

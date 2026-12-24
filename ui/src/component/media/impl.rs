@@ -23,22 +23,6 @@ impl EuvImage {
             style: None,
         }
     }
-
-    /// Sets the `MediaFit` scaling strategy.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Builder value.
-    /// - `MediaFit` - Desired box fit mode.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated `EuvImage`.
-    #[must_use]
-    pub fn with_fit(mut self, fit: MediaFit) -> Self {
-        self.set_fit(fit);
-        self
-    }
 }
 
 /// Component rendering implementation for [`EuvImage`].

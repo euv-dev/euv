@@ -185,8 +185,8 @@ impl EuvAlert {
             EuvTone::Destructive => A11yLiveRegion::Assertive,
             _ => A11yLiveRegion::Polite,
         };
-        let alert_a11y: A11yProps =
-            A11yProps::new(A11yRole::Alert, title.clone()).with_live_region(live_region);
+        let mut alert_a11y: A11yProps = A11yProps::new(A11yRole::Alert, title.clone());
+        let _: &mut A11yProps = alert_a11y.set_live_region(live_region);
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
                 let root: NodeId = tree.create_view(col_st);

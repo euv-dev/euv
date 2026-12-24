@@ -21,121 +21,6 @@ impl Default for OrderFixtureConfig {
     }
 }
 
-/// Inherent implementation of [`OrderFixtureConfig`].
-impl OrderFixtureConfig {
-    /// Overrides the Save button `test_id` to test renamed-locator migration flows.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Builder configuration.
-    /// - `&str` - Replacement `test_id` string.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated configuration.
-    #[must_use]
-    pub fn with_save_button_test_id(mut self, test_id: &str) -> Self {
-        let _: &mut Self = self.set_save_button_test_id(test_id.to_string());
-        self
-    }
-
-    /// Enables or disables broken save persistence for regression testing.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Builder configuration.
-    /// - `bool` - `true` to make clicking Save a no-op.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated configuration.
-    #[must_use]
-    pub fn with_break_save(mut self, broken: bool) -> Self {
-        let _: &mut Self = self.set_break_save(broken);
-        self
-    }
-
-    /// Enables or disables a high-z-index occlusion portal covering the Save button.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Builder configuration.
-    /// - `bool` - `true` to occlude the Save button.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated configuration.
-    #[must_use]
-    pub fn with_occlude_save_button(mut self, occluded: bool) -> Self {
-        let _: &mut Self = self.set_occlude_save_button(occluded);
-        self
-    }
-
-    /// Configures how many rendered frames the initial `/orders` list remains in loading state.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Builder configuration.
-    /// - `u32` - Delay frames before order rows mount.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated configuration.
-    #[must_use]
-    pub fn with_load_delay_frames(mut self, frames: u32) -> Self {
-        let _: &mut Self = self.set_load_delay_frames(frames);
-        self
-    }
-
-    /// Configures how many rendered frames an asynchronous save takes before committing.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Builder configuration.
-    /// - `u32` - Delay frames before save commits and displays `"Saved"`.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated configuration.
-    #[must_use]
-    pub fn with_save_delay_frames(mut self, frames: u32) -> Self {
-        let _: &mut Self = self.set_save_delay_frames(frames);
-        self
-    }
-
-    /// Enables or disables a duplicate `orders.row.demo-001.open` button for `AMBIGUOUS_LOCATOR` testing.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Builder configuration.
-    /// - `bool` - `true` to duplicate the first row Edit button.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated configuration.
-    #[must_use]
-    pub fn with_duplicate_row_button(mut self, duplicate: bool) -> Self {
-        let _: &mut Self = self.set_duplicate_row_button(duplicate);
-        self
-    }
-
-    /// Overrides the secret API token loaded into `orders.api_token`.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Builder configuration.
-    /// - `&str` - Secret token string.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated configuration.
-    #[must_use]
-    pub fn with_secret_api_token(mut self, secret: &str) -> Self {
-        let _: &mut Self = self.set_secret_api_token(secret.to_string());
-        self
-    }
-}
-
 /// Inherent implementation of [`OrderStoreHandle`].
 impl OrderStoreHandle {
     /// Returns the authoritative persisted quantity for `order_id`, if present.
@@ -378,7 +263,8 @@ impl OrderWorkspaceFixture {
             .set_render(RenderConfig::software());
         let mut app_cfg: AppConfig = AppConfig::default();
         let _: &mut AppConfig = app_cfg.set_window(win);
-        let mut app: App = App::new(app_cfg.with_headless(true))?;
+        let _: &mut AppConfig = app_cfg.set_headless(true);
+        let mut app: App = App::new(app_cfg)?;
         app.attach_game_host(ticker_host.clone());
         let store_mount: Rc<RefCell<OrderStoreState>> = Rc::clone(&store);
         let cfg_mount: OrderFixtureConfig = config;
@@ -974,66 +860,69 @@ impl OrderWorkspaceFixture {
     /// - `UiE2eFlowV1` - Versioned `euv.ui-e2e.v1` flow carrying fixture isolation metadata.
     #[must_use]
     pub fn happy_path_flow_with_load_timeout(load_timeout_ms: u64) -> UiE2eFlowV1 {
-        UiE2eFlowV1::new(
-            ORDER_FLOW_ID_EDIT_QTY,
-            1,
-            Self::default_target(),
-            vec![
-                UiE2eStepV1::do_launch(ORDER_STEP_LAUNCH),
-                UiE2eStepV1::wait_visible(
-                    ORDER_STEP_WAIT_LIST,
-                    UiE2eLocator::TestId(ORDER_TEST_ID_ROW_DEMO_001.to_string()),
-                    load_timeout_ms,
-                ),
-                UiE2eStepV1::do_click(
-                    ORDER_STEP_OPEN_ROW,
-                    UiE2eLocator::TestId(ORDER_TEST_ID_ROW_DEMO_001_OPEN.to_string()),
-                ),
-                UiE2eStepV1::wait_visible(
-                    ORDER_STEP_WAIT_EDITOR,
-                    UiE2eLocator::TestId(ORDER_TEST_ID_EDITOR_QTY_INPUT.to_string()),
-                    2_000,
-                ),
-                UiE2eStepV1::do_clear_input(
-                    ORDER_STEP_CLEAR_QTY,
-                    UiE2eLocator::TestId(ORDER_TEST_ID_EDITOR_QTY_INPUT.to_string()),
-                ),
-                UiE2eStepV1::do_type_text(
-                    ORDER_STEP_TYPE_QTY,
-                    UiE2eLocator::TestId(ORDER_TEST_ID_EDITOR_QTY_INPUT.to_string()),
-                    ORDER_NEW_QTY_STR,
-                ),
-                UiE2eStepV1::do_click(
-                    ORDER_STEP_SAVE,
-                    UiE2eLocator::TestId(ORDER_TEST_ID_EDITOR_SAVE.to_string()),
-                ),
-                UiE2eStepV1::wait_text_equals(
-                    ORDER_STEP_WAIT_SAVED,
-                    UiE2eLocator::TestId(ORDER_TEST_ID_EDITOR_STATUS.to_string()),
-                    ORDER_STATUS_SAVED,
-                    2_000,
-                ),
-                UiE2eStepV1::assert_text_equals(
-                    ORDER_STEP_ASSERT_SAVED,
-                    UiE2eLocator::TestId(ORDER_TEST_ID_EDITOR_STATUS.to_string()),
-                    ORDER_STATUS_SAVED,
-                ),
-                UiE2eStepV1::do_click(
-                    ORDER_STEP_BACK,
-                    UiE2eLocator::TestId(ORDER_TEST_ID_EDITOR_BACK.to_string()),
-                ),
-                UiE2eStepV1::wait_visible(
-                    ORDER_STEP_WAIT_ROW_BACK,
-                    UiE2eLocator::TestId(ORDER_TEST_ID_ROW_DEMO_001_QTY.to_string()),
-                    2_000,
-                ),
-                UiE2eStepV1::assert_text_equals(
-                    ORDER_STEP_ASSERT_ROW_QTY,
-                    UiE2eLocator::TestId(ORDER_TEST_ID_ROW_DEMO_001_QTY.to_string()),
-                    ORDER_EXPECTED_ROW_QTY_STR,
-                ),
-            ],
-        )
-        .with_fixture(Self::fixture_meta())
+        {
+            let mut item_val: UiE2eFlowV1 = UiE2eFlowV1::new(
+                ORDER_FLOW_ID_EDIT_QTY,
+                1,
+                Self::default_target(),
+                vec![
+                    UiE2eStepV1::do_launch(ORDER_STEP_LAUNCH),
+                    UiE2eStepV1::wait_visible(
+                        ORDER_STEP_WAIT_LIST,
+                        UiE2eLocator::TestId(ORDER_TEST_ID_ROW_DEMO_001.to_string()),
+                        load_timeout_ms,
+                    ),
+                    UiE2eStepV1::do_click(
+                        ORDER_STEP_OPEN_ROW,
+                        UiE2eLocator::TestId(ORDER_TEST_ID_ROW_DEMO_001_OPEN.to_string()),
+                    ),
+                    UiE2eStepV1::wait_visible(
+                        ORDER_STEP_WAIT_EDITOR,
+                        UiE2eLocator::TestId(ORDER_TEST_ID_EDITOR_QTY_INPUT.to_string()),
+                        2_000,
+                    ),
+                    UiE2eStepV1::do_clear_input(
+                        ORDER_STEP_CLEAR_QTY,
+                        UiE2eLocator::TestId(ORDER_TEST_ID_EDITOR_QTY_INPUT.to_string()),
+                    ),
+                    UiE2eStepV1::do_type_text(
+                        ORDER_STEP_TYPE_QTY,
+                        UiE2eLocator::TestId(ORDER_TEST_ID_EDITOR_QTY_INPUT.to_string()),
+                        ORDER_NEW_QTY_STR,
+                    ),
+                    UiE2eStepV1::do_click(
+                        ORDER_STEP_SAVE,
+                        UiE2eLocator::TestId(ORDER_TEST_ID_EDITOR_SAVE.to_string()),
+                    ),
+                    UiE2eStepV1::wait_text_equals(
+                        ORDER_STEP_WAIT_SAVED,
+                        UiE2eLocator::TestId(ORDER_TEST_ID_EDITOR_STATUS.to_string()),
+                        ORDER_STATUS_SAVED,
+                        2_000,
+                    ),
+                    UiE2eStepV1::assert_text_equals(
+                        ORDER_STEP_ASSERT_SAVED,
+                        UiE2eLocator::TestId(ORDER_TEST_ID_EDITOR_STATUS.to_string()),
+                        ORDER_STATUS_SAVED,
+                    ),
+                    UiE2eStepV1::do_click(
+                        ORDER_STEP_BACK,
+                        UiE2eLocator::TestId(ORDER_TEST_ID_EDITOR_BACK.to_string()),
+                    ),
+                    UiE2eStepV1::wait_visible(
+                        ORDER_STEP_WAIT_ROW_BACK,
+                        UiE2eLocator::TestId(ORDER_TEST_ID_ROW_DEMO_001_QTY.to_string()),
+                        2_000,
+                    ),
+                    UiE2eStepV1::assert_text_equals(
+                        ORDER_STEP_ASSERT_ROW_QTY,
+                        UiE2eLocator::TestId(ORDER_TEST_ID_ROW_DEMO_001_QTY.to_string()),
+                        ORDER_EXPECTED_ROW_QTY_STR,
+                    ),
+                ],
+            );
+            let _: &mut UiE2eFlowV1 = item_val.set_fixture(Some(Self::fixture_meta()));
+            item_val
+        }
     }
 }

@@ -122,38 +122,6 @@ impl RoutePrewarmTask {
             sample_text: String::new(),
         }
     }
-
-    /// Sets task execution priority (`0` = highest).
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Base task descriptor.
-    /// - `u8` - Priority level (`0` executes first).
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated task descriptor.
-    #[must_use]
-    pub fn with_priority(mut self, priority: u8) -> Self {
-        self.set_priority(priority);
-        self
-    }
-
-    /// Attaches representative route text so idle `TextShaping`/`GlyphRaster` slices warm the shared shaping cache.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Base task descriptor.
-    /// - `String` - Sample route heading or copy to warm.
-    ///
-    /// # Returns
-    ///
-    /// - `Self` - Updated task descriptor.
-    #[must_use]
-    pub fn with_sample_text(mut self, sample_text: String) -> Self {
-        self.set_sample_text(sample_text);
-        self
-    }
 }
 
 /// Default bounded `RoutePrewarmer` initialized with conservative memory and per-frame slice caps.
