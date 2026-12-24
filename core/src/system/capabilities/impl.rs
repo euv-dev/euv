@@ -1,5 +1,30 @@
 use super::*;
 
+/// Canonical waveform string labels for `HapticStyle`.
+impl HapticStyle {
+    /// Returns the normalized platform-bridge string token for this haptic waveform.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Haptic waveform style.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Normalized lowercase waveform token.
+    #[must_use]
+    pub const fn as_str(&self) -> &'static str {
+        match self {
+            Self::Light => HAPTIC_STYLE_LIGHT,
+            Self::Medium => HAPTIC_STYLE_MEDIUM,
+            Self::Heavy => HAPTIC_STYLE_HEAVY,
+            Self::Selection => HAPTIC_STYLE_SELECTION,
+            Self::Success => HAPTIC_STYLE_SUCCESS,
+            Self::Warning => HAPTIC_STYLE_WARNING,
+            Self::Error => HAPTIC_STYLE_ERROR,
+        }
+    }
+}
+
 /// Safe optional accessors for `LiveActivityContent`.
 impl LiveActivityContent {
     /// Returns the optional progress percentage in `0..=100`.
@@ -156,14 +181,13 @@ impl PlatformServiceHub {
     ///
     /// - `bool` - `true` when dispatched on a haptic-capable platform.
     pub fn trigger_haptic(&mut self, style: HapticStyle) -> bool {
-        let _: HapticStyle = style;
         let caps: PlatformCapabilities = PlatformCapabilities::for_platform(self.get_platform());
         if !caps.get_haptics() {
             return false;
         }
         let next: u64 = self.get_haptic_count().saturating_add(1);
         self.set_haptic_count(next);
-        let _: bool = dispatch_native_action(NATIVE_ACTION_HAPTIC, "impact", "");
+        let _: bool = dispatch_native_action(NATIVE_ACTION_HAPTIC, style.as_str(), "");
         true
     }
 
@@ -212,7 +236,10 @@ impl PlatformServiceHub {
                 self.get_platform().as_str()
             )));
         }
+        let tooltip: String = config.get_tooltip().clone();
+        let title: String = config.get_title().clone();
         self.set_tray(Some(config));
+        let _: bool = dispatch_native_action(NATIVE_ACTION_TRAY, &tooltip, &title);
         Ok(())
     }
 
@@ -307,6 +334,62 @@ impl PlatformServiceHub {
             PlatformKind::Web | PlatformKind::Headless => "navigator.share",
         };
         Ok(format!("{api}: {}", payload.get_title()))
+    }
+
+    /// Returns the canonical native OS file dialog API descriptor for the hub's active platform.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Service hub reference.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Platform-native file picker API name.
+    #[must_use]
+    pub const fn file_dialog_api(&self) -> &'static str {
+        let Self { platform, .. } = *self;
+        match platform {
+            PlatformKind::MacOs => FILE_DIALOG_API_MACOS,
+            PlatformKind::Ios | PlatformKind::IpadOs => FILE_DIALOG_API_IOS,
+            PlatformKind::Windows => FILE_DIALOG_API_WINDOWS,
+            PlatformKind::Linux => FILE_DIALOG_API_LINUX,
+            PlatformKind::Android => FILE_DIALOG_API_ANDROID,
+            PlatformKind::Web => FILE_DIALOG_API_WEB,
+            PlatformKind::HarmonyOs => FILE_DIALOG_API_HARMONY,
+            PlatformKind::Wearable
+            | PlatformKind::MiniApp
+            | PlatformKind::QuickApp
+            | PlatformKind::Terminal
+            | PlatformKind::TerminalCli
+            | PlatformKind::Headless => FILE_DIALOG_API_FALLBACK,
+        }
+    }
+
+    /// Presents a native OS file or directory picker through the registered host bridge, returning a safe cancelled fallback when running headless.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Service hub reference.
+    /// - `&FileDialogOptions` - Picker mode, title, default path, and extension filters.
+    ///
+    /// # Returns
+    ///
+    /// - `FileDialogResult` - Selected paths and canonical native API descriptor.
+    #[must_use]
+    pub fn present_file_dialog(&self, options: &FileDialogOptions) -> FileDialogResult {
+        let api: &'static str = self.file_dialog_api();
+        let _: bool = dispatch_native_action(
+            NATIVE_ACTION_FILE_DIALOG,
+            options.get_title(),
+            options.get_default_dir(),
+        );
+        if let Some(mut res) = dispatch_file_dialog_bridge(options) {
+            if res.get_native_api().is_empty() {
+                let _: &mut FileDialogResult = res.set_native_api(api.to_string());
+            }
+            return res;
+        }
+        FileDialogResult::new(Vec::new(), true, api.to_string())
     }
 }
 
@@ -682,6 +765,20 @@ impl SystemCapabilities {
     /// Clears any registered host theme query callback.
     pub fn clear_theme_query_bridge() {
         clear_theme_query_bridge()
+    }
+
+    /// Registers an optional host callback presenting native OS open/save file dialogs.
+    ///
+    /// # Arguments
+    ///
+    /// - `FileDialogBridgeFn` - Host callback receiving `FileDialogOptions` and returning `FileDialogResult`.
+    pub fn register_file_dialog_bridge(bridge: FileDialogBridgeFn) {
+        register_file_dialog_bridge(bridge);
+    }
+
+    /// Clears any registered host file dialog bridge callback.
+    pub fn clear_file_dialog_bridge() {
+        clear_file_dialog_bridge();
     }
 
     /// Maps the Windows registry `AppsUseLightTheme` DWORD value into `ThemeMode`.

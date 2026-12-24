@@ -53,3 +53,17 @@ pub enum BiometricKind {
     /// WebAuthn / FIDO2 Passkey authenticator.
     Passkey,
 }
+
+/// Native OS file picker mode normalized across desktop, mobile, and Web platforms.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub enum FileDialogMode {
+    /// Select a single existing file.
+    #[default]
+    OpenFile,
+    /// Select one or more existing files.
+    OpenFiles,
+    /// Select a local directory.
+    OpenDirectory,
+    /// Choose a destination path for saving a file.
+    SaveFile,
+}

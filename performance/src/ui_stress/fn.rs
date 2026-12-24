@@ -703,6 +703,12 @@ pub(crate) fn stress_ui_visual_media_dynamic_240hz(iterations: usize) -> StressM
                 EuvSceneStudio::new("Studio".to_string(), ui_stress_leaf(), tokens).render(),
                 EuvAiDynamicUi::from_spec(AiDynamicSpec::default(), tokens).render(),
                 EuvAiDynamicUi::from_stream_signal(dyn_stream_sig, tokens).render(),
+                EuvPermissionPrompt::new(
+                    SystemPermission::Camera,
+                    STRESS_UI_SAMPLE_BODY.to_string(),
+                    tokens,
+                )
+                .render(),
             ];
             let mut ctx: Context = Context::current();
             for child in children.into_iter() {

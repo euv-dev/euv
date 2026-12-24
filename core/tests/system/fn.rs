@@ -1672,3 +1672,370 @@ fn a11y_tree_sync_in_place_matches_full_diff_across_mutations_and_structure_chan
     assert_eq!(add_diff.get_added().len(), 1);
     assert_eq!(snap, A11yTree::from_scene(&tree));
 }
+
+#[test]
+fn round8_secure_storage_rfc_vectors_ttl_and_persistence() {
+    let mut rfc_key: [u8; 32] = [0; 32];
+    for (idx, slot) in rfc_key.iter_mut().enumerate() {
+        *slot = idx as u8;
+    }
+    let rfc_nonce: [u8; 12] = [
+        0x00, 0x00, 0x00, 0x09, 0x00, 0x00, 0x00, 0x4a, 0x00, 0x00, 0x00, 0x00,
+    ];
+    let block: [u8; 64] = SecureStorage::chacha20_block_raw(&rfc_key, 1, &rfc_nonce);
+    let expected_block: [u8; 64] = [
+        0x10, 0xf1, 0xe7, 0xe4, 0xd1, 0x3b, 0x59, 0x15, 0x50, 0x0f, 0xdd, 0x1f, 0xa3, 0x20, 0x71,
+        0xc4, 0xc7, 0xd1, 0xf4, 0xc7, 0x33, 0xc0, 0x68, 0x03, 0x04, 0x22, 0xaa, 0x9a, 0xc3, 0xd4,
+        0x6c, 0x4e, 0xd2, 0x82, 0x64, 0x46, 0x07, 0x9f, 0xaa, 0x09, 0x14, 0xc2, 0xd7, 0x05, 0xd9,
+        0x8b, 0x02, 0xa2, 0xb5, 0x12, 0x9c, 0xd1, 0xde, 0x16, 0x4e, 0xb9, 0xcb, 0xd0, 0x83, 0xe8,
+        0xa2, 0x50, 0x3c, 0x4e,
+    ];
+    assert_eq!(block, expected_block);
+    let tc1_key: [u8; 20] = [0x0b; 20];
+    let tc1: [u8; 32] = SecureStorage::hmac_sha256_raw(&tc1_key, b"Hi There");
+    assert_eq!(
+        tc1,
+        [
+            0xb0, 0x34, 0x4c, 0x61, 0xd8, 0xdb, 0x38, 0x53, 0x5c, 0xa8, 0xaf, 0xce, 0xaf, 0x0b,
+            0xf1, 0x2b, 0x88, 0x1d, 0xc2, 0x00, 0xc9, 0x83, 0x3d, 0xa7, 0x26, 0xe9, 0x37, 0x6c,
+            0x2e, 0x32, 0xcf, 0xf7,
+        ]
+    );
+    let tc2: [u8; 32] = SecureStorage::hmac_sha256_raw(b"Jefe", b"what do ya want for nothing?");
+    assert_eq!(
+        tc2,
+        [
+            0x5b, 0xdc, 0xc1, 0x46, 0xbf, 0x60, 0x75, 0x4e, 0x6a, 0x04, 0x24, 0x26, 0x08, 0x95,
+            0x75, 0xc7, 0x5a, 0x00, 0x3f, 0x08, 0x9d, 0x27, 0x39, 0x83, 0x9d, 0xec, 0x58, 0xb9,
+            0x64, 0xec, 0x38, 0x43,
+        ]
+    );
+    let tc3_key: [u8; 20] = [0xaa; 20];
+    let tc3_data: [u8; 50] = [0xdd; 50];
+    let tc3: [u8; 32] = SecureStorage::hmac_sha256_raw(&tc3_key, &tc3_data);
+    assert_eq!(
+        tc3,
+        [
+            0x77, 0x3e, 0xa9, 0x1e, 0x36, 0x80, 0x0e, 0x46, 0x85, 0x4d, 0xb8, 0xeb, 0xd0, 0x91,
+            0x81, 0xa7, 0x29, 0x59, 0x09, 0x8b, 0x3e, 0xf8, 0xc1, 0x22, 0xd9, 0x63, 0x55, 0x14,
+            0xce, 0xd5, 0x65, 0xfe,
+        ]
+    );
+    let tc6_key: [u8; 131] = [0xaa; 131];
+    let tc6: [u8; 32] = SecureStorage::hmac_sha256_raw(
+        &tc6_key,
+        b"Test Using Larger Than Block-Size Key - Hash Key First",
+    );
+    assert_eq!(
+        tc6,
+        [
+            0x60, 0xe4, 0x31, 0x59, 0x1e, 0xe0, 0xb6, 0x7f, 0x0d, 0x8a, 0x26, 0xaa, 0xcb, 0xf5,
+            0xb7, 0x7f, 0x8e, 0x0b, 0xc6, 0x21, 0x37, 0x28, 0xc5, 0x14, 0x05, 0x46, 0x04, 0x0f,
+            0x0e, 0xe3, 0x7f, 0x54,
+        ]
+    );
+    let mut vault: SecureStorage =
+        SecureStorage::from_passphrase("euv.test.vault".to_string(), "correct-horse-battery");
+    let _: &mut SecureStorage = vault.set_ttl_ms(1_000);
+    assert_eq!(
+        vault.set("   ", b"x", 10),
+        Err(SecureStorageError::EmptyKey)
+    );
+    assert_eq!(vault.get("", 10), Err(SecureStorageError::EmptyKey));
+    assert_eq!(vault.get("missing", 10), Ok(None));
+    assert_eq!(vault.get_utf8("missing", 10), Ok(None));
+    assert_eq!(vault.set("api_token", b"sk-live-secret-1234", 100), Ok(()));
+    assert_eq!(vault.set("raw_bin", &[0xff, 0xfe, 0x80], 100), Ok(()));
+    assert_eq!(
+        vault.get_utf8("api_token", 200),
+        Ok(Some("sk-live-secret-1234".to_string()))
+    );
+    assert_eq!(
+        vault.get_utf8("raw_bin", 200),
+        Err(SecureStorageError::InvalidEnvelope)
+    );
+    let st_hit: SecureStorageStats = vault.stats();
+    assert_eq!(st_hit.get_entry_count(), 2);
+    assert_eq!(st_hit.get_cache_hits(), 2);
+    assert_eq!(st_hit.get_cache_misses(), 0);
+    assert_eq!(
+        vault.get_utf8("api_token", 1_500),
+        Ok(Some("sk-live-secret-1234".to_string()))
+    );
+    assert_eq!(vault.stats().get_cache_misses(), 1);
+    vault.zeroize_cache();
+    assert_eq!(vault.stats().get_cached_entries(), 0);
+    let _: &mut SecureStorage = vault.set_ttl_ms(0);
+    assert_eq!(vault.set("nocache", b"ephemeral", 2_000), Ok(()));
+    assert_eq!(vault.stats().get_cached_entries(), 0);
+    assert_eq!(
+        vault.get_utf8("nocache", 2_001),
+        Ok(Some("ephemeral".to_string()))
+    );
+    let keys: Vec<String> = vault.keys();
+    assert_eq!(
+        keys,
+        vec![
+            "api_token".to_string(),
+            "nocache".to_string(),
+            "raw_bin".to_string()
+        ]
+    );
+    let blob: Vec<u8> = vault.export_encrypted_bytes();
+    assert!(blob.starts_with(&SECURE_STORAGE_MAGIC));
+    let mut restored: SecureStorage =
+        SecureStorage::from_passphrase("euv.test.vault".to_string(), "correct-horse-battery");
+    let imported: usize = restored.import_encrypted_bytes(&blob).unwrap();
+    assert_eq!(imported, 3);
+    assert_eq!(
+        restored.get_utf8("api_token", 3_000),
+        Ok(Some("sk-live-secret-1234".to_string()))
+    );
+    let mut wrong_key_vault: SecureStorage =
+        SecureStorage::from_passphrase("euv.test.vault".to_string(), "wrong-passphrase");
+    assert_eq!(
+        wrong_key_vault.import_encrypted_bytes(&blob),
+        Err(SecureStorageError::AuthenticationFailed)
+    );
+    let mut tampered: Vec<u8> = blob.clone();
+    tampered[12] ^= 0x01;
+    assert_eq!(
+        restored.import_encrypted_bytes(&tampered),
+        Err(SecureStorageError::AuthenticationFailed)
+    );
+    assert_eq!(
+        restored.import_encrypted_bytes(b"short"),
+        Err(SecureStorageError::InvalidEnvelope)
+    );
+    let mut bad_magic: Vec<u8> = blob.clone();
+    bad_magic[0] = b'X';
+    assert_eq!(
+        restored.import_encrypted_bytes(&bad_magic),
+        Err(SecureStorageError::InvalidEnvelope)
+    );
+    assert!(restored.delete("nocache"));
+    assert!(!restored.delete("nocache"));
+    assert!(!SecureStorageError::EmptyKey.to_string().is_empty());
+    assert!(!SecureStorageError::InvalidEnvelope.to_string().is_empty());
+    assert!(
+        !SecureStorageError::AuthenticationFailed
+            .to_string()
+            .is_empty()
+    );
+    assert!(
+        SecureStorageError::IoError("disk full".to_string())
+            .to_string()
+            .contains("disk full")
+    );
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let mut sync_path: PathBuf = env::temp_dir();
+        sync_path.push("euv_round8_vault_sync.bin");
+        assert_eq!(restored.save_to_path(&sync_path), Ok(()));
+        let mut loaded: SecureStorage =
+            SecureStorage::from_passphrase("euv.test.vault".to_string(), "correct-horse-battery");
+        assert_eq!(loaded.load_from_path(&sync_path), Ok(2));
+        assert_eq!(
+            loaded.get_utf8("api_token", 4_000),
+            Ok(Some("sk-live-secret-1234".to_string()))
+        );
+        let mut async_path: PathBuf = env::temp_dir();
+        async_path.push("euv_round8_vault_async.bin");
+        let handle: JoinHandle<Result<(), SecureStorageError>> =
+            loaded.save_async_to_path(async_path.clone());
+        assert_eq!(handle.join().unwrap(), Ok(()));
+        let mut async_loaded: SecureStorage =
+            SecureStorage::from_passphrase("euv.test.vault".to_string(), "correct-horse-battery");
+        assert_eq!(async_loaded.load_from_path(&async_path), Ok(2));
+        let _: Result<(), io::Error> = fs::remove_file(&sync_path);
+        let _: Result<(), io::Error> = fs::remove_file(&async_path);
+    }
+}
+
+#[test]
+fn round8_background_task_scheduler_and_os_service_bridges() {
+    let mut sched: BackgroundTaskScheduler = BackgroundTaskScheduler::default();
+    let low_pol: BackgroundTaskPolicy =
+        BackgroundTaskPolicy::new(BackgroundTaskPriority::Low, 0, false, false, true, 1);
+    let crit_pol: BackgroundTaskPolicy =
+        BackgroundTaskPolicy::new(BackgroundTaskPriority::Critical, 0, false, false, true, 1);
+    let net_pol: BackgroundTaskPolicy =
+        BackgroundTaskPolicy::new(BackgroundTaskPriority::High, 500, true, true, true, 2);
+    let t_low: u64 = sched
+        .schedule_once("cache_gc".to_string(), low_pol, 100)
+        .unwrap();
+    let t_crit: u64 = sched
+        .schedule_once("vault_flush".to_string(), crit_pol, 100)
+        .unwrap();
+    let t_net: u64 = sched
+        .schedule_periodic("cloud_sync".to_string(), net_pol, 100, 500)
+        .unwrap();
+    assert_eq!(
+        sched.task(t_net).unwrap().get_state(),
+        BackgroundTaskState::Paused
+    );
+    assert_eq!(sched.active_count(), 3);
+    let _: &mut BackgroundTaskScheduler = sched.set_low_power_mode(true);
+    let due_lp: Vec<u64> = sched.tick(100, 2);
+    assert_eq!(due_lp, vec![t_crit]);
+    assert_eq!(
+        sched.task(t_low).unwrap().get_state(),
+        BackgroundTaskState::Paused
+    );
+    assert!(sched.record_outcome(t_crit, 150, None));
+    assert_eq!(
+        sched.task(t_crit).unwrap().get_state(),
+        BackgroundTaskState::Completed
+    );
+    assert!(!sched.record_outcome(t_crit, 160, None));
+    let _: &mut BackgroundTaskScheduler = sched
+        .set_low_power_mode(false)
+        .set_network_available(true)
+        .set_charging(true);
+    let due_next: Vec<u64> = sched.tick(200, 1);
+    assert_eq!(due_next, vec![t_net]);
+    assert!(sched.record_outcome(t_net, 250, Some("timeout".to_string())));
+    assert_eq!(
+        sched.task(t_net).unwrap().get_state(),
+        BackgroundTaskState::Queued
+    );
+    assert_eq!(
+        sched.task(t_net).unwrap().last_error_message(),
+        Some("timeout")
+    );
+    let retry1: Vec<u64> = sched.tick(3_000, 2);
+    assert_eq!(retry1, vec![t_net, t_low]);
+    assert!(sched.record_outcome(t_net, 3_100, None));
+    assert_eq!(sched.task(t_net).unwrap().get_run_count(), 1);
+    assert_eq!(
+        sched.task(t_net).unwrap().get_state(),
+        BackgroundTaskState::Queued
+    );
+    assert!(sched.record_outcome(t_low, 3_100, Some("err1".to_string())));
+    let retry_low: Vec<u64> = sched.tick(6_000, 2);
+    assert!(retry_low.contains(&t_low));
+    assert!(sched.record_outcome(t_low, 6_100, Some("err2".to_string())));
+    assert_eq!(
+        sched.task(t_low).unwrap().get_state(),
+        BackgroundTaskState::Failed
+    );
+    assert!(sched.cancel(t_net));
+    assert!(!sched.cancel(t_net));
+    assert!(!sched.cancel(99_999));
+    let mut pm: PermissionManager = PermissionManager::default();
+    let _: &mut PermissionManager = pm.set_cache_ttl_ms(1_000);
+    fn test_probe_bridge(perm: SystemPermission, _plat: PlatformKind) -> Option<PermissionStatus> {
+        if perm == SystemPermission::Camera {
+            Some(PermissionStatus::Granted)
+        } else {
+            Some(PermissionStatus::NotDetermined)
+        }
+    }
+    PermissionManager::register_probe_bridge(test_probe_bridge);
+    let cam_live: PermissionStatus =
+        pm.check_live(SystemPermission::Camera, PlatformKind::MacOs, 100);
+    assert_eq!(cam_live, PermissionStatus::Granted);
+    let cam_cached: PermissionStatus =
+        pm.check_live(SystemPermission::Camera, PlatformKind::MacOs, 500);
+    assert_eq!(cam_cached, PermissionStatus::Granted);
+    let req: PermissionDescriptor = pm.request(
+        SystemPermission::Microphone,
+        "Voice calls require microphone".to_string(),
+        PlatformKind::Ios,
+    );
+    assert_eq!(req.get_status(), PermissionStatus::NotDetermined);
+    assert!(pm.is_request_pending(SystemPermission::Microphone));
+    pm.complete_os_response(SystemPermission::Microphone, PermissionStatus::Granted, 600);
+    assert!(!pm.is_request_pending(SystemPermission::Microphone));
+    assert_eq!(
+        pm.check_live(SystemPermission::Microphone, PlatformKind::Ios, 700),
+        PermissionStatus::Granted
+    );
+    pm.invalidate_cache();
+    let mic_after: PermissionStatus =
+        pm.check_live(SystemPermission::Microphone, PlatformKind::Ios, 2_000);
+    assert_eq!(mic_after, PermissionStatus::NotDetermined);
+    assert_eq!(
+        pm.check_live(
+            SystemPermission::MotionSensors,
+            PlatformKind::Headless,
+            2_000
+        ),
+        PermissionStatus::Unsupported
+    );
+    PermissionManager::clear_probe_bridge();
+    let styles: [HapticStyle; 7] = [
+        HapticStyle::Light,
+        HapticStyle::Medium,
+        HapticStyle::Heavy,
+        HapticStyle::Selection,
+        HapticStyle::Success,
+        HapticStyle::Warning,
+        HapticStyle::Error,
+    ];
+    for style in styles {
+        assert!(!style.as_str().is_empty());
+    }
+    let mut ios_hub: PlatformServiceHub = PlatformServiceHub::new(PlatformKind::Ios);
+    assert!(ios_hub.trigger_haptic(HapticStyle::Success));
+    assert!(
+        ios_hub
+            .configure_tray(SystemTrayConfig::new("App".to_string()))
+            .is_err()
+    );
+    let mut mac_hub: PlatformServiceHub = PlatformServiceHub::new(PlatformKind::MacOs);
+    assert!(
+        mac_hub
+            .configure_tray(SystemTrayConfig::new("EUV".to_string()))
+            .is_ok()
+    );
+    assert_eq!(mac_hub.file_dialog_api(), "NSOpenPanel/NSSavePanel");
+    assert_eq!(ios_hub.file_dialog_api(), "UIDocumentPickerViewController");
+    assert_eq!(
+        PlatformServiceHub::new(PlatformKind::Windows).file_dialog_api(),
+        "IFileOpenDialog/IFileSaveDialog"
+    );
+    assert_eq!(
+        PlatformServiceHub::new(PlatformKind::Linux).file_dialog_api(),
+        "org.freedesktop.portal.FileChooser"
+    );
+    assert_eq!(
+        PlatformServiceHub::new(PlatformKind::Android).file_dialog_api(),
+        "Intent.ACTION_OPEN_DOCUMENT"
+    );
+    assert_eq!(
+        PlatformServiceHub::new(PlatformKind::Web).file_dialog_api(),
+        "window.showOpenFilePicker"
+    );
+    assert_eq!(
+        PlatformServiceHub::new(PlatformKind::HarmonyOs).file_dialog_api(),
+        "ohos.file.picker.DocumentViewPicker"
+    );
+    assert_eq!(
+        PlatformServiceHub::new(PlatformKind::Headless).file_dialog_api(),
+        "euv.headless.file_dialog"
+    );
+    let mut opts: FileDialogOptions =
+        FileDialogOptions::new(FileDialogMode::OpenFiles, "Choose Image".to_string());
+    let filter: FileDialogFilter = FileDialogFilter::new(
+        "Images".to_string(),
+        vec!["png".to_string(), "webp".to_string()],
+    );
+    let _: &mut FileDialogOptions = opts.set_filters(vec![filter]);
+    let headless_res: FileDialogResult = mac_hub.present_file_dialog(&opts);
+    assert!(headless_res.get_cancelled());
+    assert_eq!(headless_res.get_native_api(), "NSOpenPanel/NSSavePanel");
+    fn mock_file_dialog(req: &FileDialogOptions) -> FileDialogResult {
+        FileDialogResult::new(
+            vec![format!("/tmp/{}.png", req.get_title())],
+            false,
+            String::new(),
+        )
+    }
+    SystemCapabilities::register_file_dialog_bridge(mock_file_dialog);
+    let picked: FileDialogResult = mac_hub.present_file_dialog(&opts);
+    SystemCapabilities::clear_file_dialog_bridge();
+    assert!(!picked.get_cancelled());
+    assert_eq!(picked.get_paths(), &["/tmp/Choose Image.png".to_string()]);
+    assert_eq!(picked.get_native_api(), "NSOpenPanel/NSSavePanel");
+}

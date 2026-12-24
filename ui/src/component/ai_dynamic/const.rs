@@ -93,15 +93,15 @@ pub const AI_DYNAMIC_PROMPT_CONTRACT: &str = r#"Output either a zero-JSON OpenUI
   "handlers": { "tick": [ { "op": "run_script", "code": "..." } ] },
   "root": { "type": "column", "children": [...] }
 }
-Supported node types (49):
+Supported node types (50):
 - Layout: box (full native style + grid_template + col_span + position sticky + align baseline + spring_preset + style_expr + on_click), stack (Z-overlay absolute positioning), column, row, grid (columns 1..=6 or CSS template "220px 1fr 2fr" / "minmax(160px, 1fr) 2fr"), card, tabs, collapsible, accordion, scroll, divider, spacer, modal
-- Display: heading (level 1..=4), text (style: body|muted|bold|mono|code), badge, alert, stat, progress (value_expr 0..=1), key_value, steps (active_expr), timeline, breadcrumb, table, empty, avatar, spinner
+- Display: heading (level 1..=4), text (style: body|muted|bold|mono|code), badge, alert, stat, progress (value_expr 0..=1), key_value, steps (active_expr), timeline, breadcrumb, table, empty, avatar, spinner, permission_prompt (permission, title, rationale, status_expr, allow_label, deny_label, on_allow, on_deny)
 - Rich: markdown, streaming_markdown, code_block, diff_viewer, json_tree, mermaid, chart (bar|line|area), file_explorer, web_view
 - Graphics & 60-240Hz Games: canvas2d (GameCanvas with pre-compiled draw_script, on_mount_handler, on_tick_handler, tick_ms 4..=1000 with fixed_dt/alpha/fps, on_key_handler with held event.keys, pointer down/move/up, wheel, controls, fullscreen), viewport3d (Scene3d with PBR metallic/roughness/emissive meshes, multi-point lights, fog, contact shadows, camera/light/grid/orbit/zoom/pick/tick/fullscreen)
 - Interactive: button (on_click ops), input (state_key, on_submit), textarea, switch, checkbox, radio_group, slider, select, segmented
 - Control Flow: conditional (when_expr, then_nodes, else_nodes), repeat (items_key, item_var, index_var, template, empty_text)
-Supported ops (28, tag "op"):
-set_state, toggle_state, increment, eval_expr, append_item, remove_item, update_item_field, toggle_item_field, filter_items, reset_state, if, toast, copy_text, open_web_view, close_web_view, emit_action, run_script, call_handler, set_path, for_each, while, map_items, sort_items, play_sound, play_tone, send_prompt, navigate, emit_bus.
+Supported ops (31, tag "op"):
+set_state, toggle_state, increment, eval_expr, append_item, remove_item, update_item_field, toggle_item_field, filter_items, reset_state, if, toast, copy_text, open_web_view, close_web_view, emit_action, run_script, call_handler, set_path, for_each, while, map_items, sort_items, play_sound, play_tone, send_prompt, navigate, emit_bus, send_notification, haptic, request_permission.
 Script VM (`run_script` / `draw_script`) supports user-defined `fn name(a, b) { ... }`, arrow lambdas (`x => expr`, `(a, b) => expr`), `let`, `if/else`, `match`, `try/catch/throw`, `while`, `for i in 0..n`, `for x in arr`, ternary `a ? b : c`, `??`, method calls (`arr.push(x)`, `arr.len()`, `arr.map(fn)`, `arr.filter(fn)`, `arr.reduce(fn, init)`, `arr.find(fn)`, `arr.some(fn)`, `arr.every(fn)`), cross-component event bus (`bus_emit`, `bus_last`, `bus_topics`), full math + `noise2d`, physics & particles (`ray_sphere_hit`, `ray_aabb_hit`, `resolve_circle_collision`, `particle_burst`, `step_particles`, `draw_particles`), 2D DisplayList (`clear`, `rect`, `rect_stroke`, `gradient_rect`, `radial_gradient`, `conic_gradient`, `shadow`, `circle`, `circle_stroke`, `ellipse`, `triangle`, `polygon`, `polyline`, `line`, `dashed_line`, `arc`, `text`, `grid`, `sprite_grid`, `clip_rect`, `clip_rounded`, `pop_clip`), 3D Scene (`scene3d_sky`, `scene3d_camera`, `scene3d_light`, `scene3d_point_light`, `scene3d_fog`, `scene3d_shadow_plane`, `scene3d_grid`, `scene3d_mesh`, `scene3d_pbr_mesh`, `scene3d_line`, `scene3d_text`), and audio (`play_sound`, `play_tone`).
 Limits: max depth 16, max nodes 512, max 64 ops per handler, 250k script fuel steps."#;
 
@@ -318,6 +318,7 @@ pub(crate) const AI_DYNAMIC_NODE_TYPES: &[&str] = &[
     "timeline",
     "breadcrumb",
     "streaming_markdown",
+    "permission_prompt",
 ];
 pub(crate) const AI_DYNAMIC_OP_TYPES: &[&str] = &[
     "set_state",
@@ -348,6 +349,9 @@ pub(crate) const AI_DYNAMIC_OP_TYPES: &[&str] = &[
     "send_prompt",
     "navigate",
     "emit_bus",
+    "send_notification",
+    "haptic",
+    "request_permission",
 ];
 pub(crate) const AI_DYNAMIC_KEY_HANDLERS: &str = "handlers";
 pub(crate) const AI_DYNAMIC_KEY_ON_MOUNT: &str = "on_mount";

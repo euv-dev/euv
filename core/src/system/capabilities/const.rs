@@ -32,6 +32,45 @@ pub const WEBVIEW_ACTION_CLOSE: &str = "close";
 pub const WEBVIEW_ACTION_FRAME: &str = "frame";
 /// Action verb reloading the active webpage inside a native bottom-sheet WebView.
 pub const WEBVIEW_ACTION_RELOAD: &str = "reload";
+/// Native action kind for desktop system tray / menu bar updates.
+pub const NATIVE_ACTION_TRAY: &str = "tray";
+/// Native action kind for presenting native OS file/directory picker dialogs.
+pub const NATIVE_ACTION_FILE_DIALOG: &str = "file_dialog";
+/// Native action kind for scheduling or cancelling OS background tasks.
+pub const NATIVE_ACTION_BG_TASK: &str = "bg_task";
+/// Native action kind for synchronizing secrets with OS Keychain / Keystore / Credential Manager.
+pub const NATIVE_ACTION_KEYCHAIN: &str = "keychain";
+
+/// Haptic waveform label for `HapticStyle::Light`.
+pub(crate) const HAPTIC_STYLE_LIGHT: &str = "light";
+/// Haptic waveform label for `HapticStyle::Medium`.
+pub(crate) const HAPTIC_STYLE_MEDIUM: &str = "medium";
+/// Haptic waveform label for `HapticStyle::Heavy`.
+pub(crate) const HAPTIC_STYLE_HEAVY: &str = "heavy";
+/// Haptic waveform label for `HapticStyle::Selection`.
+pub(crate) const HAPTIC_STYLE_SELECTION: &str = "selection";
+/// Haptic waveform label for `HapticStyle::Success`.
+pub(crate) const HAPTIC_STYLE_SUCCESS: &str = "success";
+/// Haptic waveform label for `HapticStyle::Warning`.
+pub(crate) const HAPTIC_STYLE_WARNING: &str = "warning";
+/// Haptic waveform label for `HapticStyle::Error`.
+pub(crate) const HAPTIC_STYLE_ERROR: &str = "error";
+/// Native file dialog API descriptor for macOS AppKit.
+pub(crate) const FILE_DIALOG_API_MACOS: &str = "NSOpenPanel/NSSavePanel";
+/// Native file dialog API descriptor for iOS / iPadOS UIKit.
+pub(crate) const FILE_DIALOG_API_IOS: &str = "UIDocumentPickerViewController";
+/// Native file dialog API descriptor for Windows Shell COM.
+pub(crate) const FILE_DIALOG_API_WINDOWS: &str = "IFileOpenDialog/IFileSaveDialog";
+/// Native file dialog API descriptor for Linux XDG Desktop Portal.
+pub(crate) const FILE_DIALOG_API_LINUX: &str = "org.freedesktop.portal.FileChooser";
+/// Native file dialog API descriptor for Android Storage Access Framework.
+pub(crate) const FILE_DIALOG_API_ANDROID: &str = "Intent.ACTION_OPEN_DOCUMENT";
+/// Native file dialog API descriptor for Web File System Access API.
+pub(crate) const FILE_DIALOG_API_WEB: &str = "window.showOpenFilePicker";
+/// Native file dialog API descriptor for HarmonyOS Picker.
+pub(crate) const FILE_DIALOG_API_HARMONY: &str = "ohos.file.picker.DocumentViewPicker";
+/// Native file dialog API descriptor for headless / terminal fallbacks.
+pub(crate) const FILE_DIALOG_API_FALLBACK: &str = "euv.headless.file_dialog";
 
 /// Native clipboard action verb for writing UTF-8 text to the host system clipboard.
 pub(crate) const CLIPBOARD_ACTION_WRITE: &str = "write";
