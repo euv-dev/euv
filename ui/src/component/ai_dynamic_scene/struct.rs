@@ -44,3 +44,57 @@ pub(crate) struct AiScene3dUnitMesh {
     /// Counter-clockwise triangle vertex index triples.
     pub(crate) tris: Vec<[usize; 3]>,
 }
+
+/// Resolved local 3D point light record evaluated during PBR triangle shading.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct AiScene3dPointLight {
+    /// World position `[x, y, z]`.
+    pub(crate) pos: [f32; 3],
+    /// Normalized RGB light tint in `0.0..=1.0`.
+    pub(crate) rgb: [f32; 3],
+    /// Clamped light intensity multiplier.
+    pub(crate) intensity: f32,
+    /// Clamped falloff radius in world units.
+    pub(crate) radius: f32,
+}
+
+/// Resolved atmospheric distance fog configuration for a 3D viewport frame.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct AiScene3dFog {
+    /// Normalized RGB fog horizon color in `0.0..=1.0`.
+    pub(crate) rgb: [f32; 3],
+    /// Camera-space near distance where fog begins.
+    pub(crate) near: f32,
+    /// Camera-space far distance where fog saturates.
+    pub(crate) far: f32,
+    /// Maximum fog blend density in `0.0..=1.0`.
+    pub(crate) density: f32,
+}
+
+/// Resolved horizontal contact shadow plane configuration for a 3D viewport frame.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct AiScene3dShadowPlane {
+    /// Ground plane world height `y`.
+    pub(crate) y: f32,
+    /// Maximum shadow opacity in `0.0..=0.85`.
+    pub(crate) opacity: f32,
+    /// Shadow footprint spread multiplier.
+    pub(crate) blur: f32,
+}
+
+/// Thread-local reusable 3D frame scratch buffers eliminating per-frame heap allocation churn.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct AiScene3dScratchBuffers {
+    /// Reusable depth-sorted triangle buffer.
+    pub(crate) tris_out: Vec<AiScene3dProjectedTri>,
+    /// Reusable world-space transformed vertex buffer.
+    pub(crate) world_verts: Vec<[f32; 3]>,
+    /// Reusable projected 2D screen vertex buffer.
+    pub(crate) projected: Vec<Option<(Point, f32)>>,
+    /// Reusable active point light list for the current frame.
+    pub(crate) point_lights: Vec<AiScene3dPointLight>,
+    /// Total 3D frames rendered using this thread-local scratch instance.
+    pub(crate) frames_rendered: u64,
+    /// High-water triangle capacity retained across frames.
+    pub(crate) peak_tris: usize,
+}

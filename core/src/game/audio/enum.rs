@@ -44,3 +44,17 @@ pub enum SoundCue {
     /// Application-defined custom sound identifier.
     Custom(u32),
 }
+
+/// Procedural oscillator waveform synthesized by [`ToneCommand`] and [`AudioBus::play_tone`].
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum ToneWave {
+    /// Smooth pure sine oscillator.
+    #[default]
+    Sine,
+    /// Retro chiptune square wave oscillator.
+    Square,
+    /// Soft hollow triangle wave oscillator.
+    Triangle,
+    /// Bright harmonic sawtooth wave oscillator.
+    Saw,
+}

@@ -291,9 +291,18 @@ impl AiDynamicRuntime {
                         bus.play(resolve_ai_sound_cue(cue), *volume, *pan, *pitch);
                     }
                 }
+                AiDynamicHostEvent::PlayTone {
+                    freq_hz,
+                    duration_ms,
+                    wave,
+                    volume,
+                } => {
+                    if let Ok(mut bus) = audio_bus.try_borrow_mut() {
+                        bus.play_tone(*freq_hz, *duration_ms, ToneWave::from_name(wave), *volume);
+                    }
+                }
                 AiDynamicHostEvent::EmitAction { .. }
                 | AiDynamicHostEvent::CopyText { .. }
-                | AiDynamicHostEvent::PlayTone { .. }
                 | AiDynamicHostEvent::SendPrompt { .. } => {}
             }
             if let Some(cb_rc) = host_callback
@@ -1433,5 +1442,20 @@ impl AiDynamicSpec {
     pub fn reset_dispatch_perf_stats() {
         AI_DYNAMIC_STATE_CLONE_COUNT.with(|c: &Cell<u64>| c.set(0));
         AI_DYNAMIC_READONLY_DISPATCH_COUNT.with(|c: &Cell<u64>| c.set(0));
+    }
+
+    /// Returns `(frames_rendered, peak_triangle_capacity)` from the thread-local reusable 3D scratch buffer pool.
+    ///
+    /// # Returns
+    ///
+    /// - `(u64, usize)` - Cumulative rendered 3D frames and peak retained triangle scratch capacity.
+    #[must_use]
+    pub fn scene3d_scratch_stats() -> (u64, usize) {
+        ai_scene3d_scratch_stats()
+    }
+
+    /// Clears the thread-local 3D rendering scratch telemetry counters while retaining or resetting buffers.
+    pub fn reset_scene3d_scratch_stats() {
+        reset_ai_scene3d_scratch_stats();
     }
 }

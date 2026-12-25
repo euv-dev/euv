@@ -17,6 +17,23 @@ pub struct AudioCommand {
     pub(crate) pitch: f32,
 }
 
+/// Procedural synthesized tone playback command queued by [`AudioBus::play_tone`].
+#[derive(Clone, Copy, Data, Debug, New, PartialEq)]
+pub struct ToneCommand {
+    /// Oscillator fundamental frequency in Hertz (`40.0..=8000.0`).
+    #[get(type(copy))]
+    pub(crate) freq_hz: f32,
+    /// Tone duration in milliseconds (`10..=2000`).
+    #[get(type(copy))]
+    pub(crate) duration_ms: u32,
+    /// Oscillator waveform shape.
+    #[get(type(copy))]
+    pub(crate) wave: ToneWave,
+    /// Linear output volume in `[0.0, 1.0]`.
+    #[get(type(copy))]
+    pub(crate) volume: f32,
+}
+
 /// Cross-platform deterministic game audio mixer queue (bridged to WebAudio / CoreAudio / AAudio / WASAPI).
 #[derive(Clone, Data, Debug)]
 pub struct AudioBus {
@@ -28,6 +45,8 @@ pub struct AudioBus {
     pub(crate) muted: bool,
     /// Pending audio commands emitted during the current frame.
     pub(crate) queue: Vec<AudioCommand>,
+    /// Pending procedural synthesized tone commands emitted during the current frame.
+    pub(crate) tones: Vec<ToneCommand>,
     /// Cumulative sound commands triggered over the lifetime of the bus.
     #[get(type(copy))]
     pub(crate) total_played: u64,

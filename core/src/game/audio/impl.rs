@@ -1,5 +1,81 @@
 use super::*;
 
+/// Waveform name parser for [`ToneWave`].
+impl ToneWave {
+    /// Resolves a case-insensitive waveform name (`"sine"`, `"square"`, `"triangle"`, `"saw"`) into a [`ToneWave`].
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Waveform token string.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Parsed waveform (`ToneWave::Sine` for unknown names).
+    #[must_use]
+    pub fn from_name(name: &str) -> Self {
+        match name.trim().to_ascii_lowercase().as_str() {
+            TONE_WAVE_SQUARE => Self::Square,
+            TONE_WAVE_TRIANGLE => Self::Triangle,
+            TONE_WAVE_SAW | TONE_WAVE_SAWTOOTH => Self::Saw,
+            _ => Self::Sine,
+        }
+    }
+}
+
+/// Click-free procedural PCM synthesizer for [`ToneCommand`].
+impl ToneCommand {
+    /// Synthesizes mono `f32` PCM samples in `[-1.0, 1.0]` with smooth attack/release anti-click fades.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Tone parameters to synthesize.
+    /// - `u32` - Target output sample rate in Hertz (`8_000..=96_000`).
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<f32>` - Rendered mono PCM buffer.
+    #[must_use]
+    pub fn synthesize_pcm_f32(&self, sample_rate: u32) -> Vec<f32> {
+        let sr: u32 = sample_rate.clamp(8_000, 96_000);
+        let dur_ms: u32 = self.get_duration_ms().clamp(10, 2_000);
+        let total_samples: usize = ((u64::from(sr) * u64::from(dur_ms)) / 1_000).max(1) as usize;
+        let freq: f32 = safe_clamp_f32(self.get_freq_hz(), 40.0, 8_000.0);
+        let gain: f32 = safe_clamp_f32(self.get_volume(), 0.0, 1.0);
+        let wave: ToneWave = self.get_wave();
+        let fade_samples: usize = (total_samples / 10).clamp(1, 256);
+        let sr_f: f32 = sr as f32;
+        let mut pcm: Vec<f32> = Vec::with_capacity(total_samples);
+        for idx in 0..total_samples {
+            let phase: f32 = ((idx as f32) * freq / sr_f).fract();
+            let raw: f32 = match wave {
+                ToneWave::Sine => (phase * TAU).sin(),
+                ToneWave::Square => {
+                    if phase < 0.5 {
+                        1.0
+                    } else {
+                        -1.0
+                    }
+                }
+                ToneWave::Triangle => 1.0 - 4.0 * (phase - 0.5).abs(),
+                ToneWave::Saw => 2.0 * phase - 1.0,
+            };
+            let atk: f32 = if idx < fade_samples {
+                (idx as f32) / (fade_samples as f32)
+            } else {
+                1.0
+            };
+            let rel_rem: usize = total_samples.saturating_sub(idx);
+            let rel: f32 = if rel_rem < fade_samples {
+                (rel_rem as f32) / (fade_samples as f32)
+            } else {
+                1.0
+            };
+            pcm.push((raw * gain * atk.min(rel)).clamp(-1.0, 1.0));
+        }
+        pcm
+    }
+}
+
 /// Default unmuted audio bus at `0.85` master volume.
 impl Default for AudioBus {
     /// Creates a default `AudioBus`.
@@ -12,6 +88,7 @@ impl Default for AudioBus {
             master_volume: 0.85,
             muted: false,
             queue: Vec::new(),
+            tones: Vec::new(),
             total_played: 0,
         }
     }
@@ -92,6 +169,52 @@ impl AudioBus {
     /// - `&Self` - Mutable audio bus.
     pub fn clear_queue(&mut self) {
         self.get_mut_queue().clear();
+        self.get_mut_tones().clear();
+    }
+
+    /// Queues a procedural synthesized tone with normalized frequency, duration, waveform, and gain.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable audio bus.
+    /// - `f32` - Frequency in Hertz (`40.0..=8000.0`).
+    /// - `u32` - Duration in milliseconds (`10..=2000`).
+    /// - `ToneWave` - Oscillator waveform shape.
+    /// - `f32` - Linear volume `[0.0, 1.0]`.
+    pub fn play_tone(&mut self, freq_hz: f32, duration_ms: u32, wave: ToneWave, volume: f32) {
+        if self.get_muted() {
+            return;
+        }
+        let eff_vol: f32 =
+            (safe_clamp_f32(volume, 0.0, 1.0) * self.get_master_volume()).clamp(0.0, 1.0);
+        if !eff_vol.is_finite() || eff_vol <= 0.001 {
+            return;
+        }
+        let safe_freq: f32 = safe_clamp_f32(freq_hz, 40.0, 8_000.0);
+        let safe_dur: u32 = duration_ms.clamp(10, 2_000);
+        self.get_mut_tones()
+            .push(ToneCommand::new(safe_freq, safe_dur, wave, eff_vol));
+        let next_total: u64 = self.get_total_played().saturating_add(1);
+        self.set_total_played(next_total);
+    }
+
+    /// Drains all queued procedural tone commands while preserving backing queue capacity.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable audio bus.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<ToneCommand>` - Ordered procedural tone commands emitted since the previous drain.
+    pub fn drain_tones(&mut self) -> Vec<ToneCommand> {
+        let tones_vec: &mut Vec<ToneCommand> = self.get_mut_tones();
+        if tones_vec.is_empty() {
+            return Vec::new();
+        }
+        let out: Vec<ToneCommand> = tones_vec.clone();
+        tones_vec.clear();
+        out
     }
 
     /// Spatializes a 3D sound emitter relative to `listener` with inverse-distance attenuation, stereo ear panning, and Doppler shift.

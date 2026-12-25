@@ -41,6 +41,105 @@ impl AiScriptExecResult {
     }
 }
 
+/// Default 60Hz fixed-timestep game loop accumulator.
+impl Default for AiGameLoopAccumulator {
+    /// Creates a default 60Hz [`AiGameLoopAccumulator`] with 4-substep spiral-of-death clamping.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Default 60Hz accumulator instance.
+    fn default() -> Self {
+        Self::for_hz(60.0)
+    }
+}
+
+/// Fixed-timestep 60-240Hz stepping and telemetry methods for [`AiGameLoopAccumulator`].
+impl AiGameLoopAccumulator {
+    /// Constructs a fixed-timestep accumulator targeting `hz` updates per second (clamped to `15.0..=240.0`).
+    ///
+    /// # Arguments
+    ///
+    /// - `f64` - Target simulation frequency in Hertz (`60.0`, `120.0`, `240.0`, etc.).
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Configured accumulator instance.
+    #[must_use]
+    pub fn for_hz(hz: f64) -> Self {
+        let clamped_hz: f64 = if hz.is_finite() {
+            hz.clamp(15.0, 240.0)
+        } else {
+            60.0
+        };
+        Self {
+            fixed_dt: 1.0 / clamped_hz,
+            accumulator: 0.0,
+            max_frame_dt: 0.1,
+            max_substeps: 4,
+            elapsed_secs: 0.0,
+            total_steps: 0,
+            smoothed_fps: clamped_hz,
+        }
+    }
+
+    /// Advances the accumulator by `raw_dt` seconds, returning `(substeps_to_run, interpolation_alpha)`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable accumulator reference.
+    /// - `f64` - Measured wall-clock delta seconds since the previous tick.
+    ///
+    /// # Returns
+    ///
+    /// - `(u32, f64)` - Tuple of bounded fixed substeps to execute and render interpolation factor in `[0.0, 1.0)`.
+    pub fn advance(&mut self, raw_dt: f64) -> (u32, f64) {
+        let fixed: f64 = self.get_fixed_dt().max(1.0 / 240.0);
+        let max_dt: f64 = self.get_max_frame_dt().max(fixed);
+        let dt: f64 = if raw_dt.is_finite() && raw_dt > 0.0 {
+            raw_dt.min(max_dt)
+        } else {
+            0.0
+        };
+        if dt > 1e-6 {
+            let inst_fps: f64 = (1.0 / dt).clamp(1.0, 1000.0);
+            let prev_fps: f64 = self.get_smoothed_fps();
+            let _: &mut Self = self.set_smoothed_fps(prev_fps * 0.85 + inst_fps * 0.15);
+        }
+        let mut acc: f64 = self.get_accumulator() + dt;
+        let max_steps: u32 = self.get_max_substeps().max(1);
+        let mut steps: u32 = 0;
+        while acc >= fixed && steps < max_steps {
+            acc -= fixed;
+            steps = steps.saturating_add(1);
+        }
+        if acc >= fixed {
+            acc %= fixed;
+        }
+        let next_elapsed: f64 = self.get_elapsed_secs() + (steps as f64) * fixed;
+        let next_total: u64 = self.get_total_steps().saturating_add(steps as u64);
+        let _: &mut Self = self
+            .set_accumulator(acc)
+            .set_elapsed_secs(next_elapsed)
+            .set_total_steps(next_total);
+        let alpha: f64 = (acc / fixed).clamp(0.0, 1.0);
+        (steps, alpha)
+    }
+
+    /// Resets accumulated time, elapsed simulation seconds, and step counters while preserving target frequency.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable accumulator reference.
+    pub fn reset(&mut self) {
+        let target_fps: f64 = 1.0 / self.get_fixed_dt().max(1.0 / 240.0);
+        let _: &mut Self = self
+            .set_accumulator(0.0)
+            .set_elapsed_secs(0.0)
+            .set_total_steps(0)
+            .set_smoothed_fps(target_fps);
+    }
+}
+
 /// Public static sandboxed micro-VM entrypoints for compiling and executing dynamic scripts.
 impl AiDynamicScriptVm {
     /// Parses and pre-compiles a sandboxed script into a reusable [`CompiledDynamicScript`] AST, returning a structured [`AiScriptDiagnostic`] on failure.
@@ -3263,6 +3362,9 @@ impl<'a> AiScriptExecEnv<'a> {
                             scale: ai_script_val_vec3(vals.get(4), [1.0, 1.0, 1.0]),
                             color: str_at(5),
                             wireframe: bool_at(6, false),
+                            metallic: (num_at(7, 0.0) as f32).clamp(0.0, 1.0),
+                            roughness: (num_at(8, 0.45) as f32).clamp(0.05, 1.0),
+                            emissive: (num_at(9, 0.0) as f32).clamp(0.0, 2.0),
                         });
                     } else {
                         scene3d_commands.push(AiScene3dCmd::Mesh {
@@ -3285,9 +3387,159 @@ impl<'a> AiScriptExecEnv<'a> {
                             color: str_at(10),
                             wireframe: bool_at(11, false),
                             id: str_at(12),
+                            metallic: (num_at(13, 0.0) as f32).clamp(0.0, 1.0),
+                            roughness: (num_at(14, 0.45) as f32).clamp(0.05, 1.0),
+                            emissive: (num_at(15, 0.0) as f32).clamp(0.0, 2.0),
                         });
                     }
                 }
+                Ok(Value::Null)
+            }
+            AI_SCRIPT_S3D_PBR_MESH => {
+                let Self {
+                    scene3d_commands, ..
+                } = self;
+                if scene3d_commands.len() < AI_SCRIPT_MAX_SCENE3D_CMDS {
+                    scene3d_commands.push(AiScene3dCmd::Mesh {
+                        id: str_at(0),
+                        shape: parse_ai_scene3d_shape(&str_at(1)),
+                        pos: ai_script_val_vec3(vals.get(2), [0.0, 0.0, 0.0]),
+                        rot: ai_script_val_vec3(vals.get(3), [0.0, 0.0, 0.0]),
+                        scale: ai_script_val_vec3(vals.get(4), [1.0, 1.0, 1.0]),
+                        color: str_at(5),
+                        wireframe: false,
+                        metallic: (num_at(6, 0.25) as f32).clamp(0.0, 1.0),
+                        roughness: (num_at(7, 0.35) as f32).clamp(0.05, 1.0),
+                        emissive: (num_at(8, 0.0) as f32).clamp(0.0, 2.0),
+                    });
+                }
+                Ok(Value::Null)
+            }
+            AI_SCRIPT_S3D_POINT_LIGHT => {
+                let Self {
+                    scene3d_commands, ..
+                } = self;
+                if scene3d_commands.len() < AI_SCRIPT_MAX_SCENE3D_CMDS {
+                    let (pos, color, intensity, radius): ([f32; 3], String, f32, f32) =
+                        if matches!(vals.first(), Some(Value::Array(_))) {
+                            (
+                                ai_script_val_vec3(vals.first(), [0.0, 2.5, 2.0]),
+                                str_at(1),
+                                (num_at(2, 1.2) as f32).clamp(0.0, 5.0),
+                                (num_at(3, 8.0) as f32).clamp(0.5, 60.0),
+                            )
+                        } else {
+                            (
+                                [
+                                    num_at(0, 0.0) as f32,
+                                    num_at(1, 2.5) as f32,
+                                    num_at(2, 2.0) as f32,
+                                ],
+                                str_at(3),
+                                (num_at(4, 1.2) as f32).clamp(0.0, 5.0),
+                                (num_at(5, 8.0) as f32).clamp(0.5, 60.0),
+                            )
+                        };
+                    scene3d_commands.push(AiScene3dCmd::PointLight {
+                        pos,
+                        color,
+                        intensity,
+                        radius,
+                    });
+                }
+                Ok(Value::Null)
+            }
+            AI_SCRIPT_S3D_FOG => {
+                let Self {
+                    scene3d_commands, ..
+                } = self;
+                if scene3d_commands.len() < AI_SCRIPT_MAX_SCENE3D_CMDS {
+                    let near: f32 = (num_at(1, 6.0) as f32).clamp(0.5, 80.0);
+                    let far: f32 = (num_at(2, 24.0) as f32).clamp(near + 0.5, 200.0);
+                    scene3d_commands.push(AiScene3dCmd::Fog {
+                        color: str_at(0),
+                        near,
+                        far,
+                        density: (num_at(3, 0.85) as f32).clamp(0.0, 1.0),
+                    });
+                }
+                Ok(Value::Null)
+            }
+            AI_SCRIPT_S3D_SHADOW_PLANE => {
+                let Self {
+                    scene3d_commands, ..
+                } = self;
+                if scene3d_commands.len() < AI_SCRIPT_MAX_SCENE3D_CMDS {
+                    scene3d_commands.push(AiScene3dCmd::ShadowPlane {
+                        y: (num_at(0, -0.9) as f32).clamp(-50.0, 50.0),
+                        opacity: (num_at(1, 0.38) as f32).clamp(0.0, 0.85),
+                        blur: (num_at(2, 1.0) as f32).clamp(0.8, 2.0),
+                    });
+                }
+                Ok(Value::Null)
+            }
+            AI_SCRIPT_FN_RAY_SPHERE_HIT => {
+                let origin: [f32; 3] = ai_script_val_vec3(vals.first(), [0.0, 0.0, 0.0]);
+                let dir: [f32; 3] = ai_script_val_vec3(vals.get(1), [0.0, 0.0, -1.0]);
+                let center: [f32; 3] = ai_script_val_vec3(vals.get(2), [0.0, 0.0, 0.0]);
+                let radius: f32 = num_at(3, 1.0) as f32;
+                Ok(ai_script_ray_sphere_hit(origin, dir, center, radius))
+            }
+            AI_SCRIPT_FN_RAY_AABB_HIT => {
+                let origin: [f32; 3] = ai_script_val_vec3(vals.first(), [0.0, 0.0, 0.0]);
+                let dir: [f32; 3] = ai_script_val_vec3(vals.get(1), [0.0, 0.0, -1.0]);
+                let bmin: [f32; 3] = ai_script_val_vec3(vals.get(2), [-1.0, -1.0, -1.0]);
+                let bmax: [f32; 3] = ai_script_val_vec3(vals.get(3), [1.0, 1.0, 1.0]);
+                Ok(ai_script_ray_aabb_hit(origin, dir, bmin, bmax))
+            }
+            AI_SCRIPT_FN_RESOLVE_CIRCLE => {
+                let a: (f64, f64, f64, f64, f64) = (
+                    num_at(0, 0.0),
+                    num_at(1, 0.0),
+                    num_at(2, 0.0),
+                    num_at(3, 0.0),
+                    num_at(4, 10.0),
+                );
+                let b: (f64, f64, f64, f64, f64) = (
+                    num_at(5, 0.0),
+                    num_at(6, 0.0),
+                    num_at(7, 0.0),
+                    num_at(8, 0.0),
+                    num_at(9, 10.0),
+                );
+                Ok(ai_script_resolve_circle_collision(a, b, num_at(10, 0.9)))
+            }
+            AI_SCRIPT_FN_PARTICLE_BURST => {
+                let Self { rng_state, .. } = self;
+                Ok(ai_script_particle_burst(
+                    rng_state,
+                    (num_at(0, 0.0), num_at(1, 0.0)),
+                    (num_at(2, 16.0).max(0.0) as usize).min(AI_SCRIPT_MAX_PARTICLES),
+                    (num_at(3, 120.0), num_at(4, 0.65), num_at(5, 3.5)),
+                    str_at(6),
+                ))
+            }
+            AI_SCRIPT_FN_STEP_PARTICLES => {
+                let arr: &[Value] = vals
+                    .first()
+                    .and_then(Value::as_array)
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[]);
+                Ok(ai_script_step_particles(
+                    arr,
+                    num_at(1, 1.0 / 60.0),
+                    num_at(2, 240.0),
+                    num_at(3, 0.98),
+                ))
+            }
+            AI_SCRIPT_FN_DRAW_PARTICLES => {
+                let Self { draw_commands, .. } = self;
+                let arr: &[Value] = vals
+                    .first()
+                    .and_then(Value::as_array)
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[]);
+                ai_script_draw_particles(arr, draw_commands);
                 Ok(Value::Null)
             }
             AI_SCRIPT_S3D_LINE => {
