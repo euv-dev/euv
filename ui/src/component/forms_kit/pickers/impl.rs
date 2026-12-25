@@ -391,7 +391,7 @@ impl EuvDateRangePicker {
             Width::Size(Length::Percent(100.0))
             Space::Gap(Length::Number(SPACE_XS))
             if disabled { Paint::Opacity(Opacity::Number(PICKER_DISABLED_OPACITY)) } else { Paint::Opacity(Opacity::Opaque) }
-            Interact::PointerEvents(if disabled { PointerEvents::None } else { PointerEvents::Auto })
+            Interact::Cursor(if disabled { CursorIcon::NotAllowed } else { CursorIcon::Default })
         };
         let root_style: Style = root_base_style.with_overrides(*style);
         let trigger_style: Style = style! {
@@ -405,7 +405,7 @@ impl EuvDateRangePicker {
             Paint::Border(Border::new(init_geometry.get_border_width(), trigger_idle.get_border()))
             Paint::Radius(Length::Number(init_geometry.get_radius_md()))
             Layout::Overflow(Overflow::Hidden)
-            Interact::Cursor(CursorIcon::Pointer)
+            Interact::Cursor(if disabled { CursorIcon::NotAllowed } else { CursorIcon::Pointer })
         };
         let trigger_text_style: Style = style! {
             Flex::Grow(FlexFactor::One)
@@ -1448,7 +1448,7 @@ impl EuvRangeSlider {
             Space::Gap(Length::Number(SPACE_SM))
             Interact::StopEvent(Toggle::On)
             if disabled { Paint::Opacity(Opacity::Number(PICKER_DISABLED_OPACITY)) } else { Paint::Opacity(Opacity::Opaque) }
-            Interact::PointerEvents(if disabled { PointerEvents::None } else { PointerEvents::Auto })
+            Interact::Cursor(if disabled { CursorIcon::NotAllowed } else { CursorIcon::Default })
         };
         let root_style: Style = root_base_style.with_overrides(*style);
         let badge_style: Style = style! {
@@ -2114,7 +2114,7 @@ impl EuvFileUpload {
             Width::Size(Length::Percent(100.0))
             Space::Gap(Length::Number(SPACE_SM))
             if disabled { Paint::Opacity(Opacity::Number(PICKER_DISABLED_OPACITY)) } else { Paint::Opacity(Opacity::Opaque) }
-            Interact::PointerEvents(if disabled { PointerEvents::None } else { PointerEvents::Auto })
+            Interact::Cursor(if disabled { CursorIcon::NotAllowed } else { CursorIcon::Default })
         };
         let root_style: Style = root_base_style.with_overrides(*style);
         let dropzone_style: Style = style! {
@@ -2126,7 +2126,7 @@ impl EuvFileUpload {
             Paint::Background(drop_idle.get_bg())
             Paint::Border(Border::new(init_geometry.get_border_width(), drop_idle.get_border()))
             Paint::Radius(Length::Number(init_geometry.get_radius_lg()))
-            Interact::Cursor(CursorIcon::Pointer)
+            Interact::Cursor(if disabled { CursorIcon::NotAllowed } else { CursorIcon::Pointer })
         };
         let prompt_style: Style = style! {
             Text::Size(Length::Number(13.0))

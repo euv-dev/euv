@@ -239,6 +239,52 @@ pub enum UpdateScopeArg {
     App,
 }
 
+/// Subcommands under `euv plugin` for scaffolding, validating, and listing third-party `euv` plugins.
+#[derive(Clone, Debug, Eq, PartialEq, Subcommand)]
+pub enum PluginAction {
+    /// Scaffolds a new `euv-plugin.json` manifest in the target directory.
+    Init {
+        /// Human-readable plugin display name.
+        name: String,
+        /// Optional canonical plugin identifier (defaults to `com.euv.plugin.<slug>`).
+        #[arg(long)]
+        id: Option<String>,
+        /// Target directory where `euv-plugin.json` will be written (defaults to current directory).
+        #[arg(long)]
+        path: Option<PathBuf>,
+        /// Minimum compatible `euv` host semantic version (defaults to `0.77.0`).
+        #[arg(long, default_value = PLUGIN_DEFAULT_MIN_EUV_VERSION)]
+        min_euv_version: String,
+        /// Emit machine-readable JSON output.
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    /// Validates an `euv-plugin.json` manifest against host SemVer and capability constraints.
+    Validate {
+        /// Path to `euv-plugin.json` or a plugin directory containing one (defaults to current directory).
+        #[arg(long)]
+        path: Option<PathBuf>,
+        /// Optional `euv` host version to validate against (defaults to current `euv-cli` version).
+        #[arg(long)]
+        host_version: Option<String>,
+        /// Emit machine-readable JSON output.
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    /// Discovers, validates, and lexicographically lists all `euv-plugin.json` manifests under a directory.
+    List {
+        /// Directory containing plugins (defaults to current directory).
+        #[arg(long)]
+        path: Option<PathBuf>,
+        /// Optional `euv` host version to validate against (defaults to current `euv-cli` version).
+        #[arg(long)]
+        host_version: Option<String>,
+        /// Emit machine-readable JSON output.
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+}
+
 /// Subcommands under `euv docs` for building or live-serving project Markdown documentation.
 #[derive(Clone, Debug, Eq, PartialEq, Subcommand)]
 pub enum DocsAction {
@@ -1280,5 +1326,26 @@ pub enum Commands {
         /// Forward a raw JSON `AiSchemaRequest` payload to `POST /ai/query` on `--live-url`.
         #[arg(long)]
         query: Option<String>,
+    },
+    /// Manages third-party `euv` plugin manifests (`init`, `validate`, `list`).
+    Plugin {
+        /// Plugin management subcommand to run.
+        #[command(subcommand)]
+        action: PluginAction,
+    },
+    /// Compares performance benchmark snapshots against a baseline JSON with a hard regression gate.
+    Bench {
+        /// Path to the current benchmark or `VerifyProtocolReportV1` JSON snapshot.
+        #[arg(long)]
+        current: PathBuf,
+        /// Path to the baseline benchmark or `VerifyProtocolReportV1` JSON snapshot to compare against.
+        #[arg(long)]
+        compare: PathBuf,
+        /// Maximum permitted regression percentage before exiting with an error.
+        #[arg(long, default_value_t = BENCH_DEFAULT_MAX_REGRESSION_PCT)]
+        max_regression_pct: u32,
+        /// Emit machine-readable JSON output.
+        #[arg(long, default_value_t = false)]
+        json: bool,
     },
 }

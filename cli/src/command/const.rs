@@ -1,3 +1,4 @@
+pub(crate) const CLI_PKG_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub(crate) const BIN_RUSTC: &str = "rustc";
 pub(crate) const BIN_RUSTUP: &str = "rustup";
 pub(crate) const BIN_XCRUN: &str = "xcrun";

@@ -8,6 +8,7 @@ mod card;
 mod chart;
 mod data_display;
 mod data_kit;
+mod dev_inspector;
 mod display;
 mod doc_kit;
 mod error_boundary;
@@ -36,8 +37,8 @@ mod vscode_explorer;
 
 pub use {
     ai_dev::*, ai_dynamic::*, ai_dynamic_openui::*, ai_dynamic_vm::*, button::*, card::*, chart::*,
-    data_display::*, data_kit::*, display::*, doc_kit::*, error_boundary::*, form::*,
-    form_extra::*, forms_kit::*, fullscreen_btn::*, layout::*, layout_kit::*, markdown::*,
+    data_display::*, data_kit::*, dev_inspector::*, display::*, doc_kit::*, error_boundary::*,
+    form::*, form_extra::*, forms_kit::*, fullscreen_btn::*, layout::*, layout_kit::*, markdown::*,
     media::*, mermaid::*, nav_extra::*, navigation::*, overlay::*, overlay_extra::*,
     permission_prompt::*, scene_studio::*, shadcn_complete::*, shadcn_extra::*, streaming_md::*,
     surface::*, viewport3d::*, vscode_explorer::*,

@@ -868,6 +868,25 @@ impl EuvField {
     }
 }
 
+/// Fluent configuration builders for `EuvSwitch`.
+impl EuvSwitch {
+    /// Enables or disables toggling interaction fluently.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source switch.
+    /// - `bool` - Whether toggling is disabled.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated switch.
+    #[must_use]
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        let _: &mut Self = self.set_disabled(disabled);
+        self
+    }
+}
+
 /// Component rendering implementation for [`EuvSwitch`].
 impl EuvSwitch {
     /// Renders `EuvSwitch` into the ambient framework-managed `Context`.
@@ -884,6 +903,7 @@ impl EuvSwitch {
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
         let theme_palette: ThemePalette = init_tok.get_palette();
         let checked: Signal<bool> = self.get_checked();
+        let disabled: bool = self.get_disabled();
         let Self { label, .. } = self;
         let init_on: bool = checked.get_untracked();
         let (init_track, init_thumb): (Color, Color) = Self::state_colors(theme_palette, init_on);
@@ -916,10 +936,10 @@ impl EuvSwitch {
         mount_toggle_control_row(
             checked,
             label.clone(),
+            disabled,
             base_tokens,
             A11yRole::Switch,
-            track,
-            thumb,
+            (track, thumb),
             move |tree: &mut SceneTree, is_on: bool, prev_on: bool, tok: ThemeTokens| {
                 let (track_bg, thumb_bg): (Color, Color) =
                     Self::state_colors(tok.get_palette(), is_on);
@@ -979,6 +999,25 @@ impl EuvSwitch {
     }
 }
 
+/// Fluent configuration builders for `EuvCheckbox`.
+impl EuvCheckbox {
+    /// Enables or disables toggling interaction fluently.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source checkbox.
+    /// - `bool` - Whether toggling is disabled.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated checkbox.
+    #[must_use]
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        let _: &mut Self = self.set_disabled(disabled);
+        self
+    }
+}
+
 /// Component rendering implementation for [`EuvCheckbox`].
 impl EuvCheckbox {
     /// Renders `EuvCheckbox` into the ambient framework-managed `Context`.
@@ -995,6 +1034,7 @@ impl EuvCheckbox {
         let theme_palette: ThemePalette = init_tok.get_palette();
         let theme_geometry: ThemeGeometry = init_tok.get_geometry();
         let checked: Signal<bool> = self.get_checked();
+        let disabled: bool = self.get_disabled();
         let Self { label, .. } = self;
         let init_on: bool = checked.get_untracked();
         let init_bg: Color = Self::box_fill(theme_palette, init_on);
@@ -1053,10 +1093,10 @@ impl EuvCheckbox {
         mount_toggle_control_row(
             checked,
             label.clone(),
+            disabled,
             base_tokens,
             A11yRole::Checkbox,
-            indicator,
-            mark,
+            (indicator, mark),
             move |tree: &mut SceneTree, is_on: bool, _prev_on: bool, tok: ThemeTokens| {
                 let live_p: ThemePalette = tok.get_palette();
                 let live_g: ThemeGeometry = tok.get_geometry();

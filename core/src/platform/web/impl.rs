@@ -1052,8 +1052,28 @@ impl WindowController for WebPlatform {
                     .get_mut_windows()
                     .get_mut(&id)
                     .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+                let was_enabled: bool = rec.get_ime_enabled();
                 let _: &mut WebWindowRecord = rec.set_ime_enabled(enabled);
                 let _: &mut WebWindowRecord = rec.set_ime_rect(rect);
+                if enabled != was_enabled {
+                    let action: &str = if enabled {
+                        IME_ACTION_SHOW
+                    } else {
+                        IME_ACTION_HIDE
+                    };
+                    let rect_csv: String = if enabled {
+                        format!(
+                            "{:.2},{:.2},{:.2},{:.2}",
+                            rect.get_x(),
+                            rect.get_y(),
+                            rect.get_width(),
+                            rect.get_height()
+                        )
+                    } else {
+                        String::new()
+                    };
+                    let _: bool = dispatch_native_action(NATIVE_ACTION_IME, action, &rect_csv);
+                }
                 Ok(())
             }
             WindowCommand::SetPosition(id, _, _)

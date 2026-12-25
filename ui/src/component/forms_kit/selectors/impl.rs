@@ -132,7 +132,7 @@ impl EuvMultiSelect {
             Width::Size(Length::Percent(100.0))
             Space::Gap(Length::Number(SPACE_XS))
             if disabled { Paint::Opacity(Opacity::Number(SELECTOR_DISABLED_OPACITY)) } else { Paint::Opacity(Opacity::Opaque) }
-            Interact::PointerEvents(if disabled { PointerEvents::None } else { PointerEvents::Auto })
+            Interact::Cursor(if disabled { CursorIcon::NotAllowed } else { CursorIcon::Default })
         };
         let root_style: Style = root_base_style.with_overrides(*style);
         let trigger_style: Style = style! {
@@ -145,7 +145,7 @@ impl EuvMultiSelect {
             Paint::Background(trigger_idle.get_bg())
             Paint::Border(Border::new(init_geometry.get_border_width(), trigger_idle.get_border()))
             Paint::Radius(Length::Number(init_geometry.get_radius_md()))
-            Interact::Cursor(CursorIcon::Pointer)
+            Interact::Cursor(if disabled { CursorIcon::NotAllowed } else { CursorIcon::Pointer })
         };
         let chips_wrap_style: Style = style! {
             Flex::Grow(FlexFactor::One)
@@ -807,7 +807,7 @@ impl EuvRichSelect {
             Width::Size(Length::Percent(100.0))
             Space::Gap(Length::Number(SPACE_XS))
             if disabled { Paint::Opacity(Opacity::Number(SELECTOR_DISABLED_OPACITY)) } else { Paint::Opacity(Opacity::Opaque) }
-            Interact::PointerEvents(if disabled { PointerEvents::None } else { PointerEvents::Auto })
+            Interact::Cursor(if disabled { CursorIcon::NotAllowed } else { CursorIcon::Default })
         };
         let root_style: Style = root_base_style.with_overrides(*style);
         let trigger_style: Style = style! {
@@ -821,7 +821,7 @@ impl EuvRichSelect {
             Paint::Border(Border::new(init_geometry.get_border_width(), trigger_idle.get_border()))
             Paint::Radius(Length::Number(init_geometry.get_radius_md()))
             Layout::Overflow(Overflow::Hidden)
-            Interact::Cursor(CursorIcon::Pointer)
+            Interact::Cursor(if disabled { CursorIcon::NotAllowed } else { CursorIcon::Pointer })
         };
         let trigger_inner_style: Style = style! {
             Flex::Grow(FlexFactor::One)
@@ -1420,7 +1420,7 @@ impl EuvCascader {
             Width::Size(Length::Percent(100.0))
             Space::Gap(Length::Number(SPACE_XS))
             if disabled { Paint::Opacity(Opacity::Number(SELECTOR_DISABLED_OPACITY)) } else { Paint::Opacity(Opacity::Opaque) }
-            Interact::PointerEvents(if disabled { PointerEvents::None } else { PointerEvents::Auto })
+            Interact::Cursor(if disabled { CursorIcon::NotAllowed } else { CursorIcon::Default })
         };
         let root_style: Style = root_base_style.with_overrides(*style);
         let trigger_style: Style = style! {
@@ -1434,7 +1434,7 @@ impl EuvCascader {
             Paint::Border(Border::new(init_geometry.get_border_width(), trigger_idle.get_border()))
             Paint::Radius(Length::Number(init_geometry.get_radius_md()))
             Layout::Overflow(Overflow::Hidden)
-            Interact::Cursor(CursorIcon::Pointer)
+            Interact::Cursor(if disabled { CursorIcon::NotAllowed } else { CursorIcon::Pointer })
         };
         let trigger_text_style: Style = style! {
             Flex::Grow(FlexFactor::One)
@@ -2148,7 +2148,7 @@ impl EuvTransfer {
                     Paint::Background(rc.get_bg())
                     Paint::Radius(Length::Number(live_g.get_radius_sm()))
                     if is_dis { Paint::Opacity(Opacity::Number(SELECTOR_DISABLED_OPACITY)) } else { Paint::Opacity(Opacity::Opaque) }
-                    Interact::Cursor(CursorIcon::Pointer)
+                    Interact::Cursor(if is_dis { CursorIcon::NotAllowed } else { CursorIcon::Pointer })
                 };
                 let l_style: Style = style! {
                     Flex::Grow(FlexFactor::One)
@@ -2260,7 +2260,7 @@ impl EuvTransfer {
                     Paint::Background(rc.get_bg())
                     Paint::Radius(Length::Number(live_g.get_radius_sm()))
                     if is_dis { Paint::Opacity(Opacity::Number(SELECTOR_DISABLED_OPACITY)) } else { Paint::Opacity(Opacity::Opaque) }
-                    Interact::Cursor(CursorIcon::Pointer)
+                    Interact::Cursor(if is_dis { CursorIcon::NotAllowed } else { CursorIcon::Pointer })
                 };
                 let l_style: Style = style! {
                     Flex::Grow(FlexFactor::One)

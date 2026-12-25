@@ -575,8 +575,47 @@ impl PlatformBackend for HeadlessPlatform {
     /// - `Result<(), PlatformError>` - Always succeeds.
     fn write_clipboard(&mut self, text: &str) -> Result<(), PlatformError> {
         self.set_clipboard(Some(text.to_string()));
-        let _: bool = dispatch_native_action(NATIVE_ACTION_CLIPBOARD, CLIPBOARD_ACTION_WRITE, text);
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            let _: bool = write_system_clipboard(text);
+        }
+        #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+        {
+            let _: bool =
+                dispatch_native_action(NATIVE_ACTION_CLIPBOARD, CLIPBOARD_ACTION_WRITE, text);
+        }
         Ok(())
+    }
+
+    /// Forwards guest UTF-16 IME surrounding text and selection context over the ABI v2 window-command channel.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable headless platform.
+    /// - `WindowId` - Target window handle.
+    /// - `&str` - Plain unmasked UTF-8 text buffer.
+    /// - `usize` - UTF-16 selection start offset.
+    /// - `usize` - UTF-16 selection length.
+    fn sync_ime_context(
+        &mut self,
+        _id: WindowId,
+        text: &str,
+        sel_utf16_start: usize,
+        sel_utf16_len: usize,
+    ) {
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            let encoded: Vec<u8> = AppGuestHostBridge::encode_ime_context_command(
+                text,
+                sel_utf16_start,
+                sel_utf16_len,
+            );
+            let _: bool = GuestSdkHost::host_push_window_command(&encoded);
+        }
+        #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+        {
+            let _: (&str, usize, usize) = (text, sel_utf16_start, sel_utf16_len);
+        }
     }
 
     /// Records the latest compiled accessibility snapshot on this headless test backend.

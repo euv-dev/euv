@@ -12,6 +12,10 @@ pub const NATIVE_ACTION_FULLSCREEN: &str = "fullscreen";
 pub const NATIVE_ACTION_PROTOCOL: &str = "protocol";
 /// Native action kind for OS soft-keyboard / IME visibility synchronization.
 pub const NATIVE_ACTION_IME: &str = "ime";
+/// Native action argument instructing the host OS to display the system soft keyboard / IME.
+pub const IME_ACTION_SHOW: &str = "show";
+/// Native action argument instructing the host OS to dismiss the system soft keyboard / IME.
+pub const IME_ACTION_HIDE: &str = "hide";
 /// Native action kind for displaying a brief bottom system toast / snackbar prompt.
 pub const NATIVE_ACTION_TOAST: &str = "toast";
 /// Native action kind for requesting graceful OS application termination (e.g. Android `Activity.finish()`).

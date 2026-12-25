@@ -1603,6 +1603,22 @@ impl EuvChatComposer {
         let _: &mut Self = self.set_on_attach(Some(Rc::new(handler)));
         self
     }
+
+    /// Binds a reactive flag allowing submission with empty draft text (e.g. when attachments are queued).
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source composer.
+    /// - `Signal<bool>` - Reactive empty-send allowance signal.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated composer.
+    #[must_use]
+    pub fn allow_empty_send(mut self, allow_sig: Signal<bool>) -> Self {
+        let _: &mut Self = self.set_allow_empty_send(Some(allow_sig));
+        self
+    }
 }
 
 /// Component rendering implementation for [`EuvChatComposer`].
@@ -1626,6 +1642,7 @@ impl EuvChatComposer {
         let value_sig: Signal<String> = self.get_value();
         let streaming_sig: Signal<bool> = self.get_is_streaming();
         let disabled: bool = self.get_disabled();
+        let allow_empty_sig: Option<Signal<bool>> = self.get_allow_empty_send();
         let Self {
             placeholder,
             models,
@@ -1740,7 +1757,8 @@ impl EuvChatComposer {
             Space::Padding(Edges::new(0.0, 10.0, 0.0, 10.0))
             Paint::Radius(Length::Number(RADIUS_PILL))
             Paint::Background(muted_surf.get_bg())
-            Interact::Cursor(CursorIcon::Pointer)
+            if disabled { Paint::Opacity(Opacity::Number(0.45)) } else { Paint::Opacity(Opacity::Opaque) }
+            Interact::Cursor(if disabled { CursorIcon::NotAllowed } else { CursorIcon::Pointer })
         };
         let model_pill_txt_st: Style = style! {
             Text::Size(Length::Number(12.0))
@@ -1753,6 +1771,7 @@ impl EuvChatComposer {
                 style: model_pill_st
                 role: A11yRole::Button
                 a11y_label: init_model_label.clone()
+                a11y_disabled: disabled
                 on_click: move |_: &Event| {
                     if !disabled && !model_list_click.is_empty() {
                         let next_idx: usize =
@@ -1780,6 +1799,20 @@ impl EuvChatComposer {
                 }
             },
         );
+        if disabled {
+            ctx.get_scene().mutate(move |tree: &mut SceneTree| {
+                if let Some(node) = tree.get_node_mut(attach_btn) {
+                    let _: &mut PaintStyle = node
+                        .get_mut_style()
+                        .get_mut_paint()
+                        .set_opacity(0.45)
+                        .set_cursor(CursorIcon::NotAllowed);
+                    if let Some(a11y) = node.get_mut_a11y().as_mut() {
+                        let _: &mut A11yProps = a11y.set_disabled(true);
+                    }
+                }
+            });
+        }
         let mut attach_chips: Vec<NodeId> = Vec::with_capacity(attachments.len());
         for att in attachments.iter() {
             let lbl: String = if att.get_size_label().is_empty() {
@@ -1920,7 +1953,9 @@ impl EuvChatComposer {
                             value_sig.get_untracked(),
                         );
                         let trimmed: &str = cur.trim();
-                        if !trimmed.is_empty() {
+                        let allow_empty_now: bool =
+                            allow_empty_sig.is_some_and(|sig: Signal<bool>| sig.get_untracked());
+                        if !trimmed.is_empty() || allow_empty_now {
                             if let Some(cb) = &send_cb_key {
                                 cb(trimmed);
                             }
@@ -2001,10 +2036,16 @@ impl EuvChatComposer {
                     (),
                 );
             });
-            let has_draft_memo: Memo<bool> = Memo::new(move || !value_sig.get().trim().is_empty());
+            let has_draft_memo: Memo<bool> = Memo::new(move || {
+                let has_text: bool = !value_sig.get().trim().is_empty();
+                let allow_empty: bool = allow_empty_sig.is_some_and(|sig: Signal<bool>| sig.get());
+                has_text || allow_empty
+            });
             let _: Effect = Effect::new(move || {
                 let is_stream: bool = streaming_sig.get();
-                let show_send_during_stream: bool = is_stream && has_draft_memo.get();
+                let has_sendable_payload: bool = has_draft_memo.get();
+                let show_send_during_stream: bool = is_stream && has_sendable_payload;
+                let can_send_now: bool = !disabled && has_sendable_payload;
                 let tok: ThemeTokens = use_live_tokens(base_tokens);
                 let send_cb_local: Option<ChatSendCallback> = send_cb_btn.as_ref().map(Rc::clone);
                 let stop_cb_local: Option<ChatActionCallback> = stop_cb_btn.as_ref().map(Rc::clone);
@@ -2062,8 +2103,8 @@ impl EuvChatComposer {
                             Flex::JustifyContent(JustifyContent::Center)
                             Paint::Radius(Length::Number(RADIUS_PILL))
                             Paint::Background(send_surf.get_bg())
-                            if disabled { Paint::Opacity(Opacity::Number(0.45)) } else { Paint::Opacity(Opacity::Opaque) }
-                            Interact::Cursor(CursorIcon::Pointer)
+                            if !can_send_now { Paint::Opacity(Opacity::Number(0.45)) } else { Paint::Opacity(Opacity::Opaque) }
+                            Interact::Cursor(if can_send_now { CursorIcon::Pointer } else { CursorIcon::NotAllowed })
                             Flex::Shrink(FlexFactor::None)
                         };
                         let send_btn: NodeId = view! {
@@ -2071,6 +2112,7 @@ impl EuvChatComposer {
                                 style: send_st
                                 role: A11yRole::Button
                                 a11y_label: CHAT_BTN_SEND.to_string()
+                                a11y_disabled: !can_send_now
                                 on_click: move |_: &Event| {
                                     if disabled {
                                         return;
@@ -2089,7 +2131,9 @@ impl EuvChatComposer {
                                         value_sig.get_untracked(),
                                     );
                                     let trimmed: &str = cur.trim();
-                                    if !trimmed.is_empty() {
+                                    let allow_empty_now: bool = allow_empty_sig
+                                    .is_some_and(|sig: Signal<bool>| sig.get_untracked());
+                                    if !trimmed.is_empty() || allow_empty_now {
                                         if let Some(cb) = &send_cb_local {
                                             cb(trimmed);
                                         }

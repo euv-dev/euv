@@ -709,6 +709,7 @@ pub(crate) fn stress_ui_visual_media_dynamic_240hz(iterations: usize) -> StressM
                     tokens,
                 )
                 .render(),
+                EuvDevInspectorHud::new(EuvInspectorSnapshot::default(), tokens).render(),
             ];
             let mut ctx: Context = Context::current();
             for child in children.into_iter() {

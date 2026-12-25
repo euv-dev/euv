@@ -664,3 +664,209 @@ fn dx_output_and_fmt_manifest_path_helpers_work() {
     assert!(store_dir.join("blobs/sha256").is_dir());
     drop(fs::remove_dir_all(&tmp_fmt));
 }
+
+#[test]
+fn round10_cli_plugin_lifecycle_and_bench_regression_gate() {
+    let tmp_root: PathBuf = env::temp_dir().join("euv_cli_round10_plugin_bench_test");
+    drop(fs::remove_dir_all(&tmp_root));
+    fs::create_dir_all(&tmp_root).unwrap();
+    let plugin_a_dir: PathBuf = tmp_root.join("alpha");
+    let init_a: Cli = Cli::try_parse_from([
+        "euv",
+        "plugin",
+        "init",
+        "Alpha Charts",
+        "--path",
+        plugin_a_dir.to_str().unwrap(),
+    ])
+    .unwrap();
+    let init_a_out: String = Cli::execute(&init_a).unwrap();
+    assert!(init_a_out.contains("com.euv.plugin.alpha-charts"));
+    assert!(Cli::execute(&init_a).is_err());
+    let plugin_b_dir: PathBuf = tmp_root.join("beta");
+    let init_b: Cli = Cli::try_parse_from([
+        "euv",
+        "plugin",
+        "init",
+        "Beta Exporter",
+        "--id",
+        "com.acme.beta",
+        "--path",
+        plugin_b_dir.to_str().unwrap(),
+        "--min-euv-version",
+        "0.77.0",
+        "--json",
+    ])
+    .unwrap();
+    let init_b_out: String = Cli::execute(&init_b).unwrap();
+    assert!(init_b_out.contains("\"com.acme.beta\""));
+    let bad_init: Cli = Cli::try_parse_from([
+        "euv",
+        "plugin",
+        "init",
+        "Bad",
+        "--id",
+        "invalid id!",
+        "--path",
+        tmp_root.join("bad").to_str().unwrap(),
+    ])
+    .unwrap();
+    assert!(Cli::execute(&bad_init).is_err());
+    let bad_min: Cli = Cli::try_parse_from([
+        "euv",
+        "plugin",
+        "init",
+        "BadMin",
+        "--min-euv-version",
+        "bad",
+        "--path",
+        tmp_root.join("bad-min").to_str().unwrap(),
+    ])
+    .unwrap();
+    assert!(Cli::execute(&bad_min).is_err());
+    let val_ok: Cli = Cli::try_parse_from([
+        "euv",
+        "plugin",
+        "validate",
+        "--path",
+        plugin_b_dir.to_str().unwrap(),
+        "--host-version",
+        "0.77.12",
+    ])
+    .unwrap();
+    let val_ok_out: String = Cli::execute(&val_ok).unwrap();
+    assert!(val_ok_out.contains("[COMPATIBLE]"));
+    let val_fail: Cli = Cli::try_parse_from([
+        "euv",
+        "plugin",
+        "validate",
+        "--path",
+        plugin_b_dir
+            .join(PLUGIN_MANIFEST_FILENAME)
+            .to_str()
+            .unwrap(),
+        "--host-version",
+        "0.70.0",
+        "--json",
+    ])
+    .unwrap();
+    assert!(Cli::execute(&val_fail).is_err());
+    let val_missing: Cli = Cli::try_parse_from([
+        "euv",
+        "plugin",
+        "validate",
+        "--path",
+        tmp_root.join("missing.json").to_str().unwrap(),
+    ])
+    .unwrap();
+    assert!(Cli::execute(&val_missing).is_err());
+    let list_cli: Cli = Cli::try_parse_from([
+        "euv",
+        "plugin",
+        "list",
+        "--path",
+        tmp_root.to_str().unwrap(),
+        "--host-version",
+        "0.77.12",
+    ])
+    .unwrap();
+    let list_out: String = Cli::execute(&list_cli).unwrap();
+    let pos_acme: usize = list_out.find("com.acme.beta").unwrap();
+    let pos_alpha: usize = list_out.find("com.euv.plugin.alpha-charts").unwrap();
+    assert!(pos_acme < pos_alpha);
+    let list_json: Cli = Cli::try_parse_from([
+        "euv",
+        "plugin",
+        "list",
+        "--path",
+        tmp_root.to_str().unwrap(),
+        "--host-version",
+        "0.77.12",
+        "--json",
+    ])
+    .unwrap();
+    assert!(Cli::execute(&list_json).unwrap().contains("\"plugins\""));
+    let base_json: PathBuf = tmp_root.join("baseline.json");
+    let cur_pass_json: PathBuf = tmp_root.join("current_pass.json");
+    let cur_reg_json: PathBuf = tmp_root.join("current_regress.json");
+    let empty_json: PathBuf = tmp_root.join("empty.json");
+    fs::write(
+        &base_json,
+        r#"{"suites":{"perf":{"frame_p95_ms":{"value":4.0},"ttff_ms":{"value":12.0}}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        &cur_pass_json,
+        r#"{"suites":{"perf":{"frame_p95_ms":{"value":3.8},"ttff_ms":{"value":12.6}}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        &cur_reg_json,
+        r#"{"suites":{"perf":{"frame_p95_ms":{"value":5.5},"ttff_ms":{"value":12.0}}}}"#,
+    )
+    .unwrap();
+    fs::write(&empty_json, r#"{"metrics":{}}"#).unwrap();
+    let bench_ok: Cli = Cli::try_parse_from([
+        "euv",
+        "bench",
+        "--current",
+        cur_pass_json.to_str().unwrap(),
+        "--compare",
+        base_json.to_str().unwrap(),
+        "--max-regression-pct",
+        "10",
+    ])
+    .unwrap();
+    let bench_ok_out: String = Cli::execute(&bench_ok).unwrap();
+    assert!(bench_ok_out.contains("[PASS]"));
+    let bench_json: Cli = Cli::try_parse_from([
+        "euv",
+        "bench",
+        "--current",
+        cur_pass_json.to_str().unwrap(),
+        "--compare",
+        base_json.to_str().unwrap(),
+        "--json",
+    ])
+    .unwrap();
+    assert!(
+        Cli::execute(&bench_json)
+            .unwrap()
+            .contains("\"passed\": true")
+    );
+    let bench_reg: Cli = Cli::try_parse_from([
+        "euv",
+        "bench",
+        "--current",
+        cur_reg_json.to_str().unwrap(),
+        "--compare",
+        base_json.to_str().unwrap(),
+        "--max-regression-pct",
+        "10",
+    ])
+    .unwrap();
+    let bench_reg_err: String = Cli::execute(&bench_reg).unwrap_err().to_string();
+    assert!(bench_reg_err.contains("[REGRESS]"));
+    let bench_empty: Cli = Cli::try_parse_from([
+        "euv",
+        "bench",
+        "--current",
+        empty_json.to_str().unwrap(),
+        "--compare",
+        base_json.to_str().unwrap(),
+    ])
+    .unwrap();
+    assert!(Cli::execute(&bench_empty).is_err());
+    let bench_missing: Cli = Cli::try_parse_from([
+        "euv",
+        "bench",
+        "--current",
+        tmp_root.join("no.json").to_str().unwrap(),
+        "--compare",
+        base_json.to_str().unwrap(),
+    ])
+    .unwrap();
+    assert!(Cli::execute(&bench_missing).is_err());
+    assert_eq!(derive_plugin_id("   "), "com.euv.plugin.sample");
+    drop(fs::remove_dir_all(&tmp_root));
+}

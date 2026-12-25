@@ -2631,6 +2631,9 @@ impl App {
                     .set_if_changed(*status);
             }
             SystemEvent::BackPressed => {
+                if self.is_guest_hot_swap_active() {
+                    return;
+                }
                 let _: bool = {
                     if let Some(mut updated_value) =
                         (self.get_context().get_system_back()).try_get_untracked()
@@ -3060,6 +3063,9 @@ impl App {
     /// - `(Option<NodeId>, Rect, String, usize, usize)` - Tuple `(active_node, caret_rect, context_text, sel_utf16_start, sel_utf16_len)`.
     #[must_use]
     fn resolve_focused_input_ime(&self) -> (Option<NodeId>, Rect, String, usize, usize) {
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        let use_native: bool = true;
+        #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
         let use_native: bool = self.uses_native_text_metrics();
         let scale: f32 = self.get_window_state().get_scale_factor();
         self.get_scene().with_read(
@@ -4413,7 +4419,9 @@ impl App {
             }
             WindowEvent::Focused(_, focused) => {
                 self.dispatch_system_event(SystemEvent::FocusChanged(focused));
-                self.sync_ime_focus();
+                if !self.is_guest_hot_swap_active() {
+                    self.sync_ime_focus();
+                }
             }
             WindowEvent::CloseRequested(_) => {
                 self.dispatch_system_event(SystemEvent::Terminate);
@@ -4860,6 +4868,7 @@ impl App {
             return Ok(guest_stats);
         }
         self.flush_reactive_and_scene_updates();
+        self.sync_hovered_mouse_cursor();
         self.sync_immersive_fullscreen();
         self.flush_window_commands()?;
         self.prune_dead_or_hidden_gesture_targets();
@@ -9449,8 +9458,15 @@ impl App {
             let Some(node) = tree.get_node(aid) else {
                 break;
             };
-            if matches!(node.get_kind(), NodeKind::Input(_)) {
-                return CursorIcon::Text;
+            if node.a11y_props_ref().is_some_and(A11yProps::get_disabled) {
+                return CursorIcon::NotAllowed;
+            }
+            if let NodeKind::Input(input_state) = node.get_kind() {
+                return if input_state.get_disabled() {
+                    CursorIcon::NotAllowed
+                } else {
+                    CursorIcon::Text
+                };
             }
             let node_cursor: CursorIcon = node.style_ref().get_paint().get_cursor();
             if node_cursor != CursorIcon::Default {
@@ -9474,6 +9490,25 @@ impl App {
         } else {
             resolved_cursor
         }
+    }
+
+    /// Re-evaluates the OS mouse cursor for the currently hovered node so reactive `disabled` or cursor transitions update immediately without waiting for pointer motion.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable application reference.
+    fn sync_hovered_mouse_cursor(&mut self) {
+        if self.get_last_pointer_device() != PointerDevice::Mouse
+            || !self.get_active_pointers().is_empty()
+            || self.get_scrollbar_dragging()
+        {
+            return;
+        }
+        let next_cursor: CursorIcon = self.get_scene().with_read(
+            |tree: &SceneTree| Self::resolve_cursor_for_node(tree, tree.get_focus().hovered_node()),
+            CursorIcon::Default,
+        );
+        self.sync_cursor(next_cursor);
     }
 
     /// Updates `last_cursor` and queues `WindowCommand::SetCursor` only when `next_cursor` differs.
@@ -10091,6 +10126,24 @@ impl App {
                     && let Some(hit_id) = hit
                     && tree.is_node_selectable(hit_id)
                 {
+                    let press_outside_sel_scope: bool =
+                        match (press_target, tree.selectable_scope_root(hit_id)) {
+                            (None, _) => true,
+                            (Some(pt), Some((scope_root, _))) => {
+                                let mut anc: Option<NodeId> =
+                                    tree.get_node(scope_root).and_then(SceneNode::parent_id);
+                                let mut found: bool = false;
+                                while let Some(cur) = anc {
+                                    if cur == pt {
+                                        found = true;
+                                        break;
+                                    }
+                                    anc = tree.get_node(cur).and_then(SceneNode::parent_id);
+                                }
+                                found
+                            }
+                            (Some(_), None) => false,
+                        };
                     let resolved_hit: Option<(NodeId, String, bool, usize)> =
                         tree.get_node(hit_id).and_then(|node_entry: &SceneNode| {
                             if let NodeKind::Text(content) = node_entry.get_kind() {
@@ -10106,7 +10159,7 @@ impl App {
                                     node_entry.style_ref().get_text().get_selectable(),
                                     ch,
                                 ))
-                            } else if press_target.is_none() {
+                            } else if press_outside_sel_scope {
                                 let (scoped_id, ch): (NodeId, usize) =
                                     tree.hit_test_selectable_scope(hit_id, pos)?;
                                 let scoped_node: &SceneNode = tree.get_node(scoped_id)?;
@@ -10120,7 +10173,7 @@ impl App {
                             }
                         });
                     if let Some((target_text_id, content, explicit_self, char_idx)) = resolved_hit
-                        && (explicit_self || press_target.is_none())
+                        && (explicit_self || press_outside_sel_scope)
                     {
                         let effective_mode: TextSelectMode =
                             tree.effective_text_select_mode(target_text_id);
@@ -12604,6 +12657,7 @@ impl App {
             }
         }
         if mark_redraw {
+            self.drain_active_guest_bridge_commands(&mgr_rc);
             self.set_guest_needs_redraw(true);
             notify_frame_needed();
         }
@@ -12809,37 +12863,7 @@ impl App {
             }
         }
         if guest_is_active {
-            let (bridge_cmds, updater_cmds): (Vec<WindowCommand>, Vec<GuestUpdaterCommand>) =
-                mgr_rc
-                    .try_borrow_mut()
-                    .map(|mut mgr: RefMut<'_, GuestHotSwapManager>| {
-                        (
-                            mgr.drain_bridge_window_commands(),
-                            mgr.drain_bridge_updater_commands(),
-                        )
-                    })
-                    .unwrap_or_default();
-            if !bridge_cmds.is_empty() {
-                let host_wid: WindowId = self.get_window_state().get_id();
-                for cmd in bridge_cmds.into_iter() {
-                    self.queue_window_command(Self::rebind_window_command_id(cmd, host_wid));
-                }
-                let _: Result<(), PlatformError> = self.flush_window_commands();
-            }
-            if !updater_cmds.is_empty() {
-                let handler_opt: Option<GuestUpdaterCommandHook> = {
-                    let Self {
-                        guest_updater_handler,
-                        ..
-                    } = self;
-                    guest_updater_handler.clone()
-                };
-                if let Some(handler) = handler_opt {
-                    for cmd in updater_cmds.into_iter() {
-                        handler(cmd);
-                    }
-                }
-            }
+            self.drain_active_guest_bridge_commands(&mgr_rc);
         }
         if need_native_restore {
             self.restore_native_state_after_guest_exit();
@@ -12908,6 +12932,7 @@ impl App {
                 Ok(false)
             }
         };
+        self.drain_active_guest_bridge_commands(&mgr_rc);
         let still_confirming: bool = mgr_rc
             .try_borrow()
             .map(|mgr: Ref<'_, GuestHotSwapManager>| {
@@ -12977,6 +13002,45 @@ impl App {
                 skipped.set_draw_commands(0);
                 skipped.set_pixels_shaded(0);
                 Ok(Some(skipped))
+            }
+        }
+    }
+
+    /// Drains pending `WindowCommand` and `GuestUpdaterCommand` items queued by the active guest bridge and flushes them immediately on the host.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable application reference.
+    /// - `&Rc<RefCell<GuestHotSwapManager>>` - Shared guest hot-swap manager handle.
+    fn drain_active_guest_bridge_commands(&mut self, mgr_rc: &Rc<RefCell<GuestHotSwapManager>>) {
+        let (bridge_cmds, updater_cmds): (Vec<WindowCommand>, Vec<GuestUpdaterCommand>) = mgr_rc
+            .try_borrow_mut()
+            .map(|mut mgr: RefMut<'_, GuestHotSwapManager>| {
+                (
+                    mgr.drain_bridge_window_commands(),
+                    mgr.drain_bridge_updater_commands(),
+                )
+            })
+            .unwrap_or_default();
+        if !bridge_cmds.is_empty() {
+            let host_wid: WindowId = self.get_window_state().get_id();
+            for cmd in bridge_cmds.into_iter() {
+                self.queue_window_command(Self::rebind_window_command_id(cmd, host_wid));
+            }
+            let _: Result<(), PlatformError> = self.flush_window_commands();
+        }
+        if !updater_cmds.is_empty() {
+            let handler_opt: Option<GuestUpdaterCommandHook> = {
+                let Self {
+                    guest_updater_handler,
+                    ..
+                } = self;
+                guest_updater_handler.clone()
+            };
+            if let Some(handler) = handler_opt {
+                for cmd in updater_cmds.into_iter() {
+                    handler(cmd);
+                }
             }
         }
     }
@@ -13485,6 +13549,8 @@ impl App {
         self.set_last_native_text_metrics(use_native_text_metrics);
         self.set_pending_damage(DamageRegion::default());
         self.set_pending_full_redraw_reason(FullRedrawReason::None);
+        self.sync_hovered_mouse_cursor();
+        self.sync_immersive_fullscreen();
         self.sync_ime_focus();
         let _: Result<(), PlatformError> = self.flush_window_commands();
         self.get_renderer().get_display_list()
@@ -13793,6 +13859,157 @@ impl AppGuestHostBridge {
             13 => CursorIcon::Grabbing,
             _ => CursorIcon::Default,
         }
+    }
+
+    /// Maps a `HapticStyle` into its canonical Guest ABI v2 numeric code.
+    ///
+    /// # Arguments
+    ///
+    /// - `HapticStyle` - Tactile feedback waveform.
+    ///
+    /// # Returns
+    ///
+    /// - `u32` - Canonical Guest ABI v2 numeric haptic code.
+    #[cfg(any(test, all(target_arch = "wasm32", feature = "guest-wasm")))]
+    #[must_use]
+    pub(crate) fn haptic_style_to_code(style: HapticStyle) -> u32 {
+        match style {
+            HapticStyle::Light => 0,
+            HapticStyle::Medium => 1,
+            HapticStyle::Heavy => 2,
+            HapticStyle::Selection => 3,
+            HapticStyle::Success => 4,
+            HapticStyle::Warning => 5,
+            HapticStyle::Error => 6,
+        }
+    }
+
+    /// Encodes a guest `dispatch_native_action(kind, arg1, arg2)` invocation into compact ABI v2 window-command bytes.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Action category string.
+    /// - `&str` - Primary argument string.
+    /// - `&str` - Secondary argument string.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<u8>` - Wire payload accepted by `AppGuestHostBridge::push_window_command`.
+    #[cfg(any(test, all(target_arch = "wasm32", feature = "guest-wasm")))]
+    #[must_use]
+    pub(crate) fn encode_native_action_command(kind: &str, arg1: &str, arg2: &str) -> Vec<u8> {
+        let kb: &[u8] = kind.as_bytes();
+        let a1: &[u8] = arg1.as_bytes();
+        let a2: &[u8] = arg2.as_bytes();
+        let mut out: Vec<u8> = Vec::with_capacity(13 + kb.len() + a1.len() + a2.len());
+        out.push(APP_GUEST_WIN_CMD_NATIVE_ACTION);
+        out.extend_from_slice(&(kb.len() as u32).to_le_bytes());
+        out.extend_from_slice(kb);
+        out.extend_from_slice(&(a1.len() as u32).to_le_bytes());
+        out.extend_from_slice(a1);
+        out.extend_from_slice(&(a2.len() as u32).to_le_bytes());
+        out.extend_from_slice(a2);
+        out
+    }
+
+    /// Reads one little-endian length-prefixed UTF-8 string from a guest window-command buffer.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[u8]` - Source byte buffer.
+    /// - `&mut usize` - Mutable cursor offset advanced past the decoded string.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<String>` - Decoded UTF-8 string when bounds and encoding are valid.
+    #[must_use]
+    fn decode_guest_len_prefixed_str(buf: &[u8], offset: &mut usize) -> Option<String> {
+        let end_len: usize = (*offset).checked_add(4)?;
+        let len_bytes: &[u8] = buf.get(*offset..end_len)?;
+        let len: usize =
+            u32::from_le_bytes([len_bytes[0], len_bytes[1], len_bytes[2], len_bytes[3]]) as usize;
+        let end_str: usize = end_len.checked_add(len)?;
+        let raw: &[u8] = buf.get(end_len..end_str)?;
+        *offset = end_str;
+        from_utf8(raw).ok().map(str::to_string)
+    }
+
+    /// Decodes a guest `APP_GUEST_WIN_CMD_NATIVE_ACTION` payload into `(kind, arg1, arg2)`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[u8]` - Raw window-command payload bytes.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<(String, String, String)>` - Decoded `(kind, arg1, arg2)` triple when valid.
+    #[must_use]
+    pub(crate) fn decode_native_action_command(payload: &[u8]) -> Option<(String, String, String)> {
+        if *payload.first()? != APP_GUEST_WIN_CMD_NATIVE_ACTION {
+            return None;
+        }
+        let mut offset: usize = 1;
+        let kind: String = Self::decode_guest_len_prefixed_str(payload, &mut offset)?;
+        let arg1: String = Self::decode_guest_len_prefixed_str(payload, &mut offset)?;
+        let arg2: String = Self::decode_guest_len_prefixed_str(payload, &mut offset)?;
+        if kind.is_empty() {
+            return None;
+        }
+        Some((kind, arg1, arg2))
+    }
+
+    /// Encodes a guest UTF-16 IME context update into ABI v2 window-command bytes.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Plain unmasked UTF-8 input buffer.
+    /// - `usize` - UTF-16 selection start offset.
+    /// - `usize` - UTF-16 selection length.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<u8>` - Wire payload accepted by `AppGuestHostBridge::push_window_command`.
+    #[cfg(any(test, all(target_arch = "wasm32", feature = "guest-wasm")))]
+    #[must_use]
+    pub(crate) fn encode_ime_context_command(
+        text: &str,
+        sel_utf16_start: usize,
+        sel_utf16_len: usize,
+    ) -> Vec<u8> {
+        let tb: &[u8] = text.as_bytes();
+        let mut out: Vec<u8> = Vec::with_capacity(13 + tb.len());
+        out.push(APP_GUEST_WIN_CMD_IME_CONTEXT);
+        out.extend_from_slice(&(sel_utf16_start as u32).to_le_bytes());
+        out.extend_from_slice(&(sel_utf16_len as u32).to_le_bytes());
+        out.extend_from_slice(&(tb.len() as u32).to_le_bytes());
+        out.extend_from_slice(tb);
+        out
+    }
+
+    /// Decodes a guest `APP_GUEST_WIN_CMD_IME_CONTEXT` payload into `(text, sel_utf16_start, sel_utf16_len)`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[u8]` - Raw window-command payload bytes.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<(String, usize, usize)>` - Decoded text and UTF-16 selection bounds when valid.
+    #[must_use]
+    pub(crate) fn decode_ime_context_command(payload: &[u8]) -> Option<(String, usize, usize)> {
+        if *payload.first()? != APP_GUEST_WIN_CMD_IME_CONTEXT || payload.len() < 13 {
+            return None;
+        }
+        let sel_start: usize =
+            u32::from_le_bytes([payload[1], payload[2], payload[3], payload[4]]) as usize;
+        let sel_len: usize =
+            u32::from_le_bytes([payload[5], payload[6], payload[7], payload[8]]) as usize;
+        let text_len: usize =
+            u32::from_le_bytes([payload[9], payload[10], payload[11], payload[12]]) as usize;
+        let end: usize = 13usize.checked_add(text_len)?;
+        let raw: &[u8] = payload.get(13..end)?;
+        let text: String = from_utf8(raw).ok()?.to_string();
+        Some((text, sel_start, sel_len))
     }
 
     /// Maps a Guest ABI v2 numeric haptic code into `HapticStyle`.
@@ -14128,6 +14345,13 @@ impl GuestHostBridge for AppGuestHostBridge {
                 guard.push(updater_cmd);
             }
             notify_frame_needed();
+            return 0;
+        }
+        if let Some((kind, arg1, arg2)) = Self::decode_native_action_command(payload) {
+            let _: bool = dispatch_native_action(&kind, &arg1, &arg2);
+            return 0;
+        }
+        if Self::decode_ime_context_command(payload).is_some() {
             return 0;
         }
         let Some(cmd) = Self::decode_window_command(payload) else {
@@ -14539,8 +14763,7 @@ impl GuestHostBridge for AppGuestHostBridge {
     /// - `u32` - Canonical Guest ABI v2 haptic pattern code.
     fn haptic(&mut self, kind: u32) {
         let style: HapticStyle = Self::haptic_code_to_style(kind);
-        let mut hub: PlatformServiceHub = PlatformServiceHub::default();
-        let _: bool = hub.trigger_haptic(style);
+        let _: bool = dispatch_native_action(NATIVE_ACTION_HAPTIC, style.as_str(), "");
     }
 
     /// Registers a persistent RGBA8 image texture and returns its handle ID.

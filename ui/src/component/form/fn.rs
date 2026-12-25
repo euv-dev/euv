@@ -136,9 +136,12 @@ fn build_input_ctx_menu_row(
         Paint::Background(COLOR_TRANSPARENT)
         Interact::StopEvent(Toggle::On)
     };
-    if enabled {
-        row_st.get_mut_paint().set_cursor(CursorIcon::Pointer);
-    }
+    let cursor_icon: CursorIcon = if enabled {
+        CursorIcon::Pointer
+    } else {
+        CursorIcon::NotAllowed
+    };
+    let _: &mut PaintStyle = row_st.get_mut_paint().set_cursor(cursor_icon);
     let lbl_st: Style = style! {
         Text::Size(Length::Number(13.0))
         Text::Weight(FontWeight::Normal)
@@ -876,10 +879,10 @@ pub(crate) fn mount_input_leading_slot(
 ///
 /// - `Signal<bool>` - Reactive checked state signal.
 /// - `String` - Visible and accessible label text.
+/// - `bool` - Whether user interaction is disabled.
 /// - `ThemeTokens` - Fallback base theme tokens resolved live via the ambient theme signal.
 /// - `A11yRole` - Accessibility role applied to the interactive row (`Switch` or `Checkbox`).
-/// - `NodeId` - Mounted visual indicator container node placed before the label.
-/// - `NodeId` - Primary owned child node inside the indicator (thumb or check-mark canvas).
+/// - `(NodeId, NodeId)` - Pair of `(indicator_container, inner_mark)` mounted nodes placed before the label.
 /// - `UpdateFn` - Callback updating indicator-specific paint/layout whenever `checked` or the live theme changes.
 ///
 /// # Returns
@@ -889,15 +892,16 @@ pub(crate) fn mount_input_leading_slot(
 pub(crate) fn mount_toggle_control_row<UpdateFn>(
     checked: Signal<bool>,
     label_owned: String,
+    disabled: bool,
     base_tokens: ThemeTokens,
     role: A11yRole,
-    indicator: NodeId,
-    inner_mark: NodeId,
+    indicator_nodes: (NodeId, NodeId),
     on_update: UpdateFn,
 ) -> NodeId
 where
     UpdateFn: Fn(&mut SceneTree, bool, bool, ThemeTokens) + 'static,
 {
+    let (indicator, inner_mark): (NodeId, NodeId) = indicator_nodes;
     let ctx: Context = Context::current();
     let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
     let theme_palette: ThemePalette = init_tok.get_palette();
@@ -907,6 +911,9 @@ where
     let has_label: bool = !label_owned.trim().is_empty();
     let mut label_node: NodeId = NodeId::default();
     let on_toggle = move |_: &Event| {
+        if disabled {
+            return;
+        }
         let _: bool = checked.set(!checked.get_untracked());
     };
     let row_style: Style = style! {
@@ -923,7 +930,8 @@ where
         })
         Paint::Radius(Length::Number(theme_geometry.get_radius_sm()))
         if has_label { Space::Gap(Length::Number(SPACE_SM)) } else { Space::Gap(Length::Number(0.0)) }
-        Interact::Cursor(CursorIcon::Pointer)
+        if disabled { Paint::Opacity(Opacity::Number(TOGGLE_DISABLED_OPACITY)) } else { Paint::Opacity(Opacity::Opaque) }
+        Interact::Cursor(if disabled { CursorIcon::NotAllowed } else { CursorIcon::Pointer })
     };
     let label_style: Style = style! {
         Layout::Display(if has_label { Display::Flex } else { Display::None })
@@ -971,7 +979,7 @@ where
                     tree.mark_dirty(label_node, DIRTY_PAINT);
                 }
                 if let Some(row_node) = tree.get_node_mut(row) {
-                    if theme_changed {
+                    if theme_changed && !disabled {
                         let hover_bg: Color = live_p
                             .interaction_colors(InteractionRole::GhostSurface, false, true, false)
                             .get_bg();
@@ -980,10 +988,12 @@ where
                         let _: &mut SceneNode = row_node.set_hover_style(Some(hover_paint));
                     }
                     if let Some(a11y) = row_node.get_mut_a11y().as_mut() {
-                        let _: &mut A11yProps = a11y.set_checked(Some(is_on));
+                        let _: &mut A11yProps =
+                            a11y.set_checked(Some(is_on)).set_disabled(disabled);
                     } else {
                         let mut a11y: A11yProps = A11yProps::new(role, fallback_label.to_string());
-                        let _: &mut A11yProps = a11y.set_checked(Some(is_on));
+                        let _: &mut A11yProps =
+                            a11y.set_checked(Some(is_on)).set_disabled(disabled);
                         let _: &mut SceneNode = row_node.set_a11y(Some(a11y));
                     }
                 }
@@ -996,11 +1006,13 @@ where
     ctx.get_scene().mutate(move |tree: &mut SceneTree| {
         if let Some(row_node) = tree.get_node_mut(row) {
             let mut a11y: A11yProps = A11yProps::new(role, a11y_label);
-            let _: &mut A11yProps = a11y.set_checked(Some(init_on));
+            let _: &mut A11yProps = a11y.set_checked(Some(init_on)).set_disabled(disabled);
             let _: &mut SceneNode = row_node.set_a11y(Some(a11y));
-            let mut hover_paint: PaintStyle = row_node.style_ref().get_paint();
-            let _: &mut PaintStyle = hover_paint.set_background(Some(init_hover_bg));
-            let _: &mut SceneNode = row_node.set_hover_style(Some(hover_paint));
+            if !disabled {
+                let mut hover_paint: PaintStyle = row_node.style_ref().get_paint();
+                let _: &mut PaintStyle = hover_paint.set_background(Some(init_hover_bg));
+                let _: &mut SceneNode = row_node.set_hover_style(Some(hover_paint));
+            }
         }
         mark_theme_owned(tree, &[row, indicator, inner_mark, label_node]);
         tree.attach_scope(indicator, scope);

@@ -23,7 +23,16 @@ pub(crate) fn register_native_action_bridge(bridge: fn(&str, &str, &str) -> bool
 pub(crate) fn dispatch_native_action(kind: &str, arg1: &str, arg2: &str) -> bool {
     let raw: *mut () = EXTERNAL_NATIVE_ACTION_BRIDGE.load(Ordering::Acquire);
     if raw.is_null() {
-        return false;
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            let encoded: Vec<u8> =
+                AppGuestHostBridge::encode_native_action_command(kind, arg1, arg2);
+            return GuestSdkHost::host_push_window_command(&encoded);
+        }
+        #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+        {
+            return false;
+        }
     }
     // SAFETY: `raw` is stored exclusively via `register_native_action_bridge` from a `fn(&str, &str, &str) -> bool` pointer.
     let func: fn(&str, &str, &str) -> bool =
