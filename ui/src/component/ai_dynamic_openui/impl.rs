@@ -1086,6 +1086,7 @@ impl AiOpenUiCompileCtx {
                     .unwrap_or(AI_DYNAMIC_DEFAULT_GAP as f64) as f32;
                 Some(AiDynamicNode::Grid {
                     columns,
+                    template: String::new(),
                     gap,
                     children,
                 })

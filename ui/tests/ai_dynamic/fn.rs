@@ -3071,6 +3071,7 @@ fn round1_incremental_compiler_and_reconciler_cover_all_edge_branches() {
         },
         AiDynamicNode::Grid {
             columns: 2,
+            template: String::new(),
             gap: -1.0,
             children: Vec::new(),
         },
@@ -4062,11 +4063,16 @@ state.topics_now = topics_now;
     assert_eq!(atomic_err.get_code(), "E_SCRIPT_THROW");
     assert!(atomic_err.to_string().contains("rollback_now"));
     assert_eq!(AiDynamicScriptVm::latest_bus_event("aborted_topic"), None);
-    let fuel_err: AiScriptDiagnostic = AiDynamicScriptVm::execute_diagnostic(
+    let mut fuel_policy: AiDynamicSandboxPolicy = AiDynamicSandboxPolicy::default();
+    let _: &mut AiDynamicSandboxPolicy = fuel_policy
+        .set_max_script_steps(2_000)
+        .set_max_frame_budget_us(0);
+    let fuel_err: AiScriptDiagnostic = AiDynamicScriptVm::execute_with_policy(
         "try { while (true) {} } catch (e) { state.escaped = true; }",
         &empty,
         &empty,
         (320.0, 200.0),
+        fuel_policy,
     )
     .expect_err("fuel limit must bypass try/catch");
     assert_eq!(fuel_err.get_code(), "E_SCRIPT_FUEL");
@@ -4719,4 +4725,91 @@ fn round5_sandbox_policy_heap_budget_telemetry_hud_and_fault_cards() {
     let _: NodeId = app.mount(move || render_ai_dynamic_diagnostic_card(&quota_diag, tokens, None));
     let quota_frame: FrameStats = app.step_frame().unwrap();
     assert!(quota_frame.get_layout_nodes() >= 3);
+}
+
+#[test]
+fn round6_dynamic_ui_grid_templates_spans_sticky_baseline_and_spring_presets() {
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
+    let spec: AiDynamicSpec = AiDynamicSpec::parse(
+        r##"{
+            "version": 2,
+            "title": "Editorial Layout v2",
+            "root": {
+                "type": "scroll",
+                "max_height": 260,
+                "children": [
+                    {
+                        "type": "box",
+                        "style": {
+                            "position": "sticky",
+                            "top": 4,
+                            "padding": 8,
+                            "background": "surface",
+                            "spring_preset": "snappy"
+                        },
+                        "children": [
+                            {
+                                "type": "row",
+                                "align": "baseline",
+                                "gap": 8,
+                                "children": [
+                                    { "type": "heading", "text": "Sticky Title", "level": 2 },
+                                    { "type": "text", "text": "aligned caption", "style": "muted" }
+                                ]
+                            }
+                        ]
+                    },
+                    {
+                        "type": "grid",
+                        "columns": 3,
+                        "template": "180px 1fr 2fr",
+                        "gap": 10,
+                        "children": [
+                            {
+                                "type": "box",
+                                "style": {
+                                    "padding": 10,
+                                    "spring_preset": "gentle",
+                                    "align": "baseline"
+                                },
+                                "children": [{ "type": "text", "text": "Sidebar" }]
+                            },
+                            {
+                                "type": "box",
+                                "style": {
+                                    "col_span": 2,
+                                    "padding": 10,
+                                    "spring_preset": "bouncy",
+                                    "grid_template": "1fr 1fr"
+                                },
+                                "children": [
+                                    { "type": "text", "text": "Primary A" },
+                                    { "type": "text", "text": "Primary B" }
+                                ]
+                            }
+                        ]
+                    }
+                ]
+            }
+        }"##,
+    )
+    .expect("parse round6 dynamic spec");
+    assert_eq!(
+        map_ai_dynamic_align(AiDynamicAlign::Baseline),
+        AlignItems::Baseline
+    );
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(1120, 600).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win).set_mode(AppMode::Headless);
+    let mut app: App = App::new(cfg).unwrap();
+    let spec_mount: AiDynamicSpec = spec.clone();
+    let _: NodeId =
+        app.mount(move || EuvAiDynamicUi::from_spec(spec_mount.clone(), tokens).render());
+    let expanded_frame: FrameStats = app.step_frame().unwrap();
+    assert!(expanded_frame.get_layout_nodes() >= 10);
+    let spec_sig: Signal<Option<AiDynamicSpec>> = Signal::new(Some(spec));
+    let _: NodeId = app.mount(move || EuvAiDynamicUi::from_spec_signal(spec_sig, tokens).render());
+    let sig_frame: FrameStats = app.step_frame().unwrap();
+    assert!(sig_frame.get_layout_nodes() >= 10);
 }

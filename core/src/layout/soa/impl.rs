@@ -905,7 +905,7 @@ impl SceneLayoutSoa {
                 | JustifyContent::SpaceEvenly => GpuJustifyMode::SpaceBetween,
             };
             let align: GpuAlignMode = match style.get_align_items() {
-                AlignItems::Start => GpuAlignMode::Start,
+                AlignItems::Start | AlignItems::Baseline => GpuAlignMode::Start,
                 AlignItems::Center => GpuAlignMode::Center,
                 AlignItems::End => GpuAlignMode::End,
                 AlignItems::Stretch => GpuAlignMode::Stretch,

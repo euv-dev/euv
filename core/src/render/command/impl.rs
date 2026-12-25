@@ -2512,9 +2512,11 @@ impl PaintPass {
             let sort_start: usize = scratch.z_sort.len();
             for (idx, cid) in tree.children_iter(node_id).enumerate() {
                 if let Some(char_item) = tree.get_node(cid) {
-                    scratch
-                        .z_sort
-                        .push((char_item.style_ref().layout.get_z_index(), idx, cid));
+                    scratch.z_sort.push((
+                        char_item.style_ref().layout.effective_z_index(),
+                        idx,
+                        cid,
+                    ));
                 }
             }
             let sort_end: usize = scratch.z_sort.len();
@@ -3441,9 +3443,14 @@ impl PaintPass {
         let scale: f32 = display_list.get_scale_factor().max(0.5);
         let inv_scale: f32 = 1.0 / scale;
         let raw_bounds: Rect = node.layout_box.get_bounds();
+        let sticky_off: Point = if layout.get_position() == Position::Sticky {
+            LayoutEngine::compute_sticky_offset(tree, node_id, raw_bounds, layout)
+        } else {
+            Point::new(0.0, 0.0)
+        };
         let transform: Transform2D = prelim_paint.get_transform();
-        let tx_phys: f32 = (transform.get_translate_x() * scale).round();
-        let ty_phys: f32 = (transform.get_translate_y() * scale).round();
+        let tx_phys: f32 = ((transform.get_translate_x() + sticky_off.get_x()) * scale).round();
+        let ty_phys: f32 = ((transform.get_translate_y() + sticky_off.get_y()) * scale).round();
         let total_off_x: f32 = offset_phys.get_x() + tx_phys;
         let total_off_y: f32 = offset_phys.get_y() + ty_phys;
         let raw_x0: f32 = (raw_bounds.get_x() * scale).round();
@@ -3529,6 +3536,7 @@ impl PaintPass {
             && scratch.fragments.is_some()
             && scratch.portals.is_some()
             && matches!(node.get_kind(), NodeKind::View)
+            && layout.get_position() != Position::Sticky
             && frag_overflow_ok
             && !hovered
             && !pressed
@@ -4403,9 +4411,11 @@ impl PaintPass {
                 let sort_start: usize = scratch.z_sort.len();
                 for (idx, cid) in tree.children_iter(node_id).enumerate() {
                     if let Some(char_item) = tree.get_node(cid) {
-                        scratch
-                            .z_sort
-                            .push((char_item.style_ref().layout.get_z_index(), idx, cid));
+                        scratch.z_sort.push((
+                            char_item.style_ref().layout.effective_z_index(),
+                            idx,
+                            cid,
+                        ));
                     }
                 }
                 let sort_end: usize = scratch.z_sort.len();

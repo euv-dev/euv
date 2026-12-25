@@ -1922,7 +1922,7 @@ fn spatial_hit_test_prunes_overflow_visible_subtrees_and_handles_large_z_lists()
     let mut portal_tree: SceneTree = SceneTree::default();
     let pt_root: NodeId = portal_tree.get_root();
     let mut top_portal: NodeId = NodeId::default();
-    for idx in 0..36usize {
+    for idx in 0..60usize {
         let pz: i32 = if idx == 21 { 200 } else { (idx % 10) as i32 };
         let portal: NodeId = portal_tree.create_portal(
             Style::default()
@@ -2601,7 +2601,7 @@ fn parallel_layout_solver_wide_grid_reverse_wrap_stretch_and_overflow_paths() {
             .width(Length::Number(480.0))
             .gap(6.0),
     );
-    for idx in 0..36usize {
+    for idx in 0..60usize {
         let cell: NodeId = tree.create_view(
             Style::default()
                 .width(if idx % 3 == 0 {
@@ -2638,7 +2638,7 @@ fn parallel_layout_solver_wide_grid_reverse_wrap_stretch_and_overflow_paths() {
             .align(AlignItems::Stretch)
             .gap(2.0),
     );
-    for idx in 0..36usize {
+    for idx in 0..60usize {
         let child: NodeId = tree.create_view(
             Style::default()
                 .width(if idx == 0 {
@@ -2659,7 +2659,7 @@ fn parallel_layout_solver_wide_grid_reverse_wrap_stretch_and_overflow_paths() {
             .width(Length::Number(300.0))
             .gap(4.0),
     );
-    for idx in 0..36usize {
+    for idx in 0..60usize {
         let mut item_style: Style = Style::default()
             .width(Length::Number(64.0))
             .height(Length::Number(if idx % 3 == 0 { 30.0 } else { 18.0 }))
@@ -2764,7 +2764,7 @@ fn scene_tree_spatial_index_recycling_halos_dirty_queue_overflow_and_transforms(
             .height(Length::Number(60.0)),
     );
     let mut row_items: Vec<NodeId> = Vec::new();
-    for idx in 0..36usize {
+    for idx in 0..60usize {
         let mut st: Style = Style::default()
             .width(Length::Number(40.0))
             .height(Length::Number(32.0));
@@ -2789,7 +2789,7 @@ fn scene_tree_spatial_index_recycling_halos_dirty_queue_overflow_and_transforms(
     }
     let disqualified_col: NodeId =
         tree.create_view(Style::default().column().width(Length::Number(200.0)));
-    for idx in 0..36usize {
+    for idx in 0..60usize {
         let item: NodeId = tree.create_view(
             Style::default()
                 .width(Length::Number(120.0))
@@ -2803,7 +2803,7 @@ fn scene_tree_spatial_index_recycling_halos_dirty_queue_overflow_and_transforms(
         tree.append_child(disqualified_col, item);
     }
     let z_col: NodeId = tree.create_view(Style::default().column().width(Length::Number(200.0)));
-    for idx in 0..36usize {
+    for idx in 0..60usize {
         let item: NodeId = tree.create_view(
             Style::default()
                 .width(Length::Number(120.0))
@@ -2814,7 +2814,7 @@ fn scene_tree_spatial_index_recycling_halos_dirty_queue_overflow_and_transforms(
     }
     let non_mono_col: NodeId =
         tree.create_view(Style::default().column().width(Length::Number(200.0)));
-    for idx in 0..36usize {
+    for idx in 0..60usize {
         let item: NodeId = tree.create_view(
             Style::default()
                 .width(Length::Number(120.0))
@@ -3650,4 +3650,473 @@ fn layout_round3_flex_zero_free_parallel_resize_and_coalesced_grid_stretch() {
         engine.compute_with_damage(&mut tree, Size::new(920.0, 640.0), 1.0);
     assert_eq!(resize_rep.fallback_kind, LAYOUT_FALLBACK_OVERFLOW);
     assert!(resize_rep.damage.get_full_damage());
+}
+
+#[test]
+fn round6_grid_templates_spans_sticky_baseline_and_motion_engine() {
+    assert_eq!(size_of::<LayoutStyle>(), 112);
+    assert_eq!(GridTrackTemplate::lookup(0), None);
+    assert_eq!(GridTrackTemplate::parse(""), None);
+    assert_eq!(GridTrackTemplate::parse("   "), None);
+    assert_eq!(GridTrackTemplate::parse("bad_token"), None);
+    let empty_tpl: GridTrackTemplate = GridTrackTemplate::from_tracks(&[]);
+    assert_eq!(empty_tpl.get_count(), 1);
+    let eq_tpl: GridTrackTemplate = GridTrackTemplate::parse("3").expect("equal 3");
+    assert_eq!(eq_tpl, GridTrackTemplate::equal(3));
+    let rep_tpl: GridTrackTemplate =
+        GridTrackTemplate::parse("repeat(2, 100px) 1fr").expect("repeat template");
+    assert_eq!(rep_tpl.get_count(), 3);
+    let (rep_w, rep_n): ([f32; MAX_GRID_TEMPLATE_TRACKS], usize) =
+        rep_tpl.resolve_widths(520.0, 10.0);
+    assert_eq!(rep_n, 3);
+    assert!((rep_w[0] - 100.0).abs() < 0.5);
+    assert!((rep_w[1] - 100.0).abs() < 0.5);
+    assert!((rep_w[2] - 300.0).abs() < 0.5);
+    let mm_tpl: GridTrackTemplate =
+        GridTrackTemplate::parse("minmax(120px, 1fr) minmax(80px, 160px) auto 140")
+            .expect("minmax auto template");
+    let (mm_w, mm_n): ([f32; MAX_GRID_TEMPLATE_TRACKS], usize) = mm_tpl.resolve_widths(830.0, 10.0);
+    assert_eq!(mm_n, 4);
+    assert!(mm_w[0] >= 120.0);
+    assert!((mm_w[1] - 160.0).abs() < 0.5);
+    assert!(mm_w[2] >= 40.0);
+    assert!((mm_w[3] - 140.0).abs() < 0.5);
+    let id_a: u16 = rep_tpl.intern();
+    let id_b: u16 = rep_tpl.intern();
+    assert!(id_a > 0);
+    assert_eq!(id_a, id_b);
+    assert_eq!(GridTrackTemplate::lookup(id_a), Some(rep_tpl));
+    assert_eq!(GridTracks::Single.count(), 1);
+    assert_eq!(GridTracks::Count(0).count(), 1);
+    assert_eq!(GridTracks::Single.template_id(), 0);
+    assert_eq!(GridTracks::template(""), GridTracks::Single);
+    let tpl_tracks: GridTracks = GridTracks::template("160px 1fr 2fr");
+    assert_eq!(tpl_tracks.count(), 3);
+    assert!(tpl_tracks.template_id() > 0);
+    assert_eq!(GridSpan::Single.columns(), 1);
+    assert_eq!(GridSpan::Columns(0).columns(), 1);
+    assert_eq!(GridSpan::Columns(2).columns(), 2);
+    let build_grid_scene: fn() -> (SceneTree, NodeId, Vec<NodeId>) = || {
+        let mut tree: SceneTree = SceneTree::default();
+        let root: NodeId = tree.get_root();
+        let mut grid_st: Style = Style::default()
+            .apply(Layout::GridColumns(GridTracks::template("160px 1fr 2fr")))
+            .width(Length::Number(780.0))
+            .gap(10.0);
+        let _: &mut LayoutStyle = grid_st
+            .get_mut_layout()
+            .set_grid_template(GridTrackTemplate::parse("160px 1fr 2fr").unwrap());
+        let grid: NodeId = tree.create_view(grid_st);
+        let c0: NodeId = tree.create_view(Style::default().height(Length::Number(40.0)));
+        let c1: NodeId = tree.create_view(
+            Style::default()
+                .apply(Layout::GridSpan(GridSpan::Columns(2)))
+                .height(Length::Number(60.0)),
+        );
+        let c2: NodeId = tree.create_view(
+            Style::default()
+                .apply(Layout::GridSpan(GridSpan::Columns(2)))
+                .height(Length::Number(36.0)),
+        );
+        let c3: NodeId = tree.create_view(
+            Style::default()
+                .apply(Layout::GridSpan(GridSpan::Columns(2)))
+                .height(Length::Number(48.0)),
+        );
+        tree.append_children(grid, &[c0, c1, c2, c3]);
+        tree.append_child(root, grid);
+        (tree, grid, vec![c0, c1, c2, c3])
+    };
+    let (mut serial_grid_tree, _, s_cells): (SceneTree, NodeId, Vec<NodeId>) = build_grid_scene();
+    let (mut par_grid_tree, _, p_cells): (SceneTree, NodeId, Vec<NodeId>) = build_grid_scene();
+    let mut s_eng: LayoutEngine = LayoutEngine::default();
+    let mut p_eng: LayoutEngine = LayoutEngine::default();
+    let _: LayoutStats = s_eng.compute_serial(&mut serial_grid_tree, Size::new(800.0, 600.0));
+    let _: LayoutStats = p_eng.compute_parallel(&mut par_grid_tree, Size::new(800.0, 600.0));
+    for idx in 0..4usize {
+        let sb: Rect = serial_grid_tree
+            .get_node(s_cells[idx])
+            .unwrap()
+            .get_layout_box()
+            .get_bounds();
+        let pb: Rect = par_grid_tree
+            .get_node(p_cells[idx])
+            .unwrap()
+            .get_layout_box()
+            .get_bounds();
+        assert!((sb.get_x() - pb.get_x()).abs() < 0.5);
+        assert!((sb.get_y() - pb.get_y()).abs() < 0.5);
+        assert!((sb.get_width() - pb.get_width()).abs() < 0.5);
+        assert!((sb.get_height() - pb.get_height()).abs() < 0.5);
+    }
+    let c0_r: Rect = serial_grid_tree
+        .get_node(s_cells[0])
+        .unwrap()
+        .get_layout_box()
+        .get_bounds();
+    let c1_r: Rect = serial_grid_tree
+        .get_node(s_cells[1])
+        .unwrap()
+        .get_layout_box()
+        .get_bounds();
+    let c2_r: Rect = serial_grid_tree
+        .get_node(s_cells[2])
+        .unwrap()
+        .get_layout_box()
+        .get_bounds();
+    let c3_r: Rect = serial_grid_tree
+        .get_node(s_cells[3])
+        .unwrap()
+        .get_layout_box()
+        .get_bounds();
+    assert!((c0_r.get_width() - 160.0).abs() < 0.5);
+    assert!((c1_r.get_width() - 610.0).abs() < 0.5);
+    assert!((c0_r.get_height() - 60.0).abs() < 0.5);
+    assert!((c2_r.get_width() - 370.0).abs() < 0.5);
+    assert!(c3_r.get_y() > c2_r.get_y() + 30.0);
+    let mut wide_tpl_tree: SceneTree = SceneTree::default();
+    let wide_root: NodeId = wide_tpl_tree.get_root();
+    let wide_tpl_grid: NodeId = wide_tpl_tree.create_view(
+        Style::default()
+            .apply(Layout::GridColumns(GridTracks::template("120px 1fr 2fr")))
+            .width(Length::Number(740.0))
+            .gap(10.0),
+    );
+    for idx in 0..60usize {
+        let cell: NodeId =
+            wide_tpl_tree.create_view(Style::default().height(Length::Number(if idx % 2 == 0 {
+                24.0
+            } else {
+                36.0
+            })));
+        wide_tpl_tree.append_child(wide_tpl_grid, cell);
+    }
+    wide_tpl_tree.append_child(wide_root, wide_tpl_grid);
+    let _: LayoutStats = p_eng.compute_parallel(&mut wide_tpl_tree, Size::new(800.0, 900.0));
+    let mut sticky_tree: SceneTree = SceneTree::default();
+    let s_root: NodeId = sticky_tree.get_root();
+    let scroller: NodeId = sticky_tree.create_scroll_view(
+        Style::default()
+            .column()
+            .width(Length::Number(400.0))
+            .height(Length::Number(200.0))
+            .overflow(Overflow::Scroll),
+    );
+    let section: NodeId = sticky_tree.create_view(
+        Style::default()
+            .column()
+            .width(Length::Number(800.0))
+            .height(Length::Number(700.0)),
+    );
+    let sticky_top: NodeId = sticky_tree.create_view(
+        Style::default()
+            .position(Position::Sticky)
+            .inset(Some(12.0), None, None, Some(6.0))
+            .width(Length::Number(200.0))
+            .height(Length::Number(40.0))
+            .background(Color::rgb(30, 80, 160)),
+    );
+    let sticky_bot: NodeId = sticky_tree.create_view(
+        Style::default()
+            .position(Position::Sticky)
+            .inset(None, Some(8.0), Some(10.0), None)
+            .width(Length::Number(180.0))
+            .height(Length::Number(32.0))
+            .background(Color::rgb(60, 120, 90)),
+    );
+    let filler: NodeId = sticky_tree.create_view(
+        Style::default()
+            .width(Length::Number(600.0))
+            .height(Length::Number(560.0)),
+    );
+    sticky_tree.append_children(section, &[sticky_top, filler, sticky_bot]);
+    sticky_tree.append_child(scroller, section);
+    sticky_tree.append_child(s_root, scroller);
+    let _: LayoutStats = s_eng.compute(&mut sticky_tree, Size::new(400.0, 200.0));
+    let no_scroll_off: Point = LayoutEngine::compute_sticky_offset(
+        &sticky_tree,
+        s_root,
+        Rect::new(0.0, 0.0, 100.0, 40.0),
+        sticky_tree
+            .get_node(sticky_top)
+            .unwrap()
+            .style_ref()
+            .layout_ref(),
+    );
+    assert_eq!(no_scroll_off, Point::new(0.0, 0.0));
+    sticky_tree.set_scroll_offset(scroller, Point::new(50.0, 150.0));
+    let top_raw: Rect = sticky_tree
+        .get_node(sticky_top)
+        .unwrap()
+        .get_layout_box()
+        .get_bounds();
+    let top_off: Point = LayoutEngine::compute_sticky_offset(
+        &sticky_tree,
+        sticky_top,
+        top_raw,
+        sticky_tree
+            .get_node(sticky_top)
+            .unwrap()
+            .style_ref()
+            .layout_ref(),
+    );
+    assert!((top_off.get_y() - 162.0).abs() < 0.5);
+    assert!((top_off.get_x() - 56.0).abs() < 0.5);
+    let hit_sticky: Option<NodeId> =
+        LayoutEngine::hit_test_tree(&sticky_tree, Point::new(20.0, 24.0));
+    assert_eq!(hit_sticky, Some(sticky_top));
+    let bot_raw: Rect = sticky_tree
+        .get_node(sticky_bot)
+        .unwrap()
+        .get_layout_box()
+        .get_bounds();
+    let bot_off: Point = LayoutEngine::compute_sticky_offset(
+        &sticky_tree,
+        sticky_bot,
+        bot_raw,
+        sticky_tree
+            .get_node(sticky_bot)
+            .unwrap()
+            .style_ref()
+            .layout_ref(),
+    );
+    assert!(bot_off.get_y() <= 0.0);
+    let mut dl: DisplayList = DisplayList::default();
+    PaintPass::build(
+        &sticky_tree,
+        Size::new(400.0, 200.0),
+        1.0,
+        COLOR_WHITE,
+        &mut dl,
+    );
+    assert!(!dl.get_commands().is_empty());
+    let build_baseline_scene: fn() -> (SceneTree, NodeId, NodeId, NodeId) = || {
+        let mut tree: SceneTree = SceneTree::default();
+        let root: NodeId = tree.get_root();
+        let row: NodeId = tree.create_view(
+            Style::default()
+                .row()
+                .width(Length::Number(500.0))
+                .align(AlignItems::Baseline)
+                .gap(8.0),
+        );
+        let big_t: NodeId = tree.create_text("Hero".to_string(), Style::default().font_size(28.0));
+        let small_t: NodeId =
+            tree.create_text("caption".to_string(), Style::default().font_size(12.0));
+        let mut self_box_st: Style = Style::default()
+            .width(Length::Number(24.0))
+            .height(Length::Number(18.0));
+        let _: &mut LayoutStyle = self_box_st
+            .get_mut_layout()
+            .set_align_self(AlignSelf::Baseline);
+        let plain_box: NodeId = tree.create_view(self_box_st);
+        tree.append_children(row, &[big_t, small_t, plain_box]);
+        tree.append_child(root, row);
+        (tree, big_t, small_t, plain_box)
+    };
+    let (mut bl_serial, s_big, s_small, _): (SceneTree, NodeId, NodeId, NodeId) =
+        build_baseline_scene();
+    let (mut bl_par, p_big, p_small, _): (SceneTree, NodeId, NodeId, NodeId) =
+        build_baseline_scene();
+    let _: LayoutStats = s_eng.compute_serial(&mut bl_serial, Size::new(500.0, 200.0));
+    let _: LayoutStats = p_eng.compute_parallel(&mut bl_par, Size::new(500.0, 200.0));
+    let s_big_y: f32 = bl_serial
+        .get_node(s_big)
+        .unwrap()
+        .get_layout_box()
+        .get_bounds()
+        .get_y();
+    let s_small_y: f32 = bl_serial
+        .get_node(s_small)
+        .unwrap()
+        .get_layout_box()
+        .get_bounds()
+        .get_y();
+    let p_big_y: f32 = bl_par
+        .get_node(p_big)
+        .unwrap()
+        .get_layout_box()
+        .get_bounds()
+        .get_y();
+    let p_small_y: f32 = bl_par
+        .get_node(p_small)
+        .unwrap()
+        .get_layout_box()
+        .get_bounds()
+        .get_y();
+    assert!(s_small_y > s_big_y + 4.0);
+    assert!((s_small_y - p_small_y).abs() < 0.5);
+    assert!((s_big_y - p_big_y).abs() < 0.5);
+    assert!(!ReducedMotion::System.resolve(false));
+    assert!(ReducedMotion::System.resolve(true));
+    assert!(ReducedMotion::Enabled.resolve(false));
+    assert!(!ReducedMotion::Disabled.resolve(true));
+    let _g: SpringConfig = SpringConfig::gentle();
+    let _b: SpringConfig = SpringConfig::bouncy();
+    let _st: SpringConfig = SpringConfig::stiff();
+    let mut spring: SpringState = SpringState::at(0.0, SpringConfig::default());
+    assert!(spring.is_settled());
+    assert_eq!(spring.step_with_motion(0.0, false), 0.0);
+    let _: &mut SpringState = spring.retarget(100.0);
+    for _ in 0..8 {
+        let _: f32 = spring.step_with_motion(1.0 / 120.0, false);
+    }
+    let mid_vel: f32 = spring.get_velocity();
+    assert!(mid_vel > 10.0);
+    let _: &mut SpringState = spring.retarget(25.0);
+    assert_eq!(spring.get_velocity(), mid_vel);
+    let _: &mut SpringState = spring.add_velocity(20.0);
+    for _ in 0..300 {
+        let _: f32 = spring.step_with_motion(1.0 / 120.0, false);
+    }
+    assert!(spring.is_settled());
+    assert!((spring.get_value() - 25.0).abs() < 0.01);
+    let _: &mut SpringState = spring.retarget(80.0);
+    assert_eq!(spring.step_with_motion(0.016, true), 80.0);
+    assert_eq!(spring.get_velocity(), 0.0);
+    let empty_kf: KeyframeTrack = KeyframeTrack::from_stops(Vec::new(), 1.0, KeyframeRepeat::Once);
+    assert_eq!(empty_kf.sample_with_motion(false), 0.0);
+    let one_kf: KeyframeTrack = KeyframeTrack::from_stops(
+        vec![KeyframeStop::new(0.5, 42.0, Easing::Linear)],
+        1.0,
+        KeyframeRepeat::Once,
+    );
+    assert_eq!(one_kf.sample_with_motion(false), 42.0);
+    let mut once_kf: KeyframeTrack = KeyframeTrack::from_stops(
+        vec![
+            KeyframeStop::new(1.0, 100.0, Easing::Linear),
+            KeyframeStop::new(0.0, 0.0, Easing::Linear),
+            KeyframeStop::new(0.5, 50.0, Easing::EaseOutCubic),
+        ],
+        1.0,
+        KeyframeRepeat::Once,
+    );
+    assert!((once_kf.sample_with_motion(false) - 0.0).abs() < 0.01);
+    assert!((once_kf.sample_with_motion(true) - 100.0).abs() < 0.01);
+    let mid_v: f32 = once_kf.advance_with_motion(0.25, false);
+    assert!(mid_v > 0.0 && mid_v < 50.0);
+    for _ in 0..12 {
+        let _: f32 = once_kf.advance_with_motion(0.1, false);
+    }
+    assert!((once_kf.sample_with_motion(false) - 100.0).abs() < 0.01);
+    once_kf.reset();
+    assert_eq!(once_kf.get_elapsed(), 0.0);
+    let mut loop_kf: KeyframeTrack = KeyframeTrack::from_stops(
+        vec![
+            KeyframeStop::new(0.0, 0.0, Easing::Linear),
+            KeyframeStop::new(1.0, 10.0, Easing::Linear),
+        ],
+        0.1,
+        KeyframeRepeat::Loop,
+    );
+    let _: f32 = loop_kf.advance_with_motion(0.05, false);
+    assert!((loop_kf.sample_with_motion(false) - 5.0).abs() < 0.1);
+    let mut pp_kf: KeyframeTrack = KeyframeTrack::from_stops(
+        vec![
+            KeyframeStop::new(0.0, 0.0, Easing::Linear),
+            KeyframeStop::new(1.0, 10.0, Easing::Linear),
+        ],
+        0.1,
+        KeyframeRepeat::PingPong,
+    );
+    let _: f32 = pp_kf.advance_with_motion(0.05, false);
+    assert!((pp_kf.sample_with_motion(false) - 5.0).abs() < 0.1);
+    let _: f32 = pp_kf.advance_with_motion(0.08, false);
+    assert!((pp_kf.sample_with_motion(false) - 7.0).abs() < 0.2);
+    let flip_snap: FlipSnapshot = FlipSnapshot::capture(&serial_grid_tree, &s_cells);
+    assert_eq!(flip_snap.len(), 4);
+    assert!(!flip_snap.is_empty());
+    let _: bool = serial_grid_tree.mutate_style(s_cells[0], |st: &mut Style| {
+        let _: &mut LayoutStyle = st.get_mut_layout().set_height(Length::Number(110.0));
+    });
+    let _: LayoutStats = s_eng.compute_serial(&mut serial_grid_tree, Size::new(800.0, 600.0));
+    assert_eq!(
+        flip_snap.play_with_motion(&mut serial_grid_tree, 0.2, Easing::SpringSnappy, true),
+        0
+    );
+    let animated_count: usize =
+        flip_snap.play_with_motion(&mut serial_grid_tree, 0.2, Easing::SpringSnappy, false);
+    assert!(animated_count >= 2);
+    assert!(serial_grid_tree.tick_transitions(0.05));
+    let mut par_span_grid_tree: SceneTree = SceneTree::default();
+    let par_span_root: NodeId = par_span_grid_tree.get_root();
+    let par_span_grid: NodeId = par_span_grid_tree.create_view(
+        Style::default()
+            .apply(Layout::GridColumns(GridTracks::template("120px 1fr 2fr")))
+            .width(Length::Number(740.0))
+            .gap(10.0),
+    );
+    for idx in 0..60usize {
+        let mut cell_st: Style =
+            Style::default().height(Length::Number(if idx % 2 == 0 { 24.0 } else { 42.0 }));
+        if idx == 1 || idx == 5 {
+            cell_st = cell_st.apply(Layout::GridSpan(GridSpan::Columns(2)));
+        }
+        let cell: NodeId = par_span_grid_tree.create_view(cell_st);
+        par_span_grid_tree.append_child(par_span_grid, cell);
+    }
+    par_span_grid_tree.append_child(par_span_root, par_span_grid);
+    let _: LayoutStats = p_eng.compute_parallel(&mut par_span_grid_tree, Size::new(800.0, 1200.0));
+    let mut par_bl_tree: SceneTree = SceneTree::default();
+    let par_bl_root: NodeId = par_bl_tree.get_root();
+    let par_bl_row: NodeId = par_bl_tree.create_view(
+        Style::default()
+            .row()
+            .width(Length::Number(600.0))
+            .align(AlignItems::Baseline)
+            .gap(4.0),
+    );
+    let mut par_bl_children: Vec<NodeId> = Vec::with_capacity(56);
+    for idx in 0..56usize {
+        let child: NodeId = if idx % 3 == 0 {
+            par_bl_tree.create_text(
+                "Hero".to_string(),
+                Style::default().font_size(24.0).flex_shrink(1.0),
+            )
+        } else if idx % 3 == 1 {
+            par_bl_tree.create_text(
+                "cap".to_string(),
+                Style::default().font_size(12.0).flex_shrink(1.0),
+            )
+        } else {
+            let mut box_st: Style = Style::default()
+                .width(Length::Number(14.0))
+                .height(Length::Number(18.0))
+                .flex_shrink(1.0);
+            let _: &mut LayoutStyle = box_st.get_mut_layout().set_align_self(AlignSelf::Baseline);
+            par_bl_tree.create_view(box_st)
+        };
+        par_bl_children.push(child);
+    }
+    par_bl_tree.append_children(par_bl_row, &par_bl_children);
+    par_bl_tree.append_child(par_bl_root, par_bl_row);
+    let _: LayoutStats = p_eng.compute_parallel(&mut par_bl_tree, Size::new(600.0, 200.0));
+    let par_big_y: f32 = par_bl_tree
+        .get_node(par_bl_children[0])
+        .unwrap()
+        .get_layout_box()
+        .get_bounds()
+        .get_y();
+    let par_small_y: f32 = par_bl_tree
+        .get_node(par_bl_children[1])
+        .unwrap()
+        .get_layout_box()
+        .get_bounds()
+        .get_y();
+    assert!(par_small_y > par_big_y + 2.0);
+    let prev_rm: ReducedMotion = ReducedMotion::global();
+    ReducedMotion::set_global(ReducedMotion::Enabled);
+    let mut rm_tr: NodeTransition = NodeTransition::for_node(s_cells[0]);
+    let _: &mut NodeTransition = rm_tr
+        .set_duration(0.25)
+        .set_easing(Easing::Linear)
+        .set_from_tx(0.0)
+        .set_to_tx(20.0)
+        .set_from_ty(0.0)
+        .set_to_ty(12.0)
+        .set_from_scale(0.8)
+        .set_to_scale(1.0);
+    serial_grid_tree.start_transition(rm_tr);
+    ReducedMotion::set_global(prev_rm);
+    assert!(serial_grid_tree.tick_transitions(0.016) || !serial_grid_tree.has_active_transitions());
 }

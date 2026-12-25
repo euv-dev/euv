@@ -2788,6 +2788,7 @@ impl AiSchemaProtocol {
             Position::Relative => POSITION_RELATIVE,
             Position::Absolute => POSITION_ABSOLUTE,
             Position::Fixed => POSITION_FIXED,
+            Position::Sticky => POSITION_STICKY,
         }
     }
 
@@ -3039,6 +3040,7 @@ impl AiSchemaProtocol {
             AlignItems::Start => ALIGN_START,
             AlignItems::Center => ALIGN_CENTER,
             AlignItems::End => ALIGN_END,
+            AlignItems::Baseline => ALIGN_BASELINE,
         }
     }
 
@@ -3059,6 +3061,7 @@ impl AiSchemaProtocol {
             AlignSelf::Start => ALIGN_START,
             AlignSelf::Center => ALIGN_CENTER,
             AlignSelf::End => ALIGN_END,
+            AlignSelf::Baseline => ALIGN_BASELINE,
         }
     }
 

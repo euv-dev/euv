@@ -1162,7 +1162,7 @@ impl SceneTree {
         let mut cur: u32 = self.get_topology()[parent_idx].get_first_child();
         while cur != NODE_INDEX_NONE {
             let ci: usize = cur as usize;
-            if self.get_nodes()[ci].layout_ref().get_z_index() != 0 {
+            if self.get_nodes()[ci].layout_ref().effective_z_index() != 0 {
                 any_nonzero = true;
                 break;
             }
@@ -1263,7 +1263,7 @@ impl SceneTree {
             .set_last_child(child_u32)
             .set_child_count(next_count);
         let _: &mut SceneNode = self.get_mut_nodes()[child_idx].set_parent(Some(parent_id));
-        if self.get_nodes()[child_idx].layout_ref().get_z_index() != 0 {
+        if self.get_nodes()[child_idx].layout_ref().effective_z_index() != 0 {
             let next_flags: u16 =
                 self.get_meta()[parent_idx].get_flags() | NODE_FLAG_HAS_NONZERO_Z_CHILD;
             let _: &mut NodeMeta = self.get_mut_meta()[parent_idx].set_flags(next_flags);
@@ -1460,8 +1460,8 @@ impl SceneTree {
             .set_next_sibling(NODE_INDEX_NONE);
         let _: &mut SceneNode = self.get_mut_nodes()[old_idx].set_parent(None);
         let _: &mut SceneNode = self.get_mut_nodes()[new_idx].set_parent(Some(parent));
-        let old_z: i32 = self.get_nodes()[old_idx].layout_ref().get_z_index();
-        let new_z: i32 = self.get_nodes()[new_idx].layout_ref().get_z_index();
+        let old_z: i32 = self.get_nodes()[old_idx].layout_ref().effective_z_index();
+        let new_z: i32 = self.get_nodes()[new_idx].layout_ref().effective_z_index();
         self.sync_parent_nonzero_z(parent_idx, old_z, new_z);
         let next_topo_rev: u64 = self.get_topology_revision().wrapping_add(1);
         let _: &mut Self = self.set_topology_revision(next_topo_rev);
@@ -2206,8 +2206,8 @@ impl SceneTree {
         let hiding_now: bool = next.layout_ref().get_display() == Display::None
             || next.paint_ref().get_opacity() <= 0.001
             || next.paint_ref().get_pointer_events() == PointerEvents::None;
-        let prev_z: i32 = prev.layout_ref().get_z_index();
-        let next_z: i32 = next.layout_ref().get_z_index();
+        let prev_z: i32 = prev.layout_ref().effective_z_index();
+        let next_z: i32 = next.layout_ref().effective_z_index();
         let next_paint: PaintStyle = *next.paint_ref();
         let layout_or_text_changed: bool = (dirty_mask & (DIRTY_LAYOUT | DIRTY_TEXT)) != 0;
         let next_sigs: Option<(u64, u64)> = if layout_or_text_changed {
@@ -4025,6 +4025,16 @@ impl SceneTree {
     /// - `&Self` - Mutable scene tree.
     /// - `NodeTransition` - Transition specification to run.
     pub fn start_transition(&mut self, mut transition: NodeTransition) {
+        if ReducedMotion::is_active() {
+            let end_tx: f32 = transition.get_to_tx();
+            let end_ty: f32 = transition.get_to_ty();
+            let end_scale: f32 = transition.get_to_scale();
+            let total_span: f32 = transition.get_delay() + transition.get_duration();
+            let _: &mut NodeTransition = transition.set_from_tx(end_tx);
+            let _: &mut NodeTransition = transition.set_from_ty(end_ty);
+            let _: &mut NodeTransition = transition.set_from_scale(end_scale);
+            let _: &mut NodeTransition = transition.set_elapsed(total_span);
+        }
         let target: NodeId = transition.get_node();
         let had_active: bool = self
             .get_transitions()
@@ -4814,7 +4824,7 @@ impl SceneTree {
                             || node.layout_ref().get_position() == Position::Fixed;
                         let is_scroll: bool = matches!(node.get_kind(), NodeKind::ScrollView)
                             || node.layout_ref().get_overflow() == Overflow::Scroll;
-                        let has_nz_z: bool = node.layout_ref().get_z_index() != 0;
+                        let has_nz_z: bool = node.layout_ref().effective_z_index() != 0;
                         (Some(is_portal), Some(is_scroll), Some(has_nz_z))
                     } else {
                         (None, None, None)

@@ -216,3 +216,18 @@ pub(crate) const AI_STYLE_POINTER_NONE: &str = "none";
 
 /// Pointer-events keyword `auto`.
 pub(crate) const AI_STYLE_POINTER_AUTO: &str = "auto";
+
+/// Cross-axis alignment token selecting first-baseline alignment.
+pub(crate) const AI_STYLE_BASELINE: &str = "baseline";
+
+/// Positioning token selecting scroll-clamped sticky positioning.
+pub(crate) const AI_STYLE_STICKY: &str = "sticky";
+
+/// Spring entrance preset token for gentle damped springs.
+pub(crate) const AI_STYLE_SPRING_GENTLE: &str = "gentle";
+
+/// Spring entrance preset token for snappy responsive springs.
+pub(crate) const AI_STYLE_SPRING_SNAPPY: &str = "snappy";
+
+/// Spring entrance preset token for expressive overshoot springs.
+pub(crate) const AI_STYLE_SPRING_BOUNCY: &str = "bouncy";

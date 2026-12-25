@@ -586,7 +586,16 @@ fn hit_test_resolved(
     }
     let transform: Transform2D = paint.get_transform();
     let raw_bounds: Rect = node.get_layout_box().get_bounds();
-    let shifted_bounds: Rect = shifted_node_bounds(raw_bounds, scroll_offset, transform);
+    let sticky_delta: Point = if layout.get_position() == Position::Sticky {
+        compute_sticky_offset(query.tree, node_id, raw_bounds, layout)
+    } else {
+        Point::new(0.0, 0.0)
+    };
+    let effective_scroll: Point = Point::new(
+        scroll_offset.get_x() - sticky_delta.get_x(),
+        scroll_offset.get_y() - sticky_delta.get_y(),
+    );
+    let shifted_bounds: Rect = shifted_node_bounds(raw_bounds, effective_scroll, transform);
     let is_clipped: bool = matches!(layout.get_overflow(), Overflow::Hidden | Overflow::Scroll);
     let child_count: usize = query.tree.child_count(node_id);
     if child_count == 0 {
@@ -625,8 +634,8 @@ fn hit_test_resolved(
     }
     let node_scroll: Point = node.get_layout_box().get_scroll_offset();
     let child_scroll: Point = Point::new(
-        scroll_offset.get_x() + node_scroll.get_x() - transform.get_translate_x(),
-        scroll_offset.get_y() + node_scroll.get_y() - transform.get_translate_y(),
+        effective_scroll.get_x() + node_scroll.get_x() - transform.get_translate_x(),
+        effective_scroll.get_y() + node_scroll.get_y() - transform.get_translate_y(),
     );
     if child_count == 1 {
         if let Some(single_id) = query.tree.first_child(node_id)
@@ -818,7 +827,7 @@ fn hit_test_z_sorted_children(
         let mut prev_z: i32 = i32::MIN;
         for (order, cid) in query.tree.children_iter(node_id).enumerate() {
             if let Some(child_node) = query.tree.get_node(cid) {
-                let z_idx: i32 = child_node.style_ref().get_layout().get_z_index();
+                let z_idx: i32 = child_node.style_ref().layout_ref().effective_z_index();
                 if z_idx < prev_z {
                     non_decreasing_z = false;
                 }
@@ -889,7 +898,7 @@ fn hit_test_z_sorted_scratch(
             let mut prev_z: i32 = i32::MIN;
             for (order, cid) in query.tree.children_iter(node_id).enumerate() {
                 if let Some(child_node) = query.tree.get_node(cid) {
-                    let pos_z: i32 = child_node.style_ref().get_layout().get_z_index();
+                    let pos_z: i32 = child_node.style_ref().layout_ref().effective_z_index();
                     if pos_z < prev_z {
                         non_decreasing_z = false;
                     }
@@ -1617,6 +1626,7 @@ pub(crate) fn parent_facing_layout_sig(layout: &LayoutStyle) -> u64 {
         Position::Relative => 1,
         Position::Absolute => 2,
         Position::Fixed => 3,
+        Position::Sticky => 4,
     };
     let ov_tag: u64 = match layout.get_overflow() {
         Overflow::Visible => 1,
@@ -1629,10 +1639,15 @@ pub(crate) fn parent_facing_layout_sig(layout: &LayoutStyle) -> u64 {
         AlignSelf::Start => 3,
         AlignSelf::Center => 4,
         AlignSelf::End => 5,
+        AlignSelf::Baseline => 6,
     };
     h = mix_layout_sig_word(
         h,
         (disp_tag << 24) | (pos_tag << 16) | (ov_tag << 8) | align_tag,
+    );
+    h = mix_layout_sig_word(
+        h,
+        ((layout.get_grid_col_span() as u64) << 16) | (layout.get_grid_template_id() as u64),
     );
     h = mix_layout_sig_word(h, layout.get_z_index() as u32 as u64);
     h = mix_layout_sig_word(
@@ -1687,13 +1702,7 @@ pub(crate) fn build_flex_pass1_probe_space(
     margin: Edges,
 ) -> (AvailableSpace, u8) {
     let parent_align: AlignItems = frame.get_parent_layout().get_align_items();
-    let align: AlignItems = match align_self {
-        AlignSelf::Auto => parent_align,
-        AlignSelf::Stretch => AlignItems::Stretch,
-        AlignSelf::Start => AlignItems::Start,
-        AlignSelf::Center => AlignItems::Center,
-        AlignSelf::End => AlignItems::End,
-    };
+    let align: AlignItems = resolve_align_self(align_self, parent_align);
     let inner_avail: Size = frame.get_inner_avail();
     let content_origin: Point = frame.get_content_origin();
     let stretch_w: bool = !wrap_enabled
@@ -1763,13 +1772,7 @@ pub(crate) fn build_flex_pass2_reprobe_space(
     let cross_avail: f32 = ctx.get_cross_avail();
     let content_origin: Point = frame.get_content_origin();
     let parent_align: AlignItems = frame.get_parent_layout().get_align_items();
-    let align: AlignItems = match align_self {
-        AlignSelf::Auto => parent_align,
-        AlignSelf::Stretch => AlignItems::Stretch,
-        AlignSelf::Start => AlignItems::Start,
-        AlignSelf::Center => AlignItems::Center,
-        AlignSelf::End => AlignItems::End,
-    };
+    let align: AlignItems = resolve_align_self(align_self, parent_align);
     let stretched_definite_cross: bool = !wrap_enabled
         && line_count == 1
         && align == AlignItems::Stretch
@@ -1820,4 +1823,158 @@ pub(crate) fn build_flex_pass2_reprobe_space(
     )
     .with_stretch(stretch_pw, stretch_ph);
     (space, deps)
+}
+
+/// Resolves an item's effective `AlignItems` from its `AlignSelf` override and parent container `AlignItems`.
+///
+/// # Arguments
+///
+/// - `AlignSelf` - Per-item self-alignment override.
+/// - `AlignItems` - Parent container default cross-axis alignment.
+///
+/// # Returns
+///
+/// - `AlignItems` - Effective cross-axis alignment for the item.
+#[must_use]
+#[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+pub(crate) fn resolve_align_self(align_self: AlignSelf, parent_align: AlignItems) -> AlignItems {
+    match align_self {
+        AlignSelf::Auto => parent_align,
+        AlignSelf::Stretch => AlignItems::Stretch,
+        AlignSelf::Start => AlignItems::Start,
+        AlignSelf::Center => AlignItems::Center,
+        AlignSelf::End => AlignItems::End,
+        AlignSelf::Baseline => AlignItems::Baseline,
+    }
+}
+
+/// Estimates a node's first typographic baseline distance from its top border edge in logical pixels.
+///
+/// # Arguments
+///
+/// - `&TextStyle` - Node text style providing font size and line-height multiplier.
+/// - `f32` - Top inner padding in logical pixels.
+/// - `f32` - Border-box height of the item in logical pixels.
+/// - `bool` - `true` for text-bearing leaf nodes (`Text` or `Input`).
+///
+/// # Returns
+///
+/// - `f32` - Distance from the top edge of the item to its first text baseline.
+#[must_use]
+#[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+pub(crate) fn estimate_baseline_from_text_style(
+    text_style: &TextStyle,
+    padding_top: f32,
+    item_height: f32,
+    is_text_like: bool,
+) -> f32 {
+    if !is_text_like {
+        return item_height.max(0.0);
+    }
+    let font_size: f32 = text_style.get_font_size().max(1.0);
+    let line_height: f32 = (font_size * text_style.get_line_height()).max(font_size);
+    let half_leading: f32 = (line_height - font_size) * 0.5;
+    (padding_top.max(0.0) + half_leading + font_size * 0.80).clamp(0.0, item_height.max(0.0))
+}
+
+/// Computes the zero-relayout logical `(dx, dy)` offset pinning a `Position::Sticky` node against its nearest scroll ancestor within its containing block.
+///
+/// # Arguments
+///
+/// - `&SceneTree` - Retained scene tree holding layout boxes and scroll offsets.
+/// - `NodeId` - Sticky node handle.
+/// - `Rect` - Sticky node's natural layout bounds in layout coordinates.
+/// - `&LayoutStyle` - Sticky node's layout style containing optional `top`/`bottom`/`left`/`right` thresholds.
+///
+/// # Returns
+///
+/// - `Point` - Logical sticky translation delta `(dx, dy)` applied at paint and hit-test time.
+#[must_use]
+pub(crate) fn compute_sticky_offset(
+    tree: &SceneTree,
+    node_id: NodeId,
+    raw_bounds: Rect,
+    layout: &LayoutStyle,
+) -> Point {
+    let topology: &[NodeTopology] = tree.get_topology().as_slice();
+    let meta: &[NodeMeta] = tree.get_meta().as_slice();
+    let cur_idx: usize = node_id.as_usize();
+    let Some(cur_topo) = topology.get(cur_idx) else {
+        return Point::new(0.0, 0.0);
+    };
+    let parent_raw: u32 = cur_topo.get_parent();
+    if parent_raw == NODE_INDEX_NONE {
+        return Point::new(0.0, 0.0);
+    }
+    let Some(parent_meta) = meta.get(parent_raw as usize) else {
+        return Point::new(0.0, 0.0);
+    };
+    let parent_id: NodeId = NodeId::new(parent_raw, parent_meta.get_generation());
+    let Some(parent_node) = tree.get_node(parent_id) else {
+        return Point::new(0.0, 0.0);
+    };
+    let container_bounds: Rect = parent_node.get_layout_box().get_content_bounds();
+    let mut scroll_anc_idx: u32 = parent_raw;
+    let mut scroll_rect_opt: Option<(Rect, Point)> = None;
+    let mut hop_count: usize = 0;
+    while scroll_anc_idx != NODE_INDEX_NONE {
+        hop_count += 1;
+        if hop_count > 64 {
+            break;
+        }
+        let Some(anc_meta) = meta.get(scroll_anc_idx as usize) else {
+            break;
+        };
+        let anc_id: NodeId = NodeId::new(scroll_anc_idx, anc_meta.get_generation());
+        let Some(anc_node) = tree.get_node(anc_id) else {
+            break;
+        };
+        let anc_scroll: Point = anc_node.get_layout_box().get_scroll_offset();
+        let is_scroller: bool = anc_node.style_ref().layout_ref().get_overflow()
+            == Overflow::Scroll
+            || matches!(anc_node.get_kind(), NodeKind::ScrollView)
+            || anc_scroll.get_x().abs() > 0.001
+            || anc_scroll.get_y().abs() > 0.001;
+        if is_scroller {
+            scroll_rect_opt = Some((anc_node.get_layout_box().get_content_bounds(), anc_scroll));
+            break;
+        }
+        scroll_anc_idx = topology
+            .get(scroll_anc_idx as usize)
+            .map_or(NODE_INDEX_NONE, NodeTopology::get_parent);
+    }
+    let Some((scroll_view, scroll_offset)) = scroll_rect_opt else {
+        return Point::new(0.0, 0.0);
+    };
+    let mut dx: f32 = 0.0;
+    let mut dy: f32 = 0.0;
+    if let Some(top_inset) = layout.top_offset() {
+        let min_y: f32 = raw_bounds.get_y();
+        let max_y: f32 = (container_bounds.bottom() - raw_bounds.get_height()).max(min_y);
+        let desired_y: f32 =
+            (scroll_view.get_y() + scroll_offset.get_y() + top_inset).clamp(min_y, max_y);
+        dy = (desired_y - min_y).max(0.0);
+    } else if let Some(bottom_inset) = layout.bottom_offset() {
+        let max_y: f32 = raw_bounds.get_y();
+        let min_y: f32 = container_bounds.get_y().min(max_y);
+        let desired_y: f32 =
+            (scroll_view.bottom() + scroll_offset.get_y() - bottom_inset - raw_bounds.get_height())
+                .clamp(min_y, max_y);
+        dy = (desired_y - max_y).min(0.0);
+    }
+    if let Some(left_inset) = layout.left_offset() {
+        let min_x: f32 = raw_bounds.get_x();
+        let max_x: f32 = (container_bounds.right() - raw_bounds.get_width()).max(min_x);
+        let desired_x: f32 =
+            (scroll_view.get_x() + scroll_offset.get_x() + left_inset).clamp(min_x, max_x);
+        dx = (desired_x - min_x).max(0.0);
+    } else if let Some(right_inset) = layout.right_offset() {
+        let max_x: f32 = raw_bounds.get_x();
+        let min_x: f32 = container_bounds.get_x().min(max_x);
+        let desired_x: f32 =
+            (scroll_view.right() + scroll_offset.get_x() - right_inset - raw_bounds.get_width())
+                .clamp(min_x, max_x);
+        dx = (desired_x - max_x).min(0.0);
+    }
+    Point::new(dx, dy)
 }

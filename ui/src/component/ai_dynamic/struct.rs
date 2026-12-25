@@ -130,6 +130,13 @@ pub struct AiDynamicStyle {
     /// Optional declarative mount entrance transition duration in milliseconds (honors reduced motion).
     #[get(type(copy))]
     pub(crate) transition_ms: Option<u32>,
+    /// Optional spring curve preset (`"gentle"`, `"snappy"`, `"bouncy"`) applied to mount transitions.
+    pub(crate) spring_preset: String,
+    /// Optional CSS `grid-template-columns` specification (`"220px 1fr 2fr"`, `"minmax(160px, 1fr) 2fr"`).
+    pub(crate) grid_template: String,
+    /// Optional grid column span (`>= 1`) when placed inside a `Display::Grid` container.
+    #[get(type(copy))]
+    pub(crate) col_span: Option<u16>,
     /// Optional pointer hit-testing policy (`"none"` or `"auto"`).
     pub(crate) pointer_events: String,
     /// Optional drop shadow blur radius in logical pixels.

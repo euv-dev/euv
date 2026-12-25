@@ -26,6 +26,7 @@ impl Default for LayoutStyle {
             aspect_ratio_val: f32::NAN,
             z_index: 0,
             grid_columns: 1,
+            grid_col_span: 1,
         }
     }
 }
@@ -60,6 +61,7 @@ impl PartialEq for LayoutStyle {
             && Self::opt_f32_eq(self.get_aspect_ratio_val(), other.get_aspect_ratio_val())
             && self.get_z_index() == other.get_z_index()
             && self.get_grid_columns() == other.get_grid_columns()
+            && self.get_grid_col_span() == other.get_grid_col_span()
     }
 }
 
@@ -257,7 +259,7 @@ impl LayoutStyle {
         self
     }
 
-    /// Returns the positioning strategy (`Relative`, `Absolute`, `Fixed`).
+    /// Returns the positioning strategy (`Relative`, `Absolute`, `Fixed`, `Sticky`).
     ///
     /// # Arguments
     ///
@@ -272,6 +274,7 @@ impl LayoutStyle {
         match (self.get_flags() >> LAYOUT_POSITION_SHIFT) & LAYOUT_FLAG_MASK_2 {
             1 => Position::Absolute,
             2 => Position::Fixed,
+            3 => Position::Sticky,
             _ => Position::Relative,
         }
     }
@@ -292,6 +295,7 @@ impl LayoutStyle {
             Position::Relative => 0,
             Position::Absolute => 1,
             Position::Fixed => 2,
+            Position::Sticky => 3,
         };
         self.write_flag_bits(LAYOUT_POSITION_SHIFT, LAYOUT_FLAG_MASK_2, bits);
         self
@@ -439,6 +443,7 @@ impl LayoutStyle {
             1 => AlignItems::Start,
             2 => AlignItems::Center,
             3 => AlignItems::End,
+            4 => AlignItems::Baseline,
             _ => AlignItems::Stretch,
         }
     }
@@ -460,6 +465,7 @@ impl LayoutStyle {
             AlignItems::Start => 1,
             AlignItems::Center => 2,
             AlignItems::End => 3,
+            AlignItems::Baseline => 4,
         };
         self.write_flag_bits(LAYOUT_ALIGN_ITEMS_SHIFT, LAYOUT_FLAG_MASK_3, bits);
         self
@@ -482,6 +488,7 @@ impl LayoutStyle {
             2 => AlignSelf::Start,
             3 => AlignSelf::Center,
             4 => AlignSelf::End,
+            5 => AlignSelf::Baseline,
             _ => AlignSelf::Auto,
         }
     }
@@ -504,6 +511,7 @@ impl LayoutStyle {
             AlignSelf::Start => 2,
             AlignSelf::Center => 3,
             AlignSelf::End => 4,
+            AlignSelf::Baseline => 5,
         };
         self.write_flag_bits(LAYOUT_ALIGN_SELF_SHIFT, LAYOUT_FLAG_MASK_3, bits);
         self
@@ -914,5 +922,420 @@ impl LayoutStyle {
     #[inline(always)]
     pub fn set_aspect_ratio(&mut self, value: Option<f32>) -> &mut Self {
         self.set_aspect_ratio_val(Self::encode_opt_f32(value))
+    }
+
+    /// Returns the effective stacking order, elevating `Position::Sticky` nodes with default `z_index == 0` above normal-flow siblings.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Layout style reference.
+    ///
+    /// # Returns
+    ///
+    /// - `i32` - Effective stacking order used by painting and hit-testing.
+    #[must_use]
+    #[inline(always)]
+    pub fn effective_z_index(&self) -> i32 {
+        let raw_z: i32 = self.get_z_index();
+        if raw_z == 0 && self.get_position() == Position::Sticky {
+            1
+        } else {
+            raw_z
+        }
+    }
+
+    /// Returns the packed 12-bit interned `GridTrackTemplate` identifier (`0` when using uniform `grid_columns`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Layout style reference.
+    ///
+    /// # Returns
+    ///
+    /// - `u16` - Interned grid template identifier (`0..=4095`).
+    #[must_use]
+    #[inline(always)]
+    pub fn get_grid_template_id(&self) -> u16 {
+        ((self.get_flags() >> LAYOUT_GRID_TEMPLATE_SHIFT) & LAYOUT_GRID_TEMPLATE_MASK) as u16
+    }
+
+    /// Sets the packed 12-bit interned `GridTrackTemplate` identifier inside `flags`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable layout style.
+    /// - `u16` - Interned grid template identifier (`0` clears template to uniform `grid_columns`).
+    ///
+    /// # Returns
+    ///
+    /// - `&mut Self` - Mutable layout style for chaining.
+    #[inline(always)]
+    pub fn set_grid_template_id(&mut self, value: u16) -> &mut Self {
+        self.write_flag_bits(
+            LAYOUT_GRID_TEMPLATE_SHIFT,
+            LAYOUT_GRID_TEMPLATE_MASK,
+            (value as u32) & LAYOUT_GRID_TEMPLATE_MASK,
+        );
+        self
+    }
+
+    /// Resolves the interned explicit `GridTrackTemplate` configured on this layout style, if any.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Layout style reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<GridTrackTemplate>` - Resolved track template or `None` for uniform equal columns.
+    #[must_use]
+    pub fn grid_template(&self) -> Option<GridTrackTemplate> {
+        GridTrackTemplate::lookup(self.get_grid_template_id())
+    }
+
+    /// Interns and binds an explicit `GridTrackTemplate` onto this layout style and synchronizes `grid_columns`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable layout style.
+    /// - `GridTrackTemplate` - Column track template to bind.
+    ///
+    /// # Returns
+    ///
+    /// - `&mut Self` - Mutable layout style for chaining.
+    pub fn set_grid_template(&mut self, template: GridTrackTemplate) -> &mut Self {
+        let id: u16 = template.intern();
+        let cols: u16 = (template.get_count() as u16).max(1);
+        let _: &mut Self = self.set_grid_columns(cols);
+        self.set_grid_template_id(id)
+    }
+}
+
+/// Default single-column `1fr` grid track template.
+impl Default for GridTrackTemplate {
+    /// Returns a 1-column `1fr` track template.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Default `GridTrackTemplate`.
+    fn default() -> Self {
+        Self {
+            count: 1,
+            tracks: [GridTrack::Fr(1.0); MAX_GRID_TEMPLATE_TRACKS],
+        }
+    }
+}
+
+/// Construction, CSS template parsing, process-wide interning, and stack-only resolution for `GridTrackTemplate`.
+impl GridTrackTemplate {
+    /// Constructs a uniform equal-share `1fr` template with `columns` tracks (clamped to `1..=MAX_GRID_TEMPLATE_TRACKS`).
+    ///
+    /// # Arguments
+    ///
+    /// - `usize` - Number of equal columns.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Uniform fractional track template.
+    #[must_use]
+    pub fn equal(columns: usize) -> Self {
+        let clamped: usize = columns.clamp(1, MAX_GRID_TEMPLATE_TRACKS);
+        Self {
+            count: clamped as u8,
+            tracks: [GridTrack::Fr(1.0); MAX_GRID_TEMPLATE_TRACKS],
+        }
+    }
+
+    /// Constructs a `GridTrackTemplate` from an explicit slice of `GridTrack` descriptors.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[GridTrack]` - Ordered column track descriptors (empty defaults to single `1fr`).
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Inline grid track template.
+    #[must_use]
+    pub fn from_tracks(tracks: &[GridTrack]) -> Self {
+        if tracks.is_empty() {
+            return Self::default();
+        }
+        let count: usize = tracks.len().min(MAX_GRID_TEMPLATE_TRACKS);
+        let mut buf: [GridTrack; MAX_GRID_TEMPLATE_TRACKS] =
+            [GridTrack::Fr(1.0); MAX_GRID_TEMPLATE_TRACKS];
+        buf[..count].copy_from_slice(&tracks[..count]);
+        Self {
+            count: count as u8,
+            tracks: buf,
+        }
+    }
+
+    /// Parses a single non-repeat CSS track token (`"240px"`, `"2fr"`, `"auto"`, `"minmax(160px, 1fr)"`, `"minmax(120px, 280px)"`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Trimmed track token.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<GridTrack>` - Parsed track descriptor or `None` on invalid syntax.
+    #[must_use]
+    fn parse_single_track(token: &str) -> Option<GridTrack> {
+        let lower: String = token.trim().to_ascii_lowercase();
+        if lower.is_empty() {
+            return None;
+        }
+        if lower == GRID_TRACK_TOKEN_AUTO {
+            return Some(GridTrack::Auto);
+        }
+        if let Some(rest) = lower.strip_prefix(GRID_TRACK_PREFIX_MINMAX)
+            && let Some(inner) = rest.strip_suffix(')')
+        {
+            let (min_raw, max_raw): (&str, &str) = inner.split_once(',')?;
+            let min_clean: &str = min_raw
+                .trim()
+                .strip_suffix(GRID_TRACK_SUFFIX_PX)
+                .unwrap_or(min_raw.trim());
+            let min_px: f32 = min_clean.trim().parse::<f32>().ok()?.max(0.0);
+            let max_trimmed: &str = max_raw.trim();
+            if let Some(fr_part) = max_trimmed.strip_suffix(GRID_TRACK_SUFFIX_FR) {
+                let fr_val: f32 = fr_part.trim().parse::<f32>().ok()?.max(0.0);
+                return Some(GridTrack::MinMax(min_px, fr_val));
+            }
+            let max_clean: &str = max_trimmed
+                .strip_suffix(GRID_TRACK_SUFFIX_PX)
+                .unwrap_or(max_trimmed);
+            let max_px: f32 = max_clean.trim().parse::<f32>().ok()?.max(min_px);
+            return Some(GridTrack::MinMaxPx(min_px, max_px));
+        }
+        if let Some(fr_part) = lower.strip_suffix(GRID_TRACK_SUFFIX_FR) {
+            let fr_val: f32 = fr_part.trim().parse::<f32>().ok()?.max(0.0);
+            return Some(GridTrack::Fr(fr_val));
+        }
+        if let Some(px_part) = lower.strip_suffix(GRID_TRACK_SUFFIX_PX) {
+            let px_val: f32 = px_part.trim().parse::<f32>().ok()?.max(0.0);
+            return Some(GridTrack::Fixed(px_val));
+        }
+        lower
+            .parse::<f32>()
+            .ok()
+            .map(|px_val: f32| GridTrack::Fixed(px_val.max(0.0)))
+    }
+
+    /// Parses a CSS `grid-template-columns` string (`"240px 1fr 2fr"`, `"repeat(3, 1fr)"`, `"minmax(160px, 1fr) 2fr"`, or plain column count `"3"`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - CSS Grid track template string.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Self>` - Parsed `GridTrackTemplate` or `None` when empty/unparseable.
+    #[must_use]
+    pub fn parse(spec: &str) -> Option<Self> {
+        let trimmed: &str = spec.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        if !trimmed.contains(' ')
+            && let Ok(cols) = trimmed.parse::<usize>()
+            && cols >= 1
+        {
+            return Some(Self::equal(cols));
+        }
+        let mut tracks: [GridTrack; MAX_GRID_TEMPLATE_TRACKS] =
+            [GridTrack::Fr(1.0); MAX_GRID_TEMPLATE_TRACKS];
+        let mut count: usize = 0;
+        let bytes: &[u8] = trimmed.as_bytes();
+        let len: usize = bytes.len();
+        let mut pos: usize = 0;
+        while pos < len && count < MAX_GRID_TEMPLATE_TRACKS {
+            while pos < len && bytes[pos].is_ascii_whitespace() {
+                pos += 1;
+            }
+            if pos >= len {
+                break;
+            }
+            let start: usize = pos;
+            let mut paren_depth: usize = 0;
+            while pos < len {
+                let ch: u8 = bytes[pos];
+                if ch == b'(' {
+                    paren_depth += 1;
+                } else if ch == b')' {
+                    paren_depth = paren_depth.saturating_sub(1);
+                } else if ch.is_ascii_whitespace() && paren_depth == 0 {
+                    break;
+                }
+                pos += 1;
+            }
+            let token: &str = &trimmed[start..pos];
+            let lower: String = token.to_ascii_lowercase();
+            if let Some(rest) = lower.strip_prefix(GRID_TRACK_PREFIX_REPEAT)
+                && let Some(inner) = rest.strip_suffix(')')
+            {
+                let (cnt_raw, track_raw): (&str, &str) = inner.split_once(',')?;
+                let repeat_n: usize = cnt_raw.trim().parse::<usize>().ok()?.max(1);
+                let parsed_track: GridTrack = Self::parse_single_track(track_raw)?;
+                for _ in 0..repeat_n {
+                    if count >= MAX_GRID_TEMPLATE_TRACKS {
+                        break;
+                    }
+                    tracks[count] = parsed_track;
+                    count += 1;
+                }
+            } else {
+                tracks[count] = Self::parse_single_track(token)?;
+                count += 1;
+            }
+        }
+        if count == 0 {
+            None
+        } else {
+            Some(Self {
+                count: count as u8,
+                tracks,
+            })
+        }
+    }
+
+    /// Interns `self` into the deduplicated process-wide registry and returns its 1-based 12-bit identifier.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Track template to intern.
+    ///
+    /// # Returns
+    ///
+    /// - `u16` - 1-based interned template identifier (`0` only when the registry is saturated or unavailable).
+    #[must_use]
+    pub fn intern(self) -> u16 {
+        let lock: &RwLock<Vec<GridTrackTemplate>> =
+            GRID_TEMPLATE_REGISTRY.get_or_init(|| RwLock::new(Vec::new()));
+        if let Some(guard) = SafeSync::rwlock_read(lock)
+            && let Some(idx) = guard
+                .iter()
+                .position(|entry: &GridTrackTemplate| *entry == self)
+        {
+            return (idx + 1) as u16;
+        }
+        if let Some(mut guard) = SafeSync::rwlock_write(lock) {
+            if let Some(idx) = guard
+                .iter()
+                .position(|entry: &GridTrackTemplate| *entry == self)
+            {
+                return (idx + 1) as u16;
+            }
+            if guard.len() < GRID_TEMPLATE_CACHE_CAPACITY {
+                guard.push(self);
+                return guard.len() as u16;
+            }
+        }
+        0
+    }
+
+    /// Looks up a previously interned `GridTrackTemplate` by its 1-based identifier without locking when `id == 0`.
+    ///
+    /// # Arguments
+    ///
+    /// - `u16` - 1-based interned template identifier.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Self>` - Matching template or `None` when `id == 0` or out of range.
+    #[must_use]
+    pub fn lookup(id: u16) -> Option<Self> {
+        if id == 0 {
+            return None;
+        }
+        let lock: &RwLock<Vec<GridTrackTemplate>> = GRID_TEMPLATE_REGISTRY.get()?;
+        let guard: RwLockReadGuard<'_, Vec<GridTrackTemplate>> = SafeSync::rwlock_read(lock)?;
+        guard.get((id as usize).saturating_sub(1)).copied()
+    }
+
+    /// Resolves concrete pixel column widths onto a stack array with zero heap allocations.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Grid track template.
+    /// - `f32` - Available inner container width in logical pixels.
+    /// - `f32` - Horizontal column gap in logical pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `([f32; MAX_GRID_TEMPLATE_TRACKS], usize)` - Stack array of resolved column widths and active column count.
+    #[must_use]
+    pub fn resolve_widths(
+        &self,
+        avail_width: f32,
+        col_gap: f32,
+    ) -> ([f32; MAX_GRID_TEMPLATE_TRACKS], usize) {
+        let count: usize = (self.get_count() as usize).clamp(1, MAX_GRID_TEMPLATE_TRACKS);
+        let total_gaps: f32 = col_gap.max(0.0) * (count.saturating_sub(1) as f32);
+        let usable: f32 = (avail_width - total_gaps).max(0.0);
+        let tracks: [GridTrack; MAX_GRID_TEMPLATE_TRACKS] = self.get_tracks();
+        let mut widths: [f32; MAX_GRID_TEMPLATE_TRACKS] = [0.0; MAX_GRID_TEMPLATE_TRACKS];
+        let mut flex: [f32; MAX_GRID_TEMPLATE_TRACKS] = [0.0; MAX_GRID_TEMPLATE_TRACKS];
+        let mut headroom: [f32; MAX_GRID_TEMPLATE_TRACKS] = [0.0; MAX_GRID_TEMPLATE_TRACKS];
+        let mut used: f32 = 0.0;
+        let mut total_flex: f32 = 0.0;
+        let mut total_headroom: f32 = 0.0;
+        let auto_floor: f32 = GRID_DEFAULT_AUTO_MIN_PX.min(usable / (count as f32));
+        for idx in 0..count {
+            match tracks[idx] {
+                GridTrack::Fixed(px) => {
+                    let w: f32 = px.max(0.0);
+                    widths[idx] = w;
+                    used += w;
+                }
+                GridTrack::Fr(weight) => {
+                    let fr: f32 = weight.max(0.0);
+                    flex[idx] = fr;
+                    total_flex += fr;
+                }
+                GridTrack::MinMax(min_px, weight) => {
+                    let floor_w: f32 = min_px.max(0.0);
+                    let fr: f32 = weight.max(0.0);
+                    widths[idx] = floor_w;
+                    used += floor_w;
+                    flex[idx] = fr;
+                    total_flex += fr;
+                }
+                GridTrack::MinMaxPx(min_px, max_px) => {
+                    let floor_w: f32 = min_px.max(0.0);
+                    let ceil_w: f32 = max_px.max(floor_w);
+                    let room: f32 = ceil_w - floor_w;
+                    widths[idx] = floor_w;
+                    used += floor_w;
+                    headroom[idx] = room;
+                    total_headroom += room;
+                }
+                GridTrack::Auto => {
+                    widths[idx] = auto_floor;
+                    used += auto_floor;
+                    flex[idx] = 1.0;
+                    total_flex += 1.0;
+                }
+            }
+        }
+        let mut free: f32 = (usable - used).max(0.0);
+        if free > 0.0 && total_headroom > 0.0 {
+            let grow_ratio: f32 = (free / total_headroom).min(1.0);
+            for idx in 0..count {
+                if headroom[idx] > 0.0 {
+                    let add: f32 = headroom[idx] * grow_ratio;
+                    widths[idx] += add;
+                    free = (free - add).max(0.0);
+                }
+            }
+        }
+        if free > 0.0 && total_flex > 0.0 {
+            for idx in 0..count {
+                if flex[idx] > 0.0 {
+                    widths[idx] += free * (flex[idx] / total_flex);
+                }
+            }
+        }
+        (widths, count)
     }
 }

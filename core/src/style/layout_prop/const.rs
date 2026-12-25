@@ -1,3 +1,6 @@
+/// Maximum number of explicit CSS Grid column tracks stored inline in a `GridTrackTemplate`.
+pub const MAX_GRID_TEMPLATE_TRACKS: usize = 8;
+
 /// Two-bit field mask for packed 4-variant layout enums inside `LayoutStyle::flags`.
 pub(crate) const LAYOUT_FLAG_MASK_2: u32 = 0x3;
 
@@ -54,3 +57,30 @@ pub(crate) const LENGTH_SLOT_MAX_WIDTH: usize = 5;
 
 /// Packed `Length` slot index for `max_height`.
 pub(crate) const LENGTH_SLOT_MAX_HEIGHT: usize = 6;
+
+/// Bit shift of the 12-bit interned `GridTrackTemplate` identifier inside `LayoutStyle::flags`.
+pub(crate) const LAYOUT_GRID_TEMPLATE_SHIFT: u32 = 20;
+
+/// Twelve-bit mask extracting the interned `GridTrackTemplate` identifier from `LayoutStyle::flags`.
+pub(crate) const LAYOUT_GRID_TEMPLATE_MASK: u32 = 0xFFF;
+
+/// Maximum number of distinct interned `GridTrackTemplate` entries addressable by a 12-bit identifier.
+pub(crate) const GRID_TEMPLATE_CACHE_CAPACITY: usize = 4095;
+
+/// Minimum width floor in logical pixels assigned to `GridTrack::Auto` tracks when resolving templates.
+pub(crate) const GRID_DEFAULT_AUTO_MIN_PX: f32 = 40.0;
+
+/// Keyword token selecting an intrinsic auto-sized CSS Grid track.
+pub(crate) const GRID_TRACK_TOKEN_AUTO: &str = "auto";
+
+/// Function prefix selecting a clamped `minmax(min, max)` CSS Grid track.
+pub(crate) const GRID_TRACK_PREFIX_MINMAX: &str = "minmax(";
+
+/// Function prefix expanding a `repeat(count, track)` CSS Grid track expression.
+pub(crate) const GRID_TRACK_PREFIX_REPEAT: &str = "repeat(";
+
+/// Unit suffix identifying fixed logical-pixel CSS Grid tracks.
+pub(crate) const GRID_TRACK_SUFFIX_PX: &str = "px";
+
+/// Unit suffix identifying fractional free-space CSS Grid tracks.
+pub(crate) const GRID_TRACK_SUFFIX_FR: &str = "fr";

@@ -933,3 +933,112 @@ fn signal_set_and_global_provide_drop_displaced_values_after_releasing_runtime_b
     );
     assert_eq!(drop_count.get_untracked(), 5);
 }
+
+#[test]
+fn round6_async_resource_cancellation_swr_and_suspense_boundary() {
+    reset_reactive_runtime();
+    let tok: ResourceCancelToken = ResourceCancelToken::fresh();
+    assert!(!tok.is_cancelled());
+    tok.cancel();
+    assert!(tok.is_cancelled());
+    let res: Resource<String> = Resource::default();
+    let res_copy: Resource<String> = res;
+    assert_eq!(res, res_copy);
+    assert!(res.is_swr_enabled());
+    assert_eq!(res.state(), ResourceState::Idle);
+    assert_eq!(res.latest(), None);
+    assert_eq!(res.error(), None);
+    assert!(!res.is_loading());
+    assert!(!res.is_revalidating());
+    let boundary: SuspenseBoundary = SuspenseBoundary::default();
+    boundary.track_resource(&res);
+    boundary.track_resource(&res);
+    let extra_pending: Signal<bool> = Signal::new(false);
+    boundary.track_pending(extra_pending);
+    boundary.track_pending(extra_pending);
+    assert_eq!(boundary.view_state(), SuspenseViewState::Ready);
+    assert!(!boundary.is_pending());
+    assert!(!boundary.is_revalidating());
+    let (gen1, tok1): (u64, ResourceCancelToken) = res.begin_load();
+    assert_eq!(gen1, 1);
+    assert_eq!(res.generation(), 1);
+    assert!(!tok1.is_cancelled());
+    assert!(res.is_loading());
+    assert!(boundary.is_pending());
+    assert_eq!(boundary.view_state(), SuspenseViewState::Pending);
+    let (gen2, tok2): (u64, ResourceCancelToken) = res.begin_load();
+    assert_eq!(gen2, 2);
+    assert!(tok1.is_cancelled());
+    assert!(!tok2.is_cancelled());
+    assert!(!res.resolve(gen1, "stale-v1".to_string()));
+    assert!(!res.reject(gen1, "stale-err".to_string()));
+    assert!(res.resolve(gen2, "fresh-v2".to_string()));
+    assert_eq!(res.state(), ResourceState::Ready("fresh-v2".to_string()));
+    assert_eq!(res.latest(), Some("fresh-v2".to_string()));
+    assert!(!res.is_loading());
+    assert_eq!(boundary.view_state(), SuspenseViewState::Ready);
+    let (gen3, _tok3): (u64, ResourceCancelToken) = res.begin_load();
+    assert_eq!(
+        res.state(),
+        ResourceState::Revalidating("fresh-v2".to_string())
+    );
+    assert_eq!(res.latest(), Some("fresh-v2".to_string()));
+    assert!(!res.is_loading());
+    assert!(res.is_revalidating());
+    assert!(boundary.is_revalidating());
+    assert_eq!(boundary.view_state(), SuspenseViewState::Revalidating);
+    res.cancel();
+    assert!(!res.resolve(gen3, "cancelled-v3".to_string()));
+    assert_eq!(res.state(), ResourceState::Ready("fresh-v2".to_string()));
+    assert_eq!(boundary.view_state(), SuspenseViewState::Ready);
+    res.set_swr(false);
+    assert!(!res.is_swr_enabled());
+    let (gen4, _): (u64, ResourceCancelToken) = res.begin_load();
+    assert_eq!(res.state(), ResourceState::Loading);
+    assert!(res.reject(gen4, "network timeout".to_string()));
+    assert_eq!(res.error(), Some("network timeout".to_string()));
+    assert_eq!(res.latest(), None);
+    assert!(res.load_with(|t: &ResourceCancelToken| {
+        assert!(!t.is_cancelled());
+        Ok("sync-ok".to_string())
+    }));
+    assert_eq!(res.latest(), Some("sync-ok".to_string()));
+    assert!(res.load_with(|_: &ResourceCancelToken| Err("sync-err".to_string())));
+    assert_eq!(res.error(), Some("sync-err".to_string()));
+    res.invalidate();
+    assert_eq!(res.state(), ResourceState::Idle);
+    let seeded: Resource<i32> = Resource::with_initial(7);
+    assert_eq!(seeded.latest(), Some(7));
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(400, 240).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win).set_mode(AppMode::Headless);
+    let mut app: App = App::new(cfg).unwrap();
+    let mounted_res: Resource<String> = Resource::idle();
+    let mounted_susp: SuspenseBoundary = SuspenseBoundary::empty();
+    mounted_susp.track_resource(&mounted_res);
+    let (mount_gen, _): (u64, ResourceCancelToken) = mounted_res.begin_load();
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = Context::current();
+        mounted_susp.mount(
+            &mut ctx,
+            Style::default().column(),
+            |c: &mut Context| c.text("Loading...".to_string(), Style::default()),
+            move |c: &mut Context, reval: bool| {
+                let label: String = if reval {
+                    "Refreshing".to_string()
+                } else {
+                    mounted_res.latest().unwrap_or_default()
+                };
+                c.text(label, Style::default())
+            },
+        )
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(mounted_res.resolve(mount_gen, "Loaded!".to_string()));
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: (u64, ResourceCancelToken) = mounted_res.begin_load();
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: bool = extra_pending.set(true);
+    assert!(boundary.is_pending());
+}

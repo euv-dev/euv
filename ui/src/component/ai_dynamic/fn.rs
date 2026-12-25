@@ -1693,15 +1693,17 @@ pub(crate) fn ai_dynamic_container_shell_eq(prev: &AiDynamicNode, next: &AiDynam
         (
             AiDynamicNode::Grid {
                 columns: c1,
+                template: t1,
                 gap: g1,
                 ..
             },
             AiDynamicNode::Grid {
                 columns: c2,
+                template: t2,
                 gap: g2,
                 ..
             },
-        ) => c1 == c2 && g1.to_bits() == g2.to_bits(),
+        ) => c1 == c2 && t1 == t2 && g1.to_bits() == g2.to_bits(),
         (
             AiDynamicNode::Card {
                 title: t1,
@@ -1818,23 +1820,35 @@ pub(crate) fn mount_ai_dynamic_container_shell(
             };
             Some((node_id, node_id))
         }
-        AiDynamicNode::Grid { columns, gap, .. } => {
+        AiDynamicNode::Grid {
+            columns,
+            template,
+            gap,
+            ..
+        } => {
             let ctx: Context = Context::current();
             let bp_sig: Signal<Breakpoint> = ctx.get_breakpoint();
             let target_cols: u16 = (*columns).clamp(1, AI_DYNAMIC_MAX_GRID_COLS) as u16;
+            let tpl_trimmed: String = template.trim().to_string();
             let safe_gap: f32 = if gap.is_finite() && *gap >= 0.0 {
                 *gap
             } else {
                 AI_DYNAMIC_DEFAULT_GAP
             };
             let grid_style = move || -> Style {
-                let cols: u16 = match bp_sig.get() {
-                    Breakpoint::Compact => 1,
-                    Breakpoint::Medium => target_cols.min(2),
-                    Breakpoint::Expanded => target_cols,
+                let tracks: GridTracks = match bp_sig.get() {
+                    Breakpoint::Compact => GridTracks::Count(1),
+                    Breakpoint::Medium => GridTracks::Count(target_cols.min(2)),
+                    Breakpoint::Expanded => {
+                        if !tpl_trimmed.is_empty() {
+                            GridTracks::template(&tpl_trimmed)
+                        } else {
+                            GridTracks::Count(target_cols)
+                        }
+                    }
                 };
                 style! {
-                    Layout::GridColumns(GridTracks::Count(cols))
+                    Layout::GridColumns(tracks)
                     Width::Size(Length::Percent(100.0))
                     Width::Min(Length::Number(0.0))
                     Space::Gap(Length::Number(safe_gap))
@@ -1978,17 +1992,32 @@ pub(crate) fn apply_ai_dynamic_style_scene_effects(
             tree.set_backdrop_blur(node_id, blur.clamp(0.0, 64.0));
         });
     }
-    if let Some(ms) = spec.get_transition_ms()
-        && ms > 0
-    {
-        let secs: f32 = (ms.clamp(16, 2000) as f32) / 1000.0;
+    let spring_lower: String = spec.get_spring_preset().trim().to_ascii_lowercase();
+    let spring_easing: Option<Easing> = match spring_lower.as_str() {
+        AI_STYLE_SPRING_GENTLE => Some(Easing::SpringGentle),
+        AI_STYLE_SPRING_SNAPPY => Some(Easing::SpringSnappy),
+        AI_STYLE_SPRING_BOUNCY => Some(Easing::EaseOutBack),
+        _ => None,
+    };
+    let effective_ms: u32 = spec
+        .get_transition_ms()
+        .unwrap_or(if spring_easing.is_some() { 260 } else { 0 });
+    if effective_ms > 0 {
+        let secs: f32 = (effective_ms.clamp(16, 2000) as f32) / 1000.0;
         let dur: f32 = motion_duration(secs);
         if dur > 0.0 {
+            let chosen_easing: Easing = spring_easing.unwrap_or(MOTION_EASE_ENTER);
+            let with_spring_rise: bool = spring_easing.is_some();
             ctx.get_scene().mutate(move |tree: &mut SceneTree| {
                 let mut transition: NodeTransition = NodeTransition::for_node(node_id)
                     .with_duration(dur)
                     .with_opacity(0.0, 1.0);
-                let _: &mut NodeTransition = transition.set_easing(MOTION_EASE_ENTER);
+                if with_spring_rise {
+                    transition = transition
+                        .with_offset(Point::new(0.0, 10.0), Point::new(0.0, 0.0))
+                        .with_scale(0.96, 1.0);
+                }
+                let _: &mut NodeTransition = transition.set_easing(chosen_easing);
                 tree.start_transition(transition);
             });
         }
@@ -3984,6 +4013,7 @@ pub(crate) fn map_ai_dynamic_align(align: AiDynamicAlign) -> AlignItems {
         AiDynamicAlign::Center => AlignItems::Center,
         AiDynamicAlign::End => AlignItems::End,
         AiDynamicAlign::Stretch => AlignItems::Stretch,
+        AiDynamicAlign::Baseline => AlignItems::Baseline,
     }
 }
 
@@ -4801,25 +4831,33 @@ pub(crate) fn mount_ai_dynamic_node(
         }
         AiDynamicNode::Grid {
             columns,
+            template,
             gap,
             children,
         } => {
             let ctx: Context = Context::current();
             let bp_sig: Signal<Breakpoint> = ctx.get_breakpoint();
             let target_cols: u16 = (*columns).clamp(1, AI_DYNAMIC_MAX_GRID_COLS) as u16;
+            let tpl_trimmed: String = template.trim().to_string();
             let safe_gap: f32 = if gap.is_finite() && *gap >= 0.0 {
                 *gap
             } else {
                 AI_DYNAMIC_DEFAULT_GAP
             };
             let grid_style = move || -> Style {
-                let cols: u16 = match bp_sig.get() {
-                    Breakpoint::Compact => 1,
-                    Breakpoint::Medium => target_cols.min(2),
-                    Breakpoint::Expanded => target_cols,
+                let tracks: GridTracks = match bp_sig.get() {
+                    Breakpoint::Compact => GridTracks::Count(1),
+                    Breakpoint::Medium => GridTracks::Count(target_cols.min(2)),
+                    Breakpoint::Expanded => {
+                        if !tpl_trimmed.is_empty() {
+                            GridTracks::template(&tpl_trimmed)
+                        } else {
+                            GridTracks::Count(target_cols)
+                        }
+                    }
                 };
                 style! {
-                    Layout::GridColumns(GridTracks::Count(cols))
+                    Layout::GridColumns(tracks)
                     Width::Size(Length::Percent(100.0))
                     Width::Min(Length::Number(0.0))
                     Space::Gap(Length::Number(safe_gap))

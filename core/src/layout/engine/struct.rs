@@ -170,3 +170,26 @@ pub(crate) struct HitTestScratch {
     /// Reusable ancestor path buffer B for `tree_order_pair` when depth exceeds `HIT_TEST_STACK_PATH_CAP`.
     pub(crate) path_b: Vec<NodeId>,
 }
+
+/// Zero-allocation stack-resident resolved column widths and offsets for `Display::Grid` layout passes.
+#[derive(Clone, Copy, Debug, Getter)]
+pub(crate) struct GridTrackMetrics {
+    /// Active number of columns (`>= 1`).
+    #[get(pub(crate), type(copy))]
+    pub(crate) cols: usize,
+    /// Horizontal gap between adjacent columns in logical pixels.
+    #[get(pub(crate), type(copy))]
+    pub(crate) col_gap: f32,
+    /// Uniform column width used when `use_template == false` (supports arbitrary `cols > MAX_GRID_TEMPLATE_TRACKS`).
+    #[get(pub(crate), type(copy))]
+    pub(crate) uniform_col_w: f32,
+    /// Whether explicit heterogeneous `track_widths`/`track_offsets` are active.
+    #[get(pub(crate), type(copy))]
+    pub(crate) use_template: bool,
+    /// Stack-resolved column widths when `use_template == true`.
+    #[get(pub(crate), type(copy))]
+    pub(crate) track_widths: [f32; MAX_GRID_TEMPLATE_TRACKS],
+    /// Prefix-summed horizontal offsets relative to container `origin_x` when `use_template == true`.
+    #[get(pub(crate), type(copy))]
+    pub(crate) track_offsets: [f32; MAX_GRID_TEMPLATE_TRACKS],
+}

@@ -1613,7 +1613,7 @@ impl LayoutEngine {
                     continue;
                 }
                 match child_layout.get_position() {
-                    Position::Relative => {
+                    Position::Relative | Position::Sticky => {
                         if single_pass_ok {
                             if parent_bounded_main && child_layout.get_flex_shrink() > 0.0 {
                                 let can_shrink_child: bool = if is_row_dir {
@@ -1635,15 +1635,12 @@ impl LayoutEngine {
                             {
                                 single_pass_ok = false;
                             } else {
-                                let align: AlignItems = match child_layout.get_align_self() {
-                                    AlignSelf::Auto => parent_align,
-                                    AlignSelf::Stretch => AlignItems::Stretch,
-                                    AlignSelf::Start => AlignItems::Start,
-                                    AlignSelf::Center => AlignItems::Center,
-                                    AlignSelf::End => AlignItems::End,
-                                };
-                                let non_start_align: bool =
-                                    matches!(align, AlignItems::Center | AlignItems::End);
+                                let align: AlignItems =
+                                    resolve_align_self(child_layout.get_align_self(), parent_align);
+                                let non_start_align: bool = matches!(
+                                    align,
+                                    AlignItems::Center | AlignItems::End | AlignItems::Baseline
+                                );
                                 let auto_row_stretch: bool = align == AlignItems::Stretch
                                     && is_row_dir
                                     && child_layout.get_height() == Length::Auto
@@ -1851,13 +1848,8 @@ impl LayoutEngine {
                         paint: child_paint,
                         ..
                     } = node.style_ref();
-                    let alpha_val: AlignItems = match child_layout.get_align_self() {
-                        AlignSelf::Auto => parent_align,
-                        AlignSelf::Stretch => AlignItems::Stretch,
-                        AlignSelf::Start => AlignItems::Start,
-                        AlignSelf::Center => AlignItems::Center,
-                        AlignSelf::End => AlignItems::End,
-                    };
+                    let alpha_val: AlignItems =
+                        resolve_align_self(child_layout.get_align_self(), parent_align);
                     (
                         child_layout.get_margin(),
                         alpha_val,
@@ -2546,6 +2538,46 @@ impl LayoutEngine {
         };
         let mut actual_line_cross: f32 = line_cross;
         let parent_align: AlignItems = parent_layout.get_align_items();
+        let mut line_max_baseline: f32 = 0.0;
+        if is_row {
+            let mut has_baseline_item: bool = parent_align == AlignItems::Baseline;
+            if !has_baseline_item {
+                for idx in 0..count {
+                    if self.get_flex_items_scratch()[line_start + idx].get_align_self()
+                        == AlignSelf::Baseline
+                    {
+                        has_baseline_item = true;
+                        break;
+                    }
+                }
+            }
+            if has_baseline_item {
+                for idx in 0..count {
+                    let rec: FlexItemRecord = self.get_flex_items_scratch()[line_start + idx];
+                    if resolve_align_self(rec.get_align_self(), parent_align)
+                        == AlignItems::Baseline
+                    {
+                        let item_h: f32 = rec.get_size().get_height();
+                        let baseline: f32 =
+                            tree.get_node(rec.get_node_id())
+                                .map_or(item_h, |node: &SceneNode| {
+                                    let is_text: bool = matches!(
+                                        node.get_kind(),
+                                        NodeKind::Text(_) | NodeKind::Input(_)
+                                    );
+                                    estimate_baseline_from_text_style(
+                                        node.style_ref().text_ref(),
+                                        node.style_ref().layout_ref().get_padding().get_top(),
+                                        item_h,
+                                        is_text,
+                                    )
+                                });
+                        line_max_baseline =
+                            line_max_baseline.max(baseline + rec.get_margin().get_top());
+                    }
+                }
+            }
+        }
         for idx in 0..count {
             let rec: FlexItemRecord = self.get_flex_items_scratch()[line_start + idx];
             let child_id: NodeId = rec.get_node_id();
@@ -2560,13 +2592,7 @@ impl LayoutEngine {
             } else {
                 child_size.get_width()
             };
-            let align: AlignItems = match rec.get_align_self() {
-                AlignSelf::Auto => parent_align,
-                AlignSelf::Stretch => AlignItems::Stretch,
-                AlignSelf::Start => AlignItems::Start,
-                AlignSelf::Center => AlignItems::Center,
-                AlignSelf::End => AlignItems::End,
-            };
+            let align: AlignItems = resolve_align_self(rec.get_align_self(), parent_align);
             let avail_item_cross: f32 = (effective_line_cross
                 - if is_row {
                     margin.vertical()
@@ -2578,6 +2604,30 @@ impl LayoutEngine {
                 AlignItems::Start | AlignItems::Stretch => 0.0,
                 AlignItems::Center => ((avail_item_cross - item_cross) * 0.5).max(0.0),
                 AlignItems::End => (avail_item_cross - item_cross).max(0.0),
+                AlignItems::Baseline => {
+                    if is_row {
+                        let baseline: f32 =
+                            tree.get_node(child_id)
+                                .map_or(item_cross, |node: &SceneNode| {
+                                    let is_text: bool = matches!(
+                                        node.get_kind(),
+                                        NodeKind::Text(_) | NodeKind::Input(_)
+                                    );
+                                    estimate_baseline_from_text_style(
+                                        node.style_ref().text_ref(),
+                                        node.style_ref().layout_ref().get_padding().get_top(),
+                                        item_cross,
+                                        is_text,
+                                    )
+                                });
+                        let off: f32 = (line_max_baseline - (baseline + margin.get_top())).max(0.0);
+                        actual_line_cross =
+                            actual_line_cross.max(off + item_cross + margin.vertical());
+                        off
+                    } else {
+                        0.0
+                    }
+                }
             };
             let main_resized_item: bool = rec.get_flex_grow() > 0.0 || line_shrunk;
             let auto_cross_grow: bool = main_resized_item
@@ -2652,7 +2702,7 @@ impl LayoutEngine {
                 let refined_offset: f32 = match align {
                     AlignItems::Center => ((avail_item_cross - actual_item_cross) * 0.5).max(0.0),
                     AlignItems::End => (avail_item_cross - actual_item_cross).max(0.0),
-                    AlignItems::Start | AlignItems::Stretch => cross_offset,
+                    AlignItems::Start | AlignItems::Stretch | AlignItems::Baseline => cross_offset,
                 };
                 let delta_cross: f32 = refined_offset - cross_offset;
                 if delta_cross.abs() > 0.001 {
@@ -2786,12 +2836,10 @@ impl LayoutEngine {
         let inner_avail: Size = frame.get_inner_avail();
         let viewport: Size = frame.get_viewport();
         let content_origin: Point = frame.get_content_origin();
-        let cols: usize = (parent_layout.get_grid_columns() as usize).max(1);
-        let col_gap: f32 = parent_layout.get_column_gap();
+        let metrics: GridTrackMetrics =
+            GridTrackMetrics::from_layout(parent_layout, inner_avail.get_width());
+        let cols: usize = metrics.col_count();
         let row_gap: f32 = parent_layout.get_row_gap();
-        let total_col_gaps: f32 = col_gap * ((cols.saturating_sub(1)) as f32);
-        let col_w: f32 = ((inner_avail.get_width() - total_col_gaps) / (cols as f32)).max(0.0);
-        let col_step: f32 = col_w + col_gap;
         let origin_x: f32 = content_origin.get_x();
         let origin_y: f32 = content_origin.get_y();
         let inner_h: f32 = inner_avail.get_height();
@@ -2799,43 +2847,68 @@ impl LayoutEngine {
         let mut idx: usize = flow_start;
         let mut grid_deps: u8 = LAYOUT_DEP_AVAIL_W;
         while idx < flow_end {
-            let row_end: usize = (idx + cols).min(flow_end);
+            let mut row_end: usize = idx;
+            let mut col_cursor: usize = 0;
             let mut row_h: f32 = 0.0;
             let mut min_row_h: f32 = f32::INFINITY;
             let pos_y: f32 = origin_y + y_cursor;
-            let mut pos_x: f32 = origin_x;
             let mut any_w_mismatch: bool = false;
-            for pos in idx..row_end {
-                let child_id: NodeId = self.get_flow_scratch()[pos];
-                let auto_w: bool = tree
-                    .get_node(child_id)
-                    .is_some_and(|scene_node: &SceneNode| {
-                        scene_node.style_ref().layout_ref().get_width() == Length::Auto
-                    });
+            let mut row_widths: [f32; MAX_GRID_TEMPLATE_TRACKS] = [0.0; MAX_GRID_TEMPLATE_TRACKS];
+            while row_end < flow_end {
+                let child_id: NodeId = self.get_flow_scratch()[row_end];
+                let (auto_w, raw_span): (bool, u16) =
+                    tree.get_node(child_id)
+                        .map_or((true, 1), |scene_node: &SceneNode| {
+                            let c_layout: &LayoutStyle = scene_node.style_ref().layout_ref();
+                            (
+                                c_layout.get_width() == Length::Auto,
+                                c_layout.get_grid_col_span(),
+                            )
+                        });
+                let span: usize = (raw_span as usize).clamp(1, cols);
+                if col_cursor > 0 && col_cursor + span > cols {
+                    break;
+                }
+                let cell_w: f32 = metrics.span_width(col_cursor, span);
+                let pos_x: f32 = origin_x + metrics.col_offset(col_cursor);
+                let row_slot: usize = row_end - idx;
+                if row_slot < MAX_GRID_TEMPLATE_TRACKS {
+                    row_widths[row_slot] = cell_w;
+                }
                 let cell_space: AvailableSpace =
-                    AvailableSpace::new(col_w, inner_h, viewport, pos_x, pos_y)
+                    AvailableSpace::new(cell_w, inner_h, viewport, pos_x, pos_y)
                         .with_stretch(auto_w, false);
                 let (child_size, c_deps, _): (Size, u8, f32) =
                     self.layout_node_mode(tree, child_id, cell_space, mode, stats);
                 grid_deps |= c_deps;
-                if (child_size.get_width() - col_w).abs() > 0.001 {
+                if (child_size.get_width() - cell_w).abs() > 0.001 {
                     any_w_mismatch = true;
                 }
                 let ch: f32 = child_size.get_height();
                 row_h = row_h.max(ch);
                 min_row_h = min_row_h.min(ch);
-                pos_x += col_step;
+                col_cursor += span;
+                row_end += 1;
+                if col_cursor >= cols {
+                    break;
+                }
             }
             let any_h_mismatch: bool = row_end - idx > 1 && min_row_h < row_h;
             if mode == LayoutRunMode::PerformLayout && (any_w_mismatch || any_h_mismatch) {
                 for pos in idx..row_end {
                     let child_id: NodeId = self.get_flow_scratch()[pos];
+                    let row_slot: usize = pos - idx;
+                    let target_w: f32 = if row_slot < MAX_GRID_TEMPLATE_TRACKS {
+                        row_widths[row_slot]
+                    } else {
+                        metrics.get_uniform_col_w()
+                    };
                     let (needs_w, needs_h): (bool, bool) = tree.get_node(child_id).map_or(
                         (false, false),
                         |target_node: &SceneNode| {
                             let cur_bounds: Rect = target_node.get_layout_box().get_bounds();
                             (
-                                (cur_bounds.get_width() - col_w).abs() > 0.001,
+                                (cur_bounds.get_width() - target_w).abs() > 0.001,
                                 any_h_mismatch && cur_bounds.get_height() < row_h,
                             )
                         },
@@ -2857,9 +2930,9 @@ impl LayoutEngine {
                             let mut bounds_rect: Rect = node.get_layout_box().get_bounds();
                             let mut content_rect: Rect = node.get_layout_box().get_content_bounds();
                             if needs_w {
-                                bounds_rect.set_width(col_w);
+                                bounds_rect.set_width(target_w);
                                 content_rect.set_width(
-                                    (col_w - padding_edges.horizontal() - border_width * 2.0)
+                                    (target_w - padding_edges.horizontal() - border_width * 2.0)
                                         .max(0.0),
                                 );
                             }
@@ -3022,5 +3095,141 @@ impl LayoutEngine {
     #[must_use]
     pub fn hit_test_tree(tree: &SceneTree, point: Point) -> Option<NodeId> {
         hit_test(tree, point)
+    }
+
+    /// Computes the logical `(dx, dy)` sticky scroll-clamping delta for a `Position::Sticky` node without triggering relayout.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Retained scene tree after layout.
+    /// - `NodeId` - Sticky node handle.
+    /// - `Rect` - Sticky node's natural layout bounds.
+    /// - `&LayoutStyle` - Sticky node's layout style.
+    ///
+    /// # Returns
+    ///
+    /// - `Point` - Logical sticky translation delta `(dx, dy)`.
+    #[must_use]
+    pub fn compute_sticky_offset(
+        tree: &SceneTree,
+        node_id: NodeId,
+        raw_bounds: Rect,
+        layout: &LayoutStyle,
+    ) -> Point {
+        compute_sticky_offset(tree, node_id, raw_bounds, layout)
+    }
+}
+
+/// Stack-only CSS Grid column width and span geometry helpers on `GridTrackMetrics`.
+impl GridTrackMetrics {
+    /// Resolves stack-resident grid column track widths and offsets from `parent_layout` and `inner_width`.
+    ///
+    /// # Arguments
+    ///
+    /// - `LayoutStyle` - Grid container layout style.
+    /// - `f32` - Inner available width in logical pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Resolved `GridTrackMetrics` with zero heap allocations.
+    #[must_use]
+    pub(crate) fn from_layout(parent_layout: LayoutStyle, inner_width: f32) -> Self {
+        let col_gap: f32 = parent_layout.get_column_gap().max(0.0);
+        if let Some(template) = parent_layout.grid_template() {
+            let (track_widths, cols): ([f32; MAX_GRID_TEMPLATE_TRACKS], usize) =
+                template.resolve_widths(inner_width, col_gap);
+            let mut track_offsets: [f32; MAX_GRID_TEMPLATE_TRACKS] =
+                [0.0; MAX_GRID_TEMPLATE_TRACKS];
+            let mut cursor: f32 = 0.0;
+            for idx in 0..cols {
+                track_offsets[idx] = cursor;
+                cursor += track_widths[idx] + col_gap;
+            }
+            return Self {
+                cols,
+                col_gap,
+                uniform_col_w: track_widths[0],
+                use_template: true,
+                track_widths,
+                track_offsets,
+            };
+        }
+        let cols: usize = (parent_layout.get_grid_columns() as usize).max(1);
+        let total_col_gaps: f32 = col_gap * (cols.saturating_sub(1) as f32);
+        let uniform_col_w: f32 = ((inner_width - total_col_gaps) / (cols as f32)).max(0.0);
+        Self {
+            cols,
+            col_gap,
+            uniform_col_w,
+            use_template: false,
+            track_widths: [uniform_col_w; MAX_GRID_TEMPLATE_TRACKS],
+            track_offsets: [0.0; MAX_GRID_TEMPLATE_TRACKS],
+        }
+    }
+
+    /// Returns the active column count (`>= 1`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Grid track metrics.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Number of columns.
+    #[must_use]
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+    pub(crate) fn col_count(&self) -> usize {
+        self.get_cols()
+    }
+
+    /// Returns the horizontal offset of column `col` relative to the grid content origin.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Grid track metrics.
+    /// - `usize` - Zero-based column index.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Horizontal starting offset in logical pixels.
+    #[must_use]
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+    pub(crate) fn col_offset(&self, col: usize) -> f32 {
+        if self.get_use_template() {
+            let clamped: usize = col.min(self.get_cols().saturating_sub(1));
+            self.get_track_offsets()[clamped]
+        } else {
+            (col as f32) * (self.get_uniform_col_w() + self.get_col_gap())
+        }
+    }
+
+    /// Returns the total width spanned by `span` adjacent columns starting at `col`, including internal column gaps.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Grid track metrics.
+    /// - `usize` - Zero-based starting column index.
+    /// - `usize` - Number of spanned columns (`>= 1`).
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Combined spanned cell width in logical pixels.
+    #[must_use]
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+    pub(crate) fn span_width(&self, col: usize, span: usize) -> f32 {
+        let cols: usize = self.get_cols();
+        let clamped_span: usize = span.clamp(1, cols.saturating_sub(col).max(1));
+        if self.get_use_template() {
+            let end_col: usize = (col + clamped_span).min(cols);
+            let widths: [f32; MAX_GRID_TEMPLATE_TRACKS] = self.get_track_widths();
+            let mut sum: f32 = 0.0;
+            for &track_w in &widths[col..end_col] {
+                sum += track_w;
+            }
+            sum + self.get_col_gap() * (clamped_span.saturating_sub(1) as f32)
+        } else {
+            self.get_uniform_col_w() * (clamped_span as f32)
+                + self.get_col_gap() * (clamped_span.saturating_sub(1) as f32)
+        }
     }
 }

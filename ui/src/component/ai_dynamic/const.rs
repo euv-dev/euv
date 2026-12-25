@@ -94,7 +94,7 @@ pub const AI_DYNAMIC_PROMPT_CONTRACT: &str = r#"Output either a zero-JSON OpenUI
   "root": { "type": "column", "children": [...] }
 }
 Supported node types (49):
-- Layout: box (full native style + style_expr + on_click), stack (Z-overlay absolute positioning), column, row, grid (columns 1..=6), card, tabs, collapsible, accordion, scroll, divider, spacer, modal
+- Layout: box (full native style + grid_template + col_span + position sticky + align baseline + spring_preset + style_expr + on_click), stack (Z-overlay absolute positioning), column, row, grid (columns 1..=6 or CSS template "220px 1fr 2fr" / "minmax(160px, 1fr) 2fr"), card, tabs, collapsible, accordion, scroll, divider, spacer, modal
 - Display: heading (level 1..=4), text (style: body|muted|bold|mono|code), badge, alert, stat, progress (value_expr 0..=1), key_value, steps (active_expr), timeline, breadcrumb, table, empty, avatar, spinner
 - Rich: markdown, streaming_markdown, code_block, diff_viewer, json_tree, mermaid, chart (bar|line|area), file_explorer, web_view
 - Graphics & 60-240Hz Games: canvas2d (GameCanvas with pre-compiled draw_script, on_mount_handler, on_tick_handler, tick_ms 4..=1000 with fixed_dt/alpha/fps, on_key_handler with held event.keys, pointer down/move/up, wheel, controls, fullscreen), viewport3d (Scene3d with PBR metallic/roughness/emissive meshes, multi-point lights, fog, contact shadows, camera/light/grid/orbit/zoom/pick/tick/fullscreen)

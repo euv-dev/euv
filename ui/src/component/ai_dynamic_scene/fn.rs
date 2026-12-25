@@ -1601,6 +1601,7 @@ pub(crate) fn compile_ai_dynamic_style(spec: &AiDynamicStyle, live: ThemeTokens)
         "center" => st = st.apply(Flex::AlignItems(AlignItems::Center)),
         "end" => st = st.apply(Flex::AlignItems(AlignItems::End)),
         "stretch" => st = st.apply(Flex::AlignItems(AlignItems::Stretch)),
+        AI_STYLE_BASELINE => st = st.apply(Flex::AlignItems(AlignItems::Baseline)),
         _ => {}
     }
     if let Some(grow) = spec.get_flex_grow() {
@@ -1612,7 +1613,16 @@ pub(crate) fn compile_ai_dynamic_style(spec: &AiDynamicStyle, live: ThemeTokens)
     match spec.get_position().trim().to_ascii_lowercase().as_str() {
         "absolute" => st = st.apply(Layout::Position(Position::Absolute)),
         "relative" => st = st.apply(Layout::Position(Position::Relative)),
+        AI_STYLE_STICKY => st = st.apply(Layout::Position(Position::Sticky)),
         _ => {}
+    }
+    if !spec.get_grid_template().trim().is_empty() {
+        st = st.apply(Layout::GridColumns(GridTracks::template(
+            spec.get_grid_template(),
+        )));
+    }
+    if let Some(span) = spec.get_col_span() {
+        st = st.apply(Layout::GridSpan(GridSpan::Columns(span.max(1))));
     }
     if spec.get_top().is_some()
         || spec.get_right().is_some()

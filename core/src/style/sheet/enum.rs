@@ -76,14 +76,26 @@ pub enum ZIndex {
     Layer(i32),
 }
 
-/// Typed equal-width grid column track count for `Layout::GridColumns`.
+/// Typed grid column track specification for `Layout::GridColumns`.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum GridTracks {
     /// Single column track (`1`).
     #[default]
     Single,
-    /// Explicit column track count (clamped to at least `1`).
+    /// Explicit equal-width column track count (clamped to at least `1`).
     Count(u16),
+    /// Interned heterogeneous `GridTrackTemplate` identifier supporting `px`, `fr`, `minmax`, and `auto` tracks.
+    Template(u16),
+}
+
+/// Typed grid column span specification for `Layout::GridSpan`.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub enum GridSpan {
+    /// Occupies a single grid column (`1`).
+    #[default]
+    Single,
+    /// Spans the specified number of adjacent columns (clamped to at least `1`).
+    Columns(u16),
 }
 
 /// Typed boolean switch enum for declarative style flags.
@@ -157,8 +169,10 @@ pub enum Layout {
     Overflow(Overflow),
     /// Stacking order layer for painting and hit-testing (`ZIndex`).
     ZIndex(ZIndex),
-    /// Equal-width grid column tracks configuring `Display::Grid` (`GridTracks`).
+    /// Grid column tracks configuring `Display::Grid` (`GridTracks`).
     GridColumns(GridTracks),
+    /// Grid column span for an item inside a `Display::Grid` container (`GridSpan`).
+    GridSpan(GridSpan),
     /// 2D paint-time affine transform (`Transform2D`).
     Transform(Transform2D),
 }
