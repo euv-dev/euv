@@ -102,6 +102,16 @@ pub enum AlignSelf {
     Baseline,
 }
 
+/// Horizontal writing and layout progression direction (`Ltr` or automatic `Rtl` mirroring).
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub enum LayoutDirection {
+    /// Left-to-right progression (Latin, CJK, Cyrillic).
+    #[default]
+    Ltr,
+    /// Right-to-left progression (Arabic, Hebrew, Persian, Urdu) mirroring Flex rows and Grid columns automatically.
+    Rtl,
+}
+
 /// Overflow clipping and scrolling behavior.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum Overflow {

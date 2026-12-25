@@ -175,3 +175,23 @@ pub struct A11yActionRequest {
     /// Semantic assistive action to perform on `target`.
     pub(crate) action: A11yAction,
 }
+
+/// Stateful incremental accessibility bridge emitter avoiding full-tree serialization on unchanged or minimally mutated frames.
+#[derive(Clone, Debug, Default, Getter)]
+pub struct A11yBridgeSync {
+    /// Previously synchronized accessibility tree snapshot (`None` before first sync).
+    #[get(skip)]
+    pub(crate) snapshot: Option<A11yTree>,
+    /// Number of initial full-tree bridge snapshots emitted.
+    #[get(type(copy))]
+    pub(crate) full_sync_count: u64,
+    /// Number of O(delta) incremental JSON patch payloads emitted.
+    #[get(type(copy))]
+    pub(crate) incremental_patch_count: u64,
+    /// Number of steady frames skipped with zero bridge serialization because no accessibility state changed.
+    #[get(type(copy))]
+    pub(crate) skipped_noop_frames: u64,
+    /// Cumulative JSON byte savings compared against emitting full `to_bridge_json` payloads on incremental/no-op frames.
+    #[get(type(copy))]
+    pub(crate) bytes_saved_vs_full: u64,
+}

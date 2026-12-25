@@ -1592,4 +1592,81 @@ impl ThemeTokens {
     pub fn cancel_transition(tree: &mut SceneTree, node: NodeId) {
         cancel_theme_transition(tree, node)
     }
+
+    /// Adapts this `ThemeTokens` bundle to host `A11yPreferences` (WCAG AAA high-contrast borders/ink and proportional font scaling).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Base resolved theme tokens.
+    /// - `&A11yPreferences` - Active OS or user accessibility preferences.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Accessibility-adapted theme token bundle.
+    #[must_use]
+    pub fn with_a11y_preferences(&self, prefs: &A11yPreferences) -> Self {
+        let clean: A11yPreferences = prefs.sanitized();
+        let mut out: Self = *self;
+        let mut geom: ThemeGeometry = out.get_geometry();
+        let mut pal: ThemePalette = out.get_palette();
+        let scale: f32 = clean.get_font_scale().clamp(0.8, 2.0);
+        if (scale - 1.0).abs() > 0.001 {
+            let next_body: f32 = (geom.get_font_body() * scale).clamp(11.0, 28.0);
+            let next_heading: f32 = (geom.get_font_heading() * scale).clamp(13.0, 36.0);
+            let next_title: f32 = (geom.get_font_title() * scale).clamp(16.0, 48.0);
+            let _: &mut ThemeGeometry = geom
+                .set_font_body(next_body)
+                .set_font_heading(next_heading)
+                .set_font_title(next_title);
+        }
+        if clean.get_high_contrast() {
+            let next_bw: f32 = geom.get_border_width().max(1.5);
+            let next_rw: f32 = geom.get_ring_width().max(2.5);
+            let _: &mut ThemeGeometry = geom.set_border_width(next_bw).set_ring_width(next_rw);
+            let aaa_fg: fn(Color, Color) -> Color = |preferred: Color, bg: Color| -> Color {
+                if contrast_ratio(preferred, bg) >= CONTRAST_MIN_AAA {
+                    preferred
+                } else if contrast_ratio(COLOR_WHITE, bg) >= contrast_ratio(COLOR_BLACK, bg) {
+                    COLOR_WHITE
+                } else {
+                    COLOR_BLACK
+                }
+            };
+            let (ink, muted, border_col, ring_col): (Color, Color, Color, Color) =
+                match out.get_mode() {
+                    ThemeMode::Dark => (
+                        COLOR_WHITE,
+                        Color::rgb(224, 228, 236),
+                        Color::rgb(176, 184, 198),
+                        COLOR_WHITE,
+                    ),
+                    ThemeMode::Light => (
+                        COLOR_BLACK,
+                        Color::rgb(38, 42, 52),
+                        Color::rgb(64, 70, 84),
+                        COLOR_BLACK,
+                    ),
+                };
+            let bg: Color = pal.get_background();
+            let card_bg: Color = pal.get_card();
+            let pri_fg: Color = aaa_fg(pal.get_primary_foreground(), pal.get_primary());
+            let sec_fg: Color = aaa_fg(pal.get_secondary_foreground(), pal.get_secondary());
+            let des_fg: Color = aaa_fg(pal.get_destructive_foreground(), pal.get_destructive());
+            let suc_fg: Color = aaa_fg(pal.get_success_foreground(), pal.get_success());
+            let wrn_fg: Color = aaa_fg(pal.get_warning_foreground(), pal.get_warning());
+            let _: &mut ThemePalette = pal
+                .set_foreground(aaa_fg(ink, bg))
+                .set_card_foreground(aaa_fg(ink, card_bg))
+                .set_muted_foreground(aaa_fg(muted, bg))
+                .set_border(border_col)
+                .set_ring(ring_col)
+                .set_primary_foreground(pri_fg)
+                .set_secondary_foreground(sec_fg)
+                .set_destructive_foreground(des_fg)
+                .set_success_foreground(suc_fg)
+                .set_warning_foreground(wrn_fg);
+        }
+        let _: &mut Self = out.set_geometry(geom).set_palette(pal);
+        out
+    }
 }

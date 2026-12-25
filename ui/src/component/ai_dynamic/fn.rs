@@ -1692,29 +1692,33 @@ pub(crate) fn ai_dynamic_container_shell_eq(prev: &AiDynamicNode, next: &AiDynam
                 gap: g1,
                 wrap: w1,
                 align: a1,
+                dir: d1,
                 ..
             },
             AiDynamicNode::Row {
                 gap: g2,
                 wrap: w2,
                 align: a2,
+                dir: d2,
                 ..
             },
-        ) => g1.to_bits() == g2.to_bits() && w1 == w2 && a1 == a2,
+        ) => g1.to_bits() == g2.to_bits() && w1 == w2 && a1 == a2 && d1 == d2,
         (
             AiDynamicNode::Grid {
                 columns: c1,
                 template: t1,
                 gap: g1,
+                dir: d1,
                 ..
             },
             AiDynamicNode::Grid {
                 columns: c2,
                 template: t2,
                 gap: g2,
+                dir: d2,
                 ..
             },
-        ) => c1 == c2 && t1 == t2 && g1.to_bits() == g2.to_bits(),
+        ) => c1 == c2 && t1 == t2 && g1.to_bits() == g2.to_bits() && d1 == d2,
         (
             AiDynamicNode::Card {
                 title: t1,
@@ -1802,7 +1806,11 @@ pub(crate) fn mount_ai_dynamic_container_shell(
             Some((node_id, node_id))
         }
         AiDynamicNode::Row {
-            gap, wrap, align, ..
+            gap,
+            wrap,
+            align,
+            dir,
+            ..
         } => {
             let safe_gap: f32 = if gap.is_finite() && *gap >= 0.0 {
                 *gap
@@ -1815,6 +1823,7 @@ pub(crate) fn mount_ai_dynamic_container_shell(
             } else {
                 FlexWrap::NoWrap
             };
+            let layout_dir: LayoutDirection = parse_ai_dynamic_direction(dir);
             let mut row_style: Style = style! {
                 Width::Size(Length::Percent(100.0))
                 Width::Min(Length::Number(0.0))
@@ -1823,7 +1832,8 @@ pub(crate) fn mount_ai_dynamic_container_shell(
             let _: &mut LayoutStyle = row_style
                 .get_mut_layout()
                 .set_flex_wrap(wrap_mode)
-                .set_align_items(align_items);
+                .set_align_items(align_items)
+                .set_direction(layout_dir);
             let node_id: NodeId = view! {
                 row {
                     style: row_style
@@ -1835,12 +1845,14 @@ pub(crate) fn mount_ai_dynamic_container_shell(
             columns,
             template,
             gap,
+            dir,
             ..
         } => {
             let ctx: Context = Context::current();
             let bp_sig: Signal<Breakpoint> = ctx.get_breakpoint();
             let target_cols: u16 = (*columns).clamp(1, AI_DYNAMIC_MAX_GRID_COLS) as u16;
             let tpl_trimmed: String = template.trim().to_string();
+            let layout_dir: LayoutDirection = parse_ai_dynamic_direction(dir);
             let safe_gap: f32 = if gap.is_finite() && *gap >= 0.0 {
                 *gap
             } else {
@@ -1858,12 +1870,14 @@ pub(crate) fn mount_ai_dynamic_container_shell(
                         }
                     }
                 };
-                style! {
+                let mut st: Style = style! {
                     Layout::GridColumns(tracks)
                     Width::Size(Length::Percent(100.0))
                     Width::Min(Length::Number(0.0))
                     Space::Gap(Length::Number(safe_gap))
-                }
+                };
+                let _: &mut LayoutStyle = st.get_mut_layout().set_direction(layout_dir);
+                st
             };
             let node_id: NodeId = view! {
                 grid {
@@ -4873,6 +4887,7 @@ pub(crate) fn mount_ai_dynamic_node(
             gap,
             wrap,
             align,
+            dir,
             children,
         } => {
             let safe_gap: f32 = if gap.is_finite() && *gap >= 0.0 {
@@ -4886,6 +4901,7 @@ pub(crate) fn mount_ai_dynamic_node(
             } else {
                 FlexWrap::NoWrap
             };
+            let layout_dir: LayoutDirection = parse_ai_dynamic_direction(dir);
             let mut row_style: Style = style! {
                 Width::Size(Length::Percent(100.0))
                 Width::Min(Length::Number(0.0))
@@ -4894,7 +4910,8 @@ pub(crate) fn mount_ai_dynamic_node(
             let _: &mut LayoutStyle = row_style
                 .get_mut_layout()
                 .set_flex_wrap(wrap_mode)
-                .set_align_items(align_items);
+                .set_align_items(align_items)
+                .set_direction(layout_dir);
             let mounted: Vec<NodeId> = children
                 .iter()
                 .map(|c: &AiDynamicNode| {
@@ -4912,12 +4929,14 @@ pub(crate) fn mount_ai_dynamic_node(
             columns,
             template,
             gap,
+            dir,
             children,
         } => {
             let ctx: Context = Context::current();
             let bp_sig: Signal<Breakpoint> = ctx.get_breakpoint();
             let target_cols: u16 = (*columns).clamp(1, AI_DYNAMIC_MAX_GRID_COLS) as u16;
             let tpl_trimmed: String = template.trim().to_string();
+            let layout_dir: LayoutDirection = parse_ai_dynamic_direction(dir);
             let safe_gap: f32 = if gap.is_finite() && *gap >= 0.0 {
                 *gap
             } else {
@@ -4935,12 +4954,14 @@ pub(crate) fn mount_ai_dynamic_node(
                         }
                     }
                 };
-                style! {
+                let mut st: Style = style! {
                     Layout::GridColumns(tracks)
                     Width::Size(Length::Percent(100.0))
                     Width::Min(Length::Number(0.0))
                     Space::Gap(Length::Number(safe_gap))
-                }
+                };
+                let _: &mut LayoutStyle = st.get_mut_layout().set_direction(layout_dir);
+                st
             };
             let mounted: Vec<NodeId> = children
                 .iter()
@@ -7357,6 +7378,27 @@ pub(crate) fn mount_ai_dynamic_node(
             }
             prompt.render()
         }
+    }
+}
+
+/// Resolves a dynamic UI `dir` attribute (`"rtl"`, `"ltr"`, or a BCP-47 locale tag) into `LayoutDirection`.
+///
+/// # Arguments
+///
+/// - `&str` - Direction attribute or BCP-47 locale tag.
+///
+/// # Returns
+///
+/// - `LayoutDirection` - `Rtl` or `Ltr`.
+#[must_use]
+pub(crate) fn parse_ai_dynamic_direction(raw: &str) -> LayoutDirection {
+    let trimmed: &str = raw.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("ltr") {
+        LayoutDirection::Ltr
+    } else if trimmed.eq_ignore_ascii_case("rtl") {
+        LayoutDirection::Rtl
+    } else {
+        I18nBundle::layout_direction(trimmed)
     }
 }
 

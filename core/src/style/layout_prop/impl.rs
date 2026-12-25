@@ -557,6 +557,90 @@ impl LayoutStyle {
         self
     }
 
+    /// Returns the horizontal layout writing direction (`Ltr` or `Rtl`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Layout style reference.
+    ///
+    /// # Returns
+    ///
+    /// - `LayoutDirection` - Active horizontal layout direction.
+    #[must_use]
+    #[inline(always)]
+    pub fn get_direction(&self) -> LayoutDirection {
+        if ((self.get_flags() >> LAYOUT_DIRECTION_SHIFT) & LAYOUT_FLAG_MASK_1) == 1 {
+            LayoutDirection::Rtl
+        } else {
+            LayoutDirection::Ltr
+        }
+    }
+
+    /// Sets the horizontal layout writing direction (`Ltr` or `Rtl`) using bit 19 of `flags` with zero struct growth.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable layout style.
+    /// - `LayoutDirection` - Replacement horizontal layout direction.
+    ///
+    /// # Returns
+    ///
+    /// - `&mut Self` - Mutable layout style for chaining.
+    #[inline(always)]
+    pub fn set_direction(&mut self, value: LayoutDirection) -> &mut Self {
+        let bits: u32 = match value {
+            LayoutDirection::Ltr => 0,
+            LayoutDirection::Rtl => 1,
+        };
+        self.write_flag_bits(LAYOUT_DIRECTION_SHIFT, LAYOUT_FLAG_MASK_1, bits);
+        self
+    }
+
+    /// Resolves the effective main-axis `FlexDirection` after applying automatic `LayoutDirection::Rtl` horizontal mirroring.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Layout style reference.
+    ///
+    /// # Returns
+    ///
+    /// - `FlexDirection` - Effective flex progression direction (`Row` <-> `RowReverse` under `Rtl`).
+    #[must_use]
+    #[inline(always)]
+    pub fn effective_flex_direction(&self) -> FlexDirection {
+        let raw: FlexDirection = self.get_flex_direction();
+        if self.get_direction() == LayoutDirection::Rtl {
+            match raw {
+                FlexDirection::Row => FlexDirection::RowReverse,
+                FlexDirection::RowReverse => FlexDirection::Row,
+                FlexDirection::Column => FlexDirection::Column,
+                FlexDirection::ColumnReverse => FlexDirection::ColumnReverse,
+            }
+        } else {
+            raw
+        }
+    }
+
+    /// Returns horizontal `(left, right)` padding insets mirrored automatically when `direction == LayoutDirection::Rtl`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Layout style reference.
+    ///
+    /// # Returns
+    ///
+    /// - `(f32, f32)` - Effective `(left, right)` padding pair.
+    #[must_use]
+    #[inline(always)]
+    pub fn effective_horizontal_padding(&self) -> (f32, f32) {
+        let pad: Edges = self.get_padding();
+        if self.get_direction() == LayoutDirection::Rtl {
+            (pad.get_right(), pad.get_left())
+        } else {
+            (pad.get_left(), pad.get_right())
+        }
+    }
+
     /// Returns the flex basis length.
     ///
     /// # Arguments

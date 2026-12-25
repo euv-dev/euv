@@ -8,6 +8,7 @@ mod gpu;
 mod graph;
 mod hardware;
 mod hybrid;
+mod pacing;
 mod pipeline;
 mod ring;
 mod software;
@@ -17,7 +18,7 @@ mod terminal;
 
 pub use {
     adaptive::*, buffer::*, command::*, compute::*, config::*, fallback::*, gpu::*, graph::*,
-    hardware::*, hybrid::*, pipeline::*, ring::*, software::*, staging::*, telemetry::*,
+    hardware::*, hybrid::*, pacing::*, pipeline::*, ring::*, software::*, staging::*, telemetry::*,
     terminal::*,
 };
 

@@ -1345,7 +1345,7 @@ impl ParallelLayoutSolver {
         let flex_dir_opt: Option<FlexDirection> = match parent_layout.get_display() {
             Display::Grid => None,
             Display::Block => Some(FlexDirection::Column),
-            Display::Flex | Display::None => Some(parent_layout.get_flex_direction()),
+            Display::Flex | Display::None => Some(parent_layout.effective_flex_direction()),
         };
         let is_row_dir: bool = matches!(
             flex_dir_opt,
@@ -1698,7 +1698,12 @@ impl ParallelLayoutSolver {
             let auto_w: bool = layout_styles[arena_idx].get_width() == Length::Auto;
             let col_idx: usize = item_pos % cols;
             let cell_w: f32 = metrics.span_width(col_idx, 1);
-            let pos_x: f32 = origin_x + metrics.col_offset(col_idx);
+            let col_off: f32 = metrics.col_offset(col_idx);
+            let pos_x: f32 = if parent_layout.get_direction() == LayoutDirection::Rtl {
+                origin_x + (inner_avail.get_width() - col_off - cell_w).max(0.0)
+            } else {
+                origin_x + col_off
+            };
             let cell_space: AvailableSpace =
                 AvailableSpace::new(cell_w, inner_h, viewport, pos_x, 0.0)
                     .with_stretch(auto_w, false);
@@ -1855,7 +1860,12 @@ impl ParallelLayoutSolver {
                 }
                 let auto_w: bool = c_layout.get_width() == Length::Auto;
                 let cell_w: f32 = metrics.span_width(col_cursor, span);
-                let pos_x: f32 = origin_x + metrics.col_offset(col_cursor);
+                let col_off: f32 = metrics.col_offset(col_cursor);
+                let pos_x: f32 = if parent_layout.get_direction() == LayoutDirection::Rtl {
+                    origin_x + (inner_avail.get_width() - col_off - cell_w).max(0.0)
+                } else {
+                    origin_x + col_off
+                };
                 let cell_space: AvailableSpace =
                     AvailableSpace::new(cell_w, inner_h, viewport, pos_x, pos_y)
                         .with_stretch(auto_w, false);
@@ -3428,7 +3438,7 @@ impl ParallelLayoutSolver {
         let flex_dir_opt: Option<FlexDirection> = match parent_layout.get_display() {
             Display::Grid => None,
             Display::Block => Some(FlexDirection::Column),
-            Display::Flex | Display::None => Some(parent_layout.get_flex_direction()),
+            Display::Flex | Display::None => Some(parent_layout.effective_flex_direction()),
         };
         let is_row_dir: bool = matches!(
             flex_dir_opt,
@@ -4685,7 +4695,12 @@ impl ParallelLayoutSolver {
                 }
                 let auto_w: bool = c_layout.get_width() == Length::Auto;
                 let cell_w: f32 = metrics.span_width(col_cursor, span);
-                let pos_x: f32 = origin_x + metrics.col_offset(col_cursor);
+                let col_off: f32 = metrics.col_offset(col_cursor);
+                let pos_x: f32 = if parent_layout.get_direction() == LayoutDirection::Rtl {
+                    origin_x + (inner_avail.get_width() - col_off - cell_w).max(0.0)
+                } else {
+                    origin_x + col_off
+                };
                 let cell_space: AvailableSpace =
                     AvailableSpace::new(cell_w, inner_h, viewport, pos_x, pos_y)
                         .with_stretch(auto_w, false);

@@ -1,6 +1,9 @@
 /// Maximum number of explicit CSS Grid column tracks stored inline in a `GridTrackTemplate`.
 pub const MAX_GRID_TEMPLATE_TRACKS: usize = 8;
 
+/// One-bit field mask for packed 2-variant layout enums inside `LayoutStyle::flags`.
+pub(crate) const LAYOUT_FLAG_MASK_1: u32 = 0x1;
+
 /// Two-bit field mask for packed 4-variant layout enums inside `LayoutStyle::flags`.
 pub(crate) const LAYOUT_FLAG_MASK_2: u32 = 0x3;
 
@@ -30,6 +33,9 @@ pub(crate) const LAYOUT_ALIGN_SELF_SHIFT: u32 = 14;
 
 /// Bit shift of `Overflow` inside `LayoutStyle::flags`.
 pub(crate) const LAYOUT_OVERFLOW_SHIFT: u32 = 17;
+
+/// Bit shift of `LayoutDirection` (`Ltr = 0`, `Rtl = 1`) inside `LayoutStyle::flags` (bit 19, zero size overhead).
+pub(crate) const LAYOUT_DIRECTION_SHIFT: u32 = 19;
 
 /// Bit width of each packed `Length` unit tag inside `LayoutStyle::length_tags`.
 pub(crate) const LENGTH_TAG_BITS: u32 = 3;

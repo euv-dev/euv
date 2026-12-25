@@ -2690,25 +2690,7 @@ impl App {
                 notify_frame_needed();
             }
             SystemEvent::MemoryWarning(pressure) => {
-                let now_ms: u64 = self.get_monotonic_clock_ns() / 1_000_000;
-                let action: FallbackAction = self
-                    .get_mut_renderer()
-                    .apply_fallback_trigger(FallbackTrigger::MemoryPressure(*pressure), now_ms);
-                match action {
-                    FallbackAction::TrimPrefetchAndColdCache { .. } => {
-                        let _: usize = self.get_mut_route_prewarmer().cancel_all();
-                        self.get_mut_route_prewarmer().set_enabled(false);
-                        let _: PageEvictionReport = self.get_mut_page_lifecycle().enforce_budget();
-                    }
-                    FallbackAction::None => {
-                        if *pressure == MemoryPressure::Normal {
-                            self.get_mut_route_prewarmer().set_enabled(true);
-                        }
-                    }
-                    FallbackAction::AdjustPresentCadence { .. }
-                    | FallbackAction::RouteLayerToCpuReference
-                    | FallbackAction::SwitchToCpuReference { .. } => {}
-                }
+                let _: MemoryTrimReport = self.trim_memory(*pressure);
             }
             SystemEvent::ClipboardChanged => {}
             SystemEvent::DeviceMotion(sample) => {
@@ -2736,6 +2718,54 @@ impl App {
         if is_background {
             self.enter_background_freeze();
         }
+    }
+
+    /// Releases regeneratable prefetch, frozen-page, glyph atlas, text shaping, and paint fragment caches according to `pressure`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable application instance.
+    /// - `MemoryPressure` - OS memory pressure severity.
+    ///
+    /// # Returns
+    ///
+    /// - `MemoryTrimReport` - Deterministic telemetry of trimmed caches and evicted pages.
+    pub fn trim_memory(&mut self, pressure: MemoryPressure) -> MemoryTrimReport {
+        let now_ms: u64 = self.get_monotonic_clock_ns() / 1_000_000;
+        let action: FallbackAction = self
+            .get_mut_renderer()
+            .apply_fallback_trigger(FallbackTrigger::MemoryPressure(pressure), now_ms);
+        let mut prewarm_cancelled: usize = 0;
+        let mut pages_evicted: usize = 0;
+        let mut page_bytes_freed: usize = 0;
+        match action {
+            FallbackAction::TrimPrefetchAndColdCache { .. } => {
+                prewarm_cancelled = self.get_mut_route_prewarmer().cancel_all();
+                self.get_mut_route_prewarmer().set_enabled(false);
+                let ev: PageEvictionReport = self.get_mut_page_lifecycle().enforce_budget();
+                pages_evicted = ev.get_evicted_page_ids().len();
+                page_bytes_freed = ev.get_reconstructible_bytes_freed();
+            }
+            FallbackAction::None => {
+                if pressure == MemoryPressure::Normal {
+                    self.get_mut_route_prewarmer().set_enabled(true);
+                }
+            }
+            FallbackAction::AdjustPresentCadence { .. }
+            | FallbackAction::RouteLayerToCpuReference
+            | FallbackAction::SwitchToCpuReference { .. } => {}
+        }
+        let (glyph_evictions, shaping_entries_cleared, fragment_cache_cleared): (u64, usize, bool) =
+            self.get_mut_renderer().trim_caches(pressure);
+        MemoryTrimReport::new(
+            pressure,
+            prewarm_cancelled,
+            pages_evicted,
+            page_bytes_freed,
+            glyph_evictions,
+            shaping_entries_cleared,
+            fragment_cache_cleared,
+        )
     }
 
     /// Copies the active scene text selection into the platform clipboard and returns the copied string.
