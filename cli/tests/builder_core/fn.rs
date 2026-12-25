@@ -398,7 +398,9 @@ fn web_zero_js_packaging_preserves_css_preload_export_stripping_and_404_parity()
     assert!(flags.contains("-C opt-level=3"));
     assert!(flags.contains("target-feature=+bulk-memory"));
     assert!(flags.contains("getrandom_backend=\"wasm_js\""));
-    assert!(flags.contains("target-feature=+simd128"));
+    assert!(!flags.contains("target-feature=+simd128"));
+    let simd_opt_in: String = build_web_rustflags(Some("-C target-feature=+simd128"));
+    assert!(simd_opt_in.contains("target-feature=+simd128"));
     let temp_dir: PathBuf = make_temp_test_dir("web-pack");
     fs::write(
         temp_dir.join("euv_example_bg.wasm"),
@@ -463,6 +465,11 @@ fn web_zero_js_packaging_preserves_css_preload_export_stripping_and_404_parity()
     );
     assert!(sized_html.contains("0.00 MB / "));
     assert!(sized_html.contains("WebAssembly.compileStreaming"));
+    assert!(sized_html.contains("WebAssembly.compile(ab)"));
+    assert!(sized_html.contains("top:0;right:0;bottom:0;left:0;"));
+    assert!(!sized_html.contains("inset:0;"));
+    assert!(WEB_FALLBACK_WBG_INIT.contains("arrayBuffer()"));
+    assert!(!WEB_WASM_OPT_FLAGS.contains(&"--enable-simd"));
     let leaky_dir: PathBuf = make_temp_test_dir("web-leaky");
     fs::write(
         leaky_dir.join("euv_example_bg.wasm"),
@@ -943,6 +950,127 @@ fn desktop_installers_build_deb_macos_app_dmg_and_windows_scripts() {
     let _: &mut DesktopInstallerSpec = esc_spec.set_app_name("Euv & \"Demo\" <1>".to_string());
     let plist_xml: String = render_macos_info_plist(&esc_spec);
     assert!(plist_xml.contains("Euv &amp; &quot;Demo&quot; &lt;1&gt;"));
+    let mut x64_plist_spec: DesktopInstallerSpec = spec.clone();
+    let _: &mut DesktopInstallerSpec = x64_plist_spec.set_arch_label("x86_64".to_string());
+    let x64_plist_xml: String = render_macos_info_plist(&x64_plist_spec);
+    assert!(x64_plist_xml.contains("<key>LSMinimumSystemVersion</key>\n<string>10.15</string>"));
+    let mut arm_plist_spec: DesktopInstallerSpec = spec.clone();
+    let _: &mut DesktopInstallerSpec = arm_plist_spec.set_arch_label("arm64".to_string());
+    let arm_plist_xml: String = render_macos_info_plist(&arm_plist_spec);
+    assert!(arm_plist_xml.contains("<key>LSMinimumSystemVersion</key>\n<string>11.0</string>"));
+    assert!(WINDOWS_APP_MANIFEST_TEMPLATE.contains("{4a2f28e3-53b9-4441-ba9c-d69d4a4a6e38}"));
+    assert!(WINDOWS_APP_MANIFEST_TEMPLATE.contains("{35138b9a-5d96-4fbd-8e2d-a2440225f93a}"));
+    let (mac_x64_cmd, mac_x64_tgt, mac_x64_envs): (String, Option<String>, Vec<(String, String)>) =
+        resolve_desktop_compat_build_plan(
+            DesktopTargetKind::Macos,
+            Some("x86_64-apple-darwin"),
+            None,
+            None,
+            None,
+        );
+    assert_eq!(mac_x64_cmd, "build");
+    assert_eq!(mac_x64_tgt.as_deref(), Some("x86_64-apple-darwin"));
+    assert_eq!(
+        mac_x64_envs,
+        vec![("MACOSX_DEPLOYMENT_TARGET".to_string(), "10.15".to_string())]
+    );
+    let (_, _, mac_arm_envs): (String, Option<String>, Vec<(String, String)>) =
+        resolve_desktop_compat_build_plan(
+            DesktopTargetKind::Macos,
+            Some("aarch64-apple-darwin"),
+            None,
+            None,
+            None,
+        );
+    assert_eq!(
+        mac_arm_envs,
+        vec![("MACOSX_DEPLOYMENT_TARGET".to_string(), "11.0".to_string())]
+    );
+    let (_, _, mac_override_envs): (String, Option<String>, Vec<(String, String)>) =
+        resolve_desktop_compat_build_plan(
+            DesktopTargetKind::Macos,
+            Some("x86_64-apple-darwin"),
+            None,
+            Some("12.0"),
+            None,
+        );
+    assert!(mac_override_envs.is_empty());
+    let (_, _, win_envs): (String, Option<String>, Vec<(String, String)>) =
+        resolve_desktop_compat_build_plan(
+            DesktopTargetKind::Windows,
+            Some("x86_64-pc-windows-msvc"),
+            None,
+            None,
+            None,
+        );
+    assert_eq!(
+        win_envs,
+        vec![(
+            "RUSTFLAGS".to_string(),
+            "-C target-feature=+crt-static".to_string()
+        )]
+    );
+    let (_, _, win_append_envs): (String, Option<String>, Vec<(String, String)>) =
+        resolve_desktop_compat_build_plan(
+            DesktopTargetKind::Windows,
+            Some("aarch64-pc-windows-msvc"),
+            Some("-C opt-level=3"),
+            None,
+            None,
+        );
+    assert_eq!(
+        win_append_envs,
+        vec![(
+            "RUSTFLAGS".to_string(),
+            "-C opt-level=3 -C target-feature=+crt-static".to_string()
+        )]
+    );
+    let (_, _, win_already_envs): (String, Option<String>, Vec<(String, String)>) =
+        resolve_desktop_compat_build_plan(
+            DesktopTargetKind::Windows,
+            Some("x86_64-pc-windows-msvc"),
+            Some("-C target-feature=+crt-static"),
+            None,
+            None,
+        );
+    assert!(win_already_envs.is_empty());
+    let (_, _, win_gnu_envs): (String, Option<String>, Vec<(String, String)>) =
+        resolve_desktop_compat_build_plan(
+            DesktopTargetKind::Windows,
+            Some("x86_64-pc-windows-gnu"),
+            None,
+            None,
+            None,
+        );
+    assert!(win_gnu_envs.is_empty());
+    let (lin_zig_cmd, lin_zig_tgt, lin_zig_envs): (String, Option<String>, Vec<(String, String)>) =
+        resolve_desktop_compat_build_plan(
+            DesktopTargetKind::Linux,
+            Some("x86_64-unknown-linux-gnu"),
+            None,
+            None,
+            Some("2.28"),
+        );
+    assert_eq!(lin_zig_cmd, "zigbuild");
+    assert_eq!(
+        lin_zig_tgt.as_deref(),
+        Some("x86_64-unknown-linux-gnu.2.28")
+    );
+    assert!(lin_zig_envs.is_empty());
+    let (lin_plain_cmd, lin_plain_tgt, _): (String, Option<String>, Vec<(String, String)>) =
+        resolve_desktop_compat_build_plan(
+            DesktopTargetKind::Linux,
+            Some("x86_64-unknown-linux-gnu"),
+            None,
+            None,
+            None,
+        );
+    assert_eq!(lin_plain_cmd, "build");
+    assert_eq!(lin_plain_tgt.as_deref(), Some("x86_64-unknown-linux-gnu"));
+    let (cli_cmd, _, cli_envs): (String, Option<String>, Vec<(String, String)>) =
+        resolve_desktop_compat_build_plan(DesktopTargetKind::Cli, None, None, None, None);
+    assert_eq!(cli_cmd, "build");
+    assert!(cli_envs.is_empty());
     assert!(plist_xml.contains("<string>dev.euv.showcase</string>"));
     assert!(plist_xml.contains("<string>euv-example</string>"));
     assert!(plist_xml.contains("<key>NSMicrophoneUsageDescription</key>"));
@@ -1002,6 +1130,7 @@ fn desktop_installers_build_deb_macos_app_dmg_and_windows_scripts() {
     let deb_control: String = render_linux_deb_control(&spec, 128);
     assert!(deb_control.contains("Package: euv-showcase"));
     assert!(deb_control.contains("Architecture: amd64"));
+    assert!(deb_control.contains("Depends: libc6 (>= 2.28)"));
 
     let iss_x64: String = Cli::render_windows_inno_script(
         &spec,

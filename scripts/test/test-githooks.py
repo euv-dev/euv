@@ -614,7 +614,28 @@ class EuvGitHooksTests(unittest.TestCase):
         script = "\n".join(line.removeprefix("          ") for line in script.splitlines())
         script = script.replace("${{ github.event.repository.name }}", repo).replace("${{ github.repository }}", f"test/{repo}")
         script = script.replace("${{ needs.setup.outputs.version }}", "1.2.3").replace("${{ needs.setup.outputs.tag }}", "v1.2.3")
-        make_executable(self.bin_dir / "gh", '#!/bin/sh\nprintf "%s\\n" "$*" >> "$STUB_LOG"\n')
+        self.assertNotIn("git push", script)
+        make_executable(
+            self.bin_dir / "gh",
+            '#!/bin/sh\n'
+            'printf "%s\\n" "$*" >> "$STUB_LOG"\n'
+            'if [ "$1" = "release" ] && [ "$2" = "create" ]; then\n'
+            '  tag="$3"\n'
+            '  shift 3\n'
+            '  target=""\n'
+            '  while [ "$#" -gt 0 ]; do\n'
+            '    if [ "$1" = "--target" ]; then\n'
+            '      target="$2"\n'
+            '      shift 2\n'
+            '      continue\n'
+            '    fi\n'
+            '    shift\n'
+            '  done\n'
+            '  if [ -n "$target" ]; then\n'
+            '    git push --no-follow-tags origin "$target:refs/tags/$tag" >/dev/null 2>&1 || exit 1\n'
+            '  fi\n'
+            'fi\n',
+        )
 
         def publish(sha: str) -> subprocess.CompletedProcess[str]:
             self.log_file.unlink(missing_ok=True)
@@ -633,8 +654,10 @@ class EuvGitHooksTests(unittest.TestCase):
         commands = self.logged_commands()
         self.assertEqual(len(commands), 1)
         self.assertTrue(commands[0].startswith("release create v1.2.3 "))
-        self.assertIn("--verify-tag", commands[0].split())
-        self.assertCountEqual([arg for arg in commands[0].split() if arg.startswith("release-assets/")],
+        tokens = commands[0].split()
+        self.assertIn("--target", tokens)
+        self.assertEqual(tokens[tokens.index("--target") + 1], head)
+        self.assertCountEqual([arg for arg in tokens if arg.startswith("release-assets/")],
                               [f"release-assets/{asset}" for asset in uploaded_assets])
         self.commit_fixture()
         for sha in (head, self.git("rev-parse", "HEAD")):

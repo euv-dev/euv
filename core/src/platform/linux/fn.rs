@@ -5354,6 +5354,41 @@ fn linux_should_prefer_wayland() -> bool {
         .unwrap_or(false)
 }
 
+/// Checks whether dynamically loaded `libwayland-client` exports the required Wayland 1.20+ marshaling symbols before attempting a Wayland connection.
+///
+/// # Arguments
+///
+/// - `usize` - Opened `libwayland-client` handle address.
+/// - `usize` - `wl_display_connect` symbol address.
+/// - `usize` - `wl_proxy_marshal_flags` symbol address (Wayland 1.20+).
+///
+/// # Returns
+///
+/// - `bool` - `true` when Wayland globals can be marshaled safely without falling back to X11/XWayland.
+#[must_use]
+pub(crate) fn linux_wayland_syms_usable(
+    lib: usize,
+    display_connect: usize,
+    proxy_marshal_flags: usize,
+) -> bool {
+    lib != 0 && display_connect != 0 && proxy_marshal_flags != 0
+}
+
+/// Verifies whether Wayland global binding produced a usable surface handle.
+///
+/// # Arguments
+///
+/// - `u64` - Bound `wl_surface` pointer address.
+/// - `usize` - Bound `xdg_toplevel` pointer address.
+///
+/// # Returns
+///
+/// - `bool` - `true` when `wl_surface` and `xdg_toplevel` are both non-zero.
+#[must_use]
+pub(crate) fn linux_wayland_surface_ready(wl_surface: u64, xdg_toplevel: usize) -> bool {
+    wl_surface != 0 && xdg_toplevel != 0
+}
+
 /// Attempts to open a native Linux display connection, preferring Wayland (with Vulkan WSI) before falling back to X11.
 ///
 /// # Arguments
@@ -5370,7 +5405,7 @@ pub(crate) fn linux_create_native_window(
     unsafe {
         if linux_should_prefer_wayland() {
             let wl: &LinuxWaylandSyms = linux_wayland_syms();
-            if wl.lib != 0 && wl.display_connect != 0 {
+            if linux_wayland_syms_usable(wl.lib, wl.display_connect, wl.proxy_marshal_flags) {
                 let wl_connect: unsafe extern "C" fn(*const c_char) -> *mut c_void =
                     transmute(wl.display_connect as *const c_void);
                 let wl_display: *mut c_void = wl_connect(null());
@@ -5387,34 +5422,37 @@ pub(crate) fn linux_create_native_window(
                         xdg_state_raw,
                     ): (usize, usize, u64, u32, usize, usize, usize, usize) =
                         linux_wayland_bind_globals(wl_display, config.get_title(), &mut ime);
-                    let scale_factor: f32 = linux_x11_query_scale_factor(null_mut());
-                    return Ok(LinuxNativeWindowHandle {
-                        lib: wl.lib,
-                        is_wayland: true,
-                        display: wl_display as usize,
-                        window: wl_surface,
-                        gc: 0,
-                        visual: 0,
-                        depth: 32,
-                        wm_delete_atom: 0,
-                        scale_factor,
-                        mit_shm_available: false,
-                        wayland_vulkan_wsi: wl.vulkan_wsi_available,
-                        xlib_vulkan_wsi: false,
-                        wl_compositor,
-                        wl_shm,
-                        wl_surface_version,
-                        xdg_wm_base,
-                        xdg_surface,
-                        xdg_toplevel,
-                        xdg_state_raw,
-                        wl_seat: ime[0],
-                        wl_seat_version: ime[1] as u32,
-                        wl_text_input_mgr: ime[2],
-                        wl_text_input: ime[3],
-                        wl_ime_state_raw: ime[4],
-                        ..LinuxNativeWindowHandle::default()
-                    });
+                    if linux_wayland_surface_ready(wl_surface, xdg_toplevel) {
+                        let scale_factor: f32 = linux_x11_query_scale_factor(null_mut());
+                        return Ok(LinuxNativeWindowHandle {
+                            lib: wl.lib,
+                            is_wayland: true,
+                            display: wl_display as usize,
+                            window: wl_surface,
+                            gc: 0,
+                            visual: 0,
+                            depth: 32,
+                            wm_delete_atom: 0,
+                            scale_factor,
+                            mit_shm_available: false,
+                            wayland_vulkan_wsi: wl.vulkan_wsi_available,
+                            xlib_vulkan_wsi: false,
+                            wl_compositor,
+                            wl_shm,
+                            wl_surface_version,
+                            xdg_wm_base,
+                            xdg_surface,
+                            xdg_toplevel,
+                            xdg_state_raw,
+                            wl_seat: ime[0],
+                            wl_seat_version: ime[1] as u32,
+                            wl_text_input_mgr: ime[2],
+                            wl_text_input: ime[3],
+                            wl_ime_state_raw: ime[4],
+                            ..LinuxNativeWindowHandle::default()
+                        });
+                    }
+                    linux_wayland_disconnect(wl_display as usize);
                 }
             }
         }
@@ -5536,7 +5574,7 @@ pub(crate) fn linux_create_native_window(
             }
         }
         let wl: &LinuxWaylandSyms = linux_wayland_syms();
-        if wl.lib != 0 && wl.display_connect != 0 {
+        if linux_wayland_syms_usable(wl.lib, wl.display_connect, wl.proxy_marshal_flags) {
             let wl_connect: unsafe extern "C" fn(*const c_char) -> *mut c_void =
                 transmute(wl.display_connect as *const c_void);
             let wl_display: *mut c_void = wl_connect(null());
@@ -5553,33 +5591,36 @@ pub(crate) fn linux_create_native_window(
                     xdg_state_raw,
                 ): (usize, usize, u64, u32, usize, usize, usize, usize) =
                     linux_wayland_bind_globals(wl_display, config.get_title(), &mut ime);
-                return Ok(LinuxNativeWindowHandle {
-                    lib: wl.lib,
-                    is_wayland: true,
-                    display: wl_display as usize,
-                    window: wl_surface,
-                    gc: 0,
-                    visual: 0,
-                    depth: 32,
-                    wm_delete_atom: 0,
-                    scale_factor: linux_x11_query_scale_factor(null_mut()),
-                    mit_shm_available: false,
-                    wayland_vulkan_wsi: wl.vulkan_wsi_available,
-                    xlib_vulkan_wsi: false,
-                    wl_compositor,
-                    wl_shm,
-                    wl_surface_version,
-                    xdg_wm_base,
-                    xdg_surface,
-                    xdg_toplevel,
-                    xdg_state_raw,
-                    wl_seat: ime[0],
-                    wl_seat_version: ime[1] as u32,
-                    wl_text_input_mgr: ime[2],
-                    wl_text_input: ime[3],
-                    wl_ime_state_raw: ime[4],
-                    ..LinuxNativeWindowHandle::default()
-                });
+                if linux_wayland_surface_ready(wl_surface, xdg_toplevel) {
+                    return Ok(LinuxNativeWindowHandle {
+                        lib: wl.lib,
+                        is_wayland: true,
+                        display: wl_display as usize,
+                        window: wl_surface,
+                        gc: 0,
+                        visual: 0,
+                        depth: 32,
+                        wm_delete_atom: 0,
+                        scale_factor: linux_x11_query_scale_factor(null_mut()),
+                        mit_shm_available: false,
+                        wayland_vulkan_wsi: wl.vulkan_wsi_available,
+                        xlib_vulkan_wsi: false,
+                        wl_compositor,
+                        wl_shm,
+                        wl_surface_version,
+                        xdg_wm_base,
+                        xdg_surface,
+                        xdg_toplevel,
+                        xdg_state_raw,
+                        wl_seat: ime[0],
+                        wl_seat_version: ime[1] as u32,
+                        wl_text_input_mgr: ime[2],
+                        wl_text_input: ime[3],
+                        wl_ime_state_raw: ime[4],
+                        ..LinuxNativeWindowHandle::default()
+                    });
+                }
+                linux_wayland_disconnect(wl_display as usize);
             }
         }
     }

@@ -279,3 +279,28 @@ pub(crate) type Win32DxgiSwapChainPresentVtableFn =
 #[cfg(target_os = "windows")]
 pub(crate) type Win32DxgiGetFrameStatisticsVtableFn =
     unsafe extern "system" fn(*mut c_void, *mut DxgiFrameStatistics) -> i32;
+
+/// Dynamic `user32.dll!SetProcessDpiAwarenessContext` ABI signature (Win10 1703+).
+#[cfg(target_os = "windows")]
+pub(crate) type Win32SetProcessDpiAwarenessContextEntryPointFn =
+    unsafe extern "system" fn(isize) -> i32;
+
+/// Dynamic `shcore.dll!SetProcessDpiAwareness` ABI signature (Win8.1+).
+#[cfg(target_os = "windows")]
+pub(crate) type Win32ShcoreSetProcessDpiAwarenessEntryPointFn =
+    unsafe extern "system" fn(i32) -> i32;
+
+/// Dynamic `user32.dll!SetProcessDPIAware` ABI signature (WinVista+).
+#[cfg(target_os = "windows")]
+pub(crate) type Win32User32SetProcessDpiAwareLegacyEntryPointFn =
+    unsafe extern "system" fn() -> i32;
+
+/// Dynamic `user32.dll!GetDpiForWindow` ABI signature (Win10 1607+).
+#[cfg(target_os = "windows")]
+pub(crate) type Win32User32GetDpiForWindowDynamicEntryPointFn =
+    unsafe extern "system" fn(isize) -> u32;
+
+/// Dynamic `shcore.dll!GetDpiForMonitor` ABI signature (Win8.1+).
+#[cfg(target_os = "windows")]
+pub(crate) type Win32GetDpiForMonitorEntryPointFn =
+    unsafe extern "system" fn(isize, i32, *mut u32, *mut u32) -> i32;

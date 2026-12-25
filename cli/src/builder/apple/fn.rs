@@ -98,6 +98,7 @@ pub(crate) fn render_ios_info_plist(version: &str, build_number: &str, bundle_id
     </array>\n\
     <key>CADisableMinimumFrameDurationOnPhone</key><true/>\n\
     <key>LSRequiresIPhoneOS</key><true/>\n\
+    <key>MinimumOSVersion</key><string>{IOS_MIN_OS_VERSION}</string>\n\
     <key>NSAppTransportSecurity</key>\n\
     <dict>\n\
         <key>NSAllowsArbitraryLoads</key><true/>\n\
@@ -522,7 +523,13 @@ fn compile_and_link_ios(
     }
     cargo_args.push(OsStr::new(MOBILE_ARG_TARGET));
     cargo_args.push(OsStr::new(triple));
-    let cargo_envs: [(&str, &OsStr); 1] = [(ENV_APPLE_BUILD_VERSION, OsStr::new(version))];
+    let cargo_envs: [(&str, &OsStr); 2] = [
+        (ENV_APPLE_BUILD_VERSION, OsStr::new(version)),
+        (
+            ENV_IPHONEOS_DEPLOYMENT_TARGET,
+            OsStr::new(IOS_MIN_OS_VERSION),
+        ),
+    ];
     run_checked_command(
         Path::new(MOBILE_CMD_CARGO),
         &cargo_args,

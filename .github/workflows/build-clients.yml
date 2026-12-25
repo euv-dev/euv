@@ -76,6 +76,15 @@ jobs:
         with:
           python-version: '3.14'
 
+      - name: install cargo-zigbuild for linux glibc 2.28 compatibility
+        if: matrix.cli_target == 'linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m pip install --user --break-system-packages cargo-zigbuild || python3 -m pip install --user cargo-zigbuild
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/cargo-zigbuild" --version
+
       - name: install rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -94,7 +103,23 @@ jobs:
           set -euo pipefail
           VERSION="$(python -B scripts/package_version.py)"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          cargo build --release --target "${{ matrix.target }}" -p euv-example --bin euv-example -p euv-cli --bin euv
+          if [ "${{ matrix.cli_target }}" = "linux" ]; then
+            export EUV_LINUX_GLIBC="2.28"
+            cargo zigbuild --release --target "${{ matrix.target }}.${EUV_LINUX_GLIBC}" -p euv-example --bin euv-example -p euv-cli --bin euv
+          elif [ "${{ matrix.cli_target }}" = "windows" ]; then
+            export RUSTFLAGS="${RUSTFLAGS:+${RUSTFLAGS} }-C target-feature=+crt-static"
+            cargo build --release --target "${{ matrix.target }}" -p euv-example --bin euv-example -p euv-cli --bin euv
+          else
+            cargo build --release --target "${{ matrix.target }}" -p euv-example --bin euv-example -p euv-cli --bin euv
+          fi
+          SHOWCASE_BIN="target/${{ matrix.target }}/release/euv-example${{ matrix.ext }}"
+          if [ "${{ matrix.cli_target }}" = "linux" ]; then
+            MAX_GLIBC="$(objdump -T "${SHOWCASE_BIN}" | grep -oE 'GLIBC_[0-9]+\.[0-9]+' | sort -Vu | tail -n 1 || true)"
+            echo "Verified Linux max GLIBC symbol: ${MAX_GLIBC:-none}"
+            python3 -c 'import sys; s=sys.argv[1]; v=tuple(int(x) for x in s.removeprefix("GLIBC_").split(".")); assert v <= (2, 28), f"GLIBC too new: {s}"' "${MAX_GLIBC:-GLIBC_2.17}"
+          elif [ "${{ matrix.cli_target }}" = "windows" ] && command -v objdump >/dev/null 2>&1; then
+            ! objdump -p "${SHOWCASE_BIN}" | grep -iE 'DLL Name: VCRUNTIME140|GetDpiForWindow'
+          fi
           OUT_DIR="dist/client-${{ matrix.platform }}"
           INSTALLER_NAME="$(eval "echo \"${{ matrix.installer_name }}\"")"
           if [ "${{ matrix.smoke }}" = "true" ]; then
@@ -160,7 +185,7 @@ jobs:
       - name: cache rust dependencies
         uses: ./.github/actions/cache-cargo
         env:
-          RUSTFLAGS: '-C target-feature=+bulk-memory --cfg getrandom_backend="wasm_js" -C target-feature=+simd128'
+          RUSTFLAGS: '-C target-feature=+bulk-memory --cfg getrandom_backend="wasm_js"'
           CARGO_PROFILE_RELEASE_PANIC: abort
         with:
           lane: clients-web-wasm32-unknown-unknown-release
@@ -245,9 +270,15 @@ jobs:
           fi
           for entry in "${MACOS_ENTRIES[@]}"; do
             IFS=':' read -r ARCH INSTALLER_ARCH TARGET SMOKE CLEAN <<< "${entry}"
+            if [ "${TARGET}" = "x86_64-apple-darwin" ]; then
+              export MACOSX_DEPLOYMENT_TARGET="10.15"
+            else
+              export MACOSX_DEPLOYMENT_TARGET="11.0"
+            fi
             OUT_DIR="dist/client-macos-${ARCH}"
             INSTALLER_NAME="EuvShowcase-${VERSION}-macos-${INSTALLER_ARCH}.dmg"
             cargo build --release --target "${TARGET}" -p euv-example --bin euv-example -p euv-cli --bin euv
+            otool -l "target/${TARGET}/release/euv-example" | grep -E "minos ${MACOSX_DEPLOYMENT_TARGET}|version ${MACOSX_DEPLOYMENT_TARGET}"
             if [ "${SMOKE}" = "true" ]; then
               cp "target/${TARGET}/release/euv" "${HOST_CLI}"
               chmod +x "${HOST_CLI}"
@@ -276,6 +307,7 @@ jobs:
       - name: build release ios bundles and libraries
         env:
           CARGO_PROFILE_RELEASE_LTO: thin
+          IPHONEOS_DEPLOYMENT_TARGET: '14.0'
         run: |
           set -euo pipefail
           VERSION="${{ steps.package.outputs.version }}"
@@ -288,6 +320,7 @@ jobs:
             --no-launch \
             --archive "dist/ios/EuvShowcase-${VERSION}-ios-sim-arm64.tar.gz"
           test "$(tar -xOzf "dist/ios/EuvShowcase-${VERSION}-ios-sim-arm64.tar.gz" EuvShowcase.app/Info.plist | plutil -extract CFBundleShortVersionString raw -o - -)" = "$VERSION"
+          test "$(tar -xOzf "dist/ios/EuvShowcase-${VERSION}-ios-sim-arm64.tar.gz" EuvShowcase.app/Info.plist | plutil -extract MinimumOSVersion raw -o - -)" = "14.0"
           ls -lh "dist/ios/EuvShowcase-${VERSION}-ios-sim-arm64.tar.gz"
           rm -rf target/mobile-hosts/ios-host target/aarch64-apple-ios-sim
           for entry in \

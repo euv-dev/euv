@@ -211,8 +211,7 @@ pub(crate) const WEB_ATTR_TABINDEX: &str = "tabindex";
 pub(crate) const WEB_BODY_STYLE: &str = "margin:0;padding:0;width:100vw;height:100vh;height:100dvh;overflow:hidden;background:#09090b;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;outline:none;";
 
 /// Inline CSS prefix for the full-viewport 1:1 physical canvas surface.
-pub(crate) const WEB_CANVAS_STYLE_PREFIX: &str =
-    "position:fixed;inset:0;width:100%;height:100%;display:block;outline:none;cursor:";
+pub(crate) const WEB_CANVAS_STYLE_PREFIX: &str = "position:fixed;top:0;right:0;bottom:0;left:0;width:100%;height:100%;display:block;outline:none;cursor:";
 
 /// Inline CSS fixed-position prefix for a visual-viewport-bound canvas surface when a mobile soft keyboard shrinks or offsets `visualViewport`.
 pub(crate) const WEB_CANVAS_STYLE_FIXED_PREFIX: &str = "position:fixed;";
@@ -230,7 +229,10 @@ pub(crate) const WEB_PROP_STYLE: &str = "style";
 pub(crate) const WEB_PROP_CURSOR: &str = "cursor";
 
 /// Inline CSS style keeping a pre-warming standby `<canvas>` hidden underneath the active canvas until atomic frame-boundary handoff.
-pub(crate) const WEB_STANDBY_CANVAS_STYLE: &str = "position:fixed;inset:0;width:100%;height:100%;display:block;outline:none;margin:0;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;z-index:0;visibility:hidden;opacity:0;pointer-events:none;";
+pub(crate) const WEB_STANDBY_CANVAS_STYLE: &str = "position:fixed;top:0;right:0;bottom:0;left:0;width:100%;height:100%;display:block;outline:none;margin:0;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;z-index:0;visibility:hidden;opacity:0;pointer-events:none;";
+
+/// Legacy `MediaQueryList.addListener` method name used as Safari < 14 fallback.
+pub(crate) const WEB_METHOD_ADD_LISTENER: &str = "addListener";
 
 /// HTML `data-euv-canvas-role` attribute name marking active vs standby presentation canvases.
 pub(crate) const WEB_ATTR_CANVAS_ROLE: &str = "data-euv-canvas-role";

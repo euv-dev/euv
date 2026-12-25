@@ -102,6 +102,88 @@ pub(crate) fn stage_desktop_artifacts(
     Ok((staged_files, icon_written, archive_written))
 }
 
+/// Resolves the macOS deployment target (`"10.15"` for Intel `x86_64`, `"11.0"` for Apple Silicon) from a Rust target triple or architecture label.
+///
+/// # Arguments
+///
+/// - `Option<&str>` - Optional Rust target triple or architecture string.
+///
+/// # Returns
+///
+/// - `&'static str` - Minimum macOS deployment version string.
+#[must_use]
+pub(crate) fn macos_deployment_target_for_arch(arch_or_triple: Option<&str>) -> &'static str {
+    if arch_or_triple.is_some_and(|val: &str| val.contains(DESKTOP_ARCH_X86_64)) {
+        MACOS_MIN_SYSTEM_VERSION_X86_64
+    } else {
+        MACOS_MIN_SYSTEM_VERSION
+    }
+}
+
+/// Computes backward-compatible Cargo invocation settings (subcommand, optional target override, and environment variables) for desktop builds.
+///
+/// # Arguments
+///
+/// - `DesktopTargetKind` - Target desktop platform kind.
+/// - `Option<&str>` - Optional explicit Rust target triple.
+/// - `Option<&str>` - Existing `RUSTFLAGS` environment variable value.
+/// - `Option<&str>` - Existing `MACOSX_DEPLOYMENT_TARGET` environment variable value.
+/// - `Option<&str>` - Optional `EUV_LINUX_GLIBC` version ceiling (for example `"2.28"`).
+///
+/// # Returns
+///
+/// - `(String, Option<String>, Vec<(String, String)>)` - Cargo subcommand (`"build"` or `"zigbuild"`), effective `--target` argument, and compatibility environment overrides.
+#[must_use]
+pub(crate) fn resolve_desktop_compat_build_plan(
+    target: DesktopTargetKind,
+    triple: Option<&str>,
+    existing_rustflags: Option<&str>,
+    existing_macos_min: Option<&str>,
+    linux_glibc: Option<&str>,
+) -> (String, Option<String>, Vec<(String, String)>) {
+    let mut subcmd: String = DESKTOP_ARG_BUILD.to_string();
+    let mut target_arg: Option<String> = triple.map(str::to_string);
+    let mut envs: Vec<(String, String)> = Vec::new();
+    match target {
+        DesktopTargetKind::Macos => {
+            let has_override: bool =
+                existing_macos_min.is_some_and(|val: &str| !val.trim().is_empty());
+            if !has_override {
+                let min_os: &str = macos_deployment_target_for_arch(triple);
+                envs.push((ENV_MACOSX_DEPLOYMENT_TARGET.to_string(), min_os.to_string()));
+            }
+        }
+        DesktopTargetKind::Windows => {
+            let is_msvc: bool =
+                triple.is_none_or(|t: &str| t.ends_with(DESKTOP_TRIPLE_MSVC_SUFFIX));
+            if is_msvc {
+                let base: &str = existing_rustflags.map(str::trim).unwrap_or("");
+                if !base.contains(DESKTOP_WIN_CRT_STATIC_TOKEN) {
+                    let next_flags: String = if base.is_empty() {
+                        DESKTOP_WIN_CRT_STATIC_FLAG.to_string()
+                    } else {
+                        format!("{base} {DESKTOP_WIN_CRT_STATIC_FLAG}")
+                    };
+                    envs.push((ENV_DESKTOP_RUSTFLAGS.to_string(), next_flags));
+                }
+            }
+        }
+        DesktopTargetKind::Linux => {
+            let glibc_opt: Option<&str> = linux_glibc
+                .map(str::trim)
+                .filter(|val: &&str| !val.is_empty());
+            if let (Some(glibc), Some(raw_triple)) = (glibc_opt, triple)
+                && raw_triple.ends_with(DESKTOP_TRIPLE_LINUX_GNU_SUFFIX)
+            {
+                subcmd = DESKTOP_ARG_ZIGBUILD.to_string();
+                target_arg = Some(format!("{raw_triple}.{glibc}"));
+            }
+        }
+        DesktopTargetKind::Tui | DesktopTargetKind::Cli => {}
+    }
+    (subcmd, target_arg, envs)
+}
+
 /// Builds, optionally smoke-tests and AI-schema-verifies, stages, and archives a desktop or terminal client.
 ///
 /// # Arguments
@@ -123,11 +205,25 @@ pub(crate) fn build_desktop_client(config: &DesktopBuildConfig) -> io::Result<De
     };
     let bundle_cli: bool =
         config.get_include_cli() && meta.has_cli_member && meta.package_name != DESKTOP_CLI_PACKAGE;
-    let mut app_cargo_args: Vec<String> = vec![DESKTOP_ARG_BUILD.to_string()];
+    let existing_rf: Option<String> = env::var(ENV_DESKTOP_RUSTFLAGS).ok();
+    let existing_macos_min: Option<String> = env::var(ENV_MACOSX_DEPLOYMENT_TARGET).ok();
+    let linux_glibc: Option<String> = env::var(ENV_LINUX_GLIBC).ok();
+    let (cargo_subcmd, effective_target, compat_envs): (
+        String,
+        Option<String>,
+        Vec<(String, String)>,
+    ) = resolve_desktop_compat_build_plan(
+        target,
+        config.try_get_target_triple().as_deref(),
+        existing_rf.as_deref(),
+        existing_macos_min.as_deref(),
+        linux_glibc.as_deref(),
+    );
+    let mut app_cargo_args: Vec<String> = vec![cargo_subcmd.clone()];
     if config.get_release() {
         app_cargo_args.push(DESKTOP_ARG_RELEASE.to_string());
     }
-    if let Some(triple) = config.try_get_target_triple() {
+    if let Some(triple) = effective_target.as_ref() {
         app_cargo_args.push(DESKTOP_ARG_TARGET.to_string());
         app_cargo_args.push(triple.clone());
     }
@@ -142,13 +238,16 @@ pub(crate) fn build_desktop_client(config: &DesktopBuildConfig) -> io::Result<De
         .current_dir(repo_root)
         .args(&app_cargo_args)
         .env(ENV_DESKTOP_BUILD_VERSION, &version);
+    for (env_k, env_v) in compat_envs.iter() {
+        let _: &mut Command = app_build_cmd.env(env_k, env_v);
+    }
     run_desktop_command(&mut app_build_cmd)?;
     if bundle_cli {
-        let mut cli_cargo_args: Vec<String> = vec![DESKTOP_ARG_BUILD.to_string()];
+        let mut cli_cargo_args: Vec<String> = vec![cargo_subcmd];
         if config.get_release() {
             cli_cargo_args.push(DESKTOP_ARG_RELEASE.to_string());
         }
-        if let Some(triple) = config.try_get_target_triple() {
+        if let Some(triple) = effective_target.as_ref() {
             cli_cargo_args.push(DESKTOP_ARG_TARGET.to_string());
             cli_cargo_args.push(triple.clone());
         }
@@ -159,6 +258,9 @@ pub(crate) fn build_desktop_client(config: &DesktopBuildConfig) -> io::Result<De
             .current_dir(repo_root)
             .args(&cli_cargo_args)
             .env(ENV_DESKTOP_BUILD_VERSION, &version);
+        for (env_k, env_v) in compat_envs.iter() {
+            let _: &mut Command = cli_build_cmd.env(env_k, env_v);
+        }
         run_desktop_command(&mut cli_build_cmd)?;
     }
     let profile_dir: &str = if config.get_release() {
@@ -383,7 +485,10 @@ pub(crate) fn render_macos_info_plist(spec: &DesktopInstallerSpec) -> String {
             DESKTOP_PLACEHOLDER_VERSION,
             &xml_escape_attr(spec.get_version()),
         )
-        .replace(DESKTOP_PLACEHOLDER_MIN_OS, MACOS_MIN_SYSTEM_VERSION)
+        .replace(
+            DESKTOP_PLACEHOLDER_MIN_OS,
+            macos_deployment_target_for_arch(Some(spec.get_arch_label().as_str())),
+        )
 }
 
 /// Returns the safe ad-hoc-compatible non-sandboxed macOS entitlements XML property list.
@@ -538,6 +643,14 @@ pub(crate) fn render_linux_desktop_entry(spec: &DesktopInstallerSpec) -> String 
 #[must_use]
 pub(crate) fn render_linux_deb_control(spec: &DesktopInstallerSpec, installed_kb: u64) -> String {
     let deb_pkg: String = sanitize_deb_package_name(spec.get_app_name());
+    let extra_deps: String = env::var(ENV_LINUX_DEB_EXTRA_DEPENDS)
+        .ok()
+        .map(|val: String| val.trim().to_string())
+        .filter(|val: &String| !val.is_empty())
+        .map_or_else(
+            || DEB_DEFAULT_DEPENDS.to_string(),
+            |extra: String| format!("{DEB_DEFAULT_DEPENDS}, {extra}"),
+        );
     format!(
         concat!(
             "Package: {pkg}\n",
@@ -545,6 +658,7 @@ pub(crate) fn render_linux_deb_control(spec: &DesktopInstallerSpec, installed_kb
             "Section: utils\n",
             "Priority: optional\n",
             "Architecture: {arch}\n",
+            "Depends: {deps}\n",
             "Installed-Size: {kb}\n",
             "Maintainer: {maint}\n",
             "Description: {app} native desktop application\n",
@@ -553,6 +667,7 @@ pub(crate) fn render_linux_deb_control(spec: &DesktopInstallerSpec, installed_kb
         pkg = deb_pkg,
         ver = spec.get_version(),
         arch = spec.get_deb_arch(),
+        deps = extra_deps,
         kb = installed_kb.max(1),
         maint = DEB_DEFAULT_MAINTAINER,
         app = spec.get_app_name()

@@ -2555,7 +2555,7 @@ static void euvPersistHotUpdateDeepLinkConfig(NSURL *url) {
     }
 }
 
-- (void)windowScene:(UIWindowScene *)windowScene didUpdateEffectiveGeometry:(UIWindowSceneGeometry *)previousEffectiveGeometry {
+- (void)windowScene:(UIWindowScene *)windowScene didUpdateEffectiveGeometry:(UIWindowSceneGeometry *)previousEffectiveGeometry API_AVAILABLE(ios(16.0)) {
     [self syncWindowGeometry:windowScene];
 }
 

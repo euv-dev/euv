@@ -17,165 +17,58 @@ pub(crate) fn aaudio_write_result(accepted: i32) -> Result<usize, AudioOutputErr
 }
 
 #[cfg(target_os = "android")]
-#[link(name = "aaudio")]
 unsafe extern "C" {
-    /// Allocates a stream builder.
+    /// Dynamically opens a POSIX shared object on Android.
     ///
     /// # Arguments
     ///
-    /// - `*mut *mut c_void` - Native stream builder handle or result address.
+    /// - `*const c_char` - Null-terminated shared library name.
+    /// - `i32` - Loader flags (`RTLD_NOW`).
     ///
     /// # Returns
     ///
-    /// - `i32` - Nonnegative status or frame count, or a negative AAudio error.
-    pub(crate) fn AAudio_createStreamBuilder(builder: *mut *mut c_void) -> i32;
+    /// - `*mut c_void` - Library handle or null when absent on older API levels.
+    pub(crate) fn dlopen(filename: *const c_char, flags: i32) -> *mut c_void;
 
-    /// Disposes the builder after attempting to open the stream.
+    /// Resolves a symbol from an open Android shared object handle.
     ///
     /// # Arguments
     ///
-    /// - `*mut c_void` - Native stream builder handle or result address.
+    /// - `*mut c_void` - Library handle returned by `dlopen`.
+    /// - `*const c_char` - Null-terminated symbol name.
     ///
     /// # Returns
     ///
-    /// - `i32` - Nonnegative status or frame count, or a negative AAudio error.
-    pub(crate) fn AAudioStreamBuilder_delete(builder: *mut c_void) -> i32;
+    /// - `*mut c_void` - Symbol address or null.
+    pub(crate) fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
 
-    /// Opens the configured output stream.
+    /// Closes an open Android shared object handle.
     ///
     /// # Arguments
     ///
-    /// - `*mut c_void` - Native stream builder handle or result address.
-    /// - `*mut *mut c_void` - Native AAudio stream handle or result address.
+    /// - `*mut c_void` - Library handle returned by `dlopen`.
     ///
     /// # Returns
     ///
-    /// - `i32` - Nonnegative status or frame count, or a negative AAudio error.
-    pub(crate) fn AAudioStreamBuilder_openStream(
-        builder: *mut c_void,
-        stream: *mut *mut c_void,
-    ) -> i32;
+    /// - `i32` - Zero on success or a non-zero error code.
+    pub(crate) fn dlclose(handle: *mut c_void) -> i32;
+}
 
-    /// Selects the mixer sample rate.
-    ///
-    /// # Arguments
-    ///
-    /// - `*mut c_void` - Native stream builder handle or result address.
-    /// - `i32` - Frames per second.
-    pub(crate) fn AAudioStreamBuilder_setSampleRate(builder: *mut c_void, rate: i32);
-
-    /// Requests stereo PCM.
-    ///
-    /// # Arguments
-    ///
-    /// - `*mut c_void` - Native stream builder handle or result address.
-    /// - `i32` - PCM channel count.
-    pub(crate) fn AAudioStreamBuilder_setChannelCount(builder: *mut c_void, channels: i32);
-
-    /// Selects media routing for games.
-    ///
-    /// # Arguments
-    ///
-    /// - `*mut c_void` - Native stream builder handle or result address.
-    /// - `i32` - Requested audio usage.
-    pub(crate) fn AAudioStreamBuilder_setUsage(builder: *mut c_void, usage: i32);
-
-    /// Labels sound effects for Android audio policy.
-    ///
-    /// # Arguments
-    ///
-    /// - `*mut c_void` - Native stream builder handle or result address.
-    /// - `i32` - Requested content classification.
-    pub(crate) fn AAudioStreamBuilder_setContentType(builder: *mut c_void, content: i32);
-
-    /// Suggests a low-latency shared stream.
-    ///
-    /// # Arguments
-    ///
-    /// - `*mut c_void` - Native stream builder handle or result address.
-    /// - `i32` - Performance preference.
-    pub(crate) fn AAudioStreamBuilder_setPerformanceMode(builder: *mut c_void, mode: i32);
-
-    /// Specifies the interleaved float sample representation.
-    ///
-    /// # Arguments
-    ///
-    /// - `*mut c_void` - Native stream builder handle or result address.
-    /// - `i32` - PCM format identifier.
-    pub(crate) fn AAudioStreamBuilder_setFormat(builder: *mut c_void, format: i32);
-
-    /// Starts the configured output stream.
-    ///
-    /// # Arguments
-    ///
-    /// - `*mut c_void` - Native AAudio stream handle or result address.
-    ///
-    /// # Returns
-    ///
-    /// - `i32` - Nonnegative status or frame count, or a negative AAudio error.
-    pub(crate) fn AAudioStream_requestStart(stream: *mut c_void) -> i32;
-
-    /// Stops playback before closing.
-    ///
-    /// # Arguments
-    ///
-    /// - `*mut c_void` - Native AAudio stream handle or result address.
-    ///
-    /// # Returns
-    ///
-    /// - `i32` - Nonnegative status or frame count, or a negative AAudio error.
-    pub(crate) fn AAudioStream_requestStop(stream: *mut c_void) -> i32;
-
-    /// Releases the owned output stream.
-    ///
-    /// # Arguments
-    ///
-    /// - `*mut c_void` - Native AAudio stream handle or result address.
-    ///
-    /// # Returns
-    ///
-    /// - `i32` - Nonnegative status or frame count, or a negative AAudio error.
-    pub(crate) fn AAudioStream_close(stream: *mut c_void) -> i32;
-
-    /// Queues stereo frames without retaining the source buffer.
-    ///
-    /// # Arguments
-    ///
-    /// - `*mut c_void` - Native AAudio stream handle or result address.
-    /// - `*const c_void` - Contiguous stereo PCM samples.
-    /// - `i32` - Stereo frame count.
-    /// - `i64` - Maximum wait in nanoseconds.
-    ///
-    /// # Returns
-    ///
-    /// - `i32` - Nonnegative status or frame count, or a negative AAudio error.
-    pub(crate) fn AAudioStream_write(
-        stream: *mut c_void,
-        buffer: *const c_void,
-        frames: i32,
-        timeout_ns: i64,
-    ) -> i32;
-
-    /// Queries the underlying hardware burst size.
-    ///
-    /// # Arguments
-    ///
-    /// - `*mut c_void` - Native AAudio stream handle or result address.
-    ///
-    /// # Returns
-    ///
-    /// - `i32` - Nonnegative status or frame count, or a negative AAudio error.
-    pub(crate) fn AAudioStream_getFramesPerBurst(stream: *mut c_void) -> i32;
-
-    /// Requests a bounded latency in stereo frames.
-    ///
-    /// # Arguments
-    ///
-    /// - `*mut c_void` - Native AAudio stream handle or result address.
-    /// - `i32` - Stereo frame count.
-    ///
-    /// # Returns
-    ///
-    /// - `i32` - Nonnegative status or frame count, or a negative AAudio error.
-    pub(crate) fn AAudioStream_setBufferSizeInFrames(stream: *mut c_void, frames: i32) -> i32;
+/// Resolves one null-terminated AAudio symbol from an opened `libaaudio.so` handle.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Open `libaaudio.so` library handle.
+/// - `&'static str` - Symbol name without embedded null bytes.
+///
+/// # Returns
+///
+/// - `*mut c_void` - Symbol pointer or null when unavailable on the device API level.
+#[cfg(target_os = "android")]
+pub(crate) fn resolve_aaudio_symbol(library: *mut c_void, symbol: &'static str) -> *mut c_void {
+    let Ok(name) = CString::new(symbol) else {
+        return null_mut();
+    };
+    // SAFETY: `library` is a live handle returned by `dlopen` and `name` is null-terminated.
+    unsafe { dlsym(library, name.as_ptr().cast::<c_char>()) }
 }

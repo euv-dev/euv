@@ -244,10 +244,12 @@ public final class EuvActivity extends Activity {
     };
 
     private Display resolveActiveDisplay() {
-        try {
-            Display d = getDisplay();
-            if (d != null) return d;
-        } catch (Throwable ignored) {
+        if (Build.VERSION.SDK_INT >= 30) {
+            try {
+                Display d = getDisplay();
+                if (d != null) return d;
+            } catch (Throwable ignored) {
+            }
         }
         try {
             DisplayManager dm = (DisplayManager) getSystemService(Context.DISPLAY_SERVICE);
@@ -275,17 +277,27 @@ public final class EuvActivity extends Activity {
         canvasView.dispatchThemeChanged(isDark);
         Window win = getWindow();
         if (win != null) {
-            WindowInsetsController ctrl = win.getInsetsController();
-            if (ctrl != null) {
-                int appearance = isDark
-                    ? 0
-                    : (WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                        | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
-                ctrl.setSystemBarsAppearance(
-                    appearance,
-                    WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                        | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
-                );
+            if (Build.VERSION.SDK_INT >= 30) {
+                WindowInsetsController ctrl = win.getInsetsController();
+                if (ctrl != null) {
+                    int appearance = isDark
+                        ? 0
+                        : (WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                            | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
+                    ctrl.setSystemBarsAppearance(
+                        appearance,
+                        WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                            | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+                    );
+                }
+            } else if (win.getDecorView() != null) {
+                View decor = win.getDecorView();
+                int vis = decor.getSystemUiVisibility();
+                int lightFlags = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                if (Build.VERSION.SDK_INT >= 26) {
+                    lightFlags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                }
+                decor.setSystemUiVisibility(isDark ? (vis & ~lightFlags) : (vis | lightFlags));
             }
         }
         String localeTag = Locale.getDefault().toLanguageTag();
@@ -423,15 +435,28 @@ public final class EuvActivity extends Activity {
                 win.setStatusBarContrastEnforced(false);
                 win.setNavigationBarContrastEnforced(false);
             }
-            WindowInsetsController ctrl = win.getInsetsController();
-            if (ctrl != null) {
-                int barTypes = WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars();
-                if (enabled) {
-                    ctrl.hide(barTypes);
-                    ctrl.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-                } else {
-                    ctrl.show(barTypes);
+            if (Build.VERSION.SDK_INT >= 30) {
+                WindowInsetsController ctrl = win.getInsetsController();
+                if (ctrl != null) {
+                    int barTypes = WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars();
+                    if (enabled) {
+                        ctrl.hide(barTypes);
+                        ctrl.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                    } else {
+                        ctrl.show(barTypes);
+                    }
                 }
+            } else if (win.getDecorView() != null) {
+                View decor = win.getDecorView();
+                int flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                    | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                    | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
+                if (enabled) {
+                    flags |= View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                        | View.SYSTEM_UI_FLAG_FULLSCREEN
+                        | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION;
+                }
+                decor.setSystemUiVisibility(flags);
             }
         }
         if (canvasView != null) {
@@ -475,7 +500,15 @@ public final class EuvActivity extends Activity {
         activityDestroyed = false;
         sessionGen = EuvNativeBridge.registerHostActivity(this);
         Window win = getWindow();
-        win.setDecorFitsSystemWindows(false);
+        if (Build.VERSION.SDK_INT >= 30) {
+            win.setDecorFitsSystemWindows(false);
+        } else if (win.getDecorView() != null) {
+            win.getDecorView().setSystemUiVisibility(
+                View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                    | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                    | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+            );
+        }
         win.setStatusBarColor(Color.TRANSPARENT);
         win.setNavigationBarColor(Color.TRANSPARENT);
         if (Build.VERSION.SDK_INT >= 29) {
@@ -488,7 +521,7 @@ public final class EuvActivity extends Activity {
         WindowManager.LayoutParams lp = win.getAttributes();
         if (Build.VERSION.SDK_INT >= 30) {
             lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
-        } else {
+        } else if (Build.VERSION.SDK_INT >= 28) {
             lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
         }
         win.setAttributes(lp);
@@ -541,17 +574,26 @@ public final class EuvActivity extends Activity {
         decor.post(() -> {
             if (activityDestroyed || isDestroyed()) return;
             selectHighestRefreshMode(win);
-            WindowInsetsController ctrl = win.getInsetsController();
-            if (ctrl != null) {
-                int appearance = isNight
-                    ? 0
-                    : (WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                        | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
-                ctrl.setSystemBarsAppearance(
-                    appearance,
-                    WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                        | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
-                );
+            if (Build.VERSION.SDK_INT >= 30) {
+                WindowInsetsController ctrl = win.getInsetsController();
+                if (ctrl != null) {
+                    int appearance = isNight
+                        ? 0
+                        : (WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                            | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
+                    ctrl.setSystemBarsAppearance(
+                        appearance,
+                        WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                            | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+                    );
+                }
+            } else {
+                int vis = decor.getSystemUiVisibility();
+                int lightFlags = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                if (Build.VERSION.SDK_INT >= 26) {
+                    lightFlags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                }
+                decor.setSystemUiVisibility(isNight ? (vis & ~lightFlags) : (vis | lightFlags));
             }
             if (canvasView != null) {
                 canvasView.requestSafeAreaRefresh();
@@ -1170,14 +1212,17 @@ public final class EuvActivity extends Activity {
             } catch (Throwable ignored) {
             }
             try {
-                Display d = ctx.getDisplay();
+                Display d = null;
+                if (Build.VERSION.SDK_INT >= 30) {
+                    d = ctx.getDisplay();
+                }
                 if (d == null) {
                     DisplayManager dm = (DisplayManager) ctx.getSystemService(Context.DISPLAY_SERVICE);
                     if (dm != null) {
                         d = dm.getDisplay(Display.DEFAULT_DISPLAY);
                     }
                 }
-                if (d != null) {
+                if (d != null && Build.VERSION.SDK_INT >= 29) {
                     DisplayCutout cutout = d.getCutout();
                     fallbackPx = Math.max(fallbackPx, extractCutoutTopPx(cutout, ctx));
                 }
@@ -1187,7 +1232,7 @@ public final class EuvActivity extends Activity {
         }
 
         private int extractCutoutTopPx(DisplayCutout cutout, Context ctx) {
-            if (cutout == null) return 0;
+            if (Build.VERSION.SDK_INT < 28 || cutout == null) return 0;
             int topPx = Math.max(0, cutout.getSafeInsetTop());
             int screenH = ctx.getResources().getDisplayMetrics().heightPixels;
             int maxTopBand = screenH > 0 ? (screenH / 3) : 600;
@@ -1268,44 +1313,86 @@ public final class EuvActivity extends Activity {
             if (insets == null) return;
             Context ctx = getContext();
             refreshDensity(ctx);
-            int topTypes = WindowInsets.Type.statusBars()
-                | WindowInsets.Type.displayCutout();
-            int edgeTypes = WindowInsets.Type.navigationBars()
-                | WindowInsets.Type.displayCutout();
-            Insets visibleTop = insets.getInsets(topTypes);
-            Insets ignoringTop = insets.getInsetsIgnoringVisibility(topTypes);
-            Insets visibleEdges = insets.getInsets(edgeTypes);
-            Insets ignoringEdges = insets.getInsetsIgnoringVisibility(edgeTypes);
-            Insets ime = insets.getInsets(WindowInsets.Type.ime());
             float d = displayDensity;
             boolean acceptImeSample = fromImeAnimation || !imeAnimating;
             float top;
             float right;
             float bottom;
             float left;
-            if (immersiveFullscreen) {
-                top = 0.0f;
-                right = 0.0f;
-                bottom = 0.0f;
-                left = 0.0f;
+            float rawImeHeight;
+            boolean rawImeVisible;
+            if (Build.VERSION.SDK_INT >= 30) {
+                int topTypes = WindowInsets.Type.statusBars()
+                    | WindowInsets.Type.displayCutout();
+                int edgeTypes = WindowInsets.Type.navigationBars()
+                    | WindowInsets.Type.displayCutout();
+                Insets visibleTop = insets.getInsets(topTypes);
+                Insets ignoringTop = insets.getInsetsIgnoringVisibility(topTypes);
+                Insets visibleEdges = insets.getInsets(edgeTypes);
+                Insets ignoringEdges = insets.getInsetsIgnoringVisibility(edgeTypes);
+                Insets ime = insets.getInsets(WindowInsets.Type.ime());
+                if (immersiveFullscreen) {
+                    top = 0.0f;
+                    right = 0.0f;
+                    bottom = 0.0f;
+                    left = 0.0f;
+                } else {
+                    int cutoutTopPx = extractCutoutTopPx(insets.getDisplayCutout(), ctx);
+                    int fallbackTopPx = queryFallbackStatusBarHeightPx(ctx);
+                    int topPx = Math.max(
+                        Math.max(visibleTop.top, ignoringTop.top),
+                        Math.max(cutoutTopPx, fallbackTopPx)
+                    );
+                    int rightPx = Math.max(visibleEdges.right, ignoringEdges.right);
+                    int bottomPx = Math.max(visibleEdges.bottom, ignoringEdges.bottom);
+                    int leftPx = Math.max(visibleEdges.left, ignoringEdges.left);
+                    float roundInset = computeRoundWatchSafeInsetDp(ctx);
+                    top = Math.max(roundInset, topPx / d);
+                    right = Math.max(roundInset, rightPx / d);
+                    bottom = Math.max(roundInset, bottomPx / d);
+                    left = Math.max(roundInset, leftPx / d);
+                }
+                rawImeHeight = ime.bottom / d;
+                rawImeVisible = ime.bottom > 0;
             } else {
-                int cutoutTopPx = extractCutoutTopPx(insets.getDisplayCutout(), ctx);
-                int fallbackTopPx = queryFallbackStatusBarHeightPx(ctx);
-                int topPx = Math.max(
-                    Math.max(visibleTop.top, ignoringTop.top),
-                    Math.max(cutoutTopPx, fallbackTopPx)
-                );
-                int rightPx = Math.max(visibleEdges.right, ignoringEdges.right);
-                int bottomPx = Math.max(visibleEdges.bottom, ignoringEdges.bottom);
-                int leftPx = Math.max(visibleEdges.left, ignoringEdges.left);
-                float roundInset = computeRoundWatchSafeInsetDp(ctx);
-                top = Math.max(roundInset, topPx / d);
-                right = Math.max(roundInset, rightPx / d);
-                bottom = Math.max(roundInset, bottomPx / d);
-                left = Math.max(roundInset, leftPx / d);
+                @SuppressWarnings("deprecation")
+                int sysTopPx = Math.max(0, insets.getSystemWindowInsetTop());
+                @SuppressWarnings("deprecation")
+                int sysRightPx = Math.max(0, insets.getSystemWindowInsetRight());
+                @SuppressWarnings("deprecation")
+                int sysBottomPx = Math.max(0, insets.getSystemWindowInsetBottom());
+                @SuppressWarnings("deprecation")
+                int sysLeftPx = Math.max(0, insets.getSystemWindowInsetLeft());
+                int navPx = 0;
+                try {
+                    int navId = ctx.getResources().getIdentifier("navigation_bar_height", "dimen", "android");
+                    if (navId > 0) {
+                        navPx = Math.min(ctx.getResources().getDimensionPixelSize(navId), Math.round(48.0f * d));
+                    }
+                } catch (Throwable ignored) {
+                }
+                boolean legacyIme = sysBottomPx > (navPx + Math.round(80.0f * d));
+                rawImeVisible = legacyIme;
+                rawImeHeight = legacyIme ? (sysBottomPx / d) : 0.0f;
+                if (immersiveFullscreen) {
+                    top = 0.0f;
+                    right = 0.0f;
+                    bottom = 0.0f;
+                    left = 0.0f;
+                } else {
+                    int cutoutTopPx = (Build.VERSION.SDK_INT >= 28)
+                        ? extractCutoutTopPx(insets.getDisplayCutout(), ctx)
+                        : 0;
+                    int fallbackTopPx = queryFallbackStatusBarHeightPx(ctx);
+                    int topPx = Math.max(sysTopPx, Math.max(cutoutTopPx, fallbackTopPx));
+                    int bottomPx = legacyIme ? navPx : sysBottomPx;
+                    float roundInset = computeRoundWatchSafeInsetDp(ctx);
+                    top = Math.max(roundInset, topPx / d);
+                    right = Math.max(roundInset, sysRightPx / d);
+                    bottom = Math.max(roundInset, bottomPx / d);
+                    left = Math.max(roundInset, sysLeftPx / d);
+                }
             }
-            float rawImeHeight = ime.bottom / d;
-            boolean rawImeVisible = ime.bottom > 0;
             boolean imeVisible;
             float imeHeight;
             boolean imeHiddenNow;
@@ -2221,10 +2308,15 @@ public final class EuvActivity extends Activity {
                     ? event.getAxisValue(MotionEvent.AXIS_HSCROLL)
                     : 0.0f;
                 if (vAxis != 0.0f || hAxis != 0.0f) {
-                    float vFactor = ViewConfiguration.get(getContext()).getScaledVerticalScrollFactor();
-                    if (vFactor <= 0.0f) vFactor = 48.0f;
-                    float hFactor = ViewConfiguration.get(getContext()).getScaledHorizontalScrollFactor();
-                    if (hFactor <= 0.0f) hFactor = vFactor;
+                    float vFactor = 48.0f * Math.max(1.0f, displayDensity);
+                    float hFactor = vFactor;
+                    if (Build.VERSION.SDK_INT >= 26) {
+                        ViewConfiguration vc = ViewConfiguration.get(getContext());
+                        float vcV = vc.getScaledVerticalScrollFactor();
+                        if (vcV > 0.0f) vFactor = vcV;
+                        float vcH = vc.getScaledHorizontalScrollFactor();
+                        hFactor = vcH > 0.0f ? vcH : vFactor;
+                    }
                     float dx = hAxis * hFactor / Math.max(1.0f, renderScale);
                     float dy = -vAxis * vFactor / Math.max(1.0f, renderScale);
                     renderHandler.post(() -> {

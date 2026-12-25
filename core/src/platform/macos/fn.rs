@@ -3757,6 +3757,24 @@ pub(crate) fn macos_reveal_native_window(ns_window: usize) {
     }
 }
 
+/// Checks whether an Objective-C object responds to `sel` before invoking version-gated macOS APIs.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Target Objective-C object pointer.
+/// - `*mut c_void` - Selector pointer returned by `objc_sel`.
+///
+/// # Returns
+///
+/// - `bool` - `true` when `receiver` is non-null and responds to `sel`.
+#[must_use]
+pub(crate) fn objc_responds_to(receiver: *mut c_void, sel: *mut c_void) -> bool {
+    if receiver.is_null() || sel.is_null() {
+        return false;
+    }
+    objc_send_bool1(receiver, objc_sel(OBJC_SEL_RESPONDS_TO_SELECTOR), sel)
+}
+
 /// Queries the native hardware refresh rate of a specific `NSWindow`'s screen (or main screen fallback).
 ///
 /// # Arguments
@@ -3770,8 +3788,9 @@ pub(crate) fn macos_reveal_native_window(ns_window: usize) {
 pub(crate) fn macos_window_refresh_rate_hz(ns_window: *mut c_void) -> f32 {
     if !ns_window.is_null() {
         let win_screen: *mut c_void = objc_send_ptr0(ns_window, objc_sel(OBJC_SEL_SCREEN));
-        if !win_screen.is_null() {
-            let hz: isize = objc_send_isize0(win_screen, objc_sel(OBJC_SEL_MAX_FPS));
+        let max_fps_sel: *mut c_void = objc_sel(OBJC_SEL_MAX_FPS);
+        if objc_responds_to(win_screen, max_fps_sel) {
+            let hz: isize = objc_send_isize0(win_screen, max_fps_sel);
             if hz >= 24 {
                 return (hz as f32).max(MIN_REFRESH_RATE_HZ);
             }
@@ -3780,7 +3799,7 @@ pub(crate) fn macos_window_refresh_rate_hz(ns_window: *mut c_void) -> f32 {
     macos_display_refresh_rate_hz()
 }
 
-/// Queries the macOS main display maximum refresh rate via `NSScreen.mainScreen.maximumFramesPerSecond`.
+/// Queries the macOS main display maximum refresh rate via `NSScreen.mainScreen.maximumFramesPerSecond` when supported (macOS 12.0+).
 ///
 /// # Returns
 ///
@@ -3789,10 +3808,11 @@ pub(crate) fn macos_window_refresh_rate_hz(ns_window: *mut c_void) -> f32 {
 pub(crate) fn macos_display_refresh_rate_hz() -> f32 {
     let screen_cls: *mut c_void = objc_class(OBJC_CLS_NS_SCREEN);
     let screen: *mut c_void = objc_send_ptr0(screen_cls, objc_sel(OBJC_SEL_MAIN_SCREEN));
-    if screen.is_null() {
-        return 60.0;
+    let max_fps_sel: *mut c_void = objc_sel(OBJC_SEL_MAX_FPS);
+    if !objc_responds_to(screen, max_fps_sel) {
+        return FALLBACK_REFRESH_RATE_HZ;
     }
-    let hz: isize = objc_send_isize0(screen, objc_sel(OBJC_SEL_MAX_FPS));
+    let hz: isize = objc_send_isize0(screen, max_fps_sel);
     if hz >= 24 {
         (hz as f32).max(MIN_REFRESH_RATE_HZ)
     } else {
@@ -3921,9 +3941,13 @@ pub(crate) fn macos_query_a11y_preferences() -> A11yPreferences {
     if ws.is_null() {
         return A11yPreferences::default();
     }
-    let reduce_motion: bool = objc_send_bool0(ws, objc_sel(OBJC_SEL_REDUCE_MOTION));
-    let high_contrast: bool = objc_send_bool0(ws, objc_sel(OBJC_SEL_INCREASE_CONTRAST));
-    let voiceover: bool = objc_send_bool0(ws, objc_sel(OBJC_SEL_VOICEOVER_ENABLED));
+    let reduce_sel: *mut c_void = objc_sel(OBJC_SEL_REDUCE_MOTION);
+    let contrast_sel: *mut c_void = objc_sel(OBJC_SEL_INCREASE_CONTRAST);
+    let vo_sel: *mut c_void = objc_sel(OBJC_SEL_VOICEOVER_ENABLED);
+    let reduce_motion: bool = objc_responds_to(ws, reduce_sel) && objc_send_bool0(ws, reduce_sel);
+    let high_contrast: bool =
+        objc_responds_to(ws, contrast_sel) && objc_send_bool0(ws, contrast_sel);
+    let voiceover: bool = objc_responds_to(ws, vo_sel) && objc_send_bool0(ws, vo_sel);
     A11yPreferences::new(
         reduce_motion,
         high_contrast,
@@ -3945,7 +3969,11 @@ pub(crate) fn macos_system_theme() -> ThemeMode {
     }
     let app_cls: *mut c_void = objc_class(OBJC_CLS_NS_APPLICATION);
     let app: *mut c_void = objc_send_ptr0(app_cls, objc_sel(OBJC_SEL_SHARED_APP));
-    let appearance: *mut c_void = objc_send_ptr0(app, objc_sel(OBJC_SEL_EFFECTIVE_APPEARANCE));
+    let eff_sel: *mut c_void = objc_sel(OBJC_SEL_EFFECTIVE_APPEARANCE);
+    if !objc_responds_to(app, eff_sel) {
+        return ThemeMode::Light;
+    }
+    let appearance: *mut c_void = objc_send_ptr0(app, eff_sel);
     let name_ns: *mut c_void = objc_send_ptr0(appearance, objc_sel(OBJC_SEL_NAME));
     let utf8_ptr: *const c_char =
         objc_send_ptr0(name_ns, objc_sel(OBJC_SEL_UTF8_STRING)).cast::<c_char>();
@@ -3970,11 +3998,14 @@ pub(crate) fn macos_configure_metal_layer_defaults(
     if metal_layer.is_null() {
         return;
     }
-    objc_send_void_bool(
-        metal_layer,
-        objc_sel(OBJC_SEL_SET_DISPLAY_SYNC_ENABLED),
-        metal_preferred_display_sync_enabled_for_mode(present_mode),
-    );
+    let sync_sel: *mut c_void = objc_sel(OBJC_SEL_SET_DISPLAY_SYNC_ENABLED);
+    if objc_responds_to(metal_layer, sync_sel) {
+        objc_send_void_bool(
+            metal_layer,
+            sync_sel,
+            metal_preferred_display_sync_enabled_for_mode(present_mode),
+        );
+    }
     let gravity_ns: *mut c_void =
         macos_cached_ns_string(&MACOS_CA_GRAVITY_TOP_LEFT_NS, CA_GRAVITY_TOP_LEFT);
     if !gravity_ns.is_null() {
@@ -3984,18 +4015,16 @@ pub(crate) fn macos_configure_metal_layer_defaults(
             gravity_ns,
         );
     }
-    objc_send_void_bool(
-        metal_layer,
-        objc_sel(OBJC_SEL_SET_PRESENTS_WITH_TRANSACTION),
-        false,
-    );
+    let tx_sel: *mut c_void = objc_sel(OBJC_SEL_SET_PRESENTS_WITH_TRANSACTION);
+    if objc_responds_to(metal_layer, tx_sel) {
+        objc_send_void_bool(metal_layer, tx_sel, false);
+    }
+    let cs_sel: *mut c_void = objc_sel(OBJC_SEL_SET_COLORSPACE);
     let srgb_space: usize = macos_create_device_rgb_space();
     if srgb_space != 0 {
-        let _: *mut c_void = objc_send_ptr1(
-            metal_layer,
-            objc_sel(OBJC_SEL_SET_COLORSPACE),
-            srgb_space as *mut c_void,
-        );
+        if objc_responds_to(metal_layer, cs_sel) {
+            let _: *mut c_void = objc_send_ptr1(metal_layer, cs_sel, srgb_space as *mut c_void);
+        }
         macos_release_color_space(srgb_space);
     }
 }
@@ -4222,11 +4251,10 @@ pub(crate) fn macos_create_native_window(
             },
         );
         objc_send_void_bool(metal_layer, objc_sel(OBJC_SEL_SET_FRAMEBUFFER_ONLY), true);
-        objc_send_void_usize(
-            metal_layer,
-            objc_sel(OBJC_SEL_SET_MAX_DRAWABLE_COUNT),
-            MACOS_METAL_MAX_DRAWABLE_COUNT,
-        );
+        let max_draw_sel: *mut c_void = objc_sel(OBJC_SEL_SET_MAX_DRAWABLE_COUNT);
+        if objc_responds_to(metal_layer, max_draw_sel) {
+            objc_send_void_usize(metal_layer, max_draw_sel, MACOS_METAL_MAX_DRAWABLE_COUNT);
+        }
         macos_configure_metal_layer_defaults(metal_layer, present_mode);
         macos_apply_window_background_color(0, metal_layer as usize, init_bg_color);
         let _: *mut c_void = objc_send_ptr1(ns_view, objc_sel(OBJC_SEL_SET_LAYER), metal_layer);
@@ -4505,7 +4533,8 @@ pub(crate) fn macos_low_power_mode() -> bool {
     if info.is_null() {
         return false;
     }
-    objc_send_bool0(info, objc_sel(OBJC_SEL_IS_LOW_POWER_MODE))
+    let low_power_sel: *mut c_void = objc_sel(OBJC_SEL_IS_LOW_POWER_MODE);
+    objc_responds_to(info, low_power_sel) && objc_send_bool0(info, low_power_sel)
 }
 
 /// Queries the monotonic `changeCount` of the macOS general `NSPasteboard`.

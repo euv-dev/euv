@@ -12,6 +12,12 @@ pub(crate) static WIN32_D3D11_SYMS: OnceLock<Win32D3d11Syms> = OnceLock::new();
 /// Process-wide dynamically loaded `imm32.dll` symbol table for native Windows IME positioning and composition.
 pub(crate) static WIN32_IMM32_SYMS: OnceLock<Win32Imm32Syms> = OnceLock::new();
 
+/// Process-wide cached `user32.dll!GetDpiForWindow` address (`0` when running on pre-Win10-1607).
+pub(crate) static WIN32_GET_DPI_FOR_WINDOW_FN: OnceLock<usize> = OnceLock::new();
+
+/// Process-wide cached `shcore.dll!GetDpiForMonitor` address (`0` when running on pre-Win8.1).
+pub(crate) static WIN32_GET_DPI_FOR_MONITOR_FN: OnceLock<usize> = OnceLock::new();
+
 thread_local! {
     /// Thread-local Win32 event queue populated synchronously by `win32_wnd_proc`.
     pub(crate) static WIN32_EVENT_QUEUE: RefCell<Vec<Win32QueuedEvent>> = const { RefCell::new(Vec::new()) };

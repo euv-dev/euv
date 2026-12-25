@@ -80,6 +80,7 @@ jobs:
           set -euo pipefail
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           API_LEVEL="35"
+          NDK_API_LEVEL="24"
           BUILD_TOOLS="35.0.0"
           SDKMANAGER=""
           for candidate in \
@@ -109,9 +110,9 @@ jobs:
             NDK_DIR="$(find "${SDK_ROOT}/ndk" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
           fi
           NDK_LLVM_BIN="${NDK_DIR}/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          LINKER="${NDK_LLVM_BIN}/${{ matrix.clang_prefix }}${API_LEVEL}-clang"
+          LINKER="${NDK_LLVM_BIN}/${{ matrix.clang_prefix }}${NDK_API_LEVEL}-clang"
           if [ ! -x "$LINKER" ]; then
-            LINKER="$(find "${NDK_LLVM_BIN}" -maxdepth 1 -name '${{ matrix.clang_prefix }}*-clang' | sort -V | tail -n 1)"
+            LINKER="$(find "${NDK_LLVM_BIN}" -maxdepth 1 -name '${{ matrix.clang_prefix }}*-clang' | sort -V | head -n 1)"
           fi
           {
             echo "ANDROID_HOME=${SDK_ROOT}"

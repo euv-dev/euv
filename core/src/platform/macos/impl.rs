@@ -241,11 +241,11 @@ impl MacOsPlatform {
             .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
         let layer_ptr: usize = rec.get_metal_layer();
         if layer_ptr != 0 {
-            objc_send_void_bool(
-                layer_ptr as *mut c_void,
-                objc_sel(OBJC_SEL_SET_DISPLAY_SYNC_ENABLED),
-                enabled,
-            );
+            let layer_obj: *mut c_void = layer_ptr as *mut c_void;
+            let sync_sel: *mut c_void = objc_sel(OBJC_SEL_SET_DISPLAY_SYNC_ENABLED);
+            if objc_responds_to(layer_obj, sync_sel) {
+                objc_send_void_bool(layer_obj, sync_sel, enabled);
+            }
         }
         let MacOsWindowRecord { metal_driver, .. } = rec;
         if let Some(driver_arc) = metal_driver.as_ref()

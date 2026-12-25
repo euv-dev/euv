@@ -2,8 +2,8 @@
 pub(crate) const ANDROID_DEFAULT_API_LEVEL: &str = "35";
 /// Default Android SDK build-tools version directory.
 pub(crate) const ANDROID_DEFAULT_BUILD_TOOLS: &str = "35.0.0";
-/// Minimum Android API level for DEX compilation and AndroidManifest minSdkVersion.
-pub(crate) const ANDROID_MIN_SDK_LEVEL: &str = "30";
+/// Minimum Android API level for DEX compilation, NDK native linking, and AndroidManifest minSdkVersion (Android 7.0 Nougat).
+pub(crate) const ANDROID_MIN_SDK_LEVEL: &str = "24";
 /// Default Android application package identifier.
 pub(crate) const ANDROID_DEFAULT_PACKAGE_ID: &str = "dev.euv.showcase";
 /// Package declaration replaced when specializing the Java host templates.
@@ -316,10 +316,31 @@ pub(crate) const ANDROID_HOST_LIB_RS_TEMPLATE: &str = include_str!("host_lib.rs.
 pub(crate) const ANDROID_JAVA_BRIDGE_TEMPLATE: &str = include_str!("euv_native_bridge.java.tmpl");
 /// Embedded Android Java Activity host source template.
 pub(crate) const ANDROID_JAVA_ACTIVITY_TEMPLATE: &str = include_str!("euv_activity.java.tmpl");
-/// Android light launch theme resource XML.
+/// Android base light launch theme resource XML (API 24+ safe; API 29 contrast attributes live in `values-v29`).
 pub(crate) const ANDROID_STYLES_LIGHT_XML: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="euv_launch_bg">#FAFAFA</color>
+    <style name="EuvLaunchTheme" parent="@android:style/Theme.DeviceDefault.Light.NoActionBar">
+        <item name="android:windowBackground">@color/euv_launch_bg</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+</resources>
+"#;
+/// Android base dark launch theme resource XML (API 24+ safe; API 29 contrast attributes live in `values-night-v29`).
+pub(crate) const ANDROID_STYLES_NIGHT_XML: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="euv_launch_bg">#09090B</color>
+    <style name="EuvLaunchTheme" parent="@android:style/Theme.DeviceDefault.NoActionBar">
+        <item name="android:windowBackground">@color/euv_launch_bg</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+</resources>
+"#;
+/// Android API 29+ light launch theme disabling automatic bar contrast scrims.
+pub(crate) const ANDROID_STYLES_V29_XML: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<resources>
     <style name="EuvLaunchTheme" parent="@android:style/Theme.DeviceDefault.Light.NoActionBar">
         <item name="android:windowBackground">@color/euv_launch_bg</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
@@ -329,10 +350,9 @@ pub(crate) const ANDROID_STYLES_LIGHT_XML: &str = r#"<?xml version="1.0" encodin
     </style>
 </resources>
 "#;
-/// Android dark launch theme resource XML.
-pub(crate) const ANDROID_STYLES_NIGHT_XML: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+/// Android API 29+ dark launch theme disabling automatic bar contrast scrims.
+pub(crate) const ANDROID_STYLES_NIGHT_V29_XML: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="euv_launch_bg">#09090B</color>
     <style name="EuvLaunchTheme" parent="@android:style/Theme.DeviceDefault.NoActionBar">
         <item name="android:windowBackground">@color/euv_launch_bg</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
@@ -429,6 +449,10 @@ pub(crate) const MOBILE_FILE_HOST_CONFIG_RS: &str = "host_config.rs";
 pub(crate) const DIR_VALUES: &str = "values";
 /// Android night values resource subdirectory.
 pub(crate) const DIR_VALUES_NIGHT: &str = "values-night";
+/// Android API 29 values resource subdirectory.
+pub(crate) const DIR_VALUES_V29: &str = "values-v29";
+/// Android API 29 night values resource subdirectory.
+pub(crate) const DIR_VALUES_NIGHT_V29: &str = "values-night-v29";
 /// Android API 31 values resource subdirectory.
 pub(crate) const DIR_VALUES_V31: &str = "values-v31";
 /// Android API 31 night values resource subdirectory.

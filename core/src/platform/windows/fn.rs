@@ -508,16 +508,6 @@ unsafe extern "system" {
     ///
     /// - `i32` - Non-zero if released.
     fn ReleaseDC(hwnd: isize, hdc: isize) -> i32;
-    /// Queries per-window DPI on Windows 10+.
-    ///
-    /// # Arguments
-    ///
-    /// - `isize` - Window `HWND`.
-    ///
-    /// # Returns
-    ///
-    /// - `u32` - Dots per inch (default `96`).
-    fn GetDpiForWindow(hwnd: isize) -> u32;
     /// Non-blockingly inspects the thread message queue.
     ///
     /// # Arguments
@@ -843,21 +833,120 @@ pub(crate) fn win32_wide(text: &str) -> Vec<u16> {
     wide
 }
 
-/// Enables Per-Monitor-V2 DPI awareness dynamically on Windows 10+ when `SetProcessDpiAwarenessContext` is available.
+/// Enables Per-Monitor-V2 DPI awareness dynamically on Windows 10 1703+, falling back to `shcore.dll!SetProcessDpiAwareness` (Windows 8.1+) and `user32.dll!SetProcessDPIAware` (Windows Vista/7/8).
 fn win32_enable_dpi_awareness() {
     let user32_wide: Vec<u16> = win32_wide(WIN32_DLL_USER32);
-    // SAFETY: Dynamically resolves optional Windows 10+ DPI API without failing on older runtimes.
+    // SAFETY: Dynamically resolves optional Windows DPI APIs without adding static IAT dependencies that break pre-Win10 runtimes.
     unsafe {
         let user32: isize = GetModuleHandleW(user32_wide.as_ptr());
         if user32 != 0 {
             let sym: *mut c_void =
                 GetProcAddress(user32 as *mut c_void, WIN32_SYM_SET_DPI_CONTEXT.as_ptr());
             if !sym.is_null() {
-                let func: unsafe extern "system" fn(isize) -> i32 = transmute(sym);
-                let _: i32 = func(DPI_AWARENESS_CONTEXT_PER_MONITOR_V2);
+                let func: Win32SetProcessDpiAwarenessContextEntryPointFn = transmute(sym);
+                if func(DPI_AWARENESS_CONTEXT_PER_MONITOR_V2) != 0 {
+                    return;
+                }
+            }
+        }
+        let shcore_mod: *mut c_void = LoadLibraryA(WIN32_DLL_SHCORE_ASCII.as_ptr());
+        if !shcore_mod.is_null() {
+            let sym: *mut c_void =
+                GetProcAddress(shcore_mod, WIN32_SYM_SET_PROCESS_DPI_AWARENESS.as_ptr());
+            if !sym.is_null() {
+                let func: Win32ShcoreSetProcessDpiAwarenessEntryPointFn = transmute(sym);
+                if func(WIN32_PROCESS_PER_MONITOR_DPI_AWARE) >= 0 {
+                    return;
+                }
+            }
+        }
+        if user32 != 0 {
+            let sym: *mut c_void = GetProcAddress(
+                user32 as *mut c_void,
+                WIN32_SYM_SET_PROCESS_DPI_AWARE.as_ptr(),
+            );
+            if !sym.is_null() {
+                let func: Win32User32SetProcessDpiAwareLegacyEntryPointFn = transmute(sym);
+                let _: i32 = func();
             }
         }
     }
+}
+
+/// Queries per-window DPI dynamically via `user32.dll!GetDpiForWindow` (Win10 1607+), falling back to `shcore.dll!GetDpiForMonitor` (Win8.1+) and GDI `GetDeviceCaps(LOGPIXELSX)` (Win7+).
+///
+/// # Arguments
+///
+/// - `isize` - Target window `HWND` (`0` queries desktop primary DPI).
+///
+/// # Returns
+///
+/// - `u32` - Effective horizontal DPI (default `96`).
+#[must_use]
+pub(crate) fn win32_dpi_for_window(hwnd: isize) -> u32 {
+    let get_dpi_addr: usize = *WIN32_GET_DPI_FOR_WINDOW_FN.get_or_init(|| -> usize {
+        let user32_wide: Vec<u16> = win32_wide(WIN32_DLL_USER32);
+        // SAFETY: Queries optional Win10 1607+ symbol from already-loaded `user32.dll`.
+        unsafe {
+            let user32: isize = GetModuleHandleW(user32_wide.as_ptr());
+            if user32 != 0 {
+                GetProcAddress(user32 as *mut c_void, WIN32_SYM_GET_DPI_FOR_WINDOW.as_ptr())
+                    as usize
+            } else {
+                0
+            }
+        }
+    });
+    if get_dpi_addr != 0 && hwnd != 0 {
+        // SAFETY: Resolved `user32.dll!GetDpiForWindow` matches `extern "system" fn(isize) -> u32`.
+        let dpi: u32 = unsafe {
+            let func: Win32User32GetDpiForWindowDynamicEntryPointFn =
+                transmute(get_dpi_addr as *const c_void);
+            func(hwnd)
+        };
+        if dpi > 0 {
+            return dpi;
+        }
+    }
+    let mon_dpi_addr: usize = *WIN32_GET_DPI_FOR_MONITOR_FN.get_or_init(|| -> usize {
+        // SAFETY: Loads optional Win8.1+ `shcore.dll` and resolves `GetDpiForMonitor`.
+        unsafe {
+            let shcore_mod: *mut c_void = LoadLibraryA(WIN32_DLL_SHCORE_ASCII.as_ptr());
+            if !shcore_mod.is_null() {
+                GetProcAddress(shcore_mod, WIN32_SYM_GET_DPI_FOR_MONITOR.as_ptr()) as usize
+            } else {
+                0
+            }
+        }
+    });
+    if mon_dpi_addr != 0 && hwnd != 0 {
+        // SAFETY: Resolved `shcore.dll!GetDpiForMonitor` writes `u32` effective DPI values for a valid `HMONITOR`.
+        unsafe {
+            let monitor: isize = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            if monitor != 0 {
+                let func: Win32GetDpiForMonitorEntryPointFn =
+                    transmute(mon_dpi_addr as *const c_void);
+                let mut dpi_x: u32 = 0;
+                let mut dpi_y: u32 = 0;
+                if func(monitor, WIN32_MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y) >= 0 && dpi_x > 0
+                {
+                    return dpi_x;
+                }
+            }
+        }
+    }
+    // SAFETY: Standard GDI device-context DPI query valid across every Windows release.
+    unsafe {
+        let hdc: isize = GetDC(hwnd);
+        if hdc != 0 {
+            let dpi: i32 = GetDeviceCaps(hdc, GDI_LOGPIXELSX);
+            let _: i32 = ReleaseDC(hwnd, hdc);
+            if dpi > 0 {
+                return dpi as u32;
+            }
+        }
+    }
+    WIN32_DEFAULT_DPI as u32
 }
 
 /// Queries live Win32 keyboard modifier flags using `GetKeyState`.
@@ -1039,8 +1128,7 @@ pub(crate) unsafe extern "system" fn win32_wnd_proc(
                 win32_push_event(hwnd, Win32EventPayload::Minimized(false));
                 let phys_w: u32 = raw_w;
                 let phys_h: u32 = raw_h;
-                // SAFETY: Valid `HWND` passed by Win32.
-                let dpi: u32 = unsafe { GetDpiForWindow(hwnd) };
+                let dpi: u32 = win32_dpi_for_window(hwnd);
                 let scale: f32 = clamp_viewport_scale(if dpi > 0 {
                     (dpi as f32) / WIN32_DEFAULT_DPI
                 } else {
@@ -1306,7 +1394,7 @@ pub(crate) fn win32_create_window(
         if config.get_always_on_top() {
             let _: i32 = SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE_NOSIZE);
         }
-        let dpi: u32 = GetDpiForWindow(hwnd);
+        let dpi: u32 = win32_dpi_for_window(hwnd);
         let scale: f32 = if dpi > 0 {
             (dpi as f32) / WIN32_DEFAULT_DPI
         } else {
@@ -1537,7 +1625,12 @@ pub(crate) fn win32_d3d11_syms() -> &'static Win32D3d11Syms {
         unsafe {
             let dxgi_mod: *mut c_void = LoadLibraryA(WIN32_DLL_DXGI_ASCII.as_ptr());
             let d3d11_mod: *mut c_void = LoadLibraryA(WIN32_DLL_D3D11_ASCII.as_ptr());
-            let compiler_mod: *mut c_void = LoadLibraryA(WIN32_DLL_D3DCOMPILER_ASCII.as_ptr());
+            let compiler_mod_47: *mut c_void = LoadLibraryA(WIN32_DLL_D3DCOMPILER_ASCII.as_ptr());
+            let compiler_mod: *mut c_void = if !compiler_mod_47.is_null() {
+                compiler_mod_47
+            } else {
+                LoadLibraryA(WIN32_DLL_D3DCOMPILER_43_ASCII.as_ptr())
+            };
             let create_dxgi_factory1: usize = if !dxgi_mod.is_null() {
                 GetProcAddress(dxgi_mod, WIN32_SYM_CREATE_DXGI_FACTORY1.as_ptr()) as usize
             } else {
@@ -1638,7 +1731,7 @@ pub(crate) fn win32_set_ime(hwnd: usize, enabled: bool, rect: Rect, scale_factor
             let _: i32 = rel_ctx(hwnd_raw, himc);
             return;
         }
-        let dpi: u32 = GetDpiForWindow(hwnd_raw);
+        let dpi: u32 = win32_dpi_for_window(hwnd_raw);
         let scale: f32 = clamp_viewport_scale(if dpi > 0 {
             (dpi as f32) / WIN32_DEFAULT_DPI
         } else {
@@ -2100,7 +2193,11 @@ pub(crate) fn win32_d3d11_create_swapchain(
     let h: u32 = height.clamp(1, WIN32_D3D11_MAX_TEXTURE_DIM);
     // SAFETY: All COM calls validate HRESULT and null pointers; intermediate handles are owned by `Win32D3d11SwapChain` whose `Drop` releases every acquired COM object.
     unsafe {
-        let feature_levels: [u32; 1] = [D3D_FEATURE_LEVEL_11_0];
+        let feature_levels: [u32; 3] = [
+            D3D_FEATURE_LEVEL_11_0,
+            D3D_FEATURE_LEVEL_10_1,
+            D3D_FEATURE_LEVEL_10_0,
+        ];
         let mut device: *mut c_void = null_mut();
         let mut context: *mut c_void = null_mut();
         let mut chosen_level: u32 = 0;
@@ -2112,7 +2209,7 @@ pub(crate) fn win32_d3d11_create_swapchain(
             0,
             0,
             feature_levels.as_ptr(),
-            1,
+            feature_levels.len() as u32,
             D3D11_SDK_VERSION,
             &mut device,
             &mut chosen_level,
@@ -2197,6 +2294,21 @@ pub(crate) fn win32_d3d11_create_swapchain(
             sc_flags = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
             present_flags = 0;
             desc.flags = sc_flags;
+            sc_hr = create_sc_for_hwnd(
+                factory2,
+                device,
+                hwnd as isize,
+                &desc,
+                null(),
+                null_mut(),
+                &mut swap_chain,
+            );
+        }
+        if sc_hr < 0 {
+            sc_flags = 0;
+            present_flags = 0;
+            desc.swap_effect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+            desc.flags = 0;
             sc_hr = create_sc_for_hwnd(
                 factory2,
                 device,
