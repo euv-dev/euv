@@ -189,6 +189,62 @@ pub(crate) fn paint_ai_canvas_commands(
                     radius: CornerRadius::all(radius.max(0.0)),
                 });
             }
+            AiCanvasDrawCmd::RadialGradientRect {
+                x,
+                y,
+                w,
+                h,
+                radius,
+                inner_color,
+                outer_color,
+                center_x,
+                center_y,
+                grad_radius,
+            } => {
+                let c1: Color =
+                    parse_ai_dynamic_color(inner_color, pal).unwrap_or_else(|| pal.get_primary());
+                let c2: Color =
+                    parse_ai_dynamic_color(outer_color, pal).unwrap_or_else(|| pal.get_secondary());
+                dl.push(DrawCommand::RadialGradientRect {
+                    rect: Rect::new(ox + *x, oy + *y, w.max(0.5), h.max(0.5)),
+                    gradient: RadialGradient::new(
+                        center_x.clamp(0.0, 1.0),
+                        center_y.clamp(0.0, 1.0),
+                        grad_radius.clamp(0.05, 4.0),
+                        c1,
+                        c2,
+                    ),
+                    radius: CornerRadius::all(radius.max(0.0)),
+                });
+            }
+            AiCanvasDrawCmd::ConicGradientRect {
+                x,
+                y,
+                w,
+                h,
+                radius,
+                color_start,
+                color_end,
+                start_angle_deg,
+                center_x,
+                center_y,
+            } => {
+                let c1: Color =
+                    parse_ai_dynamic_color(color_start, pal).unwrap_or_else(|| pal.get_primary());
+                let c2: Color =
+                    parse_ai_dynamic_color(color_end, pal).unwrap_or_else(|| pal.get_secondary());
+                dl.push(DrawCommand::ConicGradientRect {
+                    rect: Rect::new(ox + *x, oy + *y, w.max(0.5), h.max(0.5)),
+                    gradient: ConicGradient::new(
+                        center_x.clamp(0.0, 1.0),
+                        center_y.clamp(0.0, 1.0),
+                        *start_angle_deg,
+                        c1,
+                        c2,
+                    ),
+                    radius: CornerRadius::all(radius.max(0.0)),
+                });
+            }
             AiCanvasDrawCmd::BoxShadow {
                 x,
                 y,
@@ -372,6 +428,27 @@ pub(crate) fn paint_ai_canvas_commands(
                     to: Point::new(ox + *x2, oy + *y2),
                     color: col,
                     width: width.clamp(0.5, 24.0),
+                });
+            }
+            AiCanvasDrawCmd::DashedLine {
+                x1,
+                y1,
+                x2,
+                y2,
+                width,
+                color,
+                dash_len,
+                gap_len,
+                phase,
+            } => {
+                let col: Color =
+                    parse_ai_dynamic_color(color, pal).unwrap_or_else(|| pal.get_primary());
+                dl.push(DrawCommand::DashedLine {
+                    from: Point::new(ox + *x1, oy + *y1),
+                    to: Point::new(ox + *x2, oy + *y2),
+                    color: col,
+                    width: width.clamp(0.5, 24.0),
+                    dash: StrokeDash::new(dash_len.max(0.5), gap_len.max(0.0), *phase),
                 });
             }
             AiCanvasDrawCmd::Arc {

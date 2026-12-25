@@ -1703,3 +1703,153 @@ fn hub_apply_prepared_release_handles_wasm_and_disk_cache_cold_start_with_previo
     assert_eq!(fallback_hub.component_version("promo_banner"), 1);
     let _: io::Result<()> = fs::remove_dir_all(&cache_dir);
 }
+
+#[test]
+fn round7_guest_abi_wire_roundtrip_gradients_dashed_filedrop_gamepad_and_keycodes() {
+    let mut dl: DisplayList = DisplayList::default();
+    dl.reset(Size::new(320.0, 240.0), 2.0);
+    dl.push(DrawCommand::RadialGradientRect {
+        rect: Rect::new(4.0, 8.0, 80.0, 60.0),
+        gradient: RadialGradient::new(
+            0.4,
+            0.6,
+            0.75,
+            Color::rgba(255, 100, 20, 255),
+            Color::rgba(10, 20, 40, 255),
+        ),
+        radius: CornerRadius::all(6.0),
+    });
+    dl.push(DrawCommand::ConicGradientRect {
+        rect: Rect::new(92.0, 8.0, 80.0, 60.0),
+        gradient: ConicGradient::new(
+            0.5,
+            0.5,
+            30.0,
+            Color::rgba(40, 200, 255, 255),
+            Color::rgba(220, 40, 180, 255),
+        ),
+        radius: CornerRadius::all(12.0),
+    });
+    dl.push(DrawCommand::DashedLine {
+        from: Point::new(10.0, 100.0),
+        to: Point::new(200.0, 140.0),
+        color: Color::rgba(200, 220, 240, 255),
+        width: 2.5,
+        dash: StrokeDash::new(8.0, 4.0, 1.5),
+    });
+    let mut wire: Vec<u8> = Vec::new();
+    DisplayListWireCodec::encode(&dl, &mut wire).unwrap();
+    let mut decoded: DisplayList = DisplayList::default();
+    DisplayListWireCodec::decode_into(&wire, &mut decoded).unwrap();
+    assert_eq!(decoded.get_commands(), dl.get_commands());
+    let wid: WindowId = WindowId::new(7);
+    let mods: Modifiers = Modifiers::default();
+    let events: Vec<GuestHostEvent> = vec![
+        GuestHostEvent::Window(WindowEvent::FileDrop(
+            wid,
+            FileDropEvent::Hovered(vec!["a.rs".to_string()], Point::new(12.0, 24.0)),
+        )),
+        GuestHostEvent::Window(WindowEvent::FileDrop(
+            wid,
+            FileDropEvent::Dropped(vec!["b.rs".to_string()], Point::new(30.0, 40.0)),
+        )),
+        GuestHostEvent::Window(WindowEvent::FileDrop(wid, FileDropEvent::Cancelled)),
+        GuestHostEvent::Window(WindowEvent::Gamepad(
+            wid,
+            GamepadEvent::Connected {
+                id: 3,
+                name: "Controller".to_string(),
+            },
+        )),
+        GuestHostEvent::Window(WindowEvent::Gamepad(
+            wid,
+            GamepadEvent::Disconnected { id: 3 },
+        )),
+        GuestHostEvent::Window(WindowEvent::Gamepad(
+            wid,
+            GamepadEvent::Button {
+                id: 3,
+                button: GamepadButton::RightTrigger,
+                pressed: true,
+                value: 0.9,
+            },
+        )),
+        GuestHostEvent::Window(WindowEvent::Gamepad(
+            wid,
+            GamepadEvent::Axis {
+                id: 3,
+                axis: GamepadAxis::RightStickY,
+                value: -0.4,
+            },
+        )),
+        GuestHostEvent::Window(WindowEvent::KeyDown(
+            wid,
+            KeyEvent::new(KeyCode::F12, mods, false),
+        )),
+        GuestHostEvent::Window(WindowEvent::KeyDown(
+            wid,
+            KeyEvent::new(KeyCode::NumpadEnter, mods, false),
+        )),
+        GuestHostEvent::Window(WindowEvent::KeyDown(
+            wid,
+            KeyEvent::new(KeyCode::MediaPlayPause, mods, false),
+        )),
+        GuestHostEvent::Window(WindowEvent::KeyDown(
+            wid,
+            KeyEvent::new(KeyCode::VolumeMute, mods, false),
+        )),
+    ];
+    let mut ev_buf: Vec<u8> = Vec::new();
+    for ev in events.iter() {
+        GuestHostEventCodec::encode(ev, &mut ev_buf).unwrap();
+        let back: GuestHostEvent = GuestHostEventCodec::decode(&ev_buf).unwrap();
+        assert_eq!(&back, ev);
+    }
+    let all_extended_keys: [KeyCode; 38] = [
+        KeyCode::Insert,
+        KeyCode::CapsLock,
+        KeyCode::PrintScreen,
+        KeyCode::F1,
+        KeyCode::F2,
+        KeyCode::F3,
+        KeyCode::F4,
+        KeyCode::F5,
+        KeyCode::F6,
+        KeyCode::F7,
+        KeyCode::F8,
+        KeyCode::F9,
+        KeyCode::F10,
+        KeyCode::F11,
+        KeyCode::F12,
+        KeyCode::Numpad0,
+        KeyCode::Numpad1,
+        KeyCode::Numpad2,
+        KeyCode::Numpad3,
+        KeyCode::Numpad4,
+        KeyCode::Numpad5,
+        KeyCode::Numpad6,
+        KeyCode::Numpad7,
+        KeyCode::Numpad8,
+        KeyCode::Numpad9,
+        KeyCode::NumpadAdd,
+        KeyCode::NumpadSubtract,
+        KeyCode::NumpadMultiply,
+        KeyCode::NumpadDivide,
+        KeyCode::NumpadDecimal,
+        KeyCode::NumpadEnter,
+        KeyCode::MediaPlayPause,
+        KeyCode::MediaStop,
+        KeyCode::MediaNextTrack,
+        KeyCode::MediaPrevTrack,
+        KeyCode::VolumeUp,
+        KeyCode::VolumeDown,
+        KeyCode::VolumeMute,
+    ];
+    for code in all_extended_keys {
+        let key_ev: GuestHostEvent =
+            GuestHostEvent::Window(WindowEvent::KeyDown(wid, KeyEvent::new(code, mods, true)));
+        GuestHostEventCodec::encode(&key_ev, &mut ev_buf).unwrap();
+        let back: GuestHostEvent = GuestHostEventCodec::decode(&ev_buf).unwrap();
+        assert_eq!(back, key_ev);
+    }
+}

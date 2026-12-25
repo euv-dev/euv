@@ -127,7 +127,9 @@ impl HybridRenderer {
                         let _: Option<Rect> = clip_stack.pop();
                     }
                 }
-                DrawCommand::BackdropBlur { rect, .. } => {
+                DrawCommand::BackdropBlur { rect, .. }
+                | DrawCommand::RadialGradientRect { rect, .. }
+                | DrawCommand::ConicGradientRect { rect, .. } => {
                     let phys: Rect = Rect::new(
                         (rect.get_x() * scale).round(),
                         (rect.get_y() * scale).round(),
@@ -161,6 +163,9 @@ impl HybridRenderer {
                         gpu_covered_pixels.saturating_add(delta_val.saturating_mul(delta_val));
                 }
                 DrawCommand::Line {
+                    from, to, width, ..
+                }
+                | DrawCommand::DashedLine {
                     from, to, width, ..
                 } => {
                     gpu_native_count = gpu_native_count.saturating_add(1);
@@ -962,6 +967,26 @@ impl HybridRenderer {
                         GpuPrimitiveInstance::from_quad_instance(&quad, 0, active_layer_id),
                     );
                 }
+                DrawCommand::DashedLine {
+                    from,
+                    to,
+                    color,
+                    width,
+                    dash,
+                } => {
+                    let _: usize =
+                        dash.emit_segments(*from, *to, |seg_from: Point, seg_to: Point| {
+                            let quad: GpuQuadInstance = GpuQuadInstance::from_line(
+                                seg_from, seg_to, *color, *width, clip_arr, scale,
+                            );
+                            Self::push_hybrid_primitive(
+                                &mut batches,
+                                active_clip,
+                                active_rounded_bits,
+                                GpuPrimitiveInstance::from_quad_instance(&quad, 0, active_layer_id),
+                            );
+                        });
+                }
                 DrawCommand::Triangle { p0, p1, p2, color } => {
                     let quad: GpuQuadInstance =
                         GpuQuadInstance::from_triangle(*p0, *p1, *p2, *color, clip_arr, scale);
@@ -972,7 +997,9 @@ impl HybridRenderer {
                         GpuPrimitiveInstance::from_quad_instance(&quad, 0, active_layer_id),
                     );
                 }
-                DrawCommand::BackdropBlur { rect, radius, .. } => {
+                DrawCommand::BackdropBlur { rect, radius, .. }
+                | DrawCommand::RadialGradientRect { rect, radius, .. }
+                | DrawCommand::ConicGradientRect { rect, radius, .. } => {
                     let phys: Rect = Rect::new(
                         (rect.get_x() * scale).round(),
                         (rect.get_y() * scale).round(),

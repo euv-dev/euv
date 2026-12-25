@@ -700,6 +700,70 @@ impl<'a> WireCursor<'a> {
         Ok(LinearGradient::new(angle_deg, start_color, end_color))
     }
 
+    /// Reads a `RadialGradient` structure.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable cursor.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<RadialGradient, GuestAbiError>` - Decoded two-stop radial gradient.
+    pub(crate) fn read_radial_gradient(&mut self) -> Result<RadialGradient, GuestAbiError> {
+        let center_x: f32 = self.read_f32_finite(ABI_FIELD_GRADIENT_CENTER_X)?;
+        let center_y: f32 = self.read_f32_finite(ABI_FIELD_GRADIENT_CENTER_Y)?;
+        let radius: f32 = self.read_f32_finite(ABI_FIELD_GRADIENT_RADIUS)?;
+        let inner_color: Color = self.read_color()?;
+        let outer_color: Color = self.read_color()?;
+        Ok(RadialGradient::new(
+            center_x,
+            center_y,
+            radius,
+            inner_color,
+            outer_color,
+        ))
+    }
+
+    /// Reads a `ConicGradient` structure.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable cursor.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<ConicGradient, GuestAbiError>` - Decoded two-stop conic gradient.
+    pub(crate) fn read_conic_gradient(&mut self) -> Result<ConicGradient, GuestAbiError> {
+        let center_x: f32 = self.read_f32_finite(ABI_FIELD_GRADIENT_CENTER_X)?;
+        let center_y: f32 = self.read_f32_finite(ABI_FIELD_GRADIENT_CENTER_Y)?;
+        let start_angle_deg: f32 = self.read_f32_finite(ABI_FIELD_GRADIENT_ANGLE)?;
+        let start_color: Color = self.read_color()?;
+        let end_color: Color = self.read_color()?;
+        Ok(ConicGradient::new(
+            center_x,
+            center_y,
+            start_angle_deg,
+            start_color,
+            end_color,
+        ))
+    }
+
+    /// Reads a `StrokeDash` structure.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable cursor.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<StrokeDash, GuestAbiError>` - Decoded repeating dash pattern.
+    pub(crate) fn read_stroke_dash(&mut self) -> Result<StrokeDash, GuestAbiError> {
+        let dash_len: f32 = self.read_f32_finite(ABI_FIELD_DASH_LEN)?;
+        let gap_len: f32 = self.read_f32_finite(ABI_FIELD_DASH_GAP)?;
+        let phase: f32 = self.read_f32_finite(ABI_FIELD_DASH_PHASE)?;
+        Ok(StrokeDash::new(dash_len, gap_len, phase))
+    }
+
     /// Reads a `SafeAreaInsets` structure.
     ///
     /// # Arguments
@@ -1050,6 +1114,73 @@ impl DisplayListWireCodec {
         Ok(())
     }
 
+    /// Writes a `RadialGradient` value.
+    ///
+    /// # Arguments
+    ///
+    /// - `RadialGradient` - Radial gradient to encode.
+    /// - `&mut Vec<u8>` - Target output buffer.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), GuestAbiError>` - Encoding result.
+    pub(crate) fn write_radial_gradient(
+        gradient: RadialGradient,
+        out: &mut Vec<u8>,
+    ) -> Result<(), GuestAbiError> {
+        Self::write_f32(gradient.get_center_x(), ABI_FIELD_GRADIENT_CENTER_X, out)?;
+        Self::write_f32(gradient.get_center_y(), ABI_FIELD_GRADIENT_CENTER_Y, out)?;
+        Self::write_f32(gradient.get_radius(), ABI_FIELD_GRADIENT_RADIUS, out)?;
+        Self::write_color(gradient.get_inner_color(), out);
+        Self::write_color(gradient.get_outer_color(), out);
+        Ok(())
+    }
+
+    /// Writes a `ConicGradient` value.
+    ///
+    /// # Arguments
+    ///
+    /// - `ConicGradient` - Conic gradient to encode.
+    /// - `&mut Vec<u8>` - Target output buffer.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), GuestAbiError>` - Encoding result.
+    pub(crate) fn write_conic_gradient(
+        gradient: ConicGradient,
+        out: &mut Vec<u8>,
+    ) -> Result<(), GuestAbiError> {
+        Self::write_f32(gradient.get_center_x(), ABI_FIELD_GRADIENT_CENTER_X, out)?;
+        Self::write_f32(gradient.get_center_y(), ABI_FIELD_GRADIENT_CENTER_Y, out)?;
+        Self::write_f32(
+            gradient.get_start_angle_deg(),
+            ABI_FIELD_GRADIENT_ANGLE,
+            out,
+        )?;
+        Self::write_color(gradient.get_start_color(), out);
+        Self::write_color(gradient.get_end_color(), out);
+        Ok(())
+    }
+
+    /// Writes a `StrokeDash` value.
+    ///
+    /// # Arguments
+    ///
+    /// - `StrokeDash` - Dash pattern to encode.
+    /// - `&mut Vec<u8>` - Target output buffer.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), GuestAbiError>` - Encoding result.
+    pub(crate) fn write_stroke_dash(
+        dash: StrokeDash,
+        out: &mut Vec<u8>,
+    ) -> Result<(), GuestAbiError> {
+        Self::write_f32(dash.get_dash_len(), ABI_FIELD_DASH_LEN, out)?;
+        Self::write_f32(dash.get_gap_len(), ABI_FIELD_DASH_GAP, out)?;
+        Self::write_f32(dash.get_phase(), ABI_FIELD_DASH_PHASE, out)
+    }
+
     /// Writes a `SafeAreaInsets` value.
     ///
     /// # Arguments
@@ -1396,6 +1527,26 @@ impl DisplayListWireCodec {
                     Self::write_linear_gradient(*gradient, out)?;
                     Self::write_corner_radius(*radius, out)?;
                 }
+                DrawCommand::RadialGradientRect {
+                    rect,
+                    gradient,
+                    radius,
+                } => {
+                    out.push(DRAW_OP_RADIAL_GRADIENT_RECT);
+                    Self::write_rect(*rect, ABI_FIELD_RADIAL_GRADIENT_RECT, out)?;
+                    Self::write_radial_gradient(*gradient, out)?;
+                    Self::write_corner_radius(*radius, out)?;
+                }
+                DrawCommand::ConicGradientRect {
+                    rect,
+                    gradient,
+                    radius,
+                } => {
+                    out.push(DRAW_OP_CONIC_GRADIENT_RECT);
+                    Self::write_rect(*rect, ABI_FIELD_CONIC_GRADIENT_RECT, out)?;
+                    Self::write_conic_gradient(*gradient, out)?;
+                    Self::write_corner_radius(*radius, out)?;
+                }
                 DrawCommand::BoxShadow {
                     rect,
                     radius,
@@ -1499,6 +1650,20 @@ impl DisplayListWireCodec {
                     Self::write_point(*to, ABI_FIELD_LINE_TO, out)?;
                     Self::write_color(*color, out);
                     Self::write_f32(*width, ABI_FIELD_LINE_WIDTH, out)?;
+                }
+                DrawCommand::DashedLine {
+                    from,
+                    to,
+                    color,
+                    width,
+                    dash,
+                } => {
+                    out.push(DRAW_OP_DASHED_LINE);
+                    Self::write_point(*from, ABI_FIELD_LINE_FROM, out)?;
+                    Self::write_point(*to, ABI_FIELD_LINE_TO, out)?;
+                    Self::write_color(*color, out);
+                    Self::write_f32(*width, ABI_FIELD_LINE_WIDTH, out)?;
+                    Self::write_stroke_dash(*dash, out)?;
                 }
                 DrawCommand::Circle {
                     center,
@@ -1654,6 +1819,26 @@ impl DisplayListWireCodec {
                         radius,
                     }
                 }
+                DRAW_OP_RADIAL_GRADIENT_RECT => {
+                    let rect: Rect = cursor.read_rect(ABI_FIELD_RADIAL_GRADIENT_RECT)?;
+                    let gradient: RadialGradient = cursor.read_radial_gradient()?;
+                    let radius: CornerRadius = cursor.read_corner_radius()?;
+                    DrawCommand::RadialGradientRect {
+                        rect,
+                        gradient,
+                        radius,
+                    }
+                }
+                DRAW_OP_CONIC_GRADIENT_RECT => {
+                    let rect: Rect = cursor.read_rect(ABI_FIELD_CONIC_GRADIENT_RECT)?;
+                    let gradient: ConicGradient = cursor.read_conic_gradient()?;
+                    let radius: CornerRadius = cursor.read_corner_radius()?;
+                    DrawCommand::ConicGradientRect {
+                        rect,
+                        gradient,
+                        radius,
+                    }
+                }
                 DRAW_OP_BOX_SHADOW => {
                     let rect: Rect = cursor.read_rect(ABI_FIELD_SHADOW_RECT)?;
                     let radius: CornerRadius = cursor.read_corner_radius()?;
@@ -1753,6 +1938,20 @@ impl DisplayListWireCodec {
                         to,
                         color,
                         width,
+                    }
+                }
+                DRAW_OP_DASHED_LINE => {
+                    let from: Point = cursor.read_point(ABI_FIELD_LINE_FROM)?;
+                    let to: Point = cursor.read_point(ABI_FIELD_LINE_TO)?;
+                    let color: Color = cursor.read_color()?;
+                    let width: f32 = cursor.read_f32_finite(ABI_FIELD_LINE_WIDTH)?;
+                    let dash: StrokeDash = cursor.read_stroke_dash()?;
+                    DrawCommand::DashedLine {
+                        from,
+                        to,
+                        color,
+                        width,
+                        dash,
                     }
                 }
                 DRAW_OP_CIRCLE => {
@@ -1986,6 +2185,44 @@ impl GuestHostEventCodec {
                 out.push(16);
                 out.extend_from_slice(&(ch as u32).to_le_bytes());
             }
+            KeyCode::Insert => out.push(17),
+            KeyCode::CapsLock => out.push(18),
+            KeyCode::PrintScreen => out.push(19),
+            KeyCode::F1 => out.push(20),
+            KeyCode::F2 => out.push(21),
+            KeyCode::F3 => out.push(22),
+            KeyCode::F4 => out.push(23),
+            KeyCode::F5 => out.push(24),
+            KeyCode::F6 => out.push(25),
+            KeyCode::F7 => out.push(26),
+            KeyCode::F8 => out.push(27),
+            KeyCode::F9 => out.push(28),
+            KeyCode::F10 => out.push(29),
+            KeyCode::F11 => out.push(30),
+            KeyCode::F12 => out.push(31),
+            KeyCode::Numpad0 => out.push(32),
+            KeyCode::Numpad1 => out.push(33),
+            KeyCode::Numpad2 => out.push(34),
+            KeyCode::Numpad3 => out.push(35),
+            KeyCode::Numpad4 => out.push(36),
+            KeyCode::Numpad5 => out.push(37),
+            KeyCode::Numpad6 => out.push(38),
+            KeyCode::Numpad7 => out.push(39),
+            KeyCode::Numpad8 => out.push(40),
+            KeyCode::Numpad9 => out.push(41),
+            KeyCode::NumpadAdd => out.push(42),
+            KeyCode::NumpadSubtract => out.push(43),
+            KeyCode::NumpadMultiply => out.push(44),
+            KeyCode::NumpadDivide => out.push(45),
+            KeyCode::NumpadDecimal => out.push(46),
+            KeyCode::NumpadEnter => out.push(47),
+            KeyCode::MediaPlayPause => out.push(48),
+            KeyCode::MediaStop => out.push(49),
+            KeyCode::MediaNextTrack => out.push(50),
+            KeyCode::MediaPrevTrack => out.push(51),
+            KeyCode::VolumeUp => out.push(52),
+            KeyCode::VolumeDown => out.push(53),
+            KeyCode::VolumeMute => out.push(54),
         }
         Self::write_modifiers(event.get_modifiers(), out);
         out.push(u8::from(event.get_repeat()));
@@ -2026,6 +2263,44 @@ impl GuestHostEventCodec {
                 })?;
                 KeyCode::Character(ch)
             }
+            17 => KeyCode::Insert,
+            18 => KeyCode::CapsLock,
+            19 => KeyCode::PrintScreen,
+            20 => KeyCode::F1,
+            21 => KeyCode::F2,
+            22 => KeyCode::F3,
+            23 => KeyCode::F4,
+            24 => KeyCode::F5,
+            25 => KeyCode::F6,
+            26 => KeyCode::F7,
+            27 => KeyCode::F8,
+            28 => KeyCode::F9,
+            29 => KeyCode::F10,
+            30 => KeyCode::F11,
+            31 => KeyCode::F12,
+            32 => KeyCode::Numpad0,
+            33 => KeyCode::Numpad1,
+            34 => KeyCode::Numpad2,
+            35 => KeyCode::Numpad3,
+            36 => KeyCode::Numpad4,
+            37 => KeyCode::Numpad5,
+            38 => KeyCode::Numpad6,
+            39 => KeyCode::Numpad7,
+            40 => KeyCode::Numpad8,
+            41 => KeyCode::Numpad9,
+            42 => KeyCode::NumpadAdd,
+            43 => KeyCode::NumpadSubtract,
+            44 => KeyCode::NumpadMultiply,
+            45 => KeyCode::NumpadDivide,
+            46 => KeyCode::NumpadDecimal,
+            47 => KeyCode::NumpadEnter,
+            48 => KeyCode::MediaPlayPause,
+            49 => KeyCode::MediaStop,
+            50 => KeyCode::MediaNextTrack,
+            51 => KeyCode::MediaPrevTrack,
+            52 => KeyCode::VolumeUp,
+            53 => KeyCode::VolumeDown,
+            54 => KeyCode::VolumeMute,
             other => {
                 return Err(GuestAbiError::InvalidTag {
                     kind: "KeyCode",
@@ -2531,6 +2806,66 @@ impl GuestHostEventCodec {
                 out.push(18);
                 Self::write_system_event(sys, out)?;
             }
+            WindowEvent::FileDrop(win, drop_evt) => {
+                out.push(19);
+                out.extend_from_slice(&win.get_value().to_le_bytes());
+                match drop_evt {
+                    FileDropEvent::Cancelled => out.push(0),
+                    FileDropEvent::Hovered(paths, pos) => {
+                        out.push(1);
+                        out.extend_from_slice(&pos.get_x().to_le_bytes());
+                        out.extend_from_slice(&pos.get_y().to_le_bytes());
+                        let count: u32 = paths.len().min(256) as u32;
+                        out.extend_from_slice(&count.to_le_bytes());
+                        for path in paths.iter().take(count as usize) {
+                            DisplayListWireCodec::write_str(path, out)?;
+                        }
+                    }
+                    FileDropEvent::Dropped(paths, pos) => {
+                        out.push(2);
+                        out.extend_from_slice(&pos.get_x().to_le_bytes());
+                        out.extend_from_slice(&pos.get_y().to_le_bytes());
+                        let count: u32 = paths.len().min(256) as u32;
+                        out.extend_from_slice(&count.to_le_bytes());
+                        for path in paths.iter().take(count as usize) {
+                            DisplayListWireCodec::write_str(path, out)?;
+                        }
+                    }
+                }
+            }
+            WindowEvent::Gamepad(win, gp_evt) => {
+                out.push(20);
+                out.extend_from_slice(&win.get_value().to_le_bytes());
+                match gp_evt {
+                    GamepadEvent::Connected { id, name } => {
+                        out.push(0);
+                        out.extend_from_slice(&id.to_le_bytes());
+                        DisplayListWireCodec::write_str(name, out)?;
+                    }
+                    GamepadEvent::Disconnected { id } => {
+                        out.push(1);
+                        out.extend_from_slice(&id.to_le_bytes());
+                    }
+                    GamepadEvent::Button {
+                        id,
+                        button,
+                        pressed,
+                        value,
+                    } => {
+                        out.push(2);
+                        out.extend_from_slice(&id.to_le_bytes());
+                        out.push(*button as u8);
+                        out.push(u8::from(*pressed));
+                        out.extend_from_slice(&value.to_le_bytes());
+                    }
+                    GamepadEvent::Axis { id, axis, value } => {
+                        out.push(3);
+                        out.extend_from_slice(&id.to_le_bytes());
+                        out.push(*axis as u8);
+                        out.extend_from_slice(&value.to_le_bytes());
+                    }
+                }
+            }
         }
         Ok(())
     }
@@ -2700,6 +3035,95 @@ impl GuestHostEventCodec {
                 )))
             }
             18 => Ok(WindowEvent::System(Self::read_system_event(cursor)?)),
+            19 => {
+                let win: WindowId = WindowId::new(cursor.read_u64()?);
+                let sub_tag: u8 = cursor.read_u8()?;
+                let drop_evt: FileDropEvent = match sub_tag {
+                    0 => FileDropEvent::Cancelled,
+                    1 | 2 => {
+                        let px: f32 = cursor.read_f32_finite(ABI_FIELD_POINTER_POS)?;
+                        let py: f32 = cursor.read_f32_finite(ABI_FIELD_POINTER_POS)?;
+                        let count: usize = (cursor.read_u32()? as usize).min(256);
+                        let mut paths: Vec<String> = Vec::with_capacity(count);
+                        for _ in 0..count {
+                            paths.push(cursor.read_string(4_096, ABI_FIELD_FILE_DROP_PATH)?);
+                        }
+                        if sub_tag == 1 {
+                            FileDropEvent::Hovered(paths, Point::new(px, py))
+                        } else {
+                            FileDropEvent::Dropped(paths, Point::new(px, py))
+                        }
+                    }
+                    other => {
+                        return Err(GuestAbiError::InvalidTag {
+                            kind: ABI_FIELD_FILE_DROP_EVENT,
+                            tag: u32::from(other),
+                        });
+                    }
+                };
+                Ok(WindowEvent::FileDrop(win, drop_evt))
+            }
+            20 => {
+                let win: WindowId = WindowId::new(cursor.read_u64()?);
+                let sub_tag: u8 = cursor.read_u8()?;
+                let id: u32 = cursor.read_u32()?;
+                let gp_evt: GamepadEvent = match sub_tag {
+                    0 => {
+                        let name: String = cursor.read_string(256, ABI_FIELD_GAMEPAD_NAME)?;
+                        GamepadEvent::Connected { id, name }
+                    }
+                    1 => GamepadEvent::Disconnected { id },
+                    2 => {
+                        let btn_tag: u8 = cursor.read_u8()?;
+                        let button: GamepadButton = match btn_tag {
+                            0 => GamepadButton::South,
+                            1 => GamepadButton::East,
+                            2 => GamepadButton::West,
+                            3 => GamepadButton::North,
+                            4 => GamepadButton::LeftBumper,
+                            5 => GamepadButton::RightBumper,
+                            6 => GamepadButton::LeftTrigger,
+                            7 => GamepadButton::RightTrigger,
+                            8 => GamepadButton::Select,
+                            9 => GamepadButton::Start,
+                            10 => GamepadButton::LeftStick,
+                            11 => GamepadButton::RightStick,
+                            12 => GamepadButton::DPadUp,
+                            13 => GamepadButton::DPadDown,
+                            14 => GamepadButton::DPadLeft,
+                            _ => GamepadButton::DPadRight,
+                        };
+                        let pressed: bool = cursor.read_u8()? != 0;
+                        let value: f32 = cursor.read_f32_finite(ABI_FIELD_GAMEPAD_EVENT)?;
+                        GamepadEvent::Button {
+                            id,
+                            button,
+                            pressed,
+                            value,
+                        }
+                    }
+                    3 => {
+                        let axis_tag: u8 = cursor.read_u8()?;
+                        let axis: GamepadAxis = match axis_tag {
+                            0 => GamepadAxis::LeftStickX,
+                            1 => GamepadAxis::LeftStickY,
+                            2 => GamepadAxis::RightStickX,
+                            3 => GamepadAxis::RightStickY,
+                            4 => GamepadAxis::LeftTrigger,
+                            _ => GamepadAxis::RightTrigger,
+                        };
+                        let value: f32 = cursor.read_f32_finite(ABI_FIELD_GAMEPAD_EVENT)?;
+                        GamepadEvent::Axis { id, axis, value }
+                    }
+                    other => {
+                        return Err(GuestAbiError::InvalidTag {
+                            kind: ABI_FIELD_GAMEPAD_EVENT,
+                            tag: u32::from(other),
+                        });
+                    }
+                };
+                Ok(WindowEvent::Gamepad(win, gp_evt))
+            }
             other => Err(GuestAbiError::InvalidTag {
                 kind: "WindowEvent",
                 tag: u32::from(other),

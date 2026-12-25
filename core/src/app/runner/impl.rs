@@ -1530,7 +1530,9 @@ impl App {
                     DrawCommand::FillRoundedRect { color, .. } if color.get_alpha() > 0 => {
                         break;
                     }
-                    DrawCommand::LinearGradientRect { .. } => {
+                    DrawCommand::LinearGradientRect { .. }
+                    | DrawCommand::RadialGradientRect { .. }
+                    | DrawCommand::ConicGradientRect { .. } => {
                         break;
                     }
                     _ => {}
@@ -4047,6 +4049,8 @@ impl App {
                 | WindowEvent::KeyUp(..)
                 | WindowEvent::TextInput(..)
                 | WindowEvent::Ime(..)
+                | WindowEvent::FileDrop(..)
+                | WindowEvent::Gamepad(..)
                 | WindowEvent::RedrawRequested(_) => {
                     return;
                 }
@@ -4129,7 +4133,9 @@ impl App {
                 | WindowEvent::TextInput(..)
                 | WindowEvent::Ime(..)
                 | WindowEvent::RedrawRequested(_)
-                | WindowEvent::DeepLink(_) => true,
+                | WindowEvent::DeepLink(_)
+                | WindowEvent::FileDrop(..)
+                | WindowEvent::Gamepad(..) => true,
                 WindowEvent::System(sys_ev) => match sys_ev {
                     SystemEvent::DeviceMotion(_)
                     | SystemEvent::FocusChanged(_)
@@ -4492,7 +4498,10 @@ impl App {
                     self.handle_pointer_cancel_single(pointer_id);
                 }
             }
-            WindowEvent::KeyUp(_, _) | WindowEvent::Ime(_, _) => {}
+            WindowEvent::KeyUp(_, _)
+            | WindowEvent::Ime(_, _)
+            | WindowEvent::FileDrop(..)
+            | WindowEvent::Gamepad(..) => {}
         }
         if !self.get_background_frozen() {
             self.flush_reactive_and_scene_updates();
@@ -13100,7 +13109,50 @@ impl App {
             WindowEvent::RedrawRequested(_) => WindowEvent::RedrawRequested(local_wid),
             WindowEvent::DeepLink(link) => WindowEvent::DeepLink(link.clone()),
             WindowEvent::System(sys) => WindowEvent::System(sys.clone()),
+            WindowEvent::FileDrop(_, drop_evt) => {
+                WindowEvent::FileDrop(local_wid, drop_evt.clone())
+            }
+            WindowEvent::Gamepad(_, gp_evt) => WindowEvent::Gamepad(local_wid, gp_evt.clone()),
         }
+    }
+
+    /// Computes the live screen-space `ImeCandidateAnchor` from the currently focused `NodeKind::Input` so OS IME candidate bars align beneath the active caret.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Application reference.
+    ///
+    /// # Returns
+    ///
+    /// - `ImeCandidateAnchor` - Active caret anchor geometry or inactive default when no input is focused.
+    #[must_use]
+    pub fn ime_candidate_anchor(&self) -> ImeCandidateAnchor {
+        self.get_scene().with_read(
+            |tree: &SceneTree| {
+                let Some(fid) = tree.get_focus().focused_node() else {
+                    return ImeCandidateAnchor::default();
+                };
+                let Some(node) = tree.get_node(fid) else {
+                    return ImeCandidateAnchor::default();
+                };
+                if !matches!(node.get_kind(), NodeKind::Input(_)) {
+                    return ImeCandidateAnchor::default();
+                }
+                let screen_rect: Rect = tree
+                    .node_screen_bounds(fid)
+                    .unwrap_or_else(|| node.get_layout_box().get_bounds());
+                let font_size: f32 = node.style_ref().text_ref().get_font_size().max(12.0);
+                let pad: Edges = node.style_ref().layout_ref().get_padding();
+                let anchor_rect: Rect = Rect::new(
+                    screen_rect.get_x() + pad.get_left(),
+                    screen_rect.get_y() + pad.get_top(),
+                    screen_rect.get_width().max(1.0),
+                    (font_size * 1.35).min(screen_rect.get_height().max(font_size)),
+                );
+                ImeCandidateAnchor::new(anchor_rect, font_size, true)
+            },
+            ImeCandidateAnchor::default(),
+        )
     }
 
     /// Dispatches a decoded `GuestHostEvent` into this mounted `App` (enabling real full `euv::App` instances running inside `guest-wasm` modules to consume all host input and system events).

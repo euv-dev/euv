@@ -4003,9 +4003,10 @@ pub(crate) fn capture_display_snapshot(app: &App) -> VerifyDisplaySnapshotV1 {
                 };
                 (kind_lbl, *rect, None, 0.0)
             }
-            DrawCommand::LinearGradientRect { rect, .. } | DrawCommand::BoxShadow { rect, .. } => {
-                (VERIFY_CMD_KIND_FILL_RECT, *rect, None, 0.0)
-            }
+            DrawCommand::LinearGradientRect { rect, .. }
+            | DrawCommand::RadialGradientRect { rect, .. }
+            | DrawCommand::ConicGradientRect { rect, .. }
+            | DrawCommand::BoxShadow { rect, .. } => (VERIFY_CMD_KIND_FILL_RECT, *rect, None, 0.0),
             DrawCommand::BackdropBlur {
                 rect, blur_radius, ..
             } => (VERIFY_CMD_KIND_BLUR, *rect, None, *blur_radius),

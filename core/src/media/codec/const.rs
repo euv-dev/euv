@@ -69,6 +69,32 @@ pub(crate) const FORMAT_LABEL_PNG: &str = "PNG";
 pub(crate) const FORMAT_LABEL_JPEG: &str = "JPEG";
 /// Format badge string for decoded HDR images.
 pub(crate) const FORMAT_LABEL_HDR: &str = "HDR";
+/// Format badge string for decoded WebP images.
+pub(crate) const FORMAT_LABEL_WEBP: &str = "WEBP";
+/// WAV format tag for uncompressed linear PCM.
+pub(crate) const WAV_FORMAT_PCM: u16 = 0x0001;
+/// WAV format tag for IEEE 754 32-bit floating-point PCM.
+pub(crate) const WAV_FORMAT_IEEE_FLOAT: u16 = 0x0003;
+/// WAV format tag for ITU-T G.711 A-Law compressed audio.
+pub(crate) const WAV_FORMAT_ALAW: u16 = 0x0006;
+/// WAV format tag for ITU-T G.711 Mu-Law compressed audio.
+pub(crate) const WAV_FORMAT_MULAW: u16 = 0x0007;
+/// WAV format tag for Microsoft/DVI IMA-ADPCM 4-bit compressed audio.
+pub(crate) const WAV_FORMAT_IMA_ADPCM: u16 = 0x0011;
+/// Standard IMA-ADPCM 89-entry quantization step table.
+pub(crate) const IMA_ADPCM_STEP_TABLE: [i32; 89] = [
+    7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66,
+    73, 80, 88, 97, 107, 118, 130, 143, 157, 173, 190, 209, 230, 253, 279, 307, 337, 371, 408, 449,
+    494, 544, 598, 658, 724, 796, 876, 963, 1060, 1166, 1282, 1411, 1552, 1707, 1878, 2066, 2272,
+    2499, 2749, 3024, 3327, 3660, 4026, 4428, 4871, 5358, 5894, 6484, 7132, 7845, 8630, 9493,
+    10442, 11487, 12635, 13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767,
+];
+/// Standard IMA-ADPCM 16-entry nibble index adjustment table.
+pub(crate) const IMA_ADPCM_INDEX_TABLE: [i32; 16] =
+    [-1, -1, -1, -1, 2, 4, 6, 8, -1, -1, -1, -1, 2, 4, 6, 8];
+/// Error string when WAV audio format or bit depth is unsupported.
+pub(crate) const ERR_WAV_UNSUPPORTED: &str =
+    "unsupported WAV audio format (expected PCM 8/16-bit, Float32, Mu-Law, A-Law, or IMA-ADPCM)";
 /// Error string when image bytes cannot be decoded by any supported raster codec.
 pub(crate) const ERR_DECODE_IMAGE_UNSUPPORTED: &str = "unsupported image payload";
 /// Error string when a BMP payload is truncated or has overflowing dimensions.

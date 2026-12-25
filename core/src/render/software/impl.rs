@@ -3359,6 +3359,8 @@ impl SoftwareRenderer {
                     }
                 }
                 DrawCommand::LinearGradientRect { rect, .. }
+                | DrawCommand::RadialGradientRect { rect, .. }
+                | DrawCommand::ConicGradientRect { rect, .. }
                 | DrawCommand::BackdropBlur { rect, .. }
                 | DrawCommand::Image { rect, .. }
                 | DrawCommand::SharedImage { rect, .. }
@@ -3966,6 +3968,9 @@ impl SoftwareRenderer {
                 }
                 DrawCommand::Line {
                     from, to, width, ..
+                }
+                | DrawCommand::DashedLine {
+                    from, to, width, ..
                 } => {
                     let half_w: f32 = (width * scale).max(1.0) * 0.5 + 1.0;
                     let min_x: f32 = from.get_x().min(to.get_x()) * scale - half_w;
@@ -4131,6 +4136,8 @@ impl SoftwareRenderer {
             DrawCommand::Clear(_) => active_clip,
             DrawCommand::FillRoundedRect { rect, .. }
             | DrawCommand::LinearGradientRect { rect, .. }
+            | DrawCommand::RadialGradientRect { rect, .. }
+            | DrawCommand::ConicGradientRect { rect, .. }
             | DrawCommand::Image { rect, .. }
             | DrawCommand::SharedImage { rect, .. }
             | DrawCommand::SpriteRegion { rect, .. }
@@ -4161,6 +4168,9 @@ impl SoftwareRenderer {
             }
             DrawCommand::TextCaret { content_rect, .. } => snap_physical_rect(*content_rect, scale),
             DrawCommand::Line {
+                from, to, width, ..
+            }
+            | DrawCommand::DashedLine {
                 from, to, width, ..
             } => {
                 let pad: f32 = (width * scale).max(1.0) + 2.0;
@@ -4223,6 +4233,24 @@ impl SoftwareRenderer {
                 (*rect, *radius)
             }
             DrawCommand::LinearGradientRect {
+                rect,
+                gradient,
+                radius,
+            } if gradient.get_start_color().get_alpha() == 255
+                && gradient.get_end_color().get_alpha() == 255 =>
+            {
+                (*rect, *radius)
+            }
+            DrawCommand::RadialGradientRect {
+                rect,
+                gradient,
+                radius,
+            } if gradient.get_inner_color().get_alpha() == 255
+                && gradient.get_outer_color().get_alpha() == 255 =>
+            {
+                (*rect, *radius)
+            }
+            DrawCommand::ConicGradientRect {
                 rect,
                 gradient,
                 radius,
@@ -4355,6 +4383,50 @@ impl SoftwareRenderer {
                             .filter(|r: &Rect| r.get_width() >= 1.0 && r.get_height() >= 1.0)
                     }
                     DrawCommand::LinearGradientRect {
+                        rect,
+                        gradient,
+                        radius,
+                    } if gradient.get_start_color().get_alpha() == 255
+                        && gradient.get_end_color().get_alpha() == 255 =>
+                    {
+                        let phys: Rect = snap_physical_rect(*rect, scale);
+                        let phys_r: CornerRadius = Self::scale_radius(*radius, scale);
+                        let max_r: f32 = phys_r
+                            .max_radius()
+                            .min(phys.get_width() * 0.5)
+                            .min(phys.get_height() * 0.5);
+                        let inscribed: Rect = if max_r > 0.0 {
+                            phys.inset(Edges::all(max_r.ceil()))
+                        } else {
+                            phys
+                        };
+                        inscribed
+                            .intersect(root_clip)
+                            .filter(|r: &Rect| r.get_width() >= 1.0 && r.get_height() >= 1.0)
+                    }
+                    DrawCommand::RadialGradientRect {
+                        rect,
+                        gradient,
+                        radius,
+                    } if gradient.get_inner_color().get_alpha() == 255
+                        && gradient.get_outer_color().get_alpha() == 255 =>
+                    {
+                        let phys: Rect = snap_physical_rect(*rect, scale);
+                        let phys_r: CornerRadius = Self::scale_radius(*radius, scale);
+                        let max_r: f32 = phys_r
+                            .max_radius()
+                            .min(phys.get_width() * 0.5)
+                            .min(phys.get_height() * 0.5);
+                        let inscribed: Rect = if max_r > 0.0 {
+                            phys.inset(Edges::all(max_r.ceil()))
+                        } else {
+                            phys
+                        };
+                        inscribed
+                            .intersect(root_clip)
+                            .filter(|r: &Rect| r.get_width() >= 1.0 && r.get_height() >= 1.0)
+                    }
+                    DrawCommand::ConicGradientRect {
                         rect,
                         gradient,
                         radius,
@@ -6187,6 +6259,38 @@ impl SoftwareRenderer {
                         aa,
                     )
                 }
+                DrawCommand::RadialGradientRect {
+                    rect,
+                    gradient,
+                    radius,
+                } => {
+                    let phys_rect: Rect = snap_physical_rect(*rect, scale);
+                    let phys_radius: CornerRadius = Self::scale_radius(*radius, scale);
+                    Self::raster_radial_gradient_rect(
+                        band,
+                        phys_rect,
+                        *gradient,
+                        phys_radius,
+                        active_clip,
+                        aa,
+                    )
+                }
+                DrawCommand::ConicGradientRect {
+                    rect,
+                    gradient,
+                    radius,
+                } => {
+                    let phys_rect: Rect = snap_physical_rect(*rect, scale);
+                    let phys_radius: CornerRadius = Self::scale_radius(*radius, scale);
+                    Self::raster_conic_gradient_rect(
+                        band,
+                        phys_rect,
+                        *gradient,
+                        phys_radius,
+                        active_clip,
+                        aa,
+                    )
+                }
                 DrawCommand::BoxShadow {
                     rect,
                     radius,
@@ -6328,6 +6432,30 @@ impl SoftwareRenderer {
                         p1,
                         *color,
                         (width * scale).max(1.0),
+                        active_clip,
+                        aa,
+                    )
+                }
+                DrawCommand::DashedLine {
+                    from,
+                    to,
+                    color,
+                    width,
+                    dash,
+                } => {
+                    let p0: Point = Point::new(from.get_x() * scale, from.get_y() * scale);
+                    let p1: Point = Point::new(to.get_x() * scale, to.get_y() * scale);
+                    let phys_dash: StrokeDash = StrokeDash::new(
+                        dash.get_dash_len() * scale,
+                        dash.get_gap_len() * scale,
+                        dash.get_phase() * scale,
+                    );
+                    Self::raster_dashed_line(
+                        band,
+                        (p0, p1),
+                        *color,
+                        (width * scale).max(1.0),
+                        phys_dash,
                         active_clip,
                         aa,
                     )
@@ -10356,6 +10484,228 @@ impl SoftwareRenderer {
                 }
             }
         }
+        shaded
+    }
+
+    /// Rasterizes a two-stop radial gradient inside an SDF rounded rectangle using a stack-resident 256-entry Bayer-dithered LUT.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut PixelBand<'_>` - Target pixel band.
+    /// - `Rect` - Physical bounds.
+    /// - `RadialGradient` - Radial center, radius, and color stops.
+    /// - `CornerRadius` - Physical corner radii.
+    /// - `Rect` - Active clip bounds.
+    /// - `AntialiasingMode` - Active AA policy.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Shaded pixel count.
+    fn raster_radial_gradient_rect(
+        band: &mut PixelBand<'_>,
+        rect: Rect,
+        gradient: RadialGradient,
+        radius: CornerRadius,
+        clip: Rect,
+        aa: AntialiasingMode,
+    ) -> usize {
+        let Some(vis) = rect.intersect(clip) else {
+            return 0;
+        };
+        let fb_w: u32 = band.width();
+        let band_y0: u32 = band.y_offset();
+        let band_y1: u32 = band.y_end();
+        let x0: u32 = (vis.get_x().floor().max(0.0) as u32).min(fb_w);
+        let y0: u32 = (vis.get_y().floor().max(0.0) as u32).clamp(band_y0, band_y1);
+        let x1: u32 = (vis.right().ceil().max(0.0) as u32).min(fb_w);
+        let y1: u32 = (vis.bottom().ceil().max(0.0) as u32).clamp(band_y0, band_y1);
+        if x0 >= x1 || y0 >= y1 {
+            return 0;
+        }
+        let lut: GradientColorLut = GradientColorLut::from_two_stops(
+            gradient.get_inner_color(),
+            gradient.get_outer_color(),
+        );
+        let opaque: bool = lut.is_fully_opaque();
+        let half_w: f32 = rect.get_width() * 0.5;
+        let half_h: f32 = rect.get_height() * 0.5;
+        let box_cx: f32 = rect.get_x() + half_w;
+        let box_cy: f32 = rect.get_y() + half_h;
+        let grad_cx: f32 = rect.get_x() + rect.get_width() * gradient.get_center_x();
+        let grad_cy: f32 = rect.get_y() + rect.get_height() * gradient.get_center_y();
+        let grad_r: f32 =
+            (rect.get_width().min(rect.get_height()) * gradient.get_radius().max(1e-4)).max(1e-4);
+        let inv_r: f32 = 1.0 / grad_r;
+        let r_max: f32 = radius.max_radius().min(half_w).min(half_h).max(0.0);
+        let ix0: u32 = ((rect.get_x() + r_max + 1.0).ceil().max(0.0) as u32).clamp(x0, x1);
+        let ix1: u32 = ((rect.right() - r_max - 1.0).floor().max(0.0) as u32).clamp(ix0, x1);
+        let iy0: u32 = ((rect.get_y() + r_max + 1.0).ceil().max(0.0) as u32).clamp(y0, y1);
+        let iy1: u32 = ((rect.bottom() - r_max - 1.0).floor().max(0.0) as u32).clamp(iy0, y1);
+        let mut shaded: usize = 0;
+        for pos_y in y0..y1 {
+            let Some(row) = band.row_slice_mut(pos_y) else {
+                continue;
+            };
+            let py_box: f32 = (pos_y as f32) + 0.5 - box_cy;
+            let dy: f32 = (pos_y as f32) + 0.5 - grad_cy;
+            let dy_sq: f32 = dy * dy;
+            let y_term: f32 = ((pos_y as f32) + 0.5) * 0.005_837_15;
+            let in_inner_y: bool = pos_y >= iy0 && pos_y < iy1;
+            for pos_x in x0..x1 {
+                let cov: f32 = if in_inner_y && pos_x >= ix0 && pos_x < ix1 {
+                    1.0
+                } else {
+                    let px_box: f32 = (pos_x as f32) + 0.5 - box_cx;
+                    gradient_rounded_pixel_coverage((px_box, py_box, half_w, half_h), radius, aa)
+                };
+                if cov <= 0.0 {
+                    continue;
+                }
+                let dx: f32 = (pos_x as f32) + 0.5 - grad_cx;
+                let t: f32 = ((dx * dx + dy_sq).sqrt() * inv_r).clamp(0.0, 1.0);
+                let sample: Color = lut.sample_dithered(t, pos_x, pos_y);
+                if opaque && cov >= 0.9995 {
+                    let off: usize = (pos_x as usize) * 4;
+                    if off + 4 <= row.len() {
+                        row[off] = sample.get_red();
+                        row[off + 1] = sample.get_green();
+                        row[off + 2] = sample.get_blue();
+                        row[off + 3] = 255;
+                    }
+                } else {
+                    blend_gradient_row_pixel(row, pos_x, y_term, sample, cov);
+                }
+                shaded += 1;
+            }
+        }
+        shaded
+    }
+
+    /// Rasterizes a two-stop angular conic gradient inside an SDF rounded rectangle using a stack-resident 256-entry Bayer-dithered LUT.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut PixelBand<'_>` - Target pixel band.
+    /// - `Rect` - Physical bounds.
+    /// - `ConicGradient` - Conic center, starting sweep angle, and color stops.
+    /// - `CornerRadius` - Physical corner radii.
+    /// - `Rect` - Active clip bounds.
+    /// - `AntialiasingMode` - Active AA policy.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Shaded pixel count.
+    fn raster_conic_gradient_rect(
+        band: &mut PixelBand<'_>,
+        rect: Rect,
+        gradient: ConicGradient,
+        radius: CornerRadius,
+        clip: Rect,
+        aa: AntialiasingMode,
+    ) -> usize {
+        let Some(vis) = rect.intersect(clip) else {
+            return 0;
+        };
+        let fb_w: u32 = band.width();
+        let band_y0: u32 = band.y_offset();
+        let band_y1: u32 = band.y_end();
+        let x0: u32 = (vis.get_x().floor().max(0.0) as u32).min(fb_w);
+        let y0: u32 = (vis.get_y().floor().max(0.0) as u32).clamp(band_y0, band_y1);
+        let x1: u32 = (vis.right().ceil().max(0.0) as u32).min(fb_w);
+        let y1: u32 = (vis.bottom().ceil().max(0.0) as u32).clamp(band_y0, band_y1);
+        if x0 >= x1 || y0 >= y1 {
+            return 0;
+        }
+        let lut: GradientColorLut =
+            GradientColorLut::from_two_stops(gradient.get_start_color(), gradient.get_end_color());
+        let opaque: bool = lut.is_fully_opaque();
+        let half_w: f32 = rect.get_width() * 0.5;
+        let half_h: f32 = rect.get_height() * 0.5;
+        let box_cx: f32 = rect.get_x() + half_w;
+        let box_cy: f32 = rect.get_y() + half_h;
+        let grad_cx: f32 = rect.get_x() + rect.get_width() * gradient.get_center_x();
+        let grad_cy: f32 = rect.get_y() + rect.get_height() * gradient.get_center_y();
+        let start_rad: f32 = gradient.get_start_angle_deg().to_radians();
+        let inv_tau: f32 = 1.0 / TAU;
+        let r_max: f32 = radius.max_radius().min(half_w).min(half_h).max(0.0);
+        let ix0: u32 = ((rect.get_x() + r_max + 1.0).ceil().max(0.0) as u32).clamp(x0, x1);
+        let ix1: u32 = ((rect.right() - r_max - 1.0).floor().max(0.0) as u32).clamp(ix0, x1);
+        let iy0: u32 = ((rect.get_y() + r_max + 1.0).ceil().max(0.0) as u32).clamp(y0, y1);
+        let iy1: u32 = ((rect.bottom() - r_max - 1.0).floor().max(0.0) as u32).clamp(iy0, y1);
+        let mut shaded: usize = 0;
+        for pos_y in y0..y1 {
+            let Some(row) = band.row_slice_mut(pos_y) else {
+                continue;
+            };
+            let py_box: f32 = (pos_y as f32) + 0.5 - box_cy;
+            let dy: f32 = (pos_y as f32) + 0.5 - grad_cy;
+            let y_term: f32 = ((pos_y as f32) + 0.5) * 0.005_837_15;
+            let in_inner_y: bool = pos_y >= iy0 && pos_y < iy1;
+            for pos_x in x0..x1 {
+                let cov: f32 = if in_inner_y && pos_x >= ix0 && pos_x < ix1 {
+                    1.0
+                } else {
+                    let px_box: f32 = (pos_x as f32) + 0.5 - box_cx;
+                    gradient_rounded_pixel_coverage((px_box, py_box, half_w, half_h), radius, aa)
+                };
+                if cov <= 0.0 {
+                    continue;
+                }
+                let dx: f32 = (pos_x as f32) + 0.5 - grad_cx;
+                let clockwise_rad: f32 = (dx.atan2(-dy) - start_rad).rem_euclid(TAU);
+                let t: f32 = (clockwise_rad * inv_tau).clamp(0.0, 1.0);
+                let sample: Color = lut.sample_dithered(t, pos_x, pos_y);
+                if opaque && cov >= 0.9995 {
+                    let off: usize = (pos_x as usize) * 4;
+                    if off + 4 <= row.len() {
+                        row[off] = sample.get_red();
+                        row[off + 1] = sample.get_green();
+                        row[off + 2] = sample.get_blue();
+                        row[off + 3] = 255;
+                    }
+                } else {
+                    blend_gradient_row_pixel(row, pos_x, y_term, sample, cov);
+                }
+                shaded += 1;
+            }
+        }
+        shaded
+    }
+
+    /// Rasterizes a repeating dashed anti-aliased line segment by delegating visible dash intervals to `raster_line`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut PixelBand<'_>` - Target pixel band.
+    /// - `(Point, Point)` - Physical `(from, to)` endpoints.
+    /// - `Color` - Stroke color.
+    /// - `f32` - Physical stroke width.
+    /// - `StrokeDash` - Physical repeating dash pattern.
+    /// - `Rect` - Active clip bounds.
+    /// - `AntialiasingMode` - Active AA policy.
+    ///
+    /// # Returns
+    ///
+    /// - `usize` - Total shaded pixel count across all emitted dashes.
+    fn raster_dashed_line(
+        band: &mut PixelBand<'_>,
+        endpoints: (Point, Point),
+        color: Color,
+        width: f32,
+        dash: StrokeDash,
+        clip: Rect,
+        aa: AntialiasingMode,
+    ) -> usize {
+        if color.get_alpha() == 0 {
+            return 0;
+        }
+        let (from, to): (Point, Point) = endpoints;
+        let mut shaded: usize = 0;
+        let _: usize = dash.emit_segments(from, to, |seg_from: Point, seg_to: Point| {
+            shaded = shaded.saturating_add(Self::raster_line(
+                band, seg_from, seg_to, color, width, clip, aa,
+            ));
+        });
         shaded
     }
 

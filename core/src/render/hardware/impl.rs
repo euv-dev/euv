@@ -1920,6 +1920,62 @@ impl HardwareRenderer {
                         );
                         uploaded_instances += 1;
                     }
+                    DrawCommand::RadialGradientRect {
+                        rect,
+                        gradient,
+                        radius,
+                    } => {
+                        *has_unsupported_effect = true;
+                        let fallback: LinearGradient = LinearGradient::new(
+                            90.0,
+                            gradient.get_inner_color(),
+                            gradient.get_outer_color(),
+                        );
+                        let inst: GpuQuadInstance = GpuQuadInstance::from_linear_gradient(
+                            *rect, fallback, *radius, clip_arr, scale,
+                        );
+                        if !Self::quad_intersects_clip(inst.rect, active_clip) {
+                            culled_instances += 1;
+                            continue;
+                        }
+                        Self::push_instance_coalesced(
+                            batches,
+                            active_batches,
+                            &mut tail_state,
+                            clip_entry,
+                            inst,
+                            &mut coalesced_merges,
+                        );
+                        uploaded_instances += 1;
+                    }
+                    DrawCommand::ConicGradientRect {
+                        rect,
+                        gradient,
+                        radius,
+                    } => {
+                        *has_unsupported_effect = true;
+                        let fallback: LinearGradient = LinearGradient::new(
+                            gradient.get_start_angle_deg(),
+                            gradient.get_start_color(),
+                            gradient.get_end_color(),
+                        );
+                        let inst: GpuQuadInstance = GpuQuadInstance::from_linear_gradient(
+                            *rect, fallback, *radius, clip_arr, scale,
+                        );
+                        if !Self::quad_intersects_clip(inst.rect, active_clip) {
+                            culled_instances += 1;
+                            continue;
+                        }
+                        Self::push_instance_coalesced(
+                            batches,
+                            active_batches,
+                            &mut tail_state,
+                            clip_entry,
+                            inst,
+                            &mut coalesced_merges,
+                        );
+                        uploaded_instances += 1;
+                    }
                     DrawCommand::BoxShadow {
                         rect,
                         radius,
@@ -3037,6 +3093,33 @@ impl HardwareRenderer {
                             &mut coalesced_merges,
                         );
                         uploaded_instances += 1;
+                    }
+                    DrawCommand::DashedLine {
+                        from,
+                        to,
+                        color,
+                        width,
+                        dash,
+                    } => {
+                        let _: usize =
+                            dash.emit_segments(*from, *to, |seg_from: Point, seg_to: Point| {
+                                let inst: GpuQuadInstance = GpuQuadInstance::from_line(
+                                    seg_from, seg_to, *color, *width, clip_arr, scale,
+                                );
+                                if !Self::quad_intersects_clip(inst.rect, active_clip) {
+                                    culled_instances += 1;
+                                    return;
+                                }
+                                Self::push_instance_coalesced(
+                                    batches,
+                                    active_batches,
+                                    &mut tail_state,
+                                    clip_entry,
+                                    inst,
+                                    &mut coalesced_merges,
+                                );
+                                uploaded_instances += 1;
+                            });
                     }
                     DrawCommand::Triangle { p0, p1, p2, color } => {
                         let inst: GpuQuadInstance =

@@ -4813,3 +4813,80 @@ fn round6_dynamic_ui_grid_templates_spans_sticky_baseline_and_spring_presets() {
     let sig_frame: FrameStats = app.step_frame().unwrap();
     assert!(sig_frame.get_layout_nodes() >= 10);
 }
+
+#[test]
+fn round7_dynamic_canvas_radial_conic_and_dashed_line_builtins() {
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
+    let spec: AiDynamicSpec = AiDynamicSpec::parse(
+        r##"{
+            "title": "Round 7 Canvas Parity",
+            "root": {
+                "type": "column",
+                "gap": 8,
+                "children": [
+                    {
+                        "type": "canvas2d",
+                        "width": 320,
+                        "height": 180,
+                        "commands": [
+                            {
+                                "op": "radial_gradient_rect",
+                                "x": 8,
+                                "y": 8,
+                                "w": 64,
+                                "h": 64,
+                                "inner_color": "#ffdd33",
+                                "outer_color": "#2244dd"
+                            },
+                            {
+                                "op": "conic_gradient_rect",
+                                "x": 84,
+                                "y": 8,
+                                "w": 64,
+                                "h": 64,
+                                "color_start": "#ff3366",
+                                "color_end": "#33ddaa"
+                            },
+                            {
+                                "op": "dashed_line",
+                                "x1": 8,
+                                "y1": 88,
+                                "x2": 180,
+                                "y2": 88,
+                                "color": "#ffffff"
+                            }
+                        ],
+                        "draw_script": "radial_gradient(160, 8, 60, 60, '#ffffff', '#112233', 0.5, 0.5, 0.5, 8); conic_gradient(230, 8, 60, 60, '#ff8800', '#0088ff', 45, 0.5, 0.5, 8); dashed_line(8, 120, 280, 120, '#aabbcc', 2, 10, 5, 2);"
+                    }
+                ]
+            }
+        }"##,
+    )
+    .expect("parse round7 dynamic canvas spec");
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(400, 260).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win).set_mode(AppMode::Headless);
+    let mut app: App = App::new(cfg).unwrap();
+    let _: NodeId = app.mount(move || EuvAiDynamicUi::from_spec(spec.clone(), tokens).render());
+    let stats: FrameStats = app.step_frame().unwrap();
+    assert!(stats.get_layout_nodes() >= 2);
+    let cmds: &[DrawCommand] = app
+        .render_guest_display_list(Size::new(400.0, 260.0), 1.0)
+        .get_commands();
+    let radial_cnt: usize = cmds
+        .iter()
+        .filter(|c: &&DrawCommand| matches!(c, DrawCommand::RadialGradientRect { .. }))
+        .count();
+    let conic_cnt: usize = cmds
+        .iter()
+        .filter(|c: &&DrawCommand| matches!(c, DrawCommand::ConicGradientRect { .. }))
+        .count();
+    let dashed_cnt: usize = cmds
+        .iter()
+        .filter(|c: &&DrawCommand| matches!(c, DrawCommand::DashedLine { .. }))
+        .count();
+    assert!(radial_cnt >= 2);
+    assert!(conic_cnt >= 2);
+    assert!(dashed_cnt >= 2);
+}

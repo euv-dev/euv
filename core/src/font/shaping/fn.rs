@@ -690,6 +690,14 @@ pub(crate) fn compute_bidi_levels(
             vec![BidiVisualRun::new(0, len, 0, len, 0, false)],
         );
     }
+    if base_rtl != Some(true) && !text_has_bidi_or_complex(text) {
+        let char_len: usize = text.chars().count();
+        return (
+            false,
+            vec![0; char_len],
+            vec![BidiVisualRun::new(0, text.len(), 0, char_len, 0, false)],
+        );
+    }
     let cacheable: bool = text.len() <= BIDI_LEVEL_CACHE_MAX_BYTES;
     let cache_hash: u64 = if cacheable {
         hash_bidi_level_key(text, base_rtl)

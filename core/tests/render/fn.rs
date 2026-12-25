@@ -13936,3 +13936,223 @@ fn reactive_large_effect_batch_sort_and_edge_index_tombstone_rehash_paths() {
     .expect("reactive thread join");
     assert!(ok);
 }
+
+#[test]
+fn round7_radial_conic_gradients_dashed_lines_and_lut_rasterization() {
+    let default_radial: RadialGradient = RadialGradient::default();
+    assert_eq!(default_radial.get_radius(), 0.5);
+    let default_conic: ConicGradient = ConicGradient::default();
+    assert_eq!(default_conic.get_center_x(), 0.5);
+    let default_dash: StrokeDash = StrokeDash::default();
+    assert!(default_dash.is_valid());
+    let lut: GradientColorLut =
+        GradientColorLut::from_two_stops(Color::rgba(255, 0, 0, 255), Color::rgba(0, 0, 255, 255));
+    assert!(lut.is_fully_opaque());
+    assert_eq!(lut.sample(0.0).get_red(), 255);
+    assert_eq!(lut.sample(1.0).get_blue(), 255);
+    let mid_dither: Color = lut.sample_dithered(0.5, 3, 2);
+    assert!(mid_dither.get_red() > 100 && mid_dither.get_blue() > 100);
+    let trans_lut: GradientColorLut =
+        GradientColorLut::from_two_stops(Color::rgba(255, 0, 0, 128), Color::rgba(0, 255, 0, 255));
+    assert!(!trans_lut.is_fully_opaque());
+    let mut segs: Vec<(Point, Point)> = Vec::new();
+    let count: usize = StrokeDash::new(10.0, 5.0, 2.0).emit_segments(
+        Point::new(0.0, 0.0),
+        Point::new(50.0, 0.0),
+        |a: Point, b: Point| segs.push((a, b)),
+    );
+    assert!(count >= 3 && segs.len() == count);
+    let zero_len: usize = default_dash.emit_segments(
+        Point::new(5.0, 5.0),
+        Point::new(5.0, 5.0),
+        |_a: Point, _b: Point| {},
+    );
+    assert_eq!(zero_len, 0);
+    let solid_fallback: usize = StrokeDash::new(-1.0, 4.0, 0.0).emit_segments(
+        Point::new(0.0, 0.0),
+        Point::new(20.0, 0.0),
+        |_a: Point, _b: Point| {},
+    );
+    assert_eq!(solid_fallback, 1);
+    let mut dl: DisplayList = DisplayList::default();
+    dl.reset(Size::new(160.0, 120.0), 1.0);
+    dl.push(DrawCommand::Clear(Color::rgba(16, 18, 24, 255)));
+    dl.push(DrawCommand::RadialGradientRect {
+        rect: Rect::new(8.0, 8.0, 64.0, 64.0),
+        gradient: RadialGradient::new(
+            0.5,
+            0.5,
+            0.5,
+            Color::rgba(255, 220, 40, 255),
+            Color::rgba(20, 40, 220, 255),
+        ),
+        radius: CornerRadius::all(10.0),
+    });
+    dl.push(DrawCommand::ConicGradientRect {
+        rect: Rect::new(84.0, 8.0, 64.0, 64.0),
+        gradient: ConicGradient::new(
+            0.5,
+            0.5,
+            45.0,
+            Color::rgba(255, 40, 80, 255),
+            Color::rgba(40, 220, 160, 255),
+        ),
+        radius: CornerRadius::all(8.0),
+    });
+    dl.push(DrawCommand::RadialGradientRect {
+        rect: Rect::new(12.0, 78.0, 48.0, 32.0),
+        gradient: RadialGradient::new(
+            0.5,
+            0.5,
+            0.5,
+            Color::rgba(255, 255, 255, 140),
+            Color::rgba(0, 0, 0, 60),
+        ),
+        radius: CornerRadius::all(6.0),
+    });
+    dl.push(DrawCommand::ConicGradientRect {
+        rect: Rect::new(88.0, 78.0, 48.0, 32.0),
+        gradient: ConicGradient::new(
+            0.5,
+            0.5,
+            0.0,
+            Color::rgba(255, 255, 255, 160),
+            Color::rgba(20, 40, 80, 90),
+        ),
+        radius: CornerRadius::all(6.0),
+    });
+    dl.push(DrawCommand::DashedLine {
+        from: Point::new(8.0, 114.0),
+        to: Point::new(152.0, 114.0),
+        color: Color::rgba(250, 250, 250, 255),
+        width: 3.0,
+        dash: StrokeDash::new(10.0, 6.0, 0.0),
+    });
+    dl.push(DrawCommand::DashedLine {
+        from: Point::new(8.0, 118.0),
+        to: Point::new(40.0, 118.0),
+        color: Color::rgba(255, 0, 0, 0),
+        width: 2.0,
+        dash: StrokeDash::default(),
+    });
+    let mut sw: SoftwareRenderer = SoftwareRenderer::default();
+    let (_, shaded): (usize, usize) = sw.render(&dl, DamageRegion::full());
+    assert!(shaded > 4_000);
+    let fb: &[u8] = sw.framebuffer_opt().unwrap().get_pixels();
+    let center_idx: usize = (40 * 160 + 40) * 4;
+    let edge_idx: usize = (12 * 160 + 12) * 4;
+    assert!(fb[center_idx] > fb[edge_idx]);
+    assert!(fb[edge_idx + 2] > fb[center_idx + 2]);
+    let mut hw: HardwareRenderer = HardwareRenderer::default();
+    let (hw_batches, _): (usize, usize) = hw.render(&dl, DamageRegion::full()).unwrap();
+    assert!(hw.get_has_unsupported_effect());
+    assert!(hw_batches >= 1);
+    let mut hybrid: HybridRenderer = HybridRenderer::default();
+    let (hybrid_batches, hybrid_pixels): (usize, usize) =
+        hybrid.render(&dl, DamageRegion::full()).unwrap();
+    assert!(hybrid_batches >= 1 && hybrid_pixels > 0);
+    let mut scratch: DirectGpuCompilerScratch = DirectGpuCompilerScratch::default();
+    let gpu_batch: DirectGpuFrameBatch =
+        compile_display_list_direct_gpu_batch_with_scratch(&dl, None, None, 0, &mut scratch);
+    assert!(gpu_batch.get_primitives().len() >= 6);
+    let mut att_dl: DisplayList = dl.clone();
+    let cmd_len: usize = att_dl.len();
+    att_dl.attenuate_range_opacity(0, cmd_len, 0.5);
+    assert_ne!(att_dl.fast_digest(), dl.fast_digest());
+    let mut canvas_dl: DisplayList = DisplayList::default();
+    canvas_dl.reset(Size::new(100.0, 100.0), 1.0);
+    {
+        let mut gctx: GameRenderContext<'_> =
+            GameRenderContext::new(Rect::new(0.0, 0.0, 100.0, 100.0), &mut canvas_dl);
+        gctx.draw_radial_gradient_rect(
+            Rect::new(4.0, 4.0, 30.0, 30.0),
+            RadialGradient::default(),
+            CornerRadius::all(4.0),
+        );
+        gctx.draw_conic_gradient_rect(
+            Rect::new(40.0, 4.0, 30.0, 30.0),
+            ConicGradient::default(),
+            CornerRadius::all(4.0),
+        );
+        gctx.draw_dashed_line(
+            Point::new(4.0, 50.0),
+            Point::new(90.0, 50.0),
+            2.0,
+            COLOR_WHITE,
+            StrokeDash::default(),
+        );
+    }
+    assert_eq!(canvas_dl.len(), 3);
+    let mut tree: SceneTree = SceneTree::default();
+    let root_id: NodeId = tree.get_root();
+    let mut root_st: Style = Style::default();
+    let _: &mut LayoutStyle = root_st
+        .get_mut_layout()
+        .set_width(Length::Number(160.0))
+        .set_height(Length::Number(160.0))
+        .set_flex_direction(FlexDirection::Column);
+    tree.set_style(root_id, root_st);
+    let mut dash_st: Style = Style::default();
+    let _: &mut LayoutStyle = dash_st
+        .get_mut_layout()
+        .set_width(Length::Number(120.0))
+        .set_height(Length::Number(120.0));
+    let grad_painter: CanvasDrawCallback =
+        Rc::new(RefCell::new(|bounds: Rect, draw_list: &mut DisplayList| {
+            draw_list.push(DrawCommand::RadialGradientRect {
+                rect: Rect::new(bounds.get_x(), bounds.get_y(), 40.0, 40.0),
+                gradient: RadialGradient::default(),
+                radius: CornerRadius::all(4.0),
+            });
+            draw_list.push(DrawCommand::ConicGradientRect {
+                rect: Rect::new(bounds.get_x() + 44.0, bounds.get_y(), 40.0, 40.0),
+                gradient: ConicGradient::default(),
+                radius: CornerRadius::all(4.0),
+            });
+            draw_list.push(DrawCommand::DashedLine {
+                from: Point::new(bounds.get_x(), bounds.get_y() + 60.0),
+                to: Point::new(bounds.right(), bounds.get_y() + 60.0),
+                color: COLOR_WHITE,
+                width: 2.0,
+                dash: StrokeDash::default(),
+            });
+        }));
+    let grad_node: NodeId = tree.create_canvas(dash_st, grad_painter);
+    tree.append_child(root_id, grad_node);
+    let mut layout_engine: LayoutEngine = LayoutEngine::default();
+    let mut cache: PaintFragmentCache = PaintFragmentCache::default();
+    let mut cache_dl: DisplayList = DisplayList::default();
+    let vp: Size = Size::new(160.0, 160.0);
+    let _: LayoutStats = layout_engine.compute(&mut tree, vp);
+    PaintPass::build_retained(&tree, vp, 1.0, COLOR_BLACK, true, &mut cache_dl, &mut cache);
+    let first_len: usize = cache_dl.len();
+    assert!(first_len >= 4);
+    PaintPass::build_retained(
+        &tree,
+        vp,
+        1.0,
+        COLOR_BLACK,
+        false,
+        &mut cache_dl,
+        &mut cache,
+    );
+    assert_eq!(cache_dl.len(), first_len);
+    if let Some(root_n) = tree.get_node_mut(root_id) {
+        let _: &mut LayoutStyle = root_n
+            .get_mut_style()
+            .get_mut_layout()
+            .set_padding(Edges::new(6.0, 0.0, 0.0, 8.0));
+    }
+    tree.mark_dirty(root_id, DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT);
+    let _: LayoutStats = layout_engine.compute(&mut tree, vp);
+    PaintPass::build_retained(
+        &tree,
+        vp,
+        1.0,
+        COLOR_BLACK,
+        false,
+        &mut cache_dl,
+        &mut cache,
+    );
+    assert_eq!(cache_dl.len(), first_len);
+}

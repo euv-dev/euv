@@ -109,6 +109,153 @@ pub(crate) const ERR_EXR_INVALID: &str = "invalid or unsupported openexr image";
 /// Error string when an image format cannot be decoded.
 pub(crate) const ERR_IMAGE_UNSUPPORTED: &str = "unsupported raster image format";
 
+/// WebP RIFF container magic prefix (`RIFF`).
+pub(crate) const WEBP_MAGIC_RIFF: [u8; 4] = *b"RIFF";
+
+/// WebP RIFF form identifier (`WEBP`).
+pub(crate) const WEBP_MAGIC_WEBP: [u8; 4] = *b"WEBP";
+
+/// WebP lossless bitstream chunk tag (`VP8L`).
+pub(crate) const WEBP_CHUNK_VP8L: [u8; 4] = *b"VP8L";
+
+/// VP8L lossless bitstream signature byte (`0x2F`).
+pub(crate) const VP8L_SIGNATURE: u8 = 0x2F;
+
+/// VP8L code-length alphabet order defined by the WebP Lossless specification.
+pub(crate) const VP8L_CODE_LENGTH_ORDER: [usize; 19] = [
+    17, 18, 0, 1, 2, 3, 4, 5, 16, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+];
+
+/// VP8L LZ77 2D spatial distance offset lookup table (`(dx, dy)` for distance codes `1..=120`).
+pub(crate) const VP8L_DISTANCE_MAP: [(i32, i32); 120] = [
+    (0, 1),
+    (1, 0),
+    (1, 1),
+    (-1, 1),
+    (0, 2),
+    (2, 0),
+    (1, 2),
+    (-1, 2),
+    (2, 1),
+    (-2, 1),
+    (2, 2),
+    (-2, 2),
+    (0, 3),
+    (3, 0),
+    (1, 3),
+    (-1, 3),
+    (3, 1),
+    (-3, 1),
+    (2, 3),
+    (-2, 3),
+    (3, 2),
+    (-3, 2),
+    (0, 4),
+    (4, 0),
+    (1, 4),
+    (-1, 4),
+    (4, 1),
+    (-4, 1),
+    (3, 3),
+    (-3, 3),
+    (2, 4),
+    (-2, 4),
+    (4, 2),
+    (-4, 2),
+    (0, 5),
+    (3, 4),
+    (-3, 4),
+    (4, 3),
+    (-4, 3),
+    (5, 0),
+    (1, 5),
+    (-1, 5),
+    (5, 1),
+    (-5, 1),
+    (2, 5),
+    (-2, 5),
+    (5, 2),
+    (-5, 2),
+    (4, 4),
+    (-4, 4),
+    (3, 5),
+    (-3, 5),
+    (5, 3),
+    (-5, 3),
+    (0, 6),
+    (6, 0),
+    (1, 6),
+    (-1, 6),
+    (6, 1),
+    (-6, 1),
+    (2, 6),
+    (-2, 6),
+    (6, 2),
+    (-6, 2),
+    (4, 5),
+    (-4, 5),
+    (5, 4),
+    (-5, 4),
+    (3, 6),
+    (-3, 6),
+    (6, 3),
+    (-6, 3),
+    (0, 7),
+    (7, 0),
+    (1, 7),
+    (-1, 7),
+    (5, 5),
+    (-5, 5),
+    (7, 1),
+    (-7, 1),
+    (4, 6),
+    (-4, 6),
+    (6, 4),
+    (-6, 4),
+    (2, 7),
+    (-2, 7),
+    (7, 2),
+    (-7, 2),
+    (3, 7),
+    (-3, 7),
+    (7, 3),
+    (-7, 3),
+    (5, 6),
+    (-5, 6),
+    (6, 5),
+    (-6, 5),
+    (8, 0),
+    (4, 7),
+    (-4, 7),
+    (7, 4),
+    (-7, 4),
+    (8, 1),
+    (8, 2),
+    (6, 6),
+    (-6, 6),
+    (8, 3),
+    (5, 7),
+    (-5, 7),
+    (7, 5),
+    (-7, 5),
+    (8, 4),
+    (6, 7),
+    (-6, 7),
+    (7, 6),
+    (-7, 6),
+    (8, 5),
+    (7, 7),
+    (-7, 7),
+    (8, 6),
+    (8, 7),
+];
+
+/// Error string when a WebP container or VP8L bitstream is malformed or unsupported.
+pub(crate) const ERR_WEBP_INVALID: &str = "invalid or unsupported webp image";
+
+/// Error string when WebP encoder inputs do not match dimensions.
+pub(crate) const ERR_WEBP_ENCODE_ARGS: &str = "invalid webp encode dimensions or buffer size";
+
 /// RFC 1951 order of dynamic Huffman code-length alphabet symbols.
 pub(crate) const DEFLATE_CODE_LENGTH_ORDER: [usize; 19] = [
     16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15,

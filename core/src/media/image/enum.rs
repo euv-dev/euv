@@ -12,4 +12,6 @@ pub enum DecodedImageFormat {
     RadianceHdr,
     /// OpenEXR high dynamic range image (`.exr`).
     OpenExr,
+    /// Google WebP lossless/extended raster image (`.webp`).
+    WebP,
 }

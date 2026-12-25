@@ -226,6 +226,15 @@ pub(crate) const DRAW_OP_PUSH_ROUNDED_CLIP: u8 = 15;
 /// Wire opcode for `DrawCommand::PopClip`.
 pub(crate) const DRAW_OP_POP_CLIP: u8 = 16;
 
+/// Wire opcode for `DrawCommand::RadialGradientRect`.
+pub(crate) const DRAW_OP_RADIAL_GRADIENT_RECT: u8 = 17;
+
+/// Wire opcode for `DrawCommand::ConicGradientRect`.
+pub(crate) const DRAW_OP_CONIC_GRADIENT_RECT: u8 = 18;
+
+/// Wire opcode for `DrawCommand::DashedLine`.
+pub(crate) const DRAW_OP_DASHED_LINE: u8 = 19;
+
 /// Wire tag for `GuestHostEvent::Window`.
 pub(crate) const EVENT_TAG_WINDOW: u8 = 0;
 
@@ -427,3 +436,39 @@ pub(crate) const ABI_FIELD_WINDOW_RESIZE_SCALE: &str = "window_resize_scale";
 
 /// Diagnostic field/category label `display_list_wire` for Guest ABI v2 validation.
 pub(crate) const ABI_FIELD_DISPLAY_LIST_WIRE: &str = "display_list_wire";
+
+/// Diagnostic field/category label `file_drop_path` for Guest ABI v2 validation.
+pub(crate) const ABI_FIELD_FILE_DROP_PATH: &str = "file_drop_path";
+
+/// Diagnostic field/category label `FileDropEvent` for Guest ABI v2 validation.
+pub(crate) const ABI_FIELD_FILE_DROP_EVENT: &str = "FileDropEvent";
+
+/// Diagnostic field/category label `gamepad_name` for Guest ABI v2 validation.
+pub(crate) const ABI_FIELD_GAMEPAD_NAME: &str = "gamepad_name";
+
+/// Diagnostic field/category label `GamepadEvent` for Guest ABI v2 validation.
+pub(crate) const ABI_FIELD_GAMEPAD_EVENT: &str = "GamepadEvent";
+
+/// Diagnostic field/category label `radial_gradient_rect` for Guest ABI v2 validation.
+pub(crate) const ABI_FIELD_RADIAL_GRADIENT_RECT: &str = "radial_gradient_rect";
+
+/// Diagnostic field/category label `conic_gradient_rect` for Guest ABI v2 validation.
+pub(crate) const ABI_FIELD_CONIC_GRADIENT_RECT: &str = "conic_gradient_rect";
+
+/// Diagnostic field/category label `gradient_center_x` for Guest ABI v2 validation.
+pub(crate) const ABI_FIELD_GRADIENT_CENTER_X: &str = "gradient_center_x";
+
+/// Diagnostic field/category label `gradient_center_y` for Guest ABI v2 validation.
+pub(crate) const ABI_FIELD_GRADIENT_CENTER_Y: &str = "gradient_center_y";
+
+/// Diagnostic field/category label `gradient_radius` for Guest ABI v2 validation.
+pub(crate) const ABI_FIELD_GRADIENT_RADIUS: &str = "gradient_radius";
+
+/// Diagnostic field/category label `dash_len` for Guest ABI v2 validation.
+pub(crate) const ABI_FIELD_DASH_LEN: &str = "dash_len";
+
+/// Diagnostic field/category label `dash_gap` for Guest ABI v2 validation.
+pub(crate) const ABI_FIELD_DASH_GAP: &str = "dash_gap";
+
+/// Diagnostic field/category label `dash_phase` for Guest ABI v2 validation.
+pub(crate) const ABI_FIELD_DASH_PHASE: &str = "dash_phase";

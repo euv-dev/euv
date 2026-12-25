@@ -661,3 +661,262 @@ fn input_text_caret_prefix_and_selection_rects_update_on_arrow_left() {
     assert_eq!(extract_caret_text(app.get_scene()), "你");
     assert_eq!(app.get_scene().get_selected_text().as_deref(), Some("好"));
 }
+
+#[test]
+fn round7_extended_keycodes_file_drop_gamepad_and_ime_anchor() {
+    let web_cases: [(&str, KeyCode); 44] = [
+        ("Enter", KeyCode::Enter),
+        ("Escape", KeyCode::Escape),
+        ("Tab", KeyCode::Tab),
+        ("Backspace", KeyCode::Backspace),
+        ("Delete", KeyCode::Delete),
+        ("Space", KeyCode::Space),
+        ("ArrowUp", KeyCode::ArrowUp),
+        ("ArrowDown", KeyCode::ArrowDown),
+        ("ArrowLeft", KeyCode::ArrowLeft),
+        ("ArrowRight", KeyCode::ArrowRight),
+        ("Home", KeyCode::Home),
+        ("End", KeyCode::End),
+        ("PageUp", KeyCode::PageUp),
+        ("PageDown", KeyCode::PageDown),
+        ("Insert", KeyCode::Insert),
+        ("CapsLock", KeyCode::CapsLock),
+        ("PrintScreen", KeyCode::PrintScreen),
+        ("F1", KeyCode::F1),
+        ("F2", KeyCode::F2),
+        ("F3", KeyCode::F3),
+        ("F4", KeyCode::F4),
+        ("F5", KeyCode::F5),
+        ("F6", KeyCode::F6),
+        ("F7", KeyCode::F7),
+        ("F8", KeyCode::F8),
+        ("F9", KeyCode::F9),
+        ("F10", KeyCode::F10),
+        ("F11", KeyCode::F11),
+        ("F12", KeyCode::F12),
+        ("Numpad0", KeyCode::Numpad0),
+        ("Numpad1", KeyCode::Numpad1),
+        ("Numpad2", KeyCode::Numpad2),
+        ("Numpad3", KeyCode::Numpad3),
+        ("Numpad4", KeyCode::Numpad4),
+        ("Numpad5", KeyCode::Numpad5),
+        ("Numpad6", KeyCode::Numpad6),
+        ("Numpad7", KeyCode::Numpad7),
+        ("Numpad8", KeyCode::Numpad8),
+        ("Numpad9", KeyCode::Numpad9),
+        ("NumpadAdd", KeyCode::NumpadAdd),
+        ("NumpadSubtract", KeyCode::NumpadSubtract),
+        ("NumpadMultiply", KeyCode::NumpadMultiply),
+        ("NumpadDivide", KeyCode::NumpadDivide),
+        ("NumpadDecimal", KeyCode::NumpadDecimal),
+    ];
+    for (code, expected) in web_cases {
+        assert_eq!(KeyCode::from_web_code(code), expected);
+    }
+    assert_eq!(KeyCode::from_web_code("NumpadEnter"), KeyCode::NumpadEnter);
+    assert_eq!(
+        KeyCode::from_web_code("MediaPlayPause"),
+        KeyCode::MediaPlayPause
+    );
+    assert_eq!(KeyCode::from_web_code("MediaStop"), KeyCode::MediaStop);
+    assert_eq!(
+        KeyCode::from_web_code("MediaTrackNext"),
+        KeyCode::MediaNextTrack
+    );
+    assert_eq!(
+        KeyCode::from_web_code("MediaTrackPrevious"),
+        KeyCode::MediaPrevTrack
+    );
+    assert_eq!(KeyCode::from_web_code("AudioVolumeUp"), KeyCode::VolumeUp);
+    assert_eq!(
+        KeyCode::from_web_code("AudioVolumeDown"),
+        KeyCode::VolumeDown
+    );
+    assert_eq!(
+        KeyCode::from_web_code("AudioVolumeMute"),
+        KeyCode::VolumeMute
+    );
+    assert_eq!(KeyCode::from_web_code("NumpadBogus"), KeyCode::Unknown);
+    assert_eq!(KeyCode::from_web_code("UnknownKeyXYZ"), KeyCode::Unknown);
+    assert!(KeyCode::F1.is_function_key());
+    assert!(KeyCode::F12.is_function_key());
+    assert!(!KeyCode::Enter.is_function_key());
+    assert!(KeyCode::Numpad0.is_numpad());
+    assert!(KeyCode::NumpadEnter.is_numpad());
+    assert!(!KeyCode::F5.is_numpad());
+    assert!(KeyCode::MediaPlayPause.is_media_key());
+    assert!(KeyCode::VolumeMute.is_media_key());
+    assert!(!KeyCode::Space.is_media_key());
+    let mut input: InputState = InputState::default();
+    let wid: WindowId = WindowId::new(1);
+    let mods: Modifiers = Modifiers::default();
+    for (_, key) in web_cases {
+        input.ingest(&WindowEvent::KeyDown(wid, KeyEvent::new(key, mods, false)));
+        assert!(input.is_key_down(key));
+        input.ingest(&WindowEvent::KeyUp(wid, KeyEvent::new(key, mods, false)));
+        assert!(!input.is_key_down(key));
+    }
+    for extra in [
+        KeyCode::NumpadEnter,
+        KeyCode::MediaPlayPause,
+        KeyCode::MediaStop,
+        KeyCode::MediaNextTrack,
+        KeyCode::MediaPrevTrack,
+        KeyCode::VolumeUp,
+        KeyCode::VolumeDown,
+        KeyCode::VolumeMute,
+        KeyCode::Unknown,
+    ] {
+        input.ingest(&WindowEvent::KeyDown(
+            wid,
+            KeyEvent::new(extra, mods, false),
+        ));
+        input.ingest(&WindowEvent::KeyUp(wid, KeyEvent::new(extra, mods, false)));
+    }
+    input.ingest(&WindowEvent::Gamepad(
+        wid,
+        GamepadEvent::Connected {
+            id: 0,
+            name: "Pad".to_string(),
+        },
+    ));
+    input.ingest(&WindowEvent::Gamepad(
+        wid,
+        GamepadEvent::Axis {
+            id: 0,
+            axis: GamepadAxis::LeftStickX,
+            value: 0.75,
+        },
+    ));
+    input.ingest(&WindowEvent::Gamepad(
+        wid,
+        GamepadEvent::Axis {
+            id: 0,
+            axis: GamepadAxis::LeftStickY,
+            value: -0.5,
+        },
+    ));
+    assert!((input.get_virtual_axis().get_x() - 0.75).abs() < 1e-4);
+    assert!((input.get_virtual_axis().get_y() + 0.5).abs() < 1e-4);
+    input.ingest(&WindowEvent::Gamepad(
+        wid,
+        GamepadEvent::Axis {
+            id: 0,
+            axis: GamepadAxis::LeftStickX,
+            value: 0.02,
+        },
+    ));
+    assert_eq!(input.get_virtual_axis().get_x(), 0.0);
+    input.ingest(&WindowEvent::Gamepad(
+        wid,
+        GamepadEvent::Axis {
+            id: 0,
+            axis: GamepadAxis::RightTrigger,
+            value: 0.8,
+        },
+    ));
+    assert!(input.get_virtual_boost());
+    input.ingest(&WindowEvent::Gamepad(
+        wid,
+        GamepadEvent::Axis {
+            id: 0,
+            axis: GamepadAxis::LeftTrigger,
+            value: 0.9,
+        },
+    ));
+    assert!(input.get_virtual_drift());
+    for btn in [
+        GamepadButton::South,
+        GamepadButton::East,
+        GamepadButton::West,
+        GamepadButton::North,
+        GamepadButton::LeftBumper,
+        GamepadButton::RightBumper,
+        GamepadButton::LeftTrigger,
+        GamepadButton::RightTrigger,
+        GamepadButton::DPadUp,
+        GamepadButton::DPadDown,
+        GamepadButton::DPadLeft,
+        GamepadButton::DPadRight,
+        GamepadButton::Start,
+    ] {
+        input.ingest(&WindowEvent::Gamepad(
+            wid,
+            GamepadEvent::Button {
+                id: 0,
+                button: btn,
+                pressed: true,
+                value: 1.0,
+            },
+        ));
+        input.ingest(&WindowEvent::Gamepad(
+            wid,
+            GamepadEvent::Button {
+                id: 0,
+                button: btn,
+                pressed: false,
+                value: 0.0,
+            },
+        ));
+    }
+    input.ingest(&WindowEvent::Gamepad(
+        wid,
+        GamepadEvent::Disconnected { id: 0 },
+    ));
+    assert_eq!(input.get_virtual_axis(), Point::default());
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(640, 480).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win).set_mode(AppMode::Headless);
+    let mut app: App = App::new(cfg).unwrap();
+    let _: NodeId = app.mount(|| {
+        let tree_handle: SceneHandle = current_context().get_scene().clone();
+        let mut inp_style: Style = Style::default();
+        let _: &mut LayoutStyle = inp_style
+            .get_mut_layout()
+            .set_width(Length::Number(240.0))
+            .set_height(Length::Number(36.0));
+        tree_handle.with_write(
+            |tree: &mut SceneTree| tree.create_input(InputNodeState::text("abc"), inp_style),
+            NodeId::default(),
+        )
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let inactive_anchor: ImeCandidateAnchor = app.ime_candidate_anchor();
+    assert!(!inactive_anchor.get_active());
+    let app_wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        app_wid,
+        PointerEvent::mouse(20.0, 16.0),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        app_wid,
+        PointerEvent::mouse(20.0, 16.0),
+    ));
+    app.dispatch_window_event(WindowEvent::Ime(
+        app_wid,
+        ImeEvent::Preedit("nihao".to_string(), Some((0, 5))),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    let active_anchor: ImeCandidateAnchor = app.ime_candidate_anchor();
+    assert!(active_anchor.get_active());
+    assert!(active_anchor.get_font_size() > 0.0);
+    assert!(active_anchor.get_rect().get_height() > 0.0);
+    app.dispatch_window_event(WindowEvent::FileDrop(
+        app_wid,
+        FileDropEvent::Hovered(vec!["/tmp/a.txt".to_string()], Point::new(10.0, 10.0)),
+    ));
+    app.dispatch_window_event(WindowEvent::FileDrop(
+        app_wid,
+        FileDropEvent::Dropped(vec!["/tmp/a.txt".to_string()], Point::new(10.0, 10.0)),
+    ));
+    app.dispatch_window_event(WindowEvent::FileDrop(app_wid, FileDropEvent::Cancelled));
+    app.dispatch_window_event(WindowEvent::Gamepad(
+        app_wid,
+        GamepadEvent::Connected {
+            id: 1,
+            name: "DualSense".to_string(),
+        },
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+}

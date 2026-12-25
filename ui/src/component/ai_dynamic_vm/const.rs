@@ -412,6 +412,12 @@ pub(crate) const AI_SCRIPT_DRAW_RECT_STROKE: &str = "rect_stroke";
 /// Builtin 2D draw function `gradient_rect`.
 pub(crate) const AI_SCRIPT_DRAW_GRADIENT_RECT: &str = "gradient_rect";
 
+/// Builtin 2D draw function `radial_gradient`.
+pub(crate) const AI_SCRIPT_DRAW_RADIAL_GRADIENT: &str = "radial_gradient";
+
+/// Builtin 2D draw function `conic_gradient`.
+pub(crate) const AI_SCRIPT_DRAW_CONIC_GRADIENT: &str = "conic_gradient";
+
 /// Builtin 2D draw function `shadow`.
 pub(crate) const AI_SCRIPT_DRAW_SHADOW: &str = "shadow";
 
@@ -435,6 +441,9 @@ pub(crate) const AI_SCRIPT_DRAW_POLYLINE: &str = "polyline";
 
 /// Builtin 2D draw function `line`.
 pub(crate) const AI_SCRIPT_DRAW_LINE: &str = "line";
+
+/// Builtin 2D draw function `dashed_line`.
+pub(crate) const AI_SCRIPT_DRAW_DASHED_LINE: &str = "dashed_line";
 
 /// Builtin 2D draw function `arc`.
 pub(crate) const AI_SCRIPT_DRAW_ARC: &str = "arc";

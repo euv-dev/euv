@@ -366,6 +366,9 @@ impl DisplayList {
                 | DrawCommand::Line {
                     color: char_item, ..
                 }
+                | DrawCommand::DashedLine {
+                    color: char_item, ..
+                }
                 | DrawCommand::Circle {
                     color: char_item, ..
                 }
@@ -382,6 +385,14 @@ impl DisplayList {
                     border.set_color(border.get_color().multiply_alpha(clamped));
                 }
                 DrawCommand::LinearGradientRect { gradient, .. } => {
+                    gradient.set_start_color(gradient.get_start_color().multiply_alpha(clamped));
+                    gradient.set_end_color(gradient.get_end_color().multiply_alpha(clamped));
+                }
+                DrawCommand::RadialGradientRect { gradient, .. } => {
+                    gradient.set_inner_color(gradient.get_inner_color().multiply_alpha(clamped));
+                    gradient.set_outer_color(gradient.get_outer_color().multiply_alpha(clamped));
+                }
+                DrawCommand::ConicGradientRect { gradient, .. } => {
                     gradient.set_start_color(gradient.get_start_color().multiply_alpha(clamped));
                     gradient.set_end_color(gradient.get_end_color().multiply_alpha(clamped));
                 }
@@ -654,6 +665,68 @@ impl DisplayList {
                         | (radius.max_radius().to_bits() as u64),
                 );
             }
+            DrawCommand::RadialGradientRect {
+                rect,
+                gradient,
+                radius,
+            } => {
+                Self::mix_hash(hash, 17);
+                Self::mix_hash(
+                    hash,
+                    ((rect.get_x().to_bits() as u64) << 32) | (rect.get_y().to_bits() as u64),
+                );
+                Self::mix_hash(
+                    hash,
+                    ((rect.get_width().to_bits() as u64) << 32)
+                        | (rect.get_height().to_bits() as u64),
+                );
+                Self::mix_hash(
+                    hash,
+                    ((u32::from_le_bytes(gradient.get_inner_color().to_rgba_bytes()) as u64) << 32)
+                        | (u32::from_le_bytes(gradient.get_outer_color().to_rgba_bytes()) as u64),
+                );
+                Self::mix_hash(
+                    hash,
+                    ((gradient.get_center_x().to_bits() as u64) << 32)
+                        | (gradient.get_center_y().to_bits() as u64),
+                );
+                Self::mix_hash(
+                    hash,
+                    ((gradient.get_radius().to_bits() as u64) << 32)
+                        | (radius.max_radius().to_bits() as u64),
+                );
+            }
+            DrawCommand::ConicGradientRect {
+                rect,
+                gradient,
+                radius,
+            } => {
+                Self::mix_hash(hash, 18);
+                Self::mix_hash(
+                    hash,
+                    ((rect.get_x().to_bits() as u64) << 32) | (rect.get_y().to_bits() as u64),
+                );
+                Self::mix_hash(
+                    hash,
+                    ((rect.get_width().to_bits() as u64) << 32)
+                        | (rect.get_height().to_bits() as u64),
+                );
+                Self::mix_hash(
+                    hash,
+                    ((u32::from_le_bytes(gradient.get_start_color().to_rgba_bytes()) as u64) << 32)
+                        | (u32::from_le_bytes(gradient.get_end_color().to_rgba_bytes()) as u64),
+                );
+                Self::mix_hash(
+                    hash,
+                    ((gradient.get_center_x().to_bits() as u64) << 32)
+                        | (gradient.get_center_y().to_bits() as u64),
+                );
+                Self::mix_hash(
+                    hash,
+                    ((gradient.get_start_angle_deg().to_bits() as u64) << 32)
+                        | (radius.max_radius().to_bits() as u64),
+                );
+            }
             DrawCommand::BoxShadow {
                 rect,
                 radius,
@@ -857,6 +930,34 @@ impl DisplayList {
                     ((u32::from_le_bytes(color.to_rgba_bytes()) as u64) << 32)
                         | (width.to_bits() as u64),
                 );
+            }
+            DrawCommand::DashedLine {
+                from,
+                to,
+                color,
+                width,
+                dash,
+            } => {
+                Self::mix_hash(hash, 19);
+                Self::mix_hash(
+                    hash,
+                    ((from.get_x().to_bits() as u64) << 32) | (from.get_y().to_bits() as u64),
+                );
+                Self::mix_hash(
+                    hash,
+                    ((to.get_x().to_bits() as u64) << 32) | (to.get_y().to_bits() as u64),
+                );
+                Self::mix_hash(
+                    hash,
+                    ((u32::from_le_bytes(color.to_rgba_bytes()) as u64) << 32)
+                        | (width.to_bits() as u64),
+                );
+                Self::mix_hash(
+                    hash,
+                    ((dash.get_dash_len().to_bits() as u64) << 32)
+                        | (dash.get_gap_len().to_bits() as u64),
+                );
+                Self::mix_hash(hash, dash.get_phase().to_bits() as u64);
             }
             DrawCommand::Circle {
                 center,
@@ -1135,6 +1236,24 @@ impl PaintFragmentCache {
                 gradient: *gradient,
                 radius: *radius,
             },
+            DrawCommand::RadialGradientRect {
+                rect,
+                gradient,
+                radius,
+            } => CachedDrawCommand::RadialGradientRect {
+                rect: *rect,
+                gradient: *gradient,
+                radius: *radius,
+            },
+            DrawCommand::ConicGradientRect {
+                rect,
+                gradient,
+                radius,
+            } => CachedDrawCommand::ConicGradientRect {
+                rect: *rect,
+                gradient: *gradient,
+                radius: *radius,
+            },
             DrawCommand::BoxShadow {
                 rect,
                 radius,
@@ -1227,6 +1346,19 @@ impl PaintFragmentCache {
                 to: *to,
                 color: *color,
                 width: *width,
+            },
+            DrawCommand::DashedLine {
+                from,
+                to,
+                color,
+                width,
+                dash,
+            } => CachedDrawCommand::DashedLine {
+                from: *from,
+                to: *to,
+                color: *color,
+                width: *width,
+                dash: *dash,
             },
             DrawCommand::Circle {
                 center,
@@ -2013,6 +2145,24 @@ impl PaintPass {
                 gradient: *gradient,
                 radius: *radius,
             },
+            CachedDrawCommand::RadialGradientRect {
+                rect,
+                gradient,
+                radius,
+            } => DrawCommand::RadialGradientRect {
+                rect: Self::translate_rect(*rect, dx_phys, dy_phys, scale, inv_scale, dyadic),
+                gradient: *gradient,
+                radius: *radius,
+            },
+            CachedDrawCommand::ConicGradientRect {
+                rect,
+                gradient,
+                radius,
+            } => DrawCommand::ConicGradientRect {
+                rect: Self::translate_rect(*rect, dx_phys, dy_phys, scale, inv_scale, dyadic),
+                gradient: *gradient,
+                radius: *radius,
+            },
             CachedDrawCommand::BoxShadow {
                 rect,
                 radius,
@@ -2126,6 +2276,25 @@ impl PaintPass {
                 ),
                 color: *color,
                 width: *width,
+            },
+            CachedDrawCommand::DashedLine {
+                from,
+                to,
+                color,
+                width,
+                dash,
+            } => DrawCommand::DashedLine {
+                from: Point::new(
+                    Self::translate_coord(from.get_x(), dx_phys, scale, inv_scale, dyadic),
+                    Self::translate_coord(from.get_y(), dy_phys, scale, inv_scale, dyadic),
+                ),
+                to: Point::new(
+                    Self::translate_coord(to.get_x(), dx_phys, scale, inv_scale, dyadic),
+                    Self::translate_coord(to.get_y(), dy_phys, scale, inv_scale, dyadic),
+                ),
+                color: *color,
+                width: *width,
+                dash: *dash,
             },
             CachedDrawCommand::Circle {
                 center,

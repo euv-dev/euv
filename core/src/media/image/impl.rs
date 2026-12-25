@@ -757,6 +757,38 @@ impl DecodedRgbaImage {
     ) -> Result<Vec<u8>, String> {
         encode_jpeg_rgba(width, height, rgba, quality)
     }
+
+    /// Decodes a Google WebP Lossless (`RIFF`/`WEBP`/`VP8L`) byte stream into packed RGBA8 pixels.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[u8]` - Raw `.webp` file bytes.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<DecodedRgbaImage, String>` - Decoded RGBA8 image or parse error.
+    pub fn decode_webp_rgba(bytes: &[u8]) -> Result<DecodedRgbaImage, String> {
+        decode_webp_rgba(bytes)
+    }
+
+    /// Encodes an RGBA8 image into a spec-compliant Google WebP Lossless (`RIFF`/`WEBP`/`VP8L`) byte vector.
+    ///
+    /// # Arguments
+    ///
+    /// - `u32` - Image width in pixels.
+    /// - `u32` - Image height in pixels.
+    /// - `&[u8]` - Packed RGBA8 pixels (`width * height * 4` bytes).
+    ///
+    /// # Returns
+    ///
+    /// - `Result<Vec<u8>, String>` - Encoded WebP file bytes or validation error.
+    pub fn encode_webp_lossless_rgba(
+        width: u32,
+        height: u32,
+        rgba: &[u8],
+    ) -> Result<Vec<u8>, String> {
+        encode_webp_lossless_rgba(width, height, rgba)
+    }
 }
 
 /// Extended static associated API wrappers on `DecodedRgbaImage`.

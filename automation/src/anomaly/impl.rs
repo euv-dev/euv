@@ -1802,6 +1802,13 @@ impl UiAnomalyAuditor {
                     to,
                     color,
                     width,
+                }
+                | DrawCommand::DashedLine {
+                    from,
+                    to,
+                    color,
+                    width,
+                    ..
                 } if *width > 0.0 && color.get_alpha() >= ANOMALY_CANVAS_LINE_MIN_ALPHA => {
                     let Some((scope_id, active_clip)) = clip_stack.last().copied() else {
                         continue;
@@ -3635,6 +3642,24 @@ impl UiAnomalyAuditor {
             {
                 Some((*rect, CMD_LABEL_LINEAR_GRADIENT_RECT))
             }
+            DrawCommand::RadialGradientRect { rect, gradient, .. }
+                if gradient
+                    .get_inner_color()
+                    .get_alpha()
+                    .max(gradient.get_outer_color().get_alpha())
+                    >= ANOMALY_OPAQUE_FILL_ALPHA =>
+            {
+                Some((*rect, CMD_LABEL_RADIAL_GRADIENT_RECT))
+            }
+            DrawCommand::ConicGradientRect { rect, gradient, .. }
+                if gradient
+                    .get_start_color()
+                    .get_alpha()
+                    .max(gradient.get_end_color().get_alpha())
+                    >= ANOMALY_OPAQUE_FILL_ALPHA =>
+            {
+                Some((*rect, CMD_LABEL_CONIC_GRADIENT_RECT))
+            }
             DrawCommand::Circle {
                 center,
                 radius,
@@ -3665,6 +3690,13 @@ impl UiAnomalyAuditor {
                 to,
                 color,
                 width,
+            }
+            | DrawCommand::DashedLine {
+                from,
+                to,
+                color,
+                width,
+                ..
             } if *width >= ANOMALY_OPAQUE_LINE_MIN_WIDTH
                 && color.get_alpha() >= ANOMALY_OPAQUE_FILL_ALPHA =>
             {

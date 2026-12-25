@@ -94,6 +94,60 @@ pub enum AiCanvasDrawCmd {
         #[serde(default)]
         angle_deg: f32,
     },
+    /// Draws a two-stop radial gradient inside a rounded rectangle via `DrawCommand::RadialGradientRect`.
+    RadialGradientRect {
+        /// Horizontal origin in logical pixels.
+        x: f32,
+        /// Vertical origin in logical pixels.
+        y: f32,
+        /// Width in logical pixels.
+        w: f32,
+        /// Height in logical pixels.
+        h: f32,
+        /// Corner radius in logical pixels.
+        #[serde(default)]
+        radius: f32,
+        /// Inner hex color stop.
+        inner_color: String,
+        /// Outer hex color stop.
+        outer_color: String,
+        /// Normalized horizontal center in `[0.0, 1.0]`.
+        #[serde(default = "default_ai_vm_half")]
+        center_x: f32,
+        /// Normalized vertical center in `[0.0, 1.0]`.
+        #[serde(default = "default_ai_vm_half")]
+        center_y: f32,
+        /// Normalized outer radius relative to `min(w, h)`.
+        #[serde(default = "default_ai_vm_half")]
+        grad_radius: f32,
+    },
+    /// Draws a two-stop angular conic gradient inside a rounded rectangle via `DrawCommand::ConicGradientRect`.
+    ConicGradientRect {
+        /// Horizontal origin in logical pixels.
+        x: f32,
+        /// Vertical origin in logical pixels.
+        y: f32,
+        /// Width in logical pixels.
+        w: f32,
+        /// Height in logical pixels.
+        h: f32,
+        /// Corner radius in logical pixels.
+        #[serde(default)]
+        radius: f32,
+        /// Starting hex color stop at `start_angle_deg`.
+        color_start: String,
+        /// Ending hex color stop at `360` degrees.
+        color_end: String,
+        /// Starting sweep angle in degrees (`0.0` = top).
+        #[serde(default)]
+        start_angle_deg: f32,
+        /// Normalized horizontal center in `[0.0, 1.0]`.
+        #[serde(default = "default_ai_vm_half")]
+        center_x: f32,
+        /// Normalized vertical center in `[0.0, 1.0]`.
+        #[serde(default = "default_ai_vm_half")]
+        center_y: f32,
+    },
     /// Draws a soft drop shadow under a rounded rectangle via `DrawCommand::BoxShadow`.
     BoxShadow {
         /// Horizontal origin in logical pixels.
@@ -222,6 +276,32 @@ pub enum AiCanvasDrawCmd {
         /// Hex color string.
         #[serde(default)]
         color: String,
+    },
+    /// Draws a repeating dashed anti-aliased line segment via `DrawCommand::DashedLine`.
+    DashedLine {
+        /// Start X coordinate.
+        x1: f32,
+        /// Start Y coordinate.
+        y1: f32,
+        /// End X coordinate.
+        x2: f32,
+        /// End Y coordinate.
+        y2: f32,
+        /// Stroke thickness in logical pixels.
+        #[serde(default = "default_ai_vm_stroke")]
+        width: f32,
+        /// Hex color string.
+        #[serde(default)]
+        color: String,
+        /// Painted dash segment length in logical pixels.
+        #[serde(default = "default_ai_vm_dash")]
+        dash_len: f32,
+        /// Gap length between dashes in logical pixels.
+        #[serde(default = "default_ai_vm_gap")]
+        gap_len: f32,
+        /// Starting phase offset in logical pixels.
+        #[serde(default)]
+        phase: f32,
     },
     /// Draws a circular arc or pie wedge from `start_deg` to `end_deg`.
     Arc {

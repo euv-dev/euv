@@ -3353,6 +3353,42 @@ impl<'a> AiScriptExecEnv<'a> {
                 }
                 Ok(Value::Null)
             }
+            AI_SCRIPT_DRAW_RADIAL_GRADIENT => {
+                let Self { draw_commands, .. } = self;
+                if draw_commands.len() < AI_SCRIPT_MAX_DRAW_CMDS {
+                    draw_commands.push(AiCanvasDrawCmd::RadialGradientRect {
+                        x: num_at(0, 0.0) as f32,
+                        y: num_at(1, 0.0) as f32,
+                        w: num_at(2, 64.0) as f32,
+                        h: num_at(3, 64.0) as f32,
+                        inner_color: str_at(4),
+                        outer_color: str_at(5),
+                        center_x: num_at(6, 0.5) as f32,
+                        center_y: num_at(7, 0.5) as f32,
+                        grad_radius: num_at(8, 0.5) as f32,
+                        radius: num_at(9, 0.0) as f32,
+                    });
+                }
+                Ok(Value::Null)
+            }
+            AI_SCRIPT_DRAW_CONIC_GRADIENT => {
+                let Self { draw_commands, .. } = self;
+                if draw_commands.len() < AI_SCRIPT_MAX_DRAW_CMDS {
+                    draw_commands.push(AiCanvasDrawCmd::ConicGradientRect {
+                        x: num_at(0, 0.0) as f32,
+                        y: num_at(1, 0.0) as f32,
+                        w: num_at(2, 64.0) as f32,
+                        h: num_at(3, 64.0) as f32,
+                        color_start: str_at(4),
+                        color_end: str_at(5),
+                        start_angle_deg: num_at(6, 0.0) as f32,
+                        center_x: num_at(7, 0.5) as f32,
+                        center_y: num_at(8, 0.5) as f32,
+                        radius: num_at(9, 0.0) as f32,
+                    });
+                }
+                Ok(Value::Null)
+            }
             AI_SCRIPT_DRAW_SHADOW => {
                 let Self { draw_commands, .. } = self;
                 if draw_commands.len() < AI_SCRIPT_MAX_DRAW_CMDS {
@@ -3470,6 +3506,23 @@ impl<'a> AiScriptExecEnv<'a> {
                         y2: num_at(3, 0.0) as f32,
                         color: str_at(4),
                         width: num_at(5, AI_SCRIPT_DEFAULT_STROKE_W as f64) as f32,
+                    });
+                }
+                Ok(Value::Null)
+            }
+            AI_SCRIPT_DRAW_DASHED_LINE => {
+                let Self { draw_commands, .. } = self;
+                if draw_commands.len() < AI_SCRIPT_MAX_DRAW_CMDS {
+                    draw_commands.push(AiCanvasDrawCmd::DashedLine {
+                        x1: num_at(0, 0.0) as f32,
+                        y1: num_at(1, 0.0) as f32,
+                        x2: num_at(2, 0.0) as f32,
+                        y2: num_at(3, 0.0) as f32,
+                        color: str_at(4),
+                        width: num_at(5, AI_SCRIPT_DEFAULT_STROKE_W as f64) as f32,
+                        dash_len: num_at(6, 6.0) as f32,
+                        gap_len: num_at(7, 4.0) as f32,
+                        phase: num_at(8, 0.0) as f32,
                     });
                 }
                 Ok(Value::Null)
