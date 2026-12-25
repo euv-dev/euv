@@ -6248,3 +6248,34 @@ fn linux_platform_accessibility_sync_announce_and_preferences() {
     let prefs: A11yPreferences = linux.accessibility_preferences();
     assert!(prefs.get_font_scale() >= 1.0);
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_wayland_legacy_compatibility_guards_reject_missing_marshal_or_surface() {
+    assert!(!linux_wayland_syms_usable(0, 1, 1));
+    assert!(!linux_wayland_syms_usable(1, 0, 1));
+    assert!(!linux_wayland_syms_usable(1, 1, 0));
+    assert!(linux_wayland_syms_usable(1, 1, 1));
+    assert!(!linux_wayland_surface_ready(0, 1));
+    assert!(!linux_wayland_surface_ready(1, 0));
+    assert!(linux_wayland_surface_ready(1, 1));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_selector_guards_and_legacy_os_queries_succeed() {
+    assert!(!objc_responds_to(null_mut(), null_mut()));
+    assert!(macos_display_refresh_rate_hz() >= 24.0);
+    assert!(macos_window_refresh_rate_hz(null_mut()) >= 24.0);
+    let _: bool = macos_low_power_mode();
+    let prefs: A11yPreferences = macos_query_a11y_preferences();
+    assert!(prefs.get_font_scale() >= 1.0);
+    let theme: ThemeMode = macos_system_theme();
+    assert!(matches!(theme, ThemeMode::Light | ThemeMode::Dark));
+}
+
+#[cfg(target_os = "windows")]
+#[test]
+fn windows_dynamic_dpi_query_falls_back_cleanly() {
+    assert!(win32_dpi_for_window(0) >= 96);
+}

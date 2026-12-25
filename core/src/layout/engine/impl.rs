@@ -1566,7 +1566,7 @@ impl LayoutEngine {
         let flex_dir_opt: Option<FlexDirection> = match parent_layout.get_display() {
             Display::Grid => None,
             Display::Block => Some(FlexDirection::Column),
-            Display::Flex | Display::None => Some(parent_layout.get_flex_direction()),
+            Display::Flex | Display::None => Some(parent_layout.effective_flex_direction()),
         };
         let is_row_dir: bool = matches!(
             flex_dir_opt,
@@ -2839,6 +2839,8 @@ impl LayoutEngine {
         let metrics: GridTrackMetrics =
             GridTrackMetrics::from_layout(parent_layout, inner_avail.get_width());
         let cols: usize = metrics.col_count();
+        let is_rtl_grid: bool = parent_layout.get_direction() == LayoutDirection::Rtl;
+        let grid_total_w: f32 = inner_avail.get_width();
         let row_gap: f32 = parent_layout.get_row_gap();
         let origin_x: f32 = content_origin.get_x();
         let origin_y: f32 = content_origin.get_y();
@@ -2870,7 +2872,12 @@ impl LayoutEngine {
                     break;
                 }
                 let cell_w: f32 = metrics.span_width(col_cursor, span);
-                let pos_x: f32 = origin_x + metrics.col_offset(col_cursor);
+                let col_off: f32 = metrics.col_offset(col_cursor);
+                let pos_x: f32 = if is_rtl_grid {
+                    origin_x + (grid_total_w - col_off - cell_w).max(0.0)
+                } else {
+                    origin_x + col_off
+                };
                 let row_slot: usize = row_end - idx;
                 if row_slot < MAX_GRID_TEMPLATE_TRACKS {
                     row_widths[row_slot] = cell_w;

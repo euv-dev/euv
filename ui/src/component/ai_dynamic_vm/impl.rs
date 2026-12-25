@@ -3909,6 +3909,33 @@ impl<'a> AiScriptExecEnv<'a> {
                 ai_script_draw_particles(arr, draw_commands);
                 Ok(Value::Null)
             }
+            AI_SCRIPT_FN_IS_RTL => Ok(Value::Bool(I18nBundle::is_rtl_locale(&str_at(0)))),
+            AI_SCRIPT_FN_PLURAL_CATEGORY => {
+                let cat: PluralCategory =
+                    I18nBundle::plural_category(&str_at(0), num_at(1, 0.0) as i64);
+                let tok: &'static str = match cat {
+                    PluralCategory::Zero => AI_SCRIPT_PLURAL_ZERO,
+                    PluralCategory::One => AI_SCRIPT_PLURAL_ONE,
+                    PluralCategory::Two => AI_SCRIPT_PLURAL_TWO,
+                    PluralCategory::Few => AI_SCRIPT_PLURAL_FEW,
+                    PluralCategory::Many => AI_SCRIPT_PLURAL_MANY,
+                    PluralCategory::Other => AI_SCRIPT_PLURAL_OTHER,
+                };
+                Ok(Value::String(tok.to_string()))
+            }
+            AI_SCRIPT_FN_FORMAT_NUMBER => {
+                let decimals: usize = (num_at(2, 0.0).max(0.0) as usize).min(6);
+                Ok(Value::String(I18nBundle::format_number(
+                    &str_at(0),
+                    num_at(1, 0.0),
+                    decimals,
+                )))
+            }
+            AI_SCRIPT_FN_FORMAT_CURRENCY => Ok(Value::String(I18nBundle::format_currency(
+                &str_at(0),
+                num_at(1, 0.0),
+                &str_at(2),
+            ))),
             AI_SCRIPT_S3D_LINE => {
                 let Self {
                     scene3d_commands, ..

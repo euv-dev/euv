@@ -13,12 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 PROJECT = "euv"
 ACTION = ROOT / ".github/actions/cache-cargo/action.yml"
 RUST_CACHE_SHA = "d1527c8f67ef9af357290475d4af4b0fab8f12e0"
-WEB_RUSTFLAGS = (
-    '-C target-feature=+bulk-memory --cfg getrandom_backend="wasm_js" '
-    '-C target-feature=+simd128'
-    if PROJECT == "euv"
-    else '-C target-feature=+bulk-memory -C target-feature=+simd128 --cfg getrandom_backend="wasm_js"'
-)
+WEB_RUSTFLAGS = '-C target-feature=+bulk-memory --cfg getrandom_backend="wasm_js"'
 
 
 def read_action() -> str:

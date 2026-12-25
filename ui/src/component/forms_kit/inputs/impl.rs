@@ -179,7 +179,7 @@ impl EuvAutocomplete {
             Width::Size(Length::Percent(100.0))
             Space::Gap(Length::Number(SPACE_XS))
             if disabled { Paint::Opacity(Opacity::Number(INPUT_DISABLED_OPACITY)) } else { Paint::Opacity(Opacity::Opaque) }
-            Interact::PointerEvents(if disabled { PointerEvents::None } else { PointerEvents::Auto })
+            Interact::Cursor(if disabled { CursorIcon::NotAllowed } else { CursorIcon::Default })
         };
         let root_style: Style = root_base_style.with_overrides(*style);
         let input_style: Style = style! {
@@ -751,7 +751,7 @@ impl EuvSearchBar {
             Paint::Radius(Length::Number(init_geometry.get_radius_md()))
             Layout::Overflow(Overflow::Hidden)
             if disabled { Paint::Opacity(Opacity::Number(INPUT_DISABLED_OPACITY)) } else { Paint::Opacity(Opacity::Opaque) }
-            Interact::PointerEvents(if disabled { PointerEvents::None } else { PointerEvents::Auto })
+            Interact::Cursor(if disabled { CursorIcon::NotAllowed } else { CursorIcon::Default })
         };
         let mut root_style: Style = root_base_style.with_overrides(*style);
         let _: &mut LayoutStyle = root_style.get_mut_layout().set_flex_wrap(FlexWrap::NoWrap);
@@ -1321,7 +1321,7 @@ impl EuvMentionInput {
             Width::Size(Length::Percent(100.0))
             Space::Gap(Length::Number(SPACE_XS))
             if disabled { Paint::Opacity(Opacity::Number(INPUT_DISABLED_OPACITY)) } else { Paint::Opacity(Opacity::Opaque) }
-            Interact::PointerEvents(if disabled { PointerEvents::None } else { PointerEvents::Auto })
+            Interact::Cursor(if disabled { CursorIcon::NotAllowed } else { CursorIcon::Default })
         };
         let root_style: Style = root_base_style.with_overrides(*style);
         let input_height: f32 = if multiline {

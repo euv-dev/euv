@@ -465,6 +465,7 @@ jobs:
           set -euo pipefail
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           API_LEVEL="35"
+          NDK_API_LEVEL="24"
           BUILD_TOOLS="35.0.0"
           SDKMANAGER=""
           for candidate in \
@@ -489,9 +490,9 @@ jobs:
             NDK_DIR="$(find "${SDK_ROOT}/ndk" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
           fi
           NDK_LLVM_BIN="${NDK_DIR}/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          LINKER="${NDK_LLVM_BIN}/${{ matrix.clang_prefix }}${API_LEVEL}-clang"
+          LINKER="${NDK_LLVM_BIN}/${{ matrix.clang_prefix }}${NDK_API_LEVEL}-clang"
           if [ ! -x "$LINKER" ]; then
-            LINKER="$(find "${NDK_LLVM_BIN}" -maxdepth 1 -name '${{ matrix.clang_prefix }}*-clang' | sort -V | tail -n 1)"
+            LINKER="$(find "${NDK_LLVM_BIN}" -maxdepth 1 -name '${{ matrix.clang_prefix }}*-clang' | sort -V | head -n 1)"
           fi
           {
             echo "ANDROID_HOME=${SDK_ROOT}"
@@ -530,6 +531,7 @@ jobs:
             --version "${VERSION}" \
             --out-file "${APK_PATH}"
           aapt2 dump badging "${APK_PATH}" | grep -F "versionName='$VERSION'"
+          aapt2 dump badging "${APK_PATH}" | grep -F "sdkVersion:'24'"
           apksigner verify --print-certs "${APK_PATH}"
           ls -lh dist/release-assets
       - name: upload android release asset
@@ -609,6 +611,19 @@ jobs:
         with:
           ref: ${{ github.sha }}
           clean: true
+      - name: setup python for linux compatibility tooling
+        if: matrix.platform == 'linux'
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - name: install cargo-zigbuild for linux glibc 2.28 compatibility
+        if: matrix.platform == 'linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m pip install --user --break-system-packages cargo-zigbuild || python3 -m pip install --user cargo-zigbuild
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/cargo-zigbuild" --version
       - name: install rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -627,11 +642,26 @@ jobs:
           ASSET_NAME="euv-${VERSION}-${{ matrix.platform }}-${{ matrix.arch }}.${{ matrix.archive_ext }}"
           INSTALLER_NAME="${{ matrix.installer_file_prefix }}-${VERSION}-${{ matrix.platform }}-${{ matrix.installer_arch }}${{ matrix.installer_suffix }}"
           STAGE_DIR="dist/client-${{ matrix.platform }}-${{ matrix.arch }}"
-          cargo build --release --target "${{ matrix.target }}" -p euv-example --bin euv-example -p euv-cli --bin euv
+          if [ "${{ matrix.platform }}" = "linux" ]; then
+            export EUV_LINUX_GLIBC="2.28"
+            cargo zigbuild --release --target "${{ matrix.target }}.${EUV_LINUX_GLIBC}" -p euv-example --bin euv-example -p euv-cli --bin euv
+          elif [ "${{ matrix.platform }}" = "windows" ]; then
+            export RUSTFLAGS="${RUSTFLAGS:+${RUSTFLAGS} }-C target-feature=+crt-static"
+            cargo build --release --target "${{ matrix.target }}" -p euv-example --bin euv-example -p euv-cli --bin euv
+          else
+            cargo build --release --target "${{ matrix.target }}" -p euv-example --bin euv-example -p euv-cli --bin euv
+          fi
           SHOWCASE_BIN="target/${{ matrix.target }}/release/euv-example${{ matrix.ext }}"
           CLI_BIN="target/${{ matrix.target }}/release/euv${{ matrix.ext }}"
           test -f "${SHOWCASE_BIN}"
           test -f "${CLI_BIN}"
+          if [ "${{ matrix.platform }}" = "linux" ]; then
+            MAX_GLIBC="$(objdump -T "${SHOWCASE_BIN}" | grep -oE 'GLIBC_[0-9]+\.[0-9]+' | sort -Vu | tail -n 1 || true)"
+            echo "Verified Linux max GLIBC symbol: ${MAX_GLIBC:-none}"
+            python3 -c 'import sys; s=sys.argv[1]; v=tuple(int(x) for x in s.removeprefix("GLIBC_").split(".")); assert v <= (2, 28), f"GLIBC too new: {s}"' "${MAX_GLIBC:-GLIBC_2.17}"
+          elif [ "${{ matrix.platform }}" = "windows" ] && command -v objdump >/dev/null 2>&1; then
+            ! objdump -p "${SHOWCASE_BIN}" | grep -iE 'DLL Name: VCRUNTIME140|GetDpiForWindow'
+          fi
           if [ "${{ matrix.smoke }}" = "true" ]; then
             "${SHOWCASE_BIN}" --headless --software
             HOST_CLI="${CLI_BIN}"
@@ -695,7 +725,7 @@ jobs:
       - name: cache rust dependencies
         uses: ./.github/actions/cache-cargo
         env:
-          RUSTFLAGS: '-C target-feature=+bulk-memory --cfg getrandom_backend="wasm_js" -C target-feature=+simd128'
+          RUSTFLAGS: '-C target-feature=+bulk-memory --cfg getrandom_backend="wasm_js"'
           CARGO_PROFILE_RELEASE_PANIC: abort
         with:
           lane: clients-web-wasm32-unknown-unknown-release
@@ -796,6 +826,11 @@ jobs:
           fi
           for entry in "${MACOS_ENTRIES[@]}"; do
             IFS=':' read -r ARCH TARGET SMOKE CLEAN <<< "${entry}"
+            if [ "${TARGET}" = "x86_64-apple-darwin" ]; then
+              export MACOSX_DEPLOYMENT_TARGET="10.15"
+            else
+              export MACOSX_DEPLOYMENT_TARGET="11.0"
+            fi
             ASSET_NAME="euv-${VERSION}-macos-${ARCH}.tar.gz"
             INSTALLER_NAME="EuvShowcase-${VERSION}-macos-${ARCH}.dmg"
             STAGE_DIR="dist/client-macos-${ARCH}"
@@ -805,6 +840,7 @@ jobs:
             CLI_BIN="target/${TARGET}/release/euv"
             test -f "${SHOWCASE_BIN}"
             test -f "${CLI_BIN}"
+            otool -l "${SHOWCASE_BIN}" | grep -E "minos ${MACOSX_DEPLOYMENT_TARGET}|version ${MACOSX_DEPLOYMENT_TARGET}"
             if [ "${SMOKE}" = "true" ]; then
               "${SHOWCASE_BIN}" --headless --software
               cp "${CLI_BIN}" "${HOST_CLI}"
@@ -831,6 +867,7 @@ jobs:
               rm -rf "target/${TARGET}"
             fi
           done
+          export IPHONEOS_DEPLOYMENT_TARGET="14.0"
           mkdir -p dist/release-assets-ios-sim
           ARCHIVE_PATH="dist/release-assets-ios-sim/EuvShowcase-${VERSION}-ios-sim.tar.gz"
           "${HOST_CLI}" build \
@@ -841,6 +878,7 @@ jobs:
             --version "${VERSION}" \
             --archive "${ARCHIVE_PATH}"
           test "$(tar -xOzf "${ARCHIVE_PATH}" EuvShowcase.app/Info.plist | plutil -extract CFBundleShortVersionString raw -o - -)" = "$VERSION"
+          test "$(tar -xOzf "${ARCHIVE_PATH}" EuvShowcase.app/Info.plist | plutil -extract MinimumOSVersion raw -o - -)" = "14.0"
           ls -lh "${ARCHIVE_PATH}"
           rm -rf target/mobile-hosts/ios-host target/aarch64-apple-ios-sim
           for entry in \
@@ -1170,9 +1208,9 @@ jobs:
           } > "$NOTES_FILE"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$TAG" = "v$VERSION"
-          git push --no-follow-tags origin "$GITHUB_SHA:refs/tags/$TAG"
+          test -z "$(git ls-remote --tags origin "refs/tags/$TAG")"
           for attempt in 1 2 3; do
-            if gh release create "$TAG" --verify-tag --title "$TAG" --notes-file "$NOTES_FILE" --latest "${UPLOAD_PATHS[@]}"; then
+            if gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --notes-file "$NOTES_FILE" --latest "${UPLOAD_PATHS[@]}"; then
               break
             fi
             if [ "$attempt" -eq 3 ]; then

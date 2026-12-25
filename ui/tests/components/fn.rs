@@ -11653,3 +11653,270 @@ fn router_alive_page_desktop_exit_hides_wrapper_without_mobile_slide() {
     let _: FrameStats = app.step_frame().unwrap();
     assert_eq!(router.get_current_path().get_untracked(), "/alive");
 }
+
+#[test]
+fn round10_dev_inspector_hud_renders_high_contrast_expanded_and_compact_modes() {
+    ReactiveRuntime::reset();
+    assert_eq!(EuvInspectorCorner::TopLeft.as_str(), "top-left");
+    assert_eq!(EuvInspectorCorner::TopRight.as_str(), "top-right");
+    assert_eq!(EuvInspectorCorner::BottomLeft.as_str(), "bottom-left");
+    assert_eq!(EuvInspectorCorner::BottomRight.as_str(), "bottom-right");
+    assert_eq!(
+        EuvDevInspectorHud::fps_badge_spec(120.0).1,
+        EuvTone::Success
+    );
+    assert_eq!(EuvDevInspectorHud::fps_badge_spec(60.0).1, EuvTone::Primary);
+    assert_eq!(EuvDevInspectorHud::fps_badge_spec(35.0).1, EuvTone::Warning);
+    assert_eq!(
+        EuvDevInspectorHud::fps_badge_spec(18.0).1,
+        EuvTone::Destructive
+    );
+    for mode in [ThemeMode::Light, ThemeMode::Dark] {
+        ReactiveRuntime::reset();
+        let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, mode);
+        let mut snap_expanded: EuvInspectorSnapshot =
+            EuvInspectorSnapshot::new(144.0, 6.94, 7.20, 320, 12, 18_432, 4);
+        let _: &mut EuvInspectorSnapshot =
+            snap_expanded.set_theme_label(format!("Shadcn {mode:?}"));
+        let mut snap_compact: EuvInspectorSnapshot = EuvInspectorSnapshot::default();
+        let _: &mut EuvInspectorSnapshot =
+            snap_compact.set_fps(24.0).set_theme_label(String::new());
+        let mut win: WindowConfig = WindowConfig::default();
+        let _: &mut WindowConfig = win.set_size(960, 640).set_render(RenderConfig::software());
+        let mut cfg: AppConfig = AppConfig::default();
+        let _: &mut AppConfig = cfg.set_window(win).set_mode(AppMode::Headless);
+        let mut app: App = App::new(cfg).unwrap();
+        let _: NodeId = app.mount(move || {
+            let mut expanded_hud: EuvDevInspectorHud =
+                EuvDevInspectorHud::new(snap_expanded.clone(), tokens);
+            let _: &mut EuvDevInspectorHud = expanded_hud
+                .set_title("Runtime Telemetry".to_string())
+                .set_corner(EuvInspectorCorner::BottomLeft);
+            assert!(expanded_hud.summary_line().contains("144 FPS"));
+            let mut compact_hud: EuvDevInspectorHud =
+                EuvDevInspectorHud::new(snap_compact.clone(), tokens);
+            let _: &mut EuvDevInspectorHud = compact_hud
+                .set_compact(true)
+                .set_corner(EuvInspectorCorner::TopLeft);
+            let container_st: Style = style! {
+                Flex::Direction(FlexDirection::Column)
+                Width::Size(Length::Percent(100.0))
+                Space::Padding(Edges::all(SPACE_MD))
+                Space::Gap(Length::Number(SPACE_MD))
+                Paint::Background(tokens.get_palette().get_background())
+            };
+            let root: NodeId = Context::current().view(container_st);
+            let n1: NodeId = expanded_hud.render();
+            let n2: NodeId = compact_hud.render();
+            let mut ctx: Context = Context::current();
+            ctx.append(root, n1);
+            ctx.append(root, n2);
+            root
+        });
+        let stats: FrameStats = app.step_frame().unwrap();
+        assert_ne!(stats.get_frame_hash(), 0);
+        let status_nodes: usize = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                tree.get_nodes()
+                    .iter()
+                    .filter(|n: &&SceneNode| {
+                        n.get_alive()
+                            && n.a11y_props_ref()
+                                .is_some_and(|a: &A11yProps| a.get_role() == A11yRole::Status)
+                    })
+                    .count()
+            },
+            0,
+        );
+        assert_eq!(status_nodes, 2);
+    }
+}
+
+#[test]
+fn round10_disabled_controls_cursor_and_composer_allow_empty_send() {
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
+    let sw_sig: Signal<bool> = Signal::new(true);
+    let cb_sig: Signal<bool> = Signal::new(false);
+    let draft_sig: Signal<String> = Signal::new(String::new());
+    let streaming_sig: Signal<bool> = Signal::new(false);
+    let allow_empty_sig: Signal<bool> = Signal::new(false);
+    let sent_payloads: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+    let sent_cb: Rc<RefCell<Vec<String>>> = Rc::clone(&sent_payloads);
+    let mut sw_node: NodeId = NodeId::default();
+    let mut cb_node: NodeId = NodeId::default();
+    let mut composer_node: NodeId = NodeId::default();
+    let mut disabled_composer_node: NodeId = NodeId::default();
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(900, 720).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win).set_mode(AppMode::Headless);
+    let mut app: App = App::new(cfg).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let _: NodeId = app.mount(|| {
+        let mut ctx: Context = Context::current();
+        let root_st: Style = style! {
+            Flex::Direction(FlexDirection::Column)
+            Width::Size(Length::Percent(100.0))
+            Space::Padding(Edges::all(SPACE_MD))
+            Space::Gap(Length::Number(SPACE_MD))
+        };
+        let root: NodeId = ctx.view(root_st);
+        sw_node = EuvSwitch::new(sw_sig, "Locked Switch".to_string(), tokens)
+            .disabled(true)
+            .mount();
+        cb_node = EuvCheckbox::new(cb_sig, "Locked Checkbox".to_string(), tokens)
+            .disabled(true)
+            .mount();
+        composer_node = EuvChatComposer::new(draft_sig, streaming_sig, tokens)
+            .allow_empty_send(allow_empty_sig)
+            .on_send(move |text: &str| {
+                sent_cb.borrow_mut().push(text.to_string());
+            })
+            .mount();
+        disabled_composer_node =
+            EuvChatComposer::new(Signal::new("draft".to_string()), Signal::new(false), tokens)
+                .models(vec!["step".to_string()])
+                .on_attach(|| {})
+                .disabled(true)
+                .mount();
+        ctx.append(root, sw_node);
+        ctx.append(root, cb_node);
+        ctx.append(root, composer_node);
+        ctx.append(root, disabled_composer_node);
+        root
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let (sw_cursor, sw_dis, cb_cursor, cb_dis, sw_box, cb_box): (
+        CursorIcon,
+        bool,
+        CursorIcon,
+        bool,
+        Rect,
+        Rect,
+    ) = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let s: &SceneNode = tree.get_node(sw_node).unwrap();
+            let c: &SceneNode = tree.get_node(cb_node).unwrap();
+            (
+                s.style_ref().get_paint().get_cursor(),
+                s.a11y_props_ref().is_some_and(A11yProps::get_disabled),
+                c.style_ref().get_paint().get_cursor(),
+                c.a11y_props_ref().is_some_and(A11yProps::get_disabled),
+                s.get_layout_box().get_bounds(),
+                c.get_layout_box().get_bounds(),
+            )
+        },
+        (
+            CursorIcon::Default,
+            false,
+            CursorIcon::Default,
+            false,
+            Rect::default(),
+            Rect::default(),
+        ),
+    );
+    assert_eq!(sw_cursor, CursorIcon::NotAllowed);
+    assert!(sw_dis);
+    assert_eq!(cb_cursor, CursorIcon::NotAllowed);
+    assert!(cb_dis);
+    let sw_pt: Point = Point::new(
+        sw_box.get_x() + sw_box.get_width() * 0.5,
+        sw_box.get_y() + sw_box.get_height() * 0.5,
+    );
+    let sw_ev: PointerEvent = PointerEvent::new(
+        1,
+        PointerDevice::Mouse,
+        sw_pt,
+        PointerButton::Primary,
+        1.0,
+        Modifiers::default(),
+    );
+    app.dispatch_window_event(WindowEvent::PointerDown(wid, sw_ev));
+    app.dispatch_window_event(WindowEvent::PointerUp(wid, sw_ev));
+    let cb_pt: Point = Point::new(
+        cb_box.get_x() + cb_box.get_width() * 0.5,
+        cb_box.get_y() + cb_box.get_height() * 0.5,
+    );
+    let cb_ev: PointerEvent = PointerEvent::new(
+        1,
+        PointerDevice::Mouse,
+        cb_pt,
+        PointerButton::Primary,
+        1.0,
+        Modifiers::default(),
+    );
+    app.dispatch_window_event(WindowEvent::PointerDown(wid, cb_ev));
+    app.dispatch_window_event(WindowEvent::PointerUp(wid, cb_ev));
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(sw_sig.get_untracked());
+    assert!(!cb_sig.get_untracked());
+    fn find_send_btn(tree: &SceneTree, root: NodeId) -> Option<(CursorIcon, bool, Rect)> {
+        let mut stack: Vec<NodeId> = vec![root];
+        while let Some(nid) = stack.pop() {
+            if let Some(node) = tree.get_node(nid) {
+                if node
+                    .a11y_props_ref()
+                    .is_some_and(|a: &A11yProps| a.get_label() == CHAT_BTN_SEND)
+                {
+                    return Some((
+                        node.style_ref().get_paint().get_cursor(),
+                        node.a11y_props_ref().is_some_and(A11yProps::get_disabled),
+                        node.get_layout_box().get_bounds(),
+                    ));
+                }
+                stack.extend(tree.children_vec(nid));
+            }
+        }
+        None
+    }
+    let (empty_cursor, empty_dis, _): (CursorIcon, bool, Rect) = app
+        .get_scene()
+        .with_read(|tree: &SceneTree| find_send_btn(tree, composer_node), None)
+        .unwrap();
+    assert_eq!(empty_cursor, CursorIcon::NotAllowed);
+    assert!(empty_dis);
+    let _: bool = allow_empty_sig.set(true);
+    let _: FrameStats = app.step_frame().unwrap();
+    let (ready_cursor, ready_dis, send_box): (CursorIcon, bool, Rect) = app
+        .get_scene()
+        .with_read(|tree: &SceneTree| find_send_btn(tree, composer_node), None)
+        .unwrap();
+    assert_eq!(ready_cursor, CursorIcon::Pointer);
+    assert!(!ready_dis);
+    let send_pt: Point = Point::new(
+        send_box.get_x() + send_box.get_width() * 0.5,
+        send_box.get_y() + send_box.get_height() * 0.5,
+    );
+    let send_ev: PointerEvent = PointerEvent::new(
+        1,
+        PointerDevice::Mouse,
+        send_pt,
+        PointerButton::Primary,
+        1.0,
+        Modifiers::default(),
+    );
+    app.dispatch_window_event(WindowEvent::PointerDown(wid, send_ev));
+    app.dispatch_window_event(WindowEvent::PointerUp(wid, send_ev));
+    let _: FrameStats = app.step_frame().unwrap();
+    assert_eq!(sent_payloads.borrow().as_slice(), &[String::new()]);
+    let disabled_attach_ok: bool = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let mut stack: Vec<NodeId> = vec![disabled_composer_node];
+            while let Some(nid) = stack.pop() {
+                if let Some(node) = tree.get_node(nid) {
+                    if node
+                        .a11y_props_ref()
+                        .is_some_and(|a: &A11yProps| a.get_label() == CHAT_BTN_ATTACH)
+                    {
+                        return node.style_ref().get_paint().get_cursor() == CursorIcon::NotAllowed
+                            && node.a11y_props_ref().is_some_and(A11yProps::get_disabled);
+                    }
+                    stack.extend(tree.children_vec(nid));
+                }
+            }
+            false
+        },
+        false,
+    );
+    assert!(disabled_attach_ok);
+}

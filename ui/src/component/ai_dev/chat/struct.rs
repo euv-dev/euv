@@ -267,6 +267,11 @@ pub struct EuvChatComposer {
     #[get(type(copy))]
     #[prop(custom)]
     pub(crate) disabled: bool,
+    /// Optional reactive flag allowing Send with empty text (for example when file attachments are pending).
+    #[new(skip)]
+    #[get(type(copy))]
+    #[prop(custom)]
+    pub(crate) allow_empty_send: Option<Signal<bool>>,
     /// Optional style overrides merged onto the composer container (`style! { ... }`).
     #[new(skip)]
     #[get(type(copy))]

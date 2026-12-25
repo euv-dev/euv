@@ -89,4 +89,20 @@ pub struct UiI18nStrings {
     pub(crate) a11y_chat_thread: String,
     /// Chat composer accessible label.
     pub(crate) a11y_chat_composer: String,
+    /// Placeholder text for the VS Code-style code-block find input.
+    pub(crate) find_placeholder: String,
+    /// Counter label displayed when a code-block search yields zero matches.
+    pub(crate) find_no_results: String,
+    /// Accessible tooltip label for the Match Case (`Aa`) find option toggle.
+    pub(crate) find_match_case: String,
+    /// Accessible tooltip label for the Match Whole Word (`ab`) find option toggle.
+    pub(crate) find_whole_word: String,
+    /// Accessible tooltip label for the Use Regular Expression (`.*`) find option toggle.
+    pub(crate) find_regex: String,
+    /// Accessible tooltip label for the Previous Match (`Shift+Enter`) find button.
+    pub(crate) find_prev: String,
+    /// Accessible tooltip label for the Next Match (`Enter`) find button.
+    pub(crate) find_next: String,
+    /// Separator rendered between active match index and total match count (e.g. `" of "`).
+    pub(crate) find_of_sep: String,
 }

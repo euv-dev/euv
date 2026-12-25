@@ -78,3 +78,6 @@ pub(crate) const PASSWORD_TOGGLE_ICON_PX: f32 = 16.0;
 
 /// Minimum clamped height in logical pixels for action nodes inside an input trailing slot.
 pub(crate) const INPUT_TRAILING_MIN_BTN_HEIGHT: f32 = 24.0;
+
+/// Opacity applied to disabled `EuvSwitch` and `EuvCheckbox` toggle rows.
+pub(crate) const TOGGLE_DISABLED_OPACITY: f32 = 0.55;

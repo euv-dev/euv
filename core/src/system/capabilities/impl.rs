@@ -181,14 +181,25 @@ impl PlatformServiceHub {
     ///
     /// - `bool` - `true` when dispatched on a haptic-capable platform.
     pub fn trigger_haptic(&mut self, style: HapticStyle) -> bool {
-        let caps: PlatformCapabilities = PlatformCapabilities::for_platform(self.get_platform());
-        if !caps.get_haptics() {
-            return false;
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            let next: u64 = self.get_haptic_count().saturating_add(1);
+            self.set_haptic_count(next);
+            GuestSdkHost::host_haptic(AppGuestHostBridge::haptic_style_to_code(style));
+            return true;
         }
-        let next: u64 = self.get_haptic_count().saturating_add(1);
-        self.set_haptic_count(next);
-        let _: bool = dispatch_native_action(NATIVE_ACTION_HAPTIC, style.as_str(), "");
-        true
+        #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+        {
+            let caps: PlatformCapabilities =
+                PlatformCapabilities::for_platform(self.get_platform());
+            if !caps.get_haptics() {
+                return false;
+            }
+            let next: u64 = self.get_haptic_count().saturating_add(1);
+            self.set_haptic_count(next);
+            let _: bool = dispatch_native_action(NATIVE_ACTION_HAPTIC, style.as_str(), "");
+            true
+        }
     }
 
     /// Returns the native biometric authentication provider available on the active platform.

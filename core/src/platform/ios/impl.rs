@@ -543,14 +543,36 @@ impl WindowController for IosPlatform {
                 }
                 Ok(())
             }
+            WindowCommand::SetIme(id, enabled, rect) => {
+                if !self.get_windows().contains_key(&id) {
+                    return Err(PlatformError::WindowNotFound(id.get_value()));
+                }
+                let action: &str = if enabled {
+                    IME_ACTION_SHOW
+                } else {
+                    IME_ACTION_HIDE
+                };
+                let rect_csv: String = if enabled {
+                    format!(
+                        "{:.2},{:.2},{:.2},{:.2}",
+                        rect.get_x(),
+                        rect.get_y(),
+                        rect.get_width(),
+                        rect.get_height()
+                    )
+                } else {
+                    String::new()
+                };
+                let _: bool = dispatch_native_action(NATIVE_ACTION_IME, action, &rect_csv);
+                Ok(())
+            }
             WindowCommand::SetPosition(id, _, _)
             | WindowCommand::ToggleMaximize(id)
             | WindowCommand::SetResizable(id, _)
             | WindowCommand::SetDecorations(id, _)
             | WindowCommand::SetAlwaysOnTop(id, _)
             | WindowCommand::SetVisible(id, _)
-            | WindowCommand::SetCursor(id, _)
-            | WindowCommand::SetIme(id, _, _) => {
+            | WindowCommand::SetCursor(id, _) => {
                 if !self.get_windows().contains_key(&id) {
                     return Err(PlatformError::WindowNotFound(id.get_value()));
                 }

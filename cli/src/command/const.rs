@@ -1,3 +1,4 @@
+pub(crate) const CLI_PKG_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub(crate) const BIN_RUSTC: &str = "rustc";
 pub(crate) const BIN_RUSTUP: &str = "rustup";
 pub(crate) const BIN_XCRUN: &str = "xcrun";
@@ -174,11 +175,10 @@ pub(crate) const GUEST_WASM_EXPORT_PREFIX: &str = "euv_app_";
 pub(crate) const GUEST_WASM_DEAD_BINDGEN_MODULE_PREFIX: &str = "__wbindgen_";
 /// Minimal valid WebAssembly function body (`0` locals, `unreachable`, `end`) used to neutralize dead `wasm-bindgen` callers.
 pub(crate) const GUEST_WASM_UNREACHABLE_BODY: [u8; 3] = [0x00, 0x00, 0x0b];
-/// Binaryen `wasm-opt` dead-code-elimination flags preserving SIMD, bulk memory, reference types, and multivalue.
-pub(crate) const GUEST_WASM_OPT_DCE_FLAGS: [&str; 9] = [
+/// Binaryen `wasm-opt` dead-code-elimination flags preserving broad browser/host compatibility without forcing SIMD128.
+pub(crate) const GUEST_WASM_OPT_DCE_FLAGS: [&str; 8] = [
     "--dce",
     "--remove-unused-module-elements",
-    "--enable-simd",
     "--enable-bulk-memory",
     "--enable-nontrapping-float-to-int",
     "--enable-sign-ext",

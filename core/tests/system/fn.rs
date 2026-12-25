@@ -2039,3 +2039,824 @@ fn round8_background_task_scheduler_and_os_service_bridges() {
     assert_eq!(picked.get_paths(), &["/tmp/Choose Image.png".to_string()]);
     assert_eq!(picked.get_native_api(), "NSOpenPanel/NSSavePanel");
 }
+
+#[test]
+fn round9_i18n_bundle_cldr_plurals_and_rtl_layout_mirroring() {
+    assert_eq!(size_of::<LayoutStyle>(), 112);
+    assert_eq!(I18nBundle::normalize_tag("zh_hans_cn"), "zh-Hans-CN");
+    assert_eq!(I18nBundle::normalize_tag("EN-us"), "en-US");
+    assert_eq!(I18nBundle::normalize_tag("  "), "");
+    assert!(I18nBundle::is_rtl_locale("ar-SA"));
+    assert!(I18nBundle::is_rtl_locale("he-IL"));
+    assert!(I18nBundle::is_rtl_locale("ku-Arab-IQ"));
+    assert!(!I18nBundle::is_rtl_locale("en-US"));
+    assert!(!I18nBundle::is_rtl_locale(""));
+    assert_eq!(I18nBundle::layout_direction("fa-IR"), LayoutDirection::Rtl);
+    assert_eq!(I18nBundle::layout_direction("zh-CN"), LayoutDirection::Ltr);
+    assert_eq!(I18nBundle::plural_category("en", 1), PluralCategory::One);
+    assert_eq!(I18nBundle::plural_category("en", 2), PluralCategory::Other);
+    assert_eq!(I18nBundle::plural_category("fr", 0), PluralCategory::One);
+    assert_eq!(I18nBundle::plural_category("fr", 2), PluralCategory::Other);
+    assert_eq!(I18nBundle::plural_category("zh", 1), PluralCategory::Other);
+    assert_eq!(I18nBundle::plural_category("ru", 1), PluralCategory::One);
+    assert_eq!(I18nBundle::plural_category("ru", 3), PluralCategory::Few);
+    assert_eq!(I18nBundle::plural_category("ru", 11), PluralCategory::Many);
+    assert_eq!(I18nBundle::plural_category("pl", 1), PluralCategory::One);
+    assert_eq!(I18nBundle::plural_category("pl", 4), PluralCategory::Few);
+    assert_eq!(I18nBundle::plural_category("pl", 12), PluralCategory::Many);
+    assert_eq!(I18nBundle::plural_category("ar", 0), PluralCategory::Zero);
+    assert_eq!(I18nBundle::plural_category("ar", 1), PluralCategory::One);
+    assert_eq!(I18nBundle::plural_category("ar", 2), PluralCategory::Two);
+    assert_eq!(I18nBundle::plural_category("ar", 5), PluralCategory::Few);
+    assert_eq!(I18nBundle::plural_category("ar", 25), PluralCategory::Many);
+    assert_eq!(
+        I18nBundle::plural_category("ar", 100),
+        PluralCategory::Other
+    );
+    let mut bundle: I18nBundle = I18nBundle::default();
+    let empty_fb: I18nBundle = I18nBundle::with_fallback(String::new());
+    assert_eq!(empty_fb.get_fallback_locale(), "en");
+    assert_eq!(
+        bundle.fallback_chain("zh-Hans-CN"),
+        vec![
+            "zh-Hans-CN".to_string(),
+            "zh-Hans".to_string(),
+            "zh".to_string(),
+            "en".to_string()
+        ]
+    );
+    bundle.register_message("", "ignored", "x");
+    bundle.register_message("en", "greeting", "Hello {name}, {missing}");
+    bundle.register_message("zh-Hans", "greeting", "NiHao {name}");
+    bundle.register_plural("en", "items", PluralCategory::One, "{count} item");
+    bundle.register_plural("en", "items", PluralCategory::Other, "{count} items");
+    bundle.register_plural("zh", "items", PluralCategory::Other, "{count} xiang");
+    bundle.register_plural("", "ignored", PluralCategory::Other, "x");
+    assert_eq!(bundle.message_count(), 5);
+    assert_eq!(bundle.translate("zh-Hans-CN", "greeting"), "NiHao {name}");
+    assert_eq!(
+        bundle.translate_args("en-US", "greeting", &[("name", "Ada")]),
+        "Hello Ada, {missing}"
+    );
+    assert_eq!(bundle.translate("fr", "unknown_key"), "unknown_key");
+    assert_eq!(bundle.translate_plural("en-US", "items", 1), "1 item");
+    assert_eq!(
+        bundle.translate_plural("en-US", "items", 1234),
+        "1,234 items"
+    );
+    assert_eq!(bundle.translate_plural("zh-CN", "items", 5), "5 xiang");
+    assert_eq!(
+        bundle.translate_plural("en", "greeting", 2),
+        "Hello {name}, {missing}"
+    );
+    assert_eq!(
+        I18nBundle::format_number("en-US", 1234567.89, 2),
+        "1,234,567.89"
+    );
+    assert_eq!(I18nBundle::format_number("de-DE", 1234.5, 2), "1.234,50");
+    assert_eq!(I18nBundle::format_number("fr-FR", -1234.5, 1), "-1 234,5");
+    assert_eq!(I18nBundle::format_number("en-US", f64::NAN, 0), "0");
+    assert_eq!(I18nBundle::format_currency("en-US", 99.5, "USD"), "$99.50");
+    assert_eq!(
+        I18nBundle::format_currency("de-DE", 1200.0, "EUR"),
+        "1.200,00 €"
+    );
+    assert_eq!(
+        I18nBundle::format_currency("ja-JP", 1500.0, "JPY"),
+        "¥1,500"
+    );
+    assert_eq!(I18nBundle::format_currency("en-GB", 42.0, "GBP"), "£42.00");
+    assert_eq!(
+        I18nBundle::format_currency("ko-KR", 5000.0, "KRW"),
+        "₩5,000"
+    );
+    assert_eq!(
+        I18nBundle::format_currency("en-US", 10.0, "CHF"),
+        "CHF10.00"
+    );
+    assert_eq!(I18nBundle::format_date("zh-CN", 2026, 12, 5), "2026-12-05");
+    assert_eq!(I18nBundle::format_date("en-US", 2026, 12, 5), "12/05/2026");
+    assert_eq!(I18nBundle::format_date("de-DE", 2026, 12, 5), "05.12.2026");
+    assert_eq!(I18nBundle::format_date("en-GB", 2026, 12, 5), "05/12/2026");
+    let mut ls: LayoutStyle = LayoutStyle::default();
+    let _: &mut LayoutStyle = ls
+        .set_direction(LayoutDirection::Rtl)
+        .set_padding(Edges::new(0.0, 12.0, 0.0, 4.0));
+    assert_eq!(ls.get_direction(), LayoutDirection::Rtl);
+    assert_eq!(ls.effective_flex_direction(), FlexDirection::RowReverse);
+    assert_eq!(ls.effective_horizontal_padding(), (12.0, 4.0));
+    let _: &mut LayoutStyle = ls.set_flex_direction(FlexDirection::RowReverse);
+    assert_eq!(ls.effective_flex_direction(), FlexDirection::Row);
+    let _: &mut LayoutStyle = ls.set_flex_direction(FlexDirection::Column);
+    assert_eq!(ls.effective_flex_direction(), FlexDirection::Column);
+    let _: &mut LayoutStyle = ls.set_flex_direction(FlexDirection::ColumnReverse);
+    assert_eq!(ls.effective_flex_direction(), FlexDirection::ColumnReverse);
+    let _: &mut LayoutStyle = ls.set_direction(LayoutDirection::Ltr);
+    assert_eq!(ls.effective_horizontal_padding(), (4.0, 12.0));
+    let mut tree: SceneTree = SceneTree::default();
+    let root: NodeId = tree.get_root();
+    let mut row_st: Style = Style::default();
+    let _: &mut LayoutStyle = row_st
+        .get_mut_layout()
+        .set_display(Display::Flex)
+        .set_flex_direction(FlexDirection::Row)
+        .set_direction(LayoutDirection::Rtl)
+        .set_width(Length::Number(400.0))
+        .set_height(Length::Number(60.0));
+    let rtl_row: NodeId = tree.create_node(NodeKind::View, row_st);
+    tree.append_child(root, rtl_row);
+    let mut c1_st: Style = Style::default();
+    let _: &mut LayoutStyle = c1_st
+        .get_mut_layout()
+        .set_width(Length::Number(100.0))
+        .set_height(Length::Number(40.0));
+    let c1: NodeId = tree.create_node(NodeKind::View, c1_st);
+    let c2: NodeId = tree.create_node(NodeKind::View, c1_st);
+    tree.append_child(rtl_row, c1);
+    tree.append_child(rtl_row, c2);
+    let mut grid_st: Style = Style::default();
+    let _: &mut LayoutStyle = grid_st
+        .get_mut_layout()
+        .set_display(Display::Grid)
+        .set_grid_columns(2)
+        .set_direction(LayoutDirection::Rtl)
+        .set_width(Length::Number(400.0));
+    let rtl_grid: NodeId = tree.create_node(NodeKind::View, grid_st);
+    tree.append_child(root, rtl_grid);
+    let g1: NodeId = tree.create_node(NodeKind::View, c1_st);
+    let g2: NodeId = tree.create_node(NodeKind::View, c1_st);
+    tree.append_child(rtl_grid, g1);
+    tree.append_child(rtl_grid, g2);
+    let mut engine: LayoutEngine = LayoutEngine::default();
+    let _: LayoutStats = engine.compute(&mut tree, Size::new(400.0, 300.0));
+    let c1_x: f32 = tree
+        .get_node(c1)
+        .unwrap()
+        .get_layout_box()
+        .get_bounds()
+        .get_x();
+    let c2_x: f32 = tree
+        .get_node(c2)
+        .unwrap()
+        .get_layout_box()
+        .get_bounds()
+        .get_x();
+    assert!(c1_x > c2_x);
+    let g1_x: f32 = tree
+        .get_node(g1)
+        .unwrap()
+        .get_layout_box()
+        .get_bounds()
+        .get_x();
+    let g2_x: f32 = tree
+        .get_node(g2)
+        .unwrap()
+        .get_layout_box()
+        .get_bounds()
+        .get_x();
+    assert!(g1_x > g2_x);
+}
+
+#[test]
+fn round9_a11y_incremental_bridge_pacing_and_memory_trim() {
+    let targets: [(PlatformKind, &str); 6] = [
+        (PlatformKind::MacOs, "NSAccessibility"),
+        (PlatformKind::Windows, "UIAutomation"),
+        (PlatformKind::Linux, "AT-SPI2"),
+        (PlatformKind::Android, "AndroidAccessibilityNodeInfo"),
+        (PlatformKind::HarmonyOs, "HarmonyAccessibility"),
+        (PlatformKind::Web, "WebAriaShadowTree"),
+    ];
+    for (plat, expected) in targets {
+        assert_eq!(A11yBridgeTarget::for_platform(plat).as_str(), expected);
+    }
+    let mut tree: SceneTree = SceneTree::default();
+    let root: NodeId = tree.get_root();
+    let txt: NodeId = tree.create_node(NodeKind::Text("Initial".to_string()), Style::default());
+    tree.append_child(root, txt);
+    let live: NodeId = tree.create_node(NodeKind::View, Style::default());
+    tree.append_child(root, live);
+    let mut sync: A11yBridgeSync = A11yBridgeSync::default();
+    let full_json: String = sync.sync_scene(&tree, PlatformKind::MacOs).unwrap();
+    assert!(full_json.contains("Initial"));
+    assert_eq!(sync.get_full_sync_count(), 1);
+    assert!(sync.sync_scene(&tree, PlatformKind::MacOs).is_none());
+    assert_eq!(sync.get_skipped_noop_frames(), 1);
+    if let Some(node) = tree.get_node_mut(txt) {
+        let _: &mut SceneNode = node.set_kind(NodeKind::Text("Updated".to_string()));
+    }
+    if let Some(node) = tree.get_node_mut(live) {
+        let mut lp: A11yProps = A11yProps::new(A11yRole::Alert, "Saved".to_string());
+        let _: &mut A11yProps = lp.set_live_region(A11yLiveRegion::Assertive);
+        let _: &mut SceneNode = node.set_a11y(Some(lp));
+    }
+    let extra: NodeId = tree.create_node(NodeKind::Text("Added".to_string()), Style::default());
+    tree.append_child(root, extra);
+    let _: &mut FocusManager = tree.get_mut_focus().set_focused(Some(live));
+    let patch: String = sync.sync_scene(&tree, PlatformKind::MacOs).unwrap();
+    assert!(patch.contains("NSAccessibility"));
+    assert!(patch.contains("Updated"));
+    assert!(patch.contains("Added"));
+    assert!(patch.contains("Saved"));
+    assert_eq!(sync.get_incremental_patch_count(), 1);
+    assert!(sync.get_bytes_saved_vs_full() > 0);
+    tree.dispose_subtree(extra);
+    let remove_patch: String = sync.sync_scene(&tree, PlatformKind::Windows).unwrap();
+    assert!(remove_patch.contains("UIAutomation"));
+    assert!(remove_patch.contains("\"removed\":["));
+    sync.reset();
+    assert!(sync.sync_scene(&tree, PlatformKind::Linux).is_some());
+    assert_eq!(sync.get_full_sync_count(), 2);
+    assert_eq!(RefreshRateTier::Idle0Hz.hz(), 0);
+    assert_eq!(RefreshRateTier::Idle0Hz.frame_budget_us(), 0);
+    assert_eq!(
+        RefreshRateTier::from_hz_clamped(240),
+        RefreshRateTier::Ultra240Hz
+    );
+    assert_eq!(
+        RefreshRateTier::from_hz_clamped(144),
+        RefreshRateTier::Gaming144Hz
+    );
+    assert_eq!(
+        RefreshRateTier::from_hz_clamped(120),
+        RefreshRateTier::ProMotion120Hz
+    );
+    assert_eq!(
+        RefreshRateTier::from_hz_clamped(90),
+        RefreshRateTier::Smooth90Hz
+    );
+    assert_eq!(
+        RefreshRateTier::from_hz_clamped(60),
+        RefreshRateTier::Standard60Hz
+    );
+    assert_eq!(
+        RefreshRateTier::from_hz_clamped(30),
+        RefreshRateTier::PowerSaver30Hz
+    );
+    let mut pacer: AdaptiveRefreshController = AdaptiveRefreshController::with_hardware_max_hz(240);
+    let d_active: AdaptiveRefreshDecision = pacer.evaluate(100, true, false);
+    assert_eq!(d_active.get_target_tier(), RefreshRateTier::Ultra240Hz);
+    assert!(d_active.get_should_render());
+    assert_eq!(d_active.next_wakeup_ms(), Some(4));
+    for _ in 0..PACING_OVERRUN_STEP_DOWN_COUNT {
+        pacer.record_frame_time_us(6_000);
+    }
+    assert_eq!(pacer.get_current_tier(), RefreshRateTier::Gaming144Hz);
+    for _ in 0..(PACING_HEADROOM_STEP_UP_COUNT + 8) {
+        pacer.record_frame_time_us(1_500);
+    }
+    assert_eq!(pacer.get_current_tier(), RefreshRateTier::Ultra240Hz);
+    let _: &mut AdaptiveRefreshController = pacer.set_low_power_mode(true);
+    let d_lp: AdaptiveRefreshDecision = pacer.evaluate(200, true, true);
+    assert_eq!(d_lp.get_target_tier(), RefreshRateTier::Standard60Hz);
+    let _: &mut AdaptiveRefreshController = pacer.set_low_power_mode(false);
+    pacer.notify_activity(300);
+    let d_boost: AdaptiveRefreshDecision = pacer.evaluate(350, false, false);
+    assert_eq!(d_boost.get_target_tier(), RefreshRateTier::Ultra240Hz);
+    assert!(!d_boost.get_should_render());
+    let mut settled: AdaptiveRefreshDecision = AdaptiveRefreshDecision::default();
+    for step in 0..PACING_DEFAULT_IDLE_THRESHOLD_FRAMES {
+        settled = pacer.evaluate(1_000 + (step as u64) * 16, false, false);
+    }
+    assert_eq!(settled.get_target_tier(), RefreshRateTier::Idle0Hz);
+    assert_eq!(settled.next_wakeup_ms(), None);
+    let d_wake: AdaptiveRefreshDecision = pacer.evaluate(2_000, true, false);
+    assert_eq!(d_wake.get_target_tier(), RefreshRateTier::Ultra240Hz);
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(320, 200).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win).set_mode(AppMode::Headless);
+    let mut app: App = App::new(cfg).unwrap();
+    let _: NodeId = app.mount(|| {
+        let ctx: Context = Context::current();
+        ctx.get_scene().with_write(
+            |st: &mut SceneTree| st.create_text("Cache Trim Probe".to_string(), Style::default()),
+            NodeId::default(),
+        )
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let norm_rep: MemoryTrimReport = app.trim_memory(MemoryPressure::Normal);
+    assert!(!norm_rep.get_fragment_cache_cleared());
+    let warn_rep: MemoryTrimReport = app.trim_memory(MemoryPressure::Warning);
+    assert!(warn_rep.get_fragment_cache_cleared());
+    let crit_rep: MemoryTrimReport = app.trim_memory(MemoryPressure::Critical);
+    assert!(crit_rep.get_fragment_cache_cleared());
+}
+
+#[test]
+fn round10_plugin_ecosystem_semver_capabilities_and_topological_order() {
+    let mut registry: EuvPluginRegistry = EuvPluginRegistry::default();
+    assert!(registry.is_empty());
+    assert_eq!(registry.len(), 0);
+    assert!(registry.is_capability_allowed(PluginCapability::UiComponents));
+    let mut reg: EuvPluginRegistry = EuvPluginRegistry::for_host_version("0.77.12".to_string());
+    assert!(EuvPluginManifest::validate_plugin_id("com.acme.chart-pro").is_ok());
+    assert_eq!(
+        EuvPluginManifest::validate_plugin_id("   "),
+        Err(PluginRegistryError::EmptyId)
+    );
+    assert!(EuvPluginManifest::validate_plugin_id(".bad").is_err());
+    assert!(EuvPluginManifest::validate_plugin_id("bad..id").is_err());
+    assert!(EuvPluginManifest::validate_plugin_id("bad id!").is_err());
+    assert_eq!(
+        EuvPluginManifest::normalize_semver_core("v1.2.3-rc.1"),
+        Some("1.2.3".to_string())
+    );
+    assert_eq!(EuvPluginManifest::normalize_semver_core("1.2"), None);
+    assert_eq!(EuvPluginManifest::normalize_semver_core("a.b.c"), None);
+    assert_eq!(
+        EuvPluginManifest::compare_semver("0.77.12", "0.77.0").unwrap(),
+        VersionLevel::Greater
+    );
+    assert!(EuvPluginManifest::compare_semver("bad", "1.0.0").is_err());
+    assert!(
+        EuvPluginManifest::version_satisfies_range("0.77.12", "0.77.0", Some("0.78.0")).unwrap()
+    );
+    assert!(!EuvPluginManifest::version_satisfies_range("0.76.9", "0.77.0", None).unwrap());
+    assert!(
+        !EuvPluginManifest::version_satisfies_range("0.79.0", "0.77.0", Some("0.78.0")).unwrap()
+    );
+    let mut base_plugin: EuvPluginManifest = EuvPluginManifest::new(
+        PLUGIN_MANIFEST_SCHEMA_V1,
+        "com.euv.base".to_string(),
+        "Base Pack".to_string(),
+        "1.2.0".to_string(),
+        "0.77.0".to_string(),
+    );
+    let _: &mut EuvPluginManifest = base_plugin
+        .set_max_euv_version(Some("0.80.0".to_string()))
+        .set_author("EUV Team".to_string())
+        .set_description("Shared base utilities".to_string())
+        .set_capabilities(vec![
+            PluginCapability::UiComponents,
+            PluginCapability::ThemePack,
+        ])
+        .set_entry_point(PLUGIN_DEFAULT_ENTRY_POINT.to_string());
+    assert_eq!(base_plugin.max_euv_version_ref(), Some("0.80.0"));
+    let json_text: String = base_plugin.to_json_pretty().unwrap();
+    let decoded: EuvPluginManifest = EuvPluginManifest::from_json_str(&json_text).unwrap();
+    assert_eq!(decoded, base_plugin);
+    let report_ok: PluginCompatibilityReport = reg.validate_manifest(&base_plugin);
+    assert!(report_ok.is_compatible());
+    assert!(report_ok.get_issues().is_empty());
+    reg.register(base_plugin.clone()).unwrap();
+    assert_eq!(
+        reg.register(base_plugin.clone()),
+        Err(PluginRegistryError::DuplicatePlugin(
+            "com.euv.base".to_string()
+        ))
+    );
+    let mut dep_spec: PluginDependencySpec =
+        PluginDependencySpec::new("com.euv.base".to_string(), "1.0.0".to_string());
+    let _: &mut PluginDependencySpec = dep_spec.set_max_version(Some("2.0.0".to_string()));
+    assert_eq!(dep_spec.max_version_ref(), Some("2.0.0"));
+    let mut ui_plugin: EuvPluginManifest = EuvPluginManifest::new(
+        PLUGIN_MANIFEST_SCHEMA_V1,
+        "com.euv.alpha-ui".to_string(),
+        "Alpha UI".to_string(),
+        "1.0.0".to_string(),
+        "0.77.0".to_string(),
+    );
+    let _: &mut EuvPluginManifest = ui_plugin
+        .set_capabilities(vec![PluginCapability::DevTools])
+        .set_dependencies(vec![dep_spec]);
+    reg.register(ui_plugin).unwrap();
+    let sorted_ids: Vec<&str> = reg
+        .list_sorted()
+        .into_iter()
+        .map(|m: &EuvPluginManifest| m.get_id().as_str())
+        .collect();
+    assert_eq!(sorted_ids, vec!["com.euv.alpha-ui", "com.euv.base"]);
+    assert!(reg.find("com.euv.base").is_some());
+    assert!(reg.is_enabled("com.euv.base"));
+    let load_order: Vec<String> = reg.resolve_load_order().unwrap();
+    assert_eq!(load_order, vec!["com.euv.base", "com.euv.alpha-ui"]);
+    reg.set_enabled("com.euv.base", false).unwrap();
+    assert!(!reg.is_enabled("com.euv.base"));
+    assert!(matches!(
+        reg.resolve_load_order(),
+        Err(PluginRegistryError::DependencyMissing { .. })
+    ));
+    reg.set_enabled("com.euv.base", true).unwrap();
+    assert!(matches!(
+        reg.set_enabled("com.euv.missing", true),
+        Err(PluginRegistryError::NotFound(_))
+    ));
+    let mut bad_dep_ver: EuvPluginManifest = EuvPluginManifest::new(
+        PLUGIN_MANIFEST_SCHEMA_V1,
+        "com.euv.future-consumer".to_string(),
+        "Future Consumer".to_string(),
+        "1.0.0".to_string(),
+        "0.77.0".to_string(),
+    );
+    let _: &mut EuvPluginManifest = bad_dep_ver.set_dependencies(vec![PluginDependencySpec::new(
+        "com.euv.base".to_string(),
+        "2.0.0".to_string(),
+    )]);
+    let dep_report: PluginCompatibilityReport = reg.validate_manifest(&bad_dep_ver);
+    assert_eq!(
+        dep_report.get_status(),
+        PluginCompatibilityStatus::DependencyIncompatible
+    );
+    reg.register(bad_dep_ver).unwrap();
+    assert!(matches!(
+        reg.resolve_load_order(),
+        Err(PluginRegistryError::DependencyVersionMismatch { .. })
+    ));
+    assert!(reg.unregister("com.euv.future-consumer"));
+    assert!(!reg.unregister("com.euv.future-consumer"));
+    let mut too_new_host: EuvPluginManifest = EuvPluginManifest::new(
+        PLUGIN_MANIFEST_SCHEMA_V1,
+        "com.euv.legacy".to_string(),
+        "Legacy".to_string(),
+        "1.0.0".to_string(),
+        "0.70.0".to_string(),
+    );
+    let _: &mut EuvPluginManifest = too_new_host.set_max_euv_version(Some("0.75.0".to_string()));
+    assert_eq!(
+        reg.validate_manifest(&too_new_host).get_status(),
+        PluginCompatibilityStatus::HostTooNew
+    );
+    assert!(matches!(
+        reg.register(too_new_host),
+        Err(PluginRegistryError::HostVersionMismatch { .. })
+    ));
+    let too_old_host: EuvPluginManifest = EuvPluginManifest::new(
+        PLUGIN_MANIFEST_SCHEMA_V1,
+        "com.euv.future".to_string(),
+        "Future".to_string(),
+        "1.0.0".to_string(),
+        "0.99.0".to_string(),
+    );
+    assert_eq!(
+        reg.validate_manifest(&too_old_host).get_status(),
+        PluginCompatibilityStatus::HostTooOld
+    );
+    let bad_schema: EuvPluginManifest = EuvPluginManifest::new(
+        99,
+        "".to_string(),
+        "Bad".to_string(),
+        "invalid".to_string(),
+        "invalid".to_string(),
+    );
+    let bad_rep: PluginCompatibilityReport = reg.validate_manifest(&bad_schema);
+    assert_eq!(
+        bad_rep.get_status(),
+        PluginCompatibilityStatus::InvalidManifest
+    );
+    assert!(!bad_rep.get_issues().is_empty());
+    let mut bad_schema_id: EuvPluginManifest = EuvPluginManifest::new(
+        99,
+        "com.euv.bad-schema".to_string(),
+        "Bad Schema".to_string(),
+        "1.0.0".to_string(),
+        "0.77.0".to_string(),
+    );
+    assert_eq!(
+        reg.register(bad_schema_id.clone()),
+        Err(PluginRegistryError::UnsupportedSchema(99))
+    );
+    let _: &mut EuvPluginManifest = bad_schema_id
+        .set_schema_version(PLUGIN_MANIFEST_SCHEMA_V1)
+        .set_version("not-semver".to_string());
+    assert!(matches!(
+        reg.register(bad_schema_id),
+        Err(PluginRegistryError::InvalidVersion(_))
+    ));
+    reg.set_allowed_capabilities([PluginCapability::UiComponents]);
+    assert!(!reg.is_capability_allowed(PluginCapability::NetworkAccess));
+    let mut net_plugin: EuvPluginManifest = EuvPluginManifest::new(
+        PLUGIN_MANIFEST_SCHEMA_V1,
+        "com.euv.net".to_string(),
+        "Net".to_string(),
+        "1.0.0".to_string(),
+        "0.77.0".to_string(),
+    );
+    let _: &mut EuvPluginManifest =
+        net_plugin.set_capabilities(vec![PluginCapability::NetworkAccess]);
+    assert_eq!(
+        reg.validate_manifest(&net_plugin).get_status(),
+        PluginCompatibilityStatus::CapabilityDenied
+    );
+    assert!(matches!(
+        reg.register(net_plugin),
+        Err(PluginRegistryError::CapabilityDenied { .. })
+    ));
+    let mut cyc_reg: EuvPluginRegistry = EuvPluginRegistry::for_host_version("0.77.12".to_string());
+    let mut cyc_a: EuvPluginManifest = EuvPluginManifest::new(
+        PLUGIN_MANIFEST_SCHEMA_V1,
+        "com.euv.cyc-a".to_string(),
+        "A".to_string(),
+        "1.0.0".to_string(),
+        "0.77.0".to_string(),
+    );
+    let _: &mut EuvPluginManifest = cyc_a.set_dependencies(vec![PluginDependencySpec::new(
+        "com.euv.cyc-b".to_string(),
+        "1.0.0".to_string(),
+    )]);
+    let mut cyc_b: EuvPluginManifest = EuvPluginManifest::new(
+        PLUGIN_MANIFEST_SCHEMA_V1,
+        "com.euv.cyc-b".to_string(),
+        "B".to_string(),
+        "1.0.0".to_string(),
+        "0.77.0".to_string(),
+    );
+    let _: &mut EuvPluginManifest = cyc_b.set_dependencies(vec![PluginDependencySpec::new(
+        "com.euv.cyc-a".to_string(),
+        "1.0.0".to_string(),
+    )]);
+    cyc_reg.register(cyc_a).unwrap();
+    cyc_reg.register(cyc_b).unwrap();
+    let cyc_err: PluginRegistryError = cyc_reg.resolve_load_order().unwrap_err();
+    assert!(matches!(cyc_err, PluginRegistryError::DependencyCycle(_)));
+    assert!(cyc_err.to_string().contains("cyclic"));
+    let _: &mut EuvPluginRegistry = registry.set_max_plugins(0);
+    assert_eq!(
+        registry.register(base_plugin),
+        Err(PluginRegistryError::CapacityExceeded(0))
+    );
+    for err in [
+        PluginRegistryError::EmptyId,
+        PluginRegistryError::InvalidId("x".to_string()),
+        PluginRegistryError::UnsupportedSchema(2),
+        PluginRegistryError::InvalidVersion("x".to_string()),
+        PluginRegistryError::DuplicatePlugin("x".to_string()),
+        PluginRegistryError::HostVersionMismatch {
+            plugin_id: "x".to_string(),
+            host_version: "0.77.12".to_string(),
+            min_euv_version: "0.99.0".to_string(),
+            max_euv_version: None,
+        },
+        PluginRegistryError::CapabilityDenied {
+            plugin_id: "x".to_string(),
+            capability: PluginCapability::NetworkAccess,
+        },
+        PluginRegistryError::DependencyMissing {
+            plugin_id: "a".to_string(),
+            dependency_id: "b".to_string(),
+        },
+        PluginRegistryError::DependencyVersionMismatch {
+            plugin_id: "a".to_string(),
+            dependency_id: "b".to_string(),
+            installed_version: "1.0.0".to_string(),
+            min_version: "2.0.0".to_string(),
+        },
+        PluginRegistryError::NotFound("x".to_string()),
+        PluginRegistryError::CapacityExceeded(1),
+    ] {
+        assert!(!err.to_string().is_empty());
+    }
+}
+
+#[test]
+fn round10_guest_abi_v2_ime_haptic_disabled_cursor_and_ancestor_text_selection() {
+    for style in [
+        HapticStyle::Light,
+        HapticStyle::Medium,
+        HapticStyle::Heavy,
+        HapticStyle::Selection,
+        HapticStyle::Success,
+        HapticStyle::Warning,
+        HapticStyle::Error,
+    ] {
+        let code: u32 = AppGuestHostBridge::haptic_style_to_code(style);
+        let mut bridge: AppGuestHostBridge = AppGuestHostBridge::new();
+        bridge.haptic(code);
+    }
+    let mut bridge: AppGuestHostBridge = AppGuestHostBridge::new();
+    bridge.haptic(99);
+    let action_bytes: Vec<u8> = AppGuestHostBridge::encode_native_action_command(
+        NATIVE_ACTION_IME,
+        IME_ACTION_SHOW,
+        "10,20,240,40",
+    );
+    assert_eq!(
+        AppGuestHostBridge::decode_native_action_command(&action_bytes),
+        Some((
+            NATIVE_ACTION_IME.to_string(),
+            IME_ACTION_SHOW.to_string(),
+            "10,20,240,40".to_string(),
+        ))
+    );
+    assert_eq!(AppGuestHostBridge::decode_native_action_command(&[]), None);
+    assert_eq!(
+        AppGuestHostBridge::decode_native_action_command(&[0xFF, 0, 0, 0, 0]),
+        None
+    );
+    let empty_kind_bytes: Vec<u8> = AppGuestHostBridge::encode_native_action_command("", "a", "b");
+    assert_eq!(
+        AppGuestHostBridge::decode_native_action_command(&empty_kind_bytes),
+        None
+    );
+    bridge.push_window_command(&action_bytes);
+    let ime_ctx_bytes: Vec<u8> =
+        AppGuestHostBridge::encode_ime_context_command("hello world", 2, 5);
+    assert_eq!(
+        AppGuestHostBridge::decode_ime_context_command(&ime_ctx_bytes),
+        Some(("hello world".to_string(), 2, 5))
+    );
+    assert_eq!(AppGuestHostBridge::decode_ime_context_command(&[]), None);
+    assert_eq!(
+        AppGuestHostBridge::decode_ime_context_command(&[APP_GUEST_WIN_CMD_IME_CONTEXT, 1, 2]),
+        None
+    );
+    bridge.push_window_command(&ime_ctx_bytes);
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(640, 480).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win).set_mode(AppMode::Headless);
+    let mut app: App = App::new(cfg).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    let inner_clicks: Rc<Cell<usize>> = Rc::new(Cell::new(0));
+    let inner_clicks_cb: Rc<Cell<usize>> = Rc::clone(&inner_clicks);
+    let ancestor_downs: Rc<Cell<usize>> = Rc::new(Cell::new(0));
+    let ancestor_downs_cb: Rc<Cell<usize>> = Rc::clone(&ancestor_downs);
+    let mut text_node_id: NodeId = NodeId::default();
+    let mut inner_btn_id: NodeId = NodeId::default();
+    let mut dis_btn_id: NodeId = NodeId::default();
+    let mut dis_input_id: NodeId = NodeId::default();
+    let _: NodeId = app.mount(|| {
+        let mut ctx: Context = Context::current();
+        let mut root_st: Style = Style::default();
+        let _: &mut LayoutStyle = root_st
+            .get_mut_layout()
+            .set_width(Length::Number(640.0))
+            .set_height(Length::Number(480.0))
+            .set_flex_direction(FlexDirection::Column)
+            .set_row_gap(8.0);
+        let root: NodeId = ctx.view(root_st);
+        ctx.on_pointer_down(root, move |_: &Event| {
+            ancestor_downs_cb.set(ancestor_downs_cb.get() + 1);
+        });
+        let mut bubble_st: Style = Style::default();
+        let _: &mut LayoutStyle = bubble_st
+            .get_mut_layout()
+            .set_width(Length::Number(320.0))
+            .set_padding(Edges::all(8.0))
+            .set_flex_direction(FlexDirection::Column)
+            .set_row_gap(8.0);
+        let _: &mut TextStyle = bubble_st
+            .get_mut_text()
+            .set_text_select(Some(TextSelectMode::SelectAndCopy));
+        let bubble: NodeId = ctx.view(bubble_st);
+        let mut txt_st: Style = Style::default();
+        let _: &mut TextStyle = txt_st.get_mut_text().set_font_size(16.0);
+        let txt: NodeId = ctx.text("Selectable Alpha Beta".to_string(), txt_st);
+        text_node_id = txt;
+        let mut inner_st: Style = Style::default();
+        let _: &mut LayoutStyle = inner_st
+            .get_mut_layout()
+            .set_width(Length::Number(120.0))
+            .set_height(Length::Number(32.0));
+        let _: &mut PaintStyle = inner_st.get_mut_paint().set_cursor(CursorIcon::Pointer);
+        let inner_btn: NodeId = ctx.view(inner_st);
+        inner_btn_id = inner_btn;
+        ctx.on_click(inner_btn, move |_: &Event| {
+            inner_clicks_cb.set(inner_clicks_cb.get() + 1);
+        });
+        let mut dis_st: Style = Style::default();
+        let _: &mut LayoutStyle = dis_st
+            .get_mut_layout()
+            .set_width(Length::Number(120.0))
+            .set_height(Length::Number(32.0));
+        let _: &mut PaintStyle = dis_st
+            .get_mut_paint()
+            .set_background(Some(Color::rgb(52, 104, 204)))
+            .set_cursor(CursorIcon::Pointer);
+        let dis_btn: NodeId = ctx.view(dis_st);
+        dis_btn_id = dis_btn;
+        ctx.get_scene().mutate(move |tree: &mut SceneTree| {
+            if let Some(node) = tree.get_node_mut(dis_btn) {
+                let mut a11y: A11yProps = A11yProps::new(A11yRole::Button, "Disabled".to_string());
+                let _: &mut A11yProps = a11y.set_disabled(true);
+                let _: &mut SceneNode = node.set_a11y(Some(a11y));
+            }
+        });
+        let mut inp_st: Style = Style::default();
+        let _: &mut LayoutStyle = inp_st
+            .get_mut_layout()
+            .set_width(Length::Number(160.0))
+            .set_height(Length::Number(32.0));
+        let mut inp_state: InputNodeState = InputNodeState::default();
+        let _: &mut InputNodeState = inp_state.set_disabled(true);
+        let dis_inp: NodeId = ctx.get_scene().with_write(
+            |tree: &mut SceneTree| tree.create_node(NodeKind::Input(inp_state), inp_st),
+            NodeId::default(),
+        );
+        dis_input_id = dis_inp;
+        ctx.append(bubble, txt);
+        ctx.append(bubble, inner_btn);
+        ctx.append(root, bubble);
+        ctx.append(root, dis_btn);
+        ctx.append(root, dis_inp);
+        root
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let (txt_box, inner_box, dis_btn_box, dis_inp_box): (Rect, Rect, Rect, Rect) =
+        app.get_scene().with_read(
+            |tree: &SceneTree| {
+                (
+                    tree.get_node(text_node_id)
+                        .map(|n: &SceneNode| n.get_layout_box().get_bounds())
+                        .unwrap_or_default(),
+                    tree.get_node(inner_btn_id)
+                        .map(|n: &SceneNode| n.get_layout_box().get_bounds())
+                        .unwrap_or_default(),
+                    tree.get_node(dis_btn_id)
+                        .map(|n: &SceneNode| n.get_layout_box().get_bounds())
+                        .unwrap_or_default(),
+                    tree.get_node(dis_input_id)
+                        .map(|n: &SceneNode| n.get_layout_box().get_bounds())
+                        .unwrap_or_default(),
+                )
+            },
+            (
+                Rect::default(),
+                Rect::default(),
+                Rect::default(),
+                Rect::default(),
+            ),
+        );
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(
+            dis_btn_box.get_x() + dis_btn_box.get_width() * 0.5,
+            dis_btn_box.get_y() + dis_btn_box.get_height() * 0.5,
+        ),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    assert_eq!(app.get_last_cursor(), CursorIcon::NotAllowed);
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(
+            dis_inp_box.get_x() + dis_inp_box.get_width() * 0.5,
+            dis_inp_box.get_y() + dis_inp_box.get_height() * 0.5,
+        ),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    assert_eq!(app.get_last_cursor(), CursorIcon::NotAllowed);
+    let start_pt: Point = Point::new(
+        txt_box.get_x() + 2.0,
+        txt_box.get_y() + txt_box.get_height() * 0.5,
+    );
+    let end_pt: Point = Point::new(
+        txt_box.get_x() + txt_box.get_width() - 2.0,
+        txt_box.get_y() + txt_box.get_height() * 0.5,
+    );
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::new(
+            1,
+            PointerDevice::Mouse,
+            start_pt,
+            PointerButton::Primary,
+            1.0,
+            Modifiers::default(),
+        ),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::new(
+            1,
+            PointerDevice::Mouse,
+            end_pt,
+            PointerButton::Primary,
+            1.0,
+            Modifiers::default(),
+        ),
+    ));
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::new(
+            1,
+            PointerDevice::Mouse,
+            end_pt,
+            PointerButton::Primary,
+            0.0,
+            Modifiers::default(),
+        ),
+    ));
+    let _: FrameStats = app.step_frame().unwrap();
+    let selected: String = app.get_scene().with_read(
+        |tree: &SceneTree| tree.get_selected_text().unwrap_or_default(),
+        String::new(),
+    );
+    assert!(!selected.is_empty());
+    let btn_pt: Point = Point::new(
+        inner_box.get_x() + inner_box.get_width() * 0.5,
+        inner_box.get_y() + inner_box.get_height() * 0.5,
+    );
+    let btn_ev: PointerEvent = PointerEvent::new(
+        1,
+        PointerDevice::Mouse,
+        btn_pt,
+        PointerButton::Primary,
+        1.0,
+        Modifiers::default(),
+    );
+    app.dispatch_window_event(WindowEvent::PointerDown(wid, btn_ev));
+    app.dispatch_window_event(WindowEvent::PointerUp(wid, btn_ev));
+    let _: FrameStats = app.step_frame().unwrap();
+    assert_eq!(inner_clicks.get(), 1);
+    assert!(ancestor_downs.get() >= 1);
+}

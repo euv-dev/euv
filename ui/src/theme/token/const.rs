@@ -115,6 +115,9 @@ pub const THEME_DROPDOWN_FROM_OPACITY: f32 = 0.88;
 /// Starting uniform scale for theme dropdown menu enter transitions (`0.97 -> 1.0`).
 pub const THEME_DROPDOWN_CLOSED_SCALE: f32 = 0.97;
 
+/// Minimum WCAG AAA contrast ratio enforced when OS high-contrast mode is active (`7.0:1`).
+pub const CONTRAST_MIN_AAA: f32 = 7.0;
+
 /// Minimum WCAG 2.1 contrast ratio for normal body / label text.
 pub const CONTRAST_MIN_TEXT: f32 = 4.5;
 

@@ -15,6 +15,27 @@ pub(crate) const WEB_CSS_SAFE_BOTTOM: &str = "--euv-safe-bottom";
 /// CSS custom property exposing `env(safe-area-inset-left)` without DOM mutation or layout reflow.
 pub(crate) const WEB_CSS_SAFE_LEFT: &str = "--euv-safe-left";
 
+/// CSS custom property driving the initial Web document and splash loader background color.
+pub(crate) const WEB_LAUNCH_BG_CSS_VAR: &str = "--euv-bg";
+
+/// Browser `localStorage` key persisting the latest rendered root background hex color (`#RRGGBB`).
+pub(crate) const WEB_LAUNCH_BG_STORAGE_KEY: &str = "euv_launch_bg";
+
+/// Browser `localStorage` key persisting the dark-luminance flag (`"1"` or `"0"`) matching `euv_launch_bg`.
+pub(crate) const WEB_LAUNCH_DARK_STORAGE_KEY: &str = "euv_launch_dark";
+
+/// Inline CSS property name updated on `document.documentElement` to align overscroll with the root surface.
+pub(crate) const WEB_LAUNCH_BG_BODY_PROP: &str = "background";
+
+/// CSS `color-scheme` property name updated alongside `--euv-bg`.
+pub(crate) const WEB_LAUNCH_COLOR_SCHEME_PROP: &str = "color-scheme";
+
+/// CSS `color-scheme` keyword for dark surfaces.
+pub(crate) const WEB_LAUNCH_COLOR_SCHEME_DARK: &str = "dark";
+
+/// CSS `color-scheme` keyword for light surfaces.
+pub(crate) const WEB_LAUNCH_COLOR_SCHEME_LIGHT: &str = "light";
+
 /// `window.getComputedStyle` property name.
 pub(crate) const WEB_METHOD_GET_COMPUTED_STYLE: &str = "getComputedStyle";
 
@@ -186,7 +207,7 @@ pub(crate) const WEB_EVENT_FOCUSIN: &str = "focusin";
 pub(crate) const WEB_EVENT_KEYDOWN: &str = "keydown";
 pub(crate) const WEB_KEY_ENTER: &str = "Enter";
 pub(crate) const WEB_KEY_SPACE: &str = " ";
-pub(crate) const WEB_A11Y_ROOT_STYLE: &str = "position:fixed;inset:0;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0;margin:0;padding:0;";
+pub(crate) const WEB_A11Y_ROOT_STYLE: &str = "position:fixed;top:0;right:0;bottom:0;left:0;inset:0;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0;margin:0;padding:0;";
 
 /// HTML attribute names used for ARIA mirror synchronization.
 pub(crate) const WEB_ATTR_ROLE: &str = "role";
@@ -211,8 +232,7 @@ pub(crate) const WEB_ATTR_TABINDEX: &str = "tabindex";
 pub(crate) const WEB_BODY_STYLE: &str = "margin:0;padding:0;width:100vw;height:100vh;height:100dvh;overflow:hidden;background:#09090b;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;outline:none;";
 
 /// Inline CSS prefix for the full-viewport 1:1 physical canvas surface.
-pub(crate) const WEB_CANVAS_STYLE_PREFIX: &str =
-    "position:fixed;inset:0;width:100%;height:100%;display:block;outline:none;cursor:";
+pub(crate) const WEB_CANVAS_STYLE_PREFIX: &str = "position:fixed;top:0;right:0;bottom:0;left:0;width:100%;height:100%;display:block;outline:none;cursor:";
 
 /// Inline CSS fixed-position prefix for a visual-viewport-bound canvas surface when a mobile soft keyboard shrinks or offsets `visualViewport`.
 pub(crate) const WEB_CANVAS_STYLE_FIXED_PREFIX: &str = "position:fixed;";
@@ -230,7 +250,10 @@ pub(crate) const WEB_PROP_STYLE: &str = "style";
 pub(crate) const WEB_PROP_CURSOR: &str = "cursor";
 
 /// Inline CSS style keeping a pre-warming standby `<canvas>` hidden underneath the active canvas until atomic frame-boundary handoff.
-pub(crate) const WEB_STANDBY_CANVAS_STYLE: &str = "position:fixed;inset:0;width:100%;height:100%;display:block;outline:none;margin:0;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;z-index:0;visibility:hidden;opacity:0;pointer-events:none;";
+pub(crate) const WEB_STANDBY_CANVAS_STYLE: &str = "position:fixed;top:0;right:0;bottom:0;left:0;width:100%;height:100%;display:block;outline:none;margin:0;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;z-index:0;visibility:hidden;opacity:0;pointer-events:none;";
+
+/// Legacy `MediaQueryList.addListener` method name used as Safari < 14 fallback.
+pub(crate) const WEB_METHOD_ADD_LISTENER: &str = "addListener";
 
 /// HTML `data-euv-canvas-role` attribute name marking active vs standby presentation canvases.
 pub(crate) const WEB_ATTR_CANVAS_ROLE: &str = "data-euv-canvas-role";

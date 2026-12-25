@@ -12,6 +12,10 @@ pub const NATIVE_ACTION_FULLSCREEN: &str = "fullscreen";
 pub const NATIVE_ACTION_PROTOCOL: &str = "protocol";
 /// Native action kind for OS soft-keyboard / IME visibility synchronization.
 pub const NATIVE_ACTION_IME: &str = "ime";
+/// Native action argument instructing the host OS to display the system soft keyboard / IME.
+pub const IME_ACTION_SHOW: &str = "show";
+/// Native action argument instructing the host OS to dismiss the system soft keyboard / IME.
+pub const IME_ACTION_HIDE: &str = "hide";
 /// Native action kind for displaying a brief bottom system toast / snackbar prompt.
 pub const NATIVE_ACTION_TOAST: &str = "toast";
 /// Native action kind for requesting graceful OS application termination (e.g. Android `Activity.finish()`).
@@ -40,6 +44,8 @@ pub const NATIVE_ACTION_FILE_DIALOG: &str = "file_dialog";
 pub const NATIVE_ACTION_BG_TASK: &str = "bg_task";
 /// Native action kind for synchronizing secrets with OS Keychain / Keystore / Credential Manager.
 pub const NATIVE_ACTION_KEYCHAIN: &str = "keychain";
+/// Native action kind for synchronizing and persisting the active root surface background color (`arg1 = RRGGBB`, `arg2 = "1"|"0"` dark luminance) to eliminate cold-start flashes.
+pub const NATIVE_ACTION_LAUNCH_BG: &str = "launch_bg";
 
 /// Haptic waveform label for `HapticStyle::Light`.
 pub(crate) const HAPTIC_STYLE_LIGHT: &str = "light";

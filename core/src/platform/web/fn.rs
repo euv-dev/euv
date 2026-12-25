@@ -455,10 +455,22 @@ pub(crate) fn web_attach_dark_mode_listener() {
         WEB_CACHED_THEME.with(|cell: &Cell<Option<ThemeMode>>| cell.set(Some(next_theme)));
         notify_frame_needed();
     }) as Box<dyn FnMut(JsValue)>);
-    if mql
+    let attached_modern: bool = mql
         .add_event_listener_with_callback(WEB_EVENT_CHANGE, on_change.as_ref().unchecked_ref())
-        .is_ok()
+        .is_ok();
+    let attached_legacy: bool = if attached_modern {
+        false
+    } else if let Ok(add_listener_val) =
+        Reflect::get(&mql, &JsValue::from_str(WEB_METHOD_ADD_LISTENER))
+        && let Ok(add_listener_fn) = add_listener_val.dyn_into::<Function>()
     {
+        add_listener_fn
+            .call1(&mql, on_change.as_ref().unchecked_ref())
+            .is_ok()
+    } else {
+        false
+    };
+    if attached_modern || attached_legacy {
         on_change.forget();
         WEB_DARK_MEDIA_LISTENER_ATTACHED.with(|flag: &Cell<bool>| flag.set(true));
     }

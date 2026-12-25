@@ -3403,6 +3403,22 @@ impl PaintPass {
         !has_visible_bg && no_border && no_radius && spans_axis
     }
 
+    /// Returns `true` when `node` represents a disabled interactive control that must display `CursorIcon::NotAllowed` without automatic hover tinting.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneNode` - Candidate scene node.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when disabled via accessibility state, `NotAllowed` cursor, or disabled input state.
+    #[must_use]
+    pub(crate) fn is_node_disabled(node: &SceneNode) -> bool {
+        node.a11y_props_ref().is_some_and(A11yProps::get_disabled)
+            || node.style_ref().paint_ref().get_cursor() == CursorIcon::NotAllowed
+            || matches!(node.get_kind(), NodeKind::Input(inp) if inp.get_disabled())
+    }
+
     /// Returns `true` when `node` is an interactive control eligible for automatic hover/press background tinting.
     ///
     /// # Arguments
@@ -3414,7 +3430,7 @@ impl PaintPass {
     /// - `bool` - `true` when `node` may receive automatic hover/press tinting.
     #[must_use]
     pub(crate) fn is_auto_hover_tint_eligible(node: &SceneNode) -> bool {
-        if Self::is_overlay_backdrop_node(node) {
+        if Self::is_overlay_backdrop_node(node) || Self::is_node_disabled(node) {
             return false;
         }
         let paint: &PaintStyle = node.style_ref().paint_ref();
@@ -3461,6 +3477,9 @@ impl PaintPass {
             let layout: &LayoutStyle = style.layout_ref();
             let paint: &PaintStyle = style.paint_ref();
             let is_portal_child_backdrop: bool = Self::is_portal_child_backdrop(tree, node);
+            if !is_portal_child_backdrop && Self::is_node_disabled(node) {
+                break;
+            }
             if !is_portal_child_backdrop && Self::is_auto_hover_tint_eligible(node) {
                 return Some(id);
             }

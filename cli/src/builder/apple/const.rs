@@ -214,10 +214,14 @@ pub(crate) const ARG_ISYSROOT: &str = "-isysroot";
 pub(crate) const ARG_FOBJC_ARC: &str = "-fobjc-arc";
 /// Clang `-framework` linker flag.
 pub(crate) const ARG_FRAMEWORK: &str = "-framework";
+/// Minimum supported iOS deployment version written to `Info.plist` and passed to Cargo/clang.
+pub(crate) const IOS_MIN_OS_VERSION: &str = "14.0";
+/// Environment variable controlling the iOS deployment target for Cargo and C/Obj-C toolchains.
+pub(crate) const ENV_IPHONEOS_DEPLOYMENT_TARGET: &str = "IPHONEOS_DEPLOYMENT_TARGET";
 /// Minimum iOS Simulator deployment target flag.
-pub(crate) const ARG_MIN_IOS_SIM: &str = "-mios-simulator-version-min=17.0";
+pub(crate) const ARG_MIN_IOS_SIM: &str = "-mios-simulator-version-min=14.0";
 /// Minimum physical iOS deployment target flag.
-pub(crate) const ARG_MIN_IOS_DEVICE: &str = "-miphoneos-version-min=17.0";
+pub(crate) const ARG_MIN_IOS_DEVICE: &str = "-miphoneos-version-min=14.0";
 /// Swiftc `-parse-as-library` flag.
 pub(crate) const ARG_PARSE_AS_LIBRARY: &str = "-parse-as-library";
 /// Swiftc `-target` flag.
@@ -227,9 +231,9 @@ pub(crate) const ARG_SWIFTC_SDK: &str = "-sdk";
 /// Swiftc `-import-objc-header` flag.
 pub(crate) const ARG_IMPORT_OBJC_HEADER: &str = "-import-objc-header";
 /// Swiftc watchOS Simulator target triple.
-pub(crate) const ARG_WATCHOS_SIM_TRIPLE: &str = "arm64-apple-watchos10.0-simulator";
+pub(crate) const ARG_WATCHOS_SIM_TRIPLE: &str = "arm64-apple-watchos8.0-simulator";
 /// Swiftc watchOS device target triple.
-pub(crate) const ARG_WATCHOS_DEVICE_TRIPLE: &str = "arm64-apple-watchos10.0";
+pub(crate) const ARG_WATCHOS_DEVICE_TRIPLE: &str = "arm64-apple-watchos8.0";
 /// Codesign `--force` flag.
 pub(crate) const ARG_CODESIGN_FORCE: &str = "--force";
 /// Codesign `--sign` flag.

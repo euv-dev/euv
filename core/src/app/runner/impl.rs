@@ -404,6 +404,7 @@ impl App {
             last_ime_rect: Rect::default(),
             last_ime_context_sig: (0, 0, 0),
             last_synced_window_bg: Some(initial_clear_color),
+            last_synced_launch_bg: None,
             live_resize_active: false,
             input_caret_goal_x: None,
             last_frame_damage: DamageRegion::default(),
@@ -1460,88 +1461,130 @@ impl App {
         Ok(())
     }
 
-    /// Synchronizes the native window/layer background color when an opaque `color` differs from the last submitted value without mutating `AppConfig::clear_color`.
+    /// Synchronizes the native window/layer background color and optionally persists the launch surface color via `NATIVE_ACTION_LAUNCH_BG` when an opaque `color` differs from the last submitted value.
     ///
     /// # Arguments
     ///
+    /// - `&Self` - Mutable application reference.
     /// - `Color` - Opaque sRGB background color to apply.
-    fn sync_window_background_color(&mut self, color: Color) {
+    /// - `bool` - When `true`, also persists `color` via `NATIVE_ACTION_LAUNCH_BG` for subsequent cold starts.
+    fn sync_window_background_color(&mut self, color: Color, persist_launch: bool) {
         if color.get_alpha() != 255 {
             return;
         }
-        let prev_bg: Option<Color> = {
+        let (prev_bg, prev_launch): (Option<Color>, Option<Color>) = {
             let Self {
                 last_synced_window_bg,
+                last_synced_launch_bg,
                 ..
             } = self;
-            *last_synced_window_bg
+            (*last_synced_window_bg, *last_synced_launch_bg)
         };
-        if prev_bg == Some(color) {
-            return;
+        if prev_bg != Some(color) {
+            {
+                let Self {
+                    last_synced_window_bg,
+                    ..
+                } = self;
+                *last_synced_window_bg = Some(color);
+            }
+            let wid: WindowId = self.get_window_state().get_id();
+            let Self { platform, .. } = self;
+            platform.set_window_background_color(wid, color);
         }
-        {
-            let Self {
-                last_synced_window_bg,
-                ..
-            } = self;
-            *last_synced_window_bg = Some(color);
+        if persist_launch && prev_launch != Some(color) {
+            {
+                let Self {
+                    last_synced_launch_bg,
+                    ..
+                } = self;
+                *last_synced_launch_bg = Some(color);
+            }
+            let r: u8 = color.get_red();
+            let g: u8 = color.get_green();
+            let b: u8 = color.get_blue();
+            let hex_digit: fn(u8) -> u8 =
+                |n: u8| -> u8 { if n < 10 { b'0' + n } else { b'A' + (n - 10) } };
+            let hex_bytes: [u8; 6] = [
+                hex_digit(r >> 4),
+                hex_digit(r & 0x0F),
+                hex_digit(g >> 4),
+                hex_digit(g & 0x0F),
+                hex_digit(b >> 4),
+                hex_digit(b & 0x0F),
+            ];
+            let hex_rgb: &str = from_utf8(&hex_bytes).unwrap_or("");
+            let luma: u32 =
+                2126_u32 * u32::from(r) + 7152_u32 * u32::from(g) + 722_u32 * u32::from(b);
+            let dark_flag: &str = if luma < 1_280_000 { "1" } else { "0" };
+            let _: bool = dispatch_native_action(NATIVE_ACTION_LAUNCH_BG, hex_rgb, dark_flag);
         }
-        let wid: WindowId = self.get_window_state().get_id();
-        let Self { platform, .. } = self;
-        platform.set_window_background_color(wid, color);
     }
 
-    /// Detects the first opaque full-viewport rectangular fill in the current `DisplayList` and forwards it to `sync_window_background_color` so native resize/maximize/fullscreen borders match the root surface.
+    /// Detects the first opaque full-viewport rectangular fill in `cmds` representing the root surface background color.
     ///
     /// # Arguments
     ///
+    /// - `&[DrawCommand]` - Display list commands for the rendered frame.
     /// - `Size` - Active logical viewport size.
-    fn sync_window_background_from_display_list(&mut self, viewport: Size) {
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Color>` - Detected opaque root background color, if present.
+    #[must_use]
+    fn detect_display_list_background(cmds: &[DrawCommand], viewport: Size) -> Option<Color> {
         let vp_w: f32 = viewport.get_width();
         let vp_h: f32 = viewport.get_height();
         if vp_w <= 0.0 || vp_h <= 0.0 {
-            return;
+            return None;
         }
-        let detected: Option<Color> = {
-            let cmds: &[DrawCommand] = self
-                .get_renderer()
+        for cmd in cmds.iter() {
+            match cmd {
+                DrawCommand::Clear(_) => {}
+                DrawCommand::FillRoundedRect {
+                    rect,
+                    color,
+                    radius,
+                    ..
+                } if color.get_alpha() == 255
+                    && radius.max_radius() <= 0.0
+                    && rect.get_x() <= 0.5
+                    && rect.get_y() <= 0.5
+                    && rect.right() >= vp_w - 0.5
+                    && rect.bottom() >= vp_h - 0.5 =>
+                {
+                    return Some(*color);
+                }
+                DrawCommand::FillRoundedRect { color, .. } if color.get_alpha() > 0 => {
+                    return None;
+                }
+                DrawCommand::LinearGradientRect { .. }
+                | DrawCommand::RadialGradientRect { .. }
+                | DrawCommand::ConicGradientRect { .. } => {
+                    return None;
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
+    /// Detects the first opaque full-viewport rectangular fill in the current `DisplayList` and forwards it to `sync_window_background_color` so native launch/resize borders match the root surface.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable application reference.
+    /// - `Size` - Active logical viewport size.
+    fn sync_window_background_from_display_list(&mut self, viewport: Size) {
+        let detected: Option<Color> = Self::detect_display_list_background(
+            self.get_renderer()
                 .get_display_list()
                 .get_commands()
-                .as_slice();
-            let mut found: Option<Color> = None;
-            for cmd in cmds.iter() {
-                match cmd {
-                    DrawCommand::Clear(_) => {}
-                    DrawCommand::FillRoundedRect {
-                        rect,
-                        color,
-                        radius,
-                        ..
-                    } if color.get_alpha() == 255
-                        && radius.max_radius() <= 0.0
-                        && rect.get_x() <= 0.5
-                        && rect.get_y() <= 0.5
-                        && rect.right() >= vp_w - 0.5
-                        && rect.bottom() >= vp_h - 0.5 =>
-                    {
-                        found = Some(*color);
-                        break;
-                    }
-                    DrawCommand::FillRoundedRect { color, .. } if color.get_alpha() > 0 => {
-                        break;
-                    }
-                    DrawCommand::LinearGradientRect { .. }
-                    | DrawCommand::RadialGradientRect { .. }
-                    | DrawCommand::ConicGradientRect { .. } => {
-                        break;
-                    }
-                    _ => {}
-                }
-            }
-            found
-        };
+                .as_slice(),
+            viewport,
+        );
         if let Some(bg) = detected {
-            self.sync_window_background_color(bg);
+            self.sync_window_background_color(bg, true);
         }
     }
 
@@ -2560,7 +2603,7 @@ impl App {
                     } else {
                         COLOR_WHITE
                     };
-                    self.sync_window_background_color(theme_bg);
+                    self.sync_window_background_color(theme_bg, false);
                     let dpr: f32 = self.get_window_state().get_scale_factor();
                     let cur_ctx: PrewarmContextKey =
                         self.get_route_prewarmer().get_active_context();
@@ -2631,6 +2674,9 @@ impl App {
                     .set_if_changed(*status);
             }
             SystemEvent::BackPressed => {
+                if self.is_guest_hot_swap_active() {
+                    return;
+                }
                 let _: bool = {
                     if let Some(mut updated_value) =
                         (self.get_context().get_system_back()).try_get_untracked()
@@ -2690,25 +2736,7 @@ impl App {
                 notify_frame_needed();
             }
             SystemEvent::MemoryWarning(pressure) => {
-                let now_ms: u64 = self.get_monotonic_clock_ns() / 1_000_000;
-                let action: FallbackAction = self
-                    .get_mut_renderer()
-                    .apply_fallback_trigger(FallbackTrigger::MemoryPressure(*pressure), now_ms);
-                match action {
-                    FallbackAction::TrimPrefetchAndColdCache { .. } => {
-                        let _: usize = self.get_mut_route_prewarmer().cancel_all();
-                        self.get_mut_route_prewarmer().set_enabled(false);
-                        let _: PageEvictionReport = self.get_mut_page_lifecycle().enforce_budget();
-                    }
-                    FallbackAction::None => {
-                        if *pressure == MemoryPressure::Normal {
-                            self.get_mut_route_prewarmer().set_enabled(true);
-                        }
-                    }
-                    FallbackAction::AdjustPresentCadence { .. }
-                    | FallbackAction::RouteLayerToCpuReference
-                    | FallbackAction::SwitchToCpuReference { .. } => {}
-                }
+                let _: MemoryTrimReport = self.trim_memory(*pressure);
             }
             SystemEvent::ClipboardChanged => {}
             SystemEvent::DeviceMotion(sample) => {
@@ -2736,6 +2764,54 @@ impl App {
         if is_background {
             self.enter_background_freeze();
         }
+    }
+
+    /// Releases regeneratable prefetch, frozen-page, glyph atlas, text shaping, and paint fragment caches according to `pressure`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable application instance.
+    /// - `MemoryPressure` - OS memory pressure severity.
+    ///
+    /// # Returns
+    ///
+    /// - `MemoryTrimReport` - Deterministic telemetry of trimmed caches and evicted pages.
+    pub fn trim_memory(&mut self, pressure: MemoryPressure) -> MemoryTrimReport {
+        let now_ms: u64 = self.get_monotonic_clock_ns() / 1_000_000;
+        let action: FallbackAction = self
+            .get_mut_renderer()
+            .apply_fallback_trigger(FallbackTrigger::MemoryPressure(pressure), now_ms);
+        let mut prewarm_cancelled: usize = 0;
+        let mut pages_evicted: usize = 0;
+        let mut page_bytes_freed: usize = 0;
+        match action {
+            FallbackAction::TrimPrefetchAndColdCache { .. } => {
+                prewarm_cancelled = self.get_mut_route_prewarmer().cancel_all();
+                self.get_mut_route_prewarmer().set_enabled(false);
+                let ev: PageEvictionReport = self.get_mut_page_lifecycle().enforce_budget();
+                pages_evicted = ev.get_evicted_page_ids().len();
+                page_bytes_freed = ev.get_reconstructible_bytes_freed();
+            }
+            FallbackAction::None => {
+                if pressure == MemoryPressure::Normal {
+                    self.get_mut_route_prewarmer().set_enabled(true);
+                }
+            }
+            FallbackAction::AdjustPresentCadence { .. }
+            | FallbackAction::RouteLayerToCpuReference
+            | FallbackAction::SwitchToCpuReference { .. } => {}
+        }
+        let (glyph_evictions, shaping_entries_cleared, fragment_cache_cleared): (u64, usize, bool) =
+            self.get_mut_renderer().trim_caches(pressure);
+        MemoryTrimReport::new(
+            pressure,
+            prewarm_cancelled,
+            pages_evicted,
+            page_bytes_freed,
+            glyph_evictions,
+            shaping_entries_cleared,
+            fragment_cache_cleared,
+        )
     }
 
     /// Copies the active scene text selection into the platform clipboard and returns the copied string.
@@ -3030,6 +3106,9 @@ impl App {
     /// - `(Option<NodeId>, Rect, String, usize, usize)` - Tuple `(active_node, caret_rect, context_text, sel_utf16_start, sel_utf16_len)`.
     #[must_use]
     fn resolve_focused_input_ime(&self) -> (Option<NodeId>, Rect, String, usize, usize) {
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        let use_native: bool = true;
+        #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
         let use_native: bool = self.uses_native_text_metrics();
         let scale: f32 = self.get_window_state().get_scale_factor();
         self.get_scene().with_read(
@@ -3821,6 +3900,151 @@ impl App {
         topmost
     }
 
+    /// Returns whether `node_id` lies inside `scope_root` with every ancestor visible and without crossing an unrelated nested `NodeKind::Portal`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Retained scene tree.
+    /// - `NodeId` - Candidate descendant node handle.
+    /// - `NodeId` - Active root or modal scope boundary.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when `node_id` is visible within `scope_root`.
+    #[must_use]
+    fn is_node_visible_in_scope(tree: &SceneTree, node_id: NodeId, scope_root: NodeId) -> bool {
+        let mut cur: Option<NodeId> = Some(node_id);
+        let mut reached_scope: bool = false;
+        while let Some(nid) = cur {
+            let Some(node) = tree.get_node(nid) else {
+                return false;
+            };
+            if node.layout_ref().get_display() == Display::None
+                || node.style_ref().get_paint().get_opacity() <= 0.0
+            {
+                return false;
+            }
+            if nid == scope_root {
+                reached_scope = true;
+                break;
+            }
+            if matches!(node.get_kind(), NodeKind::Portal) {
+                return false;
+            }
+            cur = node.parent_id();
+        }
+        reached_scope
+    }
+
+    /// Walks upward from `start_id` within `scope_root` to find the nearest visible node owning a find shortcut scope with a `KeyDown` handler.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Retained scene tree.
+    /// - `NodeId` - Starting node handle.
+    /// - `NodeId` - Active root or modal scope boundary.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<(NodeId, EventHandler)>` - Nearest matching find-scope node and its `KeyDown` handler.
+    #[must_use]
+    fn find_ancestor_find_scope(
+        tree: &SceneTree,
+        start_id: NodeId,
+        scope_root: NodeId,
+    ) -> Option<(NodeId, EventHandler)> {
+        if !Self::is_node_visible_in_scope(tree, start_id, scope_root) {
+            return None;
+        }
+        let probe_kind: EventKind = EventKind::KeyDown(KeyCode::F3, Modifiers::default());
+        let mut cur: Option<NodeId> = Some(start_id);
+        while let Some(nid) = cur {
+            let Some(node) = tree.get_node(nid) else {
+                break;
+            };
+            if node.get_interaction().get_find_scope()
+                && let Some(handler) = node.get_handlers().handler_for(&probe_kind)
+            {
+                return Some((nid, handler));
+            }
+            if nid == scope_root || matches!(node.get_kind(), NodeKind::Portal) {
+                break;
+            }
+            cur = node.parent_id();
+        }
+        None
+    }
+
+    /// Resolves the active find-shortcut target (`Ctrl+F` / `Cmd+F` / `F3`) prioritizing focused, selected, hovered, and visible scoped views.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Retained scene tree.
+    /// - `bool` - Whether keyboard focus currently resides in a `NodeKind::Input`.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<(NodeId, EventHandler)>` - Target find-scope node and its `KeyDown` handler, if any.
+    #[must_use]
+    fn resolve_find_shortcut_target(
+        tree: &SceneTree,
+        focused_is_input: bool,
+    ) -> Option<(NodeId, EventHandler)> {
+        let active_modal: Option<NodeId> = Self::find_active_modal_root(tree);
+        let scope_root: NodeId = active_modal.unwrap_or_else(|| tree.get_root());
+        if let Some(fid) = tree.get_focus().focused_node()
+            && let Some(found) = Self::find_ancestor_find_scope(tree, fid, scope_root)
+        {
+            return Some(found);
+        }
+        if let Some(sel) = tree.text_selection()
+            && let Some(found) =
+                Self::find_ancestor_find_scope(tree, sel.get_anchor_node(), scope_root)
+        {
+            return Some(found);
+        }
+        if let Some(hid) = tree.get_focus().hovered_node()
+            && let Some(found) = Self::find_ancestor_find_scope(tree, hid, scope_root)
+        {
+            return Some(found);
+        }
+        if active_modal.is_none() && focused_is_input {
+            return None;
+        }
+        let probe_kind: EventKind = EventKind::KeyDown(KeyCode::F3, Modifiers::default());
+        let mut stack: Vec<NodeId> = vec![scope_root];
+        let mut fallback: Option<(NodeId, EventHandler)> = None;
+        while let Some(nid) = stack.pop() {
+            let Some(node) = tree.get_node(nid) else {
+                continue;
+            };
+            if node.layout_ref().get_display() == Display::None
+                || node.style_ref().get_paint().get_opacity() <= 0.0
+            {
+                continue;
+            }
+            if nid != scope_root && matches!(node.get_kind(), NodeKind::Portal) {
+                continue;
+            }
+            if node.get_interaction().get_find_scope()
+                && let Some(handler) = node.get_handlers().handler_for(&probe_kind)
+            {
+                let bounds: Rect = node.get_layout_box().get_bounds();
+                if bounds.get_width() > 0.0 && bounds.get_height() > 0.0 {
+                    return Some((nid, handler));
+                }
+                if fallback.is_none() {
+                    fallback = Some((nid, handler));
+                }
+            }
+            let children: Vec<NodeId> = tree.children_iter(nid).collect();
+            for child_id in children.into_iter().rev() {
+                stack.push(child_id);
+            }
+        }
+        fallback
+    }
+
     /// Dynamically switches the rendering pipeline mode (`Auto`, `Software`, `Hardware`, `Hybrid`).
     ///
     /// # Arguments
@@ -4383,7 +4607,9 @@ impl App {
             }
             WindowEvent::Focused(_, focused) => {
                 self.dispatch_system_event(SystemEvent::FocusChanged(focused));
-                self.sync_ime_focus();
+                if !self.is_guest_hot_swap_active() {
+                    self.sync_ime_focus();
+                }
             }
             WindowEvent::CloseRequested(_) => {
                 self.dispatch_system_event(SystemEvent::Terminate);
@@ -4830,6 +5056,7 @@ impl App {
             return Ok(guest_stats);
         }
         self.flush_reactive_and_scene_updates();
+        self.sync_hovered_mouse_cursor();
         self.sync_immersive_fullscreen();
         self.flush_window_commands()?;
         self.prune_dead_or_hidden_gesture_targets();
@@ -9419,8 +9646,15 @@ impl App {
             let Some(node) = tree.get_node(aid) else {
                 break;
             };
-            if matches!(node.get_kind(), NodeKind::Input(_)) {
-                return CursorIcon::Text;
+            if node.a11y_props_ref().is_some_and(A11yProps::get_disabled) {
+                return CursorIcon::NotAllowed;
+            }
+            if let NodeKind::Input(input_state) = node.get_kind() {
+                return if input_state.get_disabled() {
+                    CursorIcon::NotAllowed
+                } else {
+                    CursorIcon::Text
+                };
             }
             let node_cursor: CursorIcon = node.style_ref().get_paint().get_cursor();
             if node_cursor != CursorIcon::Default {
@@ -9444,6 +9678,25 @@ impl App {
         } else {
             resolved_cursor
         }
+    }
+
+    /// Re-evaluates the OS mouse cursor for the currently hovered node so reactive `disabled` or cursor transitions update immediately without waiting for pointer motion.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable application reference.
+    fn sync_hovered_mouse_cursor(&mut self) {
+        if self.get_last_pointer_device() != PointerDevice::Mouse
+            || !self.get_active_pointers().is_empty()
+            || self.get_scrollbar_dragging()
+        {
+            return;
+        }
+        let next_cursor: CursorIcon = self.get_scene().with_read(
+            |tree: &SceneTree| Self::resolve_cursor_for_node(tree, tree.get_focus().hovered_node()),
+            CursorIcon::Default,
+        );
+        self.sync_cursor(next_cursor);
     }
 
     /// Updates `last_cursor` and queues `WindowCommand::SetCursor` only when `next_cursor` differs.
@@ -10061,6 +10314,24 @@ impl App {
                     && let Some(hit_id) = hit
                     && tree.is_node_selectable(hit_id)
                 {
+                    let press_outside_sel_scope: bool =
+                        match (press_target, tree.selectable_scope_root(hit_id)) {
+                            (None, _) => true,
+                            (Some(pt), Some((scope_root, _))) => {
+                                let mut anc: Option<NodeId> =
+                                    tree.get_node(scope_root).and_then(SceneNode::parent_id);
+                                let mut found: bool = false;
+                                while let Some(cur) = anc {
+                                    if cur == pt {
+                                        found = true;
+                                        break;
+                                    }
+                                    anc = tree.get_node(cur).and_then(SceneNode::parent_id);
+                                }
+                                found
+                            }
+                            (Some(_), None) => false,
+                        };
                     let resolved_hit: Option<(NodeId, String, bool, usize)> =
                         tree.get_node(hit_id).and_then(|node_entry: &SceneNode| {
                             if let NodeKind::Text(content) = node_entry.get_kind() {
@@ -10076,7 +10347,7 @@ impl App {
                                     node_entry.style_ref().get_text().get_selectable(),
                                     ch,
                                 ))
-                            } else if press_target.is_none() {
+                            } else if press_outside_sel_scope {
                                 let (scoped_id, ch): (NodeId, usize) =
                                     tree.hit_test_selectable_scope(hit_id, pos)?;
                                 let scoped_node: &SceneNode = tree.get_node(scoped_id)?;
@@ -10090,7 +10361,7 @@ impl App {
                             }
                         });
                     if let Some((target_text_id, content, explicit_self, char_idx)) = resolved_hit
-                        && (explicit_self || press_target.is_none())
+                        && (explicit_self || press_outside_sel_scope)
                     {
                         let effective_mode: TextSelectMode =
                             tree.effective_text_select_mode(target_text_id);
@@ -11478,6 +11749,31 @@ impl App {
             false,
         );
         let cmd_or_ctrl: bool = key.get_modifiers().get_meta() || key.get_modifiers().get_ctrl();
+        let is_find_shortcut: bool = (cmd_or_ctrl
+            && matches!(key.get_code(), KeyCode::Character('f' | 'F')))
+            || key.get_code() == KeyCode::F3;
+        if is_find_shortcut {
+            let mods: Modifiers = key.get_modifiers();
+            let code: KeyCode = key.get_code();
+            let find_cb: Option<(EventHandler, Event)> = scene.with_read(
+                |tree: &SceneTree| {
+                    Self::resolve_find_shortcut_target(tree, focused_is_input).map(
+                        |(target_id, handler): (NodeId, EventHandler)| {
+                            (
+                                handler,
+                                Event::new(target_id, EventKind::KeyDown(code, mods)),
+                            )
+                        },
+                    )
+                },
+                None,
+            );
+            if let Some(cb) = find_cb {
+                self.invoke_callbacks(vec![cb]);
+                self.sync_ime_focus();
+                return;
+            }
+        }
         if cmd_or_ctrl
             && matches!(key.get_code(), KeyCode::Character('c' | 'C'))
             && self.copy_selection().is_some()
@@ -11683,6 +11979,10 @@ impl App {
                     let Some(focused_id) = tree.get_focus().focused_node() else {
                         return (false, None, Vec::new());
                     };
+                    let scope_root: NodeId =
+                        Self::find_active_modal_root(tree).unwrap_or_else(|| tree.get_root());
+                    let inside_find_scope: bool =
+                        Self::find_ancestor_find_scope(tree, focused_id, scope_root).is_some();
                     if let Some(node) = tree.get_node_mut(focused_id)
                         && let NodeKind::Input(state) = node.get_mut_kind()
                     {
@@ -11695,7 +11995,7 @@ impl App {
                             tree.mark_dirty(focused_id, mask | DIRTY_TEXT);
                             return (true, None, Vec::new());
                         }
-                        if state.clear_selection() {
+                        if !inside_find_scope && state.clear_selection() {
                             tree.mark_dirty(focused_id, DIRTY_PAINT | DIRTY_TEXT);
                             return (true, None, Vec::new());
                         }
@@ -11994,7 +12294,9 @@ impl App {
                         break;
                     };
                     let is_portal: bool = matches!(anc.get_kind(), NodeKind::Portal);
-                    let is_barrier: bool = is_portal || PaintPass::is_dialog_barrier(anc);
+                    let is_barrier: bool = is_portal
+                        || PaintPass::is_dialog_barrier(anc)
+                        || anc.get_interaction().get_find_scope();
                     if is_barrier && let Some(handler) = anc.get_handlers().handler_for(&esc_kind) {
                         out.push((
                             handler,
@@ -12574,6 +12876,7 @@ impl App {
             }
         }
         if mark_redraw {
+            self.drain_active_guest_bridge_commands(&mgr_rc);
             self.set_guest_needs_redraw(true);
             notify_frame_needed();
         }
@@ -12779,37 +13082,7 @@ impl App {
             }
         }
         if guest_is_active {
-            let (bridge_cmds, updater_cmds): (Vec<WindowCommand>, Vec<GuestUpdaterCommand>) =
-                mgr_rc
-                    .try_borrow_mut()
-                    .map(|mut mgr: RefMut<'_, GuestHotSwapManager>| {
-                        (
-                            mgr.drain_bridge_window_commands(),
-                            mgr.drain_bridge_updater_commands(),
-                        )
-                    })
-                    .unwrap_or_default();
-            if !bridge_cmds.is_empty() {
-                let host_wid: WindowId = self.get_window_state().get_id();
-                for cmd in bridge_cmds.into_iter() {
-                    self.queue_window_command(Self::rebind_window_command_id(cmd, host_wid));
-                }
-                let _: Result<(), PlatformError> = self.flush_window_commands();
-            }
-            if !updater_cmds.is_empty() {
-                let handler_opt: Option<GuestUpdaterCommandHook> = {
-                    let Self {
-                        guest_updater_handler,
-                        ..
-                    } = self;
-                    guest_updater_handler.clone()
-                };
-                if let Some(handler) = handler_opt {
-                    for cmd in updater_cmds.into_iter() {
-                        handler(cmd);
-                    }
-                }
-            }
+            self.drain_active_guest_bridge_commands(&mgr_rc);
         }
         if need_native_restore {
             self.restore_native_state_after_guest_exit();
@@ -12832,6 +13105,10 @@ impl App {
                 Some(DrawCommand::Clear(guest_clear)) => *guest_clear,
                 _ => clear,
             };
+            let guest_bg: Color =
+                Self::detect_display_list_background(staged_dl.get_commands().as_slice(), viewport)
+                    .unwrap_or(effective_clear);
+            self.sync_window_background_color(guest_bg, true);
             let mut params: FrameRenderParams = FrameRenderParams::new(viewport)
                 .with_scale(scale)
                 .with_physical_size(phys_w, phys_h);
@@ -12878,6 +13155,7 @@ impl App {
                 Ok(false)
             }
         };
+        self.drain_active_guest_bridge_commands(&mgr_rc);
         let still_confirming: bool = mgr_rc
             .try_borrow()
             .map(|mgr: Ref<'_, GuestHotSwapManager>| {
@@ -12895,6 +13173,15 @@ impl App {
                     Some(DrawCommand::Clear(guest_clear)) => *guest_clear,
                     _ => clear,
                 };
+                let guest_bg: Color = Self::detect_display_list_background(
+                    self.get_renderer()
+                        .get_display_list()
+                        .get_commands()
+                        .as_slice(),
+                    viewport,
+                )
+                .unwrap_or(effective_clear);
+                self.sync_window_background_color(guest_bg, true);
                 let mut params: FrameRenderParams = FrameRenderParams::new(viewport)
                     .with_scale(scale)
                     .with_physical_size(phys_w, phys_h);
@@ -12947,6 +13234,45 @@ impl App {
                 skipped.set_draw_commands(0);
                 skipped.set_pixels_shaded(0);
                 Ok(Some(skipped))
+            }
+        }
+    }
+
+    /// Drains pending `WindowCommand` and `GuestUpdaterCommand` items queued by the active guest bridge and flushes them immediately on the host.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable application reference.
+    /// - `&Rc<RefCell<GuestHotSwapManager>>` - Shared guest hot-swap manager handle.
+    fn drain_active_guest_bridge_commands(&mut self, mgr_rc: &Rc<RefCell<GuestHotSwapManager>>) {
+        let (bridge_cmds, updater_cmds): (Vec<WindowCommand>, Vec<GuestUpdaterCommand>) = mgr_rc
+            .try_borrow_mut()
+            .map(|mut mgr: RefMut<'_, GuestHotSwapManager>| {
+                (
+                    mgr.drain_bridge_window_commands(),
+                    mgr.drain_bridge_updater_commands(),
+                )
+            })
+            .unwrap_or_default();
+        if !bridge_cmds.is_empty() {
+            let host_wid: WindowId = self.get_window_state().get_id();
+            for cmd in bridge_cmds.into_iter() {
+                self.queue_window_command(Self::rebind_window_command_id(cmd, host_wid));
+            }
+            let _: Result<(), PlatformError> = self.flush_window_commands();
+        }
+        if !updater_cmds.is_empty() {
+            let handler_opt: Option<GuestUpdaterCommandHook> = {
+                let Self {
+                    guest_updater_handler,
+                    ..
+                } = self;
+                guest_updater_handler.clone()
+            };
+            if let Some(handler) = handler_opt {
+                for cmd in updater_cmds.into_iter() {
+                    handler(cmd);
+                }
             }
         }
     }
@@ -13455,6 +13781,8 @@ impl App {
         self.set_last_native_text_metrics(use_native_text_metrics);
         self.set_pending_damage(DamageRegion::default());
         self.set_pending_full_redraw_reason(FullRedrawReason::None);
+        self.sync_hovered_mouse_cursor();
+        self.sync_immersive_fullscreen();
         self.sync_ime_focus();
         let _: Result<(), PlatformError> = self.flush_window_commands();
         self.get_renderer().get_display_list()
@@ -13763,6 +14091,157 @@ impl AppGuestHostBridge {
             13 => CursorIcon::Grabbing,
             _ => CursorIcon::Default,
         }
+    }
+
+    /// Maps a `HapticStyle` into its canonical Guest ABI v2 numeric code.
+    ///
+    /// # Arguments
+    ///
+    /// - `HapticStyle` - Tactile feedback waveform.
+    ///
+    /// # Returns
+    ///
+    /// - `u32` - Canonical Guest ABI v2 numeric haptic code.
+    #[cfg(any(test, all(target_arch = "wasm32", feature = "guest-wasm")))]
+    #[must_use]
+    pub(crate) fn haptic_style_to_code(style: HapticStyle) -> u32 {
+        match style {
+            HapticStyle::Light => 0,
+            HapticStyle::Medium => 1,
+            HapticStyle::Heavy => 2,
+            HapticStyle::Selection => 3,
+            HapticStyle::Success => 4,
+            HapticStyle::Warning => 5,
+            HapticStyle::Error => 6,
+        }
+    }
+
+    /// Encodes a guest `dispatch_native_action(kind, arg1, arg2)` invocation into compact ABI v2 window-command bytes.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Action category string.
+    /// - `&str` - Primary argument string.
+    /// - `&str` - Secondary argument string.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<u8>` - Wire payload accepted by `AppGuestHostBridge::push_window_command`.
+    #[cfg(any(test, all(target_arch = "wasm32", feature = "guest-wasm")))]
+    #[must_use]
+    pub(crate) fn encode_native_action_command(kind: &str, arg1: &str, arg2: &str) -> Vec<u8> {
+        let kb: &[u8] = kind.as_bytes();
+        let a1: &[u8] = arg1.as_bytes();
+        let a2: &[u8] = arg2.as_bytes();
+        let mut out: Vec<u8> = Vec::with_capacity(13 + kb.len() + a1.len() + a2.len());
+        out.push(APP_GUEST_WIN_CMD_NATIVE_ACTION);
+        out.extend_from_slice(&(kb.len() as u32).to_le_bytes());
+        out.extend_from_slice(kb);
+        out.extend_from_slice(&(a1.len() as u32).to_le_bytes());
+        out.extend_from_slice(a1);
+        out.extend_from_slice(&(a2.len() as u32).to_le_bytes());
+        out.extend_from_slice(a2);
+        out
+    }
+
+    /// Reads one little-endian length-prefixed UTF-8 string from a guest window-command buffer.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[u8]` - Source byte buffer.
+    /// - `&mut usize` - Mutable cursor offset advanced past the decoded string.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<String>` - Decoded UTF-8 string when bounds and encoding are valid.
+    #[must_use]
+    fn decode_guest_len_prefixed_str(buf: &[u8], offset: &mut usize) -> Option<String> {
+        let end_len: usize = (*offset).checked_add(4)?;
+        let len_bytes: &[u8] = buf.get(*offset..end_len)?;
+        let len: usize =
+            u32::from_le_bytes([len_bytes[0], len_bytes[1], len_bytes[2], len_bytes[3]]) as usize;
+        let end_str: usize = end_len.checked_add(len)?;
+        let raw: &[u8] = buf.get(end_len..end_str)?;
+        *offset = end_str;
+        from_utf8(raw).ok().map(str::to_string)
+    }
+
+    /// Decodes a guest `APP_GUEST_WIN_CMD_NATIVE_ACTION` payload into `(kind, arg1, arg2)`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[u8]` - Raw window-command payload bytes.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<(String, String, String)>` - Decoded `(kind, arg1, arg2)` triple when valid.
+    #[must_use]
+    pub(crate) fn decode_native_action_command(payload: &[u8]) -> Option<(String, String, String)> {
+        if *payload.first()? != APP_GUEST_WIN_CMD_NATIVE_ACTION {
+            return None;
+        }
+        let mut offset: usize = 1;
+        let kind: String = Self::decode_guest_len_prefixed_str(payload, &mut offset)?;
+        let arg1: String = Self::decode_guest_len_prefixed_str(payload, &mut offset)?;
+        let arg2: String = Self::decode_guest_len_prefixed_str(payload, &mut offset)?;
+        if kind.is_empty() {
+            return None;
+        }
+        Some((kind, arg1, arg2))
+    }
+
+    /// Encodes a guest UTF-16 IME context update into ABI v2 window-command bytes.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Plain unmasked UTF-8 input buffer.
+    /// - `usize` - UTF-16 selection start offset.
+    /// - `usize` - UTF-16 selection length.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<u8>` - Wire payload accepted by `AppGuestHostBridge::push_window_command`.
+    #[cfg(any(test, all(target_arch = "wasm32", feature = "guest-wasm")))]
+    #[must_use]
+    pub(crate) fn encode_ime_context_command(
+        text: &str,
+        sel_utf16_start: usize,
+        sel_utf16_len: usize,
+    ) -> Vec<u8> {
+        let tb: &[u8] = text.as_bytes();
+        let mut out: Vec<u8> = Vec::with_capacity(13 + tb.len());
+        out.push(APP_GUEST_WIN_CMD_IME_CONTEXT);
+        out.extend_from_slice(&(sel_utf16_start as u32).to_le_bytes());
+        out.extend_from_slice(&(sel_utf16_len as u32).to_le_bytes());
+        out.extend_from_slice(&(tb.len() as u32).to_le_bytes());
+        out.extend_from_slice(tb);
+        out
+    }
+
+    /// Decodes a guest `APP_GUEST_WIN_CMD_IME_CONTEXT` payload into `(text, sel_utf16_start, sel_utf16_len)`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&[u8]` - Raw window-command payload bytes.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<(String, usize, usize)>` - Decoded text and UTF-16 selection bounds when valid.
+    #[must_use]
+    pub(crate) fn decode_ime_context_command(payload: &[u8]) -> Option<(String, usize, usize)> {
+        if *payload.first()? != APP_GUEST_WIN_CMD_IME_CONTEXT || payload.len() < 13 {
+            return None;
+        }
+        let sel_start: usize =
+            u32::from_le_bytes([payload[1], payload[2], payload[3], payload[4]]) as usize;
+        let sel_len: usize =
+            u32::from_le_bytes([payload[5], payload[6], payload[7], payload[8]]) as usize;
+        let text_len: usize =
+            u32::from_le_bytes([payload[9], payload[10], payload[11], payload[12]]) as usize;
+        let end: usize = 13usize.checked_add(text_len)?;
+        let raw: &[u8] = payload.get(13..end)?;
+        let text: String = from_utf8(raw).ok()?.to_string();
+        Some((text, sel_start, sel_len))
     }
 
     /// Maps a Guest ABI v2 numeric haptic code into `HapticStyle`.
@@ -14098,6 +14577,13 @@ impl GuestHostBridge for AppGuestHostBridge {
                 guard.push(updater_cmd);
             }
             notify_frame_needed();
+            return 0;
+        }
+        if let Some((kind, arg1, arg2)) = Self::decode_native_action_command(payload) {
+            let _: bool = dispatch_native_action(&kind, &arg1, &arg2);
+            return 0;
+        }
+        if Self::decode_ime_context_command(payload).is_some() {
             return 0;
         }
         let Some(cmd) = Self::decode_window_command(payload) else {
@@ -14509,8 +14995,7 @@ impl GuestHostBridge for AppGuestHostBridge {
     /// - `u32` - Canonical Guest ABI v2 haptic pattern code.
     fn haptic(&mut self, kind: u32) {
         let style: HapticStyle = Self::haptic_code_to_style(kind);
-        let mut hub: PlatformServiceHub = PlatformServiceHub::default();
-        let _: bool = hub.trigger_haptic(style);
+        let _: bool = dispatch_native_action(NATIVE_ACTION_HAPTIC, style.as_str(), "");
     }
 
     /// Registers a persistent RGBA8 image texture and returns its handle ID.

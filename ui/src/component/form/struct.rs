@@ -89,6 +89,11 @@ pub struct EuvSwitch {
     pub(crate) checked: Signal<bool>,
     /// Label text displayed alongside the toggle.
     pub(crate) label: String,
+    /// Disables user toggling and shows a not-allowed cursor when `true`.
+    #[new(skip)]
+    #[get(type(copy))]
+    #[prop(custom)]
+    pub(crate) disabled: bool,
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
@@ -103,6 +108,11 @@ pub struct EuvCheckbox {
     pub(crate) checked: Signal<bool>,
     /// Label text displayed next to the checkbox.
     pub(crate) label: String,
+    /// Disables user toggling and shows a not-allowed cursor when `true`.
+    #[new(skip)]
+    #[get(type(copy))]
+    #[prop(custom)]
+    pub(crate) disabled: bool,
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,

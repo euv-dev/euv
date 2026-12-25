@@ -1042,6 +1042,634 @@ pub(crate) fn mount_code_split_body_in_tree(
     (body_row, code_h_scroll, code_col)
 }
 
+/// Populates `span_nodes` for one expanded code line with syntax colors and optional VS Code find-match highlights.
+///
+/// # Arguments
+///
+/// - `&mut SceneTree` - Mutable retained scene tree.
+/// - `(&str, usize, CodeLang)` - Tuple of `(expanded_line, leading_spaces, code_lang)`.
+/// - `&mut CodeTokenizerState` - Mutable cross-line tokenizer state.
+/// - `(CodeThemePalette, Style)` - Tuple of `(eva, base_span_style)`.
+/// - `(&[(usize, usize, bool)], Option<CodeFindTheme>)` - Tuple of `(line_intervals, find_theme)`.
+/// - `&mut Vec<NodeId>` - Reusable output vector receiving mounted span text nodes.
+///
+/// # Returns
+///
+/// - `usize` - Effective leading spaces kept as row left padding (`0` when a find match overlaps leading whitespace).
+fn build_code_line_spans_in_tree(
+    tree: &mut SceneTree,
+    line_spec: (&str, usize, CodeLang),
+    tok_state: &mut CodeTokenizerState,
+    style_spec: (CodeThemePalette, Style),
+    find_spec: (&[(usize, usize, bool)], Option<CodeFindTheme>),
+    span_nodes: &mut Vec<NodeId>,
+) -> usize {
+    let (expanded_line, leading_spaces, code_lang): (&str, usize, CodeLang) = line_spec;
+    let (eva, base_span_style): (CodeThemePalette, Style) = style_spec;
+    let (line_intervals, find_theme): (&[(usize, usize, bool)], Option<CodeFindTheme>) = find_spec;
+    let plain_fg: Color = eva.get_foreground();
+    let effective_leading: usize = if line_intervals
+        .first()
+        .is_some_and(|&(m_start, _, _): &(usize, usize, bool)| m_start < leading_spaces)
+    {
+        0
+    } else {
+        leading_spaces
+    };
+    let trimmed_line: &str = &expanded_line[effective_leading..];
+    span_nodes.clear();
+    if trimmed_line.is_empty() {
+        let mut sp_style: Style = base_span_style;
+        sp_style.get_mut_text().set_color(plain_fg);
+        span_nodes.push(tree.create_node(NodeKind::Text(" ".to_string()), sp_style));
+        return effective_leading;
+    }
+    let active_find_theme: Option<CodeFindTheme> = if line_intervals.is_empty() {
+        None
+    } else {
+        find_theme
+    };
+    if trimmed_line.len() > 2_048 {
+        if let Some(ft) = active_find_theme {
+            let pieces: Vec<(usize, usize, CodeFindMatchHighlight)> = split_span_by_find_intervals(
+                effective_leading,
+                effective_leading + trimmed_line.len(),
+                line_intervals,
+            );
+            for (s_b, e_b, hl) in pieces {
+                let mut sp_style: Style = base_span_style;
+                match hl {
+                    CodeFindMatchHighlight::None => {
+                        sp_style.get_mut_text().set_color(plain_fg);
+                    }
+                    CodeFindMatchHighlight::Other => {
+                        sp_style.get_mut_text().set_color(plain_fg);
+                        let _: &mut PaintStyle = sp_style
+                            .get_mut_paint()
+                            .set_background(Some(ft.get_match_other_bg()))
+                            .set_radius(CornerRadius::all(2.0));
+                    }
+                    CodeFindMatchHighlight::Current => {
+                        sp_style.get_mut_text().set_color(ft.get_match_current_fg());
+                        let _: &mut PaintStyle = sp_style
+                            .get_mut_paint()
+                            .set_background(Some(ft.get_match_current_bg()))
+                            .set_radius(CornerRadius::all(2.0));
+                    }
+                }
+                span_nodes.push(tree.create_node(
+                    NodeKind::Text(expanded_line[s_b..e_b].to_string()),
+                    sp_style,
+                ));
+            }
+        } else {
+            let mut sp_style: Style = base_span_style;
+            sp_style.get_mut_text().set_color(plain_fg);
+            span_nodes.push(tree.create_node(NodeKind::Text(trimmed_line.to_string()), sp_style));
+        }
+        return effective_leading;
+    }
+    if let Some(ft) = active_find_theme {
+        scan_code_line_ranges_stateful(
+            trimmed_line,
+            code_lang,
+            tok_state,
+            |start: usize, end: usize, kind: CodeTokenKind| {
+                let (fg, weight): (Color, FontWeight) = eva.token_style(kind);
+                let is_italic: bool = CodeThemePalette::token_is_italic(kind);
+                let abs_start: usize = effective_leading + start;
+                let abs_end: usize = effective_leading + end;
+                let pieces: Vec<(usize, usize, CodeFindMatchHighlight)> =
+                    split_span_by_find_intervals(abs_start, abs_end, line_intervals);
+                for (s_b, e_b, hl) in pieces {
+                    let mut sp_style: Style = base_span_style;
+                    sp_style
+                        .get_mut_text()
+                        .set_weight(weight)
+                        .set_italic(is_italic);
+                    match hl {
+                        CodeFindMatchHighlight::None => {
+                            sp_style.get_mut_text().set_color(fg);
+                        }
+                        CodeFindMatchHighlight::Other => {
+                            sp_style.get_mut_text().set_color(fg);
+                            let _: &mut PaintStyle = sp_style
+                                .get_mut_paint()
+                                .set_background(Some(ft.get_match_other_bg()))
+                                .set_radius(CornerRadius::all(2.0));
+                        }
+                        CodeFindMatchHighlight::Current => {
+                            sp_style.get_mut_text().set_color(ft.get_match_current_fg());
+                            let _: &mut PaintStyle = sp_style
+                                .get_mut_paint()
+                                .set_background(Some(ft.get_match_current_bg()))
+                                .set_radius(CornerRadius::all(2.0));
+                        }
+                    }
+                    span_nodes.push(tree.create_node(
+                        NodeKind::Text(expanded_line[s_b..e_b].to_string()),
+                        sp_style,
+                    ));
+                }
+            },
+        );
+        return effective_leading;
+    }
+    let mut pending: Option<(usize, usize, Color, FontWeight, bool)> = None;
+    scan_code_line_ranges_stateful(
+        trimmed_line,
+        code_lang,
+        tok_state,
+        |start: usize, end: usize, kind: CodeTokenKind| {
+            let (fg, weight): (Color, FontWeight) = eva.token_style(kind);
+            let is_italic: bool = CodeThemePalette::token_is_italic(kind);
+            if let Some((p_start, p_end, p_fg, p_weight, p_italic)) = pending {
+                let is_plain_spaces: bool = kind == CodeTokenKind::Plain
+                    && trimmed_line[start..end]
+                        .bytes()
+                        .all(|b: u8| b == CODE_BYTE_SPACE);
+                if p_end == start
+                    && (is_plain_spaces
+                        || (p_fg == fg && p_weight == weight && p_italic == is_italic))
+                {
+                    pending = Some((p_start, end, p_fg, p_weight, p_italic));
+                    return;
+                }
+                let mut sp_style: Style = base_span_style;
+                sp_style
+                    .get_mut_text()
+                    .set_weight(p_weight)
+                    .set_italic(p_italic)
+                    .set_color(p_fg);
+                span_nodes.push(tree.create_node(
+                    NodeKind::Text(trimmed_line[p_start..p_end].to_string()),
+                    sp_style,
+                ));
+            }
+            pending = Some((start, end, fg, weight, is_italic));
+        },
+    );
+    if let Some((p_start, p_end, p_fg, p_weight, p_italic)) = pending {
+        let mut sp_style: Style = base_span_style;
+        sp_style
+            .get_mut_text()
+            .set_weight(p_weight)
+            .set_italic(p_italic)
+            .set_color(p_fg);
+        span_nodes.push(tree.create_node(
+            NodeKind::Text(trimmed_line[p_start..p_end].to_string()),
+            sp_style,
+        ));
+    }
+    effective_leading
+}
+
+/// Incrementally updates only the code lines in an eager `EuvCodeBlock` whose find-match highlight intervals changed.
+///
+/// # Arguments
+///
+/// - `&mut SceneTree` - Mutable retained scene tree.
+/// - `NodeId` - Eager code rows column container (`code_col`).
+/// - `(&str, CodeLang, f32)` - Tuple of `(code, code_lang, code_font_size)`.
+/// - `(CodeThemePalette, CodeFindTheme)` - Tuple of `(eva, find_theme)`.
+/// - `&CodeFindState` - Active find widget state.
+/// - `&mut Vec<usize>` - Previously highlighted 0-based line indices (updated in place).
+pub(crate) fn refresh_eager_code_find_highlights_in_tree(
+    tree: &mut SceneTree,
+    code_col: NodeId,
+    code_spec: (&str, CodeLang, f32),
+    palettes: (CodeThemePalette, CodeFindTheme),
+    find_state: &CodeFindState,
+    prev_highlighted_lines: &mut Vec<usize>,
+) {
+    let (code, code_lang, code_font_size): (&str, CodeLang, f32) = code_spec;
+    let (eva, find_theme): (CodeThemePalette, CodeFindTheme) = palettes;
+    let mut next_lines: Vec<usize> = Vec::new();
+    if find_state.get_open() {
+        for m in find_state.get_matches().iter() {
+            let li: usize = m.get_line_index();
+            if next_lines.last().copied() != Some(li) {
+                next_lines.push(li);
+            }
+        }
+    }
+    if next_lines.is_empty() && prev_highlighted_lines.is_empty() {
+        return;
+    }
+    let row_ids: Vec<NodeId> = tree.children_iter(code_col).collect();
+    if row_ids.is_empty() {
+        prev_highlighted_lines.clear();
+        return;
+    }
+    let mono_cell_w: f32 = code_font_size * MONOSPACE_ADVANCE_RATIO;
+    let mut base_span_style: Style = Style::default();
+    base_span_style.get_mut_layout().set_flex_shrink(0.0);
+    base_span_style
+        .get_mut_text()
+        .set_font_size(code_font_size)
+        .set_line_height(1.62)
+        .set_family(FontFamily::Monospace)
+        .set_overflow(TextOverflow::Clip);
+    let mut tok_state: CodeTokenizerState = CodeTokenizerState::default();
+    let mut span_nodes: Vec<NodeId> = Vec::with_capacity(16);
+    for (line_idx, line_text) in code
+        .lines()
+        .chain(code.is_empty().then_some(""))
+        .enumerate()
+    {
+        if line_idx >= row_ids.len() {
+            break;
+        }
+        let was_hl: bool = prev_highlighted_lines.binary_search(&line_idx).is_ok();
+        let now_hl: bool = next_lines.binary_search(&line_idx).is_ok();
+        let expanded_opt: Option<String> = if line_text.as_bytes().contains(&b'\t') {
+            Some(line_text.replace('\t', "  "))
+        } else {
+            None
+        };
+        let expanded_line: &str = expanded_opt.as_deref().unwrap_or(line_text);
+        let leading_spaces: usize = expanded_line
+            .bytes()
+            .take_while(|byte_val: &u8| *byte_val == CODE_BYTE_SPACE)
+            .count();
+        if !was_hl && !now_hl {
+            let trimmed: &str = &expanded_line[leading_spaces..];
+            if !trimmed.is_empty() && trimmed.len() <= 2_048 {
+                scan_code_line_ranges_stateful(
+                    trimmed,
+                    code_lang,
+                    &mut tok_state,
+                    |_: usize, _: usize, _: CodeTokenKind| {},
+                );
+            }
+            continue;
+        }
+        let intervals: Vec<(usize, usize, bool)> = if now_hl {
+            collect_line_find_intervals(find_state, line_idx, 0, line_text, 2)
+        } else {
+            Vec::new()
+        };
+        let eff_leading: usize = build_code_line_spans_in_tree(
+            tree,
+            (expanded_line, leading_spaces, code_lang),
+            &mut tok_state,
+            (eva, base_span_style),
+            (intervals.as_slice(), Some(find_theme)),
+            &mut span_nodes,
+        );
+        let row_id: NodeId = row_ids[line_idx];
+        let indent_px: f32 = (eff_leading as f32) * mono_cell_w;
+        if let Some(row_n) = tree.get_node_mut(row_id) {
+            let _: &mut LayoutStyle =
+                row_n
+                    .get_mut_style()
+                    .get_mut_layout()
+                    .set_padding(Edges::new(
+                        0.0,
+                        CODE_BODY_PAD_X,
+                        0.0,
+                        CODE_BODY_PAD_X + indent_px,
+                    ));
+        }
+        let built_spans: Vec<NodeId> = take(&mut span_nodes);
+        tree.replace_children(row_id, built_spans);
+        let dirty_layout: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+        tree.mark_dirty(row_id, dirty_layout | DIRTY_PAINT);
+    }
+    *prev_highlighted_lines = next_lines;
+}
+
+/// Scrolls a code block's vertical and horizontal scroll containers to center an active find match in view.
+///
+/// # Arguments
+///
+/// - `&SceneHandle` - Active scene handle.
+/// - `NodeId` - Vertical scroll container handle.
+/// - `NodeId` - Horizontal code scroll container handle.
+/// - `&str` - Raw code buffer (used to measure target match column).
+/// - `f32` - Monospace code font size in logical pixels.
+/// - `CodeFindMatch` - Match to scroll into view.
+pub(crate) fn scroll_code_match_into_view(
+    scene: &SceneHandle,
+    v_scroll_node: NodeId,
+    h_scroll_node: NodeId,
+    code: &str,
+    code_font_size: f32,
+    target: CodeFindMatch,
+) {
+    let line_h: f32 = (code_font_size * 1.62).max(20.0);
+    let row_stride: f32 = line_h + CODE_LINE_GAP;
+    let mono_cell_w: f32 = code_font_size * MONOSPACE_ADVANCE_RATIO;
+    let match_col: usize = code
+        .lines()
+        .nth(target.get_line_index())
+        .map(|raw_ln: &str| {
+            let exp_start: usize = map_raw_byte_to_expanded(raw_ln, 2, target.get_start_byte());
+            raw_ln
+                .get(..target.get_start_byte().min(raw_ln.len()))
+                .map(|prefix: &str| {
+                    prefix
+                        .chars()
+                        .map(|c: char| {
+                            if c == '\t' {
+                                2
+                            } else if c.is_ascii() {
+                                1
+                            } else {
+                                2
+                            }
+                        })
+                        .sum()
+                })
+                .unwrap_or(exp_start)
+        })
+        .unwrap_or(0);
+    let on_scroll_cb: Option<EventHandler> = scene.with_write(
+        |tree: &mut SceneTree| {
+            let vp_h: f32 = tree
+                .get_node(v_scroll_node)
+                .map(|sn: &SceneNode| sn.get_layout_box().get_bounds().get_height())
+                .unwrap_or(CODE_DEFAULT_MAX_HEIGHT);
+            let target_y: f32 =
+                ((target.get_line_index() as f32) * row_stride - vp_h * 0.35).max(0.0);
+            if let Some(sn) = tree.get_node(v_scroll_node)
+                && matches!(sn.get_kind(), NodeKind::ScrollView)
+            {
+                let cur_x: f32 = sn.get_layout_box().get_scroll_offset().get_x();
+                tree.set_scroll_offset(v_scroll_node, Point::new(cur_x, target_y));
+            }
+            let h_vp_w: f32 = tree
+                .get_node(h_scroll_node)
+                .map(|sn: &SceneNode| sn.get_layout_box().get_bounds().get_width())
+                .unwrap_or(320.0);
+            let match_x: f32 = CODE_BODY_PAD_X + (match_col as f32) * mono_cell_w;
+            if let Some(hn) = tree.get_node(h_scroll_node)
+                && matches!(hn.get_kind(), NodeKind::ScrollView)
+            {
+                let cur_off: Point = hn.get_layout_box().get_scroll_offset();
+                let next_x: f32 = if match_x < cur_off.get_x() + 24.0
+                    || match_x > cur_off.get_x() + (h_vp_w - 48.0).max(40.0)
+                {
+                    (match_x - h_vp_w * 0.25).max(0.0)
+                } else {
+                    cur_off.get_x()
+                };
+                tree.set_scroll_offset(h_scroll_node, Point::new(next_x, cur_off.get_y()));
+            }
+            tree.get_node(v_scroll_node).and_then(|sn: &SceneNode| {
+                sn.get_handlers()
+                    .handler_for(&EventKind::Scroll(Point::default()))
+            })
+        },
+        None,
+    );
+    if let Some(handler) = on_scroll_cb
+        && let Ok(mut guard) = handler.try_borrow_mut()
+    {
+        let ev: Event = Event::new(v_scroll_node, EventKind::Scroll(Point::default()));
+        (guard)(&ev);
+    }
+    Context::notify_frame_needed();
+}
+
+/// Inserts `child` directly before `before_node` inside `parent` without detaching or disposing existing sibling subtrees.
+///
+/// # Arguments
+///
+/// - `&mut SceneTree` - Mutable retained scene tree.
+/// - `NodeId` - Parent container node handle.
+/// - `NodeId` - Existing child handle before which `child` should appear.
+/// - `NodeId` - Newly created child handle to insert.
+fn insert_child_before_in_tree(
+    tree: &mut SceneTree,
+    parent: NodeId,
+    before_node: NodeId,
+    child: NodeId,
+) {
+    let mut kids: Vec<NodeId> = tree.children_vec(parent);
+    if kids.contains(&child) {
+        return;
+    }
+    if let Some(pos) = kids.iter().position(|cid: &NodeId| *cid == before_node) {
+        kids.insert(pos, child);
+    } else {
+        kids.push(child);
+    }
+    let _: bool = tree.set_children_detached(parent, kids.as_slice());
+    let dirty_layout: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
+    tree.mark_dirty(parent, dirty_layout | DIRTY_PAINT);
+}
+
+/// Lazily mounts the code find bar into `scope_node` before `insert_before_node` on first activation and caches its handles.
+///
+/// # Arguments
+///
+/// - `&mut SceneTree` - Mutable retained scene tree.
+/// - `&Cell<Option<CodeFindWidgetHandles>>` - Shared cache cell holding mounted handles once created.
+/// - `(NodeId, NodeId)` - Tuple of `(scope_node, insert_before_node)`.
+/// - `(SceneHandle, ThemeTokens)` - Shared scene handle and base theme tokens.
+/// - `Signal<CodeFindState>` - Reactive find state signal.
+/// - `(&CodeFindSearchCallback, &CodeFindRevealCallback)` - Borrowed search and reveal callbacks.
+///
+/// # Returns
+///
+/// - `CodeFindWidgetHandles` - Existing or newly mounted find widget handles.
+fn ensure_code_find_bar_mounted_in_tree(
+    sc_tree: &mut SceneTree,
+    mounted_handles: &Cell<Option<CodeFindWidgetHandles>>,
+    scope_nodes: (NodeId, NodeId),
+    env: (SceneHandle, ThemeTokens),
+    find_sig: Signal<CodeFindState>,
+    callbacks: (&CodeFindSearchCallback, &CodeFindRevealCallback),
+) -> CodeFindWidgetHandles {
+    if let Some(existing) = mounted_handles.get() {
+        return existing;
+    }
+    let (scope_node, insert_before_node): (NodeId, NodeId) = scope_nodes;
+    let (scene, base_tokens): (SceneHandle, ThemeTokens) = env;
+    let (run_search, on_reveal_match): (&CodeFindSearchCallback, &CodeFindRevealCallback) =
+        callbacks;
+    let built: CodeFindWidgetHandles = mount_code_find_bar_in_tree(
+        sc_tree,
+        scene,
+        base_tokens,
+        find_sig,
+        Rc::clone(run_search),
+        Rc::clone(on_reveal_match),
+    );
+    insert_child_before_in_tree(
+        sc_tree,
+        scope_node,
+        insert_before_node,
+        built.get_strip_node(),
+    );
+    mounted_handles.set(Some(built));
+    built
+}
+
+/// Attaches the VS Code `Ctrl+F` / `Cmd+F` / `F3` / `Escape` keyboard shortcut scope to an inline code block, fullscreen modal, or diff viewer, lazily mounting the find bar on first activation for zero idle overhead.
+///
+/// # Arguments
+///
+/// - `&mut SceneTree` - Mutable retained scene tree.
+/// - `(NodeId, NodeId, NodeId)` - Tuple of `(scope_node, code_col, insert_before_node)`.
+/// - `(SceneHandle, ThemeTokens)` - Shared scene handle and base theme tokens.
+/// - `Signal<CodeFindState>` - Reactive find state signal.
+/// - `CodeFindSearchCallback` - Search evaluator callback.
+/// - `CodeFindRevealCallback` - Match reveal/scroll callback.
+/// - `CodeFindHostSignals` - Optional `(expand_signals, fullscreen_open_sig)`.
+pub(crate) fn attach_code_find_shortcut_in_tree(
+    tree: &mut SceneTree,
+    nodes: (NodeId, NodeId, NodeId),
+    env: (SceneHandle, ThemeTokens),
+    find_sig: Signal<CodeFindState>,
+    run_search: CodeFindSearchCallback,
+    on_reveal_match: CodeFindRevealCallback,
+    host_signals: CodeFindHostSignals,
+) {
+    let (scope_node, code_col, insert_before_node): (NodeId, NodeId, NodeId) = nodes;
+    let (scene, base_tokens): (SceneHandle, ThemeTokens) = env;
+    let (expand_signals, fullscreen_open_sig): CodeFindHostSignals = host_signals;
+    let mounted_handles: Rc<Cell<Option<CodeFindWidgetHandles>>> = Rc::new(Cell::new(None));
+    let on_find_shortcut: EventHandler = Rc::new(RefCell::new(move |ev: &Event| {
+        let EventKind::KeyDown(code, mods) = *ev.get_kind() else {
+            return;
+        };
+        let cmd_or_ctrl: bool = mods.get_ctrl() || mods.get_meta();
+        if cmd_or_ctrl && matches!(code, KeyCode::Character('f' | 'F')) {
+            if let Some((col_sig, prev_sig)) = expand_signals {
+                let _: bool = col_sig.set_if_changed(false);
+                let _: bool = prev_sig.set_if_changed(false);
+            }
+            let seeded: Option<String> =
+                seed_query_from_selection(scene.get_selected_text_within(code_col));
+            let mut st: CodeFindState = find_sig.get_untracked();
+            let _: &mut CodeFindState = st.set_open(true);
+            let next_val_opt: Option<String> = if let Some(seed_str) = seeded {
+                let _: &mut CodeFindState = st.set_query(seed_str.clone()).set_active_index(0);
+                Some(seed_str)
+            } else {
+                None
+            };
+            let res: CodeFindResult = run_search(st.get_query().as_str(), st.get_options());
+            st.apply_search(res);
+            let active_opt: Option<CodeFindMatch> = st.active_match();
+            let st_snap: CodeFindState = st.clone();
+            let _: bool = find_sig.set_if_changed(st);
+            let live_theme: CodeFindTheme =
+                CodeFindTheme::resolve(live_tokens_untracked(base_tokens));
+            let cur_i18n: UiI18nStrings = UiI18nStrings::current();
+            scene.with_write(
+                |sc_tree: &mut SceneTree| {
+                    let handles: CodeFindWidgetHandles = ensure_code_find_bar_mounted_in_tree(
+                        sc_tree,
+                        mounted_handles.as_ref(),
+                        (scope_node, insert_before_node),
+                        (scene.clone(), base_tokens),
+                        find_sig,
+                        (&run_search, &on_reveal_match),
+                    );
+                    sync_code_find_bar_in_tree(sc_tree, handles, &st_snap, live_theme, &cur_i18n);
+                    focus_code_find_input_in_tree(
+                        sc_tree,
+                        handles.get_input_node(),
+                        next_val_opt.as_deref(),
+                    );
+                },
+                (),
+            );
+            if let Some(m) = active_opt {
+                on_reveal_match(m);
+            }
+            return;
+        }
+        if code == KeyCode::F3 {
+            let mut st: CodeFindState = find_sig.get_untracked();
+            if !st.get_open() {
+                let _: &mut CodeFindState = st.set_open(true);
+                if st.get_query().is_empty() {
+                    let st_snap: CodeFindState = st.clone();
+                    let _: bool = find_sig.set_if_changed(st);
+                    let live_theme: CodeFindTheme =
+                        CodeFindTheme::resolve(live_tokens_untracked(base_tokens));
+                    let cur_i18n: UiI18nStrings = UiI18nStrings::current();
+                    scene.with_write(
+                        |sc_tree: &mut SceneTree| {
+                            let handles: CodeFindWidgetHandles =
+                                ensure_code_find_bar_mounted_in_tree(
+                                    sc_tree,
+                                    mounted_handles.as_ref(),
+                                    (scope_node, insert_before_node),
+                                    (scene.clone(), base_tokens),
+                                    find_sig,
+                                    (&run_search, &on_reveal_match),
+                                );
+                            sync_code_find_bar_in_tree(
+                                sc_tree, handles, &st_snap, live_theme, &cur_i18n,
+                            );
+                            focus_code_find_input_in_tree(sc_tree, handles.get_input_node(), None);
+                        },
+                        (),
+                    );
+                    return;
+                }
+                let res: CodeFindResult = run_search(st.get_query().as_str(), st.get_options());
+                st.apply_search(res);
+            } else {
+                let _: Option<CodeFindMatch> = if mods.get_shift() {
+                    st.step_prev()
+                } else {
+                    st.step_next()
+                };
+            }
+            let active_opt: Option<CodeFindMatch> = st.active_match();
+            let st_snap: CodeFindState = st.clone();
+            let _: bool = find_sig.set_if_changed(st);
+            let live_theme: CodeFindTheme =
+                CodeFindTheme::resolve(live_tokens_untracked(base_tokens));
+            let cur_i18n: UiI18nStrings = UiI18nStrings::current();
+            scene.with_write(
+                |sc_tree: &mut SceneTree| {
+                    let handles: CodeFindWidgetHandles = ensure_code_find_bar_mounted_in_tree(
+                        sc_tree,
+                        mounted_handles.as_ref(),
+                        (scope_node, insert_before_node),
+                        (scene.clone(), base_tokens),
+                        find_sig,
+                        (&run_search, &on_reveal_match),
+                    );
+                    sync_code_find_bar_in_tree(sc_tree, handles, &st_snap, live_theme, &cur_i18n);
+                },
+                (),
+            );
+            if let Some(m) = active_opt {
+                on_reveal_match(m);
+            }
+            return;
+        }
+        if code == KeyCode::Escape {
+            let mut st: CodeFindState = find_sig.get_untracked();
+            if st.get_open() {
+                let _: &mut CodeFindState = st.set_open(false);
+                let _: bool = find_sig.set_if_changed(st);
+                scene.with_write(
+                    |sc_tree: &mut SceneTree| {
+                        let _: Vec<(EventHandler, Event)> = sc_tree.update_focus(None);
+                    },
+                    (),
+                );
+            } else if let Some(fs_sig) = fullscreen_open_sig {
+                let _: bool = fs_sig.set_if_changed(false);
+            }
+        }
+    }));
+    if let Some(sn) = tree.get_node_mut(scope_node) {
+        sn.get_mut_interaction().set_find_scope(true);
+        sn.get_mut_handlers()
+            .set_on_key_down(Some(on_find_shortcut));
+    }
+}
+
 /// Materializes syntax-highlighted code rows and optional line-number gutter rows for `[start_line..end_line)` using `index`'s 64-line tokenizer checkpoints.
 ///
 /// # Arguments
@@ -1059,6 +1687,29 @@ pub(crate) fn build_code_virtual_window_in_tree(
     index: &CodeBlockVirtualIndex,
     eva: CodeThemePalette,
     opts: (bool, f32, usize, usize),
+) -> (Vec<NodeId>, Vec<NodeId>) {
+    build_code_virtual_window_with_find_in_tree(tree, index, eva, opts, None)
+}
+
+/// Materializes syntax-highlighted code rows and optional line-number gutter rows for `[start_line..end_line)` with optional live VS Code find-match highlights.
+///
+/// # Arguments
+///
+/// - `&mut SceneTree` - Mutable retained scene tree.
+/// - `&CodeBlockVirtualIndex` - Indexed source code and lazy tokenizer checkpoint table.
+/// - `CodeThemePalette` - Resolved Eva Light/Dark Bold palette.
+/// - `(bool, f32, usize, usize)` - Tuple of `(show_nums, code_font_size, start_line, end_line)`.
+/// - `Option<(&CodeFindState, CodeFindTheme)>` - Optional active find state and theme for match span highlighting.
+///
+/// # Returns
+///
+/// - `(Vec<NodeId>, Vec<NodeId>)` - Parallel `(gutter_nodes, code_nodes)` for the requested visible slice.
+pub(crate) fn build_code_virtual_window_with_find_in_tree(
+    tree: &mut SceneTree,
+    index: &CodeBlockVirtualIndex,
+    eva: CodeThemePalette,
+    opts: (bool, f32, usize, usize),
+    find_highlight: Option<(&CodeFindState, CodeFindTheme)>,
 ) -> (Vec<NodeId>, Vec<NodeId>) {
     let (show_nums, code_font_size, start_line, raw_end): (bool, f32, usize, usize) = opts;
     let total_lines: usize = index.line_count();
@@ -1116,7 +1767,6 @@ pub(crate) fn build_code_virtual_window_in_tree(
     base_code_row_style
         .get_mut_paint()
         .set_background(Some(COLOR_TRANSPARENT));
-    let plain_fg: Color = eva.get_foreground();
     let count: usize = end_line - start_line;
     let mut gutter_nodes: Vec<NodeId> = if show_nums {
         Vec::with_capacity(count)
@@ -1140,65 +1790,23 @@ pub(crate) fn build_code_virtual_window_in_tree(
             .bytes()
             .take_while(|byte_val: &u8| *byte_val == CODE_BYTE_SPACE)
             .count();
-        let trimmed_line: &str = &expanded_line[leading_spaces..];
-        let indent_px: f32 = (leading_spaces as f32) * mono_cell_w;
-        span_nodes.clear();
-        if trimmed_line.is_empty() {
-            let mut sp_style: Style = base_span_style;
-            sp_style.get_mut_text().set_color(plain_fg);
-            span_nodes.push(tree.create_node(NodeKind::Text(" ".to_string()), sp_style));
-        } else if trimmed_line.len() > 2_048 {
-            let mut sp_style: Style = base_span_style;
-            sp_style.get_mut_text().set_color(plain_fg);
-            span_nodes.push(tree.create_node(NodeKind::Text(trimmed_line.to_string()), sp_style));
-        } else {
-            let mut pending: Option<(usize, usize, Color, FontWeight, bool)> = None;
-            scan_code_line_ranges_stateful(
-                trimmed_line,
-                code_lang,
-                &mut tok_state,
-                |start: usize, end: usize, kind: CodeTokenKind| {
-                    let (fg, weight): (Color, FontWeight) = eva.token_style(kind);
-                    let is_italic: bool = CodeThemePalette::token_is_italic(kind);
-                    if let Some((p_start, p_end, p_fg, p_weight, p_italic)) = pending {
-                        let is_plain_spaces: bool = kind == CodeTokenKind::Plain
-                            && trimmed_line[start..end]
-                                .bytes()
-                                .all(|b: u8| b == CODE_BYTE_SPACE);
-                        if p_end == start
-                            && (is_plain_spaces
-                                || (p_fg == fg && p_weight == weight && p_italic == is_italic))
-                        {
-                            pending = Some((p_start, end, p_fg, p_weight, p_italic));
-                            return;
-                        }
-                        let mut sp_style: Style = base_span_style;
-                        sp_style
-                            .get_mut_text()
-                            .set_weight(p_weight)
-                            .set_italic(p_italic)
-                            .set_color(p_fg);
-                        span_nodes.push(tree.create_node(
-                            NodeKind::Text(trimmed_line[p_start..p_end].to_string()),
-                            sp_style,
-                        ));
-                    }
-                    pending = Some((start, end, fg, weight, is_italic));
-                },
-            );
-            if let Some((p_start, p_end, p_fg, p_weight, p_italic)) = pending {
-                let mut sp_style: Style = base_span_style;
-                sp_style
-                    .get_mut_text()
-                    .set_weight(p_weight)
-                    .set_italic(p_italic)
-                    .set_color(p_fg);
-                span_nodes.push(tree.create_node(
-                    NodeKind::Text(trimmed_line[p_start..p_end].to_string()),
-                    sp_style,
-                ));
-            }
-        }
+        let intervals: Vec<(usize, usize, bool)> = find_highlight
+            .map(|(st, _): (&CodeFindState, CodeFindTheme)| {
+                collect_line_find_intervals(st, line_idx, 0, line_text, 2)
+            })
+            .unwrap_or_default();
+        let eff_leading: usize = build_code_line_spans_in_tree(
+            tree,
+            (expanded_line, leading_spaces, code_lang),
+            &mut tok_state,
+            (eva, base_span_style),
+            (
+                intervals.as_slice(),
+                find_highlight.map(|(_, ft): (&CodeFindState, CodeFindTheme)| ft),
+            ),
+            &mut span_nodes,
+        );
+        let indent_px: f32 = (eff_leading as f32) * mono_cell_w;
         let mut code_row_style: Style = base_code_row_style;
         code_row_style.get_mut_layout().set_padding(Edges::new(
             0.0,
@@ -1265,7 +1873,7 @@ pub(crate) fn code_virtual_window_needs_update(
     needs_top || needs_bot
 }
 
-/// Mounts a virtualized VS Code-style split code body backed by `CodeBlockVirtualIndex` so multi-thousand-line files mount in `<2ms`.
+/// Mounts a virtualized VS Code-style split code body backed by `CodeBlockVirtualIndex` with live VS Code find-match highlighting.
 ///
 /// # Arguments
 ///
@@ -1275,17 +1883,19 @@ pub(crate) fn code_virtual_window_needs_update(
 /// - `Rc<CodeBlockVirtualIndex>` - Shared virtual line index and 64-line tokenizer checkpoints.
 /// - `CodeThemePalette` - Resolved Eva palette.
 /// - `(f32, bool, TextSelectMode, bool, f32, f32)` - Tuple of `(gutter_w, show_nums, select_mode, fill_height, code_font_size, viewport_h)`.
+/// - `Option<(Signal<CodeFindState>, ThemeTokens)>` - Optional live find state signal and base theme tokens.
 ///
 /// # Returns
 ///
 /// - `(NodeId, NodeId, NodeId)` - Mounted `(body_row, code_h_scroll, code_col)` handles.
-pub(crate) fn mount_code_virtual_body_in_tree(
+pub(crate) fn mount_code_virtual_body_with_find_in_tree(
     tree: &mut SceneTree,
     ctx: &Context,
     scroll_node: NodeId,
     index: Rc<CodeBlockVirtualIndex>,
     eva: CodeThemePalette,
     opts: (f32, bool, TextSelectMode, bool, f32, f32),
+    find_hook: Option<(Signal<CodeFindState>, ThemeTokens)>,
 ) -> (NodeId, NodeId, NodeId) {
     let (gutter_w, show_nums, select_mode, fill_height, code_font_size, viewport_h): (
         f32,
@@ -1433,8 +2043,29 @@ pub(crate) fn mount_code_virtual_body_in_tree(
     let mounted_gutter_rows: Rc<RefCell<Vec<NodeId>>> = Rc::new(RefCell::new(init_gutter_nodes));
     let prev_spacers: Rc<Cell<(f32, f32)>> = Rc::new(Cell::new((top_h, bot_h)));
     let scroll_scene: SceneHandle = ctx.get_scene().clone();
-    let scroll_index: Rc<CodeBlockVirtualIndex> = index;
+    let scroll_index: Rc<CodeBlockVirtualIndex> = Rc::clone(&index);
+    let active_range_scroll: Rc<Cell<(usize, usize)>> = Rc::clone(&active_range);
+    let mounted_code_scroll: Rc<RefCell<Vec<NodeId>>> = Rc::clone(&mounted_code_rows);
+    let mounted_gutter_scroll: Rc<RefCell<Vec<NodeId>>> = Rc::clone(&mounted_gutter_rows);
     let on_virtual_scroll: EventHandler = Rc::new(RefCell::new(move |_ev: &Event| {
+        let find_snap: Option<(CodeFindState, CodeFindTheme)> =
+            find_hook.and_then(|(f_sig, f_tok): (Signal<CodeFindState>, ThemeTokens)| {
+                f_sig.try_get_untracked().and_then(|st: CodeFindState| {
+                    if st.get_open() && !st.get_matches().is_empty() {
+                        Some((st, CodeFindTheme::resolve(live_tokens_untracked(f_tok))))
+                    } else {
+                        None
+                    }
+                })
+            });
+        let find_ref: Option<(&CodeFindState, CodeFindTheme)> = find_snap
+            .as_ref()
+            .map(|(st, ft): &(CodeFindState, CodeFindTheme)| (st, *ft));
+        let cur_eva: CodeThemePalette = find_hook
+            .map(|(_, f_tok): (Signal<CodeFindState>, ThemeTokens)| {
+                CodeThemePalette::resolve(live_tokens_untracked(f_tok).get_mode())
+            })
+            .unwrap_or(eva);
         scroll_scene.with_write(
             |scene_tree: &mut SceneTree| {
                 let (scroll_y, measured_h): (f32, f32) = scene_tree
@@ -1448,7 +2079,7 @@ pub(crate) fn mount_code_virtual_body_in_tree(
                         )
                     })
                     .unwrap_or((0.0, viewport_h));
-                let (cur_start, cur_end): (usize, usize) = active_range.get();
+                let (cur_start, cur_end): (usize, usize) = active_range_scroll.get();
                 let line_total: usize = scroll_index.line_count();
                 if !code_virtual_window_needs_update(
                     (cur_start, cur_end),
@@ -1476,11 +2107,12 @@ pub(crate) fn mount_code_virtual_body_in_tree(
                 if overlap_start < overlap_end {
                     if next_start < overlap_start {
                         let (pre_g, pre_c): (Vec<NodeId>, Vec<NodeId>) =
-                            build_code_virtual_window_in_tree(
+                            build_code_virtual_window_with_find_in_tree(
                                 scene_tree,
                                 &scroll_index,
-                                eva,
+                                cur_eva,
                                 (show_nums, code_font_size, next_start, overlap_start),
+                                find_ref,
                             );
                         next_codes.extend(pre_c);
                         if show_nums {
@@ -1489,24 +2121,25 @@ pub(crate) fn mount_code_virtual_body_in_tree(
                     }
                     let slice_lo: usize = overlap_start - cur_start;
                     let slice_hi: usize = overlap_end - cur_start;
-                    if let Ok(prev_codes) = mounted_code_rows.try_borrow()
+                    if let Ok(prev_codes) = mounted_code_scroll.try_borrow()
                         && slice_hi <= prev_codes.len()
                     {
                         next_codes.extend_from_slice(&prev_codes[slice_lo..slice_hi]);
                     }
                     if show_nums
-                        && let Ok(prev_gutters) = mounted_gutter_rows.try_borrow()
+                        && let Ok(prev_gutters) = mounted_gutter_scroll.try_borrow()
                         && slice_hi <= prev_gutters.len()
                     {
                         next_gutters.extend_from_slice(&prev_gutters[slice_lo..slice_hi]);
                     }
                     if overlap_end < next_end {
                         let (suf_g, suf_c): (Vec<NodeId>, Vec<NodeId>) =
-                            build_code_virtual_window_in_tree(
+                            build_code_virtual_window_with_find_in_tree(
                                 scene_tree,
                                 &scroll_index,
-                                eva,
+                                cur_eva,
                                 (show_nums, code_font_size, overlap_end, next_end),
+                                find_ref,
                             );
                         next_codes.extend(suf_c);
                         if show_nums {
@@ -1515,20 +2148,21 @@ pub(crate) fn mount_code_virtual_body_in_tree(
                     }
                 } else {
                     let (all_g, all_c): (Vec<NodeId>, Vec<NodeId>) =
-                        build_code_virtual_window_in_tree(
+                        build_code_virtual_window_with_find_in_tree(
                             scene_tree,
                             &scroll_index,
-                            eva,
+                            cur_eva,
                             (show_nums, code_font_size, next_start, next_end),
+                            find_ref,
                         );
                     next_codes = all_c;
                     next_gutters = all_g;
                 }
-                active_range.set((next_start, next_end));
-                if let Ok(mut guard) = mounted_code_rows.try_borrow_mut() {
+                active_range_scroll.set((next_start, next_end));
+                if let Ok(mut guard) = mounted_code_scroll.try_borrow_mut() {
                     *guard = next_codes.clone();
                 }
-                if show_nums && let Ok(mut guard) = mounted_gutter_rows.try_borrow_mut() {
+                if show_nums && let Ok(mut guard) = mounted_gutter_scroll.try_borrow_mut() {
                     *guard = next_gutters.clone();
                 }
                 let next_top_h: f32 = (next_start as f32) * row_stride;
@@ -1575,6 +2209,53 @@ pub(crate) fn mount_code_virtual_body_in_tree(
     }));
     if let Some(sn) = tree.get_node_mut(scroll_node) {
         sn.get_mut_handlers().set_on_scroll(Some(on_virtual_scroll));
+    }
+    if let Some((f_sig, f_tok)) = find_hook {
+        let find_scene: SceneHandle = ctx.get_scene().clone();
+        let find_index: Rc<CodeBlockVirtualIndex> = index;
+        let first_run: Cell<bool> = Cell::new(true);
+        let (v_find_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+            Effect::new(move || {
+                let st: CodeFindState = f_sig.get();
+                let live_tok: ThemeTokens = use_live_tokens(f_tok);
+                if first_run.replace(false) && !st.get_open() {
+                    return;
+                }
+                let live_eva: CodeThemePalette = CodeThemePalette::resolve(live_tok.get_mode());
+                let find_theme: CodeFindTheme = CodeFindTheme::resolve(live_tok);
+                let find_arg: Option<(&CodeFindState, CodeFindTheme)> =
+                    if st.get_open() && !st.get_matches().is_empty() {
+                        Some((&st, find_theme))
+                    } else {
+                        None
+                    };
+                find_scene.with_write(
+                    |scene_tree: &mut SceneTree| {
+                        let (cur_start, cur_end): (usize, usize) = active_range.get();
+                        let (next_g, next_c): (Vec<NodeId>, Vec<NodeId>) =
+                            build_code_virtual_window_with_find_in_tree(
+                                scene_tree,
+                                &find_index,
+                                live_eva,
+                                (show_nums, code_font_size, cur_start, cur_end),
+                                find_arg,
+                            );
+                        if let Ok(mut guard) = mounted_code_rows.try_borrow_mut() {
+                            *guard = next_c.clone();
+                        }
+                        scene_tree.replace_children(code_win_host, next_c);
+                        if let Some((_, g_host, _)) = gutter_slots {
+                            if let Ok(mut guard) = mounted_gutter_rows.try_borrow_mut() {
+                                *guard = next_g.clone();
+                            }
+                            scene_tree.replace_children(g_host, next_g);
+                        }
+                    },
+                    (),
+                );
+            })
+        });
+        tree.attach_scope(body_row, v_find_scope);
     }
     (body_row, code_h_scroll, code_col)
 }

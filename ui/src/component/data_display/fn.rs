@@ -673,6 +673,52 @@ pub(crate) fn draw_euv_icon(
                 stroke_width,
             );
         }
+        EuvIconName::ArrowUp => {
+            icon_line(
+                display_list,
+                icon_pt(ox, oy, tex_u, 8.0, 12.6),
+                icon_pt(ox, oy, tex_u, 8.0, 3.6),
+                color,
+                stroke_width,
+            );
+            icon_line(
+                display_list,
+                icon_pt(ox, oy, tex_u, 4.2, 7.4),
+                icon_pt(ox, oy, tex_u, 8.0, 3.6),
+                color,
+                stroke_width,
+            );
+            icon_line(
+                display_list,
+                icon_pt(ox, oy, tex_u, 8.0, 3.6),
+                icon_pt(ox, oy, tex_u, 11.8, 7.4),
+                color,
+                stroke_width,
+            );
+        }
+        EuvIconName::ArrowDown => {
+            icon_line(
+                display_list,
+                icon_pt(ox, oy, tex_u, 8.0, 3.4),
+                icon_pt(ox, oy, tex_u, 8.0, 12.4),
+                color,
+                stroke_width,
+            );
+            icon_line(
+                display_list,
+                icon_pt(ox, oy, tex_u, 4.2, 8.6),
+                icon_pt(ox, oy, tex_u, 8.0, 12.4),
+                color,
+                stroke_width,
+            );
+            icon_line(
+                display_list,
+                icon_pt(ox, oy, tex_u, 8.0, 12.4),
+                icon_pt(ox, oy, tex_u, 11.8, 8.6),
+                color,
+                stroke_width,
+            );
+        }
     }
 }
 

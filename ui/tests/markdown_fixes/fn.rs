@@ -5838,14 +5838,16 @@ fn virtualized_code_block_five_thousand_lines_checkpoint_parity_and_fast_mount()
                 );
                 assert!(eg.is_empty() && ec.is_empty());
                 let sv: NodeId = tree.create_scroll_view(Style::default());
-                let (br, _, _): (NodeId, NodeId, NodeId) = mount_code_virtual_body_in_tree(
-                    tree,
-                    &ctx,
-                    sv,
-                    Rc::clone(&no_gutter_index),
-                    eva,
-                    (0.0, false, TextSelectMode::None, true, 13.0, 320.0),
-                );
+                let (br, _, _): (NodeId, NodeId, NodeId) =
+                    mount_code_virtual_body_with_find_in_tree(
+                        tree,
+                        &ctx,
+                        sv,
+                        Rc::clone(&no_gutter_index),
+                        eva,
+                        (0.0, false, TextSelectMode::None, true, 13.0, 320.0),
+                        None,
+                    );
                 tree.append_child(sv, br);
                 sv
             },

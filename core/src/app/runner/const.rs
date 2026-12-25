@@ -15,12 +15,6 @@ pub(crate) const TOUCH_MIN_FLING_DRAG_DP: f32 = 8.0;
 /// Minimum release velocity in logical pixels per second required to launch touch scroll inertia.
 pub(crate) const TOUCH_MIN_FLING_SPEED_DP_S: f32 = 42.0;
 
-/// Native action argument instructing the host OS to display the system soft keyboard / IME.
-pub(crate) const IME_ACTION_SHOW: &str = "show";
-
-/// Native action argument instructing the host OS to dismiss the system soft keyboard / IME.
-pub(crate) const IME_ACTION_HIDE: &str = "hide";
-
 /// Inactive scrollbar thumb drag axis sentinel.
 pub(crate) const SCROLLBAR_AXIS_NONE: u8 = 0;
 
@@ -231,6 +225,12 @@ pub(crate) const APP_GUEST_WIN_CMD_CLOSE: u8 = 5;
 
 /// Wire tag for guest window command `RequestRedraw`.
 pub(crate) const APP_GUEST_WIN_CMD_REQUEST_REDRAW: u8 = 6;
+
+/// Wire tag for forwarding a guest `dispatch_native_action(kind, arg1, arg2)` call to the host bridge.
+pub(crate) const APP_GUEST_WIN_CMD_NATIVE_ACTION: u8 = 0x11;
+
+/// Wire tag for synchronizing guest UTF-16 IME text and selection context with the host platform.
+pub(crate) const APP_GUEST_WIN_CMD_IME_CONTEXT: u8 = 0x12;
 
 /// Native action bridge kind for guest structured log messages.
 pub(crate) const APP_GUEST_LOG_NATIVE_ACTION: &str = "guest_log";

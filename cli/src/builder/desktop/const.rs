@@ -37,6 +37,39 @@ pub(crate) const DESKTOP_LINUX_ENTRY_BODY: &str = "[Desktop Entry]\nType=Applica
 /// Environment variable forwarding the explicit build version into compiled Rust binaries.
 pub(crate) const ENV_DESKTOP_BUILD_VERSION: &str = "EUV_BUILD_VERSION";
 
+/// Environment variable setting the macOS minimum deployment target for Cargo and C/Obj-C toolchains.
+pub(crate) const ENV_MACOSX_DEPLOYMENT_TARGET: &str = "MACOSX_DEPLOYMENT_TARGET";
+
+/// Environment variable forwarding compiler flags to Cargo desktop builds.
+pub(crate) const ENV_DESKTOP_RUSTFLAGS: &str = "RUSTFLAGS";
+
+/// Optional environment variable specifying a target Linux glibc ceiling (e.g. `"2.28"`) built via `cargo zigbuild`.
+pub(crate) const ENV_LINUX_GLIBC: &str = "EUV_LINUX_GLIBC";
+
+/// Optional environment variable injecting extra comma-separated Debian `Depends` packages into `.deb` metadata.
+pub(crate) const ENV_LINUX_DEB_EXTRA_DEPENDS: &str = "EUV_LINUX_DEB_EXTRA_DEPENDS";
+
+/// Cargo `zigbuild` subcommand used when targeting a pinned older Linux glibc baseline.
+pub(crate) const DESKTOP_ARG_ZIGBUILD: &str = "zigbuild";
+
+/// Rustc static MSVC CRT flag eliminating external `VCRUNTIME140.dll` runtime dependencies on Windows.
+pub(crate) const DESKTOP_WIN_CRT_STATIC_FLAG: &str = "-C target-feature=+crt-static";
+
+/// Substring checked before appending `DESKTOP_WIN_CRT_STATIC_FLAG`.
+pub(crate) const DESKTOP_WIN_CRT_STATIC_TOKEN: &str = "crt-static";
+
+/// Target triple suffix identifying MSVC Windows targets.
+pub(crate) const DESKTOP_TRIPLE_MSVC_SUFFIX: &str = "-msvc";
+
+/// Target triple suffix identifying GNU Linux targets eligible for glibc version pinning.
+pub(crate) const DESKTOP_TRIPLE_LINUX_GNU_SUFFIX: &str = "-unknown-linux-gnu";
+
+/// Default Debian `Depends` baseline matching the glibc 2.28 release target.
+pub(crate) const DEB_DEFAULT_DEPENDS: &str = "libc6 (>= 2.28)";
+
+/// Minimum macOS deployment version for Intel (`x86_64`) bundles.
+pub(crate) const MACOS_MIN_SYSTEM_VERSION_X86_64: &str = "10.15";
+
 /// Platform label for macOS desktop bundles.
 pub(crate) const DESKTOP_LABEL_MACOS: &str = "macos";
 
@@ -189,9 +222,8 @@ pub(crate) const DEB_DEFAULT_MAINTAINER: &str = "EUV Developers <dev@devhub.vip>
 /// Post-install shell script refreshing desktop entries and icon caches after `.deb` installation.
 pub(crate) const DEB_POSTINST_SCRIPT: &str = "#!/bin/sh\nset -e\nif command -v update-desktop-database >/dev/null 2>&1; then\n  update-desktop-database -q /usr/share/applications || true\nfi\nif command -v gtk-update-icon-cache >/dev/null 2>&1; then\n  gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true\nfi\n";
 
-/// Minimum macOS version declared inside generated `.app/Contents/Info.plist`.
-#[cfg(any(test, target_os = "macos"))]
-pub(crate) const MACOS_MIN_SYSTEM_VERSION: &str = "12.0";
+/// Minimum macOS version declared inside generated Apple Silicon (`.app/Contents/Info.plist`) bundles.
+pub(crate) const MACOS_MIN_SYSTEM_VERSION: &str = "11.0";
 
 /// Maximum `hdiutil create` attempts used to ride out transient macOS `Resource busy` lockouts.
 #[cfg(target_os = "macos")]
@@ -377,6 +409,8 @@ pub(crate) const WINDOWS_APP_MANIFEST_TEMPLATE: &str = "<?xml version=\"1.0\" en
     <application>\n\
       <supportedOS Id=\"{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}\"/>\n\
       <supportedOS Id=\"{1f676c76-80e1-4239-95bb-83d0f6d0da78}\"/>\n\
+      <supportedOS Id=\"{4a2f28e3-53b9-4441-ba9c-d69d4a4a6e38}\"/>\n\
+      <supportedOS Id=\"{35138b9a-5d96-4fbd-8e2d-a2440225f93a}\"/>\n\
     </application>\n\
   </compatibility>\n\
   <application xmlns=\"urn:schemas-microsoft-com:asm.v3\">\n\

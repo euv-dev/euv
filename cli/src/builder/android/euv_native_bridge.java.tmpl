@@ -103,13 +103,15 @@ public final class EuvNativeBridge {
                 int advPx = Math.max(1, Math.round(rawAdv));
                 int advQ4 = Math.max(1, Math.round(rawAdv * 16.0f));
                 int layoutW = Math.min(1024, Math.max(1, (int) Math.ceil(rawAdv) + (int) Math.ceil(clampedSize * 2.0f)));
-                StaticLayout layout = StaticLayout.Builder.obtain(text, 0, text.length(), GLYPH_PAINT, layoutW)
+                StaticLayout.Builder slBuilder = StaticLayout.Builder.obtain(text, 0, text.length(), GLYPH_PAINT, layoutW)
                     .setAlignment(Layout.Alignment.ALIGN_NORMAL)
                     .setTextDirection(TextDirectionHeuristics.FIRSTSTRONG_LTR)
                     .setIncludePad(true)
-                    .setUseLineSpacingFromFallbacks(true)
-                    .setMaxLines(1)
-                    .build();
+                    .setMaxLines(1);
+                if (Build.VERSION.SDK_INT >= 28) {
+                    slBuilder.setUseLineSpacingFromFallbacks(true);
+                }
+                StaticLayout layout = slBuilder.build();
                 boolean isRtl = layout.getLineCount() > 0 && layout.getParagraphDirection(0) == Layout.DIR_RIGHT_TO_LEFT;
                 float lineLeft = layout.getLineCount() > 0 ? layout.getLineLeft(0) : 0.0f;
                 float lineRight = layout.getLineCount() > 0 ? layout.getLineRight(0) : rawAdv;
@@ -406,6 +408,12 @@ public final class EuvNativeBridge {
                         }
                         break;
                     }
+                    case "launch_bg": {
+                        if (act instanceof EuvActivity) {
+                            ((EuvActivity) act).applyAndPersistLaunchBackground(a1, "1".equals(a2));
+                        }
+                        break;
+                    }
                     case "clipboard": {
                         ClipboardManager cm = (ClipboardManager) act.getSystemService(Context.CLIPBOARD_SERVICE);
                         if (cm != null) {
@@ -435,7 +443,11 @@ public final class EuvNativeBridge {
                     case "haptic": {
                         Vibrator vib = (Vibrator) act.getSystemService(Context.VIBRATOR_SERVICE);
                         if (vib != null && vib.hasVibrator()) {
-                            vib.vibrate(VibrationEffect.createOneShot(45, VibrationEffect.DEFAULT_AMPLITUDE));
+                            if (Build.VERSION.SDK_INT >= 26) {
+                                vib.vibrate(VibrationEffect.createOneShot(45, VibrationEffect.DEFAULT_AMPLITUDE));
+                            } else {
+                                vib.vibrate(45);
+                            }
                         }
                         break;
                     }
@@ -453,14 +465,19 @@ public final class EuvNativeBridge {
                             act.requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 201);
                         }
                         if (nm != null) {
-                            NotificationChannel ch = new NotificationChannel(
-                                CHANNEL_ID,
-                                "Euv Native Alerts",
-                                NotificationManager.IMPORTANCE_HIGH
-                            );
-                            nm.createNotificationChannel(ch);
-                            Notification.Builder b = new Notification.Builder(act, CHANNEL_ID)
-                                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                            Notification.Builder b;
+                            if (Build.VERSION.SDK_INT >= 26) {
+                                NotificationChannel ch = new NotificationChannel(
+                                    CHANNEL_ID,
+                                    "Euv Native Alerts",
+                                    NotificationManager.IMPORTANCE_HIGH
+                                );
+                                nm.createNotificationChannel(ch);
+                                b = new Notification.Builder(act, CHANNEL_ID);
+                            } else {
+                                b = new Notification.Builder(act);
+                            }
+                            b.setSmallIcon(android.R.drawable.ic_dialog_info)
                                 .setContentTitle(a1.isEmpty() ? "Euv Studio" : a1)
                                 .setContentText(a2.isEmpty() ? "Native notification dispatched" : a2)
                                 .setAutoCancel(!"island".equals(k))
@@ -498,18 +515,23 @@ public final class EuvNativeBridge {
                             notifPermRequested = true;
                             act.requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 201);
                         }
-                        NotificationChannel ch = new NotificationChannel(
-                            DOWNLOAD_CHANNEL_ID,
-                            "Downloads & Updates",
-                            NotificationManager.IMPORTANCE_LOW
-                        );
-                        ch.setSound(null, null);
-                        ch.enableVibration(false);
-                        nm.createNotificationChannel(ch);
                         boolean ongoing = "active".equals(state);
                         int icon = ongoing ? android.R.drawable.stat_sys_download : android.R.drawable.stat_sys_download_done;
-                        Notification.Builder b = new Notification.Builder(act, DOWNLOAD_CHANNEL_ID)
-                            .setSmallIcon(icon)
+                        Notification.Builder b;
+                        if (Build.VERSION.SDK_INT >= 26) {
+                            NotificationChannel ch = new NotificationChannel(
+                                DOWNLOAD_CHANNEL_ID,
+                                "Downloads & Updates",
+                                NotificationManager.IMPORTANCE_LOW
+                            );
+                            ch.setSound(null, null);
+                            ch.enableVibration(false);
+                            nm.createNotificationChannel(ch);
+                            b = new Notification.Builder(act, DOWNLOAD_CHANNEL_ID);
+                        } else {
+                            b = new Notification.Builder(act);
+                        }
+                        b.setSmallIcon(icon)
                             .setContentTitle(title)
                             .setContentText(a2)
                             .setOnlyAlertOnce(true)
@@ -606,7 +628,7 @@ public final class EuvNativeBridge {
                         boolean enableFs = "on".equals(a1);
                         if (act instanceof EuvActivity) {
                             ((EuvActivity) act).setImmersiveFullscreen(enableFs);
-                        } else {
+                        } else if (Build.VERSION.SDK_INT >= 30) {
                             WindowInsetsController ctrl = act.getWindow().getInsetsController();
                             if (ctrl != null) {
                                 if (enableFs) {
@@ -616,6 +638,17 @@ public final class EuvNativeBridge {
                                     ctrl.show(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
                                 }
                             }
+                        } else if (act.getWindow() != null && act.getWindow().getDecorView() != null) {
+                            View decor = act.getWindow().getDecorView();
+                            int flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
+                            if (enableFs) {
+                                flags |= View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                                    | View.SYSTEM_UI_FLAG_FULLSCREEN
+                                    | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION;
+                            }
+                            decor.setSystemUiVisibility(flags);
                         }
                         break;
                     }

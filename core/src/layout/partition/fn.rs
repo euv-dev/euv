@@ -41,11 +41,12 @@ pub(crate) fn is_node_gpu_layout_supported(node: &SceneNode) -> bool {
                 return false;
             }
             matches!(
-                layout.get_flex_direction(),
+                layout.effective_flex_direction(),
                 FlexDirection::Row | FlexDirection::Column
             )
         }
-        Display::Block | Display::Grid | Display::None => true,
+        Display::Grid => layout.get_direction() == LayoutDirection::Ltr,
+        Display::Block | Display::None => true,
     }
 }
 

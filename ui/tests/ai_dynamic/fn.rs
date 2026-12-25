@@ -3067,12 +3067,14 @@ fn round1_incremental_compiler_and_reconciler_cover_all_edge_branches() {
             gap: -1.0,
             wrap: false,
             align: AiDynamicAlign::End,
+            dir: String::new(),
             children: Vec::new(),
         },
         AiDynamicNode::Grid {
             columns: 2,
             template: String::new(),
             gap: -1.0,
+            dir: String::new(),
             children: Vec::new(),
         },
         AiDynamicNode::Card {
@@ -3234,6 +3236,7 @@ fn round1_incremental_compiler_and_reconciler_cover_all_edge_branches() {
             gap: 8.0,
             wrap: false,
             align: AiDynamicAlign::Center,
+            dir: String::new(),
             children: vec![AiDynamicNode::Text {
                 text: "Swapped Root".to_string(),
                 style: AiDynamicTextStyle::Body,
@@ -5088,4 +5091,106 @@ fn round8_permission_prompt_ui_and_dynamic_host_service_ops() {
     assert!(direct_allow.get());
     assert!(direct_deny.get());
     assert_eq!(host_events.borrow().len(), 6);
+}
+
+#[test]
+fn round9_a11y_high_contrast_theme_and_dynamic_rtl_i18n_parity() {
+    let base_dark: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Dark);
+    let base_light: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let prefs: A11yPreferences = A11yPreferences::new(true, true, true, 1.5);
+    let hc_dark: ThemeTokens = base_dark.with_a11y_preferences(&prefs);
+    let hc_light: ThemeTokens = base_light.with_a11y_preferences(&prefs);
+    assert!(hc_dark.get_geometry().get_border_width() >= 1.5);
+    assert!(hc_dark.get_geometry().get_ring_width() >= 2.5);
+    assert!(hc_dark.get_geometry().get_font_body() > base_dark.get_geometry().get_font_body());
+    assert!(
+        ThemeTokens::contrast_ratio(
+            hc_dark.get_palette().get_foreground(),
+            hc_dark.get_palette().get_background()
+        ) >= CONTRAST_MIN_AAA
+    );
+    assert!(
+        ThemeTokens::contrast_ratio(
+            hc_light.get_palette().get_foreground(),
+            hc_light.get_palette().get_background()
+        ) >= CONTRAST_MIN_AAA
+    );
+    assert_eq!(parse_ai_dynamic_direction("rtl"), LayoutDirection::Rtl);
+    assert_eq!(parse_ai_dynamic_direction("ltr"), LayoutDirection::Ltr);
+    assert_eq!(parse_ai_dynamic_direction("ar-EG"), LayoutDirection::Rtl);
+    assert_eq!(parse_ai_dynamic_direction("ja-JP"), LayoutDirection::Ltr);
+    let spec: AiDynamicSpec = AiDynamicSpec::parse(
+        r##"{
+            "title": "Round 9 RTL & i18n",
+            "state": { "out_rtl": false, "out_plural": "", "out_num": "", "out_cur": "" },
+            "on_mount": [
+                {
+                    "op": "run_script",
+                    "code": "state.out_rtl = is_rtl('ar-SA'); state.out_plural = plural_category('ar', 2) + ':' + plural_category('ru', 3) + ':' + plural_category('ar', 0) + ':' + plural_category('ar', 25) + ':' + plural_category('en', 1) + ':' + plural_category('zh', 5); state.out_num = format_number('de-DE', 1234.5, 2); state.out_cur = format_currency('en-US', 49.9, 'USD');"
+                }
+            ],
+            "root": {
+                "type": "column",
+                "children": [
+                    {
+                        "type": "row",
+                        "dir": "rtl",
+                        "gap": 8,
+                        "children": [
+                            { "type": "text", "text": "FirstRTL" },
+                            { "type": "text", "text": "SecondRTL" }
+                        ]
+                    },
+                    {
+                        "type": "grid",
+                        "columns": 2,
+                        "dir": "ar-SA",
+                        "gap": 8,
+                        "children": [
+                            { "type": "text", "text": "GridFirst" },
+                            { "type": "text", "text": "GridSecond" }
+                        ]
+                    }
+                ]
+            }
+        }"##,
+    )
+    .expect("parse round9 rtl i18n spec");
+    let mut state: AiDynamicStateMap = spec.get_initial_state().clone();
+    let initial: AiDynamicStateMap = state.clone();
+    let handlers: BTreeMap<String, Vec<AiDynamicOp>> = BTreeMap::new();
+    let scope: AiDynamicEvalScope = AiDynamicEvalScope::default();
+    let event_map: BTreeMap<String, Value> = BTreeMap::new();
+    let (_mutated, _toast, _evs, diag): AiDynamicTrackedExecOutcome =
+        execute_ai_dynamic_ops_tracked_with_policy(
+            spec.get_on_mount(),
+            &mut state,
+            &initial,
+            &handlers,
+            &scope,
+            &event_map,
+            ((800.0, 600.0), AiDynamicSandboxPolicy::default()),
+        );
+    assert!(diag.is_none());
+    assert_eq!(state.get("out_rtl"), Some(&Value::Bool(true)));
+    assert_eq!(
+        state.get("out_plural"),
+        Some(&Value::String("two:few:zero:many:one:other".to_string()))
+    );
+    assert_eq!(
+        state.get("out_num"),
+        Some(&Value::String("1.234,50".to_string()))
+    );
+    assert_eq!(
+        state.get("out_cur"),
+        Some(&Value::String("$49.90".to_string()))
+    );
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(420, 320).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win).set_mode(AppMode::Headless);
+    let mut app: App = App::new(cfg).unwrap();
+    let _: NodeId = app.mount(move || EuvAiDynamicUi::from_spec(spec.clone(), hc_dark).render());
+    let stats: FrameStats = app.step_frame().unwrap();
+    assert!(stats.get_layout_nodes() >= 5);
 }

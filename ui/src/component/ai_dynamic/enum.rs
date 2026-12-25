@@ -477,6 +477,9 @@ pub enum AiDynamicNode {
         /// Cross-axis item alignment.
         #[serde(default = "default_ai_dynamic_align_center")]
         align: AiDynamicAlign,
+        /// Optional horizontal layout direction (`"rtl"`, `"ltr"`, or a BCP-47 locale tag).
+        #[serde(default)]
+        dir: String,
         /// Ordered child nodes.
         #[serde(default)]
         children: Vec<Self>,
@@ -492,6 +495,9 @@ pub enum AiDynamicNode {
         /// Spacing between grid cells in logical pixels.
         #[serde(default = "default_ai_dynamic_gap")]
         gap: f32,
+        /// Optional horizontal layout direction (`"rtl"`, `"ltr"`, or a BCP-47 locale tag).
+        #[serde(default)]
+        dir: String,
         /// Ordered grid child nodes.
         #[serde(default)]
         children: Vec<Self>,

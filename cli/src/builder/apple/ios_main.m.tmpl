@@ -90,11 +90,91 @@ static void EuvApplySrgbLayerColorSpace(CAMetalLayer *ml) {
 @interface EuvViewController : UIViewController
 @property (nonatomic, strong) EuvCanvasView *canvasView;
 @property (nonatomic, assign) BOOL immersiveFullscreen;
+@property (nonatomic, assign) BOOL launchBgDark;
+@property (nonatomic, assign) BOOL hasLaunchBgOverride;
 - (void)applyImmersiveFullscreen:(BOOL)enabled;
 @end
 
 static __weak EuvCanvasView *gEuvActiveCanvasView = nil;
 static __weak EuvViewController *gEuvActiveViewController = nil;
+
+static UIColor *euvColorFromHexRgb(NSString *hexRgb) {
+    if (!hexRgb || hexRgb.length != 6) return nil;
+    unsigned int rgb = 0;
+    NSScanner *scanner = [NSScanner scannerWithString:hexRgb];
+    if (![scanner scanHexInt:&rgb] || !scanner.isAtEnd) return nil;
+    CGFloat r = ((rgb >> 16) & 0xFF) / 255.0;
+    CGFloat g = ((rgb >> 8) & 0xFF) / 255.0;
+    CGFloat b = (rgb & 0xFF) / 255.0;
+    return [UIColor colorWithRed:r green:g blue:b alpha:1.0];
+}
+
+static UIColor *euvResolveInitialLaunchBgColor(BOOL *outHasSaved, BOOL *outIsDark) {
+    BOOL sysDark = (UITraitCollection.currentTraitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    NSString *savedHex = [defaults stringForKey:@"euv_launch_bg_rgb"];
+    UIColor *parsed = euvColorFromHexRgb(savedHex);
+    if (parsed != nil) {
+        BOOL savedDark = [defaults boolForKey:@"euv_launch_bg_dark"];
+        BOOL hasFollows = ([defaults objectForKey:@"euv_launch_bg_follows_sys"] != nil);
+        BOOL followsSys = hasFollows ? [defaults boolForKey:@"euv_launch_bg_follows_sys"] : YES;
+        if (!followsSys || savedDark == sysDark) {
+            if (outHasSaved) *outHasSaved = YES;
+            if (outIsDark) *outIsDark = savedDark;
+            return parsed;
+        }
+    }
+    if (outHasSaved) *outHasSaved = NO;
+    if (outIsDark) *outIsDark = sysDark;
+    return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
+        if (traits.userInterfaceStyle == UIUserInterfaceStyleDark) {
+            return [UIColor colorWithRed:(9.0 / 255.0) green:(9.0 / 255.0) blue:(11.0 / 255.0) alpha:1.0];
+        }
+        return [UIColor colorWithRed:(250.0 / 255.0) green:(250.0 / 255.0) blue:(250.0 / 255.0) alpha:1.0];
+    }];
+}
+
+static void euvKeychainMirrorSet(NSString *key, NSString *value);
+
+static void euvApplyAndPersistLaunchBg(NSString *hexRgb, BOOL isDark) {
+    UIColor *bg = euvColorFromHexRgb(hexRgb);
+    if (!bg) {
+        bg = isDark
+            ? [UIColor colorWithRed:(9.0 / 255.0) green:(9.0 / 255.0) blue:(11.0 / 255.0) alpha:1.0]
+            : [UIColor colorWithRed:(250.0 / 255.0) green:(250.0 / 255.0) blue:(250.0 / 255.0) alpha:1.0];
+    }
+    BOOL osDark = (UITraitCollection.currentTraitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
+    BOOL followsSys = (isDark == osDark);
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    NSString *prevHex = [defaults stringForKey:@"euv_launch_bg_rgb"];
+    BOOL prevDark = [defaults boolForKey:@"euv_launch_bg_dark"];
+    BOOL prevFollows = [defaults boolForKey:@"euv_launch_bg_follows_sys"];
+    if (![prevHex isEqualToString:hexRgb] || prevDark != isDark || prevFollows != followsSys
+        || [defaults objectForKey:@"euv_launch_bg_dark"] == nil
+        || [defaults objectForKey:@"euv_launch_bg_follows_sys"] == nil) {
+        if (hexRgb.length == 6) {
+            [defaults setObject:hexRgb forKey:@"euv_launch_bg_rgb"];
+            euvKeychainMirrorSet(@"euv_launch_bg_rgb", hexRgb);
+        }
+        [defaults setBool:isDark forKey:@"euv_launch_bg_dark"];
+        [defaults setBool:followsSys forKey:@"euv_launch_bg_follows_sys"];
+        [defaults synchronize];
+        euvKeychainMirrorSet(@"euv_launch_bg_dark", isDark ? @"1" : @"0");
+    }
+    EuvCanvasView *v = gEuvActiveCanvasView;
+    if (v) {
+        v.backgroundColor = bg;
+        if (v.window) {
+            v.window.backgroundColor = bg;
+        }
+    }
+    EuvViewController *vc = gEuvActiveViewController;
+    if (vc) {
+        vc.hasLaunchBgOverride = YES;
+        vc.launchBgDark = isDark;
+        [vc setNeedsStatusBarAppearanceUpdate];
+    }
+}
 
 int32_t euv_ios_invoke_native_action(const char *kind, const char *arg1, const char *arg2) {
     NSString *k = kind ? [NSString stringWithUTF8String:kind] : @"";
@@ -201,6 +281,8 @@ int32_t euv_ios_invoke_native_action(const char *kind, const char *arg1, const c
             UIImpactFeedbackGenerator *gen = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
             [gen prepare];
             [gen impactOccurred];
+        } else if ([k isEqualToString:@"launch_bg"]) {
+            euvApplyAndPersistLaunchBg(a1, [a2 isEqualToString:@"1"]);
         } else if ([k isEqualToString:@"notify"] || [k isEqualToString:@"island"]) {
             UNUserNotificationCenter *center = [UNUserNotificationCenter currentNotificationCenter];
             [center requestAuthorizationWithOptions:(UNAuthorizationOptionAlert | UNAuthorizationOptionSound | UNAuthorizationOptionBadge)
@@ -252,7 +334,7 @@ int32_t euv_ios_invoke_native_action(const char *kind, const char *arg1, const c
             }
         }
     };
-    if ([k isEqualToString:@"webview"] && [NSThread isMainThread]) {
+    if (([k isEqualToString:@"webview"] || [k isEqualToString:@"launch_bg"]) && [NSThread isMainThread]) {
         runBlock();
     } else {
         dispatch_async(dispatch_get_main_queue(), runBlock);
@@ -704,7 +786,7 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
         euv_ios_configure_metal_capabilities(
             _handle,
             directReady,
-            (_blitPipeline != nil && _metalQueue != nil) ? 1 : 0
+            (_metalDevice != nil && _metalQueue != nil) ? 1 : 0
         );
         NSString *initLoc = [[NSLocale preferredLanguages] firstObject];
         if (!initLoc || initLoc.length == 0) {
@@ -981,7 +1063,9 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
 - (instancetype)initWithFrame:(CGRect)frame {
     self = [super initWithFrame:frame];
     if (self) {
-        self.backgroundColor = [UIColor systemBackgroundColor];
+        BOOL hasSavedBg = NO;
+        BOOL savedDark = NO;
+        self.backgroundColor = euvResolveInitialLaunchBgColor(&hasSavedBg, &savedDark);
         self.opaque = YES;
         self.multipleTouchEnabled = YES;
         gEuvActiveCanvasView = self;
@@ -1051,16 +1135,6 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
                 ml.contentsScale = scale;
                 _metalQueue = [_metalDevice newCommandQueue];
                 _inFlightSemaphore = dispatch_semaphore_create(3);
-                NSString *msl = @"#include <metal_stdlib>\nusing namespace metal;\nstruct VsOut{float4 pos [[position]];float2 uv;};\nvertex VsOut euv_ios_blit_vs(uint vid [[vertex_id]]){float2 p=float2((vid==1)?3.0:-1.0,(vid==2)?-3.0:1.0);VsOut o;o.pos=float4(p,0.0,1.0);o.uv=float2(p.x*0.5+0.5,0.5-p.y*0.5);return o;}\nfragment float4 euv_ios_blit_fs(VsOut in [[stage_in]],texture2d<float> tex [[texture(0)]]){constexpr sampler s(filter::linear,address::clamp_to_edge);return tex.sample(s,in.uv);}\n";
-                NSError *err = nil;
-                id<MTLLibrary> lib = [_metalDevice newLibraryWithSource:msl options:nil error:&err];
-                if (lib) {
-                    MTLRenderPipelineDescriptor *pdesc = [[MTLRenderPipelineDescriptor alloc] init];
-                    pdesc.vertexFunction = [lib newFunctionWithName:@"euv_ios_blit_vs"];
-                    pdesc.fragmentFunction = [lib newFunctionWithName:@"euv_ios_blit_fs"];
-                    pdesc.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm;
-                    _blitPipeline = [_metalDevice newRenderPipelineStateWithDescriptor:pdesc error:&err];
-                }
             }
         }
         NSInteger maxHz = UIScreen.mainScreen.maximumFramesPerSecond;
@@ -1106,14 +1180,25 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
             euv_ios_configure_metal_capabilities(
                 _handle,
                 directReady,
-                (_blitPipeline != nil && _metalQueue != nil) ? 1 : 0
+                (_metalDevice != nil && _metalQueue != nil) ? 1 : 0
             );
+            NSString *initLoc = [[NSLocale preferredLanguages] firstObject];
+            if (!initLoc || initLoc.length == 0) {
+                initLoc = [[NSLocale currentLocale] localeIdentifier];
+            }
+            if (initLoc && initLoc.length > 0) {
+                euv_ios_locale(_handle, [initLoc UTF8String]);
+            }
         }
         if (@available(iOS 17.0, *)) {
             [self registerForTraitChanges:@[UITraitDisplayScale.class] withTarget:self action:@selector(syncViewportScaleAndBounds)];
             [self registerForTraitChanges:@[UITraitUserInterfaceStyle.class] withTarget:self action:@selector(syncThemeTrait)];
         }
         [self syncThemeTrait];
+        if (_handle && physW > 0 && physH > 0) {
+            _hasPresentedFirstFrame = YES;
+            [self presentFrameWithDt:[self nominalFrameDt] force:YES];
+        }
         _displayLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(onDisplayLink:)];
         [self applyActiveDisplayLinkFrameRateRange];
         [_displayLink addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
@@ -1301,6 +1386,21 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
     }
 }
 
+- (BOOL)ensureBlitPipelineReady {
+    if (_blitPipeline) return YES;
+    if (!_metalDevice) return NO;
+    NSString *msl = @"#include <metal_stdlib>\nusing namespace metal;\nstruct VsOut{float4 pos [[position]];float2 uv;};\nvertex VsOut euv_ios_blit_vs(uint vid [[vertex_id]]){float2 p=float2((vid==1)?3.0:-1.0,(vid==2)?-3.0:1.0);VsOut o;o.pos=float4(p,0.0,1.0);o.uv=float2(p.x*0.5+0.5,0.5-p.y*0.5);return o;}\nfragment float4 euv_ios_blit_fs(VsOut in [[stage_in]],texture2d<float> tex [[texture(0)]]){constexpr sampler s(filter::linear,address::clamp_to_edge);return tex.sample(s,in.uv);}\n";
+    NSError *err = nil;
+    id<MTLLibrary> lib = [_metalDevice newLibraryWithSource:msl options:nil error:&err];
+    if (!lib) return NO;
+    MTLRenderPipelineDescriptor *pdesc = [[MTLRenderPipelineDescriptor alloc] init];
+    pdesc.vertexFunction = [lib newFunctionWithName:@"euv_ios_blit_vs"];
+    pdesc.fragmentFunction = [lib newFunctionWithName:@"euv_ios_blit_fs"];
+    pdesc.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm;
+    _blitPipeline = [_metalDevice newRenderPipelineStateWithDescriptor:pdesc error:&err];
+    return (_blitPipeline != nil);
+}
+
 - (BOOL)presentMetalUploadPixels:(const uint8_t *)pixels
                            width:(uint32_t)w
                           height:(uint32_t)h
@@ -1310,7 +1410,7 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
     if (!pixels || w == 0 || h == 0 || w > 16384u || h > 16384u) {
         return NO;
     }
-    if (!_metalDevice || !_metalQueue || !_blitPipeline || ![self.layer isKindOfClass:[CAMetalLayer class]]) {
+    if (!_metalDevice || !_metalQueue || ![self ensureBlitPipelineReady] || ![self.layer isKindOfClass:[CAMetalLayer class]]) {
         return NO;
     }
     CAMetalLayer *ml = (CAMetalLayer *)self.layer;
@@ -2227,6 +2327,13 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
     return self.immersiveFullscreen;
 }
 
+- (UIStatusBarStyle)preferredStatusBarStyle {
+    if (self.hasLaunchBgOverride) {
+        return self.launchBgDark ? UIStatusBarStyleLightContent : UIStatusBarStyleDarkContent;
+    }
+    return UIStatusBarStyleDefault;
+}
+
 - (BOOL)prefersHomeIndicatorAutoHidden {
     return self.immersiveFullscreen;
 }
@@ -2455,8 +2562,15 @@ static void euvPersistHotUpdateDeepLinkConfig(NSURL *url) {
         windowScene.sizeRestrictions.maximumSize = CGSizeMake(CGFLOAT_MAX, CGFLOAT_MAX);
     }
     self.window = [[UIWindow alloc] initWithWindowScene:windowScene];
-    self.window.backgroundColor = [UIColor systemBackgroundColor];
-    self.window.rootViewController = [[EuvViewController alloc] init];
+    BOOL hasSavedBg = NO;
+    BOOL savedDark = NO;
+    self.window.backgroundColor = euvResolveInitialLaunchBgColor(&hasSavedBg, &savedDark);
+    EuvViewController *rootVc = [[EuvViewController alloc] init];
+    if (hasSavedBg) {
+        rootVc.hasLaunchBgOverride = YES;
+        rootVc.launchBgDark = savedDark;
+    }
+    self.window.rootViewController = rootVc;
     [self.window makeKeyAndVisible];
     [self syncWindowGeometry:windowScene];
     if (connectionOptions && connectionOptions.URLContexts.count > 0) {
@@ -2555,7 +2669,7 @@ static void euvPersistHotUpdateDeepLinkConfig(NSURL *url) {
     }
 }
 
-- (void)windowScene:(UIWindowScene *)windowScene didUpdateEffectiveGeometry:(UIWindowSceneGeometry *)previousEffectiveGeometry {
+- (void)windowScene:(UIWindowScene *)windowScene didUpdateEffectiveGeometry:(UIWindowSceneGeometry *)previousEffectiveGeometry API_AVAILABLE(ios(16.0)) {
     [self syncWindowGeometry:windowScene];
 }
 

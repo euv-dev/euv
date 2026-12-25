@@ -51,9 +51,6 @@ pub(crate) fn build_web_rustflags(existing: Option<&str>) -> String {
     if !base.contains(WEB_RUSTFLAG_GETRANDOM_TOKEN) {
         parts.push(WEB_RUSTFLAG_GETRANDOM.to_string());
     }
-    if !base.contains(WEB_RUSTFLAG_SIMD128_TOKEN) {
-        parts.push(WEB_RUSTFLAG_SIMD128.to_string());
-    }
     parts.join(" ")
 }
 

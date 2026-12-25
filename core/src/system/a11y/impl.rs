@@ -1408,67 +1408,78 @@ impl A11yTree {
             if idx > 0 {
                 out.push(',');
             }
-            let props: &A11yProps = node.get_props();
-            let bounds: Rect = node.get_bounds();
-            out.push_str(A11Y_JSON_NODE_ID);
-            out.push_str(&node.get_id().get_index().to_string());
-            out.push_str(A11Y_JSON_ROLE);
-            out.push_str(props.get_role().as_str());
-            out.push_str(A11Y_JSON_NATIVE_ROLE);
-            out.push_str(props.get_role().native_role_name(platform));
-            out.push_str(A11Y_JSON_LABEL);
-            Self::push_json_escaped(&mut out, props.get_label());
-            out.push_str(A11Y_JSON_HINT);
-            Self::push_json_escaped(&mut out, props.get_hint());
-            out.push_str(A11Y_JSON_VALUE);
-            Self::push_json_escaped(&mut out, props.get_value());
-            out.push_str(A11Y_JSON_LIVE);
-            out.push_str(props.get_live_region().as_str());
-            out.push_str(A11Y_JSON_FOCUSED);
-            out.push_str(if node.get_focused() {
-                A11Y_JSON_TRUE
-            } else {
-                A11Y_JSON_FALSE
-            });
-            out.push_str(A11Y_JSON_DISABLED);
-            out.push_str(if props.get_disabled() {
-                A11Y_JSON_TRUE
-            } else {
-                A11Y_JSON_FALSE
-            });
-            out.push_str(A11Y_JSON_MODAL);
-            out.push_str(if props.get_modal() {
-                A11Y_JSON_TRUE
-            } else {
-                A11Y_JSON_FALSE
-            });
-            out.push_str(A11Y_JSON_HEADING);
-            out.push_str(&props.get_heading_level().to_string());
-            out.push_str(A11Y_JSON_CHECKED);
-            Self::push_opt_bool(&mut out, props.checked_state());
-            out.push_str(A11Y_JSON_EXPANDED);
-            Self::push_opt_bool(&mut out, props.expanded_state());
-            out.push_str(A11Y_JSON_SELECTED);
-            Self::push_opt_bool(&mut out, props.selected_state());
-            out.push_str(A11Y_JSON_BOUNDS);
-            out.push_str(&format!(
-                "{:.1},{:.1},{:.1},{:.1}",
-                bounds.get_x(),
-                bounds.get_y(),
-                bounds.get_width(),
-                bounds.get_height()
-            ));
-            out.push_str(A11Y_JSON_CHILDREN);
-            for (c_idx, child_id) in node.get_children().iter().enumerate() {
-                if c_idx > 0 {
-                    out.push(',');
-                }
-                out.push_str(&child_id.get_index().to_string());
-            }
-            out.push_str(A11Y_JSON_SUFFIX);
+            Self::push_node_json(&mut out, node, platform);
         }
         out.push_str(A11Y_JSON_SUFFIX);
         out
+    }
+
+    /// Appends a single `A11yNode` JSON object onto `out` for full snapshots and incremental diffs.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut String` - Destination JSON output buffer.
+    /// - `&A11yNode` - Accessibility node to serialize.
+    /// - `PlatformKind` - Platform whose native role identifier is emitted.
+    pub(crate) fn push_node_json(out: &mut String, node: &A11yNode, platform: PlatformKind) {
+        let props: &A11yProps = node.get_props();
+        let bounds: Rect = node.get_bounds();
+        out.push_str(A11Y_JSON_NODE_ID);
+        out.push_str(&node.get_id().get_index().to_string());
+        out.push_str(A11Y_JSON_ROLE);
+        out.push_str(props.get_role().as_str());
+        out.push_str(A11Y_JSON_NATIVE_ROLE);
+        out.push_str(props.get_role().native_role_name(platform));
+        out.push_str(A11Y_JSON_LABEL);
+        Self::push_json_escaped(out, props.get_label());
+        out.push_str(A11Y_JSON_HINT);
+        Self::push_json_escaped(out, props.get_hint());
+        out.push_str(A11Y_JSON_VALUE);
+        Self::push_json_escaped(out, props.get_value());
+        out.push_str(A11Y_JSON_LIVE);
+        out.push_str(props.get_live_region().as_str());
+        out.push_str(A11Y_JSON_FOCUSED);
+        out.push_str(if node.get_focused() {
+            A11Y_JSON_TRUE
+        } else {
+            A11Y_JSON_FALSE
+        });
+        out.push_str(A11Y_JSON_DISABLED);
+        out.push_str(if props.get_disabled() {
+            A11Y_JSON_TRUE
+        } else {
+            A11Y_JSON_FALSE
+        });
+        out.push_str(A11Y_JSON_MODAL);
+        out.push_str(if props.get_modal() {
+            A11Y_JSON_TRUE
+        } else {
+            A11Y_JSON_FALSE
+        });
+        out.push_str(A11Y_JSON_HEADING);
+        out.push_str(&props.get_heading_level().to_string());
+        out.push_str(A11Y_JSON_CHECKED);
+        Self::push_opt_bool(out, props.checked_state());
+        out.push_str(A11Y_JSON_EXPANDED);
+        Self::push_opt_bool(out, props.expanded_state());
+        out.push_str(A11Y_JSON_SELECTED);
+        Self::push_opt_bool(out, props.selected_state());
+        out.push_str(A11Y_JSON_BOUNDS);
+        out.push_str(&format!(
+            "{:.1},{:.1},{:.1},{:.1}",
+            bounds.get_x(),
+            bounds.get_y(),
+            bounds.get_width(),
+            bounds.get_height()
+        ));
+        out.push_str(A11Y_JSON_CHILDREN);
+        for (c_idx, child_id) in node.get_children().iter().enumerate() {
+            if c_idx > 0 {
+                out.push(',');
+            }
+            out.push_str(&child_id.get_index().to_string());
+        }
+        out.push_str(A11Y_JSON_SUFFIX);
     }
 
     /// Selects the primary spoken string from `props` (`label` if non-empty, otherwise `value`).
@@ -1522,5 +1533,176 @@ impl A11yTree {
             Some(false) => out.push_str(A11Y_JSON_FALSE),
             None => out.push_str(A11Y_JSON_NULL),
         }
+    }
+}
+
+/// Native accessibility bridge protocol resolution for `A11yBridgeTarget`.
+impl A11yBridgeTarget {
+    /// Selects the canonical native accessibility bridge target for `platform`.
+    ///
+    /// # Arguments
+    ///
+    /// - `PlatformKind` - Target execution platform.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Native bridge protocol identifier.
+    #[must_use]
+    pub const fn for_platform(platform: PlatformKind) -> Self {
+        match platform {
+            PlatformKind::MacOs | PlatformKind::Ios | PlatformKind::IpadOs => Self::NsAccessibility,
+            PlatformKind::Windows => Self::UiAutomation,
+            PlatformKind::Linux => Self::AtSpi2,
+            PlatformKind::Android => Self::AndroidAccessibility,
+            PlatformKind::HarmonyOs => Self::HarmonyAccessibility,
+            PlatformKind::Web
+            | PlatformKind::Wearable
+            | PlatformKind::MiniApp
+            | PlatformKind::QuickApp
+            | PlatformKind::Terminal
+            | PlatformKind::TerminalCli
+            | PlatformKind::Headless => Self::WebAriaShadow,
+        }
+    }
+
+    /// Returns the wire-protocol bridge name string for this target.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Bridge target reference.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Canonical native bridge protocol string.
+    #[must_use]
+    pub const fn as_str(&self) -> &'static str {
+        match *self {
+            Self::NsAccessibility => A11Y_BRIDGE_TARGET_NS,
+            Self::UiAutomation => A11Y_BRIDGE_TARGET_UIA,
+            Self::AtSpi2 => A11Y_BRIDGE_TARGET_ATSPI,
+            Self::AndroidAccessibility => A11Y_BRIDGE_TARGET_ANDROID,
+            Self::HarmonyAccessibility => A11Y_BRIDGE_TARGET_HARMONY,
+            Self::WebAriaShadow => A11Y_BRIDGE_TARGET_WEB_ARIA,
+        }
+    }
+}
+
+/// Incremental JSON patch serialization for `A11yTreeDiff`.
+impl A11yTreeDiff {
+    /// Serializes only added, updated, removed nodes, focus transition, and live announcements into a compact O(delta) bridge patch payload.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Accessibility diff reference.
+    /// - `PlatformKind` - Platform whose native bridge and role identifiers are emitted.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Deterministic UTF-8 incremental JSON patch payload.
+    #[must_use]
+    pub fn to_bridge_patch_json(&self, platform: PlatformKind) -> String {
+        let cap: usize = (self.get_added().len() + self.get_updated().len()).saturating_mul(160)
+            + self.get_removed().len().saturating_mul(8)
+            + 96;
+        let mut out: String = String::with_capacity(cap);
+        out.push_str(A11Y_PATCH_JSON_PREFIX);
+        out.push_str(A11yBridgeTarget::for_platform(platform).as_str());
+        out.push_str(A11Y_PATCH_JSON_ADDED);
+        for (idx, node) in self.get_added().iter().enumerate() {
+            if idx > 0 {
+                out.push(',');
+            }
+            A11yTree::push_node_json(&mut out, node, platform);
+        }
+        out.push_str(A11Y_PATCH_JSON_UPDATED);
+        for (idx, node) in self.get_updated().iter().enumerate() {
+            if idx > 0 {
+                out.push(',');
+            }
+            A11yTree::push_node_json(&mut out, node, platform);
+        }
+        out.push_str(A11Y_PATCH_JSON_REMOVED);
+        for (idx, node_id) in self.get_removed().iter().enumerate() {
+            if idx > 0 {
+                out.push(',');
+            }
+            out.push_str(&node_id.get_index().to_string());
+        }
+        out.push_str(A11Y_PATCH_JSON_FOCUS);
+        match self.focus_transition() {
+            Some(Some(fid)) => out.push_str(&fid.get_index().to_string()),
+            Some(None) | None => out.push_str(A11Y_JSON_NULL),
+        }
+        out.push_str(A11Y_PATCH_JSON_ANNOUNCE);
+        for (idx, ann) in self.get_live_announcements().iter().enumerate() {
+            if idx > 0 {
+                out.push(',');
+            }
+            out.push_str(A11Y_PATCH_JSON_MSG_PREFIX);
+            out.push_str(ann.get_politeness().as_str());
+            out.push_str(A11Y_PATCH_JSON_MSG_BODY);
+            A11yTree::push_json_escaped(&mut out, ann.get_message());
+            out.push_str(A11Y_PATCH_JSON_MSG_END);
+        }
+        out.push_str(A11Y_PATCH_JSON_END);
+        out
+    }
+}
+
+/// Stateful O(delta) accessibility bridge synchronization for `A11yBridgeSync`.
+impl A11yBridgeSync {
+    /// Synchronizes `tree` against the cached snapshot, returning a full bridge JSON on first mount, an incremental JSON patch on mutation, or `None` on steady frames.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable bridge synchronizer.
+    /// - `&SceneTree` - Active retained scene tree.
+    /// - `PlatformKind` - Target platform selecting native roles and bridge protocol.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<String>` - Bridge JSON payload when work is needed, or `None` when nothing changed.
+    pub fn sync_scene(&mut self, tree: &SceneTree, platform: PlatformKind) -> Option<String> {
+        let Self {
+            snapshot,
+            full_sync_count,
+            incremental_patch_count,
+            skipped_noop_frames,
+            bytes_saved_vs_full,
+        } = self;
+        match snapshot {
+            None => {
+                let fresh: A11yTree = A11yTree::from_scene(tree);
+                let json: String = fresh.to_bridge_json(platform);
+                *snapshot = Some(fresh);
+                *full_sync_count = full_sync_count.saturating_add(1);
+                Some(json)
+            }
+            Some(cached) => {
+                let diff: A11yTreeDiff = cached.sync_in_place(tree);
+                let est_full_bytes: u64 = (cached.get_nodes().len() as u64).saturating_mul(160);
+                if diff.is_empty() {
+                    *skipped_noop_frames = skipped_noop_frames.saturating_add(1);
+                    *bytes_saved_vs_full = bytes_saved_vs_full.saturating_add(est_full_bytes);
+                    return None;
+                }
+                let patch: String = diff.to_bridge_patch_json(platform);
+                let patch_len: u64 = patch.len() as u64;
+                *incremental_patch_count = incremental_patch_count.saturating_add(1);
+                *bytes_saved_vs_full =
+                    bytes_saved_vs_full.saturating_add(est_full_bytes.saturating_sub(patch_len));
+                Some(patch)
+            }
+        }
+    }
+
+    /// Resets the cached accessibility snapshot so the next `sync_scene` emits a fresh full snapshot.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable bridge synchronizer.
+    pub fn reset(&mut self) {
+        let Self { snapshot, .. } = self;
+        *snapshot = None;
     }
 }

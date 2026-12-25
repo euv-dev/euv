@@ -79,6 +79,19 @@ fn android_ndk_host_tag_abi_parsing_and_linker_fallback() {
         exact.file_name().and_then(OsStr::to_str),
         Some("aarch64-linux-android35-clang")
     );
+    let min_compat: PathBuf =
+        resolve_android_ndk_linker(&llvm_bin, AndroidAbi::Arm64V8a, "24").unwrap();
+    assert_eq!(
+        min_compat.file_name().and_then(OsStr::to_str),
+        Some("aarch64-linux-android31-clang")
+    );
+    fs::write(llvm_bin.join("aarch64-linux-android24-clang"), b"").unwrap();
+    let exact_min: PathBuf =
+        resolve_android_ndk_linker(&llvm_bin, AndroidAbi::Arm64V8a, "24").unwrap();
+    assert_eq!(
+        exact_min.file_name().and_then(OsStr::to_str),
+        Some("aarch64-linux-android24-clang")
+    );
     let _: io::Result<()> = fs::remove_dir_all(&root);
 }
 
@@ -155,7 +168,7 @@ fn android_phone_and_wearos_host_generation_uses_dynamic_version_and_icons() {
         fs::read_to_string(phone_report.get_build_dir().join("AndroidManifest.xml")).unwrap();
     assert!(manifest.contains("android:versionCode=\"10203\""));
     assert!(manifest.contains("android:versionName=\"1.2.3\""));
-    assert!(manifest.contains("android:minSdkVersion=\"30\""));
+    assert!(manifest.contains("android:minSdkVersion=\"24\""));
     assert!(manifest.contains("android:targetSdkVersion=\"35\""));
     assert!(manifest.contains("android:usesCleartextTraffic=\"true\""));
     assert!(manifest.contains("android:scheme=\"euv\""));
@@ -177,13 +190,49 @@ fn android_phone_and_wearos_host_generation_uses_dynamic_version_and_icons() {
     for style_rel in [
         "res/values/styles.xml",
         "res/values-night/styles.xml",
+        "res/values-v29/styles.xml",
+        "res/values-night-v29/styles.xml",
         "res/values-v31/styles.xml",
         "res/values-night-v31/styles.xml",
     ] {
         let style_xml: String =
             fs::read_to_string(phone_report.get_build_dir().join(style_rel)).unwrap();
         assert!(style_xml.contains("EuvLaunchTheme"));
+        if style_rel == "res/values/styles.xml" || style_rel == "res/values-night/styles.xml" {
+            assert!(!style_xml.contains("enforceStatusBarContrast"));
+            assert!(!style_xml.contains("enforceNavigationBarContrast"));
+        } else {
+            assert!(style_xml.contains("enforceStatusBarContrast"));
+        }
+        if style_rel == "res/values/styles.xml" {
+            assert!(style_xml.contains("#FAFAFA"));
+        }
+        if style_rel == "res/values-v31/styles.xml"
+            || style_rel == "res/values-night-v31/styles.xml"
+        {
+            assert!(style_xml.contains("windowSplashScreenAnimationDuration"));
+        }
     }
+    let bridge_java: String = fs::read_to_string(
+        phone_report
+            .get_build_dir()
+            .join("java/dev/euv/showcase/EuvNativeBridge.java"),
+    )
+    .unwrap();
+    assert!(bridge_java.contains("if (Build.VERSION.SDK_INT >= 28)"));
+    assert!(bridge_java.contains("if (Build.VERSION.SDK_INT >= 26)"));
+    assert!(bridge_java.contains("case \"launch_bg\":"));
+    let activity_java: String = fs::read_to_string(
+        phone_report
+            .get_build_dir()
+            .join("java/dev/euv/showcase/EuvActivity.java"),
+    )
+    .unwrap();
+    assert!(activity_java.contains("getSystemWindowInsetTop"));
+    assert!(activity_java.contains("SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN"));
+    assert!(activity_java.contains("setOnExitAnimationListener"));
+    assert!(activity_java.contains("applyAndPersistLaunchBackground"));
+    assert!(!activity_java.contains("launchCoverView"));
     let mut wear_cfg: AndroidBuildConfig = AndroidBuildConfig::default();
     let _: &mut AndroidBuildConfig = wear_cfg
         .set_workspace_root(root.clone())
@@ -320,6 +369,7 @@ fn custom_mobile_identifiers_preserve_version_and_host_bindings() {
         assert!(plist.contains(&format!("<string>{scheme}</string>")));
         assert!(plist.contains("<key>CFBundleShortVersionString</key><string>3.4.5</string>"));
         assert!(plist.contains("<key>CFBundleVersion</key><string>30405</string>"));
+        assert!(plist.contains("<key>MinimumOSVersion</key><string>14.0</string>"));
     }
     fs::remove_dir_all(root).unwrap();
 }
@@ -869,6 +919,9 @@ fn mobile_templates_harden_rotation_surface_rebind_and_crash_guards() {
     assert!(ios_main_m.contains("100 * NSEC_PER_MSEC"));
     assert!(ios_main_m.contains("@autoreleasepool"));
     assert!(ios_main_m.contains("if ([NSThread isMainThread])"));
+    assert!(ios_main_m.contains("euvApplyAndPersistLaunchBg"));
+    assert!(ios_main_m.contains("ensureBlitPipelineReady"));
+    assert!(ios_main_m.contains("euvResolveInitialLaunchBgColor"));
     let mut harmony_cfg: HarmonyBuildConfig = HarmonyBuildConfig::default();
     let _: &mut HarmonyBuildConfig = harmony_cfg
         .set_workspace_root(root.clone())

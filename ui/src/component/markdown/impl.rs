@@ -1277,11 +1277,13 @@ impl EuvCodeBlock {
             ))
             Interact::StopScroll(Toggle::On)
         };
+        let modal_find_sig: Signal<CodeFindState> = Signal::new(CodeFindState::default());
         let modal_line_est: usize = inline_virtual_index
             .map(|idx: &Rc<CodeBlockVirtualIndex>| idx.line_count())
             .unwrap_or_else(|| modal_code_rc.bytes().filter(|b: &u8| *b == b'\n').count() + 1);
-        let (body_scroll_node, modal_code_col): (NodeId, NodeId) =
-            if modal_line_est > CODE_VIRTUAL_THRESHOLD_LINES {
+        let modal_is_virtual: bool = modal_line_est > CODE_VIRTUAL_THRESHOLD_LINES;
+        let (body_scroll_node, modal_h_scroll, modal_code_col): (NodeId, NodeId, NodeId) =
+            if modal_is_virtual {
                 let v_idx: Rc<CodeBlockVirtualIndex> =
                     inline_virtual_index.map(Rc::clone).unwrap_or_else(|| {
                         Rc::new(CodeBlockVirtualIndex::new(
@@ -1302,8 +1304,8 @@ impl EuvCodeBlock {
                 ctx.get_scene().with_write(
                     |tree: &mut SceneTree| {
                         let sv: NodeId = tree.create_scroll_view(scroll_secondary_style);
-                        let (body_row, _, code_col_id): (NodeId, NodeId, NodeId) =
-                            mount_code_virtual_body_in_tree(
+                        let (body_row, h_scroll_id, code_col_id): (NodeId, NodeId, NodeId) =
+                            mount_code_virtual_body_with_find_in_tree(
                                 tree,
                                 ctx,
                                 sv,
@@ -1317,11 +1319,12 @@ impl EuvCodeBlock {
                                     CODE_MODAL_FONT_SIZE,
                                     est_vp_h,
                                 ),
+                                Some((modal_find_sig, tokens)),
                             );
                         tree.append_child(sv, body_row);
-                        (sv, code_col_id)
+                        (sv, h_scroll_id, code_col_id)
                     },
-                    (NodeId::default(), NodeId::default()),
+                    (NodeId::default(), NodeId::default(), NodeId::default()),
                 )
             } else {
                 let (modal_body_row, code_col_id): (NodeId, NodeId) = mount_code_split_body(
@@ -1330,16 +1333,37 @@ impl EuvCodeBlock {
                     live_eva,
                     (show_nums, CODE_MODAL_FONT_SIZE, select_mode),
                 );
-                let sv: NodeId = ctx.get_scene().with_write(
+                ctx.get_scene().with_write(
                     |tree: &mut SceneTree| {
                         let node_sv: NodeId = tree.create_scroll_view(scroll_secondary_style);
                         tree.append_child(node_sv, modal_body_row);
-                        node_sv
+                        let h_scroll_id: NodeId = tree
+                            .get_node(code_col_id)
+                            .and_then(SceneNode::parent_id)
+                            .unwrap_or(node_sv);
+                        (node_sv, h_scroll_id, code_col_id)
                     },
-                    NodeId::default(),
-                );
-                (sv, code_col_id)
+                    (NodeId::default(), NodeId::default(), NodeId::default()),
+                )
             };
+        let modal_search_code: Rc<str> = Rc::clone(modal_code_rc);
+        let modal_run_search: CodeFindSearchCallback = Rc::new(
+            move |query: &str, opts: CodeFindOptions| -> CodeFindResult {
+                CodeFindState::search_code(modal_search_code.as_ref(), query, opts)
+            },
+        );
+        let modal_reveal_scene: SceneHandle = ctx.get_scene().clone();
+        let modal_reveal_code: Rc<str> = Rc::clone(modal_code_rc);
+        let modal_on_reveal: CodeFindRevealCallback = Rc::new(move |m: CodeFindMatch| {
+            scroll_code_match_into_view(
+                &modal_reveal_scene,
+                body_scroll_node,
+                modal_h_scroll,
+                modal_reveal_code.as_ref(),
+                CODE_MODAL_FONT_SIZE,
+                m,
+            );
+        });
         let m_copy_str: Rc<str> = Rc::clone(modal_code_rc);
         let m_copy_cb: Option<MarkdownStrCallback> = modal_on_copy.cloned();
         let m_ctx: Context = ctx.clone();
@@ -1553,7 +1577,37 @@ impl EuvCodeBlock {
         let handle_safe: SceneHandle = ctx.get_scene().clone();
         let handle_modal_theme: SceneHandle = handle_safe.clone();
         let modal_theme_first_run: Cell<bool> = Cell::new(true);
+        let modal_hl_scene: SceneHandle = ctx.get_scene().clone();
+        let modal_hl_code: Rc<str> = Rc::clone(modal_code_rc);
+        let modal_hl_prev: RefCell<Vec<usize>> = RefCell::new(Vec::new());
+        let modal_hl_first: Cell<bool> = Cell::new(true);
         let (safe_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+            if !modal_is_virtual {
+                let _: Effect = Effect::new(move || {
+                    let st: CodeFindState = modal_find_sig.get();
+                    let next_tok: ThemeTokens = use_live_tokens(tokens);
+                    if modal_hl_first.replace(false) && !st.get_open() {
+                        return;
+                    }
+                    let next_eva: CodeThemePalette = CodeThemePalette::resolve(next_tok.get_mode());
+                    let next_ft: CodeFindTheme = CodeFindTheme::resolve(next_tok);
+                    modal_hl_scene.with_write(
+                        |tree: &mut SceneTree| {
+                            if let Ok(mut prev) = modal_hl_prev.try_borrow_mut() {
+                                refresh_eager_code_find_highlights_in_tree(
+                                    tree,
+                                    modal_code_col,
+                                    (modal_hl_code.as_ref(), code_lang, CODE_MODAL_FONT_SIZE),
+                                    (next_eva, next_ft),
+                                    &st,
+                                    &mut prev,
+                                );
+                            }
+                        },
+                        (),
+                    );
+                });
+            }
             let _: Effect = Effect::new(move || {
                 let next_tok: ThemeTokens = use_live_tokens(tokens);
                 if modal_theme_first_run.replace(false) {
@@ -1651,6 +1705,15 @@ impl EuvCodeBlock {
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
                 mark_theme_owned(tree, &[top_bar_node, modal_div_node]);
+                attach_code_find_shortcut_in_tree(
+                    tree,
+                    (card, modal_code_col, body_scroll_node),
+                    (ctx.get_scene().clone(), tokens),
+                    modal_find_sig,
+                    modal_run_search,
+                    modal_on_reveal,
+                    (None, Some(fs_open)),
+                );
                 tree.attach_scope(card, safe_scope);
             },
             (),
@@ -2124,6 +2187,7 @@ impl EuvCodeBlock {
             scroll_st.get_mut_layout().set_overflow(Overflow::Hidden);
             tree.create_view(scroll_st)
         };
+        let inline_find_sig: Signal<CodeFindState> = Signal::new(CodeFindState::default());
         let modal_virtual_index: Option<Rc<CodeBlockVirtualIndex>> = virtual_index_opt.clone();
         let (body_row, code_h_scroll, code_col): (NodeId, NodeId, NodeId) =
             if let Some(v_index) = virtual_index_opt {
@@ -2132,7 +2196,7 @@ impl EuvCodeBlock {
                 } else {
                     CODE_DEFAULT_MAX_HEIGHT * 2.0
                 };
-                mount_code_virtual_body_in_tree(
+                mount_code_virtual_body_with_find_in_tree(
                     tree,
                     ctx,
                     scroll_node,
@@ -2146,6 +2210,7 @@ impl EuvCodeBlock {
                         CODE_FONT_SIZE,
                         est_vp_h,
                     ),
+                    Some((inline_find_sig, base_tokens)),
                 )
             } else {
                 let (gutter_nodes, code_nodes): (Vec<NodeId>, Vec<NodeId>) =
@@ -2157,6 +2222,57 @@ impl EuvCodeBlock {
                     (gutter_nodes, code_nodes),
                 )
             };
+        let inline_search_code: Rc<str> = Rc::clone(&code_rc);
+        let inline_run_search: CodeFindSearchCallback = Rc::new(
+            move |query: &str, opts: CodeFindOptions| -> CodeFindResult {
+                CodeFindState::search_code(inline_search_code.as_ref(), query, opts)
+            },
+        );
+        let inline_reveal_scene: SceneHandle = ctx.get_scene().clone();
+        let inline_reveal_code: Rc<str> = Rc::clone(&code_rc);
+        let inline_on_reveal: CodeFindRevealCallback = Rc::new(move |m: CodeFindMatch| {
+            scroll_code_match_into_view(
+                &inline_reveal_scene,
+                scroll_node,
+                code_h_scroll,
+                inline_reveal_code.as_ref(),
+                CODE_FONT_SIZE,
+                m,
+            );
+        });
+        if !use_virtualized {
+            let hl_scene: SceneHandle = ctx.get_scene().clone();
+            let hl_code: Rc<str> = Rc::clone(&code_rc);
+            let hl_prev: RefCell<Vec<usize>> = RefCell::new(Vec::new());
+            let hl_first: Cell<bool> = Cell::new(true);
+            let (eager_find_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+                Effect::new(move || {
+                    let st: CodeFindState = inline_find_sig.get();
+                    let next_tok: ThemeTokens = use_live_tokens(base_tokens);
+                    if hl_first.replace(false) && !st.get_open() {
+                        return;
+                    }
+                    let next_eva: CodeThemePalette = CodeThemePalette::resolve(next_tok.get_mode());
+                    let next_ft: CodeFindTheme = CodeFindTheme::resolve(next_tok);
+                    hl_scene.with_write(
+                        |sc_tree: &mut SceneTree| {
+                            if let Ok(mut prev) = hl_prev.try_borrow_mut() {
+                                refresh_eager_code_find_highlights_in_tree(
+                                    sc_tree,
+                                    code_col,
+                                    (hl_code.as_ref(), code_lang, CODE_FONT_SIZE),
+                                    (next_eva, next_ft),
+                                    &st,
+                                    &mut prev,
+                                );
+                            }
+                        },
+                        (),
+                    );
+                })
+            });
+            tree.attach_scope(code_col, eager_find_scope);
+        }
         if let Some(h_scroll_node) = tree.get_node_mut(code_h_scroll) {
             let _: &mut LayoutStyle = h_scroll_node
                 .get_mut_style()
@@ -2658,6 +2774,15 @@ impl EuvCodeBlock {
         }
         right_children.extend(custom_action_nodes);
         tree.append_children(right_row, &right_children);
+        attach_code_find_shortcut_in_tree(
+            tree,
+            (root, code_col, scroll_node),
+            (ctx.get_scene().clone(), base_tokens),
+            inline_find_sig,
+            inline_run_search,
+            inline_on_reveal,
+            (Some((collapsed_sig, preview_sig)), None),
+        );
         if let Some(p_host) = preview_host_opt {
             tree.append_children(
                 root,

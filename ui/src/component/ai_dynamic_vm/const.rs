@@ -517,6 +517,36 @@ pub(crate) const AI_SCRIPT_FN_STEP_PARTICLES: &str = "step_particles";
 /// Builtin 2D particle renderer `draw_particles`.
 pub(crate) const AI_SCRIPT_FN_DRAW_PARTICLES: &str = "draw_particles";
 
+/// Builtin i18n RTL locale detector `is_rtl`.
+pub(crate) const AI_SCRIPT_FN_IS_RTL: &str = "is_rtl";
+
+/// Builtin i18n CLDR plural category classifier `plural_category`.
+pub(crate) const AI_SCRIPT_FN_PLURAL_CATEGORY: &str = "plural_category";
+
+/// Builtin i18n locale number formatter `format_number`.
+pub(crate) const AI_SCRIPT_FN_FORMAT_NUMBER: &str = "format_number";
+
+/// Builtin i18n locale currency formatter `format_currency`.
+pub(crate) const AI_SCRIPT_FN_FORMAT_CURRENCY: &str = "format_currency";
+
+/// Plural category token `"zero"`.
+pub(crate) const AI_SCRIPT_PLURAL_ZERO: &str = "zero";
+
+/// Plural category token `"one"`.
+pub(crate) const AI_SCRIPT_PLURAL_ONE: &str = "one";
+
+/// Plural category token `"two"`.
+pub(crate) const AI_SCRIPT_PLURAL_TWO: &str = "two";
+
+/// Plural category token `"few"`.
+pub(crate) const AI_SCRIPT_PLURAL_FEW: &str = "few";
+
+/// Plural category token `"many"`.
+pub(crate) const AI_SCRIPT_PLURAL_MANY: &str = "many";
+
+/// Plural category token `"other"`.
+pub(crate) const AI_SCRIPT_PLURAL_OTHER: &str = "other";
+
 /// Particle object JSON field `life`.
 pub(crate) const AI_SCRIPT_KEY_LIFE: &str = "life";
 

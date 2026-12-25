@@ -80,6 +80,30 @@ pub(crate) const STRETCH_HALFTONE: i32 = 4;
 /// Win32 GDI `GetDeviceCaps` index for vertical display refresh rate in Hertz (`VREFRESH`).
 pub(crate) const GDI_VREFRESH: i32 = 116;
 
+/// Win32 GDI `GetDeviceCaps` index for horizontal logical pixels per inch (`LOGPIXELSX`).
+pub(crate) const GDI_LOGPIXELSX: i32 = 88;
+
+/// Null-terminated ASCII symbol name for `GetDpiForWindow` (`user32.dll`, Win10 1607+).
+pub(crate) const WIN32_SYM_GET_DPI_FOR_WINDOW: &str = "GetDpiForWindow\0";
+
+/// Null-terminated ASCII symbol name for `SetProcessDPIAware` (`user32.dll`, WinVista+).
+pub(crate) const WIN32_SYM_SET_PROCESS_DPI_AWARE: &str = "SetProcessDPIAware\0";
+
+/// Null-terminated ASCII `shcore.dll` library name for `LoadLibraryA` (Win8.1+).
+pub(crate) const WIN32_DLL_SHCORE_ASCII: &str = "shcore.dll\0";
+
+/// Null-terminated ASCII symbol name for `SetProcessDpiAwareness` (`shcore.dll`, Win8.1+).
+pub(crate) const WIN32_SYM_SET_PROCESS_DPI_AWARENESS: &str = "SetProcessDpiAwareness\0";
+
+/// Null-terminated ASCII symbol name for `GetDpiForMonitor` (`shcore.dll`, Win8.1+).
+pub(crate) const WIN32_SYM_GET_DPI_FOR_MONITOR: &str = "GetDpiForMonitor\0";
+
+/// `PROCESS_PER_MONITOR_DPI_AWARE` (`2`) for `shcore.dll!SetProcessDpiAwareness`.
+pub(crate) const WIN32_PROCESS_PER_MONITOR_DPI_AWARE: i32 = 2;
+
+/// `MDT_EFFECTIVE_DPI` (`0`) for `shcore.dll!GetDpiForMonitor`.
+pub(crate) const WIN32_MDT_EFFECTIVE_DPI: i32 = 0;
+
 /// Win32 `PM_REMOVE` flag for `PeekMessageW`.
 pub(crate) const PM_REMOVE: u32 = 0x0001;
 
@@ -330,6 +354,9 @@ pub(crate) const WIN32_DLL_D3D11_ASCII: &str = "d3d11.dll\0";
 /// Null-terminated ASCII `d3dcompiler_47.dll` library name for `LoadLibraryA`.
 pub(crate) const WIN32_DLL_D3DCOMPILER_ASCII: &str = "d3dcompiler_47.dll\0";
 
+/// Null-terminated ASCII legacy `d3dcompiler_43.dll` fallback library name for older Windows 7/8 runtimes.
+pub(crate) const WIN32_DLL_D3DCOMPILER_43_ASCII: &str = "d3dcompiler_43.dll\0";
+
 /// Null-terminated ASCII symbol name for `D3D11CreateDevice`.
 pub(crate) const WIN32_SYM_D3D11_CREATE_DEVICE: &str = "D3D11CreateDevice\0";
 
@@ -462,6 +489,9 @@ pub(crate) const DXGI_FORMAT_R8_UNORM: u32 = 61;
 /// `DXGI_USAGE_RENDER_TARGET_OUTPUT` (`0x20`).
 pub(crate) const DXGI_USAGE_RENDER_TARGET_OUTPUT: u32 = 0x0020;
 
+/// `DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL` (`3`) fallback for Windows 8 / 8.1 flip-model presentation.
+pub(crate) const DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL: u32 = 3;
+
 /// `DXGI_SWAP_EFFECT_FLIP_DISCARD` (`4`) for modern DXGI 1.6 flip-model presentation.
 pub(crate) const DXGI_SWAP_EFFECT_FLIP_DISCARD: u32 = 4;
 
@@ -476,6 +506,12 @@ pub(crate) const D3D_DRIVER_TYPE_HARDWARE: u32 = 1;
 
 /// `D3D_FEATURE_LEVEL_11_0` (`0xB000`).
 pub(crate) const D3D_FEATURE_LEVEL_11_0: u32 = 0xB000;
+
+/// `D3D_FEATURE_LEVEL_10_1` (`0xA100`) fallback for older Direct3D 10.1 hardware.
+pub(crate) const D3D_FEATURE_LEVEL_10_1: u32 = 0xA100;
+
+/// `D3D_FEATURE_LEVEL_10_0` (`0xA000`) fallback for older Direct3D 10.0 hardware.
+pub(crate) const D3D_FEATURE_LEVEL_10_0: u32 = 0xA000;
 
 /// `D3D11_SDK_VERSION` (`7`).
 pub(crate) const D3D11_SDK_VERSION: u32 = 7;

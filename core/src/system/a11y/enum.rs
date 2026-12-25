@@ -124,3 +124,21 @@ pub enum A11yAction {
     /// Dismiss an active modal, sheet, or popover overlay.
     Dismiss,
 }
+
+/// Native OS or browser accessibility tree bridge protocol receiving incremental `A11yTreeDiff` patches.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub enum A11yBridgeTarget {
+    /// macOS / iOS / iPadOS `NSAccessibility` / `UIAccessibility` native bridge.
+    NsAccessibility,
+    /// Windows UI Automation (`IRawElementProviderSimple`) native bridge.
+    UiAutomation,
+    /// Linux ATK / `AT-SPI2` D-Bus accessibility bridge.
+    AtSpi2,
+    /// Android `AccessibilityNodeProvider` / `AccessibilityNodeInfo` bridge.
+    AndroidAccessibility,
+    /// HarmonyOS ArkUI Accessibility Extension bridge.
+    HarmonyAccessibility,
+    /// Web DOM ARIA shadow tree diff bridge.
+    #[default]
+    WebAriaShadow,
+}

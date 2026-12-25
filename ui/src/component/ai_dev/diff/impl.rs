@@ -171,15 +171,15 @@ impl EuvDiffViewer {
 
 /// Internal diff row mounting helpers on `EuvDiffViewer`.
 impl EuvDiffViewer {
-    /// Mounts syntax-highlighted inline code spans combining exact VS Code `Eva Light Bold` / `Eva Dark Bold` colors and font weights with inline word-diff highlights.
+    /// Mounts syntax-highlighted inline code spans combining exact VS Code `Eva Light Bold` / `Eva Dark Bold` colors and font weights with inline word-diff highlights and active find-match highlights.
     ///
     /// # Arguments
     ///
     /// - `&DiffLine` - Line entry containing text and inline word diff spans.
     /// - `CodeLang` - Pre-resolved code tokenizer language.
     /// - `&mut CodeTokenizerState` - Mutable cross-line tokenizer state.
-    /// - `CodeThemePalette` - Resolved Eva code palette.
-    /// - `Color` - Inline changed-word highlight fill (`diffEditor.insertedTextBackground` / `removedTextBackground`).
+    /// - `(CodeThemePalette, Color)` - Tuple of `(eva, word_bg)`.
+    /// - `(&[(usize, usize, bool)], CodeFindTheme)` - Sorted expanded-line find match intervals and VS Code find theme.
     ///
     /// # Returns
     ///
@@ -188,11 +188,14 @@ impl EuvDiffViewer {
         line: &DiffLine,
         code_lang: CodeLang,
         tok_state: &mut CodeTokenizerState,
-        eva: CodeThemePalette,
-        word_bg: Color,
+        colors: (CodeThemePalette, Color),
+        find_spec: (&[(usize, usize, bool)], CodeFindTheme),
     ) -> Vec<NodeId> {
+        let (eva, word_bg): (CodeThemePalette, Color) = colors;
+        let (line_intervals, find_theme): (&[(usize, usize, bool)], CodeFindTheme) = find_spec;
+        let raw_line: &str = line.get_text().as_str();
         let segments: Vec<(String, CodeTokenKind, bool)> = intersect_diff_syntax_and_words_stateful(
-            line.get_text().as_str(),
+            raw_line,
             line.get_word_spans().as_slice(),
             code_lang,
             tok_state,
@@ -213,43 +216,102 @@ impl EuvDiffViewer {
                 }
             }];
         }
-        segments
-            .into_iter()
-            .map(
-                |(seg_text, tok_kind, changed): (String, CodeTokenKind, bool)| {
-                    let rendered_text: String = if seg_text.contains('\t') {
-                        seg_text.replace('\t', DIFF_TAB_SPACES)
-                    } else {
-                        seg_text
-                    };
-                    let (tok_fg, tok_weight): (Color, FontWeight) = eva.token_style(tok_kind);
-                    let mut sp_st: Style = style! {
-                        Flex::Shrink(FlexFactor::None)
-                        Text::Family(FontFamily::Monospace)
-                        Text::Size(Length::Number(CODE_FONT_SIZE))
-                        Text::LineHeight(LineHeight::Number(DIFF_CODE_LINE_HEIGHT))
-                        Text::Weight(tok_weight)
-                        Text::Color(tok_fg)
-                        Text::Overflow(TextOverflow::Clip)
-                    };
-                    if CodeThemePalette::token_is_italic(tok_kind) {
-                        let _: &mut TextStyle = sp_st.get_mut_text().set_italic(true);
+        let mut out_nodes: Vec<NodeId> = Vec::with_capacity(segments.len());
+        let mut raw_offset: usize = 0;
+        for (seg_text, tok_kind, changed) in segments.into_iter() {
+            let seg_raw_len: usize = seg_text.len();
+            let rendered_text: String = if seg_text.contains('\t') {
+                seg_text.replace('\t', DIFF_TAB_SPACES)
+            } else {
+                seg_text
+            };
+            let exp_start: usize = map_raw_byte_to_expanded(raw_line, 4, raw_offset);
+            let exp_end: usize = exp_start + rendered_text.len();
+            raw_offset += seg_raw_len;
+            let (tok_fg, tok_weight): (Color, FontWeight) = eva.token_style(tok_kind);
+            let is_italic: bool = CodeThemePalette::token_is_italic(tok_kind);
+            if line_intervals.is_empty() {
+                let mut sp_st: Style = style! {
+                    Flex::Shrink(FlexFactor::None)
+                    Text::Family(FontFamily::Monospace)
+                    Text::Size(Length::Number(CODE_FONT_SIZE))
+                    Text::LineHeight(LineHeight::Number(DIFF_CODE_LINE_HEIGHT))
+                    Text::Weight(tok_weight)
+                    Text::Color(tok_fg)
+                    Text::Overflow(TextOverflow::Clip)
+                };
+                if is_italic {
+                    let _: &mut TextStyle = sp_st.get_mut_text().set_italic(true);
+                }
+                if changed {
+                    let _: &mut PaintStyle = sp_st
+                        .get_mut_paint()
+                        .set_background(Some(word_bg))
+                        .set_radius(CornerRadius::all(2.0));
+                }
+                out_nodes.push(view! {
+                    text {
+                        style: sp_st
+                        { rendered_text }
                     }
-                    if changed {
-                        let _: &mut PaintStyle = sp_st
-                            .get_mut_paint()
-                            .set_background(Some(word_bg))
-                            .set_radius(CornerRadius::all(2.0));
-                    }
-                    view! {
-                        text {
-                            style: sp_st
-                            { rendered_text }
+                });
+                continue;
+            }
+            let pieces: Vec<(usize, usize, CodeFindMatchHighlight)> =
+                split_span_by_find_intervals(exp_start, exp_end, line_intervals);
+            for (p_start, p_end, hl) in pieces {
+                let rel_start: usize = p_start.saturating_sub(exp_start).min(rendered_text.len());
+                let rel_end: usize = p_end.saturating_sub(exp_start).min(rendered_text.len());
+                if rel_end <= rel_start {
+                    continue;
+                }
+                let slice_text: String = rendered_text[rel_start..rel_end].to_string();
+                let mut sp_st: Style = style! {
+                    Flex::Shrink(FlexFactor::None)
+                    Text::Family(FontFamily::Monospace)
+                    Text::Size(Length::Number(CODE_FONT_SIZE))
+                    Text::LineHeight(LineHeight::Number(DIFF_CODE_LINE_HEIGHT))
+                    Text::Weight(tok_weight)
+                    Text::Color(tok_fg)
+                    Text::Overflow(TextOverflow::Clip)
+                };
+                if is_italic {
+                    let _: &mut TextStyle = sp_st.get_mut_text().set_italic(true);
+                }
+                match hl {
+                    CodeFindMatchHighlight::None => {
+                        if changed {
+                            let _: &mut PaintStyle = sp_st
+                                .get_mut_paint()
+                                .set_background(Some(word_bg))
+                                .set_radius(CornerRadius::all(2.0));
                         }
                     }
-                },
-            )
-            .collect()
+                    CodeFindMatchHighlight::Other => {
+                        let _: &mut PaintStyle = sp_st
+                            .get_mut_paint()
+                            .set_background(Some(find_theme.get_match_other_bg()))
+                            .set_radius(CornerRadius::all(2.0));
+                    }
+                    CodeFindMatchHighlight::Current => {
+                        let _: &mut TextStyle = sp_st
+                            .get_mut_text()
+                            .set_color(find_theme.get_match_current_fg());
+                        let _: &mut PaintStyle = sp_st
+                            .get_mut_paint()
+                            .set_background(Some(find_theme.get_match_current_bg()))
+                            .set_radius(CornerRadius::all(2.0));
+                    }
+                }
+                out_nodes.push(view! {
+                    text {
+                        style: sp_st
+                        { slice_text }
+                    }
+                });
+            }
+        }
+        out_nodes
     }
 
     /// Mounts one VS Code-styled unified diff line as separate `(gutter_row, code_row)` handles so line numbers stay pinned while all code rows share a single horizontal scroll container.
@@ -260,6 +322,7 @@ impl EuvDiffViewer {
     /// - `CodeLang` - Resolved syntax highlighting language.
     /// - `&mut CodeTokenizerState` - Mutable cross-line tokenizer state.
     /// - `ThemeTokens` - Active theme tokens.
+    /// - `&[(usize, usize, bool)]` - Sorted expanded-line find match intervals.
     ///
     /// # Returns
     ///
@@ -269,6 +332,7 @@ impl EuvDiffViewer {
         code_lang: CodeLang,
         tok_state: &mut CodeTokenizerState,
         tokens: ThemeTokens,
+        line_intervals: &[(usize, usize, bool)],
     ) -> (NodeId, NodeId) {
         let mut ctx: Context = Context::current();
         let palette: ThemePalette = tokens.get_palette();
@@ -376,8 +440,14 @@ impl EuvDiffViewer {
                 style: code_row_st
             }
         };
-        let span_nodes: Vec<NodeId> =
-            Self::mount_code_spans(line, code_lang, tok_state, eva, word_bg);
+        let find_theme: CodeFindTheme = CodeFindTheme::resolve(tokens);
+        let span_nodes: Vec<NodeId> = Self::mount_code_spans(
+            line,
+            code_lang,
+            tok_state,
+            (eva, word_bg),
+            (line_intervals, find_theme),
+        );
         if !span_nodes.is_empty() {
             ctx.append_many(code_row, span_nodes.as_slice());
         }
@@ -393,6 +463,7 @@ impl EuvDiffViewer {
     /// - `CodeLang` - Resolved syntax highlighting language.
     /// - `&mut CodeTokenizerState` - Mutable cross-line tokenizer state.
     /// - `ThemeTokens` - Active theme tokens.
+    /// - `&[(usize, usize, bool)]` - Sorted expanded-line find match intervals.
     ///
     /// # Returns
     ///
@@ -403,6 +474,7 @@ impl EuvDiffViewer {
         code_lang: CodeLang,
         tok_state: &mut CodeTokenizerState,
         tokens: ThemeTokens,
+        line_intervals: &[(usize, usize, bool)],
     ) -> (NodeId, NodeId) {
         let mut ctx: Context = Context::current();
         let palette: ThemePalette = tokens.get_palette();
@@ -552,8 +624,14 @@ impl EuvDiffViewer {
                 style: code_row_st
             }
         };
-        let span_nodes: Vec<NodeId> =
-            Self::mount_code_spans(line, code_lang, tok_state, eva, word_bg);
+        let find_theme: CodeFindTheme = CodeFindTheme::resolve(tokens);
+        let span_nodes: Vec<NodeId> = Self::mount_code_spans(
+            line,
+            code_lang,
+            tok_state,
+            (eva, word_bg),
+            (line_intervals, find_theme),
+        );
         if !span_nodes.is_empty() {
             ctx.append_many(code_row, span_nodes.as_slice());
         }
@@ -853,6 +931,7 @@ impl EuvDiffViewer {
     /// - `CodeLang` - Resolved syntax highlighting language.
     /// - `ThemeTokens` - Active theme tokens.
     /// - `TextSelectMode` - Selection behavior for code rows.
+    /// - `&CodeFindState` - Active find widget state for inline match highlights.
     ///
     /// # Returns
     ///
@@ -864,11 +943,14 @@ impl EuvDiffViewer {
         code_lang: CodeLang,
         tokens: ThemeTokens,
         select_mode: TextSelectMode,
+        find_state: &CodeFindState,
     ) -> NodeId {
         let eva: CodeThemePalette = CodeThemePalette::resolve(tokens.get_mode());
         let mut gutter_rows: Vec<NodeId> = Vec::new();
         let mut code_rows: Vec<NodeId> = Vec::new();
+        let mut flat_line_idx: usize = 0;
         for (hunk_index, hunk) in hunks.iter().enumerate() {
+            let hunk_len: usize = hunk.get_lines().len();
             let is_collapsed: bool =
                 hunk.get_collapsed_unchanged() > 0 && !expanded_list.contains(&hunk_index);
             if is_collapsed {
@@ -885,6 +967,7 @@ impl EuvDiffViewer {
                     expanded_hunks_sig,
                     true,
                 ));
+                flat_line_idx += hunk_len;
                 continue;
             }
             let mut left_state: CodeTokenizerState = CodeTokenizerState::default();
@@ -902,10 +985,23 @@ impl EuvDiffViewer {
                         &mut right_state
                     }
                 };
-                let (g_row, c_row): (NodeId, NodeId) =
-                    Self::mount_unified_line_parts(ln, code_lang, active_state, tokens);
+                let intervals: Vec<(usize, usize, bool)> = collect_line_find_intervals(
+                    find_state,
+                    flat_line_idx,
+                    0,
+                    ln.get_text().as_str(),
+                    4,
+                );
+                let (g_row, c_row): (NodeId, NodeId) = Self::mount_unified_line_parts(
+                    ln,
+                    code_lang,
+                    active_state,
+                    tokens,
+                    intervals.as_slice(),
+                );
                 gutter_rows.push(g_row);
                 code_rows.push(c_row);
+                flat_line_idx += 1;
             }
         }
         Self::mount_split_diff_pane(
@@ -928,6 +1024,7 @@ impl EuvDiffViewer {
     /// - `CodeLang` - Resolved syntax highlighting language.
     /// - `ThemeTokens` - Active theme tokens.
     /// - `TextSelectMode` - Selection behavior for code rows.
+    /// - `&CodeFindState` - Active find widget state for inline match highlights.
     ///
     /// # Returns
     ///
@@ -939,13 +1036,16 @@ impl EuvDiffViewer {
         code_lang: CodeLang,
         tokens: ThemeTokens,
         select_mode: TextSelectMode,
+        find_state: &CodeFindState,
     ) -> NodeId {
         let eva: CodeThemePalette = CodeThemePalette::resolve(tokens.get_mode());
         let mut left_gutters: Vec<NodeId> = Vec::new();
         let mut left_codes: Vec<NodeId> = Vec::new();
         let mut right_gutters: Vec<NodeId> = Vec::new();
         let mut right_codes: Vec<NodeId> = Vec::new();
+        let mut hunk_flat_base: usize = 0;
         for (hunk_index, hunk) in hunks.iter().enumerate() {
+            let lines: &[DiffLine] = hunk.get_lines().as_slice();
             let is_collapsed: bool =
                 hunk.get_collapsed_unchanged() > 0 && !expanded_list.contains(&hunk_index);
             if is_collapsed {
@@ -974,20 +1074,28 @@ impl EuvDiffViewer {
                     expanded_hunks_sig,
                     false,
                 ));
+                hunk_flat_base += lines.len();
                 continue;
             }
-            let lines: &[DiffLine] = hunk.get_lines().as_slice();
             let mut left_state: CodeTokenizerState = CodeTokenizerState::default();
             let mut right_state: CodeTokenizerState = CodeTokenizerState::default();
             let mut idx: usize = 0;
             while idx < lines.len() {
                 if lines[idx].get_kind() == DiffLineKind::Context {
+                    let intervals: Vec<(usize, usize, bool)> = collect_line_find_intervals(
+                        find_state,
+                        hunk_flat_base + idx,
+                        0,
+                        lines[idx].get_text().as_str(),
+                        4,
+                    );
                     let (lg, lc): (NodeId, NodeId) = Self::mount_side_line_parts(
                         Some(&lines[idx]),
                         true,
                         code_lang,
                         &mut left_state,
                         tokens,
+                        intervals.as_slice(),
                     );
                     let (rg, rc): (NodeId, NodeId) = Self::mount_side_line_parts(
                         Some(&lines[idx]),
@@ -995,6 +1103,7 @@ impl EuvDiffViewer {
                         code_lang,
                         &mut right_state,
                         tokens,
+                        intervals.as_slice(),
                     );
                     left_gutters.push(lg);
                     left_codes.push(lc);
@@ -1026,12 +1135,35 @@ impl EuvDiffViewer {
                     } else {
                         None
                     };
+                    let left_intervals: Vec<(usize, usize, bool)> = left_opt
+                        .map(|ln: &DiffLine| {
+                            collect_line_find_intervals(
+                                find_state,
+                                hunk_flat_base + rem_start + pair_index,
+                                0,
+                                ln.get_text().as_str(),
+                                4,
+                            )
+                        })
+                        .unwrap_or_default();
+                    let right_intervals: Vec<(usize, usize, bool)> = right_opt
+                        .map(|ln: &DiffLine| {
+                            collect_line_find_intervals(
+                                find_state,
+                                hunk_flat_base + add_start + pair_index,
+                                0,
+                                ln.get_text().as_str(),
+                                4,
+                            )
+                        })
+                        .unwrap_or_default();
                     let (lg, lc): (NodeId, NodeId) = Self::mount_side_line_parts(
                         left_opt,
                         true,
                         code_lang,
                         &mut left_state,
                         tokens,
+                        left_intervals.as_slice(),
                     );
                     let (rg, rc): (NodeId, NodeId) = Self::mount_side_line_parts(
                         right_opt,
@@ -1039,6 +1171,7 @@ impl EuvDiffViewer {
                         code_lang,
                         &mut right_state,
                         tokens,
+                        right_intervals.as_slice(),
                     );
                     left_gutters.push(lg);
                     left_codes.push(lc);
@@ -1047,6 +1180,7 @@ impl EuvDiffViewer {
                     pair_index += 1;
                 }
             }
+            hunk_flat_base += lines.len();
         }
         let left_pane: NodeId = Self::mount_split_diff_pane(
             left_gutters,
@@ -1179,6 +1313,7 @@ impl EuvDiffViewer {
         let vp_sig: Signal<Size> = ctx.get_viewport_size();
         let mode_sig: Signal<DiffViewMode> = Signal::new(init_mode);
         let expanded_hunks_sig: Signal<Vec<usize>> = Signal::new(Vec::new());
+        let diff_find_sig: Signal<CodeFindState> = Signal::new(CodeFindState::default());
         let mut root_st: Style = style! {
             Width::Size(Length::Percent(100.0))
             Width::Max(Length::Percent(100.0))
@@ -1320,6 +1455,88 @@ impl EuvDiffViewer {
         let mut header_div_node: NodeId = NodeId::default();
         let mut mode_host: NodeId = NodeId::default();
         let mut body_host: NodeId = NodeId::default();
+        let body_host_slot: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+        let hunks_for_search: Rc<Vec<DiffHunk>> = Rc::clone(&hunks);
+        let diff_run_search: CodeFindSearchCallback = Rc::new(
+            move |query: &str, opts: CodeFindOptions| -> CodeFindResult {
+                let mut all_lines: Vec<&str> = Vec::new();
+                for hunk in hunks_for_search.iter() {
+                    for ln in hunk.get_lines().iter() {
+                        all_lines.push(ln.get_text().as_str());
+                    }
+                }
+                CodeFindState::search_lines(all_lines.as_slice(), query, opts)
+            },
+        );
+        let hunks_for_reveal: Rc<Vec<DiffHunk>> = Rc::clone(&hunks);
+        let reveal_scene: SceneHandle = ctx.get_scene().clone();
+        let reveal_body_slot: Rc<Cell<NodeId>> = Rc::clone(&body_host_slot);
+        let diff_on_reveal: CodeFindRevealCallback = Rc::new(move |m: CodeFindMatch| {
+            let target_flat: usize = m.get_line_index();
+            let mut base: usize = 0;
+            let mut target_hunk: Option<usize> = None;
+            for (hi, hunk) in hunks_for_reveal.iter().enumerate() {
+                let len: usize = hunk.get_lines().len();
+                if target_flat >= base && target_flat < base + len {
+                    target_hunk = Some(hi);
+                    break;
+                }
+                base += len;
+            }
+            let mut expanded: Vec<usize> = expanded_hunks_sig.get_untracked();
+            if let Some(hi) = target_hunk
+                && hunks_for_reveal[hi].get_collapsed_unchanged() > 0
+                && !expanded.contains(&hi)
+            {
+                expanded.push(hi);
+                let _: bool = expanded_hunks_sig.set_if_changed(expanded.clone());
+            }
+            let raw_mode: DiffViewMode = mode_sig.get_untracked();
+            let vp_w: f32 = vp_sig.get_untracked().get_width();
+            let avail_w: f32 = resolve_diff_available_width(vp_w, style_override);
+            let cur_mode: DiffViewMode = if raw_mode == DiffViewMode::Auto && diff_single_sided {
+                DiffViewMode::Unified
+            } else {
+                resolve_effective_diff_mode(raw_mode, avail_w)
+            };
+            let mut y_acc: f32 = if cur_mode == DiffViewMode::SideBySide {
+                27.0
+            } else {
+                0.0
+            };
+            let mut cursor: usize = 0;
+            for (hi, hunk) in hunks_for_reveal.iter().enumerate() {
+                let lines_slice: &[DiffLine] = hunk.get_lines().as_slice();
+                let is_col: bool = hunk.get_collapsed_unchanged() > 0 && !expanded.contains(&hi);
+                if target_flat >= cursor && target_flat < cursor + lines_slice.len() {
+                    let rel: usize = target_flat - cursor;
+                    y_acc += (rel as f32) * DIFF_LINE_HEIGHT;
+                    break;
+                }
+                if is_col {
+                    y_acc += DIFF_COLLAPSE_TOTAL_HEIGHT;
+                } else {
+                    y_acc += (lines_slice.len() as f32) * DIFF_LINE_HEIGHT;
+                }
+                cursor += lines_slice.len();
+            }
+            let b_host: NodeId = reveal_body_slot.get();
+            if b_host != NodeId::default() {
+                reveal_scene.with_write(
+                    |sc_tree: &mut SceneTree| {
+                        if let Some(sn) = sc_tree.get_node(b_host)
+                            && matches!(sn.get_kind(), NodeKind::ScrollView)
+                        {
+                            let vp_h: f32 = sn.get_layout_box().get_bounds().get_height();
+                            let scroll_y: f32 = (y_acc - vp_h * 0.35).max(0.0);
+                            sc_tree.set_scroll_offset(b_host, Point::new(0.0, scroll_y));
+                        }
+                    },
+                    (),
+                );
+            }
+            Context::notify_frame_needed();
+        });
         let mounted: NodeId = view! {
             column {
                 node_ref: root_node
@@ -1387,6 +1604,7 @@ impl EuvDiffViewer {
                 }
             }
         };
+        body_host_slot.set(body_host);
         let handle_body: SceneHandle = ctx.get_scene().clone();
         let handle_mode: SceneHandle = ctx.get_scene().clone();
         let ctx_render: Context = ctx.clone();
@@ -1454,6 +1672,7 @@ impl EuvDiffViewer {
                     resolve_effective_diff_mode(raw_mode, avail_w)
                 };
                 let expanded_list: Vec<usize> = expanded_hunks_sig.get();
+                let find_state: CodeFindState = diff_find_sig.get();
                 let tok: ThemeTokens = use_live_tokens(base_tokens);
                 let live_pal: ThemePalette = tok.get_palette();
                 let geometry: ThemeGeometry = tok.get_geometry();
@@ -1646,6 +1865,7 @@ impl EuvDiffViewer {
                             code_lang,
                             tok,
                             diff_select_mode,
+                            &find_state,
                         ));
                     } else {
                         built.push(Self::mount_unified_body(
@@ -1655,6 +1875,7 @@ impl EuvDiffViewer {
                             code_lang,
                             tok,
                             diff_select_mode,
+                            &find_state,
                         ));
                     }
                     built
@@ -1678,6 +1899,15 @@ impl EuvDiffViewer {
                         del_txt_node,
                         header_div_node,
                     ],
+                );
+                attach_code_find_shortcut_in_tree(
+                    tree,
+                    (root_node, body_host, body_host),
+                    (ctx.get_scene().clone(), base_tokens),
+                    diff_find_sig,
+                    diff_run_search,
+                    diff_on_reveal,
+                    (None, None),
                 );
                 tree.attach_scope(mounted, scope);
             },

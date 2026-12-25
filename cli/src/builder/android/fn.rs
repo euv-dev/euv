@@ -292,7 +292,13 @@ pub(crate) fn resolve_android_ndk_linker(
             left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1))
         },
     );
-    if let Some((_, best_name, best_path)) = candidates.pop() {
+    let requested_key: Vec<u64> = parse_version_sort_key(api_level);
+    let chosen: Option<(Vec<u64>, String, PathBuf)> = candidates
+        .iter()
+        .find(|cand: &&(Vec<u64>, String, PathBuf)| cand.0 >= requested_key)
+        .cloned()
+        .or_else(|| candidates.pop());
+    if let Some((_, best_name, best_path)) = chosen {
         let stripped: &str = strip_windows_script_ext(&best_name);
         if let Some(preferred) = find_executable_in_dir(ndk_llvm_bin, stripped) {
             return Ok(preferred);
@@ -992,9 +998,11 @@ fn write_android_resources(
     if res_dir.exists() {
         fs::remove_dir_all(res_dir)?;
     }
-    let style_dirs: [(&str, &str); 4] = [
+    let style_dirs: [(&str, &str); 6] = [
         (DIR_VALUES, ANDROID_STYLES_LIGHT_XML),
         (DIR_VALUES_NIGHT, ANDROID_STYLES_NIGHT_XML),
+        (DIR_VALUES_V29, ANDROID_STYLES_V29_XML),
+        (DIR_VALUES_NIGHT_V29, ANDROID_STYLES_NIGHT_V29_XML),
         (DIR_VALUES_V31, ANDROID_STYLES_V31_XML),
         (DIR_VALUES_NIGHT_V31, ANDROID_STYLES_NIGHT_V31_XML),
     ];
@@ -1074,7 +1082,7 @@ fn compile_android_rust_abi(
     version: &str,
 ) -> io::Result<Vec<u8>> {
     let linker: PathBuf =
-        resolve_android_ndk_linker(toolchain.get_ndk_llvm_bin(), abi, toolchain.get_api_level())?;
+        resolve_android_ndk_linker(toolchain.get_ndk_llvm_bin(), abi, ANDROID_MIN_SDK_LEVEL)?;
     let llvm_ar: PathBuf = find_executable_in_dir(toolchain.get_ndk_llvm_bin(), TOOL_LLVM_AR)
         .unwrap_or_else(|| toolchain.get_ndk_llvm_bin().join(TOOL_LLVM_AR));
     let cc_key: String = format!("CC_{}", abi.cargo_env_triple());

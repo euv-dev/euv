@@ -479,6 +479,99 @@ pub(crate) fn execute_cli(cli: &Cli) -> io::Result<String> {
                 .set_query(query.clone());
             execute_verify_command(&opts)
         }
+        Commands::Plugin { action } => execute_plugin_action(action),
+        Commands::Bench {
+            current,
+            compare,
+            max_regression_pct,
+            json,
+        } => {
+            let report: BenchCompareReport =
+                compare_bench_snapshots(current, compare, *max_regression_pct as f64)?;
+            let rendered: String = if *json {
+                serialize_json(&report)?
+            } else {
+                format_bench_compare_report(&report)
+            };
+            if report.get_passed() {
+                Ok(rendered)
+            } else {
+                Err(Error::other(rendered))
+            }
+        }
+    }
+}
+
+/// Dispatches `euv plugin {init, validate, list}` ecosystem subcommands.
+///
+/// # Arguments
+///
+/// - `&PluginAction` - Parsed plugin subcommand variant.
+///
+/// # Returns
+///
+/// - `io::Result<String>` - Formatted CLI or JSON output, or validation failure.
+fn execute_plugin_action(action: &PluginAction) -> io::Result<String> {
+    match action {
+        PluginAction::Init {
+            name,
+            id,
+            path,
+            min_euv_version,
+            json,
+        } => {
+            let target_dir: PathBuf = match path {
+                Some(dir) => dir.clone(),
+                None => env::current_dir()?,
+            };
+            let report: PluginInitReport =
+                init_plugin_manifest(name, id.as_deref(), &target_dir, min_euv_version)?;
+            if *json {
+                serialize_json(&report)
+            } else {
+                Ok(format_plugin_init_report(&report))
+            }
+        }
+        PluginAction::Validate {
+            path,
+            host_version,
+            json,
+        } => {
+            let target_path: PathBuf = match path {
+                Some(dir) => dir.clone(),
+                None => env::current_dir()?,
+            };
+            let effective_host: &str = host_version.as_deref().unwrap_or(CLI_PKG_VERSION);
+            let report: PluginCompatibilityReport =
+                validate_plugin_manifest_file(&target_path, effective_host)?;
+            let rendered: String = if *json {
+                serialize_json(&report)?
+            } else {
+                format_plugin_compatibility_report(&report)
+            };
+            if report.is_compatible() {
+                Ok(rendered)
+            } else {
+                Err(Error::other(rendered))
+            }
+        }
+        PluginAction::List {
+            path,
+            host_version,
+            json,
+        } => {
+            let target_dir: PathBuf = match path {
+                Some(dir) => dir.clone(),
+                None => env::current_dir()?,
+            };
+            let effective_host: &str = host_version.as_deref().unwrap_or(CLI_PKG_VERSION);
+            let report: PluginListReport = list_plugins_in_dir(&target_dir, effective_host)?;
+            if *json {
+                serialize_json(&report)
+            } else {
+                Ok(format_plugin_list_report(&report))
+            }
+        }
     }
 }
 
@@ -2643,7 +2736,7 @@ pub(crate) fn scaffold_project(parent_dir: &Path, name: &str) -> io::Result<Scaf
     let cargo_toml_path: PathBuf = project_dir.join(CARGO_TOML_NAME);
     let main_rs_path: PathBuf = src_dir.join(MAIN_RS_NAME);
     let readme_path: PathBuf = project_dir.join(README_NAME);
-    let pkg_version: &str = env!("CARGO_PKG_VERSION");
+    let pkg_version: &str = CLI_PKG_VERSION;
     let cargo_toml: String = format!(
         "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\neuv = \"{pkg_version}\"\neuv-ui = \"{pkg_version}\"\n"
     );

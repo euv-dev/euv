@@ -2047,4 +2047,72 @@ impl Renderer {
             }
         }
     }
+
+    /// Trims regeneratable glyph atlas, text shaping, paint fragment, and fallback framebuffer caches under OS memory pressure.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable renderer facade.
+    /// - `MemoryPressure` - OS memory pressure severity (`Normal`, `Warning`, or `Critical`).
+    ///
+    /// # Returns
+    ///
+    /// - `(u64, usize, bool)` - `(glyph_evictions, shaping_entries_cleared, fragment_cache_cleared)`.
+    pub fn trim_caches(&mut self, pressure: MemoryPressure) -> (u64, usize, bool) {
+        if pressure == MemoryPressure::Normal {
+            return (0, 0, false);
+        }
+        let Self {
+            font_service,
+            paint_fragment_cache,
+            fallback_software,
+            ..
+        } = self;
+        let glyph_delta: u64 = {
+            let glyph_atlas: &mut GlyphAtlas = font_service.get_mut_glyph_atlas();
+            match pressure {
+                MemoryPressure::Normal => 0,
+                MemoryPressure::Warning => {
+                    let before_ev: u64 = glyph_atlas.get_evictions();
+                    let orig_budget: usize = glyph_atlas.get_budget_bytes();
+                    let effective_budget: usize = if orig_budget == 0 {
+                        GLYPH_ATLAS_DEFAULT_BUDGET_BYTES
+                    } else {
+                        orig_budget
+                    };
+                    glyph_atlas.set_memory_budget(effective_budget / 2);
+                    glyph_atlas.set_memory_budget(effective_budget);
+                    glyph_atlas.get_evictions().saturating_sub(before_ev)
+                }
+                MemoryPressure::Critical => {
+                    let resident: u64 = glyph_atlas.len() as u64;
+                    glyph_atlas.clear();
+                    resident
+                }
+            }
+        };
+        let shaping_cleared: usize = {
+            let shaping_cache: &mut TextShapingCache = font_service.get_mut_text_shaping_cache();
+            let shaping_before: usize = shaping_cache.total_entries();
+            match pressure {
+                MemoryPressure::Normal => 0,
+                MemoryPressure::Warning => {
+                    let orig_budget: usize = shaping_cache.get_budget_bytes();
+                    shaping_cache.set_memory_budget(orig_budget / 2);
+                    shaping_cache.set_memory_budget(orig_budget);
+                    shaping_before.saturating_sub(shaping_cache.total_entries())
+                }
+                MemoryPressure::Critical => {
+                    let next_rev: u64 = shaping_cache.get_font_chain_revision().wrapping_add(1);
+                    let _: bool = shaping_cache.invalidate_font_chain(next_rev);
+                    shaping_before.saturating_sub(shaping_cache.total_entries())
+                }
+            }
+        };
+        paint_fragment_cache.clear();
+        if pressure == MemoryPressure::Critical {
+            *fallback_software = None;
+        }
+        (glyph_delta, shaping_cleared, true)
+    }
 }

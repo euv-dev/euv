@@ -5,6 +5,7 @@ mod brand;
 mod chart;
 mod chart_layout;
 mod chrome_policy;
+mod code_find;
 mod components;
 mod cross_component_consistency;
 mod error_boundary;

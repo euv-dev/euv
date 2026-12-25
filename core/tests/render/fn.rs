@@ -14156,3 +14156,88 @@ fn round7_radial_conic_gradients_dashed_lines_and_lut_rasterization() {
     );
     assert_eq!(cache_dl.len(), first_len);
 }
+
+#[test]
+fn app_launch_bg_native_action_syncs_and_deduplicates_light_and_dark_surfaces() {
+    static CAPTURED: OnceLock<Mutex<Vec<(String, String, String)>>> = OnceLock::new();
+    fn capture_launch_bg(kind: &str, arg1: &str, arg2: &str) -> bool {
+        if let Ok(mut guard) = CAPTURED.get_or_init(|| Mutex::new(Vec::new())).lock() {
+            guard.push((kind.to_string(), arg1.to_string(), arg2.to_string()));
+        }
+        true
+    }
+    reset_reactive_runtime();
+    if let Ok(mut guard) = CAPTURED.get_or_init(|| Mutex::new(Vec::new())).lock() {
+        guard.clear();
+    }
+    register_native_action_bridge(capture_launch_bg);
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(240, 240).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win).set_clear_color(COLOR_WHITE);
+    let mut app: App = App::with_platform(cfg, Box::new(HeadlessPlatform::default())).unwrap();
+    let bg_sig: Signal<Color> = Signal::new(COLOR_WHITE);
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = current_context();
+        let root: NodeId = ctx.view(
+            Style::default()
+                .column()
+                .width(Length::Number(240.0))
+                .height(Length::Number(240.0))
+                .background(bg_sig.get_untracked()),
+        );
+        let root_scene: SceneHandle = ctx.get_scene().clone();
+        let _: Effect = Effect::new(move || {
+            let next_c: Color = bg_sig.get();
+            root_scene.with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(node) = tree.get_node_mut(root) {
+                        let _: &mut PaintStyle = node
+                            .get_mut_style()
+                            .get_mut_paint()
+                            .set_background(Some(next_c));
+                        tree.mark_dirty(root, DIRTY_PAINT);
+                    }
+                },
+                (),
+            );
+        });
+        root
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: FrameStats = app.step_frame().unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::ThemeChanged(wid, ThemeMode::Dark));
+    let _: bool = bg_sig.set(Color::rgb(9, 9, 11));
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: bool = bg_sig.set(Color::rgba(20, 30, 40, 128));
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: bool = bg_sig.set(Color::rgba(0, 0, 0, 0));
+    let _: FrameStats = app.step_frame().unwrap();
+    EXTERNAL_NATIVE_ACTION_BRIDGE.store(null_mut(), Ordering::Release);
+    let events: Vec<(String, String, String)> = CAPTURED
+        .get_or_init(|| Mutex::new(Vec::new()))
+        .lock()
+        .map(|g: MutexGuard<'_, Vec<(String, String, String)>>| {
+            g.iter()
+                .filter(|item: &&(String, String, String)| item.0 == NATIVE_ACTION_LAUNCH_BG)
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
+    assert_eq!(
+        events,
+        vec![
+            (
+                NATIVE_ACTION_LAUNCH_BG.to_string(),
+                "FFFFFF".to_string(),
+                "0".to_string(),
+            ),
+            (
+                NATIVE_ACTION_LAUNCH_BG.to_string(),
+                "09090B".to_string(),
+                "1".to_string(),
+            ),
+        ]
+    );
+}

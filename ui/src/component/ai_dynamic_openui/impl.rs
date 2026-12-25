@@ -1002,6 +1002,7 @@ impl AiOpenUiCompileCtx {
                     gap,
                     wrap,
                     align: AiDynamicAlign::Center,
+                    dir: String::new(),
                     children,
                 })
             }
@@ -1088,6 +1089,7 @@ impl AiOpenUiCompileCtx {
                     columns,
                     template: String::new(),
                     gap,
+                    dir: String::new(),
                     children,
                 })
             }
