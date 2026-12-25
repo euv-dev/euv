@@ -52,6 +52,14 @@ impl Default for UiI18nStrings {
             text_actions: UI_I18N_TEXT_ACTIONS.to_string(),
             a11y_chat_thread: UI_I18N_A11Y_CHAT_THREAD.to_string(),
             a11y_chat_composer: UI_I18N_A11Y_CHAT_COMPOSER.to_string(),
+            find_placeholder: UI_I18N_FIND_PLACEHOLDER.to_string(),
+            find_no_results: UI_I18N_FIND_NO_RESULTS.to_string(),
+            find_match_case: UI_I18N_FIND_MATCH_CASE.to_string(),
+            find_whole_word: UI_I18N_FIND_WHOLE_WORD.to_string(),
+            find_regex: UI_I18N_FIND_REGEX.to_string(),
+            find_prev: UI_I18N_FIND_PREV.to_string(),
+            find_next: UI_I18N_FIND_NEXT.to_string(),
+            find_of_sep: UI_I18N_FIND_OF_SEP.to_string(),
         }
     }
 }

@@ -56,4 +56,8 @@ pub enum EuvIconName {
     ArrowLeft,
     /// Rightward navigation arrow glyph.
     ArrowRight,
+    /// Upward navigation arrow glyph.
+    ArrowUp,
+    /// Downward navigation arrow glyph.
+    ArrowDown,
 }

@@ -3857,6 +3857,151 @@ impl App {
         topmost
     }
 
+    /// Returns whether `node_id` lies inside `scope_root` with every ancestor visible and without crossing an unrelated nested `NodeKind::Portal`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Retained scene tree.
+    /// - `NodeId` - Candidate descendant node handle.
+    /// - `NodeId` - Active root or modal scope boundary.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when `node_id` is visible within `scope_root`.
+    #[must_use]
+    fn is_node_visible_in_scope(tree: &SceneTree, node_id: NodeId, scope_root: NodeId) -> bool {
+        let mut cur: Option<NodeId> = Some(node_id);
+        let mut reached_scope: bool = false;
+        while let Some(nid) = cur {
+            let Some(node) = tree.get_node(nid) else {
+                return false;
+            };
+            if node.layout_ref().get_display() == Display::None
+                || node.style_ref().get_paint().get_opacity() <= 0.0
+            {
+                return false;
+            }
+            if nid == scope_root {
+                reached_scope = true;
+                break;
+            }
+            if matches!(node.get_kind(), NodeKind::Portal) {
+                return false;
+            }
+            cur = node.parent_id();
+        }
+        reached_scope
+    }
+
+    /// Walks upward from `start_id` within `scope_root` to find the nearest visible node owning a find shortcut scope with a `KeyDown` handler.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Retained scene tree.
+    /// - `NodeId` - Starting node handle.
+    /// - `NodeId` - Active root or modal scope boundary.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<(NodeId, EventHandler)>` - Nearest matching find-scope node and its `KeyDown` handler.
+    #[must_use]
+    fn find_ancestor_find_scope(
+        tree: &SceneTree,
+        start_id: NodeId,
+        scope_root: NodeId,
+    ) -> Option<(NodeId, EventHandler)> {
+        if !Self::is_node_visible_in_scope(tree, start_id, scope_root) {
+            return None;
+        }
+        let probe_kind: EventKind = EventKind::KeyDown(KeyCode::F3, Modifiers::default());
+        let mut cur: Option<NodeId> = Some(start_id);
+        while let Some(nid) = cur {
+            let Some(node) = tree.get_node(nid) else {
+                break;
+            };
+            if node.get_interaction().get_find_scope()
+                && let Some(handler) = node.get_handlers().handler_for(&probe_kind)
+            {
+                return Some((nid, handler));
+            }
+            if nid == scope_root || matches!(node.get_kind(), NodeKind::Portal) {
+                break;
+            }
+            cur = node.parent_id();
+        }
+        None
+    }
+
+    /// Resolves the active find-shortcut target (`Ctrl+F` / `Cmd+F` / `F3`) prioritizing focused, selected, hovered, and visible scoped views.
+    ///
+    /// # Arguments
+    ///
+    /// - `&SceneTree` - Retained scene tree.
+    /// - `bool` - Whether keyboard focus currently resides in a `NodeKind::Input`.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<(NodeId, EventHandler)>` - Target find-scope node and its `KeyDown` handler, if any.
+    #[must_use]
+    fn resolve_find_shortcut_target(
+        tree: &SceneTree,
+        focused_is_input: bool,
+    ) -> Option<(NodeId, EventHandler)> {
+        let active_modal: Option<NodeId> = Self::find_active_modal_root(tree);
+        let scope_root: NodeId = active_modal.unwrap_or_else(|| tree.get_root());
+        if let Some(fid) = tree.get_focus().focused_node()
+            && let Some(found) = Self::find_ancestor_find_scope(tree, fid, scope_root)
+        {
+            return Some(found);
+        }
+        if let Some(sel) = tree.text_selection()
+            && let Some(found) =
+                Self::find_ancestor_find_scope(tree, sel.get_anchor_node(), scope_root)
+        {
+            return Some(found);
+        }
+        if let Some(hid) = tree.get_focus().hovered_node()
+            && let Some(found) = Self::find_ancestor_find_scope(tree, hid, scope_root)
+        {
+            return Some(found);
+        }
+        if active_modal.is_none() && focused_is_input {
+            return None;
+        }
+        let probe_kind: EventKind = EventKind::KeyDown(KeyCode::F3, Modifiers::default());
+        let mut stack: Vec<NodeId> = vec![scope_root];
+        let mut fallback: Option<(NodeId, EventHandler)> = None;
+        while let Some(nid) = stack.pop() {
+            let Some(node) = tree.get_node(nid) else {
+                continue;
+            };
+            if node.layout_ref().get_display() == Display::None
+                || node.style_ref().get_paint().get_opacity() <= 0.0
+            {
+                continue;
+            }
+            if nid != scope_root && matches!(node.get_kind(), NodeKind::Portal) {
+                continue;
+            }
+            if node.get_interaction().get_find_scope()
+                && let Some(handler) = node.get_handlers().handler_for(&probe_kind)
+            {
+                let bounds: Rect = node.get_layout_box().get_bounds();
+                if bounds.get_width() > 0.0 && bounds.get_height() > 0.0 {
+                    return Some((nid, handler));
+                }
+                if fallback.is_none() {
+                    fallback = Some((nid, handler));
+                }
+            }
+            let children: Vec<NodeId> = tree.children_iter(nid).collect();
+            for child_id in children.into_iter().rev() {
+                stack.push(child_id);
+            }
+        }
+        fallback
+    }
+
     /// Dynamically switches the rendering pipeline mode (`Auto`, `Software`, `Hardware`, `Hybrid`).
     ///
     /// # Arguments
@@ -11561,6 +11706,31 @@ impl App {
             false,
         );
         let cmd_or_ctrl: bool = key.get_modifiers().get_meta() || key.get_modifiers().get_ctrl();
+        let is_find_shortcut: bool = (cmd_or_ctrl
+            && matches!(key.get_code(), KeyCode::Character('f' | 'F')))
+            || key.get_code() == KeyCode::F3;
+        if is_find_shortcut {
+            let mods: Modifiers = key.get_modifiers();
+            let code: KeyCode = key.get_code();
+            let find_cb: Option<(EventHandler, Event)> = scene.with_read(
+                |tree: &SceneTree| {
+                    Self::resolve_find_shortcut_target(tree, focused_is_input).map(
+                        |(target_id, handler): (NodeId, EventHandler)| {
+                            (
+                                handler,
+                                Event::new(target_id, EventKind::KeyDown(code, mods)),
+                            )
+                        },
+                    )
+                },
+                None,
+            );
+            if let Some(cb) = find_cb {
+                self.invoke_callbacks(vec![cb]);
+                self.sync_ime_focus();
+                return;
+            }
+        }
         if cmd_or_ctrl
             && matches!(key.get_code(), KeyCode::Character('c' | 'C'))
             && self.copy_selection().is_some()
@@ -11766,6 +11936,10 @@ impl App {
                     let Some(focused_id) = tree.get_focus().focused_node() else {
                         return (false, None, Vec::new());
                     };
+                    let scope_root: NodeId =
+                        Self::find_active_modal_root(tree).unwrap_or_else(|| tree.get_root());
+                    let inside_find_scope: bool =
+                        Self::find_ancestor_find_scope(tree, focused_id, scope_root).is_some();
                     if let Some(node) = tree.get_node_mut(focused_id)
                         && let NodeKind::Input(state) = node.get_mut_kind()
                     {
@@ -11778,7 +11952,7 @@ impl App {
                             tree.mark_dirty(focused_id, mask | DIRTY_TEXT);
                             return (true, None, Vec::new());
                         }
-                        if state.clear_selection() {
+                        if !inside_find_scope && state.clear_selection() {
                             tree.mark_dirty(focused_id, DIRTY_PAINT | DIRTY_TEXT);
                             return (true, None, Vec::new());
                         }
@@ -12077,7 +12251,9 @@ impl App {
                         break;
                     };
                     let is_portal: bool = matches!(anc.get_kind(), NodeKind::Portal);
-                    let is_barrier: bool = is_portal || PaintPass::is_dialog_barrier(anc);
+                    let is_barrier: bool = is_portal
+                        || PaintPass::is_dialog_barrier(anc)
+                        || anc.get_interaction().get_find_scope();
                     if is_barrier && let Some(handler) = anc.get_handlers().handler_for(&esc_kind) {
                         out.push((
                             handler,

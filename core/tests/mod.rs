@@ -7,6 +7,7 @@ mod blender_assets;
 mod blender_native;
 mod blender_runtime;
 mod building_aa;
+mod code_find_routing;
 mod dynamic;
 mod error_boundary;
 mod fluid;

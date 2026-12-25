@@ -32,6 +32,10 @@ pub struct InteractionState {
     /// Whether a pointer is actively pressed on this node.
     #[get(type(copy))]
     pub(crate) pressed: bool,
+    /// Whether this node owns an in-widget keyboard find shortcut scope (`Ctrl+F` / `Cmd+F` / `F3`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) find_scope: bool,
 }
 
 /// Theme-origin paint snapshot recorded the first time a node is restyled by an in-place theme remap.
