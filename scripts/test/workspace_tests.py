@@ -36,6 +36,9 @@ SHARED_GLOBAL_STATE_FILTERS = (
     "chat_message_thread_and_composer",
     "json_tree_parses_filters",
     "streaming_markdown_in_place_code_block",
+    "idle_settle",
+    "qa_round1_static_idle",
+    "idle_signal_mutation",
 )
 STRICT_TEST_FILTERS = (
     STRICT_TEST_FILTER,

@@ -418,6 +418,12 @@ pub(crate) struct AiDynamicRuntime {
     /// Base theme tokens resolved live via `use_live_tokens`.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
+    /// Capability and resource quota policy enforced across ops and scripts.
+    #[get(type(copy))]
+    pub(crate) sandbox_policy: AiDynamicSandboxPolicy,
+    /// Renders the compact live observability telemetry HUD bar when `true`.
+    #[get(type(copy))]
+    pub(crate) show_telemetry_hud: bool,
 }
 
 /// Cursor-based recursive-descent parser evaluating sandboxed dynamic UI expressions.
@@ -464,6 +470,16 @@ pub struct EuvAiDynamicUi {
     #[get(type(copy))]
     #[prop(custom)]
     pub(crate) streaming_mode: bool,
+    /// Capability and resource quota policy governing dynamic scripts, audio, WebViews, host actions, and event bus access.
+    #[new(skip)]
+    #[get(type(copy))]
+    #[prop(custom)]
+    pub(crate) sandbox_policy: AiDynamicSandboxPolicy,
+    /// Renders a compact single-row live telemetry and sandbox observability HUD bar when `true`.
+    #[new(skip)]
+    #[get(type(copy))]
+    #[prop(custom)]
+    pub(crate) show_telemetry_hud: bool,
     /// Optional style overrides merged onto the outer dynamic UI container (`style! { ... }`).
     #[new(skip)]
     #[get(type(copy))]

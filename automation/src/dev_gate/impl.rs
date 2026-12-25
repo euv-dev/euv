@@ -1284,6 +1284,20 @@ impl BridgeWorkerState {
                 count_served: true,
             };
         }
+        if path == HTTP_PATH_DYNAMIC_UI_TELEMETRY {
+            if let Some(denied) =
+                Self::check_auth_route(false, token, allowed_origin, security, auth_rejected)
+            {
+                return denied;
+            }
+            let snap: AiDynamicTelemetrySnapshot = AiDynamicSpec::telemetry_snapshot();
+            let data: Value = to_value(snap).unwrap_or(Value::Null);
+            let resp: AiSchemaResponse = AiSchemaResponse::success_v2(data);
+            return BridgeWorkerRoute::Immediate {
+                raw_http: Self::format_json_http(HTTP_STATUS_OK, &resp, allowed_origin),
+                count_served: true,
+            };
+        }
         if (path == HTTP_PATH_QUERY || path == HTTP_PATH_AI_QUERY) && !body.is_empty() {
             return match from_str::<AiSchemaRequest>(body) {
                 Ok(req) => {

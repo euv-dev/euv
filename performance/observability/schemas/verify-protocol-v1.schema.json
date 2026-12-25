@@ -109,7 +109,7 @@
     },
     "suite_filter": {
       "type": "string",
-      "enum": ["all", "ui", "interaction", "perf", "visual", "3d"]
+      "enum": ["all", "ui", "interaction", "perf", "visual", "3d", "dynamic_ui"]
     },
     "timestamp_utc": {
       "type": "string",

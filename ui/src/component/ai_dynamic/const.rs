@@ -369,6 +369,13 @@ pub(crate) const AI_DYNAMIC_OP_SEND_PROMPT: &str = "send_prompt";
 pub(crate) const AI_DYNAMIC_OP_EMIT_BUS: &str = "emit_bus";
 pub(crate) const AI_DYNAMIC_DIAG_CODE_PARSE: &str = "E_SPEC_PARSE";
 pub(crate) const AI_DYNAMIC_DIAG_LINE_PREFIX: &str = "Line";
+pub(crate) const AI_DYNAMIC_HUD_POLICY_STRICT: &str = "Strict Sandbox";
+pub(crate) const AI_DYNAMIC_HUD_POLICY_SANDBOX: &str = "Sandboxed";
+pub(crate) const AI_DYNAMIC_HUD_ZERO_FAULTS: &str = "0 faults";
+pub(crate) const AI_DYNAMIC_DIAG_HINT_POLICY: &str =
+    "Blocked by active AiDynamicSandboxPolicy capability guard.";
+pub(crate) const AI_DYNAMIC_DIAG_HINT_QUOTA: &str =
+    "Halted safely to preserve frame budget and memory bounds.";
 pub(crate) const AI_DYNAMIC_DEFAULT_OLD_TITLE: &str = "Before";
 pub(crate) const AI_DYNAMIC_DEFAULT_NEW_TITLE: &str = "After";
 pub(crate) const AI_DYNAMIC_DEFAULT_MODAL_TITLE: &str = "Dialog";

@@ -13,3 +13,10 @@ pub(crate) type AiDynamicTrackedExecOutcome = (
     Vec<AiDynamicHostEvent>,
     Option<AiScriptDiagnostic>,
 );
+
+/// Shared immutable environment tuple `(initial_state, handlers, sandbox_policy)` for recursive dynamic op execution.
+pub(crate) type AiDynamicOpsEnv<'a> = (
+    &'a AiDynamicStateMap,
+    &'a BTreeMap<String, Vec<AiDynamicOp>>,
+    AiDynamicSandboxPolicy,
+);

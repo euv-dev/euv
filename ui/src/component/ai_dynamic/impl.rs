@@ -169,6 +169,8 @@ impl AiDynamicRuntime {
             active_webview: Signal::new(None),
             host_callback,
             tokens,
+            sandbox_policy: AiDynamicSandboxPolicy::default(),
+            show_telemetry_hud: false,
         }
     }
 
@@ -218,8 +220,29 @@ impl AiDynamicRuntime {
             diagnostic,
             active_webview,
             host_callback,
+            sandbox_policy,
             ..
         } = self;
+        let policy: AiDynamicSandboxPolicy = *sandbox_policy;
+        if let Some(policy_err) = find_ai_dynamic_policy_violation(ops, handlers, policy, 0) {
+            record_ai_dynamic_telemetry(
+                AI_TELEMETRY_KIND_POLICY,
+                0,
+                0,
+                0,
+                AI_SCRIPT_DIAG_POLICY,
+                true,
+            );
+            let diag: AiScriptDiagnostic = AiScriptDiagnostic::new(
+                AI_SCRIPT_DIAG_POLICY.to_string(),
+                policy_err.to_string(),
+                0,
+                0,
+                String::new(),
+            );
+            let _: bool = diagnostic.set(Some(diag));
+            return;
+        }
         let (maybe_toast, host_events, maybe_diag): (
             Option<AiDynamicToastState>,
             Vec<AiDynamicHostEvent>,
@@ -248,14 +271,14 @@ impl AiDynamicRuntime {
                 Option<AiDynamicToastState>,
                 Vec<AiDynamicHostEvent>,
                 Option<AiScriptDiagnostic>,
-            ) = execute_ai_dynamic_ops_tracked(
+            ) = execute_ai_dynamic_ops_tracked_with_policy(
                 ops,
                 &mut next_state,
                 initial_state,
                 handlers,
                 scope,
                 event_map,
-                viewport_dims,
+                (viewport_dims, policy),
             );
             if mutated {
                 let _: bool = state.set(next_state);
@@ -1113,6 +1136,38 @@ impl EuvAiDynamicUi {
         self.set_streaming_mode(enabled);
         self
     }
+
+    /// Configures the capability and resource-quota [`AiDynamicSandboxPolicy`] enforced by this dynamic UI tree.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source component.
+    /// - `AiDynamicSandboxPolicy` - Sandbox capability and quota policy.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated component.
+    #[must_use]
+    pub fn sandbox_policy(mut self, policy: AiDynamicSandboxPolicy) -> Self {
+        self.set_sandbox_policy(policy);
+        self
+    }
+
+    /// Shows or hides the compact live observability telemetry HUD strip above the dynamic UI content.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source component.
+    /// - `bool` - When `true`, displays the live telemetry HUD bar.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated component.
+    #[must_use]
+    pub fn show_telemetry_hud(mut self, show: bool) -> Self {
+        self.set_show_telemetry_hud(show);
+        self
+    }
 }
 
 /// Component rendering implementation for [`EuvAiDynamicUi`].
@@ -1130,6 +1185,8 @@ impl EuvAiDynamicUi {
         let base_tokens: ThemeTokens = self.get_tokens();
         let hide_header: bool = self.get_hide_header();
         let streaming_mode: bool = self.get_streaming_mode();
+        let policy: AiDynamicSandboxPolicy = self.get_sandbox_policy();
+        let show_hud: bool = self.get_show_telemetry_hud();
         let custom_style: Option<Style> = self.get_style();
         let Self {
             source,
@@ -1160,7 +1217,7 @@ impl EuvAiDynamicUi {
             AiDynamicSource::Spec(spec) => {
                 let state_sig: Signal<AiDynamicStateMap> =
                     external_state.unwrap_or_else(|| Signal::new(spec.get_initial_state().clone()));
-                let runtime: AiDynamicRuntime = AiDynamicRuntime::create(
+                let mut runtime: AiDynamicRuntime = AiDynamicRuntime::create(
                     state_sig,
                     Rc::new(spec.get_initial_state().clone()),
                     Rc::new(spec.get_handlers().clone()),
@@ -1168,6 +1225,9 @@ impl EuvAiDynamicUi {
                     host_cb,
                     base_tokens,
                 );
+                let _: &mut AiDynamicRuntime = runtime
+                    .set_sandbox_policy(policy)
+                    .set_show_telemetry_hud(show_hud);
                 if !spec.get_on_mount().is_empty() {
                     runtime.execute_ops(spec.get_on_mount(), &AiDynamicEvalScope::default());
                 }
@@ -1189,7 +1249,7 @@ impl EuvAiDynamicUi {
                     shared_audio,
                     host_cb,
                     base_tokens,
-                    hide_header,
+                    (hide_header, show_hud, policy),
                     move |_: ThemeTokens| {
                         spec_sig.get().map(|spec: AiDynamicSpec| Ok((spec, false)))
                     },
@@ -1213,7 +1273,7 @@ impl EuvAiDynamicUi {
                     shared_audio,
                     host_cb,
                     base_tokens,
-                    hide_header,
+                    (hide_header, show_hud, policy),
                     move |_: ThemeTokens| {
                         let raw: String = json_sig.get();
                         if raw.trim().is_empty() {
@@ -1457,5 +1517,20 @@ impl AiDynamicSpec {
     /// Clears the thread-local 3D rendering scratch telemetry counters while retaining or resetting buffers.
     pub fn reset_scene3d_scratch_stats() {
         reset_ai_scene3d_scratch_stats();
+    }
+
+    /// Returns a snapshot of dynamic script execution counts, faults, policy denials, peak quotas, and recent history.
+    ///
+    /// # Returns
+    ///
+    /// - `AiDynamicTelemetrySnapshot` - Per-thread observability snapshot.
+    #[must_use]
+    pub fn telemetry_snapshot() -> AiDynamicTelemetrySnapshot {
+        AiDynamicScriptVm::telemetry_snapshot()
+    }
+
+    /// Resets all per-thread dynamic UI observability counters and clears the recent execution ring buffer.
+    pub fn reset_telemetry() {
+        AiDynamicScriptVm::reset_telemetry();
     }
 }

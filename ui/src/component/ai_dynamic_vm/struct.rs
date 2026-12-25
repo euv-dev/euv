@@ -4,6 +4,112 @@ use super::*;
 #[derive(Clone, Copy, Debug, Default)]
 pub struct AiDynamicScriptVm;
 
+/// Capability bitflag and resource-quota policy governing sandboxed dynamic UI execution.
+#[derive(Clone, Copy, Data, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct AiDynamicSandboxPolicy {
+    /// Permits `RunScript`, `Canvas2d::draw_script`, and `Viewport3d::draw_script` execution when `true`.
+    #[get(type(copy))]
+    pub(crate) allow_script: bool,
+    /// Permits `PlaySound` and `PlayTone` audio synthesis when `true`.
+    #[get(type(copy))]
+    pub(crate) allow_audio: bool,
+    /// Permits `OpenWebView` and `CloseWebView` preview actions when `true`.
+    #[get(type(copy))]
+    pub(crate) allow_webview: bool,
+    /// Permits host bridge actions (`EmitAction`, `CopyText`, `SendPrompt`) when `true`.
+    #[get(type(copy))]
+    pub(crate) allow_host_actions: bool,
+    /// Permits cross-component `EmitBus` / `bus_emit` publication when `true`.
+    #[get(type(copy))]
+    pub(crate) allow_event_bus: bool,
+    /// Maximum interpreter fuel steps permitted per script invocation.
+    #[get(type(copy))]
+    pub(crate) max_script_steps: usize,
+    /// Maximum estimated heap bytes allocated per script invocation.
+    #[get(type(copy))]
+    pub(crate) max_heap_bytes: usize,
+    /// Maximum wall-clock execution duration in microseconds (`0` disables wall-clock check).
+    #[get(type(copy))]
+    pub(crate) max_frame_budget_us: u64,
+}
+
+/// Single recent execution or fault-isolation entry captured by the dynamic UI telemetry ring buffer.
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
+pub struct AiDynamicTelemetryEntry {
+    /// Record category (`"script"` or `"policy"`).
+    pub(crate) kind: String,
+    /// Interpreter fuel steps consumed during execution.
+    #[get(type(copy))]
+    pub(crate) steps_used: usize,
+    /// Estimated heap bytes accounted during execution.
+    #[get(type(copy))]
+    pub(crate) heap_bytes: usize,
+    /// Measured execution time in microseconds.
+    #[get(type(copy))]
+    pub(crate) elapsed_us: u64,
+    /// `true` when execution completed without error or policy denial.
+    #[get(type(copy))]
+    pub(crate) ok: bool,
+    /// Machine-readable diagnostic code when `ok` is `false`.
+    pub(crate) diagnostic_code: String,
+    /// Monotonic per-thread telemetry sequence number.
+    #[get(type(copy))]
+    pub(crate) seq: u64,
+}
+
+/// Aggregated observability snapshot exported for HUDs and `DevAutomationBridge`.
+#[derive(Clone, Data, Debug, Default, Deserialize, Eq, New, PartialEq, Serialize)]
+pub struct AiDynamicTelemetrySnapshot {
+    /// Total dynamic script executions recorded on this thread.
+    #[get(type(copy))]
+    pub(crate) total_executions: u64,
+    /// Total runtime, syntax, quota, or policy faults recorded.
+    #[get(type(copy))]
+    pub(crate) total_faults: u64,
+    /// Total capability denials enforced by [`AiDynamicSandboxPolicy`].
+    #[get(type(copy))]
+    pub(crate) policy_denials: u64,
+    /// High-water interpreter fuel steps observed in any single execution.
+    #[get(type(copy))]
+    pub(crate) peak_steps: usize,
+    /// High-water estimated heap bytes accounted in any single execution.
+    #[get(type(copy))]
+    pub(crate) peak_heap_bytes: usize,
+    /// High-water wall-clock script duration in microseconds.
+    #[get(type(copy))]
+    pub(crate) peak_elapsed_us: u64,
+    /// Bounded recent execution history ordered oldest-to-newest.
+    pub(crate) recent: Vec<AiDynamicTelemetryEntry>,
+}
+
+/// Bounded per-thread ring buffer storing recent dynamic UI execution telemetry.
+#[derive(Clone, Data, Debug, Default)]
+pub(crate) struct AiDynamicTelemetryRing {
+    /// Total executions observed.
+    #[get(type(copy))]
+    pub(crate) total_executions: u64,
+    /// Total faults observed.
+    #[get(type(copy))]
+    pub(crate) total_faults: u64,
+    /// Total policy denials observed.
+    #[get(type(copy))]
+    pub(crate) policy_denials: u64,
+    /// Peak fuel steps observed.
+    #[get(type(copy))]
+    pub(crate) peak_steps: usize,
+    /// Peak estimated heap bytes observed.
+    #[get(type(copy))]
+    pub(crate) peak_heap_bytes: usize,
+    /// Peak wall-clock microseconds observed.
+    #[get(type(copy))]
+    pub(crate) peak_elapsed_us: u64,
+    /// Monotonic entry sequence counter.
+    #[get(type(copy))]
+    pub(crate) seq: u64,
+    /// Bounded recent telemetry entries.
+    pub(crate) recent: VecDeque<AiDynamicTelemetryEntry>,
+}
+
 /// Fixed-timestep 60-240Hz game loop accumulator clamping raw frame deltas to prevent spiral-of-death stalls.
 #[derive(Clone, Copy, Data, Debug, PartialEq)]
 pub struct AiGameLoopAccumulator {
@@ -159,6 +265,12 @@ pub struct AiScriptExecResult {
     /// Number of fuel steps consumed during execution.
     #[get(type(copy))]
     pub(crate) steps_used: usize,
+    /// Estimated heap bytes accounted during execution.
+    #[get(type(copy))]
+    pub(crate) heap_bytes: usize,
+    /// Measured wall-clock execution duration in microseconds.
+    #[get(type(copy))]
+    pub(crate) elapsed_us: u64,
 }
 
 /// Recursive-descent token cursor parsing sandboxed dynamic scripts into AST nodes.
@@ -205,6 +317,12 @@ pub(crate) struct AiScriptExecEnv<'a> {
     pub(crate) rng_state: u64,
     /// Consumed fuel step count.
     pub(crate) steps: usize,
+    /// Accounted heap allocation bytes enforced against `policy.max_heap_bytes`.
+    pub(crate) heap_bytes: usize,
+    /// Active capability and resource quota policy for this invocation.
+    pub(crate) policy: AiDynamicSandboxPolicy,
+    /// Monotonic start instant used by the frame-budget watchdog.
+    pub(crate) started_at: MonotonicInstant,
     /// Active call/block recursion depth.
     pub(crate) depth: usize,
     /// Structured thrown payload unwinding across function call boundaries into an enclosing `try`/`catch`.
