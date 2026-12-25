@@ -63,8 +63,14 @@ public final class EuvActivity extends Activity {
     private static final int LAUNCH_BG_LIGHT = 0xFFFAFAFA;
     private static final int LAUNCH_BG_DARK = 0xFF09090B;
     private static final long LAUNCH_HOLD_TIMEOUT_MS = 1200L;
+    private static final long FIRST_FRAME_LATCH_TIMEOUT_MS = 180L;
+    private static final String PREFS_LAUNCH_THEME = "euv_launch_theme";
+    private static final String KEY_LAUNCH_BG_ARGB = "bg_argb";
+    private static final String KEY_LAUNCH_BG_DARK = "bg_dark";
+    private static final String KEY_LAUNCH_FOLLOWS_SYS = "bg_follows_sys";
+    private boolean hasActiveLaunchBgDark = false;
+    private boolean activeLaunchBgDark = false;
     private FrameLayout rootContainer;
-    private View launchCoverView;
     private EuvCanvasView canvasView;
     private WebView embeddedWebView;
     private String activeWebUrl = null;
@@ -271,34 +277,31 @@ public final class EuvActivity extends Activity {
         return null;
     }
 
+    private static boolean isSystemOsNightMode(Context ctx) {
+        try {
+            Configuration sysCfg = android.content.res.Resources.getSystem().getConfiguration();
+            if (sysCfg != null) {
+                int mask = sysCfg.uiMode & Configuration.UI_MODE_NIGHT_MASK;
+                if (mask == Configuration.UI_MODE_NIGHT_YES) return true;
+                if (mask == Configuration.UI_MODE_NIGHT_NO) return false;
+            }
+        } catch (Throwable ignored) {
+        }
+        if (ctx != null && ctx.getResources() != null && ctx.getResources().getConfiguration() != null) {
+            return (ctx.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+                == Configuration.UI_MODE_NIGHT_YES;
+        }
+        return false;
+    }
+
     private void syncSystemConfig(Configuration cfg) {
         if (canvasView == null || cfg == null) return;
-        boolean isDark = (cfg.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
-        canvasView.dispatchThemeChanged(isDark);
+        boolean sysDark = isSystemOsNightMode(this);
+        canvasView.dispatchThemeChanged(sysDark);
+        boolean barDark = hasActiveLaunchBgDark ? activeLaunchBgDark : sysDark;
         Window win = getWindow();
         if (win != null) {
-            if (Build.VERSION.SDK_INT >= 30) {
-                WindowInsetsController ctrl = win.getInsetsController();
-                if (ctrl != null) {
-                    int appearance = isDark
-                        ? 0
-                        : (WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                            | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
-                    ctrl.setSystemBarsAppearance(
-                        appearance,
-                        WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                            | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
-                    );
-                }
-            } else if (win.getDecorView() != null) {
-                View decor = win.getDecorView();
-                int vis = decor.getSystemUiVisibility();
-                int lightFlags = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-                if (Build.VERSION.SDK_INT >= 26) {
-                    lightFlags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
-                }
-                decor.setSystemUiVisibility(isDark ? (vis & ~lightFlags) : (vis | lightFlags));
-            }
+            applySystemBarAppearance(win, barDark);
         }
         String localeTag = Locale.getDefault().toLanguageTag();
         if (localeTag != null && !localeTag.isEmpty()) {
@@ -477,24 +480,102 @@ public final class EuvActivity extends Activity {
         });
     }
 
-    private void dismissLaunchCoverOnFirstFrame() {
-        if (firstFramePresented) return;
-        firstFramePresented = true;
-        if (activityDestroyed || isDestroyed()) return;
-        runOnUiThread(() -> {
-            if (activityDestroyed || isDestroyed()) return;
-            if (launchCoverView != null) {
-                ViewGroup parent = (ViewGroup) launchCoverView.getParent();
-                if (parent != null) {
-                    parent.removeView(launchCoverView);
-                }
-                launchCoverView = null;
+    private void applySystemBarAppearance(Window win, boolean isDark) {
+        if (win == null) return;
+        View decor = win.getDecorView();
+        if (decor == null) return;
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowInsetsController ctrl = win.getInsetsController();
+            if (ctrl != null) {
+                int appearance = isDark
+                    ? 0
+                    : (WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                        | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
+                ctrl.setSystemBarsAppearance(
+                    appearance,
+                    WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                        | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+                );
             }
-        });
+        } else {
+            int vis = decor.getSystemUiVisibility();
+            int lightFlags = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+            if (Build.VERSION.SDK_INT >= 26) {
+                lightFlags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            }
+            decor.setSystemUiVisibility(isDark ? (vis & ~lightFlags) : (vis | lightFlags));
+        }
+    }
+
+    void applyAndPersistLaunchBackground(String hexRgb, boolean isDark) {
+        if (activityDestroyed || isDestroyed()) return;
+        int parsed = isDark ? LAUNCH_BG_DARK : LAUNCH_BG_LIGHT;
+        if (hexRgb != null && hexRgb.length() == 6) {
+            try {
+                parsed = 0xFF000000 | Integer.parseInt(hexRgb, 16);
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        boolean osDark = isSystemOsNightMode(this);
+        boolean followsSys = (isDark == osDark);
+        hasActiveLaunchBgDark = true;
+        activeLaunchBgDark = isDark;
+        try {
+            android.content.SharedPreferences prefs = getSharedPreferences(PREFS_LAUNCH_THEME, Context.MODE_PRIVATE);
+            int curArgb = prefs.getInt(KEY_LAUNCH_BG_ARGB, 0);
+            boolean hasDark = prefs.contains(KEY_LAUNCH_BG_DARK);
+            boolean curDark = prefs.getBoolean(KEY_LAUNCH_BG_DARK, false);
+            boolean hasFollows = prefs.contains(KEY_LAUNCH_FOLLOWS_SYS);
+            boolean curFollows = prefs.getBoolean(KEY_LAUNCH_FOLLOWS_SYS, true);
+            if (curArgb != parsed || !hasDark || curDark != isDark || !hasFollows || curFollows != followsSys) {
+                prefs.edit()
+                    .putInt(KEY_LAUNCH_BG_ARGB, parsed)
+                    .putBoolean(KEY_LAUNCH_BG_DARK, isDark)
+                    .putBoolean(KEY_LAUNCH_FOLLOWS_SYS, followsSys)
+                    .apply();
+            }
+        } catch (Throwable ignored) {
+        }
+        Window win = getWindow();
+        if (win != null) {
+            win.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(parsed));
+            applySystemBarAppearance(win, isDark);
+        }
+        if (rootContainer != null) {
+            rootContainer.setBackgroundColor(parsed);
+        }
+        if (Build.VERSION.SDK_INT >= 31) {
+            try {
+                android.app.UiModeManager umm = (android.app.UiModeManager) getSystemService(Context.UI_MODE_SERVICE);
+                if (umm != null) {
+                    int desired = followsSys
+                        ? android.app.UiModeManager.MODE_NIGHT_AUTO
+                        : (isDark
+                            ? android.app.UiModeManager.MODE_NIGHT_YES
+                            : android.app.UiModeManager.MODE_NIGHT_NO);
+                    umm.setApplicationNightMode(desired);
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private void onFirstFramePresentedFromRenderThread() {
+        firstFramePresented = true;
     }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        if (Build.VERSION.SDK_INT >= 31) {
+            try {
+                getSplashScreen().setOnExitAnimationListener(splashView -> {
+                    if (splashView != null) {
+                        splashView.remove();
+                    }
+                });
+            } catch (Throwable ignored) {
+            }
+        }
         super.onCreate(savedInstanceState);
         applyHotUpdateIntentExtras(getIntent());
         activityDestroyed = false;
@@ -515,9 +596,25 @@ public final class EuvActivity extends Activity {
             win.setStatusBarContrastEnforced(false);
             win.setNavigationBarContrastEnforced(false);
         }
-        Configuration cfg = getResources().getConfiguration();
-        boolean isNight = (cfg.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
-        int launchBg = isNight ? LAUNCH_BG_DARK : LAUNCH_BG_LIGHT;
+        boolean sysNight = isSystemOsNightMode(this);
+        boolean effectiveDark = sysNight;
+        int launchBg = sysNight ? LAUNCH_BG_DARK : LAUNCH_BG_LIGHT;
+        try {
+            android.content.SharedPreferences prefs = getSharedPreferences(PREFS_LAUNCH_THEME, Context.MODE_PRIVATE);
+            if (prefs.contains(KEY_LAUNCH_BG_ARGB)) {
+                boolean savedDark = prefs.getBoolean(KEY_LAUNCH_BG_DARK, sysNight);
+                boolean followsSys = prefs.getBoolean(KEY_LAUNCH_FOLLOWS_SYS, true);
+                if (!followsSys || savedDark == sysNight) {
+                    launchBg = prefs.getInt(KEY_LAUNCH_BG_ARGB, launchBg);
+                    effectiveDark = savedDark;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        hasActiveLaunchBgDark = true;
+        activeLaunchBgDark = effectiveDark;
+        win.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(launchBg));
+        final boolean initialDarkBars = effectiveDark;
         WindowManager.LayoutParams lp = win.getAttributes();
         if (Build.VERSION.SDK_INT >= 30) {
             lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
@@ -528,20 +625,9 @@ public final class EuvActivity extends Activity {
         selectHighestRefreshMode(win);
         rootContainer = new FrameLayout(this);
         rootContainer.setBackgroundColor(launchBg);
-        canvasView = new EuvCanvasView(this, win, targetRefreshHz, this::dismissLaunchCoverOnFirstFrame);
+        canvasView = new EuvCanvasView(this, win, targetRefreshHz, sysNight, this::onFirstFramePresentedFromRenderThread);
         rootContainer.addView(
             canvasView,
-            new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
-        );
-        launchCoverView = new View(this);
-        launchCoverView.setBackgroundColor(launchBg);
-        launchCoverView.setClickable(false);
-        launchCoverView.setFocusable(false);
-        rootContainer.addView(
-            launchCoverView,
             new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
@@ -574,27 +660,7 @@ public final class EuvActivity extends Activity {
         decor.post(() -> {
             if (activityDestroyed || isDestroyed()) return;
             selectHighestRefreshMode(win);
-            if (Build.VERSION.SDK_INT >= 30) {
-                WindowInsetsController ctrl = win.getInsetsController();
-                if (ctrl != null) {
-                    int appearance = isNight
-                        ? 0
-                        : (WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                            | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
-                    ctrl.setSystemBarsAppearance(
-                        appearance,
-                        WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                            | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
-                    );
-                }
-            } else {
-                int vis = decor.getSystemUiVisibility();
-                int lightFlags = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-                if (Build.VERSION.SDK_INT >= 26) {
-                    lightFlags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
-                }
-                decor.setSystemUiVisibility(isNight ? (vis & ~lightFlags) : (vis | lightFlags));
-            }
+            applySystemBarAppearance(win, initialDarkBars);
             if (canvasView != null) {
                 canvasView.requestSafeAreaRefresh();
             }
@@ -609,7 +675,6 @@ public final class EuvActivity extends Activity {
                 canvasView.requestSafeAreaRefresh();
             }
         }, 400L);
-        decor.postDelayed(this::dismissLaunchCoverOnFirstFrame, LAUNCH_HOLD_TIMEOUT_MS);
     }
 
     @Override
@@ -1132,13 +1197,17 @@ public final class EuvActivity extends Activity {
             return insetPx / Math.max(1.0f, displayDensity);
         }
 
-        EuvCanvasView(Context ctx, Window window, float preferredHz, Runnable firstFrameCallback) {
+        EuvCanvasView(Context ctx, Window window, float preferredHz, boolean initialSysDark, Runnable firstFrameCallback) {
             super(ctx);
             hostWindow = window;
             onFirstFramePresented = firstFrameCallback;
             targetFps = Math.max(60.0f, preferredHz);
+            pendingDarkMode = initialSysDark ? 1 : 0;
             refreshDensity(ctx);
             seedInitialSafeArea(ctx);
+            final int initW = Math.max(200, ctx.getResources().getDisplayMetrics().widthPixels);
+            final int initH = Math.max(200, ctx.getResources().getDisplayMetrics().heightPixels);
+            final float initScale = renderScale;
             renderThread = new HandlerThread("euv-render", Process.THREAD_PRIORITY_DISPLAY);
             renderThread.start();
             renderHandler = new Handler(renderThread.getLooper());
@@ -1150,7 +1219,9 @@ public final class EuvActivity extends Activity {
                             Toast.makeText(getContext(), "EUV native library could not be loaded. Reinstall the app to repair it.", Toast.LENGTH_LONG).show();
                         }
                     });
+                    return;
                 }
+                ensureLiveHandleOnRenderThread(initW, initH, initScale);
             });
             getHolder().setFormat(PixelFormat.RGBA_8888);
             getHolder().addCallback(this);
@@ -1802,6 +1873,20 @@ public final class EuvActivity extends Activity {
             }
         }
 
+        private void bindSurfaceAndPresentOnRenderThread(Surface surface, int width, int height, float scale) {
+            if (destroyed || !surface.isValid()) return;
+            if (surfaceW != width || surfaceH != height) return;
+            ensureLiveHandleOnRenderThread(width, height, scale);
+            if (handle != 0 && surface.isValid()) {
+                EuvNativeBridge.nativeSetSurface(handle, surface, width, height, scale);
+                surfaceReady = true;
+                float initDt = 1.0f / Math.max(60.0f, targetFps);
+                stepAndPresentOnRenderThread(initDt, true);
+                scheduleNextFrameOnRenderThread(false);
+                post(this::requestSafeAreaRefresh);
+            }
+        }
+
         private void initializeSurfaceAndPresent(Surface surface, int width, int height) {
             if (destroyed || surface == null || !surface.isValid() || width <= 0 || height <= 0) return;
             refreshDensity(getContext());
@@ -1816,18 +1901,24 @@ public final class EuvActivity extends Activity {
             viewFrameRateLocked = true;
             applySurfaceFrameRate(surface);
             float scale = renderScale;
-            renderHandler.post(() -> {
-                if (destroyed || !surface.isValid()) return;
-                if (surfaceW != width || surfaceH != height) return;
-                ensureLiveHandleOnRenderThread(width, height, scale);
-                if (handle == 0 || !surface.isValid()) return;
-                EuvNativeBridge.nativeSetSurface(handle, surface, width, height, scale);
-                surfaceReady = true;
-                float initDt = 1.0f / Math.max(60.0f, targetFps);
-                stepAndPresentOnRenderThread(initDt, true);
-                scheduleNextFrameOnRenderThread(false);
-                post(this::requestSafeAreaRefresh);
+            final boolean awaitFirstFrame = !firstPresentNotified;
+            final CountDownLatch firstFrameLatch = awaitFirstFrame ? new CountDownLatch(1) : null;
+            boolean posted = renderHandler.post(() -> {
+                try {
+                    bindSurfaceAndPresentOnRenderThread(surface, width, height, scale);
+                } finally {
+                    if (firstFrameLatch != null) {
+                        firstFrameLatch.countDown();
+                    }
+                }
             });
+            if (posted && firstFrameLatch != null) {
+                try {
+                    firstFrameLatch.await(FIRST_FRAME_LATCH_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+                } catch (InterruptedException ignored) {
+                    Thread.currentThread().interrupt();
+                }
+            }
         }
 
         @Override

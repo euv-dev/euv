@@ -408,6 +408,12 @@ public final class EuvNativeBridge {
                         }
                         break;
                     }
+                    case "launch_bg": {
+                        if (act instanceof EuvActivity) {
+                            ((EuvActivity) act).applyAndPersistLaunchBackground(a1, "1".equals(a2));
+                        }
+                        break;
+                    }
                     case "clipboard": {
                         ClipboardManager cm = (ClipboardManager) act.getSystemService(Context.CLIPBOARD_SERVICE);
                         if (cm != null) {

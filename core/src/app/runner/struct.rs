@@ -322,6 +322,9 @@ pub struct App {
     /// Most recently synced native window/layer background color avoiding redundant OS surface updates.
     #[get(skip)]
     pub(crate) last_synced_window_bg: Option<Color>,
+    /// Most recently persisted OS launch-background color dispatched via `NATIVE_ACTION_LAUNCH_BG`.
+    #[get(skip)]
+    pub(crate) last_synced_launch_bg: Option<Color>,
     /// Whether an explicit native live-resize bracket (`Begin..End` or deferred modal command) is currently active.
     #[get(type(copy))]
     pub(crate) live_resize_active: bool,

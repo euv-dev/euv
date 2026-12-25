@@ -1465,7 +1465,7 @@ pub(crate) fn mount_code_find_bar_in_tree(
         .set_min_width(Length::Number(0.0))
         .set_height(Length::Number(CODE_FIND_BAR_HEIGHT))
         .set_flex_shrink(1.0)
-        .set_padding(Edges::new(3.0, 4.0, 3.0, 6.0))
+        .set_padding(Edges::new(4.0, 5.0, 4.0, 6.0))
         .set_column_gap(4.0)
         .set_overflow(Overflow::Hidden);
     let _: &mut PaintStyle = box_st

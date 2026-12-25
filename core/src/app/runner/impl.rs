@@ -404,6 +404,7 @@ impl App {
             last_ime_rect: Rect::default(),
             last_ime_context_sig: (0, 0, 0),
             last_synced_window_bg: Some(initial_clear_color),
+            last_synced_launch_bg: None,
             live_resize_active: false,
             input_caret_goal_x: None,
             last_frame_damage: DamageRegion::default(),
@@ -1460,88 +1461,130 @@ impl App {
         Ok(())
     }
 
-    /// Synchronizes the native window/layer background color when an opaque `color` differs from the last submitted value without mutating `AppConfig::clear_color`.
+    /// Synchronizes the native window/layer background color and optionally persists the launch surface color via `NATIVE_ACTION_LAUNCH_BG` when an opaque `color` differs from the last submitted value.
     ///
     /// # Arguments
     ///
+    /// - `&Self` - Mutable application reference.
     /// - `Color` - Opaque sRGB background color to apply.
-    fn sync_window_background_color(&mut self, color: Color) {
+    /// - `bool` - When `true`, also persists `color` via `NATIVE_ACTION_LAUNCH_BG` for subsequent cold starts.
+    fn sync_window_background_color(&mut self, color: Color, persist_launch: bool) {
         if color.get_alpha() != 255 {
             return;
         }
-        let prev_bg: Option<Color> = {
+        let (prev_bg, prev_launch): (Option<Color>, Option<Color>) = {
             let Self {
                 last_synced_window_bg,
+                last_synced_launch_bg,
                 ..
             } = self;
-            *last_synced_window_bg
+            (*last_synced_window_bg, *last_synced_launch_bg)
         };
-        if prev_bg == Some(color) {
-            return;
+        if prev_bg != Some(color) {
+            {
+                let Self {
+                    last_synced_window_bg,
+                    ..
+                } = self;
+                *last_synced_window_bg = Some(color);
+            }
+            let wid: WindowId = self.get_window_state().get_id();
+            let Self { platform, .. } = self;
+            platform.set_window_background_color(wid, color);
         }
-        {
-            let Self {
-                last_synced_window_bg,
-                ..
-            } = self;
-            *last_synced_window_bg = Some(color);
+        if persist_launch && prev_launch != Some(color) {
+            {
+                let Self {
+                    last_synced_launch_bg,
+                    ..
+                } = self;
+                *last_synced_launch_bg = Some(color);
+            }
+            let r: u8 = color.get_red();
+            let g: u8 = color.get_green();
+            let b: u8 = color.get_blue();
+            let hex_digit: fn(u8) -> u8 =
+                |n: u8| -> u8 { if n < 10 { b'0' + n } else { b'A' + (n - 10) } };
+            let hex_bytes: [u8; 6] = [
+                hex_digit(r >> 4),
+                hex_digit(r & 0x0F),
+                hex_digit(g >> 4),
+                hex_digit(g & 0x0F),
+                hex_digit(b >> 4),
+                hex_digit(b & 0x0F),
+            ];
+            let hex_rgb: &str = from_utf8(&hex_bytes).unwrap_or("");
+            let luma: u32 =
+                2126_u32 * u32::from(r) + 7152_u32 * u32::from(g) + 722_u32 * u32::from(b);
+            let dark_flag: &str = if luma < 1_280_000 { "1" } else { "0" };
+            let _: bool = dispatch_native_action(NATIVE_ACTION_LAUNCH_BG, hex_rgb, dark_flag);
         }
-        let wid: WindowId = self.get_window_state().get_id();
-        let Self { platform, .. } = self;
-        platform.set_window_background_color(wid, color);
     }
 
-    /// Detects the first opaque full-viewport rectangular fill in the current `DisplayList` and forwards it to `sync_window_background_color` so native resize/maximize/fullscreen borders match the root surface.
+    /// Detects the first opaque full-viewport rectangular fill in `cmds` representing the root surface background color.
     ///
     /// # Arguments
     ///
+    /// - `&[DrawCommand]` - Display list commands for the rendered frame.
     /// - `Size` - Active logical viewport size.
-    fn sync_window_background_from_display_list(&mut self, viewport: Size) {
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Color>` - Detected opaque root background color, if present.
+    #[must_use]
+    fn detect_display_list_background(cmds: &[DrawCommand], viewport: Size) -> Option<Color> {
         let vp_w: f32 = viewport.get_width();
         let vp_h: f32 = viewport.get_height();
         if vp_w <= 0.0 || vp_h <= 0.0 {
-            return;
+            return None;
         }
-        let detected: Option<Color> = {
-            let cmds: &[DrawCommand] = self
-                .get_renderer()
+        for cmd in cmds.iter() {
+            match cmd {
+                DrawCommand::Clear(_) => {}
+                DrawCommand::FillRoundedRect {
+                    rect,
+                    color,
+                    radius,
+                    ..
+                } if color.get_alpha() == 255
+                    && radius.max_radius() <= 0.0
+                    && rect.get_x() <= 0.5
+                    && rect.get_y() <= 0.5
+                    && rect.right() >= vp_w - 0.5
+                    && rect.bottom() >= vp_h - 0.5 =>
+                {
+                    return Some(*color);
+                }
+                DrawCommand::FillRoundedRect { color, .. } if color.get_alpha() > 0 => {
+                    return None;
+                }
+                DrawCommand::LinearGradientRect { .. }
+                | DrawCommand::RadialGradientRect { .. }
+                | DrawCommand::ConicGradientRect { .. } => {
+                    return None;
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
+    /// Detects the first opaque full-viewport rectangular fill in the current `DisplayList` and forwards it to `sync_window_background_color` so native launch/resize borders match the root surface.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable application reference.
+    /// - `Size` - Active logical viewport size.
+    fn sync_window_background_from_display_list(&mut self, viewport: Size) {
+        let detected: Option<Color> = Self::detect_display_list_background(
+            self.get_renderer()
                 .get_display_list()
                 .get_commands()
-                .as_slice();
-            let mut found: Option<Color> = None;
-            for cmd in cmds.iter() {
-                match cmd {
-                    DrawCommand::Clear(_) => {}
-                    DrawCommand::FillRoundedRect {
-                        rect,
-                        color,
-                        radius,
-                        ..
-                    } if color.get_alpha() == 255
-                        && radius.max_radius() <= 0.0
-                        && rect.get_x() <= 0.5
-                        && rect.get_y() <= 0.5
-                        && rect.right() >= vp_w - 0.5
-                        && rect.bottom() >= vp_h - 0.5 =>
-                    {
-                        found = Some(*color);
-                        break;
-                    }
-                    DrawCommand::FillRoundedRect { color, .. } if color.get_alpha() > 0 => {
-                        break;
-                    }
-                    DrawCommand::LinearGradientRect { .. }
-                    | DrawCommand::RadialGradientRect { .. }
-                    | DrawCommand::ConicGradientRect { .. } => {
-                        break;
-                    }
-                    _ => {}
-                }
-            }
-            found
-        };
+                .as_slice(),
+            viewport,
+        );
         if let Some(bg) = detected {
-            self.sync_window_background_color(bg);
+            self.sync_window_background_color(bg, true);
         }
     }
 
@@ -2560,7 +2603,7 @@ impl App {
                     } else {
                         COLOR_WHITE
                     };
-                    self.sync_window_background_color(theme_bg);
+                    self.sync_window_background_color(theme_bg, false);
                     let dpr: f32 = self.get_window_state().get_scale_factor();
                     let cur_ctx: PrewarmContextKey =
                         self.get_route_prewarmer().get_active_context();
@@ -13062,6 +13105,10 @@ impl App {
                 Some(DrawCommand::Clear(guest_clear)) => *guest_clear,
                 _ => clear,
             };
+            let guest_bg: Color =
+                Self::detect_display_list_background(staged_dl.get_commands().as_slice(), viewport)
+                    .unwrap_or(effective_clear);
+            self.sync_window_background_color(guest_bg, true);
             let mut params: FrameRenderParams = FrameRenderParams::new(viewport)
                 .with_scale(scale)
                 .with_physical_size(phys_w, phys_h);
@@ -13126,6 +13173,15 @@ impl App {
                     Some(DrawCommand::Clear(guest_clear)) => *guest_clear,
                     _ => clear,
                 };
+                let guest_bg: Color = Self::detect_display_list_background(
+                    self.get_renderer()
+                        .get_display_list()
+                        .get_commands()
+                        .as_slice(),
+                    viewport,
+                )
+                .unwrap_or(effective_clear);
+                self.sync_window_background_color(guest_bg, true);
                 let mut params: FrameRenderParams = FrameRenderParams::new(viewport)
                     .with_scale(scale)
                     .with_physical_size(phys_w, phys_h);

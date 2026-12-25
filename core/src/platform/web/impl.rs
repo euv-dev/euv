@@ -1634,6 +1634,45 @@ impl PlatformBackend for WebPlatform {
     fn display_refresh_rate_hz(&self) -> f32 {
         self.get_refresh_rate_hz()
     }
+
+    /// Synchronizes browser root CSS `--euv-bg`, `<html>` background/color-scheme, and `localStorage` launch-background entries to eliminate reload flashes.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable web platform.
+    /// - `WindowId` - Target window identifier.
+    /// - `Color` - Opaque sRGB root surface color.
+    fn set_window_background_color(&mut self, _id: WindowId, color: Color) {
+        if color.get_alpha() != 255 {
+            return;
+        }
+        let r: u8 = color.get_red();
+        let g: u8 = color.get_green();
+        let b: u8 = color.get_blue();
+        let hex_css: String = format!("#{r:02X}{g:02X}{b:02X}");
+        let luma: u32 = 2126_u32 * u32::from(r) + 7152_u32 * u32::from(g) + 722_u32 * u32::from(b);
+        let is_dark: bool = luma < 1_280_000;
+        let dark_flag: &str = if is_dark { "1" } else { "0" };
+        let scheme: &str = if is_dark {
+            WEB_LAUNCH_COLOR_SCHEME_DARK
+        } else {
+            WEB_LAUNCH_COLOR_SCHEME_LIGHT
+        };
+        if let Some(win) = window() {
+            if let Ok(Some(ls)) = win.local_storage() {
+                let _: Result<(), JsValue> = ls.set_item(WEB_LAUNCH_BG_STORAGE_KEY, &hex_css);
+                let _: Result<(), JsValue> = ls.set_item(WEB_LAUNCH_DARK_STORAGE_KEY, dark_flag);
+            }
+            if let Some(doc) = win.document()
+                && let Some(root_el) = doc.document_element()
+            {
+                let root_style: String = format!(
+                    "{WEB_LAUNCH_BG_CSS_VAR}:{hex_css};{WEB_LAUNCH_BG_BODY_PROP}:{hex_css};{WEB_LAUNCH_COLOR_SCHEME_PROP}:{scheme};"
+                );
+                let _: Result<(), JsValue> = root_el.set_attribute(WEB_ATTR_STYLE, &root_style);
+            }
+        }
+    }
 }
 
 /// `PlatformStorage` implementation backed by browser `window.localStorage`.

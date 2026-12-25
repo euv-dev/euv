@@ -44,6 +44,8 @@ pub const NATIVE_ACTION_FILE_DIALOG: &str = "file_dialog";
 pub const NATIVE_ACTION_BG_TASK: &str = "bg_task";
 /// Native action kind for synchronizing secrets with OS Keychain / Keystore / Credential Manager.
 pub const NATIVE_ACTION_KEYCHAIN: &str = "keychain";
+/// Native action kind for synchronizing and persisting the active root surface background color (`arg1 = RRGGBB`, `arg2 = "1"|"0"` dark luminance) to eliminate cold-start flashes.
+pub const NATIVE_ACTION_LAUNCH_BG: &str = "launch_bg";
 
 /// Haptic waveform label for `HapticStyle::Light`.
 pub(crate) const HAPTIC_STYLE_LIGHT: &str = "light";

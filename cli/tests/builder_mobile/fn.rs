@@ -204,6 +204,14 @@ fn android_phone_and_wearos_host_generation_uses_dynamic_version_and_icons() {
         } else {
             assert!(style_xml.contains("enforceStatusBarContrast"));
         }
+        if style_rel == "res/values/styles.xml" {
+            assert!(style_xml.contains("#FAFAFA"));
+        }
+        if style_rel == "res/values-v31/styles.xml"
+            || style_rel == "res/values-night-v31/styles.xml"
+        {
+            assert!(style_xml.contains("windowSplashScreenAnimationDuration"));
+        }
     }
     let bridge_java: String = fs::read_to_string(
         phone_report
@@ -213,6 +221,7 @@ fn android_phone_and_wearos_host_generation_uses_dynamic_version_and_icons() {
     .unwrap();
     assert!(bridge_java.contains("if (Build.VERSION.SDK_INT >= 28)"));
     assert!(bridge_java.contains("if (Build.VERSION.SDK_INT >= 26)"));
+    assert!(bridge_java.contains("case \"launch_bg\":"));
     let activity_java: String = fs::read_to_string(
         phone_report
             .get_build_dir()
@@ -221,6 +230,9 @@ fn android_phone_and_wearos_host_generation_uses_dynamic_version_and_icons() {
     .unwrap();
     assert!(activity_java.contains("getSystemWindowInsetTop"));
     assert!(activity_java.contains("SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN"));
+    assert!(activity_java.contains("setOnExitAnimationListener"));
+    assert!(activity_java.contains("applyAndPersistLaunchBackground"));
+    assert!(!activity_java.contains("launchCoverView"));
     let mut wear_cfg: AndroidBuildConfig = AndroidBuildConfig::default();
     let _: &mut AndroidBuildConfig = wear_cfg
         .set_workspace_root(root.clone())
@@ -907,6 +919,9 @@ fn mobile_templates_harden_rotation_surface_rebind_and_crash_guards() {
     assert!(ios_main_m.contains("100 * NSEC_PER_MSEC"));
     assert!(ios_main_m.contains("@autoreleasepool"));
     assert!(ios_main_m.contains("if ([NSThread isMainThread])"));
+    assert!(ios_main_m.contains("euvApplyAndPersistLaunchBg"));
+    assert!(ios_main_m.contains("ensureBlitPipelineReady"));
+    assert!(ios_main_m.contains("euvResolveInitialLaunchBgColor"));
     let mut harmony_cfg: HarmonyBuildConfig = HarmonyBuildConfig::default();
     let _: &mut HarmonyBuildConfig = harmony_cfg
         .set_workspace_root(root.clone())

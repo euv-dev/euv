@@ -368,6 +368,7 @@ pub(crate) const ANDROID_STYLES_V31_XML: &str = r#"<?xml version="1.0" encoding=
     <style name="EuvLaunchTheme" parent="@android:style/Theme.DeviceDefault.Light.NoActionBar">
         <item name="android:windowBackground">@color/euv_launch_bg</item>
         <item name="android:windowSplashScreenBackground">@color/euv_launch_bg</item>
+        <item name="android:windowSplashScreenAnimationDuration">0</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:enforceStatusBarContrast">false</item>
@@ -381,6 +382,7 @@ pub(crate) const ANDROID_STYLES_NIGHT_V31_XML: &str = r#"<?xml version="1.0" enc
     <style name="EuvLaunchTheme" parent="@android:style/Theme.DeviceDefault.NoActionBar">
         <item name="android:windowBackground">@color/euv_launch_bg</item>
         <item name="android:windowSplashScreenBackground">@color/euv_launch_bg</item>
+        <item name="android:windowSplashScreenAnimationDuration">0</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:enforceStatusBarContrast">false</item>

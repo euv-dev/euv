@@ -629,4 +629,47 @@ fn code_block_eager_virtualized_fullscreen_and_diff_viewer_ctrl_f_workflow() {
         (0.0, 0.0),
     );
     assert!(close_right > 0.0 && close_right <= cb_right + 1.0);
+    let (top_gap, bottom_gap, ctrl_h_diff): (f32, f32, f32) = narrow_app.get_scene().with_read(
+        |tree: &SceneTree| {
+            let inp_id: NodeId =
+                find_first_visible_input(tree, narrow_cb_id).expect("narrow find input");
+            let opt_id: NodeId =
+                find_button_by_a11y(tree, narrow_cb_id, "Match Case").expect("narrow match case");
+            let wrap_id: NodeId = tree
+                .get_node(inp_id)
+                .and_then(|n: &SceneNode| n.parent_id())
+                .expect("input wrap parent");
+            let bar_id: NodeId = tree
+                .get_node(wrap_id)
+                .and_then(|n: &SceneNode| n.parent_id())
+                .expect("find bar parent");
+            let inp_b: Rect = tree
+                .get_node(inp_id)
+                .map(|n: &SceneNode| n.get_layout_box().get_bounds())
+                .unwrap_or_default();
+            let opt_b: Rect = tree
+                .get_node(opt_id)
+                .map(|n: &SceneNode| n.get_layout_box().get_bounds())
+                .unwrap_or_default();
+            let wrap_b: Rect = tree
+                .get_node(wrap_id)
+                .map(|n: &SceneNode| n.get_layout_box().get_bounds())
+                .unwrap_or_default();
+            let bar_b: Rect = tree
+                .get_node(bar_id)
+                .map(|n: &SceneNode| n.get_layout_box().get_bounds())
+                .unwrap_or_default();
+            let t_gap: f32 = wrap_b.get_y() - bar_b.get_y();
+            let b_gap: f32 =
+                (bar_b.get_y() + bar_b.get_height()) - (wrap_b.get_y() + wrap_b.get_height());
+            (
+                t_gap,
+                b_gap,
+                (inp_b.get_height() - opt_b.get_height()).abs(),
+            )
+        },
+        (0.0, 0.0, 99.0),
+    );
+    assert!(top_gap >= 4.0 && bottom_gap >= 4.0);
+    assert!(ctrl_h_diff <= 2.5);
 }

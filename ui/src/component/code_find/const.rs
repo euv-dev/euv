@@ -86,9 +86,9 @@ pub const CODE_FIND_DARK_MATCH_OTHER_BG: u32 = 0x324464;
 pub const CODE_FIND_MAX_MATCHES: usize = 20_000;
 
 pub(crate) const CODE_FIND_BAR_MAX_WIDTH: f32 = 408.0;
-pub(crate) const CODE_FIND_BAR_HEIGHT: f32 = 34.0;
+pub(crate) const CODE_FIND_BAR_HEIGHT: f32 = 36.0;
 pub(crate) const CODE_FIND_INPUT_HEIGHT: f32 = 25.0;
-pub(crate) const CODE_FIND_OPTION_BTN_SIZE: f32 = 20.0;
+pub(crate) const CODE_FIND_OPTION_BTN_SIZE: f32 = 21.0;
 pub(crate) const CODE_FIND_NAV_BTN_SIZE: f32 = 22.0;
 pub(crate) const CODE_FIND_RADIUS_PX: f32 = 6.0;
 pub(crate) const CODE_FIND_BTN_RADIUS_PX: f32 = 4.0;
