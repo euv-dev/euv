@@ -1568,6 +1568,13 @@ class EuvGitHooksTests(unittest.TestCase):
         self.assertIn("-guest.wasm", pkg_web)
         self.assertIn("-guest.wasm.gz", pkg_web)
 
+    def test_android_apk_aapt2_minsdk_check_matches_build_tools_35(self) -> None:
+        rust_wf = RUST_WORKFLOW.read_text(encoding="utf-8")
+        apk_wf = (RUST_WORKFLOW.parent / "build-apk.yml").read_text(encoding="utf-8")
+        for label, text in (("rust.yml", rust_wf), ("build-apk.yml", apk_wf)):
+            self.assertIn("^(minSdkVersion|sdkVersion):'24'$", text, label)
+            self.assertNotIn('grep -F "sdkVersion:\'24\'"', text, label)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
