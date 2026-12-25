@@ -2110,6 +2110,18 @@ pub(crate) fn mount_ai_dynamic_studio_card(tokens: ThemeTokens) -> NodeId {
                 AiDynamicHostEvent::SendPrompt { prompt } => {
                     format!("Host Bridge: SendPrompt({prompt})")
                 }
+                AiDynamicHostEvent::SendNotification { title, body } => {
+                    format!("Host Bridge: SendNotification({title}: {body})")
+                }
+                AiDynamicHostEvent::Haptic { style } => {
+                    format!("Host Bridge: Haptic({style})")
+                }
+                AiDynamicHostEvent::RequestPermission {
+                    permission,
+                    rationale,
+                } => {
+                    format!("Host Bridge: RequestPermission({permission}) {rationale}")
+                }
             };
             let _: bool = host_log_sig.set(msg);
         })

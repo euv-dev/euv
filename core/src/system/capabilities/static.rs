@@ -19,6 +19,9 @@ pub(crate) static EXTERNAL_CLIPBOARD_READ_BRIDGE: AtomicPtr<()> = AtomicPtr::new
 /// Optional process-wide host bridge callback returning the live OS light/dark theme mode.
 pub(crate) static EXTERNAL_THEME_QUERY_BRIDGE: AtomicPtr<()> = AtomicPtr::new(null_mut());
 
+/// Optional process-wide host bridge callback presenting native OS file/directory pickers.
+pub(crate) static EXTERNAL_FILE_DIALOG_BRIDGE: AtomicPtr<()> = AtomicPtr::new(null_mut());
+
 /// Process-local fallback clipboard buffer synchronized on every `write_system_clipboard` call.
 pub(crate) static NATIVE_CLIPBOARD_CACHE: RwLock<Option<String>> = RwLock::const_new(None);
 

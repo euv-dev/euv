@@ -1,3 +1,6 @@
+/// Default TTL in milliseconds (`5000` ms) for cached live OS permission probes.
+pub const PERMISSION_DEFAULT_CACHE_TTL_MS: u64 = 5_000;
+
 /// HarmonyOS camera permission key.
 pub(crate) const PERM_OHOS_CAMERA: &str = "ohos.permission.CAMERA";
 /// HarmonyOS microphone permission key.

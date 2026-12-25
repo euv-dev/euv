@@ -100,6 +100,40 @@ pub(crate) fn clear_theme_query_bridge() {
     EXTERNAL_THEME_QUERY_BRIDGE.store(null_mut(), Ordering::Release);
 }
 
+/// Registers an optional host callback presenting native OS open/save file dialogs.
+///
+/// # Arguments
+///
+/// - `FileDialogBridgeFn` - Host callback handling `FileDialogOptions` and returning selected paths.
+pub(crate) fn register_file_dialog_bridge(bridge: FileDialogBridgeFn) {
+    EXTERNAL_FILE_DIALOG_BRIDGE.store(bridge as *mut (), Ordering::Release);
+}
+
+/// Clears any registered host file dialog bridge callback.
+pub(crate) fn clear_file_dialog_bridge() {
+    EXTERNAL_FILE_DIALOG_BRIDGE.store(null_mut(), Ordering::Release);
+}
+
+/// Invokes the registered native file dialog bridge when present.
+///
+/// # Arguments
+///
+/// - `&FileDialogOptions` - File picker request descriptor.
+///
+/// # Returns
+///
+/// - `Option<FileDialogResult>` - Bridge result when a native host callback is installed.
+#[must_use]
+pub(crate) fn dispatch_file_dialog_bridge(options: &FileDialogOptions) -> Option<FileDialogResult> {
+    let raw: *mut () = EXTERNAL_FILE_DIALOG_BRIDGE.load(Ordering::Acquire);
+    if raw.is_null() {
+        return None;
+    }
+    // SAFETY: `raw` is stored exclusively via `register_file_dialog_bridge` from a `FileDialogBridgeFn`.
+    let bridge_fn: FileDialogBridgeFn = unsafe { transmute(raw) };
+    Some(bridge_fn(options))
+}
+
 /// Updates the process-local clipboard fallback cache without invoking OS or DOM clipboard commands.
 ///
 /// # Arguments

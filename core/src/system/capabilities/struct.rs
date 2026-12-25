@@ -92,6 +92,46 @@ pub struct SharePayload {
     pub(crate) url: String,
 }
 
+/// File extension filter entry passed to native OS open/save file pickers.
+#[derive(Clone, Data, Debug, Default, Eq, New, PartialEq)]
+pub struct FileDialogFilter {
+    /// Human-readable filter label (for example `"Images"` or `"Rust Source"`).
+    pub(crate) label: String,
+    /// Lowercase file extensions without leading dots (for example `["png", "webp"]`).
+    pub(crate) extensions: Vec<String>,
+}
+
+/// Cross-platform native OS file or directory picker request descriptor.
+#[derive(Clone, Data, Debug, Default, Eq, New, PartialEq)]
+pub struct FileDialogOptions {
+    /// Picker operation mode (`OpenFile`, `OpenFiles`, `OpenDirectory`, `SaveFile`).
+    #[get(type(copy))]
+    pub(crate) mode: FileDialogMode,
+    /// Dialog window title or prompt heading.
+    pub(crate) title: String,
+    /// Optional initial directory path.
+    #[new(skip)]
+    pub(crate) default_dir: String,
+    /// Optional suggested filename for `SaveFile` dialogs.
+    #[new(skip)]
+    pub(crate) default_name: String,
+    /// Ordered extension filter list.
+    #[new(skip)]
+    pub(crate) filters: Vec<FileDialogFilter>,
+}
+
+/// Structured outcome returned by a native OS file picker bridge.
+#[derive(Clone, Data, Debug, Default, Eq, New, PartialEq)]
+pub struct FileDialogResult {
+    /// Selected local file/directory paths or platform document URIs (empty when cancelled).
+    pub(crate) paths: Vec<String>,
+    /// `true` when the user dismissed or cancelled the dialog.
+    #[get(type(copy))]
+    pub(crate) cancelled: bool,
+    /// Canonical native API descriptor invoked for this platform.
+    pub(crate) native_api: String,
+}
+
 /// Unified per-app hub coordinating permissions, protocols, Dynamic Island / Live Activities, haptics, tray, and A11y announcements.
 #[derive(Clone, Data, Debug, Default, New)]
 pub struct PlatformServiceHub {

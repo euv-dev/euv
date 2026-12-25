@@ -210,8 +210,8 @@ fn schema_and_prompt_contract_advertise_all_nodes_and_ops() {
     let op_enum: &Vec<Value> = schema["$defs"]["AiDynamicOp"]["properties"]["op"]["enum"]
         .as_array()
         .expect("op enum array");
-    assert_eq!(node_enum.len(), 49);
-    assert_eq!(op_enum.len(), 28);
+    assert_eq!(node_enum.len(), 50);
+    assert_eq!(op_enum.len(), 31);
     let contract: &str = AiDynamicSpec::prompt_contract();
     assert!(contract.contains("AiDynamicSpec v1/v2"));
     assert!(contract.contains("canvas2d"));
@@ -4889,4 +4889,203 @@ fn round7_dynamic_canvas_radial_conic_and_dashed_line_builtins() {
     assert!(radial_cnt >= 2);
     assert!(conic_cnt >= 2);
     assert!(dashed_cnt >= 2);
+}
+
+#[test]
+fn round8_permission_prompt_ui_and_dynamic_host_service_ops() {
+    let tokens: ThemeTokens = ThemeTokens::resolve(DesignScheme::Shadcn, ThemeMode::Light);
+    let perm_names: [(&str, SystemPermission); 15] = [
+        ("camera", SystemPermission::Camera),
+        ("microphone", SystemPermission::Microphone),
+        ("location", SystemPermission::LocationWhenInUse),
+        ("location_always", SystemPermission::LocationAlways),
+        ("notifications", SystemPermission::Notifications),
+        ("photos", SystemPermission::Photos),
+        ("contacts", SystemPermission::Contacts),
+        ("calendar", SystemPermission::Calendar),
+        ("bluetooth", SystemPermission::Bluetooth),
+        ("biometrics", SystemPermission::Biometrics),
+        ("files", SystemPermission::FileStorage),
+        ("clipboard", SystemPermission::ClipboardRead),
+        ("motion", SystemPermission::MotionSensors),
+        ("local_network", SystemPermission::LocalNetwork),
+        ("unknown_perm", SystemPermission::Notifications),
+    ];
+    for (raw, expected) in perm_names {
+        let parsed: SystemPermission = EuvPermissionPrompt::parse_permission(raw);
+        assert_eq!(parsed, expected);
+        assert!(!EuvPermissionPrompt::default_title(parsed).is_empty());
+    }
+    let status_names: [(&str, PermissionStatus); 6] = [
+        ("granted", PermissionStatus::Granted),
+        ("denied", PermissionStatus::Denied),
+        ("restricted", PermissionStatus::Restricted),
+        ("limited", PermissionStatus::Limited),
+        ("unsupported", PermissionStatus::Unsupported),
+        ("pending", PermissionStatus::NotDetermined),
+    ];
+    for (raw, expected) in status_names {
+        let parsed: PermissionStatus = EuvPermissionPrompt::parse_status(raw);
+        assert_eq!(parsed, expected);
+        let (lbl, _tone): (&'static str, EuvTone) = EuvPermissionPrompt::status_badge_spec(parsed);
+        assert!(!lbl.is_empty());
+    }
+    let spec: AiDynamicSpec = AiDynamicSpec::parse(
+        r##"{
+            "title": "Round 8 Permissions & Services",
+            "state": { "perm_status": "pending", "approved": false },
+            "root": {
+                "type": "column",
+                "gap": 10,
+                "children": [
+                    {
+                        "type": "permission_prompt",
+                        "permission": "camera",
+                        "title": "Allow Camera",
+                        "rationale": "Scan QR codes and capture photos",
+                        "status_expr": "{{perm_status}}",
+                        "allow_label": "Grant Camera",
+                        "deny_label": "Skip",
+                        "on_allow": [
+                            { "op": "set_state", "key": "approved", "value": true },
+                            { "op": "send_notification", "title_expr": "Camera Ready", "body_expr": "Scanner active" },
+                            { "op": "haptic", "style": "success" },
+                            { "op": "request_permission", "permission": "camera", "rationale": "QR scanning" }
+                        ],
+                        "on_deny": [
+                            { "op": "send_notification", "title_expr": "Skipped", "body_expr": "Manual entry enabled" },
+                            { "op": "haptic", "style": "selection" },
+                            { "op": "request_permission", "permission": "notifications", "rationale": "Alerts" }
+                        ]
+                    }
+                ]
+            }
+        }"##,
+    )
+    .expect("parse round8 permission prompt spec");
+    let readonly_ops: Vec<AiDynamicOp> = vec![
+        AiDynamicOp::SendNotification {
+            title_expr: "Hello".to_string(),
+            body_expr: "World".to_string(),
+        },
+        AiDynamicOp::Haptic {
+            style: "light".to_string(),
+        },
+        AiDynamicOp::RequestPermission {
+            permission: "microphone".to_string(),
+            rationale: "Voice input".to_string(),
+        },
+    ];
+    let mut ro_state: AiDynamicStateMap = AiDynamicStateMap::new();
+    let initial_state: AiDynamicStateMap = AiDynamicStateMap::new();
+    let handlers: BTreeMap<String, Vec<AiDynamicOp>> = BTreeMap::new();
+    let scope: AiDynamicEvalScope = AiDynamicEvalScope::default();
+    let event_map: BTreeMap<String, Value> = BTreeMap::new();
+    let (_changed_ro, _ro_toast, ro_events, _ro_diag): AiDynamicTrackedExecOutcome =
+        execute_ai_dynamic_ops_tracked_with_policy(
+            &readonly_ops,
+            &mut ro_state,
+            &initial_state,
+            &handlers,
+            &scope,
+            &event_map,
+            ((800.0, 600.0), AiDynamicSandboxPolicy::default()),
+        );
+    assert_eq!(ro_events.len(), 3);
+    assert!(matches!(
+        &ro_events[0],
+        AiDynamicHostEvent::SendNotification { title, .. } if title == "Hello"
+    ));
+    assert!(matches!(&ro_events[1], AiDynamicHostEvent::Haptic { style } if style == "light"));
+    assert!(matches!(
+        &ro_events[2],
+        AiDynamicHostEvent::RequestPermission { permission, .. } if permission == "microphone"
+    ));
+    let mut strict_policy: AiDynamicSandboxPolicy = AiDynamicSandboxPolicy::default();
+    let _: &mut AiDynamicSandboxPolicy = strict_policy.set_allow_host_actions(false);
+    let (_ch_s, strict_toast, strict_events, strict_diag): AiDynamicTrackedExecOutcome =
+        execute_ai_dynamic_ops_tracked_with_policy(
+            &readonly_ops,
+            &mut ro_state,
+            &initial_state,
+            &handlers,
+            &scope,
+            &event_map,
+            ((800.0, 600.0), strict_policy),
+        );
+    assert!(strict_events.is_empty());
+    assert!(strict_toast.is_some());
+    assert!(strict_diag.is_some());
+    let host_events: Rc<RefCell<Vec<AiDynamicHostEvent>>> = Rc::new(RefCell::new(Vec::new()));
+    let host_events_cb: Rc<RefCell<Vec<AiDynamicHostEvent>>> = Rc::clone(&host_events);
+    let direct_allow: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+    let direct_deny: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+    let direct_allow_cb: Rc<Cell<bool>> = Rc::clone(&direct_allow);
+    let direct_deny_cb: Rc<Cell<bool>> = Rc::clone(&direct_deny);
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(480, 360).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win).set_mode(AppMode::Headless);
+    let mut app: App = App::new(cfg).unwrap();
+    let root_id: NodeId = app.mount(move || {
+        let dyn_node: NodeId = EuvAiDynamicUi::from_spec(spec.clone(), tokens)
+            .on_host_event(move |ev: AiDynamicHostEvent| {
+                host_events_cb.borrow_mut().push(ev);
+            })
+            .render();
+        let direct_node: NodeId = EuvPermissionPrompt::new(
+            SystemPermission::Bluetooth,
+            "Pair devices".to_string(),
+            tokens,
+        )
+        .on_allow(move |_: &Event| direct_allow_cb.set(true))
+        .on_deny(move |_: &Event| direct_deny_cb.set(true))
+        .render();
+        let ctx: Context = Context::current();
+        ctx.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                let col: NodeId = tree.create_view(Style::default());
+                tree.append_child(col, dyn_node);
+                tree.append_child(col, direct_node);
+                col
+            },
+            NodeId::default(),
+        )
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let grant_btn: NodeId = app
+        .get_scene()
+        .with_read(
+            |tree: &SceneTree| find_clickable_by_text(tree, root_id, "Grant Camera"),
+            None,
+        )
+        .unwrap();
+    assert!(fire_dynamic_click(&app, grant_btn));
+    let skip_btn: NodeId = app
+        .get_scene()
+        .with_read(
+            |tree: &SceneTree| find_clickable_by_text(tree, root_id, "Skip"),
+            None,
+        )
+        .unwrap();
+    assert!(fire_dynamic_click(&app, skip_btn));
+    let allow_btn: NodeId = app
+        .get_scene()
+        .with_read(
+            |tree: &SceneTree| find_clickable_by_text(tree, root_id, "Allow"),
+            None,
+        )
+        .unwrap();
+    assert!(fire_dynamic_click(&app, allow_btn));
+    let deny_btn: NodeId = app
+        .get_scene()
+        .with_read(
+            |tree: &SceneTree| find_clickable_by_text(tree, root_id, "Not Now"),
+            None,
+        )
+        .unwrap();
+    assert!(fire_dynamic_click(&app, deny_btn));
+    assert!(direct_allow.get());
+    assert!(direct_deny.get());
+    assert_eq!(host_events.borrow().len(), 6);
 }

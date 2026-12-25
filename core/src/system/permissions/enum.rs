@@ -1,5 +1,5 @@
 /// Unified cross-platform operating system privacy and capability permission categories.
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum SystemPermission {
     /// Camera / video capture access.
     Camera,
@@ -10,6 +10,7 @@ pub enum SystemPermission {
     /// Background continuous location access.
     LocationAlways,
     /// Local and push user notifications.
+    #[default]
     Notifications,
     /// Photo library and media gallery access.
     Photos,

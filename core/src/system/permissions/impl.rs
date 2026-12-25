@@ -221,11 +221,135 @@ impl PermissionManager {
         } else {
             let current: PermissionStatus = self.check(permission, platform);
             if current == PermissionStatus::NotDetermined {
+                if !self.get_pending_requests().contains(&permission) {
+                    self.get_mut_pending_requests().push(permission);
+                }
                 let _: bool =
                     dispatch_native_action(NATIVE_ACTION_PERMISSION, &native_key, &rationale);
             }
             current
         };
         PermissionDescriptor::new(permission, platform, native_key, rationale, status)
+    }
+
+    /// Registers a native OS live permission status probe callback queried by `check_live`.
+    ///
+    /// # Arguments
+    ///
+    /// - `PermissionProbeBridgeFn` - Host callback returning live OS authorization status.
+    pub fn register_probe_bridge(bridge: PermissionProbeBridgeFn) {
+        EXTERNAL_PERMISSION_PROBE_BRIDGE.store(bridge as *mut (), Ordering::Release);
+    }
+
+    /// Clears any registered native OS permission status probe callback.
+    pub fn clear_probe_bridge() {
+        EXTERNAL_PERMISSION_PROBE_BRIDGE.store(null_mut(), Ordering::Release);
+    }
+
+    /// Queries the live OS authorization state for `permission` with bounded TTL caching, never fabricating `Granted` when `NotDetermined`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable permission manager.
+    /// - `SystemPermission` - Permission category to check.
+    /// - `PlatformKind` - Active execution platform.
+    /// - `u64` - Current monotonic timestamp in milliseconds.
+    ///
+    /// # Returns
+    ///
+    /// - `PermissionStatus` - Live or TTL-cached OS authorization status.
+    pub fn check_live(
+        &mut self,
+        permission: SystemPermission,
+        platform: PlatformKind,
+        now_ms: u64,
+    ) -> PermissionStatus {
+        if !permission.is_supported_on(platform) {
+            return PermissionStatus::Unsupported;
+        }
+        let ttl: u64 = if self.get_cache_ttl_ms() == 0 {
+            PERMISSION_DEFAULT_CACHE_TTL_MS
+        } else {
+            self.get_cache_ttl_ms()
+        };
+        let Self {
+            statuses,
+            cached_at_ms,
+            pending_requests,
+            ..
+        } = self;
+        if let Some(&ts) = cached_at_ms.get(&permission)
+            && now_ms.saturating_sub(ts) < ttl
+            && let Some(&cached) = statuses.get(&permission)
+        {
+            return cached;
+        }
+        let raw_bridge: *mut () = EXTERNAL_PERMISSION_PROBE_BRIDGE.load(Ordering::Acquire);
+        if !raw_bridge.is_null() {
+            // SAFETY: `raw_bridge` is stored exclusively via `PermissionManager::register_probe_bridge`.
+            let probe_fn: PermissionProbeBridgeFn = unsafe { transmute(raw_bridge) };
+            if let Some(live_status) = probe_fn(permission, platform) {
+                let _: Option<PermissionStatus> = statuses.insert(permission, live_status);
+                let _: Option<u64> = cached_at_ms.insert(permission, now_ms);
+                if live_status != PermissionStatus::NotDetermined {
+                    pending_requests.retain(|p: &SystemPermission| *p != permission);
+                }
+                return live_status;
+            }
+        }
+        statuses
+            .get(&permission)
+            .copied()
+            .unwrap_or(PermissionStatus::NotDetermined)
+    }
+
+    /// Applies an authoritative OS authorization callback response for `permission`, clearing its pending request state and refreshing cache timestamp.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable permission manager.
+    /// - `SystemPermission` - Permission category resolved by the OS.
+    /// - `PermissionStatus` - Authoritative OS authorization outcome.
+    /// - `u64` - Monotonic timestamp in milliseconds.
+    pub fn complete_os_response(
+        &mut self,
+        permission: SystemPermission,
+        status: PermissionStatus,
+        now_ms: u64,
+    ) {
+        let Self {
+            statuses,
+            cached_at_ms,
+            pending_requests,
+            ..
+        } = self;
+        let _: Option<PermissionStatus> = statuses.insert(permission, status);
+        let _: Option<u64> = cached_at_ms.insert(permission, now_ms);
+        pending_requests.retain(|p: &SystemPermission| *p != permission);
+    }
+
+    /// Returns `true` when `permission` has an in-flight OS prompt awaiting user decision.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Permission manager reference.
+    /// - `SystemPermission` - Permission category to inspect.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` while awaiting OS authorization callback.
+    #[must_use]
+    pub fn is_request_pending(&self, permission: SystemPermission) -> bool {
+        self.get_pending_requests().contains(&permission)
+    }
+
+    /// Clears cached live-probe timestamps so subsequent `check_live` calls re-query the OS bridge immediately.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable permission manager.
+    pub fn invalidate_cache(&mut self) {
+        let Self { cached_at_ms, .. } = self;
+        cached_at_ms.clear();
     }
 }

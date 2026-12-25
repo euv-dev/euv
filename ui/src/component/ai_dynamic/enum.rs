@@ -155,6 +155,25 @@ pub enum AiDynamicHostEvent {
         /// Evaluated prompt text.
         prompt: String,
     },
+    /// Request to display a native OS notification banner.
+    SendNotification {
+        /// Evaluated notification heading.
+        title: String,
+        /// Evaluated notification body.
+        body: String,
+    },
+    /// Request to trigger a native tactile haptic waveform (`light`, `medium`, `heavy`, `selection`, `success`, `warning`, `error`).
+    Haptic {
+        /// Waveform identifier string.
+        style: String,
+    },
+    /// Request to initiate a native OS runtime permission prompt with rationale.
+    RequestPermission {
+        /// Canonical permission category identifier (for example `"camera"` or `"notifications"`).
+        permission: String,
+        /// User-facing privacy rationale string.
+        rationale: String,
+    },
 }
 
 /// Structured error returned when parsing or validating an `AiDynamicSpec` fails.
@@ -403,6 +422,28 @@ pub enum AiDynamicOp {
         /// Optional expression producing the JSON payload (`null` when empty).
         #[serde(default)]
         payload_expr: String,
+    },
+    /// Emits a native OS notification via `AiDynamicHostEvent::SendNotification` (sandbox-gated by `allow_host_actions`).
+    SendNotification {
+        /// Expression or template evaluating to the notification title.
+        title_expr: String,
+        /// Expression or template evaluating to the notification body.
+        #[serde(default)]
+        body_expr: String,
+    },
+    /// Triggers a native tactile haptic pulse via `AiDynamicHostEvent::Haptic` (sandbox-gated by `allow_host_actions`).
+    Haptic {
+        /// Waveform identifier (`light`, `medium`, `heavy`, `selection`, `success`, `warning`, `error`).
+        #[serde(default)]
+        style: String,
+    },
+    /// Requests a native OS runtime permission via `AiDynamicHostEvent::RequestPermission` (sandbox-gated by `allow_host_actions`).
+    RequestPermission {
+        /// Target permission identifier (for example `"camera"`, `"microphone"`, `"notifications"`).
+        permission: String,
+        /// User-facing privacy rationale template.
+        #[serde(default)]
+        rationale: String,
     },
 }
 
@@ -1039,6 +1080,32 @@ pub enum AiDynamicNode {
         /// Displays the live streaming caret when `true`.
         #[serde(default)]
         streaming: bool,
+    },
+    /// Native OS-consistent permission rationale prompt card powered by `EuvPermissionPrompt`.
+    PermissionPrompt {
+        /// Canonical permission category identifier (`"camera"`, `"microphone"`, `"notifications"`, etc.).
+        permission: String,
+        /// Optional heading override.
+        #[serde(default)]
+        title: String,
+        /// Privacy rationale template string.
+        #[serde(default)]
+        rationale: String,
+        /// Optional expression or template resolving to `"granted"`, `"denied"`, `"limited"`, `"restricted"`, or `"pending"`.
+        #[serde(default)]
+        status_expr: String,
+        /// Optional confirmation button label override.
+        #[serde(default)]
+        allow_label: String,
+        /// Optional decline button label override.
+        #[serde(default)]
+        deny_label: String,
+        /// Operations executed when the user clicks Allow.
+        #[serde(default)]
+        on_allow: Vec<AiDynamicOp>,
+        /// Operations executed when the user clicks Not Now.
+        #[serde(default)]
+        on_deny: Vec<AiDynamicOp>,
     },
 }
 

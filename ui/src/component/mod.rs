@@ -25,6 +25,7 @@ mod nav_extra;
 mod navigation;
 mod overlay;
 mod overlay_extra;
+mod permission_prompt;
 mod scene_studio;
 mod shadcn_complete;
 mod shadcn_extra;
@@ -38,8 +39,8 @@ pub use {
     data_display::*, data_kit::*, display::*, doc_kit::*, error_boundary::*, form::*,
     form_extra::*, forms_kit::*, fullscreen_btn::*, layout::*, layout_kit::*, markdown::*,
     media::*, mermaid::*, nav_extra::*, navigation::*, overlay::*, overlay_extra::*,
-    scene_studio::*, shadcn_complete::*, shadcn_extra::*, streaming_md::*, surface::*,
-    viewport3d::*, vscode_explorer::*,
+    permission_prompt::*, scene_studio::*, shadcn_complete::*, shadcn_extra::*, streaming_md::*,
+    surface::*, viewport3d::*, vscode_explorer::*,
 };
 
 pub(crate) use {

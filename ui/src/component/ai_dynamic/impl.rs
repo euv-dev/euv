@@ -326,7 +326,10 @@ impl AiDynamicRuntime {
                 }
                 AiDynamicHostEvent::EmitAction { .. }
                 | AiDynamicHostEvent::CopyText { .. }
-                | AiDynamicHostEvent::SendPrompt { .. } => {}
+                | AiDynamicHostEvent::SendPrompt { .. }
+                | AiDynamicHostEvent::SendNotification { .. }
+                | AiDynamicHostEvent::Haptic { .. }
+                | AiDynamicHostEvent::RequestPermission { .. } => {}
             }
             if let Some(cb_rc) = host_callback
                 && let Ok(mut cb) = cb_rc.try_borrow_mut()

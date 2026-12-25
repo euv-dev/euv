@@ -858,6 +858,17 @@ pub(crate) fn validate_ai_dynamic_node(
                 ));
             }
         }
+        AiDynamicNode::PermissionPrompt {
+            on_allow, on_deny, ..
+        } => {
+            if count_handler_ops(on_allow) > AI_DYNAMIC_MAX_OPS_PER_HANDLER
+                || count_handler_ops(on_deny) > AI_DYNAMIC_MAX_OPS_PER_HANDLER
+            {
+                return Err(AiDynamicParseError::BudgetExceeded(
+                    AI_DYNAMIC_ERR_OPS_LIMIT.to_string(),
+                ));
+            }
+        }
         AiDynamicNode::WebView { url, .. } if !is_valid_webview_url(url, true) => {
             return Err(AiDynamicParseError::InvalidSpec(
                 AI_DYNAMIC_ERR_INVALID_URL.to_string(),
@@ -2880,7 +2891,10 @@ pub(crate) fn ops_can_mutate_state(
             | AiDynamicOp::PlaySound { .. }
             | AiDynamicOp::PlayTone { .. }
             | AiDynamicOp::SendPrompt { .. }
-            | AiDynamicOp::EmitBus { .. } => {}
+            | AiDynamicOp::EmitBus { .. }
+            | AiDynamicOp::SendNotification { .. }
+            | AiDynamicOp::Haptic { .. }
+            | AiDynamicOp::RequestPermission { .. } => {}
             AiDynamicOp::If {
                 then_ops, else_ops, ..
             } => {
@@ -3165,6 +3179,31 @@ fn run_ai_dynamic_readonly_ops_inner(
                 };
                 let _: u64 = AiDynamicScriptVm::publish_bus_event(topic, payload);
             }
+            AiDynamicOp::SendNotification {
+                title_expr,
+                body_expr,
+            } => {
+                let title: String = eval_ai_dynamic_text(title_expr, state, scope);
+                let body: String = eval_ai_dynamic_text(body_expr, state, scope);
+                if !title.is_empty() {
+                    events_out.push(AiDynamicHostEvent::SendNotification { title, body });
+                }
+            }
+            AiDynamicOp::Haptic { style } => {
+                events_out.push(AiDynamicHostEvent::Haptic {
+                    style: style.clone(),
+                });
+            }
+            AiDynamicOp::RequestPermission {
+                permission,
+                rationale,
+            } => {
+                let reason: String = eval_ai_dynamic_text(rationale, state, scope);
+                events_out.push(AiDynamicHostEvent::RequestPermission {
+                    permission: permission.clone(),
+                    rationale: reason,
+                });
+            }
             _ => {}
         }
     }
@@ -3210,6 +3249,9 @@ pub(crate) fn find_ai_dynamic_policy_violation(
             AiDynamicOp::EmitAction { .. }
             | AiDynamicOp::CopyText { .. }
             | AiDynamicOp::SendPrompt { .. }
+            | AiDynamicOp::SendNotification { .. }
+            | AiDynamicOp::Haptic { .. }
+            | AiDynamicOp::RequestPermission { .. }
                 if !policy.get_allow_host_actions() =>
             {
                 return Some(AI_SCRIPT_ERR_POLICY_HOST);
@@ -3277,6 +3319,18 @@ pub(crate) fn execute_ai_dynamic_ops_tracked_with_policy(
     event_map: &BTreeMap<String, Value>,
     (viewport_dims, policy): ((f32, f32), AiDynamicSandboxPolicy),
 ) -> AiDynamicTrackedExecOutcome {
+    if let Some(policy_err) = find_ai_dynamic_policy_violation(ops, handlers, policy, 0) {
+        let diag: AiScriptDiagnostic = AiScriptDiagnostic::new(
+            AI_SCRIPT_DIAG_POLICY.to_string(),
+            policy_err.to_string(),
+            0,
+            0,
+            String::new(),
+        );
+        let toast: AiDynamicToastState =
+            AiDynamicToastState::new(diag.to_string(), AiDynamicTone::Warning, 0);
+        return (false, Some(toast), Vec::new(), Some(diag));
+    }
     let rollback_state: Option<AiDynamicStateMap> = if ops_need_rollback(ops, handlers, 0) {
         Some(state.clone())
     } else {
@@ -3935,6 +3989,31 @@ pub(crate) fn run_ai_dynamic_ops_inner(
                     eval_ai_dynamic_expr(payload_expr, state, scope)
                 };
                 let _: u64 = AiDynamicScriptVm::publish_bus_event(topic, payload);
+            }
+            AiDynamicOp::SendNotification {
+                title_expr,
+                body_expr,
+            } => {
+                let title: String = eval_ai_dynamic_text(title_expr, state, scope);
+                let body: String = eval_ai_dynamic_text(body_expr, state, scope);
+                if !title.is_empty() {
+                    events_out.push(AiDynamicHostEvent::SendNotification { title, body });
+                }
+            }
+            AiDynamicOp::Haptic { style } => {
+                events_out.push(AiDynamicHostEvent::Haptic {
+                    style: style.clone(),
+                });
+            }
+            AiDynamicOp::RequestPermission {
+                permission,
+                rationale,
+            } => {
+                let reason: String = eval_ai_dynamic_text(rationale, state, scope);
+                events_out.push(AiDynamicHostEvent::RequestPermission {
+                    permission: permission.clone(),
+                    rationale: reason,
+                });
             }
         }
     }
@@ -7230,6 +7309,53 @@ pub(crate) fn mount_ai_dynamic_node(
                 (),
             );
             node
+        }
+        AiDynamicNode::PermissionPrompt {
+            permission,
+            title,
+            rationale,
+            status_expr,
+            allow_label,
+            deny_label,
+            on_allow,
+            on_deny,
+        } => {
+            let st_now: AiDynamicStateMap = runtime.get_state().get_untracked();
+            let resolved_title: String = interpolate_ai_dynamic_template(title, &st_now, &scope);
+            let resolved_reason: String =
+                interpolate_ai_dynamic_template(rationale, &st_now, &scope);
+            let resolved_status_str: String =
+                interpolate_ai_dynamic_template(status_expr, &st_now, &scope);
+            let resolved_allow: String =
+                interpolate_ai_dynamic_template(allow_label, &st_now, &scope);
+            let resolved_deny: String =
+                interpolate_ai_dynamic_template(deny_label, &st_now, &scope);
+            let perm: SystemPermission = EuvPermissionPrompt::parse_permission(permission);
+            let status: PermissionStatus = EuvPermissionPrompt::parse_status(&resolved_status_str);
+            let mut prompt: EuvPermissionPrompt =
+                EuvPermissionPrompt::new(perm, resolved_reason, base_tokens);
+            let _: &mut EuvPermissionPrompt = prompt
+                .set_title(resolved_title)
+                .set_status(status)
+                .set_allow_label(resolved_allow)
+                .set_deny_label(resolved_deny);
+            if !on_allow.is_empty() {
+                let ops_allow: Vec<AiDynamicOp> = on_allow.clone();
+                let rt_allow: AiDynamicRuntime = runtime.clone();
+                let sc_allow: AiDynamicEvalScope = scope.clone();
+                prompt = prompt.on_allow(move |_: &Event| {
+                    rt_allow.execute_ops(&ops_allow, &sc_allow);
+                });
+            }
+            if !on_deny.is_empty() {
+                let ops_deny: Vec<AiDynamicOp> = on_deny.clone();
+                let rt_deny: AiDynamicRuntime = runtime.clone();
+                let sc_deny: AiDynamicEvalScope = scope.clone();
+                prompt = prompt.on_deny(move |_: &Event| {
+                    rt_deny.execute_ops(&ops_deny, &sc_deny);
+                });
+            }
+            prompt.render()
         }
     }
 }
