@@ -1922,7 +1922,7 @@ fn spatial_hit_test_prunes_overflow_visible_subtrees_and_handles_large_z_lists()
     let mut portal_tree: SceneTree = SceneTree::default();
     let pt_root: NodeId = portal_tree.get_root();
     let mut top_portal: NodeId = NodeId::default();
-    for idx in 0..36usize {
+    for idx in 0..60usize {
         let pz: i32 = if idx == 21 { 200 } else { (idx % 10) as i32 };
         let portal: NodeId = portal_tree.create_portal(
             Style::default()
@@ -2601,7 +2601,7 @@ fn parallel_layout_solver_wide_grid_reverse_wrap_stretch_and_overflow_paths() {
             .width(Length::Number(480.0))
             .gap(6.0),
     );
-    for idx in 0..36usize {
+    for idx in 0..60usize {
         let cell: NodeId = tree.create_view(
             Style::default()
                 .width(if idx % 3 == 0 {
@@ -2638,7 +2638,7 @@ fn parallel_layout_solver_wide_grid_reverse_wrap_stretch_and_overflow_paths() {
             .align(AlignItems::Stretch)
             .gap(2.0),
     );
-    for idx in 0..36usize {
+    for idx in 0..60usize {
         let child: NodeId = tree.create_view(
             Style::default()
                 .width(if idx == 0 {
@@ -2659,7 +2659,7 @@ fn parallel_layout_solver_wide_grid_reverse_wrap_stretch_and_overflow_paths() {
             .width(Length::Number(300.0))
             .gap(4.0),
     );
-    for idx in 0..36usize {
+    for idx in 0..60usize {
         let mut item_style: Style = Style::default()
             .width(Length::Number(64.0))
             .height(Length::Number(if idx % 3 == 0 { 30.0 } else { 18.0 }))
@@ -2764,7 +2764,7 @@ fn scene_tree_spatial_index_recycling_halos_dirty_queue_overflow_and_transforms(
             .height(Length::Number(60.0)),
     );
     let mut row_items: Vec<NodeId> = Vec::new();
-    for idx in 0..36usize {
+    for idx in 0..60usize {
         let mut st: Style = Style::default()
             .width(Length::Number(40.0))
             .height(Length::Number(32.0));
@@ -2789,7 +2789,7 @@ fn scene_tree_spatial_index_recycling_halos_dirty_queue_overflow_and_transforms(
     }
     let disqualified_col: NodeId =
         tree.create_view(Style::default().column().width(Length::Number(200.0)));
-    for idx in 0..36usize {
+    for idx in 0..60usize {
         let item: NodeId = tree.create_view(
             Style::default()
                 .width(Length::Number(120.0))
@@ -2803,7 +2803,7 @@ fn scene_tree_spatial_index_recycling_halos_dirty_queue_overflow_and_transforms(
         tree.append_child(disqualified_col, item);
     }
     let z_col: NodeId = tree.create_view(Style::default().column().width(Length::Number(200.0)));
-    for idx in 0..36usize {
+    for idx in 0..60usize {
         let item: NodeId = tree.create_view(
             Style::default()
                 .width(Length::Number(120.0))
@@ -2814,7 +2814,7 @@ fn scene_tree_spatial_index_recycling_halos_dirty_queue_overflow_and_transforms(
     }
     let non_mono_col: NodeId =
         tree.create_view(Style::default().column().width(Length::Number(200.0)));
-    for idx in 0..36usize {
+    for idx in 0..60usize {
         let item: NodeId = tree.create_view(
             Style::default()
                 .width(Length::Number(120.0))
@@ -3782,7 +3782,7 @@ fn round6_grid_templates_spans_sticky_baseline_and_motion_engine() {
             .width(Length::Number(740.0))
             .gap(10.0),
     );
-    for idx in 0..36usize {
+    for idx in 0..60usize {
         let cell: NodeId =
             wide_tpl_tree.create_view(Style::default().height(Length::Number(if idx % 2 == 0 {
                 24.0
@@ -4038,4 +4038,85 @@ fn round6_grid_templates_spans_sticky_baseline_and_motion_engine() {
         flip_snap.play_with_motion(&mut serial_grid_tree, 0.2, Easing::SpringSnappy, false);
     assert!(animated_count >= 2);
     assert!(serial_grid_tree.tick_transitions(0.05));
+    let mut par_span_grid_tree: SceneTree = SceneTree::default();
+    let par_span_root: NodeId = par_span_grid_tree.get_root();
+    let par_span_grid: NodeId = par_span_grid_tree.create_view(
+        Style::default()
+            .apply(Layout::GridColumns(GridTracks::template("120px 1fr 2fr")))
+            .width(Length::Number(740.0))
+            .gap(10.0),
+    );
+    for idx in 0..60usize {
+        let mut cell_st: Style =
+            Style::default().height(Length::Number(if idx % 2 == 0 { 24.0 } else { 42.0 }));
+        if idx == 1 || idx == 5 {
+            cell_st = cell_st.apply(Layout::GridSpan(GridSpan::Columns(2)));
+        }
+        let cell: NodeId = par_span_grid_tree.create_view(cell_st);
+        par_span_grid_tree.append_child(par_span_grid, cell);
+    }
+    par_span_grid_tree.append_child(par_span_root, par_span_grid);
+    let _: LayoutStats = p_eng.compute_parallel(&mut par_span_grid_tree, Size::new(800.0, 1200.0));
+    let mut par_bl_tree: SceneTree = SceneTree::default();
+    let par_bl_root: NodeId = par_bl_tree.get_root();
+    let par_bl_row: NodeId = par_bl_tree.create_view(
+        Style::default()
+            .row()
+            .width(Length::Number(600.0))
+            .align(AlignItems::Baseline)
+            .gap(4.0),
+    );
+    let mut par_bl_children: Vec<NodeId> = Vec::with_capacity(56);
+    for idx in 0..56usize {
+        let child: NodeId = if idx % 3 == 0 {
+            par_bl_tree.create_text(
+                "Hero".to_string(),
+                Style::default().font_size(24.0).flex_shrink(1.0),
+            )
+        } else if idx % 3 == 1 {
+            par_bl_tree.create_text(
+                "cap".to_string(),
+                Style::default().font_size(12.0).flex_shrink(1.0),
+            )
+        } else {
+            let mut box_st: Style = Style::default()
+                .width(Length::Number(14.0))
+                .height(Length::Number(18.0))
+                .flex_shrink(1.0);
+            let _: &mut LayoutStyle = box_st.get_mut_layout().set_align_self(AlignSelf::Baseline);
+            par_bl_tree.create_view(box_st)
+        };
+        par_bl_children.push(child);
+    }
+    par_bl_tree.append_children(par_bl_row, &par_bl_children);
+    par_bl_tree.append_child(par_bl_root, par_bl_row);
+    let _: LayoutStats = p_eng.compute_parallel(&mut par_bl_tree, Size::new(600.0, 200.0));
+    let par_big_y: f32 = par_bl_tree
+        .get_node(par_bl_children[0])
+        .unwrap()
+        .get_layout_box()
+        .get_bounds()
+        .get_y();
+    let par_small_y: f32 = par_bl_tree
+        .get_node(par_bl_children[1])
+        .unwrap()
+        .get_layout_box()
+        .get_bounds()
+        .get_y();
+    assert!(par_small_y > par_big_y + 2.0);
+    let prev_rm: ReducedMotion = ReducedMotion::global();
+    ReducedMotion::set_global(ReducedMotion::Enabled);
+    let mut rm_tr: NodeTransition = NodeTransition::for_node(s_cells[0]);
+    let _: &mut NodeTransition = rm_tr
+        .set_duration(0.25)
+        .set_easing(Easing::Linear)
+        .set_from_tx(0.0)
+        .set_to_tx(20.0)
+        .set_from_ty(0.0)
+        .set_to_ty(12.0)
+        .set_from_scale(0.8)
+        .set_to_scale(1.0);
+    serial_grid_tree.start_transition(rm_tr);
+    ReducedMotion::set_global(prev_rm);
+    assert!(serial_grid_tree.tick_transitions(0.016) || !serial_grid_tree.has_active_transitions());
 }
