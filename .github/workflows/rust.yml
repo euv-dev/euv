@@ -531,7 +531,7 @@ jobs:
             --version "${VERSION}" \
             --out-file "${APK_PATH}"
           aapt2 dump badging "${APK_PATH}" | grep -F "versionName='$VERSION'"
-          aapt2 dump badging "${APK_PATH}" | grep -F "sdkVersion:'24'"
+          aapt2 dump badging "${APK_PATH}" | grep -Eq "^(minSdkVersion|sdkVersion):'24'$"
           apksigner verify --print-certs "${APK_PATH}"
           ls -lh dist/release-assets
       - name: upload android release asset

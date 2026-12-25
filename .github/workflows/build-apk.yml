@@ -153,6 +153,7 @@ jobs:
             --out-file "dist/android/EuvShowcase-${VERSION}-${{ matrix.abi }}.apk"
           python3 -B scripts/test/check-android-generated-java.py
           aapt2 dump badging "dist/android/EuvShowcase-${VERSION}-${{ matrix.abi }}.apk" | grep -F "versionName='$VERSION'"
+          aapt2 dump badging "dist/android/EuvShowcase-${VERSION}-${{ matrix.abi }}.apk" | grep -Eq "^(minSdkVersion|sdkVersion):'24'$"
           apksigner verify --print-certs "dist/android/EuvShowcase-${VERSION}-${{ matrix.abi }}.apk"
           ls -lh "dist/android/EuvShowcase-${VERSION}-${{ matrix.abi }}.apk"
 
