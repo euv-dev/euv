@@ -1805,4 +1805,51 @@ fn round7_guest_abi_wire_roundtrip_gradients_dashed_filedrop_gamepad_and_keycode
         let back: GuestHostEvent = GuestHostEventCodec::decode(&ev_buf).unwrap();
         assert_eq!(&back, ev);
     }
+    let all_extended_keys: [KeyCode; 38] = [
+        KeyCode::Insert,
+        KeyCode::CapsLock,
+        KeyCode::PrintScreen,
+        KeyCode::F1,
+        KeyCode::F2,
+        KeyCode::F3,
+        KeyCode::F4,
+        KeyCode::F5,
+        KeyCode::F6,
+        KeyCode::F7,
+        KeyCode::F8,
+        KeyCode::F9,
+        KeyCode::F10,
+        KeyCode::F11,
+        KeyCode::F12,
+        KeyCode::Numpad0,
+        KeyCode::Numpad1,
+        KeyCode::Numpad2,
+        KeyCode::Numpad3,
+        KeyCode::Numpad4,
+        KeyCode::Numpad5,
+        KeyCode::Numpad6,
+        KeyCode::Numpad7,
+        KeyCode::Numpad8,
+        KeyCode::Numpad9,
+        KeyCode::NumpadAdd,
+        KeyCode::NumpadSubtract,
+        KeyCode::NumpadMultiply,
+        KeyCode::NumpadDivide,
+        KeyCode::NumpadDecimal,
+        KeyCode::NumpadEnter,
+        KeyCode::MediaPlayPause,
+        KeyCode::MediaStop,
+        KeyCode::MediaNextTrack,
+        KeyCode::MediaPrevTrack,
+        KeyCode::VolumeUp,
+        KeyCode::VolumeDown,
+        KeyCode::VolumeMute,
+    ];
+    for code in all_extended_keys {
+        let key_ev: GuestHostEvent =
+            GuestHostEvent::Window(WindowEvent::KeyDown(wid, KeyEvent::new(code, mods, true)));
+        GuestHostEventCodec::encode(&key_ev, &mut ev_buf).unwrap();
+        let back: GuestHostEvent = GuestHostEventCodec::decode(&ev_buf).unwrap();
+        assert_eq!(back, key_ev);
+    }
 }

@@ -14083,4 +14083,76 @@ fn round7_radial_conic_gradients_dashed_lines_and_lut_rasterization() {
         );
     }
     assert_eq!(canvas_dl.len(), 3);
+    let mut tree: SceneTree = SceneTree::default();
+    let root_id: NodeId = tree.get_root();
+    let mut root_st: Style = Style::default();
+    let _: &mut LayoutStyle = root_st
+        .get_mut_layout()
+        .set_width(Length::Number(160.0))
+        .set_height(Length::Number(160.0))
+        .set_flex_direction(FlexDirection::Column);
+    tree.set_style(root_id, root_st);
+    let mut dash_st: Style = Style::default();
+    let _: &mut LayoutStyle = dash_st
+        .get_mut_layout()
+        .set_width(Length::Number(120.0))
+        .set_height(Length::Number(120.0));
+    let grad_painter: CanvasDrawCallback =
+        Rc::new(RefCell::new(|bounds: Rect, draw_list: &mut DisplayList| {
+            draw_list.push(DrawCommand::RadialGradientRect {
+                rect: Rect::new(bounds.get_x(), bounds.get_y(), 40.0, 40.0),
+                gradient: RadialGradient::default(),
+                radius: CornerRadius::all(4.0),
+            });
+            draw_list.push(DrawCommand::ConicGradientRect {
+                rect: Rect::new(bounds.get_x() + 44.0, bounds.get_y(), 40.0, 40.0),
+                gradient: ConicGradient::default(),
+                radius: CornerRadius::all(4.0),
+            });
+            draw_list.push(DrawCommand::DashedLine {
+                from: Point::new(bounds.get_x(), bounds.get_y() + 60.0),
+                to: Point::new(bounds.right(), bounds.get_y() + 60.0),
+                color: COLOR_WHITE,
+                width: 2.0,
+                dash: StrokeDash::default(),
+            });
+        }));
+    let grad_node: NodeId = tree.create_canvas(dash_st, grad_painter);
+    tree.append_child(root_id, grad_node);
+    let mut layout_engine: LayoutEngine = LayoutEngine::default();
+    let mut cache: PaintFragmentCache = PaintFragmentCache::default();
+    let mut cache_dl: DisplayList = DisplayList::default();
+    let vp: Size = Size::new(160.0, 160.0);
+    let _: LayoutStats = layout_engine.compute(&mut tree, vp);
+    PaintPass::build_retained(&tree, vp, 1.0, COLOR_BLACK, true, &mut cache_dl, &mut cache);
+    let first_len: usize = cache_dl.len();
+    assert!(first_len >= 4);
+    PaintPass::build_retained(
+        &tree,
+        vp,
+        1.0,
+        COLOR_BLACK,
+        false,
+        &mut cache_dl,
+        &mut cache,
+    );
+    assert_eq!(cache_dl.len(), first_len);
+    if let Some(root_n) = tree.get_node_mut(root_id) {
+        let _: &mut LayoutStyle = root_n
+            .get_mut_style()
+            .get_mut_layout()
+            .set_padding(Edges::new(6.0, 0.0, 0.0, 8.0));
+    }
+    tree.mark_dirty(root_id, DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT);
+    let _: LayoutStats = layout_engine.compute(&mut tree, vp);
+    PaintPass::build_retained(
+        &tree,
+        vp,
+        1.0,
+        COLOR_BLACK,
+        false,
+        &mut cache_dl,
+        &mut cache,
+    );
+    assert_eq!(cache_dl.len(), first_len);
 }

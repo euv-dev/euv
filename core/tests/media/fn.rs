@@ -856,12 +856,40 @@ fn media_bmp_openexr_overflow_and_gif_lzw_reserve_regressions() {
     assert!(lzw_out.capacity() >= 64);
 }
 
+fn push_vp8l_test_bits(out: &mut Vec<u8>, buf: &mut u64, blen: &mut u32, val: u32, cnt: u32) {
+    *buf |= ((val as u64) & ((1_u64 << cnt) - 1)) << *blen;
+    *blen += cnt;
+    while *blen >= 8 {
+        out.push((*buf & 0xFF) as u8);
+        *buf >>= 8;
+        *blen -= 8;
+    }
+}
+
+fn wrap_vp8l_test_chunk(payload: &[u8]) -> Vec<u8> {
+    let pad: usize = payload.len() & 1;
+    let riff_sz: u32 = (12 + payload.len() + pad) as u32;
+    let mut out: Vec<u8> = Vec::with_capacity(8 + riff_sz as usize);
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&riff_sz.to_le_bytes());
+    out.extend_from_slice(b"WEBPVP8L");
+    out.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+    out.extend_from_slice(payload);
+    if pad == 1 {
+        out.push(0);
+    }
+    out
+}
+
 #[test]
 fn round7_webp_lossless_and_compressed_wav_codecs() {
     let solid_rgba: Vec<u8> = [42u8, 128, 220, 255].repeat(16);
     let solid_webp: Vec<u8> =
         DecodedRgbaImage::encode_webp_lossless_rgba(4, 4, &solid_rgba).unwrap();
     let solid_dec: DecodedRgbaImage = DecodedRgbaImage::decode_webp_rgba(&solid_webp).unwrap();
+    let auto_dec: DecodedRgbaImage = decode_raster_image_rgba(&solid_webp).unwrap();
+    assert_eq!(auto_dec.get_format(), DecodedImageFormat::WebP);
+    assert_eq!(auto_dec.get_pixels(), &solid_rgba);
     assert_eq!(solid_dec.get_format(), DecodedImageFormat::WebP);
     assert_eq!(solid_dec.get_width(), 4);
     assert_eq!(solid_dec.get_height(), 4);
@@ -896,6 +924,82 @@ fn round7_webp_lossless_and_compressed_wav_codecs() {
         DecodedRgbaImage::decode_webp_rgba(b"RIFF\x0c\x00\x00\x00WEBPJUNK\x00\x00\x00\x00")
             .is_err()
     );
+    let px0: u32 = (255u32 << 24) | (20u32 << 16) | (10u32 << 8) | 30u32;
+    let h_idx: u32 = px0.wrapping_mul(0x1e35_a7bd) >> 31;
+    let mut vp8l: Vec<u8> = Vec::new();
+    vp8l.push(0x2F);
+    let hdr_bits: u32 = 3 | (1 << 14);
+    vp8l.extend_from_slice(&hdr_bits.to_le_bytes());
+    let mut bbuf: u64 = 0;
+    let mut blen: u32 = 0;
+    push_vp8l_test_bits(&mut vp8l, &mut bbuf, &mut blen, 1, 1);
+    push_vp8l_test_bits(&mut vp8l, &mut bbuf, &mut blen, 2, 2);
+    push_vp8l_test_bits(&mut vp8l, &mut bbuf, &mut blen, 0, 1);
+    push_vp8l_test_bits(&mut vp8l, &mut bbuf, &mut blen, 1, 1);
+    push_vp8l_test_bits(&mut vp8l, &mut bbuf, &mut blen, 1, 4);
+    push_vp8l_test_bits(&mut vp8l, &mut bbuf, &mut blen, 0, 1);
+    push_vp8l_test_bits(&mut vp8l, &mut bbuf, &mut blen, 0, 1);
+    push_vp8l_test_bits(&mut vp8l, &mut bbuf, &mut blen, 1, 4);
+    for len_val in [2u32, 2, 0, 2, 2] {
+        push_vp8l_test_bits(&mut vp8l, &mut bbuf, &mut blen, len_val, 3);
+    }
+    push_vp8l_test_bits(&mut vp8l, &mut bbuf, &mut blen, 1, 1);
+    push_vp8l_test_bits(&mut vp8l, &mut bbuf, &mut blen, 1, 3);
+    push_vp8l_test_bits(&mut vp8l, &mut bbuf, &mut blen, 5, 4);
+    push_vp8l_test_bits(&mut vp8l, &mut bbuf, &mut blen, 1, 2);
+    push_vp8l_test_bits(&mut vp8l, &mut bbuf, &mut blen, 7, 3);
+    push_vp8l_test_bits(&mut vp8l, &mut bbuf, &mut blen, 0, 2);
+    push_vp8l_test_bits(&mut vp8l, &mut bbuf, &mut blen, 3, 2);
+    push_vp8l_test_bits(&mut vp8l, &mut bbuf, &mut blen, 127, 7);
+    push_vp8l_test_bits(&mut vp8l, &mut bbuf, &mut blen, 3, 2);
+    push_vp8l_test_bits(&mut vp8l, &mut bbuf, &mut blen, 100, 7);
+    push_vp8l_test_bits(&mut vp8l, &mut bbuf, &mut blen, 2, 2);
+    push_vp8l_test_bits(&mut vp8l, &mut bbuf, &mut blen, 3, 2);
+    push_vp8l_test_bits(&mut vp8l, &mut bbuf, &mut blen, 8 + h_idx, 7);
+    push_vp8l_test_bits(&mut vp8l, &mut bbuf, &mut blen, 2, 2);
+    for ch_val in [20u32, 30, 255] {
+        push_vp8l_test_bits(&mut vp8l, &mut bbuf, &mut blen, 1, 1);
+        push_vp8l_test_bits(&mut vp8l, &mut bbuf, &mut blen, 0, 1);
+        push_vp8l_test_bits(&mut vp8l, &mut bbuf, &mut blen, 1, 1);
+        push_vp8l_test_bits(&mut vp8l, &mut bbuf, &mut blen, ch_val, 8);
+    }
+    push_vp8l_test_bits(&mut vp8l, &mut bbuf, &mut blen, 1, 1);
+    push_vp8l_test_bits(&mut vp8l, &mut bbuf, &mut blen, 1, 1);
+    push_vp8l_test_bits(&mut vp8l, &mut bbuf, &mut blen, 1, 1);
+    push_vp8l_test_bits(&mut vp8l, &mut bbuf, &mut blen, 1, 8);
+    push_vp8l_test_bits(&mut vp8l, &mut bbuf, &mut blen, 13, 8);
+    push_vp8l_test_bits(&mut vp8l, &mut bbuf, &mut blen, 0, 1);
+    push_vp8l_test_bits(&mut vp8l, &mut bbuf, &mut blen, 3, 2);
+    push_vp8l_test_bits(&mut vp8l, &mut bbuf, &mut blen, 1, 2);
+    push_vp8l_test_bits(&mut vp8l, &mut bbuf, &mut blen, 0, 1);
+    push_vp8l_test_bits(&mut vp8l, &mut bbuf, &mut blen, 0, 1);
+    push_vp8l_test_bits(&mut vp8l, &mut bbuf, &mut blen, 1, 2);
+    push_vp8l_test_bits(&mut vp8l, &mut bbuf, &mut blen, 0, 1);
+    push_vp8l_test_bits(&mut vp8l, &mut bbuf, &mut blen, 1, 1);
+    push_vp8l_test_bits(&mut vp8l, &mut bbuf, &mut blen, 24, 5);
+    if blen > 0 {
+        vp8l.push((bbuf & 0xFF) as u8);
+    }
+    let lz_webp: Vec<u8> = wrap_vp8l_test_chunk(&vp8l);
+    let lz_dec: DecodedRgbaImage = DecodedRgbaImage::decode_webp_rgba(&lz_webp).unwrap();
+    assert_eq!(lz_dec.get_width(), 4);
+    assert_eq!(lz_dec.get_height(), 2);
+    assert_eq!(lz_dec.get_pixels(), &[30u8, 10, 40, 255].repeat(8));
+    assert!(
+        DecodedRgbaImage::decode_webp_rgba(&wrap_vp8l_test_chunk(&[0x2E, 0, 0, 0, 0])).is_err()
+    );
+    let bad_ver: u32 = 1 << 29;
+    let mut bad_ver_p: Vec<u8> = vec![0x2F];
+    bad_ver_p.extend_from_slice(&bad_ver.to_le_bytes());
+    assert!(DecodedRgbaImage::decode_webp_rgba(&wrap_vp8l_test_chunk(&bad_ver_p)).is_err());
+    let bad_tx: Vec<u8> = vec![0x2F, 0, 0, 0, 0, 0b0000_0001];
+    assert!(DecodedRgbaImage::decode_webp_rgba(&wrap_vp8l_test_chunk(&bad_tx)).is_err());
+    let bad_cache: Vec<u8> = vec![0x2F, 0, 0, 0, 0, 0b0000_0010];
+    assert!(DecodedRgbaImage::decode_webp_rgba(&wrap_vp8l_test_chunk(&bad_cache)).is_err());
+    let bad_meta: Vec<u8> = vec![0x2F, 0, 0, 0, 0, 0b0000_0100];
+    assert!(DecodedRgbaImage::decode_webp_rgba(&wrap_vp8l_test_chunk(&bad_meta)).is_err());
+    let trunc_vp8l: Vec<u8> = vec![0x2F, 0, 0, 0, 0];
+    assert!(DecodedRgbaImage::decode_webp_rgba(&wrap_vp8l_test_chunk(&trunc_vp8l)).is_err());
     let mut sine_pcm: Vec<i16> = Vec::with_capacity(200);
     for idx in 0..200usize {
         let phase: f32 = (idx as f32) * 0.15;
