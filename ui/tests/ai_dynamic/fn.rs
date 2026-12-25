@@ -4063,11 +4063,16 @@ state.topics_now = topics_now;
     assert_eq!(atomic_err.get_code(), "E_SCRIPT_THROW");
     assert!(atomic_err.to_string().contains("rollback_now"));
     assert_eq!(AiDynamicScriptVm::latest_bus_event("aborted_topic"), None);
-    let fuel_err: AiScriptDiagnostic = AiDynamicScriptVm::execute_diagnostic(
+    let mut fuel_policy: AiDynamicSandboxPolicy = AiDynamicSandboxPolicy::default();
+    let _: &mut AiDynamicSandboxPolicy = fuel_policy
+        .set_max_script_steps(2_000)
+        .set_max_frame_budget_us(0);
+    let fuel_err: AiScriptDiagnostic = AiDynamicScriptVm::execute_with_policy(
         "try { while (true) {} } catch (e) { state.escaped = true; }",
         &empty,
         &empty,
         (320.0, 200.0),
+        fuel_policy,
     )
     .expect_err("fuel limit must bypass try/catch");
     assert_eq!(fuel_err.get_code(), "E_SCRIPT_FUEL");
