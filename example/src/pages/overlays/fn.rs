@@ -407,6 +407,7 @@ pub(crate) fn mount_overlays_page(state: &ShowcaseState, tokens: ThemeTokens) ->
         theme.clone(),
         move |tok: ThemeTokens| build_lazy_sheet(sheet_open, tok),
     );
+    let toast_route: Signal<String> = state.get_route();
     let ensure_toast: Rc<dyn Fn()> = attach_lazy_overlay_portal(
         portal_slot,
         toast_visible,
@@ -418,10 +419,16 @@ pub(crate) fn mount_overlays_page(state: &ShowcaseState, tokens: ThemeTokens) ->
                     message: OVERLAYS_TOAST_TEXT.to_string()
                     tone: EuvTone::Success
                     tokens: tok
+                    on_click: move |_: &Event| {
+                        let _: bool = toast_visible.set_if_changed(false);
+                        let _: bool = toast_route.set_if_changed(ROUTE_SETTINGS.to_string());
+                        EuvFullscreenContext::request_shell_chrome_reveal();
+                    }
                 }
             }
         },
     );
+    let notif_route: Signal<String> = state.get_route();
     let ensure_notif: Rc<dyn Fn()> = attach_lazy_overlay_portal(
         portal_slot,
         notif_visible,
@@ -434,6 +441,11 @@ pub(crate) fn mount_overlays_page(state: &ShowcaseState, tokens: ThemeTokens) ->
                     message: OVERLAYS_NOTIF_MSG.to_string()
                     tokens: tok
                     tone: EuvTone::Success
+                    on_click: move |_: &Event| {
+                        let _: bool = notif_visible.set_if_changed(false);
+                        let _: bool = notif_route.set_if_changed(ROUTE_WINDOW.to_string());
+                        EuvFullscreenContext::request_shell_chrome_reveal();
+                    }
                 }
             }
         },
@@ -626,6 +638,13 @@ pub(crate) fn mount_overlays_page(state: &ShowcaseState, tokens: ThemeTokens) ->
                 EuvSonner {
                     messages: sonner_msgs
                     tokens: tokens
+                    on_select: {
+                        let sonner_route: Signal<String> = state.get_route();
+                        move |_: usize, _: &str, _: &str| {
+                            let _: bool = sonner_route.set_if_changed(ROUTE_SETTINGS.to_string());
+                            EuvFullscreenContext::request_shell_chrome_reveal();
+                        }
+                    }
                 }
             }
         }

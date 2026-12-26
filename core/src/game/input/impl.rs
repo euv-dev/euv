@@ -286,6 +286,7 @@ impl InputState {
         self.get_mut_buttons_just_pressed().clear();
         self.get_mut_buttons_just_released().clear();
         self.set_pointer_delta(Point::new(0.0, 0.0));
+        self.set_raw_pointer_delta(Point::new(0.0, 0.0));
         self.set_scroll_delta(Point::new(0.0, 0.0));
     }
 
@@ -323,9 +324,12 @@ impl InputState {
         let btn_edges: bool = !self.get_buttons_just_pressed().is_empty()
             || !self.get_buttons_just_released().is_empty();
         let p_delta: Point = self.get_pointer_delta();
+        let r_delta: Point = self.get_raw_pointer_delta();
         let s_delta: Point = self.get_scroll_delta();
         let motion_edges: bool = p_delta.get_x() != 0.0
             || p_delta.get_y() != 0.0
+            || r_delta.get_x() != 0.0
+            || r_delta.get_y() != 0.0
             || s_delta.get_x() != 0.0
             || s_delta.get_y() != 0.0;
         if key_edges || btn_edges {
@@ -360,13 +364,33 @@ impl InputState {
             WindowEvent::PointerMove(_, ptr) => {
                 self.set_modifiers(ptr.get_modifiers());
                 let next: Point = ptr.get_position();
-                if next.get_x().is_finite() && next.get_y().is_finite() {
-                    let prev: Point = self.get_pointer_position();
+                let next_valid: bool = next.get_x().is_finite() && next.get_y().is_finite();
+                if let Some(raw) = ptr.get_raw_delta()
+                    && raw.get_x().is_finite()
+                    && raw.get_y().is_finite()
+                {
+                    let cur_raw: Point = self.get_raw_pointer_delta();
+                    self.set_raw_pointer_delta(Point::new(
+                        cur_raw.get_x() + raw.get_x(),
+                        cur_raw.get_y() + raw.get_y(),
+                    ));
                     let delta: Point = self.get_pointer_delta();
                     self.set_pointer_delta(Point::new(
-                        delta.get_x() + (next.get_x() - prev.get_x()),
-                        delta.get_y() + (next.get_y() - prev.get_y()),
+                        delta.get_x() + raw.get_x(),
+                        delta.get_y() + raw.get_y(),
                     ));
+                    if next_valid {
+                        self.set_pointer_position(next);
+                    }
+                } else if next_valid {
+                    if !self.get_pointer_locked() {
+                        let prev: Point = self.get_pointer_position();
+                        let delta: Point = self.get_pointer_delta();
+                        self.set_pointer_delta(Point::new(
+                            delta.get_x() + (next.get_x() - prev.get_x()),
+                            delta.get_y() + (next.get_y() - prev.get_y()),
+                        ));
+                    }
                     self.set_pointer_position(next);
                 }
             }
@@ -399,6 +423,11 @@ impl InputState {
                 self.get_mut_buttons_down().clear();
                 self.clear_virtual_stick();
             }
+            WindowEvent::PointerLockChanged(_, locked) => {
+                self.set_pointer_locked(*locked);
+                self.set_pointer_delta(Point::new(0.0, 0.0));
+                self.set_raw_pointer_delta(Point::new(0.0, 0.0));
+            }
             WindowEvent::Scroll(_, delta) => {
                 if delta.get_x().is_finite() && delta.get_y().is_finite() {
                     let cur: Point = self.get_scroll_delta();
@@ -412,6 +441,8 @@ impl InputState {
                 self.get_mut_keys_down().clear();
                 self.get_mut_buttons_down().clear();
                 self.set_pointer_delta(Point::new(0.0, 0.0));
+                self.set_raw_pointer_delta(Point::new(0.0, 0.0));
+                self.set_pointer_locked(false);
                 self.set_scroll_delta(Point::new(0.0, 0.0));
                 self.clear_virtual_stick();
                 self.set_virtual_fire(false);

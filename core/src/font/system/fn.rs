@@ -86,10 +86,10 @@ pub(crate) fn format_web_css_font(key: GlyphKey) -> String {
     } else {
         WEB_FONT_WEIGHT_NORMAL
     };
-    let family_decl: &str = if key.get_monospace() {
-        FONT_FAMILY_WEB_MONO
-    } else {
-        FONT_FAMILY_WEB_SYSTEM
+    let family_decl: &str = match key.get_family() {
+        FontFamily::Monospace => FONT_FAMILY_WEB_MONO,
+        FontFamily::Serif => FONT_FAMILY_WEB_SERIF,
+        FontFamily::Sans => FONT_FAMILY_WEB_SYSTEM,
     };
     format!("{style_prefix}{weight} {size_px}px {family_decl}")
 }
@@ -339,12 +339,13 @@ pub(crate) fn rasterize_unicode_deterministic(key: GlyphKey) -> RasterizedGlyph 
         };
         size_px * wide_ratio
     } else {
-        let bold_factor: f32 = if key.get_bold() && !key.get_monospace() {
+        let is_mono: bool = key.get_family() == FontFamily::Monospace;
+        let bold_factor: f32 = if key.get_bold() && !is_mono {
             BOLD_PROPORTIONAL_FACTOR
         } else {
             1.0
         };
-        let ratio: f32 = if key.get_monospace() {
+        let ratio: f32 = if is_mono {
             MONOSPACE_ADVANCE_RATIO
         } else {
             NON_ASCII_ADVANCE_RATIO
@@ -750,11 +751,7 @@ fn resolve_android_external_glyph(key: GlyphKey) -> Option<RasterizedGlyph> {
             } else {
                 FontWeight::Normal
             })
-            .set_family(if key.get_monospace() {
-                FontFamily::Monospace
-            } else {
-                FontFamily::Sans
-            })
+            .set_family(key.get_family())
             .set_italic(key.get_italic());
         if let Some(ext_cluster) = try_external_cluster_rasterizer(cluster, size_px, style)
             && should_accept_native_glyph_bitmap(
@@ -1048,6 +1045,18 @@ unsafe extern "C" {
         size: f64,
         language: *const c_void,
     ) -> *mut c_void;
+    /// Creates a `CTFontRef` matching a PostScript or family name `CFStringRef`.
+    ///
+    /// # Arguments
+    ///
+    /// - `*const c_void` - Family or PostScript font name `CFStringRef`.
+    /// - `f64` - Point size.
+    /// - `*const c_void` - Optional affine transform matrix pointer.
+    ///
+    /// # Returns
+    ///
+    /// - `*mut c_void` - Retained `CTFontRef`, or null when unavailable.
+    fn CTFontCreateWithName(name: *const c_void, size: f64, matrix: *const c_void) -> *mut c_void;
     /// Derives a variant `CTFontRef` with the requested symbolic traits (bold / italic).
     ///
     /// # Arguments
@@ -1788,7 +1797,7 @@ fn lookup_or_create_coretext_entry(cache: &mut CoreTextFontCache, key: GlyphKey)
     let style_sig: u32 = GlyphAtlas::pack_style_sig(
         key.get_size_tenths(),
         key.get_bold(),
-        key.get_monospace(),
+        key.get_family(),
         key.get_italic(),
     );
     let mask: usize = CORETEXT_FONT_INDEX_CAP - 1;
@@ -1814,25 +1823,56 @@ fn lookup_or_create_coretext_entry(cache: &mut CoreTextFontCache, key: GlyphKey)
             }
         }
         let size_px: f64 = ((key.get_size_tenths() as f64) * 0.1).max(6.0);
-        let ui_font_kind: u32 = if key.get_monospace() {
-            CT_FONT_UI_FIXED_PITCH
-        } else if key.get_bold() {
-            CT_FONT_UI_EMPHASIZED_SYSTEM
-        } else {
-            CT_FONT_UI_SYSTEM
-        };
-        let use_optical_scale: bool = !key.get_monospace() && size_px > CT_FONT_OPTICAL_BASE_PT;
+        let family: FontFamily = key.get_family();
+        let is_mono: bool = family == FontFamily::Monospace;
+        let is_serif: bool = family == FontFamily::Serif;
+        let use_optical_scale: bool =
+            family == FontFamily::Sans && size_px > CT_FONT_OPTICAL_BASE_PT;
         let create_pt: f64 = if use_optical_scale {
             CT_FONT_OPTICAL_BASE_PT
         } else {
             size_px
         };
-        let raw_base: *mut c_void = CTFontCreateUIFontForLanguage(ui_font_kind, create_pt, null());
+        let mut serif_created: bool = false;
+        let raw_base: *mut c_void = if is_serif {
+            let cf_name: *mut c_void = CFStringCreateWithCharacters(
+                null(),
+                CT_FONT_SERIF_NAME_UTF16.as_ptr(),
+                CT_FONT_SERIF_NAME_UTF16.len() as isize,
+            );
+            let serif_font: *mut c_void = if !cf_name.is_null() {
+                let font_ref: *mut c_void = CTFontCreateWithName(cf_name, create_pt, null());
+                CFRelease(cf_name);
+                font_ref
+            } else {
+                null_mut()
+            };
+            if !serif_font.is_null() {
+                serif_created = true;
+                serif_font
+            } else {
+                let ui_fallback: u32 = if key.get_bold() {
+                    CT_FONT_UI_EMPHASIZED_SYSTEM
+                } else {
+                    CT_FONT_UI_SYSTEM
+                };
+                CTFontCreateUIFontForLanguage(ui_fallback, create_pt, null())
+            }
+        } else {
+            let ui_font_kind: u32 = if is_mono {
+                CT_FONT_UI_FIXED_PITCH
+            } else if key.get_bold() {
+                CT_FONT_UI_EMPHASIZED_SYSTEM
+            } else {
+                CT_FONT_UI_SYSTEM
+            };
+            CTFontCreateUIFontForLanguage(ui_font_kind, create_pt, null())
+        };
         if raw_base.is_null() {
             return None;
         }
         let mut desired_traits: u32 = 0;
-        if key.get_monospace() && key.get_bold() {
+        if (is_mono || serif_created) && key.get_bold() {
             desired_traits |= CT_FONT_TRAIT_BOLD;
         }
         if key.get_italic() {
@@ -1953,7 +1993,7 @@ fn coretext_true_size_font(
     key: GlyphKey,
 ) -> *mut c_void {
     let size_px: f64 = ((key.get_size_tenths() as f64) * 0.1).max(6.0);
-    if key.get_monospace() || size_px <= CT_FONT_OPTICAL_BASE_PT {
+    if key.get_family() != FontFamily::Sans || size_px <= CT_FONT_OPTICAL_BASE_PT {
         return cache.slots[entry_idx].font;
     }
     let existing: *mut c_void = cache.slots[entry_idx].color_font;
@@ -3230,19 +3270,19 @@ fn lookup_or_create_dwrite_format(
     let size_px: f32 = physical_size.clamp(GLYPH_MIN_PHYSICAL_PX, GLYPH_DIRECT_RASTER_MAX_PX);
     let size_tenths: u16 = (size_px * 10.0 + 0.5) as u16;
     let bold: bool = style.get_weight().is_bold();
-    let mono: bool = style.get_family() == FontFamily::Monospace;
+    let family: FontFamily = style.get_family();
     let italic: bool = style.get_italic();
-    let style_sig: u32 = GlyphAtlas::pack_style_sig(size_tenths, bold, mono, italic);
+    let style_sig: u32 = GlyphAtlas::pack_style_sig(size_tenths, bold, family, italic);
     for slot in cache.dwrite_formats.iter_mut() {
         if slot.style_sig == style_sig && !slot.format.is_null() {
             slot.referenced = true;
             return slot.format;
         }
     }
-    let family_ptr: *const u16 = if mono {
-        WIN_FONT_MONO_UTF16.as_ptr()
-    } else {
-        WIN_FONT_NAME_UTF16.as_ptr()
+    let family_ptr: *const u16 = match family {
+        FontFamily::Monospace => WIN_FONT_MONO_UTF16.as_ptr(),
+        FontFamily::Serif => WIN_FONT_SERIF_UTF16.as_ptr(),
+        FontFamily::Sans => WIN_FONT_NAME_UTF16.as_ptr(),
     };
     let weight: u32 = if bold {
         WIN_FW_BOLD as u32
@@ -4505,11 +4545,7 @@ fn rasterize_win32_entry_metrics_into(
             } else {
                 FontWeight::Normal
             })
-            .set_family(if key.get_monospace() {
-                FontFamily::Monospace
-            } else {
-                FontFamily::Sans
-            })
+            .set_family(key.get_family())
             .set_italic(key.get_italic());
         if let Some(dw_glyph) = rasterize_win32_dwrite_text(cache, text, size_px, style) {
             dst.clear();
@@ -4541,10 +4577,12 @@ fn rasterize_win32_entry_metrics_into(
     };
     let (primary_kind, primary_ptr): (u32, *const u16) = if is_wide_unicode(key.get_codepoint()) {
         (2, WIN_FONT_CJK_UTF16.as_ptr())
-    } else if key.get_monospace() {
-        (1, WIN_FONT_MONO_UTF16.as_ptr())
     } else {
-        (0, WIN_FONT_NAME_UTF16.as_ptr())
+        match key.get_family() {
+            FontFamily::Monospace => (1, WIN_FONT_MONO_UTF16.as_ptr()),
+            FontFamily::Serif => (3, WIN_FONT_SERIF_UTF16.as_ptr()),
+            FontFamily::Sans => (0, WIN_FONT_NAME_UTF16.as_ptr()),
+        }
     };
     let mut result: Option<(u32, u32, u32, u32, i16, u16)> =
         rasterize_win32_face_metrics_into(cache, key, primary_kind, primary_ptr, &identity, dst);
@@ -4999,7 +5037,7 @@ fn linux_release_lazy_face(done_face: Option<FtDoneFaceFn>, slot: &mut FtLazyFac
 ///
 /// - `&mut FreeTypeRuntime` - Per-thread FreeType runtime.
 /// - `char` - Target Unicode scalar value requiring a font face.
-/// - `(bool, bool, bool)` - Style flags `(bold, italic, monospace)`.
+/// - `(bool, bool, FontFamily)` - Style flags `(bold, italic, font_family)`.
 /// - `bool` - When `true`, requests `FC_COLOR` and rejects non-color matches.
 ///
 /// # Returns
@@ -5009,7 +5047,7 @@ fn linux_release_lazy_face(done_face: Option<FtDoneFaceFn>, slot: &mut FtLazyFac
 pub(crate) fn linux_resolve_fontconfig_slot(
     runtime_ref: &mut FreeTypeRuntime,
     ch: char,
-    style_flags: (bool, bool, bool),
+    style_flags: (bool, bool, FontFamily),
     prefer_color: bool,
 ) -> Option<usize> {
     let fc: FontconfigLib = load_fontconfig_lib()?;
@@ -5021,17 +5059,17 @@ pub(crate) fn linux_resolve_fontconfig_slot(
     if runtime_ref.fc_config.is_null() {
         return None;
     }
-    let (bold, italic, monospace): (bool, bool, bool) = style_flags;
+    let (bold, italic, font_family): (bool, bool, FontFamily) = style_flags;
     // SAFETY: Every `FcPattern` and `FcCharSet` allocated below is explicitly destroyed before returning.
     unsafe {
         let pat: *mut c_void = (fc.pattern_create)();
         if pat.is_null() {
             return None;
         }
-        let family: &[u8] = if monospace {
-            FC_FAMILY_MONO
-        } else {
-            FC_FAMILY_SANS
+        let family: &[u8] = match font_family {
+            FontFamily::Monospace => FC_FAMILY_MONO,
+            FontFamily::Serif => FC_FAMILY_SERIF,
+            FontFamily::Sans => FC_FAMILY_SANS,
         };
         let weight: i32 = if bold {
             FC_WEIGHT_BOLD
@@ -5270,10 +5308,10 @@ fn android_resolve_fallback_slot(
     if api.handle_addr == 0 {
         return None;
     }
-    let family: &str = if key.get_monospace() {
-        ANDROID_FAMILY_MONO
-    } else {
-        ANDROID_FAMILY_SANS
+    let family: &str = match key.get_family() {
+        FontFamily::Monospace => ANDROID_FAMILY_MONO,
+        FontFamily::Serif => ANDROID_FAMILY_SERIF,
+        FontFamily::Sans => ANDROID_FAMILY_SANS,
     };
     let c_family: CString = CString::new(family).ok()?;
     let weight: u16 = if key.get_bold() {
@@ -5379,6 +5417,8 @@ pub(crate) fn release_freetype_runtime(runtime_ref: &mut FreeTypeRuntime) {
             linux_release_lazy_face(runtime_ref.done_face, &mut runtime_ref.bold_italic);
             linux_release_lazy_face(runtime_ref.done_face, &mut runtime_ref.mono);
             linux_release_lazy_face(runtime_ref.done_face, &mut runtime_ref.mono_bold);
+            linux_release_lazy_face(runtime_ref.done_face, &mut runtime_ref.serif);
+            linux_release_lazy_face(runtime_ref.done_face, &mut runtime_ref.serif_bold);
             linux_release_lazy_face(runtime_ref.done_face, &mut runtime_ref.cjk);
             linux_release_lazy_face(runtime_ref.done_face, &mut runtime_ref.emoji);
             #[cfg(not(target_env = "ohos"))]
@@ -5397,13 +5437,15 @@ pub(crate) fn release_freetype_runtime(runtime_ref: &mut FreeTypeRuntime) {
         }
         #[cfg(target_os = "android")]
         if let Some(done_face) = runtime_ref.done_face {
-            let faces: [&mut *mut FtFaceRec; 8] = [
+            let faces: [&mut *mut FtFaceRec; 10] = [
                 &mut runtime_ref.regular.face,
                 &mut runtime_ref.bold.face,
                 &mut runtime_ref.italic.face,
                 &mut runtime_ref.bold_italic.face,
                 &mut runtime_ref.mono.face,
                 &mut runtime_ref.mono_bold.face,
+                &mut runtime_ref.serif.face,
+                &mut runtime_ref.serif_bold.face,
                 &mut runtime_ref.cjk.face,
                 &mut runtime_ref.emoji.face,
             ];
@@ -5594,6 +5636,8 @@ pub(crate) fn init_freetype_runtime() -> Option<FreeTypeRuntime> {
         bold_italic: FtLazyFace::unprobed(),
         mono: FtLazyFace::unprobed(),
         mono_bold: FtLazyFace::unprobed(),
+        serif: FtLazyFace::unprobed(),
+        serif_bold: FtLazyFace::unprobed(),
         cjk: FtLazyFace::unprobed(),
         emoji: FtLazyFace::unprobed(),
         set_pixel_sizes: lib.set_pixel_sizes,
@@ -5709,6 +5753,10 @@ fn rasterize_freetype_entry_metrics_into(
     #[cfg(target_os = "linux")]
     let mono_bold_list: &[&str] = &LINUX_MONO_BOLD_FONT_CANDIDATES;
     #[cfg(target_os = "linux")]
+    let serif_list: &[&str] = &LINUX_SERIF_FONT_CANDIDATES;
+    #[cfg(target_os = "linux")]
+    let serif_bold_list: &[&str] = &LINUX_SERIF_BOLD_FONT_CANDIDATES;
+    #[cfg(target_os = "linux")]
     let cjk_list: &[&str] = &LINUX_CJK_FONT_CANDIDATES;
     #[cfg(target_os = "linux")]
     let emoji_list: &[&str] = &LINUX_EMOJI_FONT_CANDIDATES;
@@ -5723,6 +5771,10 @@ fn rasterize_freetype_entry_metrics_into(
     #[cfg(target_os = "android")]
     let mono_bold_list: &[&str] = &ANDROID_MONO_BOLD_FONT_CANDIDATES;
     #[cfg(target_os = "android")]
+    let serif_list: &[&str] = &ANDROID_SERIF_FONT_CANDIDATES;
+    #[cfg(target_os = "android")]
+    let serif_bold_list: &[&str] = &ANDROID_SERIF_BOLD_FONT_CANDIDATES;
+    #[cfg(target_os = "android")]
     let cjk_list: &[&str] = &ANDROID_CJK_FONT_CANDIDATES;
     #[cfg(target_os = "android")]
     let emoji_list: &[&str] = &ANDROID_EMOJI_FONT_CANDIDATES;
@@ -5735,7 +5787,7 @@ fn rasterize_freetype_entry_metrics_into(
     let load_glyph: FtLoadGlyphFn = runtime_ref.load_glyph;
     let set_transform: Option<FtSetTransformFn> = runtime_ref.set_transform;
     let mut primary_slot: u8 = 0;
-    if key.get_monospace() {
+    if key.get_family() == FontFamily::Monospace {
         if key.get_bold() {
             #[cfg(target_os = "android")]
             if !runtime_ref.mono_bold.probed {
@@ -5799,6 +5851,61 @@ fn rasterize_freetype_entry_metrics_into(
                 .is_null()
             {
                 primary_slot = 1;
+            }
+        }
+    } else if key.get_family() == FontFamily::Serif {
+        if key.get_bold() {
+            #[cfg(target_os = "android")]
+            if !runtime_ref.serif_bold.probed {
+                let matched: *mut FtFaceRec = android_open_face_via_matcher(
+                    lib,
+                    new_face,
+                    runtime_ref.matcher,
+                    ANDROID_FAMILY_SERIF,
+                    ANDROID_WEIGHT_BOLD,
+                    key.get_italic(),
+                    'A',
+                );
+                if !matched.is_null() {
+                    runtime_ref.serif_bold.probed = true;
+                    runtime_ref.serif_bold.face = matched;
+                    record_primary_font_bind();
+                }
+            }
+            if !freetype_resolve_lazy_face(
+                lib,
+                new_face,
+                &mut runtime_ref.serif_bold,
+                serif_bold_list,
+                false,
+            )
+            .is_null()
+            {
+                primary_slot = 11;
+            }
+        }
+        if primary_slot == 0 {
+            #[cfg(target_os = "android")]
+            if !runtime_ref.serif.probed {
+                let matched: *mut FtFaceRec = android_open_face_via_matcher(
+                    lib,
+                    new_face,
+                    runtime_ref.matcher,
+                    ANDROID_FAMILY_SERIF,
+                    ANDROID_WEIGHT_NORMAL,
+                    key.get_italic(),
+                    'A',
+                );
+                if !matched.is_null() {
+                    runtime_ref.serif.probed = true;
+                    runtime_ref.serif.face = matched;
+                    record_primary_font_bind();
+                }
+            }
+            if !freetype_resolve_lazy_face(lib, new_face, &mut runtime_ref.serif, serif_list, false)
+                .is_null()
+            {
+                primary_slot = 10;
             }
         }
     } else if key.get_bold() && key.get_italic() {
@@ -5893,6 +6000,8 @@ fn rasterize_freetype_entry_metrics_into(
         3 => runtime_ref.mono_bold.face,
         8 => runtime_ref.italic.face,
         9 => runtime_ref.bold_italic.face,
+        10 => runtime_ref.serif.face,
+        11 => runtime_ref.serif_bold.face,
         _ => runtime_ref.regular.face,
     };
     let codepoint: usize = key.get_codepoint() as usize;
@@ -5905,7 +6014,8 @@ fn rasterize_freetype_entry_metrics_into(
         #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
         let mut linux_fb_idx: Option<usize> = None;
         #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
-        let fc_style: (bool, bool, bool) = (key.get_bold(), key.get_italic(), key.get_monospace());
+        let fc_style: (bool, bool, FontFamily) =
+            (key.get_bold(), key.get_italic(), key.get_family());
         let mut glyph_idx: u32 = 0;
         if prefer_emoji_face {
             let emoji_face: *mut FtFaceRec =
@@ -6013,6 +6123,8 @@ fn rasterize_freetype_entry_metrics_into(
             }
             8 => &mut runtime_ref.italic,
             9 => &mut runtime_ref.bold_italic,
+            10 => &mut runtime_ref.serif,
+            11 => &mut runtime_ref.serif_bold,
             _ => &mut runtime_ref.regular,
         };
         if !freetype_ensure_pixel_size(
@@ -6562,7 +6674,7 @@ pub(crate) fn rasterize_freetype_cluster(
     let is_italic: bool = style.get_italic();
     let is_mono: bool = style.get_family() == FontFamily::Monospace;
     #[cfg(not(target_env = "ohos"))]
-    let fc_style: (bool, bool, bool) = (is_bold, is_italic, is_mono);
+    let fc_style: (bool, bool, FontFamily) = (is_bold, is_italic, style.get_family());
     FREETYPE_RUNTIME_CACHE
         .try_with(|cell: &RefCell<Option<Option<FreeTypeRuntime>>>| {
             let mut guard: RefMut<'_, Option<Option<FreeTypeRuntime>>> =
@@ -6927,7 +7039,7 @@ pub(crate) fn shape_freetype_harfbuzz_run(
     let is_italic: bool = style.get_italic();
     let is_mono: bool = style.get_family() == FontFamily::Monospace;
     #[cfg(not(target_env = "ohos"))]
-    let fc_style: (bool, bool, bool) = (is_bold, is_italic, is_mono);
+    let fc_style: (bool, bool, FontFamily) = (is_bold, is_italic, style.get_family());
     FREETYPE_RUNTIME_CACHE
         .try_with(|cell: &RefCell<Option<Option<FreeTypeRuntime>>>| {
             let mut guard: RefMut<'_, Option<Option<FreeTypeRuntime>>> =
@@ -7406,7 +7518,7 @@ fn apply_web_css_font(
     let style_sig: u32 = GlyphAtlas::pack_style_sig(
         key.get_size_tenths(),
         key.get_bold(),
-        key.get_monospace(),
+        key.get_family(),
         key.get_italic(),
     );
     if *last_sig == style_sig {
@@ -7434,7 +7546,7 @@ fn measure_web_text_box(
     text: &str,
     size_px: f32,
 ) -> (u32, u32, u32, u32, i16, u16) {
-    let fallback_w: f64 = (size_px * 0.62) as f64;
+    let fallback_w: f64 = (size_px * PROPORTIONAL_ADVANCE_RATIO) as f64;
     let fallback_asc: f64 = (size_px as f64) * (CANONICAL_ASCENT_RATIO as f64);
     let fallback_desc: f64 = (size_px as f64) * 0.24;
     let (raw_w, left_ext, right_ext, eff_asc, eff_desc): (f64, f64, f64, f64, f64) =
@@ -7963,6 +8075,85 @@ fn rasterize_web_canvas_glyph(key: GlyphKey) -> Option<RasterizedGlyph> {
     batch.pop().flatten()
 }
 
+/// Measures exact horizontal advance width in physical pixels for a single glyph via Canvas 2D `measureText` with zero `fillText` or `getImageData` readbacks.
+///
+/// # Arguments
+///
+/// - `GlyphKey` - Quantized physical glyph descriptor.
+///
+/// # Returns
+///
+/// - `Option<f32>` - Exact browser Canvas 2D physical advance width matching rasterization.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+#[must_use]
+fn measure_web_glyph_advance_px(key: GlyphKey) -> Option<f32> {
+    WEB_FONT_SCRATCH
+        .try_with(|cell: &RefCell<WebFontScratch>| {
+            let mut scratch: RefMut<'_, WebFontScratch> = cell.try_borrow_mut().ok()?;
+            ensure_web_surface(
+                &mut scratch,
+                (WEB_FONT_SCRATCH_INIT_DIM, WEB_FONT_SCRATCH_INIT_DIM),
+                true,
+            )?;
+            let WebFontScratch {
+                gpu_ctx2d,
+                gpu_last_sig,
+                css_cache,
+                ..
+            } = &mut *scratch;
+            let ctx2d_ref: &CanvasRenderingContext2d = gpu_ctx2d.as_ref()?;
+            let (_, _, _, advance_q4, _, _): (u32, u32, u32, u32, i16, u16) =
+                measure_web_glyph_cell(ctx2d_ref, gpu_last_sig, css_cache, key);
+            Some((advance_q4 as f32) * GLYPH_ADVANCE_Q4_INV)
+        })
+        .ok()
+        .flatten()
+}
+
+/// Measures exact horizontal advance width in physical pixels for a multi-codepoint grapheme cluster via Canvas 2D `measureText` with zero pixel readbacks.
+///
+/// # Arguments
+///
+/// - `&str` - Extended grapheme cluster UTF-8 slice.
+/// - `f32` - Effective physical font size in pixels.
+/// - `TextStyle` - Active typography style.
+///
+/// # Returns
+///
+/// - `Option<f32>` - Exact browser Canvas 2D physical advance width matching cluster rasterization.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+#[must_use]
+fn measure_web_cluster_advance_px(
+    cluster: &str,
+    physical_size: f32,
+    style: TextStyle,
+) -> Option<f32> {
+    let size_px: f32 = physical_size.clamp(GLYPH_MIN_PHYSICAL_PX, GLYPH_DIRECT_RASTER_MAX_PX);
+    let style_key: GlyphKey = GlyphKey::from_text_style('A', size_px, style);
+    WEB_FONT_SCRATCH
+        .try_with(|cell: &RefCell<WebFontScratch>| {
+            let mut scratch: RefMut<'_, WebFontScratch> = cell.try_borrow_mut().ok()?;
+            ensure_web_surface(
+                &mut scratch,
+                (WEB_FONT_SCRATCH_INIT_DIM, WEB_FONT_SCRATCH_INIT_DIM),
+                true,
+            )?;
+            let WebFontScratch {
+                gpu_ctx2d,
+                gpu_last_sig,
+                css_cache,
+                ..
+            } = &mut *scratch;
+            let ctx2d_ref: &CanvasRenderingContext2d = gpu_ctx2d.as_ref()?;
+            apply_web_css_font(ctx2d_ref, gpu_last_sig, css_cache, style_key);
+            let (_, _, _, advance_q4, _, _): (u32, u32, u32, u32, i16, u16) =
+                measure_web_text_box(ctx2d_ref, cluster, size_px);
+            Some((advance_q4 as f32) * GLYPH_ADVANCE_Q4_INV)
+        })
+        .ok()
+        .flatten()
+}
+
 /// Clamps a candidate DPI scale factor into the finite supported range `[0.5, 4.0]`.
 ///
 /// # Arguments
@@ -8094,7 +8285,7 @@ where
 ///
 /// - `u16` - Physical glyph size in tenths of a pixel.
 /// - `bool` - Whether bold weight is active.
-/// - `bool` - Whether monospace family is active.
+/// - `FontFamily` - Active font family (`Sans`, `Serif`, or `Monospace`).
 /// - `bool` - Whether italic slant is active.
 ///
 /// # Returns
@@ -8105,13 +8296,10 @@ where
 fn pack_native_metric_style_sig(
     size_tenths: u16,
     bold: bool,
-    monospace: bool,
+    family: FontFamily,
     italic: bool,
 ) -> u32 {
-    (size_tenths as u32)
-        | ((bold as u32) << 16)
-        | ((monospace as u32) << 17)
-        | ((italic as u32) << 18)
+    GlyphAtlas::pack_style_sig(size_tenths, bold, family, italic)
 }
 
 /// Queries the exact physical horizontal advance width of one glyph from the active OS native font engine.
@@ -8141,11 +8329,7 @@ fn measure_native_glyph_advance_px(key: GlyphKey) -> Option<f32> {
             } else {
                 FontWeight::Normal
             })
-            .set_family(if key.get_monospace() {
-                FontFamily::Monospace
-            } else {
-                FontFamily::Sans
-            })
+            .set_family(key.get_family())
             .set_italic(key.get_italic());
         let mut utf8_buf: [u8; 4] = [0u8; 4];
         let ch_str: &str = key.get_codepoint().encode_utf8(&mut utf8_buf);
@@ -8159,7 +8343,7 @@ fn measure_native_glyph_advance_px(key: GlyphKey) -> Option<f32> {
     }
     #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
     {
-        rasterize_native_glyph(key).map(|glyph: RasterizedGlyph| glyph.advance_px())
+        measure_web_glyph_advance_px(key)
     }
     #[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
     {
@@ -8206,8 +8390,7 @@ fn measure_native_cluster_advance_px(
     }
     #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
     {
-        rasterize_native_cluster(cluster, physical_size, style)
-            .map(|glyph: RasterizedGlyph| glyph.advance_px())
+        measure_web_cluster_advance_px(cluster, physical_size, style)
     }
     #[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
     {
@@ -8254,7 +8437,7 @@ fn populate_native_ascii_slot(
     size_tenths: u16,
 ) {
     let bold: bool = style.get_weight().is_bold();
-    let monospace: bool = style.get_family() == FontFamily::Monospace;
+    let family: FontFamily = style.get_family();
     let italic: bool = style.get_italic();
     let inv_scale: f32 = 1.0 / scale;
     for byte in 0u8..128u8 {
@@ -8265,7 +8448,7 @@ fn populate_native_ascii_slot(
                 codepoint: ch,
                 size_tenths,
                 bold,
-                monospace,
+                family,
                 italic,
             };
             let logical_adv: f32 = measure_native_glyph_advance_px(key)
@@ -8302,7 +8485,7 @@ pub(crate) fn copy_effective_ascii_advances(style: TextStyle) -> Option<[f32; 12
     let style_sig: u32 = pack_native_metric_style_sig(
         size_tenths,
         style.get_weight().is_bold(),
-        style.get_family() == FontFamily::Monospace,
+        style.get_family(),
         style.get_italic(),
     );
     let scale_bits: u32 = scale.to_bits();
@@ -8361,7 +8544,7 @@ where
         let style_sig: u32 = pack_native_metric_style_sig(
             size_tenths,
             style.get_weight().is_bold(),
-            style.get_family() == FontFamily::Monospace,
+            style.get_family(),
             style.get_italic(),
         );
         let scale_bits: u32 = scale.to_bits();
@@ -8407,9 +8590,9 @@ pub(crate) fn measure_effective_char_advance(ch: char, style: TextStyle) -> f32 
     let phys_size: f32 = (raw_fs * scale).clamp(GLYPH_MIN_PHYSICAL_PX, GLYPH_DIRECT_RASTER_MAX_PX);
     let size_tenths: u16 = (phys_size * 10.0 + 0.5) as u16;
     let bold: bool = style.get_weight().is_bold();
-    let monospace: bool = style.get_family() == FontFamily::Monospace;
+    let family: FontFamily = style.get_family();
     let italic: bool = style.get_italic();
-    let style_sig: u32 = pack_native_metric_style_sig(size_tenths, bold, monospace, italic);
+    let style_sig: u32 = pack_native_metric_style_sig(size_tenths, bold, family, italic);
     let scale_bits: u32 = scale.to_bits();
     let cp: u32 = ch as u32;
     let cached_no_sp: Option<f32> = NATIVE_ADVANCE_CACHE
@@ -8433,7 +8616,7 @@ pub(crate) fn measure_effective_char_advance(ch: char, style: TextStyle) -> f32 
                 codepoint: ch,
                 size_tenths,
                 bold,
-                monospace,
+                family,
                 italic,
             };
             let inv_scale: f32 = 1.0 / scale;
@@ -8491,7 +8674,7 @@ pub(crate) fn measure_effective_grapheme_advance(cluster: &str, style: TextStyle
     let style_sig: u32 = pack_native_metric_style_sig(
         size_tenths,
         style.get_weight().is_bold(),
-        style.get_family() == FontFamily::Monospace,
+        style.get_family(),
         style.get_italic(),
     );
     let face_key: u64 = ((style_sig as u64) << 32) | (scale.to_bits() as u64);

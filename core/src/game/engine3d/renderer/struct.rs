@@ -125,12 +125,12 @@ pub struct RenderStats3D {
     pub(crate) probe_reproj_hits: usize,
 }
 
-/// Precomputed screen-space triangle rasterization setup record for parallel tiled G-Buffer rasterization.
+/// Precomputed 64-byte cache-line-aligned screen-space triangle rasterization setup record for branchless parallel tiled G-Buffer rasterization.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct RasterTri2D {
-    /// Inclusive clamped top scanline index.
+    /// Inclusive clamped top scanline index after horizontal-edge clipping.
     pub(crate) min_y: i32,
-    /// Inclusive clamped bottom scanline index.
+    /// Inclusive clamped bottom scanline index after horizontal-edge clipping.
     pub(crate) max_y: i32,
     /// Inclusive clamped left pixel coordinate.
     pub(crate) min_x: i32,
@@ -138,20 +138,16 @@ pub(crate) struct RasterTri2D {
     pub(crate) span_max: i32,
     /// Index into `shaded_tris`.
     pub(crate) tri_id: u32,
-    /// Edge slopes `(dw0_dx, dw1_dx, dw2_dx)`.
-    pub(crate) slopes: [f32; 3],
-    /// Precomputed negative reciprocal edge slopes for span clipping.
-    pub(crate) neg_inv_slopes: [f32; 3],
-    /// Vertical barycentric step `(dw0_dy, dw1_dy, dw2_dy)`.
-    pub(crate) dw_dy: [f32; 3],
-    /// Barycentric coordinates evaluated at `(min_x + 0.5, min_y + 0.5)`.
-    pub(crate) w_start: [f32; 3],
     /// Reverse-Z `1/w` evaluated at `(min_x + 0.5, min_y + 0.5)`.
     pub(crate) inv_w_start: f32,
     /// Horizontal `1/w` derivative per pixel.
     pub(crate) d_inv_w_dx: f32,
     /// Vertical `1/w` derivative per scanline.
     pub(crate) d_inv_w_dy: f32,
+    /// Pre-classified branchless edge intercepts `[left0, left1, right0, right1]` at `min_y`.
+    pub(crate) edges: [f32; 4],
+    /// Per-scanline vertical increments `[dleft0, dleft1, dright0, dright1]`.
+    pub(crate) dedges: [f32; 4],
 }
 
 /// Precomputed per-triangle Cook-Torrance GGX PBR shading record referenced by deferred G-Buffer indices.
@@ -491,6 +487,8 @@ pub(crate) struct TileRasterProbeInputs<'a> {
     pub(crate) static_bvh: &'a Bvh3D,
     /// Active object-space dynamic raytracing instances.
     pub(crate) dyn_instances: &'a [DynamicRayInstance],
+    /// Aggregate world-space bounding box enclosing all active `dyn_instances`.
+    pub(crate) dyn_bounds: AxisAlignedBox3D,
     /// Local-space BVH4/BVH8 cache indexed by `mesh_id`.
     pub(crate) local_bvhs: &'a [Option<Bvh3D>],
     /// Previous frame coarse RT probe grid for world-space-validated temporal checkerboard reuse.
@@ -561,6 +559,8 @@ pub(crate) struct ShadeBandInputs<'a> {
     pub(crate) static_bvh: &'a Bvh3D,
     /// Active object-space dynamic raytracing instances.
     pub(crate) dyn_instances: &'a [DynamicRayInstance],
+    /// Aggregate world-space bounding box enclosing all active `dyn_instances`.
+    pub(crate) dyn_bounds: AxisAlignedBox3D,
     /// Local-space BVH4/BVH8 cache indexed by `mesh_id`.
     pub(crate) local_bvhs: &'a [Option<Bvh3D>],
     /// Atomic bitset marking quarter-resolution bloom rows that received non-zero HDR radiance (`576` bits -> `bh <= 576`).

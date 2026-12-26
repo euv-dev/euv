@@ -176,6 +176,9 @@ pub(crate) const WEB_EVENT_POINTER_UP: &str = "pointerup";
 /// DOM event name for pointer cancel.
 #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_EVENT_POINTER_CANCEL: &str = "pointercancel";
+/// DOM event name for pointer lock transitions.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_EVENT_POINTER_LOCK_CHANGE: &str = "pointerlockchange";
 /// DOM event name for touch start gesture unlock on mobile Safari/WebKit.
 #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const WEB_EVENT_TOUCH_START: &str = "touchstart";

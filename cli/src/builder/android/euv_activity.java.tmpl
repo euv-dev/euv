@@ -300,7 +300,7 @@ public final class EuvActivity extends Activity {
         canvasView.dispatchThemeChanged(sysDark);
         boolean barDark = hasActiveLaunchBgDark ? activeLaunchBgDark : sysDark;
         Window win = getWindow();
-        if (win != null) {
+        if (win != null && !immersiveFullscreen) {
             applySystemBarAppearance(win, barDark);
         }
         String localeTag = Locale.getDefault().toLanguageTag();
@@ -363,8 +363,11 @@ public final class EuvActivity extends Activity {
         if (intent == null || canvasView == null) return;
         applyHotUpdateIntentExtras(intent);
         String uri = intent.getDataString();
-        if (uri != null && !uri.isEmpty()) {
-            canvasView.dispatchDeepLink(uri);
+        if (uri == null || uri.trim().isEmpty()) {
+            uri = intent.getStringExtra("euv_notification_route");
+        }
+        if (uri != null && !uri.trim().isEmpty()) {
+            canvasView.dispatchDeepLink(uri.trim());
         } else {
             String updateUrl = intent.getStringExtra("euv_update_url");
             if (updateUrl != null && !updateUrl.trim().isEmpty()) {
@@ -539,24 +542,12 @@ public final class EuvActivity extends Activity {
         Window win = getWindow();
         if (win != null) {
             win.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(parsed));
-            applySystemBarAppearance(win, isDark);
+            if (!immersiveFullscreen) {
+                applySystemBarAppearance(win, isDark);
+            }
         }
         if (rootContainer != null) {
             rootContainer.setBackgroundColor(parsed);
-        }
-        if (Build.VERSION.SDK_INT >= 31) {
-            try {
-                android.app.UiModeManager umm = (android.app.UiModeManager) getSystemService(Context.UI_MODE_SERVICE);
-                if (umm != null) {
-                    int desired = followsSys
-                        ? android.app.UiModeManager.MODE_NIGHT_AUTO
-                        : (isDark
-                            ? android.app.UiModeManager.MODE_NIGHT_YES
-                            : android.app.UiModeManager.MODE_NIGHT_NO);
-                    umm.setApplicationNightMode(desired);
-                }
-            } catch (Throwable ignored) {
-            }
         }
     }
 

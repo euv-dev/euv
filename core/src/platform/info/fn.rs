@@ -312,3 +312,186 @@ pub(crate) fn sanitize_web_safe_area_insets(
     };
     SafeAreaInsets::new(eff_top, right, bottom, left)
 }
+
+/// Classifies a Web browser host into `Phone`, `Tablet`, or desktop `Browser` from User-Agent, touch capabilities, coarse-pointer media query, and viewport short side.
+///
+/// # Arguments
+///
+/// - `&str` - Browser `navigator.userAgent` string.
+/// - `u32` - Browser `navigator.maxTouchPoints` count.
+/// - `bool` - Whether `matchMedia("(pointer: coarse)")` matches.
+/// - `f32` - Shorter CSS viewport dimension (`min(innerWidth, innerHeight)`, or `0.0` when unavailable).
+///
+/// # Returns
+///
+/// - `DeviceFormFactor` - Detected Web host form factor (`Phone`, `Tablet`, or `Browser`).
+#[must_use]
+pub(crate) fn classify_web_form_factor(
+    user_agent: &str,
+    max_touch_points: u32,
+    coarse_pointer: bool,
+    viewport_short_side_css: f32,
+) -> DeviceFormFactor {
+    let ua: String = user_agent.to_ascii_lowercase();
+    let short_side: f32 = if viewport_short_side_css.is_finite() && viewport_short_side_css > 0.0 {
+        viewport_short_side_css
+    } else {
+        0.0
+    };
+    if ua.contains(WEB_UA_IPHONE) || ua.contains(WEB_UA_IPOD) {
+        return DeviceFormFactor::Phone;
+    }
+    if ua.contains(WEB_UA_IPAD) || ua.contains(WEB_UA_TABLET) || ua.contains(WEB_UA_SILK) {
+        return DeviceFormFactor::Tablet;
+    }
+    if ua.contains(WEB_UA_MACINTOSH) && max_touch_points >= 2 {
+        return DeviceFormFactor::Tablet;
+    }
+    if ua.contains(WEB_UA_ANDROID) || ua.contains(WEB_UA_HARMONY) || ua.contains(WEB_UA_OPENHARMONY)
+    {
+        if ua.contains(WEB_UA_MOBILE)
+            || (short_side > 0.0 && short_side < WEB_PHONE_SHORT_SIDE_MAX_CSS)
+        {
+            return DeviceFormFactor::Phone;
+        }
+        return DeviceFormFactor::Tablet;
+    }
+    if ua.contains(WEB_UA_MOBILE) {
+        return DeviceFormFactor::Phone;
+    }
+    if coarse_pointer && max_touch_points > 0 {
+        if short_side > 0.0 && short_side < WEB_PHONE_SHORT_SIDE_MAX_CSS {
+            return DeviceFormFactor::Phone;
+        }
+        if short_side == 0.0 || short_side <= WEB_TABLET_SHORT_SIDE_MAX_CSS {
+            return DeviceFormFactor::Tablet;
+        }
+    }
+    DeviceFormFactor::Browser
+}
+
+/// Encodes a Web `DeviceFormFactor` into its compact atomic cache tag.
+///
+/// # Arguments
+///
+/// - `DeviceFormFactor` - Form factor to encode.
+///
+/// # Returns
+///
+/// - `u8` - Non-zero encoded tag (`1` = Browser, `2` = Phone, `3` = Tablet).
+#[must_use]
+fn encode_web_form_factor_tag(factor: DeviceFormFactor) -> u8 {
+    match factor {
+        DeviceFormFactor::Phone => WEB_FORM_FACTOR_PHONE,
+        DeviceFormFactor::Tablet => WEB_FORM_FACTOR_TABLET,
+        _ => WEB_FORM_FACTOR_BROWSER,
+    }
+}
+
+/// Decodes an atomic Web form-factor tag back into `Option<DeviceFormFactor>`.
+///
+/// # Arguments
+///
+/// - `u8` - Stored atomic tag.
+///
+/// # Returns
+///
+/// - `Option<DeviceFormFactor>` - Decoded form factor when non-zero.
+#[must_use]
+fn decode_web_form_factor_tag(tag: u8) -> Option<DeviceFormFactor> {
+    match tag {
+        WEB_FORM_FACTOR_BROWSER => Some(DeviceFormFactor::Browser),
+        WEB_FORM_FACTOR_PHONE => Some(DeviceFormFactor::Phone),
+        WEB_FORM_FACTOR_TABLET => Some(DeviceFormFactor::Tablet),
+        _ => None,
+    }
+}
+
+/// Queries live browser `navigator` and `matchMedia` properties on `wasm32` to classify the Web host form factor.
+///
+/// # Returns
+///
+/// - `DeviceFormFactor` - Live detected form factor on browser targets (`Browser` on non-browser hosts).
+#[must_use]
+fn probe_web_form_factor_live() -> DeviceFormFactor {
+    #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+    {
+        let Some(win) = window() else {
+            return DeviceFormFactor::Browser;
+        };
+        let nav: Navigator = win.navigator();
+        let ua: String = nav.user_agent().unwrap_or_default();
+        let max_touch_points: u32 =
+            Reflect::get(nav.as_ref(), &JsValue::from_str(WEB_PROP_MAX_TOUCH_POINTS))
+                .ok()
+                .and_then(|val: JsValue| val.as_f64())
+                .filter(|v: &f64| v.is_finite() && *v >= 0.0)
+                .map_or(0, |v: f64| v.round() as u32);
+        let coarse_pointer: bool = win
+            .match_media(WEB_MEDIA_COARSE_POINTER)
+            .ok()
+            .flatten()
+            .is_some_and(|mql: MediaQueryList| mql.matches());
+        let iw: f32 = win
+            .inner_width()
+            .ok()
+            .and_then(|val: JsValue| val.as_f64())
+            .filter(|v: &f64| v.is_finite() && *v > 0.0)
+            .unwrap_or(0.0) as f32;
+        let ih: f32 = win
+            .inner_height()
+            .ok()
+            .and_then(|val: JsValue| val.as_f64())
+            .filter(|v: &f64| v.is_finite() && *v > 0.0)
+            .unwrap_or(0.0) as f32;
+        let short_side: f32 = if iw > 0.0 && ih > 0.0 {
+            iw.min(ih)
+        } else {
+            iw.max(ih)
+        };
+        classify_web_form_factor(&ua, max_touch_points, coarse_pointer, short_side)
+    }
+    #[cfg(not(all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
+    {
+        DeviceFormFactor::Browser
+    }
+}
+
+/// Returns the active Web host form factor (`Phone`, `Tablet`, or `Browser`), honoring explicit overrides and caching live browser probes.
+///
+/// # Returns
+///
+/// - `DeviceFormFactor` - Resolved Web host form factor.
+#[must_use]
+pub(crate) fn detect_web_form_factor() -> DeviceFormFactor {
+    if let Some(overridden) =
+        decode_web_form_factor_tag(WEB_FORM_FACTOR_OVERRIDE.load(Ordering::Acquire))
+    {
+        return overridden;
+    }
+    if let Some(cached) = decode_web_form_factor_tag(WEB_FORM_FACTOR_CACHE.load(Ordering::Acquire))
+    {
+        return cached;
+    }
+    let probed: DeviceFormFactor = probe_web_form_factor_live();
+    WEB_FORM_FACTOR_CACHE.store(encode_web_form_factor_tag(probed), Ordering::Release);
+    probed
+}
+
+/// Invalidates and re-probes the cached browser device form factor (e.g. after viewport resize or orientation change).
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) fn refresh_web_form_factor_cache() {
+    WEB_FORM_FACTOR_CACHE.store(WEB_FORM_FACTOR_UNPROBED, Ordering::Release);
+    let _: DeviceFormFactor = detect_web_form_factor();
+}
+
+/// Sets or clears an explicit Web host `DeviceFormFactor` override for deterministic testing or host-injected form factors.
+///
+/// # Arguments
+///
+/// - `Option<DeviceFormFactor>` - `Some(factor)` to override `PlatformKind::Web` form-factor detection; `None` to restore automatic browser probing.
+pub(crate) fn set_web_form_factor_override(factor: Option<DeviceFormFactor>) {
+    let tag: u8 = factor.map_or(WEB_FORM_FACTOR_UNPROBED, encode_web_form_factor_tag);
+    WEB_FORM_FACTOR_OVERRIDE.store(tag, Ordering::Release);
+    WEB_FORM_FACTOR_CACHE.store(WEB_FORM_FACTOR_UNPROBED, Ordering::Release);
+}

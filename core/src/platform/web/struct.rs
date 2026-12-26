@@ -129,9 +129,13 @@ pub(crate) struct WebGl2PbrResources {
     pub(crate) scene_program: WebGlProgram,
     /// True once both programs have finished async `KHR_parallel_shader_compile` linking and uniform lookup.
     pub(crate) programs_ready: bool,
+    /// True when either PBR shader program permanently failed linking so frames do not spin retrying.
+    pub(crate) programs_failed: bool,
     /// True when the active WebGL2 context exposes `KHR_parallel_shader_compile`.
     pub(crate) parallel_compile: bool,
-    /// Pending shaders attached during async compile so they can be detached once linked.
+    /// `u_view_proj` location on `sky_program` for world-space sky ray unprojection.
+    pub(crate) sky_vp_loc: Option<WebGlUniformLocation>,
+    /// `u_camera_pos_exposure` location on `sky_program`.
     pub(crate) sky_cam_loc: Option<WebGlUniformLocation>,
     /// `u_sun_dir_fog` location on `sky_program`.
     pub(crate) sky_sun_fog_loc: Option<WebGlUniformLocation>,
@@ -167,6 +171,8 @@ pub(crate) struct WebGl2PbrResources {
     pub(crate) vert_vbo: WebGlBuffer,
     /// Allocated byte capacity of `vert_vbo`.
     pub(crate) vert_cap: usize,
+    /// Cached per-vertex attribute byte offset (`base_vertex * 24`) on `vao`.
+    pub(crate) vert_base_off: i32,
     /// Static `u32` triangle index EBO uploaded once per mesh revision.
     pub(crate) idx_ebo: WebGlBuffer,
     /// Allocated byte capacity of `idx_ebo`.
@@ -175,6 +181,10 @@ pub(crate) struct WebGl2PbrResources {
     pub(crate) skin_vbo: WebGlBuffer,
     /// Allocated byte capacity of `skin_vbo`.
     pub(crate) skin_cap: usize,
+    /// Cached skinning attribute byte offset (`base_vertex * 16`) on `vao`.
+    pub(crate) skin_base_off: i32,
+    /// True when the uploaded mesh buffer includes per-vertex skinning weights.
+    pub(crate) has_skin_verts: bool,
     /// Uploaded `GpuPbrMeshBuffer::revision`.
     pub(crate) mesh_rev: u64,
     /// Dynamic 112-byte `GpuPbrInstance3D` VBO.
@@ -341,8 +351,6 @@ pub(crate) struct WebCanvasSurface {
     pub(crate) context_kind: WebCanvasContextKind,
     /// Active presentation mode (`GpuDirect`, `GpuUpload`, or `Software`).
     pub(crate) presentation_mode: WebPresentationMode,
-    /// Optional WebGPU `GPUCanvasContext`.
-    pub(crate) webgpu_ctx: Option<Object>,
     /// Whether browser `navigator.gpu` WebGPU capability was detected.
     pub(crate) webgpu_available: bool,
     /// Optional hardware-composited `WebGl2RenderingContext`.
@@ -425,10 +433,6 @@ pub(crate) struct WebStandbyCanvasTarget {
     #[debug(skip)]
     #[get(skip)]
     pub(crate) canvas: HtmlCanvasElement,
-    /// Optional WebGPU context on this standby canvas.
-    #[debug(skip)]
-    #[get(skip)]
-    pub(crate) webgpu_ctx: Option<Object>,
     /// Optional WebGL2 context on this standby canvas.
     #[debug(skip)]
     #[get(skip)]
@@ -545,10 +549,6 @@ pub struct WebWindowRecord {
     #[debug(skip)]
     #[get(skip)]
     pub(crate) canvas: Option<HtmlCanvasElement>,
-    /// Active WebGPU `GPUCanvasContext` when WebGPU is primary.
-    #[debug(skip)]
-    #[get(skip)]
-    pub(crate) webgpu_ctx: Option<Object>,
     /// Whether browser `navigator.gpu` WebGPU capability was detected on this window.
     #[get(type(copy))]
     pub(crate) webgpu_available: bool,
@@ -684,6 +684,11 @@ pub struct WebWindowRecord {
     #[set(pub(crate))]
     #[get_mut(skip)]
     pub(crate) ime_rect: Rect,
+    /// Last inline CSS `style` string written to the active `<canvas>` for deduplicating live viewport resyncs.
+    #[get(pub(crate))]
+    #[set(pub(crate))]
+    #[get_mut(skip)]
+    pub(crate) last_canvas_css_style: String,
 }
 
 /// Direct Browser WebAssembly (`web-sys` WebGPU / WebGL2 / Canvas2D / DOM Events) platform backend.
@@ -745,6 +750,10 @@ pub struct WebPlatform {
     pub(crate) raf_handle: i32,
     /// Persistent `window.localStorage` storage handle with graceful in-memory fallback.
     pub(crate) storage: PlatformStorageHandle,
+    /// Last observed browser `document.pointerLockElement` state for deduplicating `WindowEvent::PointerLockChanged`.
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) last_pointer_locked: bool,
 }
 
 /// Thread-local sensor fusion state bridging browser `devicemotion` and `deviceorientation` events into `DeviceMotionSample`.

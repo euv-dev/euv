@@ -21,8 +21,13 @@ pub const GLYPH_SDF_CANONICAL_PX: f32 = 128.0;
 /// Default signed-distance spread radius in canonical pixels when building a `SdfGlyphField`.
 pub const GLYPH_SDF_DEFAULT_SPREAD_PX: f32 = 8.0;
 
-/// Horizontal advance ratio relative to font size for proportional UI text.
+/// Horizontal advance ratio relative to font size for proportional UI text on native OS font engines.
+#[cfg(not(target_arch = "wasm32"))]
 pub const PROPORTIONAL_ADVANCE_RATIO: f32 = 0.58;
+
+/// Horizontal advance ratio relative to font size for proportional UI text calibrated to browser Canvas 2D sans-serif metrics.
+#[cfg(target_arch = "wasm32")]
+pub const PROPORTIONAL_ADVANCE_RATIO: f32 = 0.54;
 
 /// Horizontal advance ratio relative to font size for monospace text.
 pub const MONOSPACE_ADVANCE_RATIO: f32 = 0.60;
@@ -40,8 +45,13 @@ pub(crate) const CANONICAL_BASELINE_SHIFT_RATIO: f32 =
 /// Typographic baseline fraction from bitmap top for deterministic 5x7 fallback glyphs (`0.88 * out_h ~= 0.76 * size_px`).
 pub(crate) const DETERMINISTIC_BASELINE_RATIO: f32 = 0.88;
 
-/// Horizontal advance ratio relative to font size for bold proportional UI text.
+/// Horizontal advance ratio relative to font size for bold proportional UI text on native OS font engines.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const BOLD_PROPORTIONAL_FACTOR: f32 = 1.08;
+
+/// Horizontal advance ratio relative to font size for bold proportional UI text calibrated to browser Canvas 2D sans-serif weights.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const BOLD_PROPORTIONAL_FACTOR: f32 = 1.04;
 
 /// Horizontal advance ratio relative to font size for CJK, Kana, Hangul, and fullwidth characters.
 pub(crate) const WIDE_CJK_ADVANCE_RATIO: f32 = 1.00;
@@ -61,7 +71,8 @@ pub(crate) const GLYPH_ADVANCE_Q4_SCALE: f32 = 16.0;
 /// Reciprocal of `GLYPH_ADVANCE_Q4_SCALE` converting Q28.4 fixed-point advances back into physical pixels.
 pub(crate) const GLYPH_ADVANCE_Q4_INV: f32 = 1.0 / 16.0;
 
-/// Proportional width ratio groups for printable ASCII bytes used to populate `ASCII_ADVANCE_LUT`.
+/// Proportional width ratio groups for printable ASCII bytes calibrated to native OS system UI fonts (`CoreText` / `DirectWrite` / `FreeType`).
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const ASCII_ADVANCE_GROUPS: [(&[u8], f32); 19] = [
     (b"ijl|", 0.26),
     (b" ", 0.27),
@@ -82,6 +93,30 @@ pub(crate) const ASCII_ADVANCE_GROUPS: [(&[u8], f32); 19] = [
     (b"mM", 0.86),
     (b"@%", 0.92),
     (b"W", 0.96),
+];
+
+/// Proportional width ratio groups for printable ASCII bytes calibrated to browser Canvas 2D sans-serif advances.
+#[cfg(target_arch = "wasm32")]
+pub(crate) const ASCII_ADVANCE_GROUPS: [(&[u8], f32); 19] = [
+    (b"ijl|", 0.24),
+    (b" ", 0.26),
+    (b"I", 0.27),
+    (b"'.,:;!", 0.28),
+    (b"/\\", 0.29),
+    (b"ft", 0.34),
+    (b"r()[]{}", 0.35),
+    (b"1*-", 0.44),
+    (b"\"", 0.46),
+    (b"`?sxJzvky", 0.50),
+    (b"acLeF", 0.53),
+    (b"gpqbd", 0.56),
+    (b"023456789#$+<=>^~TPS", 0.59),
+    (b"RYBKZAVX", 0.63),
+    (b"&CDUHNG", 0.69),
+    (b"OQw", 0.74),
+    (b"mM", 0.83),
+    (b"@%", 0.89),
+    (b"W", 0.93),
 ];
 
 /// Compile-time proportional advance ratio lookup table for ASCII bytes `0..128`.

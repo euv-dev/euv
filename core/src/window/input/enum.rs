@@ -293,6 +293,8 @@ pub enum WindowEvent {
     PointerLeave(WindowId),
     /// Pointer gesture cancelled by OS.
     PointerCancel(WindowId, u64),
+    /// OS or browser pointer-lock capture state changed (`true` when locked for raw relative mouse motion).
+    PointerLockChanged(WindowId, bool),
     /// Scroll wheel / trackpad / pan delta.
     Scroll(WindowId, Point),
     /// Keyboard key pressed.

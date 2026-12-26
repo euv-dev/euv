@@ -949,6 +949,25 @@ impl EuvNotification {
         self
     }
 
+    /// Attaches an interactive click handler to this notification card.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source notification.
+    /// - `CallbackFn` - Click callback invoked when the card is clicked.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Clickable notification card.
+    #[must_use]
+    pub fn on_click<CallbackFn>(mut self, handler: CallbackFn) -> Self
+    where
+        CallbackFn: FnMut(&Event) + 'static,
+    {
+        self.set_on_click(Some(Rc::new(RefCell::new(handler))));
+        self
+    }
+
     /// Resolves the accent border color for `tone` under `palette`.
     ///
     /// # Arguments
@@ -1001,7 +1020,7 @@ impl EuvNotification {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     pub fn render(&self) -> NodeId {
-        let ctx: Context = Context::current();
+        let mut ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
         let theme_palette: ThemePalette = init_tok.get_palette();
@@ -1011,9 +1030,20 @@ impl EuvNotification {
         let accent: Color = Self::tone_border(theme_palette, tone);
         let (title_fg, msg_fg): (Color, Color) = Self::text_colors(theme_palette);
         let visible: Signal<bool> = self.get_visible();
-        let Self { title, message, .. } = self;
+        let Self {
+            title,
+            message,
+            on_click,
+            ..
+        } = self;
         let title_owned: String = title.clone();
         let message_owned: String = message.clone();
+        let click_handler: Option<EventHandler> = on_click.clone();
+        let card_cursor: CursorIcon = if click_handler.is_some() {
+            CursorIcon::Pointer
+        } else {
+            CursorIcon::Default
+        };
         let init_vis: bool = visible.get_untracked();
         let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
         let init_safe: SafeAreaInsets = safe_sig.get_untracked();
@@ -1033,6 +1063,7 @@ impl EuvNotification {
             Paint::Radius(Length::Number(geometry.get_radius_lg()))
             Layout::Overflow(Overflow::Hidden)
             Interact::PointerEvents(if init_vis { PointerEvents::Auto } else { PointerEvents::None })
+            Interact::Cursor(card_cursor)
             Layout::ZIndex(ZIndex::Layer(Z_INDEX_TOAST))
         };
         let text_secondary_style: Style = style! {
@@ -1064,6 +1095,13 @@ impl EuvNotification {
                 }
             }
         };
+        if let Some(handler) = click_handler {
+            ctx.on_click(card, move |ev: &Event| {
+                if let Ok(mut cb) = handler.try_borrow_mut() {
+                    cb(ev);
+                }
+            });
+        }
         let handle: SceneHandle = ctx.get_scene().clone();
         let handle_safe: SceneHandle = handle.clone();
         let handle_theme: SceneHandle = handle.clone();

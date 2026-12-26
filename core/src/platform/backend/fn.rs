@@ -280,7 +280,17 @@ pub(crate) fn coalesce_window_events(events: &mut Vec<WindowEvent>) {
                     && p_prev.get_device() == p_cur.get_device()
                     && p_prev.get_button() == p_cur.get_button() =>
                 {
+                    let combined_raw: Option<Point> =
+                        match (p_prev.get_raw_delta(), p_cur.get_raw_delta()) {
+                            (Some(a), Some(b)) => {
+                                Some(Point::new(a.get_x() + b.get_x(), a.get_y() + b.get_y()))
+                            }
+                            (Some(a), None) => Some(a),
+                            (None, Some(b)) => Some(b),
+                            (None, None) => None,
+                        };
                     *p_prev = *p_cur;
+                    p_prev.set_raw_delta(combined_raw);
                     merged = true;
                 }
                 (WindowEvent::Scroll(w_prev, d_prev), WindowEvent::Scroll(w_cur, d_cur))
@@ -876,6 +886,7 @@ pub(crate) fn host_apply_common_window_state(
         | WindowCommand::RequestRedraw(_)
         | WindowCommand::ToggleMaximize(_)
         | WindowCommand::SetCursor(_, _)
+        | WindowCommand::SetPointerLock(_, _)
         | WindowCommand::SetIme(_, _, _)
         | WindowCommand::SetStatusBarStyle(_, _) => false,
     }

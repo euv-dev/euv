@@ -218,7 +218,7 @@ pub struct EuvSeparator {
 
 /// Stacking rich Sonner toast deck with dismiss action (`ui.shadcn.com/docs/components/sonner`).
 #[component]
-#[derive(Clone, Data, Debug, New, Props)]
+#[derive(Clone, CustomDebug, Data, New, Props)]
 pub struct EuvSonner {
     /// Reactive stack of `(title, description)` toast entries.
     #[get(type(copy))]
@@ -226,6 +226,12 @@ pub struct EuvSonner {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
+    /// Optional callback invoked when the user clicks a toast entry body `(index, title, description)`.
+    #[new(skip)]
+    #[debug(skip)]
+    #[get(skip)]
+    #[prop(custom)]
+    pub(crate) on_select: Option<EuvSonnerSelectCallback>,
 }
 
 /// Direction-aware container switching horizontal alignment cleanly between LTR and RTL (`ui.shadcn.com/docs/components/direction`).

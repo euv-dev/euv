@@ -250,6 +250,11 @@ pub struct World3D {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) dynamic_instances: Vec<DynamicRayInstance>,
+    /// Aggregate world-space bounding box enclosing all active `dynamic_instances` for O(1) broad-phase ray rejection.
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) dynamic_instances_bounds: AxisAlignedBox3D,
     /// Dirty flag triggering static BVH rebuild when static casters are added or modified.
     #[get(type(copy))]
     pub(crate) bvh_dirty: bool,
@@ -572,6 +577,8 @@ pub(crate) struct World3dPbrPassScratch {
     pub(crate) batcher: GpuPbrBatcherScratch3D,
     /// Lowest uploaded mipmap level (`0 = FullRes`, `u8::MAX = Unloaded`) per `World3D::textures` slot.
     pub(crate) uploaded_texture_min_mip: Vec<u8>,
+    /// Last `GPU_PBR_TEXTURE_CONTEXT_EPOCH` observed when uploading PBR mipmaps (mismatch triggers full texture re-upload after GPU context restoration).
+    pub(crate) uploaded_texture_context_epoch: u64,
     /// Dedicated object-level 4-wide BVH accelerating `PbrScene` frustum and draw-distance culling with O(N) zero-alloc live refit.
     pub(crate) object_bvh: ObjectBvh4,
     /// Reusable ascending buffer of surviving visible object indices emitted by `object_bvh`.

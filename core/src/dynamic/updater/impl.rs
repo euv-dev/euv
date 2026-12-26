@@ -414,6 +414,7 @@ impl ReleaseUpdateController {
             target: current_release_target(),
             auto_install: true,
             notification_id,
+            notification_target: String::new(),
             snapshot,
             #[cfg(not(target_arch = "wasm32"))]
             rx: None,
@@ -437,6 +438,38 @@ impl ReleaseUpdateController {
     pub fn set_api_base_url(&mut self, base_url: String) {
         let Self { api_base_url, .. } = self;
         *api_base_url = base_url.trim_end_matches('/').to_string();
+    }
+
+    /// Configures the deep-link URI navigated when the user taps an update progress notification.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable updater controller reference.
+    /// - `String` - Target deep-link URI (for example `"euv://settings"`).
+    pub fn set_notification_target(&mut self, target: String) {
+        let Self {
+            notification_target,
+            ..
+        } = self;
+        *notification_target = target.trim().to_string();
+    }
+
+    /// Returns the configured deep-link URI attached to update progress notifications.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Updater controller reference.
+    ///
+    /// # Returns
+    ///
+    /// - `&str` - Configured target URI (empty when unset).
+    #[must_use]
+    pub fn get_notification_target(&self) -> &str {
+        let Self {
+            notification_target,
+            ..
+        } = self;
+        notification_target.as_str()
     }
 
     /// Overrides the local download staging directory.
@@ -2022,6 +2055,7 @@ impl ReleaseUpdateController {
             last_notify_pct,
             last_notify_ms,
             notification_id,
+            notification_target,
             ..
         } = self;
         if !should_emit_update_notification(
@@ -2035,7 +2069,15 @@ impl ReleaseUpdateController {
         }
         *last_notify_pct = progress_percent;
         *last_notify_ms = now_ms;
-        let _: bool =
-            send_progress_notification(notification_id, title, body, progress_percent, ongoing);
+        let target_opt: Option<&str> =
+            (!notification_target.is_empty()).then_some(notification_target.as_str());
+        let _: bool = send_progress_notification(
+            notification_id,
+            title,
+            body,
+            progress_percent,
+            ongoing,
+            target_opt,
+        );
     }
 }

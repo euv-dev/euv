@@ -394,13 +394,18 @@ fn web_zero_js_packaging_preserves_css_preload_export_stripping_and_404_parity()
     assert_eq!(normalize_web_asset_base("/"), "/");
     assert_eq!(normalize_web_asset_base("/euv"), "/euv/");
     assert_eq!(normalize_web_asset_base("demo/sub/"), "./demo/sub/");
-    let flags: String = build_web_rustflags(Some("-C opt-level=3"));
+    let flags: String = build_web_rustflags(Some("-C opt-level=3"), false);
     assert!(flags.contains("-C opt-level=3"));
     assert!(flags.contains("target-feature=+bulk-memory"));
     assert!(flags.contains("getrandom_backend=\"wasm_js\""));
     assert!(!flags.contains("target-feature=+simd128"));
-    let simd_opt_in: String = build_web_rustflags(Some("-C target-feature=+simd128"));
+    let simd_opt_in: String = build_web_rustflags(Some("-C opt-level=3"), true);
     assert!(simd_opt_in.contains("target-feature=+simd128"));
+    let simd_existing: String = build_web_rustflags(Some("-C target-feature=+simd128"), false);
+    assert!(simd_existing.contains("target-feature=+simd128"));
+    assert!(!WebBuildConfig::default().get_simd128());
+    assert!(WEB_SHELL_BOOT_BODY.contains("WebAssembly.compileStreaming"));
+    assert!(WEB_SHELL_BOOT_BODY.contains("WebAssembly.compile(ab)"));
     let temp_dir: PathBuf = make_temp_test_dir("web-pack");
     fs::write(
         temp_dir.join("euv_example_bg.wasm"),

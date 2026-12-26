@@ -225,6 +225,8 @@ pub(crate) const APP_GUEST_WIN_CMD_CLOSE: u8 = 5;
 
 /// Wire tag for guest window command `RequestRedraw`.
 pub(crate) const APP_GUEST_WIN_CMD_REQUEST_REDRAW: u8 = 6;
+/// Guest-to-host binary window command tag encoding `WindowCommand::SetPointerLock(locked)`.
+pub(crate) const APP_GUEST_WIN_CMD_SET_POINTER_LOCK: u8 = 7;
 
 /// Wire tag for forwarding a guest `dispatch_native_action(kind, arg1, arg2)` call to the host bridge.
 pub(crate) const APP_GUEST_WIN_CMD_NATIVE_ACTION: u8 = 0x11;

@@ -148,6 +148,7 @@ impl Default for BlenderLiveSyncConfig {
         Self {
             host: DEFAULT_BLENDER_SYNC_HOST.to_string(),
             port: DEFAULT_BLENDER_SYNC_PORT,
+            max_port_scan: DEFAULT_PORT_SCAN_LIMIT,
             out_dir: None,
             heartbeat_ms: DEFAULT_BLENDER_HEARTBEAT_MS,
             replay_capacity: DEFAULT_BLENDER_EVENT_REPLAY_CAP,

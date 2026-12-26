@@ -10126,3 +10126,430 @@ fn game_engine3d_rain_never_penetrates_overhead_canopies_tunnels_or_bus_shelters
         &roofs
     ));
 }
+
+#[test]
+fn supercar_all_angle_geometry_gt_wing_v12_bay_mustang_stripes_and_watertight_arches() {
+    let lambo_mat: PbrMaterial = World3D::hero_vehicle_material(HeroVehicleStyle::AventadorV12);
+    let mustang_mat: PbrMaterial = World3D::hero_vehicle_material(HeroVehicleStyle::ShelbyCobra);
+    let lambo_chassis: Mesh3D = build_lamborghini_chassis_mesh("audit_lambo_chassis", lambo_mat);
+    let lambo_cockpit: Mesh3D = build_lamborghini_cockpit_mesh("audit_lambo_cockpit", lambo_mat);
+    let lambo_wheel: Mesh3D = build_lamborghini_wheel_mesh("audit_lambo_wheel");
+    let mustang_chassis: Mesh3D =
+        build_mustang_s650_chassis_mesh("audit_mustang_chassis", mustang_mat);
+    let mustang_cockpit: Mesh3D =
+        build_mustang_s650_cockpit_mesh("audit_mustang_cockpit", mustang_mat);
+    assert!(
+        !lambo_cockpit.get_is_closed(),
+        "open-windshield lamborghini cockpit mesh must not enable closed backface culling"
+    );
+    assert!(
+        !mustang_cockpit.get_is_closed(),
+        "open-windshield mustang cockpit mesh must not enable closed backface culling"
+    );
+    let lambo_wing_verts: usize = lambo_chassis
+        .get_vertices()
+        .iter()
+        .filter(|v: &&Vertex3D| {
+            let p: Vec3 = v.get_position();
+            p.get_z() >= 2.08 && p.get_y() >= 1.02 && p.get_x().abs() >= 0.65
+        })
+        .count();
+    assert!(
+        lambo_wing_verts >= 36,
+        "lamborghini must include sculpted swan-neck GT rear wing geometry (got {lambo_wing_verts})"
+    );
+    let lambo_v12_red_tris: usize = lambo_chassis
+        .get_indices()
+        .iter()
+        .enumerate()
+        .filter(|(ti, tri): &(usize, &[u32; 3])| {
+            let slot: u16 = lambo_chassis.get_tri_materials()[*ti];
+            if slot != LAMBO_SLOT_ENGINE_RED {
+                return false;
+            }
+            let p: Vec3 = lambo_chassis.get_vertices()[tri[0] as usize].get_position();
+            p.get_z() >= 0.80 && p.get_z() <= 2.02 && p.get_y() >= 0.88
+        })
+        .count();
+    assert!(
+        lambo_v12_red_tris >= 24,
+        "lamborghini exposed V12 bay must contain sculpted engine plenums and runners (got {lambo_v12_red_tris})"
+    );
+    let lambo_static_caliper_tris: usize = lambo_chassis
+        .get_tri_materials()
+        .iter()
+        .filter(|slot: &&u16| **slot == LAMBO_SLOT_CALIPER)
+        .count();
+    assert_eq!(
+        lambo_static_caliper_tris, 0,
+        "dynamic wheel-less lamborghini chassis must not bake floating static calipers"
+    );
+    let mustang_static_caliper_tris: usize = mustang_chassis
+        .get_tri_materials()
+        .iter()
+        .filter(|slot: &&u16| **slot == MUSTANG_SLOT_CALIPER)
+        .count();
+    assert_eq!(
+        mustang_static_caliper_tris, 0,
+        "dynamic wheel-less mustang chassis must not bake floating static calipers"
+    );
+    let mustang_stripe_tris: usize = mustang_chassis
+        .get_indices()
+        .iter()
+        .enumerate()
+        .filter(|(ti, tri): &(usize, &[u32; 3])| {
+            let slot: u16 = mustang_chassis.get_tri_materials()[*ti];
+            if slot != MUSTANG_SLOT_DARK_CHROME {
+                return false;
+            }
+            let p: Vec3 = mustang_chassis.get_vertices()[tri[0] as usize].get_position();
+            p.get_z() >= -2.28
+                && p.get_z() <= -0.70
+                && p.get_x().abs() >= 0.04
+                && p.get_x().abs() <= 0.32
+                && p.get_y() >= 0.78
+        })
+        .count();
+    assert!(
+        mustang_stripe_tris >= 16,
+        "mustang s650 must include sculpted twin Le Mans racing stripes on hood (got {mustang_stripe_tris})"
+    );
+    let lambo_header_max_y: f32 = lambo_cockpit
+        .get_vertices()
+        .iter()
+        .filter(|v: &&Vertex3D| {
+            let p: Vec3 = v.get_position();
+            (p.get_z() + 0.26).abs() < 0.08 && p.get_x().abs() <= 0.60
+        })
+        .map(|v: &Vertex3D| v.get_position().get_y())
+        .fold(0.0_f32, f32::max);
+    assert!(
+        (1.10..=1.185).contains(&lambo_header_max_y),
+        "lamborghini cockpit header must meet A-pillar top seamlessly without 11cm gap (got {lambo_header_max_y})"
+    );
+    let mustang_header_max_y: f32 = mustang_cockpit
+        .get_vertices()
+        .iter()
+        .filter(|v: &&Vertex3D| {
+            let p: Vec3 = v.get_position();
+            (p.get_z() + 0.02).abs() < 0.08 && p.get_x().abs() <= 0.62
+        })
+        .map(|v: &Vertex3D| v.get_position().get_y())
+        .fold(0.0_f32, f32::max);
+    assert!(
+        (1.32..=1.405).contains(&mustang_header_max_y),
+        "mustang cockpit header must meet A-pillar top seamlessly without 9cm gap (got {mustang_header_max_y})"
+    );
+    let mut outer_wheel_accent_tris: usize = 0;
+    let mut inner_wheel_accent_tris: usize = 0;
+    for (ti, tri) in lambo_wheel.get_indices().iter().enumerate() {
+        if lambo_wheel.get_tri_materials()[ti] == WHEEL_STANDALONE_SLOT_ACCENT {
+            let cx: f32 = (lambo_wheel.get_vertices()[tri[0] as usize]
+                .get_position()
+                .get_x()
+                + lambo_wheel.get_vertices()[tri[1] as usize]
+                    .get_position()
+                    .get_x()
+                + lambo_wheel.get_vertices()[tri[2] as usize]
+                    .get_position()
+                    .get_x())
+                * (1.0 / 3.0);
+            if cx > 0.0 {
+                outer_wheel_accent_tris += 1;
+            } else {
+                inner_wheel_accent_tris += 1;
+            }
+        }
+    }
+    assert!(
+        outer_wheel_accent_tris > 0 && inner_wheel_accent_tris == 0,
+        "standalone forged wheel must show outer accent face only on outer +X side (outer={outer_wheel_accent_tris}, inner={inner_wheel_accent_tris})"
+    );
+    let mut world: World3D = World3D::create_open_world_city();
+    let player_obj_idx: usize = world
+        .get_objects()
+        .iter()
+        .position(|o: &SceneObject3D| o.get_name() == CITY_OBJ_PLAYER_CAR)
+        .expect("player hero vehicle must exist");
+    let player_mesh_id: usize = world.get_objects()[player_obj_idx].get_mesh_id();
+    assert_eq!(
+        world.get_mesh_library()[player_mesh_id].get_levels().len(),
+        1,
+        "hero supercar mesh must use single_level LOD without destructive vertex clustering"
+    );
+    let wheel_obj_idx: usize = world
+        .get_objects()
+        .iter()
+        .position(|o: &SceneObject3D| o.get_name().starts_with("player_wheel_"))
+        .expect("player wheel must exist");
+    let wheel_mesh_id: usize = world.get_objects()[wheel_obj_idx].get_mesh_id();
+    assert_eq!(
+        world.get_mesh_library()[wheel_mesh_id].get_levels().len(),
+        1,
+        "hero supercar wheels must use single_level LOD without destructive vertex clustering"
+    );
+    world.set_camera_mode_enum(CameraMode3D::Cockpit);
+    let (_, cockpit_mesh_id): (usize, usize) = world
+        .active_cockpit_mesh_override()
+        .expect("cockpit camera must activate cockpit mesh override");
+    let mut packet: GpuFramePacket3D = GpuFramePacket3D::default();
+    let mut scratch: GpuFramePacketScratch3D = GpuFramePacketScratch3D::default();
+    let quality: RenderQualityConfig = RenderQualityConfig::default();
+    packet.build_from_world_into(&world, 1280, 720, &quality, Mat4::identity(), &mut scratch);
+    assert!(
+        packet
+            .get_batches()
+            .iter()
+            .any(|b: &GpuMeshDrawBatch3D| b.get_mesh_id() == cockpit_mesh_id),
+        "RHI GpuFramePacket3D must honor active_cockpit_mesh_override in Cockpit camera mode"
+    );
+    let ocean_mesh: Mesh3D =
+        Mesh3D::coastal_ocean_ring("hi_ocean", 1800.0, 200.0, 200.0, 64, PbrMaterial::default());
+    assert!(
+        ocean_mesh.get_indices().len() >= 4000,
+        "coastal_ocean_ring must honor >= 64 subdivisions for smooth 3D swells (got {} tris)",
+        ocean_mesh.get_indices().len()
+    );
+    let windows_shader: &str = include_str!("../../src/platform/windows/const.rs");
+    assert!(
+        MSL_GPU_SCENE_SHADER.contains("in.submat_mode < 0.5")
+            && windows_shader
+                .contains("submat_mode < 0.5 && (metallic > 0.22 || roughness < 0.36)"),
+        "clearcoat must apply selectively to primary car body paint slot rather than chrome/rotors/glass"
+    );
+    assert!(
+        MSL_GPU_SCENE_SHADER.contains("submat_mode - 2.0")
+            && windows_shader.contains("submat_mode - 2.0"),
+        "direct GPU 3D shaders must preserve real HDR emissive intensity for headlights and taillights"
+    );
+}
+
+#[test]
+fn pbr_gpu_context_restoration_epoch_reuploads_resident_textures() {
+    let mut world: World3D = World3D::default();
+    let tex: Texture2D3D = Texture2D3D::from_rgba8(
+        "pbr_ctx_restore",
+        2,
+        2,
+        vec![255; 16],
+        TextureColorSpace::Srgb,
+        false,
+    )
+    .unwrap();
+    world.get_mut_textures().push(tex);
+    let quality: RenderQualityConfig = RenderQualityConfig::default();
+    let mut belt: GpuUploadBelt = GpuUploadBelt::default();
+    let mut pass: GpuPbrScenePass = GpuPbrScenePass::default();
+    world.build_gpu_pbr_scene_pass_into((640, 360), &quality, &mut belt, &mut pass);
+    let uploads_first: usize = pass.get_texture_uploads().len();
+    assert_eq!(uploads_first, 1);
+    world.build_gpu_pbr_scene_pass_into((640, 360), &quality, &mut belt, &mut pass);
+    let uploads_second: usize = pass.get_texture_uploads().len();
+    assert_eq!(uploads_second, 0);
+    let epoch_before: u64 = World3D::gpu_context_epoch();
+    World3D::notify_gpu_context_restored();
+    assert!(World3D::gpu_context_epoch() > epoch_before);
+    world.build_gpu_pbr_scene_pass_into((640, 360), &quality, &mut belt, &mut pass);
+    let uploads_after_restore: usize = pass.get_texture_uploads().len();
+    assert_eq!(uploads_after_restore, uploads_first);
+}
+
+#[test]
+fn input_state_pointer_lock_and_raw_relative_mouse_deltas() {
+    let wid: WindowId = WindowId::new(1);
+    let mut input: InputState = InputState::new();
+    let mut locked_move: PointerEvent = PointerEvent::new(
+        1,
+        PointerDevice::Mouse,
+        Point::new(200.0, 150.0),
+        PointerButton::Primary,
+        0.0,
+        Modifiers::default(),
+    );
+    locked_move.set_raw_delta(Some(Point::new(12.5, -4.0)));
+    input.ingest(&WindowEvent::PointerLockChanged(wid, true));
+    assert!(input.get_pointer_locked());
+    input.ingest(&WindowEvent::PointerMove(wid, locked_move));
+    assert!((input.get_raw_pointer_delta().get_x() - 12.5).abs() < 1e-4);
+    assert!((input.get_raw_pointer_delta().get_y() + 4.0).abs() < 1e-4);
+    assert!((input.get_pointer_delta().get_x() - 12.5).abs() < 1e-4);
+    assert!((input.get_pointer_delta().get_y() + 4.0).abs() < 1e-4);
+    assert!(input.has_pending_edges());
+    input.ingest(&WindowEvent::PointerMove(wid, locked_move));
+    assert!((input.get_raw_pointer_delta().get_x() - 25.0).abs() < 1e-4);
+    assert!((input.get_raw_pointer_delta().get_y() + 8.0).abs() < 1e-4);
+    let abs_only: PointerEvent = PointerEvent::new(
+        1,
+        PointerDevice::Mouse,
+        Point::new(350.0, 260.0),
+        PointerButton::Primary,
+        0.0,
+        Modifiers::default(),
+    );
+    input.ingest(&WindowEvent::PointerMove(wid, abs_only));
+    assert!((input.get_pointer_delta().get_x() - 25.0).abs() < 1e-4);
+    input.begin_frame();
+    assert_eq!(input.get_raw_pointer_delta(), Point::new(0.0, 0.0));
+    assert_eq!(input.get_pointer_delta(), Point::new(0.0, 0.0));
+    input.ingest(&WindowEvent::Focused(wid, false));
+    assert!(!input.get_pointer_locked());
+    assert_eq!(input.get_raw_pointer_delta(), Point::new(0.0, 0.0));
+    let free_a: PointerEvent = PointerEvent::mouse(100.0, 100.0);
+    let free_b: PointerEvent = PointerEvent::mouse(118.0, 92.0);
+    input.ingest(&WindowEvent::PointerMove(wid, free_a));
+    input.begin_frame();
+    input.ingest(&WindowEvent::PointerMove(wid, free_b));
+    assert!((input.get_pointer_delta().get_x() - 18.0).abs() < 1e-4);
+    assert!((input.get_pointer_delta().get_y() + 8.0).abs() < 1e-4);
+    let mut free_raw: PointerEvent = PointerEvent::mouse(120.0, 95.0);
+    free_raw.set_raw_delta(Some(Point::new(4.0, 3.0)));
+    input.begin_frame();
+    input.ingest(&WindowEvent::PointerMove(wid, free_raw));
+    assert!((input.get_raw_pointer_delta().get_x() - 4.0).abs() < 1e-4);
+}
+
+#[test]
+fn smooth_legacy_pbr_vertex_colors_and_flat_water_lod_render_cleanly() {
+    let mut world: World3D = World3D::default();
+    let mut v0: Vertex3D = Vertex3D::new(
+        Vec3::new(-1.5, 0.0, 0.0),
+        Vec3::new(-0.35, 0.85, 0.35).normalize(),
+    );
+    let mut v1: Vertex3D = Vertex3D::new(
+        Vec3::new(1.5, 0.0, 0.0),
+        Vec3::new(0.35, 0.85, 0.35).normalize(),
+    );
+    let mut v2: Vertex3D = Vertex3D::new(
+        Vec3::new(0.0, 2.0, 0.0),
+        Vec3::new(0.0, 0.65, 0.75).normalize(),
+    );
+    let _: &mut Vertex3D = v0.set_color0([230, 64, 51, 255]).set_flags(8);
+    let _: &mut Vertex3D = v1.set_color0([51, 230, 76, 255]).set_flags(8);
+    let _: &mut Vertex3D = v2.set_color0([51, 90, 242, 255]).set_flags(8);
+    let smooth_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0xD8DCE4), 0.75, 0.18, 0.65);
+    let smooth_mesh: Mesh3D = Mesh3D::from_parts(
+        "smooth_vcolor_tri".to_string(),
+        vec![v0, v1, v2],
+        vec![[0, 1, 2]],
+        smooth_mat,
+    );
+    let smooth_id: usize = world.register_mesh(MeshLodChain::single_level(smooth_mesh));
+    let _: usize = world.spawn_object(
+        "smooth_vcolor_obj",
+        smooth_id,
+        Transform3D::new(Vec3::new(0.0, 0.5, 0.0), 0.0, Vec3::splat(1.0)),
+        smooth_mat,
+        true,
+    );
+    let mut ocean_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x2E808E), 0.05, 0.06, 0.86);
+    let _: &mut PbrMaterial = ocean_mat.set_surface_detail(SurfaceDetailMode::OceanWater);
+    let ocean_lod0: Mesh3D =
+        Mesh3D::coastal_ocean_ring("test_ocean_hi", 40.0, 6.0, 6.0, 24, ocean_mat);
+    let ocean_lod1: Mesh3D =
+        Mesh3D::coastal_ocean_ring("test_ocean_lo", 40.0, 6.0, 6.0, 8, ocean_mat);
+    assert!(ocean_lod0.get_indices().len() > ocean_lod1.get_indices().len());
+    let ocean_id: usize =
+        world.register_mesh(MeshLodChain::from_two_levels(ocean_lod0, ocean_lod1));
+    let _: usize = world.spawn_object(
+        "test_ocean_obj",
+        ocean_id,
+        Transform3D::new(Vec3::new(0.0, -0.5, 0.0), 0.0, Vec3::splat(1.0)),
+        ocean_mat,
+        false,
+    );
+    let _: usize = world.add_point_light(PointLight3D::new(
+        Vec3::new(1.5, 2.2, 2.5),
+        Color::hex(0xFFE0B2),
+        4.5,
+        12.0,
+    ));
+    let cam: &mut Camera3D = world.get_mut_camera();
+    let _: &mut Camera3D = cam.set_position(Vec3::new(0.0, 1.4, 4.2));
+    cam.look_at(Vec3::new(0.0, 0.8, 0.0));
+    world.ensure_bvh();
+    let mut renderer: Renderer3D = Renderer3D::default();
+    let mut cfg: RenderQualityConfig = RenderQualityConfig::from_preset(QualityPreset::Cinematic);
+    let _: &mut RenderQualityConfig = cfg
+        .set_resolution_scale(1.0)
+        .set_ray_tracing(RayTracingMode::ShadowsAndReflections);
+    let img_rt: ImageBuffer = renderer.render_world(&mut world, 160, 120, &cfg);
+    assert_eq!(img_rt.get_width(), 160);
+    assert_eq!(img_rt.get_height(), 120);
+    assert!(renderer.get_last_stats().get_triangles_drawn() > 0);
+    let _: &mut RenderQualityConfig = cfg.set_ray_tracing(RayTracingMode::ShadowsOnly);
+    let img_sh: ImageBuffer = renderer.render_world(&mut world, 160, 120, &cfg);
+    assert_eq!(img_sh.get_width(), 160);
+    assert!(renderer.get_last_stats().get_triangles_drawn() > 0);
+    let _: usize = world.add_spot_light(SpotLight3D::new(
+        Vec3::new(0.0, 2.5, 3.0),
+        Vec3::new(0.0, -0.4, -1.0),
+        Color::hex(0x90CAF9),
+        6.0,
+        14.0,
+        (18.0, 35.0),
+    ));
+    let _: usize = world.add_spot_light(SpotLight3D::new(
+        Vec3::new(0.0, 2.5, 3.0),
+        Vec3::new(0.0, 1.0, 0.0),
+        Color::hex(0xFFAB91),
+        4.0,
+        14.0,
+        (10.0, 20.0),
+    ));
+    let _: usize = world.add_point_light(PointLight3D::new(
+        Vec3::new(80.0, 2.0, 80.0),
+        Color::hex(0xFFFFFF),
+        3.0,
+        4.0,
+    ));
+    let mut white_v0: Vertex3D = Vertex3D::new(
+        Vec3::new(-2.0, -0.5, -0.4),
+        Vec3::new(-0.3, -0.2, -0.9).normalize(),
+    );
+    let mut white_v1: Vertex3D = Vertex3D::new(
+        Vec3::new(2.0, -0.5, -0.4),
+        Vec3::new(0.3, -0.2, -0.9).normalize(),
+    );
+    let mut white_v2: Vertex3D = Vertex3D::new(
+        Vec3::new(0.0, 2.5, -0.4),
+        Vec3::new(0.0, 0.2, -0.9).normalize(),
+    );
+    let _: &mut Vertex3D = white_v0.set_color0([255, 255, 255, 255]);
+    let _: &mut Vertex3D = white_v1.set_color0([255, 255, 255, 255]);
+    let _: &mut Vertex3D = white_v2.set_color0([255, 255, 255, 255]);
+    let mut open_mesh: Mesh3D = Mesh3D::from_parts(
+        "smooth_white_open".to_string(),
+        vec![white_v0, white_v1, white_v2],
+        vec![[0, 1, 2]],
+        smooth_mat,
+    );
+    let _: &mut Mesh3D = open_mesh.set_is_closed(false);
+    let open_id: usize = world.register_mesh(MeshLodChain::single_level(open_mesh));
+    let _: usize = world.spawn_object(
+        "smooth_white_open_obj",
+        open_id,
+        Transform3D::new(Vec3::new(0.0, 0.2, 0.6), 0.0, Vec3::splat(1.0)),
+        smooth_mat,
+        false,
+    );
+    world.ensure_bvh();
+    let _: &mut RenderQualityConfig = cfg.set_ray_tracing(RayTracingMode::Off);
+    let img_vsm: ImageBuffer = renderer.render_world(&mut world, 160, 120, &cfg);
+    assert_eq!(img_vsm.get_width(), 160);
+    let _: &mut RenderQualityConfig = cfg.set_ray_tracing(RayTracingMode::FullPathTracedGi);
+    let img_gi: ImageBuffer = renderer.render_world(&mut world, 160, 120, &cfg);
+    assert_eq!(img_gi.get_width(), 160);
+    let mut city_world: World3D = World3D::create_open_world_city();
+    city_world.ensure_bvh();
+    let city_cam: &mut Camera3D = city_world.get_mut_camera();
+    let _: &mut Camera3D = city_cam.set_position(Vec3::new(62.0, 14.0, 118.0));
+    city_cam.look_at(Vec3::new(64.0, 0.0, 195.0));
+    let mut city_cfg: RenderQualityConfig =
+        RenderQualityConfig::from_preset(QualityPreset::Cinematic);
+    let _: &mut RenderQualityConfig = city_cfg
+        .set_resolution_scale(1.0)
+        .set_ray_tracing(RayTracingMode::FullPathTracedGi);
+    let city_img: ImageBuffer = renderer.render_world(&mut city_world, 240, 120, &city_cfg);
+    assert_eq!(city_img.get_width(), 240);
+    assert!(renderer.get_last_stats().get_triangles_drawn() > 0);
+}

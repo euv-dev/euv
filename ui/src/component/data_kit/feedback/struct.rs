@@ -165,11 +165,14 @@ pub struct EuvNotificationEntry {
     #[new(skip)]
     #[get(type(copy))]
     pub(crate) read: bool,
+    /// Optional target route or deep-link URI navigated when the entry is clicked.
+    #[new(skip)]
+    pub(crate) target_route: String,
 }
 
 /// Interactive notification center panel with live unread counter badge, All/Unread filter tabs, Mark All Read, per-item read/dismiss actions, and empty-state view.
 #[component]
-#[derive(Clone, Data, Debug, New, Props)]
+#[derive(Clone, CustomDebug, Data, New, Props)]
 pub struct EuvNotificationCenter {
     /// Controlled reactive list of notification entries.
     #[get(type(copy))]
@@ -182,6 +185,12 @@ pub struct EuvNotificationCenter {
     /// Optional panel heading (`"Notifications"` when empty).
     #[new(skip)]
     pub(crate) title: String,
+    /// Optional callback invoked when a notification entry body is clicked.
+    #[new(skip)]
+    #[debug(skip)]
+    #[get(skip)]
+    #[prop(custom)]
+    pub(crate) on_select: Option<EuvNotificationSelectCallback>,
     /// Active theme token bundle.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,

@@ -266,6 +266,133 @@ pub(crate) fn delivery_mode_query_token(mode: DeliveryChannelMode) -> &'static s
     }
 }
 
+/// Canonicalizes an HTTP/HTTPS hot-update base URL into `(is_https, normalized_host, port, normalized_path)`.
+///
+/// # Arguments
+///
+/// - `&str` - Raw client or server hot-update URL string.
+///
+/// # Returns
+///
+/// - `Option<(bool, String, u16, String)>` - Canonical URL tuple when `raw` has a valid `http://` or `https://` scheme and host.
+#[must_use]
+pub(crate) fn canonicalize_hot_update_url(raw: &str) -> Option<(bool, String, u16, String)> {
+    let trimmed: &str = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let lowered_prefix: String = trimmed
+        .chars()
+        .take(8)
+        .collect::<String>()
+        .to_ascii_lowercase();
+    let (is_https, rest): (bool, &str) = if lowered_prefix.starts_with(UPDATE_HTTPS_SCHEME) {
+        (true, &trimmed[UPDATE_HTTPS_SCHEME.len()..])
+    } else if lowered_prefix.starts_with(UPDATE_HTTP_SCHEME) {
+        (false, &trimmed[UPDATE_HTTP_SCHEME.len()..])
+    } else {
+        return None;
+    };
+    let without_frag: &str = rest.split('#').next().unwrap_or("");
+    let without_query: &str = without_frag.split('?').next().unwrap_or("");
+    let (authority, raw_path): (&str, &str) = match without_query.split_once('/') {
+        Some((auth, path)) => (auth, path),
+        None => (without_query, ""),
+    };
+    let clean_auth: &str = authority.trim();
+    if clean_auth.is_empty() {
+        return None;
+    }
+    let default_port: u16 = if is_https {
+        DEFAULT_UPDATE_HTTPS_PORT
+    } else {
+        DEFAULT_UPDATE_HTTP_PORT
+    };
+    let (host_raw, port): (&str, u16) = if let Some(bracketed) = clean_auth.strip_prefix('[') {
+        let (ipv6_host, after): (&str, &str) = bracketed.split_once(']')?;
+        let parsed_port: u16 = if let Some(port_str) = after.strip_prefix(':') {
+            port_str.parse::<u16>().ok()?
+        } else if after.is_empty() {
+            default_port
+        } else {
+            return None;
+        };
+        (ipv6_host, parsed_port)
+    } else if let Some((h, port_str)) = clean_auth.rsplit_once(':') {
+        if let Ok(parsed_port) = port_str.parse::<u16>() {
+            (h, parsed_port)
+        } else {
+            return None;
+        }
+    } else {
+        (clean_auth, default_port)
+    };
+    let host_lower: String = host_raw.trim().to_ascii_lowercase();
+    if host_lower.is_empty() {
+        return None;
+    }
+    let norm_host: String = if host_lower == LOOPBACK_HOST_LOCALHOST
+        || host_lower == LOOPBACK_HOST_IPV4
+        || host_lower == LOOPBACK_HOST_IPV6
+        || host_lower == LOOPBACK_HOST_ANY_IPV4
+    {
+        LOOPBACK_HOST_IPV4.to_string()
+    } else {
+        host_lower
+    };
+    let norm_path: String = raw_path.trim_matches('/').to_string();
+    Some((is_https, norm_host, port, norm_path))
+}
+
+/// Returns `true` when `client_url` and `server_url` refer to the same canonical hot-update endpoint (normalizing scheme case, default ports, trailing slashes, and loopback host aliases).
+///
+/// # Arguments
+///
+/// - `&str` - Client configured hot-update base URL.
+/// - `&str` - Running CLI update server base URL.
+///
+/// # Returns
+///
+/// - `bool` - `true` when both URLs resolve to the same hot-update server endpoint.
+#[must_use]
+pub(crate) fn hot_update_url_matches(client_url: &str, server_url: &str) -> bool {
+    let Some(lhs) = canonicalize_hot_update_url(client_url) else {
+        return false;
+    };
+    let Some(rhs) = canonicalize_hot_update_url(server_url) else {
+        return false;
+    };
+    lhs == rhs
+}
+
+/// Returns `true` when `client_url` matches the emitting server identity advertised by `event` (or when `event` carries no server URL metadata).
+///
+/// # Arguments
+///
+/// - `&str` - Client configured hot-update base URL.
+/// - `&ReleaseActivatedEvent` - Incoming SSE release activation notification.
+///
+/// # Returns
+///
+/// - `bool` - `true` when this client should reconcile and apply the pushed update.
+#[must_use]
+pub(crate) fn hot_update_url_matches_event(
+    client_url: &str,
+    event: &ReleaseActivatedEvent,
+) -> bool {
+    let primary: &str = event.get_server_url().trim();
+    let advertised: &[String] = event.get_advertised_urls().as_slice();
+    if primary.is_empty() && advertised.is_empty() {
+        return true;
+    }
+    if !primary.is_empty() && hot_update_url_matches(client_url, primary) {
+        return true;
+    }
+    advertised
+        .iter()
+        .any(|candidate: &String| hot_update_url_matches(client_url, candidate))
+}
+
 /// Parses an `http://host:port` base URL into `(host_port, base_path)`.
 ///
 /// # Arguments
@@ -295,7 +422,7 @@ pub(crate) fn parse_http_base_url(base_url: &str) -> Result<(&str, &str), Dynami
     }
 }
 
-/// Resolves an HTTP authority (`host`, `host:port`, or `[ipv6]:port`) into a `SocketAddr`, defaulting to port `80`.
+/// Resolves an HTTP authority (`host`, `host:port`, or `[ipv6]:port`) into all matching `SocketAddr` entries, defaulting to port `80`.
 ///
 /// # Arguments
 ///
@@ -303,9 +430,11 @@ pub(crate) fn parse_http_base_url(base_url: &str) -> Result<(&str, &str), Dynami
 ///
 /// # Returns
 ///
-/// - `Result<SocketAddr, DynamicReleaseError>` - First resolved TCP socket address or network error.
+/// - `Result<Vec<SocketAddr>, DynamicReleaseError>` - All resolved TCP socket addresses (IPv4 and IPv6) or network error.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn resolve_http_socket_addr(authority: &str) -> Result<SocketAddr, DynamicReleaseError> {
+pub(crate) fn resolve_http_socket_addrs(
+    authority: &str,
+) -> Result<Vec<SocketAddr>, DynamicReleaseError> {
     let trimmed: &str = authority.trim();
     let has_port: bool = if trimmed.starts_with('[') {
         trimmed.contains("]:")
@@ -319,12 +448,46 @@ pub(crate) fn resolve_http_socket_addr(authority: &str) -> Result<SocketAddr, Dy
     } else {
         Cow::Owned(format!("{trimmed}:{DEFAULT_UPDATE_HTTP_PORT}"))
     };
-    host_port
+    let addrs: Vec<SocketAddr> = host_port
         .as_ref()
         .to_socket_addrs()
         .map_err(|err: io::Error| DynamicReleaseError::NetworkError(err.to_string()))?
-        .next()
-        .ok_or_else(|| DynamicReleaseError::NetworkError(ERR_INVALID_HTTP_BASE_URL.to_string()))
+        .collect();
+    if addrs.is_empty() {
+        return Err(DynamicReleaseError::NetworkError(
+            ERR_INVALID_HTTP_BASE_URL.to_string(),
+        ));
+    }
+    Ok(addrs)
+}
+
+/// Connects to the first reachable resolved TCP address for `authority`, ensuring dual-stack `localhost` (`::1` + `127.0.0.1`) succeeds against IPv4-only or IPv6-only servers.
+///
+/// # Arguments
+///
+/// - `&str` - Authority slice (`host` or `host:port`).
+/// - `Duration` - Per-attempt TCP connection timeout.
+///
+/// # Returns
+///
+/// - `Result<TcpStream, DynamicReleaseError>` - Connected TCP stream or the last connection error.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn connect_http_authority(
+    authority: &str,
+    timeout: Duration,
+) -> Result<TcpStream, DynamicReleaseError> {
+    let addrs: Vec<SocketAddr> = resolve_http_socket_addrs(authority)?;
+    let mut last_err: Option<io::Error> = None;
+    for addr in addrs.into_iter() {
+        match TcpStream::connect_timeout(&addr, timeout) {
+            Ok(stream) => return Ok(stream),
+            Err(err) => last_err = Some(err),
+        }
+    }
+    let detail: String = last_err
+        .map(|err: io::Error| err.to_string())
+        .unwrap_or_else(|| ERR_INVALID_HTTP_BASE_URL.to_string());
+    Err(DynamicReleaseError::NetworkError(detail))
 }
 
 /// Computes the on-disk content-addressed blob cache path for `sha256` under `cache_dir`.
@@ -608,10 +771,8 @@ pub(crate) fn http_get_once_with_proxy(
     } else {
         (authority, path_and_query.to_string())
     };
-    let addr: SocketAddr = resolve_http_socket_addr(dial_authority)?;
     let timeout: Duration = Duration::from_millis(timeout_ms.max(100));
-    let mut stream: TcpStream = TcpStream::connect_timeout(&addr, timeout)
-        .map_err(|err: io::Error| DynamicReleaseError::NetworkError(err.to_string()))?;
+    let mut stream: TcpStream = connect_http_authority(dial_authority, timeout)?;
     let _: Result<(), io::Error> = stream.set_read_timeout(Some(timeout));
     let _: Result<(), io::Error> = stream.set_write_timeout(Some(timeout));
     let mut req: String =
@@ -1194,10 +1355,8 @@ fn stream_sse_session(
     } else {
         authority
     };
-    let addr: SocketAddr = resolve_http_socket_addr(dial_authority)?;
     let timeout: Duration = Duration::from_millis(shared.config.get_http_timeout_ms().max(100));
-    let mut stream: TcpStream = TcpStream::connect_timeout(&addr, timeout)
-        .map_err(|err: io::Error| DynamicReleaseError::NetworkError(err.to_string()))?;
+    let mut stream: TcpStream = connect_http_authority(dial_authority, timeout)?;
     let _: Result<(), io::Error> = stream.set_read_timeout(Some(Duration::from_millis(200)));
     let _: Result<(), io::Error> = stream.set_write_timeout(Some(timeout));
     let mode_tok: &str = delivery_mode_query_token(shared.config.get_delivery_mode());
@@ -1302,6 +1461,7 @@ fn stream_sse_session(
                         let ev_name: &str = cur_event.as_deref().unwrap_or("");
                         if ev_name == SSE_EVENT_RELEASE_ACTIVATED
                             && let Ok(evt) = from_str::<ReleaseActivatedEvent>(&cur_data)
+                            && hot_update_url_matches_event(shared.config.get_base_url(), &evt)
                         {
                             let cursor_str: String = cur_id
                                 .clone()

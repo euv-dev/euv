@@ -2279,6 +2279,7 @@ fn macos_ime_hover_event_translation_and_lifecycle_full_coverage() {
                 ns_delegate: 0,
                 revealed: false,
                 pointer_inside: true,
+                pointer_locked: false,
                 last_screen_ptr: 0,
                 saved_windowed_frame: None,
                 saved_style_mask: 0,
@@ -2536,6 +2537,79 @@ fn macos_ime_hover_event_translation_and_lifecycle_full_coverage() {
         assert!(
             mac_plat
                 .apply_command(WindowCommand::SetFullscreen(wid, FullscreenMode::Windowed))
+                .is_ok()
+        );
+        assert!(
+            mac_plat
+                .apply_command(WindowCommand::SetPointerLock(WindowId::new(999), true))
+                .is_err()
+        );
+        assert!(
+            mac_plat
+                .apply_command(WindowCommand::SetPointerLock(wid, true))
+                .is_ok()
+        );
+        assert!(
+            mac_plat
+                .apply_command(WindowCommand::SetPointerLock(wid, true))
+                .is_ok()
+        );
+        unsafe extern "C" fn mock_ev_delta_x(_this: *mut c_void, _sel: *mut c_void) -> f64 {
+            6.5
+        }
+        unsafe extern "C" fn mock_ev_delta_y(_this: *mut c_void, _sel: *mut c_void) -> f64 {
+            -3.25
+        }
+        let delta_ev_cls: *mut c_void = if !objc_class("EuvCovMockDeltaEvent\0").is_null() {
+            objc_class("EuvCovMockDeltaEvent\0")
+        } else {
+            unsafe {
+                let c: *mut c_void =
+                    objc_allocateClassPair(ev_cls, c"EuvCovMockDeltaEvent".as_ptr(), 0);
+                let _: i8 = class_addMethod(
+                    c,
+                    objc_sel("deltaX\0"),
+                    mock_ev_delta_x as *const c_void,
+                    c"d@:".as_ptr(),
+                );
+                let _: i8 = class_addMethod(
+                    c,
+                    objc_sel("deltaY\0"),
+                    mock_ev_delta_y as *const c_void,
+                    c"d@:".as_ptr(),
+                );
+                objc_registerClassPair(c);
+                c
+            }
+        };
+        let delta_ev: *mut c_void = objc_send_ptr0(
+            objc_send_ptr0(delta_ev_cls, objc_sel("alloc\0")),
+            objc_sel("init\0"),
+        );
+        out_ev.clear();
+        MOCK_EV_WIN_PTR.store(mock_win as usize, Ordering::Release);
+        MOCK_EV_LOC_X_BITS.store(120.0f64.to_bits(), Ordering::Release);
+        MOCK_EV_LOC_Y_BITS.store(120.0f64.to_bits(), Ordering::Release);
+        MOCK_EV_MODS.store(0, Ordering::Release);
+        MOCK_EV_TYPE.store(5, Ordering::Release);
+        let _: bool =
+            macos_translate_single_event(delta_ev, mac_plat.get_mut_windows(), &mut out_ev);
+        let _: bool =
+            macos_translate_single_event(delta_ev, mac_plat.get_mut_windows(), &mut out_ev);
+        MOCK_EV_TYPE.store(6, Ordering::Release);
+        let _: bool =
+            macos_translate_single_event(delta_ev, mac_plat.get_mut_windows(), &mut out_ev);
+        MOCK_EV_TYPE.store(9, Ordering::Release);
+        let _: bool =
+            macos_translate_single_event(delta_ev, mac_plat.get_mut_windows(), &mut out_ev);
+        assert!(out_ev.iter().any(|ev: &WindowEvent| matches!(
+            ev,
+            WindowEvent::PointerMove(_, ptr) if ptr.get_raw_delta().is_some()
+        )));
+        let _: *mut c_void = objc_send_ptr0(delta_ev, objc_sel("release\0"));
+        assert!(
+            mac_plat
+                .apply_command(WindowCommand::SetPointerLock(wid, false))
                 .is_ok()
         );
         if let Some(rec) = mac_plat.get_mut_windows().get_mut(&wid) {
@@ -2918,6 +2992,7 @@ fn macos_resize_syncs_metal_layer_frame_and_resets_stuck_transaction_without_whi
                 ns_delegate: 0,
                 revealed: false,
                 pointer_inside: false,
+                pointer_locked: false,
                 last_screen_ptr: 0,
                 saved_windowed_frame: None,
                 saved_style_mask: 0,
@@ -3540,6 +3615,8 @@ fn linux_egl_error_classification_detects_surface_and_context_loss() {
         xdg_surface: 0,
         xdg_toplevel: 0,
         xdg_state: None,
+        pointer_locked: false,
+        pointer_lock_center: (0, 0),
     };
     let _: Option<LinuxWindowRecord> = linux.get_mut_windows().insert(wid, rec);
     let zero_sub: GpuFrameSubmission = GpuFrameSubmission::default();
@@ -3913,6 +3990,8 @@ fn linux_platform_live_system_theme_sync_updates_windows_and_throttles() {
         xdg_surface: 0,
         xdg_toplevel: 0,
         xdg_state: None,
+        pointer_locked: false,
+        pointer_lock_center: (0, 0),
     };
     let _: Option<LinuxWindowRecord> = linux.get_mut_windows().insert(wid, rec);
     linux.apply_system_theme(initial);
@@ -4000,6 +4079,7 @@ fn macos_drain_pending_ime_events_delivers_async_emoji_commits() {
         ns_delegate: 0,
         revealed: false,
         pointer_inside: false,
+        pointer_locked: false,
         last_screen_ptr: 0,
         saved_windowed_frame: None,
         saved_style_mask: 0,
@@ -4019,6 +4099,7 @@ fn macos_drain_pending_ime_events_delivers_async_emoji_commits() {
         ns_delegate: 0,
         revealed: false,
         pointer_inside: false,
+        pointer_locked: false,
         last_screen_ptr: 0,
         saved_windowed_frame: None,
         saved_style_mask: 0,
@@ -4087,6 +4168,7 @@ fn macos_close_teardown_clears_ime_and_color_space_safely() {
         ns_delegate: 0,
         revealed: false,
         pointer_inside: false,
+        pointer_locked: false,
         last_screen_ptr: 0,
         saved_windowed_frame: None,
         saved_style_mask: 0,
@@ -4115,6 +4197,7 @@ fn macos_close_teardown_clears_ime_and_color_space_safely() {
         ns_delegate: 0,
         revealed: false,
         pointer_inside: false,
+        pointer_locked: false,
         last_screen_ptr: 0,
         saved_windowed_frame: None,
         saved_style_mask: 0,
@@ -4184,6 +4267,8 @@ fn linux_close_teardown_clears_surfaces_and_closes_wake_pipe_on_last_window() {
         xdg_surface: 0,
         xdg_toplevel: 0,
         xdg_state: None,
+        pointer_locked: false,
+        pointer_lock_center: (0, 0),
     };
     let mut rec_wl: LinuxWindowRecord = rec_x11.clone();
     rec_wl.set_is_wayland(true);
@@ -4234,6 +4319,8 @@ fn linux_close_teardown_clears_surfaces_and_closes_wake_pipe_on_last_window() {
         xdg_surface: 0,
         xdg_toplevel: 0,
         xdg_state: None,
+        pointer_locked: false,
+        pointer_lock_center: (0, 0),
     };
     let _: Option<LinuxWindowRecord> = linux_no_pipe.get_mut_windows().insert(wid_only, rec_only);
     assert!(
@@ -4277,6 +4364,8 @@ fn make_headless_linux_record(wid: WindowId, is_wayland: bool) -> LinuxWindowRec
         xdg_surface: 0,
         xdg_toplevel: 0,
         xdg_state: None,
+        pointer_locked: false,
+        pointer_lock_center: (0, 0),
     }
 }
 
@@ -5091,6 +5180,7 @@ fn macos_ime_context_bg_color_and_deferred_fullscreen_coverage() {
                 ns_delegate: 0,
                 revealed: false,
                 pointer_inside: false,
+                pointer_locked: false,
                 last_screen_ptr: 0,
                 saved_windowed_frame: None,
                 saved_style_mask: 0,
@@ -5113,6 +5203,7 @@ fn macos_ime_context_bg_color_and_deferred_fullscreen_coverage() {
                 ns_delegate: 0,
                 revealed: false,
                 pointer_inside: false,
+                pointer_locked: false,
                 last_screen_ptr: 0,
                 saved_windowed_frame: None,
                 saved_style_mask: 0,
@@ -6278,4 +6369,164 @@ fn macos_selector_guards_and_legacy_os_queries_succeed() {
 #[test]
 fn windows_dynamic_dpi_query_falls_back_cleanly() {
     assert!(win32_dpi_for_window(0) >= 96);
+}
+
+#[test]
+fn pointer_lock_command_coalescing_and_guest_abi_roundtrip() {
+    let wid: WindowId = WindowId::new(1);
+    let mut p1: PointerEvent = PointerEvent::mouse(10.0, 10.0);
+    p1.set_raw_delta(Some(Point::new(3.0, -2.0)));
+    let mut p2: PointerEvent = PointerEvent::mouse(15.0, 12.0);
+    p2.set_raw_delta(Some(Point::new(5.5, 4.0)));
+    let p3: PointerEvent = PointerEvent::mouse(20.0, 14.0);
+    let mut queue: Vec<WindowEvent> = vec![
+        WindowEvent::PointerMove(wid, p1),
+        WindowEvent::PointerMove(wid, p2),
+        WindowEvent::PointerMove(wid, p3),
+    ];
+    coalesce_window_events(&mut queue);
+    assert_eq!(queue.len(), 1);
+    match &queue[0] {
+        WindowEvent::PointerMove(_, merged) => {
+            assert_eq!(merged.get_raw_delta(), Some(Point::new(8.5, 2.0)));
+            assert_eq!(merged.get_position(), Point::new(20.0, 14.0));
+        }
+        other => panic!("expected coalesced PointerMove, got {other:?}"),
+    }
+    let mut raw_lock: Vec<u8> = Vec::new();
+    let lock_ev: GuestHostEvent =
+        GuestHostEvent::Window(WindowEvent::PointerLockChanged(wid, true));
+    GuestHostEventCodec::encode(&lock_ev, &mut raw_lock).unwrap();
+    assert_eq!(GuestHostEventCodec::decode(&raw_lock).unwrap(), lock_ev);
+    let mut raw_move: Vec<u8> = Vec::new();
+    let move_ev: GuestHostEvent = GuestHostEvent::Window(WindowEvent::PointerMove(wid, p1));
+    GuestHostEventCodec::encode(&move_ev, &mut raw_move).unwrap();
+    assert_eq!(GuestHostEventCodec::decode(&raw_move).unwrap(), move_ev);
+    let mut bridge: AppGuestHostBridge = AppGuestHostBridge::new();
+    let encoded_cmd: Vec<u8> =
+        AppGuestHostBridge::encode_window_command(&WindowCommand::SetPointerLock(wid, true))
+            .expect("SetPointerLock must encode over guest bridge");
+    assert_eq!(bridge.push_window_command(&encoded_cmd), 0);
+    assert_eq!(
+        bridge.drain_pending_window_commands(),
+        vec![WindowCommand::SetPointerLock(wid, true)]
+    );
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
+    let mut app: App = App::new(cfg).unwrap();
+    app.set_exact_physical_viewport(960, 540, 2.0);
+    assert_eq!(app.get_window_state().get_physical_width(), 960);
+    assert_eq!(app.get_window_state().get_physical_height(), 540);
+    app.set_pointer_lock(true);
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(app.is_pointer_locked());
+    app.set_pointer_lock(false);
+    let _: FrameStats = app.step_frame().unwrap();
+    assert!(!app.is_pointer_locked());
+}
+
+#[test]
+fn web_form_factor_classification_and_mobile_detection() {
+    assert_eq!(
+        PlatformKind::classify_web_form_factor(
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)",
+            5,
+            true,
+            390.0,
+        ),
+        DeviceFormFactor::Phone
+    );
+    assert_eq!(
+        PlatformKind::classify_web_form_factor(
+            "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Mobile Safari/537.36",
+            5,
+            true,
+            412.0,
+        ),
+        DeviceFormFactor::Phone
+    );
+    assert_eq!(
+        PlatformKind::classify_web_form_factor(
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Safari/605.1.15",
+            5,
+            true,
+            820.0,
+        ),
+        DeviceFormFactor::Tablet
+    );
+    assert_eq!(
+        PlatformKind::classify_web_form_factor(
+            "Mozilla/5.0 (Linux; Android 14; Pixel Tablet) AppleWebKit/537.36 Safari/537.36",
+            5,
+            true,
+            800.0,
+        ),
+        DeviceFormFactor::Tablet
+    );
+    assert_eq!(
+        PlatformKind::classify_web_form_factor(
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/130.0.0.0 Safari/537.36",
+            0,
+            false,
+            1080.0,
+        ),
+        DeviceFormFactor::Browser
+    );
+    assert_eq!(
+        PlatformKind::classify_web_form_factor("CustomBrowser/1.0", 2, true, 375.0),
+        DeviceFormFactor::Phone
+    );
+    assert_eq!(
+        PlatformKind::classify_web_form_factor("CustomBrowser/1.0", 2, true, 768.0),
+        DeviceFormFactor::Tablet
+    );
+    assert_eq!(
+        PlatformKind::classify_web_form_factor("Mozilla/5.0 (iPod touch)", 5, true, 320.0),
+        DeviceFormFactor::Phone
+    );
+    assert_eq!(
+        PlatformKind::classify_web_form_factor("Mozilla/5.0 (iPad; CPU OS 17_0)", 5, true, 768.0),
+        DeviceFormFactor::Tablet
+    );
+    assert_eq!(
+        PlatformKind::classify_web_form_factor("Mozilla/5.0 Silk/100.0", 5, true, 800.0),
+        DeviceFormFactor::Tablet
+    );
+    assert_eq!(
+        PlatformKind::classify_web_form_factor("Mozilla/5.0 (OpenHarmony)", 5, true, 380.0),
+        DeviceFormFactor::Phone
+    );
+    assert_eq!(
+        PlatformKind::classify_web_form_factor("Mozilla/5.0 (HarmonyOS)", 5, true, 900.0),
+        DeviceFormFactor::Tablet
+    );
+    assert_eq!(
+        PlatformKind::classify_web_form_factor("GenericMobile/1.0 Mobile", 0, false, 0.0),
+        DeviceFormFactor::Phone
+    );
+    assert_eq!(
+        PlatformKind::classify_web_form_factor("CustomTouch/1.0", 2, true, 0.0),
+        DeviceFormFactor::Tablet
+    );
+    assert_eq!(
+        PlatformKind::classify_web_form_factor("CustomTouch/1.0", 2, true, f32::NAN),
+        DeviceFormFactor::Tablet
+    );
+    assert_eq!(
+        PlatformKind::classify_web_form_factor("CustomBigTouch/1.0", 2, true, 1440.0),
+        DeviceFormFactor::Browser
+    );
+    PlatformKind::set_web_form_factor_override(Some(DeviceFormFactor::Phone));
+    assert_eq!(PlatformKind::Web.form_factor(), DeviceFormFactor::Phone);
+    assert!(PlatformKind::Web.is_mobile());
+    assert!(PlatformKind::Web.is_mobile_or_tablet());
+    PlatformKind::set_web_form_factor_override(Some(DeviceFormFactor::Tablet));
+    assert_eq!(PlatformKind::Web.form_factor(), DeviceFormFactor::Tablet);
+    assert!(PlatformKind::Web.is_mobile());
+    assert!(PlatformKind::Web.is_mobile_or_tablet());
+    PlatformKind::set_web_form_factor_override(Some(DeviceFormFactor::Browser));
+    assert_eq!(PlatformKind::Web.form_factor(), DeviceFormFactor::Browser);
+    assert!(!PlatformKind::Web.is_mobile());
+    assert!(!PlatformKind::Web.is_mobile_or_tablet());
+    PlatformKind::set_web_form_factor_override(None);
 }

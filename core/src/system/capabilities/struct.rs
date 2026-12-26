@@ -28,6 +28,9 @@ pub struct LiveActivityContent {
     #[new(skip)]
     #[get(type(copy))]
     pub(crate) accent_hex: u32,
+    /// Optional deep-link URI navigated when the user taps the live activity or status-bar banner.
+    #[new(skip)]
+    pub(crate) target_route: String,
 }
 
 /// Active handle tracking a running Dynamic Island / Live Activity session.
@@ -65,6 +68,9 @@ pub struct SystemNotification {
     #[new(skip)]
     #[get(type(copy))]
     pub(crate) silent: bool,
+    /// Optional deep-link URI navigated when the user taps the OS notification.
+    #[new(skip)]
+    pub(crate) target_route: String,
 }
 
 /// Desktop system tray / macOS menu bar icon configuration.

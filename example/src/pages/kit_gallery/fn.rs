@@ -147,7 +147,7 @@ fn build_kit_datagrid_data() -> (Vec<EuvDataGridColumn>, Vec<Vec<String>>) {
 /// # Returns
 ///
 /// - `NodeId` - Mounted `/kit-gallery` showcase page handle.
-pub(crate) fn mount_kit_gallery_page(_state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
+pub(crate) fn mount_kit_gallery_page(state: &ShowcaseState, tokens: ThemeTokens) -> NodeId {
     let validator: EuvFormValidator = EuvFormValidator::new();
     let email_sig: Signal<String> = Signal::new(KIT_FIELD_EMAIL_INIT.to_string());
     let slug_sig: Signal<String> = Signal::new(KIT_FIELD_SLUG_INIT.to_string());
@@ -590,17 +590,27 @@ pub(crate) fn mount_kit_gallery_page(_state: &ShowcaseState, tokens: ThemeTokens
             "8/8 independent feature branches merged cleanly with zero regressions.".to_string(),
         )
         .timestamp("2m ago")
-        .tone(EuvTone::Success),
+        .tone(EuvTone::Success)
+        .target_route(ROUTE_DYNAMIC),
         EuvNotificationEntry::new(
             "n-2".to_string(),
             "Raytrace & Fluid Studios Ready".to_string(),
             "Interactive viewports mounted with single-button fullscreen framing.".to_string(),
         )
         .timestamp("Just now")
-        .tone(EuvTone::Primary),
+        .tone(EuvTone::Primary)
+        .target_route(ROUTE_WATER),
     ]);
+    let notif_route: Signal<String> = state.get_route();
     let notif_node: NodeId = EuvNotificationCenter::new(notif_entries, tokens)
         .title(KIT_NOTIF_TITLE)
+        .on_select(move |entry: &EuvNotificationEntry| {
+            let target: &str = entry.get_target_route().trim();
+            if !target.is_empty() {
+                let _: bool = notif_route.set_if_changed(target.to_string());
+                EuvFullscreenContext::request_shell_chrome_reveal();
+            }
+        })
         .mount();
     let tour_open: Signal<bool> = Signal::new(false);
     let tour_step: Signal<usize> = Signal::new(0);

@@ -3560,15 +3560,14 @@ impl SoftwareRenderer {
                                         let size_tenths: u16 =
                                             (phys_font_size.clamp(6.0, 256.0) * 10.0 + 0.5) as u16;
                                         let bold: bool = style.get_weight().is_bold();
-                                        let monospace: bool =
-                                            style.get_family() == FontFamily::Monospace;
+                                        let family: FontFamily = style.get_family();
                                         let italic: bool = style.get_italic();
-                                        let key_meta: (u16, bool, bool, bool) =
-                                            (size_tenths, bold, monospace, italic);
+                                        let key_meta: (u16, bool, FontFamily, bool) =
+                                            (size_tenths, bold, family, italic);
                                         let ascii_table_idx: usize = glyph_atlas.ascii_table_index(
                                             size_tenths,
                                             bold,
-                                            monospace,
+                                            family,
                                             italic,
                                         );
                                         let line_h_phys: f32 = line_h * scale;
@@ -4751,7 +4750,7 @@ impl SoftwareRenderer {
     ///
     /// - `(&str, f32)` - Tuple `(line_str, line_off_y)` of single line slice and physical vertical offset.
     /// - `(f32, f32, f32, f32, f32, f32)` - Tuple `(line_h_phys, box_w_phys, scale, letter_sp, space_step, tab_step)`.
-    /// - `(TextStyle, usize, (u16, bool, bool, bool))` - Tuple `(style, ascii_table_idx, key_meta)`.
+    /// - `(TextStyle, usize, (u16, bool, FontFamily, bool))` - Tuple `(style, ascii_table_idx, key_meta)`.
     /// - `(&mut GlyphAtlas, &NativeSystemFont)` - Mutable glyph atlas and system font provider.
     /// - `&mut Vec<(u32, f32, i16, u16, u16, u16)>` - Reusable single-line scratch buffer for alignment and bearing offsets.
     /// - `&mut Vec<PositionedGlyph>` - Destination flat glyph slab receiving relative glyphs.
@@ -4759,7 +4758,7 @@ impl SoftwareRenderer {
     fn append_relative_line_glyphs(
         line_info: (&str, f32),
         metrics: (f32, f32, f32, f32, f32, f32),
-        font_meta: (TextStyle, usize, (u16, bool, bool, bool)),
+        font_meta: (TextStyle, usize, (u16, bool, FontFamily, bool)),
         atlas_and_font: (&mut GlyphAtlas, &NativeSystemFont),
         line_scratch: &mut Vec<(u32, f32, i16, u16, u16, u16)>,
         out_glyphs: &mut Vec<PositionedGlyph>,
@@ -4774,7 +4773,7 @@ impl SoftwareRenderer {
             f32,
             f32,
         ) = metrics;
-        let (style, ascii_table_idx, key_meta): (TextStyle, usize, (u16, bool, bool, bool)) =
+        let (style, ascii_table_idx, key_meta): (TextStyle, usize, (u16, bool, FontFamily, bool)) =
             font_meta;
         let align: TextAlign = style.get_align();
         let (glyph_atlas, font_provider): (&mut GlyphAtlas, &NativeSystemFont) = atlas_and_font;
@@ -4883,11 +4882,11 @@ impl SoftwareRenderer {
         let phys_font_size: f32 = style.get_font_size() * scale;
         let size_tenths: u16 = (phys_font_size.clamp(6.0, 256.0) * 10.0 + 0.5) as u16;
         let bold: bool = style.get_weight().is_bold();
-        let monospace: bool = style.get_family() == FontFamily::Monospace;
+        let family: FontFamily = style.get_family();
         let italic: bool = style.get_italic();
-        let key_meta: (u16, bool, bool, bool) = (size_tenths, bold, monospace, italic);
+        let key_meta: (u16, bool, FontFamily, bool) = (size_tenths, bold, family, italic);
         let ascii_table_idx: usize =
-            glyph_atlas.ascii_table_index(size_tenths, bold, monospace, italic);
+            glyph_atlas.ascii_table_index(size_tenths, bold, family, italic);
         let line_h_phys: f32 = line_height_px * scale;
         let box_w_phys: f32 = rect.get_width() * scale;
         let letter_sp: f32 = style.get_letter_spacing() * scale;
@@ -4942,11 +4941,11 @@ impl SoftwareRenderer {
         let phys_font_size: f32 = style.get_font_size() * scale;
         let size_tenths: u16 = (phys_font_size.clamp(6.0, 256.0) * 10.0 + 0.5) as u16;
         let bold: bool = style.get_weight().is_bold();
-        let monospace: bool = style.get_family() == FontFamily::Monospace;
+        let family: FontFamily = style.get_family();
         let italic: bool = style.get_italic();
-        let key_meta: (u16, bool, bool, bool) = (size_tenths, bold, monospace, italic);
+        let key_meta: (u16, bool, FontFamily, bool) = (size_tenths, bold, family, italic);
         let ascii_table_idx: usize =
-            glyph_atlas.ascii_table_index(size_tenths, bold, monospace, italic);
+            glyph_atlas.ascii_table_index(size_tenths, bold, family, italic);
         let line_h_phys: f32 = (style.get_font_size() * style.get_line_height()).max(1.0) * scale;
         let box_w_phys: f32 = rect.get_width() * scale;
         let letter_sp: f32 = style.get_letter_spacing() * scale;
@@ -5070,11 +5069,11 @@ impl SoftwareRenderer {
         let phys_font_size: f32 = style.get_font_size() * scale;
         let size_tenths: u16 = (phys_font_size.clamp(6.0, 256.0) * 10.0 + 0.5) as u16;
         let bold: bool = style.get_weight().is_bold();
-        let monospace: bool = style.get_family() == FontFamily::Monospace;
+        let family: FontFamily = style.get_family();
         let italic: bool = style.get_italic();
-        let key_meta: (u16, bool, bool, bool) = (size_tenths, bold, monospace, italic);
+        let key_meta: (u16, bool, FontFamily, bool) = (size_tenths, bold, family, italic);
         let ascii_table_idx: usize =
-            glyph_atlas.ascii_table_index(size_tenths, bold, monospace, italic);
+            glyph_atlas.ascii_table_index(size_tenths, bold, family, italic);
         let box_w_phys: f32 = rect.get_width() * scale;
         let letter_sp: f32 = style.get_letter_spacing() * scale;
         let space_step: f32 = measure_effective_glyph_advance_phys(' ', style, scale);
@@ -5195,11 +5194,11 @@ impl SoftwareRenderer {
         let phys_font_size: f32 = style.get_font_size() * scale;
         let size_tenths: u16 = (phys_font_size.clamp(6.0, 256.0) * 10.0 + 0.5) as u16;
         let bold: bool = style.get_weight().is_bold();
-        let monospace: bool = style.get_family() == FontFamily::Monospace;
+        let family: FontFamily = style.get_family();
         let italic: bool = style.get_italic();
-        let key_meta: (u16, bool, bool, bool) = (size_tenths, bold, monospace, italic);
+        let key_meta: (u16, bool, FontFamily, bool) = (size_tenths, bold, family, italic);
         let ascii_table_idx: usize =
-            glyph_atlas.ascii_table_index(size_tenths, bold, monospace, italic);
+            glyph_atlas.ascii_table_index(size_tenths, bold, family, italic);
         let line_h_phys: f32 = (style.get_font_size() * style.get_line_height()).max(1.0) * scale;
         let box_w_phys: f32 = rect.get_width() * scale;
         let letter_sp: f32 = style.get_letter_spacing() * scale;
@@ -5319,7 +5318,7 @@ impl SoftwareRenderer {
     ///
     /// - `(&str, Option<f32>, bool)` - Tuple `(cluster, shaped_adv_phys, is_rtl)`.
     /// - `(f32, f32, f32, f32)` - Tuple `(phys_font_size, letter_sp, space_step, tab_step)`.
-    /// - `(usize, (u16, bool, bool, bool), TextStyle)` - Tuple `(ascii_table_idx, key_meta, style)`.
+    /// - `(usize, (u16, bool, FontFamily, bool), TextStyle)` - Tuple `(ascii_table_idx, key_meta, style)`.
     /// - `(&mut GlyphAtlas, &NativeSystemFont)` - Mutable glyph atlas and system font provider.
     /// - `&mut Vec<(u32, f32, i16, u16, u16, u16)>` - Destination per-line scratch buffer.
     /// - `Option<&mut u32>` - Optional running maximum non-cluster glyph slot tracker.
@@ -5330,16 +5329,16 @@ impl SoftwareRenderer {
     fn push_non_ascii_cluster(
         cluster_info: (&str, Option<f32>, bool),
         metrics: (f32, f32, f32, f32),
-        style_meta: (usize, (u16, bool, bool, bool), TextStyle),
+        style_meta: (usize, (u16, bool, FontFamily, bool), TextStyle),
         atlas_and_font: (&mut GlyphAtlas, &NativeSystemFont),
         line_scratch: &mut Vec<(u32, f32, i16, u16, u16, u16)>,
         max_glyph_slot: Option<&mut u32>,
     ) -> f32 {
         let (cluster, shaped_adv_phys, is_rtl): (&str, Option<f32>, bool) = cluster_info;
         let (phys_font_size, letter_sp, space_step, tab_step): (f32, f32, f32, f32) = metrics;
-        let (ascii_table_idx, key_meta, style): (usize, (u16, bool, bool, bool), TextStyle) =
+        let (ascii_table_idx, key_meta, style): (usize, (u16, bool, FontFamily, bool), TextStyle) =
             style_meta;
-        let (size_tenths, bold, monospace, italic): (u16, bool, bool, bool) = key_meta;
+        let (size_tenths, bold, family, italic): (u16, bool, FontFamily, bool) = key_meta;
         let (glyph_atlas, font_provider): (&mut GlyphAtlas, &NativeSystemFont) = atlas_and_font;
         if cluster == " " {
             let adv: f32 = shaped_adv_phys.unwrap_or(space_step).max(1.0);
@@ -5381,7 +5380,7 @@ impl SoftwareRenderer {
                 codepoint: render_ch,
                 size_tenths,
                 bold,
-                monospace,
+                family,
                 italic,
             };
             let scalar_slot: u32 = glyph_atlas.get_or_rasterize_slot_with(key, font_provider);
@@ -5422,7 +5421,7 @@ impl SoftwareRenderer {
     ///
     /// - `&str` - Non-ASCII line text slice.
     /// - `(f32, f32, f32, f32, f32)` - Tuple `(phys_font_size, scale, letter_sp, space_step, tab_step)`.
-    /// - `(usize, (u16, bool, bool, bool), TextStyle)` - Tuple `(ascii_table_idx, key_meta, style)`.
+    /// - `(usize, (u16, bool, FontFamily, bool), TextStyle)` - Tuple `(ascii_table_idx, key_meta, style)`.
     /// - `(&mut GlyphAtlas, &NativeSystemFont)` - Mutable glyph atlas and system font provider.
     /// - `&mut Vec<(u32, f32, i16, u16, u16, u16)>` - Destination per-line scratch buffer.
     /// - `Option<&mut u32>` - Optional running maximum non-cluster glyph slot tracker.
@@ -5433,7 +5432,7 @@ impl SoftwareRenderer {
     fn collect_non_ascii_line_clusters(
         line_str: &str,
         metrics: (f32, f32, f32, f32, f32),
-        style_meta: (usize, (u16, bool, bool, bool), TextStyle),
+        style_meta: (usize, (u16, bool, FontFamily, bool), TextStyle),
         atlas_and_font: (&mut GlyphAtlas, &NativeSystemFont),
         line_scratch: &mut Vec<(u32, f32, i16, u16, u16, u16)>,
         mut max_glyph_slot: Option<&mut u32>,
@@ -5442,7 +5441,7 @@ impl SoftwareRenderer {
             metrics;
         let cluster_metrics: (f32, f32, f32, f32) =
             (phys_font_size, letter_sp, space_step, tab_step);
-        let (_, _, style): (usize, (u16, bool, bool, bool), TextStyle) = style_meta;
+        let (_, _, style): (usize, (u16, bool, FontFamily, bool), TextStyle) = style_meta;
         let (glyph_atlas, font_provider): (&mut GlyphAtlas, &NativeSystemFont) = atlas_and_font;
         if !text_has_bidi_or_complex(line_str) {
             let mut line_w_phys: f32 = 0.0;
@@ -5567,9 +5566,9 @@ impl SoftwareRenderer {
         let phys_font_size: f32 = style.get_font_size() * scale;
         let size_tenths: u16 = (phys_font_size.clamp(6.0, 256.0) * 10.0 + 0.5) as u16;
         let bold: bool = style.get_weight().is_bold();
-        let monospace: bool = style.get_family() == FontFamily::Monospace;
+        let family: FontFamily = style.get_family();
         let italic: bool = style.get_italic();
-        let key_meta: (u16, bool, bool, bool) = (size_tenths, bold, monospace, italic);
+        let key_meta: (u16, bool, FontFamily, bool) = (size_tenths, bold, family, italic);
         let letter_sp: f32 = style.get_letter_spacing() * scale;
         let space_step: f32 = measure_effective_glyph_advance_phys(' ', style, scale);
         let tab_step: f32 = measure_effective_glyph_advance_phys('\t', style, scale);
@@ -5580,7 +5579,7 @@ impl SoftwareRenderer {
             let idx: usize = layout.get_lines().len().saturating_sub(1);
             let w_phys: f32 = if let Some(line) = layout.get_lines().last() {
                 let ascii_table_idx: usize =
-                    glyph_atlas.ascii_table_index(size_tenths, bold, monospace, italic);
+                    glyph_atlas.ascii_table_index(size_tenths, bold, family, italic);
                 let line_str: &str = line.get_text().as_str();
                 let mut acc: f32 = if line_str.is_ascii() {
                     let mut sum_w: f32 = 0.0;

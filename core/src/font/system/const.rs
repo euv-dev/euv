@@ -14,6 +14,9 @@ pub const FONT_FAMILY_ANDROID_SYSTEM: &str = "Roboto / Noto Sans CJK";
 pub const FONT_FAMILY_WEB_SYSTEM: &str = "Inter, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, \"Apple Color Emoji\", \"Segoe UI Emoji\", \"Noto Color Emoji\", sans-serif";
 /// Display family name for Web browser Canvas monospace code font.
 pub const FONT_FAMILY_WEB_MONO: &str = "\"JetBrains Mono\", \"SF Mono\", Menlo, Monaco, Consolas, \"Apple Color Emoji\", \"Segoe UI Emoji\", \"Noto Color Emoji\", ui-monospace, monospace";
+/// Display family name for Web browser Canvas serif font.
+pub const FONT_FAMILY_WEB_SERIF: &str =
+    "Georgia, \"Times New Roman\", \"Noto Serif\", \"Songti SC\", ui-serif, serif";
 /// Maximum default strip width in pixels when packing batched missing Web glyphs.
 pub const WEB_GLYPH_STRIP_MAX_WIDTH: u32 = 2048;
 /// FreeType 1-bit monochrome bitmap pixel mode (`FT_PIXEL_MODE_MONO`).
@@ -83,6 +86,16 @@ pub(crate) const CG_IMAGE_ALPHA_PREMULTIPLIED_LAST: u32 = 1;
 pub(crate) const CT_FONT_ORIENTATION_DEFAULT: u32 = 0;
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
 pub(crate) const CT_FONT_OPTICAL_BASE_PT: f64 = 14.0;
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
+pub(crate) const CT_FONT_SERIF_NAME_UTF16: [u16; 7] = [
+    b'G' as u16,
+    b'e' as u16,
+    b'o' as u16,
+    b'r' as u16,
+    b'g' as u16,
+    b'i' as u16,
+    b'a' as u16,
+];
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
 pub(crate) const CORETEXT_FONT_CACHE_SLOTS: usize = 32;
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
@@ -247,6 +260,17 @@ pub(crate) const WIN_FONT_MONO_UTF16: [u16; 9] = [
     0,
 ];
 #[cfg(target_os = "windows")]
+pub(crate) const WIN_FONT_SERIF_UTF16: [u16; 8] = [
+    b'G' as u16,
+    b'e' as u16,
+    b'o' as u16,
+    b'r' as u16,
+    b'g' as u16,
+    b'i' as u16,
+    b'a' as u16,
+    0,
+];
+#[cfg(target_os = "windows")]
 pub(crate) const WIN_FONT_CJK_UTF16: [u16; 16] = [
     b'M' as u16,
     b'i' as u16,
@@ -339,6 +363,8 @@ pub(crate) const FC_FAMILY_SANS: &[u8] = b"sans-serif\0";
 /// Null-terminated Fontconfig generic monospace family name.
 #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
 pub(crate) const FC_FAMILY_MONO: &[u8] = b"monospace\0";
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+pub(crate) const FC_FAMILY_SERIF: &[u8] = b"serif\0";
 /// Fontconfig regular weight constant (`FC_WEIGHT_REGULAR`).
 #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
 pub(crate) const FC_WEIGHT_REGULAR: i32 = 80;
@@ -529,6 +555,38 @@ pub(crate) const LINUX_MONO_BOLD_FONT_CANDIDATES: [&str; 6] = [
     "/system/fonts/DroidSans.ttf",
 ];
 #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+pub(crate) const LINUX_SERIF_FONT_CANDIDATES: [&str; 6] = [
+    "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
+    "/usr/share/fonts/TTF/DejaVuSerif.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf",
+    "/usr/share/fonts/truetype/liberation2/LiberationSerif-Regular.ttf",
+    "/usr/share/fonts/noto/NotoSerif-Regular.ttf",
+    "/usr/share/fonts/truetype/noto/NotoSerif-Regular.ttf",
+];
+#[cfg(all(target_os = "linux", target_env = "ohos"))]
+pub(crate) const LINUX_SERIF_FONT_CANDIDATES: [&str; 4] = [
+    "/system/fonts/NotoSerif-Regular.ttf",
+    "/system/fonts/DroidSerif-Regular.ttf",
+    "/system/fonts/HarmonyOS_Sans_Regular.ttf",
+    "/system/fonts/Roboto-Regular.ttf",
+];
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+pub(crate) const LINUX_SERIF_BOLD_FONT_CANDIDATES: [&str; 6] = [
+    "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf",
+    "/usr/share/fonts/TTF/DejaVuSerif-Bold.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationSerif-Bold.ttf",
+    "/usr/share/fonts/truetype/liberation2/LiberationSerif-Bold.ttf",
+    "/usr/share/fonts/noto/NotoSerif-Bold.ttf",
+    "/usr/share/fonts/truetype/noto/NotoSerif-Bold.ttf",
+];
+#[cfg(all(target_os = "linux", target_env = "ohos"))]
+pub(crate) const LINUX_SERIF_BOLD_FONT_CANDIDATES: [&str; 4] = [
+    "/system/fonts/NotoSerif-Bold.ttf",
+    "/system/fonts/DroidSerif-Bold.ttf",
+    "/system/fonts/HarmonyOS_Sans_Bold.ttf",
+    "/system/fonts/Roboto-Bold.ttf",
+];
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
 pub(crate) const LINUX_CJK_FONT_CANDIDATES: [&str; 4] = [
     "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
     "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
@@ -578,6 +636,8 @@ pub(crate) const ANDROID_FAMILY_SANS: &str = "sans-serif";
 #[cfg(target_os = "android")]
 pub(crate) const ANDROID_FAMILY_MONO: &str = "monospace";
 #[cfg(target_os = "android")]
+pub(crate) const ANDROID_FAMILY_SERIF: &str = "serif";
+#[cfg(target_os = "android")]
 pub(crate) const ANDROID_FALLBACK_CACHE_SLOTS: usize = 8;
 #[cfg(target_os = "android")]
 pub(crate) const ANDROID_WEIGHT_NORMAL: u16 = 400;
@@ -605,6 +665,16 @@ pub(crate) const ANDROID_MONO_FONT_CANDIDATES: [&str; 2] = [
 pub(crate) const ANDROID_MONO_BOLD_FONT_CANDIDATES: [&str; 2] = [
     "/system/fonts/DroidSansMono.ttf",
     "/system/fonts/Roboto-Bold.ttf",
+];
+#[cfg(target_os = "android")]
+pub(crate) const ANDROID_SERIF_FONT_CANDIDATES: [&str; 2] = [
+    "/system/fonts/NotoSerif-Regular.ttf",
+    "/system/fonts/DroidSerif-Regular.ttf",
+];
+#[cfg(target_os = "android")]
+pub(crate) const ANDROID_SERIF_BOLD_FONT_CANDIDATES: [&str; 2] = [
+    "/system/fonts/NotoSerif-Bold.ttf",
+    "/system/fonts/DroidSerif-Bold.ttf",
 ];
 #[cfg(target_os = "android")]
 pub(crate) const ANDROID_CJK_FONT_CANDIDATES: [&str; 3] = [

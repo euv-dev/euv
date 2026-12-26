@@ -29,17 +29,18 @@ pub(crate) fn normalize_web_asset_base(raw: &str) -> String {
     }
 }
 
-/// Composes `RUSTFLAGS` for `wasm32-unknown-unknown` preserving bulk-memory, `getrandom_backend="wasm_js"`, and `simd128`.
+/// Composes `RUSTFLAGS` for `wasm32-unknown-unknown` preserving bulk-memory and `getrandom_backend="wasm_js"`, adding opt-in `+simd128` only when requested.
 ///
 /// # Arguments
 ///
 /// - `Option<&str>` - Existing `RUSTFLAGS` environment value, if any.
+/// - `bool` - When `true`, appends `-C target-feature=+simd128` if not already present (defaults to `false` for older mobile browser compatibility).
 ///
 /// # Returns
 ///
 /// - `String` - Complete `RUSTFLAGS` string safe against `.cargo/config.toml` override drops.
 #[must_use]
-pub(crate) fn build_web_rustflags(existing: Option<&str>) -> String {
+pub(crate) fn build_web_rustflags(existing: Option<&str>, enable_simd128: bool) -> String {
     let mut parts: Vec<String> = Vec::new();
     let base: &str = existing.map(str::trim).unwrap_or("");
     if !base.is_empty() {
@@ -50,6 +51,9 @@ pub(crate) fn build_web_rustflags(existing: Option<&str>) -> String {
     }
     if !base.contains(WEB_RUSTFLAG_GETRANDOM_TOKEN) {
         parts.push(WEB_RUSTFLAG_GETRANDOM.to_string());
+    }
+    if enable_simd128 && !base.contains(WEB_RUSTFLAG_SIMD128_TOKEN) {
+        parts.push(WEB_RUSTFLAG_SIMD128.to_string());
     }
     parts.join(" ")
 }
@@ -489,7 +493,12 @@ pub(crate) fn build_web_bundle(config: &WebBuildConfig) -> io::Result<WebBuildRe
     };
     let lib_name: &str = metadata.get_lib_name().as_str();
     let base_url: String = normalize_web_asset_base(config.get_base_url());
-    let rustflags: String = build_web_rustflags(env::var(ENV_RUSTFLAGS).ok().as_deref());
+    let env_simd128: bool = env::var(ENV_WEB_SIMD128)
+        .map(|val: String| val.trim() == "1")
+        .unwrap_or(false);
+    let enable_simd128: bool = config.get_simd128() || env_simd128;
+    let rustflags: String =
+        build_web_rustflags(env::var(ENV_RUSTFLAGS).ok().as_deref(), enable_simd128);
     let mut cargo_args: Vec<String> = vec![
         WEB_ARG_BUILD.to_string(),
         WEB_ARG_TARGET.to_string(),
@@ -600,6 +609,7 @@ pub(crate) fn build_web_bundle(config: &WebBuildConfig) -> io::Result<WebBuildRe
             run_optional_wasm_opt(
                 &bg_wasm_path,
                 &out_dir.join(format!("{lib_name}{WEB_OPT_WASM_SUFFIX}")),
+                enable_simd128,
             )
         } else {
             false
@@ -851,11 +861,16 @@ fn verify_wasm_bindgen_cli_version(expected: Option<&str>) -> io::Result<()> {
 ///
 /// - `&Path` - Input `.wasm` binary to optimize.
 /// - `&Path` - Temporary output `.wasm` path swapped atomically on success.
+/// - `bool` - When `true`, enables `--enable-simd` for SIMD128 WebAssembly binaries.
 ///
 /// # Returns
 ///
 /// - `bool` - `true` if `wasm-opt` succeeded and replaced the `.wasm` binary.
-pub(crate) fn run_optional_wasm_opt(wasm_path: &Path, opt_tmp_path: &Path) -> bool {
+pub(crate) fn run_optional_wasm_opt(
+    wasm_path: &Path,
+    opt_tmp_path: &Path,
+    enable_simd128: bool,
+) -> bool {
     let probe: io::Result<Output> = Command::new(WEB_BIN_WASM_OPT).arg(WEB_ARG_VERSION).output();
     if !probe
         .map(|out: Output| out.status.success())
@@ -863,12 +878,12 @@ pub(crate) fn run_optional_wasm_opt(wasm_path: &Path, opt_tmp_path: &Path) -> bo
     {
         return false;
     }
-    let status: io::Result<ExitStatus> = Command::new(WEB_BIN_WASM_OPT)
-        .args(WEB_WASM_OPT_FLAGS)
-        .arg(wasm_path)
-        .arg("-o")
-        .arg(opt_tmp_path)
-        .status();
+    let mut cmd: Command = Command::new(WEB_BIN_WASM_OPT);
+    let _: &mut Command = cmd.args(WEB_WASM_OPT_FLAGS);
+    if enable_simd128 {
+        let _: &mut Command = cmd.arg(WEB_WASM_OPT_FLAG_SIMD);
+    }
+    let status: io::Result<ExitStatus> = cmd.arg(wasm_path).arg("-o").arg(opt_tmp_path).status();
     if status
         .map(|code: ExitStatus| code.success())
         .unwrap_or(false)

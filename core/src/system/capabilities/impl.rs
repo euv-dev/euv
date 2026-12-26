@@ -117,9 +117,13 @@ impl PlatformServiceHub {
         self.get_mut_live_activities()
             .retain(|existing: &LiveActivityHandle| existing.get_activity_id() != &activity_id);
         self.get_mut_live_activities().push(handle.clone());
+        let island_arg1: String = format_titled_notification_arg1(
+            handle.get_content().get_title(),
+            handle.get_content().get_target_route(),
+        );
         let _: bool = dispatch_native_action(
             NATIVE_ACTION_ISLAND,
-            handle.get_content().get_title(),
+            &island_arg1,
             handle.get_content().get_subtitle(),
         );
         handle
@@ -276,11 +280,21 @@ impl PlatformServiceHub {
     /// - `&Self` - Mutable service hub.
     /// - `SystemNotification` - Notification payload.
     pub fn send_notification(&mut self, notification: SystemNotification) {
-        let _: bool = dispatch_native_action(
-            NATIVE_ACTION_NOTIFY,
+        let notify_arg1: String = format_titled_notification_arg1(
             notification.get_title(),
-            notification.get_body(),
+            notification.get_target_route(),
         );
+        let bridge_ok: bool =
+            dispatch_native_action(NATIVE_ACTION_NOTIFY, &notify_arg1, notification.get_body());
+        if !bridge_ok {
+            let _: bool = send_system_notification_fallback(
+                notification.get_id(),
+                notification.get_title(),
+                notification.get_body(),
+                notification.get_silent(),
+                notification.get_target_route(),
+            );
+        }
         self.get_mut_notifications().push(notification);
     }
 
@@ -554,6 +568,7 @@ impl SystemCapabilities {
     /// - `&str` - Notification body text.
     /// - `Option<u8>` - Optional completion percentage (`0..=100`); `None` for indeterminate progress.
     /// - `bool` - `true` while ongoing; `false` when finished or failed.
+    /// - `Option<&str>` - Optional deep-link URI navigated when the user taps the notification.
     ///
     /// # Returns
     ///
@@ -564,8 +579,9 @@ impl SystemCapabilities {
         body: &str,
         progress_percent: Option<u8>,
         ongoing: bool,
+        target_route: Option<&str>,
     ) -> bool {
-        send_progress_notification(id, title, body, progress_percent, ongoing)
+        send_progress_notification(id, title, body, progress_percent, ongoing, target_route)
     }
 
     /// Cancels an active progress notification identified by `id`.

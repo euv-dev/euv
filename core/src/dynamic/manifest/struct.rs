@@ -148,6 +148,14 @@ pub struct ReleaseActivatedEvent {
     pub(crate) affected_routes: Vec<String>,
     /// SHA-256 digest of the canonical signed target manifest JSON.
     pub(crate) manifest_sha256: String,
+    /// Primary HTTP base URL of the CLI update server that emitted this event.
+    #[new(skip)]
+    #[serde(default)]
+    pub(crate) server_url: String,
+    /// All advertised HTTP/HTTPS base URLs (localhost, LAN, proxy) served by the emitting CLI instance.
+    #[new(skip)]
+    #[serde(default)]
+    pub(crate) advertised_urls: Vec<String>,
 }
 
 /// Client compatibility capabilities sent before subscription or manifest fetch.

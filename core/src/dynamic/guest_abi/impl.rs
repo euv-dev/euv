@@ -2113,6 +2113,12 @@ impl GuestHostEventCodec {
         out.push(btn);
         DisplayListWireCodec::write_f32(event.get_pressure(), ABI_FIELD_POINTER_PRESSURE, out)?;
         Self::write_modifiers(event.get_modifiers(), out);
+        if let Some(raw_delta) = event.get_raw_delta() {
+            out.push(1);
+            DisplayListWireCodec::write_point(raw_delta, ABI_FIELD_POINTER_RAW_DELTA, out)?;
+        } else {
+            out.push(0);
+        }
         Ok(())
     }
 
@@ -2152,9 +2158,14 @@ impl GuestHostEventCodec {
         };
         let pressure: f32 = cursor.read_f32_finite(ABI_FIELD_POINTER_PRESSURE)?;
         let modifiers: Modifiers = Self::read_modifiers(cursor)?;
-        Ok(PointerEvent::new(
-            pointer_id, device, position, button, pressure, modifiers,
-        ))
+        let mut pe: PointerEvent =
+            PointerEvent::new(pointer_id, device, position, button, pressure, modifiers);
+        let has_raw: bool = cursor.read_bool(ABI_FIELD_POINTER_RAW_DELTA)?;
+        if has_raw {
+            let raw_delta: Point = cursor.read_point(ABI_FIELD_POINTER_RAW_DELTA)?;
+            pe.set_raw_delta(Some(raw_delta));
+        }
+        Ok(pe)
     }
 
     /// Encodes a `KeyEvent`.
@@ -2866,6 +2877,11 @@ impl GuestHostEventCodec {
                     }
                 }
             }
+            WindowEvent::PointerLockChanged(win, locked) => {
+                out.push(21);
+                out.extend_from_slice(&win.get_value().to_le_bytes());
+                out.push(u8::from(*locked));
+            }
         }
         Ok(())
     }
@@ -3123,6 +3139,11 @@ impl GuestHostEventCodec {
                     }
                 };
                 Ok(WindowEvent::Gamepad(win, gp_evt))
+            }
+            21 => {
+                let win: WindowId = WindowId::new(cursor.read_u64()?);
+                let locked: bool = cursor.read_bool(ABI_FIELD_POINTER_LOCK)?;
+                Ok(WindowEvent::PointerLockChanged(win, locked))
             }
             other => Err(GuestAbiError::InvalidTag {
                 kind: "WindowEvent",

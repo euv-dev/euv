@@ -1576,13 +1576,17 @@ impl App {
     /// - `&Self` - Mutable application reference.
     /// - `Size` - Active logical viewport size.
     fn sync_window_background_from_display_list(&mut self, viewport: Size) {
-        let detected: Option<Color> = Self::detect_display_list_background(
-            self.get_renderer()
-                .get_display_list()
-                .get_commands()
-                .as_slice(),
-            viewport,
-        );
+        if self.is_immersive_fullscreen() {
+            return;
+        }
+        let dl: &DisplayList = self.get_renderer().get_display_list();
+        let split: usize = dl.get_portal_split_index();
+        if split == 0 {
+            return;
+        }
+        let cmds: &[DrawCommand] = dl.get_commands().as_slice();
+        let base_cmds: &[DrawCommand] = &cmds[..split.min(cmds.len())];
+        let detected: Option<Color> = Self::detect_display_list_background(base_cmds, viewport);
         if let Some(bg) = detected {
             self.sync_window_background_color(bg, true);
         }
@@ -2697,13 +2701,7 @@ impl App {
                 }
             }
             SystemEvent::DeepLink(uri) => {
-                let already_same: bool = self
-                    .get_deep_link()
-                    .get_untracked()
-                    .as_ref()
-                    .map(|existing: &DeepLinkEvent| existing.get_raw_url().as_str() == uri.as_str())
-                    .unwrap_or(false);
-                if !already_same && let Ok(parsed) = DeepLinkEvent::parse(uri.as_str()) {
+                if let Ok(parsed) = DeepLinkEvent::parse(uri.as_str()) {
                     let _: bool = self.get_deep_link().set(Some(parsed));
                 }
             }
@@ -4123,6 +4121,31 @@ impl App {
         self.get_mut_command_queue().push(command);
     }
 
+    /// Requests or releases OS/browser pointer lock for continuous raw relative mouse motion (`InputState::get_raw_pointer_delta`).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable app.
+    /// - `bool` - `true` to request pointer lock on the active window/canvas; `false` to release it.
+    pub fn set_pointer_lock(&mut self, locked: bool) {
+        let wid: WindowId = self.get_window_state().get_id();
+        self.queue_window_command(WindowCommand::SetPointerLock(wid, locked));
+    }
+
+    /// Returns whether OS/browser pointer lock is currently reported active on the application window.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Application reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` while pointer lock is active.
+    #[must_use]
+    pub fn is_pointer_locked(&self) -> bool {
+        self.get_input_state().get_pointer_locked()
+    }
+
     /// Sets exact physical pixel surface dimensions and DPI scale without truncating fractional logical sizes.
     ///
     /// # Arguments
@@ -4139,12 +4162,19 @@ impl App {
         let lw: f32 = metrics.get_logical_width() as f32;
         let lh: f32 = metrics.get_logical_height() as f32;
         let cur_ws: WindowState = self.get_window_state();
+        let wid: WindowId = cur_ws.get_id();
+        let lw_u32: u32 = metrics.get_logical_width().round().max(1.0) as u32;
+        let lh_u32: u32 = metrics.get_logical_height().round().max(1.0) as u32;
         let ws_unchanged: bool = cur_ws.get_physical_width() == pw
             && cur_ws.get_physical_height() == ph
             && cur_ws.get_scale_factor().to_bits() == safe_scale.to_bits()
             && (cur_ws.get_logical_width() - lw).abs() < 1e-3
             && (cur_ws.get_logical_height() - lh).abs() < 1e-3;
         if ws_unchanged {
+            if self.get_context().get_platform() == PlatformKind::Web {
+                self.get_mut_platform()
+                    .sync_live_resize_surface(wid, lw_u32, lh_u32, pw, ph, safe_scale);
+            }
             let needs_surface_sync: bool = self.get_last_rendered_scale() > 0.0
                 && (self.get_last_rendered_scale().to_bits() != safe_scale.to_bits()
                     || (self.get_last_rendered_viewport().get_width() - lw).abs() > 1e-3
@@ -4173,6 +4203,10 @@ impl App {
         self.get_mut_window_state().set_scale_factor(safe_scale);
         self.get_mut_window_state().set_physical_width(pw);
         self.get_mut_window_state().set_physical_height(ph);
+        if self.get_context().get_platform() == PlatformKind::Web {
+            self.get_mut_platform()
+                .sync_live_resize_surface(wid, lw_u32, lh_u32, pw, ph, safe_scale);
+        }
         let breakpoint_tier: Breakpoint = self.get_window_state().breakpoint();
         let next_size: Size = self.get_window_state().logical_size();
         let next_orientation: ScreenOrientation = ScreenOrientation::from_size(lw, lh);
@@ -4268,6 +4302,7 @@ impl App {
                 | WindowEvent::PointerUp(..)
                 | WindowEvent::PointerLeave(_)
                 | WindowEvent::PointerCancel(..)
+                | WindowEvent::PointerLockChanged(..)
                 | WindowEvent::Scroll(..)
                 | WindowEvent::KeyDown(..)
                 | WindowEvent::KeyUp(..)
@@ -4293,6 +4328,7 @@ impl App {
                     | WindowEvent::PointerUp(..)
                     | WindowEvent::PointerLeave(_)
                     | WindowEvent::PointerCancel(..)
+                    | WindowEvent::PointerLockChanged(..)
                     | WindowEvent::Scroll(..)
                     | WindowEvent::KeyDown(..)
                     | WindowEvent::KeyUp(..)
@@ -4359,7 +4395,8 @@ impl App {
                 | WindowEvent::RedrawRequested(_)
                 | WindowEvent::DeepLink(_)
                 | WindowEvent::FileDrop(..)
-                | WindowEvent::Gamepad(..) => true,
+                | WindowEvent::Gamepad(..)
+                | WindowEvent::PointerLockChanged(..) => true,
                 WindowEvent::System(sys_ev) => match sys_ev {
                     SystemEvent::DeviceMotion(_)
                     | SystemEvent::FocusChanged(_)
@@ -4727,7 +4764,8 @@ impl App {
             WindowEvent::KeyUp(_, _)
             | WindowEvent::Ime(_, _)
             | WindowEvent::FileDrop(..)
-            | WindowEvent::Gamepad(..) => {}
+            | WindowEvent::Gamepad(..)
+            | WindowEvent::PointerLockChanged(..) => {}
         }
         if !self.get_background_frozen() {
             self.flush_reactive_and_scene_updates();
@@ -13105,10 +13143,15 @@ impl App {
                 Some(DrawCommand::Clear(guest_clear)) => *guest_clear,
                 _ => clear,
             };
-            let guest_bg: Color =
-                Self::detect_display_list_background(staged_dl.get_commands().as_slice(), viewport)
+            let staged_split: usize = staged_dl.get_portal_split_index();
+            if !self.is_immersive_fullscreen() && staged_split > 0 {
+                let staged_cmds: &[DrawCommand] = staged_dl.get_commands().as_slice();
+                let staged_base: &[DrawCommand] =
+                    &staged_cmds[..staged_split.min(staged_cmds.len())];
+                let guest_bg: Color = Self::detect_display_list_background(staged_base, viewport)
                     .unwrap_or(effective_clear);
-            self.sync_window_background_color(guest_bg, true);
+                self.sync_window_background_color(guest_bg, true);
+            }
             let mut params: FrameRenderParams = FrameRenderParams::new(viewport)
                 .with_scale(scale)
                 .with_physical_size(phys_w, phys_h);
@@ -13173,15 +13216,15 @@ impl App {
                     Some(DrawCommand::Clear(guest_clear)) => *guest_clear,
                     _ => clear,
                 };
-                let guest_bg: Color = Self::detect_display_list_background(
-                    self.get_renderer()
-                        .get_display_list()
-                        .get_commands()
-                        .as_slice(),
-                    viewport,
-                )
-                .unwrap_or(effective_clear);
-                self.sync_window_background_color(guest_bg, true);
+                let cur_dl: &DisplayList = self.get_renderer().get_display_list();
+                let cur_split: usize = cur_dl.get_portal_split_index();
+                if !self.is_immersive_fullscreen() && cur_split > 0 {
+                    let cur_cmds: &[DrawCommand] = cur_dl.get_commands().as_slice();
+                    let cur_base: &[DrawCommand] = &cur_cmds[..cur_split.min(cur_cmds.len())];
+                    let guest_bg: Color = Self::detect_display_list_background(cur_base, viewport)
+                        .unwrap_or(effective_clear);
+                    self.sync_window_background_color(guest_bg, true);
+                }
                 let mut params: FrameRenderParams = FrameRenderParams::new(viewport)
                     .with_scale(scale)
                     .with_physical_size(phys_w, phys_h);
@@ -13426,6 +13469,9 @@ impl App {
             WindowEvent::PointerUp(_, ptr) => WindowEvent::PointerUp(local_wid, *ptr),
             WindowEvent::PointerLeave(_) => WindowEvent::PointerLeave(local_wid),
             WindowEvent::PointerCancel(_, pid) => WindowEvent::PointerCancel(local_wid, *pid),
+            WindowEvent::PointerLockChanged(_, locked) => {
+                WindowEvent::PointerLockChanged(local_wid, *locked)
+            }
             WindowEvent::Scroll(_, delta) => WindowEvent::Scroll(local_wid, *delta),
             WindowEvent::KeyDown(_, key) => WindowEvent::KeyDown(local_wid, *key),
             WindowEvent::KeyUp(_, key) => WindowEvent::KeyUp(local_wid, *key),
@@ -13822,6 +13868,9 @@ impl App {
             WindowCommand::ToggleMaximize(_) => WindowCommand::ToggleMaximize(host_wid),
             WindowCommand::SetVisible(_, visible) => WindowCommand::SetVisible(host_wid, visible),
             WindowCommand::SetCursor(_, cursor) => WindowCommand::SetCursor(host_wid, cursor),
+            WindowCommand::SetPointerLock(_, locked) => {
+                WindowCommand::SetPointerLock(host_wid, locked)
+            }
             WindowCommand::SetIme(_, enabled, rect) => {
                 WindowCommand::SetIme(host_wid, enabled, rect)
             }
@@ -14305,6 +14354,9 @@ impl AppGuestHostBridge {
             WindowCommand::ToggleMaximize(_) => Some(vec![APP_GUEST_WIN_CMD_TOGGLE_MAXIMIZE]),
             WindowCommand::Close(_) => Some(vec![APP_GUEST_WIN_CMD_CLOSE]),
             WindowCommand::RequestRedraw(_) => Some(vec![APP_GUEST_WIN_CMD_REQUEST_REDRAW]),
+            WindowCommand::SetPointerLock(_, locked) => {
+                Some(vec![APP_GUEST_WIN_CMD_SET_POINTER_LOCK, u8::from(*locked)])
+            }
             _ => None,
         }
     }
@@ -14364,6 +14416,10 @@ impl AppGuestHostBridge {
             }
             APP_GUEST_WIN_CMD_CLOSE => Some(WindowCommand::Close(placeholder_wid)),
             APP_GUEST_WIN_CMD_REQUEST_REDRAW => Some(WindowCommand::RequestRedraw(placeholder_wid)),
+            APP_GUEST_WIN_CMD_SET_POINTER_LOCK => {
+                let locked: bool = *payload.get(1)? != 0;
+                Some(WindowCommand::SetPointerLock(placeholder_wid, locked))
+            }
             _ => None,
         }
     }
@@ -14967,22 +15023,33 @@ impl GuestHostBridge for AppGuestHostBridge {
         if text.is_empty() {
             return 1;
         }
-        let (title, body): (&str, &str) = match text.split_once('\0') {
-            Some(pair) => pair,
-            None => (text, ""),
+        let (title, body, target_route): (&str, &str, &str) = match text.split_once('\0') {
+            Some((head, rest)) => match rest.split_once('\0') {
+                Some((msg, route)) => (head, msg, route),
+                None => (head, rest, ""),
+            },
+            None => (text, "", ""),
         };
         let mut hub: PlatformServiceHub = PlatformServiceHub::default();
-        hub.send_notification(SystemNotification::new(
+        let mut notif: SystemNotification = SystemNotification::new(
             APP_GUEST_NOTIFY_DEFAULT_ID.to_string(),
             title.to_string(),
             body.to_string(),
-        ));
+        );
+        if !target_route.trim().is_empty() {
+            let _: &mut SystemNotification =
+                notif.set_target_route(target_route.trim().to_string());
+        }
+        hub.send_notification(notif);
+        let target_opt: Option<&str> =
+            (!target_route.trim().is_empty()).then_some(target_route.trim());
         let _: bool = SystemCapabilities::notify_progress(
             APP_GUEST_NOTIFY_DEFAULT_ID,
             title,
             body,
             None,
             false,
+            target_opt,
         );
         0
     }
