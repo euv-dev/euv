@@ -307,7 +307,7 @@ impl PlatformStorageHandle {
         }
         #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
         {
-            Self::in_memory()
+            Self::guest_host()
         }
         #[cfg(target_os = "ios")]
         {
@@ -362,7 +362,7 @@ impl PlatformStorageHandle {
         #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
         {
             let _: &str = namespace;
-            Self::in_memory()
+            Self::guest_host()
         }
     }
 
@@ -389,7 +389,7 @@ impl PlatformStorageHandle {
         #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
         {
             let _: PathBuf = path;
-            Self::in_memory()
+            Self::guest_host()
         }
     }
 
@@ -451,6 +451,19 @@ impl PlatformStorageHandle {
         }
     }
 
+    /// Creates a guest WASM storage handle mirroring mutations to the host's persistent storage via `GuestSdkHost::host_storage_op`.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Host-mirrored guest storage handle.
+    #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+    #[must_use]
+    pub(crate) fn guest_host() -> Self {
+        Self {
+            backend: PlatformStorageBackend::GuestHost(Arc::new(RwLock::new(HashMap::new()))),
+        }
+    }
+
     /// Reads a UTF-8 value associated with `key` from persistent storage.
     ///
     /// # Arguments
@@ -490,6 +503,10 @@ impl PlatformStorageHandle {
                         },
                     )
                 }),
+            #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+            PlatformStorageBackend::GuestHost(cache) => safe_rwlock_read(cache).and_then(
+                |guard: RwLockReadGuard<'_, HashMap<String, String>>| guard.get(key).cloned(),
+            ),
         }
     }
 
@@ -534,6 +551,16 @@ impl PlatformStorageHandle {
                     let _: Option<String> = guard.insert(key.to_string(), value.to_string());
                 }
                 let _: bool = ios_user_defaults_set(key, value);
+                Ok(())
+            }
+            #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+            PlatformStorageBackend::GuestHost(cache) => {
+                if let Some(guard) = safe_rwlock_write(cache) {
+                    let mut guard: RwLockWriteGuard<'_, HashMap<String, String>> = guard;
+                    let _: Option<String> = guard.insert(key.to_string(), value.to_string());
+                }
+                let payload: Vec<u8> = encode_guest_storage_op(KV_GUEST_STORAGE_OP_SET, key, value);
+                let _: u64 = GuestSdkHost::host_storage_op(&payload);
                 Ok(())
             }
         }
@@ -581,6 +608,16 @@ impl PlatformStorageHandle {
                 let _: bool = ios_user_defaults_remove(key);
                 Ok(())
             }
+            #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+            PlatformStorageBackend::GuestHost(cache) => {
+                if let Some(guard) = safe_rwlock_write(cache) {
+                    let mut guard: RwLockWriteGuard<'_, HashMap<String, String>> = guard;
+                    let _: Option<String> = guard.remove(key);
+                }
+                let payload: Vec<u8> = encode_guest_storage_op(KV_GUEST_STORAGE_OP_REMOVE, key, "");
+                let _: u64 = GuestSdkHost::host_storage_op(&payload);
+                Ok(())
+            }
         }
     }
 
@@ -622,6 +659,16 @@ impl PlatformStorageHandle {
                     let mut guard: RwLockWriteGuard<'_, HashMap<String, String>> = guard;
                     guard.clear();
                 }
+                Ok(())
+            }
+            #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+            PlatformStorageBackend::GuestHost(cache) => {
+                if let Some(guard) = safe_rwlock_write(cache) {
+                    let mut guard: RwLockWriteGuard<'_, HashMap<String, String>> = guard;
+                    guard.clear();
+                }
+                let payload: Vec<u8> = encode_guest_storage_op(KV_GUEST_STORAGE_OP_CLEAR, "", "");
+                let _: u64 = GuestSdkHost::host_storage_op(&payload);
                 Ok(())
             }
         }

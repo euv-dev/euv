@@ -21,6 +21,7 @@ impl Default for WebBuildConfig {
             no_default_features: false,
             release: true,
             skip_wasm_opt: false,
+            simd128: false,
             raw_wasm: false,
             verify: true,
             theme_variants: false,

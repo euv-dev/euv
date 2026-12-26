@@ -49,6 +49,9 @@ pub const DEFAULT_POLL_FALLBACK_SECS: u64 = 30;
 /// Default HTTP port assumed when an update server URL omits an explicit `:port`.
 pub const DEFAULT_UPDATE_HTTP_PORT: u16 = 80;
 
+/// Default HTTPS port assumed when a secure update server URL omits an explicit `:port`.
+pub const DEFAULT_UPDATE_HTTPS_PORT: u16 = 443;
+
 /// Relative subdirectory under `cache_dir` storing content-addressed verified OTA blobs.
 pub const HOT_UPDATE_CACHE_BLOBS_DIR: &str = "blobs";
 
@@ -60,6 +63,21 @@ pub const HOT_UPDATE_CACHE_PREV_MANIFEST: &str = "previous_manifest.json";
 
 /// Synthetic `prepared_on_thread` source label identifying a candidate restored offline from disk cache.
 pub const UPDATE_CACHE_RESTORE_SOURCE: &str = "euv-update-cache";
+
+/// HTTPS scheme prefix accepted during canonical hot-update URL matching.
+pub(crate) const UPDATE_HTTPS_SCHEME: &str = "https://";
+
+/// Canonical loopback hostname alias normalized during hot-update URL comparison.
+pub(crate) const LOOPBACK_HOST_LOCALHOST: &str = "localhost";
+
+/// Canonical IPv4 loopback address used as the normalized loopback host key.
+pub(crate) const LOOPBACK_HOST_IPV4: &str = "127.0.0.1";
+
+/// Canonical IPv6 loopback address normalized to `LOOPBACK_HOST_IPV4` during URL matching.
+pub(crate) const LOOPBACK_HOST_IPV6: &str = "::1";
+
+/// Unspecified IPv4 bind address normalized to `LOOPBACK_HOST_IPV4` during URL matching.
+pub(crate) const LOOPBACK_HOST_ANY_IPV4: &str = "0.0.0.0";
 
 /// Temporary filename suffix used for atomic hot-update cache persistence writes.
 #[cfg(not(target_arch = "wasm32"))]
@@ -81,8 +99,7 @@ pub(crate) const HDR_PROXY_CONNECTION: &str = "Proxy-Connection";
 pub(crate) const BASE64_STD_TABLE: &[u8; 64] =
     b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
-/// HTTP scheme prefix accepted by `HttpReleaseTransport`.
-#[cfg(not(target_arch = "wasm32"))]
+/// HTTP scheme prefix accepted by `HttpReleaseTransport` and URL normalization.
 pub(crate) const UPDATE_HTTP_SCHEME: &str = "http://";
 
 /// HTTP header separator marking the end of response headers.

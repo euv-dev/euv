@@ -317,10 +317,21 @@ pub(crate) fn start_dev_server_with_hook(
     }
     let initial_ota: OtaBundleState = build_dev_ota_state(1, OTA_INITIAL_TITLE, Vec::new());
     let hub: Arc<HmrHub> = Arc::new(HmrHub::new(initial_ota));
-    let bind_addr: String = format!("{}:{}", config.get_host(), config.get_port());
-    let listener: TcpListener = TcpListener::bind(&bind_addr)?;
+    let (listener, requested_port, bound_port): (TcpListener, u16, u16) =
+        bind_tcp_with_port_fallback(
+            config.get_host(),
+            config.get_port(),
+            config.get_max_port_scan(),
+        )?;
+    if requested_port != 0 && bound_port != requested_port {
+        eprintln!(
+            "[euv-dev] port {requested_port} occupied; shifted automatically to {bound_port}"
+        );
+    }
     let address: SocketAddr = listener.local_addr()?;
     listener.set_nonblocking(true)?;
+    let (server_url, advertised_urls): (String, Vec<String>) =
+        build_advertised_server_urls(config.get_host(), bound_port, "");
     let serve_ctx: HttpServeContext = HttpServeContext {
         out_dir: config.get_out_dir().clone(),
         base_url: config.get_base_url().clone(),
@@ -328,6 +339,8 @@ pub(crate) fn start_dev_server_with_hook(
         coop_coep: config.get_coop_coep(),
         spa_fallback: config.get_spa_fallback(),
         ota_store: ota_store.clone(),
+        server_url: server_url.clone(),
+        advertised_urls,
         hub: Arc::clone(&hub),
     };
     let http_thread: JoinHandle<()> = thread::spawn(move || {
@@ -336,11 +349,12 @@ pub(crate) fn start_dev_server_with_hook(
     let watch_hub: Arc<HmrHub> = Arc::clone(&hub);
     let watch_cfg: DevServerConfig = config.clone();
     let watch_store: UpdateStore = ota_store.clone();
-    let dev_url: String = format!("http://{address}");
+    let dev_url: String = server_url;
     let watch_thread: JoinHandle<()> = thread::spawn(move || {
         run_watch_rebuild_loop(watch_cfg, dev_url, watch_store, watch_hub, rebuild_hook);
     });
     Ok(DevServerHandle {
+        requested_port,
         address,
         out_dir: config.get_out_dir().clone(),
         mode: mode_label,
@@ -1043,9 +1057,10 @@ fn serve_http_connection(mut stream: TcpStream, ctx: &HttpServeContext) {
         serve_v1_ota_sse_stream(
             stream,
             ctx.get_ota_store(),
-            &project,
-            &channel,
+            (&project, &channel),
             last_event_id,
+            ctx.get_server_url(),
+            ctx.get_advertised_urls(),
             hub,
         );
         return;
@@ -1139,18 +1154,21 @@ fn serve_http_connection(mut stream: TcpStream, ctx: &HttpServeContext) {
 ///
 /// - `TcpStream` - Long-lived SSE client socket.
 /// - `&UpdateStore` - Backing atomic update store.
-/// - `&str` - Logical project identifier.
-/// - `&str` - Release channel name.
+/// - `(&str, &str)` - Target `(project, channel)` pair.
 /// - `Option<u64>` - Optional `Last-Event-ID` cursor for replay.
+/// - `&str` - Primary canonical server URL advertised to matching clients.
+/// - `&[String]` - All advertised server URL aliases served by this instance.
 /// - `&Arc<HmrHub>` - Shared hub coordinating server shutdown.
 fn serve_v1_ota_sse_stream(
     mut stream: TcpStream,
     ota_store: &UpdateStore,
-    project: &str,
-    channel: &str,
+    target_channel: (&str, &str),
     last_event_id: Option<u64>,
+    server_url: &str,
+    advertised_urls: &[String],
     hub: &Arc<HmrHub>,
 ) {
+    let (project, channel): (&str, &str) = target_channel;
     if stream.write_all(HTTP_V1_SSE_HEADERS.as_bytes()).is_err() || stream.flush().is_err() {
         return;
     }
@@ -1161,7 +1179,16 @@ fn serve_v1_ota_sse_stream(
                 .unwrap_or_default();
             let mut highest: u64 = cursor;
             for rec in replay.into_iter() {
-                if let Ok(json) = to_string(rec.get_event()) {
+                let mut enriched: ReleaseActivatedEvent = rec.get_event().clone();
+                if !server_url.is_empty() {
+                    let _: &mut ReleaseActivatedEvent =
+                        enriched.set_server_url(server_url.to_string());
+                }
+                if !advertised_urls.is_empty() {
+                    let _: &mut ReleaseActivatedEvent =
+                        enriched.set_advertised_urls(advertised_urls.to_vec());
+                }
+                if let Ok(json) = to_string(&enriched) {
                     let frame: String = format!(
                         "id: {}\nevent: {SSE_EVENT_RELEASE_ACTIVATED}\ndata: {json}\n\n",
                         rec.get_event_id()
@@ -1191,7 +1218,16 @@ fn serve_v1_ota_sse_stream(
         {
             idle_ticks = 0;
             for rec in events.into_iter() {
-                if let Ok(json) = to_string(rec.get_event()) {
+                let mut enriched: ReleaseActivatedEvent = rec.get_event().clone();
+                if !server_url.is_empty() {
+                    let _: &mut ReleaseActivatedEvent =
+                        enriched.set_server_url(server_url.to_string());
+                }
+                if !advertised_urls.is_empty() {
+                    let _: &mut ReleaseActivatedEvent =
+                        enriched.set_advertised_urls(advertised_urls.to_vec());
+                }
+                if let Ok(json) = to_string(&enriched) {
                     let frame: String = format!(
                         "id: {}\nevent: {SSE_EVENT_RELEASE_ACTIVATED}\ndata: {json}\n\n",
                         rec.get_event_id()

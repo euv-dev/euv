@@ -714,6 +714,7 @@ impl WindowController for MiniAppPlatform {
             | WindowCommand::ToggleMaximize(id)
             | WindowCommand::SetVisible(id, _)
             | WindowCommand::SetCursor(id, _)
+            | WindowCommand::SetPointerLock(id, _)
             | WindowCommand::SetStatusBarStyle(id, _) => {
                 if !self.get_windows().contains_key(&id) {
                     return Err(PlatformError::WindowNotFound(id.get_value()));

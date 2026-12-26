@@ -1047,7 +1047,7 @@ impl Mesh3D {
         subdivisions: usize,
         material: PbrMaterial,
     ) -> Self {
-        let seg_count: usize = subdivisions.clamp(8, 32);
+        let seg_count: usize = subdivisions.clamp(8, 96);
         let cut_half_x: f32 = (inner_half_x - 2.0).max(0.0);
         let cut_half_z: f32 = (inner_half_z - 2.0).max(0.0);
         let mut vertices: Vec<Vertex3D> = Vec::with_capacity((seg_count + 1) * (seg_count + 1));
@@ -3007,6 +3007,23 @@ impl MeshLodChain {
     #[must_use]
     pub fn single_level(mesh: Mesh3D) -> Self {
         Self { levels: vec![mesh] }
+    }
+
+    /// Wraps an explicit `LOD0` mesh and an explicit `LOD1` mesh in a two-tier chain without synthesizing an opaque bounding-box proxy.
+    ///
+    /// # Arguments
+    ///
+    /// - `Mesh3D` - Full-resolution `LOD0` mesh.
+    /// - `Mesh3D` - Secondary `LOD1` mesh.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Two-tier LOD chain.
+    #[must_use]
+    pub(crate) fn from_two_levels(lod0: Mesh3D, lod1: Mesh3D) -> Self {
+        Self {
+            levels: vec![lod0, lod1],
+        }
     }
 
     /// Builds a watertight 3-tier LOD chain from an explicit full-detail `LOD0`, an explicit watertight `LOD1`, and a sub-material-preserving `LOD2` proxy.

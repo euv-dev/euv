@@ -1586,6 +1586,7 @@ impl Default for World3D {
             dynamic_bvh: Arc::new(Bvh3D::default()),
             mesh_local_bvhs: Arc::new(Vec::new()),
             dynamic_instances: Vec::new(),
+            dynamic_instances_bounds: AxisAlignedBox3D::empty(),
             bvh_dirty: true,
             dynamic_bvh_dirty: true,
             dynamic_topology_dirty: true,
@@ -2287,8 +2288,10 @@ impl World3D {
                 let Self {
                     objects,
                     dynamic_instances,
+                    dynamic_instances_bounds,
                     ..
                 } = self;
+                let mut dyn_bounds: AxisAlignedBox3D = AxisAlignedBox3D::empty();
                 for inst in dynamic_instances.iter_mut() {
                     let Some(obj) = objects.get(inst.obj_idx) else {
                         needs_rebuild = true;
@@ -2302,11 +2305,14 @@ impl World3D {
                         break;
                     }
                     let transform_val: Transform3D = obj.get_transform();
-                    inst.world_bounds = obj.get_world_bounds();
+                    let wb: AxisAlignedBox3D = obj.get_world_bounds();
+                    inst.world_bounds = wb;
                     inst.inv_model = transform_val.to_inv_mat4();
                     inst.normal_basis = transform_val.normal_mat3();
                     inst.material = obj.get_material();
+                    dyn_bounds.expand_box(wb);
                 }
+                *dynamic_instances_bounds = dyn_bounds;
             }
             if needs_rebuild {
                 self.sync_dynamic_ray_instances();
@@ -2458,12 +2464,14 @@ impl World3D {
             objects,
             mesh_local_bvhs,
             dynamic_instances,
+            dynamic_instances_bounds,
             ..
         } = self;
         if mesh_local_bvhs.len() < mesh_library.len() {
             Arc::make_mut(mesh_local_bvhs).resize_with(mesh_library.len(), || None);
         }
         dynamic_instances.clear();
+        let mut dyn_bounds: AxisAlignedBox3D = AxisAlignedBox3D::empty();
         for (obj_idx, obj) in objects.iter().enumerate() {
             if !obj.get_ray_trace_caster() || !obj.get_is_dynamic() {
                 continue;
@@ -2476,16 +2484,31 @@ impl World3D {
             let Some(lod0) = levels.first() else {
                 continue;
             };
-            let mesh: &Mesh3D = if lod0.get_indices().len() > 256
-                && let Some(lod1) = levels.get(1)
-                && lod1.get_indices().len() > 16
-                && lod1.get_indices().len() < lod0.get_indices().len()
-            {
-                lod1
-            } else {
-                lod0
-            };
             if mesh_local_bvhs[mesh_id].is_none() {
+                let owned_proxy: Option<Mesh3D> =
+                    if lod0.get_indices().len() > 256 && levels.get(1).is_none() {
+                        let candidate: Mesh3D = lod0.build_mid_lod(MESH_LOD1_SUFFIX);
+                        if candidate.get_indices().len() > 16
+                            && candidate.get_indices().len() < lod0.get_indices().len()
+                        {
+                            Some(candidate)
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    };
+                let mesh: &Mesh3D = if let Some(proxy_ref) = owned_proxy.as_ref() {
+                    proxy_ref
+                } else if lod0.get_indices().len() > 256
+                    && let Some(lod1) = levels.get(1)
+                    && lod1.get_indices().len() > 16
+                    && lod1.get_indices().len() < lod0.get_indices().len()
+                {
+                    lod1
+                } else {
+                    lod0
+                };
                 let verts: &[Vertex3D] = mesh.get_vertices().as_slice();
                 let indices: &[[u32; 3]] = mesh.get_indices().as_slice();
                 let mut local_tris: Vec<BvhTriangle> = Vec::with_capacity(indices.len());
@@ -2508,15 +2531,18 @@ impl World3D {
                 Arc::make_mut(mesh_local_bvhs)[mesh_id] = Some(Bvh3D::build(local_tris));
             }
             let transform_val: Transform3D = obj.get_transform();
+            let wb: AxisAlignedBox3D = obj.get_world_bounds();
+            dyn_bounds.expand_box(wb);
             dynamic_instances.push(DynamicRayInstance {
                 obj_idx,
                 mesh_id,
-                world_bounds: obj.get_world_bounds(),
+                world_bounds: wb,
                 inv_model: transform_val.to_inv_mat4(),
                 normal_basis: transform_val.normal_mat3(),
                 material: obj.get_material(),
             });
         }
+        *dynamic_instances_bounds = dyn_bounds;
     }
 
     /// Updates only the inverse-model transform, normal basis, and world axis-aligned bounding box of an existing dynamic instance without rebuilding any BVH.
@@ -2534,13 +2560,16 @@ impl World3D {
         world_bounds: AxisAlignedBox3D,
     ) {
         let Self {
-            dynamic_instances, ..
+            dynamic_instances,
+            dynamic_instances_bounds,
+            ..
         } = self;
         for inst in dynamic_instances.iter_mut() {
             if inst.obj_idx == obj_idx {
                 inst.world_bounds = world_bounds;
                 inst.inv_model = transform.to_inv_mat4();
                 inst.normal_basis = transform.normal_mat3();
+                dynamic_instances_bounds.expand_box(world_bounds);
                 return;
             }
         }
@@ -2550,7 +2579,7 @@ impl World3D {
     ///
     /// # Arguments
     ///
-    /// - `&[DynamicRayInstance]` - Active dynamic raytracing instances.
+    /// - `(&[DynamicRayInstance], AxisAlignedBox3D)` - Active dynamic raytracing instances and their aggregate world bounds.
     /// - `&[Option<Bvh3D>]` - Local-space BVH cache indexed by `mesh_id`.
     /// - `(Vec3, Vec3, Vec3)` - World-space `(origin, dir, inv_dir)` ray triple.
     /// - `(f32, f32)` - Distance bounds `(t_min, t_max)`.
@@ -2562,14 +2591,22 @@ impl World3D {
     #[inline(always)]
     #[must_use]
     pub(crate) fn trace_any_shadow_dynamic_instances(
-        instances: &[DynamicRayInstance],
+        dyn_scene: (&[DynamicRayInstance], AxisAlignedBox3D),
         local_bvhs: &[Option<Bvh3D>],
         ray: (Vec3, Vec3, Vec3),
         bounds: (f32, f32),
         dyn_cache: &mut u32,
     ) -> bool {
+        let (instances, dyn_bounds): (&[DynamicRayInstance], AxisAlignedBox3D) = dyn_scene;
         let (origin, dir, inv_dir): (Vec3, Vec3, Vec3) = ray;
         let (t_min, t_max): (f32, f32) = bounds;
+        if instances.is_empty()
+            || !dyn_bounds
+                .intersect_ray_near(origin, inv_dir, t_min, t_max)
+                .is_finite()
+        {
+            return false;
+        }
         for inst in instances.iter() {
             if !inst
                 .world_bounds
@@ -2598,7 +2635,7 @@ impl World3D {
     /// # Arguments
     ///
     /// - `&Bvh3D` - Static world BVH4/BVH8.
-    /// - `&[DynamicRayInstance]` - Active object-space dynamic instances.
+    /// - `(&[DynamicRayInstance], AxisAlignedBox3D)` - Active object-space dynamic instances and their aggregate world bounds.
     /// - `&[Option<Bvh3D>]` - Local-space BVH cache indexed by `mesh_id`.
     /// - `&RayPacket4` - Coherent 4-ray shadow packet.
     /// - `u8` - 4-bit mask of active rays to trace.
@@ -2612,13 +2649,14 @@ impl World3D {
     #[must_use]
     pub(crate) fn trace_any_shadow_packet4_with_instances(
         static_bvh: &Bvh3D,
-        instances: &[DynamicRayInstance],
+        dyn_scene: (&[DynamicRayInstance], AxisAlignedBox3D),
         local_bvhs: &[Option<Bvh3D>],
         pkt: &RayPacket4,
         active_mask: u8,
         bounds: (f32, f32),
         caches: (&mut u32, &mut u32),
     ) -> u8 {
+        let (instances, dyn_bounds): (&[DynamicRayInstance], AxisAlignedBox3D) = dyn_scene;
         let (t_min, t_max): (f32, f32) = bounds;
         let (static_cache, dyn_cache): (&mut u32, &mut u32) = caches;
         let mut occluded: u8 =
@@ -2627,10 +2665,25 @@ impl World3D {
         if rem == 0 || instances.is_empty() {
             return occluded;
         }
+        let mut broad_mask: u8 = 0;
+        let mut broad_check: u8 = rem;
+        while broad_check != 0 {
+            let lane: usize = broad_check.trailing_zeros() as usize;
+            broad_check &= broad_check - 1;
+            let orig_r: Vec3 = Vec3::new(pkt.ox[lane], pkt.oy[lane], pkt.oz[lane]);
+            let inv_r: Vec3 = Vec3::new(pkt.ix[lane], pkt.iy[lane], pkt.iz[lane]);
+            if dyn_bounds
+                .intersect_ray_near(orig_r, inv_r, t_min, t_max)
+                .is_finite()
+            {
+                broad_mask |= 1_u8 << lane;
+            }
+        }
+        rem = broad_mask;
+        if rem == 0 {
+            return occluded;
+        }
         for inst in instances.iter() {
-            let Some(Some(local_bvh)) = local_bvhs.get(inst.mesh_id) else {
-                continue;
-            };
             let mut hit_box_mask: u8 = 0;
             let mut check: u8 = rem;
             while check != 0 {
@@ -2649,39 +2702,58 @@ impl World3D {
             if hit_box_mask == 0 {
                 continue;
             }
-            let mut local_pkt: RayPacket4 = *pkt;
-            let mut tr_mask: u8 = hit_box_mask;
-            while tr_mask != 0 {
-                let radius_val: usize = tr_mask.trailing_zeros() as usize;
-                tr_mask &= tr_mask - 1;
-                let lo: Vec3 = inst.inv_model.mul_point3(Vec3::new(
-                    pkt.ox[radius_val],
-                    pkt.oy[radius_val],
-                    pkt.oz[radius_val],
-                ));
-                let ld: Vec3 = inst.inv_model.mul_vec3(Vec3::new(
-                    pkt.dx[radius_val],
-                    pkt.dy[radius_val],
-                    pkt.dz[radius_val],
-                ));
+            let Some(Some(local_bvh)) = local_bvhs.get(inst.mesh_id) else {
+                continue;
+            };
+            let dyn_occ: u8 = if (hit_box_mask & (hit_box_mask - 1)) == 0 {
+                let lane: usize = hit_box_mask.trailing_zeros() as usize;
+                let lo: Vec3 =
+                    inst.inv_model
+                        .mul_point3(Vec3::new(pkt.ox[lane], pkt.oy[lane], pkt.oz[lane]));
+                let ld: Vec3 =
+                    inst.inv_model
+                        .mul_vec3(Vec3::new(pkt.dx[lane], pkt.dy[lane], pkt.dz[lane]));
                 let li: Vec3 = Ray3D::safe_inv_vec(ld);
-                local_pkt.ox[radius_val] = lo.get_x();
-                local_pkt.oy[radius_val] = lo.get_y();
-                local_pkt.oz[radius_val] = lo.get_z();
-                local_pkt.dx[radius_val] = ld.get_x();
-                local_pkt.dy[radius_val] = ld.get_y();
-                local_pkt.dz[radius_val] = ld.get_z();
-                local_pkt.ix[radius_val] = li.get_x();
-                local_pkt.iy[radius_val] = li.get_y();
-                local_pkt.iz[radius_val] = li.get_z();
-            }
-            let dyn_occ: u8 = local_bvh.trace_any_shadow_packet4(
-                &local_pkt,
-                hit_box_mask,
-                t_min,
-                t_max,
-                dyn_cache,
-            );
+                if local_bvh.trace_any_shadow_cached(lo, ld, li, t_min, t_max, dyn_cache) {
+                    hit_box_mask
+                } else {
+                    0
+                }
+            } else {
+                let mut local_pkt: RayPacket4 = *pkt;
+                let mut tr_mask: u8 = hit_box_mask;
+                while tr_mask != 0 {
+                    let radius_val: usize = tr_mask.trailing_zeros() as usize;
+                    tr_mask &= tr_mask - 1;
+                    let lo: Vec3 = inst.inv_model.mul_point3(Vec3::new(
+                        pkt.ox[radius_val],
+                        pkt.oy[radius_val],
+                        pkt.oz[radius_val],
+                    ));
+                    let ld: Vec3 = inst.inv_model.mul_vec3(Vec3::new(
+                        pkt.dx[radius_val],
+                        pkt.dy[radius_val],
+                        pkt.dz[radius_val],
+                    ));
+                    let li: Vec3 = Ray3D::safe_inv_vec(ld);
+                    local_pkt.ox[radius_val] = lo.get_x();
+                    local_pkt.oy[radius_val] = lo.get_y();
+                    local_pkt.oz[radius_val] = lo.get_z();
+                    local_pkt.dx[radius_val] = ld.get_x();
+                    local_pkt.dy[radius_val] = ld.get_y();
+                    local_pkt.dz[radius_val] = ld.get_z();
+                    local_pkt.ix[radius_val] = li.get_x();
+                    local_pkt.iy[radius_val] = li.get_y();
+                    local_pkt.iz[radius_val] = li.get_z();
+                }
+                local_bvh.trace_any_shadow_packet4(
+                    &local_pkt,
+                    hit_box_mask,
+                    t_min,
+                    t_max,
+                    dyn_cache,
+                )
+            };
             occluded |= dyn_occ;
             rem &= !dyn_occ;
             if rem == 0 {
@@ -2696,7 +2768,7 @@ impl World3D {
     /// # Arguments
     ///
     /// - `&Bvh3D` - Static world BVH.
-    /// - `&[DynamicRayInstance]` - Active dynamic raytracing instances.
+    /// - `(&[DynamicRayInstance], AxisAlignedBox3D)` - Active dynamic raytracing instances and their aggregate world bounds.
     /// - `&[Option<Bvh3D>]` - Local-space BVH cache indexed by `mesh_id`.
     /// - `(Vec3, Vec3, Vec3)` - World-space `(origin, dir, inv_dir)` ray triple.
     /// - `(f32, f32)` - Distance bounds `(t_min, t_max)`.
@@ -2709,7 +2781,7 @@ impl World3D {
     #[must_use]
     pub(crate) fn trace_any_shadow_with_instances(
         static_bvh: &Bvh3D,
-        instances: &[DynamicRayInstance],
+        dyn_scene: (&[DynamicRayInstance], AxisAlignedBox3D),
         local_bvhs: &[Option<Bvh3D>],
         ray: (Vec3, Vec3, Vec3),
         bounds: (f32, f32),
@@ -2721,9 +2793,9 @@ impl World3D {
         if static_bvh.trace_any_shadow_cached(origin, dir, inv_dir, t_min, t_max, static_cache) {
             return true;
         }
-        if !instances.is_empty() {
+        if !dyn_scene.0.is_empty() {
             return Self::trace_any_shadow_dynamic_instances(
-                instances, local_bvhs, ray, bounds, dyn_cache,
+                dyn_scene, local_bvhs, ray, bounds, dyn_cache,
             );
         }
         false
@@ -2734,7 +2806,7 @@ impl World3D {
     /// # Arguments
     ///
     /// - `&Bvh3D` - Static world BVH.
-    /// - `&[DynamicRayInstance]` - Active object-space dynamic instances.
+    /// - `(&[DynamicRayInstance], AxisAlignedBox3D)` - Active object-space dynamic instances and their aggregate world bounds.
     /// - `&[Option<Bvh3D>]` - Local-space BVH cache indexed by `mesh_id`.
     /// - `(Vec3, Vec3, Vec3)` - World-space `(origin, dir, inv_dir)` ray triple.
     /// - `(f32, f32)` - Distance bounds `(t_min, t_max)`.
@@ -2746,11 +2818,12 @@ impl World3D {
     #[must_use]
     pub(crate) fn trace_closest_with_instances(
         static_bvh: &Bvh3D,
-        instances: &[DynamicRayInstance],
+        dyn_scene: (&[DynamicRayInstance], AxisAlignedBox3D),
         local_bvhs: &[Option<Bvh3D>],
         ray: (Vec3, Vec3, Vec3),
         bounds: (f32, f32),
     ) -> Option<(f32, Vec3, PbrMaterial)> {
+        let (instances, dyn_bounds): (&[DynamicRayInstance], AxisAlignedBox3D) = dyn_scene;
         let (origin, dir, inv_dir): (Vec3, Vec3, Vec3) = ray;
         let (t_min, t_max): (f32, f32) = bounds;
         let mut best_t: f32 = t_max;
@@ -2761,6 +2834,13 @@ impl World3D {
                 best_t = node_style;
                 (node_style, tri.get_normal(), tri.get_material())
             });
+        if instances.is_empty()
+            || !dyn_bounds
+                .intersect_ray_near(origin, inv_dir, t_min, best_t)
+                .is_finite()
+        {
+            return best_hit;
+        }
         for inst in instances.iter() {
             if !inst
                 .world_bounds
@@ -2798,7 +2878,7 @@ impl World3D {
     /// # Arguments
     ///
     /// - `&Bvh3D` - Static world BVH4/BVH8.
-    /// - `&[DynamicRayInstance]` - Active object-space dynamic instances.
+    /// - `(&[DynamicRayInstance], AxisAlignedBox3D)` - Active object-space dynamic instances and their aggregate world bounds.
     /// - `&[Option<Bvh3D>]` - Local-space BVH cache indexed by `mesh_id`.
     /// - `&RayPacket4` - Coherent 4-ray reflection or GI packet.
     /// - `u8` - 4-bit mask of active rays.
@@ -2811,12 +2891,13 @@ impl World3D {
     #[must_use]
     pub(crate) fn trace_closest_packet4_with_instances(
         static_bvh: &Bvh3D,
-        instances: &[DynamicRayInstance],
+        dyn_scene: (&[DynamicRayInstance], AxisAlignedBox3D),
         local_bvhs: &[Option<Bvh3D>],
         pkt: &RayPacket4,
         active_mask: u8,
         bounds: (f32, f32),
     ) -> [Option<(f32, Vec3, PbrMaterial)>; 4] {
+        let (instances, dyn_bounds): (&[DynamicRayInstance], AxisAlignedBox3D) = dyn_scene;
         let (t_min, t_max): (f32, f32) = bounds;
         let mut best_t: [f32; 4] = [t_max; 4];
         let mut best_static_idx: [usize; 4] = [usize::MAX; 4];
@@ -2839,12 +2920,32 @@ impl World3D {
                 out[red_val] = Some((best_t[red_val], tri.get_normal(), tri.get_material()));
             }
         }
+        if instances.is_empty() {
+            return out;
+        }
+        let mut dyn_active: u8 = 0;
+        let mut broad_check: u8 = active_mask;
+        while broad_check != 0 {
+            let lane: usize = broad_check.trailing_zeros() as usize;
+            broad_check &= broad_check - 1;
+            if dyn_bounds
+                .intersect_ray_near(
+                    Vec3::new(pkt.ox[lane], pkt.oy[lane], pkt.oz[lane]),
+                    Vec3::new(pkt.ix[lane], pkt.iy[lane], pkt.iz[lane]),
+                    t_min,
+                    best_t[lane],
+                )
+                .is_finite()
+            {
+                dyn_active |= 1_u8 << lane;
+            }
+        }
+        if dyn_active == 0 {
+            return out;
+        }
         for inst in instances.iter() {
-            let Some(Some(local_bvh)) = local_bvhs.get(inst.mesh_id) else {
-                continue;
-            };
             let mut hit_box_mask: u8 = 0;
-            let mut check: u8 = active_mask;
+            let mut check: u8 = dyn_active;
             while check != 0 {
                 let radius_val: usize = check.trailing_zeros() as usize;
                 check &= check - 1;
@@ -2862,6 +2963,33 @@ impl World3D {
                 }
             }
             if hit_box_mask == 0 {
+                continue;
+            }
+            let Some(Some(local_bvh)) = local_bvhs.get(inst.mesh_id) else {
+                continue;
+            };
+            if (hit_box_mask & (hit_box_mask - 1)) == 0 {
+                let lane: usize = hit_box_mask.trailing_zeros() as usize;
+                let lo: Vec3 =
+                    inst.inv_model
+                        .mul_point3(Vec3::new(pkt.ox[lane], pkt.oy[lane], pkt.oz[lane]));
+                let ld: Vec3 =
+                    inst.inv_model
+                        .mul_vec3(Vec3::new(pkt.dx[lane], pkt.dy[lane], pkt.dz[lane]));
+                let li: Vec3 = Ray3D::safe_inv_vec(ld);
+                if let Some((dt, di)) = local_bvh.trace_closest_raw(lo, ld, li, t_min, best_t[lane])
+                {
+                    best_t[lane] = dt;
+                    let hit_tri: &BvhTriangle = &local_bvh.get_triangles()[di];
+                    let wn: Vec3 =
+                        Mat4::transform_normal_with_basis(hit_tri.get_normal(), inst.normal_basis);
+                    let hit_mat: PbrMaterial = if hit_tri.get_material_slot() == 0 {
+                        inst.material
+                    } else {
+                        hit_tri.get_material()
+                    };
+                    out[lane] = Some((dt, wn, hit_mat));
+                }
                 continue;
             }
             let mut local_pkt: RayPacket4 = *pkt;
@@ -2937,6 +3065,7 @@ impl World3D {
         let Self {
             bvh,
             dynamic_instances,
+            dynamic_instances_bounds,
             mesh_local_bvhs,
             ..
         } = self;
@@ -2944,7 +3073,7 @@ impl World3D {
         let mut dc: u32 = u32::MAX;
         Self::trace_any_shadow_with_instances(
             bvh.as_ref(),
-            dynamic_instances.as_slice(),
+            (dynamic_instances.as_slice(), *dynamic_instances_bounds),
             mesh_local_bvhs.as_slice(),
             (
                 ray.get_origin(),
@@ -2980,12 +3109,13 @@ impl World3D {
         let Self {
             bvh,
             dynamic_instances,
+            dynamic_instances_bounds,
             mesh_local_bvhs,
             ..
         } = self;
         let raw: [Option<(f32, Vec3, PbrMaterial)>; 4] = Self::trace_closest_packet4_with_instances(
             bvh.as_ref(),
-            dynamic_instances.as_slice(),
+            (dynamic_instances.as_slice(), *dynamic_instances_bounds),
             mesh_local_bvhs.as_slice(),
             pkt,
             active_mask,
@@ -3032,13 +3162,14 @@ impl World3D {
         let Self {
             bvh,
             dynamic_instances,
+            dynamic_instances_bounds,
             mesh_local_bvhs,
             ..
         } = self;
         let (blend_factor, normal, material): (f32, Vec3, PbrMaterial) =
             Self::trace_closest_with_instances(
                 bvh.as_ref(),
-                dynamic_instances.as_slice(),
+                (dynamic_instances.as_slice(), *dynamic_instances_bounds),
                 mesh_local_bvhs.as_slice(),
                 (
                     ray.get_origin(),
@@ -3647,15 +3778,24 @@ impl World3D {
         }
         let mut ocean_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x2E808E), 0.05, 0.06, 0.86);
         let _: &mut PbrMaterial = ocean_mat.set_surface_detail(SurfaceDetailMode::OceanWater);
+        let ocean_lod0: Mesh3D = Mesh3D::coastal_ocean_ring(
+            CITY_OCEAN_MESH_NAME,
+            CITY_OCEAN_SPAN_M,
+            ground_w * 0.5,
+            ground_d * 0.5,
+            64,
+            ocean_mat,
+        );
+        let ocean_lod1: Mesh3D = Mesh3D::coastal_ocean_ring(
+            &format!("{CITY_OCEAN_MESH_NAME}_{MESH_LOD1_SUFFIX}"),
+            CITY_OCEAN_SPAN_M,
+            ground_w * 0.5,
+            ground_d * 0.5,
+            24,
+            ocean_mat,
+        );
         let ocean_mesh: usize =
-            world.register_mesh(MeshLodChain::from_mesh(Mesh3D::coastal_ocean_ring(
-                CITY_OCEAN_MESH_NAME,
-                CITY_OCEAN_SPAN_M,
-                ground_w * 0.5,
-                ground_d * 0.5,
-                24,
-                ocean_mat,
-            )));
+            world.register_mesh(MeshLodChain::from_two_levels(ocean_lod0, ocean_lod1));
         let _: usize = world.spawn_object(
             CITY_OCEAN_MESH_NAME,
             ocean_mesh,
@@ -4113,10 +4253,10 @@ impl World3D {
         let aventador_mat: PbrMaterial =
             Self::hero_vehicle_material(HeroVehicleStyle::AventadorV12);
         let shelby_mat: PbrMaterial = Self::hero_vehicle_material(HeroVehicleStyle::ShelbyCobra);
-        let aventador_mesh: usize = world.register_mesh(MeshLodChain::with_mid_lod(
+        let aventador_mesh: usize = world.register_mesh(MeshLodChain::single_level(
             build_lamborghini_chassis_mesh(CITY_MESH_AVENTADOR, aventador_mat),
         ));
-        let shelby_mesh: usize = world.register_mesh(MeshLodChain::with_mid_lod(
+        let shelby_mesh: usize = world.register_mesh(MeshLodChain::single_level(
             build_mustang_s650_chassis_mesh(CITY_MESH_SHELBY, shelby_mat),
         ));
         let aventador_cockpit_mesh: usize =
@@ -4149,11 +4289,11 @@ impl World3D {
         let lambo_wheel_proto: Mesh3D = build_lamborghini_wheel_mesh(WHEEL_MESH_LAMBORGHINI);
         let lambo_wheel_mat: PbrMaterial = lambo_wheel_proto.get_material();
         let lambo_wheel_mesh: usize =
-            world.register_mesh(MeshLodChain::with_mid_lod(lambo_wheel_proto));
+            world.register_mesh(MeshLodChain::single_level(lambo_wheel_proto));
         let mustang_wheel_proto: Mesh3D = build_mustang_s650_wheel_mesh(WHEEL_MESH_MUSTANG);
         let mustang_wheel_mat: PbrMaterial = mustang_wheel_proto.get_material();
         let mustang_wheel_mesh: usize =
-            world.register_mesh(MeshLodChain::with_mid_lod(mustang_wheel_proto));
+            world.register_mesh(MeshLodChain::single_level(mustang_wheel_proto));
         let npc_sedan_wheel_proto: Mesh3D =
             build_npc_wheel_mesh(SculptedVehicleKind::NpcSedan, WHEEL_MESH_NPC_SEDAN);
         let npc_wheel_mat: PbrMaterial = npc_sedan_wheel_proto.get_material();
@@ -4846,8 +4986,21 @@ impl World3D {
             } else {
                 0.0
             };
+            let outward_flip: Quat = if side_sign < 0.0 {
+                Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), PI)
+            } else {
+                Quat::identity()
+            };
+            let oriented_spin: f32 = if side_sign < 0.0 {
+                -wheel_spin_rad
+            } else {
+                wheel_spin_rad
+            };
             let local_wheel_rot: Quat = if fold_eased <= 1.0e-4 {
-                Quat::from_euler_yxz(steer_angle, wheel_spin_rad, 0.0)
+                let steer_quat: Quat = Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), steer_angle);
+                let spin_quat: Quat =
+                    Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), oriented_spin);
+                steer_quat.mul_quat(outward_flip).mul_quat(spin_quat)
             } else {
                 let steer_quat: Quat = Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), steer_angle);
                 let fold_quat: Quat = Quat::from_axis_angle(
@@ -4855,12 +5008,19 @@ impl World3D {
                     -side_sign * FRAC_PI_2 * fold_eased,
                 );
                 let spin_quat: Quat =
-                    Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), wheel_spin_rad);
-                steer_quat.mul_quat(fold_quat).mul_quat(spin_quat)
+                    Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), oriented_spin);
+                steer_quat
+                    .mul_quat(fold_quat)
+                    .mul_quat(outward_flip)
+                    .mul_quat(spin_quat)
             };
             let wheel_rot: Quat = base_rot.mul_quat(local_wheel_rot);
-            let wheel_tr: Transform3D =
-                Transform3D::from_trs(world_pos, wheel_rot, Vec3::splat(car_scale));
+            let width_scale: f32 = if is_front { 0.92 } else { 1.12 };
+            let wheel_tr: Transform3D = Transform3D::from_trs(
+                world_pos,
+                wheel_rot,
+                Vec3::new(car_scale * width_scale, car_scale, car_scale),
+            );
             let mesh_id_opt: Option<usize> = self
                 .get_objects()
                 .get(obj_idx)
@@ -5189,7 +5349,7 @@ impl World3D {
             indices,
             PbrMaterial::neon(Color::rgb(205, 244, 255), 4.2),
         );
-        mesh.set_is_closed(true);
+        mesh.set_is_closed(false);
         mesh
     }
 
@@ -7894,47 +8054,50 @@ impl World3D {
                 let turb_a: f32 = (phase_base).sin();
                 let turb_b: f32 = (phase_base * 1.63 + 0.7).cos();
                 let turb_c: f32 = (phase_base * 2.41 - 0.5).sin();
-                let (base_rad, base_len, mat): (f32, f32, PbrMaterial) = match layer_idx {
-                    0 => {
-                        let rad: f32 = 0.056 * car_scale * (0.90 + 0.14 * turb_a);
-                        let len: f32 = (0.44 + 0.40 * speed_ratio)
-                            * car_scale
-                            * flame_intensity
-                            * (0.90 + 0.16 * turb_b);
-                        let m: PbrMaterial = PbrMaterial::neon(Color::rgb(212, 246, 255), 4.8);
-                        (rad, len, m)
-                    }
-                    1 => {
-                        let rad: f32 = 0.092 * car_scale * (0.86 + 0.18 * turb_b);
-                        let len: f32 = (0.78 + 0.66 * speed_ratio)
-                            * car_scale
-                            * flame_intensity
-                            * (0.86 + 0.20 * turb_c);
-                        let m: PbrMaterial = if is_backfire_dominant {
-                            PbrMaterial::neon(Color::rgb(255, 174, 44), 4.0)
-                        } else {
-                            PbrMaterial::neon(Color::rgb(52, 214, 255), 3.7)
-                        };
-                        (rad, len, m)
-                    }
-                    _ => {
-                        let rad: f32 = 0.132 * car_scale * (0.82 + 0.24 * turb_c);
-                        let len: f32 = (1.12 + 0.96 * speed_ratio)
-                            * car_scale
-                            * flame_intensity
-                            * (0.82 + 0.26 * turb_a);
-                        let m: PbrMaterial = PbrMaterial::neon(Color::rgb(255, 118, 22), 3.2);
-                        (rad, len, m)
-                    }
-                };
+                let (base_rad, base_len, stage_z_off, mat): (f32, f32, f32, PbrMaterial) =
+                    match layer_idx {
+                        0 => {
+                            let rad: f32 = 0.078 * car_scale * (0.90 + 0.14 * turb_a);
+                            let len: f32 = (0.42 + 0.34 * speed_ratio)
+                                * car_scale
+                                * flame_intensity
+                                * (0.90 + 0.16 * turb_b);
+                            let m: PbrMaterial = PbrMaterial::neon(Color::rgb(225, 248, 255), 5.6);
+                            (rad, len, 0.0, m)
+                        }
+                        1 => {
+                            let rad: f32 = 0.064 * car_scale * (0.86 + 0.18 * turb_b);
+                            let len: f32 = (0.56 + 0.48 * speed_ratio)
+                                * car_scale
+                                * flame_intensity
+                                * (0.86 + 0.20 * turb_c);
+                            let m: PbrMaterial = if is_backfire_dominant {
+                                PbrMaterial::neon(Color::rgb(255, 174, 44), 4.4)
+                            } else {
+                                PbrMaterial::neon(Color::rgb(52, 214, 255), 4.2)
+                            };
+                            (rad, len, 0.26 * car_scale * flame_intensity, m)
+                        }
+                        _ => {
+                            let rad: f32 = 0.048 * car_scale * (0.82 + 0.24 * turb_c);
+                            let len: f32 = (0.64 + 0.56 * speed_ratio)
+                                * car_scale
+                                * flame_intensity
+                                * (0.82 + 0.26 * turb_a);
+                            let m: PbrMaterial = PbrMaterial::neon(Color::rgb(255, 118, 22), 3.6);
+                            (rad, len, 0.58 * car_scale * flame_intensity, m)
+                        }
+                    };
                 let flick_yaw: f32 = turb_a * (0.045 + (layer_idx as f32) * 0.025);
                 let flick_pitch: f32 = turb_b * (0.040 + (layer_idx as f32) * 0.022);
                 let spin_roll: f32 = (t_secs * (12.0 + (layer_idx as f32) * 7.0)
                     + (pipe_idx as f32) * 1.5)
                     .rem_euclid(2.0 * PI);
                 let flick_rot: Quat = Quat::from_euler_yxz(flick_yaw, flick_pitch, spin_roll);
+                let stage_tip: Vec3 =
+                    world_tip.add(car_rot.rotate_vec3(Vec3::new(0.0, 0.0, stage_z_off)));
                 let cone_tr: Transform3D = Transform3D::from_trs(
-                    world_tip,
+                    stage_tip,
                     car_rot.mul_quat(flick_rot),
                     Vec3::new(base_rad, base_rad, base_len.max(0.08)),
                 );
@@ -11988,12 +12151,18 @@ impl World3D {
                         emissive_color
                     };
                     let peak: f32 = eff.get_x().max(eff.get_y()).max(eff.get_z()).max(1.0);
+                    let emit_peak: f32 = emissive_color
+                        .get_x()
+                        .max(emissive_color.get_y())
+                        .max(emissive_color.get_z())
+                        .clamp(1.0, 8.0);
+                    let enc_mode: f32 = 2.0 + emit_peak * 0.05;
                     (
                         [
                             (eff.get_x() / peak).clamp(0.0, 1.0),
                             (eff.get_y() / peak).clamp(0.0, 1.0),
                             (eff.get_z() / peak).clamp(0.0, 1.0),
-                            2.0,
+                            enc_mode,
                         ],
                         met_val,
                         rough_val,
@@ -12066,6 +12235,10 @@ impl World3D {
             let levels: &[Mesh3D] = chain.get_levels().as_slice();
             let lod1_range: (u32, u32) = if let (Some(lod0), Some(lod1)) =
                 (levels.first(), levels.get(1))
+                && !matches!(
+                    lod0.get_material().get_surface_detail(),
+                    SurfaceDetailMode::OceanWater | SurfaceDetailMode::RiverWater
+                )
                 && lod1.get_indices().len() > 16
                 && lod1.get_indices().len() < lod0.get_indices().len()
             {
@@ -13634,6 +13807,13 @@ impl World3D {
             coalesce_pbr_batches_into(&mut scratch.batcher, instances, draw_batches)
         };
         let textures: &[Texture2D3D] = self.get_textures().as_slice();
+        let active_ctx_epoch: u64 = Self::gpu_context_epoch();
+        if scratch.uploaded_texture_context_epoch != active_ctx_epoch {
+            for watermark in scratch.uploaded_texture_min_mip.iter_mut() {
+                *watermark = u8::MAX;
+            }
+            scratch.uploaded_texture_context_epoch = active_ctx_epoch;
+        }
         if scratch.uploaded_texture_min_mip.len() < textures.len() {
             scratch
                 .uploaded_texture_min_mip
@@ -13731,6 +13911,27 @@ impl World3D {
             belt.get_frame_time_us_used(),
         );
         out.set_stats(stats);
+    }
+
+    /// Returns the process-wide GPU texture context epoch incremented whenever a graphics context is restored and requires PBR mipmap re-upload.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Current monotonic GPU texture context epoch.
+    #[must_use]
+    pub fn gpu_context_epoch() -> u64 {
+        GPU_PBR_TEXTURE_CONTEXT_EPOCH.load(Ordering::Acquire)
+    }
+
+    /// Signals that the active GPU graphics context was lost and restored (for example WebGL2 `webglcontextrestored`), invalidating all resident `World3D` PBR mipmap watermarks so textures re-upload on the next frame.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Newly incremented GPU texture context epoch.
+    pub fn notify_gpu_context_restored() -> u64 {
+        GPU_PBR_TEXTURE_CONTEXT_EPOCH
+            .fetch_add(1, Ordering::AcqRel)
+            .wrapping_add(1)
     }
 
     /// Populates a recycled `GpuPbrScenePass` in-place with quantized 24-byte PBR geometry, SIMD frustum and meshlet normal-cone culling, 64-bit instanced sorting, LBS/DQS skinning, morph weights, local lights, SH9 IBL, and budget-capped incremental mip uploads with zero steady-state heap allocations.

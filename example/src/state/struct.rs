@@ -551,7 +551,7 @@ pub struct WaterSignals {
 }
 
 /// Zero-boot-cost lazy `GameScene` wrapper deferring `GyroLiquidGameScene` allocation until `/water` is visited.
-#[derive(Clone, Debug, Getter)]
+#[derive(Clone, Data, Debug)]
 pub struct LazyWaterScene {
     /// Shared lazily allocated liquid scene handle (`None` at boot until `/water` is visited).
     pub(crate) scene_cell: Rc<RefCell<Option<GyroLiquidGameScene>>>,
@@ -573,6 +573,11 @@ pub struct LazyWaterScene {
     pub(crate) droplet_cooldown: Rc<Cell<f32>>,
     /// Remaining cooldown seconds between heavy liquid slosh swish cues.
     pub(crate) slosh_cooldown: Rc<Cell<f32>>,
+    /// Optional viewport-local pointer interaction state confining water splash SFX strictly to the `/water` canvas.
+    #[get(pub(crate))]
+    #[get_mut(pub(crate))]
+    #[set(pub(crate))]
+    pub(crate) water_pointer_state: Option<Rc<Cell<Game2dPointerState>>>,
 }
 
 /// Serializable snapshot of user-configurable showcase shell and runtime preferences persisted via `Context` storage.
@@ -593,6 +598,42 @@ pub struct ShowcasePersistedSettings {
     /// Whether the adaptive render router auto-switches backends.
     #[get(type(copy))]
     pub(crate) adaptive_auto_switch: bool,
+    /// Whether game procedural audio output is muted across `/game`, `/game3d`, and `/water`.
+    #[get(type(copy))]
+    pub(crate) game_audio_muted: bool,
+    /// Persisted `/game3d` graphics quality preset index (`0..=4`).
+    #[get(type(copy))]
+    pub(crate) engine3d_preset_idx: usize,
+    /// Persisted `/game3d` ray-tracing mode index (`0..=3`).
+    #[get(type(copy))]
+    pub(crate) engine3d_rt_idx: usize,
+    /// Persisted `/game3d` TSR temporal upscaler index (`0..=2`).
+    #[get(type(copy))]
+    pub(crate) engine3d_tsr_idx: usize,
+    /// Persisted `/game3d` internal resolution scale percentage (`40..=125`).
+    #[get(type(copy))]
+    pub(crate) engine3d_res_scale_pct: u16,
+    /// Persisted `/game3d` active hero supercar index (`0..=1`).
+    #[get(type(copy))]
+    pub(crate) engine3d_vehicle_idx: usize,
+    /// Persisted `/game3d` time-of-day preset enum code.
+    #[get(type(copy))]
+    pub(crate) engine3d_time_preset_idx: u8,
+    /// Persisted `/game3d` weather preset enum code.
+    #[get(type(copy))]
+    pub(crate) engine3d_weather_idx: u8,
+    /// Persisted `/game3d` camera mode enum code.
+    #[get(type(copy))]
+    pub(crate) engine3d_camera_mode: u8,
+    /// Persisted `/water` vessel liquid fill percentage (`15..=90`).
+    #[get(type(copy))]
+    pub(crate) water_fill_pct: u8,
+    /// Persisted `/water` liquid viscosity preset index (`0..=2`).
+    #[get(type(copy))]
+    pub(crate) water_viscosity_idx: usize,
+    /// Persisted `/water` buoyant floating bodies toggle.
+    #[get(type(copy))]
+    pub(crate) water_buoyant_enabled: bool,
 }
 
 /// Reactive application state powering the cross-platform showcase with minimal boot signals and lazy route-scoped signal groups.
@@ -632,6 +673,21 @@ pub struct ShowcaseState {
     /// Viewport-local `/game` pointer aim and press state.
     #[get(pub(crate))]
     pub(crate) game_pointer_state: Rc<Cell<Game2dPointerState>>,
+    /// Viewport-local `/water` pointer press and stir state confining splash SFX to the liquid canvas.
+    #[get(pub(crate))]
+    pub(crate) water_pointer_state: Rc<Cell<Game2dPointerState>>,
+    /// Active persistence context stored by `bind_persistence` so lazily initialized 3D/water signal groups save changes immediately.
+    #[get(pub(crate))]
+    pub(crate) persisted_ctx: Rc<RefCell<Option<Context>>>,
+    /// Last loaded or saved `ShowcasePersistedSettings` snapshot retained for lazy signal-group restoration.
+    #[get(pub(crate))]
+    pub(crate) saved_settings_cache: Rc<Cell<ShowcasePersistedSettings>>,
+    /// Guard preventing duplicate reactive persistence effects on lazily materialized `/game3d` signals.
+    #[get(pub(crate))]
+    pub(crate) engine3d_persist_bound: Rc<Cell<bool>>,
+    /// Guard preventing duplicate reactive persistence effects on lazily materialized `/water` signals.
+    #[get(pub(crate))]
+    pub(crate) water_persist_bound: Rc<Cell<bool>>,
     /// Shared cross-platform procedural game audio session powering `/game`, `/game3d`, and `/water`.
     pub(crate) game_audio: GameAudioSession,
     /// Global game audio mute toggle synchronized across `/game`, `/game3d`, and `/water`.
@@ -819,6 +875,10 @@ pub(crate) struct Game2dPointerState {
     #[get(pub(crate), type(copy))]
     #[set(pub(crate))]
     pub(crate) valid: bool,
+    /// Latched single-frame click trigger set only on in-viewport `PointerDown` and consumed on the next fixed tick.
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) pending_click: bool,
 }
 
 /// Zero-allocation gameplay telemetry used by inline playability controls and tests.

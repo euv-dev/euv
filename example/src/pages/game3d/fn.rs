@@ -59,9 +59,14 @@ pub(crate) fn mount_game3d_page(state: &ShowcaseState, tokens: ThemeTokens) -> N
         let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         style! {
             Width::Size(Length::Percent(100.0))
+            Width::Min(Length::Number(0.0))
+            Height::Size(Length::Number(20.0))
+            Flex::Shrink(FlexFactor::None)
+            Layout::Overflow(Overflow::Hidden)
             Text::Size(Length::Number(12.5))
             Text::Weight(FontWeight::SemiBold)
             Text::Family(FontFamily::Monospace)
+            Text::Overflow(TextOverflow::Ellipsis)
             Text::Color(live.get_palette().get_foreground())
         }
     };
@@ -133,8 +138,13 @@ pub(crate) fn mount_game3d_page(state: &ShowcaseState, tokens: ThemeTokens) -> N
         let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         style! {
             Width::Size(Length::Percent(100.0))
+            Width::Min(Length::Number(0.0))
+            Height::Size(Length::Number(18.0))
+            Flex::Shrink(FlexFactor::None)
+            Layout::Overflow(Overflow::Hidden)
             Text::Size(Length::Number(12.0))
             Text::Family(FontFamily::Monospace)
+            Text::Overflow(TextOverflow::Ellipsis)
             Text::Color(live.get_palette().get_muted_foreground())
         }
     };

@@ -6,7 +6,7 @@ use super::*;
 ///
 /// - `&[u8]` - ASCII text bytes (`0..128`).
 /// - `f32` - Font size in logical pixels.
-/// - `f32` - Bold advance multiplier (`1.0`, `1.03`, or `1.08`).
+/// - `f32` - Bold advance multiplier (`1.0`, `1.03`, `1.04`, or `1.08`).
 /// - `f32` - Additional per-glyph letter spacing in logical pixels.
 /// - `bool` - `true` when `FontFamily::Monospace` is active.
 ///

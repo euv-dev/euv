@@ -38,6 +38,10 @@ pub struct PointerEvent {
     /// Active keyboard modifiers.
     #[get(type(copy))]
     pub(crate) modifiers: Modifiers,
+    /// Optional raw unaccelerated relative pointer delta `(dx, dy)` supplied by OS/browser pointer-lock or raw input APIs (`movementX`/`movementY`, Cocoa `deltaX`/`deltaY`, Win32 `WM_INPUT`, X11 warp).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) raw_delta: Option<Point>,
 }
 
 /// Unified keyboard event payload.

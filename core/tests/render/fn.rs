@@ -7518,6 +7518,7 @@ fn macos_headless_metal_layer_delegate_and_platform_live_resize_contracts() {
             last_telemetry: MacOsPresentTelemetry::default(),
             metal_driver,
             pointer_inside: false,
+            pointer_locked: false,
             cached_glyph_atlas: (0, 0, 0),
             cached_image_atlas: (0, 0, 0),
         },
@@ -7694,6 +7695,8 @@ fn linux_headless_wayland_xdg_shm_and_present_mode_contracts() {
             xdg_surface: 0,
             xdg_toplevel: 0,
             xdg_state: Some(Arc::clone(&xdg_state)),
+            pointer_locked: false,
+            pointer_lock_center: (0, 0),
         },
     );
     let mut drained: Vec<WindowEvent> = Vec::new();
@@ -14239,5 +14242,178 @@ fn app_launch_bg_native_action_syncs_and_deduplicates_light_and_dark_surfaces() 
                 "1".to_string(),
             ),
         ]
+    );
+}
+
+#[test]
+fn opaque_fullscreen_portal_never_overwrites_persisted_launch_bg() {
+    static CAPTURED_FS: OnceLock<Mutex<Vec<(String, String, String)>>> = OnceLock::new();
+    fn capture_fs_launch_bg(kind: &str, arg1: &str, arg2: &str) -> bool {
+        if let Ok(mut guard) = CAPTURED_FS.get_or_init(|| Mutex::new(Vec::new())).lock() {
+            guard.push((kind.to_string(), arg1.to_string(), arg2.to_string()));
+        }
+        true
+    }
+    reset_reactive_runtime();
+    if let Ok(mut guard) = CAPTURED_FS.get_or_init(|| Mutex::new(Vec::new())).lock() {
+        guard.clear();
+    }
+    register_native_action_bridge(capture_fs_launch_bg);
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(320, 240).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win).set_clear_color(COLOR_WHITE);
+    let mut app: App = App::with_platform(cfg, Box::new(HeadlessPlatform::default())).unwrap();
+    let open_sig: Signal<bool> = Signal::new(false);
+    let _: NodeId = app.mount(move || {
+        let mut ctx: Context = current_context();
+        let root: NodeId = ctx.view(
+            Style::default()
+                .column()
+                .width(Length::Number(320.0))
+                .height(Length::Number(240.0))
+                .background(COLOR_WHITE),
+        );
+        let mut portal_style: Style = Style::default()
+            .column()
+            .width(Length::Number(320.0))
+            .height(Length::Number(240.0))
+            .background(Color::rgb(9, 9, 11));
+        let _: &mut LayoutStyle = portal_style
+            .get_mut_layout()
+            .set_display(Display::None)
+            .set_position(Position::Fixed)
+            .set_top(Some(0.0))
+            .set_right(Some(0.0))
+            .set_bottom(Some(0.0))
+            .set_left(Some(0.0))
+            .set_z_index(1200);
+        let portal: NodeId = ctx.portal(portal_style);
+        let root_scene: SceneHandle = ctx.get_scene().clone();
+        let _: () = root_scene.with_write(
+            |tree: &mut SceneTree| {
+                tree.append_child(root, portal);
+            },
+            (),
+        );
+        let portal_scene: SceneHandle = ctx.get_scene().clone();
+        let _: Effect = Effect::new(move || {
+            let show: bool = open_sig.get();
+            portal_scene.with_write(
+                |tree: &mut SceneTree| {
+                    if let Some(node) = tree.get_node_mut(portal) {
+                        let _: &mut LayoutStyle = node
+                            .get_mut_style()
+                            .get_mut_layout()
+                            .set_display(if show { Display::Flex } else { Display::None });
+                        tree.mark_dirty(portal, DIRTY_LAYOUT | DIRTY_PAINT);
+                    }
+                },
+                (),
+            );
+        });
+        root
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: bool = open_sig.set(true);
+    let _: FrameStats = app.step_frame().unwrap();
+    let _: FrameStats = app.step_frame().unwrap();
+    EXTERNAL_NATIVE_ACTION_BRIDGE.store(null_mut(), Ordering::Release);
+    let events: Vec<(String, String, String)> = CAPTURED_FS
+        .get_or_init(|| Mutex::new(Vec::new()))
+        .lock()
+        .map(|g: MutexGuard<'_, Vec<(String, String, String)>>| {
+            g.iter()
+                .filter(|item: &&(String, String, String)| item.0 == NATIVE_ACTION_LAUNCH_BG)
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
+    assert_eq!(
+        events,
+        vec![(
+            NATIVE_ACTION_LAUNCH_BG.to_string(),
+            "FFFFFF".to_string(),
+            "0".to_string(),
+        )],
+        "opaque dark fullscreen portal must not overwrite persisted light launch_bg"
+    );
+}
+
+#[test]
+fn webgl2_gles3_shaders_remove_flat_qualifiers_and_align_world_space_sky_with_metal() {
+    let shaders: [(&str, &str); 6] = [
+        ("GLSL_ES3_UI_VERTEX_SHADER", GLSL_ES3_UI_VERTEX_SHADER),
+        ("GLSL_ES3_UI_FRAGMENT_SHADER", GLSL_ES3_UI_FRAGMENT_SHADER),
+        ("GLSL_ES3_PBR_SKY_VERT_SHADER", GLSL_ES3_PBR_SKY_VERT_SHADER),
+        ("GLSL_ES3_PBR_SKY_FRAG_SHADER", GLSL_ES3_PBR_SKY_FRAG_SHADER),
+        (
+            "GLSL_ES3_PBR_SCENE_VERT_SHADER",
+            GLSL_ES3_PBR_SCENE_VERT_SHADER,
+        ),
+        (
+            "GLSL_ES3_PBR_SCENE_FRAG_SHADER",
+            GLSL_ES3_PBR_SCENE_FRAG_SHADER,
+        ),
+    ];
+    for (name, src) in shaders {
+        assert!(
+            !src.contains("flat out") && !src.contains("flat in"),
+            "{name} must not declare flat out/in varyings that fail Android ANGLE GLES 3.1 link"
+        );
+    }
+    assert!(
+        GLSL_ES3_PBR_SCENE_VERT_SHADER.contains("gl_VertexID + u_draw_offsets.x"),
+        "GLSL ES3 PBR vertex shader must offset morph vertex index by u_draw_offsets.x"
+    );
+    assert!(
+        GLSL_ES3_PBR_SKY_FRAG_SHADER.contains("uniform mat4 u_view_proj;")
+            && GLSL_ES3_PBR_SKY_FRAG_SHADER.contains("pbr_inverse_mat4")
+            && GLSL_ES3_PBR_SKY_FRAG_SHADER.contains("pbr_eval_sky_radiance")
+            && !GLSL_ES3_PBR_SKY_FRAG_SHADER.contains("length(v_uv - sun_uv)"),
+        "GLSL ES3 PBR sky shader must use world-space ray unprojection matching Metal"
+    );
+}
+
+#[test]
+fn software_renderer_distinguishes_serif_and_sans_families_in_pixels() {
+    let mut sans_style: TextStyle = TextStyle::default();
+    let _: &mut TextStyle = sans_style
+        .set_font_size(28.0)
+        .set_family(FontFamily::Sans)
+        .set_color(Color::rgb(255, 255, 255));
+    let mut serif_style: TextStyle = sans_style;
+    let _: &mut TextStyle = serif_style.set_family(FontFamily::Serif);
+    let mut dl_sans: DisplayList = DisplayList::default();
+    dl_sans.reset(Size::new(160.0, 64.0), 1.0);
+    dl_sans.push(DrawCommand::Clear(Color::rgb(0, 0, 0)));
+    dl_sans.push(DrawCommand::TextRun {
+        rect: Rect::new(8.0, 8.0, 140.0, 48.0),
+        text: "HIT".to_string(),
+        style: sans_style,
+    });
+    let mut dl_serif: DisplayList = DisplayList::default();
+    dl_serif.reset(Size::new(160.0, 64.0), 1.0);
+    dl_serif.push(DrawCommand::Clear(Color::rgb(0, 0, 0)));
+    dl_serif.push(DrawCommand::TextRun {
+        rect: Rect::new(8.0, 8.0, 140.0, 48.0),
+        text: "HIT".to_string(),
+        style: serif_style,
+    });
+    let mut sw: SoftwareRenderer = SoftwareRenderer::with_font_provider(
+        160,
+        64,
+        RenderConfig::software(),
+        NativeSystemFont::deterministic(),
+    );
+    let _: (usize, usize) =
+        sw.render_with_physical_size(&dl_sans, DamageRegion::full(), Some((160, 64)));
+    let sans_px: Vec<u8> = sw.get_framebuffer().get_pixels().to_vec();
+    let _: (usize, usize) =
+        sw.render_with_physical_size(&dl_serif, DamageRegion::full(), Some((160, 64)));
+    let serif_px: Vec<u8> = sw.get_framebuffer().get_pixels().to_vec();
+    assert_ne!(
+        sans_px, serif_px,
+        "SoftwareRenderer must produce distinct pixels for FontFamily::Serif vs FontFamily::Sans"
     );
 }

@@ -1109,53 +1109,35 @@ pub(crate) fn sample_projected_boat(
         let mut g_c: f32 = base[1];
         let mut b_c: f32 = base[2];
         if direct_pass {
-            let grain_lo: f32 = ocean_value_noise_2d(px * 0.38 + 11.3, py * 0.38 - 4.7);
-            let grain_hi: f32 = ocean_value_noise_2d(px * 1.15 - 5.2, py * 1.15 + 8.3);
-            let grain: f32 = 0.958 + 0.052 * grain_lo + 0.032 * grain_hi;
-            let height_grad: f32 = 0.90 + 0.14 * fluid_smoothstep(0.0, 1.35, ly);
+            let height_grad: f32 = 0.92 + 0.12 * fluid_smoothstep(0.0, 1.35, ly);
             let facet_kind: u8 = tri.get_facet_kind();
             let cavity_ao: f32 = if facet_kind == 3 {
-                0.66 + 0.34 * fluid_smoothstep(0.18, 0.56, ly)
+                0.70 + 0.30 * fluid_smoothstep(0.18, 0.56, ly)
             } else {
                 1.0
             };
-            let is_sail: bool = facet_kind == 2 || facet_kind == 5;
-            let is_sun_side: bool = facet_kind == 0 || facet_kind == 1 || facet_kind == 2;
-            let fold_overlap: f32 = if is_sail {
-                let band_lo: f32 = fluid_smoothstep(0.18, 0.30, ly);
-                let band_hi: f32 = 1.0 - fluid_smoothstep(0.58, 0.78, ly);
-                1.0 - 0.22 * band_lo * band_hi
+            let is_glass: bool = facet_kind == 2;
+            let is_teak: bool = facet_kind == 6;
+            let surface_mod: f32 = if is_teak {
+                let plank: f32 = 0.94 + 0.06 * ((px * 0.45 + py * 0.20).sin() * 0.5 + 0.5);
+                plank * height_grad
+            } else if is_glass {
+                let sky_sheen: f32 = 0.88 + 0.26 * fluid_smoothstep(0.45, 0.92, ly);
+                sky_sheen
             } else {
-                1.0
+                height_grad * cavity_ao
             };
-            let crease_bevel: f32 = if min_d_px > 0.0 && min_d_px < 2.6 {
-                let fold_w: f32 = 1.0 - fluid_smoothstep(0.2, 2.6, min_d_px);
-                if facet_kind == 3 {
-                    1.0 - 0.14 * fold_w
-                } else {
-                    1.0 + 0.10 * fold_w
-                }
-            } else {
-                1.0
-            };
-            let paper_mod: f32 = grain * height_grad * cavity_ao * fold_overlap * crease_bevel;
-            let sail_sss: f32 = if is_sail {
-                let thin_top: f32 = 0.38 + 0.62 * fluid_smoothstep(0.28, 1.32, ly);
-                let side_w: f32 = if facet_kind == 2 { 1.0 } else { 0.68 };
-                thin_top * side_w * 0.46
-            } else if is_sun_side {
-                0.18 * fluid_smoothstep(0.12, 0.68, ly)
-            } else {
-                0.05
-            };
-            let rim_glow: f32 = if is_sun_side && min_d_px > 0.0 && min_d_px < 2.5 {
-                (1.0 - fluid_smoothstep(0.2, 2.5, min_d_px)) * 0.32
+            let rim_glow: f32 = if (facet_kind == 1 || facet_kind == 2 || facet_kind == 5)
+                && min_d_px > 0.0
+                && min_d_px < 2.2
+            {
+                (1.0 - fluid_smoothstep(0.2, 2.2, min_d_px)) * 0.22
             } else {
                 0.0
             };
-            r_c = r_c * paper_mod + sail_sss * 1.18 + rim_glow * 1.16;
-            g_c = g_c * paper_mod + sail_sss * 0.84 + rim_glow * 0.96;
-            b_c = b_c * paper_mod + sail_sss * 0.42 + rim_glow * 0.68;
+            r_c = r_c * surface_mod + rim_glow * 1.12;
+            g_c = g_c * surface_mod + rim_glow * 1.04;
+            b_c = b_c * surface_mod + rim_glow * 0.92;
         }
         if tri_cov >= 0.995 {
             if z_val < best_opaque_z {

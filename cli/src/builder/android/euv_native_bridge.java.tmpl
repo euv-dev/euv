@@ -63,6 +63,22 @@ public final class EuvNativeBridge {
     private static int[] glyphPixels = new int[0];
     private static final Typeface[] GLYPH_TYPEFACES = new Typeface[8];
 
+    private static PendingIntent buildNotificationPendingIntent(Activity act, int requestCode, String targetUri) {
+        Intent launch = new Intent(act, EuvActivity.class);
+        launch.setAction(Intent.ACTION_VIEW);
+        launch.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        if (targetUri != null && !targetUri.trim().isEmpty()) {
+            String trimmed = targetUri.trim();
+            launch.setData(Uri.parse(trimmed));
+            launch.putExtra("euv_notification_route", trimmed);
+        }
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= 23) {
+            flags |= PendingIntent.FLAG_IMMUTABLE;
+        }
+        return PendingIntent.getActivity(act, requestCode, launch, flags);
+    }
+
     private static Typeface resolveTypeface(int styleFlags) {
         int idx = styleFlags & 7;
         Typeface cached = GLYPH_TYPEFACES[idx];
@@ -460,6 +476,13 @@ public final class EuvNativeBridge {
                             }
                             break;
                         }
+                        String notifTitle = a1;
+                        String targetUri = "";
+                        int nlIdx = a1.indexOf('\n');
+                        if (nlIdx >= 0) {
+                            notifTitle = a1.substring(0, nlIdx);
+                            targetUri = a1.substring(nlIdx + 1).trim();
+                        }
                         if (Build.VERSION.SDK_INT >= 33
                             && act.checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
                             act.requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 201);
@@ -477,12 +500,13 @@ public final class EuvNativeBridge {
                             } else {
                                 b = new Notification.Builder(act);
                             }
+                            int nid = "island".equals(k) ? 99 : (++notifSeq);
                             b.setSmallIcon(android.R.drawable.ic_dialog_info)
-                                .setContentTitle(a1.isEmpty() ? "Euv Studio" : a1)
+                                .setContentTitle(notifTitle.isEmpty() ? "Euv Studio" : notifTitle)
                                 .setContentText(a2.isEmpty() ? "Native notification dispatched" : a2)
+                                .setContentIntent(buildNotificationPendingIntent(act, nid, targetUri))
                                 .setAutoCancel(!"island".equals(k))
                                 .setOngoing("island".equals(k));
-                            int nid = "island".equals(k) ? 99 : (++notifSeq);
                             nm.notify(nid, b.build());
                         }
                         break;
@@ -492,7 +516,7 @@ public final class EuvNativeBridge {
                         if (nm == null) {
                             break;
                         }
-                        String[] parts = a1.split("\\|", 4);
+                        String[] parts = a1.split("\\|", 5);
                         String rawId = (parts.length > 0 && !parts[0].isEmpty()) ? parts[0] : "euv-update";
                         int pct = -1;
                         if (parts.length > 1) {
@@ -504,6 +528,7 @@ public final class EuvNativeBridge {
                         }
                         String state = (parts.length > 2) ? parts[2] : "active";
                         String title = (parts.length > 3 && !parts[3].isEmpty()) ? parts[3] : "Updating";
+                        String targetUri = (parts.length > 4) ? parts[4].trim() : "";
                         int nid = 40000 + (rawId.hashCode() & 0x0FFF);
                         if ("cancel".equals(state)) {
                             nm.cancel(nid);
@@ -534,6 +559,7 @@ public final class EuvNativeBridge {
                         b.setSmallIcon(icon)
                             .setContentTitle(title)
                             .setContentText(a2)
+                            .setContentIntent(buildNotificationPendingIntent(act, nid, targetUri))
                             .setOnlyAlertOnce(true)
                             .setOngoing(ongoing)
                             .setAutoCancel(!ongoing);

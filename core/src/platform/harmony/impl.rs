@@ -1057,6 +1057,7 @@ impl WindowController for HarmonyPlatform {
             | WindowCommand::ToggleMaximize(id)
             | WindowCommand::SetResizable(id, _)
             | WindowCommand::SetVisible(id, _)
+            | WindowCommand::SetPointerLock(id, _)
             | WindowCommand::SetStatusBarStyle(id, _) => {
                 if !self.get_windows().contains_key(&id) {
                     return Err(PlatformError::WindowNotFound(id.get_value()));

@@ -293,6 +293,36 @@ unsafe extern "C" {
     ///
     /// - `*mut c_void` - A `*mut c_void` parameter.
     fn CGColorSpaceRelease(space: *mut c_void);
+    /// Connects or disconnects mouse movement from cursor position (`0` = dissociated for pointer lock, `1` = connected).
+    ///
+    /// # Arguments
+    ///
+    /// - `u32` - Boolean flag (`0` to dissociate, `1` to associate).
+    ///
+    /// # Returns
+    ///
+    /// - `i32` - CoreGraphics error status (`0` on success).
+    fn CGAssociateMouseAndMouseCursorPosition(connected: u32) -> i32;
+    /// Hides the macOS cursor on the specified display during pointer lock.
+    ///
+    /// # Arguments
+    ///
+    /// - `u32` - Target `CGDirectDisplayID` (`0` for main display).
+    ///
+    /// # Returns
+    ///
+    /// - `i32` - CoreGraphics error status (`0` on success).
+    fn CGDisplayHideCursor(display: u32) -> i32;
+    /// Restores macOS cursor visibility on the specified display when exiting pointer lock.
+    ///
+    /// # Arguments
+    ///
+    /// - `u32` - Target `CGDirectDisplayID` (`0` for main display).
+    ///
+    /// # Returns
+    ///
+    /// - `i32` - CoreGraphics error status (`0` on success).
+    fn CGDisplayShowCursor(display: u32) -> i32;
     /// Creates a `CGDataProviderRef` retaining `data` (`CFDataRef`) safely across asynchronous compositing.
     ///
     /// # Arguments
@@ -2444,6 +2474,8 @@ pub(crate) fn macos_translate_single_event(
     let utf8_sel: *mut c_void = objc_sel(OBJC_SEL_UTF8_STRING);
     let scroll_x_sel: *mut c_void = objc_sel(OBJC_SEL_SCROLLING_DELTA_X);
     let scroll_y_sel: *mut c_void = objc_sel(OBJC_SEL_SCROLLING_DELTA_Y);
+    let delta_x_sel: *mut c_void = objc_sel(OBJC_SEL_DELTA_X);
+    let delta_y_sel: *mut c_void = objc_sel(OBJC_SEL_DELTA_Y);
     let precise_scroll_sel: *mut c_void = objc_sel(OBJC_SEL_HAS_PRECISE_SCROLL);
     let ev_type: usize = objc_send_usize0(event, type_sel);
     if ev_type == NS_EVENT_APPLICATION_DEFINED {
@@ -2454,10 +2486,14 @@ pub(crate) fn macos_translate_single_event(
     let is_keyboard_event: bool = ev_type == NS_EVENT_KEY_DOWN
         || ev_type == NS_EVENT_KEY_UP
         || ev_type == NS_EVENT_FLAGS_CHANGED;
-    let matched: Option<(WindowId, usize, f32, f32, usize)> = windows
+    let is_mouse_motion: bool =
+        ev_type == NS_EVENT_MOUSE_MOVED || ev_type == NS_EVENT_LEFT_MOUSE_DRAGGED;
+    let matched: Option<(WindowId, usize, f32, f32, usize, bool)> = windows
         .iter()
         .find(|(_, rec): &(&WindowId, &MacOsWindowRecord)| {
-            (ev_win != 0 && rec.get_ns_window() == ev_win) || (is_keyboard_event && ev_win == 0)
+            (ev_win != 0 && rec.get_ns_window() == ev_win)
+                || (is_keyboard_event && ev_win == 0)
+                || (is_mouse_motion && rec.get_pointer_locked())
         })
         .map(|(id, rec): (&WindowId, &MacOsWindowRecord)| {
             (
@@ -2466,13 +2502,14 @@ pub(crate) fn macos_translate_single_event(
                 rec.get_state().get_logical_width(),
                 rec.get_state().get_logical_height(),
                 rec.get_ns_view(),
+                rec.get_pointer_locked(),
             )
         });
     let mut forward_to_appkit: bool = true;
     if matched.is_none() && matches!(ev_type, NS_EVENT_MOUSE_MOVED | NS_EVENT_MOUSE_EXITED) {
         macos_clear_other_windows_pointer_inside(windows, None, out_events);
     }
-    if let Some((wid, ns_window, logical_w, logical_h, view_ptr)) = matched {
+    if let Some((wid, ns_window, logical_w, logical_h, view_ptr, pointer_locked)) = matched {
         let loc: CgPoint = objc_send_point0(event, loc_sel);
         let view_pt: CgPoint = if view_ptr != 0 && ev_win != 0 {
             objc_send_point_from_view(
@@ -2589,13 +2626,35 @@ pub(crate) fn macos_translate_single_event(
             }
             NS_EVENT_MOUSE_MOVED => {
                 macos_clear_other_windows_pointer_inside(windows, Some(wid), out_events);
-                let unoccluded: bool = inside_content
-                    && macos_window_is_unoccluded_at_window_point(ns_window as *mut c_void, loc);
+                let unoccluded: bool = pointer_locked
+                    || (inside_content
+                        && macos_window_is_unoccluded_at_window_point(
+                            ns_window as *mut c_void,
+                            loc,
+                        ));
                 if unoccluded {
                     if let Some(rec) = windows.get_mut(&wid) {
                         rec.set_pointer_inside(true);
                     }
-                    let next_ptr: PointerEvent = PointerEvent::new(
+                    let raw_dx: f32 = if objc_responds_to(event, delta_x_sel) {
+                        objc_send_f64_0(event, delta_x_sel) as f32
+                    } else {
+                        0.0
+                    };
+                    let raw_dy: f32 = if objc_responds_to(event, delta_y_sel) {
+                        objc_send_f64_0(event, delta_y_sel) as f32
+                    } else {
+                        0.0
+                    };
+                    let raw_delta: Option<Point> = if raw_dx.is_finite()
+                        && raw_dy.is_finite()
+                        && (pointer_locked || raw_dx != 0.0 || raw_dy != 0.0)
+                    {
+                        Some(Point::new(raw_dx, raw_dy))
+                    } else {
+                        None
+                    };
+                    let mut next_ptr: PointerEvent = PointerEvent::new(
                         1,
                         PointerDevice::Mouse,
                         Point::new(ui_x, ui_y),
@@ -2603,11 +2662,22 @@ pub(crate) fn macos_translate_single_event(
                         0.0,
                         mods,
                     );
+                    next_ptr.set_raw_delta(raw_delta);
                     if let Some(WindowEvent::PointerMove(prev_wid, prev_ptr)) =
                         out_events.last_mut()
                         && *prev_wid == wid
                     {
+                        let combined_raw: Option<Point> =
+                            match (prev_ptr.get_raw_delta(), next_ptr.get_raw_delta()) {
+                                (Some(a), Some(b)) => {
+                                    Some(Point::new(a.get_x() + b.get_x(), a.get_y() + b.get_y()))
+                                }
+                                (Some(a), None) => Some(a),
+                                (None, Some(b)) => Some(b),
+                                (None, None) => None,
+                            };
                         *prev_ptr = next_ptr;
+                        prev_ptr.set_raw_delta(combined_raw);
                     } else {
                         out_events.push(WindowEvent::PointerMove(wid, next_ptr));
                     }
@@ -2619,18 +2689,42 @@ pub(crate) fn macos_translate_single_event(
                 }
             }
             NS_EVENT_MOUSE_EXITED => {
-                if let Some(rec) = windows.get_mut(&wid) {
-                    rec.set_pointer_inside(false);
+                if !pointer_locked {
+                    if let Some(rec) = windows.get_mut(&wid) {
+                        rec.set_pointer_inside(false);
+                    }
+                    macos_emit_pointer_leave_if_needed(wid, out_events);
                 }
-                macos_emit_pointer_leave_if_needed(wid, out_events);
             }
             NS_EVENT_LEFT_MOUSE_DRAGGED => {
-                let unoccluded: bool = inside_content
-                    && macos_window_is_unoccluded_at_window_point(ns_window as *mut c_void, loc);
+                let unoccluded: bool = pointer_locked
+                    || (inside_content
+                        && macos_window_is_unoccluded_at_window_point(
+                            ns_window as *mut c_void,
+                            loc,
+                        ));
                 if let Some(rec) = windows.get_mut(&wid) {
                     rec.set_pointer_inside(unoccluded);
                 }
-                let next_ptr: PointerEvent = PointerEvent::new(
+                let raw_dx: f32 = if objc_responds_to(event, delta_x_sel) {
+                    objc_send_f64_0(event, delta_x_sel) as f32
+                } else {
+                    0.0
+                };
+                let raw_dy: f32 = if objc_responds_to(event, delta_y_sel) {
+                    objc_send_f64_0(event, delta_y_sel) as f32
+                } else {
+                    0.0
+                };
+                let raw_delta: Option<Point> = if raw_dx.is_finite()
+                    && raw_dy.is_finite()
+                    && (pointer_locked || raw_dx != 0.0 || raw_dy != 0.0)
+                {
+                    Some(Point::new(raw_dx, raw_dy))
+                } else {
+                    None
+                };
+                let mut next_ptr: PointerEvent = PointerEvent::new(
                     1,
                     PointerDevice::Mouse,
                     Point::new(ui_x, ui_y),
@@ -2638,10 +2732,21 @@ pub(crate) fn macos_translate_single_event(
                     1.0,
                     mods,
                 );
+                next_ptr.set_raw_delta(raw_delta);
                 if let Some(WindowEvent::PointerMove(prev_wid, prev_ptr)) = out_events.last_mut()
                     && *prev_wid == wid
                 {
+                    let combined_raw: Option<Point> =
+                        match (prev_ptr.get_raw_delta(), next_ptr.get_raw_delta()) {
+                            (Some(a), Some(b)) => {
+                                Some(Point::new(a.get_x() + b.get_x(), a.get_y() + b.get_y()))
+                            }
+                            (Some(a), None) => Some(a),
+                            (None, Some(b)) => Some(b),
+                            (None, None) => None,
+                        };
                     *prev_ptr = next_ptr;
+                    prev_ptr.set_raw_delta(combined_raw);
                 } else {
                     out_events.push(WindowEvent::PointerMove(wid, next_ptr));
                 }
@@ -4374,6 +4479,24 @@ pub(crate) fn macos_cached_ns_string(cache: &OnceLock<usize>, text: &'static str
         retained as usize
     });
     addr as *mut c_void
+}
+
+/// Enables or disables macOS pointer lock via CoreGraphics mouse-cursor dissociation and cursor hiding.
+///
+/// # Arguments
+///
+/// - `bool` - `true` to lock and hide the cursor for raw relative `deltaX`/`deltaY`; `false` to restore cursor tracking.
+pub(crate) fn macos_set_pointer_lock(locked: bool) {
+    // SAFETY: CoreGraphics display/cursor functions are safe process-global C entry points on macOS.
+    unsafe {
+        if locked {
+            let _: i32 = CGAssociateMouseAndMouseCursorPosition(0);
+            let _: i32 = CGDisplayHideCursor(MACOS_CG_MAIN_DISPLAY_ID);
+        } else {
+            let _: i32 = CGAssociateMouseAndMouseCursorPosition(1);
+            let _: i32 = CGDisplayShowCursor(MACOS_CG_MAIN_DISPLAY_ID);
+        }
+    }
 }
 
 /// Allocates a calibrated CoreGraphics sRGB color space pointer (falling back to DeviceRGB) suitable for caching across frames.

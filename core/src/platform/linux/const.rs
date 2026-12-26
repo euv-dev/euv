@@ -208,6 +208,24 @@ pub(crate) const SYM_X_UNDEFINE_CURSOR: &str = "XUndefineCursor\0";
 /// Dynamic symbol for `XFreeCursor`.
 pub(crate) const SYM_X_FREE_CURSOR: &str = "XFreeCursor\0";
 
+/// Dynamic symbol for `XGrabPointer`.
+pub(crate) const SYM_X_GRAB_POINTER: &str = "XGrabPointer\0";
+
+/// Dynamic symbol for `XUngrabPointer`.
+pub(crate) const SYM_X_UNGRAB_POINTER: &str = "XUngrabPointer\0";
+
+/// Dynamic symbol for `XWarpPointer`.
+pub(crate) const SYM_X_WARP_POINTER: &str = "XWarpPointer\0";
+
+/// X11 `GrabModeAsync` constant (`1`) used by `XGrabPointer`.
+pub(crate) const X11_GRAB_MODE_ASYNC: i32 = 1;
+
+/// X11 `CurrentTime` timestamp sentinel (`0`).
+pub(crate) const X11_CURRENT_TIME: u64 = 0;
+
+/// X11 `ButtonPressMask | ButtonReleaseMask | PointerMotionMask` mask for `XGrabPointer`.
+pub(crate) const X11_POINTER_GRAB_MASK: u32 = (1 << 2) | (1 << 3) | (1 << 6);
+
 /// X11 standard cursor font glyph ID for `XC_circle` / forbidden indicator.
 pub(crate) const X11_XC_CIRCLE: u32 = 24;
 

@@ -314,6 +314,7 @@ pub(crate) fn record_window_event_breadcrumb(event: &WindowEvent) {
             WindowEvent::PointerUp(..) => PANIC_EVENT_POINTER_UP,
             WindowEvent::PointerLeave(_) => PANIC_EVENT_POINTER_LEAVE,
             WindowEvent::PointerCancel(..) => PANIC_EVENT_POINTER_CANCEL,
+            WindowEvent::PointerLockChanged(..) => PANIC_EVENT_POINTER_LOCK,
             WindowEvent::Scroll(..) => PANIC_EVENT_SCROLL,
             WindowEvent::KeyDown(..) => PANIC_EVENT_KEY_DOWN,
             WindowEvent::KeyUp(..) => PANIC_EVENT_KEY_UP,

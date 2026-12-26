@@ -1117,6 +1117,66 @@ pub(crate) struct Win32D3d11SwapChain {
     pub(crate) scratch_ranges: Vec<(u32, u32, Rect, [f32; 2], bool)>,
 }
 
+/// Win32 `RAWINPUTDEVICE` ABI struct passed to `RegisterRawInputDevices`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Win32RawInputDevice {
+    /// HID usage page (`HID_USAGE_PAGE_GENERIC = 0x01`).
+    pub(crate) us_usage_page: u16,
+    /// HID usage (`HID_USAGE_GENERIC_MOUSE = 0x02`).
+    pub(crate) us_usage: u16,
+    /// Registration flags (`0` for default focus-bound delivery).
+    pub(crate) dw_flags: u32,
+    /// Target `HWND` receiving `WM_INPUT`.
+    pub(crate) hwnd_target: isize,
+}
+
+/// Win32 `RAWINPUTHEADER` ABI struct.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Win32RawInputHeader {
+    /// Device class (`RIM_TYPEMOUSE = 0`).
+    pub(crate) dw_type: u32,
+    /// Total raw input structure size in bytes.
+    pub(crate) dw_size: u32,
+    /// Raw input device handle.
+    pub(crate) h_device: isize,
+    /// `wParam` passed with `WM_INPUT`.
+    pub(crate) w_param: usize,
+}
+
+/// Win32 `RAWMOUSE` ABI struct matching `<winuser.h>` 4-byte union alignment.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Win32RawMouse {
+    /// Mouse state flags (`MOUSE_MOVE_RELATIVE = 0`, `MOUSE_MOVE_ABSOLUTE = 1`).
+    pub(crate) us_flags: u16,
+    /// Explicit padding matching the `ULONG ulButtons` union alignment.
+    pub(crate) pad_union: u16,
+    /// Transition button flags.
+    pub(crate) us_button_flags: u16,
+    /// Wheel delta data when wheel bit is set.
+    pub(crate) us_button_data: u16,
+    /// Raw hardware button state mask.
+    pub(crate) ul_raw_buttons: u32,
+    /// Relative horizontal motion (`lLastX`).
+    pub(crate) l_last_x: i32,
+    /// Relative vertical motion (`lLastY`).
+    pub(crate) l_last_y: i32,
+    /// Device-specific extra information.
+    pub(crate) ul_extra_information: u32,
+}
+
+/// Combined `RAWINPUT` header + `RAWMOUSE` payload read via `GetRawInputData`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Win32RawInputMousePacket {
+    /// Standard `RAWINPUTHEADER`.
+    pub(crate) header: Win32RawInputHeader,
+    /// Standard `RAWMOUSE` payload.
+    pub(crate) mouse: Win32RawMouse,
+}
+
 /// Native Win32 window record storing `HWND`, `HINSTANCE`, reveal state, fullscreen geometry, and GPU/GDI telemetry.
 #[derive(Clone, Data, Debug)]
 pub struct WindowsWindowRecord {
@@ -1159,6 +1219,9 @@ pub struct WindowsWindowRecord {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) d3d11: Option<Arc<RwLock<Win32D3d11SwapChain>>>,
+    /// Whether Win32 pointer lock (`ClipCursor` + `ShowCursor(0)` + `WM_INPUT`) is currently active on this window.
+    #[get(type(copy))]
+    pub(crate) pointer_locked: bool,
 }
 
 /// Direct Windows Win32 / GDI32 / Direct3D platform backend.

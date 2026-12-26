@@ -617,6 +617,70 @@ fn showcase_theme_and_settings_persist_across_simulated_restart_and_follow_syste
 }
 
 #[test]
+fn showcase_extended_config_persists_audio_3d_water_and_cold_clear_color() {
+    ReactiveRuntime::reset();
+    let storage: PlatformStorageHandle = PlatformStorageHandle::in_memory();
+    {
+        let (mut app, state): (App, ShowcaseState) =
+            ShowcaseState::create_app_with_storage(storage.clone(), false, RenderMode::Software)
+                .unwrap();
+        let _: FrameStats = app.step_frame().unwrap();
+        state.get_theme().select_scheme(DesignScheme::Cupertino);
+        state.set_theme_mode_preference(ThemeModePreference::Dark, false);
+        let _: bool = state.get_game_audio_muted().set(true);
+        let _: bool = state.get_engine3d_preset_idx().set(2);
+        let _: bool = state.get_engine3d_rt_idx().set(1);
+        let _: bool = state.get_engine3d_tsr_idx().set(1);
+        let _: bool = state.get_engine3d_res_scale().set(75.0);
+        let _: bool = state.get_engine3d_vehicle_idx().set(1);
+        let _: bool = state.get_engine3d_time_preset_idx().set(2);
+        let _: bool = state.get_engine3d_weather_idx().set(1);
+        let _: bool = state.get_engine3d_camera_mode().set(3);
+        let _: bool = state.get_water_fill_pct().set(72.0);
+        let _: bool = state.get_water_viscosity_idx().set(2);
+        let _: bool = state.get_water_buoyant_enabled().set(false);
+        let _: FrameStats = app.step_frame().unwrap();
+    }
+    ReactiveRuntime::reset();
+    {
+        let (mut app, state): (App, ShowcaseState) =
+            ShowcaseState::create_app_with_storage(storage.clone(), false, RenderMode::Software)
+                .unwrap();
+        let cold_clear: Color = app.get_config().get_clear_color();
+        let cold_luma: u32 = 2126_u32 * u32::from(cold_clear.get_red())
+            + 7152_u32 * u32::from(cold_clear.get_green())
+            + 722_u32 * u32::from(cold_clear.get_blue());
+        assert!(
+            cold_luma < 1_280_000,
+            "cold-start clear color must match persisted dark theme before frame 0, got {cold_clear:?}"
+        );
+        let _: FrameStats = app.step_frame().unwrap();
+        assert_eq!(
+            state.get_theme().get_scheme().get_untracked(),
+            DesignScheme::Cupertino
+        );
+        assert_eq!(
+            state.get_theme().get_mode_preference().get_untracked(),
+            ThemeModePreference::Dark
+        );
+        assert!(state.get_game_audio_muted().get_untracked());
+        assert!(state.get_game_audio().is_muted());
+        assert_eq!(state.get_engine3d_preset_idx().get_untracked(), 2);
+        assert_eq!(state.get_engine3d_rt_idx().get_untracked(), 1);
+        assert_eq!(state.get_engine3d_tsr_idx().get_untracked(), 1);
+        assert!((state.get_engine3d_res_scale().get_untracked() - 75.0).abs() < 0.5);
+        assert_eq!(state.get_engine3d_vehicle_idx().get_untracked(), 1);
+        assert_eq!(state.get_engine3d_time_preset_idx().get_untracked(), 2);
+        assert_eq!(state.get_engine3d_weather_idx().get_untracked(), 1);
+        assert_eq!(state.get_engine3d_camera_mode().get_untracked(), 3);
+        assert!((state.get_water_fill_pct().get_untracked() - 72.0).abs() < 0.5);
+        assert_eq!(state.get_water_viscosity_idx().get_untracked(), 2);
+        assert!(!state.get_water_buoyant_enabled().get_untracked());
+    }
+    ReactiveRuntime::reset();
+}
+
+#[test]
 fn showcase_cold_start_first_frame_produces_non_blank_pixels_without_blocking() {
     ReactiveRuntime::reset();
     let t0: Instant = Instant::now();

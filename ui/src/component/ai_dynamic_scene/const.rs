@@ -34,6 +34,12 @@ pub(crate) const AI_SCENE_BTN_RESET: &str = "Reset";
 /// Label for the 3D drag/scroll hint caption.
 pub(crate) const AI_S3D_DRAG_HINT: &str = "Drag to orbit · Scroll to zoom · Click mesh to pick";
 
+/// Overlay stack identifier for fullscreen AI-generated 2D game canvases.
+pub(crate) const AI_SCENE_OVERLAY_GAME2D: &str = "ai-dynamic-game2d-fullscreen";
+
+/// Overlay stack identifier for fullscreen AI-generated 3D scene viewports.
+pub(crate) const AI_SCENE_OVERLAY_VIEWPORT3D: &str = "ai-dynamic-viewport3d-fullscreen";
+
 /// Default 3D viewport heading when title is omitted.
 pub(crate) const AI_S3D_DEFAULT_TITLE: &str = "3D Scene";
 

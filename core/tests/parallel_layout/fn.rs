@@ -444,10 +444,10 @@ fn simd_kernels_match_reference_across_ascii_translate_and_cull() {
         .set_family(FontFamily::Monospace)
         .set_letter_spacing(0.25);
     let styles: [(TextStyle, f32, bool); 4] = [
-        (regular_text, 1.0, false),
-        (bold_text, 1.08, false),
-        (medium_text, 1.0, false),
-        (mono_text, 1.0, true),
+        (regular_text, text_bold_advance_factor(regular_text), false),
+        (bold_text, text_bold_advance_factor(bold_text), false),
+        (medium_text, text_bold_advance_factor(medium_text), false),
+        (mono_text, text_bold_advance_factor(mono_text), true),
     ];
     for &sample_len in sample_lengths.iter() {
         let sample_string: String = (0..sample_len)

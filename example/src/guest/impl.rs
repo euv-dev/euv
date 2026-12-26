@@ -588,6 +588,42 @@ impl GuestApp for ExampleGuestApp {
                         .set_scale_factor(next_scale);
                     force_dirty = true;
                 }
+                SystemEvent::DeepLink(raw_uri) => {
+                    let stripped: &str = raw_uri
+                        .trim()
+                        .strip_prefix(DEEP_LINK_SCHEME_PREFIX)
+                        .unwrap_or(raw_uri.trim());
+                    let path_part: &str = stripped
+                        .split('#')
+                        .next()
+                        .unwrap_or("")
+                        .split('?')
+                        .next()
+                        .unwrap_or("")
+                        .trim_matches('/');
+                    let candidate: String = if path_part.is_empty() {
+                        ROUTE_OVERVIEW.to_string()
+                    } else if path_part.eq_ignore_ascii_case(DEEP_LINK_HOT_UPDATE_HOST) {
+                        ROUTE_DYNAMIC.to_string()
+                    } else {
+                        format!("/{path_part}")
+                    };
+                    if SHOWCASE_ROUTES
+                        .iter()
+                        .any(|spec: &ShowcaseRouteSpec| spec.get_path() == candidate.as_str())
+                    {
+                        let Self {
+                            showcase_state,
+                            state,
+                            ..
+                        } = self;
+                        if let Some(st) = showcase_state.as_ref() {
+                            let _: bool = st.get_route().set_if_changed(candidate.clone());
+                        }
+                        let _: &mut ShowcaseHotSwapStateV1 = state.set_route(candidate);
+                        force_dirty = true;
+                    }
+                }
                 _ => {}
             },
             GuestHostEvent::Custom { channel, payload } => {

@@ -47,6 +47,9 @@ pub struct WebBuildConfig {
     /// When `true`, skips the optional binaryen `wasm-opt` optimization pass.
     #[get(type(copy))]
     pub(crate) skip_wasm_opt: bool,
+    /// When `true`, opts into WebAssembly `+simd128` codegen (disabled by default for older mobile browsers).
+    #[get(type(copy))]
+    pub(crate) simd128: bool,
     /// When `true`, emits raw `.wasm` + icons + `build-plan.json` without `wasm-bindgen-cli`.
     #[get(type(copy))]
     pub(crate) raw_wasm: bool,

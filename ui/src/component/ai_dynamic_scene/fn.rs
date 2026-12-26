@@ -2268,15 +2268,17 @@ pub(crate) fn mount_ai_dynamic_canvas2d(node: &AiDynamicNode, runtime: AiDynamic
         let pal: ThemePalette = live.get_palette();
         if fullscreen_sig.get() {
             style! {
-                Layout::Position(Position::Absolute)
+                Layout::Position(Position::Fixed)
                 Space::Inset(Inset::new(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
-                Layout::ZIndex(ZIndex::Layer(Z_INDEX_MODAL))
+                Layout::ZIndex(ZIndex::Layer(Z_INDEX_FULLSCREEN))
                 Width::Size(Length::Percent(100.0))
                 Height::Size(Length::Percent(100.0))
                 Flex::Direction(FlexDirection::Column)
                 Space::Padding(Edges::all(SPACE_MD))
                 Space::Gap(Length::Number(SPACE_SM))
                 Paint::Background(pal.get_background())
+                Interact::StopScroll(Toggle::On)
+                Interact::StopEvent(Toggle::On)
             }
         } else {
             style! {
@@ -2415,9 +2417,35 @@ pub(crate) fn mount_ai_dynamic_canvas2d(node: &AiDynamicNode, runtime: AiDynamic
             ..wrap_children
         }
     };
+    EuvFullscreenContext::bind(&ctx);
+    let fs_acquired: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+    let fs_cleanup: Rc<Cell<bool>> = Rc::clone(&fs_acquired);
+    let (fs_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        ReactiveRuntime::on_cleanup(move || {
+            if fs_cleanup.replace(false) {
+                EuvFullscreenContext::exit();
+            }
+        });
+        let _: Effect = EuvOverlayStack::bind_signal(
+            fullscreen_sig,
+            AI_SCENE_OVERLAY_GAME2D,
+            Z_INDEX_FULLSCREEN,
+        );
+        Effect::new(move || {
+            if fullscreen_sig.get() {
+                if !fs_acquired.replace(true) {
+                    EuvFullscreenContext::enter();
+                }
+            } else if fs_acquired.replace(false) {
+                EuvFullscreenContext::exit();
+            }
+        })
+    });
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
+            mark_theme_owned(tree, &[root]);
             tree.attach_scope(root, dirty_scope);
+            tree.attach_scope(root, fs_scope);
         },
         (),
     );
@@ -2752,15 +2780,17 @@ pub(crate) fn mount_ai_dynamic_viewport3d(
         let geom: ThemeGeometry = live.get_geometry();
         if fullscreen_sig.get() {
             style! {
-                Layout::Position(Position::Absolute)
+                Layout::Position(Position::Fixed)
                 Space::Inset(Inset::new(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
-                Layout::ZIndex(ZIndex::Layer(Z_INDEX_MODAL))
+                Layout::ZIndex(ZIndex::Layer(Z_INDEX_FULLSCREEN))
                 Width::Size(Length::Percent(100.0))
                 Height::Size(Length::Percent(100.0))
                 Flex::Direction(FlexDirection::Column)
                 Space::Padding(Edges::all(SPACE_MD))
                 Space::Gap(Length::Number(SPACE_SM))
                 Paint::Background(pal.get_background())
+                Interact::StopScroll(Toggle::On)
+                Interact::StopEvent(Toggle::On)
             }
         } else {
             style! {
@@ -2822,9 +2852,35 @@ pub(crate) fn mount_ai_dynamic_viewport3d(
             }
         }
     };
+    EuvFullscreenContext::bind(&ctx);
+    let vp_fs_acquired: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+    let vp_fs_cleanup: Rc<Cell<bool>> = Rc::clone(&vp_fs_acquired);
+    let (vp_fs_scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
+        ReactiveRuntime::on_cleanup(move || {
+            if vp_fs_cleanup.replace(false) {
+                EuvFullscreenContext::exit();
+            }
+        });
+        let _: Effect = EuvOverlayStack::bind_signal(
+            fullscreen_sig,
+            AI_SCENE_OVERLAY_VIEWPORT3D,
+            Z_INDEX_FULLSCREEN,
+        );
+        Effect::new(move || {
+            if fullscreen_sig.get() {
+                if !vp_fs_acquired.replace(true) {
+                    EuvFullscreenContext::enter();
+                }
+            } else if vp_fs_acquired.replace(false) {
+                EuvFullscreenContext::exit();
+            }
+        })
+    });
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
+            mark_theme_owned(tree, &[vp_card]);
             tree.attach_scope(vp_card, vp_scope);
+            tree.attach_scope(vp_card, vp_fs_scope);
         },
         (),
     );

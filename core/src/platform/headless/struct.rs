@@ -22,6 +22,9 @@ pub struct HeadlessWindowRecord {
     /// Logical screen rectangle of the active IME input anchor.
     #[get(type(copy))]
     pub(crate) ime_rect: Rect,
+    /// Whether pointer lock is currently enabled on this simulated window.
+    #[get(type(copy))]
+    pub(crate) pointer_locked: bool,
 }
 
 /// Deterministic offscreen platform backend available on all targets for CI and pixel-parity testing.

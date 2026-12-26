@@ -200,7 +200,7 @@ fn lamborghini_sub_materials() -> Vec<PbrMaterial> {
         PbrMaterial::dielectric(Color::hex(0x101216), 0.92),
         PbrMaterial::pbr(Color::hex(0x9C1418), 0.26, 0.20, 0.42),
         PbrMaterial::metallic(Color::hex(0x3A3E44), 0.24),
-        PbrMaterial::pbr(Color::hex(0xD4A838), 0.72, 0.20, 0.68),
+        PbrMaterial::pbr(Color::hex(0xC21A20), 0.42, 0.22, 0.62),
     ]
 }
 
@@ -520,6 +520,134 @@ fn append_lamborghini_lights_v12_and_rear(builder: &mut VehicleMeshBuilder) {
         VEHICLE_SLOT_UNDERBODY,
         true,
     );
+    for side in [-1.0_f32, 1.0_f32] {
+        let bank_spine: [Vec3; 3] = [
+            Vec3::new(side * 0.20, 1.015, 0.92),
+            Vec3::new(side * 0.21, 0.975, 1.42),
+            Vec3::new(side * 0.19, 0.930, 1.90),
+        ];
+        builder.push_curved_tube(
+            &bank_spine,
+            &[(0.068, 0.030), (0.072, 0.032), (0.062, 0.028)],
+            Vec3::new(0.0, 1.0, 0.0),
+            6,
+            LAMBO_SLOT_ENGINE_RED,
+            true,
+        );
+        let plenum_spine: [Vec3; 3] = [
+            Vec3::new(side * 0.10, 1.035, 0.96),
+            Vec3::new(side * 0.105, 0.995, 1.42),
+            Vec3::new(side * 0.095, 0.950, 1.86),
+        ];
+        builder.push_curved_tube(
+            &plenum_spine,
+            &[(0.038, 0.024), (0.042, 0.026), (0.036, 0.022)],
+            Vec3::new(0.0, 1.0, 0.0),
+            6,
+            LAMBO_SLOT_TITANIUM,
+            true,
+        );
+        for cyl_idx in 0..6usize {
+            let frac: f32 = (cyl_idx as f32) / 5.0;
+            let cz: f32 = 1.00 + frac * 0.80;
+            let cy: f32 = 1.032 - frac * 0.078;
+            let runner_spine: [Vec3; 2] = [
+                Vec3::new(side * 0.09, cy + 0.008, cz),
+                Vec3::new(side * 0.22, cy - 0.012, cz + 0.02),
+            ];
+            builder.push_curved_tube(
+                &runner_spine,
+                &[(0.016, 0.012), (0.014, 0.011)],
+                Vec3::new(0.0, 1.0, 0.0),
+                4,
+                LAMBO_SLOT_ENGINE_RED,
+                true,
+            );
+        }
+    }
+    builder.push_curved_tube(
+        &[
+            Vec3::new(-0.34, 1.055, 0.94),
+            Vec3::new(0.0, 1.020, 1.42),
+            Vec3::new(0.34, 0.960, 1.90),
+        ],
+        &[(0.016, 0.012), (0.018, 0.013), (0.016, 0.012)],
+        Vec3::new(0.0, 1.0, 0.0),
+        4,
+        VEHICLE_SLOT_TRIM,
+        true,
+    );
+    builder.push_curved_tube(
+        &[
+            Vec3::new(0.34, 1.055, 0.94),
+            Vec3::new(0.0, 1.020, 1.42),
+            Vec3::new(-0.34, 0.960, 1.90),
+        ],
+        &[(0.016, 0.012), (0.018, 0.013), (0.016, 0.012)],
+        Vec3::new(0.0, 1.0, 0.0),
+        4,
+        VEHICLE_SLOT_TRIM,
+        true,
+    );
+    let gt_wing_spine: [Vec3; 7] = [
+        Vec3::new(-0.88, 1.070, 2.275),
+        Vec3::new(-0.62, 1.092, 2.248),
+        Vec3::new(-0.28, 1.106, 2.230),
+        Vec3::new(0.0, 1.112, 2.224),
+        Vec3::new(0.28, 1.106, 2.230),
+        Vec3::new(0.62, 1.092, 2.248),
+        Vec3::new(0.88, 1.070, 2.275),
+    ];
+    builder.push_curved_tube(
+        &gt_wing_spine,
+        &[
+            (0.112, 0.016),
+            (0.128, 0.020),
+            (0.136, 0.022),
+            (0.140, 0.023),
+            (0.136, 0.022),
+            (0.128, 0.020),
+            (0.112, 0.016),
+        ],
+        Vec3::new(0.0, 1.0, 0.0),
+        8,
+        VEHICLE_SLOT_TRIM,
+        true,
+    );
+    for side in [-1.0_f32, 1.0_f32] {
+        let swan_pylon: [Vec3; 4] = [
+            Vec3::new(side * 0.34, 0.875, 2.09),
+            Vec3::new(side * 0.34, 1.015, 2.13),
+            Vec3::new(side * 0.34, 1.130, 2.19),
+            Vec3::new(side * 0.34, 1.110, 2.245),
+        ];
+        builder.push_curved_tube(
+            &swan_pylon,
+            &[
+                (0.018, 0.044),
+                (0.016, 0.040),
+                (0.015, 0.034),
+                (0.015, 0.032),
+            ],
+            Vec3::new(side, 0.0, 0.0),
+            6,
+            VEHICLE_SLOT_TRIM,
+            true,
+        );
+        let endplate_spine: [Vec3; 3] = [
+            Vec3::new(side * 0.895, 1.005, 2.18),
+            Vec3::new(side * 0.900, 1.078, 2.275),
+            Vec3::new(side * 0.895, 1.132, 2.365),
+        ];
+        builder.push_curved_tube(
+            &endplate_spine,
+            &[(0.012, 0.068), (0.012, 0.082), (0.010, 0.056)],
+            Vec3::new(side, 0.0, 0.0),
+            6,
+            VEHICLE_SLOT_BODY,
+            true,
+        );
+    }
     for (lz, ly, lw) in [
         (0.88_f32, 1.045_f32, 0.38_f32),
         (1.14_f32, 1.015_f32, 0.40_f32),
@@ -593,9 +721,9 @@ fn append_lamborghini_lights_v12_and_rear(builder: &mut VehicleMeshBuilder) {
         ];
         builder.push_curved_tube(
             &fin_spine,
-            &[(0.015, 0.060), (0.016, 0.075), (0.012, 0.055)],
+            &[(0.014, 0.064), (0.015, 0.078), (0.011, 0.058)],
             Vec3::new(0.0, 1.0, 0.0),
-            4,
+            6,
             VEHICLE_SLOT_TRIM,
             true,
         );
@@ -729,6 +857,58 @@ fn append_hero_cockpit_interior(
         trim_slot,
         true,
     );
+    let console_spine: [Vec3; 3] = [
+        Vec3::new(0.0, dash_y - 0.14, dash_z + 0.08),
+        Vec3::new(0.0, dash_y - 0.17, dash_z + 0.56),
+        Vec3::new(0.0, dash_y - 0.15, dash_z + 1.02),
+    ];
+    builder.push_curved_tube(
+        &console_spine,
+        &[(0.11, 0.075), (0.12, 0.080), (0.11, 0.075)],
+        Vec3::new(0.0, 1.0, 0.0),
+        6,
+        trim_slot,
+        true,
+    );
+    let mirror_bar: [Vec3; 2] = [
+        Vec3::new(-0.085, header_y - 0.055, header_z + 0.02),
+        Vec3::new(0.085, header_y - 0.055, header_z + 0.02),
+    ];
+    builder.push_curved_tube(
+        &mirror_bar,
+        &[(0.016, 0.024), (0.016, 0.024)],
+        Vec3::new(0.0, 1.0, 0.0),
+        6,
+        metal_slot,
+        true,
+    );
+    for side in [-1.0_f32, 1.0_f32] {
+        let door_armrest: [Vec3; 2] = [
+            Vec3::new(side * (dash_hw + 0.02), dash_y - 0.10, dash_z + 0.16),
+            Vec3::new(side * (dash_hw + 0.03), dash_y - 0.08, dash_z + 0.92),
+        ];
+        builder.push_curved_tube(
+            &door_armrest,
+            &[(0.052, 0.048), (0.052, 0.048)],
+            Vec3::new(0.0, 1.0, 0.0),
+            6,
+            trim_slot,
+            true,
+        );
+        let seat_back: [Vec3; 3] = [
+            Vec3::new(side * 0.34, dash_y - 0.22, dash_z + 0.82),
+            Vec3::new(side * 0.34, dash_y + 0.02, dash_z + 0.96),
+            Vec3::new(side * 0.34, header_y - 0.14, dash_z + 1.06),
+        ];
+        builder.push_curved_tube(
+            &seat_back,
+            &[(0.18, 0.052), (0.17, 0.048), (0.11, 0.040)],
+            Vec3::new(0.0, 0.0, -1.0),
+            6,
+            trim_slot,
+            true,
+        );
+    }
 }
 
 /// Populates a `VehicleMeshBuilder` with the sculpted Lamborghini chassis bodywork, canopy (or open-windshield cockpit interior), V12 bay, lights, aero, exhausts, mirrors, and curved fender arches.
@@ -854,7 +1034,7 @@ fn populate_lamborghini_chassis(
             builder,
             (0.72, 0.78, -0.68),
             (-0.34, 0.74, -0.44),
-            (0.55, 1.24, -0.26),
+            (0.55, 1.135, -0.26),
             (
                 VEHICLE_SLOT_TRIM,
                 LAMBO_SLOT_TITANIUM,
@@ -867,7 +1047,7 @@ fn populate_lamborghini_chassis(
     builder.push_aerodynamic_mirrors((0.86, 0.80, -0.44), (VEHICLE_SLOT_BODY, VEHICLE_SLOT_TRIM));
     builder.push_exterior_detail_package(
         (0.73, 0.74, -0.94),
-        (0.55, 1.13, -0.26),
+        (0.55, 1.135, -0.26),
         (0.92, 0.72, 0.08),
         (0.54, 2.41),
         (
@@ -933,17 +1113,6 @@ fn populate_lamborghini_chassis(
                 ),
                 WheelSpokePattern::LamborghiniY10,
             );
-        } else {
-            builder.push_static_brake_caliper(
-                front_hub,
-                (front_wheel.get_rim_radius(), front_wheel.get_tire_width()),
-                LAMBO_SLOT_CALIPER,
-            );
-            builder.push_static_brake_caliper(
-                rear_hub,
-                (rear_wheel.get_rim_radius(), rear_wheel.get_tire_width()),
-                LAMBO_SLOT_CALIPER,
-            );
         }
     }
 }
@@ -996,7 +1165,7 @@ pub(crate) fn build_lamborghini_chassis_mesh(name: &str, material: PbrMaterial) 
 pub(crate) fn build_lamborghini_cockpit_mesh(name: &str, material: PbrMaterial) -> Mesh3D {
     let mut builder: VehicleMeshBuilder = VehicleMeshBuilder::with_capacity(2000, 2900);
     populate_lamborghini_chassis(&mut builder, false, false);
-    builder.finish(name, material, lamborghini_sub_materials())
+    builder.finish_open(name, material, lamborghini_sub_materials())
 }
 
 /// Builds a standalone high-contrast Lamborghini 10-spoke Y-pattern forged wheel mesh centered at `(0, 0, 0)` with axle along local `X` (`radius = 0.35m`), bilateral concave rims, drilled brake rotors, and Giallo center-lock rotation accent for unmistakably crisp spinning and steering on all four corners.
@@ -1147,6 +1316,28 @@ fn append_mustang_s650_front_and_hood(builder: &mut VehicleMeshBuilder) {
         );
     }
     for side in [-1.0_f32, 1.0_f32] {
+        let sx: f32 = side * 0.165;
+        let hood_stripe: [Vec3; 4] = [
+            Vec3::new(sx, 0.822, -2.28),
+            Vec3::new(sx, 0.922, -1.92),
+            Vec3::new(sx, 0.985, -1.36),
+            Vec3::new(sx, 0.998, -0.74),
+        ];
+        builder.push_curved_tube(
+            &hood_stripe,
+            &[
+                (0.088, 0.006),
+                (0.092, 0.006),
+                (0.094, 0.006),
+                (0.094, 0.006),
+            ],
+            Vec3::new(0.0, 1.0, 0.0),
+            4,
+            MUSTANG_SLOT_DARK_CHROME,
+            true,
+        );
+    }
+    for side in [-1.0_f32, 1.0_f32] {
         let lower_duct: [Vec3; 2] = [
             Vec3::new(side * 0.56, 0.35, -2.34),
             Vec3::new(side * 0.79, 0.38, -2.23),
@@ -1276,9 +1467,9 @@ fn append_mustang_s650_rear_and_exhaust(builder: &mut VehicleMeshBuilder) {
         let fin_spine: [Vec3; 2] = [Vec3::new(fin_x, 0.21, 2.24), Vec3::new(fin_x, 0.29, 2.40)];
         builder.push_curved_tube(
             &fin_spine,
-            &[(0.014, 0.055), (0.012, 0.050)],
+            &[(0.013, 0.058), (0.011, 0.052)],
             Vec3::new(0.0, 1.0, 0.0),
-            4,
+            6,
             VEHICLE_SLOT_TRIM,
             true,
         );
@@ -1293,37 +1484,67 @@ fn append_mustang_s650_rear_and_exhaust(builder: &mut VehicleMeshBuilder) {
             (MUSTANG_SLOT_DARK_CHROME, VEHICLE_SLOT_UNDERBODY),
         );
     }
-    let spoiler_spine: [Vec3; 5] = [
-        Vec3::new(-0.84, 1.015, 2.25),
-        Vec3::new(-0.44, 1.040, 2.24),
-        Vec3::new(0.0, 1.050, 2.235),
-        Vec3::new(0.44, 1.040, 2.24),
-        Vec3::new(0.84, 1.015, 2.25),
+    for side in [-1.0_f32, 1.0_f32] {
+        let sx: f32 = side * 0.165;
+        let rear_stripe: [Vec3; 2] = [Vec3::new(sx, 0.985, 1.98), Vec3::new(sx, 0.950, 2.31)];
+        builder.push_curved_tube(
+            &rear_stripe,
+            &[(0.090, 0.006), (0.088, 0.006)],
+            Vec3::new(0.0, 1.0, 0.0),
+            4,
+            MUSTANG_SLOT_DARK_CHROME,
+            true,
+        );
+    }
+    let spoiler_spine: [Vec3; 7] = [
+        Vec3::new(-0.85, 1.015, 2.26),
+        Vec3::new(-0.56, 1.036, 2.248),
+        Vec3::new(-0.26, 1.048, 2.238),
+        Vec3::new(0.0, 1.052, 2.235),
+        Vec3::new(0.26, 1.048, 2.238),
+        Vec3::new(0.56, 1.036, 2.248),
+        Vec3::new(0.85, 1.015, 2.26),
     ];
     builder.push_curved_tube(
         &spoiler_spine,
         &[
-            (0.095, 0.018),
-            (0.115, 0.022),
-            (0.120, 0.024),
-            (0.115, 0.022),
-            (0.095, 0.018),
+            (0.105, 0.016),
+            (0.120, 0.020),
+            (0.128, 0.022),
+            (0.132, 0.023),
+            (0.128, 0.022),
+            (0.120, 0.020),
+            (0.105, 0.016),
         ],
         Vec3::new(0.0, 1.0, 0.0),
-        6,
+        8,
         MUSTANG_SLOT_GLOSS_BLACK,
         true,
     );
     for side in [-1.0_f32, 1.0_f32] {
-        let post_spine: [Vec3; 2] = [
-            Vec3::new(side * 0.58, 0.945, 2.20),
-            Vec3::new(side * 0.58, 1.032, 2.24),
+        let post_spine: [Vec3; 3] = [
+            Vec3::new(side * 0.56, 0.945, 2.19),
+            Vec3::new(side * 0.56, 1.005, 2.22),
+            Vec3::new(side * 0.56, 1.040, 2.24),
         ];
         builder.push_curved_tube(
             &post_spine,
-            &[(0.026, 0.048), (0.022, 0.042)],
+            &[(0.022, 0.052), (0.018, 0.046), (0.016, 0.040)],
             Vec3::new(side, 0.0, 0.0),
-            5,
+            6,
+            MUSTANG_SLOT_GLOSS_BLACK,
+            true,
+        );
+        let winglet_spine: [Vec3; 3] = [
+            Vec3::new(side * 0.865, 0.975, 2.18),
+            Vec3::new(side * 0.870, 1.025, 2.26),
+            Vec3::new(side * 0.865, 1.068, 2.33),
+        ];
+        builder.push_curved_tube(
+            &winglet_spine,
+            &[(0.011, 0.056), (0.011, 0.068), (0.010, 0.048)],
+            Vec3::new(side, 0.0, 0.0),
+            6,
             MUSTANG_SLOT_GLOSS_BLACK,
             true,
         );
@@ -1449,12 +1670,28 @@ fn populate_mustang_s650_chassis(
     ];
     if include_canopy {
         builder.push_curved_canopy(&canopy_controls, 4, VEHICLE_SLOT_UNDERBODY);
+        for side in [-1.0_f32, 1.0_f32] {
+            let sx: f32 = side * 0.165;
+            let roof_stripe: [Vec3; 3] = [
+                Vec3::new(sx, 1.375, 0.02),
+                Vec3::new(sx, 1.400, 0.48),
+                Vec3::new(sx, 1.335, 0.98),
+            ];
+            builder.push_curved_tube(
+                &roof_stripe,
+                &[(0.088, 0.005), (0.090, 0.005), (0.088, 0.005)],
+                Vec3::new(0.0, 1.0, 0.0),
+                4,
+                MUSTANG_SLOT_DARK_CHROME,
+                true,
+            );
+        }
     } else {
         append_hero_cockpit_interior(
             builder,
             (0.74, 0.96, -0.48),
             (-0.34, 0.92, -0.24),
-            (0.58, 1.44, -0.02),
+            (0.58, 1.355, -0.02),
             (
                 MUSTANG_SLOT_GLOSS_BLACK,
                 MUSTANG_SLOT_DARK_CHROME,
@@ -1467,7 +1704,7 @@ fn populate_mustang_s650_chassis(
     builder.push_aerodynamic_mirrors((0.84, 0.94, -0.32), (VEHICLE_SLOT_BODY, VEHICLE_SLOT_TRIM));
     builder.push_exterior_detail_package(
         (0.75, 0.94, -0.66),
-        (0.58, 1.35, -0.02),
+        (0.58, 1.355, -0.02),
         (0.89, 0.84, 0.16),
         (0.58, 2.36),
         (
@@ -1533,17 +1770,6 @@ fn populate_mustang_s650_chassis(
                 ),
                 WheelSpokePattern::MustangSplit5,
             );
-        } else {
-            builder.push_static_brake_caliper(
-                front_hub,
-                (front_wheel.get_rim_radius(), front_wheel.get_tire_width()),
-                MUSTANG_SLOT_CALIPER,
-            );
-            builder.push_static_brake_caliper(
-                rear_hub,
-                (rear_wheel.get_rim_radius(), rear_wheel.get_tire_width()),
-                MUSTANG_SLOT_CALIPER,
-            );
         }
     }
 }
@@ -1596,7 +1822,7 @@ pub(crate) fn build_mustang_s650_chassis_mesh(name: &str, material: PbrMaterial)
 pub(crate) fn build_mustang_s650_cockpit_mesh(name: &str, material: PbrMaterial) -> Mesh3D {
     let mut builder: VehicleMeshBuilder = VehicleMeshBuilder::with_capacity(2000, 2900);
     populate_mustang_s650_chassis(&mut builder, false, false);
-    builder.finish(name, material, mustang_s650_sub_materials())
+    builder.finish_open(name, material, mustang_s650_sub_materials())
 }
 
 /// Builds a standalone high-contrast 2025/2026 Ford Mustang S650 split-5-spoke forged wheel mesh centered at `(0, 0, 0)` with axle along local `X` (`radius = 0.355m`), bilateral concave machined rims, ventilated brake rotors, and crimson Brembo center-cap rotation accent for unmistakably crisp spinning and steering on all four corners.
@@ -1837,17 +2063,6 @@ fn append_npc_common_trim_and_wheels(
                     VEHICLE_SLOT_TRIM,
                 ),
                 WheelSpokePattern::ModernMultiSpoke,
-            );
-        } else {
-            builder.push_static_brake_caliper(
-                front_hub,
-                (front_wheel.get_rim_radius(), front_wheel.get_tire_width()),
-                VEHICLE_SLOT_TRIM,
-            );
-            builder.push_static_brake_caliper(
-                rear_hub,
-                (rear_wheel.get_rim_radius(), rear_wheel.get_tire_width()),
-                VEHICLE_SLOT_TRIM,
             );
         }
     }

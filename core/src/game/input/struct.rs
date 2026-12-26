@@ -51,6 +51,14 @@ pub struct InputState {
     #[new(skip)]
     #[get(type(copy))]
     pub(crate) pointer_delta: Point,
+    /// Accumulated raw relative pointer delta `(dx, dy)` reported directly by pointer-lock or OS raw mouse input during the current frame.
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) raw_pointer_delta: Point,
+    /// Whether OS or browser pointer lock is currently active for relative mouse look.
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) pointer_locked: bool,
     /// Accumulated scroll delta during the current frame.
     #[new(skip)]
     #[get(type(copy))]

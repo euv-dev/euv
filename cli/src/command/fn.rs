@@ -49,6 +49,7 @@ pub(crate) fn execute_cli(cli: &Cli) -> io::Result<String> {
             verify,
             raw_wasm,
             skip_wasm_opt,
+            simd128,
             theme_variants,
             no_launch,
             install,
@@ -118,6 +119,7 @@ pub(crate) fn execute_cli(cli: &Cli) -> io::Result<String> {
                 .set_verify(*verify)
                 .set_raw_wasm(*raw_wasm)
                 .set_skip_wasm_opt(*skip_wasm_opt)
+                .set_simd128(*simd128)
                 .set_theme_variants(*theme_variants)
                 .set_no_launch(*no_launch)
                 .set_install(*install)
@@ -2789,51 +2791,20 @@ pub(crate) fn package_zero_js_web_bundle(out_dir: &Path, title: &str) -> io::Res
     }
     let wasm_file: String =
         wasm_name.ok_or_else(|| Error::other(ERR_WEB_WASM_MISSING.to_string()))?;
-    let mut inline_runtime: String = if let Some(js_file) = loader_path {
+    let raw_js: String = if let Some(js_file) = loader_path {
         fs::read_to_string(&js_file)?
     } else {
-        FALLBACK_WBG_INIT.to_string()
+        WEB_FALLBACK_WBG_INIT.to_string()
     };
-    let single_url_expr: String = format!("new URL('{wasm_file}', import.meta.url)");
-    let double_url_expr: String = format!("new URL(\"{wasm_file}\", import.meta.url)");
-    let local_wasm_expr: String = format!("'./{wasm_file}'");
-    inline_runtime = inline_runtime
-        .replace(&single_url_expr, &local_wasm_expr)
-        .replace(&double_url_expr, &local_wasm_expr);
-    let cleaned_lines: Vec<String> = inline_runtime
-        .lines()
-        .filter(|line: &&str| {
-            let trimmed: &str = line.trim_start();
-            !trimmed.starts_with(EXPORT_BRACE_PREFIX) && !trimmed.starts_with(EXPORT_DEFAULT_PREFIX)
-        })
-        .map(|line: &str| line.strip_prefix(EXPORT_PREFIX).unwrap_or(line).to_string())
-        .collect();
-    let cleaned_loader: String = cleaned_lines.join("\n");
-    let safe_title: String = escape_html_text(title);
-    let mut html: String = String::with_capacity(
-        cleaned_loader.len() + safe_title.len() * 2 + WEB_BRAND_LOGO_DATA_URI.len() * 3 + 4096,
-    );
-    html.push_str(WEB_HTML_HEAD_OPEN);
-    html.push_str(WEB_BRAND_LOGO_DATA_URI);
-    html.push_str(WEB_HTML_HEAD_ICON_MID);
-    html.push_str(WEB_BRAND_LOGO_DATA_URI);
-    html.push_str(WEB_HTML_HEAD_TITLE_OPEN);
-    html.push_str(&safe_title);
-    html.push_str(WEB_HTML_STYLE_AND_LOADER_OPEN);
-    html.push_str(WEB_BRAND_LOGO_DATA_URI);
-    html.push_str(WEB_HTML_LOADER_LOGO_END);
-    html.push_str(&safe_title);
-    html.push_str(WEB_HTML_LOADER_CLOSE_SCRIPT_OPEN);
-    html.push_str(&cleaned_loader);
     let wasm_bytes: u64 = fs::metadata(out_dir.join(&wasm_file))?.len();
-    let wasm_bytes_str: String = wasm_bytes.to_string();
-    html.push_str(WEB_HTML_BOOT_PREFIX);
-    html.push_str(&wasm_file);
-    html.push_str(WEB_HTML_BOOT_BYTES_PREFIX);
-    html.push_str(&wasm_bytes_str);
-    html.push_str(WEB_HTML_BOOT_MID);
-    html.push_str(&wasm_file);
-    html.push_str(WEB_HTML_BOOT_SUFFIX);
+    let html: String = render_zero_js_web_html(
+        title,
+        "./",
+        &wasm_file,
+        &raw_js,
+        WEB_BRAND_LOGO_DATA_URI,
+        wasm_bytes,
+    );
     let index_path: PathBuf = out_dir.join(INDEX_HTML_NAME);
     fs::write(&index_path, html)?;
     for path in removable.into_iter() {
@@ -2875,29 +2846,6 @@ pub(crate) fn format_doctor_report(report: &DoctorReport) -> String {
             blend_factor.get_triple(),
             mark
         ));
-    }
-    out
-}
-
-/// Escapes special HTML characters in text interpolated into generated HTML documents.
-///
-/// # Arguments
-///
-/// - `&str` - Raw UTF-8 text.
-///
-/// # Returns
-///
-/// - `String` - Escaped HTML-safe text.
-fn escape_html_text(input: &str) -> String {
-    let mut out: String = String::with_capacity(input.len());
-    for ch in input.chars() {
-        match ch {
-            '&' => out.push_str(HTML_ESC_AMP),
-            '<' => out.push_str(HTML_ESC_LT),
-            '>' => out.push_str(HTML_ESC_GT),
-            '"' => out.push_str(HTML_ESC_QUOT),
-            _ => out.push(ch),
-        }
     }
     out
 }

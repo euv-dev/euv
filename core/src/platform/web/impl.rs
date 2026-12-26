@@ -12,6 +12,7 @@ impl Default for WebPlatform {
         web_attach_viewport_listeners();
         web_attach_system_state_listeners();
         web_attach_audio_unlock_listeners();
+        web_attach_pointer_lock_listeners();
         let initial_hidden: bool = web_document_hidden();
         Self {
             next_id: 1,
@@ -29,6 +30,7 @@ impl Default for WebPlatform {
             raf_scheduled: false,
             raf_handle: 0,
             storage: PlatformStorageHandle::web_local_storage(),
+            last_pointer_locked: web_is_pointer_locked(),
         }
     }
 }
@@ -370,7 +372,6 @@ impl WebPlatform {
             target_mode,
             context_kind: standby_surface.context_kind,
             canvas: standby_surface.canvas,
-            webgpu_ctx: standby_surface.webgpu_ctx,
             gl2: standby_surface.gl2,
             gl2_instanced: standby_surface.gl2_instanced,
             gl2_direct_program: standby_surface.gl2_direct_program,
@@ -468,7 +469,6 @@ impl WebPlatform {
                         cpu_mirror_active: true,
                         active_canvas_generation: standby.generation,
                         canvas: Some(standby.canvas.clone()),
-                        webgpu_ctx: None,
                         webgpu_available: false,
                         gl2: standby.gl2.clone(),
                         gl2_instanced: None,
@@ -499,6 +499,7 @@ impl WebPlatform {
                         active_cursor: WEB_CURSOR_DEFAULT,
                         ime_enabled: false,
                         ime_rect: Rect::default(),
+                        last_canvas_css_style: String::new(),
                     };
                     let uploaded: Option<u64> =
                         web_present_gl2_region(&mut tmp, frame_pixels, DamageRegion::full())?;
@@ -626,7 +627,6 @@ impl WebPlatform {
         rec.set_presentation_mode(standby.target_mode);
         rec.set_cpu_mirror_active(cpu_mirror);
         rec.set_active_canvas_generation(standby.generation);
-        rec.webgpu_ctx = standby.webgpu_ctx;
         rec.gl2 = standby.gl2;
         rec.gl2_instanced = standby.gl2_instanced;
         rec.gl2_direct_program = standby.gl2_direct_program;
@@ -909,7 +909,11 @@ impl WindowController for WebPlatform {
                     .round()
                     .clamp(1.0, WEB_CANVAS_MAX_PHYS_DIM) as u32;
                 let cursor_css: &'static str = rec.get_active_cursor();
-                let WebWindowRecord { canvas, .. } = rec;
+                let WebWindowRecord {
+                    canvas,
+                    last_canvas_css_style,
+                    ..
+                } = rec;
                 if let Some(el) = canvas.as_ref() {
                     if el.width() != phys_w {
                         el.set_width(phys_w);
@@ -918,7 +922,10 @@ impl WindowController for WebPlatform {
                         el.set_height(phys_h);
                     }
                     let css_style: String = web_format_canvas_style(geom, cursor_css);
-                    drop(el.set_attribute(WEB_ATTR_STYLE, &css_style));
+                    if *last_canvas_css_style != css_style {
+                        *last_canvas_css_style = css_style.clone();
+                        drop(el.set_attribute(WEB_ATTR_STYLE, &css_style));
+                    }
                 }
                 rec.get_mut_config().set_width(span_width);
                 rec.get_mut_config().set_height(height_val);
@@ -1037,13 +1044,39 @@ impl WindowController for WebPlatform {
                     return Ok(());
                 }
                 rec.set_active_cursor(css_cursor);
-                let WebWindowRecord { canvas, .. } = rec;
-                if let Some(el) = canvas.as_ref()
-                    && !web_set_canvas_cursor_style(el, css_cursor)
-                {
-                    let css_style: String =
-                        format!("{WEB_CANVAS_STYLE_PREFIX}{css_cursor}{WEB_CANVAS_STYLE_SUFFIX}");
-                    drop(el.set_attribute(WEB_ATTR_STYLE, &css_style));
+                let lw: f64 = f64::from(rec.get_state().get_logical_width());
+                let lh: f64 = f64::from(rec.get_state().get_logical_height());
+                let WebWindowRecord {
+                    canvas,
+                    last_canvas_css_style,
+                    ..
+                } = rec;
+                if let Some(el) = canvas.as_ref() {
+                    last_canvas_css_style.clear();
+                    if !web_set_canvas_cursor_style(el, css_cursor) {
+                        let _: bool = web_sync_canvas_css_geometry(
+                            el,
+                            css_cursor,
+                            lw,
+                            lh,
+                            Some(last_canvas_css_style),
+                        );
+                    }
+                }
+                Ok(())
+            }
+            WindowCommand::SetPointerLock(id, locked) => {
+                let rec: &WebWindowRecord = self
+                    .get_windows()
+                    .get(&id)
+                    .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+                if locked {
+                    let WebWindowRecord { canvas, .. } = rec;
+                    if let Some(el) = canvas.as_ref() {
+                        let _: bool = web_request_pointer_lock(el);
+                    }
+                } else {
+                    let _: bool = web_exit_pointer_lock();
                 }
                 Ok(())
             }
@@ -1169,7 +1202,6 @@ impl PlatformBackend for WebPlatform {
                 cpu_mirror_active: cpu_mirror,
                 active_canvas_generation: 1,
                 canvas: Some(surface.canvas),
-                webgpu_ctx: surface.webgpu_ctx,
                 webgpu_available: surface.webgpu_available,
                 gl2: surface.gl2,
                 gl2_instanced: surface.gl2_instanced,
@@ -1210,6 +1242,7 @@ impl PlatformBackend for WebPlatform {
                 active_cursor: WEB_CURSOR_DEFAULT,
                 ime_enabled: false,
                 ime_rect: Rect::default(),
+                last_canvas_css_style: String::new(),
             },
         );
         Ok(state)
@@ -1299,6 +1332,34 @@ impl PlatformBackend for WebPlatform {
         }
         if web_take_safe_area_dirty() {
             self.sync_safe_area();
+            for rec in self.get_mut_windows().values_mut() {
+                let cursor_css: &'static str = rec.get_active_cursor();
+                let lw: f64 = f64::from(rec.get_state().get_logical_width());
+                let lh: f64 = f64::from(rec.get_state().get_logical_height());
+                let WebWindowRecord {
+                    canvas,
+                    last_canvas_css_style,
+                    ..
+                } = rec;
+                if let Some(el) = canvas.as_ref() {
+                    let _: bool = web_sync_canvas_css_geometry(
+                        el,
+                        cursor_css,
+                        lw,
+                        lh,
+                        Some(last_canvas_css_style),
+                    );
+                }
+            }
+        }
+        let next_locked: bool = web_take_pointer_lock_dirty().unwrap_or_else(web_is_pointer_locked);
+        if next_locked != self.get_last_pointer_locked() {
+            self.set_last_pointer_locked(next_locked);
+            let target_ids: Vec<WindowId> = self.get_windows().keys().copied().collect();
+            for wid in target_ids {
+                self.get_mut_pending_events()
+                    .push(WindowEvent::PointerLockChanged(wid, next_locked));
+            }
         }
         if let Some(motion) = web_take_pending_device_motion() {
             self.get_mut_pending_events()
@@ -1635,6 +1696,62 @@ impl PlatformBackend for WebPlatform {
         self.get_refresh_rate_hz()
     }
 
+    /// Synchronizes the foreground `<canvas>` backing store and inline CSS geometry immediately when viewport dimensions, orientation, or `visualViewport` offsets change.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable web platform.
+    /// - `WindowId` - Target window identifier.
+    /// - `u32` - Updated logical CSS width.
+    /// - `u32` - Updated logical CSS height.
+    /// - `u32` - Updated physical surface width in device pixels.
+    /// - `u32` - Updated physical surface height in device pixels.
+    /// - `f32` - Updated display DPR scale factor.
+    fn sync_live_resize_surface(
+        &mut self,
+        id: WindowId,
+        logical_width: u32,
+        logical_height: u32,
+        physical_width: u32,
+        physical_height: u32,
+        scale_factor: f32,
+    ) {
+        let Some(rec) = self.get_mut_windows().get_mut(&id) else {
+            return;
+        };
+        let safe_lw: u32 = logical_width.max(1);
+        let safe_lh: u32 = logical_height.max(1);
+        let safe_pw: u32 = physical_width.max(1);
+        let safe_ph: u32 = physical_height.max(1);
+        let safe_scale: f32 = scale_factor.clamp(WEB_DPR_MIN, WEB_DPR_MAX);
+        rec.get_mut_state().set_logical_width(safe_lw as f32);
+        rec.get_mut_state().set_logical_height(safe_lh as f32);
+        rec.get_mut_state().set_physical_width(safe_pw);
+        rec.get_mut_state().set_physical_height(safe_ph);
+        rec.get_mut_state().set_scale_factor(safe_scale);
+        let cursor_css: &'static str = rec.get_active_cursor();
+        let WebWindowRecord {
+            canvas,
+            last_canvas_css_style,
+            ..
+        } = rec;
+        if let Some(el) = canvas.as_ref() {
+            if el.width() != safe_pw {
+                el.set_width(safe_pw);
+            }
+            if el.height() != safe_ph {
+                el.set_height(safe_ph);
+            }
+            let _: bool = web_sync_canvas_css_geometry(
+                el,
+                cursor_css,
+                f64::from(safe_lw),
+                f64::from(safe_lh),
+                Some(last_canvas_css_style),
+            );
+        }
+    }
+
     /// Synchronizes browser root CSS `--euv-bg`, `<html>` background/color-scheme, and `localStorage` launch-background entries to eliminate reload flashes.
     ///
     /// # Arguments
@@ -1763,6 +1880,67 @@ impl WebPlatform {
     #[must_use]
     pub fn has_webgpu() -> bool {
         web_has_webgpu()
+    }
+
+    /// Requests browser Pointer Lock on `canvas` for continuous raw relative mouse deltas.
+    ///
+    /// # Arguments
+    ///
+    /// - `&HtmlCanvasElement` - Target active `<canvas>` element.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when `requestPointerLock` was invoked successfully.
+    pub fn request_pointer_lock(canvas: &HtmlCanvasElement) -> bool {
+        web_request_pointer_lock(canvas)
+    }
+
+    /// Releases any active browser Pointer Lock on the current document.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when `exitPointerLock` was invoked successfully.
+    pub fn exit_pointer_lock() -> bool {
+        web_exit_pointer_lock()
+    }
+
+    /// Returns whether the browser currently holds an active pointer lock (`document.pointerLockElement != null`).
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` while pointer lock is active.
+    #[must_use]
+    pub fn is_pointer_locked() -> bool {
+        web_is_pointer_locked()
+    }
+
+    /// Extracts raw relative mouse movement `(movementX, movementY)` from a DOM `PointerEvent`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&web_sys::PointerEvent` - Browser DOM pointer event.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Point>` - Raw relative movement delta when pointer-locked or non-zero movement is reported.
+    #[must_use]
+    pub fn extract_dom_pointer_raw_delta(event: &web_sys::PointerEvent) -> Option<Point> {
+        web_extract_pointer_raw_delta(event)
+    }
+
+    /// Synchronizes `canvas`'s inline CSS dimensions and offsets with the live browser `visualViewport` or layout viewport.
+    ///
+    /// # Arguments
+    ///
+    /// - `&HtmlCanvasElement` - Target active `<canvas>` element.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the `<canvas>` inline CSS `style` attribute was updated.
+    pub fn sync_canvas_viewport_css(canvas: &HtmlCanvasElement) -> bool {
+        let cursor: String = web_read_canvas_cursor_style(canvas);
+        let rect: DomRect = canvas.get_bounding_client_rect();
+        web_sync_canvas_css_geometry(canvas, &cursor, rect.width(), rect.height(), None)
     }
 }
 

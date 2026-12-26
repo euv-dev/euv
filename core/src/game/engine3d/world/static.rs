@@ -12,6 +12,9 @@ pub(crate) static NEXT_GPU_PBR_MATERIALS_REVISION: AtomicU64 = AtomicU64::new(1)
 /// Process-wide monotonic revision allocator for packed `GpuPbrScenePass::local_lights` tables so distinct worlds and clones never alias revision stamps.
 pub(crate) static NEXT_GPU_PBR_LIGHTS_REVISION: AtomicU64 = AtomicU64::new(1);
 
+/// Process-wide monotonic GPU texture context epoch incremented on WebGL2 `webglcontextrestored` or device reset so every `World3D` re-uploads its resident PBR texture mips.
+pub(crate) static GPU_PBR_TEXTURE_CONTEXT_EPOCH: AtomicU64 = AtomicU64::new(0);
+
 /// Process-wide immutable Vice Boulevard open-world city template populated once and reused across `/game3d` entries without regenerating meshes or BVHs.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) static OPEN_WORLD_CITY_TEMPLATE: OnceLock<OpenWorldCityTemplate3D> = OnceLock::new();

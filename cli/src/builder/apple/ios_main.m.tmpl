@@ -284,13 +284,23 @@ int32_t euv_ios_invoke_native_action(const char *kind, const char *arg1, const c
         } else if ([k isEqualToString:@"launch_bg"]) {
             euvApplyAndPersistLaunchBg(a1, [a2 isEqualToString:@"1"]);
         } else if ([k isEqualToString:@"notify"] || [k isEqualToString:@"island"]) {
+            NSString *notifTitle = a1;
+            NSString *targetRoute = @"";
+            NSRange nlRange = [a1 rangeOfString:@"\n"];
+            if (nlRange.location != NSNotFound) {
+                notifTitle = [a1 substringToIndex:nlRange.location];
+                targetRoute = [[a1 substringFromIndex:(nlRange.location + 1)] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+            }
             UNUserNotificationCenter *center = [UNUserNotificationCenter currentNotificationCenter];
             [center requestAuthorizationWithOptions:(UNAuthorizationOptionAlert | UNAuthorizationOptionSound | UNAuthorizationOptionBadge)
                                   completionHandler:^(BOOL granted, NSError * _Nullable err) {
                 if (granted) {
                     UNMutableNotificationContent *content = [[UNMutableNotificationContent alloc] init];
-                    content.title = a1.length > 0 ? a1 : @"Euv Studio";
+                    content.title = notifTitle.length > 0 ? notifTitle : @"Euv Studio";
                     content.body = a2.length > 0 ? a2 : @"Native iOS notification dispatched";
+                    if (targetRoute.length > 0) {
+                        content.userInfo = @{ @"euv_deep_link": targetRoute };
+                    }
                     UNNotificationRequest *req = [UNNotificationRequest requestWithIdentifier:[[NSUUID UUID] UUIDString] content:content trigger:nil];
                     [center addNotificationRequest:req withCompletionHandler:nil];
                 }
@@ -300,7 +310,9 @@ int32_t euv_ios_invoke_native_action(const char *kind, const char *arg1, const c
             NSArray<NSString *> *parts = [a1 componentsSeparatedByString:@"|"];
             NSString *rawId = (parts.count > 0 && parts[0].length > 0) ? parts[0] : @"euv-update";
             NSString *state = (parts.count > 2) ? parts[2] : @"active";
-            NSString *title = (parts.count > 3) ? [[parts subarrayWithRange:NSMakeRange(3, parts.count - 3)] componentsJoinedByString:@"|"] : @"Updating";
+            NSString *title = (parts.count > 3 && parts[3].length > 0) ? parts[3] : @"Updating";
+            NSString *targetRoute = (parts.count > 4) ? [[parts subarrayWithRange:NSMakeRange(4, parts.count - 4)] componentsJoinedByString:@"|"] : @"";
+            targetRoute = [targetRoute stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
             NSString *ident = [@"euv-progress-" stringByAppendingString:rawId];
             if ([state isEqualToString:@"cancel"]) {
                 [center removeDeliveredNotificationsWithIdentifiers:@[ident]];
@@ -314,6 +326,9 @@ int32_t euv_ios_invoke_native_action(const char *kind, const char *arg1, const c
                         content.title = title.length > 0 ? title : @"Updating";
                         content.body = a2;
                         content.sound = ongoing ? nil : [UNNotificationSound defaultSound];
+                        if (targetRoute.length > 0) {
+                            content.userInfo = @{ @"euv_deep_link": targetRoute };
+                        }
                         UNNotificationRequest *req = [UNNotificationRequest requestWithIdentifier:ident content:content trigger:nil];
                         [center addNotificationRequest:req withCompletionHandler:nil];
                     }
@@ -329,6 +344,7 @@ int32_t euv_ios_invoke_native_action(const char *kind, const char *arg1, const c
                 UNMutableNotificationContent *content = [[UNMutableNotificationContent alloc] init];
                 content.title = @"Update Downloaded";
                 content.body = @"iOS restricts unsigned local installs. Open the GitHub release or TestFlight to install.";
+                content.userInfo = @{ @"euv_deep_link": @"euv://settings" };
                 UNNotificationRequest *req = [UNNotificationRequest requestWithIdentifier:@"euv-ios-install-note" content:content trigger:nil];
                 [center addNotificationRequest:req withCompletionHandler:nil];
             }
@@ -625,6 +641,28 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
 @property (nonatomic, assign) NSRange selectedRangeUtf16;
 @end
 
+static NSString *gEuvPendingDeepLink = nil;
+
+static void euvFlushPendingDeepLink(EuvIosHandle *handle) {
+    if (!handle || !gEuvPendingDeepLink || gEuvPendingDeepLink.length == 0) return;
+    NSString *pending = gEuvPendingDeepLink;
+    gEuvPendingDeepLink = nil;
+    euv_ios_deep_link(handle, [pending UTF8String]);
+}
+
+static void euvDispatchOrQueueDeepLink(NSString *urlStr) {
+    if (!urlStr || urlStr.length == 0) return;
+    NSString *trimmed = [urlStr stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (trimmed.length == 0) return;
+    EuvCanvasView *v = gEuvActiveCanvasView;
+    if (v && v.handle) {
+        euv_ios_deep_link(v.handle, [trimmed UTF8String]);
+        [v wakeDisplayLink];
+    } else {
+        gEuvPendingDeepLink = [trimmed copy];
+    }
+}
+
 @implementation EuvCanvasView
 
 + (Class)layerClass {
@@ -792,6 +830,7 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
         if (!initLoc || initLoc.length == 0) {
             initLoc = [[NSLocale currentLocale] localeIdentifier];
         }
+        euvFlushPendingDeepLink(_handle);
         if (initLoc && initLoc.length > 0) {
             euv_ios_locale(_handle, [initLoc UTF8String]);
         }
@@ -1182,6 +1221,7 @@ extern void euv_ios_commit_fallback_present(EuvIosHandle *handle, int32_t used_m
                 directReady,
                 (_metalDevice != nil && _metalQueue != nil) ? 1 : 0
             );
+            euvFlushPendingDeepLink(_handle);
             NSString *initLoc = [[NSLocale preferredLanguages] firstObject];
             if (!initLoc || initLoc.length == 0) {
                 initLoc = [[NSLocale currentLocale] localeIdentifier];
@@ -2656,15 +2696,11 @@ static void euvPersistHotUpdateDeepLinkConfig(NSURL *url) {
 
 - (void)scene:(UIScene *)scene openURLContexts:(NSSet<UIOpenURLContext *> *)URLContexts {
     (void)scene;
-    if (!self.window || ![self.window.rootViewController isKindOfClass:[EuvViewController class]]) return;
-    EuvViewController *vc = (EuvViewController *)self.window.rootViewController;
-    if (!vc.canvasView || !vc.canvasView.handle) return;
     for (UIOpenURLContext *ctx in URLContexts) {
         euvPersistHotUpdateDeepLinkConfig(ctx.URL);
         NSString *urlStr = ctx.URL.absoluteString;
         if (urlStr.length > 0) {
-            euv_ios_deep_link(vc.canvasView.handle, [urlStr UTF8String]);
-            [vc.canvasView wakeDisplayLink];
+            euvDispatchOrQueueDeepLink(urlStr);
         }
     }
 }
@@ -2675,10 +2711,43 @@ static void euvPersistHotUpdateDeepLinkConfig(NSURL *url) {
 
 @end
 
-@interface EuvAppDelegate : UIResponder <UIApplicationDelegate>
+@interface EuvAppDelegate : UIResponder <UIApplicationDelegate, UNUserNotificationCenterDelegate>
 @end
 
 @implementation EuvAppDelegate
+
+- (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary<UIApplicationLaunchOptionsKey, id> *)launchOptions {
+    (void)application;
+    (void)launchOptions;
+    [UNUserNotificationCenter currentNotificationCenter].delegate = self;
+    return YES;
+}
+
+- (void)userNotificationCenter:(UNUserNotificationCenter *)center
+       willPresentNotification:(UNNotification *)notification
+         withCompletionHandler:(void (^)(UNNotificationPresentationOptions options))completionHandler {
+    (void)center;
+    (void)notification;
+    if (@available(iOS 14.0, *)) {
+        completionHandler(UNNotificationPresentationOptionBanner | UNNotificationPresentationOptionList | UNNotificationPresentationOptionSound);
+    } else {
+        completionHandler(UNNotificationPresentationOptionAlert | UNNotificationPresentationOptionSound);
+    }
+}
+
+- (void)userNotificationCenter:(UNUserNotificationCenter *)center
+didReceiveNotificationResponse:(UNNotificationResponse *)response
+         withCompletionHandler:(void (^)(void))completionHandler {
+    (void)center;
+    NSDictionary *info = response.notification.request.content.userInfo;
+    id rawLink = info[@"euv_deep_link"];
+    if ([rawLink isKindOfClass:[NSString class]] && ((NSString *)rawLink).length > 0) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            euvDispatchOrQueueDeepLink((NSString *)rawLink);
+        });
+    }
+    completionHandler();
+}
 
 - (UISceneConfiguration *)application:(UIApplication *)application
     configurationForConnectingSceneSession:(UISceneSession *)connectingSceneSession

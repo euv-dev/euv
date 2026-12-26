@@ -944,7 +944,7 @@ impl GlyphAtlas {
     ///
     /// - `u16` - Quantized physical font size in tenths of a pixel.
     /// - `bool` - Bold flag.
-    /// - `bool` - Monospace family flag.
+    /// - `FontFamily` - Font family (`Sans`, `Serif`, or `Monospace`).
     /// - `bool` - Italic flag.
     ///
     /// # Returns
@@ -955,23 +955,28 @@ impl GlyphAtlas {
     pub(crate) fn pack_style_sig(
         size_tenths: u16,
         bold: bool,
-        monospace: bool,
+        family: FontFamily,
         italic: bool,
     ) -> u32 {
+        let family_bits: u32 = match family {
+            FontFamily::Sans => 0,
+            FontFamily::Serif => 1,
+            FontFamily::Monospace => 2,
+        };
         (size_tenths as u32)
             | (u32::from(bold) << 16)
-            | (u32::from(monospace) << 17)
-            | (u32::from(italic) << 18)
+            | (family_bits << 17)
+            | (u32::from(italic) << 19)
     }
 
-    /// Returns the index of the `[u32; 128]` ASCII slot table matching `(size_tenths, bold, monospace, italic)`, creating it if absent.
+    /// Returns the index of the `[u32; 128]` ASCII slot table matching `(size_tenths, bold, family, italic)`, creating it if absent.
     ///
     /// # Arguments
     ///
     /// - `&Self` - Mutable glyph atlas reference.
     /// - `u16` - Quantized physical font size in tenths of a pixel.
     /// - `bool` - Bold flag.
-    /// - `bool` - Monospace family flag.
+    /// - `FontFamily` - Font family (`Sans`, `Serif`, or `Monospace`).
     /// - `bool` - Italic flag.
     ///
     /// # Returns
@@ -981,10 +986,10 @@ impl GlyphAtlas {
         &mut self,
         size_tenths: u16,
         bold: bool,
-        monospace: bool,
+        family: FontFamily,
         italic: bool,
     ) -> usize {
-        let style_sig: u32 = Self::pack_style_sig(size_tenths, bold, monospace, italic);
+        let style_sig: u32 = Self::pack_style_sig(size_tenths, bold, family, italic);
         let Self {
             ascii_tables,
             last_ascii_style_sig,
@@ -1036,7 +1041,7 @@ impl GlyphAtlas {
             let style_sig: u32 = Self::pack_style_sig(
                 key.get_size_tenths(),
                 key.get_bold(),
-                key.get_monospace(),
+                key.get_family(),
                 key.get_italic(),
             );
             if *last_ascii_style_sig == style_sig && *last_ascii_table_idx < ascii_tables.len() {
@@ -1200,7 +1205,7 @@ impl GlyphAtlas {
             let style_sig: u32 = Self::pack_style_sig(
                 key.get_size_tenths(),
                 key.get_bold(),
-                key.get_monospace(),
+                key.get_family(),
                 key.get_italic(),
             );
             let _: u32 = self.insert_rasterized_glyph(key, packed_key, style_sig, glyph, true);
@@ -1252,7 +1257,7 @@ impl GlyphAtlas {
             let style_sig: u32 = Self::pack_style_sig(
                 key.get_size_tenths(),
                 key.get_bold(),
-                key.get_monospace(),
+                key.get_family(),
                 key.get_italic(),
             );
             let _: u32 = self.insert_rasterized_glyph(key, packed_key, style_sig, glyph, true);
@@ -1268,7 +1273,7 @@ impl GlyphAtlas {
     /// - `&Self` - Mutable glyph atlas reference.
     /// - `usize` - Style table index returned by `ascii_table_index`.
     /// - `u8` - ASCII codepoint byte in `0..128`.
-    /// - `(u16, bool, bool, bool)` - Quantized style metadata `(size_tenths, bold, monospace, italic)`.
+    /// - `(u16, bool, FontFamily, bool)` - Quantized style metadata `(size_tenths, bold, family, italic)`.
     /// - `&dyn SystemFontProvider` - Native or deterministic font rasterization provider.
     ///
     /// # Returns
@@ -1279,7 +1284,7 @@ impl GlyphAtlas {
         &mut self,
         table_idx: usize,
         byte: u8,
-        key_meta: (u16, bool, bool, bool),
+        key_meta: (u16, bool, FontFamily, bool),
         provider: &dyn SystemFontProvider,
     ) -> u32 {
         let Self {
@@ -1312,7 +1317,7 @@ impl GlyphAtlas {
             }
             return cached;
         }
-        let (size_tenths, bold, monospace, italic): (u16, bool, bool, bool) = key_meta;
+        let (size_tenths, bold, family, italic): (u16, bool, FontFamily, bool) = key_meta;
         if byte.is_ascii_digit() {
             let evictions_before: u64 = self.get_evictions();
             for digit in ASCII_DIGIT_ZERO..=ASCII_DIGIT_NINE {
@@ -1337,7 +1342,7 @@ impl GlyphAtlas {
                         codepoint: digit as char,
                         size_tenths,
                         bold,
-                        monospace,
+                        family,
                         italic,
                     };
                     let d_slot: u32 = self.get_or_rasterize_slot_with(d_key, provider);
@@ -1355,7 +1360,7 @@ impl GlyphAtlas {
             codepoint: byte as char,
             size_tenths,
             bold,
-            monospace,
+            family,
             italic,
         };
         let slot: u32 = self.get_or_rasterize_slot_with(key, provider);
@@ -1473,7 +1478,7 @@ impl GlyphAtlas {
         let style_sig: u32 = Self::pack_style_sig(
             key.get_size_tenths(),
             key.get_bold(),
-            key.get_monospace(),
+            key.get_family(),
             key.get_italic(),
         );
         let packed_key: u64 = Self::pack_glyph_key(key);
@@ -1561,7 +1566,7 @@ impl GlyphAtlas {
         let style_sig: u32 = Self::pack_style_sig(
             key.get_size_tenths(),
             key.get_bold(),
-            key.get_monospace(),
+            key.get_family(),
             key.get_italic(),
         );
         let packed_key: u64 = Self::pack_glyph_key(key);
@@ -1719,7 +1724,7 @@ impl GlyphAtlas {
         let style_sig: u32 = Self::pack_style_sig(
             size_tenths,
             style.get_weight().is_bold(),
-            style.get_family() == FontFamily::Monospace,
+            style.get_family(),
             style.get_italic(),
         );
         let cluster_hash: u64 = Self::hash_cluster_str(cluster);

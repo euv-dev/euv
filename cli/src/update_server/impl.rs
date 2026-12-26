@@ -12,6 +12,7 @@ impl Default for UpdateServerConfig {
             store_root: PathBuf::from(DEFAULT_UPDATE_STORE_PATH),
             host: DEFAULT_UPDATE_SERVER_HOST.to_string(),
             port: DEFAULT_UPDATE_SERVER_PORT,
+            max_port_scan: DEFAULT_PORT_SCAN_LIMIT,
             proxy_base: String::new(),
             default_scope: None,
             heartbeat_ms: DEFAULT_UPDATE_HEARTBEAT_MS,
@@ -1894,8 +1895,67 @@ impl UpdateServerState {
             proxy_base: String::new(),
             default_scope: None,
             dispatched_seqs: Arc::new(RwLock::new(HashMap::new())),
+            server_url: Arc::new(RwLock::new(String::new())),
+            advertised_urls: Arc::new(RwLock::new(Vec::new())),
             running: Arc::new(AtomicBool::new(true)),
         }
+    }
+
+    /// Records the bound server primary URL and advertised alias URLs stamped onto emitted SSE events and `/healthz`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Shared server state reference.
+    /// - `String` - Primary canonical local HTTP base URL.
+    /// - `Vec<String>` - All advertised HTTP/HTTPS base URLs reachable for this server.
+    pub fn set_server_identity(&self, primary_url: String, aliases: Vec<String>) {
+        let Self {
+            server_url,
+            advertised_urls,
+            ..
+        } = self;
+        if let Some(mut guard) = SafeSync::rwlock_write(server_url) {
+            *guard = primary_url;
+        }
+        if let Some(mut guard) = SafeSync::rwlock_write(advertised_urls) {
+            *guard = aliases;
+        }
+    }
+
+    /// Returns the primary canonical HTTP base URL announced by this server.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Shared server state reference.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Primary HTTP base URL.
+    #[must_use]
+    pub fn server_url(&self) -> String {
+        let Self { server_url, .. } = self;
+        SafeSync::rwlock_read(server_url)
+            .map(|guard: RwLockReadGuard<'_, String>| guard.clone())
+            .unwrap_or_default()
+    }
+
+    /// Returns all advertised HTTP/HTTPS base URLs reachable for this server.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Shared server state reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<String>` - Advertised server URLs.
+    #[must_use]
+    pub fn advertised_urls(&self) -> Vec<String> {
+        let Self {
+            advertised_urls, ..
+        } = self;
+        SafeSync::rwlock_read(advertised_urls)
+            .map(|guard: RwLockReadGuard<'_, Vec<String>>| guard.clone())
+            .unwrap_or_default()
     }
 
     /// Configures an optional default 3-tier update scope negotiated when clients omit `?scope=` and `?abi=`.
@@ -2045,8 +2105,19 @@ impl UpdateServerState {
             };
             let topic: String = sse_topic_for_channel(&key.0, &key.1);
             let mut max_dispatched: u64 = last_sent;
+            let primary_url: String = self.server_url();
+            let advertised: Vec<String> = self.advertised_urls();
             for rec in events.into_iter() {
-                if let Ok(json) = to_string(rec.get_event()) {
+                let mut enriched: ReleaseActivatedEvent = rec.get_event().clone();
+                if !primary_url.is_empty() {
+                    let _: &mut ReleaseActivatedEvent =
+                        enriched.set_server_url(primary_url.clone());
+                }
+                if !advertised.is_empty() {
+                    let _: &mut ReleaseActivatedEvent =
+                        enriched.set_advertised_urls(advertised.clone());
+                }
+                if let Ok(json) = to_string(&enriched) {
                     let sse_ev: SseEvent = SseEvent::new(json)
                         .with_id(rec.get_event_id().to_string())
                         .with_event(SSE_EVENT_RELEASE_ACTIVATED);
@@ -2072,6 +2143,17 @@ impl UpdateServerState {
 #[cfg(feature = "update-server")]
 /// Inherent implementation of [`UpdateServerHandle`].
 impl UpdateServerHandle {
+    /// Returns the originally requested TCP port before automatic occupied-port fallback.
+    ///
+    /// # Returns
+    ///
+    /// - `u16` - Requested TCP port.
+    #[must_use]
+    pub fn requested_port(&self) -> u16 {
+        let Self { requested_port, .. } = *self;
+        requested_port
+    }
+
     /// Returns the bound `SocketAddr` of the running Hyperlane update server.
     ///
     /// # Returns
@@ -2091,6 +2173,17 @@ impl UpdateServerHandle {
     #[must_use]
     pub fn url(&self) -> String {
         format!("http://{}", self.address())
+    }
+
+    /// Returns a reference to the backing `UpdateServerState`.
+    ///
+    /// # Returns
+    ///
+    /// - `&UpdateServerState` - Shared update server state.
+    #[must_use]
+    pub fn state(&self) -> &UpdateServerState {
+        let Self { state, .. } = self;
+        state.as_ref()
     }
 
     /// Returns a reference to the backing `UpdateStore`.
@@ -2126,14 +2219,19 @@ impl UpdateServerHandle {
     /// - `UpdateServerReport` - Structured server report.
     #[must_use]
     pub fn report(&self, once: bool) -> UpdateServerReport {
-        UpdateServerReport::new(
+        let mut rep: UpdateServerReport = UpdateServerReport::new(
             self.store().get_root().display().to_string(),
             self.url(),
             UPDATE_ROUTE_MANIFEST.to_string(),
             UPDATE_ROUTE_BLOB.to_string(),
             UPDATE_ROUTE_EVENTS.to_string(),
             once,
-        )
+        );
+        let _: &mut UpdateServerReport = rep
+            .set_requested_port(self.requested_port())
+            .set_bound_port(self.address().port())
+            .set_advertised_urls(self.state().advertised_urls());
+        rep
     }
 
     /// Gracefully shuts down the Hyperlane server, pointer watcher, and Tokio runtime.
@@ -2143,6 +2241,7 @@ impl UpdateServerHandle {
             state,
             control,
             runtime,
+            ..
         } = self;
         state.stop();
         unregister_server_state_for_addr(*address);

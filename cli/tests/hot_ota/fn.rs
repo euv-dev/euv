@@ -1001,3 +1001,185 @@ fn three_tier_scoped_validation_error_and_fallback_branches() {
     assert_eq!(rep_none.get_scope(), "component");
     let _: io::Result<()> = fs::remove_dir_all(&base);
 }
+
+#[test]
+fn cli_servers_increment_occupied_ports_error_when_exhausted_and_notify_matching_clients() {
+    let blocker: TcpListener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let occupied_port: u16 = blocker.local_addr().unwrap().port();
+    let base: PathBuf = env::temp_dir().join(format!(
+        "euv_cli_port_fallback_hot_{}_{}",
+        process::id(),
+        occupied_port
+    ));
+    let _: io::Result<()> = fs::remove_dir_all(&base);
+    let src_dir: PathBuf = base.join("src");
+    let out_dir: PathBuf = base.join("out");
+    let store_dir: PathBuf = base.join("store");
+    fs::create_dir_all(&src_dir).unwrap();
+    fs::create_dir_all(&out_dir).unwrap();
+    fs::write(src_dir.join("index.md"), "# Hello").unwrap();
+    let mut dev_cfg: DevServerConfig = DevServerConfig::default();
+    let _: &mut DevServerConfig = dev_cfg
+        .set_target(DevTargetArg::Docs)
+        .set_src_dir(src_dir.clone())
+        .set_out_dir(out_dir.clone())
+        .set_host("127.0.0.1".to_string())
+        .set_port(occupied_port)
+        .set_enable_ota(true);
+    let mut dev_handle: DevServerHandle = start_dev_server_with_hook(dev_cfg, None).unwrap();
+    let dev_rep: DevServerReport = dev_handle.report();
+    assert_eq!(dev_rep.get_requested_port(), occupied_port);
+    assert!(dev_rep.get_bound_port() > occupied_port);
+    dev_handle.shutdown();
+    let mut upd_cfg: UpdateServerConfig = UpdateServerConfig::default();
+    let _: &mut UpdateServerConfig = upd_cfg
+        .set_store_root(store_dir.clone())
+        .set_host("127.0.0.1".to_string())
+        .set_port(occupied_port)
+        .set_watch_poll_ms(25);
+    let mut upd_handle: UpdateServerHandle = start_update_server(upd_cfg).unwrap();
+    let upd_rep: UpdateServerReport = upd_handle.report(false);
+    assert_eq!(upd_rep.get_requested_port(), occupied_port);
+    assert!(upd_rep.get_bound_port() > occupied_port);
+    let bound_port: u16 = upd_rep.get_bound_port();
+    let mut exhausted_dev_cfg: DevServerConfig = DevServerConfig::default();
+    let _: &mut DevServerConfig = exhausted_dev_cfg
+        .set_target(DevTargetArg::Docs)
+        .set_src_dir(src_dir.clone())
+        .set_out_dir(out_dir.clone())
+        .set_host("127.0.0.1".to_string())
+        .set_port(occupied_port)
+        .set_max_port_scan(1);
+    let dev_err: io::Error = start_dev_server_with_hook(exhausted_dev_cfg, None).unwrap_err();
+    assert_eq!(dev_err.kind(), ErrorKind::AddrInUse);
+    let mut exhausted_upd_cfg: UpdateServerConfig = UpdateServerConfig::default();
+    let _: &mut UpdateServerConfig = exhausted_upd_cfg
+        .set_store_root(store_dir.clone())
+        .set_host("127.0.0.1".to_string())
+        .set_port(occupied_port)
+        .set_max_port_scan(1);
+    let upd_err: io::Error = match start_update_server(exhausted_upd_cfg) {
+        Ok(_) => panic!("expected occupied port error when update server scan is exhausted"),
+        Err(err) => err,
+    };
+    assert_eq!(upd_err.kind(), ErrorKind::AddrInUse);
+    let key: &[u8] = b"cli-hot-update-match-key-32bytes";
+    let spec_v1: Vec<u8> = to_string(&DynamicNodeSpec::text("Hot V1".to_string()))
+        .unwrap()
+        .into_bytes();
+    let _: PublishReport = upd_handle
+        .store()
+        .publish_artifact_scoped(
+            "euv-test",
+            "dev",
+            (Some("/home"), Some("hero"), None),
+            &spec_v1,
+            key,
+        )
+        .unwrap();
+    upd_handle.state().sync_store_events_to_sse();
+    let hub: DynamicUpdateHub = DynamicUpdateHub::default();
+    let mut client_cfg: UpdateClientConfig = UpdateClientConfig::with_defaults(
+        format!("http://localhost:{bound_port}"),
+        "euv-test".to_string(),
+        "dev".to_string(),
+        key.to_vec(),
+    );
+    let _: &mut UpdateClientConfig = client_cfg
+        .set_delivery_mode(DeliveryChannelMode::DeclarativeData)
+        .set_reconnect_backoff_ms(100);
+    hub.connect_hot_updates(client_cfg).unwrap();
+    let safe_pt: InteractionSafePoint = InteractionSafePoint::default();
+    let mut applied_v1: bool = false;
+    for _ in 0..80 {
+        let _: Option<PreparedReleaseCandidate> =
+            hub.poll_hot_updates_at_safe_boundary(&safe_pt).unwrap();
+        if hub
+            .hot_update_status_signal()
+            .get_untracked()
+            .get_active_release_seq()
+            >= 1
+        {
+            applied_v1 = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+    assert!(
+        applied_v1,
+        "matching client must receive initial hot update"
+    );
+    let spec_v2: Vec<u8> = to_string(&DynamicNodeSpec::text("Hot V2".to_string()))
+        .unwrap()
+        .into_bytes();
+    let _: PublishReport = upd_handle
+        .store()
+        .publish_artifact_scoped(
+            "euv-test",
+            "dev",
+            (Some("/home"), Some("hero"), None),
+            &spec_v2,
+            key,
+        )
+        .unwrap();
+    let mut applied_v2: bool = false;
+    for _ in 0..80 {
+        let _: Option<PreparedReleaseCandidate> =
+            hub.poll_hot_updates_at_safe_boundary(&safe_pt).unwrap();
+        if hub
+            .hot_update_status_signal()
+            .get_untracked()
+            .get_active_release_seq()
+            >= 2
+        {
+            applied_v2 = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+    assert!(
+        applied_v2,
+        "matching client must receive live pushed v2 hot update from auto-incremented CLI server"
+    );
+    let (_, rel_proxy_urls): (String, Vec<String>) =
+        build_advertised_server_urls("127.0.0.1", 8787, "/euv-edge/");
+    assert!(
+        rel_proxy_urls
+            .iter()
+            .any(|item: &String| item == "http://127.0.0.1:8787/euv-edge")
+    );
+    assert!(
+        rel_proxy_urls
+            .iter()
+            .any(|item: &String| item == "http://localhost:8787/euv-edge")
+    );
+    let (_, abs_proxy_urls): (String, Vec<String>) =
+        build_advertised_server_urls("127.0.0.1", 8787, "https://ota.example.com/edge/");
+    assert!(
+        abs_proxy_urls
+            .iter()
+            .any(|item: &String| item == "https://ota.example.com/edge")
+    );
+    let (any_url, _): (String, Vec<String>) = build_advertised_server_urls("0.0.0.0", 8787, "");
+    assert_eq!(any_url, "http://127.0.0.1:8787");
+    let (v6_url, v6_urls): (String, Vec<String>) =
+        build_advertised_server_urls("::1", 8787, "edge");
+    assert_eq!(v6_url, "http://[::1]:8787");
+    assert!(
+        v6_urls
+            .iter()
+            .any(|item: &String| item == "http://[::1]:8787/edge")
+    );
+    let localhost_listener: TcpListener = bind_single_tcp_listener("localhost", 0).unwrap();
+    let localhost_port: u16 = localhost_listener.local_addr().unwrap().port();
+    let (fb_listener, req_p, bound_p): (TcpListener, u16, u16) =
+        bind_tcp_with_port_fallback("localhost", localhost_port, 0).unwrap();
+    assert_eq!(req_p, localhost_port);
+    assert!(bound_p > localhost_port);
+    drop(fb_listener);
+    drop(localhost_listener);
+    hub.disconnect_hot_updates();
+    upd_handle.shutdown();
+    drop(blocker);
+    let _: io::Result<()> = fs::remove_dir_all(&base);
+}

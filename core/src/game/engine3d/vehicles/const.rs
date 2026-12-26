@@ -54,7 +54,7 @@ pub(crate) const VEHICLE_HERO_WHEEL_SEGS: usize = 28;
 /// Angular segment count for NPC toroidal wheels.
 pub(crate) const VEHICLE_NPC_WHEEL_SEGS: usize = 20;
 /// Angular segment count for curved fender flare arches on hero supercars.
-pub(crate) const VEHICLE_HERO_ARCH_SEGS: usize = 18;
+pub(crate) const VEHICLE_HERO_ARCH_SEGS: usize = 14;
 /// Angular segment count for curved fender flare arches on NPC vehicles.
 pub(crate) const VEHICLE_NPC_ARCH_SEGS: usize = 14;
 /// Minimum cross-product squared length accepted as a non-degenerate triangle.

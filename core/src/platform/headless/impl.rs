@@ -244,6 +244,7 @@ impl WindowController for HeadlessPlatform {
             | WindowCommand::ToggleMaximize(id)
             | WindowCommand::SetVisible(id, _)
             | WindowCommand::SetCursor(id, _)
+            | WindowCommand::SetPointerLock(id, _)
             | WindowCommand::SetIme(id, _, _)
             | WindowCommand::SetStatusBarStyle(id, _)
             | WindowCommand::RequestRedraw(id)
@@ -290,6 +291,23 @@ impl WindowController for HeadlessPlatform {
                 {
                     GuestSdkHost::host_set_cursor(AppGuestHostBridge::cursor_icon_to_code(cursor));
                 }
+                Ok(())
+            }
+            WindowCommand::SetPointerLock(_, locked) => {
+                let record: &mut HeadlessWindowRecord = self
+                    .get_mut_windows()
+                    .get_mut(&id)
+                    .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+                record.set_pointer_locked(locked);
+                #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+                {
+                    if let Some(encoded) = AppGuestHostBridge::encode_window_command(
+                        &WindowCommand::SetPointerLock(id, locked),
+                    ) {
+                        let _: bool = GuestSdkHost::host_push_window_command(&encoded);
+                    }
+                }
+                self.push_event(WindowEvent::PointerLockChanged(id, locked));
                 Ok(())
             }
             WindowCommand::SetIme(_, enabled, rect) => {
@@ -398,6 +416,7 @@ impl PlatformBackend for HeadlessPlatform {
             present_count: 0,
             ime_active: false,
             ime_rect: Rect::default(),
+            pointer_locked: false,
         };
         self.get_mut_windows().insert(id, record);
         Ok(state)

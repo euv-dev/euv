@@ -1637,6 +1637,26 @@ pub(crate) fn sanitize_native_header_field(raw: &str) -> String {
         .to_string()
 }
 
+/// Formats `arg1` for `"notify"` and `"island"` native actions, appending an optional newline-delimited deep-link target route.
+///
+/// # Arguments
+///
+/// - `&str` - Notification title.
+/// - `&str` - Optional deep-link URI opened when the notification is tapped.
+///
+/// # Returns
+///
+/// - `String` - Plain title when `target_route` is empty, otherwise `"{title}\n{target_route}"`.
+#[must_use]
+pub(crate) fn format_titled_notification_arg1(title: &str, target_route: &str) -> String {
+    let clean_route: String = sanitize_native_header_field(target_route);
+    if clean_route.is_empty() {
+        return title.to_string();
+    }
+    let clean_title: String = title.replace(['\r', '\n', '\0'], " ");
+    format!("{clean_title}\n{clean_route}")
+}
+
 /// Formats the `arg1` header string consumed by Android/iOS/HarmonyOS `notify_progress` bridges.
 ///
 /// # Arguments
@@ -1645,16 +1665,18 @@ pub(crate) fn sanitize_native_header_field(raw: &str) -> String {
 /// - `&str` - Notification title.
 /// - `Option<u8>` - Optional completion percentage (`0..=100`); `None` encodes `-1`.
 /// - `&str` - Lifecycle token (`"active"`, `"done"`, or `"cancel"`).
+/// - `&str` - Optional deep-link target route navigated when the user taps the progress notification.
 ///
 /// # Returns
 ///
-/// - `String` - Formatted `"{id}|{pct}|{state}|{title}"` bridge payload.
+/// - `String` - Formatted `"{id}|{pct}|{state}|{title}"` or `"{id}|{pct}|{state}|{title}|{target_route}"` bridge payload.
 #[must_use]
 pub(crate) fn format_progress_notification_header(
     id: &str,
     title: &str,
     progress_percent: Option<u8>,
     state_token: &str,
+    target_route: &str,
 ) -> String {
     let clean_id: String = sanitize_native_header_field(id);
     let safe_id: &str = if clean_id.is_empty() {
@@ -1663,8 +1685,13 @@ pub(crate) fn format_progress_notification_header(
         clean_id.as_str()
     };
     let clean_title: String = sanitize_native_header_field(title);
+    let clean_route: String = sanitize_native_header_field(target_route);
     let pct: i32 = progress_percent.map_or(-1, |val: u8| i32::from(val.min(100)));
-    format!("{safe_id}|{pct}|{state_token}|{clean_title}")
+    if clean_route.is_empty() {
+        format!("{safe_id}|{pct}|{state_token}|{clean_title}")
+    } else {
+        format!("{safe_id}|{pct}|{state_token}|{clean_title}|{clean_route}")
+    }
 }
 
 /// Escapes `input` for safe embedding inside a double-quoted AppleScript string literal.
@@ -1763,13 +1790,14 @@ fn send_desktop_progress_notification(
     body: &str,
     progress_percent: Option<u8>,
     ongoing: bool,
+    target_route: &str,
 ) -> bool {
     if cfg!(test) || env::var_os(ENV_EUV_HEADLESS).is_some() {
         return false;
     }
     #[cfg(target_os = "macos")]
     {
-        let _: &str = id;
+        let _: (&str, &str) = (id, target_route);
         let allow_banner: bool = !ongoing
             || matches!(
                 progress_percent,
@@ -1793,7 +1821,7 @@ fn send_desktop_progress_notification(
     }
     #[cfg(target_os = "linux")]
     {
-        let _: bool = ongoing;
+        let _: (bool, &str) = (ongoing, target_route);
         let sync_hint: String = format!(
             "string:x-canonical-private-synchronous:{}",
             sanitize_native_header_field(id)
@@ -1839,8 +1867,17 @@ fn send_desktop_progress_notification(
         } else {
             tag.as_str()
         };
+        let clean_route: String = sanitize_native_header_field(target_route);
+        let toast_open: String = if clean_route.is_empty() {
+            "<toast>".to_string()
+        } else {
+            format!(
+                "<toast activationType='protocol' launch='{}'>",
+                escape_xml_text(&clean_route)
+            )
+        };
         let xml: String = format!(
-            "<toast><visual><binding template='ToastGeneric'><text>{}</text><text>{}</text><progress value='{}'/></binding></visual></toast>",
+            "{toast_open}<visual><binding template='ToastGeneric'><text>{}</text><text>{}</text><progress value='{}'/></binding></visual></toast>",
             escape_xml_text(title),
             escape_xml_text(body),
             val_str,
@@ -1866,8 +1903,53 @@ fn send_desktop_progress_notification(
     }
     #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
     {
-        let _: (&str, &str, &str, Option<u8>, bool) = (id, title, body, progress_percent, ongoing);
+        let _: (&str, &str, &str, Option<u8>, bool, &str) =
+            (id, title, body, progress_percent, ongoing, target_route);
         false
+    }
+}
+
+/// Dispatches a standard OS notification through Web or desktop fallbacks when no native bridge consumed `"notify"`.
+///
+/// # Arguments
+///
+/// - `&str` - Stable notification identifier.
+/// - `&str` - Notification title.
+/// - `&str` - Notification body text.
+/// - `bool` - Whether alert sound is suppressed.
+/// - `&str` - Optional deep-link target route navigated when clicked.
+///
+/// # Returns
+///
+/// - `bool` - `true` when delivered by a browser or desktop notification surface.
+pub(crate) fn send_system_notification_fallback(
+    id: &str,
+    title: &str,
+    body: &str,
+    silent: bool,
+    target_route: &str,
+) -> bool {
+    #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+    {
+        web_send_notification(id, title, body, silent, target_route)
+    }
+    #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+    {
+        let _: (&str, bool) = (id, silent);
+        let payload: String = if target_route.trim().is_empty() {
+            format!("{title}\0{body}")
+        } else {
+            format!(
+                "{title}\0{body}\0{}",
+                sanitize_native_header_field(target_route)
+            )
+        };
+        GuestSdkHost::host_notify(payload.as_bytes())
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _: bool = silent;
+        send_desktop_progress_notification(id, title, body, None, false, target_route)
     }
 }
 
@@ -1880,6 +1962,7 @@ fn send_desktop_progress_notification(
 /// - `&str` - Notification status body.
 /// - `Option<u8>` - Optional completion percentage (`0..=100`); `None` denotes indeterminate.
 /// - `bool` - `true` while downloading/verifying; `false` on completion or failure.
+/// - `Option<&str>` - Optional deep-link URI navigated when the user taps the notification.
 ///
 /// # Returns
 ///
@@ -1890,8 +1973,12 @@ pub(crate) fn send_progress_notification(
     body: &str,
     progress_percent: Option<u8>,
     ongoing: bool,
+    target_route: Option<&str>,
 ) -> bool {
     let clamped: Option<u8> = progress_percent.map(|pct: u8| pct.min(100));
+    let clean_route: String = target_route
+        .map(sanitize_native_header_field)
+        .unwrap_or_default();
     if let Some(mut guard) = safe_rwlock_write(&LAST_PROGRESS_NOTIFICATION) {
         *guard = Some((
             id.to_string(),
@@ -1899,6 +1986,7 @@ pub(crate) fn send_progress_notification(
             body.to_string(),
             clamped,
             ongoing,
+            clean_route.clone(),
         ));
     }
     let state_token: &str = if ongoing {
@@ -1906,23 +1994,29 @@ pub(crate) fn send_progress_notification(
     } else {
         NOTIFY_PROGRESS_STATE_DONE
     };
-    let header: String = format_progress_notification_header(id, title, clamped, state_token);
+    let header: String =
+        format_progress_notification_header(id, title, clamped, state_token, &clean_route);
     let bridge_ok: bool = dispatch_native_action(NATIVE_ACTION_NOTIFY_PROGRESS, &header, body);
     if bridge_ok {
         return true;
     }
     #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
     {
-        web_notify_progress(id, title, body, clamped, ongoing)
+        web_notify_progress(id, title, body, clamped, ongoing, &clean_route)
     }
     #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
     {
-        GuestSdkHost::host_notify(header.as_bytes())
+        let payload: String = if clean_route.is_empty() {
+            format!("{title}\0{body}")
+        } else {
+            format!("{title}\0{body}\0{clean_route}")
+        };
+        GuestSdkHost::host_notify(payload.as_bytes())
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
         let desktop_ok: bool =
-            send_desktop_progress_notification(id, title, body, clamped, ongoing);
+            send_desktop_progress_notification(id, title, body, clamped, ongoing, &clean_route);
         desktop_ok || cfg!(test) || env::var_os(ENV_EUV_HEADLESS).is_some()
     }
 }
@@ -1941,7 +2035,7 @@ pub(crate) fn cancel_progress_notification(id: &str) -> bool {
         *guard = None;
     }
     let header: String =
-        format_progress_notification_header(id, "", None, NOTIFY_PROGRESS_STATE_CANCEL);
+        format_progress_notification_header(id, "", None, NOTIFY_PROGRESS_STATE_CANCEL, "");
     let bridge_ok: bool = dispatch_native_action(NATIVE_ACTION_NOTIFY_PROGRESS, &header, "");
     #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
     {

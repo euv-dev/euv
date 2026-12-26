@@ -421,6 +421,15 @@ pub(crate) const OBJC_SEL_SCROLLING_DELTA_X: &str = "scrollingDeltaX\0";
 /// Objective-C selector for `scrollingDeltaY`.
 pub(crate) const OBJC_SEL_SCROLLING_DELTA_Y: &str = "scrollingDeltaY\0";
 
+/// Objective-C selector for `deltaX` on `NSEvent` providing raw relative horizontal mouse deltas.
+pub(crate) const OBJC_SEL_DELTA_X: &str = "deltaX\0";
+
+/// Objective-C selector for `deltaY` on `NSEvent` providing raw relative vertical mouse deltas.
+pub(crate) const OBJC_SEL_DELTA_Y: &str = "deltaY\0";
+
+/// CoreGraphics main display identifier (`kCGNullDirectDisplay = 0`) used for cursor hide/show during pointer lock.
+pub(crate) const MACOS_CG_MAIN_DISPLAY_ID: u32 = 0;
+
 /// Objective-C selector for `keyCode`.
 pub(crate) const OBJC_SEL_KEY_CODE: &str = "keyCode\0";
 

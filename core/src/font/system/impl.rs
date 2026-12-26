@@ -251,7 +251,7 @@ impl WebCssFontCache {
         let style_sig: u32 = GlyphAtlas::pack_style_sig(
             key.get_size_tenths(),
             key.get_bold(),
-            key.get_monospace(),
+            key.get_family(),
             key.get_italic(),
         );
         let Self {

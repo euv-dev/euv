@@ -89,17 +89,21 @@ fn cli_web_bundler_emits_zero_js_files_and_valid_html_wasm_bundle() {
     assert!(index_path.exists());
     let html: String = fs::read_to_string(&index_path).unwrap();
     assert!(html.contains("<title>Zero &lt;JS&gt; App</title>"));
-    assert!(html.contains("<link rel=\"icon\" type=\"image/png\" href=\"data:image/png;base64,"));
+    assert!(html.contains(
+        "<link rel=\"icon\" type=\"image/png\" sizes=\"192x192\" href=\"data:image/png;base64,"
+    ));
     assert!(html.contains("<img src=\"data:image/png;base64,"));
     assert!(!html.contains("<svg"));
-    assert!(html.contains("__wbg_init({ module_or_path: './app_bg.wasm' })"));
+    assert!(html.contains("const __euvWasmUrl='./app_bg.wasm';"));
+    assert!(html.contains("WebAssembly.compileStreaming"));
+    assert!(html.contains("euv_launch_bg"));
     assert!(html.contains("id=\"euv-wasm-loader\""));
     assert!(html.contains("const __euvWasmBytes=8;"));
     assert!(html.contains("content-encoding"));
     assert!(html.contains("Math.max(expectedTotal,loaded)"));
     assert!(html.contains("prefers-color-scheme:light"));
     assert!(html.contains("resp.body.getReader"));
-    assert!(html.contains("Compiling WebAssembly"));
+    assert!(html.contains("Starting WebAssembly"));
     assert!(html.contains("__euvLoader.remove()"));
     assert!(!html.contains("import.meta.url"));
     assert!(!html.contains("export {"));

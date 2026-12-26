@@ -35,6 +35,8 @@ pub(crate) enum Win32EventPayload {
     Focused(bool),
     /// Pointer moved inside client coordinates (`WM_MOUSEMOVE`).
     PointerMove(i32, i32, Modifiers),
+    /// Raw relative mouse motion delta received from `WM_INPUT` (`RAWMOUSE::lLastX`, `lLastY`).
+    RawPointerDelta(i32, i32, Modifiers),
     /// Mouse button pressed (`WM_*BUTTONDOWN`).
     PointerDown(i32, i32, PointerButton, Modifiers),
     /// Mouse button released (`WM_*BUTTONUP`).

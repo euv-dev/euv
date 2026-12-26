@@ -23,6 +23,8 @@ pub enum WindowCommand {
     SetVisible(WindowId, bool),
     /// Update active pointer cursor icon.
     SetCursor(WindowId, CursorIcon),
+    /// Lock or unlock pointer capture for continuous raw relative mouse motion (`requestPointerLock` / Cocoa / Win32 / X11).
+    SetPointerLock(WindowId, bool),
     /// Toggle IME / mobile soft keyboard visibility and target rect.
     SetIme(WindowId, bool, Rect),
     /// Update mobile/iPadOS status bar style.

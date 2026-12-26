@@ -509,7 +509,14 @@ fn run_client(args: &[String], output: &mut dyn Write) -> Result<(), Box<dyn Err
                     .then_some(DEV_AI_INSPECTOR_ADDR)
             })
             .map(|addr: &str| {
-                DevAutomationBridge::start(addr).with_hooks_builder(|| state.build_ai_hooks())
+                #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
+                {
+                    DevAutomationBridge::start(addr).with_hooks_builder(|| state.build_ai_hooks())
+                }
+                #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+                {
+                    DevAutomationBridge::start(addr)
+                }
             });
         let last_stats: FrameStats =
             run_interactive_showcase(&mut app, &state, bridge, poll_bridge)?;

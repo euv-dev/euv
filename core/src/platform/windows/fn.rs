@@ -246,6 +246,73 @@ unsafe extern "system" {
     ///
     /// - `isize` - Previous `HCURSOR` handle or `0`.
     fn SetCursor(h_cursor: isize) -> isize;
+    /// Shows or hides the Win32 cursor by incrementing or decrementing the internal display counter.
+    ///
+    /// # Arguments
+    ///
+    /// - `i32` - Non-zero to increment (show), `0` to decrement (hide).
+    ///
+    /// # Returns
+    ///
+    /// - `i32` - Updated display counter (`>= 0` visible, `< 0` hidden).
+    fn ShowCursor(b_show: i32) -> i32;
+    /// Confines the Win32 cursor to a screen-coordinate rectangle or releases confinement when `rect` is null.
+    ///
+    /// # Arguments
+    ///
+    /// - `*const Win32Rect` - Confinement screen rectangle or null to release.
+    ///
+    /// # Returns
+    ///
+    /// - `i32` - Non-zero on success.
+    fn ClipCursor(rect: *const Win32Rect) -> i32;
+    /// Converts a client-area point on `hwnd` into virtual-screen coordinates.
+    ///
+    /// # Arguments
+    ///
+    /// - `isize` - Source window `HWND`.
+    /// - `*mut Win32Point` - Point converted in place.
+    ///
+    /// # Returns
+    ///
+    /// - `i32` - Non-zero on success.
+    fn ClientToScreen(hwnd: isize, point: *mut Win32Point) -> i32;
+    /// Registers one or more raw HID input devices to deliver `WM_INPUT` messages.
+    ///
+    /// # Arguments
+    ///
+    /// - `*const Win32RawInputDevice` - Array of raw input device descriptors.
+    /// - `u32` - Number of descriptors in the array.
+    /// - `u32` - Byte size of `Win32RawInputDevice`.
+    ///
+    /// # Returns
+    ///
+    /// - `i32` - Non-zero on success.
+    fn RegisterRawInputDevices(
+        p_raw_input_devices: *const Win32RawInputDevice,
+        ui_num_devices: u32,
+        cb_size: u32,
+    ) -> i32;
+    /// Retrieves raw HID input payload bytes from a `WM_INPUT` `HRAWINPUT` handle.
+    ///
+    /// # Arguments
+    ///
+    /// - `isize` - `HRAWINPUT` handle (`lParam` of `WM_INPUT`).
+    /// - `u32` - Command selector (`RID_INPUT`).
+    /// - `*mut c_void` - Output buffer pointer or null to query byte size.
+    /// - `*mut u32` - In-out buffer byte size.
+    /// - `u32` - Byte size of `Win32RawInputHeader`.
+    ///
+    /// # Returns
+    ///
+    /// - `u32` - Bytes copied or `u32::MAX` on error.
+    fn GetRawInputData(
+        h_raw_input: isize,
+        ui_command: u32,
+        p_data: *mut c_void,
+        pcb_size: *mut u32,
+        cb_size_header: u32,
+    ) -> u32;
     /// Computes outer window dimensions required for a requested client rectangle.
     ///
     /// # Arguments
@@ -1235,6 +1302,34 @@ pub(crate) unsafe extern "system" fn win32_wnd_proc(
                 Win32EventPayload::PointerMove(pos_x, pos_y, win32_modifiers()),
             );
         }
+        WM_INPUT => {
+            let mut packet: Win32RawInputMousePacket = Win32RawInputMousePacket::default();
+            let mut pkt_size: u32 = size_of::<Win32RawInputMousePacket>() as u32;
+            // SAFETY: `packet` is sized for `RAWINPUTHEADER + RAWMOUSE` and `l_param` is a live `HRAWINPUT` handle.
+            let copied: u32 = unsafe {
+                GetRawInputData(
+                    l_param,
+                    RID_INPUT,
+                    (&mut packet as *mut Win32RawInputMousePacket).cast::<c_void>(),
+                    &mut pkt_size,
+                    size_of::<Win32RawInputHeader>() as u32,
+                )
+            };
+            if copied != u32::MAX
+                && packet.header.dw_type == RIM_TYPEMOUSE
+                && (packet.mouse.us_flags & MOUSE_MOVE_ABSOLUTE) == 0
+                && (packet.mouse.l_last_x != 0 || packet.mouse.l_last_y != 0)
+            {
+                win32_push_event(
+                    hwnd,
+                    Win32EventPayload::RawPointerDelta(
+                        packet.mouse.l_last_x,
+                        packet.mouse.l_last_y,
+                        win32_modifiers(),
+                    ),
+                );
+            }
+        }
         WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN => {
             let coord_x: i32 = (l_param & 0xFFFF) as i16 as i32;
             let coord_y: i32 = ((l_param >> 16) & 0xFFFF) as i16 as i32;
@@ -1394,6 +1489,14 @@ pub(crate) fn win32_create_window(
         if config.get_always_on_top() {
             let _: i32 = SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE_NOSIZE);
         }
+        let raw_mouse: Win32RawInputDevice = Win32RawInputDevice {
+            us_usage_page: HID_USAGE_PAGE_GENERIC,
+            us_usage: HID_USAGE_GENERIC_MOUSE,
+            dw_flags: 0,
+            hwnd_target: hwnd,
+        };
+        let _: i32 =
+            RegisterRawInputDevices(&raw_mouse, 1, size_of::<Win32RawInputDevice>() as u32);
         let dpi: u32 = win32_dpi_for_window(hwnd);
         let scale: f32 = if dpi > 0 {
             (dpi as f32) / WIN32_DEFAULT_DPI
@@ -1401,6 +1504,57 @@ pub(crate) fn win32_create_window(
             1.0
         };
         Ok((hwnd as usize, hinstance as usize, scale))
+    }
+}
+
+/// Confines or releases the Win32 mouse cursor inside `hwnd`'s client area and toggles cursor visibility for pointer lock.
+///
+/// # Arguments
+///
+/// - `usize` - Target Win32 `HWND`.
+/// - `bool` - `true` to confine and hide the cursor; `false` to release confinement and show the cursor.
+pub(crate) fn win32_set_pointer_lock(hwnd: usize, locked: bool) {
+    if hwnd == 0 {
+        return;
+    }
+    // SAFETY: Standard Win32 cursor confinement and visibility APIs invoked with a valid `HWND`.
+    unsafe {
+        if locked {
+            let mut client: Win32Rect = Win32Rect::default();
+            if GetClientRect(hwnd as isize, &mut client) != 0 {
+                let mut tl: Win32Point = Win32Point {
+                    x: client.left,
+                    y: client.top,
+                };
+                let mut br: Win32Point = Win32Point {
+                    x: client.right,
+                    y: client.bottom,
+                };
+                if ClientToScreen(hwnd as isize, &mut tl) != 0
+                    && ClientToScreen(hwnd as isize, &mut br) != 0
+                {
+                    let screen_rect: Win32Rect = Win32Rect {
+                        left: tl.x,
+                        top: tl.y,
+                        right: br.x,
+                        bottom: br.y,
+                    };
+                    let _: i32 = ClipCursor(&screen_rect);
+                }
+            }
+            for _ in 0..8 {
+                if ShowCursor(0) < 0 {
+                    break;
+                }
+            }
+        } else {
+            let _: i32 = ClipCursor(null());
+            for _ in 0..8 {
+                if ShowCursor(1) >= 0 {
+                    break;
+                }
+            }
+        }
     }
 }
 
@@ -5835,8 +5989,17 @@ pub(crate) fn win32_drain_queued_events(
                 events.push(WindowEvent::RedrawRequested(wid));
             }
             Win32EventPayload::Focused(focused) => {
+                let mut released_lock: bool = false;
                 if let Some(rec) = windows.get_mut(&wid) {
                     rec.get_mut_state().set_focused(focused);
+                    if !focused && rec.get_pointer_locked() {
+                        rec.set_pointer_locked(false);
+                        win32_set_pointer_lock(rec.get_hwnd(), false);
+                        released_lock = true;
+                    }
+                }
+                if released_lock {
+                    events.push(WindowEvent::PointerLockChanged(wid, false));
                 }
                 if !focused {
                     events.push(WindowEvent::PointerCancel(wid, 0));
@@ -5847,16 +6010,42 @@ pub(crate) fn win32_drain_queued_events(
                 events.push(WindowEvent::PointerCancel(wid, 0));
             }
             Win32EventPayload::PointerMove(px, py, mods) => {
-                let pos: Point = Point::new((px as f32) / scale, (py as f32) / scale);
-                let point_coords: PointerEvent = PointerEvent::new(
-                    1,
-                    PointerDevice::Mouse,
-                    pos,
-                    PointerButton::Primary,
-                    0.0,
-                    mods,
-                );
-                events.push(WindowEvent::PointerMove(wid, point_coords));
+                if !windows
+                    .get(&wid)
+                    .is_some_and(|rec: &WindowsWindowRecord| rec.get_pointer_locked())
+                {
+                    let pos: Point = Point::new((px as f32) / scale, (py as f32) / scale);
+                    let point_coords: PointerEvent = PointerEvent::new(
+                        1,
+                        PointerDevice::Mouse,
+                        pos,
+                        PointerButton::Primary,
+                        0.0,
+                        mods,
+                    );
+                    events.push(WindowEvent::PointerMove(wid, point_coords));
+                }
+            }
+            Win32EventPayload::RawPointerDelta(dx, dy, mods) => {
+                if let Some(rec) = windows.get(&wid)
+                    && rec.get_pointer_locked()
+                {
+                    let center: Point = Point::new(
+                        rec.get_state().get_logical_width() * 0.5,
+                        rec.get_state().get_logical_height() * 0.5,
+                    );
+                    let mut point_coords: PointerEvent = PointerEvent::new(
+                        1,
+                        PointerDevice::Mouse,
+                        center,
+                        PointerButton::Primary,
+                        0.0,
+                        mods,
+                    );
+                    point_coords
+                        .set_raw_delta(Some(Point::new((dx as f32) / scale, (dy as f32) / scale)));
+                    events.push(WindowEvent::PointerMove(wid, point_coords));
+                }
             }
             Win32EventPayload::PointerDown(px, py, button_node, mods) => {
                 let pos: Point = Point::new((px as f32) / scale, (py as f32) / scale);

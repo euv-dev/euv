@@ -5237,13 +5237,52 @@ pub(crate) fn webgl2_compile_ui_program(gl: &WebGl2RenderingContext) -> Option<W
     let vs: WebGlShader = gl.create_shader(WebGl2RenderingContext::VERTEX_SHADER)?;
     gl.shader_source(&vs, GLSL_ES3_UI_VERTEX_SHADER);
     gl.compile_shader(&vs);
+    if !gl
+        .get_shader_parameter(&vs, WebGl2RenderingContext::COMPILE_STATUS)
+        .as_bool()
+        .unwrap_or(false)
+    {
+        let log: String = gl.get_shader_info_log(&vs).unwrap_or_default();
+        console::error_1(&JsValue::from_str(&format!(
+            "euv WebGL2 UI vertex shader compile failed: {log}"
+        )));
+        gl.delete_shader(Some(&vs));
+        return None;
+    }
     let fs: WebGlShader = gl.create_shader(WebGl2RenderingContext::FRAGMENT_SHADER)?;
     gl.shader_source(&fs, GLSL_ES3_UI_FRAGMENT_SHADER);
     gl.compile_shader(&fs);
+    if !gl
+        .get_shader_parameter(&fs, WebGl2RenderingContext::COMPILE_STATUS)
+        .as_bool()
+        .unwrap_or(false)
+    {
+        let log: String = gl.get_shader_info_log(&fs).unwrap_or_default();
+        console::error_1(&JsValue::from_str(&format!(
+            "euv WebGL2 UI fragment shader compile failed: {log}"
+        )));
+        gl.delete_shader(Some(&vs));
+        gl.delete_shader(Some(&fs));
+        return None;
+    }
     let program: WebGlProgram = gl.create_program()?;
     gl.attach_shader(&program, &vs);
     gl.attach_shader(&program, &fs);
     gl.link_program(&program);
+    gl.delete_shader(Some(&vs));
+    gl.delete_shader(Some(&fs));
+    if !gl
+        .get_program_parameter(&program, WebGl2RenderingContext::LINK_STATUS)
+        .as_bool()
+        .unwrap_or(false)
+    {
+        let log: String = gl.get_program_info_log(&program).unwrap_or_default();
+        console::error_1(&JsValue::from_str(&format!(
+            "euv WebGL2 UI program link failed: {log}"
+        )));
+        gl.delete_program(Some(&program));
+        return None;
+    }
     Some(program)
 }
 
@@ -6330,7 +6369,7 @@ pub(crate) fn compile_display_list_direct_gpu_batch_with_scratch(
                     let style_sig: u32 = GlyphAtlas::pack_style_sig(
                         size_tenths,
                         style.get_weight().is_bold(),
-                        style.get_family() == FontFamily::Monospace,
+                        style.get_family(),
                         style.get_italic(),
                     );
                     let det_fallback: NativeSystemFont = NativeSystemFont::deterministic();

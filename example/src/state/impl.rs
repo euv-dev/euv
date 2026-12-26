@@ -14,13 +14,25 @@ impl Default for ShowcasePersistedSettings {
             swipe_routing: true,
             reduced_motion: false,
             adaptive_auto_switch: false,
+            game_audio_muted: false,
+            engine3d_preset_idx: 4,
+            engine3d_rt_idx: 3,
+            engine3d_tsr_idx: 0,
+            engine3d_res_scale_pct: 100,
+            engine3d_vehicle_idx: 0,
+            engine3d_time_preset_idx: TimeOfDayPreset3D::NeonMidnight.as_u8(),
+            engine3d_weather_idx: WeatherPreset3D::Rainstorm.as_u8(),
+            engine3d_camera_mode: 0,
+            water_fill_pct: (FLUID_DEFAULT_FILL_RATIO * 100.0).round() as u8,
+            water_viscosity_idx: 0,
+            water_buoyant_enabled: true,
         }
     }
 }
 
 /// Serialization and `Context` storage helpers for `ShowcasePersistedSettings`.
 impl ShowcasePersistedSettings {
-    /// Encodes all five persisted boolean preferences into a deterministic semicolon-separated key-value payload.
+    /// Encodes all persisted showcase preferences into a deterministic semicolon-separated key-value payload.
     ///
     /// # Arguments
     ///
@@ -36,8 +48,20 @@ impl ShowcasePersistedSettings {
         let b_swipe: u8 = u8::from(self.get_swipe_routing());
         let b_reduced: u8 = u8::from(self.get_reduced_motion());
         let b_adaptive: u8 = u8::from(self.get_adaptive_auto_switch());
+        let b_muted: u8 = u8::from(self.get_game_audio_muted());
+        let b_buoy: u8 = u8::from(self.get_water_buoyant_enabled());
         format!(
-            "{SETTINGS_KEY_AUTO_HIDE}={b_auto};{SETTINGS_KEY_SHOW_FPS}={b_fps};{SETTINGS_KEY_SWIPE}={b_swipe};{SETTINGS_KEY_REDUCED_MOTION}={b_reduced};{SETTINGS_KEY_ADAPTIVE_AUTO}={b_adaptive}"
+            "{SETTINGS_KEY_AUTO_HIDE}={b_auto};{SETTINGS_KEY_SHOW_FPS}={b_fps};{SETTINGS_KEY_SWIPE}={b_swipe};{SETTINGS_KEY_REDUCED_MOTION}={b_reduced};{SETTINGS_KEY_ADAPTIVE_AUTO}={b_adaptive};{SETTINGS_KEY_AUDIO_MUTED}={b_muted};{SETTINGS_KEY_E3D_PRESET}={};{SETTINGS_KEY_E3D_RT}={};{SETTINGS_KEY_E3D_TSR}={};{SETTINGS_KEY_E3D_SCALE}={};{SETTINGS_KEY_E3D_VEHICLE}={};{SETTINGS_KEY_E3D_TIME}={};{SETTINGS_KEY_E3D_WEATHER}={};{SETTINGS_KEY_E3D_CAM}={};{SETTINGS_KEY_WATER_FILL}={};{SETTINGS_KEY_WATER_VISC}={};{SETTINGS_KEY_WATER_BUOY}={b_buoy}",
+            self.get_engine3d_preset_idx(),
+            self.get_engine3d_rt_idx(),
+            self.get_engine3d_tsr_idx(),
+            self.get_engine3d_res_scale_pct(),
+            self.get_engine3d_vehicle_idx(),
+            self.get_engine3d_time_preset_idx(),
+            self.get_engine3d_weather_idx(),
+            self.get_engine3d_camera_mode(),
+            self.get_water_fill_pct(),
+            self.get_water_viscosity_idx(),
         )
     }
 
@@ -54,39 +78,122 @@ impl ShowcasePersistedSettings {
     pub fn decode(raw: &str) -> Option<Self> {
         let mut parsed: Self = Self::default();
         let mut matched: usize = 0;
+        let parse_bool: fn(&str) -> Option<bool> = |input: &str| -> Option<bool> {
+            match input {
+                "1" | SETTINGS_VAL_TRUE => Some(true),
+                "0" | SETTINGS_VAL_FALSE => Some(false),
+                _ => None,
+            }
+        };
         for entry in raw.split(';') {
             let trimmed: &str = entry.trim();
-            let Some((key, val)) = trimmed.split_once('=') else {
+            let Some((raw_key, raw_val)) = trimmed.split_once('=') else {
                 continue;
             };
-            let bool_opt: Option<bool> = match val.trim() {
-                "1" | "true" => Some(true),
-                "0" | "false" => Some(false),
-                _ => None,
-            };
-            let Some(flag) = bool_opt else {
-                continue;
-            };
-            match key.trim() {
+            let key: &str = raw_key.trim();
+            let val: &str = raw_val.trim();
+            match key {
                 SETTINGS_KEY_AUTO_HIDE => {
-                    let _: &mut Self = parsed.set_auto_hide_chrome(flag);
-                    matched = matched.saturating_add(1);
+                    if let Some(flag) = parse_bool(val) {
+                        let _: &mut Self = parsed.set_auto_hide_chrome(flag);
+                        matched = matched.saturating_add(1);
+                    }
                 }
                 SETTINGS_KEY_SHOW_FPS => {
-                    let _: &mut Self = parsed.set_show_fps_hud(flag);
-                    matched = matched.saturating_add(1);
+                    if let Some(flag) = parse_bool(val) {
+                        let _: &mut Self = parsed.set_show_fps_hud(flag);
+                        matched = matched.saturating_add(1);
+                    }
                 }
                 SETTINGS_KEY_SWIPE => {
-                    let _: &mut Self = parsed.set_swipe_routing(flag);
-                    matched = matched.saturating_add(1);
+                    if let Some(flag) = parse_bool(val) {
+                        let _: &mut Self = parsed.set_swipe_routing(flag);
+                        matched = matched.saturating_add(1);
+                    }
                 }
                 SETTINGS_KEY_REDUCED_MOTION => {
-                    let _: &mut Self = parsed.set_reduced_motion(flag);
-                    matched = matched.saturating_add(1);
+                    if let Some(flag) = parse_bool(val) {
+                        let _: &mut Self = parsed.set_reduced_motion(flag);
+                        matched = matched.saturating_add(1);
+                    }
                 }
                 SETTINGS_KEY_ADAPTIVE_AUTO => {
-                    let _: &mut Self = parsed.set_adaptive_auto_switch(flag);
-                    matched = matched.saturating_add(1);
+                    if let Some(flag) = parse_bool(val) {
+                        let _: &mut Self = parsed.set_adaptive_auto_switch(flag);
+                        matched = matched.saturating_add(1);
+                    }
+                }
+                SETTINGS_KEY_AUDIO_MUTED => {
+                    if let Some(flag) = parse_bool(val) {
+                        let _: &mut Self = parsed.set_game_audio_muted(flag);
+                        matched = matched.saturating_add(1);
+                    }
+                }
+                SETTINGS_KEY_E3D_PRESET => {
+                    if let Ok(num) = val.parse::<usize>() {
+                        let _: &mut Self = parsed.set_engine3d_preset_idx(num.min(4));
+                        matched = matched.saturating_add(1);
+                    }
+                }
+                SETTINGS_KEY_E3D_RT => {
+                    if let Ok(num) = val.parse::<usize>() {
+                        let _: &mut Self = parsed.set_engine3d_rt_idx(num.min(3));
+                        matched = matched.saturating_add(1);
+                    }
+                }
+                SETTINGS_KEY_E3D_TSR => {
+                    if let Ok(num) = val.parse::<usize>() {
+                        let _: &mut Self = parsed.set_engine3d_tsr_idx(num.min(2));
+                        matched = matched.saturating_add(1);
+                    }
+                }
+                SETTINGS_KEY_E3D_SCALE => {
+                    if let Ok(num) = val.parse::<u16>() {
+                        let _: &mut Self = parsed.set_engine3d_res_scale_pct(num.clamp(40, 125));
+                        matched = matched.saturating_add(1);
+                    }
+                }
+                SETTINGS_KEY_E3D_VEHICLE => {
+                    if let Ok(num) = val.parse::<usize>() {
+                        let _: &mut Self = parsed.set_engine3d_vehicle_idx(num.min(1));
+                        matched = matched.saturating_add(1);
+                    }
+                }
+                SETTINGS_KEY_E3D_TIME => {
+                    if let Ok(num) = val.parse::<u8>() {
+                        let _: &mut Self = parsed.set_engine3d_time_preset_idx(num);
+                        matched = matched.saturating_add(1);
+                    }
+                }
+                SETTINGS_KEY_E3D_WEATHER => {
+                    if let Ok(num) = val.parse::<u8>() {
+                        let _: &mut Self = parsed.set_engine3d_weather_idx(num);
+                        matched = matched.saturating_add(1);
+                    }
+                }
+                SETTINGS_KEY_E3D_CAM => {
+                    if let Ok(num) = val.parse::<u8>() {
+                        let _: &mut Self = parsed.set_engine3d_camera_mode(num);
+                        matched = matched.saturating_add(1);
+                    }
+                }
+                SETTINGS_KEY_WATER_FILL => {
+                    if let Ok(num) = val.parse::<u8>() {
+                        let _: &mut Self = parsed.set_water_fill_pct(num.clamp(15, 90));
+                        matched = matched.saturating_add(1);
+                    }
+                }
+                SETTINGS_KEY_WATER_VISC => {
+                    if let Ok(num) = val.parse::<usize>() {
+                        let _: &mut Self = parsed.set_water_viscosity_idx(num.min(2));
+                        matched = matched.saturating_add(1);
+                    }
+                }
+                SETTINGS_KEY_WATER_BUOY => {
+                    if let Some(flag) = parse_bool(val) {
+                        let _: &mut Self = parsed.set_water_buoyant_enabled(flag);
+                        matched = matched.saturating_add(1);
+                    }
                 }
                 _ => {}
             }
@@ -610,6 +717,7 @@ impl LazyWaterScene {
             prev_pointer_pos: Rc::new(Cell::new(Point::default())),
             droplet_cooldown: Rc::new(Cell::new(0.0)),
             slosh_cooldown: Rc::new(Cell::new(0.0)),
+            water_pointer_state: None,
         }
     }
 
@@ -742,8 +850,26 @@ impl GameScene for LazyWaterScene {
         let slosh_cd: f32 = (self.get_slosh_cooldown().get() - safe_dt).max(0.0);
         self.get_droplet_cooldown().set(drop_cd);
         self.get_slosh_cooldown().set(slosh_cd);
-        let ptr_down: bool = input.get_buttons_down().get_mask() != 0;
-        let ptr_pos: Point = input.get_pointer_position();
+        let (ptr_down, ptr_pos, pending_water_click): (bool, Point, bool) =
+            if let Some(ptr_cell) = self.try_get_water_pointer_state() {
+                let mut wp: Game2dPointerState = ptr_cell.get();
+                let clicked: bool = wp.get_pending_click();
+                if clicked {
+                    wp.set_pending_click(false);
+                    ptr_cell.set(wp);
+                }
+                (
+                    wp.get_valid() && wp.get_active(),
+                    wp.get_position(),
+                    clicked,
+                )
+            } else {
+                (
+                    input.get_buttons_down().get_mask() != 0,
+                    input.get_pointer_position(),
+                    false,
+                )
+            };
         let prev_down: bool = self.get_prev_pointer_down().replace(ptr_down);
         let prev_pos: Point = self.get_prev_pointer_pos().replace(ptr_pos);
         let cur_tilt: f32 = live_stats.get_tilt_angle_deg();
@@ -751,7 +877,7 @@ impl GameScene for LazyWaterScene {
         let tilt_rate: f32 = ((cur_tilt - prev_tilt).abs() / safe_dt).clamp(0.0, 240.0);
         let kinetic_norm: f32 = (live_stats.get_kinetic_energy_mj() / 18.0).clamp(0.0, 1.0);
         let mut stir_speed: f32 = 0.0;
-        if ptr_down && !prev_down {
+        if pending_water_click || (ptr_down && !prev_down) {
             splash_triggered = true;
             splash_strength = splash_strength.max(0.65);
         } else if ptr_down {
@@ -958,11 +1084,14 @@ impl ShowcaseState {
         let water_signals: Rc<Cell<Option<WaterSignals>>> = Rc::new(Cell::new(None));
         let water_motion_sig: Rc<Cell<Option<Signal<DeviceMotionSample>>>> =
             Rc::new(Cell::new(None));
+        let water_pointer_state: Rc<Cell<Game2dPointerState>> =
+            Rc::new(Cell::new(Game2dPointerState::default()));
         let water_cell_install: Rc<RefCell<Option<GyroLiquidGameScene>>> =
             Rc::clone(&water_scene_cell);
         let water_sigs_install: Rc<Cell<Option<WaterSignals>>> = Rc::clone(&water_signals);
         let water_motion_install: Rc<Cell<Option<Signal<DeviceMotionSample>>>> =
             Rc::clone(&water_motion_sig);
+        let water_ptr_install: Rc<Cell<Game2dPointerState>> = Rc::clone(&water_pointer_state);
         let deferred_water: DeferredGameScene<LazyWaterScene, GyroLiquidConfig> =
             DeferredGameScene::new(
                 {
@@ -973,13 +1102,16 @@ impl ShowcaseState {
                 },
                 LazyWaterScene::max_quality_config,
                 move |cfg: GyroLiquidConfig| -> LazyWaterScene {
-                    LazyWaterScene::create_hydrated(
+                    let mut hydrated: LazyWaterScene = LazyWaterScene::create_hydrated(
                         cfg,
                         water_cell_install,
                         water_sigs_install,
                         water_motion_install,
                         game_audio_water,
-                    )
+                    );
+                    let _: &mut LazyWaterScene =
+                        hydrated.set_water_pointer_state(Some(water_ptr_install));
+                    hydrated
                 },
             );
         let water_host: GameEngineHost = GameEngineHost::new(deferred_water, 1.0 / 60.0)
@@ -1082,6 +1214,7 @@ impl ShowcaseState {
             SHOWCASE_RELEASE_REPO.to_string(),
             SHOWCASE_RELEASE_VERSION.to_string(),
         );
+        release_ctrl.set_notification_target(SHOWCASE_UPDATE_NOTIF_TARGET.to_string());
         release_ctrl.bind_guest_hot_swap(Rc::clone(&guest_hot_swap));
         let _: Option<ReleaseUpdateSnapshot> =
             release_ctrl.restore_persisted_wasm(Some(&wasm_manager), RELEASE_HOT_UPDATE_SLOT);
@@ -1116,6 +1249,11 @@ impl ShowcaseState {
             primary_game_viewports: Rc::new(RefCell::new(Vec::new())),
             game_playability_stats,
             game_pointer_state,
+            water_pointer_state,
+            persisted_ctx: Rc::new(RefCell::new(None)),
+            saved_settings_cache: Rc::new(Cell::new(ShowcasePersistedSettings::default())),
+            engine3d_persist_bound: Rc::new(Cell::new(false)),
+            water_persist_bound: Rc::new(Cell::new(false)),
             game_audio,
             game_audio_muted: Signal::new(false),
             blender_runtime_cell,
@@ -1547,13 +1685,41 @@ impl ShowcaseState {
     /// - `ShowcasePersistedSettings` - Current showcase settings snapshot.
     #[must_use]
     pub fn snapshot_persisted_settings(&self) -> ShowcasePersistedSettings {
-        let mut snap: ShowcasePersistedSettings = ShowcasePersistedSettings::default();
+        let mut snap: ShowcasePersistedSettings = self.get_saved_settings_cache().get();
         let _: &mut ShowcasePersistedSettings = snap
             .set_auto_hide_chrome(self.get_auto_hide_chrome().get_untracked())
             .set_show_fps_hud(self.get_show_fps_hud().get_untracked())
             .set_swipe_routing(self.get_swipe_routing().get_untracked())
             .set_reduced_motion(self.get_reduced_motion().get_untracked())
-            .set_adaptive_auto_switch(self.get_adaptive_auto_switch().get_untracked());
+            .set_adaptive_auto_switch(self.get_adaptive_auto_switch().get_untracked())
+            .set_game_audio_muted(self.get_game_audio_muted().get_untracked());
+        if let Some(e3d) = self.get_engine3d_signals().get() {
+            let scale_u16: u16 = e3d
+                .get_engine3d_res_scale()
+                .get_untracked()
+                .round()
+                .clamp(40.0, 125.0) as u16;
+            let _: &mut ShowcasePersistedSettings = snap
+                .set_engine3d_preset_idx(e3d.get_engine3d_preset_idx().get_untracked().min(4))
+                .set_engine3d_rt_idx(e3d.get_engine3d_rt_idx().get_untracked().min(3))
+                .set_engine3d_tsr_idx(e3d.get_engine3d_tsr_idx().get_untracked().min(2))
+                .set_engine3d_res_scale_pct(scale_u16)
+                .set_engine3d_vehicle_idx(e3d.get_engine3d_vehicle_idx().get_untracked().min(1))
+                .set_engine3d_time_preset_idx(e3d.get_engine3d_time_preset_idx().get_untracked())
+                .set_engine3d_weather_idx(e3d.get_engine3d_weather_idx().get_untracked())
+                .set_engine3d_camera_mode(e3d.get_engine3d_camera_mode().get_untracked());
+        }
+        if let Some(water) = self.get_water_signals().get() {
+            let fill_u8: u8 = water
+                .get_fill_pct()
+                .get_untracked()
+                .round()
+                .clamp(15.0, 90.0) as u8;
+            let _: &mut ShowcasePersistedSettings = snap
+                .set_water_fill_pct(fill_u8)
+                .set_water_viscosity_idx(water.get_viscosity_idx().get_untracked().min(2))
+                .set_water_buoyant_enabled(water.get_buoyant_enabled().get_untracked());
+        }
         snap
     }
 
@@ -1564,6 +1730,7 @@ impl ShowcaseState {
     /// - `&Self` - Reactive showcase state reference.
     /// - `ShowcasePersistedSettings` - Settings snapshot to apply.
     pub fn apply_persisted_settings(&self, settings: ShowcasePersistedSettings) {
+        self.get_saved_settings_cache().set(settings);
         ReactiveRuntime::batch(|| {
             let _: bool = self
                 .get_auto_hide_chrome()
@@ -1580,8 +1747,133 @@ impl ShowcaseState {
             let _: bool = self
                 .get_adaptive_auto_switch()
                 .set_if_changed(settings.get_adaptive_auto_switch());
+            let _: bool = self
+                .get_game_audio_muted()
+                .set_if_changed(settings.get_game_audio_muted());
+            if let Some(e3d) = self.get_engine3d_signals().get() {
+                let _: bool = e3d
+                    .get_engine3d_preset_idx()
+                    .set_if_changed(settings.get_engine3d_preset_idx());
+                let _: bool = e3d
+                    .get_engine3d_rt_idx()
+                    .set_if_changed(settings.get_engine3d_rt_idx());
+                let _: bool = e3d
+                    .get_engine3d_tsr_idx()
+                    .set_if_changed(settings.get_engine3d_tsr_idx());
+                let _: bool = e3d
+                    .get_engine3d_res_scale()
+                    .set_if_changed(f32::from(settings.get_engine3d_res_scale_pct()));
+                let _: bool = e3d
+                    .get_engine3d_vehicle_idx()
+                    .set_if_changed(settings.get_engine3d_vehicle_idx());
+                let _: bool = e3d
+                    .get_engine3d_time_preset_idx()
+                    .set_if_changed(settings.get_engine3d_time_preset_idx());
+                let _: bool = e3d
+                    .get_engine3d_weather_idx()
+                    .set_if_changed(settings.get_engine3d_weather_idx());
+                let _: bool = e3d
+                    .get_engine3d_camera_mode()
+                    .set_if_changed(settings.get_engine3d_camera_mode());
+            }
+            if let Some(water) = self.get_water_signals().get() {
+                let _: bool = water
+                    .get_fill_pct()
+                    .set_if_changed(f32::from(settings.get_water_fill_pct()));
+                let _: bool = water
+                    .get_viscosity_idx()
+                    .set_if_changed(settings.get_water_viscosity_idx());
+                let _: bool = water
+                    .get_buoyant_enabled()
+                    .set_if_changed(settings.get_water_buoyant_enabled());
+            }
         });
         ThemeTokens::set_reduced_motion(settings.get_reduced_motion());
+        self.get_game_audio()
+            .set_muted(settings.get_game_audio_muted());
+    }
+
+    /// Saves `next` to the bound persistence context when its fields differ from the cached snapshot.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Reactive showcase state reference.
+    /// - `ShowcasePersistedSettings` - Updated settings snapshot.
+    fn save_persisted_settings_if_changed(&self, next: ShowcasePersistedSettings) {
+        if self.get_saved_settings_cache().replace(next) != next
+            && let Ok(ctx_guard) = self.get_persisted_ctx().try_borrow()
+            && let Some(persist_ctx) = ctx_guard.as_ref()
+        {
+            let _: bool = next.save_to_context(persist_ctx, SHOWCASE_SETTINGS_PREFS_KEY);
+        }
+    }
+
+    /// Registers a reactive persistence effect for `/game3d` signals once materialized.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Reactive showcase state reference.
+    /// - `Engine3dSignals` - Materialized `/game3d` signal group.
+    fn bind_engine3d_persistence(&self, e3d: Engine3dSignals) {
+        if self.get_engine3d_persist_bound().replace(true) {
+            return;
+        }
+        let state_ref: ShowcaseState = self.clone();
+        self.get_state_scope().enter(move || {
+            let _: Effect = Effect::new(move || {
+                let preset_idx: usize = e3d.get_engine3d_preset_idx().get().min(4);
+                let rt_idx: usize = e3d.get_engine3d_rt_idx().get().min(3);
+                let tsr_idx: usize = e3d.get_engine3d_tsr_idx().get().min(2);
+                let scale_pct: u16 = e3d
+                    .get_engine3d_res_scale()
+                    .get()
+                    .round()
+                    .clamp(40.0, 125.0) as u16;
+                let vehicle_idx: usize = e3d.get_engine3d_vehicle_idx().get().min(1);
+                let time_preset: u8 = e3d.get_engine3d_time_preset_idx().get();
+                let weather_idx: u8 = e3d.get_engine3d_weather_idx().get();
+                let cam_mode: u8 = e3d.get_engine3d_camera_mode().get();
+                let mut next: ShowcasePersistedSettings =
+                    state_ref.get_saved_settings_cache().get();
+                let _: &mut ShowcasePersistedSettings = next
+                    .set_engine3d_preset_idx(preset_idx)
+                    .set_engine3d_rt_idx(rt_idx)
+                    .set_engine3d_tsr_idx(tsr_idx)
+                    .set_engine3d_res_scale_pct(scale_pct)
+                    .set_engine3d_vehicle_idx(vehicle_idx)
+                    .set_engine3d_time_preset_idx(time_preset)
+                    .set_engine3d_weather_idx(weather_idx)
+                    .set_engine3d_camera_mode(cam_mode);
+                state_ref.save_persisted_settings_if_changed(next);
+            });
+        });
+    }
+
+    /// Registers a reactive persistence effect for `/water` signals once materialized.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Reactive showcase state reference.
+    /// - `WaterSignals` - Materialized `/water` signal group.
+    fn bind_water_persistence(&self, water: WaterSignals) {
+        if self.get_water_persist_bound().replace(true) {
+            return;
+        }
+        let state_ref: ShowcaseState = self.clone();
+        self.get_state_scope().enter(move || {
+            let _: Effect = Effect::new(move || {
+                let fill_pct: u8 = water.get_fill_pct().get().round().clamp(15.0, 90.0) as u8;
+                let visc_idx: usize = water.get_viscosity_idx().get().min(2);
+                let buoyant: bool = water.get_buoyant_enabled().get();
+                let mut next: ShowcasePersistedSettings =
+                    state_ref.get_saved_settings_cache().get();
+                let _: &mut ShowcasePersistedSettings = next
+                    .set_water_fill_pct(fill_pct)
+                    .set_water_viscosity_idx(visc_idx)
+                    .set_water_buoyant_enabled(buoyant);
+                state_ref.save_persisted_settings_if_changed(next);
+            });
+        });
     }
 
     /// Loads persisted theme and showcase settings from `ctx`, binds live OS appearance tracking, and registers reactive persistence effects in the current scope.
@@ -1591,6 +1883,9 @@ impl ShowcaseState {
     /// - `&Self` - Reactive showcase state reference.
     /// - `&Context` - Active framework mounting context.
     pub fn bind_persistence(&self, ctx: &Context) {
+        if let Ok(mut slot) = self.get_persisted_ctx().try_borrow_mut() {
+            *slot = Some(ctx.clone());
+        }
         let (_theme_prefs, _theme_fx): (UiPersistedPrefs, Effect) = self
             .get_theme()
             .enable_persistence(ctx, SHOWCASE_THEME_PREFS_KEY);
@@ -1610,22 +1905,30 @@ impl ShowcaseState {
         let swipe_sig: Signal<bool> = self.get_swipe_routing();
         let reduced_sig: Signal<bool> = self.get_reduced_motion();
         let adaptive_sig: Signal<bool> = self.get_adaptive_auto_switch();
-        let persist_ctx: Context = ctx.clone();
-        let last_saved: Cell<ShowcasePersistedSettings> =
-            Cell::new(self.snapshot_persisted_settings());
+        let audio_muted_sig: Signal<bool> = self.get_game_audio_muted();
+        let audio_session: GameAudioSession = self.get_game_audio().clone();
+        let state_persist: ShowcaseState = self.clone();
         let _: Effect = Effect::new(move || {
-            let mut next: ShowcasePersistedSettings = ShowcasePersistedSettings::default();
+            let muted: bool = audio_muted_sig.get();
+            audio_session.set_muted(muted);
+            let mut next: ShowcasePersistedSettings =
+                state_persist.get_saved_settings_cache().get();
             let _: &mut ShowcasePersistedSettings = next
                 .set_auto_hide_chrome(auto_hide_sig.get())
                 .set_show_fps_hud(show_fps_sig.get())
                 .set_swipe_routing(swipe_sig.get())
                 .set_reduced_motion(reduced_sig.get())
-                .set_adaptive_auto_switch(adaptive_sig.get());
+                .set_adaptive_auto_switch(adaptive_sig.get())
+                .set_game_audio_muted(muted);
             ThemeTokens::set_reduced_motion(next.get_reduced_motion());
-            if last_saved.replace(next) != next {
-                let _: bool = next.save_to_context(&persist_ctx, SHOWCASE_SETTINGS_PREFS_KEY);
-            }
+            state_persist.save_persisted_settings_if_changed(next);
         });
+        if let Some(e3d) = self.get_engine3d_signals().get() {
+            self.bind_engine3d_persistence(e3d);
+        }
+        if let Some(water) = self.get_water_signals().get() {
+            self.bind_water_persistence(water);
+        }
     }
 
     /// Sets the showcase theme mode preference (`System`, `Light`, or `Dark`) and resolves effective `ThemeMode`.
@@ -1647,8 +1950,9 @@ impl ShowcaseState {
     /// - `&Self` - Reactive showcase state reference.
     pub fn reset_preferences_to_defaults(&self) {
         let sys_dark: bool = self.get_system_prefers_dark_cached().get();
+        let defaults: ShowcasePersistedSettings = ShowcasePersistedSettings::default();
         ReactiveRuntime::batch(|| {
-            self.apply_persisted_settings(ShowcasePersistedSettings::default());
+            self.apply_persisted_settings(defaults);
             let _: bool = self
                 .get_theme()
                 .get_scheme()
@@ -1656,6 +1960,11 @@ impl ShowcaseState {
             self.get_theme()
                 .set_mode_preference(ThemeModePreference::System, sys_dark);
         });
+        if let Ok(ctx_guard) = self.get_persisted_ctx().try_borrow()
+            && let Some(persist_ctx) = ctx_guard.as_ref()
+        {
+            let _: bool = defaults.save_to_context(persist_ctx, SHOWCASE_SETTINGS_PREFS_KEY);
+        }
     }
 
     /// Returns the lazily initialized `/reactive` signal group.
@@ -1761,7 +2070,42 @@ impl ShowcaseState {
     ///
     /// - `Engine3dSignals` - Active `/game3d` signal group.
     fn engine3d_group(&self) -> Engine3dSignals {
-        Engine3dSignals::get_or_init(self.get_engine3d_signals().as_ref(), self.get_state_scope())
+        if let Some(existing) = self.get_engine3d_signals().get() {
+            return existing;
+        }
+        let created: Engine3dSignals = Engine3dSignals::get_or_init(
+            self.get_engine3d_signals().as_ref(),
+            self.get_state_scope(),
+        );
+        let saved: ShowcasePersistedSettings = self.get_saved_settings_cache().get();
+        ReactiveRuntime::batch(|| {
+            let _: bool = created
+                .get_engine3d_preset_idx()
+                .set_if_changed(saved.get_engine3d_preset_idx());
+            let _: bool = created
+                .get_engine3d_rt_idx()
+                .set_if_changed(saved.get_engine3d_rt_idx());
+            let _: bool = created
+                .get_engine3d_tsr_idx()
+                .set_if_changed(saved.get_engine3d_tsr_idx());
+            let _: bool = created
+                .get_engine3d_res_scale()
+                .set_if_changed(f32::from(saved.get_engine3d_res_scale_pct()));
+            let _: bool = created
+                .get_engine3d_vehicle_idx()
+                .set_if_changed(saved.get_engine3d_vehicle_idx());
+            let _: bool = created
+                .get_engine3d_time_preset_idx()
+                .set_if_changed(saved.get_engine3d_time_preset_idx());
+            let _: bool = created
+                .get_engine3d_weather_idx()
+                .set_if_changed(saved.get_engine3d_weather_idx());
+            let _: bool = created
+                .get_engine3d_camera_mode()
+                .set_if_changed(saved.get_engine3d_camera_mode());
+        });
+        self.bind_engine3d_persistence(created);
+        created
     }
 
     /// Returns the lazily initialized `/dynamic` signal group.
@@ -1882,6 +2226,19 @@ impl ShowcaseState {
         }
         let created: WaterSignals = self.get_state_scope().enter(WaterSignals::create);
         self.get_water_signals().set(Some(created));
+        let saved: ShowcasePersistedSettings = self.get_saved_settings_cache().get();
+        ReactiveRuntime::batch(|| {
+            let _: bool = created
+                .get_fill_pct()
+                .set_if_changed(f32::from(saved.get_water_fill_pct()));
+            let _: bool = created
+                .get_viscosity_idx()
+                .set_if_changed(saved.get_water_viscosity_idx());
+            let _: bool = created
+                .get_buoyant_enabled()
+                .set_if_changed(saved.get_water_buoyant_enabled());
+        });
+        self.bind_water_persistence(created);
         created
     }
 
@@ -6754,9 +7111,14 @@ impl GameScene for DemoPhysicsScene {
                 .set_continuous_bed(ContinuousAudioBed::silent());
             return;
         }
-        let pointer_state: Game2dPointerState = self.get_pointer_state().get();
-        let pointer_fire: bool = pointer_state.get_valid()
-            && (pointer_state.get_active() || input.is_button_just_pressed(PointerButton::Primary));
+        let mut pointer_state: Game2dPointerState = self.get_pointer_state().get();
+        let pending_click: bool = pointer_state.get_pending_click();
+        if pending_click {
+            pointer_state.set_pending_click(false);
+            self.get_pointer_state().set(pointer_state);
+        }
+        let pointer_fire: bool =
+            pointer_state.get_valid() && (pointer_state.get_active() || pending_click);
         let keyboard_fire: bool = self.get_actions().is_active(GameAction::Fire, input)
             || self.get_actions().is_just_pressed(GameAction::Fire, input);
         let fire_pressed: bool = keyboard_fire || pointer_fire;

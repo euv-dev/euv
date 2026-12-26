@@ -2111,6 +2111,16 @@ pub(crate) fn mount_ai_dynamic_studio_card(tokens: ThemeTokens) -> NodeId {
                     format!("Host Bridge: SendPrompt({prompt})")
                 }
                 AiDynamicHostEvent::SendNotification { title, body } => {
+                    let mut svc: PlatformServiceHub =
+                        PlatformServiceHub::new(Context::current_platform());
+                    let mut notif: SystemNotification = SystemNotification::new(
+                        SHOWCASE_DYNAMIC_NOTIF_ID.to_string(),
+                        title.clone(),
+                        body.clone(),
+                    );
+                    let _: &mut SystemNotification =
+                        notif.set_target_route(SHOWCASE_DYNAMIC_NOTIF_TARGET.to_string());
+                    svc.send_notification(notif);
                     format!("Host Bridge: SendNotification({title}: {body})")
                 }
                 AiDynamicHostEvent::Haptic { style } => {

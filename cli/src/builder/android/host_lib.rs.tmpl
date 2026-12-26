@@ -676,6 +676,7 @@ struct EglResidentMipTexture {
 struct EglPbrResources {
     sky_program: u32,
     scene_program: u32,
+    sky_vp_loc: i32,
     sky_cam_loc: i32,
     sky_sun_fog_loc: i32,
     sky_sun_col_loc: i32,
@@ -694,10 +695,13 @@ struct EglPbrResources {
     vao: u32,
     vert_vbo: u32,
     vert_cap: usize,
+    vert_base_off: usize,
     idx_ebo: u32,
     idx_cap: usize,
     skin_vbo: u32,
     skin_cap: usize,
+    skin_base_off: usize,
+    has_skin_verts: bool,
     mesh_rev: u64,
     inst_vbo: u32,
     inst_cap: usize,
@@ -1574,6 +1578,7 @@ impl EglPresenter {
             *slot = Some(EglPbrResources {
                 sky_program,
                 scene_program,
+                sky_vp_loc: glGetUniformLocation(sky_program, c"u_view_proj".as_ptr()),
                 sky_cam_loc: glGetUniformLocation(sky_program, c"u_camera_pos_exposure".as_ptr()),
                 sky_sun_fog_loc: glGetUniformLocation(sky_program, c"u_sun_dir_fog".as_ptr()),
                 sky_sun_col_loc: glGetUniformLocation(sky_program, c"u_sun_color_ambient".as_ptr()),
@@ -1595,10 +1600,13 @@ impl EglPresenter {
                 vao,
                 vert_vbo: bufs[0],
                 vert_cap: 0,
+                vert_base_off: 0,
                 idx_ebo: bufs[1],
                 idx_cap: 0,
                 skin_vbo: bufs[2],
                 skin_cap: 0,
+                skin_base_off: 0,
+                has_skin_verts: false,
                 mesh_rev: 0,
                 inst_vbo: bufs[3],
                 inst_cap: 0,
@@ -2201,6 +2209,10 @@ impl EglPresenter {
                         glDisable(GL_DEPTH_TEST);
                         glDepthMask(GL_FALSE);
                         glUseProgram(res.sky_program);
+                        if res.sky_vp_loc >= 0 {
+                            let sky_vp: [f32; 16] = pbr.get_view_proj();
+                            glUniformMatrix4fv(res.sky_vp_loc, 1, GL_FALSE, sky_vp.as_ptr());
+                        }
                         if res.sky_cam_loc >= 0 {
                             glUniform4f(
                                 res.sky_cam_loc,
@@ -2340,10 +2352,30 @@ impl EglPresenter {
                                         16,
                                         8 as *const c_void,
                                     );
+                                    res.has_skin_verts = true;
                                 } else {
                                     glDisableVertexAttribArray(3);
                                     glDisableVertexAttribArray(4);
+                                    res.has_skin_verts = false;
                                 }
+                                res.vert_base_off = 0;
+                                res.skin_base_off = 0;
+                                glBindBuffer(GL_ARRAY_BUFFER, res.vert_vbo);
+                                glVertexAttribIPointer(
+                                    0,
+                                    4,
+                                    GL_UNSIGNED_SHORT,
+                                    24,
+                                    std::ptr::null(),
+                                );
+                                glVertexAttribIPointer(1, 4, GL_SHORT, 24, 8 as *const c_void);
+                                glVertexAttribIPointer(
+                                    2,
+                                    2,
+                                    GL_UNSIGNED_INT,
+                                    24,
+                                    16 as *const c_void,
+                                );
                                 let morph_deltas: &[[f32; 4]] =
                                     mesh_buf.get_morph_deltas().as_slice();
                                 if !morph_deltas.is_empty() {
@@ -2529,6 +2561,58 @@ impl EglPresenter {
                                         glDepthMask(GL_TRUE);
                                     }
                                     alpha_active = want_alpha;
+                                }
+                                let vert_base_off: usize =
+                                    (batch.get_base_vertex() as usize).saturating_mul(24);
+                                if vert_base_off != res.vert_base_off {
+                                    glBindBuffer(GL_ARRAY_BUFFER, res.vert_vbo);
+                                    glVertexAttribIPointer(
+                                        0,
+                                        4,
+                                        GL_UNSIGNED_SHORT,
+                                        24,
+                                        vert_base_off as *const c_void,
+                                    );
+                                    glVertexAttribIPointer(
+                                        1,
+                                        4,
+                                        GL_SHORT,
+                                        24,
+                                        (vert_base_off + 8) as *const c_void,
+                                    );
+                                    glVertexAttribIPointer(
+                                        2,
+                                        2,
+                                        GL_UNSIGNED_INT,
+                                        24,
+                                        (vert_base_off + 16) as *const c_void,
+                                    );
+                                    res.vert_base_off = vert_base_off;
+                                    glBindBuffer(GL_ARRAY_BUFFER, res.inst_vbo);
+                                }
+                                if res.has_skin_verts {
+                                    let skin_base_off: usize =
+                                        (batch.get_base_vertex() as usize).saturating_mul(16);
+                                    if skin_base_off != res.skin_base_off {
+                                        glBindBuffer(GL_ARRAY_BUFFER, res.skin_vbo);
+                                        glVertexAttribIPointer(
+                                            3,
+                                            4,
+                                            GL_UNSIGNED_SHORT,
+                                            16,
+                                            skin_base_off as *const c_void,
+                                        );
+                                        glVertexAttribPointer(
+                                            4,
+                                            4,
+                                            GL_UNSIGNED_BYTE,
+                                            GL_TRUE,
+                                            16,
+                                            (skin_base_off + 8) as *const c_void,
+                                        );
+                                        res.skin_base_off = skin_base_off;
+                                        glBindBuffer(GL_ARRAY_BUFFER, res.inst_vbo);
+                                    }
                                 }
                                 let base_byte_off: usize =
                                     (batch.get_instance_start() as usize).saturating_mul(112);
