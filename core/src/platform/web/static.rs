@@ -46,6 +46,14 @@ thread_local! {
     /// FIFO queue of assistive-technology actions triggered on `#euv-a11y-root` DOM mirror nodes and drained by `WebPlatform::poll_accessibility_actions`.
     pub(crate) static WEB_A11Y_ACTION_QUEUE: RefCell<Vec<A11yActionRequest>> =
         const { RefCell::new(Vec::new()) };
+    /// Persistent mounted `#euv-a11y-root` DOM elements keyed by `NodeId` for incremental focus-preserving updates.
+    pub(crate) static WEB_A11Y_NODE_ELEMENTS: RefCell<HashMap<NodeId, Element>> =
+        RefCell::new(HashMap::new());
+    /// Cached HTML tag category for each mounted ARIA DOM element to detect role-driven tag replacements.
+    pub(crate) static WEB_A11Y_NODE_TAGS: RefCell<HashMap<NodeId, A11yDomTag>> =
+        RefCell::new(HashMap::new());
+    /// Whether `#euv-a11y-root` has completed its initial full DOM synchronization.
+    pub(crate) static WEB_A11Y_INITIALIZED: Cell<bool> = const { Cell::new(false) };
     /// Guard ensuring `pointerlockchange` and `pointerlockerror` listeners are attached once to `document`.
     pub(crate) static WEB_POINTER_LOCK_LISTENER_ATTACHED: Cell<bool> = const { Cell::new(false) };
     /// Dirty flag raised whenever `document.pointerLockElement` transitions so `WebPlatform::poll_events` emits `WindowEvent::PointerLockChanged`.

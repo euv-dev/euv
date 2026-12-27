@@ -207,12 +207,16 @@ impl Context {
         let props_for_events: CodeValue::Props = props.clone();
         let slot_for_events: String = slot_id.clone();
         let handler_rc: Rc<dyn Fn(CodeValue::Event)> = Rc::new(on_event);
-        hub.on_action(move |ui_event: &DynamicActionEvent| {
+        let listener_id: u64 = hub.on_action(move |ui_event: &DynamicActionEvent| {
             if ui_event.get_source_id().as_str() == slot_for_events.as_str()
                 && let Some(typed_event) = CodeValue::decode_action(ui_event, &props_for_events)
             {
                 handler_rc(typed_event);
             }
+        });
+        let hub_for_cleanup: DynamicUpdateHub = hub.clone();
+        ReactiveRuntime::on_cleanup(move || {
+            let _: bool = hub_for_cleanup.off_action(listener_id);
         });
         let props_for_fallback: CodeValue::Props = props;
         let hub_for_fallback: DynamicUpdateHub = hub.clone();

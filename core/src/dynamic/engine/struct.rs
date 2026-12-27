@@ -332,3 +332,16 @@ pub struct DynamicReleaseRuntime {
     /// Monotonic component revision counter applied onto `DynamicUpdateHub` slots.
     pub(crate) next_hub_revision: u64,
 }
+
+/// Raw POSIX `pollfd` layout used to poll desktop HTTPS `curl` SSE pipes with bounded timeouts.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct OtaPollFd {
+    /// File descriptor monitored by `poll`.
+    pub(crate) fd: i32,
+    /// Requested event bitmask (`OTA_UNIX_POLLIN`).
+    pub(crate) events: i16,
+    /// Returned readiness bitmask populated by `poll`.
+    pub(crate) revents: i16,
+}

@@ -45,7 +45,6 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
-import android.widget.Toast;
 import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
@@ -692,17 +691,41 @@ public final class EuvActivity extends Activity {
                     startActivity(confirm);
                 }
             } else if (status == PackageInstaller.STATUS_FAILURE_ABORTED) {
-                Toast.makeText(this, "Install cancelled; downloaded update kept", Toast.LENGTH_SHORT).show();
+                Log.i("euv-install", "Install cancelled; downloaded update kept");
             } else if (status != PackageInstaller.STATUS_SUCCESS) {
                 String msg = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
                 String text = (msg != null && !msg.isEmpty())
                     ? ("Install failed: " + msg)
                     : "Install failed; tap Install Now to retry";
-                Toast.makeText(this, text, Toast.LENGTH_LONG).show();
+                Log.w("euv-install", text);
             }
             return;
         }
         forwardIntentDeepLink(intent);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (activityDestroyed || isDestroyed() || canvasView == null || permissions == null || grantResults == null) {
+            return;
+        }
+        int count = Math.min(permissions.length, grantResults.length);
+        for (int i = 0; i < count; i++) {
+            String perm = permissions[i];
+            if (perm == null || perm.isEmpty()) {
+                continue;
+            }
+            boolean granted = grantResults[i] == android.content.pm.PackageManager.PERMISSION_GRANTED;
+            canvasView.dispatchPermissionChanged(perm, granted);
+        }
+    }
+
+    public void notifyPermissionResult(String permission, boolean granted) {
+        if (activityDestroyed || isDestroyed() || canvasView == null || permission == null || permission.isEmpty()) {
+            return;
+        }
+        canvasView.dispatchPermissionChanged(permission, granted);
     }
 
     @Override
@@ -1205,11 +1228,7 @@ public final class EuvActivity extends Activity {
             renderHandler.post(() -> {
                 EuvNativeBridge.ensureNativeLibraryLoaded();
                 if (!EuvNativeBridge.isNativeLibraryLoaded()) {
-                    post(() -> {
-                        if (!destroyed) {
-                            Toast.makeText(getContext(), "EUV native library could not be loaded. Reinstall the app to repair it.", Toast.LENGTH_LONG).show();
-                        }
-                    });
+                    Log.e("euv-native", "EUV native library could not be loaded. Reinstall the app to repair it.");
                     return;
                 }
                 ensureLiveHandleOnRenderThread(initW, initH, initScale);
@@ -2035,6 +2054,20 @@ public final class EuvActivity extends Activity {
             renderHandler.post(() -> {
                 if (!destroyed && handle != 0) {
                     EuvNativeBridge.nativeFocusChanged(handle, focused ? 1 : 0);
+                    if (EuvNativeBridge.nativeNeedsFrame(handle) != 0) {
+                        scheduleNextFrameOnRenderThread(false);
+                    }
+                }
+            });
+        }
+
+        void dispatchPermissionChanged(String permission, boolean granted) {
+            if (destroyed || permission == null || permission.isEmpty()) return;
+            byte[] utf8 = permission.getBytes(StandardCharsets.UTF_8);
+            int statusTag = granted ? 1 : 2;
+            renderHandler.post(() -> {
+                if (!destroyed && handle != 0) {
+                    EuvNativeBridge.nativePermissionChanged(handle, utf8, statusTag);
                     if (EuvNativeBridge.nativeNeedsFrame(handle) != 0) {
                         scheduleNextFrameOnRenderThread(false);
                     }

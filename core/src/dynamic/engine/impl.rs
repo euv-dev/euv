@@ -517,7 +517,8 @@ impl ReleaseTransport for HttpReleaseTransport {
     ) -> Result<ReleaseManifest, DynamicReleaseError> {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let (authority, prefix): (&str, &str) = parse_http_base_url(self.get_base_url())?;
+            let (is_https, authority, prefix): (bool, &str, &str) =
+                parse_update_base_url(self.get_base_url())?;
             let base_prefix: String = if prefix.is_empty() {
                 String::new()
             } else {
@@ -533,6 +534,7 @@ impl ReleaseTransport for HttpReleaseTransport {
                 path.push_str(&format!("&track={track}"));
             }
             let (status, body): (u16, Vec<u8>) = http_get_once_with_proxy(
+                is_https,
                 authority,
                 &path,
                 &[],
@@ -586,7 +588,8 @@ impl ReleaseTransport for HttpReleaseTransport {
     fn fetch_blob(&self, sha256: &str, range_start: u64) -> Result<Vec<u8>, DynamicReleaseError> {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let (authority, prefix): (&str, &str) = parse_http_base_url(self.get_base_url())?;
+            let (is_https, authority, prefix): (bool, &str, &str) =
+                parse_update_base_url(self.get_base_url())?;
             let base_prefix: String = if prefix.is_empty() {
                 String::new()
             } else {
@@ -600,6 +603,7 @@ impl ReleaseTransport for HttpReleaseTransport {
                 Vec::new()
             };
             let (status, body): (u16, Vec<u8>) = http_get_once_with_proxy(
+                is_https,
                 authority,
                 &path,
                 &headers,

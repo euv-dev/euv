@@ -2720,6 +2720,28 @@ impl App {
                 let _: usize = self
                     .get_mut_page_lifecycle()
                     .apply_boundary_event(LifecycleBoundaryEvent::OsBackground);
+                let guest_mgr_opt: Option<Rc<RefCell<GuestHotSwapManager>>> = {
+                    let Self { guest_hot_swap, .. } = self;
+                    guest_hot_swap.clone()
+                };
+                if let Some(mgr_rc) = guest_mgr_opt
+                    && let Ok(mut mgr) = mgr_rc.try_borrow_mut()
+                    && let Some(guest) = mgr.active_runtime_mut()
+                {
+                    guest.shutdown();
+                }
+                let storage_entries: Vec<(String, String)> = self
+                    .get_storage()
+                    .get_entries()
+                    .iter()
+                    .map(|(k, v): (&String, &String)| (k.clone(), v.clone()))
+                    .collect();
+                if !storage_entries.is_empty() {
+                    let persistent: PlatformStorageHandle = self.get_context().storage_handle();
+                    for (key, value) in storage_entries.into_iter() {
+                        let _: Result<(), PlatformError> = persistent.set(&key, &value);
+                    }
+                }
                 self.set_running(false);
             }
             SystemEvent::Appear => {
@@ -2759,6 +2781,9 @@ impl App {
             dispatch_lifecycle_system_event(&observers, &ui_event);
         }
         dispatch_system_event_listeners(&ui_event);
+        if matches!(ui_event, SystemEvent::Terminate) {
+            self.get_mut_context().clear_pending_timers();
+        }
         if is_background {
             self.enter_background_freeze();
         }
@@ -4898,12 +4923,23 @@ impl App {
                 install_live_resize_trampoline(Self::dispatch_live_resize_trampoline, app_addr);
             dispatch_native_modal_tokens(modal_tokens);
         }
-        if needs_post_sync {
+        let mut out_events: Vec<WindowEvent> = if needs_post_sync {
             let Self { platform, .. } = self;
             platform.finish_native_events(events)
         } else {
             events
+        };
+        let clicked_routes: Vec<String> = drain_pending_notification_click_routes();
+        if !clicked_routes.is_empty() {
+            for route in clicked_routes.into_iter() {
+                if let Ok(parsed) = DeepLinkEvent::parse(route.as_str()) {
+                    out_events.push(WindowEvent::DeepLink(parsed));
+                } else {
+                    out_events.push(WindowEvent::System(SystemEvent::DeepLink(route)));
+                }
+            }
         }
+        out_events
     }
 
     /// Thread-local trampoline routing synchronous OS window delegate live-resize actions back into `App` without `&mut PlatformBackend` aliasing.

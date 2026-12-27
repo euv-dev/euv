@@ -12,9 +12,9 @@ use euv::{
     IosPresentTelemetry, KeyCode, KeyEvent,
     MIN_REFRESH_RATE_HZ, MemoryPressure, MobileFailoverAction, MobileFailoverController,
     MobilePresentPath, MobileSurfaceFault, MobileUploadStrategy, Modifiers, NativeGpuDriver,
-    NetworkStatus, NodeKind, PixelDirtyRect, PlatformKind, PointerEvent, PresentOutcome,
-    ReactiveRuntime, Rect, ReleaseUpdateController, RenderMode, SafeAreaInsets, SceneTree,
-    SystemCapabilities, SystemEvent, ThemeMode, WindowEvent, WindowId,
+    NetworkStatus, NodeKind, PermissionStatus, PixelDirtyRect, PlatformKind, PointerEvent,
+    PresentOutcome, ReactiveRuntime, Rect, ReleaseUpdateController, RenderMode, SafeAreaInsets,
+    SceneTree, SystemCapabilities, SystemEvent, SystemPermission, ThemeMode, WindowEvent, WindowId,
 };
 use euv_example::ShowcaseState;
 
@@ -463,6 +463,59 @@ pub unsafe extern "C" fn euv_ios_deep_link(handle: *mut EuvIosHandle, uri: *cons
     {
         h.app
             .dispatch_system_event(SystemEvent::DeepLink(s.to_string()));
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn euv_ios_permission_changed(
+    handle: *mut EuvIosHandle,
+    permission_key: *const c_char,
+    status_tag: i32,
+) {
+    if handle.is_null() || permission_key.is_null() {
+        return;
+    }
+    let h: &mut EuvIosHandle = unsafe { &mut *handle };
+    if let Ok(key) = unsafe { CStr::from_ptr(permission_key) }.to_str()
+        && !key.is_empty()
+    {
+        let status: PermissionStatus = match status_tag {
+            1 => PermissionStatus::Granted,
+            2 => PermissionStatus::Denied,
+            3 => PermissionStatus::Restricted,
+            4 => PermissionStatus::Limited,
+            _ => PermissionStatus::NotDetermined,
+        };
+        let perm_opt: Option<SystemPermission> = match key {
+            "NSCameraUsageDescription" | "camera" => Some(SystemPermission::Camera),
+            "NSMicrophoneUsageDescription" | "microphone" => Some(SystemPermission::Microphone),
+            "NSLocationWhenInUseUsageDescription" => Some(SystemPermission::LocationWhenInUse),
+            "NSLocationAlwaysAndWhenInUseUsageDescription" => {
+                Some(SystemPermission::LocationAlways)
+            }
+            "UNUserNotificationCenter.requestAuthorization" | "notifications" => {
+                Some(SystemPermission::Notifications)
+            }
+            "NSPhotoLibraryUsageDescription" => Some(SystemPermission::Photos),
+            "NSContactsUsageDescription" => Some(SystemPermission::Contacts),
+            "NSCalendarsUsageDescription" => Some(SystemPermission::Calendar),
+            "NSBluetoothAlwaysUsageDescription" => Some(SystemPermission::Bluetooth),
+            "NSFaceIDUsageDescription" => Some(SystemPermission::Biometrics),
+            "NSDocumentsFolderUsageDescription" => Some(SystemPermission::FileStorage),
+            "NSMotionUsageDescription" => Some(SystemPermission::MotionSensors),
+            "NSLocalNetworkUsageDescription" => Some(SystemPermission::LocalNetwork),
+            _ => None,
+        };
+        if let Some(perm) = perm_opt {
+            let now_ms: u64 = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|dur: std::time::Duration| dur.as_millis() as u64)
+                .unwrap_or(0);
+            h.app
+                .get_mut_services()
+                .get_mut_permissions()
+                .complete_os_response(perm, status, now_ms);
+        }
     }
 }
 

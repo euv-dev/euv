@@ -1,3 +1,5 @@
+use super::*;
+
 /// Wayland `wl_shm` 32-bit ARGB8888 pixel format code (little-endian `[B, G, R, A]`).
 pub const WL_SHM_FORMAT_ARGB8888: u32 = 0;
 
@@ -1483,3 +1485,18 @@ pub(crate) const WL_IME_MAX_DELETE_STEPS: usize = 64;
 
 /// Symmetric logical coordinate clamp for Wayland `set_cursor_rectangle` integer conversion.
 pub(crate) const WL_IME_COORD_LIMIT: f32 = 1_000_000.0;
+
+/// Dynamic symbol for `XSetWindowBackground`.
+pub(crate) const SYM_X_SET_WINDOW_BACKGROUND: &str = "XSetWindowBackground\0";
+
+/// Dynamic symbol for `XClearWindow`.
+pub(crate) const SYM_X_CLEAR_WINDOW: &str = "XClearWindow\0";
+
+/// Dynamic symbol for `XRaiseWindow`.
+pub(crate) const SYM_X_RAISE_WINDOW: &str = "XRaiseWindow\0";
+
+/// Default dark-mode initial X11 window background color matching macOS/Android/iOS cold start.
+pub(crate) const LINUX_INIT_BG_DARK: Color = Color::rgba(9, 9, 11, 255);
+
+/// Default light-mode initial X11 window background color matching macOS/Android/iOS cold start.
+pub(crate) const LINUX_INIT_BG_LIGHT: Color = Color::rgba(250, 250, 250, 255);

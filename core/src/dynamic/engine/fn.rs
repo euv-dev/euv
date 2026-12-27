@@ -393,7 +393,7 @@ pub(crate) fn hot_update_url_matches_event(
         .any(|candidate: &String| hot_update_url_matches(client_url, candidate))
 }
 
-/// Parses an `http://host:port` base URL into `(host_port, base_path)`.
+/// Parses a case-insensitive `http://` or `https://` base URL into `(is_https, authority, path_prefix)`.
 ///
 /// # Arguments
 ///
@@ -401,32 +401,55 @@ pub(crate) fn hot_update_url_matches_event(
 ///
 /// # Returns
 ///
-/// - `Result<(&str, &str), DynamicReleaseError>` - Host-and-port authority and normalized prefix path.
+/// - `Result<(bool, &str, &str), DynamicReleaseError>` - HTTPS flag, host-and-port authority, and normalized prefix path.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn parse_http_base_url(base_url: &str) -> Result<(&str, &str), DynamicReleaseError> {
+pub(crate) fn parse_update_base_url(
+    base_url: &str,
+) -> Result<(bool, &str, &str), DynamicReleaseError> {
+    if base_url.chars().any(char::is_control) {
+        return Err(DynamicReleaseError::NetworkError(
+            ERR_INVALID_HTTP_BASE_URL.to_string(),
+        ));
+    }
     let trimmed: &str = base_url.trim().trim_end_matches('/');
-    let Some(rest) = trimmed.strip_prefix(UPDATE_HTTP_SCHEME) else {
+    if trimmed.chars().any(char::is_whitespace) {
+        return Err(DynamicReleaseError::NetworkError(
+            ERR_INVALID_HTTP_BASE_URL.to_string(),
+        ));
+    }
+    let (is_https, rest): (bool, &str) = if trimmed
+        .get(..UPDATE_HTTPS_SCHEME.len())
+        .is_some_and(|prefix: &str| prefix.eq_ignore_ascii_case(UPDATE_HTTPS_SCHEME))
+    {
+        (true, &trimmed[UPDATE_HTTPS_SCHEME.len()..])
+    } else if trimmed
+        .get(..UPDATE_HTTP_SCHEME.len())
+        .is_some_and(|prefix: &str| prefix.eq_ignore_ascii_case(UPDATE_HTTP_SCHEME))
+    {
+        (false, &trimmed[UPDATE_HTTP_SCHEME.len()..])
+    } else {
         return Err(DynamicReleaseError::NetworkError(
             ERR_INVALID_HTTP_BASE_URL.to_string(),
         ));
     };
-    if rest.is_empty() {
+    let (authority, path): (&str, &str) = match rest.split_once('/') {
+        Some((auth, prefix)) => (auth, prefix),
+        None => (rest, ""),
+    };
+    if authority.is_empty() {
         return Err(DynamicReleaseError::NetworkError(
             ERR_INVALID_HTTP_BASE_URL.to_string(),
         ));
     }
-    if let Some((authority, path)) = rest.split_once('/') {
-        Ok((authority, path))
-    } else {
-        Ok((rest, ""))
-    }
+    Ok((is_https, authority, path))
 }
 
-/// Resolves an HTTP authority (`host`, `host:port`, or `[ipv6]:port`) into all matching `SocketAddr` entries, defaulting to port `80`.
+/// Resolves an update authority (`host`, `host:port`, or `[ipv6]:port`) into all matching `SocketAddr` entries, falling back to `default_port`.
 ///
 /// # Arguments
 ///
-/// - `&str` - Authority slice extracted from `parse_http_base_url`.
+/// - `&str` - Authority slice extracted from `parse_update_base_url`.
+/// - `u16` - Default port applied when `authority` omits an explicit `:port`.
 ///
 /// # Returns
 ///
@@ -434,6 +457,7 @@ pub(crate) fn parse_http_base_url(base_url: &str) -> Result<(&str, &str), Dynami
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn resolve_http_socket_addrs(
     authority: &str,
+    default_port: u16,
 ) -> Result<Vec<SocketAddr>, DynamicReleaseError> {
     let trimmed: &str = authority.trim();
     let has_port: bool = if trimmed.starts_with('[') {
@@ -444,9 +468,9 @@ pub(crate) fn resolve_http_socket_addrs(
     let host_port: Cow<'_, str> = if has_port {
         Cow::Borrowed(trimmed)
     } else if trimmed.contains(':') && !trimmed.starts_with('[') {
-        Cow::Owned(format!("[{trimmed}]:{DEFAULT_UPDATE_HTTP_PORT}"))
+        Cow::Owned(format!("[{trimmed}]:{default_port}"))
     } else {
-        Cow::Owned(format!("{trimmed}:{DEFAULT_UPDATE_HTTP_PORT}"))
+        Cow::Owned(format!("{trimmed}:{default_port}"))
     };
     let addrs: Vec<SocketAddr> = host_port
         .as_ref()
@@ -476,7 +500,7 @@ pub(crate) fn connect_http_authority(
     authority: &str,
     timeout: Duration,
 ) -> Result<TcpStream, DynamicReleaseError> {
-    let addrs: Vec<SocketAddr> = resolve_http_socket_addrs(authority)?;
+    let addrs: Vec<SocketAddr> = resolve_http_socket_addrs(authority, DEFAULT_UPDATE_HTTP_PORT)?;
     let mut last_err: Option<io::Error> = None;
     for addr in addrs.into_iter() {
         match TcpStream::connect_timeout(&addr, timeout) {
@@ -736,22 +760,142 @@ pub(crate) fn decode_chunked_body(raw: &[u8]) -> Result<Vec<u8>, DynamicReleaseE
     Ok(out)
 }
 
-/// Executes a single synchronous HTTP/1.1 GET request against `authority` (directly or via an explicit HTTP forward proxy) and returns `(status_code, body)`.
+/// Returns `true` when `raw` contains no CR, LF, or NUL bytes that could inject HTTP headers or corrupt CLI arguments.
 ///
 /// # Arguments
 ///
-/// - `&str` - Target `host:port` authority.
+/// - `&str` - Candidate header name, header value, cursor, or credential slice.
+///
+/// # Returns
+///
+/// - `bool` - `true` when free of `\r`, `\n`, and `\0`.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+fn is_safe_ota_header_value(raw: &str) -> bool {
+    !raw.bytes().any(|b: u8| b == b'\r' || b == b'\n' || b == 0)
+}
+
+/// Builds validated `curl` CLI arguments for a single synchronous HTTPS OTA `GET` request.
+///
+/// # Arguments
+///
+/// - `&str` - Target validated `http://` or `https://` URL.
+/// - `&[(&str, &str)]` - Additional HTTP headers such as `Range`.
+/// - `u64` - Connect and total transfer timeout in milliseconds.
+/// - `Option<&str>` - Optional explicit forward proxy URL (`http://` or `https://`).
+/// - `Option<&str>` - Optional `Proxy-Authorization` credential string.
+///
+/// # Returns
+///
+/// - `Result<Vec<String>, DynamicReleaseError>` - Ordered argument list for `curl` or validation error.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn build_ota_curl_get_args(
+    url: &str,
+    extra_headers: &[(&str, &str)],
+    timeout_ms: u64,
+    proxy_url: Option<&str>,
+    proxy_auth: Option<&str>,
+) -> Result<Vec<String>, DynamicReleaseError> {
+    let _: (bool, &str, &str) = parse_update_base_url(url)?;
+    let timeout_secs: String = timeout_ms.max(1_000).div_ceil(1_000).to_string();
+    let mut args: Vec<String> = vec![
+        OTA_CURL_FLAG_SILENT_SHOW_ERR.to_string(),
+        OTA_CURL_FLAG_LOCATION.to_string(),
+        OTA_CURL_FLAG_CONNECT_TIMEOUT.to_string(),
+        timeout_secs.clone(),
+        OTA_CURL_FLAG_MAX_TIME.to_string(),
+        timeout_secs,
+        OTA_CURL_FLAG_WRITE_OUT.to_string(),
+        OTA_CURL_STATUS_WRITE_OUT.to_string(),
+    ];
+    if let Some(raw_proxy) = proxy_url
+        .map(str::trim)
+        .filter(|val: &&str| !val.is_empty())
+    {
+        let _: (bool, &str, &str) = parse_update_base_url(raw_proxy)?;
+        args.push(OTA_CURL_FLAG_PROXY.to_string());
+        args.push(raw_proxy.to_string());
+    }
+    if let Some(raw_auth) = proxy_auth
+        .map(str::trim)
+        .filter(|val: &&str| !val.is_empty())
+    {
+        if !is_safe_ota_header_value(raw_auth) {
+            return Err(DynamicReleaseError::NetworkError(
+                ERR_INVALID_HTTP_HEADER.to_string(),
+            ));
+        }
+        let encoded: String = encode_proxy_basic_auth(raw_auth);
+        if !encoded.is_empty() {
+            args.push(OTA_CURL_FLAG_PROXY_HEADER.to_string());
+            args.push(format!("{HDR_PROXY_AUTHORIZATION}: {encoded}"));
+        }
+    }
+    for (name, val) in extra_headers.iter() {
+        if name.trim().is_empty()
+            || !is_safe_ota_header_value(name)
+            || !is_safe_ota_header_value(val)
+        {
+            return Err(DynamicReleaseError::NetworkError(
+                ERR_INVALID_HTTP_HEADER.to_string(),
+            ));
+        }
+        args.push(OTA_CURL_FLAG_HEADER.to_string());
+        args.push(format!("{name}: {val}"));
+    }
+    args.push(url.trim().to_string());
+    Ok(args)
+}
+
+/// Parses raw `curl` stdout carrying the trailing `\n__EUV_HTTP_STATUS__:%{http_code}` marker into `(status_code, body_bytes)`.
+///
+/// # Arguments
+///
+/// - `&[u8]` - Raw stdout byte slice emitted by `curl`.
+///
+/// # Returns
+///
+/// - `Result<(u16, Vec<u8>), DynamicReleaseError>` - Valid HTTP status code (`100..=599`) and raw response body bytes.
+#[cfg(any(test, target_os = "macos", target_os = "linux", target_os = "windows"))]
+pub(crate) fn parse_curl_status_response(
+    stdout: &[u8],
+) -> Result<(u16, Vec<u8>), DynamicReleaseError> {
+    let Some(pos) = stdout
+        .windows(OTA_CURL_STATUS_MARKER_BYTES.len())
+        .rposition(|window: &[u8]| window == OTA_CURL_STATUS_MARKER_BYTES)
+    else {
+        return Err(DynamicReleaseError::NetworkError(
+            ERR_MALFORMED_HTTP_RESP.to_string(),
+        ));
+    };
+    let status_slice: &[u8] = &stdout[pos + OTA_CURL_STATUS_MARKER_BYTES.len()..];
+    let status_text: &str = from_utf8(status_slice)
+        .map_err(|_| DynamicReleaseError::NetworkError(ERR_MALFORMED_HTTP_RESP.to_string()))?
+        .trim();
+    let status: u16 = status_text
+        .parse::<u16>()
+        .ok()
+        .filter(|code: &u16| (100..=599).contains(code))
+        .ok_or_else(|| DynamicReleaseError::NetworkError(ERR_MALFORMED_HTTP_RESP.to_string()))?;
+    Ok((status, stdout[..pos].to_vec()))
+}
+
+/// Executes a single synchronous HTTPS `GET` request via desktop `curl` or a registered mobile `EXTERNAL_RELEASE_HTTP_HANDLER`.
+///
+/// # Arguments
+///
+/// - `&str` - Target `host[:port]` authority.
 /// - `&str` - Request path and query string.
 /// - `&[(&str, &str)]` - Additional HTTP headers to include.
-/// - `u64` - Connect/read timeout in milliseconds.
-/// - `Option<&str>` - Optional explicit HTTP forward proxy URL (`http://proxy:port`).
+/// - `u64` - Connect and total transfer timeout in milliseconds.
+/// - `Option<&str>` - Optional explicit forward proxy URL.
 /// - `Option<&str>` - Optional `Proxy-Authorization` credential string.
 ///
 /// # Returns
 ///
 /// - `Result<(u16, Vec<u8>), DynamicReleaseError>` - HTTP status code and decoded response body.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn http_get_once_with_proxy(
+pub(crate) fn https_get_once_with_proxy(
     authority: &str,
     path_and_query: &str,
     extra_headers: &[(&str, &str)],
@@ -759,11 +903,95 @@ pub(crate) fn http_get_once_with_proxy(
     proxy_url: Option<&str>,
     proxy_auth: Option<&str>,
 ) -> Result<(u16, Vec<u8>), DynamicReleaseError> {
+    let url: String = format!("{UPDATE_HTTPS_SCHEME}{authority}{path_and_query}");
+    let args: Vec<String> =
+        build_ota_curl_get_args(&url, extra_headers, timeout_ms, proxy_url, proxy_auth)?;
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+    {
+        let output: Output = Command::new(OTA_CMD_CURL)
+            .args(&args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output()
+            .map_err(|err: io::Error| {
+                if err.kind() == ErrorKind::NotFound {
+                    DynamicReleaseError::NetworkError(format!(
+                        "{ERR_HTTPS_TRANSPORT_UNAVAILABLE}: {err}"
+                    ))
+                } else {
+                    DynamicReleaseError::NetworkError(err.to_string())
+                }
+            })?;
+        if !output.status.success() {
+            let stderr_msg: String = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            let detail: String = if stderr_msg.is_empty() {
+                format!("{ERR_HTTP_NON_OK}: curl exited {:?}", output.status.code())
+            } else {
+                stderr_msg
+            };
+            return Err(DynamicReleaseError::NetworkError(detail));
+        }
+        parse_curl_status_response(&output.stdout)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+    {
+        let _: Vec<String> = args;
+        let custom_opt: Option<ReleaseHttpHandler> =
+            safe_rwlock_read(&EXTERNAL_RELEASE_HTTP_HANDLER)
+                .and_then(|guard: RwLockReadGuard<'_, Option<ReleaseHttpHandler>>| guard.clone());
+        if let Some(handler) = custom_opt {
+            let cancel: AtomicBool = AtomicBool::new(false);
+            let body: Vec<u8> = handler(&url, None, &|_: u64, _: u64| {}, &cancel)
+                .map_err(DynamicReleaseError::NetworkError)?;
+            return Ok((200, body));
+        }
+        Err(DynamicReleaseError::NetworkError(
+            ERR_HTTPS_TRANSPORT_UNAVAILABLE.to_string(),
+        ))
+    }
+}
+
+/// Executes a single synchronous HTTP/1.1 or HTTPS GET request against `authority` (directly or via proxy) and returns `(status_code, body)`.
+///
+/// # Arguments
+///
+/// - `bool` - Whether the target update server uses HTTPS (`true`) or plaintext HTTP (`false`).
+/// - `&str` - Target `host:port` authority.
+/// - `&str` - Request path and query string.
+/// - `&[(&str, &str)]` - Additional HTTP headers to include.
+/// - `u64` - Connect/read timeout in milliseconds.
+/// - `Option<&str>` - Optional explicit forward proxy URL (`http://proxy:port` or `https://proxy:port`).
+/// - `Option<&str>` - Optional `Proxy-Authorization` credential string.
+///
+/// # Returns
+///
+/// - `Result<(u16, Vec<u8>), DynamicReleaseError>` - HTTP status code and decoded response body.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn http_get_once_with_proxy(
+    is_https: bool,
+    authority: &str,
+    path_and_query: &str,
+    extra_headers: &[(&str, &str)],
+    timeout_ms: u64,
+    proxy_url: Option<&str>,
+    proxy_auth: Option<&str>,
+) -> Result<(u16, Vec<u8>), DynamicReleaseError> {
+    if is_https {
+        return https_get_once_with_proxy(
+            authority,
+            path_and_query,
+            extra_headers,
+            timeout_ms,
+            proxy_url,
+            proxy_auth,
+        );
+    }
     let (dial_authority, request_target): (&str, String) = if let Some(raw_proxy) = proxy_url
         .map(str::trim)
         .filter(|point_val: &&str| !point_val.is_empty())
     {
-        let (proxy_auth_host, _): (&str, &str) = parse_http_base_url(raw_proxy)?;
+        let (_, proxy_auth_host, _): (bool, &str, &str) = parse_update_base_url(raw_proxy)?;
         (
             proxy_auth_host,
             format!("{UPDATE_HTTP_SCHEME}{authority}{path_and_query}"),
@@ -1328,7 +1556,336 @@ fn reconcile_manifest_once(shared: &UpdateWorkerShared, transport: &HttpReleaseT
     }
 }
 
-/// Opens a persistent HTTP/1.1 SSE connection with `Last-Event-ID` and triggers background preparation on `release.activated`.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+unsafe extern "C" {
+    /// Polls POSIX file descriptors with a millisecond timeout for HTTPS SSE pipes.
+    ///
+    /// # Arguments
+    ///
+    /// - `*mut c_void` - Pointer to `OtaPollFd` descriptor array.
+    /// - `usize` - Number of descriptors.
+    /// - `i32` - Timeout in milliseconds.
+    ///
+    /// # Returns
+    ///
+    /// - `i32` - Ready descriptor count, `0` on timeout, or `-1` on error.
+    fn poll(fds: *mut c_void, nfds: usize, timeout: i32) -> i32;
+}
+
+/// Processes one decoded SSE wire line and returns `(cursor, ReleaseActivatedEvent)` when a matching event frame completes.
+///
+/// # Arguments
+///
+/// - `&str` - Single decoded SSE wire line (with or without trailing `\r\n`).
+/// - `&str` - Configured client base URL used to validate event origin matching.
+/// - `&mut Option<String>` - Accumulated `id:` field for the in-progress SSE event frame.
+/// - `&mut Option<String>` - Accumulated `event:` type for the in-progress SSE event frame.
+/// - `&mut String` - Accumulated `data:` payload buffer for the in-progress SSE event frame.
+///
+/// # Returns
+///
+/// - `Option<(String, ReleaseActivatedEvent)>` - Matching cursor and parsed event when a blank-line delimiter completes a `release.activated` frame.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn process_sse_wire_line(
+    line: &str,
+    base_url: &str,
+    cur_id: &mut Option<String>,
+    cur_event: &mut Option<String>,
+    cur_data: &mut String,
+) -> Option<(String, ReleaseActivatedEvent)> {
+    let trimmed: &str = line.trim_end_matches(['\r', '\n']);
+    if trimmed.is_empty() {
+        let matched: Option<(String, ReleaseActivatedEvent)> = if !cur_data.is_empty() {
+            let ev_name: &str = cur_event.as_deref().unwrap_or("");
+            if ev_name == SSE_EVENT_RELEASE_ACTIVATED
+                && let Ok(evt) = from_str::<ReleaseActivatedEvent>(cur_data)
+                && hot_update_url_matches_event(base_url, &evt)
+            {
+                let cursor_str: String = cur_id
+                    .clone()
+                    .unwrap_or_else(|| evt.get_to_release().to_string());
+                Some((cursor_str, evt))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        *cur_id = None;
+        *cur_event = None;
+        cur_data.clear();
+        return matched;
+    }
+    if trimmed.starts_with(':') {
+        return None;
+    }
+    if let Some(val) = trimmed.strip_prefix(SSE_WIRE_ID_PREFIX) {
+        *cur_id = Some(val.trim().to_string());
+    } else if let Some(val) = trimmed.strip_prefix(SSE_WIRE_EVENT_PREFIX) {
+        *cur_event = Some(val.trim().to_string());
+    } else if let Some(val) = trimmed.strip_prefix(SSE_WIRE_DATA_PREFIX) {
+        if !cur_data.is_empty() {
+            cur_data.push('\n');
+        }
+        cur_data.push_str(val.trim_start());
+    }
+    None
+}
+
+/// Builds validated `curl` CLI arguments for a persistent unbuffered HTTPS SSE event stream.
+///
+/// # Arguments
+///
+/// - `&str` - Validated SSE stream URL (`http://` or `https://`).
+/// - `Option<&str>` - Optional `Last-Event-ID` resume cursor.
+/// - `u64` - Connection timeout in milliseconds.
+/// - `Option<&str>` - Optional explicit forward proxy URL.
+/// - `Option<&str>` - Optional `Proxy-Authorization` credential string.
+///
+/// # Returns
+///
+/// - `Result<Vec<String>, DynamicReleaseError>` - Ordered `curl` argument vector or validation error.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn build_ota_curl_sse_args(
+    url: &str,
+    last_event_id: Option<&str>,
+    connect_timeout_ms: u64,
+    proxy_url: Option<&str>,
+    proxy_auth: Option<&str>,
+) -> Result<Vec<String>, DynamicReleaseError> {
+    let _: (bool, &str, &str) = parse_update_base_url(url)?;
+    let connect_secs: String = connect_timeout_ms.max(1_000).div_ceil(1_000).to_string();
+    let mut args: Vec<String> = vec![
+        OTA_CURL_FLAG_SILENT_SHOW_ERR.to_string(),
+        OTA_CURL_FLAG_FAIL.to_string(),
+        OTA_CURL_FLAG_NO_BUFFER_SHORT.to_string(),
+        OTA_CURL_FLAG_NO_BUFFER_LONG.to_string(),
+        OTA_CURL_FLAG_LOCATION.to_string(),
+        OTA_CURL_FLAG_CONNECT_TIMEOUT.to_string(),
+        connect_secs,
+        OTA_CURL_FLAG_HEADER.to_string(),
+        OTA_SSE_ACCEPT_HEADER.to_string(),
+        OTA_CURL_FLAG_HEADER.to_string(),
+        OTA_SSE_CACHE_CONTROL_HEADER.to_string(),
+    ];
+    if let Some(cursor) = last_event_id
+        .map(str::trim)
+        .filter(|val: &&str| !val.is_empty())
+    {
+        if !is_safe_ota_header_value(cursor) {
+            return Err(DynamicReleaseError::NetworkError(
+                ERR_INVALID_HTTP_HEADER.to_string(),
+            ));
+        }
+        args.push(OTA_CURL_FLAG_HEADER.to_string());
+        args.push(format!("{HDR_LAST_EVENT_ID}: {cursor}"));
+    }
+    if let Some(raw_proxy) = proxy_url
+        .map(str::trim)
+        .filter(|val: &&str| !val.is_empty())
+    {
+        let _: (bool, &str, &str) = parse_update_base_url(raw_proxy)?;
+        args.push(OTA_CURL_FLAG_PROXY.to_string());
+        args.push(raw_proxy.to_string());
+    }
+    if let Some(raw_auth) = proxy_auth
+        .map(str::trim)
+        .filter(|val: &&str| !val.is_empty())
+    {
+        if !is_safe_ota_header_value(raw_auth) {
+            return Err(DynamicReleaseError::NetworkError(
+                ERR_INVALID_HTTP_HEADER.to_string(),
+            ));
+        }
+        let encoded: String = encode_proxy_basic_auth(raw_auth);
+        if !encoded.is_empty() {
+            args.push(OTA_CURL_FLAG_PROXY_HEADER.to_string());
+            args.push(format!("{HDR_PROXY_AUTHORIZATION}: {encoded}"));
+        }
+    }
+    args.push(url.trim().to_string());
+    Ok(args)
+}
+
+/// Applies a decoded SSE wire line against `shared` worker state, triggering reconciliation on matching `release.activated` frames.
+///
+/// # Arguments
+///
+/// - `&str` - Single decoded SSE wire line.
+/// - `&UpdateWorkerShared` - Shared background worker state.
+/// - `&HttpReleaseTransport` - Active OTA transport for manifest/blob fetches.
+/// - `&mut Option<String>` - Accumulated `id:` cursor field.
+/// - `&mut Option<String>` - Accumulated `event:` field.
+/// - `&mut String` - Accumulated `data:` payload buffer.
+#[cfg(not(target_arch = "wasm32"))]
+fn handle_sse_wire_line(
+    line: &str,
+    shared: &UpdateWorkerShared,
+    transport: &HttpReleaseTransport,
+    cur_id: &mut Option<String>,
+    cur_event: &mut Option<String>,
+    cur_data: &mut String,
+) {
+    if let Some((cursor_str, _)) = process_sse_wire_line(
+        line,
+        shared.config.get_base_url(),
+        cur_id,
+        cur_event,
+        cur_data,
+    ) {
+        if let Some(mut cur) = safe_rwlock_write(&shared.last_event_id) {
+            *cur = Some(cursor_str);
+        }
+        reconcile_manifest_once(shared, transport);
+    }
+}
+
+/// Opens a persistent HTTPS SSE stream via unbuffered `curl -sS -N --no-buffer` with prompt Unix fd polling and child cleanup.
+///
+/// # Arguments
+///
+/// - `&UpdateWorkerShared` - Shared worker state.
+/// - `&HttpReleaseTransport` - Active transport for manifest/blob fetches.
+/// - `&str` - Target HTTPS `host[:port]` authority.
+/// - `&str` - Normalized SSE request path and query string.
+/// - `Option<&str>` - Optional `Last-Event-ID` resume cursor.
+///
+/// # Returns
+///
+/// - `Result<(), DynamicReleaseError>` - Returns cleanly on stop/EOF or network error.
+#[cfg(not(target_arch = "wasm32"))]
+fn stream_https_sse_session(
+    shared: &UpdateWorkerShared,
+    transport: &HttpReleaseTransport,
+    authority: &str,
+    path: &str,
+    last_id: Option<&str>,
+) -> Result<(), DynamicReleaseError> {
+    let url: String = format!("{UPDATE_HTTPS_SCHEME}{authority}{path}");
+    let args: Vec<String> = build_ota_curl_sse_args(
+        &url,
+        last_id,
+        shared.config.get_http_timeout_ms(),
+        shared.config.proxy_url_str(),
+        shared.config.proxy_auth_str(),
+    )?;
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+    {
+        let mut child: Child = Command::new(OTA_CMD_CURL)
+            .args(&args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|err: io::Error| {
+                if err.kind() == ErrorKind::NotFound {
+                    DynamicReleaseError::NetworkError(format!(
+                        "{ERR_HTTPS_TRANSPORT_UNAVAILABLE}: {err}"
+                    ))
+                } else {
+                    DynamicReleaseError::NetworkError(err.to_string())
+                }
+            })?;
+        let Some(mut stdout_pipe) = child.stdout.take() else {
+            let _: io::Result<()> = child.kill();
+            let _: io::Result<ExitStatus> = child.wait();
+            return Err(DynamicReleaseError::NetworkError(
+                ERR_MALFORMED_HTTP_RESP.to_string(),
+            ));
+        };
+        let _: u64 = shared.sse_connect_count.fetch_add(1, Ordering::AcqRel);
+        set_worker_sse_live(shared, true);
+        reconcile_manifest_once(shared, transport);
+        let mut cur_id: Option<String> = None;
+        let mut cur_event: Option<String> = None;
+        let mut cur_data: String = String::new();
+        let mut pending_bytes: Vec<u8> = Vec::with_capacity(256);
+        let mut scratch: [u8; 2048] = [0u8; 2048];
+        let mut session_res: Result<(), DynamicReleaseError> = Ok(());
+        while shared.running.load(Ordering::Acquire) {
+            if shared.reconcile_requested.swap(false, Ordering::AcqRel) {
+                reconcile_manifest_once(shared, transport);
+            }
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            {
+                let mut pfd: OtaPollFd = OtaPollFd {
+                    fd: stdout_pipe.as_raw_fd(),
+                    events: OTA_UNIX_POLLIN,
+                    revents: 0,
+                };
+                let ready: i32 = unsafe {
+                    poll(
+                        (&mut pfd as *mut OtaPollFd).cast::<c_void>(),
+                        1,
+                        OTA_SSE_POLL_TIMEOUT_MS,
+                    )
+                };
+                if ready == 0 {
+                    continue;
+                }
+                if ready < 0 {
+                    if io::Error::last_os_error().kind() == ErrorKind::Interrupted {
+                        continue;
+                    }
+                    session_res = Err(DynamicReleaseError::NetworkError(
+                        io::Error::last_os_error().to_string(),
+                    ));
+                    break;
+                }
+            }
+            match stdout_pipe.read(&mut scratch) {
+                Ok(0) => {
+                    if !pending_bytes.is_empty() {
+                        let tail: Vec<u8> = take(&mut pending_bytes);
+                        let line: String = String::from_utf8_lossy(&tail).into_owned();
+                        handle_sse_wire_line(
+                            &line,
+                            shared,
+                            transport,
+                            &mut cur_id,
+                            &mut cur_event,
+                            &mut cur_data,
+                        );
+                    }
+                    break;
+                }
+                Ok(n) => {
+                    pending_bytes.extend_from_slice(&scratch[..n]);
+                    while let Some(nl_pos) = pending_bytes.iter().position(|b: &u8| *b == b'\n') {
+                        let line_bytes: Vec<u8> = pending_bytes.drain(..=nl_pos).collect();
+                        let line: String = String::from_utf8_lossy(&line_bytes).into_owned();
+                        handle_sse_wire_line(
+                            &line,
+                            shared,
+                            transport,
+                            &mut cur_id,
+                            &mut cur_event,
+                            &mut cur_data,
+                        );
+                    }
+                }
+                Err(err) if err.kind() == ErrorKind::Interrupted => continue,
+                Err(err) => {
+                    session_res = Err(DynamicReleaseError::NetworkError(err.to_string()));
+                    break;
+                }
+            }
+        }
+        drop(stdout_pipe);
+        let _: io::Result<()> = child.kill();
+        let _: io::Result<ExitStatus> = child.wait();
+        session_res
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+    {
+        let _: (&HttpReleaseTransport, Vec<String>) = (transport, args);
+        Err(DynamicReleaseError::NetworkError(
+            ERR_HTTPS_TRANSPORT_UNAVAILABLE.to_string(),
+        ))
+    }
+}
+
+/// Opens a persistent HTTP/1.1 or HTTPS SSE connection with `Last-Event-ID` and triggers background preparation on `release.activated`.
 ///
 /// # Arguments
 ///
@@ -1343,22 +1900,8 @@ fn stream_sse_session(
     shared: &UpdateWorkerShared,
     transport: &HttpReleaseTransport,
 ) -> Result<(), DynamicReleaseError> {
-    let (authority, prefix): (&str, &str) = parse_http_base_url(shared.config.get_base_url())?;
-    let proxy_opt: Option<&str> = shared
-        .config
-        .proxy_url_str()
-        .map(str::trim)
-        .filter(|point_val: &&str| !point_val.is_empty());
-    let dial_authority: &str = if let Some(raw_proxy) = proxy_opt {
-        let (proxy_host, _): (&str, &str) = parse_http_base_url(raw_proxy)?;
-        proxy_host
-    } else {
-        authority
-    };
-    let timeout: Duration = Duration::from_millis(shared.config.get_http_timeout_ms().max(100));
-    let mut stream: TcpStream = connect_http_authority(dial_authority, timeout)?;
-    let _: Result<(), io::Error> = stream.set_read_timeout(Some(Duration::from_millis(200)));
-    let _: Result<(), io::Error> = stream.set_write_timeout(Some(timeout));
+    let (is_https, authority, prefix): (bool, &str, &str) =
+        parse_update_base_url(shared.config.get_base_url())?;
     let mode_tok: &str = delivery_mode_query_token(shared.config.get_delivery_mode());
     let base_prefix: String = if prefix.is_empty() {
         String::new()
@@ -1371,14 +1914,32 @@ fn stream_sse_session(
         shared.config.get_channel(),
         shared.config.get_host_abi()
     );
+    let last_id: Option<String> = match safe_rwlock_read(&shared.last_event_id) {
+        Some(guard) => guard.clone(),
+        None => None,
+    };
+    if is_https {
+        return stream_https_sse_session(shared, transport, authority, &path, last_id.as_deref());
+    }
+    let proxy_opt: Option<&str> = shared
+        .config
+        .proxy_url_str()
+        .map(str::trim)
+        .filter(|point_val: &&str| !point_val.is_empty());
+    let dial_authority: &str = if let Some(raw_proxy) = proxy_opt {
+        let (_, proxy_host, _): (bool, &str, &str) = parse_update_base_url(raw_proxy)?;
+        proxy_host
+    } else {
+        authority
+    };
+    let timeout: Duration = Duration::from_millis(shared.config.get_http_timeout_ms().max(100));
+    let mut stream: TcpStream = connect_http_authority(dial_authority, timeout)?;
+    let _: Result<(), io::Error> = stream.set_read_timeout(Some(Duration::from_millis(200)));
+    let _: Result<(), io::Error> = stream.set_write_timeout(Some(timeout));
     let request_target: String = if proxy_opt.is_some() {
         format!("{UPDATE_HTTP_SCHEME}{authority}{path}")
     } else {
         path
-    };
-    let last_id: Option<String> = match safe_rwlock_read(&shared.last_event_id) {
-        Some(guard) => guard.clone(),
-        None => None,
     };
     let mut req: String = format!(
         "GET {request_target} HTTP/1.1\r\nHost: {authority}\r\nAccept: text/event-stream\r\nCache-Control: no-cache\r\n"
@@ -1455,38 +2016,14 @@ fn stream_sse_session(
         ) {
             Ok(None) => break,
             Ok(Some(line)) => {
-                let trimmed: &str = line.trim_end_matches(['\r', '\n']);
-                if trimmed.is_empty() {
-                    if !cur_data.is_empty() {
-                        let ev_name: &str = cur_event.as_deref().unwrap_or("");
-                        if ev_name == SSE_EVENT_RELEASE_ACTIVATED
-                            && let Ok(evt) = from_str::<ReleaseActivatedEvent>(&cur_data)
-                            && hot_update_url_matches_event(shared.config.get_base_url(), &evt)
-                        {
-                            let cursor_str: String = cur_id
-                                .clone()
-                                .unwrap_or_else(|| evt.get_to_release().to_string());
-                            if let Some(mut cur) = safe_rwlock_write(&shared.last_event_id) {
-                                *cur = Some(cursor_str);
-                            }
-                            reconcile_manifest_once(shared, transport);
-                        }
-                    }
-                    cur_id = None;
-                    cur_event = None;
-                    cur_data.clear();
-                } else if trimmed.starts_with(':') {
-                    continue;
-                } else if let Some(val) = trimmed.strip_prefix(SSE_WIRE_ID_PREFIX) {
-                    cur_id = Some(val.trim().to_string());
-                } else if let Some(val) = trimmed.strip_prefix(SSE_WIRE_EVENT_PREFIX) {
-                    cur_event = Some(val.trim().to_string());
-                } else if let Some(val) = trimmed.strip_prefix(SSE_WIRE_DATA_PREFIX) {
-                    if !cur_data.is_empty() {
-                        cur_data.push('\n');
-                    }
-                    cur_data.push_str(val.trim_start());
-                }
+                handle_sse_wire_line(
+                    &line,
+                    shared,
+                    transport,
+                    &mut cur_id,
+                    &mut cur_event,
+                    &mut cur_data,
+                );
             }
             Err(err)
                 if err.kind() == io::ErrorKind::WouldBlock

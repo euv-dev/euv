@@ -1706,3 +1706,258 @@ impl A11yBridgeSync {
         *snapshot = None;
     }
 }
+
+/// Semantic HTML tag classification helpers for `A11yDomTag`.
+#[cfg(any(test, all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
+impl A11yDomTag {
+    /// Maps an `A11yRole` to its canonical Web ARIA DOM mirror HTML tag category.
+    ///
+    /// # Arguments
+    ///
+    /// - `A11yRole` - Semantic accessibility role.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Target HTML tag category (`Div`, `Button`, or `Input`).
+    #[must_use]
+    pub(crate) const fn from_role(role: A11yRole) -> Self {
+        match role {
+            A11yRole::Button
+            | A11yRole::Tab
+            | A11yRole::MenuItem
+            | A11yRole::Switch
+            | A11yRole::Checkbox
+            | A11yRole::Radio
+            | A11yRole::Link => Self::Button,
+            A11yRole::TextInput | A11yRole::SearchBox | A11yRole::Slider | A11yRole::SpinButton => {
+                Self::Input
+            }
+            _ => Self::Div,
+        }
+    }
+}
+
+/// Inspection helpers for `A11yDomReconcilePlan`.
+#[cfg(any(test, all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
+impl A11yDomReconcilePlan {
+    /// Returns `true` when the reconciliation plan requires zero DOM removals, creations, attribute patches, or child reorders.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Reconciliation plan reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when no DOM mutations are needed.
+    #[must_use]
+    pub(crate) fn is_noop(&self) -> bool {
+        self.get_remove().is_empty()
+            && self.get_create().is_empty()
+            && self.get_patch_in_place().is_empty()
+            && self.get_reorder_parents().is_empty()
+    }
+}
+
+/// Incremental Web ARIA DOM mirror planning for `A11yTree`.
+#[cfg(any(test, all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
+impl A11yTree {
+    /// Computes the minimal DOM reconciliation plan transforming `mounted` into `self` using `diff`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Latest compiled accessibility snapshot.
+    /// - `&A11yTreeDiff` - Incremental diff between the previous snapshot and `self`.
+    /// - `&HashMap<NodeId, A11yDomTag>` - Currently mounted DOM elements and their HTML tag categories.
+    /// - `bool` - Whether `#euv-a11y-root` has already completed its initial full sync.
+    ///
+    /// # Returns
+    ///
+    /// - `A11yDomReconcilePlan` - Minimal ordered sets of removals, creations, in-place patches, and parent child-order reconciliations.
+    #[must_use]
+    pub(crate) fn plan_dom_reconcile(
+        &self,
+        diff: &A11yTreeDiff,
+        mounted: &HashMap<NodeId, A11yDomTag>,
+        initialized: bool,
+    ) -> A11yDomReconcilePlan {
+        if initialized
+            && diff.get_added().is_empty()
+            && diff.get_updated().is_empty()
+            && diff.get_removed().is_empty()
+        {
+            return A11yDomReconcilePlan::default();
+        }
+        let nodes: &[A11yNode] = self.get_nodes().as_slice();
+        let mut by_id: HashMap<NodeId, &A11yNode> = HashMap::with_capacity(nodes.len());
+        for node in nodes.iter() {
+            let _: Option<&A11yNode> = by_id.insert(node.get_id(), node);
+        }
+        let mut parent_of: HashMap<NodeId, Option<NodeId>> = HashMap::with_capacity(nodes.len());
+        for node in nodes.iter() {
+            let parent_id: NodeId = node.get_id();
+            if A11yDomTag::from_role(node.get_props().get_role()) != A11yDomTag::Input {
+                for &child_id in node.get_children().iter() {
+                    if child_id != parent_id && by_id.contains_key(&child_id) {
+                        let _: &mut Option<NodeId> =
+                            parent_of.entry(child_id).or_insert(Some(parent_id));
+                    }
+                }
+            }
+        }
+        let mut remove: Vec<NodeId> = Vec::new();
+        let mut create: Vec<NodeId> = Vec::new();
+        let mut patch_in_place: Vec<NodeId> = Vec::new();
+        let mut reorder_parents: Vec<Option<NodeId>> = Vec::new();
+        let mut seen_remove: HashSet<NodeId> = HashSet::new();
+        let mut seen_create: HashSet<NodeId> = HashSet::new();
+        let mut seen_patch: HashSet<NodeId> = HashSet::new();
+        let mut seen_reorder: HashSet<Option<NodeId>> = HashSet::new();
+        if !initialized {
+            let mut stale_ids: Vec<NodeId> = Vec::new();
+            for (&mounted_id, &mounted_tag) in mounted.iter() {
+                let needs_remove: bool = match by_id.get(&mounted_id) {
+                    None => true,
+                    Some(node) => A11yDomTag::from_role(node.get_props().get_role()) != mounted_tag,
+                };
+                if needs_remove {
+                    stale_ids.push(mounted_id);
+                }
+            }
+            stale_ids.sort_by_key(|id: &NodeId| (id.get_index(), id.get_generation()));
+            for rem_id in stale_ids.into_iter() {
+                if seen_remove.insert(rem_id) {
+                    remove.push(rem_id);
+                }
+            }
+            for node in nodes.iter() {
+                let id: NodeId = node.get_id();
+                let desired_tag: A11yDomTag = A11yDomTag::from_role(node.get_props().get_role());
+                if mounted.get(&id) == Some(&desired_tag) {
+                    if seen_patch.insert(id) {
+                        patch_in_place.push(id);
+                    }
+                } else if seen_create.insert(id) {
+                    create.push(id);
+                }
+            }
+            if (!nodes.is_empty() || !mounted.is_empty()) && seen_reorder.insert(None) {
+                reorder_parents.push(None);
+            }
+            for node in nodes.iter() {
+                if A11yDomTag::from_role(node.get_props().get_role()) != A11yDomTag::Input
+                    && !node.get_children().is_empty()
+                {
+                    let key: Option<NodeId> = Some(node.get_id());
+                    if seen_reorder.insert(key) {
+                        reorder_parents.push(key);
+                    }
+                }
+            }
+            return A11yDomReconcilePlan {
+                remove,
+                create,
+                patch_in_place,
+                reorder_parents,
+            };
+        }
+        for &rem_id in diff.get_removed().iter() {
+            if mounted.contains_key(&rem_id)
+                && !by_id.contains_key(&rem_id)
+                && seen_remove.insert(rem_id)
+            {
+                remove.push(rem_id);
+            }
+        }
+        for added_node in diff.get_added().iter() {
+            let id: NodeId = added_node.get_id();
+            let Some(node) = by_id.get(&id).copied() else {
+                continue;
+            };
+            let desired_tag: A11yDomTag = A11yDomTag::from_role(node.get_props().get_role());
+            if mounted.get(&id) == Some(&desired_tag) {
+                if seen_patch.insert(id) {
+                    patch_in_place.push(id);
+                }
+            } else {
+                if mounted.contains_key(&id) && seen_remove.insert(id) {
+                    remove.push(id);
+                }
+                if seen_create.insert(id) {
+                    create.push(id);
+                }
+            }
+            let parent_key: Option<NodeId> = parent_of.get(&id).copied().flatten();
+            if seen_reorder.insert(parent_key) {
+                reorder_parents.push(parent_key);
+            }
+            if desired_tag != A11yDomTag::Input && !node.get_children().is_empty() {
+                let self_key: Option<NodeId> = Some(id);
+                if seen_reorder.insert(self_key) {
+                    reorder_parents.push(self_key);
+                }
+            }
+        }
+        for upd_node in diff.get_updated().iter() {
+            let id: NodeId = upd_node.get_id();
+            if seen_create.contains(&id) {
+                continue;
+            }
+            let Some(node) = by_id.get(&id).copied() else {
+                continue;
+            };
+            let desired_tag: A11yDomTag = A11yDomTag::from_role(node.get_props().get_role());
+            match mounted.get(&id).copied() {
+                Some(old_tag) if old_tag == desired_tag => {
+                    if seen_patch.insert(id) {
+                        patch_in_place.push(id);
+                    }
+                    if desired_tag != A11yDomTag::Input && !node.get_children().is_empty() {
+                        let self_key: Option<NodeId> = Some(id);
+                        if seen_reorder.insert(self_key) {
+                            reorder_parents.push(self_key);
+                        }
+                    }
+                }
+                Some(_) => {
+                    if seen_remove.insert(id) {
+                        remove.push(id);
+                    }
+                    if seen_create.insert(id) {
+                        create.push(id);
+                    }
+                    let parent_key: Option<NodeId> = parent_of.get(&id).copied().flatten();
+                    if seen_reorder.insert(parent_key) {
+                        reorder_parents.push(parent_key);
+                    }
+                    if desired_tag != A11yDomTag::Input && !node.get_children().is_empty() {
+                        let self_key: Option<NodeId> = Some(id);
+                        if seen_reorder.insert(self_key) {
+                            reorder_parents.push(self_key);
+                        }
+                    }
+                }
+                None => {
+                    if seen_create.insert(id) {
+                        create.push(id);
+                    }
+                    let parent_key: Option<NodeId> = parent_of.get(&id).copied().flatten();
+                    if seen_reorder.insert(parent_key) {
+                        reorder_parents.push(parent_key);
+                    }
+                    if desired_tag != A11yDomTag::Input && !node.get_children().is_empty() {
+                        let self_key: Option<NodeId> = Some(id);
+                        if seen_reorder.insert(self_key) {
+                            reorder_parents.push(self_key);
+                        }
+                    }
+                }
+            }
+        }
+        A11yDomReconcilePlan {
+            remove,
+            create,
+            patch_in_place,
+            reorder_parents,
+        }
+    }
+}

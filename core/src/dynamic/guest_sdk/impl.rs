@@ -176,6 +176,220 @@ impl GuestTextMeasureCache {
     }
 }
 
+/// Thread-local guest persistent storage correlation and response decoding for `GuestStorageCache`.
+impl GuestStorageCache {
+    /// Creates an empty `GuestStorageCache`.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Empty guest storage response cache.
+    #[must_use]
+    pub(crate) fn new() -> Self {
+        Self {
+            values: HashMap::new(),
+            pending_gets: HashMap::new(),
+            in_flight_keys: HashSet::new(),
+        }
+    }
+
+    /// Clears all cached storage entries and pending operation tracking.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable storage cache reference.
+    pub(crate) fn clear(&mut self) {
+        let Self {
+            values,
+            pending_gets,
+            in_flight_keys,
+        } = self;
+        values.clear();
+        pending_gets.clear();
+        in_flight_keys.clear();
+    }
+
+    /// Correlates a completed `GuestHostEvent::StorageResult` back to its pending `GET` key and caches the decoded UTF-8 value.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable storage cache reference.
+    /// - `u64` - Operation handle returned by `euv_host::storage_op`.
+    /// - `bool` - Whether the host storage operation succeeded with a value.
+    /// - `&[u8]` - Raw UTF-8 value bytes returned by the host.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<(String, Option<String>)>` - Matched full key and decoded value when `op_id` belonged to a pending `GET`.
+    pub(crate) fn record_storage_result(
+        &mut self,
+        op_id: u64,
+        ok: bool,
+        payload: &[u8],
+    ) -> Option<(String, Option<String>)> {
+        let Self {
+            values,
+            pending_gets,
+            in_flight_keys,
+        } = self;
+        let full_key: String = pending_gets.remove(&op_id)?;
+        let _: bool = in_flight_keys.remove(&full_key);
+        let decoded: Option<String> = if ok {
+            from_utf8(payload).ok().map(str::to_string)
+        } else {
+            None
+        };
+        let _: Option<Option<String>> = values.insert(full_key.clone(), decoded.clone());
+        Some((full_key, decoded))
+    }
+
+    /// Looks up a cached value or host-confirmed miss for `full_key`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Storage cache reference.
+    /// - `&str` - Full namespaced key (`"{namespace}:{key}"`).
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Option<String>>` - `Some(Some(val))` on hit, `Some(None)` on confirmed miss, `None` when unfetched.
+    #[cfg(any(test, all(target_arch = "wasm32", feature = "guest-wasm")))]
+    #[must_use]
+    pub(crate) fn lookup(&self, full_key: &str) -> Option<Option<String>> {
+        let Self { values, .. } = self;
+        values.get(full_key).cloned()
+    }
+
+    /// Returns `true` when `full_key` already has an in-flight host `GET` request.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Storage cache reference.
+    /// - `&str` - Full namespaced key (`"{namespace}:{key}"`).
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether a `GET` request is already awaiting a response.
+    #[cfg(any(test, all(target_arch = "wasm32", feature = "guest-wasm")))]
+    #[must_use]
+    pub(crate) fn is_in_flight(&self, full_key: &str) -> bool {
+        let Self { in_flight_keys, .. } = self;
+        in_flight_keys.contains(full_key)
+    }
+
+    /// Records an in-flight `GET` operation handle so its subsequent `StorageResult` populates `full_key`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable storage cache reference.
+    /// - `u64` - Non-zero operation handle returned by `euv_host::storage_op`.
+    /// - `String` - Full namespaced key (`"{namespace}:{key}"`).
+    #[cfg(any(test, all(target_arch = "wasm32", feature = "guest-wasm")))]
+    pub(crate) fn record_pending_get(&mut self, op_id: u64, full_key: String) {
+        if op_id == 0 {
+            return;
+        }
+        let Self {
+            pending_gets,
+            in_flight_keys,
+            ..
+        } = self;
+        let _: bool = in_flight_keys.insert(full_key.clone());
+        let _: Option<String> = pending_gets.insert(op_id, full_key);
+    }
+
+    /// Records a local `SET` write and invalidates any stale in-flight `GET` for `full_key`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable storage cache reference.
+    /// - `&str` - Full namespaced key (`"{namespace}:{key}"`).
+    /// - `&str` - New UTF-8 string value.
+    #[cfg(any(test, all(target_arch = "wasm32", feature = "guest-wasm")))]
+    pub(crate) fn record_set(&mut self, full_key: &str, value: &str) {
+        let Self {
+            values,
+            pending_gets,
+            in_flight_keys,
+        } = self;
+        pending_gets.retain(|_: &u64, pending_key: &mut String| pending_key.as_str() != full_key);
+        let _: bool = in_flight_keys.remove(full_key);
+        let _: Option<Option<String>> =
+            values.insert(full_key.to_string(), Some(value.to_string()));
+    }
+
+    /// Records a local `REMOVE` mutation, returning the previously cached value if any.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable storage cache reference.
+    /// - `&str` - Full namespaced key (`"{namespace}:{key}"`).
+    ///
+    /// # Returns
+    ///
+    /// - `Option<String>` - Previously cached string value when present.
+    #[cfg(any(test, all(target_arch = "wasm32", feature = "guest-wasm")))]
+    pub(crate) fn record_remove(&mut self, full_key: &str) -> Option<String> {
+        let Self {
+            values,
+            pending_gets,
+            in_flight_keys,
+        } = self;
+        pending_gets.retain(|_: &u64, pending_key: &mut String| pending_key.as_str() != full_key);
+        let _: bool = in_flight_keys.remove(full_key);
+        values.insert(full_key.to_string(), None).flatten()
+    }
+
+    /// Clears all cached entries and pending `GET` handles matching `prefix` (or all entries when empty).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable storage cache reference.
+    /// - `&str` - Namespace prefix (`"{namespace}:"`) or empty string.
+    #[cfg(any(test, all(target_arch = "wasm32", feature = "guest-wasm")))]
+    pub(crate) fn record_clear_prefix(&mut self, prefix: &str) {
+        let Self {
+            values,
+            pending_gets,
+            in_flight_keys,
+        } = self;
+        if prefix.is_empty() {
+            values.clear();
+            pending_gets.clear();
+            in_flight_keys.clear();
+            return;
+        }
+        values.retain(|key: &String, _: &mut Option<String>| !key.starts_with(prefix));
+        pending_gets.retain(|_: &u64, pending_key: &mut String| !pending_key.starts_with(prefix));
+        in_flight_keys.retain(|key: &String| !key.starts_with(prefix));
+    }
+
+    /// Collects all cached present entries belonging to `namespace` stripped of their `"{namespace}:"` prefix.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Storage cache reference.
+    /// - `&str` - Sanitized store namespace.
+    ///
+    /// # Returns
+    ///
+    /// - `HashMap<String, String>` - Pre-hydrated key-value pairs for `namespace`.
+    #[cfg(any(test, all(target_arch = "wasm32", feature = "guest-wasm")))]
+    #[must_use]
+    pub(crate) fn hydrate_namespace(&self, namespace: &str) -> HashMap<String, String> {
+        let Self { values, .. } = self;
+        let prefix: String = format!("{namespace}:");
+        let mut out: HashMap<String, String> = HashMap::new();
+        for (full_key, val_opt) in values.iter() {
+            if let Some(short_key) = full_key.strip_prefix(&prefix)
+                && let Some(val) = val_opt
+            {
+                let _: Option<String> = out.insert(short_key.to_string(), val.clone());
+            }
+        }
+        out
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 /// Native linear-memory emulation arena methods for `GuestNativeArena`.
 impl GuestNativeArena {
@@ -579,6 +793,11 @@ impl GuestSdkHost {
         GUEST_TEXT_CACHE.with(|cell: &RefCell<GuestTextMeasureCache>| {
             cell.borrow_mut().clear();
         });
+        GUEST_STORAGE_CACHE.with(|cell: &RefCell<GuestStorageCache>| {
+            if let Ok(mut cache) = cell.try_borrow_mut() {
+                cache.clear();
+            }
+        });
         GUEST_SDK_STATUS_OK
     }
 
@@ -607,6 +826,9 @@ impl GuestSdkHost {
         let Ok(event) = GuestHostEventCodec::decode(&raw_bytes) else {
             return GUEST_SDK_STATUS_DECODE_ERROR;
         };
+        if let GuestHostEvent::StorageResult { op_id, ok, payload } = &event {
+            Self::ingest_storage_result(*op_id, *ok, payload);
+        }
         let mut app_box: Box<dyn Any> =
             match GUEST_SDK_HARNESS.with(|cell: &RefCell<GuestSdkHarnessState>| {
                 let mut state: RefMut<'_, GuestSdkHarnessState> = cell.borrow_mut();
@@ -1281,6 +1503,176 @@ impl GuestSdkHost {
         }
     }
 
+    /// Decodes and caches a host `GuestHostEvent::StorageResult` response correlated by `op_id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `u64` - Operation handle returned by `host_storage_op`.
+    /// - `bool` - Whether the host returned a stored value.
+    /// - `&[u8]` - Raw UTF-8 value payload bytes.
+    pub(crate) fn ingest_storage_result(op_id: u64, ok: bool, payload: &[u8]) {
+        GUEST_STORAGE_CACHE.with(|cell: &RefCell<GuestStorageCache>| {
+            if let Ok(mut cache) = cell.try_borrow_mut() {
+                let _: Option<(String, Option<String>)> =
+                    cache.record_storage_result(op_id, ok, payload);
+            }
+        });
+    }
+
+    /// Returns cached entries already synchronized for `namespace` in the guest storage mirror.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Sanitized key-value store namespace.
+    ///
+    /// # Returns
+    ///
+    /// - `HashMap<String, String>` - Pre-hydrated entries for `namespace`.
+    #[cfg(any(test, all(target_arch = "wasm32", feature = "guest-wasm")))]
+    #[must_use]
+    pub(crate) fn guest_storage_hydrate_namespace(namespace: &str) -> HashMap<String, String> {
+        GUEST_STORAGE_CACHE.with(|cell: &RefCell<GuestStorageCache>| {
+            cell.try_borrow()
+                .map(|cache: Ref<'_, GuestStorageCache>| cache.hydrate_namespace(namespace))
+                .unwrap_or_default()
+        })
+    }
+
+    /// Resolves `full_key` from the guest storage mirror or dispatches a tracked `GET` operation via `dispatch`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Full namespaced key (`"{namespace}:{key}"`).
+    /// - `DispatchFn` - Host `storage_op` dispatcher returning a non-zero operation handle.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<String>` - Decoded UTF-8 value when present in the guest mirror or resolved inline.
+    #[cfg(any(test, all(target_arch = "wasm32", feature = "guest-wasm")))]
+    #[must_use]
+    pub(crate) fn guest_storage_get_with<DispatchFn>(
+        full_key: &str,
+        dispatch: DispatchFn,
+    ) -> Option<String>
+    where
+        DispatchFn: FnOnce(&[u8]) -> u64,
+    {
+        let cached: Option<Option<String>> =
+            GUEST_STORAGE_CACHE.with(|cell: &RefCell<GuestStorageCache>| {
+                cell.try_borrow()
+                    .ok()
+                    .and_then(|cache: Ref<'_, GuestStorageCache>| cache.lookup(full_key))
+            });
+        if let Some(resolved) = cached {
+            return resolved;
+        }
+        let in_flight: bool = GUEST_STORAGE_CACHE.with(|cell: &RefCell<GuestStorageCache>| {
+            cell.try_borrow()
+                .map(|cache: Ref<'_, GuestStorageCache>| cache.is_in_flight(full_key))
+                .unwrap_or(false)
+        });
+        if !in_flight {
+            let payload: Vec<u8> = encode_guest_storage_op(KV_GUEST_STORAGE_OP_GET, full_key, "");
+            let op_id: u64 = dispatch(&payload);
+            if op_id != 0 {
+                GUEST_STORAGE_CACHE.with(|cell: &RefCell<GuestStorageCache>| {
+                    if let Ok(mut cache) = cell.try_borrow_mut()
+                        && cache.lookup(full_key).is_none()
+                    {
+                        cache.record_pending_get(op_id, full_key.to_string());
+                    }
+                });
+            }
+        }
+        GUEST_STORAGE_CACHE.with(|cell: &RefCell<GuestStorageCache>| {
+            cell.try_borrow()
+                .ok()
+                .and_then(|cache: Ref<'_, GuestStorageCache>| cache.lookup(full_key))
+                .flatten()
+        })
+    }
+
+    /// Updates the guest storage mirror for `full_key` and dispatches a `SET` operation via `dispatch`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Full namespaced key (`"{namespace}:{key}"`).
+    /// - `&str` - UTF-8 value to store.
+    /// - `DispatchFn` - Host `storage_op` dispatcher.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Operation handle returned by `dispatch`.
+    #[cfg(any(test, all(target_arch = "wasm32", feature = "guest-wasm")))]
+    pub(crate) fn guest_storage_set_with<DispatchFn>(
+        full_key: &str,
+        value: &str,
+        dispatch: DispatchFn,
+    ) -> u64
+    where
+        DispatchFn: FnOnce(&[u8]) -> u64,
+    {
+        GUEST_STORAGE_CACHE.with(|cell: &RefCell<GuestStorageCache>| {
+            if let Ok(mut cache) = cell.try_borrow_mut() {
+                cache.record_set(full_key, value);
+            }
+        });
+        let payload: Vec<u8> = encode_guest_storage_op(KV_GUEST_STORAGE_OP_SET, full_key, value);
+        dispatch(&payload)
+    }
+
+    /// Removes `full_key` from the guest storage mirror and dispatches a `REMOVE` operation via `dispatch`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Full namespaced key (`"{namespace}:{key}"`).
+    /// - `DispatchFn` - Host `storage_op` dispatcher.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<String>` - Previously cached value in the guest mirror, if present.
+    #[cfg(any(test, all(target_arch = "wasm32", feature = "guest-wasm")))]
+    pub(crate) fn guest_storage_remove_with<DispatchFn>(
+        full_key: &str,
+        dispatch: DispatchFn,
+    ) -> Option<String>
+    where
+        DispatchFn: FnOnce(&[u8]) -> u64,
+    {
+        let prev: Option<String> = GUEST_STORAGE_CACHE.with(|cell: &RefCell<GuestStorageCache>| {
+            cell.try_borrow_mut()
+                .ok()
+                .and_then(|mut cache: RefMut<'_, GuestStorageCache>| cache.record_remove(full_key))
+        });
+        let payload: Vec<u8> = encode_guest_storage_op(KV_GUEST_STORAGE_OP_REMOVE, full_key, "");
+        let _: u64 = dispatch(&payload);
+        prev
+    }
+
+    /// Clears matching namespace entries from the guest storage mirror and dispatches a `CLEAR` operation via `dispatch`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Namespace prefix (`"{namespace}:"`) or empty string.
+    /// - `DispatchFn` - Host `storage_op` dispatcher.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Operation handle returned by `dispatch`.
+    #[cfg(any(test, all(target_arch = "wasm32", feature = "guest-wasm")))]
+    pub(crate) fn guest_storage_clear_with<DispatchFn>(prefix: &str, dispatch: DispatchFn) -> u64
+    where
+        DispatchFn: FnOnce(&[u8]) -> u64,
+    {
+        GUEST_STORAGE_CACHE.with(|cell: &RefCell<GuestStorageCache>| {
+            if let Ok(mut cache) = cell.try_borrow_mut() {
+                cache.record_clear_prefix(prefix);
+            }
+        });
+        let payload: Vec<u8> = encode_guest_storage_op(KV_GUEST_STORAGE_OP_CLEAR, prefix, "");
+        dispatch(&payload)
+    }
+
     /// Enqueues a sandboxed filesystem operation via `"euv_host::fs_op"`.
     ///
     /// # Arguments
@@ -1567,6 +1959,11 @@ impl GuestSdkHost {
         drop(dropped);
         GUEST_TEXT_CACHE.with(|cell: &RefCell<GuestTextMeasureCache>| {
             cell.borrow_mut().clear();
+        });
+        GUEST_STORAGE_CACHE.with(|cell: &RefCell<GuestStorageCache>| {
+            if let Ok(mut cache) = cell.try_borrow_mut() {
+                cache.clear();
+            }
         });
     }
 }

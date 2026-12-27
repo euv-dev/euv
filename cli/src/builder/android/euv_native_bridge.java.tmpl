@@ -589,7 +589,7 @@ public final class EuvNativeBridge {
                             );
                             permIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                             act.startActivity(permIntent);
-                            Toast.makeText(act, "Allow app installs, then tap Install Now", Toast.LENGTH_LONG).show();
+                            Log.i("euv-native", "Allow app installs, then tap Install Now");
                             break;
                         }
                         final Activity installAct = act;
@@ -647,6 +647,8 @@ public final class EuvNativeBridge {
                         if (a1.startsWith("android.permission.")) {
                             if (act.checkSelfPermission(a1) != PackageManager.PERMISSION_GRANTED) {
                                 act.requestPermissions(new String[]{a1}, 202);
+                            } else if (act instanceof EuvActivity) {
+                                ((EuvActivity) act).notifyPermissionResult(a1, true);
                             }
                         }
                         break;
@@ -1026,6 +1028,7 @@ public final class EuvNativeBridge {
     public static native void nativeNetworkChanged(long handle, int statusTag);
     public static native void nativeLocaleChanged(long handle, byte[] utf8Bytes);
     public static native void nativeDeepLink(long handle, byte[] utf8Bytes);
+    public static native void nativePermissionChanged(long handle, byte[] permissionUtf8, int statusTag);
     public static native void nativeClipboardChanged(long handle);
     public static native void nativeDeviceMotion(
         long handle,

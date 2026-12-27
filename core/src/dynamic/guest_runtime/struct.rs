@@ -27,7 +27,7 @@ pub struct GuestRuntimeConfig {
     /// Maximum queued host events retained in the hot-swap ring buffer.
     #[get(type(copy))]
     pub(crate) event_buffer_cap: usize,
-    /// Whether runtime traps or cold-start boot counters automatically roll back to an older version (defaults to `false`).
+    /// Whether runtime traps or cold-start boot counters automatically roll back to an older version (defaults to `true`).
     #[get(type(copy))]
     pub(crate) auto_rollback: bool,
 }

@@ -194,3 +194,19 @@ pub(crate) struct WebViewNativeLifecycle {
     #[get(type(copy))]
     pub(crate) native_close_count: u64,
 }
+
+/// Clang/Apple Objective-C block literal ABI header for invoking `UNUserNotificationCenterDelegate` completion blocks.
+#[cfg(target_os = "macos")]
+#[repr(C)]
+pub(crate) struct MacOsObjCBlockLiteral {
+    /// Objective-C block class pointer (`_NSConcreteStackBlock` / `_NSConcreteMallocBlock`).
+    pub(crate) _isa: *mut c_void,
+    /// Block ABI flags bitfield.
+    pub(crate) _flags: i32,
+    /// Reserved block ABI word.
+    pub(crate) _reserved: i32,
+    /// Function pointer invoked with `(block_ptr, ...)` to execute the completion handler.
+    pub(crate) invoke: *const c_void,
+    /// Block ABI descriptor pointer.
+    pub(crate) _descriptor: *const c_void,
+}

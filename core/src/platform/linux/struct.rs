@@ -91,6 +91,12 @@ pub(crate) struct LinuxX11Syms {
     pub(crate) utf8_lookup_string: usize,
     /// `Xutf8ResetIC` symbol address resetting active XIC composition state.
     pub(crate) utf8_reset_ic: usize,
+    /// `XSetWindowBackground` symbol address synchronizing X11 window backing pixel color.
+    pub(crate) set_window_background: usize,
+    /// `XClearWindow` symbol address clearing an unrevealed X11 window with its backing color.
+    pub(crate) clear_window: usize,
+    /// `XRaiseWindow` symbol address raising an X11 window to the top of the stack.
+    pub(crate) raise_window: usize,
 }
 
 /// Cached `libXrandr.so.2` function pointer table resolved once per process.

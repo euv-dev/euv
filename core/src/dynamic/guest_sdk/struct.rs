@@ -61,3 +61,14 @@ pub(crate) struct GuestSdkHarnessState {
 /// Zero-size namespace exposing the complete Guest ABI v2 guest-side SDK harness and host-import wrappers.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub struct GuestSdkHost;
+
+/// Thread-local guest storage mirror correlating `euv_host::storage_op` handles with `GuestHostEvent::StorageResult` responses.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct GuestStorageCache {
+    /// Cached key-value entries keyed by full namespaced key (`"{namespace}:{key}"`), where `None` marks a host-confirmed miss.
+    pub(crate) values: HashMap<String, Option<String>>,
+    /// In-flight host `GET` operation IDs mapped to their full namespaced key.
+    pub(crate) pending_gets: HashMap<u64, String>,
+    /// Full namespaced keys currently awaiting an in-flight `GET` completion to deduplicate repeated IPC calls.
+    pub(crate) in_flight_keys: HashSet<String>,
+}

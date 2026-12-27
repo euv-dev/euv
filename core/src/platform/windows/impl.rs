@@ -1143,6 +1143,22 @@ impl PlatformBackend for WindowsPlatform {
         self.get_active_present_mode()
     }
 
+    /// Synchronizes Win32 DWM title-bar chrome and the cached `WM_ERASEBKGND` solid brush for `id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable Windows platform.
+    /// - `WindowId` - Target window handle.
+    /// - `Color` - Effective opaque theme or root background color.
+    fn set_window_background_color(&mut self, id: WindowId, color: Color) {
+        if let Some(rec) = self.get_windows().get(&id) {
+            let hwnd: usize = rec.get_hwnd();
+            if hwnd != 0 {
+                win32_apply_window_background_color(hwnd as isize, color);
+            }
+        }
+    }
+
     /// Resolves a managed `WindowId` matching raw Win32 `HWND` handle `native_window`.
     ///
     /// # Arguments

@@ -394,6 +394,23 @@ unsafe extern "C" {
     ///
     /// - `*mut c_void` - Pool token returned by `objc_autoreleasePoolPush`.
     fn objc_autoreleasePoolPop(pool: *mut c_void);
+    /// Raw Objective-C message dispatch entry point for multi-argument `UserNotifications` calls.
+    fn objc_msgSend();
+}
+
+#[cfg(target_os = "macos")]
+unsafe extern "C" {
+    /// Dynamically loads a macOS framework binary such as `UserNotifications.framework`.
+    ///
+    /// # Arguments
+    ///
+    /// - `*const c_char` - Null-terminated framework path.
+    /// - `i32` - `RTLD_*` resolution flags.
+    ///
+    /// # Returns
+    ///
+    /// - `*mut c_void` - Loaded library handle or null on failure.
+    fn dlopen(filename: *const c_char, flag: i32) -> *mut c_void;
 }
 
 /// Writes `text` to macOS `NSPasteboard` inside a scoped Objective-C autorelease pool.
@@ -1770,6 +1787,723 @@ pub(crate) fn is_supported_installer_path(path: &str) -> bool {
         .any(|ext: &&str| lower.ends_with(ext))
 }
 
+/// Enqueues a sanitized deep-link target route triggered by a desktop OS notification click and wakes the host event loop.
+///
+/// # Arguments
+///
+/// - `&str` - Raw deep-link URI or relative route from the clicked OS notification.
+///
+/// # Returns
+///
+/// - `bool` - `true` when a non-empty sanitized route was queued.
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
+pub(crate) fn enqueue_notification_click_route(route: &str) -> bool {
+    let clean: String = sanitize_native_header_field(route);
+    if clean.is_empty() {
+        return false;
+    }
+    let queued: bool = if let Some(mut guard) = safe_rwlock_write(&PENDING_NOTIFICATION_ROUTES) {
+        while guard.len() >= NOTIFICATION_CLICK_ROUTE_QUEUE_CAP {
+            let _: Option<String> = guard.pop_front();
+        }
+        guard.push_back(clean);
+        PENDING_NOTIFICATION_ROUTES_NONEMPTY.store(true, Ordering::Release);
+        true
+    } else {
+        false
+    };
+    if queued {
+        notify_frame_needed();
+        #[cfg(target_os = "macos")]
+        if !cfg!(test) {
+            macos_post_wakeup_event();
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let _: bool = linux_wake_active_event_loop();
+        }
+    }
+    queued
+}
+
+/// Drains all pending deep-link target routes queued by desktop OS notification clicks in FIFO order.
+///
+/// # Returns
+///
+/// - `Vec<String>` - Ordered pending click-to-jump target routes (empty fast path when none are queued).
+pub(crate) fn drain_pending_notification_click_routes() -> Vec<String> {
+    if !PENDING_NOTIFICATION_ROUTES_NONEMPTY.load(Ordering::Acquire) {
+        return Vec::new();
+    }
+    if let Some(mut guard) = safe_rwlock_write(&PENDING_NOTIFICATION_ROUTES) {
+        let routes: Vec<String> = guard.drain(..).collect();
+        PENDING_NOTIFICATION_ROUTES_NONEMPTY.store(!guard.is_empty(), Ordering::Release);
+        routes
+    } else {
+        Vec::new()
+    }
+}
+
+/// Checks whether the running macOS process is packaged inside an app bundle with a non-empty `CFBundleIdentifier`.
+///
+/// # Returns
+///
+/// - `bool` - `true` when `NSBundle.mainBundle.bundleIdentifier` is a non-empty string (`false` in unbundled CLI/tests).
+#[cfg(target_os = "macos")]
+#[must_use]
+pub(crate) fn macos_has_app_bundle_id() -> bool {
+    // SAFETY: Balanced Objective-C autorelease pool frame wrapping read-only `NSBundle` inspection.
+    let pool: *mut c_void = unsafe { objc_autoreleasePoolPush() };
+    let bundle_cls: *mut c_void = objc_class(MACOS_UN_OBJC_CLS_NS_BUNDLE);
+    let main_bundle: *mut c_void = if bundle_cls.is_null() {
+        null_mut()
+    } else {
+        objc_send_ptr0(bundle_cls, objc_sel(MACOS_UN_OBJC_SEL_MAIN_BUNDLE))
+    };
+    let bid_ns: *mut c_void = if main_bundle.is_null() {
+        null_mut()
+    } else {
+        objc_send_ptr0(main_bundle, objc_sel(MACOS_UN_OBJC_SEL_BUNDLE_IDENTIFIER))
+    };
+    let has_id: bool = if bid_ns.is_null() {
+        false
+    } else {
+        let utf8_ptr: *const c_char =
+            objc_send_ptr0(bid_ns, objc_sel(CAP_OBJC_SEL_UTF8_STRING)).cast::<c_char>();
+        if utf8_ptr.is_null() {
+            false
+        } else {
+            // SAFETY: `NSString.UTF8String` returns a valid NUL-terminated UTF-8 string while `pool` is live.
+            let bid_str: &str = unsafe { CStr::from_ptr(utf8_ptr).to_str().unwrap_or("") };
+            !bid_str.trim().is_empty()
+        }
+    };
+    // SAFETY: Pops the autorelease pool pushed above.
+    unsafe { objc_autoreleasePoolPop(pool) };
+    has_id
+}
+
+/// Objective-C delegate callback handling macOS `UNUserNotificationCenter` notification clicks.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Delegate instance pointer (`self`).
+/// - `*mut c_void` - Selector pointer (`_cmd`).
+/// - `*mut c_void` - `UNUserNotificationCenter*` sender.
+/// - `*mut c_void` - `UNNotificationResponse*` payload.
+/// - `*mut c_void` - Objective-C completion block (`void (^)(void)`).
+#[cfg(target_os = "macos")]
+pub(crate) unsafe extern "C" fn macos_un_did_receive_response(
+    _this: *mut c_void,
+    _cmd: *mut c_void,
+    _center: *mut c_void,
+    response: *mut c_void,
+    completion_handler: *mut c_void,
+) {
+    let _: Result<(), Box<dyn Any + Send>> = catch_unwind(AssertUnwindSafe(|| {
+        if !response.is_null() {
+            let notif: *mut c_void =
+                objc_send_ptr0(response, objc_sel(MACOS_UN_OBJC_SEL_NOTIFICATION));
+            let req: *mut c_void = if notif.is_null() {
+                null_mut()
+            } else {
+                objc_send_ptr0(notif, objc_sel(MACOS_UN_OBJC_SEL_REQUEST))
+            };
+            let content: *mut c_void = if req.is_null() {
+                null_mut()
+            } else {
+                objc_send_ptr0(req, objc_sel(MACOS_UN_OBJC_SEL_CONTENT))
+            };
+            let user_info: *mut c_void = if content.is_null() {
+                null_mut()
+            } else {
+                objc_send_ptr0(content, objc_sel(MACOS_UN_OBJC_SEL_USER_INFO))
+            };
+            if !user_info.is_null() {
+                let key_ns: *mut c_void = macos_ns_string(MACOS_UN_USER_INFO_ROUTE_KEY);
+                let val_ns: *mut c_void = if key_ns.is_null() {
+                    null_mut()
+                } else {
+                    objc_send_ptr1(
+                        user_info,
+                        objc_sel(MACOS_UN_OBJC_SEL_OBJECT_FOR_KEY),
+                        key_ns,
+                    )
+                };
+                if !val_ns.is_null() {
+                    let utf8_ptr: *const c_char =
+                        objc_send_ptr0(val_ns, objc_sel(CAP_OBJC_SEL_UTF8_STRING)).cast::<c_char>();
+                    if !utf8_ptr.is_null() {
+                        // SAFETY: `NSString.UTF8String` is a valid NUL-terminated UTF-8 string for the active callback frame.
+                        let route: String =
+                            unsafe { CStr::from_ptr(utf8_ptr).to_string_lossy().into_owned() };
+                        if !route.trim().is_empty() {
+                            let app_cls: *mut c_void = objc_class(MACOS_UN_OBJC_CLS_NS_APPLICATION);
+                            let app: *mut c_void = if app_cls.is_null() {
+                                null_mut()
+                            } else {
+                                objc_send_ptr0(app_cls, objc_sel(MACOS_UN_OBJC_SEL_SHARED_APP))
+                            };
+                            if !app.is_null() {
+                                objc_send_void_bool(
+                                    app,
+                                    objc_sel(MACOS_UN_OBJC_SEL_ACTIVATE_IGNORING),
+                                    true,
+                                );
+                            }
+                            let _: bool = enqueue_notification_click_route(&route);
+                        }
+                    }
+                }
+            }
+        }
+        if !completion_handler.is_null() {
+            // SAFETY: `completion_handler` conforms to Apple's Objective-C `void (^)(void)` block literal ABI.
+            unsafe {
+                let block_ref: &MacOsObjCBlockLiteral =
+                    &*completion_handler.cast::<MacOsObjCBlockLiteral>();
+                if !block_ref.invoke.is_null() {
+                    let invoke_fn: unsafe extern "C" fn(*mut c_void) = transmute(block_ref.invoke);
+                    invoke_fn(completion_handler);
+                }
+            }
+        }
+    }));
+}
+
+/// Objective-C delegate callback allowing foreground macOS `UNUserNotificationCenter` banners and sounds to present.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Delegate instance pointer (`self`).
+/// - `*mut c_void` - Selector pointer (`_cmd`).
+/// - `*mut c_void` - `UNUserNotificationCenter*` sender.
+/// - `*mut c_void` - Incoming `UNNotification*`.
+/// - `*mut c_void` - Objective-C completion block (`void (^)(UNNotificationPresentationOptions)`).
+#[cfg(target_os = "macos")]
+pub(crate) unsafe extern "C" fn macos_un_will_present(
+    _this: *mut c_void,
+    _cmd: *mut c_void,
+    _center: *mut c_void,
+    _notification: *mut c_void,
+    completion_handler: *mut c_void,
+) {
+    let _: Result<(), Box<dyn Any + Send>> = catch_unwind(AssertUnwindSafe(|| {
+        if !completion_handler.is_null() {
+            // SAFETY: `completion_handler` conforms to Apple's Objective-C `void (^)(NSUInteger)` block literal ABI.
+            unsafe {
+                let block_ref: &MacOsObjCBlockLiteral =
+                    &*completion_handler.cast::<MacOsObjCBlockLiteral>();
+                if !block_ref.invoke.is_null() {
+                    let invoke_fn: unsafe extern "C" fn(*mut c_void, usize) =
+                        transmute(block_ref.invoke);
+                    invoke_fn(completion_handler, MACOS_UN_PRESENT_OPTIONS);
+                }
+            }
+        }
+    }));
+}
+
+/// Lazily registers and installs the process-wide `EuvUserNotificationDelegate` singleton on `center`.
+///
+/// # Arguments
+///
+/// - `*mut c_void` - Live `UNUserNotificationCenter*` pointer.
+///
+/// # Returns
+///
+/// - `bool` - `true` when the singleton delegate was installed.
+#[cfg(target_os = "macos")]
+pub(crate) fn macos_ensure_un_delegate(center: *mut c_void) -> bool {
+    if center.is_null() {
+        return false;
+    }
+    let delegate_addr: usize = *MACOS_UN_DELEGATE_INSTANCE.get_or_init(|| -> usize {
+        let mut cls: *mut c_void = objc_class(MACOS_UN_DELEGATE_CLASS);
+        if cls.is_null() {
+            let super_cls: *mut c_void = objc_class(MACOS_UN_OBJC_CLS_NS_OBJECT);
+            if super_cls.is_null() {
+                return 0;
+            }
+            // SAFETY: Allocates and registers a unique Objective-C subclass once via `OnceLock`.
+            unsafe {
+                cls = objc_allocateClassPair(
+                    super_cls,
+                    MACOS_UN_DELEGATE_CLASS.as_ptr().cast::<c_char>(),
+                    0,
+                );
+                if cls.is_null() {
+                    return 0;
+                }
+                let _: i8 = class_addMethod(
+                    cls,
+                    objc_sel(MACOS_UN_OBJC_SEL_DID_RECEIVE_RESP),
+                    macos_un_did_receive_response as *const c_void,
+                    MACOS_UN_OBJC_TYPES_CALLBACK.as_ptr().cast::<c_char>(),
+                );
+                let _: i8 = class_addMethod(
+                    cls,
+                    objc_sel(MACOS_UN_OBJC_SEL_WILL_PRESENT),
+                    macos_un_will_present as *const c_void,
+                    MACOS_UN_OBJC_TYPES_CALLBACK.as_ptr().cast::<c_char>(),
+                );
+                objc_registerClassPair(cls);
+            }
+        }
+        let allocated: *mut c_void = objc_send_ptr0(cls, objc_sel(MACOS_UN_OBJC_SEL_ALLOC));
+        if allocated.is_null() {
+            return 0;
+        }
+        objc_send_ptr0(allocated, objc_sel(MACOS_UN_OBJC_SEL_INIT)) as usize
+    });
+    if delegate_addr == 0 {
+        return false;
+    }
+    objc_send_void_ptr1(
+        center,
+        objc_sel(MACOS_UN_OBJC_SEL_SET_DELEGATE),
+        delegate_addr as *mut c_void,
+    );
+    true
+}
+
+/// Dispatches a click-to-jump macOS notification via `UNUserNotificationCenter` when running inside a bundled `.app`.
+///
+/// # Arguments
+///
+/// - `&str` - Stable notification identifier.
+/// - `&str` - Notification title.
+/// - `&str` - Notification body.
+/// - `&str` - Optional deep-link target route delivered on user click.
+///
+/// # Returns
+///
+/// - `bool` - `true` when submitted to `UNUserNotificationCenter`, or `false` when unbundled/unavailable (caller falls back to `osascript`).
+#[cfg(target_os = "macos")]
+pub(crate) fn macos_dispatch_un_notification(
+    id: &str,
+    title: &str,
+    body: &str,
+    target_route: &str,
+) -> bool {
+    if !macos_has_app_bundle_id() {
+        return false;
+    }
+    let fw_handle: usize = *MACOS_UN_FRAMEWORK_HANDLE.get_or_init(|| -> usize {
+        // SAFETY: Opens system `UserNotifications.framework` once for process lifetime.
+        unsafe {
+            dlopen(
+                MACOS_UN_FRAMEWORK_PATH.as_ptr().cast::<c_char>(),
+                MACOS_UN_RTLD_LAZY,
+            ) as usize
+        }
+    });
+    if fw_handle == 0 {
+        return false;
+    }
+    // SAFETY: Balanced autorelease pool frame wrapping temporary Foundation/UserNotifications objects.
+    let pool: *mut c_void = unsafe { objc_autoreleasePoolPush() };
+    let center_cls: *mut c_void = objc_class(MACOS_UN_OBJC_CLS_UN_CENTER);
+    let content_cls: *mut c_void = objc_class(MACOS_UN_OBJC_CLS_UN_CONTENT);
+    let request_cls: *mut c_void = objc_class(MACOS_UN_OBJC_CLS_UN_REQUEST);
+    let center: *mut c_void = if center_cls.is_null() {
+        null_mut()
+    } else {
+        objc_send_ptr0(center_cls, objc_sel(MACOS_UN_OBJC_SEL_CURRENT_CENTER))
+    };
+    let mut submitted: bool = false;
+    if !center.is_null() && !content_cls.is_null() && !request_cls.is_null() {
+        let _: bool = macos_ensure_un_delegate(center);
+        if !MACOS_UN_AUTH_REQUESTED.swap(true, Ordering::AcqRel) {
+            // SAFETY: `-[UNUserNotificationCenter requestAuthorizationWithOptions:completionHandler:]` accepts `(NSUInteger, nil)`.
+            unsafe {
+                let req_auth_fn: unsafe extern "C" fn(
+                    *mut c_void,
+                    *mut c_void,
+                    usize,
+                    *mut c_void,
+                ) = transmute(objc_msgSend as *const ());
+                req_auth_fn(
+                    center,
+                    objc_sel(MACOS_UN_OBJC_SEL_REQ_AUTH),
+                    MACOS_UN_AUTH_OPTIONS,
+                    null_mut(),
+                );
+            }
+        }
+        let alloc_content: *mut c_void =
+            objc_send_ptr0(content_cls, objc_sel(MACOS_UN_OBJC_SEL_ALLOC));
+        let content: *mut c_void = if alloc_content.is_null() {
+            null_mut()
+        } else {
+            objc_send_ptr0(alloc_content, objc_sel(MACOS_UN_OBJC_SEL_INIT))
+        };
+        if !content.is_null() {
+            let safe_title: &str = if title.trim().is_empty() {
+                MACOS_UN_DEFAULT_TITLE
+            } else {
+                title
+            };
+            let title_ns: *mut c_void = macos_ns_string(safe_title);
+            if !title_ns.is_null() {
+                objc_send_void_ptr1(content, objc_sel(MACOS_UN_OBJC_SEL_SET_TITLE), title_ns);
+            }
+            let body_ns: *mut c_void = macos_ns_string(body);
+            if !body_ns.is_null() {
+                objc_send_void_ptr1(content, objc_sel(MACOS_UN_OBJC_SEL_SET_BODY), body_ns);
+            }
+            let sound_cls: *mut c_void = objc_class(MACOS_UN_OBJC_CLS_UN_SOUND);
+            if !sound_cls.is_null() {
+                let default_sound: *mut c_void =
+                    objc_send_ptr0(sound_cls, objc_sel(MACOS_UN_OBJC_SEL_DEFAULT_SOUND));
+                if !default_sound.is_null() {
+                    objc_send_void_ptr1(
+                        content,
+                        objc_sel(MACOS_UN_OBJC_SEL_SET_SOUND),
+                        default_sound,
+                    );
+                }
+            }
+            let clean_route: String = sanitize_native_header_field(target_route);
+            if !clean_route.is_empty() {
+                let dict_cls: *mut c_void = objc_class(MACOS_UN_OBJC_CLS_NS_DICTIONARY);
+                let route_ns: *mut c_void = macos_ns_string(&clean_route);
+                let key_ns: *mut c_void = macos_ns_string(MACOS_UN_USER_INFO_ROUTE_KEY);
+                if !dict_cls.is_null() && !route_ns.is_null() && !key_ns.is_null() {
+                    // SAFETY: `+[NSDictionary dictionaryWithObject:forKey:]` takes two non-null Foundation object pointers.
+                    let user_info: *mut c_void = unsafe {
+                        let dict_fn: unsafe extern "C" fn(
+                            *mut c_void,
+                            *mut c_void,
+                            *mut c_void,
+                            *mut c_void,
+                        ) -> *mut c_void = transmute(objc_msgSend as *const ());
+                        dict_fn(
+                            dict_cls,
+                            objc_sel(MACOS_UN_OBJC_SEL_DICT_WITH_OBJ_KEY),
+                            route_ns,
+                            key_ns,
+                        )
+                    };
+                    if !user_info.is_null() {
+                        objc_send_void_ptr1(
+                            content,
+                            objc_sel(MACOS_UN_OBJC_SEL_SET_USER_INFO),
+                            user_info,
+                        );
+                    }
+                }
+            }
+            let clean_id: String = sanitize_native_header_field(id);
+            let safe_id: &str = if clean_id.is_empty() {
+                NOTIFY_PROGRESS_DEFAULT_ID
+            } else {
+                clean_id.as_str()
+            };
+            let id_ns: *mut c_void = macos_ns_string(safe_id);
+            if !id_ns.is_null() {
+                // SAFETY: `+[UNNotificationRequest requestWithIdentifier:content:trigger:]` accepts `(NSString*, UNNotificationContent*, nil)`.
+                let req: *mut c_void = unsafe {
+                    let req_fn: unsafe extern "C" fn(
+                        *mut c_void,
+                        *mut c_void,
+                        *mut c_void,
+                        *mut c_void,
+                        *mut c_void,
+                    ) -> *mut c_void = transmute(objc_msgSend as *const ());
+                    req_fn(
+                        request_cls,
+                        objc_sel(MACOS_UN_OBJC_SEL_REQ_WITH_ID),
+                        id_ns,
+                        content,
+                        null_mut(),
+                    )
+                };
+                if !req.is_null() {
+                    // SAFETY: `-[UNUserNotificationCenter addNotificationRequest:withCompletionHandler:]` submits non-blocking with `nil` handler.
+                    unsafe {
+                        let add_fn: unsafe extern "C" fn(
+                            *mut c_void,
+                            *mut c_void,
+                            *mut c_void,
+                            *mut c_void,
+                        ) = transmute(objc_msgSend as *const ());
+                        add_fn(
+                            center,
+                            objc_sel(MACOS_UN_OBJC_SEL_ADD_REQUEST),
+                            req,
+                            null_mut(),
+                        );
+                    }
+                    submitted = true;
+                }
+            }
+            let _: *mut c_void = objc_send_ptr0(content, objc_sel(MACOS_UN_OBJC_SEL_RELEASE));
+        }
+    }
+    // SAFETY: Pops the autorelease pool pushed above.
+    unsafe { objc_autoreleasePoolPop(pool) };
+    submitted
+}
+
+/// Escapes `input` for safe embedding inside a GVariant single-quoted string passed to `gdbus`.
+///
+/// # Arguments
+///
+/// - `&str` - Raw UTF-8 text.
+///
+/// # Returns
+///
+/// - `String` - Escaped single-line string safe inside `'...'` GVariant literals.
+#[cfg(any(target_os = "linux", test))]
+#[must_use]
+pub(crate) fn escape_gdbus_string(input: &str) -> String {
+    let mut out: String = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '\'' => out.push_str("\\'"),
+            '\r' | '\n' | '\0' => out.push(' '),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// Builds the full `gdbus call` argument list for `org.freedesktop.Notifications.Notify`.
+///
+/// # Arguments
+///
+/// - `&str` - Application display name.
+/// - `u32` - Existing freedesktop notification ID to replace (`0` creates a new notification).
+/// - `&str` - Notification summary/title.
+/// - `&str` - Notification body text.
+/// - `Option<u8>` - Optional progress percentage (`0..=100`).
+/// - `bool` - Whether to register the clickable `default` action for click-to-jump routing.
+/// - `&str` - Sanitized synchronous replacement tag (`x-canonical-private-synchronous`).
+///
+/// # Returns
+///
+/// - `Vec<String>` - Argument vector passed directly to `Command::new("gdbus")`.
+#[cfg(any(target_os = "linux", test))]
+#[must_use]
+pub(crate) fn build_gdbus_notify_args(
+    app_name: &str,
+    replaces_id: u32,
+    title: &str,
+    body: &str,
+    progress_percent: Option<u8>,
+    has_click_route: bool,
+    sync_tag: &str,
+) -> Vec<String> {
+    let actions: String = if has_click_route {
+        format!("['{LINUX_DBUS_ACTION_DEFAULT_KEY}', '{LINUX_DBUS_ACTION_OPEN_LABEL}']")
+    } else {
+        "[]".to_string()
+    };
+    let clean_sync: String = escape_gdbus_string(&sanitize_native_header_field(sync_tag));
+    let mut hint_parts: Vec<String> = Vec::new();
+    if !clean_sync.is_empty() {
+        hint_parts.push(format!(
+            "'x-canonical-private-synchronous': <'{clean_sync}'>"
+        ));
+    }
+    if let Some(pct) = progress_percent {
+        hint_parts.push(format!("'value': <int32 {}>", pct.min(100)));
+    }
+    let hints: String = format!("{{{}}}", hint_parts.join(", "));
+    vec![
+        LINUX_GDBUS_ARG_CALL.to_string(),
+        LINUX_GDBUS_ARG_SESSION.to_string(),
+        LINUX_GDBUS_ARG_DEST.to_string(),
+        LINUX_DBUS_NOTIF_DEST.to_string(),
+        LINUX_GDBUS_ARG_OBJECT_PATH.to_string(),
+        LINUX_DBUS_NOTIF_PATH.to_string(),
+        LINUX_GDBUS_ARG_METHOD.to_string(),
+        LINUX_DBUS_NOTIF_METHOD_NOTIFY.to_string(),
+        format!("'{}'", escape_gdbus_string(app_name)),
+        replaces_id.to_string(),
+        "''".to_string(),
+        format!("'{}'", escape_gdbus_string(title)),
+        format!("'{}'", escape_gdbus_string(body)),
+        actions,
+        hints,
+        "-1".to_string(),
+    ]
+}
+
+/// Parses a single GVariant unsigned 32-bit integer token (`"uint32 42"` or `"42"`).
+///
+/// # Arguments
+///
+/// - `&str` - Raw GVariant integer token.
+///
+/// # Returns
+///
+/// - `Option<u32>` - Parsed `u32` value when valid.
+#[cfg(any(target_os = "linux", test))]
+#[must_use]
+fn parse_gdbus_u32_token(token: &str) -> Option<u32> {
+    let trimmed: &str = token.trim();
+    let num_str: &str = trimmed
+        .strip_prefix(LINUX_GDBUS_UINT32_PREFIX)
+        .unwrap_or(trimmed)
+        .trim();
+    num_str.parse::<u32>().ok()
+}
+
+/// Parses the assigned freedesktop notification ID from `gdbus call ... Notify` stdout (e.g. `"(uint32 42,)"`).
+///
+/// # Arguments
+///
+/// - `&str` - Standard output captured from `gdbus call`.
+///
+/// # Returns
+///
+/// - `Option<u32>` - Positive notification ID when parseable.
+#[cfg(any(target_os = "linux", test))]
+#[must_use]
+pub(crate) fn parse_gdbus_notify_id(output: &str) -> Option<u32> {
+    let trimmed: &str = output.trim();
+    let inner: &str = trimmed.strip_prefix('(')?.strip_suffix(')')?;
+    let first: &str = inner.split(',').next()?;
+    parse_gdbus_u32_token(first).filter(|id: &u32| *id > 0)
+}
+
+/// Parses an `ActionInvoked (uint32 ID, 'action_key')` line emitted by `gdbus monitor`.
+///
+/// # Arguments
+///
+/// - `&str` - Single stdout line from `gdbus monitor`.
+///
+/// # Returns
+///
+/// - `Option<(u32, String)>` - Tuple `(notification_id, action_key)` when matched.
+#[cfg(any(target_os = "linux", test))]
+#[must_use]
+pub(crate) fn parse_gdbus_action_invoked(line: &str) -> Option<(u32, String)> {
+    let marker_idx: usize = line.find(LINUX_DBUS_NOTIF_ACTION_INVOKED)?;
+    let tail: &str = &line[marker_idx + LINUX_DBUS_NOTIF_ACTION_INVOKED.len()..];
+    let open_idx: usize = tail.find('(')?;
+    let close_idx: usize = tail.rfind(')')?;
+    if close_idx <= open_idx {
+        return None;
+    }
+    let inner: &str = &tail[open_idx + 1..close_idx];
+    let (id_part, action_part): (&str, &str) = inner.split_once(',')?;
+    let nid: u32 = parse_gdbus_u32_token(id_part).filter(|id: &u32| *id > 0)?;
+    let raw_action: &str = action_part.trim();
+    let unquoted: &str = raw_action
+        .strip_prefix('\'')
+        .and_then(|s: &str| s.strip_suffix('\''))
+        .or_else(|| {
+            raw_action
+                .strip_prefix('"')
+                .and_then(|s: &str| s.strip_suffix('"'))
+        })
+        .unwrap_or(raw_action);
+    let action: String = unquoted.replace("\\'", "'").replace("\\\\", "\\");
+    if action.is_empty() {
+        None
+    } else {
+        Some((nid, action))
+    }
+}
+
+/// Parses a `NotificationClosed (uint32 ID, uint32 reason)` line emitted by `gdbus monitor`.
+///
+/// # Arguments
+///
+/// - `&str` - Single stdout line from `gdbus monitor`.
+///
+/// # Returns
+///
+/// - `Option<(u32, u32)>` - Tuple `(notification_id, close_reason)` when matched.
+#[cfg(any(target_os = "linux", test))]
+#[must_use]
+pub(crate) fn parse_gdbus_notification_closed(line: &str) -> Option<(u32, u32)> {
+    let marker_idx: usize = line.find(LINUX_DBUS_NOTIF_CLOSED)?;
+    let tail: &str = &line[marker_idx + LINUX_DBUS_NOTIF_CLOSED.len()..];
+    let open_idx: usize = tail.find('(')?;
+    let close_idx: usize = tail.rfind(')')?;
+    if close_idx <= open_idx {
+        return None;
+    }
+    let inner: &str = &tail[open_idx + 1..close_idx];
+    let (id_part, reason_part): (&str, &str) = inner.split_once(',')?;
+    let nid: u32 = parse_gdbus_u32_token(id_part).filter(|id: &u32| *id > 0)?;
+    let reason: u32 = parse_gdbus_u32_token(reason_part)?;
+    Some((nid, reason))
+}
+
+/// Ensures the singleton background Linux `gdbus monitor` thread is running to capture `ActionInvoked` notification clicks.
+#[cfg(target_os = "linux")]
+fn linux_ensure_gdbus_monitor() {
+    if LINUX_GDBUS_MONITOR_STARTED
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return;
+    }
+    let spawned: Result<JoinHandle<()>, io::Error> = Builder::new()
+        .name(LINUX_DBUS_MONITOR_THREAD_NAME.to_string())
+        .spawn(|| {
+            let _: Result<(), Box<dyn Any + Send>> = catch_unwind(AssertUnwindSafe(|| {
+                let mut child: Child = match Command::new(LINUX_CMD_GDBUS)
+                    .args([
+                        LINUX_GDBUS_ARG_MONITOR,
+                        LINUX_GDBUS_ARG_SESSION,
+                        LINUX_GDBUS_ARG_DEST,
+                        LINUX_DBUS_NOTIF_DEST,
+                        LINUX_GDBUS_ARG_OBJECT_PATH,
+                        LINUX_DBUS_NOTIF_PATH,
+                    ])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::null())
+                    .spawn()
+                {
+                    Ok(proc_child) => proc_child,
+                    Err(_) => return,
+                };
+                if let Some(stdout_pipe) = child.stdout.take() {
+                    let reader: BufReader<ChildStdout> = BufReader::new(stdout_pipe);
+                    for line_res in reader.lines() {
+                        let Ok(line) = line_res else {
+                            break;
+                        };
+                        if let Some((nid, _action_key)) = parse_gdbus_action_invoked(&line) {
+                            let route_map: &RwLock<HashMap<u32, String>> =
+                                LINUX_NOTIFICATION_ROUTES
+                                    .get_or_init(|| RwLock::new(HashMap::new()));
+                            let route_opt: Option<String> = safe_rwlock_write(route_map).and_then(
+                                |mut map: RwLockWriteGuard<'_, HashMap<u32, String>>| {
+                                    map.remove(&nid)
+                                },
+                            );
+                            if let Some(route) = route_opt {
+                                let _: bool = enqueue_notification_click_route(&route);
+                            }
+                        } else if let Some((nid, _reason)) = parse_gdbus_notification_closed(&line)
+                        {
+                            let route_map: &RwLock<HashMap<u32, String>> =
+                                LINUX_NOTIFICATION_ROUTES
+                                    .get_or_init(|| RwLock::new(HashMap::new()));
+                            if let Some(mut map) = safe_rwlock_write(route_map) {
+                                let _: Option<String> = map.remove(&nid);
+                            }
+                        }
+                    }
+                }
+                let _: Result<ExitStatus, io::Error> = child.wait();
+            }));
+            LINUX_GDBUS_MONITOR_STARTED.store(false, Ordering::Release);
+        });
+    if spawned.is_err() {
+        LINUX_GDBUS_MONITOR_STARTED.store(false, Ordering::Release);
+    }
+}
+
 /// Spawns a non-blocking desktop OS notification representing download/update progress or completion.
 ///
 /// # Arguments
@@ -1779,10 +2513,11 @@ pub(crate) fn is_supported_installer_path(path: &str) -> bool {
 /// - `&str` - Notification body.
 /// - `Option<u8>` - Optional completion percentage (`0..=100`).
 /// - `bool` - Whether the operation is still ongoing.
+/// - `&str` - Optional deep-link target route navigated when the notification is clicked.
 ///
 /// # Returns
 ///
-/// - `bool` - `true` when a desktop notification command was spawned.
+/// - `bool` - `true` when a desktop notification command or native request was dispatched.
 #[cfg(not(target_arch = "wasm32"))]
 fn send_desktop_progress_notification(
     id: &str,
@@ -1797,13 +2532,15 @@ fn send_desktop_progress_notification(
     }
     #[cfg(target_os = "macos")]
     {
-        let _: (&str, &str) = (id, target_route);
         let allow_banner: bool = !ongoing
             || matches!(
                 progress_percent,
                 None | Some(0) | Some(25) | Some(50) | Some(75) | Some(100)
             );
         if !allow_banner {
+            return true;
+        }
+        if macos_dispatch_un_notification(id, title, body, target_route) {
             return true;
         }
         let script: String = format!(
@@ -1821,26 +2558,121 @@ fn send_desktop_progress_notification(
     }
     #[cfg(target_os = "linux")]
     {
-        let _: (bool, &str) = (ongoing, target_route);
-        let sync_hint: String = format!(
-            "string:x-canonical-private-synchronous:{}",
-            sanitize_native_header_field(id)
-        );
-        let mut cmd: Command = Command::new(OS_CMD_NOTIFY_SEND);
-        let _: &mut Command = cmd
-            .arg("-a")
-            .arg(OS_NOTIFY_APP_NAME)
-            .arg("-h")
-            .arg(sync_hint);
-        if let Some(pct) = progress_percent {
-            let _: &mut Command = cmd.arg("-h").arg(format!("int:value:{}", pct.min(100)));
-        }
-        cmd.arg(title)
-            .arg(body)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
+        let _: bool = ongoing;
+        let clean_id: String = sanitize_native_header_field(id);
+        let title_owned: String = title.to_string();
+        let body_owned: String = body.to_string();
+        let clean_route: String = sanitize_native_header_field(target_route);
+        let has_route: bool = !clean_route.is_empty();
+        Builder::new()
+            .name(LINUX_DBUS_NOTIFY_THREAD_NAME.to_string())
+            .spawn(move || {
+                let _: Result<(), Box<dyn Any + Send>> = catch_unwind(AssertUnwindSafe(|| {
+                    if has_route {
+                        linux_ensure_gdbus_monitor();
+                    }
+                    let replace_map: &RwLock<HashMap<String, u32>> =
+                        LINUX_NOTIFICATION_REPLACE_IDS.get_or_init(|| RwLock::new(HashMap::new()));
+                    let prev_id: u32 = if clean_id.is_empty() {
+                        0
+                    } else {
+                        safe_rwlock_read(replace_map)
+                            .and_then(|map: RwLockReadGuard<'_, HashMap<String, u32>>| {
+                                map.get(&clean_id).copied()
+                            })
+                            .unwrap_or(0)
+                    };
+                    let args: Vec<String> = build_gdbus_notify_args(
+                        OS_NOTIFY_APP_NAME,
+                        prev_id,
+                        &title_owned,
+                        &body_owned,
+                        progress_percent,
+                        has_route,
+                        &clean_id,
+                    );
+                    if let Ok(out) = Command::new(LINUX_CMD_GDBUS)
+                        .args(&args)
+                        .stdin(Stdio::null())
+                        .stderr(Stdio::null())
+                        .output()
+                        && out.status.success()
+                    {
+                        let stdout_text: Cow<'_, str> = String::from_utf8_lossy(&out.stdout);
+                        if let Some(nid) = parse_gdbus_notify_id(stdout_text.as_ref()) {
+                            if !clean_id.is_empty()
+                                && let Some(mut rmap) = safe_rwlock_write(replace_map)
+                            {
+                                if rmap.len() >= LINUX_NOTIF_ROUTE_MAP_CAP {
+                                    rmap.clear();
+                                }
+                                let _: Option<u32> = rmap.insert(clean_id.clone(), nid);
+                            }
+                            if has_route {
+                                let route_map: &RwLock<HashMap<u32, String>> =
+                                    LINUX_NOTIFICATION_ROUTES
+                                        .get_or_init(|| RwLock::new(HashMap::new()));
+                                if let Some(mut map) = safe_rwlock_write(route_map) {
+                                    if map.len() >= LINUX_NOTIF_ROUTE_MAP_CAP {
+                                        map.clear();
+                                    }
+                                    let _: Option<String> = map.insert(nid, clean_route.clone());
+                                }
+                            }
+                        }
+                        return;
+                    }
+                    let sync_hint: String =
+                        format!("string:x-canonical-private-synchronous:{clean_id}");
+                    if has_route {
+                        let mut wait_cmd: Command = Command::new(OS_CMD_NOTIFY_SEND);
+                        let _: &mut Command = wait_cmd
+                            .arg(LINUX_NOTIFY_SEND_ARG_WAIT)
+                            .arg(LINUX_NOTIFY_SEND_ARG_ACTION)
+                            .arg("-a")
+                            .arg(OS_NOTIFY_APP_NAME)
+                            .arg("-h")
+                            .arg(&sync_hint);
+                        if let Some(pct) = progress_percent {
+                            let _: &mut Command = wait_cmd
+                                .arg("-h")
+                                .arg(format!("int:value:{}", pct.min(100)));
+                        }
+                        if let Ok(out) = wait_cmd
+                            .arg(&title_owned)
+                            .arg(&body_owned)
+                            .stdin(Stdio::null())
+                            .stderr(Stdio::null())
+                            .output()
+                            && out.status.success()
+                        {
+                            let clicked: String =
+                                String::from_utf8_lossy(&out.stdout).trim().to_string();
+                            if clicked == LINUX_DBUS_ACTION_DEFAULT_KEY {
+                                let _: bool = enqueue_notification_click_route(&clean_route);
+                            }
+                            return;
+                        }
+                    }
+                    let mut cmd: Command = Command::new(OS_CMD_NOTIFY_SEND);
+                    let _: &mut Command = cmd
+                        .arg("-a")
+                        .arg(OS_NOTIFY_APP_NAME)
+                        .arg("-h")
+                        .arg(sync_hint);
+                    if let Some(pct) = progress_percent {
+                        let _: &mut Command =
+                            cmd.arg("-h").arg(format!("int:value:{}", pct.min(100)));
+                    }
+                    let _: Result<Child, io::Error> = cmd
+                        .arg(&title_owned)
+                        .arg(&body_owned)
+                        .stdin(Stdio::null())
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .spawn();
+                }));
+            })
             .is_ok()
     }
     #[cfg(target_os = "windows")]

@@ -18,6 +18,9 @@ pub(crate) static WIN32_GET_DPI_FOR_WINDOW_FN: OnceLock<usize> = OnceLock::new()
 /// Process-wide cached `shcore.dll!GetDpiForMonitor` address (`0` when running on pre-Win8.1).
 pub(crate) static WIN32_GET_DPI_FOR_MONITOR_FN: OnceLock<usize> = OnceLock::new();
 
+/// Process-wide cached `dwmapi.dll!DwmSetWindowAttribute` address (`0` when unavailable).
+pub(crate) static WIN32_DWM_SET_ATTR_FN: OnceLock<usize> = OnceLock::new();
+
 thread_local! {
     /// Thread-local Win32 event queue populated synchronously by `win32_wnd_proc`.
     pub(crate) static WIN32_EVENT_QUEUE: RefCell<Vec<Win32QueuedEvent>> = const { RefCell::new(Vec::new()) };
@@ -27,4 +30,6 @@ thread_local! {
     pub(crate) static WIN32_PENDING_HIGH_SURROGATE: Cell<Option<u16>> = const { Cell::new(None) };
     /// Thread-local active Win32 predefined `IDC_*` cursor resource identifier restored on `WM_SETCURSOR`.
     pub(crate) static WIN32_ACTIVE_CURSOR_ID: Cell<usize> = const { Cell::new(WIN32_IDC_ARROW) };
+    /// Thread-local per-HWND cached GDI solid background brush table (`hwnd -> (colorref, hbrush)`) painted on `WM_ERASEBKGND`.
+    pub(crate) static WIN32_WINDOW_BG_BRUSHES: RefCell<HashMap<isize, (u32, isize)>> = RefCell::new(HashMap::new());
 }

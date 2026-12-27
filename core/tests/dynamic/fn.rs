@@ -1853,3 +1853,399 @@ fn round7_guest_abi_wire_roundtrip_gradients_dashed_filedrop_gamepad_and_keycode
         assert_eq!(back, key_ev);
     }
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn ota_https_base_url_and_socket_port_resolution_validate_scheme_and_control_chars() {
+    assert_eq!(
+        parse_update_base_url("http://127.0.0.1:8787/").unwrap(),
+        (false, "127.0.0.1:8787", "")
+    );
+    assert_eq!(
+        parse_update_base_url("HTTPS://ota.example.com:8443/v2/edge/").unwrap(),
+        (true, "ota.example.com:8443", "v2/edge")
+    );
+    assert_eq!(
+        parse_update_base_url("HtTp://localhost/prefix").unwrap(),
+        (false, "localhost", "prefix")
+    );
+    assert!(parse_update_base_url("https://").is_err());
+    assert!(parse_update_base_url("https:///only-path").is_err());
+    assert!(parse_update_base_url("ftp://example.com").is_err());
+    assert!(parse_update_base_url("https://example.com/ota\r\nX-Injected: 1").is_err());
+    assert!(parse_update_base_url("https://example.com/ota\0bad").is_err());
+    assert!(parse_update_base_url("https://example.com/ota bad").is_err());
+    let http_addrs: Vec<SocketAddr> =
+        resolve_http_socket_addrs("127.0.0.1", DEFAULT_UPDATE_HTTP_PORT).unwrap();
+    assert_eq!(http_addrs[0].port(), 80);
+    let https_addrs: Vec<SocketAddr> =
+        resolve_http_socket_addrs("127.0.0.1", DEFAULT_UPDATE_HTTPS_PORT).unwrap();
+    assert_eq!(https_addrs[0].port(), 443);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn ota_curl_get_and_sse_args_status_parser_and_sse_line_processor() {
+    let get_args: Vec<String> = build_ota_curl_get_args(
+        "https://ota.example.com/v1/blobs/abc",
+        &[("Range", "bytes=128-")],
+        4_500,
+        Some("http://proxy.local:7890"),
+        Some("dev:secret"),
+    )
+    .unwrap();
+    assert!(get_args.iter().any(|arg: &String| arg == "-sS"));
+    assert!(get_args.iter().any(|arg: &String| arg == "--location"));
+    assert!(
+        get_args
+            .windows(2)
+            .any(|pair: &[String]| { pair[0] == "--connect-timeout" && pair[1] == "5" })
+    );
+    assert!(
+        get_args
+            .windows(2)
+            .any(|pair: &[String]| { pair[0] == "--max-time" && pair[1] == "5" })
+    );
+    assert!(get_args.windows(2).any(|pair: &[String]| {
+        pair[0] == "-w" && pair[1] == "\n__EUV_HTTP_STATUS__:%{http_code}"
+    }));
+    assert!(
+        get_args.windows(2).any(|pair: &[String]| {
+            pair[0] == "--proxy" && pair[1] == "http://proxy.local:7890"
+        })
+    );
+    assert!(get_args.windows(2).any(|pair: &[String]| {
+        pair[0] == "--proxy-header" && pair[1].starts_with("Proxy-Authorization: Basic ")
+    }));
+    assert!(
+        get_args
+            .windows(2)
+            .any(|pair: &[String]| { pair[0] == "-H" && pair[1] == "Range: bytes=128-" })
+    );
+    assert_eq!(
+        get_args.last().map(String::as_str),
+        Some("https://ota.example.com/v1/blobs/abc")
+    );
+    assert!(
+        build_ota_curl_get_args(
+            "https://ota.example.com/v1/blobs/abc",
+            &[("Range", "bytes=0-\r\nInjected: yes")],
+            1_000,
+            None,
+            None,
+        )
+        .is_err()
+    );
+    assert!(
+        build_ota_curl_get_args(
+            "https://ota.example.com/v1/blobs/abc",
+            &[],
+            1_000,
+            Some("http://proxy.local:7890"),
+            Some("user:pass\0bad"),
+        )
+        .is_err()
+    );
+    let sse_args: Vec<String> = build_ota_curl_sse_args(
+        "https://ota.example.com/v1/projects/app/channels/prod/events",
+        Some("42"),
+        3_000,
+        Some("https://proxy.example.com:8443"),
+        Some("Bearer tok123"),
+    )
+    .unwrap();
+    assert!(sse_args.iter().any(|arg: &String| arg == "-sS"));
+    assert!(sse_args.iter().any(|arg: &String| arg == "-N"));
+    assert!(sse_args.iter().any(|arg: &String| arg == "--no-buffer"));
+    assert!(
+        sse_args
+            .windows(2)
+            .any(|pair: &[String]| { pair[0] == "-H" && pair[1] == "Last-Event-ID: 42" })
+    );
+    assert!(sse_args.windows(2).any(|pair: &[String]| {
+        pair[0] == "--proxy-header" && pair[1] == "Proxy-Authorization: Bearer tok123"
+    }));
+    assert!(
+        build_ota_curl_sse_args(
+            "https://ota.example.com/events",
+            Some("42\nbad"),
+            3_000,
+            None,
+            None,
+        )
+        .is_err()
+    );
+    let raw_bin: Vec<u8> = [
+        b"\x00asm\x01\x00\x00\x00\n__EUV_HTTP_STATUS__:999-body".as_slice(),
+        b"\n__EUV_HTTP_STATUS__:206",
+    ]
+    .concat();
+    let (status_ok, body_ok): (u16, Vec<u8>) = parse_curl_status_response(&raw_bin).unwrap();
+    assert_eq!(status_ok, 206);
+    assert_eq!(
+        body_ok,
+        b"\x00asm\x01\x00\x00\x00\n__EUV_HTTP_STATUS__:999-body"
+    );
+    assert_eq!(
+        parse_curl_status_response(b"\n__EUV_HTTP_STATUS__:200").unwrap(),
+        (200, Vec::new())
+    );
+    assert!(parse_curl_status_response(b"body-without-marker").is_err());
+    assert!(parse_curl_status_response(b"body\n__EUV_HTTP_STATUS__:000").is_err());
+    assert!(parse_curl_status_response(b"body\n__EUV_HTTP_STATUS__:abc").is_err());
+    let mut cur_id: Option<String> = None;
+    let mut cur_event: Option<String> = None;
+    let mut cur_data: String = String::new();
+    let base_url: &str = "https://ota.example.com";
+    assert!(
+        process_sse_wire_line(
+            ": keepalive\n",
+            base_url,
+            &mut cur_id,
+            &mut cur_event,
+            &mut cur_data
+        )
+        .is_none()
+    );
+    assert!(
+        process_sse_wire_line(
+            "id: 77\r\n",
+            base_url,
+            &mut cur_id,
+            &mut cur_event,
+            &mut cur_data
+        )
+        .is_none()
+    );
+    assert!(
+        process_sse_wire_line(
+            "event: release.activated\n",
+            base_url,
+            &mut cur_id,
+            &mut cur_event,
+            &mut cur_data
+        )
+        .is_none()
+    );
+    let evt_json: String = to_string(&ReleaseActivatedEvent {
+        event_schema: 1,
+        project: "app".to_string(),
+        channel: "prod".to_string(),
+        track: "default".to_string(),
+        from_release: 76,
+        to_release: 77,
+        manifest_sha256: "a".repeat(64),
+        affected_routes: vec!["/".to_string()],
+        server_url: base_url.to_string(),
+        advertised_urls: Vec::new(),
+    })
+    .unwrap();
+    let split_idx: usize = evt_json.find(',').unwrap() + 1;
+    let part_one: String = format!("data: {}\n", &evt_json[..split_idx]);
+    let part_two: String = format!("data: {}\n", &evt_json[split_idx..]);
+    assert!(
+        process_sse_wire_line(
+            &part_one,
+            base_url,
+            &mut cur_id,
+            &mut cur_event,
+            &mut cur_data
+        )
+        .is_none()
+    );
+    assert!(
+        process_sse_wire_line(
+            &part_two,
+            base_url,
+            &mut cur_id,
+            &mut cur_event,
+            &mut cur_data
+        )
+        .is_none()
+    );
+    let (cursor, parsed_evt): (String, ReleaseActivatedEvent) =
+        process_sse_wire_line("\r\n", base_url, &mut cur_id, &mut cur_event, &mut cur_data)
+            .unwrap();
+    assert_eq!(cursor, "77");
+    assert_eq!(parsed_evt.get_to_release(), 77);
+    assert!(cur_id.is_none());
+    assert!(cur_event.is_none());
+    assert!(cur_data.is_empty());
+    let _: Option<(String, ReleaseActivatedEvent)> = process_sse_wire_line(
+        "event: heartbeat\n",
+        base_url,
+        &mut cur_id,
+        &mut cur_event,
+        &mut cur_data,
+    );
+    let _: Option<(String, ReleaseActivatedEvent)> = process_sse_wire_line(
+        &format!("data: {evt_json}\n"),
+        base_url,
+        &mut cur_id,
+        &mut cur_event,
+        &mut cur_data,
+    );
+    assert!(
+        process_sse_wire_line("", base_url, &mut cur_id, &mut cur_event, &mut cur_data).is_none()
+    );
+}
+
+#[test]
+fn mount_dynamic_unsubscribes_action_listener_when_owner_scope_disposes_and_remounts() {
+    reset_reactive_runtime();
+    let mut app: App = make_headless_app();
+    let hub: DynamicUpdateHub = app.get_dynamic_hub().clone();
+    let show_slot: Signal<bool> = Signal::new(true);
+    let fired_count: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+    let fired_for_cb: Rc<Cell<u32>> = Rc::clone(&fired_count);
+    let slot_key_str: String = SlotKey::from_str_key("product-card").scoped_for_route("/cleanup");
+    let slot_key_mount: String = slot_key_str.clone();
+    let _: NodeId = app.mount(move || {
+        let mut cx: Context = current_context();
+        let root: NodeId = cx.view(Style::default().column());
+        let fired_inner: Rc<Cell<u32>> = Rc::clone(&fired_for_cb);
+        let key_inner: String = slot_key_mount.clone();
+        cx.bind_children(root, move || {
+            if !show_slot.get() {
+                return Vec::new();
+            }
+            let mut inner_cx: Context = current_context();
+            let fired_handler: Rc<Cell<u32>> = Rc::clone(&fired_inner);
+            let node: NodeId = inner_cx.mount_dynamic::<ProductCardContract, _>(
+                SlotKey::new(key_inner.clone()),
+                ProductCardProps::new("sku-clean".to_string(), 1),
+                move |_ev: ProductCardEvent| {
+                    fired_handler.set(fired_handler.get().saturating_add(1));
+                },
+            );
+            vec![node]
+        });
+        root
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let action_evt: DynamicActionEvent = DynamicActionEvent::new(
+        slot_key_str.clone(),
+        PRODUCT_CARD_ACTION_INC.to_string(),
+        String::new(),
+    );
+    assert_eq!(hub.inner.borrow().action_handlers.len(), 1);
+    hub.dispatch_action(action_evt.clone());
+    assert_eq!(fired_count.get(), 1);
+    let _: bool = show_slot.set(false);
+    let _: FrameStats = app.step_frame().unwrap();
+    assert_eq!(hub.inner.borrow().action_handlers.len(), 0);
+    hub.dispatch_action(action_evt.clone());
+    assert_eq!(fired_count.get(), 1);
+    for cycle in 0..3u32 {
+        let _: bool = show_slot.set(true);
+        let _: FrameStats = app.step_frame().unwrap();
+        assert_eq!(hub.inner.borrow().action_handlers.len(), 1);
+        hub.dispatch_action(action_evt.clone());
+        assert_eq!(fired_count.get(), 2 + cycle);
+        let _: bool = show_slot.set(false);
+        let _: FrameStats = app.step_frame().unwrap();
+        assert_eq!(hub.inner.borrow().action_handlers.len(), 0);
+    }
+    hub.dispatch_action(action_evt);
+    assert_eq!(fired_count.get(), 4);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn native_https_ota_get_and_sse_curl_paths_handle_refused_endpoints_and_headers() {
+    let listener: TcpListener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let closed_port: u16 = listener.local_addr().unwrap().port();
+    drop(listener);
+    let authority: String = format!("127.0.0.1:{closed_port}");
+    assert!(parse_curl_status_response(b"body\n__EUV_HTTP_STATUS__:\xff").is_err());
+    assert!(
+        build_ota_curl_get_args(
+            "https://ota.example.com/v1/manifest",
+            &[("Bad\r\nHeader", "v")],
+            1_000,
+            None,
+            None,
+        )
+        .is_err()
+    );
+    assert!(
+        build_ota_curl_get_args(
+            "https://ota.example.com/v1/manifest",
+            &[],
+            1_000,
+            Some("http://127.0.0.1:8080"),
+            Some("bad\nauth"),
+        )
+        .is_err()
+    );
+    assert!(
+        build_ota_curl_sse_args(
+            "https://ota.example.com/v1/events",
+            Some("bad\r\nid"),
+            1_000,
+            None,
+            None,
+        )
+        .is_err()
+    );
+    assert!(
+        build_ota_curl_sse_args(
+            "https://ota.example.com/v1/events",
+            None,
+            1_000,
+            Some("http://127.0.0.1:8080"),
+            Some("bad\rauth"),
+        )
+        .is_err()
+    );
+    let sse_args: Vec<String> = build_ota_curl_sse_args(
+        "https://ota.example.com/v1/events",
+        Some("42"),
+        2_000,
+        Some("http://127.0.0.1:8080"),
+        Some("user:pass"),
+    )
+    .unwrap();
+    assert!(
+        sse_args
+            .iter()
+            .any(|arg: &String| arg.contains("Last-Event-ID: 42"))
+    );
+    assert!(sse_args.iter().any(|arg: &String| arg == "--proxy"));
+    assert!(
+        sse_args
+            .iter()
+            .any(|arg: &String| arg.contains("Proxy-Authorization: Basic"))
+    );
+    let get_res: Result<(u16, Vec<u8>), DynamicReleaseError> = http_get_once_with_proxy(
+        true,
+        &authority,
+        "/v1/projects/app/channels/prod/manifest",
+        &[("X-Client", "test")],
+        1_000,
+        None,
+        None,
+    );
+    assert!(get_res.is_err());
+    let mut cfg: UpdateClientConfig = UpdateClientConfig::with_defaults(
+        format!("https://{authority}"),
+        "app".to_string(),
+        "prod".to_string(),
+        b"test-key".to_vec(),
+    );
+    let _: &mut UpdateClientConfig = cfg.set_http_timeout_ms(500).set_reconnect_backoff_ms(500);
+    let attention: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+    let mut handle: UpdateWorkerHandle = start_updates_with_attention(
+        cfg,
+        Arc::new(DefaultStateMigrator::default()),
+        None,
+        Arc::clone(&attention),
+    )
+    .unwrap();
+    let deadline: Instant = Instant::now() + Duration::from_secs(3);
+    while handle.sse_connect_count() == 0 && Instant::now() < deadline {
+        sleep(Duration::from_millis(20));
+    }
+    assert!(handle.sse_connect_count() >= 1);
+    handle.stop();
+}

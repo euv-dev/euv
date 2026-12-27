@@ -71,4 +71,8 @@ thread_local! {
     pub(crate) static WEB_NOOP_PROMISE_CATCH: Closure<dyn FnMut(JsValue)> = Closure::wrap(Box::new(|_: JsValue| {}) as Box<dyn FnMut(JsValue)>);
     /// Last `GuestUpdaterSyncState` pushed from the Web/Host runtime into an active hot-swapped guest WASM app.
     pub(crate) static WEB_LAST_GUEST_UPDATER_SYNC: RefCell<Option<GuestUpdaterSyncState>> = const { RefCell::new(None) };
+    /// Count of consecutive Web frame step failures used for bounded console logging and retry backoff.
+    pub(crate) static WEB_CONSECUTIVE_FRAME_ERRORS: Cell<u32> = const { Cell::new(0) };
+    /// Earliest monotonic browser timestamp in milliseconds permitted for the next Web frame retry after an error.
+    pub(crate) static WEB_FRAME_ERROR_NEXT_RETRY_MS: Cell<f64> = const { Cell::new(0.0) };
 }

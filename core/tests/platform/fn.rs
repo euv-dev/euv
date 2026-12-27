@@ -6530,3 +6530,231 @@ fn web_form_factor_classification_and_mobile_detection() {
     assert!(!PlatformKind::Web.is_mobile_or_tablet());
     PlatformKind::set_web_form_factor_override(None);
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_x11_color_to_pixel_and_initial_bg_cover_all_depths_and_themes() {
+    let dark_px_24: u64 = linux_x11_color_to_pixel(LINUX_INIT_BG_DARK, 24);
+    assert_eq!(dark_px_24, 0x0009_090B);
+    let dark_px_32: u64 = linux_x11_color_to_pixel(LINUX_INIT_BG_DARK, 32);
+    assert_eq!(dark_px_32, 0xFF09_090B);
+    let light_px_24: u64 = linux_x11_color_to_pixel(LINUX_INIT_BG_LIGHT, 24);
+    assert_eq!(light_px_24, 0x00FA_FAFA);
+    let light_px_32: u64 = linux_x11_color_to_pixel(LINUX_INIT_BG_LIGHT, 32);
+    assert_eq!(light_px_32, 0xFFFA_FAFA);
+    let sample: Color = Color::rgba(0x12, 0x34, 0x56, 0x80);
+    assert_eq!(linux_x11_color_to_pixel(sample, 32), 0x8012_3456);
+    assert_eq!(linux_x11_color_to_pixel(sample, 24), 0x0012_3456);
+    assert_eq!(
+        linux_x11_color_to_pixel(Color::rgba(255, 0, 0, 255), 16),
+        0xF800
+    );
+    assert_eq!(
+        linux_x11_color_to_pixel(Color::rgba(0, 255, 0, 255), 16),
+        0x07E0
+    );
+    assert_eq!(
+        linux_x11_color_to_pixel(Color::rgba(0, 0, 255, 255), 16),
+        0x001F
+    );
+    assert_eq!(
+        linux_x11_color_to_pixel(Color::rgba(255, 255, 255, 255), 16),
+        0xFFFF
+    );
+    assert_eq!(
+        linux_x11_color_to_pixel(Color::rgba(255, 0, 0, 255), 15),
+        0x7C00
+    );
+    assert_eq!(
+        linux_x11_color_to_pixel(Color::rgba(0, 255, 0, 255), 15),
+        0x03E0
+    );
+    assert_eq!(
+        linux_x11_color_to_pixel(Color::rgba(0, 0, 255, 255), 15),
+        0x001F
+    );
+    assert_eq!(linux_x11_color_to_pixel(Color::rgba(0, 0, 0, 255), 15), 0);
+    let cfg_auto: WindowConfig = WindowConfig::default();
+    assert_eq!(
+        linux_initial_window_bg_color(&cfg_auto, ThemeMode::Dark),
+        LINUX_INIT_BG_DARK
+    );
+    assert_eq!(
+        linux_initial_window_bg_color(&cfg_auto, ThemeMode::Light),
+        LINUX_INIT_BG_LIGHT
+    );
+    let mut cfg_dark: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = cfg_dark.set_preferred_theme(Some(ThemeMode::Dark));
+    assert_eq!(
+        linux_initial_window_bg_color(&cfg_dark, ThemeMode::Light),
+        LINUX_INIT_BG_DARK
+    );
+    let mut cfg_light: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = cfg_light.set_preferred_theme(Some(ThemeMode::Light));
+    assert_eq!(
+        linux_initial_window_bg_color(&cfg_light, ThemeMode::Dark),
+        LINUX_INIT_BG_LIGHT
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_x11_window_background_and_raise_with_syms_respect_clear_and_null_guards() {
+    static BG_CALLS: AtomicUsize = AtomicUsize::new(0);
+    static CLEAR_CALLS: AtomicUsize = AtomicUsize::new(0);
+    static RAISE_CALLS: AtomicUsize = AtomicUsize::new(0);
+    static FLUSH_CALLS: AtomicUsize = AtomicUsize::new(0);
+    static LAST_PIXEL: AtomicU64 = AtomicU64::new(0);
+    static LAST_WINDOW: AtomicU64 = AtomicU64::new(0);
+    unsafe extern "C" fn mock_set_bg(_dpy: *mut c_void, win: u64, pixel: u64) -> i32 {
+        let _: usize = BG_CALLS.fetch_add(1, Ordering::AcqRel);
+        LAST_WINDOW.store(win, Ordering::Release);
+        LAST_PIXEL.store(pixel, Ordering::Release);
+        0
+    }
+    unsafe extern "C" fn mock_clear(_dpy: *mut c_void, _win: u64) -> i32 {
+        let _: usize = CLEAR_CALLS.fetch_add(1, Ordering::AcqRel);
+        0
+    }
+    unsafe extern "C" fn mock_raise(_dpy: *mut c_void, win: u64) -> i32 {
+        let _: usize = RAISE_CALLS.fetch_add(1, Ordering::AcqRel);
+        LAST_WINDOW.store(win, Ordering::Release);
+        0
+    }
+    unsafe extern "C" fn mock_flush(_dpy: *mut c_void) -> i32 {
+        let _: usize = FLUSH_CALLS.fetch_add(1, Ordering::AcqRel);
+        0
+    }
+    BG_CALLS.store(0, Ordering::Release);
+    CLEAR_CALLS.store(0, Ordering::Release);
+    RAISE_CALLS.store(0, Ordering::Release);
+    FLUSH_CALLS.store(0, Ordering::Release);
+    LAST_PIXEL.store(0, Ordering::Release);
+    LAST_WINDOW.store(0, Ordering::Release);
+    let empty: LinuxX11Syms = LinuxX11Syms::default();
+    linux_x11_set_window_background(0, 0, LINUX_INIT_BG_DARK, 24, true);
+    linux_x11_set_window_background_with_syms(&empty, 1, 77, LINUX_INIT_BG_DARK, 24, true);
+    linux_x11_raise_window_with_syms(&empty, 1, 77);
+    let syms: LinuxX11Syms = LinuxX11Syms {
+        set_window_background: mock_set_bg as *const () as usize,
+        clear_window: mock_clear as *const () as usize,
+        raise_window: mock_raise as *const () as usize,
+        flush: mock_flush as *const () as usize,
+        ..LinuxX11Syms::default()
+    };
+    linux_x11_set_window_background_with_syms(&syms, 0, 77, LINUX_INIT_BG_DARK, 24, true);
+    linux_x11_set_window_background_with_syms(&syms, 1, 0, LINUX_INIT_BG_DARK, 24, true);
+    linux_x11_raise_window_with_syms(&syms, 0, 77);
+    linux_x11_raise_window_with_syms(&syms, 1, 0);
+    assert_eq!(BG_CALLS.load(Ordering::Acquire), 0);
+    assert_eq!(CLEAR_CALLS.load(Ordering::Acquire), 0);
+    assert_eq!(RAISE_CALLS.load(Ordering::Acquire), 0);
+    assert_eq!(FLUSH_CALLS.load(Ordering::Acquire), 0);
+    linux_x11_set_window_background_with_syms(&syms, 1, 42, LINUX_INIT_BG_DARK, 24, true);
+    assert_eq!(BG_CALLS.load(Ordering::Acquire), 1);
+    assert_eq!(CLEAR_CALLS.load(Ordering::Acquire), 1);
+    assert_eq!(FLUSH_CALLS.load(Ordering::Acquire), 1);
+    assert_eq!(LAST_WINDOW.load(Ordering::Acquire), 42);
+    assert_eq!(LAST_PIXEL.load(Ordering::Acquire), 0x0009_090B);
+    linux_x11_set_window_background_with_syms(&syms, 1, 43, LINUX_INIT_BG_LIGHT, 32, false);
+    assert_eq!(BG_CALLS.load(Ordering::Acquire), 2);
+    assert_eq!(CLEAR_CALLS.load(Ordering::Acquire), 1);
+    assert_eq!(FLUSH_CALLS.load(Ordering::Acquire), 2);
+    assert_eq!(LAST_WINDOW.load(Ordering::Acquire), 43);
+    assert_eq!(LAST_PIXEL.load(Ordering::Acquire), 0xFFFA_FAFA);
+    linux_x11_raise_window_with_syms(&syms, 1, 99);
+    assert_eq!(RAISE_CALLS.load(Ordering::Acquire), 1);
+    assert_eq!(FLUSH_CALLS.load(Ordering::Acquire), 3);
+    assert_eq!(LAST_WINDOW.load(Ordering::Acquire), 99);
+    let no_flush: LinuxX11Syms = LinuxX11Syms {
+        set_window_background: mock_set_bg as *const () as usize,
+        raise_window: mock_raise as *const () as usize,
+        ..LinuxX11Syms::default()
+    };
+    linux_x11_set_window_background_with_syms(&no_flush, 1, 44, LINUX_INIT_BG_DARK, 24, true);
+    linux_x11_raise_window_with_syms(&no_flush, 1, 45);
+    assert_eq!(BG_CALLS.load(Ordering::Acquire), 3);
+    assert_eq!(CLEAR_CALLS.load(Ordering::Acquire), 1);
+    assert_eq!(RAISE_CALLS.load(Ordering::Acquire), 2);
+    assert_eq!(FLUSH_CALLS.load(Ordering::Acquire), 3);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_platform_background_color_set_visible_and_active_wake_fd_are_headless_safe() {
+    let mut linux: LinuxPlatform = LinuxPlatform::default();
+    let wake_fd: i32 = linux.get_wake_write_fd();
+    if wake_fd >= 0 {
+        assert!(LINUX_ACTIVE_WAKE_WRITE_FD.load(Ordering::Acquire) >= 0);
+        assert!(linux_wake_active_event_loop());
+    }
+    let wid_x11: WindowId = WindowId::new(701);
+    let wid_wl: WindowId = WindowId::new(702);
+    let wid_missing: WindowId = WindowId::new(703);
+    let mut rec_x11: LinuxWindowRecord = make_headless_linux_record(wid_x11, false);
+    rec_x11.set_revealed(false);
+    let _: Option<LinuxWindowRecord> = linux.get_mut_windows().insert(wid_x11, rec_x11);
+    let _: Option<LinuxWindowRecord> = linux
+        .get_mut_windows()
+        .insert(wid_wl, make_headless_linux_record(wid_wl, true));
+    linux.set_window_background_color(wid_missing, LINUX_INIT_BG_DARK);
+    linux.set_window_background_color(wid_wl, LINUX_INIT_BG_DARK);
+    linux.set_window_background_color(wid_x11, LINUX_INIT_BG_DARK);
+    if let Some(rec) = linux.get_mut_windows().get_mut(&wid_x11) {
+        rec.set_revealed(true);
+    }
+    linux.set_window_background_color(wid_x11, LINUX_INIT_BG_LIGHT);
+    linux
+        .apply_command(WindowCommand::SetVisible(wid_x11, true))
+        .expect("x11 visible");
+    linux
+        .apply_command(WindowCommand::SetVisible(wid_wl, true))
+        .expect("wl visible");
+    linux
+        .apply_command(WindowCommand::Close(wid_wl))
+        .expect("close wl");
+    linux
+        .apply_command(WindowCommand::Close(wid_x11))
+        .expect("close x11");
+    drop(linux);
+}
+
+#[cfg(target_os = "windows")]
+#[test]
+fn windows_colorref_luminance_initial_bg_and_zero_hwnd_guards_succeed() {
+    assert_eq!(
+        win32_color_to_colorref(Color::rgba(0x12, 0x34, 0x56, 0xFF)),
+        0x0056_3412
+    );
+    assert_eq!(win32_color_to_colorref(WIN32_INIT_BG_DARK), 0x000B_0909);
+    assert_eq!(win32_color_to_colorref(WIN32_INIT_BG_LIGHT), 0x00FA_FAFA);
+    assert!(win32_color_is_dark(WIN32_INIT_BG_DARK));
+    assert!(!win32_color_is_dark(WIN32_INIT_BG_LIGHT));
+    assert!(win32_color_is_dark(Color::rgba(0, 0, 0, 255)));
+    assert!(!win32_color_is_dark(Color::rgba(255, 255, 255, 255)));
+    let cfg_auto: WindowConfig = WindowConfig::default();
+    assert_eq!(
+        win32_initial_window_bg_color(&cfg_auto, ThemeMode::Dark),
+        WIN32_INIT_BG_DARK
+    );
+    assert_eq!(
+        win32_initial_window_bg_color(&cfg_auto, ThemeMode::Light),
+        WIN32_INIT_BG_LIGHT
+    );
+    let mut cfg_dark: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = cfg_dark.set_preferred_theme(Some(ThemeMode::Dark));
+    assert_eq!(
+        win32_initial_window_bg_color(&cfg_dark, ThemeMode::Light),
+        WIN32_INIT_BG_DARK
+    );
+    let mut cfg_light: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = cfg_light.set_preferred_theme(Some(ThemeMode::Light));
+    assert_eq!(
+        win32_initial_window_bg_color(&cfg_light, ThemeMode::Dark),
+        WIN32_INIT_BG_LIGHT
+    );
+    win32_apply_window_background_color(0, WIN32_INIT_BG_DARK);
+    win32_release_window_background_brush(0);
+    let mut win: WindowsPlatform = WindowsPlatform::default();
+    win.set_window_background_color(WindowId::new(999), WIN32_INIT_BG_DARK);
+}

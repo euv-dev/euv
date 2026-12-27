@@ -195,3 +195,21 @@ pub struct A11yBridgeSync {
     #[get(type(copy))]
     pub(crate) bytes_saved_vs_full: u64,
 }
+
+/// Incremental DOM reconciliation plan emitted by `A11yTree::plan_dom_reconcile` for `#euv-a11y-root`.
+#[cfg(any(test, all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
+#[derive(Clone, Debug, Default, Eq, Getter, PartialEq)]
+pub(crate) struct A11yDomReconcilePlan {
+    /// Node identifiers whose DOM mirror elements must be detached and removed from the mounted cache.
+    #[get(pub(crate))]
+    pub(crate) remove: Vec<NodeId>,
+    /// Node identifiers requiring a newly created DOM mirror element (new nodes or tag-changed replacements).
+    #[get(pub(crate))]
+    pub(crate) create: Vec<NodeId>,
+    /// Mounted node identifiers whose existing DOM mirror elements are patched in place without detaching focus.
+    #[get(pub(crate))]
+    pub(crate) patch_in_place: Vec<NodeId>,
+    /// Container parents (`None` for `#euv-a11y-root`, `Some(id)` for mounted containers) requiring child-order reconciliation.
+    #[get(pub(crate))]
+    pub(crate) reorder_parents: Vec<Option<NodeId>>,
+}

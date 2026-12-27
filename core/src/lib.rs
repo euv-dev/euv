@@ -74,10 +74,20 @@ use std::mem::size_of_val;
 use std::net::TcpListener;
 #[cfg(windows)]
 use std::os::windows::io::AsRawHandle;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(target_os = "linux")]
+use std::process::ChildStdout;
+#[cfg(all(
+    test,
+    not(any(
+        target_arch = "wasm32",
+        target_os = "macos",
+        target_os = "linux",
+        target_os = "windows"
+    ))
+))]
 use std::process::Output;
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Child, Command, ExitStatus, Output, Stdio};
 #[cfg(target_os = "android")]
 use std::ptr::copy_nonoverlapping;
 #[cfg(any(all(unix, not(target_os = "android")), windows))]
@@ -96,9 +106,10 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
     error::Error,
     f32::consts::{FRAC_PI_2, FRAC_PI_3, PI, SQRT_2, TAU},
+    f64::consts,
     fmt::{self, Formatter},
     hash::{Hash, Hasher},
-    io::{self, ErrorKind, Write},
+    io::{self, Cursor, ErrorKind, Read, Seek, SeekFrom, Write},
     marker::PhantomData,
     mem::{MaybeUninit, align_of, replace, size_of, swap, take, transmute},
     ops::{Add, Mul, Sub},
@@ -117,25 +128,26 @@ use std::{
     backtrace::Backtrace,
     env,
     ffi::OsStr,
-    fs::{self, File},
+    fs::{self, File, Metadata},
     hint::spin_loop,
-    io::{BufRead, BufReader, IsTerminal, Read, Seek, SeekFrom, stderr, stdout},
+    io::{BufRead, BufReader, IsTerminal, stderr, stdout},
     net::{SocketAddr, TcpStream, ToSocketAddrs},
+    num::NonZeroUsize,
     panic::resume_unwind,
     str::Lines,
     sync::{Arc, OnceLock},
     thread::{
-        Builder, JoinHandle, Thread, available_parallelism, current, park, park_timeout, sleep,
-        spawn, yield_now,
+        self, Builder, JoinHandle, ScopedJoinHandle, Thread, available_parallelism, current, park,
+        park_timeout, scope, sleep, spawn, yield_now,
     },
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
 #[cfg(unix)]
 use std::{mem::zeroed, os::unix::io::AsRawFd, sync::atomic::AtomicI32};
-#[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+#[cfg(any(test, all(target_arch = "wasm32", feature = "guest-wasm")))]
 use storage::{
-    KV_GUEST_STORAGE_OP_CLEAR, KV_GUEST_STORAGE_OP_REMOVE, KV_GUEST_STORAGE_OP_SET,
-    encode_guest_storage_op,
+    KV_GUEST_STORAGE_OP_CLEAR, KV_GUEST_STORAGE_OP_GET, KV_GUEST_STORAGE_OP_REMOVE,
+    KV_GUEST_STORAGE_OP_SET, encode_guest_storage_op,
 };
 #[cfg(any(test, windows, target_os = "android", target_os = "linux"))]
 #[cfg(not(target_arch = "wasm32"))]
@@ -168,7 +180,7 @@ use {
     wasm_bindgen::{Clamped, JsCast, JsValue, closure::Closure},
     web_sys::{
         self, CanvasRenderingContext2d, Document, DomRect, Element, HtmlCanvasElement, HtmlElement,
-        ImageData, MediaQueryList, Navigator, Performance, Response, Storage,
+        ImageData, MediaQueryList, Navigator, Node, Performance, Response, Storage,
         WebGl2RenderingContext, WebGlBuffer, WebGlFramebuffer, WebGlProgram, WebGlRenderbuffer,
         WebGlShader, WebGlTexture, WebGlUniformLocation, WebGlVertexArrayObject, Window, console,
         window,

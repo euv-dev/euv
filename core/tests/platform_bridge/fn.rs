@@ -955,3 +955,288 @@ fn harmony_pc_miniapp_13_quickapp_wearable_and_ios_metal_archive_guard() {
     assert_eq!(pc.get_window_mode(), HarmonyWindowMode::Floating);
     assert!(!pc.is_frame_pump_paused());
 }
+
+fn notif_click_route_test_lock() -> MutexGuard<'static, ()> {
+    static LOCK: Mutex<()> = Mutex::new(());
+    LOCK.lock()
+        .unwrap_or_else(|poisoned: PoisonError<MutexGuard<'static, ()>>| poisoned.into_inner())
+}
+
+#[test]
+fn desktop_notification_click_route_queue_sanitizes_caps_and_drains() {
+    let _guard: MutexGuard<'static, ()> = notif_click_route_test_lock();
+    let _: Vec<String> = drain_pending_notification_click_routes();
+    assert!(drain_pending_notification_click_routes().is_empty());
+    assert!(!enqueue_notification_click_route(""));
+    assert!(!enqueue_notification_click_route("   \r\n\t  "));
+    assert!(enqueue_notification_click_route(
+        "  euv://settings?tab=updates\r\n|extra  "
+    ));
+    let sanitized: Vec<String> = drain_pending_notification_click_routes();
+    assert_eq!(
+        sanitized,
+        vec!["euv://settings?tab=updates   extra".to_string()]
+    );
+    assert!(drain_pending_notification_click_routes().is_empty());
+    let total: usize = NOTIFICATION_CLICK_ROUTE_QUEUE_CAP + 5;
+    for idx in 0..total {
+        assert!(enqueue_notification_click_route(&format!(
+            "euv://item/{idx}"
+        )));
+    }
+    let drained: Vec<String> = drain_pending_notification_click_routes();
+    assert_eq!(drained.len(), NOTIFICATION_CLICK_ROUTE_QUEUE_CAP);
+    assert_eq!(drained.first().map(String::as_str), Some("euv://item/5"));
+    assert_eq!(
+        drained.last().map(String::as_str),
+        Some(format!("euv://item/{}", total - 1).as_str())
+    );
+    assert!(drain_pending_notification_click_routes().is_empty());
+}
+
+#[test]
+fn headless_app_step_frame_dispatches_notification_click_routes() {
+    let _guard: MutexGuard<'static, ()> = notif_click_route_test_lock();
+    let _: Vec<String> = drain_pending_notification_click_routes();
+    reset_reactive_runtime();
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(240, 120).set_render(RenderConfig::software());
+    let mut config_spec: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = config_spec.set_window(win).set_mode(AppMode::Headless);
+    let mut app: App = App::new(config_spec).expect("headless app");
+    let received_links: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+    let links_clone: Rc<RefCell<Vec<String>>> = Rc::clone(&received_links);
+    let _: NodeId = app.mount(move || {
+        let links_inner: Rc<RefCell<Vec<String>>> = Rc::clone(&links_clone);
+        let _: SystemEventSubscription = SystemEventSubscription::on_deep_link(move |uri: &str| {
+            links_inner.borrow_mut().push(uri.to_string());
+        });
+        let mut ctx: Context = current_context();
+        ctx.view(Style::default())
+    });
+    assert!(enqueue_notification_click_route(
+        "euv://settings?tab=updates"
+    ));
+    assert!(enqueue_notification_click_route("/settings"));
+    let _: FrameStats = app.step_frame().expect("step frame");
+    let expected: DeepLinkEvent = DeepLinkEvent::parse("euv://settings?tab=updates").unwrap();
+    assert_eq!(app.get_deep_link().get_untracked(), Some(expected));
+    let observed: Vec<String> = received_links.borrow().clone();
+    assert!(
+        observed
+            .iter()
+            .any(|uri: &String| uri == "euv://settings?tab=updates")
+    );
+    assert!(observed.iter().any(|uri: &String| uri == "/settings"));
+}
+
+#[test]
+fn linux_gdbus_notification_args_and_signal_parsers_roundtrip() {
+    let args_click: Vec<String> = build_gdbus_notify_args(
+        "Euv App",
+        0,
+        "Download '1'\nDone",
+        "Tap to open",
+        Some(42),
+        true,
+        "dl-1",
+    );
+    assert_eq!(args_click.first().map(String::as_str), Some("call"));
+    assert!(args_click.iter().any(|a: &String| a == "--session"));
+    assert!(
+        args_click
+            .iter()
+            .any(|a: &String| a == "org.freedesktop.Notifications.Notify")
+    );
+    assert!(
+        args_click
+            .iter()
+            .any(|a: &String| a == "['default', 'Open']")
+    );
+    assert!(args_click.iter().any(|a: &String| {
+        a.contains("'x-canonical-private-synchronous': <'dl-1'>")
+            && a.contains("'value': <int32 42>")
+    }));
+    assert!(
+        args_click
+            .iter()
+            .any(|a: &String| a.contains("\\'1\\'") && !a.contains('\n'))
+    );
+    let args_plain: Vec<String> =
+        build_gdbus_notify_args("Euv", 9, "Done", "Body", None, false, "");
+    assert!(args_plain.iter().any(|a: &String| a == "9"));
+    assert!(args_plain.iter().any(|a: &String| a == "[]"));
+    assert!(args_plain.iter().any(|a: &String| a == "{}"));
+    assert_eq!(parse_gdbus_notify_id("(uint32 42,)"), Some(42));
+    assert_eq!(parse_gdbus_notify_id("(7,)"), Some(7));
+    assert_eq!(parse_gdbus_notify_id("(uint32 0,)"), None);
+    assert_eq!(parse_gdbus_notify_id("invalid"), None);
+    assert_eq!(
+        parse_gdbus_action_invoked(
+            "/org/freedesktop/Notifications: org.freedesktop.Notifications.ActionInvoked (uint32 42, 'default')"
+        ),
+        Some((42, "default".to_string()))
+    );
+    assert_eq!(
+        parse_gdbus_action_invoked(
+            "/org/freedesktop/Notifications: org.freedesktop.Notifications.ActionInvoked (9, \"open\")"
+        ),
+        Some((9, "open".to_string()))
+    );
+    assert_eq!(
+        parse_gdbus_action_invoked(
+            "/org/freedesktop/Notifications: org.freedesktop.Notifications.ActionInvoked (uint32 0, 'default')"
+        ),
+        None
+    );
+    assert_eq!(
+        parse_gdbus_action_invoked(
+            "/org/freedesktop/Notifications: org.freedesktop.Notifications.ActionInvoked (uint32 5, '')"
+        ),
+        None
+    );
+    assert_eq!(
+        parse_gdbus_action_invoked(
+            "/org/freedesktop/Notifications: org.freedesktop.Notifications.OtherSignal (uint32 5, 'default')"
+        ),
+        None
+    );
+    assert_eq!(
+        parse_gdbus_notification_closed(
+            "/org/freedesktop/Notifications: org.freedesktop.Notifications.NotificationClosed (uint32 42, uint32 2)"
+        ),
+        Some((42, 2))
+    );
+    assert_eq!(
+        parse_gdbus_notification_closed(
+            "/org/freedesktop/Notifications: org.freedesktop.Notifications.NotificationClosed (7, 1)"
+        ),
+        Some((7, 1))
+    );
+    assert_eq!(
+        parse_gdbus_notification_closed(
+            "/org/freedesktop/Notifications: org.freedesktop.Notifications.NotificationClosed (uint32 0, uint32 1)"
+        ),
+        None
+    );
+    assert_eq!(parse_gdbus_notification_closed("unrelated line"), None);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_un_notification_guards_unbundled_test_process() {
+    assert!(!macos_has_app_bundle_id());
+    assert!(!macos_dispatch_un_notification(
+        "notif-test-1",
+        "Euv",
+        "Body",
+        "euv://home"
+    ));
+}
+
+#[test]
+fn system_event_terminate_flushes_storage_and_drop_disposes_root_scope() {
+    reset_reactive_runtime();
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(240, 120).set_render(RenderConfig::software());
+    let mut config_spec: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = config_spec.set_window(win).set_mode(AppMode::Headless);
+    let mut app: App = App::new(config_spec).expect("headless app");
+    let cleanup_ran: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+    let cleanup_clone: Rc<Cell<bool>> = Rc::clone(&cleanup_ran);
+    let _: NodeId = app.mount(move || {
+        let flag: Rc<Cell<bool>> = Rc::clone(&cleanup_clone);
+        on_cleanup(move || {
+            flag.set(true);
+        });
+        let mut ctx: Context = current_context();
+        ctx.view(Style::default())
+    });
+    app.get_mut_storage()
+        .set_item("session_key".to_string(), "persisted_val".to_string());
+    assert!(app.get_running());
+    assert!(!cleanup_ran.get());
+    app.dispatch_system_event(SystemEvent::Terminate);
+    assert!(!app.get_running());
+    assert_eq!(app.app_state(), AppState::Terminated);
+    assert!(!cleanup_ran.get());
+    assert_eq!(
+        app.get_context().storage_get("session_key"),
+        Some("persisted_val".to_string())
+    );
+    drop(app);
+    assert!(cleanup_ran.get());
+}
+
+#[test]
+fn notification_click_route_queue_enforces_empty_guard_fifo_and_capacity() {
+    let _: Vec<String> = drain_pending_notification_click_routes();
+    assert!(drain_pending_notification_click_routes().is_empty());
+    assert!(!enqueue_notification_click_route(""));
+    assert!(!enqueue_notification_click_route("   \r\n  "));
+    let total: usize = NOTIFICATION_CLICK_ROUTE_QUEUE_CAP + 4;
+    for idx in 0..total {
+        assert!(enqueue_notification_click_route(&format!(
+            "euv://route/{idx}"
+        )));
+    }
+    let drained: Vec<String> = drain_pending_notification_click_routes();
+    assert_eq!(drained.len(), NOTIFICATION_CLICK_ROUTE_QUEUE_CAP);
+    assert_eq!(drained[0], "euv://route/4");
+    assert_eq!(
+        drained[NOTIFICATION_CLICK_ROUTE_QUEUE_CAP - 1],
+        format!("euv://route/{}", total - 1)
+    );
+    assert!(drain_pending_notification_click_routes().is_empty());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_un_notification_delegate_and_completion_blocks_work() {
+    static WILL_PRESENT_OPTS: AtomicUsize = AtomicUsize::new(0);
+    static DID_RECEIVE_HITS: AtomicUsize = AtomicUsize::new(0);
+    unsafe extern "C" fn record_will_present(_block: *mut c_void, opts: usize) {
+        WILL_PRESENT_OPTS.store(opts, Ordering::SeqCst);
+    }
+    unsafe extern "C" fn record_did_receive(_block: *mut c_void) {
+        let _: usize = DID_RECEIVE_HITS.fetch_add(1, Ordering::SeqCst);
+    }
+    assert!(!macos_ensure_un_delegate(null_mut()));
+    WILL_PRESENT_OPTS.store(0, Ordering::SeqCst);
+    DID_RECEIVE_HITS.store(0, Ordering::SeqCst);
+    let mut present_block: MacOsObjCBlockLiteral = MacOsObjCBlockLiteral {
+        _isa: null_mut(),
+        _flags: 0,
+        _reserved: 0,
+        invoke: record_will_present as *const c_void,
+        _descriptor: null(),
+    };
+    let mut receive_block: MacOsObjCBlockLiteral = MacOsObjCBlockLiteral {
+        _isa: null_mut(),
+        _flags: 0,
+        _reserved: 0,
+        invoke: record_did_receive as *const c_void,
+        _descriptor: null(),
+    };
+    unsafe {
+        macos_un_will_present(
+            null_mut(),
+            null_mut(),
+            null_mut(),
+            null_mut(),
+            (&mut present_block as *mut MacOsObjCBlockLiteral).cast::<c_void>(),
+        );
+        macos_un_did_receive_response(
+            null_mut(),
+            null_mut(),
+            null_mut(),
+            null_mut(),
+            (&mut receive_block as *mut MacOsObjCBlockLiteral).cast::<c_void>(),
+        );
+    }
+    assert_eq!(
+        WILL_PRESENT_OPTS.load(Ordering::SeqCst),
+        MACOS_UN_PRESENT_OPTIONS
+    );
+    assert_eq!(DID_RECEIVE_HITS.load(Ordering::SeqCst), 1);
+}

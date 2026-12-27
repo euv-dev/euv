@@ -23,6 +23,9 @@ pub(crate) static WL_CALLBACK_LISTENER: WlCallbackListener = WlCallbackListener 
 /// Monotonic sequence counter guaranteeing unique `/dev/shm` fallback filenames per process.
 pub(crate) static LINUX_SHM_SEQ: AtomicU64 = AtomicU64::new(1);
 
+/// Active `LinuxPlatform` wake-pipe write file descriptor (`-1` when none is registered) so background threads wake `poll()` immediately.
+pub(crate) static LINUX_ACTIVE_WAKE_WRITE_FD: AtomicI32 = AtomicI32::new(-1);
+
 /// Static `wl_registry_listener` binding `wl_compositor` and `wl_shm` globals during Wayland setup.
 pub(crate) static WL_REGISTRY_LISTENER: WlRegistryListener = WlRegistryListener {
     global: linux_wl_registry_global,

@@ -616,6 +616,7 @@ impl Default for DynamicUpdateHub {
             routes_signal: Signal::new_detached(0),
             telemetry_signal: Signal::new_detached(DynamicTelemetry::default()),
             last_action: Signal::new_detached(None),
+            next_action_handler_id: 1,
             action_handlers: Vec::new(),
             hot_update_worker: None,
             hot_update_cache_dir: None,
@@ -1516,14 +1517,41 @@ impl DynamicUpdateHub {
     ///
     /// - `&Self` - Hub reference.
     /// - `CallbackFn` - Action callback receiving `&DynamicActionEvent`.
-    pub fn on_action<CallbackFn>(&self, handler: CallbackFn)
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Unique listener handle passed to `off_action` to unsubscribe.
+    pub fn on_action<CallbackFn>(&self, handler: CallbackFn) -> u64
     where
         CallbackFn: FnMut(&DynamicActionEvent) + 'static,
     {
         let callback_fn: DynamicActionCallback = Rc::new(RefCell::new(handler));
         self.with_state_mut(|state: &mut DynamicHubState| {
-            state.action_handlers.push(callback_fn);
-        });
+            let listener_id: u64 = state.next_action_handler_id;
+            state.next_action_handler_id = state.next_action_handler_id.saturating_add(1).max(1);
+            state.action_handlers.push((listener_id, callback_fn));
+            listener_id
+        })
+    }
+
+    /// Unsubscribes a previously registered action listener by its handle returned from `on_action`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Hub reference.
+    /// - `u64` - Listener handle returned by `on_action`.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when a matching listener was removed.
+    pub fn off_action(&self, listener_id: u64) -> bool {
+        self.with_state_mut(|state: &mut DynamicHubState| {
+            let before: usize = state.action_handlers.len();
+            state
+                .action_handlers
+                .retain(|(id, _): &(u64, DynamicActionCallback)| *id != listener_id);
+            state.action_handlers.len() < before
+        })
     }
 
     /// Dispatches a `DynamicActionEvent` to all registered handlers and updates `last_action` + telemetry.
@@ -1541,8 +1569,13 @@ impl DynamicUpdateHub {
         ) = self.with_state_mut(|state: &mut DynamicHubState| {
             let mut tel: DynamicTelemetry = state.telemetry_signal.get_untracked();
             tel.set_actions_dispatched(tel.get_actions_dispatched().saturating_add(1));
+            let active_handlers: Vec<DynamicActionCallback> = state
+                .action_handlers
+                .iter()
+                .map(|(_, cb): &(u64, DynamicActionCallback)| Rc::clone(cb))
+                .collect();
             (
-                state.action_handlers.clone(),
+                active_handlers,
                 state.last_action,
                 state.telemetry_signal,
                 tel,
@@ -1929,6 +1962,7 @@ impl DynamicUpdateHub {
             routes_signal: Signal::new_detached(0),
             telemetry_signal: Signal::new_detached(DynamicTelemetry::default()),
             last_action: Signal::new_detached(None),
+            next_action_handler_id: 1,
             action_handlers: Vec::new(),
             hot_update_worker: None,
             hot_update_cache_dir: None,
