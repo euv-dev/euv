@@ -2339,8 +2339,12 @@ fn round2_mobile_host_templates_expose_live_updater_progress_and_guest_sync() {
     assert!(android_rs.contains("push_guest_updater_sync"));
     assert!(android_rs.contains(".total"));
     assert!(android_rs.contains("android_call_http_download(&url_owned, &dest_str)"));
+    assert!(!android_rs.contains("get_monospace"));
+    assert!(android_rs.contains("FontFamily::Serif"));
+    assert!(android_rs.contains("FontFamily::Monospace"));
     let android_java: &str = include_str!("../../src/builder/android/euv_native_bridge.java.tmpl");
     assert!(android_java.contains("Accept-Encoding"));
+    assert!(android_java.contains("Typeface.SERIF"));
     assert!(android_java.contains("destPath + \".total\""));
     assert!(android_java.contains("Content-Range"));
     let ios_rs: &str = include_str!("../../src/builder/apple/ios_host_lib.rs.tmpl");

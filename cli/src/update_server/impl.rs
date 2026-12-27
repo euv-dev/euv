@@ -2245,6 +2245,7 @@ impl UpdateServerHandle {
         } = self;
         state.stop();
         unregister_server_state_for_addr(*address);
+        thread::sleep(Duration::from_millis(25));
         if let (Some(ctrl), Some(runtime_ref)) = (control.take(), runtime.take()) {
             runtime_ref.block_on(async move {
                 ctrl.shutdown().await;

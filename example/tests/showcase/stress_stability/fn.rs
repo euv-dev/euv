@@ -713,3 +713,45 @@ fn showcase_cold_start_first_frame_produces_non_blank_pixels_without_blocking() 
     );
     ReactiveRuntime::reset();
 }
+
+#[test]
+fn showcase_persisted_settings_encode_decode_covers_all_keys_and_invalid_inputs() {
+    let mut cfg: ShowcasePersistedSettings = ShowcasePersistedSettings::default();
+    let _: &mut ShowcasePersistedSettings = cfg
+        .set_auto_hide_chrome(false)
+        .set_show_fps_hud(false)
+        .set_swipe_routing(false)
+        .set_reduced_motion(true)
+        .set_adaptive_auto_switch(true)
+        .set_game_audio_muted(true)
+        .set_engine3d_preset_idx(3)
+        .set_engine3d_rt_idx(2)
+        .set_engine3d_tsr_idx(2)
+        .set_engine3d_res_scale_pct(85)
+        .set_engine3d_vehicle_idx(1)
+        .set_engine3d_time_preset_idx(3)
+        .set_engine3d_weather_idx(2)
+        .set_engine3d_camera_mode(2)
+        .set_water_fill_pct(65)
+        .set_water_viscosity_idx(1)
+        .set_water_buoyant_enabled(false);
+    let wire: String = cfg.encode();
+    let noisy_wire: String = format!("malformed_no_eq;unknown_key=99;{wire}");
+    let decoded: ShowcasePersistedSettings =
+        ShowcasePersistedSettings::decode(&noisy_wire).unwrap();
+    assert_eq!(decoded, cfg);
+    assert!(ShowcasePersistedSettings::decode("").is_none());
+    assert!(ShowcasePersistedSettings::decode("only_bad_token;unknown=1").is_none());
+    let true_false_wire: &str = "auto_hide_chrome=true;show_fps_hud=false;swipe_routing=true;reduced_motion=false;adaptive_auto_switch=true;game_audio_muted=false;water_buoyant_enabled=true";
+    let decoded_tf: ShowcasePersistedSettings =
+        ShowcasePersistedSettings::decode(true_false_wire).unwrap();
+    assert!(decoded_tf.get_auto_hide_chrome());
+    assert!(!decoded_tf.get_show_fps_hud());
+    assert!(decoded_tf.get_swipe_routing());
+    assert!(!decoded_tf.get_reduced_motion());
+    assert!(decoded_tf.get_adaptive_auto_switch());
+    assert!(!decoded_tf.get_game_audio_muted());
+    assert!(decoded_tf.get_water_buoyant_enabled());
+    let bad_values_wire: &str = "auto_hide_chrome=bad;show_fps_hud=bad;swipe_routing=bad;reduced_motion=bad;adaptive_auto_switch=bad;game_audio_muted=bad;engine3d_preset_idx=bad;engine3d_rt_idx=bad;engine3d_tsr_idx=bad;engine3d_res_scale_pct=bad;engine3d_vehicle_idx=bad;engine3d_time_preset_idx=bad;engine3d_weather_idx=bad;engine3d_camera_mode=bad;water_fill_pct=bad;water_viscosity_idx=bad;water_buoyant_enabled=bad";
+    assert!(ShowcasePersistedSettings::decode(bad_values_wire).is_none());
+}

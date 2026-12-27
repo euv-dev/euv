@@ -302,35 +302,39 @@ pub(crate) struct RtProbeRowScratch {
     pub(crate) buf_b: RtProbeRowStack,
 }
 
-/// Zero-copy borrowed view over one contiguous row of SoA RT probes (stack-denoised or wide pre-denoised).
+/// Zero-copy borrowed view over one contiguous row of SoA RT probes (stack-denoised or wide pre-denoised) storing pre-validated raw pointers and a shared maximum index to eliminate per-corner slice bounds checks.
 #[derive(Clone, Copy)]
 pub(crate) struct RtProbeRowView<'a> {
-    /// Sun visibility slice for this row.
-    pub(crate) shadow: &'a [f32],
-    /// Reflection red slice.
-    pub(crate) refl_r: &'a [f32],
-    /// Reflection green slice.
-    pub(crate) refl_g: &'a [f32],
-    /// Reflection blue slice.
-    pub(crate) refl_b: &'a [f32],
-    /// Lumen GI red slice.
-    pub(crate) gi_r: &'a [f32],
-    /// Lumen GI green slice.
-    pub(crate) gi_g: &'a [f32],
-    /// Lumen GI blue slice.
-    pub(crate) gi_b: &'a [f32],
-    /// Ambient occlusion slice.
-    pub(crate) ao: &'a [f32],
-    /// Linear depth slice.
-    pub(crate) depth: &'a [f32],
-    /// Normal X slice.
-    pub(crate) nx: &'a [f32],
-    /// Normal Y slice.
-    pub(crate) ny: &'a [f32],
-    /// Normal Z slice.
-    pub(crate) nz: &'a [f32],
-    /// Validity flags slice.
-    pub(crate) valid: &'a [u8],
+    /// Sun visibility pointer for this row.
+    pub(crate) shadow: *const f32,
+    /// Reflection red pointer.
+    pub(crate) refl_r: *const f32,
+    /// Reflection green pointer.
+    pub(crate) refl_g: *const f32,
+    /// Reflection blue pointer.
+    pub(crate) refl_b: *const f32,
+    /// Lumen GI red pointer.
+    pub(crate) gi_r: *const f32,
+    /// Lumen GI green pointer.
+    pub(crate) gi_g: *const f32,
+    /// Lumen GI blue pointer.
+    pub(crate) gi_b: *const f32,
+    /// Ambient occlusion pointer.
+    pub(crate) ao: *const f32,
+    /// Linear depth pointer.
+    pub(crate) depth: *const f32,
+    /// Normal X pointer.
+    pub(crate) nx: *const f32,
+    /// Normal Y pointer.
+    pub(crate) ny: *const f32,
+    /// Normal Z pointer.
+    pub(crate) nz: *const f32,
+    /// Validity flags pointer.
+    pub(crate) valid: *const u8,
+    /// Maximum in-bounds column index valid across all 13 pointers.
+    pub(crate) max_idx: usize,
+    /// Lifetime anchor tying all 13 pointers to the borrowed backing row.
+    pub(crate) marker: PhantomData<&'a [f32]>,
 }
 
 /// 16-byte-aligned 2x2 bilinear probe cell packed into 4-lane SIMD arrays and cached across consecutive horizontal pixels sharing `(gx0, gx1, tid)`.

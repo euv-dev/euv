@@ -61,7 +61,7 @@ public final class EuvNativeBridge {
     private static Bitmap glyphBitmap = null;
     private static Canvas glyphCanvas = null;
     private static int[] glyphPixels = new int[0];
-    private static final Typeface[] GLYPH_TYPEFACES = new Typeface[8];
+    private static final Typeface[] GLYPH_TYPEFACES = new Typeface[16];
 
     private static PendingIntent buildNotificationPendingIntent(Activity act, int requestCode, String targetUri) {
         Intent launch = new Intent(act, EuvActivity.class);
@@ -80,13 +80,14 @@ public final class EuvNativeBridge {
     }
 
     private static Typeface resolveTypeface(int styleFlags) {
-        int idx = styleFlags & 7;
+        int idx = styleFlags & 15;
         Typeface cached = GLYPH_TYPEFACES[idx];
         if (cached != null) return cached;
         boolean bold = (idx & 1) != 0;
         boolean italic = (idx & 2) != 0;
         boolean mono = (idx & 4) != 0;
-        Typeface base = mono ? Typeface.MONOSPACE : Typeface.SANS_SERIF;
+        boolean serif = (idx & 8) != 0;
+        Typeface base = mono ? Typeface.MONOSPACE : (serif ? Typeface.SERIF : Typeface.SANS_SERIF);
         Typeface created;
         if (Build.VERSION.SDK_INT >= 28) {
             created = Typeface.create(base, bold ? 700 : 400, italic);

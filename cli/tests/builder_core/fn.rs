@@ -407,6 +407,10 @@ fn web_zero_js_packaging_preserves_css_preload_export_stripping_and_404_parity()
     assert!(WEB_SHELL_BOOT_BODY.contains("WebAssembly.compileStreaming"));
     assert!(WEB_SHELL_BOOT_BODY.contains("WebAssembly.compile(ab)"));
     let temp_dir: PathBuf = make_temp_test_dir("web-pack");
+    let missing_wasm: PathBuf = temp_dir.join("missing.wasm");
+    let opt_tmp: PathBuf = temp_dir.join("missing.opt.wasm");
+    assert!(!run_optional_wasm_opt(&missing_wasm, &opt_tmp, true));
+    assert!(!run_optional_wasm_opt(&missing_wasm, &opt_tmp, false));
     fs::write(
         temp_dir.join("euv_example_bg.wasm"),
         b"\0asm\x01\0\0\0clean",

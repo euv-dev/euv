@@ -1183,3 +1183,25 @@ fn cli_servers_increment_occupied_ports_error_when_exhausted_and_notify_matching
     drop(blocker);
     let _: io::Result<()> = fs::remove_dir_all(&base);
 }
+
+#[test]
+fn blender_live_sync_server_increments_occupied_ports_and_errors_when_exhausted() {
+    let blocker: TcpListener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let occupied_port: u16 = blocker.local_addr().unwrap().port();
+    let mut exhausted_cfg: BlenderLiveSyncConfig = BlenderLiveSyncConfig::default();
+    let _: &mut BlenderLiveSyncConfig = exhausted_cfg
+        .set_host("127.0.0.1".to_string())
+        .set_port(occupied_port)
+        .set_max_port_scan(1);
+    let exhausted_err: io::Error = start_blender_live_sync_server(exhausted_cfg).unwrap_err();
+    assert_eq!(exhausted_err.kind(), ErrorKind::AddrInUse);
+    let mut fallback_cfg: BlenderLiveSyncConfig = BlenderLiveSyncConfig::default();
+    let _: &mut BlenderLiveSyncConfig = fallback_cfg
+        .set_host("127.0.0.1".to_string())
+        .set_port(occupied_port)
+        .set_max_port_scan(0);
+    let mut handle: BlenderLiveSyncHandle = start_blender_live_sync_server(fallback_cfg).unwrap();
+    assert!(handle.address().port() > occupied_port);
+    handle.shutdown();
+    drop(blocker);
+}

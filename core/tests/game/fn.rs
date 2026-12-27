@@ -10553,3 +10553,26 @@ fn smooth_legacy_pbr_vertex_colors_and_flat_water_lod_render_cleanly() {
     assert_eq!(city_img.get_width(), 240);
     assert!(renderer.get_last_stats().get_triangles_drawn() > 0);
 }
+
+#[test]
+fn engine3d_parallel_bloom_masks_inactive_rows_without_feedback_overflow() {
+    let bw: usize = 400;
+    let bh: usize = 240;
+    let len: usize = bw * bh;
+    let mut buf_a: Vec<[f32; 4]> = vec![[100.0, 100.0, 100.0, 0.0]; len];
+    let mut buf_b: Vec<[f32; 4]> = vec![[0.0; 4]; len];
+    let mut active: Vec<u8> = vec![0; len];
+    let mut bits: [u64; 9] = [0; 9];
+    bits[0] = 1_u64 << 10;
+    for _ in 0..8 {
+        for x in 0..bw {
+            buf_a[10 * bw + x] = [2.0, 2.0, 2.0, 0.0];
+        }
+        let has_bloom: bool =
+            Renderer3D::blur_bloom_and_mask(bw, bh, &mut buf_a, &mut buf_b, &mut active, &bits);
+        assert!(has_bloom);
+    }
+    assert_eq!(buf_a[200 * bw + 10], [0.0; 4]);
+    assert!(buf_a[10 * bw + 100][1].is_finite());
+    assert!(buf_a[10 * bw + 100][1] < 20.0);
+}

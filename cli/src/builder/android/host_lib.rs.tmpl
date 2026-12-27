@@ -13,7 +13,7 @@ use euv::{
     ANDROID_GLSL_ES3_SCENE_BOAT_VERT, ANDROID_GLSL_ES3_SCENE_FULLSCREEN_VERT,
     ANDROID_GLSL_ES3_SCENE_OCEAN_FRAG, AdaptiveUploadPlan, AndroidPlatform,
     AndroidPresentTelemetry, App, Context, DamageRegion, DeviceMotionSample, DirectGpuScenePass,
-    DrawCommand,
+    DrawCommand, FontFamily,
     GLSL_ES3_BACKDROP_BLUR_FRAGMENT_SHADER, GLSL_ES3_BACKDROP_BLUR_VERTEX_SHADER,
     GLSL_ES3_PBR_SCENE_FRAG_SHADER, GLSL_ES3_PBR_SCENE_VERT_SHADER, GLSL_ES3_PBR_SKY_FRAG_SHADER,
     GLSL_ES3_PBR_SKY_VERT_SHADER, GLSL_ES3_UI_FRAGMENT_SHADER, GLSL_ES3_UI_VERTEX_SHADER,
@@ -532,7 +532,11 @@ fn android_jni_rasterize_glyph(key: GlyphKey) -> Option<RasterizedGlyph> {
     let size_px: f32 = ((key.get_size_tenths() as f32) * 0.1).clamp(6.0, 512.0);
     let style_flags: i32 = (if key.get_bold() { 1 } else { 0 })
         | (if key.get_italic() { 2 } else { 0 })
-        | (if key.get_monospace() { 4 } else { 0 });
+        | match key.get_family() {
+            FontFamily::Monospace => 4,
+            FontFamily::Serif => 8,
+            FontFamily::Sans => 0,
+        };
     let args: [JValue; 3] = [
         JValue { i: key.get_codepoint() as u32 as i32 },
         JValue { f: size_px },
@@ -581,7 +585,11 @@ fn android_jni_rasterize_cluster(
     let style_key: GlyphKey = GlyphKey::from_text_style('A', size_px, style);
     let style_flags: i32 = (if style_key.get_bold() { 1 } else { 0 })
         | (if style_key.get_italic() { 2 } else { 0 })
-        | (if style_key.get_monospace() { 4 } else { 0 });
+        | match style_key.get_family() {
+            FontFamily::Monospace => 4,
+            FontFamily::Serif => 8,
+            FontFamily::Sans => 0,
+        };
     let env: JniEnv = env_ptr.cast();
     unsafe {
         let table: &JniNativeInterface = &*(*env);
