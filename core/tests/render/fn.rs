@@ -14417,3 +14417,64 @@ fn software_renderer_distinguishes_serif_and_sans_families_in_pixels() {
         "SoftwareRenderer must produce distinct pixels for FontFamily::Serif vs FontFamily::Sans"
     );
 }
+
+#[test]
+fn large_surface_first_frame_parallel_band_dispatch_matches_serial_bit_exact() {
+    let mut warmup: SoftwareRenderer =
+        SoftwareRenderer::with_config(64, 64, RenderConfig::software());
+    let mut warm_dl: DisplayList = DisplayList::default();
+    warm_dl.reset(Size::new(64.0, 64.0), 1.0);
+    warm_dl.push(DrawCommand::Clear(Color::rgb(255, 255, 255)));
+    let _: (usize, usize) = warmup.render(&warm_dl, DamageRegion::full());
+    for _ in 0..500u32 {
+        if SoftwareRenderer::is_band_worker_pool_ready() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(1));
+    }
+    assert!(SoftwareRenderer::is_band_worker_pool_ready());
+    let width_val: u32 = 1024;
+    let height_val: u32 = 512;
+    let mut dl: DisplayList = DisplayList::default();
+    dl.reset(Size::new(width_val as f32, height_val as f32), 1.0);
+    dl.push(DrawCommand::Clear(Color::rgb(248, 250, 252)));
+    for idx in 0..8u32 {
+        let col: u32 = idx % 4;
+        let row: u32 = idx / 4;
+        dl.push(DrawCommand::FillRoundedRect {
+            rect: Rect::new(
+                (24 + col * 248) as f32,
+                (24 + row * 236) as f32,
+                224.0,
+                200.0,
+            ),
+            color: Color::rgb(
+                (30 + idx * 24) as u8,
+                (70 + idx * 17) as u8,
+                (140 + idx * 11) as u8,
+            ),
+            radius: CornerRadius::all(10.0),
+            border: Border::default(),
+        });
+    }
+    let mut serial_ref: SoftwareRenderer =
+        SoftwareRenderer::with_config(width_val, height_val, RenderConfig::software());
+    serial_ref.set_adaptive_parallel_threshold(Some(usize::MAX));
+    let _: (usize, usize) = serial_ref.render(&dl, DamageRegion::full());
+    assert_eq!(serial_ref.get_parallel_dispatches(), 0);
+    let mut parallel_first: SoftwareRenderer =
+        SoftwareRenderer::with_config(width_val, height_val, RenderConfig::software());
+    let _: (usize, usize) = parallel_first.render(&dl, DamageRegion::full());
+    assert_eq!(parallel_first.get_rendered_frames(), 1);
+    if thread::available_parallelism()
+        .map(usize::from)
+        .unwrap_or(1)
+        > 1
+    {
+        assert!(parallel_first.get_parallel_dispatches() >= 1);
+    }
+    assert_eq!(
+        parallel_first.get_framebuffer().get_pixels().as_slice(),
+        serial_ref.get_framebuffer().get_pixels().as_slice()
+    );
+}

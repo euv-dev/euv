@@ -10,8 +10,12 @@ pub(crate) const MACOS_QOS_CLASS_USER_INTERACTIVE: u32 = 0x21;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const ENGINE3D_WORKER_MAX_THREADS: usize = 24;
 
-/// Spin iterations before an idle 3D worker parks until notified.
-#[cfg(not(target_arch = "wasm32"))]
+/// Spin iterations before an idle 3D worker parks on `x86_64` (calibrated for ~140-cycle `PAUSE` latency to avoid post-frame core starvation).
+#[cfg(all(not(target_arch = "wasm32"), target_arch = "x86_64"))]
+pub(crate) const ENGINE3D_WORKER_SPIN_LIMIT: u32 = 2_048;
+
+/// Spin iterations before an idle 3D worker parks on non-`x86_64` native targets (`ARM64` `YIELD`).
+#[cfg(all(not(target_arch = "wasm32"), not(target_arch = "x86_64")))]
 pub(crate) const ENGINE3D_WORKER_SPIN_LIMIT: u32 = 16_384;
 
 /// Extended spin-loop iterations performed by the calling thread before polling worker completion.

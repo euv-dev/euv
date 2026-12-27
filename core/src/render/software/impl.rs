@@ -2844,7 +2844,8 @@ impl SoftwareRenderer {
             return 0;
         };
         let aa: AntialiasingMode = *antialiasing;
-        let allow_parallel: bool = *rendered_frames > 0;
+        let allow_parallel: bool = *rendered_frames > 0
+            || (clip_w as usize).saturating_mul(clip_h as usize) >= FIRST_FRAME_PARALLEL_MIN_PIXELS;
         let record_timing: bool = *telemetry_enabled;
         let threshold_override: usize = *adaptive_threshold_override;
         let clamped_start: usize = prepped_start.min(prepped_scratch.len());

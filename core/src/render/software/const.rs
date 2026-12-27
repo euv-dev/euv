@@ -87,6 +87,9 @@ pub(crate) const BAND_DISPATCH_MIN_CMDS: usize = 6;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const BAND_DISPATCH_MIN_PIXELS: usize = 65_536;
 
+/// Minimum full-surface pixel area (`>= 0.5 MP`, e.g. `1280x720`) eligible for parallel Frame 1 band dispatch when the shared worker pool is already warm.
+pub(crate) const FIRST_FRAME_PARALLEL_MIN_PIXELS: usize = 524_288;
+
 /// Minimum vertical height in physical rows required for multi-threaded band dispatch.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const BAND_DISPATCH_MIN_HEIGHT: u32 = 64;
