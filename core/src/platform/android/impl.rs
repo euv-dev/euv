@@ -210,11 +210,7 @@ impl Default for AndroidPlatform {
             ),
             failover: MobileFailoverController::default(),
             theme: ThemeMode::Light,
-            storage: if resolve_default_prefs_path().is_some() {
-                PlatformStorageHandle::disk_json()
-            } else {
-                PlatformStorageHandle::in_memory()
-            },
+            storage: PlatformStorageHandle::disk_json(),
         }
     }
 }
@@ -570,7 +566,8 @@ impl WindowController for AndroidPlatform {
             | WindowCommand::SetDecorations(id, _)
             | WindowCommand::SetAlwaysOnTop(id, _)
             | WindowCommand::SetVisible(id, _)
-            | WindowCommand::SetCursor(id, _) => {
+            | WindowCommand::SetCursor(id, _)
+            | WindowCommand::SetPointerLock(id, _) => {
                 if !self.get_windows().contains_key(&id) {
                     return Err(PlatformError::WindowNotFound(id.get_value()));
                 }

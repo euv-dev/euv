@@ -806,6 +806,7 @@ fn dispatch_web_target(
         .set_features(config.get_features().clone())
         .set_release(config.get_release())
         .set_skip_wasm_opt(ctx.skip_wasm_opt)
+        .set_simd128(config.get_simd128())
         .set_raw_wasm(ctx.raw_wasm)
         .set_verify(config.get_verify())
         .set_theme_variants(config.get_theme_variants());

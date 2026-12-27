@@ -1013,3 +1013,336 @@ fn showcase_representative_routes_pass_idle_layout_stability_audit() {
     }
     ReactiveRuntime::reset();
 }
+
+#[test]
+fn water_world_out_of_viewport_click_never_triggers_splash_sfx() {
+    ReactiveRuntime::reset();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::Resized(wid, 1280, 820, 1.0));
+    let _: FrameStats = app.step_frame().unwrap();
+    enter_route(&mut app, &state, ROUTE_WATER, 8);
+    let bounds: Rect = primary_viewport_bounds(&app, &state, ROUTE_WATER);
+    assert!(bounds.get_width() > 40.0 && bounds.get_height() > 40.0);
+    for _ in 0..4 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let before_outside: u64 = state.get_game_audio().metrics().get_commands_ingested();
+    let outside_pt: Point = Point::new(
+        bounds.get_x() + bounds.get_width() * 0.5,
+        (bounds.get_y() - 16.0).max(8.0),
+    );
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::mouse(outside_pt.get_x(), outside_pt.get_y()),
+    ));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(outside_pt.get_x() + 18.0, outside_pt.get_y() + 6.0),
+    ));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::mouse(outside_pt.get_x() + 18.0, outside_pt.get_y() + 6.0),
+    ));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    assert_eq!(state.get_route().get_untracked(), ROUTE_WATER);
+    let after_outside: u64 = state.get_game_audio().metrics().get_commands_ingested();
+    assert_eq!(
+        after_outside, before_outside,
+        "clicking outside the water viewport must not trigger water splash or droplet SFX"
+    );
+    let inside_pt: Point = Point::new(
+        bounds.get_x() + bounds.get_width() * 0.5,
+        bounds.get_y() + bounds.get_height() * 0.5,
+    );
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::mouse(inside_pt.get_x(), inside_pt.get_y()),
+    ));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::mouse(inside_pt.get_x(), inside_pt.get_y()),
+    ));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    let after_inside: u64 = state.get_game_audio().metrics().get_commands_ingested();
+    assert!(
+        after_inside > after_outside,
+        "clicking inside the water viewport must still trigger water splash SFX"
+    );
+    let sidebar_pt: Point = Point::new(8.0, (bounds.get_y() - 16.0).max(8.0));
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::mouse(sidebar_pt.get_x(), sidebar_pt.get_y()),
+    ));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::mouse(sidebar_pt.get_x(), sidebar_pt.get_y()),
+    ));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    assert_eq!(
+        state.get_game_audio().metrics().get_commands_ingested(),
+        after_inside,
+        "clicking the sidebar outside the water viewport must not trigger water splash SFX"
+    );
+    ReactiveRuntime::reset();
+}
+
+#[test]
+fn game_2d_out_of_viewport_click_never_fires_or_plays_laser() {
+    ReactiveRuntime::reset();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::Resized(wid, 1280, 820, 1.0));
+    let _: FrameStats = app.step_frame().unwrap();
+    enter_route(&mut app, &state, ROUTE_GAME, 8);
+    let bounds: Rect = primary_viewport_bounds(&app, &state, ROUTE_GAME);
+    let inside_pt: Point = Point::new(
+        bounds.get_x() + bounds.get_width() * 0.4,
+        bounds.get_y() + bounds.get_height() * 0.4,
+    );
+    let _: FrameStats = click_at(&mut app, inside_pt);
+    for _ in 0..12 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    let before_outside_shots: u64 = state.get_game_playability_stats().get().get_fire_count();
+    let before_outside_audio: u64 = state.get_game_audio().metrics().get_commands_ingested();
+    let outside_pt: Point = Point::new(8.0, (bounds.get_y() - 16.0).max(8.0));
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::mouse(outside_pt.get_x(), outside_pt.get_y()),
+    ));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    app.dispatch_window_event(WindowEvent::PointerUp(
+        wid,
+        PointerEvent::mouse(outside_pt.get_x(), outside_pt.get_y()),
+    ));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    assert_eq!(
+        state.get_game_playability_stats().get().get_fire_count(),
+        before_outside_shots,
+        "clicking outside the 2D arena must not fire shots"
+    );
+    assert_eq!(
+        state.get_game_audio().metrics().get_commands_ingested(),
+        before_outside_audio,
+        "clicking outside the 2D arena must not emit laser SFX"
+    );
+    ReactiveRuntime::reset();
+}
+
+#[test]
+fn game_bottom_banners_use_single_line_ellipsis_without_wrap_bounce() {
+    ReactiveRuntime::reset();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app_with_viewport(true, RenderMode::Software, 360, 740, 1.0).unwrap();
+    let _: FrameStats = app.step_frame().unwrap();
+    for (route, needle) in [
+        (ROUTE_GAME, GAME_HUD_CONTROLS_HINT),
+        (ROUTE_GAME_3D, GAME3D_CONTROLS_HINT),
+        (ROUTE_WATER, WATER_CONTROLS_HINT),
+    ] {
+        enter_route(&mut app, &state, route, 8);
+        let found: Option<(TextOverflow, Overflow, f32)> = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                for (idx, node) in tree.get_nodes().iter().enumerate() {
+                    if !node.get_alive() {
+                        continue;
+                    }
+                    let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                    if !tree.is_node_visible(nid) {
+                        continue;
+                    }
+                    if let NodeKind::Text(content) = node.get_kind()
+                        && content.as_str() == needle
+                    {
+                        return Some((
+                            node.style_ref().get_text().get_overflow(),
+                            node.style_ref().get_layout().get_overflow(),
+                            node.get_layout_box().get_bounds().get_height(),
+                        ));
+                    }
+                }
+                None
+            },
+            None,
+        );
+        let (text_ov, lay_ov, height_px): (TextOverflow, Overflow, f32) =
+            found.expect("game controls banner must be visible");
+        assert_eq!(
+            text_ov,
+            TextOverflow::Ellipsis,
+            "banner on {route} must truncate with ellipsis"
+        );
+        assert_eq!(
+            lay_ov,
+            Overflow::Hidden,
+            "banner on {route} must clip horizontal overflow"
+        );
+        assert!(
+            height_px <= 24.0,
+            "banner on {route} must stay single-line on 360px mobile width, got {height_px}px"
+        );
+    }
+    ReactiveRuntime::reset();
+}
+
+#[test]
+fn game_fullscreen_portal_and_buttons_stay_theme_stable_across_mode_toggles() {
+    ReactiveRuntime::reset();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::Resized(wid, 1280, 820, 1.0));
+    state.get_theme().select_scheme(DesignScheme::Shadcn);
+    state.set_theme_mode_preference(ThemeModePreference::Light, false);
+    let _: FrameStats = app.step_frame().unwrap();
+    enter_route(&mut app, &state, ROUTE_GAME, 6);
+    let _: bool = state.get_game_fullscreen_open().set(true);
+    for _ in 0..8 {
+        let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    }
+    state.set_theme_mode_preference(ThemeModePreference::Dark, true);
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    let portal_bg_after_dark: Option<Color> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_nodes().iter().find_map(|node: &SceneNode| {
+                if node.get_alive()
+                    && matches!(node.get_kind(), NodeKind::Portal)
+                    && node.style_ref().get_layout().get_z_index() == Z_INDEX_FULLSCREEN
+                    && node.style_ref().get_layout().get_display() != Display::None
+                {
+                    node.style_ref().get_paint().background_color()
+                } else {
+                    None
+                }
+            })
+        },
+        None,
+    );
+    let bg_color: Color = portal_bg_after_dark.expect("active fullscreen portal background");
+    let luma: u32 = 2126_u32 * u32::from(bg_color.get_red())
+        + 7152_u32 * u32::from(bg_color.get_green())
+        + 722_u32 * u32::from(bg_color.get_blue());
+    assert!(
+        luma < 600_000,
+        "fullscreen portal background must stay dark across Light->Dark switch, got {bg_color:?}"
+    );
+    ReactiveRuntime::reset();
+}
+
+#[test]
+fn showcase_notification_deep_link_jumps_to_target_page_repeatedly() {
+    ReactiveRuntime::reset();
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::Resized(wid, 1280, 820, 1.0));
+    let _: FrameStats = app.step_frame().unwrap();
+    assert_eq!(
+        state
+            .get_release_updater()
+            .borrow()
+            .get_notification_target(),
+        "euv://settings"
+    );
+    app.dispatch_system_event(SystemEvent::DeepLink("euv://settings".to_string()));
+    let _: FrameStats = app.step_frame().unwrap();
+    assert_eq!(state.get_route().get_untracked(), ROUTE_SETTINGS);
+    enter_route(&mut app, &state, ROUTE_GAME, 4);
+    assert_eq!(state.get_route().get_untracked(), ROUTE_GAME);
+    app.dispatch_system_event(SystemEvent::DeepLink("euv://settings".to_string()));
+    let _: FrameStats = app.step_frame().unwrap();
+    assert_eq!(state.get_route().get_untracked(), ROUTE_SETTINGS);
+    app.dispatch_system_event(SystemEvent::DeepLink("euv://window".to_string()));
+    let _: FrameStats = app.step_frame().unwrap();
+    assert_eq!(state.get_route().get_untracked(), ROUTE_WINDOW);
+    ReactiveRuntime::reset();
+}
+
+#[test]
+fn showcase_persisted_settings_snapshot_apply_invalid_decode_guest_deep_links_and_water_drag() {
+    ReactiveRuntime::reset();
+    let invalid_blob: &str = "no_equals_line\nauto_hide=maybe\nshow_fps=x\nswipe=y\nreduced_motion=z\nadaptive_auto=q\naudio_muted=w\ne3d_preset=bad\ne3d_rt=bad\ne3d_tsr=bad\ne3d_scale=bad\ne3d_vehicle=bad\ne3d_time=bad\ne3d_weather=bad\ne3d_cam=bad\nwater_fill=bad\nwater_visc=bad\nwater_buoy=bad\nunknown_key=1\n";
+    assert_eq!(ShowcasePersistedSettings::decode(invalid_blob), None);
+    let (mut app, state): (App, ShowcaseState) =
+        create_showcase_app(true, RenderMode::Software).unwrap();
+    let wid: WindowId = app.get_window_state().get_id();
+    app.dispatch_window_event(WindowEvent::Resized(wid, 1280, 820, 1.0));
+    let _: FrameStats = app.step_frame().unwrap();
+    enter_route(&mut app, &state, ROUTE_GAME_3D, 6);
+    enter_route(&mut app, &state, ROUTE_WATER, 6);
+    let mut custom: ShowcasePersistedSettings = state.snapshot_persisted_settings();
+    let _: &mut ShowcasePersistedSettings = custom
+        .set_auto_hide_chrome(false)
+        .set_show_fps_hud(false)
+        .set_swipe_routing(false)
+        .set_reduced_motion(true)
+        .set_adaptive_auto_switch(false)
+        .set_game_audio_muted(true)
+        .set_engine3d_preset_idx(3)
+        .set_engine3d_rt_idx(2)
+        .set_engine3d_tsr_idx(1)
+        .set_engine3d_res_scale_pct(85)
+        .set_engine3d_vehicle_idx(1)
+        .set_engine3d_time_preset_idx(2)
+        .set_engine3d_weather_idx(1)
+        .set_engine3d_camera_mode(1)
+        .set_water_fill_pct(65)
+        .set_water_viscosity_idx(2)
+        .set_water_buoyant_enabled(false);
+    state.apply_persisted_settings(custom);
+    let roundtrip: ShowcasePersistedSettings = state.snapshot_persisted_settings();
+    assert_eq!(roundtrip, custom);
+    let encoded: String = roundtrip.encode();
+    assert_eq!(ShowcasePersistedSettings::decode(&encoded), Some(custom));
+    let bounds: Rect = primary_viewport_bounds(&app, &state, ROUTE_WATER);
+    let inside_pt: Point = Point::new(
+        bounds.get_x() + bounds.get_width() * 0.5,
+        bounds.get_y() + bounds.get_height() * 0.5,
+    );
+    let outside_pt: Point = Point::new(bounds.right() + 40.0, bounds.bottom() + 40.0);
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::mouse(inside_pt.get_x(), inside_pt.get_y()),
+    ));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    app.dispatch_window_event(WindowEvent::PointerMove(
+        wid,
+        PointerEvent::mouse(outside_pt.get_x(), outside_pt.get_y()),
+    ));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    app.dispatch_window_event(WindowEvent::PointerCancel(wid, 1));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    app.dispatch_window_event(WindowEvent::PointerDown(
+        wid,
+        PointerEvent::mouse(inside_pt.get_x(), inside_pt.get_y()),
+    ));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    app.dispatch_window_event(WindowEvent::PointerLeave(wid));
+    let _: FrameStats = app.step_game_frame(1.0 / 60.0).unwrap();
+    assert!(!state.get_water_pointer_state().get().get_active());
+    let mut guest: ExampleGuestApp = ExampleGuestApp::init(GuestHostInit::default());
+    guest.handle_event(GuestHostEvent::System(SystemEvent::DeepLink(
+        "euv://hot-update".to_string(),
+    )));
+    assert_eq!(guest.get_state().get_route(), ROUTE_DYNAMIC);
+    guest.handle_event(GuestHostEvent::System(SystemEvent::DeepLink(
+        "euv://water?tab=1#top".to_string(),
+    )));
+    assert_eq!(guest.get_state().get_route(), ROUTE_WATER);
+    guest.handle_event(GuestHostEvent::System(SystemEvent::DeepLink(
+        "euv://".to_string(),
+    )));
+    assert_eq!(guest.get_state().get_route(), ROUTE_OVERVIEW);
+    guest.handle_event(GuestHostEvent::System(SystemEvent::DeepLink(
+        "euv://nonexistent-page".to_string(),
+    )));
+    assert_eq!(guest.get_state().get_route(), ROUTE_OVERVIEW);
+    ReactiveRuntime::reset();
+}

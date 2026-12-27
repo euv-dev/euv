@@ -64,7 +64,7 @@ impl PlatformKind {
         }
     }
 
-    /// Returns the default `DeviceFormFactor` associated with this platform.
+    /// Returns the active `DeviceFormFactor` associated with this platform (`Web` dynamically classifies mobile phones, tablets, and desktop browsers).
     ///
     /// # Arguments
     ///
@@ -74,7 +74,7 @@ impl PlatformKind {
     ///
     /// - `DeviceFormFactor` - Device form factor.
     #[must_use]
-    pub const fn form_factor(&self) -> DeviceFormFactor {
+    pub fn form_factor(&self) -> DeviceFormFactor {
         match *self {
             Self::MacOs | Self::Windows | Self::Linux => DeviceFormFactor::Desktop,
             Self::IpadOs => DeviceFormFactor::Tablet,
@@ -82,12 +82,12 @@ impl PlatformKind {
             Self::Wearable => DeviceFormFactor::Watch,
             Self::MiniApp | Self::QuickApp => DeviceFormFactor::MiniProgram,
             Self::Terminal | Self::TerminalCli => DeviceFormFactor::Terminal,
-            Self::Web => DeviceFormFactor::Browser,
+            Self::Web => detect_web_form_factor(),
             Self::Headless => DeviceFormFactor::Headless,
         }
     }
 
-    /// Returns `true` when this platform targets handheld mobile, tablet, HarmonyOS, or wearable touch devices.
+    /// Returns `true` when this platform targets handheld mobile, tablet, HarmonyOS, wearable, or mobile/tablet Web touch devices.
     ///
     /// # Arguments
     ///
@@ -95,13 +95,53 @@ impl PlatformKind {
     ///
     /// # Returns
     ///
-    /// - `bool` - `true` for iOS, iPadOS, Android, HarmonyOS, and Wearable targets.
+    /// - `bool` - `true` for native mobile/tablet/wearable targets and mobile/tablet Web browsers.
     #[must_use]
-    pub const fn is_mobile(&self) -> bool {
-        matches!(
-            *self,
-            Self::Ios | Self::IpadOs | Self::Android | Self::HarmonyOs | Self::Wearable
+    pub fn is_mobile(&self) -> bool {
+        match *self {
+            Self::Ios | Self::IpadOs | Self::Android | Self::HarmonyOs | Self::Wearable => true,
+            Self::Web => matches!(
+                detect_web_form_factor(),
+                DeviceFormFactor::Phone | DeviceFormFactor::Tablet | DeviceFormFactor::Watch
+            ),
+            _ => false,
+        }
+    }
+
+    /// Classifies a Web browser host into `Phone`, `Tablet`, or desktop `Browser` from User-Agent, touch capabilities, coarse-pointer media query, and viewport short side.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Browser `navigator.userAgent` string.
+    /// - `u32` - Browser `navigator.maxTouchPoints` count.
+    /// - `bool` - Whether `matchMedia("(pointer: coarse)")` matches.
+    /// - `f32` - Shorter CSS viewport dimension (`min(innerWidth, innerHeight)`).
+    ///
+    /// # Returns
+    ///
+    /// - `DeviceFormFactor` - Detected Web host form factor.
+    #[must_use]
+    pub fn classify_web_form_factor(
+        user_agent: &str,
+        max_touch_points: u32,
+        coarse_pointer: bool,
+        viewport_short_side_css: f32,
+    ) -> DeviceFormFactor {
+        classify_web_form_factor(
+            user_agent,
+            max_touch_points,
+            coarse_pointer,
+            viewport_short_side_css,
         )
+    }
+
+    /// Sets or clears an explicit Web host `DeviceFormFactor` override for deterministic multi-form-factor testing.
+    ///
+    /// # Arguments
+    ///
+    /// - `Option<DeviceFormFactor>` - Explicit override (`Some(Phone|Tablet|Browser)`) or `None` for automatic detection.
+    pub fn set_web_form_factor_override(factor: Option<DeviceFormFactor>) {
+        set_web_form_factor_override(factor);
     }
 
     /// Returns `true` when this platform targets native desktop workstations (`macOS`, `Windows`, or `Linux`).
@@ -397,7 +437,7 @@ impl PlatformKind {
         }
     }
 
-    /// Returns true for mobile or tablet touch-first platforms (`Android`, `Ios`, `IpadOs`, `HarmonyOs`).
+    /// Returns true for mobile or tablet touch-first platforms (`Android`, `Ios`, `IpadOs`, `HarmonyOs`, and mobile/tablet `Web` browsers).
     ///
     /// # Arguments
     ///
@@ -407,11 +447,15 @@ impl PlatformKind {
     ///
     /// - `bool` - True for mobile/tablet targets.
     #[must_use]
-    pub const fn is_mobile_or_tablet(&self) -> bool {
-        matches!(
-            *self,
-            Self::Android | Self::Ios | Self::IpadOs | Self::HarmonyOs
-        )
+    pub fn is_mobile_or_tablet(&self) -> bool {
+        match *self {
+            Self::Android | Self::Ios | Self::IpadOs | Self::HarmonyOs => true,
+            Self::Web => matches!(
+                detect_web_form_factor(),
+                DeviceFormFactor::Phone | DeviceFormFactor::Tablet
+            ),
+            _ => false,
+        }
     }
 
     /// Returns true when this platform renders to an interactive terminal or CLI stream.

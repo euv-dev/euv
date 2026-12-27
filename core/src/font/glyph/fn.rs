@@ -974,6 +974,59 @@ pub(crate) fn evaluate_glyph_sdf(field: &SdfGlyphField, target_size_px: f32) -> 
     RasterizedGlyph::new(out_w, out_h, advance, coverage).with_baseline_y(baseline_y)
 }
 
+/// Synthesizes typographic serif caps and baseline feet onto vertical stem endpoints of a 5x7 ASCII glyph when `FontFamily::Serif` is active.
+///
+/// # Arguments
+///
+/// - `[u8; BITMAP_GLYPH_HEIGHT]` - Source 5-bit row bitmap.
+/// - `bool` - `true` when `FontFamily::Serif` is requested.
+///
+/// # Returns
+///
+/// - `[u8; BITMAP_GLYPH_HEIGHT]` - Serif-augmented row masks (or original rows when non-serif).
+#[must_use]
+fn apply_serif_terminals(
+    mut rows: [u8; BITMAP_GLYPH_HEIGHT],
+    is_serif: bool,
+) -> [u8; BITMAP_GLYPH_HEIGHT] {
+    if !is_serif {
+        return rows;
+    }
+    let mut top_idx: Option<usize> = None;
+    let mut bot_idx: Option<usize> = None;
+    for (idx, &mask) in rows.iter().enumerate() {
+        if mask != 0 {
+            if top_idx.is_none() {
+                top_idx = Some(idx);
+            }
+            bot_idx = Some(idx);
+        }
+    }
+    if let (Some(t), Some(b)) = (top_idx, bot_idx)
+        && b.saturating_sub(t) >= 3
+    {
+        let top_stems: u8 = rows[t] & rows[t + 1];
+        if top_stems != 0 {
+            let widened: u8 = (rows[t] | ((top_stems << 1) & 0x1F) | (top_stems >> 1)) & 0x1F;
+            rows[t] = if widened == rows[t] && rows[t] != 0x1F {
+                (rows[t] | ((rows[t] << 1) & 0x1F) | (rows[t] >> 1)) & 0x1F
+            } else {
+                widened
+            };
+        }
+        let bot_stems: u8 = rows[b] & rows[b - 1];
+        if bot_stems != 0 {
+            let widened: u8 = (rows[b] | ((bot_stems << 1) & 0x1F) | (bot_stems >> 1)) & 0x1F;
+            rows[b] = if widened == rows[b] && rows[b] != 0x1F {
+                (rows[b] | ((rows[b] << 1) & 0x1F) | (rows[b] >> 1)) & 0x1F
+            } else {
+                widened
+            };
+        }
+    }
+    rows
+}
+
 /// Rasterizes a glyph into a smooth alpha-coverage bitmap at the requested key size, using exact analytic SDF reconstruction above `512px`.
 ///
 /// # Arguments
@@ -1006,11 +1059,7 @@ pub(crate) fn rasterize_glyph(key: GlyphKey) -> RasterizedGlyph {
     let mut prop_style: TextStyle = TextStyle::default();
     prop_style
         .set_font_size(size_px)
-        .set_family(if key.get_monospace() {
-            FontFamily::Monospace
-        } else {
-            FontFamily::Sans
-        })
+        .set_family(key.get_family())
         .set_weight(if key.get_bold() {
             FontWeight::Bold
         } else {
@@ -1023,7 +1072,10 @@ pub(crate) fn rasterize_glyph(key: GlyphKey) -> RasterizedGlyph {
         .clamp(1.0, (out_h as f32).min(u16::MAX as f32)) as u16;
     let advance: u32 = target_adv.round().max(3.0) as u32;
     let out_w: u32 = (target_adv * 0.86).round().max(3.0).min(advance as f32) as u32;
-    let rows: [u8; BITMAP_GLYPH_HEIGHT] = glyph_bitmap_rows(key.get_codepoint());
+    let rows: [u8; BITMAP_GLYPH_HEIGHT] = apply_serif_terminals(
+        glyph_bitmap_rows(key.get_codepoint()),
+        key.get_family() == FontFamily::Serif,
+    );
     let out_w_usize: usize = out_w as usize;
     let total_pixels: usize = out_w_usize * (out_h as usize);
     let mut coverage: Vec<u8> = vec![0; total_pixels];

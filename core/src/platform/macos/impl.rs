@@ -788,9 +788,14 @@ impl WindowController for MacOsPlatform {
                     }
                     if record.get_ns_window() != 0 {
                         let win_ptr: *mut c_void = record.get_ns_window() as *mut c_void;
-                        let _: *mut c_void =
-                            objc_send_ptr1(win_ptr, objc_sel(OBJC_SEL_SET_DELEGATE), null_mut());
-                        let _: *mut c_void = objc_send_ptr0(win_ptr, objc_sel(OBJC_SEL_CLOSE));
+                        let set_del_sel: *mut c_void = objc_sel(OBJC_SEL_SET_DELEGATE);
+                        if objc_responds_to(win_ptr, set_del_sel) {
+                            let _: *mut c_void = objc_send_ptr1(win_ptr, set_del_sel, null_mut());
+                        }
+                        let close_sel: *mut c_void = objc_sel(OBJC_SEL_CLOSE);
+                        if objc_responds_to(win_ptr, close_sel) {
+                            let _: *mut c_void = objc_send_ptr0(win_ptr, close_sel);
+                        }
                         let _: *mut c_void = objc_send_ptr0(win_ptr, objc_sel(OBJC_SEL_RELEASE));
                     }
                     if record.get_ns_delegate() != 0 {
@@ -873,6 +878,19 @@ impl WindowController for MacOsPlatform {
                 }
                 MACOS_ACTIVE_CURSOR_CODE.store(macos_encode_cursor(cursor), Ordering::Release);
                 macos_apply_cursor(cursor);
+                Ok(())
+            }
+            WindowCommand::SetPointerLock(id, locked) => {
+                let record: &mut MacOsWindowRecord = self
+                    .get_mut_windows()
+                    .get_mut(&id)
+                    .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+                if record.get_pointer_locked() != locked {
+                    record.set_pointer_locked(locked);
+                    macos_set_pointer_lock(locked);
+                    self.get_mut_pending_events()
+                        .push(WindowEvent::PointerLockChanged(id, locked));
+                }
                 Ok(())
             }
             WindowCommand::SetIme(id, enabled, cursor_rect) => {
@@ -1006,6 +1024,7 @@ impl PlatformBackend for MacOsPlatform {
                     ns_delegate,
                     revealed: false,
                     pointer_inside: false,
+                    pointer_locked: false,
                     last_screen_ptr: screen_ptr,
                     saved_windowed_frame: None,
                     saved_style_mask: 0,

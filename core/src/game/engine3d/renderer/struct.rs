@@ -125,12 +125,12 @@ pub struct RenderStats3D {
     pub(crate) probe_reproj_hits: usize,
 }
 
-/// Precomputed screen-space triangle rasterization setup record for parallel tiled G-Buffer rasterization.
+/// Precomputed 64-byte cache-line-aligned screen-space triangle rasterization setup record for branchless parallel tiled G-Buffer rasterization.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct RasterTri2D {
-    /// Inclusive clamped top scanline index.
+    /// Inclusive clamped top scanline index after horizontal-edge clipping.
     pub(crate) min_y: i32,
-    /// Inclusive clamped bottom scanline index.
+    /// Inclusive clamped bottom scanline index after horizontal-edge clipping.
     pub(crate) max_y: i32,
     /// Inclusive clamped left pixel coordinate.
     pub(crate) min_x: i32,
@@ -138,20 +138,16 @@ pub(crate) struct RasterTri2D {
     pub(crate) span_max: i32,
     /// Index into `shaded_tris`.
     pub(crate) tri_id: u32,
-    /// Edge slopes `(dw0_dx, dw1_dx, dw2_dx)`.
-    pub(crate) slopes: [f32; 3],
-    /// Precomputed negative reciprocal edge slopes for span clipping.
-    pub(crate) neg_inv_slopes: [f32; 3],
-    /// Vertical barycentric step `(dw0_dy, dw1_dy, dw2_dy)`.
-    pub(crate) dw_dy: [f32; 3],
-    /// Barycentric coordinates evaluated at `(min_x + 0.5, min_y + 0.5)`.
-    pub(crate) w_start: [f32; 3],
     /// Reverse-Z `1/w` evaluated at `(min_x + 0.5, min_y + 0.5)`.
     pub(crate) inv_w_start: f32,
     /// Horizontal `1/w` derivative per pixel.
     pub(crate) d_inv_w_dx: f32,
     /// Vertical `1/w` derivative per scanline.
     pub(crate) d_inv_w_dy: f32,
+    /// Pre-classified branchless edge intercepts `[left0, left1, right0, right1]` at `min_y`.
+    pub(crate) edges: [f32; 4],
+    /// Per-scanline vertical increments `[dleft0, dleft1, dright0, dright1]`.
+    pub(crate) dedges: [f32; 4],
 }
 
 /// Precomputed per-triangle Cook-Torrance GGX PBR shading record referenced by deferred G-Buffer indices.
@@ -306,35 +302,39 @@ pub(crate) struct RtProbeRowScratch {
     pub(crate) buf_b: RtProbeRowStack,
 }
 
-/// Zero-copy borrowed view over one contiguous row of SoA RT probes (stack-denoised or wide pre-denoised).
+/// Zero-copy borrowed view over one contiguous row of SoA RT probes (stack-denoised or wide pre-denoised) storing pre-validated raw pointers and a shared maximum index to eliminate per-corner slice bounds checks.
 #[derive(Clone, Copy)]
 pub(crate) struct RtProbeRowView<'a> {
-    /// Sun visibility slice for this row.
-    pub(crate) shadow: &'a [f32],
-    /// Reflection red slice.
-    pub(crate) refl_r: &'a [f32],
-    /// Reflection green slice.
-    pub(crate) refl_g: &'a [f32],
-    /// Reflection blue slice.
-    pub(crate) refl_b: &'a [f32],
-    /// Lumen GI red slice.
-    pub(crate) gi_r: &'a [f32],
-    /// Lumen GI green slice.
-    pub(crate) gi_g: &'a [f32],
-    /// Lumen GI blue slice.
-    pub(crate) gi_b: &'a [f32],
-    /// Ambient occlusion slice.
-    pub(crate) ao: &'a [f32],
-    /// Linear depth slice.
-    pub(crate) depth: &'a [f32],
-    /// Normal X slice.
-    pub(crate) nx: &'a [f32],
-    /// Normal Y slice.
-    pub(crate) ny: &'a [f32],
-    /// Normal Z slice.
-    pub(crate) nz: &'a [f32],
-    /// Validity flags slice.
-    pub(crate) valid: &'a [u8],
+    /// Sun visibility pointer for this row.
+    pub(crate) shadow: *const f32,
+    /// Reflection red pointer.
+    pub(crate) refl_r: *const f32,
+    /// Reflection green pointer.
+    pub(crate) refl_g: *const f32,
+    /// Reflection blue pointer.
+    pub(crate) refl_b: *const f32,
+    /// Lumen GI red pointer.
+    pub(crate) gi_r: *const f32,
+    /// Lumen GI green pointer.
+    pub(crate) gi_g: *const f32,
+    /// Lumen GI blue pointer.
+    pub(crate) gi_b: *const f32,
+    /// Ambient occlusion pointer.
+    pub(crate) ao: *const f32,
+    /// Linear depth pointer.
+    pub(crate) depth: *const f32,
+    /// Normal X pointer.
+    pub(crate) nx: *const f32,
+    /// Normal Y pointer.
+    pub(crate) ny: *const f32,
+    /// Normal Z pointer.
+    pub(crate) nz: *const f32,
+    /// Validity flags pointer.
+    pub(crate) valid: *const u8,
+    /// Maximum in-bounds column index valid across all 13 pointers.
+    pub(crate) max_idx: usize,
+    /// Lifetime anchor tying all 13 pointers to the borrowed backing row.
+    pub(crate) marker: PhantomData<&'a [f32]>,
 }
 
 /// 16-byte-aligned 2x2 bilinear probe cell packed into 4-lane SIMD arrays and cached across consecutive horizontal pixels sharing `(gx0, gx1, tid)`.
@@ -491,6 +491,8 @@ pub(crate) struct TileRasterProbeInputs<'a> {
     pub(crate) static_bvh: &'a Bvh3D,
     /// Active object-space dynamic raytracing instances.
     pub(crate) dyn_instances: &'a [DynamicRayInstance],
+    /// Aggregate world-space bounding box enclosing all active `dyn_instances`.
+    pub(crate) dyn_bounds: AxisAlignedBox3D,
     /// Local-space BVH4/BVH8 cache indexed by `mesh_id`.
     pub(crate) local_bvhs: &'a [Option<Bvh3D>],
     /// Previous frame coarse RT probe grid for world-space-validated temporal checkerboard reuse.
@@ -561,6 +563,8 @@ pub(crate) struct ShadeBandInputs<'a> {
     pub(crate) static_bvh: &'a Bvh3D,
     /// Active object-space dynamic raytracing instances.
     pub(crate) dyn_instances: &'a [DynamicRayInstance],
+    /// Aggregate world-space bounding box enclosing all active `dyn_instances`.
+    pub(crate) dyn_bounds: AxisAlignedBox3D,
     /// Local-space BVH4/BVH8 cache indexed by `mesh_id`.
     pub(crate) local_bvhs: &'a [Option<Bvh3D>],
     /// Atomic bitset marking quarter-resolution bloom rows that received non-zero HDR radiance (`576` bits -> `bh <= 576`).

@@ -1944,3 +1944,143 @@ fn datagrid_rc_sharing_hashset_selection_ascii_filter_and_keyboard_paging() {
     assert_eq!(page_sig.get_untracked(), 1);
     ReactiveRuntime::reset();
 }
+
+#[test]
+fn notification_components_support_click_to_navigate_callbacks() {
+    ReactiveRuntime::reset();
+    let tokens: ThemeTokens = ThemeTokens::default();
+    let toast_vis: Signal<bool> = Signal::new(true);
+    let notif_vis: Signal<bool> = Signal::new(true);
+    let sonner_sig: Signal<Vec<(String, String)>> = Signal::new(vec![(
+        "Update Ready".to_string(),
+        "Click to open settings".to_string(),
+    )]);
+    let mut entry: EuvNotificationEntry = EuvNotificationEntry::new(
+        "dl-1".to_string(),
+        "Release Ready".to_string(),
+        "Tap to view update".to_string(),
+    );
+    let _: &mut EuvNotificationEntry = entry.set_target_route("/settings".to_string());
+    let notif_entries: Signal<Vec<EuvNotificationEntry>> = Signal::new(vec![entry]);
+    let hits: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+    let hits_toast: Rc<RefCell<Vec<String>>> = Rc::clone(&hits);
+    let hits_notif: Rc<RefCell<Vec<String>>> = Rc::clone(&hits);
+    let hits_sonner: Rc<RefCell<Vec<String>>> = Rc::clone(&hits);
+    let hits_center: Rc<RefCell<Vec<String>>> = Rc::clone(&hits);
+    let toast_id_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let notif_id_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+    let toast_id_ref: Rc<Cell<NodeId>> = Rc::clone(&toast_id_cell);
+    let notif_id_ref: Rc<Cell<NodeId>> = Rc::clone(&notif_id_cell);
+    let mut win: WindowConfig = WindowConfig::default();
+    let _: &mut WindowConfig = win.set_size(960, 960).set_render(RenderConfig::software());
+    let mut cfg: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = cfg.set_window(win).set_mode(AppMode::Headless);
+    let mut app: App = App::new(cfg).unwrap();
+    let _: NodeId = app.mount(move || {
+        let toast: NodeId = EuvToast::new(
+            toast_vis,
+            "Jump Toast".to_string(),
+            EuvTone::Primary,
+            tokens,
+        )
+        .on_click(move |_: &Event| {
+            hits_toast.borrow_mut().push("toast".to_string());
+        })
+        .render();
+        toast_id_ref.set(toast);
+        let notif: NodeId = EuvNotification::new(
+            notif_vis,
+            "Jump Card".to_string(),
+            "Click card".to_string(),
+            tokens,
+        )
+        .on_click(move |_: &Event| {
+            hits_notif.borrow_mut().push("notif".to_string());
+        })
+        .render();
+        notif_id_ref.set(notif);
+        let sonner: NodeId = EuvSonner::new(sonner_sig, tokens)
+            .on_select(move |idx: usize, title: &str, _desc: &str| {
+                hits_sonner
+                    .borrow_mut()
+                    .push(format!("sonner:{idx}:{title}"));
+            })
+            .render();
+        let center: NodeId = EuvNotificationCenter::new(notif_entries, tokens)
+            .on_select(move |selected: &EuvNotificationEntry| {
+                hits_center
+                    .borrow_mut()
+                    .push(format!("center:{}", selected.get_target_route()));
+            })
+            .render();
+        EuvStack::vertical(tokens)
+            .child(sonner)
+            .child(center)
+            .child(toast)
+            .child(notif)
+            .render()
+    });
+    let _: FrameStats = app.step_frame().unwrap();
+    let toast_pe: Option<PointerEvents> = app.get_scene().with_read(
+        |tree: &SceneTree| {
+            tree.get_node(toast_id_cell.get())
+                .map(|n: &SceneNode| n.style_ref().get_paint().get_pointer_events())
+        },
+        None,
+    );
+    assert_eq!(toast_pe, Some(PointerEvents::Auto));
+    let wid: WindowId = app.get_window_state().get_id();
+    for target in [toast_id_cell.get(), notif_id_cell.get()] {
+        let rect: Rect = app.get_scene().with_read(
+            |tree: &SceneTree| tree.node_screen_bounds(target).unwrap_or_default(),
+            Rect::default(),
+        );
+        let cx: f32 = rect.get_x() + rect.get_width() * 0.5;
+        let cy: f32 = rect.get_y() + rect.get_height() * 0.5;
+        app.dispatch_window_event(WindowEvent::PointerDown(wid, PointerEvent::mouse(cx, cy)));
+        app.dispatch_window_event(WindowEvent::PointerUp(wid, PointerEvent::mouse(cx, cy)));
+        let _: FrameStats = app.step_frame().unwrap();
+    }
+    let _: bool = toast_vis.set(false);
+    let _: bool = notif_vis.set(false);
+    let _: FrameStats = app.step_frame().unwrap();
+    for needle in ["Update Ready", "Release Ready"] {
+        let target_rect: Rect = app.get_scene().with_read(
+            |tree: &SceneTree| {
+                tree.get_nodes()
+                    .iter()
+                    .enumerate()
+                    .find_map(|(idx, node): (usize, &SceneNode)| {
+                        if node.get_alive()
+                            && matches!(node.get_kind(), NodeKind::Text(text_val) if text_val.as_str() == needle)
+                        {
+                            let nid: NodeId = NodeId::new(idx as u32, node.get_generation());
+                            tree.node_screen_bounds(nid)
+                        } else {
+                            None
+                        }
+                    })
+                    .unwrap_or_default()
+            },
+            Rect::default(),
+        );
+        let cx: f32 = target_rect.get_x() + target_rect.get_width() * 0.5;
+        let cy: f32 = target_rect.get_y() + target_rect.get_height() * 0.5;
+        app.dispatch_window_event(WindowEvent::PointerDown(wid, PointerEvent::mouse(cx, cy)));
+        app.dispatch_window_event(WindowEvent::PointerUp(wid, PointerEvent::mouse(cx, cy)));
+        let _: FrameStats = app.step_frame().unwrap();
+    }
+    let recorded: Vec<String> = hits.borrow().clone();
+    assert!(recorded.contains(&"toast".to_string()), "got {recorded:?}");
+    assert!(recorded.contains(&"notif".to_string()), "got {recorded:?}");
+    assert!(
+        recorded.contains(&"sonner:0:Update Ready".to_string()),
+        "got {recorded:?}"
+    );
+    assert!(
+        recorded.contains(&"center:/settings".to_string()),
+        "got {recorded:?}"
+    );
+    assert!(notif_entries.get_untracked()[0].get_read());
+    ReactiveRuntime::reset();
+}

@@ -510,6 +510,7 @@ impl GpuFramePacket3D {
         bone_matrices.clear();
         let scene_graph: &SceneGraph3D = world.get_scene_graph();
         let skins: &[Skin3D] = world.get_skins().as_slice();
+        let cockpit_override: Option<(usize, usize)> = world.active_cockpit_mesh_override();
         for (obj_idx, obj) in objects.iter().enumerate() {
             if !world.is_object_visible(obj_idx) {
                 continue;
@@ -522,7 +523,11 @@ impl GpuFramePacket3D {
             if frustum_on && !frustum.intersects_bounds(&wb) {
                 continue;
             }
-            let Some(chain) = mesh_lib.get(obj.get_mesh_id()) else {
+            let effective_mesh_id: usize = match cockpit_override {
+                Some((ov_obj_idx, ov_mesh_id)) if ov_obj_idx == obj_idx => ov_mesh_id,
+                _ => obj.get_mesh_id(),
+            };
+            let Some(chain) = mesh_lib.get(effective_mesh_id) else {
                 continue;
             };
             let (mesh, lod_idx): (&Mesh3D, usize) =
@@ -555,7 +560,7 @@ impl GpuFramePacket3D {
                 .and_then(|nid: u32| scene_graph.get_nodes().get(nid as usize))
                 .map_or(0, SceneNode3D::get_morph_weight_offset);
             keyed_instances.push((
-                obj.get_mesh_id(),
+                effective_mesh_id,
                 lod_idx,
                 mesh.get_indices().len() as u32,
                 GpuInstanceData3D {

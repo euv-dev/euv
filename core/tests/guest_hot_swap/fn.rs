@@ -3468,6 +3468,7 @@ fn guest_bridge_storage_protocol_window_commands_clipboard_and_unconditional_api
         WindowCommand::SetCursor(WindowId::new(1), CursorIcon::Grab),
         WindowCommand::SetIme(WindowId::new(1), true, Rect::new(1.0, 2.0, 30.0, 12.0)),
         WindowCommand::SetStatusBarStyle(WindowId::new(1), StatusBarStyle::default()),
+        WindowCommand::SetPointerLock(WindowId::new(1), true),
         WindowCommand::RequestRedraw(WindowId::new(1)),
         WindowCommand::SetRenderMode(WindowId::new(1), RenderMode::default()),
         WindowCommand::Close(WindowId::new(1)),
@@ -3485,6 +3486,7 @@ fn guest_bridge_storage_protocol_window_commands_clipboard_and_unconditional_api
             | WindowCommand::ToggleMaximize(id)
             | WindowCommand::SetVisible(id, _)
             | WindowCommand::SetCursor(id, _)
+            | WindowCommand::SetPointerLock(id, _)
             | WindowCommand::SetIme(id, _, _)
             | WindowCommand::SetStatusBarStyle(id, _)
             | WindowCommand::RequestRedraw(id)

@@ -915,6 +915,10 @@ pub(crate) struct FreeTypeRuntime {
     pub(crate) mono: FtLazyFace,
     /// Lazily opened bold monospace face (opened only on first bold monospace glyph).
     pub(crate) mono_bold: FtLazyFace,
+    /// Lazily opened serif face (opened only on first serif glyph).
+    pub(crate) serif: FtLazyFace,
+    /// Lazily opened bold serif face (opened only on first bold serif glyph).
+    pub(crate) serif_bold: FtLazyFace,
     /// Lazily opened CJK / Unicode fallback face (opened only when primary face misses a codepoint).
     pub(crate) cjk: FtLazyFace,
     /// Lazily opened color emoji fallback face (opened only for color emoji pictographs).

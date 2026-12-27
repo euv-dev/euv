@@ -2304,6 +2304,87 @@ static inline PbrSceneVertOut pbr_scene_vert_impl(
     return out;
 }
 
+static inline float4x4 pbr_inverse_mat4(float4x4 m) {
+    float c00 = m[2][2] * m[3][3] - m[3][2] * m[2][3];
+    float c02 = m[1][2] * m[3][3] - m[3][2] * m[1][3];
+    float c03 = m[1][2] * m[2][3] - m[2][2] * m[1][3];
+    float c04 = m[2][1] * m[3][3] - m[3][1] * m[2][3];
+    float c06 = m[1][1] * m[3][3] - m[3][1] * m[1][3];
+    float c07 = m[1][1] * m[2][3] - m[2][1] * m[1][3];
+    float c08 = m[2][1] * m[3][2] - m[3][1] * m[2][2];
+    float c10 = m[1][1] * m[3][2] - m[3][1] * m[1][2];
+    float c11 = m[1][1] * m[2][2] - m[2][1] * m[1][2];
+    float c12 = m[2][0] * m[3][3] - m[3][0] * m[2][3];
+    float c14 = m[1][0] * m[3][3] - m[3][0] * m[1][3];
+    float c15 = m[1][0] * m[2][3] - m[2][0] * m[1][3];
+    float c16 = m[2][0] * m[3][2] - m[3][0] * m[2][2];
+    float c18 = m[1][0] * m[3][2] - m[3][0] * m[1][2];
+    float c19 = m[1][0] * m[2][2] - m[2][0] * m[1][2];
+    float c20 = m[2][0] * m[3][1] - m[3][0] * m[2][1];
+    float c22 = m[1][0] * m[3][1] - m[3][0] * m[1][1];
+    float c23 = m[1][0] * m[2][1] - m[2][0] * m[1][1];
+
+    float4 fac0 = float4(c00, c00, c02, c03);
+    float4 fac1 = float4(c04, c04, c06, c07);
+    float4 fac2 = float4(c08, c08, c10, c11);
+    float4 fac3 = float4(c12, c12, c14, c15);
+    float4 fac4 = float4(c16, c16, c18, c19);
+    float4 fac5 = float4(c20, c20, c22, c23);
+
+    float4 v0 = float4(m[1][0], m[0][0], m[0][0], m[0][0]);
+    float4 v1 = float4(m[1][1], m[0][1], m[0][1], m[0][1]);
+    float4 v2 = float4(m[1][2], m[0][2], m[0][2], m[0][2]);
+    float4 v3 = float4(m[1][3], m[0][3], m[0][3], m[0][3]);
+
+    float4 inv0 = v1 * fac0 - v2 * fac1 + v3 * fac2;
+    float4 inv1 = v0 * fac0 - v2 * fac3 + v3 * fac4;
+    float4 inv2 = v0 * fac1 - v1 * fac3 + v3 * fac5;
+    float4 inv3 = v0 * fac2 - v1 * fac4 + v2 * fac5;
+
+    float4 sign_a = float4(1.0f, -1.0f, 1.0f, -1.0f);
+    float4 sign_b = float4(-1.0f, 1.0f, -1.0f, 1.0f);
+    float4x4 inv = float4x4(inv0 * sign_a, inv1 * sign_b, inv2 * sign_a, inv3 * sign_b);
+    float4 row0 = float4(inv[0][0], inv[1][0], inv[2][0], inv[3][0]);
+    float det = dot(m[0], row0);
+    float inv_det = (abs(det) > 1.0e-8f) ? (1.0f / det) : 1.0f;
+    return float4x4(inv[0] * inv_det, inv[1] * inv_det, inv[2] * inv_det, inv[3] * inv_det);
+}
+
+static inline float pbr_sky_hash21(float2 p) {
+    float3 p3 = fract(float3(p.xyx) * 0.1031f);
+    p3 += dot(p3, p3.yzx + 33.33f);
+    return fract((p3.x + p3.y) * p3.z);
+}
+
+static inline float pbr_sky_hash31(float3 p) {
+    p = fract(p * 0.1031f);
+    p += dot(p, p.zyx + 31.32f);
+    return fract((p.x + p.y) * p.z);
+}
+
+static inline float pbr_sky_noise2(float2 p) {
+    float2 i = floor(p);
+    float2 f = fract(p);
+    float2 u = f * f * (3.0f - 2.0f * f);
+    float a = pbr_sky_hash21(i);
+    float b = pbr_sky_hash21(i + float2(1.0f, 0.0f));
+    float c = pbr_sky_hash21(i + float2(0.0f, 1.0f));
+    float d = pbr_sky_hash21(i + float2(1.0f, 1.0f));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+static inline float pbr_sky_fbm(float2 p) {
+    float v = 0.0f;
+    float a = 0.52f;
+    float2 shift = float2(19.3f, 37.1f);
+    for (int i = 0; i < 4; ++i) {
+        v += a * pbr_sky_noise2(p);
+        p = p * 2.04f + shift;
+        a *= 0.5f;
+    }
+    return v;
+}
+
 vertex PbrSkyOut euv_pbr_sky_vert(uint vid [[vertex_id]]) {
     float2 pos = float2((vid == 1u) ? 3.0f : -1.0f, (vid == 2u) ? 3.0f : -1.0f);
     PbrSkyOut out;
@@ -2312,18 +2393,165 @@ vertex PbrSkyOut euv_pbr_sky_vert(uint vid [[vertex_id]]) {
     return out;
 }
 
+static inline float3 pbr_eval_sky_radiance(
+    float3 ray_dir,
+    constant PbrSceneUniforms& u,
+    bool include_mountains
+) {
+    float elev = clamp(ray_dir.y, 0.0f, 1.0f);
+    float tod = u.sky_horizon_tod.w;
+    float sun_angle = tod * 6.2831853f;
+    float3 true_sun = normalize(float3(cos(sun_angle) * 0.72f, sin(sun_angle), 0.42f));
+    float3 moon_dir = -true_sun;
+
+    float day_vis = smoothstep(-0.14f, 0.16f, true_sun.y);
+    float night_vis = 1.0f - day_vis;
+    float sunset_band = exp(-abs(true_sun.y) * 5.0f) * smoothstep(-0.24f, 0.08f, true_sun.y);
+    float blue_hour = exp(-abs(true_sun.y + 0.07f) * 8.5f);
+
+    // Base sky gradient: cerulean day -> fiery amber/rose sunset -> sapphire blue-hour twilight.
+    float3 sky = mix(u.sky_horizon_tod.xyz, u.sky_zenith_agx.xyz, pow(elev, 0.56f));
+    if (ray_dir.y < 0.0f) {
+        sky = mix(u.sky_horizon_tod.xyz, u.sky_horizon_tod.xyz * 0.42f, clamp(-ray_dir.y * 2.4f, 0.0f, 1.0f));
+    }
+
+    float sun_dot = dot(ray_dir, true_sun);
+    float horizon_mask = pow(1.0f - elev, 3.0f);
+    float mid_sky_mask = smoothstep(0.03f, 0.24f, elev) * (1.0f - smoothstep(0.28f, 0.72f, elev));
+
+    // Fiery amber-gold horizon + rose-magenta mid-sky + twilight indigo zenith during sunset/sunrise.
+    if (sunset_band > 0.005f) {
+        float sun_az = pow(max(sun_dot, 0.0f), 2.5f);
+        float3 amber_glow = float3(1.28f, 0.50f, 0.14f) * (horizon_mask * (0.42f + 0.85f * sun_az));
+        float3 rose_band = float3(0.88f, 0.28f, 0.48f) * (mid_sky_mask * (0.28f + 0.55f * pow(max(sun_dot, 0.0f), 1.5f)));
+        sky += (amber_glow + rose_band) * sunset_band;
+    }
+
+    // Serene blue-hour peach-gold horizon strip fading into deep sapphire twilight.
+    if (blue_hour > 0.005f) {
+        float peach_band = pow(1.0f - elev, 6.0f) * (0.45f + 0.55f * max(sun_dot, 0.0f));
+        sky += float3(0.76f, 0.44f, 0.28f) * (peach_band * blue_hour * 0.55f);
+    }
+
+    // Crisp fixed world-space Sun disc, crepuscular Mie glow, and 6-ray diffraction sun-star bloom.
+    if (day_vis > 0.001f || sunset_band > 0.01f) {
+        float sun_vis = max(day_vis, sunset_band * 0.85f);
+        float sun_disc = smoothstep(0.9986f, 0.99935f, sun_dot);
+        float sun_corona = pow(max(sun_dot, 0.0f), 46.0f) * 0.62f + pow(max(sun_dot, 0.0f), 7.5f) * 0.22f;
+        float3 solar_col = mix(float3(1.0f, 0.50f, 0.18f), float3(1.0f, 0.97f, 0.88f), smoothstep(0.0f, 0.34f, true_sun.y));
+
+        // 6-ray sun-star diffraction spikes when gazing near the sun.
+        float star_bloom = 0.0f;
+        if (sun_dot > 0.92f) {
+            float3 s_up = (abs(true_sun.y) < 0.95f) ? float3(0.0f, 1.0f, 0.0f) : float3(1.0f, 0.0f, 0.0f);
+            float3 s_right = normalize(cross(s_up, true_sun));
+            float3 s_ortho = cross(true_sun, s_right);
+            float3 delta = ray_dir - true_sun * sun_dot;
+            float star_ang = atan2(dot(delta, s_ortho), dot(delta, s_right));
+            float rays = pow(abs(cos(star_ang * 3.0f)), 14.0f);
+            float radial = pow(clamp((sun_dot - 0.92f) / 0.08f, 0.0f, 1.0f), 2.2f);
+            star_bloom = rays * radial * 0.85f;
+        }
+        sky += solar_col * (sun_corona * 1.15f + sun_disc * 4.0f + star_bloom) * sun_vis;
+    }
+
+    // Fixed world-space Moon disc + soft silver lunar halo + twinkling world-space stars.
+    if (night_vis > 0.01f) {
+        float moon_dot = dot(ray_dir, moon_dir);
+        float moon_disc = smoothstep(0.9988f, 0.9994f, moon_dot);
+        float moon_halo = pow(max(moon_dot, 0.0f), 36.0f) * 0.34f + pow(max(moon_dot, 0.0f), 6.0f) * 0.09f;
+        float3 lunar_col = float3(0.78f, 0.86f, 1.0f);
+        sky += lunar_col * (moon_halo + moon_disc * 2.5f) * night_vis;
+
+        if (ray_dir.y > 0.02f) {
+            float3 star_cell = floor(ray_dir * 210.0f);
+            float star_rnd = pbr_sky_hash31(star_cell);
+            if (star_rnd > 0.9945f) {
+                float twinkle = 0.65f + 0.35f * sin(tod * 180.0f + star_rnd * 628.0f);
+                float star_b = smoothstep(0.9945f, 0.9995f, star_rnd) * twinkle * smoothstep(0.02f, 0.22f, ray_dir.y);
+                sky += float3(0.84f, 0.90f, 1.0f) * (star_b * 1.35f * night_vis);
+            }
+        }
+    }
+
+    // Real drifting volumetric-style clouds on high world-space cloud plane (y = 148).
+    if (ray_dir.y > 0.016f && u.sun_dir_fog.w < 0.028f) {
+        float cloud_alt = max(148.0f - u.camera_pos_exposure.y, 18.0f);
+        float t_cloud = min(cloud_alt / max(ray_dir.y, 0.016f), 2200.0f);
+        float2 world_xz = u.camera_pos_exposure.xz + ray_dir.xz * t_cloud;
+        float2 drift = float2(tod * 320.0f, tod * 110.0f);
+        float2 c_uv = (world_xz + drift) * 0.0044f;
+        float n1 = pbr_sky_fbm(c_uv);
+        float n2 = pbr_sky_fbm(c_uv * 2.2f + float2(7.4f, -3.2f));
+        float cloud_shape = n1 * 0.70f + n2 * 0.30f;
+        float cloud_cov = smoothstep(0.48f, 0.76f, cloud_shape);
+        float horizon_fade = smoothstep(0.016f, 0.15f, ray_dir.y);
+        float alpha = cloud_cov * horizon_fade * 0.88f;
+        if (alpha > 0.005f) {
+            float shade = smoothstep(0.46f, 0.82f, n1);
+            float3 day_cloud_top = mix(float3(1.0f, 0.99f, 0.97f), float3(1.0f, 0.70f, 0.44f), sunset_band * 0.85f);
+            float3 day_cloud_bot = mix(float3(0.70f, 0.78f, 0.90f), float3(0.64f, 0.32f, 0.42f), sunset_band * 0.85f);
+            float3 night_cloud_top = mix(float3(0.26f, 0.33f, 0.48f), float3(0.56f, 0.42f, 0.44f), blue_hour * 0.65f);
+            float3 night_cloud_bot = mix(float3(0.12f, 0.16f, 0.28f), float3(0.24f, 0.24f, 0.38f), blue_hour * 0.65f);
+            float3 c_top = mix(night_cloud_top, day_cloud_top, day_vis);
+            float3 c_bot = mix(night_cloud_bot, day_cloud_bot, day_vis);
+            float3 cloud_col = mix(c_bot, c_top, shade);
+            float rim = pow(max(sun_dot, 0.0f), 8.0f) * max(day_vis, sunset_band) * 0.52f;
+            cloud_col += mix(float3(1.0f, 0.94f, 0.82f), float3(1.0f, 0.66f, 0.32f), sunset_band) * rim;
+            sky = mix(sky, cloud_col, alpha);
+        }
+    }
+
+    // Distant layered mountain ridge silhouettes along the horizon (lake & twilight depth).
+    if (include_mountains && ray_dir.y > -0.02f && ray_dir.y < 0.14f) {
+        float az = atan2(ray_dir.z, ray_dir.x);
+        float ridge_far = 0.028f
+            + 0.024f * sin(az * 3.0f + 0.7f)
+            + 0.015f * sin(az * 7.0f - 1.2f)
+            + 0.008f * sin(az * 15.0f + 2.4f);
+        float ridge_near = 0.016f
+            + 0.016f * sin(az * 4.0f - 2.1f)
+            + 0.010f * sin(az * 11.0f + 0.9f)
+            + 0.005f * sin(az * 21.0f - 0.5f);
+        float far_mask = 1.0f - smoothstep(ridge_far - 0.003f, ridge_far + 0.003f, ray_dir.y);
+        float near_mask = 1.0f - smoothstep(ridge_near - 0.0025f, ridge_near + 0.0025f, ray_dir.y);
+        float3 far_col = mix(u.sky_horizon_tod.xyz * 0.55f, u.sky_zenith_agx.xyz * 0.32f, 0.45f);
+        float3 near_col = mix(u.sky_horizon_tod.xyz * 0.32f, float3(0.06f, 0.10f, 0.18f), 0.58f);
+        sky = mix(sky, far_col, far_mask * 0.72f);
+        sky = mix(sky, near_col, near_mask * 0.85f);
+    }
+
+    return sky;
+}
+
+static inline float3 pbr_water_ripple_normal(float3 world_pos, float tod) {
+    float t = tod * 165.0f;
+    float2 p = world_pos.xz;
+    float w1 = sin(p.x * 2.15f + p.y * 0.85f + t * 2.4f);
+    float w2 = cos(p.x * 1.10f - p.y * 2.65f + t * 1.9f);
+    float w3 = sin(p.x * 4.80f + p.y * 3.90f - t * 3.1f) * 0.42f;
+    float w4 = cos(p.x * 3.40f - p.y * 5.10f + t * 2.7f) * 0.36f;
+    float dx = (w1 * 0.022f + w3 * 0.016f);
+    float dz = (w2 * 0.022f + w4 * 0.016f);
+    return normalize(float3(dx, 1.0f, dz));
+}
+
 fragment float4 euv_pbr_sky_frag(
     PbrSkyOut in [[stage_in]],
     constant PbrSceneUniforms& u [[buffer(0)]]
 ) {
-    float elev = clamp(in.uv.y, 0.0f, 1.0f);
-    float3 sky = mix(u.sky_horizon_tod.xyz, u.sky_zenith_agx.xyz, pow(elev, 0.65f));
-    float3 sun_dir = normalize(u.sun_dir_fog.xyz);
-    float sun_y = clamp(sun_dir.y * 0.5f + 0.5f, 0.05f, 0.95f);
-    float2 sun_uv = float2(0.5f + sun_dir.x * 0.28f, sun_y);
-    float sd = length(in.uv - sun_uv);
-    float glow = exp(-sd * 8.0f) * 0.45f + smoothstep(0.032f, 0.008f, sd) * 2.2f;
-    float3 hdr = (sky + u.sun_color_ambient.xyz * glow) * u.camera_pos_exposure.w;
+    // Unproject screen NDC to a true world-space view ray so sun, moon, stars, and clouds stay fixed in the world.
+    float2 ndc = in.uv * 2.0f - 1.0f;
+    float4x4 vp = float4x4(u.vp_c0, u.vp_c1, u.vp_c2, u.vp_c3);
+    float4x4 inv_vp = pbr_inverse_mat4(vp);
+    float4 w_near = inv_vp * float4(ndc, 0.0f, 1.0f);
+    float4 w_far = inv_vp * float4(ndc, 0.99f, 1.0f);
+    float3 p_near = w_near.xyz / (abs(w_near.w) > 1.0e-5f ? w_near.w : 1.0f);
+    float3 p_far = w_far.xyz / (abs(w_far.w) > 1.0e-5f ? w_far.w : 1.0f);
+    float3 ray_dir = normalize(p_far - p_near);
+
+    float3 sky = pbr_eval_sky_radiance(ray_dir, u, true);
+    float3 hdr = sky * u.camera_pos_exposure.w;
     float3 mapped = (u.sky_zenith_agx.w >= 0.5f) ? pbr_agx_tonemap(hdr) : pbr_aces_tonemap(hdr);
     return float4(pbr_srgb_encode(mapped), 1.0f);
 }
@@ -2358,6 +2586,7 @@ vertex PbrSceneVertOut euv_pbr_scene_skinned_vert(
 
 fragment float4 euv_pbr_scene_frag(
     PbrSceneVertOut in [[stage_in]],
+    bool is_front [[front_facing]],
     constant PbrSceneUniforms& u [[buffer(0)]],
     device const PbrMaterial* materials [[buffer(1)]],
     device const PbrLocalLight* lights [[buffer(2)]],
@@ -2372,6 +2601,9 @@ fragment float4 euv_pbr_scene_frag(
     PbrMaterial mat = materials[mat_idx];
     uint tex_mask = (u.batch_params.y >> 16u) & 31u;
     float3 n_geom = normalize(in.world_normal);
+    if (!is_front) {
+        n_geom = -n_geom;
+    }
     float3 v = normalize(u.camera_pos_exposure.xyz - in.world_pos);
     float3 sun_dir = normalize(u.sun_dir_fog.xyz);
     uint debug_mode = u.batch_params.x;
@@ -2411,6 +2643,10 @@ fragment float4 euv_pbr_scene_frag(
         roughness = clamp(roughness * mr.g, 0.04f, 1.0f);
         metallic = clamp(metallic * mr.b, 0.0f, 1.0f);
     }
+    bool is_water = (roughness < 0.14f && base_rgba.a > 0.50f && base_rgba.a < 0.92f && metallic < 0.10f);
+    bool is_glass = (roughness < 0.16f && base_rgba.a <= 0.50f && metallic < 0.10f);
+    bool is_foliage = ((mat.flags_volume.x & 1u) != 0u && metallic < 0.05f && roughness > 0.35f);
+
     float3 n = n_geom;
     if ((tex_mask & 4u) != 0u) {
         float3 t = normalize(in.world_tangent.xyz - n_geom * dot(n_geom, in.world_tangent.xyz));
@@ -2418,6 +2654,10 @@ fragment float4 euv_pbr_scene_frag(
         float3 n_ts = tex_normal.sample(s_pbr, in.uv0).xyz * 2.0f - 1.0f;
         n_ts.xy *= mat.clearcoat_normal_occ_trans.y;
         n = normalize(t * n_ts.x + b * n_ts.y + n_geom * max(n_ts.z, 0.05f));
+    }
+    if (is_water && abs(n_geom.y) > 0.7f) {
+        float3 ripple_n = pbr_water_ripple_normal(in.world_pos, u.sky_horizon_tod.w);
+        n = normalize(mix(n, ripple_n * sign(n_geom.y), 0.78f));
     }
     float3 dndx = dfdx(n);
     float3 dndy = dfdy(n);
@@ -2446,7 +2686,14 @@ fragment float4 euv_pbr_scene_frag(
     float3 lit = pbr_eval_direct(
         n, v, sun_dir, u.sun_color_ambient.xyz, base_rgba.rgb, metallic, roughness, f0, cc_fac, cc_rough, sheen_col, sheen_rough
     );
+    if (is_foliage) {
+        // Backlit cherry-blossom & leaf translucency glow when sun shines through the canopy.
+        float backlit = pow(clamp(dot(-v, sun_dir), 0.0f, 1.0f), 3.0f);
+        float wrap = clamp(dot(n, sun_dir) * 0.5f + 0.5f, 0.0f, 1.0f);
+        lit += base_rgba.rgb * u.sun_color_ambient.xyz * (backlit * 0.58f + wrap * 0.14f);
+    }
     uint light_count = min(u.batch_params.z, 32u);
+    float3 refl = reflect(-v, n);
     for (uint li = 0u; li < light_count; ++li) {
         PbrLocalLight pl = lights[li];
         float3 to_l = pl.position_range.xyz - in.world_pos;
@@ -2467,21 +2714,47 @@ fragment float4 euv_pbr_scene_frag(
                 n, v, ldir, pl.color_intensity.xyz * atten, base_rgba.rgb, metallic, roughness, f0, cc_fac, cc_rough, sheen_col, sheen_rough
             );
         }
+        // Shimmering vertical golden lantern reflection streaks across rippled lake water.
+        if (is_water && pl.position_range.y > in.world_pos.y - 0.5f && dist < range * 3.2f) {
+            float3 to_l_horiz = normalize(float3(to_l.x, 0.0f, to_l.z) + float3(1.0e-5f, 0.0f, 0.0f));
+            float3 refl_horiz = normalize(float3(refl.x, 0.0f, refl.z) + float3(1.0e-5f, 0.0f, 0.0f));
+            float az_align = pow(max(dot(refl_horiz, to_l_horiz), 0.0f), 42.0f);
+            float ripple_shimmer = 0.55f + 0.45f * sin(in.world_pos.x * 5.2f + in.world_pos.z * 5.2f + u.sky_horizon_tod.w * 280.0f);
+            float streak_falloff = 1.0f / (1.0f + dist * 0.09f);
+            lit += pl.color_intensity.xyz * (az_align * ripple_shimmer * streak_falloff * pl.color_intensity.w * 0.22f);
+        }
     }
     float3 sh_irr = pbr_eval_sh9(n, u.ibl_sh);
     float3 sky_amb = mix(u.sky_horizon_tod.xyz, u.sky_zenith_agx.xyz, clamp(n.y * 0.5f + 0.5f, 0.0f, 1.0f));
     float3 diff_ibl = max(sh_irr, sky_amb * u.sun_color_ambient.w);
-    float3 refl = reflect(-v, n);
-    float3 env_spec = mix(u.sky_horizon_tod.xyz, u.sky_zenith_agx.xyz, clamp(refl.y * 0.5f + 0.5f, 0.0f, 1.0f));
-    float3 fres_env = f0 + (max(float3(1.0f - roughness), f0) - f0) * pow(clamp(1.0f - max(dot(n, v), 0.0f), 0.0f, 1.0f), 5.0f);
-    lit += ((float3(1.0f) - fres_env) * (1.0f - metallic) * base_rgba.rgb * diff_ibl + fres_env * env_spec * (0.45f + 0.55f * (1.0f - roughness))) * occ;
+    float3 env_spec = (is_water || is_glass)
+        ? pbr_eval_sky_radiance(float3(refl.x, max(refl.y, 0.005f), refl.z), u, is_water)
+        : mix(u.sky_horizon_tod.xyz, u.sky_zenith_agx.xyz, clamp(refl.y * 0.5f + 0.5f, 0.0f, 1.0f));
+    float ndv = clamp(max(dot(n, v), 0.0f), 0.0f, 1.0f);
+    float fres_pow = pow(1.0f - ndv, 5.0f);
+    float3 fres_env = f0 + (max(float3(1.0f - roughness), f0) - f0) * fres_pow;
+    if (is_water) {
+        float water_fres = clamp(0.06f + 0.88f * fres_pow, 0.06f, 0.94f);
+        lit += ((1.0f - water_fres) * base_rgba.rgb * diff_ibl * 0.85f + env_spec * water_fres * 1.15f) * occ;
+    } else if (is_glass) {
+        float glass_fres = clamp(0.12f + 0.82f * fres_pow, 0.12f, 0.94f);
+        lit += ((1.0f - glass_fres) * base_rgba.rgb * diff_ibl + env_spec * glass_fres * 1.10f) * occ;
+    } else {
+        lit += ((float3(1.0f) - fres_env) * (1.0f - metallic) * base_rgba.rgb * diff_ibl + fres_env * env_spec * (0.45f + 0.55f * (1.0f - roughness))) * occ;
+    }
     lit += emissive;
     float cam_dist = length(u.camera_pos_exposure.xyz - in.world_pos);
     float fog_t = 1.0f - exp(-cam_dist * u.sun_dir_fog.w);
     lit = mix(lit, u.sky_horizon_tod.xyz, clamp(fog_t, 0.0f, 0.85f));
     float3 hdr = lit * u.camera_pos_exposure.w;
     float3 mapped = (u.sky_zenith_agx.w >= 0.5f) ? pbr_agx_tonemap(hdr) : pbr_aces_tonemap(hdr);
-    return float4(pbr_srgb_encode(mapped), base_rgba.a);
+    float out_alpha = base_rgba.a;
+    if (is_water) {
+        out_alpha = clamp(mix(base_rgba.a, 0.96f, fres_pow * 0.72f), base_rgba.a, 0.96f);
+    } else if (is_glass) {
+        out_alpha = clamp(mix(base_rgba.a, 0.78f, fres_pow * 0.65f), base_rgba.a, 0.78f);
+    }
+    return float4(pbr_srgb_encode(mapped), out_alpha);
 }
 "#;
 
@@ -2496,16 +2769,195 @@ void main() {
 }
 "#;
 
-/// GLSL ES 3.00 fullscreen sky fragment shader for `DirectGpuScenePass::PbrScene` (WebGL2, Linux GLES3, Android GLES3).
+/// GLSL ES 3.00 fullscreen sky fragment shader for `DirectGpuScenePass::PbrScene` (WebGL2, Linux GLES3, Android GLES3), aligned 1:1 with Metal world-space sky unprojection.
 pub const GLSL_ES3_PBR_SKY_FRAG_SHADER: &str = r#"#version 300 es
 precision highp float;
 in vec2 v_uv;
 out vec4 o_color;
+uniform mat4 u_view_proj;
 uniform vec4 u_camera_pos_exposure;
 uniform vec4 u_sun_dir_fog;
 uniform vec4 u_sun_color_ambient;
 uniform vec4 u_sky_horizon_tod;
 uniform vec4 u_sky_zenith_agx;
+mat4 pbr_inverse_mat4(mat4 m) {
+    float c00 = m[2][2] * m[3][3] - m[3][2] * m[2][3];
+    float c02 = m[1][2] * m[3][3] - m[3][2] * m[1][3];
+    float c03 = m[1][2] * m[2][3] - m[2][2] * m[1][3];
+    float c04 = m[2][1] * m[3][3] - m[3][1] * m[2][3];
+    float c06 = m[1][1] * m[3][3] - m[3][1] * m[1][3];
+    float c07 = m[1][1] * m[2][3] - m[2][1] * m[1][3];
+    float c08 = m[2][1] * m[3][2] - m[3][1] * m[2][2];
+    float c10 = m[1][1] * m[3][2] - m[3][1] * m[1][2];
+    float c11 = m[1][1] * m[2][2] - m[2][1] * m[1][2];
+    float c12 = m[2][0] * m[3][3] - m[3][0] * m[2][3];
+    float c14 = m[1][0] * m[3][3] - m[3][0] * m[1][3];
+    float c15 = m[1][0] * m[2][3] - m[2][0] * m[1][3];
+    float c16 = m[2][0] * m[3][2] - m[3][0] * m[2][2];
+    float c18 = m[1][0] * m[3][2] - m[3][0] * m[1][2];
+    float c19 = m[1][0] * m[2][2] - m[2][0] * m[1][2];
+    float c20 = m[2][0] * m[3][1] - m[3][0] * m[2][1];
+    float c22 = m[1][0] * m[3][1] - m[3][0] * m[1][1];
+    float c23 = m[1][0] * m[2][1] - m[2][0] * m[1][1];
+    vec4 fac0 = vec4(c00, c00, c02, c03);
+    vec4 fac1 = vec4(c04, c04, c06, c07);
+    vec4 fac2 = vec4(c08, c08, c10, c11);
+    vec4 fac3 = vec4(c12, c12, c14, c15);
+    vec4 fac4 = vec4(c16, c16, c18, c19);
+    vec4 fac5 = vec4(c20, c20, c22, c23);
+    vec4 v0 = vec4(m[1][0], m[0][0], m[0][0], m[0][0]);
+    vec4 v1 = vec4(m[1][1], m[0][1], m[0][1], m[0][1]);
+    vec4 v2 = vec4(m[1][2], m[0][2], m[0][2], m[0][2]);
+    vec4 v3 = vec4(m[1][3], m[0][3], m[0][3], m[0][3]);
+    vec4 inv0 = v1 * fac0 - v2 * fac1 + v3 * fac2;
+    vec4 inv1 = v0 * fac0 - v2 * fac3 + v3 * fac4;
+    vec4 inv2 = v0 * fac1 - v1 * fac3 + v3 * fac5;
+    vec4 inv3 = v0 * fac2 - v1 * fac4 + v2 * fac5;
+    vec4 sign_a = vec4(1.0, -1.0, 1.0, -1.0);
+    vec4 sign_b = vec4(-1.0, 1.0, -1.0, 1.0);
+    mat4 inv = mat4(inv0 * sign_a, inv1 * sign_b, inv2 * sign_a, inv3 * sign_b);
+    vec4 row0 = vec4(inv[0][0], inv[1][0], inv[2][0], inv[3][0]);
+    float det = dot(m[0], row0);
+    float inv_det = (abs(det) > 1.0e-8) ? (1.0 / det) : 1.0;
+    return mat4(inv[0] * inv_det, inv[1] * inv_det, inv[2] * inv_det, inv[3] * inv_det);
+}
+float pbr_sky_hash21(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+}
+float pbr_sky_hash31(vec3 p) {
+    p = fract(p * 0.1031);
+    p += dot(p, p.zyx + 31.32);
+    return fract((p.x + p.y) * p.z);
+}
+float pbr_sky_noise2(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    float a = pbr_sky_hash21(i);
+    float b = pbr_sky_hash21(i + vec2(1.0, 0.0));
+    float c = pbr_sky_hash21(i + vec2(0.0, 1.0));
+    float d = pbr_sky_hash21(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+float pbr_sky_fbm(vec2 p) {
+    float v = 0.0;
+    float a = 0.52;
+    vec2 shift = vec2(19.3, 37.1);
+    for (int i = 0; i < 4; ++i) {
+        v += a * pbr_sky_noise2(p);
+        p = p * 2.04 + shift;
+        a *= 0.5;
+    }
+    return v;
+}
+vec3 pbr_eval_sky_radiance(vec3 ray_dir) {
+    float elev = clamp(ray_dir.y, 0.0, 1.0);
+    float tod = u_sky_horizon_tod.w;
+    float sun_angle = tod * 6.2831853;
+    vec3 true_sun = normalize(vec3(cos(sun_angle) * 0.72, sin(sun_angle), 0.42));
+    vec3 moon_dir = -true_sun;
+    float day_vis = smoothstep(-0.14, 0.16, true_sun.y);
+    float night_vis = 1.0 - day_vis;
+    float sunset_band = exp(-abs(true_sun.y) * 5.0) * smoothstep(-0.24, 0.08, true_sun.y);
+    float blue_hour = exp(-abs(true_sun.y + 0.07) * 8.5);
+    vec3 sky = mix(u_sky_horizon_tod.xyz, u_sky_zenith_agx.xyz, pow(elev, 0.56));
+    if (ray_dir.y < 0.0) {
+        sky = mix(u_sky_horizon_tod.xyz, u_sky_horizon_tod.xyz * 0.42, clamp(-ray_dir.y * 2.4, 0.0, 1.0));
+    }
+    float sun_dot = dot(ray_dir, true_sun);
+    float horizon_mask = pow(1.0 - elev, 3.0);
+    float mid_sky_mask = smoothstep(0.03, 0.24, elev) * (1.0 - smoothstep(0.28, 0.72, elev));
+    if (sunset_band > 0.005) {
+        float sun_az = pow(max(sun_dot, 0.0), 2.5);
+        vec3 amber_glow = vec3(1.28, 0.50, 0.14) * (horizon_mask * (0.42 + 0.85 * sun_az));
+        vec3 rose_band = vec3(0.88, 0.28, 0.48) * (mid_sky_mask * (0.28 + 0.55 * pow(max(sun_dot, 0.0), 1.5)));
+        sky += (amber_glow + rose_band) * sunset_band;
+    }
+    if (blue_hour > 0.005) {
+        float peach_band = pow(1.0 - elev, 6.0) * (0.45 + 0.55 * max(sun_dot, 0.0));
+        sky += vec3(0.76, 0.44, 0.28) * (peach_band * blue_hour * 0.55);
+    }
+    if (day_vis > 0.001 || sunset_band > 0.01) {
+        float sun_vis = max(day_vis, sunset_band * 0.85);
+        float sun_disc = smoothstep(0.9986, 0.99935, sun_dot);
+        float sun_corona = pow(max(sun_dot, 0.0), 46.0) * 0.62 + pow(max(sun_dot, 0.0), 7.5) * 0.22;
+        vec3 solar_col = mix(vec3(1.0, 0.50, 0.18), vec3(1.0, 0.97, 0.88), smoothstep(0.0, 0.34, true_sun.y));
+        float star_bloom = 0.0;
+        if (sun_dot > 0.92) {
+            vec3 s_up = (abs(true_sun.y) < 0.95) ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+            vec3 s_right = normalize(cross(s_up, true_sun));
+            vec3 s_ortho = cross(true_sun, s_right);
+            vec3 delta = ray_dir - true_sun * sun_dot;
+            float star_ang = atan(dot(delta, s_ortho), dot(delta, s_right));
+            float rays = pow(abs(cos(star_ang * 3.0)), 14.0);
+            float radial = pow(clamp((sun_dot - 0.92) / 0.08, 0.0, 1.0), 2.2);
+            star_bloom = rays * radial * 0.85;
+        }
+        sky += solar_col * (sun_corona * 1.15 + sun_disc * 4.0 + star_bloom) * sun_vis;
+    }
+    if (night_vis > 0.01) {
+        float moon_dot = dot(ray_dir, moon_dir);
+        float moon_disc = smoothstep(0.9988, 0.9994, moon_dot);
+        float moon_halo = pow(max(moon_dot, 0.0), 36.0) * 0.34 + pow(max(moon_dot, 0.0), 6.0) * 0.09;
+        vec3 lunar_col = vec3(0.78, 0.86, 1.0);
+        sky += lunar_col * (moon_halo + moon_disc * 2.5) * night_vis;
+        if (ray_dir.y > 0.02) {
+            vec3 star_cell = floor(ray_dir * 210.0);
+            float star_rnd = pbr_sky_hash31(star_cell);
+            if (star_rnd > 0.9945) {
+                float twinkle = 0.65 + 0.35 * sin(tod * 180.0 + star_rnd * 628.0);
+                float star_b = smoothstep(0.9945, 0.9995, star_rnd) * twinkle * smoothstep(0.02, 0.22, ray_dir.y);
+                sky += vec3(0.84, 0.90, 1.0) * (star_b * 1.35 * night_vis);
+            }
+        }
+    }
+    if (ray_dir.y > 0.016 && u_sun_dir_fog.w < 0.028) {
+        float cloud_alt = max(148.0 - u_camera_pos_exposure.y, 18.0);
+        float t_cloud = min(cloud_alt / max(ray_dir.y, 0.016), 2200.0);
+        vec2 world_xz = u_camera_pos_exposure.xz + ray_dir.xz * t_cloud;
+        vec2 drift = vec2(tod * 320.0, tod * 110.0);
+        vec2 c_uv = (world_xz + drift) * 0.0044;
+        float n1 = pbr_sky_fbm(c_uv);
+        float n2 = pbr_sky_fbm(c_uv * 2.2 + vec2(7.4, -3.2));
+        float cloud_shape = n1 * 0.70 + n2 * 0.30;
+        float cloud_cov = smoothstep(0.48, 0.76, cloud_shape);
+        float horizon_fade = smoothstep(0.016, 0.15, ray_dir.y);
+        float alpha = cloud_cov * horizon_fade * 0.88;
+        if (alpha > 0.005) {
+            float shade = smoothstep(0.46, 0.82, n1);
+            vec3 day_cloud_top = mix(vec3(1.0, 0.99, 0.97), vec3(1.0, 0.70, 0.44), sunset_band * 0.85);
+            vec3 day_cloud_bot = mix(vec3(0.70, 0.78, 0.90), vec3(0.64, 0.32, 0.42), sunset_band * 0.85);
+            vec3 night_cloud_top = mix(vec3(0.26, 0.33, 0.48), vec3(0.56, 0.42, 0.44), blue_hour * 0.65);
+            vec3 night_cloud_bot = mix(vec3(0.12, 0.16, 0.28), vec3(0.24, 0.24, 0.38), blue_hour * 0.65);
+            vec3 c_top = mix(night_cloud_top, day_cloud_top, day_vis);
+            vec3 c_bot = mix(night_cloud_bot, day_cloud_bot, day_vis);
+            vec3 cloud_col = mix(c_bot, c_top, shade);
+            float rim = pow(max(sun_dot, 0.0), 8.0) * max(day_vis, sunset_band) * 0.52;
+            cloud_col += mix(vec3(1.0, 0.94, 0.82), vec3(1.0, 0.66, 0.32), sunset_band) * rim;
+            sky = mix(sky, cloud_col, alpha);
+        }
+    }
+    if (ray_dir.y > -0.02 && ray_dir.y < 0.14) {
+        float az = atan(ray_dir.z, ray_dir.x);
+        float ridge_far = 0.028
+            + 0.024 * sin(az * 3.0 + 0.7)
+            + 0.015 * sin(az * 7.0 - 1.2)
+            + 0.008 * sin(az * 15.0 + 2.4);
+        float ridge_near = 0.016
+            + 0.016 * sin(az * 4.0 - 2.1)
+            + 0.010 * sin(az * 11.0 + 0.9)
+            + 0.005 * sin(az * 21.0 - 0.5);
+        float far_mask = 1.0 - smoothstep(ridge_far - 0.003, ridge_far + 0.003, ray_dir.y);
+        float near_mask = 1.0 - smoothstep(ridge_near - 0.0025, ridge_near + 0.0025, ray_dir.y);
+        vec3 far_col = mix(u_sky_horizon_tod.xyz * 0.55, u_sky_zenith_agx.xyz * 0.32, 0.45);
+        vec3 near_col = mix(u_sky_horizon_tod.xyz * 0.32, vec3(0.06, 0.10, 0.18), 0.58);
+        sky = mix(sky, far_col, far_mask * 0.72);
+        sky = mix(sky, near_col, near_mask * 0.85);
+    }
+    return sky;
+}
 vec3 pbr_agx(vec3 x) {
     vec3 v = max(x, vec3(0.0));
     vec3 a = v * (v + 0.0245786) - 0.000090537;
@@ -2522,14 +2974,15 @@ vec3 pbr_srgb(vec3 c) {
     return mix(1.055 * pow(cl, vec3(1.0 / 2.4)) - 0.055, cl * 12.92, step(cl, vec3(0.0031308)));
 }
 void main() {
-    float elev = clamp(v_uv.y, 0.0, 1.0);
-    vec3 sky = mix(u_sky_horizon_tod.xyz, u_sky_zenith_agx.xyz, pow(elev, 0.65));
-    vec3 sun_dir = normalize(u_sun_dir_fog.xyz);
-    float sun_y = clamp(sun_dir.y * 0.5 + 0.5, 0.05, 0.95);
-    vec2 sun_uv = vec2(0.5 + sun_dir.x * 0.28, sun_y);
-    float sd = length(v_uv - sun_uv);
-    float glow = exp(-sd * 8.0) * 0.45 + smoothstep(0.032, 0.008, sd) * 2.2;
-    vec3 hdr = (sky + u_sun_color_ambient.xyz * glow) * u_camera_pos_exposure.w;
+    vec2 ndc = v_uv * 2.0 - 1.0;
+    mat4 inv_vp = pbr_inverse_mat4(u_view_proj);
+    vec4 w_near = inv_vp * vec4(ndc, 0.0, 1.0);
+    vec4 w_far = inv_vp * vec4(ndc, 0.99, 1.0);
+    vec3 p_near = w_near.xyz / (abs(w_near.w) > 1.0e-5 ? w_near.w : 1.0);
+    vec3 p_far = w_far.xyz / (abs(w_far.w) > 1.0e-5 ? w_far.w : 1.0);
+    vec3 ray_dir = normalize(p_far - p_near);
+    vec3 sky = pbr_eval_sky_radiance(ray_dir);
+    vec3 hdr = sky * u_camera_pos_exposure.w;
     vec3 mapped = (u_sky_zenith_agx.w >= 0.5) ? pbr_agx(hdr) : pbr_aces(hdr);
     o_color = vec4(pbr_srgb(mapped), 1.0);
 }
@@ -2566,7 +3019,7 @@ out vec3 v_world_normal;
 out vec4 v_world_tangent;
 out vec2 v_uv0;
 out vec4 v_color0;
-flat out uvec4 v_meta;
+out vec4 v_meta;
 
 vec3 oct_decode(vec2 e) {
     vec3 v = vec3(e.x, e.y, 1.0 - abs(e.x) - abs(e.y));
@@ -2615,7 +3068,7 @@ void main() {
         for (int k = 0; k < 4; ++k) {
             float mw = u_morph_weights[0][k];
             if (abs(mw) > 1.0e-5) {
-                int midx = k * stride + gl_VertexID;
+                int midx = k * stride + (gl_VertexID + u_draw_offsets.x);
                 vec4 delta = texelFetch(u_morph_tex, ivec2(midx & 255, midx >> 8), 0);
                 lpos += delta.xyz * mw;
             }
@@ -2661,7 +3114,12 @@ void main() {
     v_world_tangent = vec4(normalize(a_model_c0.xyz * ltan.x + a_model_c1.xyz * ltan.y + a_model_c2.xyz * ltan.z), tan_sign);
     v_uv0 = uv0;
     v_color0 = col0;
-    v_meta = uvec4(a_inst_meta.x, (a_pos_flags.w >> 8u) & 255u, uint(u_batch_params.y & 255), flags);
+    v_meta = vec4(
+        float(a_inst_meta.x & 0xFFFFu),
+        float((a_pos_flags.w >> 8u) & 255u),
+        float(u_batch_params.y & 255),
+        float(flags & 0xFFFFu)
+    );
     gl_Position = u_view_proj * vec4(world4.xyz, 1.0);
 }
 "#;
@@ -2677,7 +3135,7 @@ in vec3 v_world_normal;
 in vec4 v_world_tangent;
 in vec2 v_uv0;
 in vec4 v_color0;
-flat in uvec4 v_meta;
+in vec4 v_meta;
 
 uniform vec4 u_camera_pos_exposure;
 uniform vec4 u_sun_dir_fog;
@@ -2799,9 +3257,11 @@ void main() {
         float ndl_dbg = clamp(dot(n_geom, sun_dir) * 0.5 + 0.5, 0.22, 1.0);
         vec3 dbg_col = vec3(0.8);
         if (debug_mode == 1) {
-            dbg_col = debug_palette(v_meta.y + uint(mat_idx) * 17u + 1u);
+            uvec4 meta = uvec4(v_meta + 0.5);
+            dbg_col = debug_palette(meta.y + uint(mat_idx) * 17u + 1u);
         } else if (debug_mode == 2) {
-            uint lod = v_meta.z;
+            uvec4 meta = uvec4(v_meta + 0.5);
+            uint lod = meta.z;
             if (lod == 0u) { dbg_col = vec3(0.18, 0.85, 0.36); }
             else if (lod == 1u) { dbg_col = vec3(0.16, 0.72, 0.96); }
             else if (lod == 2u) { dbg_col = vec3(0.96, 0.68, 0.14); }

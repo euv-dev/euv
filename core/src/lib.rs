@@ -132,6 +132,11 @@ use std::{
 };
 #[cfg(unix)]
 use std::{mem::zeroed, os::unix::io::AsRawFd, sync::atomic::AtomicI32};
+#[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+use storage::{
+    KV_GUEST_STORAGE_OP_CLEAR, KV_GUEST_STORAGE_OP_REMOVE, KV_GUEST_STORAGE_OP_SET,
+    encode_guest_storage_op,
+};
 #[cfg(any(test, windows, target_os = "android", target_os = "linux"))]
 #[cfg(not(target_arch = "wasm32"))]
 use tokio::sync::{Semaphore, SemaphorePermit};

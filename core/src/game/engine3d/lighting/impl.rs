@@ -677,21 +677,33 @@ impl LightClusterGrid3D {
             .min(LIGHT_CLUSTER_GRID_X - 1);
         let cy: usize = ((uv_y.clamp(0.0, 0.9999) * (LIGHT_CLUSTER_GRID_Y as f32)) as usize)
             .min(LIGHT_CLUSTER_GRID_Y - 1);
-        let cz: usize = ((((linear_depth / near_p).ln()) * self.get_log_depth_scale()).max(0.0)
-            as usize)
-            .min(LIGHT_CLUSTER_GRID_Z - 1);
-        let froxel: usize = (cz * LIGHT_CLUSTER_GRID_Y + cy) * LIGHT_CLUSTER_GRID_X + cx;
         let Self {
+            depth_slice_max,
             packed_lights,
             cluster_counts,
             cluster_indices,
             ..
         } = self;
+        let mut cz: usize = 0;
+        if linear_depth > depth_slice_max[7] {
+            cz = 8;
+        }
+        if linear_depth > depth_slice_max[cz + 3] {
+            cz += 4;
+        }
+        if linear_depth > depth_slice_max[cz + 1] {
+            cz += 2;
+        }
+        if linear_depth > depth_slice_max[cz] {
+            cz += 1;
+        }
+        let froxel: usize = (cz * LIGHT_CLUSTER_GRID_Y + cy) * LIGHT_CLUSTER_GRID_X + cx;
         let light_count: usize = cluster_counts[froxel] as usize;
         if light_count == 0 {
             return Vec3::zero();
         }
         let (albedo, f0, alpha2, diffuse_scale): (Vec3, Vec3, f32, f32) = material_terms;
+        let diffuse_rgb: Vec3 = albedo.scale(diffuse_scale * (1.0 / PI));
         let n_dot_v: f32 = normal.dot(view_dir).max(0.04);
         let idx_base: usize = froxel * LIGHT_CLUSTER_MAX_PER_FROXEL;
         let mut accum: Vec3 = Vec3::zero();
@@ -707,12 +719,13 @@ impl LightClusterGrid3D {
             if ratio_sq >= 1.0 {
                 continue;
             }
-            let inv_dist: f32 = 1.0 / dist_sq.max(1.0e-4).sqrt();
-            let light_dir: Vec3 = to_light.scale(inv_dist);
-            let n_dot_l: f32 = normal.dot(light_dir);
-            if n_dot_l <= 0.0 {
+            let raw_ndl: f32 = normal.dot(to_light);
+            if raw_ndl <= 0.0 {
                 continue;
             }
+            let inv_dist: f32 = 1.0 / dist_sq.max(1.0e-4).sqrt();
+            let light_dir: Vec3 = to_light.scale(inv_dist);
+            let n_dot_l: f32 = raw_ndl * inv_dist;
             let mut spot_factor: f32 = 1.0;
             if light.dir_outer_cos[3] > -1.5 {
                 let beam_dir: Vec3 = Vec3::new(
@@ -738,11 +751,10 @@ impl LightClusterGrid3D {
             let denom: f32 = n_dot_h * n_dot_h * (alpha2 - 1.0) + 1.0;
             let ggx_d: f32 = alpha2 / (PI * denom * denom).max(1.0e-4);
             let one_minus_vh: f32 = 1.0 - v_dot_h;
-            let pow5: f32 =
-                one_minus_vh * one_minus_vh * one_minus_vh * one_minus_vh * one_minus_vh;
+            let om_vh2: f32 = one_minus_vh * one_minus_vh;
+            let pow5: f32 = om_vh2 * om_vh2 * one_minus_vh;
             let fresnel: Vec3 = f0.add(Vec3::splat(1.0).sub(f0).scale(pow5));
             let spec_scalar: f32 = (ggx_d * 0.25) / (n_dot_l.max(0.08) + n_dot_v);
-            let diffuse_rgb: Vec3 = albedo.scale(diffuse_scale * (1.0 / PI));
             let brdf_rgb: Vec3 = diffuse_rgb.add(fresnel.scale(spec_scalar.min(4.0)));
             let light_rad: Vec3 = Vec3::new(
                 light.radiance_radius[0],
@@ -752,6 +764,163 @@ impl LightClusterGrid3D {
             accum = accum.add(brdf_rgb.mul(light_rad).scale(n_dot_l * atten));
         }
         accum
+    }
+
+    /// Evaluates clustered local point and spotlight shading for a 4-pixel horizontal span sharing one scanline row `uv_y`, fast-skipping empty froxels in bulk.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Populated 3D light cluster grid for the active frame.
+    /// - `([f32; 4], [f32; 4], [f32; 4])` - World-space positions `(wx, wy, wz)` for 4 lanes.
+    /// - `([f32; 4], [f32; 4], [f32; 4])` - Unit outward normals `(nx, ny, nz)` for 4 lanes.
+    /// - `([f32; 4], [f32; 4], [f32; 4])` - Unit view vectors `(vx, vy, vz)` for 4 lanes.
+    /// - `([Vec3; 4], [Vec3; 4], f32, f32)` - `(albedo_4, f0_4, alpha2, diffuse_scale)` PBR parameters.
+    /// - `([f32; 4], f32, [f32; 4])` - `(uv_x_4, uv_y, linear_depth_4)` screen coordinates and camera depth.
+    ///
+    /// # Returns
+    ///
+    /// - `([f32; 4], [f32; 4], [f32; 4])` - Summed linear HDR direct radiance `(r4, g4, b4)` for 4 lanes.
+    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    #[must_use]
+    pub(crate) fn evaluate_4x(
+        &self,
+        world_pos: ([f32; 4], [f32; 4], [f32; 4]),
+        normals: ([f32; 4], [f32; 4], [f32; 4]),
+        view_dirs: ([f32; 4], [f32; 4], [f32; 4]),
+        material_terms: ([Vec3; 4], [Vec3; 4], f32, f32),
+        screen_depth: ([f32; 4], f32, [f32; 4]),
+    ) -> ([f32; 4], [f32; 4], [f32; 4]) {
+        if self.get_active_light_count() == 0 {
+            return ([0.0; 4], [0.0; 4], [0.0; 4]);
+        }
+        let (uv_x4, uv_y, depth4): ([f32; 4], f32, [f32; 4]) = screen_depth;
+        let near_p: f32 = self.get_near_plane();
+        let far_p: f32 = self.get_far_plane();
+        let cy: usize = ((uv_y.clamp(0.0, 0.9999) * (LIGHT_CLUSTER_GRID_Y as f32)) as usize)
+            .min(LIGHT_CLUSTER_GRID_Y - 1);
+        let Self {
+            depth_slice_max,
+            packed_lights,
+            cluster_counts,
+            cluster_indices,
+            ..
+        } = self;
+        let mut froxels: [usize; 4] = [0; 4];
+        let mut counts: [usize; 4] = [0; 4];
+        let mut any_lights: bool = false;
+        for lane in 0..4usize {
+            let linear_depth: f32 = depth4[lane];
+            if linear_depth < near_p || linear_depth > far_p {
+                continue;
+            }
+            let cx: usize = ((uv_x4[lane].clamp(0.0, 0.9999) * (LIGHT_CLUSTER_GRID_X as f32))
+                as usize)
+                .min(LIGHT_CLUSTER_GRID_X - 1);
+            let mut cz: usize = 0;
+            if linear_depth > depth_slice_max[7] {
+                cz = 8;
+            }
+            if linear_depth > depth_slice_max[cz + 3] {
+                cz += 4;
+            }
+            if linear_depth > depth_slice_max[cz + 1] {
+                cz += 2;
+            }
+            if linear_depth > depth_slice_max[cz] {
+                cz += 1;
+            }
+            let froxel: usize = (cz * LIGHT_CLUSTER_GRID_Y + cy) * LIGHT_CLUSTER_GRID_X + cx;
+            let cnt: usize = cluster_counts[froxel] as usize;
+            froxels[lane] = froxel;
+            counts[lane] = cnt;
+            if cnt > 0 {
+                any_lights = true;
+            }
+        }
+        if !any_lights {
+            return ([0.0; 4], [0.0; 4], [0.0; 4]);
+        }
+        let (wx4, wy4, wz4): ([f32; 4], [f32; 4], [f32; 4]) = world_pos;
+        let (nx4, ny4, nz4): ([f32; 4], [f32; 4], [f32; 4]) = normals;
+        let (vx4, vy4, vz4): ([f32; 4], [f32; 4], [f32; 4]) = view_dirs;
+        let (albedo4, f04, alpha2, diffuse_scale): ([Vec3; 4], [Vec3; 4], f32, f32) =
+            material_terms;
+        let inv_pi_scale: f32 = diffuse_scale * (1.0 / PI);
+        let mut out_r: [f32; 4] = [0.0; 4];
+        let mut out_g: [f32; 4] = [0.0; 4];
+        let mut out_b: [f32; 4] = [0.0; 4];
+        for lane in 0..4usize {
+            let light_count: usize = counts[lane];
+            if light_count == 0 {
+                continue;
+            }
+            let wp: Vec3 = Vec3::new(wx4[lane], wy4[lane], wz4[lane]);
+            let normal: Vec3 = Vec3::new(nx4[lane], ny4[lane], nz4[lane]);
+            let view_dir: Vec3 = Vec3::new(vx4[lane], vy4[lane], vz4[lane]);
+            let diffuse_rgb: Vec3 = albedo4[lane].scale(inv_pi_scale);
+            let f0: Vec3 = f04[lane];
+            let n_dot_v: f32 = normal.dot(view_dir).max(0.04);
+            let idx_base: usize = froxels[lane] * LIGHT_CLUSTER_MAX_PER_FROXEL;
+            let mut accum: Vec3 = Vec3::zero();
+            for slot in 0..light_count {
+                let light: PackedLocalLight =
+                    packed_lights[cluster_indices[idx_base + slot] as usize];
+                let to_light: Vec3 = Vec3::new(
+                    light.pos_inv_r2[0] - wp.get_x(),
+                    light.pos_inv_r2[1] - wp.get_y(),
+                    light.pos_inv_r2[2] - wp.get_z(),
+                );
+                let dist_sq: f32 = to_light.length_sq();
+                let ratio_sq: f32 = dist_sq * light.pos_inv_r2[3];
+                if ratio_sq >= 1.0 {
+                    continue;
+                }
+                let raw_ndl: f32 = normal.dot(to_light);
+                if raw_ndl <= 0.0 {
+                    continue;
+                }
+                let inv_dist: f32 = 1.0 / dist_sq.max(1.0e-4).sqrt();
+                let light_dir: Vec3 = to_light.scale(inv_dist);
+                let n_dot_l: f32 = raw_ndl * inv_dist;
+                let mut spot_factor: f32 = 1.0;
+                if light.dir_outer_cos[3] > -1.5 {
+                    let cos_theta: f32 = (-light_dir.get_x()) * light.dir_outer_cos[0]
+                        + (-light_dir.get_y()) * light.dir_outer_cos[1]
+                        + (-light_dir.get_z()) * light.dir_outer_cos[2];
+                    if cos_theta <= light.dir_outer_cos[3] {
+                        continue;
+                    }
+                    let raw_spot: f32 = ((cos_theta - light.dir_outer_cos[3])
+                        * light.inv_cone_span[0])
+                        .clamp(0.0, 1.0);
+                    spot_factor = raw_spot * raw_spot;
+                }
+                let window: f32 = (1.0 - ratio_sq * ratio_sq).clamp(0.0, 1.0);
+                let atten: f32 = (window * window * spot_factor) / dist_sq.max(1.0e-4);
+                let half_vec: Vec3 = light_dir.add(view_dir).normalize();
+                let n_dot_h: f32 = normal.dot(half_vec).max(0.0);
+                let v_dot_h: f32 = view_dir.dot(half_vec).clamp(0.0, 1.0);
+                let denom: f32 = n_dot_h * n_dot_h * (alpha2 - 1.0) + 1.0;
+                let ggx_d: f32 = alpha2 / (PI * denom * denom).max(1.0e-4);
+                let one_minus_vh: f32 = 1.0 - v_dot_h;
+                let om_vh2: f32 = one_minus_vh * one_minus_vh;
+                let pow5: f32 = om_vh2 * om_vh2 * one_minus_vh;
+                let fresnel: Vec3 = f0.add(Vec3::splat(1.0).sub(f0).scale(pow5));
+                let spec_scalar: f32 = (ggx_d * 0.25) / (n_dot_l.max(0.08) + n_dot_v);
+                let brdf_rgb: Vec3 = diffuse_rgb.add(fresnel.scale(spec_scalar.min(4.0)));
+                let light_rad: Vec3 = Vec3::new(
+                    light.radiance_radius[0],
+                    light.radiance_radius[1],
+                    light.radiance_radius[2],
+                );
+                accum = accum.add(brdf_rgb.mul(light_rad).scale(n_dot_l * atten));
+            }
+            out_r[lane] = accum.get_x();
+            out_g[lane] = accum.get_y();
+            out_b[lane] = accum.get_z();
+        }
+        (out_r, out_g, out_b)
     }
 
     /// Evaluates fast Lambertian linear-HDR local irradiance from the 3D froxel grid without `ln()` or GGX specular overhead (tuned for coarse deferred probe injection).

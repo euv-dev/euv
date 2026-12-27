@@ -1238,6 +1238,7 @@ impl WindowController for TerminalPlatform {
             | WindowCommand::ToggleMaximize(id)
             | WindowCommand::SetVisible(id, _)
             | WindowCommand::SetCursor(id, _)
+            | WindowCommand::SetPointerLock(id, _)
             | WindowCommand::SetIme(id, _, _)
             | WindowCommand::SetStatusBarStyle(id, _)
             | WindowCommand::SetRenderMode(id, _) => {

@@ -19,6 +19,7 @@ impl Default for DevServerConfig {
             package: None,
             host: DEFAULT_DEV_HOST.to_string(),
             port: 8080,
+            max_port_scan: DEFAULT_PORT_SCAN_LIMIT,
             poll_ms: 250,
             enable_ota: true,
             once: false,
@@ -621,6 +622,7 @@ impl DevServerHandle {
     #[must_use]
     pub fn report(&self) -> DevServerReport {
         let Self {
+            requested_port,
             address,
             out_dir,
             mode,
@@ -655,7 +657,9 @@ impl DevServerHandle {
             .set_health_url(format!("{base_url}{UPDATE_ROUTE_HEALTHZ}"))
             .set_lan_urls(lan_urls)
             .set_ota_project(ota_project.clone())
-            .set_ota_channel(ota_channel.clone());
+            .set_ota_channel(ota_channel.clone())
+            .set_requested_port(*requested_port)
+            .set_bound_port(bound_port);
         report
     }
 

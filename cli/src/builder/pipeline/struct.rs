@@ -52,6 +52,9 @@ pub struct BuildPipelineConfig {
     /// When `true`, skips optional binaryen `wasm-opt` optimization on Web and ecosystem WASM builds.
     #[get(type(copy))]
     pub(crate) skip_wasm_opt: bool,
+    /// When `true`, opts into WebAssembly `+simd128` codegen on Web builds.
+    #[get(type(copy))]
+    pub(crate) simd128: bool,
     /// When `true`, builds `default` plus all `theme-*` feature variants for Web targets.
     #[get(type(copy))]
     pub(crate) theme_variants: bool,

@@ -496,69 +496,48 @@ impl Vec3 {
             let pg: core::arch::aarch64::float32x4_t =
                 core::arch::aarch64::vmaxq_f32(green_v, zero);
             let pb: core::arch::aarch64::float32x4_t = core::arch::aarch64::vmaxq_f32(blue_v, zero);
-            let nr: core::arch::aarch64::float32x4_t = core::arch::aarch64::vmulq_f32(
+            let nr: core::arch::aarch64::float32x4_t =
+                core::arch::aarch64::vmulq_f32(pr, core::arch::aarch64::vfmaq_f32(c003, pr, c251));
+            let ng: core::arch::aarch64::float32x4_t =
+                core::arch::aarch64::vmulq_f32(pg, core::arch::aarch64::vfmaq_f32(c003, pg, c251));
+            let nb: core::arch::aarch64::float32x4_t =
+                core::arch::aarch64::vmulq_f32(pb, core::arch::aarch64::vfmaq_f32(c003, pb, c251));
+            let dr: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmaq_f32(
+                c014,
                 pr,
-                core::arch::aarch64::vaddq_f32(c003, core::arch::aarch64::vmulq_f32(pr, c251)),
+                core::arch::aarch64::vfmaq_f32(c059, pr, c243),
             );
-            let ng: core::arch::aarch64::float32x4_t = core::arch::aarch64::vmulq_f32(
+            let dg: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmaq_f32(
+                c014,
                 pg,
-                core::arch::aarch64::vaddq_f32(c003, core::arch::aarch64::vmulq_f32(pg, c251)),
+                core::arch::aarch64::vfmaq_f32(c059, pg, c243),
             );
-            let nb: core::arch::aarch64::float32x4_t = core::arch::aarch64::vmulq_f32(
+            let db: core::arch::aarch64::float32x4_t = core::arch::aarch64::vfmaq_f32(
+                c014,
                 pb,
-                core::arch::aarch64::vaddq_f32(c003, core::arch::aarch64::vmulq_f32(pb, c251)),
+                core::arch::aarch64::vfmaq_f32(c059, pb, c243),
             );
-            let dr: core::arch::aarch64::float32x4_t = core::arch::aarch64::vaddq_f32(
-                c014,
-                core::arch::aarch64::vmulq_f32(
-                    pr,
-                    core::arch::aarch64::vaddq_f32(c059, core::arch::aarch64::vmulq_f32(pr, c243)),
-                ),
-            );
-            let dg: core::arch::aarch64::float32x4_t = core::arch::aarch64::vaddq_f32(
-                c014,
-                core::arch::aarch64::vmulq_f32(
-                    pg,
-                    core::arch::aarch64::vaddq_f32(c059, core::arch::aarch64::vmulq_f32(pg, c243)),
-                ),
-            );
-            let db: core::arch::aarch64::float32x4_t = core::arch::aarch64::vaddq_f32(
-                c014,
-                core::arch::aarch64::vmulq_f32(
-                    pb,
-                    core::arch::aarch64::vaddq_f32(c059, core::arch::aarch64::vmulq_f32(pb, c243)),
-                ),
-            );
-            let mr: core::arch::aarch64::float32x4_t = core::arch::aarch64::vminq_f32(
-                core::arch::aarch64::vmaxq_f32(core::arch::aarch64::vdivq_f32(nr, dr), zero),
-                one,
-            );
-            let mg: core::arch::aarch64::float32x4_t = core::arch::aarch64::vminq_f32(
-                core::arch::aarch64::vmaxq_f32(core::arch::aarch64::vdivq_f32(ng, dg), zero),
-                one,
-            );
-            let mb: core::arch::aarch64::float32x4_t = core::arch::aarch64::vminq_f32(
-                core::arch::aarch64::vmaxq_f32(core::arch::aarch64::vdivq_f32(nb, db), zero),
-                one,
-            );
+            let mr: core::arch::aarch64::float32x4_t =
+                core::arch::aarch64::vminq_f32(core::arch::aarch64::vdivq_f32(nr, dr), one);
+            let mg: core::arch::aarch64::float32x4_t =
+                core::arch::aarch64::vminq_f32(core::arch::aarch64::vdivq_f32(ng, dg), one);
+            let mb: core::arch::aarch64::float32x4_t =
+                core::arch::aarch64::vminq_f32(core::arch::aarch64::vdivq_f32(nb, db), one);
             let ir_v: core::arch::aarch64::uint32x4_t = core::arch::aarch64::vminq_u32(
-                core::arch::aarch64::vcvtq_u32_f32(core::arch::aarch64::vaddq_f32(
-                    chalf,
-                    core::arch::aarch64::vmulq_f32(mr, c4096),
+                core::arch::aarch64::vcvtq_u32_f32(core::arch::aarch64::vfmaq_f32(
+                    chalf, mr, c4096,
                 )),
                 u4096,
             );
             let ig_v: core::arch::aarch64::uint32x4_t = core::arch::aarch64::vminq_u32(
-                core::arch::aarch64::vcvtq_u32_f32(core::arch::aarch64::vaddq_f32(
-                    chalf,
-                    core::arch::aarch64::vmulq_f32(mg, c4096),
+                core::arch::aarch64::vcvtq_u32_f32(core::arch::aarch64::vfmaq_f32(
+                    chalf, mg, c4096,
                 )),
                 u4096,
             );
             let ib_v: core::arch::aarch64::uint32x4_t = core::arch::aarch64::vminq_u32(
-                core::arch::aarch64::vcvtq_u32_f32(core::arch::aarch64::vaddq_f32(
-                    chalf,
-                    core::arch::aarch64::vmulq_f32(mb, c4096),
+                core::arch::aarch64::vcvtq_u32_f32(core::arch::aarch64::vfmaq_f32(
+                    chalf, mb, c4096,
                 )),
                 u4096,
             );

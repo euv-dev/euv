@@ -10,6 +10,10 @@ pub struct UpdateServerConfig {
     /// Bind TCP port (`0` selects an ephemeral port).
     #[get(type(copy))]
     pub(crate) port: u16,
+    /// Maximum consecutive ports probed when `port > 0` is occupied (`0` uses `DEFAULT_PORT_SCAN_LIMIT`).
+    #[get(type(copy))]
+    #[serde(default)]
+    pub(crate) max_port_scan: u16,
     /// Optional external reverse-proxy base URL (e.g. `https://ota.example.com/euv`).
     #[serde(default)]
     pub(crate) proxy_base: String,
@@ -188,6 +192,20 @@ pub struct UpdateServerReport {
     /// Whether the server exited immediately after readiness validation (`--once`).
     #[get(type(copy))]
     pub(crate) once: bool,
+    /// Originally requested TCP port before automatic occupied-port fallback.
+    #[new(skip)]
+    #[get(type(copy))]
+    #[serde(default)]
+    pub(crate) requested_port: u16,
+    /// Actual bound TCP port selected by the OS or occupied-port fallback.
+    #[new(skip)]
+    #[get(type(copy))]
+    #[serde(default)]
+    pub(crate) bound_port: u16,
+    /// All advertised HTTP/HTTPS base URLs served by this update server instance.
+    #[new(skip)]
+    #[serde(default)]
+    pub(crate) advertised_urls: Vec<String>,
 }
 
 /// Shared state mounted into Hyperlane routes for read-only manifest, blob, and SSE delivery.
@@ -206,6 +224,10 @@ pub struct UpdateServerState {
     pub(crate) default_scope: Option<UpdateScopeArg>,
     /// Last release sequence dispatched per `(project, channel)` to ensure exactly-once SSE fan-out per sequence.
     pub(crate) dispatched_seqs: Arc<RwLock<HashMap<(String, String), u64>>>,
+    /// Primary canonical HTTP base URL announced to matching hot-update clients.
+    pub(crate) server_url: Arc<RwLock<String>>,
+    /// All advertised base URLs (localhost, LAN, proxy) served by this instance.
+    pub(crate) advertised_urls: Arc<RwLock<Vec<String>>>,
     /// Cooperative running flag shared with the background pointer watcher.
     pub(crate) running: Arc<AtomicBool>,
 }
@@ -213,6 +235,8 @@ pub struct UpdateServerState {
 /// Running handle to a live Hyperlane HTTP + SSE update server with clean programmatic shutdown.
 #[cfg(feature = "update-server")]
 pub struct UpdateServerHandle {
+    /// Originally requested TCP port before occupied-port auto-increment.
+    pub(crate) requested_port: u16,
     /// Bound socket address (`ip:port`).
     pub(crate) address: SocketAddr,
     /// Shared update server state (store + SSE hub).
@@ -263,6 +287,12 @@ pub struct UpdateHealthResponse {
     /// Current UNIX epoch timestamp in seconds.
     #[get(type(copy))]
     pub(crate) timestamp_unix: u64,
+    /// Primary canonical HTTP base URL announced by this server.
+    #[serde(default)]
+    pub(crate) server_url: String,
+    /// All advertised HTTP/HTTPS base URLs reachable for this server.
+    #[serde(default)]
+    pub(crate) advertised_urls: Vec<String>,
 }
 
 /// Generated HMAC-SHA256 signing secret summary emitted by `euv update keygen`.
@@ -466,6 +496,14 @@ pub struct OtaDevReport {
     /// Whether `--once` smoke mode exited immediately.
     #[get(type(copy))]
     pub(crate) once: bool,
+    /// Originally requested TCP port before automatic occupied-port fallback.
+    #[get(type(copy))]
+    #[serde(default)]
+    pub(crate) requested_port: u16,
+    /// Actual bound TCP port selected by the OS or occupied-port fallback.
+    #[get(type(copy))]
+    #[serde(default)]
+    pub(crate) bound_port: u16,
 }
 
 /// Configuration controlling offline cryptographic and blob integrity verification (`euv update verify`).

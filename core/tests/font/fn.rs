@@ -2588,20 +2588,27 @@ fn linux_fontconfig_harfbuzz_fallback_and_cluster_compositor_coverage() {
                     slot: FtLazyFace::unprobed(),
                 };
             }
-            if let Some(evicted_idx) =
-                linux_resolve_fontconfig_slot(&mut rt, '\u{00E9}', (false, false, false), false)
-            {
+            if let Some(evicted_idx) = linux_resolve_fontconfig_slot(
+                &mut rt,
+                '\u{00E9}',
+                (false, false, FontFamily::Sans),
+                false,
+            ) {
                 assert!(evicted_idx < LINUX_FALLBACK_CACHE_SLOTS);
                 let hit_idx: Option<usize> = linux_resolve_fontconfig_slot(
                     &mut rt,
                     '\u{00E9}',
-                    (false, false, false),
+                    (false, false, FontFamily::Sans),
                     false,
                 );
                 assert_eq!(hit_idx, Some(evicted_idx));
             }
-            let _: Option<usize> =
-                linux_resolve_fontconfig_slot(&mut rt, '\u{1F600}', (true, true, true), true);
+            let _: Option<usize> = linux_resolve_fontconfig_slot(
+                &mut rt,
+                '\u{1F600}',
+                (true, true, FontFamily::Monospace),
+                true,
+            );
             drop(rt);
         }
     })
@@ -3347,16 +3354,24 @@ fn measurer_wide_and_long_word_wrapping_shaping_fallback_atlas_fences_and_font_s
     }
     let mut atlas: GlyphAtlas = GlyphAtlas::default();
     atlas.begin_frame_fence(1);
-    let table_idx: usize = atlas.ascii_table_index(140, false, false, false);
-    let slot_a1: u32 =
-        atlas.get_or_rasterize_ascii_slot_with(table_idx, b'A', (140, false, false, false), &font);
+    let table_idx: usize = atlas.ascii_table_index(140, false, FontFamily::Sans, false);
+    let slot_a1: u32 = atlas.get_or_rasterize_ascii_slot_with(
+        table_idx,
+        b'A',
+        (140, false, FontFamily::Sans, false),
+        &font,
+    );
     let key_b: GlyphKey = GlyphKey::from_text_style('B', 14.0, style);
     let key_cjk: GlyphKey = GlyphKey::from_text_style('中', 14.0, style);
     let slot_b1: u32 = atlas.get_or_rasterize_slot(key_b);
     let slot_cjk1: u32 = atlas.get_or_rasterize_slot(key_cjk);
     atlas.begin_frame_fence(2);
-    let slot_a2: u32 =
-        atlas.get_or_rasterize_ascii_slot_with(table_idx, b'A', (140, false, false, false), &font);
+    let slot_a2: u32 = atlas.get_or_rasterize_ascii_slot_with(
+        table_idx,
+        b'A',
+        (140, false, FontFamily::Sans, false),
+        &font,
+    );
     let slot_b2: u32 = atlas.get_or_rasterize_slot(key_b);
     let slot_cjk2: u32 = atlas.get_or_rasterize_slot(key_cjk);
     assert_eq!(slot_a1, slot_a2);
@@ -3554,4 +3569,58 @@ fn round7_bidi_cjk_fast_path_and_expanded_kinsoku() {
             ));
         }
     }
+}
+
+#[test]
+fn glyph_key_and_deterministic_rasterizer_separate_serif_sans_and_calibrated_advances() {
+    let mut sans_style: TextStyle = TextStyle::default();
+    let _: &mut TextStyle = sans_style.set_font_size(24.0).set_family(FontFamily::Sans);
+    let mut serif_style: TextStyle = sans_style;
+    let _: &mut TextStyle = serif_style.set_family(FontFamily::Serif);
+    let mut mono_style: TextStyle = sans_style;
+    let _: &mut TextStyle = mono_style.set_family(FontFamily::Monospace);
+    let k_sans: GlyphKey = GlyphKey::from_text_style('H', 24.0, sans_style);
+    let k_serif: GlyphKey = GlyphKey::from_text_style('H', 24.0, serif_style);
+    let k_mono: GlyphKey = GlyphKey::from_text_style('H', 24.0, mono_style);
+    assert_ne!(k_sans.pack_u64(), k_serif.pack_u64());
+    assert_ne!(k_serif.pack_u64(), k_mono.pack_u64());
+    assert_ne!(k_sans.pack_u64(), k_mono.pack_u64());
+    assert_eq!(
+        k_serif.with_physical_size(32.0).get_family(),
+        FontFamily::Serif
+    );
+    let sig_sans: u32 = GlyphAtlas::pack_style_sig(240, false, FontFamily::Sans, false);
+    let sig_serif: u32 = GlyphAtlas::pack_style_sig(240, false, FontFamily::Serif, false);
+    let sig_mono: u32 = GlyphAtlas::pack_style_sig(240, false, FontFamily::Monospace, false);
+    assert_ne!(sig_sans, sig_serif);
+    assert_ne!(sig_serif, sig_mono);
+    for ch in ['H', 'I', 'T'] {
+        let g_sans: RasterizedGlyph =
+            rasterize_glyph(GlyphKey::from_text_style(ch, 24.0, sans_style));
+        let g_serif: RasterizedGlyph =
+            rasterize_glyph(GlyphKey::from_text_style(ch, 24.0, serif_style));
+        assert_ne!(
+            g_sans.get_coverage(),
+            g_serif.get_coverage(),
+            "serif and sans deterministic glyph bitmaps must differ for '{ch}'"
+        );
+    }
+    let css_sans: String = format_web_css_font(k_sans);
+    let css_serif: String = format_web_css_font(k_serif);
+    let css_mono: String = format_web_css_font(k_mono);
+    assert!(css_sans.contains("sans-serif"));
+    assert!(css_serif.contains("Georgia") && css_serif.contains("serif"));
+    assert!(css_mono.contains("monospace"));
+    let adv_a: f32 = measure_char_advance('a', sans_style);
+    assert!((adv_a - 24.0 * ASCII_ADVANCE_LUT[b'a' as usize]).abs() < 0.01);
+    let sys_font: NativeSystemFont = NativeSystemFont::system();
+    let mut serif_bold: TextStyle = serif_style;
+    let _: &mut TextStyle = serif_bold.set_weight(FontWeight::Bold).set_italic(true);
+    let nat_serif_reg: RasterizedGlyph = sys_font
+        .rasterize(GlyphKey::from_text_style('H', 24.0, serif_style))
+        .expect("native serif regular must rasterize");
+    let nat_serif_bi: RasterizedGlyph = sys_font
+        .rasterize(GlyphKey::from_text_style('H', 24.0, serif_bold))
+        .expect("native serif bold italic must rasterize");
+    assert!(nat_serif_reg.get_width() > 0 && nat_serif_bi.get_width() > 0);
 }

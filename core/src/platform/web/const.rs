@@ -140,6 +140,7 @@ pub(crate) const WEB_JS_GRANTED: &str = "granted";
 pub(crate) const WEB_JS_BODY: &str = "body";
 pub(crate) const WEB_JS_TAG: &str = "tag";
 pub(crate) const WEB_JS_SILENT: &str = "silent";
+pub(crate) const WEB_JS_ONCLICK: &str = "onclick";
 
 /// `window.open` feature flags preventing reverse tabnabbing on external links.
 pub(crate) const WEB_OPEN_FEATURES_SAFE: &str = "noopener,noreferrer";
@@ -828,3 +829,28 @@ pub(crate) const WEB_WEBVIEW_POS_EPSILON: f32 = 0.25;
 
 /// Opacity tolerance for deduplicating WebAssembly embedded WebView `<iframe>` style updates.
 pub(crate) const WEB_WEBVIEW_ALPHA_EPSILON: f32 = 0.005;
+
+/// Console diagnostic warning emitted when all WebGL2 shader pipelines fail to link and the canvas falls back to Canvas2D.
+pub(crate) const WARN_WEB_GL2_FALLBACK_2D: &str =
+    "euv WebGL2 shader pipelines failed to link; falling back to Canvas2D";
+
+/// DOM `Element.requestPointerLock` method name.
+pub(crate) const WEB_METHOD_REQUEST_POINTER_LOCK: &str = "requestPointerLock";
+
+/// DOM `Document.exitPointerLock` method name.
+pub(crate) const WEB_METHOD_EXIT_POINTER_LOCK: &str = "exitPointerLock";
+
+/// DOM `Document.pointerLockElement` property name.
+pub(crate) const WEB_PROP_POINTER_LOCK_ELEMENT: &str = "pointerLockElement";
+
+/// DOM `pointerlockchange` event name dispatched on `document`.
+pub(crate) const WEB_EVENT_POINTER_LOCK_CHANGE: &str = "pointerlockchange";
+
+/// DOM `pointerlockerror` event name dispatched on `document`.
+pub(crate) const WEB_EVENT_POINTER_LOCK_ERROR: &str = "pointerlockerror";
+
+/// DOM `MouseEvent.movementX` property name carrying raw relative horizontal pointer motion.
+pub(crate) const WEB_PROP_MOVEMENT_X: &str = "movementX";
+
+/// DOM `MouseEvent.movementY` property name carrying raw relative vertical pointer motion.
+pub(crate) const WEB_PROP_MOVEMENT_Y: &str = "movementY";

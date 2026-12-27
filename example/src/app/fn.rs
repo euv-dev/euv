@@ -187,6 +187,34 @@ pub(crate) fn wire_showcase_guest_hot_swap(app: &mut App, state: &ShowcaseState)
     })));
 }
 
+/// Resolves the initial `ThemeMode` before Frame 0 by reading persisted `UiPersistedPrefs` when present, falling back to `system_prefers_dark`.
+///
+/// # Arguments
+///
+/// - `Option<&PlatformStorageHandle>` - Optional persistent storage handle to probe prior to `App` construction.
+/// - `bool` - Current host OS dark-mode preference.
+///
+/// # Returns
+///
+/// - `ThemeMode` - Effective initial theme mode preventing cold-start background color flashes.
+#[must_use]
+fn resolve_initial_showcase_clear_mode(
+    storage_opt: Option<&PlatformStorageHandle>,
+    system_prefers_dark: bool,
+) -> ThemeMode {
+    if let Some(storage) = storage_opt
+        && let Some(raw) = storage.get(SHOWCASE_THEME_PREFS_KEY)
+        && let Some(prefs) = UiPersistedPrefs::decode(&raw)
+    {
+        return prefs.get_mode_preference().resolve(system_prefers_dark);
+    }
+    if system_prefers_dark {
+        ThemeMode::Dark
+    } else {
+        ThemeMode::Light
+    }
+}
+
 /// Builds an `App` and reactive `ShowcaseState` configured with explicit initial logical viewport dimensions and DPR scale.
 ///
 /// # Arguments
@@ -233,8 +261,18 @@ pub(crate) fn create_showcase_app_with_viewport(
     if !headless {
         window_cfg.set_min_window_size(800, 600);
     }
-    let mut app_cfg: AppConfig =
-        AppConfig::default().with_theme_clear_color(SystemCapabilities::query_system_theme_mode());
+    let sys_dark: bool = SystemCapabilities::query_system_theme_mode() == ThemeMode::Dark;
+    let initial_theme_mode: ThemeMode = if headless {
+        if sys_dark {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        }
+    } else {
+        let default_storage: PlatformStorageHandle = PlatformStorageHandle::platform_default();
+        resolve_initial_showcase_clear_mode(Some(&default_storage), sys_dark)
+    };
+    let mut app_cfg: AppConfig = AppConfig::default().with_theme_clear_color(initial_theme_mode);
     let app_mode: AppMode = if headless {
         AppMode::Headless
     } else {
@@ -321,7 +359,9 @@ pub(crate) fn create_showcase_app_with_storage(
         .set_size(SHOWCASE_WINDOW_WIDTH, SHOWCASE_WINDOW_HEIGHT)
         .set_render(render_cfg)
         .set_icon(Some(EuvBrandLogo::image()));
-    let mut app_cfg: AppConfig = AppConfig::default();
+    let initial_theme_mode: ThemeMode =
+        resolve_initial_showcase_clear_mode(Some(&storage), system_prefers_dark);
+    let mut app_cfg: AppConfig = AppConfig::default().with_theme_clear_color(initial_theme_mode);
     app_cfg.set_window(window_cfg);
     let backend: Box<dyn PlatformBackend> = Box::new(
         {
@@ -414,10 +454,21 @@ pub(crate) fn create_showcase_app_for_platform_with_viewport(
         .set_size(init_w, init_h)
         .set_render(render_cfg)
         .set_icon(Some(EuvBrandLogo::image()));
-    let mut app_cfg: AppConfig = AppConfig::default();
+    let sys_dark_plat: bool = SystemCapabilities::query_system_theme_mode() == ThemeMode::Dark;
+    let mut headless_plat: HeadlessPlatform =
+        HeadlessPlatform::emulating(platform, init_scale, safe_area);
+    let initial_theme_mode: ThemeMode = if SHOWCASE_EMULATED_PERSISTENT_STORAGE {
+        let persistent_storage: PlatformStorageHandle = PlatformStorageHandle::platform_default();
+        let mode_val: ThemeMode =
+            resolve_initial_showcase_clear_mode(Some(&persistent_storage), sys_dark_plat);
+        let _: &mut HeadlessPlatform = headless_plat.set_storage(persistent_storage);
+        mode_val
+    } else {
+        resolve_initial_showcase_clear_mode(None, sys_dark_plat)
+    };
+    let mut app_cfg: AppConfig = AppConfig::default().with_theme_clear_color(initial_theme_mode);
     app_cfg.set_window(window_cfg);
-    let backend: Box<dyn PlatformBackend> =
-        Box::new(HeadlessPlatform::emulating(platform, init_scale, safe_area));
+    let backend: Box<dyn PlatformBackend> = Box::new(headless_plat);
     let mut app: App = App::with_platform(app_cfg, backend)?;
     let phys_w: u32 = ((init_w as f64) * (init_scale as f64)).round().max(1.0) as u32;
     let phys_h: u32 = ((init_h as f64) * (init_scale as f64)).round().max(1.0) as u32;
@@ -541,17 +592,21 @@ pub(crate) fn create_showcase_guest_app(
         .set_size(init_w, init_h)
         .set_render(render_cfg)
         .set_icon(Some(EuvBrandLogo::image()));
-    let mut app_cfg: AppConfig =
-        AppConfig::default().with_theme_clear_color(if init.get_dark_mode() {
-            ThemeMode::Dark
-        } else {
-            ThemeMode::Light
-        });
-    app_cfg.set_window(window_cfg);
-    let backend: Box<dyn PlatformBackend> = Box::new(
+    let mut guest_plat: HeadlessPlatform =
         HeadlessPlatform::emulating(platform, init_scale, safe_area)
-            .with_system_dark_mode(init.get_dark_mode()),
-    );
+            .with_system_dark_mode(init.get_dark_mode());
+    let guest_initial_mode: ThemeMode = if SHOWCASE_IS_GUEST_WASM_TARGET {
+        let guest_storage: PlatformStorageHandle = PlatformStorageHandle::platform_default();
+        let mode_val: ThemeMode =
+            resolve_initial_showcase_clear_mode(Some(&guest_storage), init.get_dark_mode());
+        let _: &mut HeadlessPlatform = guest_plat.set_storage(guest_storage);
+        mode_val
+    } else {
+        resolve_initial_showcase_clear_mode(None, init.get_dark_mode())
+    };
+    let mut app_cfg: AppConfig = AppConfig::default().with_theme_clear_color(guest_initial_mode);
+    app_cfg.set_window(window_cfg);
+    let backend: Box<dyn PlatformBackend> = Box::new(guest_plat);
     let mut app: App = App::with_platform(app_cfg, backend)?;
     let phys_w: u32 = ((init_w as f64) * (init_scale as f64)).round().max(1.0) as u32;
     let phys_h: u32 = ((init_h as f64) * (init_scale as f64)).round().max(1.0) as u32;
@@ -1031,6 +1086,24 @@ pub fn euv_web_boot() {
         on_move.as_ref().unchecked_ref(),
     ));
     on_move.forget();
+    let on_pointer_lock: Closure<dyn FnMut(JsValue)> = Closure::wrap(Box::new(move |_: JsValue| {
+        let locked: bool = WebPlatform::is_pointer_locked();
+        WEB_SHOWCASE_RUNTIME.with(|slot: &RefCell<Option<(App, ShowcaseState)>>| {
+            if let Ok(mut borrow) = slot.try_borrow_mut()
+                && let Some((app, _)) = borrow.as_mut()
+            {
+                let wid: WindowId = app.get_window_state().get_id();
+                app.dispatch_window_event(WindowEvent::PointerLockChanged(wid, locked));
+            }
+        });
+        web_mark_needs_frame();
+    })
+        as Box<dyn FnMut(JsValue)>);
+    drop(doc.add_event_listener_with_callback(
+        WEB_EVENT_POINTER_LOCK_CHANGE,
+        on_pointer_lock.as_ref().unchecked_ref(),
+    ));
+    on_pointer_lock.forget();
     let on_ctx_menu: Closure<dyn FnMut(JsValue)> = Closure::wrap(Box::new(move |ev: JsValue| {
         web_prevent_default(&ev);
     }) as Box<dyn FnMut(JsValue)>);
@@ -2785,7 +2858,12 @@ fn web_pointer_from_dom(
         1 => PointerButton::Auxiliary,
         _ => PointerButton::Primary,
     };
-    PointerEvent::new(pid, device, Point::new(pos_x, pos_y), btn, pressure, mods)
+    let mut ev: PointerEvent =
+        PointerEvent::new(pid, device, Point::new(pos_x, pos_y), btn, pressure, mods);
+    if device == PointerDevice::Mouse {
+        ev.set_raw_delta(WebPlatform::extract_dom_pointer_raw_delta(point_coords));
+    }
+    ev
 }
 
 /// Returns whether any interactive game/simulation viewport is active in the WebAssembly showcase without allocating a route `String`.
@@ -2965,8 +3043,21 @@ fn web_drain_pending_inputs_for_raf() -> bool {
 ///
 /// - `PointerEvent` - Normalized pointer move event.
 #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
-fn web_queue_pointer_move_event(ptr: PointerEvent) {
-    WEB_PENDING_POINTER_MOVE.with(|cell: &Cell<Option<PointerEvent>>| cell.set(Some(ptr)));
+fn web_queue_pointer_move_event(mut ptr: PointerEvent) {
+    WEB_PENDING_POINTER_MOVE.with(|cell: &Cell<Option<PointerEvent>>| {
+        if let Some(prev) = cell.get() {
+            let combined_raw: Option<Point> = match (prev.get_raw_delta(), ptr.get_raw_delta()) {
+                (Some(a), Some(b)) => {
+                    Some(Point::new(a.get_x() + b.get_x(), a.get_y() + b.get_y()))
+                }
+                (Some(a), None) => Some(a),
+                (None, Some(b)) => Some(b),
+                (None, None) => None,
+            };
+            ptr.set_raw_delta(combined_raw);
+        }
+        cell.set(Some(ptr));
+    });
     let idle: bool = WEB_RAF_ID.with(|id_cell: &Cell<Option<i32>>| id_cell.get().is_none());
     if idle && let Some(win) = window() {
         web_start_raf_pump(&win);
@@ -3738,6 +3829,7 @@ fn web_apply_cached_viewport(canvas: &HtmlCanvasElement) -> bool {
             || canvas.width() != phys_w
             || canvas.height() != phys_h;
         if !size_diff {
+            let _: bool = WebPlatform::sync_canvas_viewport_css(canvas);
             return false;
         }
         if canvas.width() != phys_w {
@@ -3746,6 +3838,7 @@ fn web_apply_cached_viewport(canvas: &HtmlCanvasElement) -> bool {
         if canvas.height() != phys_h {
             canvas.set_height(phys_h);
         }
+        let _: bool = WebPlatform::sync_canvas_viewport_css(canvas);
         app.set_exact_physical_viewport(phys_w, phys_h, safe_dpr);
         true
     })

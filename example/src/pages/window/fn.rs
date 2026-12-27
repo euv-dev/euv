@@ -372,6 +372,8 @@ pub(crate) fn mount_window_services_card(
                 format!("Active ({next_pct}%) on {platform:?}"),
             );
             content.set_progress_percent(Some(next_pct));
+            let _: &mut LiveActivityContent =
+                content.set_target_route(SHOWCASE_WINDOW_NOTIF_TARGET.to_string());
             let _: LiveActivityHandle =
                 svc.start_live_activity(WINDOW_ISLAND_ID.to_string(), content);
             let _: bool = native_feedback.set(format!(
@@ -554,11 +556,13 @@ pub(crate) fn mount_window_island_card(state: &ShowcaseState, tokens: ThemeToken
     let on_alert_notif = move |_: &Event| {
         let tp: PlatformKind = WINDOW_ALL_PLATFORMS[target_plat_idx.get_untracked() % 7];
         let mut svc: PlatformServiceHub = PlatformServiceHub::new(tp);
-        let item_count: SystemNotification = SystemNotification::new(
+        let mut item_count: SystemNotification = SystemNotification::new(
             WINDOW_NOTIF_ALERT_ID.to_string(),
             format!("{tp:?} Alert Notification"),
             WINDOW_NOTIF_ALERT_BODY.to_string(),
         );
+        let _: &mut SystemNotification =
+            item_count.set_target_route(SHOWCASE_WINDOW_NOTIF_TARGET.to_string());
         svc.send_notification(item_count.clone());
         let _: bool = {
             if let Some(mut updated_value) = sys_notifs.try_get_untracked() {
@@ -589,6 +593,8 @@ pub(crate) fn mount_window_island_card(state: &ShowcaseState, tokens: ThemeToken
         );
         node_entry.set_silent(true);
         node_entry.set_badge_count(Some(3));
+        let _: &mut SystemNotification =
+            node_entry.set_target_route(SHOWCASE_WINDOW_NOTIF_TARGET.to_string());
         svc.send_notification(node_entry.clone());
         let _: bool = {
             if let Some(mut updated_value) = sys_notifs.try_get_untracked() {
@@ -699,6 +705,13 @@ pub(crate) fn mount_window_island_card(state: &ShowcaseState, tokens: ThemeToken
                 EuvSonner {
                     messages: sys_notifs
                     tokens: tokens
+                    on_select: {
+                        let route_sig: Signal<String> = state.get_route();
+                        move |_: usize, _: &str, _: &str| {
+                            let _: bool = route_sig.set_if_changed(ROUTE_WINDOW.to_string());
+                            EuvFullscreenContext::request_shell_chrome_reveal();
+                        }
+                    }
                 }
             }
         }

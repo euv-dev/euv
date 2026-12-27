@@ -32,6 +32,8 @@ use std::collections::HashMap;
 use std::fs::Permissions;
 #[cfg(feature = "update-server")]
 use std::net::AddrParseError;
+#[cfg(test)]
+use std::net::Shutdown;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 #[cfg(target_os = "macos")]

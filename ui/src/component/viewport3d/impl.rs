@@ -1122,8 +1122,10 @@ impl EuvViewport3D {
                     Layout::ZIndex(ZIndex::Layer(10))
                 }
             };
-            view! {
+            let mut fs_root: NodeId = NodeId::default();
+            let fs_node: NodeId = view! {
                 column {
+                    node_ref: fs_root
                     style: fs_root_style
                     { fs_canvas }
                     row {
@@ -1131,8 +1133,21 @@ impl EuvViewport3D {
                         { fs_exit_btn }
                     }
                 }
-            }
+            };
+            ctx_fs.get_scene().with_write(
+                |tree: &mut SceneTree| {
+                    mark_theme_owned(tree, &[fs_root]);
+                },
+                (),
+            );
+            fs_node
         };
+        ctx.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                mark_theme_owned(tree, &[fs_portal]);
+            },
+            (),
+        );
         let handle: SceneHandle = ctx.get_scene().clone();
         let ctx_build: Context = ctx.clone();
         let prev_open: Rc<Cell<bool>> = Rc::new(Cell::new(false));

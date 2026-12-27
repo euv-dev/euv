@@ -243,6 +243,9 @@ pub(crate) fn linux_x11_syms() -> &'static LinuxX11Syms {
                 define_cursor: linux_dlsym(x11, SYM_X_DEFINE_CURSOR) as usize,
                 undefine_cursor: linux_dlsym(x11, SYM_X_UNDEFINE_CURSOR) as usize,
                 free_cursor: linux_dlsym(x11, SYM_X_FREE_CURSOR) as usize,
+                grab_pointer: linux_dlsym(x11, SYM_X_GRAB_POINTER) as usize,
+                ungrab_pointer: linux_dlsym(x11, SYM_X_UNGRAB_POINTER) as usize,
+                warp_pointer: linux_dlsym(x11, SYM_X_WARP_POINTER) as usize,
                 set_locale_modifiers: linux_dlsym(x11, SYM_X_SET_LOCALE_MODIFIERS) as usize,
                 open_im: linux_dlsym(x11, SYM_X_OPEN_IM) as usize,
                 close_im: linux_dlsym(x11, SYM_X_CLOSE_IM) as usize,
@@ -2349,6 +2352,10 @@ unsafe fn linux_gles_ensure_pbr_resources(
         *slot = Some(LinuxEglPbrResources {
             sky_program,
             scene_program,
+            sky_vp_loc: get_uni(
+                sky_program,
+                LINUX_GL_UNIFORM_VIEW_PROJ.as_ptr().cast::<c_char>(),
+            ),
             sky_cam_loc: get_uni(
                 sky_program,
                 LINUX_GL_PBR_UNIFORM_CAM_EXP.as_ptr().cast::<c_char>(),
@@ -2412,10 +2419,13 @@ unsafe fn linux_gles_ensure_pbr_resources(
             vao,
             vert_vbo: bufs[0],
             vert_cap: 0,
+            vert_base_off: 0,
             idx_ebo: bufs[1],
             idx_cap: 0,
             skin_vbo: bufs[2],
             skin_cap: 0,
+            skin_base_off: 0,
+            has_skin_verts: false,
             mesh_rev: 0,
             inst_vbo: bufs[3],
             inst_cap: 0,
@@ -3118,9 +3128,13 @@ unsafe fn linux_gles_execute_scene_pass(
                     let sun_col: [f32; 4] = pbr.get_sun_color_ambient();
                     let sky_hor: [f32; 4] = pbr.get_sky_horizon_tod();
                     let sky_zen: [f32; 4] = pbr.get_sky_zenith_agx();
+                    let sky_vp: [f32; 16] = pbr.get_view_proj();
                     gl_disable(LINUX_GL_DEPTH_TEST);
                     depth_mask(0);
                     use_prog(res.sky_program);
+                    if res.sky_vp_loc >= 0 {
+                        uni_mat4(res.sky_vp_loc, 1, 0, sky_vp.as_ptr());
+                    }
                     if res.sky_cam_loc >= 0 {
                         uni4f(
                             res.sky_cam_loc,
@@ -3249,6 +3263,13 @@ unsafe fn linux_gles_execute_scene_pass(
                                 disable_attr(3);
                                 disable_attr(4);
                             }
+                            res.has_skin_verts = !skin_verts.is_empty();
+                            res.vert_base_off = 0;
+                            res.skin_base_off = 0;
+                            bind_buf(LINUX_GL_ARRAY_BUFFER, res.vert_vbo);
+                            attrib_iptr(0, 4, LINUX_GL_UNSIGNED_SHORT, 24, null());
+                            attrib_iptr(1, 4, LINUX_GL_SHORT, 24, 8 as *const c_void);
+                            attrib_iptr(2, 2, LINUX_GL_UNSIGNED_INT, 24, 16 as *const c_void);
                             let morph_deltas: &[[f32; 4]] = mesh_buf.get_morph_deltas().as_slice();
                             if !morph_deltas.is_empty() {
                                 let rows: usize = pack_pbr_morph_deltas_into(
@@ -3414,7 +3435,6 @@ unsafe fn linux_gles_execute_scene_pass(
                         };
                         let light_count: i32 = lights_slice.len().min(PBR_MAX_LOCAL_LIGHTS) as i32;
                         let mut alpha_active: bool = false;
-                        bind_buf(LINUX_GL_ARRAY_BUFFER, res.inst_vbo);
                         for batch in batches.iter() {
                             if batch.get_index_count() == 0 || batch.get_instance_count() == 0 {
                                 continue;
@@ -3437,6 +3457,57 @@ unsafe fn linux_gles_execute_scene_pass(
                                 }
                                 alpha_active = want_alpha;
                             }
+                            let vert_byte_off: usize =
+                                (batch.get_base_vertex() as usize).saturating_mul(24);
+                            if res.vert_base_off != vert_byte_off {
+                                bind_buf(LINUX_GL_ARRAY_BUFFER, res.vert_vbo);
+                                attrib_iptr(
+                                    0,
+                                    4,
+                                    LINUX_GL_UNSIGNED_SHORT,
+                                    24,
+                                    vert_byte_off as *const c_void,
+                                );
+                                attrib_iptr(
+                                    1,
+                                    4,
+                                    LINUX_GL_SHORT,
+                                    24,
+                                    vert_byte_off.saturating_add(8) as *const c_void,
+                                );
+                                attrib_iptr(
+                                    2,
+                                    2,
+                                    LINUX_GL_UNSIGNED_INT,
+                                    24,
+                                    vert_byte_off.saturating_add(16) as *const c_void,
+                                );
+                                res.vert_base_off = vert_byte_off;
+                            }
+                            if res.has_skin_verts {
+                                let skin_byte_off: usize =
+                                    (batch.get_base_vertex() as usize).saturating_mul(16);
+                                if res.skin_base_off != skin_byte_off {
+                                    bind_buf(LINUX_GL_ARRAY_BUFFER, res.skin_vbo);
+                                    attrib_iptr(
+                                        3,
+                                        4,
+                                        LINUX_GL_UNSIGNED_SHORT,
+                                        16,
+                                        skin_byte_off as *const c_void,
+                                    );
+                                    attrib_ptr(
+                                        4,
+                                        4,
+                                        LINUX_GL_UNSIGNED_BYTE,
+                                        1,
+                                        16,
+                                        skin_byte_off.saturating_add(8) as *const c_void,
+                                    );
+                                    res.skin_base_off = skin_byte_off;
+                                }
+                            }
+                            bind_buf(LINUX_GL_ARRAY_BUFFER, res.inst_vbo);
                             let base_byte_off: usize =
                                 (batch.get_instance_start() as usize).saturating_mul(112);
                             for attr in 0u32..6u32 {
@@ -6105,8 +6176,21 @@ pub(crate) unsafe fn linux_x11_process_raw_event_with_syms(
                     *(raw as *const X11EventRaw).cast::<X11KeyOrButtonEvent>();
                 if let Some((wid, _, _)) = linux_find_window(kb.window, windows) {
                     let focused: bool = ev_type == X11_FOCUS_IN;
+                    let mut released_lock: Option<usize> = None;
                     if let Some(rec) = windows.get_mut(&wid) {
                         rec.get_mut_state().set_focused(focused);
+                        if !focused && rec.get_pointer_locked() {
+                            rec.set_pointer_locked(false);
+                            released_lock = Some(rec.get_display());
+                        }
+                    }
+                    if let Some(dpy) = released_lock {
+                        if dpy != 0 && syms.ungrab_pointer != 0 {
+                            let ungrab_fn: unsafe extern "C" fn(*mut c_void, u64) -> i32 =
+                                transmute(syms.ungrab_pointer as *const c_void);
+                            let _: i32 = ungrab_fn(dpy as *mut c_void, X11_CURRENT_TIME);
+                        }
+                        out_events.push(WindowEvent::PointerLockChanged(wid, false));
                     }
                     if let Some(ime) = ime_windows.get(&wid)
                         && ime.xic != 0
@@ -6158,17 +6242,47 @@ pub(crate) unsafe fn linux_x11_process_raw_event_with_syms(
             X11_MOTION_NOTIFY => {
                 let mot: X11MotionEvent = *(raw as *const X11EventRaw).cast::<X11MotionEvent>();
                 if let Some((wid, scale, _)) = linux_find_window(mot.window, windows) {
-                    let pos: Point = Point::new((mot.x as f32) / scale, (mot.y as f32) / scale);
-                    let pressed_btn: f32 = if (mot.state & 0x0100) != 0 { 1.0 } else { 0.0 };
-                    let point_coords: PointerEvent = PointerEvent::new(
-                        1,
-                        PointerDevice::Mouse,
-                        pos,
-                        PointerButton::Primary,
-                        pressed_btn,
-                        linux_x11_modifiers(mot.state),
-                    );
-                    out_events.push(WindowEvent::PointerMove(wid, point_coords));
+                    let lock_state: Option<(bool, (i32, i32), usize, u64)> =
+                        windows.get(&wid).map(|rec: &LinuxWindowRecord| {
+                            (
+                                rec.get_pointer_locked(),
+                                rec.get_pointer_lock_center(),
+                                rec.get_display(),
+                                rec.get_window(),
+                            )
+                        });
+                    if let Some((true, (cx, cy), dpy, win_xid)) = lock_state {
+                        if mot.x == cx && mot.y == cy {
+                            return;
+                        }
+                        let raw_dx: f32 = ((mot.x - cx) as f32) / scale;
+                        let raw_dy: f32 = ((mot.y - cy) as f32) / scale;
+                        linux_x11_warp_pointer_with_syms(syms, dpy, win_xid, cx, cy);
+                        let pos: Point = Point::new((cx as f32) / scale, (cy as f32) / scale);
+                        let pressed_btn: f32 = if (mot.state & 0x0100) != 0 { 1.0 } else { 0.0 };
+                        let mut point_coords: PointerEvent = PointerEvent::new(
+                            1,
+                            PointerDevice::Mouse,
+                            pos,
+                            PointerButton::Primary,
+                            pressed_btn,
+                            linux_x11_modifiers(mot.state),
+                        );
+                        point_coords.set_raw_delta(Some(Point::new(raw_dx, raw_dy)));
+                        out_events.push(WindowEvent::PointerMove(wid, point_coords));
+                    } else {
+                        let pos: Point = Point::new((mot.x as f32) / scale, (mot.y as f32) / scale);
+                        let pressed_btn: f32 = if (mot.state & 0x0100) != 0 { 1.0 } else { 0.0 };
+                        let point_coords: PointerEvent = PointerEvent::new(
+                            1,
+                            PointerDevice::Mouse,
+                            pos,
+                            PointerButton::Primary,
+                            pressed_btn,
+                            linux_x11_modifiers(mot.state),
+                        );
+                        out_events.push(WindowEvent::PointerMove(wid, point_coords));
+                    }
                 }
             }
             X11_BUTTON_PRESS | X11_BUTTON_RELEASE => {
@@ -6686,6 +6800,132 @@ pub(crate) const fn linux_x11_cursor_shape(cursor: CursorIcon) -> Option<u32> {
         CursorIcon::NsResize | CursorIcon::RowResize => Some(X11_XC_SB_V_DOUBLE_ARROW),
         CursorIcon::EResize => Some(X11_XC_RIGHT_SIDE),
         CursorIcon::WResize => Some(X11_XC_LEFT_SIDE),
+    }
+}
+
+/// Warps the X11 pointer to window-relative coordinates `(dest_x, dest_y)` using a resolved `LinuxX11Syms` table.
+///
+/// # Arguments
+///
+/// - `&LinuxX11Syms` - Resolved `libX11.so.6` function-pointer table.
+/// - `usize` - Raw X11 `Display*` pointer.
+/// - `u64` - Target X11 `Window` XID.
+/// - `i32` - Destination window-relative X pixel coordinate.
+/// - `i32` - Destination window-relative Y pixel coordinate.
+pub(crate) fn linux_x11_warp_pointer_with_syms(
+    syms: &LinuxX11Syms,
+    display: usize,
+    window: u64,
+    dest_x: i32,
+    dest_y: i32,
+) {
+    if display == 0 || window == 0 || syms.warp_pointer == 0 {
+        return;
+    }
+    // SAFETY: `syms.warp_pointer` and `syms.flush` are valid `libX11.so.6` function pointers for `display`.
+    unsafe {
+        let warp_fn: unsafe extern "C" fn(
+            *mut c_void,
+            u64,
+            u64,
+            i32,
+            i32,
+            u32,
+            u32,
+            i32,
+            i32,
+        ) -> i32 = transmute(syms.warp_pointer as *const c_void);
+        let _: i32 = warp_fn(
+            display as *mut c_void,
+            0,
+            window,
+            0,
+            0,
+            0,
+            0,
+            dest_x,
+            dest_y,
+        );
+        if syms.flush != 0 {
+            let flush_fn: unsafe extern "C" fn(*mut c_void) -> i32 =
+                transmute(syms.flush as *const c_void);
+            let _: i32 = flush_fn(display as *mut c_void);
+        }
+    }
+}
+
+/// Acquires or releases an X11 pointer grab (`XGrabPointer` / `XUngrabPointer`) and warps the pointer to window center for relative mouse look.
+///
+/// # Arguments
+///
+/// - `usize` - Raw X11 `Display*` pointer.
+/// - `u64` - Target X11 `Window` XID.
+/// - `u32` - Current physical window width in pixels.
+/// - `u32` - Current physical window height in pixels.
+/// - `bool` - `true` to grab and center the pointer; `false` to ungrab.
+///
+/// # Returns
+///
+/// - `(bool, (i32, i32))` - Resulting pointer-lock status and window-relative warp center `(cx, cy)`.
+pub(crate) fn linux_x11_set_pointer_lock(
+    display: usize,
+    window: u64,
+    width: u32,
+    height: u32,
+    locked: bool,
+) -> (bool, (i32, i32)) {
+    let syms: &LinuxX11Syms = linux_x11_syms();
+    let cx: i32 = (width.max(2) / 2) as i32;
+    let cy: i32 = (height.max(2) / 2) as i32;
+    if display == 0 || window == 0 {
+        return (false, (cx, cy));
+    }
+    // SAFETY: Valid dynamically loaded `libX11.so.6` symbols called with live `Display*` and `Window`.
+    unsafe {
+        if locked {
+            if syms.grab_pointer == 0 {
+                return (false, (cx, cy));
+            }
+            let grab_fn: unsafe extern "C" fn(
+                *mut c_void,
+                u64,
+                i32,
+                u32,
+                i32,
+                i32,
+                u64,
+                u64,
+                u64,
+            ) -> i32 = transmute(syms.grab_pointer as *const c_void);
+            let status: i32 = grab_fn(
+                display as *mut c_void,
+                window,
+                1,
+                X11_POINTER_GRAB_MASK,
+                X11_GRAB_MODE_ASYNC,
+                X11_GRAB_MODE_ASYNC,
+                window,
+                0,
+                X11_CURRENT_TIME,
+            );
+            if status == 0 {
+                linux_x11_warp_pointer_with_syms(syms, display, window, cx, cy);
+                return (true, (cx, cy));
+            }
+            (false, (cx, cy))
+        } else {
+            if syms.ungrab_pointer != 0 {
+                let ungrab_fn: unsafe extern "C" fn(*mut c_void, u64) -> i32 =
+                    transmute(syms.ungrab_pointer as *const c_void);
+                let _: i32 = ungrab_fn(display as *mut c_void, X11_CURRENT_TIME);
+            }
+            if syms.flush != 0 {
+                let flush_fn: unsafe extern "C" fn(*mut c_void) -> i32 =
+                    transmute(syms.flush as *const c_void);
+                let _: i32 = flush_fn(display as *mut c_void);
+            }
+            (false, (cx, cy))
+        }
     }
 }
 

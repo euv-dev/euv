@@ -153,3 +153,59 @@ pub(crate) const PLATFORM_STORAGE_ROOT_TERMINAL_CLI: &str = "terminal-cli-config
 
 /// Canonical persistent storage root label for offscreen Headless hosts.
 pub(crate) const PLATFORM_STORAGE_ROOT_HEADLESS: &str = "headless-memory";
+
+/// Unprobed sentinel for the cached browser form-factor atomic tag.
+pub(crate) const WEB_FORM_FACTOR_UNPROBED: u8 = 0;
+
+/// Encoded atomic tag for desktop `DeviceFormFactor::Browser`.
+pub(crate) const WEB_FORM_FACTOR_BROWSER: u8 = 1;
+
+/// Encoded atomic tag for mobile `DeviceFormFactor::Phone`.
+pub(crate) const WEB_FORM_FACTOR_PHONE: u8 = 2;
+
+/// Encoded atomic tag for tablet `DeviceFormFactor::Tablet`.
+pub(crate) const WEB_FORM_FACTOR_TABLET: u8 = 3;
+
+/// Lowercase User-Agent token matching iPhone mobile browsers.
+pub(crate) const WEB_UA_IPHONE: &str = "iphone";
+
+/// Lowercase User-Agent token matching iPod touch mobile browsers.
+pub(crate) const WEB_UA_IPOD: &str = "ipod";
+
+/// Lowercase User-Agent token matching iPad tablet browsers.
+pub(crate) const WEB_UA_IPAD: &str = "ipad";
+
+/// Lowercase User-Agent token matching Android browsers.
+pub(crate) const WEB_UA_ANDROID: &str = "android";
+
+/// Lowercase User-Agent token distinguishing handheld mobile browsers from tablets.
+pub(crate) const WEB_UA_MOBILE: &str = "mobile";
+
+/// Lowercase User-Agent token matching HarmonyOS browsers.
+pub(crate) const WEB_UA_HARMONY: &str = "harmonyos";
+
+/// Lowercase User-Agent token matching OpenHarmony browsers.
+pub(crate) const WEB_UA_OPENHARMONY: &str = "openharmony";
+
+/// Lowercase User-Agent token matching desktop Safari and iPadOS desktop-class Safari.
+pub(crate) const WEB_UA_MACINTOSH: &str = "macintosh";
+
+/// Lowercase User-Agent token matching generic tablet browsers.
+pub(crate) const WEB_UA_TABLET: &str = "tablet";
+
+/// Lowercase User-Agent token matching Amazon Fire Silk tablet browsers.
+pub(crate) const WEB_UA_SILK: &str = "silk/";
+
+/// CSS media query detecting coarse touch primary pointers on Web hosts.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_MEDIA_COARSE_POINTER: &str = "(pointer: coarse)";
+
+/// DOM `Navigator.maxTouchPoints` property name probed on Web hosts.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_PROP_MAX_TOUCH_POINTS: &str = "maxTouchPoints";
+
+/// Maximum viewport short-side CSS pixel threshold classifying coarse-touch Web hosts as `Phone`.
+pub(crate) const WEB_PHONE_SHORT_SIDE_MAX_CSS: f32 = 600.0;
+
+/// Maximum viewport short-side CSS pixel threshold classifying coarse-touch Web hosts as `Tablet`.
+pub(crate) const WEB_TABLET_SHORT_SIDE_MAX_CSS: f32 = 1100.0;

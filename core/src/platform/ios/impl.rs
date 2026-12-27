@@ -572,7 +572,8 @@ impl WindowController for IosPlatform {
             | WindowCommand::SetDecorations(id, _)
             | WindowCommand::SetAlwaysOnTop(id, _)
             | WindowCommand::SetVisible(id, _)
-            | WindowCommand::SetCursor(id, _) => {
+            | WindowCommand::SetCursor(id, _)
+            | WindowCommand::SetPointerLock(id, _) => {
                 if !self.get_windows().contains_key(&id) {
                     return Err(PlatformError::WindowNotFound(id.get_value()));
                 }

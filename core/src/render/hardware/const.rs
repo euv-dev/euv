@@ -752,8 +752,8 @@ out vec4 v_color;
 out vec4 v_aux_color;
 out vec4 v_radii;
 out vec2 v_params;
-flat out uint v_kind_flags;
-flat out vec4 v_uv_raw;
+out vec2 v_kind_flags;
+out vec4 v_uv_raw;
 vec4 unpack_rgba8(uint c) {
     return vec4(
         float(c & 0xFFu),
@@ -795,7 +795,7 @@ void main() {
         float((a_uv_radii.w >> 16u) & 0xFFFFu)
     ) * (1.0 / 16.0);
     v_params = params;
-    v_kind_flags = a_kind_extra.x;
+    v_kind_flags = vec2(float(a_kind_extra.x & 0xFFFFu), float((a_kind_extra.x >> 16u) & 0xFFFFu));
     v_uv_raw = uv_raw;
     gl_Position = vec4(ndc, 0.0, 1.0);
 }
@@ -819,8 +819,8 @@ in vec4 v_color;
 in vec4 v_aux_color;
 in vec4 v_radii;
 in vec2 v_params;
-flat in uint v_kind_flags;
-flat in vec4 v_uv_raw;
+in vec2 v_kind_flags;
+in vec4 v_uv_raw;
 out vec4 frag_color;
 float sdf_box(vec2 p, vec2 half_sz, float r) {
     float cr = min(r, min(half_sz.x, half_sz.y));
@@ -882,10 +882,11 @@ void main() {
         frag_top.x > v_clip_rect.z || frag_top.y > v_clip_rect.w) {
         discard;
     }
-    uint clip_corners = (v_kind_flags >> 6u) & 0xFu;
+    uint kind_flags = uint(v_kind_flags.x + 0.5) | (uint(v_kind_flags.y + 0.5) << 16u);
+    uint clip_corners = (kind_flags >> 6u) & 0xFu;
     float clip_cov = 1.0;
     if (clip_corners != 0u) {
-        float clip_r_px = decode_clip_radius((v_kind_flags >> 10u) & 0x3Fu);
+        float clip_r_px = decode_clip_radius((kind_flags >> 10u) & 0x3Fu);
         vec2 clip_center = (v_clip_rect.xy + v_clip_rect.zw) * 0.5;
         vec2 clip_half = max((v_clip_rect.zw - v_clip_rect.xy) * 0.5, vec2(0.5));
         vec2 clip_p = frag_top - clip_center;
@@ -901,8 +902,8 @@ void main() {
             discard;
         }
     }
-    uint kind = v_kind_flags & 0xFu;
-    uint sub_kind = (v_kind_flags >> 4u) & 0x3u;
+    uint kind = kind_flags & 0xFu;
+    uint sub_kind = (kind_flags >> 4u) & 0x3u;
     float r_top = (v_local_pos.x < 0.0) ? v_radii.x : v_radii.y;
     float r_bot = (v_local_pos.x < 0.0) ? v_radii.w : v_radii.z;
     float r_quad = (v_local_pos.y < 0.0) ? r_top : r_bot;

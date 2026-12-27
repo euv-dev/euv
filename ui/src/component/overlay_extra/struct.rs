@@ -112,6 +112,11 @@ pub struct EuvNotification {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
+    /// Optional click handler invoked when the notification card is clicked.
+    #[new(skip)]
+    #[get(skip)]
+    #[prop(custom)]
+    pub(crate) on_click: Option<EventHandler>,
 }
 
 /// Full-surface loading indicator overlay with spinner and caption.

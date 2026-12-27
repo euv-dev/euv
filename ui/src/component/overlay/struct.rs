@@ -19,7 +19,7 @@ pub struct EuvModal {
 
 /// Floating toast notification banner rendered at `Z_INDEX_TOAST`.
 #[component]
-#[derive(Clone, Data, Debug, New, Props)]
+#[derive(Clone, CustomDebug, Data, New, Props)]
 pub struct EuvToast {
     /// Reactive visibility signal.
     #[get(type(copy))]
@@ -32,4 +32,10 @@ pub struct EuvToast {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
+    /// Optional click handler invoked when the user clicks the toast banner.
+    #[new(skip)]
+    #[debug(skip)]
+    #[get(skip)]
+    #[prop(custom)]
+    pub(crate) on_click: Option<EventHandler>,
 }

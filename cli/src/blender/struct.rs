@@ -384,6 +384,9 @@ pub struct BlenderLiveSyncConfig {
     /// TCP bind port (`9877` default; `0` allocates an ephemeral port).
     #[get(type(copy))]
     pub(crate) port: u16,
+    /// Maximum consecutive TCP ports probed automatically when `port > 0` is occupied (`0` uses `DEFAULT_PORT_SCAN_LIMIT`).
+    #[get(type(copy))]
+    pub(crate) max_port_scan: u16,
     /// Optional directory where hot-swapped `.glb` / `.euv3d` binaries are also persisted.
     pub(crate) out_dir: Option<PathBuf>,
     /// SSE keep-alive heartbeat interval in milliseconds.

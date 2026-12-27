@@ -29,6 +29,7 @@ impl Default for BuildPipelineConfig {
             verify: false,
             raw_wasm: false,
             skip_wasm_opt: false,
+            simd128: false,
             theme_variants: false,
             no_launch: false,
             install: false,

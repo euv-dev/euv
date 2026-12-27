@@ -12,10 +12,10 @@ pub struct GlyphKey {
     /// Whether bold stroke thickening is active.
     #[get(type(copy))]
     pub(crate) bold: bool,
-    /// Whether a fixed-pitch monospace typeface is requested.
+    /// Typographic font family (`Sans`, `Serif`, or `Monospace`).
     #[new(skip)]
     #[get(type(copy))]
-    pub(crate) monospace: bool,
+    pub(crate) family: FontFamily,
     /// Whether an italic typeface is requested.
     #[new(skip)]
     #[get(type(copy))]

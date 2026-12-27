@@ -39,6 +39,13 @@ SHARED_GLOBAL_STATE_FILTERS = (
     "idle_settle",
     "qa_round1_static_idle",
     "idle_signal_mutation",
+    "live_fetch_",
+    "cli_update_push_watch",
+    "hyperlane_sse_live",
+    "proxy_hot_update",
+    "cli_servers_increment",
+    "hot_ota_",
+    "blender_live_sync_server",
 )
 STRICT_TEST_FILTERS = (
     STRICT_TEST_FILTER,

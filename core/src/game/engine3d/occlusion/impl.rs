@@ -223,21 +223,48 @@ impl HiZPyramid {
         let bias_w2: f32 = dw2_dx.min(0.0) * cell_f + dw2_dy.min(0.0) * cell_f;
         let bias_iw: f32 = d_inv_w_dx.min(0.0) * cell_f + d_inv_w_dy.min(0.0) * cell_f;
         let px_start: f32 = (cell_x0 * cell_px) as f32;
+        let max_step_i: i32 = (cell_x1 - cell_x0) as i32;
+        let max_step_f: f32 = max_step_i as f32;
+        let edge_steps: [f32; 3] = [dx_step_w0, dx_step_w1, dx_step_w2];
         for cell_y in cell_y0..=cell_y1 {
             let py0: f32 = (cell_y * cell_px) as f32;
             let row_off: usize = cell_y * base_w;
-            let mut w0_tl: f32 = ((screen_x[1] - px_start) * (screen_y[2] - py0)
+            let w0_row: f32 = ((screen_x[1] - px_start) * (screen_y[2] - py0)
                 - (screen_y[1] - py0) * (screen_x[2] - px_start))
                 * inv_area;
-            let mut w1_tl: f32 = ((screen_x[2] - px_start) * (screen_y[0] - py0)
+            let w1_row: f32 = ((screen_x[2] - px_start) * (screen_y[0] - py0)
                 - (screen_y[2] - py0) * (screen_x[0] - px_start))
                 * inv_area;
-            let mut w2_tl: f32 = 1.0 - w0_tl - w1_tl;
-            let mut inv_w_tl: f32 = w0_tl * inv_w[0] + w1_tl * inv_w[1] + w2_tl * inv_w[2];
-            for cell_x in cell_x0..=cell_x1 {
+            let w2_row: f32 = 1.0 - w0_row - w1_row;
+            let inv_w_row: f32 = w0_row * inv_w[0] + w1_row * inv_w[1] + w2_row * inv_w[2];
+            let edge_vals: [f32; 3] = [w0_row + bias_w0, w1_row + bias_w1, w2_row + bias_w2];
+            let mut lo_f: f32 = 0.0;
+            let mut hi_f: f32 = max_step_f;
+            for idx in 0..3 {
+                let val: f32 = edge_vals[idx];
+                let step_v: f32 = edge_steps[idx];
+                if step_v > 1.0e-12 {
+                    lo_f = lo_f.max((-val / step_v).floor() - 1.0);
+                } else if step_v < -1.0e-12 {
+                    hi_f = hi_f.min((-val / step_v).ceil() + 1.0);
+                } else if val < 0.0 {
+                    hi_f = -1.0;
+                }
+            }
+            if lo_f > hi_f {
+                continue;
+            }
+            let start_step: usize = (lo_f.max(0.0) as usize).min(max_step_i as usize);
+            let end_step: usize = (hi_f.min(max_step_f) as usize).min(max_step_i as usize);
+            let step_f: f32 = start_step as f32;
+            let mut w0_tl: f32 = w0_row + dx_step_w0 * step_f;
+            let mut w1_tl: f32 = w1_row + dx_step_w1 * step_f;
+            let mut w2_tl: f32 = w2_row + dx_step_w2 * step_f;
+            let mut inv_w_tl: f32 = inv_w_row + dx_step_iw * step_f;
+            for step_idx in start_step..=end_step {
                 if w0_tl + bias_w0 >= 0.0 && w1_tl + bias_w1 >= 0.0 && w2_tl + bias_w2 >= 0.0 {
                     let inv_w_cell_min: f32 = (inv_w_tl + bias_iw).max(tri_min_inv_w);
-                    let cell_slot: &mut f32 = &mut level0[row_off + cell_x];
+                    let cell_slot: &mut f32 = &mut level0[row_off + cell_x0 + step_idx];
                     if inv_w_cell_min > *cell_slot {
                         *cell_slot = inv_w_cell_min;
                     }

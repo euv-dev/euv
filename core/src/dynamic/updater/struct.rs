@@ -135,6 +135,8 @@ pub struct ReleaseUpdateController {
     pub(crate) auto_install: bool,
     /// Stable OS notification identifier for in-place progress updates.
     pub(crate) notification_id: String,
+    /// Optional deep-link URI opened when the user taps an update progress notification.
+    pub(crate) notification_target: String,
     /// Latest immutable snapshot reflected into UI signals.
     pub(crate) snapshot: ReleaseUpdateSnapshot,
     /// Native background worker receiver (`None` when idle).

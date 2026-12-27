@@ -13,11 +13,11 @@ pub const GLYPH_ATLAS_DPI_HYSTERESIS_SLOTS: usize = 2;
 /// Empty-slot sentinel inside `GlyphAtlas::glyph_index` (`u64::MAX` can never match a packed key).
 pub(crate) const GLYPH_INDEX_EMPTY: u64 = u64::MAX;
 
-/// 40-bit mask isolating the lossless packed `GlyphKey` payload inside a `glyph_index` slot.
-pub(crate) const GLYPH_INDEX_KEY_MASK: u64 = (1_u64 << 40) - 1;
+/// 41-bit mask isolating the lossless packed `GlyphKey` payload inside a `glyph_index` slot.
+pub(crate) const GLYPH_INDEX_KEY_MASK: u64 = (1_u64 << 41) - 1;
 
-/// Bit offset of the 24-bit `entries` arena slot index inside a `glyph_index` slot.
-pub(crate) const GLYPH_INDEX_SLOT_SHIFT: u32 = 40;
+/// Bit offset of the 23-bit `entries` arena slot index inside a `glyph_index` slot.
+pub(crate) const GLYPH_INDEX_SLOT_SHIFT: u32 = 41;
 
 /// Initial power-of-two capacity of the open-addressed `GlyphAtlas::glyph_index` table.
 pub(crate) const GLYPH_INDEX_INIT_CAP: usize = 128;

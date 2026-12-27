@@ -61,6 +61,12 @@ pub(crate) struct LinuxX11Syms {
     pub(crate) undefine_cursor: usize,
     /// `XFreeCursor` symbol address releasing an X11 cursor XID.
     pub(crate) free_cursor: usize,
+    /// `XGrabPointer` symbol address confining the pointer to a window during pointer lock.
+    pub(crate) grab_pointer: usize,
+    /// `XUngrabPointer` symbol address releasing an active X11 pointer grab.
+    pub(crate) ungrab_pointer: usize,
+    /// `XWarpPointer` symbol address recentering the pointer for continuous relative mouse deltas.
+    pub(crate) warp_pointer: usize,
     /// `XSetLocaleModifiers` symbol address configuring XIM locale modifiers.
     pub(crate) set_locale_modifiers: usize,
     /// `XOpenIM` symbol address opening the X11 input method connection.
@@ -601,6 +607,8 @@ pub(crate) struct LinuxEglPbrResources {
     pub(crate) sky_program: u32,
     /// Compiled/cached unified quantized PBR + skinning + morph GLES3 program ID.
     pub(crate) scene_program: u32,
+    /// `u_view_proj` location on `sky_program` for world-space sky ray unprojection.
+    pub(crate) sky_vp_loc: i32,
     /// `u_camera_pos_exposure` location on `sky_program`.
     pub(crate) sky_cam_loc: i32,
     /// `u_sun_dir_fog` location on `sky_program`.
@@ -637,6 +645,8 @@ pub(crate) struct LinuxEglPbrResources {
     pub(crate) vert_vbo: u32,
     /// Allocated byte capacity of `vert_vbo`.
     pub(crate) vert_cap: usize,
+    /// Cached per-vertex attribute byte offset (`base_vertex * 24`) on `vao`.
+    pub(crate) vert_base_off: usize,
     /// Static `u32` index EBO.
     pub(crate) idx_ebo: u32,
     /// Allocated byte capacity of `idx_ebo`.
@@ -645,6 +655,10 @@ pub(crate) struct LinuxEglPbrResources {
     pub(crate) skin_vbo: u32,
     /// Allocated byte capacity of `skin_vbo`.
     pub(crate) skin_cap: usize,
+    /// Cached skinning attribute byte offset (`base_vertex * 16`) on `vao`.
+    pub(crate) skin_base_off: usize,
+    /// True when the uploaded mesh buffer includes per-vertex skinning weights.
+    pub(crate) has_skin_verts: bool,
     /// Uploaded `GpuPbrMeshBuffer::revision`.
     pub(crate) mesh_rev: u64,
     /// Dynamic 112-byte `GpuPbrInstance3D` VBO.
@@ -1359,6 +1373,12 @@ pub struct LinuxWindowRecord {
     #[get_mut(skip)]
     #[set(skip)]
     pub(crate) xdg_state: Option<Arc<WaylandXdgState>>,
+    /// Whether X11 pointer lock (grab + center warp) is currently active on this window.
+    #[get(type(copy))]
+    pub(crate) pointer_locked: bool,
+    /// Window-relative pixel center `(cx, cy)` used for X11 pointer-lock relative delta calculation and re-centering.
+    #[get(type(copy))]
+    pub(crate) pointer_lock_center: (i32, i32),
 }
 
 /// Direct Linux X11 / Wayland (`dlopen`-loaded) + Vulkan platform backend.

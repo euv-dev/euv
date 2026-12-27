@@ -1551,26 +1551,77 @@ pub(crate) fn start_blender_live_sync_server(
         .worker_threads(2)
         .enable_all()
         .build()?;
-    let max_attempts: usize = if config.get_port() == 0 { 8 } else { 1 };
+    let requested_port: u16 = config.get_port();
+    let scan_limit: u16 = if config.get_max_port_scan() == 0 {
+        DEFAULT_PORT_SCAN_LIMIT
+    } else {
+        config.get_max_port_scan()
+    };
     let mut last_err: Option<Error> = None;
     let mut bound_pair: Option<(SocketAddr, ServerControlHook)> = None;
-    for _ in 0..max_attempts {
-        let candidate_addr: SocketAddr =
-            resolve_blender_bind_addr(config.get_host(), config.get_port())?;
-        register_blender_live_sync_state(candidate_addr, Arc::clone(&state));
-        let mut server_cfg: ServerConfig = ServerConfig::default();
-        server_cfg.set_address(candidate_addr.to_string());
-        let mut server: Server = Server::from(server_cfg);
-        register_blender_live_sync_routes(&mut server, Arc::clone(&state));
-        match runtime_ref.block_on(async move { server.run().await }) {
-            Ok(control) => {
-                bound_pair = Some((candidate_addr, control));
+    if requested_port == 0 {
+        for _ in 0..8usize {
+            let candidate_addr: SocketAddr = resolve_blender_bind_addr(config.get_host(), 0)?;
+            register_blender_live_sync_state(candidate_addr, Arc::clone(&state));
+            let mut server_cfg: ServerConfig = ServerConfig::default();
+            server_cfg.set_address(candidate_addr.to_string());
+            let mut server: Server = Server::from(server_cfg);
+            register_blender_live_sync_routes(&mut server, Arc::clone(&state));
+            match runtime_ref.block_on(async move { server.run().await }) {
+                Ok(control) => {
+                    bound_pair = Some((candidate_addr, control));
+                    break;
+                }
+                Err(err) => {
+                    unregister_blender_live_sync_state(candidate_addr);
+                    last_err = Some(Error::new(ErrorKind::AddrInUse, err.to_string()));
+                }
+            }
+        }
+    } else {
+        let mut last_tried_port: u16 = requested_port;
+        for offset in 0..scan_limit {
+            let Some(cand_port) = requested_port.checked_add(offset) else {
                 break;
+            };
+            last_tried_port = cand_port;
+            let probe: TcpListener = match bind_single_tcp_listener(config.get_host(), cand_port) {
+                Ok(listener) => listener,
+                Err(err) if err.kind() == ErrorKind::AddrInUse => {
+                    last_err = Some(err);
+                    continue;
+                }
+                Err(err) => return Err(err),
+            };
+            let candidate_addr: SocketAddr = probe.local_addr()?;
+            drop(probe);
+            register_blender_live_sync_state(candidate_addr, Arc::clone(&state));
+            let mut server_cfg: ServerConfig = ServerConfig::default();
+            server_cfg.set_address(candidate_addr.to_string());
+            let mut server: Server = Server::from(server_cfg);
+            register_blender_live_sync_routes(&mut server, Arc::clone(&state));
+            match runtime_ref.block_on(async move { server.run().await }) {
+                Ok(control) => {
+                    bound_pair = Some((candidate_addr, control));
+                    break;
+                }
+                Err(err) => {
+                    unregister_blender_live_sync_state(candidate_addr);
+                    last_err = Some(Error::new(ErrorKind::AddrInUse, err.to_string()));
+                }
             }
-            Err(err) => {
-                unregister_blender_live_sync_state(candidate_addr);
-                last_err = Some(Error::other(err.to_string()));
-            }
+        }
+        if bound_pair.is_none() {
+            let detail: String = last_err
+                .map(|err: Error| err.to_string())
+                .unwrap_or_default();
+            return Err(Error::new(
+                ErrorKind::AddrInUse,
+                format!(
+                    "no available TCP port on {} in range {requested_port}..={last_tried_port}: {detail}",
+                    config.get_host()
+                ),
+            ));
         }
     }
     let (resolved_addr, control): (SocketAddr, ServerControlHook) = match bound_pair {

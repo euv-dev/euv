@@ -46,6 +46,9 @@ pub const DEFAULT_UPDATE_SERVER_HOST: &str = "127.0.0.1";
 /// Default bind port for `euv update serve`.
 pub const DEFAULT_UPDATE_SERVER_PORT: u16 = 8787;
 
+/// Maximum consecutive TCP ports probed automatically when a requested bind port is already occupied.
+pub const DEFAULT_PORT_SCAN_LIMIT: u16 = 64;
+
 /// Default SSE heartbeat interval in milliseconds for `euv update serve`.
 pub const DEFAULT_UPDATE_HEARTBEAT_MS: u64 = 15_000;
 
@@ -452,12 +455,14 @@ pub(crate) const OTA_LAN_PROBE_FALLBACK: &str = "1.1.1.1:80";
 pub(crate) const OTA_LAN_BIND_ANY: &str = "0.0.0.0:0";
 
 /// Wildcard IPv4 bind host token.
-#[cfg(feature = "update-server")]
 pub(crate) const OTA_HOST_ALL_INTERFACES: &str = "0.0.0.0";
 
 /// Loopback IPv4 host token.
 #[cfg(feature = "update-server")]
 pub(crate) const OTA_HOST_LOCALHOST: &str = "127.0.0.1";
+
+/// Loopback DNS hostname alias normalized to loopback IPv4 when binding and advertising local update URLs.
+pub(crate) const OTA_HOST_LOCALHOST_NAME: &str = "localhost";
 
 /// Standard HTTP 200 status reason text.
 pub(crate) const OTA_HTTP_STATUS_OK: &str = "OK";
@@ -609,3 +614,9 @@ pub(crate) const OTA_ETAG_WEAK_PREFIX: &str = "W/";
 
 /// Weak ETag lowercase prefix stripped during `If-None-Match` comparison.
 pub(crate) const OTA_ETAG_WEAK_PREFIX_LOWER: &str = "w/";
+
+/// Plain HTTP scheme prefix checked when normalizing advertised proxy base URLs.
+pub(crate) const OTA_SCHEME_HTTP: &str = "http://";
+
+/// Secure HTTPS scheme prefix checked when normalizing advertised proxy base URLs.
+pub(crate) const OTA_SCHEME_HTTPS: &str = "https://";

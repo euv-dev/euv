@@ -284,6 +284,7 @@ pub(crate) fn mount_game_fullscreen_portal(
     });
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
+            UiThemeState::mark_owned(tree, &[portal]);
             tree.attach_scope(portal, scope);
         },
         (),
@@ -390,7 +391,8 @@ pub(crate) fn mount_game_audio_toggle_button(
     let on_mute_up = move |_: &Event| {
         let _: bool = mute_pressed.set_if_changed(false);
     };
-    view! {
+    let mut txt_node: NodeId = NodeId::default();
+    let btn_node: NodeId = view! {
         row {
             bind_style: mute_btn_style
             focusable: true
@@ -402,11 +404,19 @@ pub(crate) fn mount_game_audio_toggle_button(
             on_pointer_up: on_mute_up
             on_click: on_mute_click
             text {
+                node_ref: txt_node
                 bind_style: mute_text_style
                 { mute_label }
             }
         }
-    }
+    };
+    Context::current().get_scene().with_write(
+        |tree: &mut SceneTree| {
+            UiThemeState::mark_owned(tree, &[btn_node, txt_node]);
+        },
+        (),
+    );
+    btn_node
 }
 
 /// Mounts a unified game controls toolbar (left-aligned quick actions + right-aligned Sound On/Muted toggle) above a compact controls hint, with user-gesture Web Audio unlock and automatic silence on route leave or app backgrounding.
@@ -485,8 +495,13 @@ pub(crate) fn mount_game_audio_controls_row(
         let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         style! {
             Width::Size(Length::Percent(100.0))
+            Width::Min(Length::Number(0.0))
+            Height::Size(Length::Number(18.0))
+            Flex::Shrink(FlexFactor::None)
+            Layout::Overflow(Overflow::Hidden)
             Text::Size(Length::Number(12.0))
             Text::Family(FontFamily::Monospace)
+            Text::Overflow(TextOverflow::Ellipsis)
             Text::Color(live.get_palette().get_muted_foreground())
         }
     };
@@ -921,12 +936,14 @@ fn mount_game_quick_action_buttons(
 /// - `NodeId` - Interactive arena viewport node.
 /// - `Point` - Root-logical pointer position.
 /// - `bool` - Whether the pointer remains pressed inside the arena.
+/// - `bool` - `true` when triggered by a fresh `PointerDown` edge inside the arena.
 fn update_game_pointer_aim(
     state: &ShowcaseState,
     scene: &SceneHandle,
     viewport: NodeId,
     point: Point,
     active: bool,
+    is_down_edge: bool,
 ) {
     let bounds: Option<Rect> =
         scene.with_read(|tree: &SceneTree| tree.node_screen_bounds(viewport), None);
@@ -947,6 +964,7 @@ fn update_game_pointer_aim(
             position: local,
             active,
             valid: true,
+            pending_click: current.get_pending_click() || is_down_edge,
         });
     } else if active && current.get_active() {
         let clamped: Point = Point::new(
@@ -957,6 +975,7 @@ fn update_game_pointer_aim(
             position: clamped,
             active: true,
             valid: true,
+            pending_click: current.get_pending_click(),
         });
     } else if current.get_active() {
         let mut next: Game2dPointerState = current;
@@ -991,7 +1010,7 @@ fn mount_game_pointer_aim(state: &ShowcaseState, viewport: NodeId) {
     let down_state: ShowcaseState = state.clone();
     let down_handler: EventHandler = Rc::new(RefCell::new(move |event: &Event| {
         if let EventKind::PointerDown(point) = event.get_kind() {
-            update_game_pointer_aim(&down_state, &down_scene, viewport, *point, true);
+            update_game_pointer_aim(&down_state, &down_scene, viewport, *point, true, true);
         }
     }));
     chain_pointer_event_handler(
@@ -1007,7 +1026,7 @@ fn mount_game_pointer_aim(state: &ShowcaseState, viewport: NodeId) {
             return;
         }
         if let EventKind::PointerMove(point) = event.get_kind() {
-            update_game_pointer_aim(&move_state, &move_scene, viewport, *point, true);
+            update_game_pointer_aim(&move_state, &move_scene, viewport, *point, true, false);
         }
     }));
     chain_pointer_event_handler(

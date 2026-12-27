@@ -907,6 +907,7 @@ impl EuvGameViewportFrame {
     /// - `NodeId` - Mounted viewport frame root node handle.
     pub fn render(&self) -> NodeId {
         let mut ctx: Context = Context::current();
+        EuvFullscreenContext::bind(&ctx);
         let base_tokens: ThemeTokens = self.get_tokens();
         let opt_style: Option<Style> = self.get_style();
         let viewport_node: NodeId = self.get_viewport();
@@ -1062,6 +1063,12 @@ impl EuvGameViewportFrame {
             }
         });
         let handle: SceneHandle = ctx.get_scene().clone();
+        handle.with_write(
+            |tree: &mut SceneTree| {
+                mark_theme_owned(tree, &[fs_portal]);
+            },
+            (),
+        );
         let ctx_fs: Context = ctx.clone();
         let prev_open: Rc<Cell<bool>> = Rc::new(Cell::new(false));
         let fs_acquired: Rc<Cell<bool>> = Rc::new(Cell::new(false));
@@ -1083,10 +1090,6 @@ impl EuvGameViewportFrame {
                     return;
                 }
                 if is_open {
-                    let vp_now: Size = vp_sig.get_untracked();
-                    let vw: f32 = vp_now.get_width().max(1.0);
-                    let vh: f32 = vp_now.get_height().max(1.0);
-                    let live_p: ThemePalette = live_tokens_untracked(base_tokens).get_palette();
                     let shown: bool = handle.with_write(
                         |tree: &mut SceneTree| {
                             if tree.get_node(fs_portal).is_none()
@@ -1100,11 +1103,11 @@ impl EuvGameViewportFrame {
                                 let _: &mut LayoutStyle = st
                                     .get_mut_layout()
                                     .set_display(Display::Flex)
-                                    .set_width(Length::Number(vw))
-                                    .set_height(Length::Number(vh));
+                                    .set_width(Length::Percent(100.0))
+                                    .set_height(Length::Percent(100.0));
                                 let _: &mut PaintStyle = st
                                     .get_mut_paint()
-                                    .set_background(Some(live_p.get_media_surface()))
+                                    .set_background(Some(init_dark_p.get_media_surface()))
                                     .set_pointer_events(PointerEvents::Auto);
                             }
                             animate_fullscreen_portal_enter(tree, fs_portal);

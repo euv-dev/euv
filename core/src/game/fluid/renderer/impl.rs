@@ -863,33 +863,57 @@ impl LiquidOpticalRenderer {
                 ny = -ny;
                 nz = -nz;
             }
-            let ndl: f32 = nx * sun_dir[0] + ny * sun_dir[1] + nz * sun_dir[2];
-            let diff_sun: f32 = (ndl * 0.64 + 0.36).clamp(0.14, 1.0);
-            let back_trans: f32 = (-ndl).max(0.0);
-            let is_thin_sail: bool = facet_kind == 2 || facet_kind == 5;
-            let sss_gain: f32 = if is_thin_sail { 0.56 } else { 0.34 };
-            let paper_sss: f32 = back_trans * back_trans * sss_gain;
+            let vlen: f32 = (cen_x * cen_x + cen_y * cen_y + cen_z * cen_z)
+                .sqrt()
+                .max(1.0e-5);
+            let vx: f32 = -cen_x / vlen;
+            let vy: f32 = -cen_y / vlen;
+            let vz: f32 = -cen_z / vlen;
+            let hx: f32 = vx + sun_dir[0];
+            let hy: f32 = vy + sun_dir[1];
+            let hz: f32 = vz + sun_dir[2];
+            let hlen: f32 = (hx * hx + hy * hy + hz * hz).sqrt().max(1.0e-5);
+            let ndh: f32 = ((nx * hx + ny * hy + nz * hz) / hlen).clamp(0.0, 1.0);
+            let ndv: f32 = (nx * vx + ny * vy + nz * vz).clamp(0.02, 1.0);
+            let om_v: f32 = 1.0 - ndv;
+            let fres: f32 = 0.04 + 0.96 * om_v * om_v * om_v * om_v * om_v;
+            let ndl: f32 = (nx * sun_dir[0] + ny * sun_dir[1] + nz * sun_dir[2]).clamp(-1.0, 1.0);
+            let diff_sun: f32 = (ndl * 0.68 + 0.32).clamp(0.14, 1.0);
             let sky_hemi: f32 = (ny * 0.5 + 0.5).clamp(0.0, 1.0);
-            let facet_shade: f32 = match facet_kind {
-                0 => 1.09,
-                1 => 0.98,
-                2 => 1.18,
-                3 => 0.60,
-                4 => 0.82,
-                5 => 0.84,
-                6 => 0.91,
-                _ => 0.95,
+            let (alb_r, alb_g, alb_b, spec_pow, spec_gain, emit_r, emit_g, emit_b): (
+                f32,
+                f32,
+                f32,
+                f32,
+                f32,
+                f32,
+                f32,
+                f32,
+            ) = match facet_kind {
+                0 | 4 => (0.14, 0.32, 0.62, 48.0, 0.68, 0.0, 0.0, 0.0),
+                1 | 5 | 8 => (0.88, 0.93, 0.98, 36.0, 0.44, 0.0, 0.0, 0.0),
+                2 => (0.10, 0.24, 0.46, 96.0, 1.35, 0.0, 0.0, 0.0),
+                3 => (0.28, 0.36, 0.48, 12.0, 0.14, 0.0, 0.0, 0.0),
+                6 => (0.64, 0.46, 0.30, 22.0, 0.24, 0.0, 0.0, 0.0),
+                _ => (0.94, 0.28, 0.22, 40.0, 0.55, 0.62, 0.40, 0.14),
             };
-            let sun_r: f32 = 0.98 * diff_sun + paper_sss * 1.32;
-            let sun_g: f32 = 0.89 * diff_sun + paper_sss * 0.96;
-            let sun_b: f32 = 0.77 * diff_sun + paper_sss * 0.58;
-            let amb_r: f32 = 0.25 + 0.13 * sky_hemi;
-            let amb_g: f32 = 0.29 + 0.15 * sky_hemi;
-            let amb_b: f32 = 0.35 + 0.19 * sky_hemi;
+            let spec_lobe: f32 = ndh.powf(spec_pow) * spec_gain * (0.35 + 0.65 * diff_sun);
+            let sky_r: f32 = (0.32 + 0.38 * sky_hemi) * fres * spec_gain;
+            let sky_g: f32 = (0.46 + 0.38 * sky_hemi) * fres * spec_gain;
+            let sky_b: f32 = (0.64 + 0.32 * sky_hemi) * fres * spec_gain;
             let base_rgb: [f32; 3] = [
-                (0.95 * (sun_r * 0.80 + amb_r * 0.40)) * facet_shade,
-                (0.93 * (sun_g * 0.80 + amb_g * 0.40)) * facet_shade,
-                (0.91 * (sun_b * 0.80 + amb_b * 0.40)) * facet_shade,
+                alb_r * (1.04 * diff_sun + 0.22 + 0.12 * sky_hemi)
+                    + spec_lobe * 1.15
+                    + sky_r
+                    + emit_r,
+                alb_g * (0.96 * diff_sun + 0.26 + 0.14 * sky_hemi)
+                    + spec_lobe * 1.02
+                    + sky_g
+                    + emit_g,
+                alb_b * (0.86 * diff_sun + 0.32 + 0.18 * sky_hemi)
+                    + spec_lobe * 0.84
+                    + sky_b
+                    + emit_b,
             ];
             let t_min_x: f32 = s0.0.min(s1.0).min(s2.0);
             let t_max_x: f32 = s0.0.max(s1.0).max(s2.0);

@@ -315,6 +315,36 @@ impl UpdateClientConfig {
         config_spec
     }
 
+    /// Returns `true` when `client_url` and `server_url` refer to the same canonical hot-update server endpoint.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Client configured hot-update base URL.
+    /// - `&str` - Running CLI update server base URL.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when both URLs resolve to the same hot-update server endpoint.
+    #[must_use]
+    pub fn hot_update_url_matches(client_url: &str, server_url: &str) -> bool {
+        hot_update_url_matches(client_url, server_url)
+    }
+
+    /// Returns `true` when `client_url` matches the emitting server identity advertised by `event`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Client configured hot-update base URL.
+    /// - `&ReleaseActivatedEvent` - Incoming SSE release activation notification.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the client URL matches the server that emitted `event`.
+    #[must_use]
+    pub fn hot_update_url_matches_event(client_url: &str, event: &ReleaseActivatedEvent) -> bool {
+        hot_update_url_matches_event(client_url, event)
+    }
+
     /// Returns the optional preferred compatibility track name.
     ///
     /// # Returns

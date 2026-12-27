@@ -1462,6 +1462,34 @@ impl WindowController for LinuxPlatform {
                 }
                 Ok(())
             }
+            WindowCommand::SetPointerLock(id, locked) => {
+                let (changed, next_locked): (bool, bool) = {
+                    let rec: &mut LinuxWindowRecord = self
+                        .get_mut_windows()
+                        .get_mut(&id)
+                        .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+                    let prev_locked: bool = rec.get_pointer_locked();
+                    let (actual_locked, center): (bool, (i32, i32)) = if !rec.get_is_wayland() {
+                        linux_x11_set_pointer_lock(
+                            rec.get_display(),
+                            rec.get_window(),
+                            rec.get_state().get_physical_width(),
+                            rec.get_state().get_physical_height(),
+                            locked,
+                        )
+                    } else {
+                        (false, (0, 0))
+                    };
+                    rec.set_pointer_locked(actual_locked);
+                    rec.set_pointer_lock_center(center);
+                    (actual_locked != prev_locked, actual_locked)
+                };
+                if changed {
+                    self.get_mut_pending_events()
+                        .push(WindowEvent::PointerLockChanged(id, next_locked));
+                }
+                Ok(())
+            }
             WindowCommand::SetIme(id, enabled, rect) => {
                 let rec: &LinuxWindowRecord = self
                     .get_windows()
@@ -1640,6 +1668,8 @@ impl PlatformBackend for LinuxPlatform {
                 } else {
                     None
                 },
+                pointer_locked: false,
+                pointer_lock_center: (0, 0),
             },
         );
         if let Some(ime) = LinuxImeWindowState::from_native(&native) {

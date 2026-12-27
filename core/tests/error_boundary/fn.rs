@@ -1101,6 +1101,7 @@ fn capabilities_progress_notification_and_installer_validation() {
         "Step 1 <ok> & done",
         Some(42),
         true,
+        None,
     );
     assert!(ok_active);
     let rec: ProgressNotificationRecord =
@@ -1113,7 +1114,8 @@ fn capabilities_progress_notification_and_installer_validation() {
         "Clamped",
         "Body",
         Some(180),
-        false
+        false,
+        None
     ));
     assert_eq!(
         SystemCapabilities::last_progress_notification()
@@ -1125,7 +1127,8 @@ fn capabilities_progress_notification_and_installer_validation() {
         "Indeterminate",
         "Body",
         None,
-        true
+        true,
+        None
     ));
     assert!(SystemCapabilities::cancel_progress_notification("dl-test"));
     assert!(SystemCapabilities::last_progress_notification().is_none());
@@ -6900,4 +6903,116 @@ fn assert_updater_round2_authoritative_progress_and_stale_part_cleanup() {
     assert!(saw_complete);
     ReleaseUpdateController::register_http_handler(None);
     let _: io::Result<()> = fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
+fn notification_target_route_propagates_across_progress_system_island_and_updater() {
+    let ok_active: bool = SystemCapabilities::notify_progress(
+        "dl-route-test",
+        "Downloading Update",
+        "45% complete",
+        Some(45),
+        true,
+        Some("euv://settings"),
+    );
+    assert!(ok_active);
+    let rec: ProgressNotificationRecord =
+        SystemCapabilities::last_progress_notification().expect("progress notification recorded");
+    assert_eq!(rec.0, "dl-route-test");
+    assert_eq!(rec.3, Some(45));
+    assert!(rec.4);
+    assert_eq!(rec.5, "euv://settings");
+    let header_with_route: String = format_progress_notification_header(
+        "dl-route-test",
+        "Downloading Update",
+        Some(45),
+        "active",
+        "euv://settings",
+    );
+    assert_eq!(
+        header_with_route,
+        "dl-route-test|45|active|Downloading Update|euv://settings"
+    );
+    let header_plain: String = format_progress_notification_header(
+        "dl-route-test",
+        "Downloading Update",
+        Some(45),
+        "active",
+        "",
+    );
+    assert_eq!(header_plain, "dl-route-test|45|active|Downloading Update");
+    let mut sys_notif: SystemNotification = SystemNotification::new(
+        "notif-win".to_string(),
+        "Window Alert".to_string(),
+        "Tap to jump".to_string(),
+    );
+    let _: &mut SystemNotification = sys_notif.set_target_route("euv://window".to_string());
+    assert_eq!(sys_notif.get_target_route(), "euv://window");
+    let mut island: LiveActivityContent =
+        LiveActivityContent::new("Live Task".to_string(), "Active".to_string());
+    let _: &mut LiveActivityContent = island.set_target_route("euv://window".to_string());
+    assert_eq!(island.get_target_route(), "euv://window");
+    let mut ctrl: ReleaseUpdateController =
+        ReleaseUpdateController::new("euv-dev/euv".to_string(), "0.77.14".to_string());
+    ctrl.set_notification_target("euv://settings".to_string());
+    assert_eq!(ctrl.get_notification_target(), "euv://settings");
+    assert!(SystemCapabilities::cancel_progress_notification(
+        "dl-route-test"
+    ));
+}
+
+#[test]
+fn hot_update_url_matching_handles_loopback_ports_paths_and_events() {
+    assert!(UpdateClientConfig::hot_update_url_matches(
+        "http://127.0.0.1:8787/",
+        "http://localhost:8787"
+    ));
+    assert!(UpdateClientConfig::hot_update_url_matches(
+        "http://[::1]:8787",
+        "http://127.0.0.1:8787/"
+    ));
+    assert!(!UpdateClientConfig::hot_update_url_matches(
+        "http://127.0.0.1:8787",
+        "http://127.0.0.1:8788"
+    ));
+    assert!(!UpdateClientConfig::hot_update_url_matches(
+        "http://192.168.1.5:8787",
+        "http://192.168.1.6:8787"
+    ));
+    assert!(UpdateClientConfig::hot_update_url_matches(
+        "http://example.com:80/ota",
+        "http://example.com/ota/"
+    ));
+    assert!(UpdateClientConfig::hot_update_url_matches(
+        "https://example.com:443/ota",
+        "https://example.com/ota"
+    ));
+    assert!(!UpdateClientConfig::hot_update_url_matches(
+        "http://example.com/ota",
+        "https://example.com/ota"
+    ));
+    let mut evt: ReleaseActivatedEvent = ReleaseActivatedEvent::new(
+        1,
+        "demo".to_string(),
+        "dev".to_string(),
+        "abi1-data".to_string(),
+        1,
+        2,
+        "0".repeat(64),
+    );
+    let _: &mut ReleaseActivatedEvent = evt
+        .set_server_url("http://127.0.0.1:8788".to_string())
+        .set_advertised_urls(vec!["http://192.168.1.10:8788".to_string()]);
+    assert!(UpdateClientConfig::hot_update_url_matches_event(
+        "http://localhost:8788",
+        &evt
+    ));
+    assert!(UpdateClientConfig::hot_update_url_matches_event(
+        "http://192.168.1.10:8788/",
+        &evt
+    ));
+    assert!(!UpdateClientConfig::hot_update_url_matches_event(
+        "http://127.0.0.1:8787",
+        &evt
+    ));
 }

@@ -2,7 +2,7 @@ use super::*;
 
 /// Construction and compact 64-bit packing helpers for `GlyphKey`.
 impl GlyphKey {
-    /// Losslessly packs all `GlyphKey` fields into the low 40 bits of a `u64`, preserving lexicographical `(codepoint, size_tenths, bold, monospace, italic)` order.
+    /// Losslessly packs all `GlyphKey` fields into the low 41 bits of a `u64`, preserving lexicographical `(codepoint, size_tenths, bold, family, italic)` order.
     ///
     /// # Arguments
     ///
@@ -10,7 +10,7 @@ impl GlyphKey {
     ///
     /// # Returns
     ///
-    /// - `u64` - Bijective 40-bit packed key representation (`0..2^40`).
+    /// - `u64` - Bijective 41-bit packed key representation (`0..2^41`).
     #[inline(always)]
     #[must_use]
     pub const fn pack_u64(&self) -> u64 {
@@ -18,13 +18,18 @@ impl GlyphKey {
             codepoint,
             size_tenths,
             bold,
-            monospace,
+            family,
             italic,
         } = *self;
-        ((codepoint as u64) << 19)
-            | ((size_tenths as u64) << 3)
-            | ((bold as u64) << 2)
-            | ((monospace as u64) << 1)
+        let family_bits: u64 = match family {
+            FontFamily::Sans => 0,
+            FontFamily::Serif => 1,
+            FontFamily::Monospace => 2,
+        };
+        ((codepoint as u64) << 20)
+            | ((size_tenths as u64) << 4)
+            | ((bold as u64) << 3)
+            | (family_bits << 1)
             | (italic as u64)
     }
 
@@ -75,7 +80,7 @@ impl GlyphKey {
             codepoint,
             size_tenths,
             bold: style.get_weight().is_bold(),
-            monospace: style.get_family() == FontFamily::Monospace,
+            family: style.get_family(),
             italic: style.get_italic(),
         }
     }
@@ -131,7 +136,7 @@ impl GlyphKey {
             codepoint: self.get_codepoint(),
             size_tenths,
             bold: self.get_bold(),
-            monospace: self.get_monospace(),
+            family: self.get_family(),
             italic: self.get_italic(),
         }
     }

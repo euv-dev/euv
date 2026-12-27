@@ -102,6 +102,10 @@ pub struct DevServerConfig {
     /// Bind TCP port (`0` selects an available ephemeral port).
     #[get(type(copy))]
     pub(crate) port: u16,
+    /// Maximum consecutive TCP ports probed automatically when `port > 0` is occupied (`0` uses `DEFAULT_PORT_SCAN_LIMIT`).
+    #[get(type(copy))]
+    #[serde(default)]
+    pub(crate) max_port_scan: u16,
     /// File watcher polling interval in milliseconds.
     #[get(type(copy))]
     pub(crate) poll_ms: u64,
@@ -193,6 +197,16 @@ pub struct DevServerReport {
     #[new(skip)]
     #[serde(default)]
     pub(crate) ota_channel: String,
+    /// Originally requested TCP port before automatic occupied-port fallback.
+    #[new(skip)]
+    #[get(type(copy))]
+    #[serde(default)]
+    pub(crate) requested_port: u16,
+    /// Actual bound TCP port selected by the OS or occupied-port fallback.
+    #[new(skip)]
+    #[get(type(copy))]
+    #[serde(default)]
+    pub(crate) bound_port: u16,
 }
 
 /// Coalescing debounced file-change accumulator preventing redundant rebuild bursts on multi-file saves.
@@ -246,6 +260,8 @@ pub struct HmrHub {
 /// Running hot-reload dev server handle supporting clean programmatic shutdown and inspection.
 #[derive(Debug)]
 pub struct DevServerHandle {
+    /// Originally requested TCP port before automatic occupied-port fallback.
+    pub(crate) requested_port: u16,
     /// Bound socket address (`ip:port`).
     pub(crate) address: SocketAddr,
     /// Served output directory path.
@@ -289,6 +305,12 @@ pub(crate) struct HttpServeContext {
     /// Backing v1 OTA store mounted on `/v1/*` and `/healthz`.
     #[get(pub(crate))]
     pub(crate) ota_store: UpdateStore,
+    /// Primary canonical HTTP base URL announced to connected hot-update clients.
+    #[get(pub(crate))]
+    pub(crate) server_url: String,
+    /// All advertised HTTP/HTTPS base URLs served by this dev server.
+    #[get(pub(crate))]
+    pub(crate) advertised_urls: Vec<String>,
     /// Shared HMR and OTA state hub.
     #[get(pub(crate))]
     pub(crate) hub: Arc<HmrHub>,

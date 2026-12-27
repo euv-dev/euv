@@ -558,6 +558,7 @@ impl WindowController for QuickAppPlatform {
             | WindowCommand::ToggleMaximize(id)
             | WindowCommand::SetVisible(id, _)
             | WindowCommand::SetCursor(id, _)
+            | WindowCommand::SetPointerLock(id, _)
             | WindowCommand::SetStatusBarStyle(id, _)
             | WindowCommand::SetRenderMode(id, _) => {
                 if !self.get_windows().contains_key(&id) {

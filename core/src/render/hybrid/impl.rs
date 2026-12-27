@@ -504,7 +504,7 @@ impl HybridRenderer {
                     let style_sig: u32 = GlyphAtlas::pack_style_sig(
                         size_tenths,
                         style.get_weight().is_bold(),
-                        style.get_family() == FontFamily::Monospace,
+                        style.get_family(),
                         style.get_italic(),
                     );
                     let letter_sp: f32 = style.get_letter_spacing() * scale;

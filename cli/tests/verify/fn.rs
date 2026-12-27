@@ -103,6 +103,7 @@ fn serve_report_once(report_json: &str, base_path: &str) -> (String, JoinHandle<
         }
         stream.write_all(response.as_bytes()).unwrap();
         stream.flush().unwrap();
+        let _: io::Result<()> = stream.shutdown(Shutdown::Write);
         request_line
     });
     let url: String = format!("http://{address}{base_path}");

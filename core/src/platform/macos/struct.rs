@@ -177,6 +177,9 @@ pub struct MacOsWindowRecord {
     /// Whether the primary mouse pointer was last observed inside this window's unoccluded content bounds.
     #[get(type(copy))]
     pub(crate) pointer_inside: bool,
+    /// Whether Cocoa pointer lock (dissociated cursor + hidden OS cursor) is currently active for this window.
+    #[get(type(copy))]
+    pub(crate) pointer_locked: bool,
     /// Last observed `NSScreen*` pointer used to detect monitor changes and refresh Hz live.
     #[get(type(copy))]
     pub(crate) last_screen_ptr: usize,

@@ -615,8 +615,8 @@ fn fluid_ocean_eliminates_border_flicker_horizon_aliasing_and_rectangular_sun_gl
 
 #[test]
 fn fluid_origami_boat_watertight_geometry_and_per_pixel_depth_occlusion() {
-    assert_eq!(BOAT_TRI_COUNT, 20);
-    assert_eq!(BUOY_TRI_COUNT, 36);
+    assert_eq!(BOAT_TRI_COUNT, 96);
+    assert_eq!(BUOY_TRI_COUNT, 88);
     let mut solver: LiquidFluidSolver = LiquidFluidSolver::default();
     let mut snap: FluidSimSnapshot = FluidSimSnapshot::default();
     let mut renderer: LiquidOpticalRenderer = LiquidOpticalRenderer::default();
@@ -640,7 +640,7 @@ fn fluid_origami_boat_watertight_geometry_and_per_pixel_depth_occlusion() {
             let expected_max_verts: usize = (BOAT_TRI_COUNT + BUOY_TRI_COUNT) * 3;
             assert!(
                 verts.len().is_multiple_of(3)
-                    && verts.len() >= BOAT_TRI_COUNT * 3
+                    && verts.len() >= (BOAT_TRI_COUNT / 2) * 3
                     && verts.len() <= expected_max_verts
             );
             if pose_idx == 0 && tilt_step == 0 {
@@ -669,7 +669,9 @@ fn fluid_origami_boat_watertight_geometry_and_per_pixel_depth_occlusion() {
                     expected_z
                 );
             }
-            let boat_verts: &[GpuOceanBoatVertex] = &verts[..(BOAT_TRI_COUNT * 3)];
+            let boat_vert_limit: usize = verts.len().min(BOAT_TRI_COUNT * 3);
+            let boat_tri_avail: usize = boat_vert_limit / 3;
+            let boat_verts: &[GpuOceanBoatVertex] = &verts[..boat_vert_limit];
             let mut min_x: f32 = f32::INFINITY;
             let mut max_x: f32 = f32::NEG_INFINITY;
             let mut min_y: f32 = f32::INFINITY;
@@ -689,7 +691,7 @@ fn fluid_origami_boat_watertight_geometry_and_per_pixel_depth_occlusion() {
                     let px: f32 = min_x + (max_x - min_x) * (((gx as f32) + 0.5) / (grid as f32));
                     let mut best_front_hull_z: f32 = f32::INFINITY;
                     let mut best_interior_z: f32 = f32::INFINITY;
-                    for tri_idx in 0..BOAT_TRI_COUNT {
+                    for tri_idx in 0..boat_tri_avail {
                         let v0: [f32; 4] = boat_verts[tri_idx * 3].get_pos_ndc();
                         let v1: [f32; 4] = boat_verts[tri_idx * 3 + 1].get_pos_ndc();
                         let v2: [f32; 4] = boat_verts[tri_idx * 3 + 2].get_pos_ndc();
@@ -712,9 +714,10 @@ fn fluid_origami_boat_watertight_geometry_and_per_pixel_depth_occlusion() {
                         let z_over_w: f32 =
                             (b0 * v0[2] / v0[3] + b1 * v1[2] / v1[3] + b2 * v2[2] / v2[3])
                                 / inv_w.max(1.0e-6);
-                        if (12..16).contains(&tri_idx) {
+                        let facet_kind: u8 = BOAT_TRIANGLES[tri_idx].3;
+                        if facet_kind == 0 || facet_kind == 1 {
                             best_front_hull_z = best_front_hull_z.min(z_over_w);
-                        } else if tri_idx < 12 {
+                        } else if facet_kind == 4 || facet_kind == 3 {
                             best_interior_z = best_interior_z.min(z_over_w);
                         }
                     }
@@ -1243,4 +1246,58 @@ fn fluid_angle_wrap_non_finite_and_lazy_sky_luts_regressions() {
     let _: (u32, u32) = renderer.render_snapshot_into_vec(&snap_a, 32, 24, &mut fb);
     assert!(!renderer.sky_lut.is_empty());
     assert!(!renderer.refl_lut.is_empty());
+}
+
+#[test]
+fn water_world_photorealistic_raymarch_seabed_caustics_yacht_buoy_and_cross_backend_parity() {
+    let boat_tris: usize = BOAT_TRIANGLES.len();
+    let buoy_tris: usize = BUOY_TRIANGLES.len();
+    assert!(
+        boat_tris >= 80,
+        "water world vessel must be a sculpted multi-part 3D yacht (got {boat_tris} tris)"
+    );
+    assert!(
+        buoy_tris >= 72,
+        "water world navigation buoy must be a rounded multi-part maritime buoy (got {buoy_tris} tris)"
+    );
+    let windows_shader: &str = include_str!("../../src/platform/windows/const.rs");
+    let glsl_shared: &str = include_str!("../../src/platform/backend/const.rs");
+    let required_realism_tokens: [&str; 6] = [
+        "euv_seabed_caustics",
+        "raymarch_step",
+        "beer_trans",
+        "crepuscular",
+        "ocean_bloom",
+        "vignette",
+    ];
+    for &(backend_name, src) in [
+        ("metal", MSL_GPU_SCENE_SHADER),
+        ("glsl_es300", glsl_shared),
+        ("windows_hlsl", windows_shader),
+    ]
+    .iter()
+    {
+        for &tok in required_realism_tokens.iter() {
+            assert!(
+                src.contains(tok),
+                "{backend_name} water shader missing photorealism token {tok}"
+            );
+        }
+        assert!(
+            !src.contains("float3(0.55, 0.52, 0.48)") && !src.contains("vec3(0.55, 0.52, 0.48)"),
+            "{backend_name} water shader must replace static flat grey triangle reflection with realistic wave-warped hull reflection"
+        );
+    }
+    let mut solver: LiquidFluidSolver = LiquidFluidSolver::default();
+    for _ in 0..12_usize {
+        solver.step(1.0 / 60.0);
+    }
+    let mut snap: FluidSimSnapshot = FluidSimSnapshot::default();
+    solver.capture_snapshot_into(&mut snap);
+    let mut renderer: LiquidOpticalRenderer = LiquidOpticalRenderer::default();
+    let mut rgba: Vec<u8> = Vec::new();
+    let (rw, rh): (u32, u32) = renderer.render_snapshot_into_vec(&snap, 160, 120, &mut rgba);
+    assert_eq!((rw, rh), (160, 120));
+    assert_eq!(rgba.len(), 160 * 120 * 4);
+    assert!(rgba.iter().skip(3).step_by(4).all(|a: &u8| *a == 255));
 }

@@ -2587,8 +2587,27 @@ impl EuvSeparator {
     }
 }
 
-/// Component rendering implementation for [`EuvSonner`].
+/// Component rendering and builder implementation for [`EuvSonner`].
 impl EuvSonner {
+    /// Registers a callback invoked when the user clicks a Sonner toast entry body.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source Sonner deck.
+    /// - `CallbackFn` - Callback receiving `(index, title, description)`.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Interactive Sonner deck.
+    #[must_use]
+    pub fn on_select<CallbackFn>(mut self, callback: CallbackFn) -> Self
+    where
+        CallbackFn: Fn(usize, &str, &str) + 'static,
+    {
+        self.set_on_select(Some(Rc::new(callback)));
+        self
+    }
+
     /// Renders `EuvSonner` into the ambient framework-managed `Context`.
     ///
     /// # Arguments
@@ -2601,6 +2620,8 @@ impl EuvSonner {
     pub fn render(&self) -> NodeId {
         let tokens: ThemeTokens = self.get_tokens();
         let messages: Signal<Vec<(String, String)>> = self.get_messages();
+        let Self { on_select, .. } = self;
+        let on_select_cb: Option<EuvSonnerSelectCallback> = on_select.clone();
         let sonner_style = move || -> Style {
             let has_items: bool = messages
                 .with(|items: &Vec<(String, String)>| !items.is_empty())
@@ -2620,6 +2641,12 @@ impl EuvSonner {
             let live_tok: ThemeTokens = use_live_tokens(tokens);
             let live_p: ThemePalette = live_tok.get_palette();
             let live_g: ThemeGeometry = live_tok.get_geometry();
+            let mut ctx_item: Context = Context::current();
+            let item_cursor: CursorIcon = if on_select_cb.is_some() {
+                CursorIcon::Pointer
+            } else {
+                CursorIcon::Default
+            };
             messages
                 .get()
                 .into_iter()
@@ -2657,6 +2684,7 @@ impl EuvSonner {
                         Width::Min(Length::Number(0.0))
                         Space::Gap(Length::Number(SPACE_XS))
                         Layout::Overflow(Overflow::Hidden)
+                        Interact::Cursor(item_cursor)
                     };
                     let text_fifteenth_style: Style = style! {
                         Width::Size(Length::Percent(100.0))
@@ -2669,10 +2697,14 @@ impl EuvSonner {
                         Text::Size(Length::Number(12.0))
                         Text::Color(live_p.get_muted_foreground())
                     };
-                    view! {
+                    let title_cb: String = title.clone();
+                    let desc_cb: String = desc.clone();
+                    let mut body_node: NodeId = NodeId::default();
+                    let row_node: NodeId = view! {
                         row {
                             style: row_eighth_style
                             column {
+                                node_ref: body_node
                                 style: column_tenth_style
                                 text {
                                     style: text_fifteenth_style
@@ -2691,7 +2723,13 @@ impl EuvSonner {
                                 on_click: on_dismiss
                             }
                         }
+                    };
+                    if let Some(sel_cb) = on_select_cb.clone() {
+                        ctx_item.on_click(body_node, move |_: &Event| {
+                            sel_cb(idx, &title_cb, &desc_cb);
+                        });
                     }
+                    row_node
                 })
                 .collect()
         };

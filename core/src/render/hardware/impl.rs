@@ -2285,12 +2285,12 @@ impl HardwareRenderer {
                                     })
                             };
                             let bold: bool = style.get_weight().is_bold();
-                            let monospace: bool = style.get_family() == FontFamily::Monospace;
+                            let family: FontFamily = style.get_family();
                             let italic: bool = style.get_italic();
-                            let key_meta: (u16, bool, bool, bool) =
-                                (size_tenths, bold, monospace, italic);
+                            let key_meta: (u16, bool, FontFamily, bool) =
+                                (size_tenths, bold, family, italic);
                             let ascii_table_idx: usize =
-                                cpu_atlas.ascii_table_index(size_tenths, bold, monospace, italic);
+                                cpu_atlas.ascii_table_index(size_tenths, bold, family, italic);
                             let run_start_glyph_h: u32 = current_glyph_h;
                             let run_start_glyph_epoch: u64 =
                                 gpu_glyph_atlas.get_shelf_reset_epoch();
@@ -2393,7 +2393,7 @@ impl HardwareRenderer {
                                                 codepoint: draw_ch,
                                                 size_tenths,
                                                 bold,
-                                                monospace,
+                                                family,
                                                 italic,
                                             };
                                             let scalar_slot: u32 = if draw_ch.is_ascii() {
@@ -2435,7 +2435,7 @@ impl HardwareRenderer {
                                             GlyphAtlas::pack_style_sig(
                                                 size_tenths,
                                                 bold,
-                                                monospace,
+                                                family,
                                                 italic,
                                             ),
                                             is_color,

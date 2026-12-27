@@ -353,6 +353,12 @@ pub(crate) const ABI_FIELD_A11Y: &str = "a11y";
 /// Diagnostic field/category label `pointer_pos` for Guest ABI v2 validation.
 pub(crate) const ABI_FIELD_POINTER_POS: &str = "pointer_pos";
 
+/// Diagnostic field/category label `pointer_raw_delta` for Guest ABI v2 validation.
+pub(crate) const ABI_FIELD_POINTER_RAW_DELTA: &str = "pointer_raw_delta";
+
+/// Diagnostic field/category label `pointer_lock` for Guest ABI v2 validation.
+pub(crate) const ABI_FIELD_POINTER_LOCK: &str = "pointer_lock";
+
 /// Diagnostic field/category label `pointer_pressure` for Guest ABI v2 validation.
 pub(crate) const ABI_FIELD_POINTER_PRESSURE: &str = "pointer_pressure";
 

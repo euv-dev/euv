@@ -3088,47 +3088,57 @@ fn build_road_bridge_deck_mesh() -> Mesh3D {
 /// - `&str` - Registered strip mesh name.
 /// - `f32` - Starting world Z coordinate in meters.
 /// - `f32` - Ending world Z coordinate in meters.
+/// - `(usize, usize)` - Longitudinal and cross-channel subdivision counts `(segs, cross_segs)`.
 ///
 /// # Returns
 ///
 /// - `Mesh3D` - Contoured translucent river water surface mesh at local `y = 0.0`.
 #[must_use]
-fn build_river_water_strip_mesh(name: &str, north_start: f32, north_end: f32) -> Mesh3D {
-    let segs: usize = 8;
+fn build_river_water_strip_mesh(
+    name: &str,
+    north_start: f32,
+    north_end: f32,
+    subdivs: (usize, usize),
+) -> Mesh3D {
+    let segs: usize = subdivs.0.max(1);
+    let cross_segs: usize = subdivs.1.max(1);
+    let cols: usize = cross_segs + 1;
     let half_width: f32 = RIVER_BANK_TOP_HALF_WIDTH_METERS;
     let north_mid: f32 = (north_start + north_end) * 0.5;
     let east_mid: f32 = river_center_x(north_mid);
-    let mut verts: Vec<Vertex3D> = Vec::with_capacity((segs + 1) * 2);
-    let mut tris: Vec<[u32; 3]> = Vec::with_capacity(segs * 2);
-    let mut tri_mats: Vec<u16> = Vec::with_capacity(segs * 2);
+    let mut verts: Vec<Vertex3D> = Vec::with_capacity((segs + 1) * cols);
+    let mut tris: Vec<[u32; 3]> = Vec::with_capacity(segs * cross_segs * 2);
+    let mut tri_mats: Vec<u16> = Vec::with_capacity(segs * cross_segs * 2);
     let up_dir: Vec3 = Vec3::new(0.0, 1.0, 0.0);
     for step in 0..=segs {
         let frac: f32 = (step as f32) / (segs as f32);
         let world_north: f32 = north_start + (north_end - north_start) * frac;
         let center_east: f32 = river_center_x(world_north);
-        verts.push(Vertex3D::new(
-            Vec3::new(
-                center_east - half_width - east_mid,
-                0.0,
-                world_north - north_mid,
-            ),
-            up_dir,
-        ));
-        verts.push(Vertex3D::new(
-            Vec3::new(
-                center_east + half_width - east_mid,
-                0.0,
-                world_north - north_mid,
-            ),
-            up_dir,
-        ));
+        for c_idx in 0..=cross_segs {
+            let cf: f32 = ((c_idx as f32) / (cross_segs as f32)) * 2.0 - 1.0;
+            verts.push(Vertex3D::new(
+                Vec3::new(
+                    center_east + half_width * cf - east_mid,
+                    0.0,
+                    world_north - north_mid,
+                ),
+                up_dir,
+            ));
+        }
     }
     for step in 0..segs {
-        let base_idx: u32 = (step * 2) as u32;
-        tris.push([base_idx, base_idx + 2, base_idx + 1]);
-        tris.push([base_idx + 1, base_idx + 2, base_idx + 3]);
-        tri_mats.push(0);
-        tri_mats.push(0);
+        let row0: u32 = (step * cols) as u32;
+        let row1: u32 = ((step + 1) * cols) as u32;
+        for c_idx in 0..cross_segs {
+            let v00: u32 = row0 + (c_idx as u32);
+            let v01: u32 = v00 + 1;
+            let v10: u32 = row1 + (c_idx as u32);
+            let v11: u32 = v10 + 1;
+            tris.push([v00, v10, v01]);
+            tris.push([v01, v10, v11]);
+            tri_mats.push(0);
+            tri_mats.push(0);
+        }
     }
     let mut river_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x40AEBE), 0.08, 0.08, 0.84);
     let _: &mut PbrMaterial = river_mat.set_surface_detail(SurfaceDetailMode::RiverWater);
@@ -3143,6 +3153,7 @@ fn build_river_water_strip_mesh(name: &str, north_start: f32, north_end: f32) ->
 /// - `f32` - Junction side sign (`-1.0` for north bend, `+1.0` for south bend).
 /// - `f32` - Longitudinal world Z coordinate where the adjacent main N-S strip ends.
 /// - `f32` - World X coordinate where the adjacent E-W estuary strip begins.
+/// - `(usize, usize)` - Arc and radial subdivision counts `(arc_segs, rad_segs)`.
 ///
 /// # Returns
 ///
@@ -3153,6 +3164,7 @@ fn build_river_elbow_water_mesh(
     side_sign: f32,
     main_end_z: f32,
     estuary_start_x: f32,
+    subdivs: (usize, usize),
 ) -> (Mesh3D, Vec3) {
     let half_width: f32 = RIVER_BANK_TOP_HALF_WIDTH_METERS;
     let (junc_x, junc_z): (f32, f32) = if side_sign < 0.0 {
@@ -3185,8 +3197,8 @@ fn build_river_elbow_water_mesh(
     let out_c1: (f32, f32) = (outer_x, outer_z);
     let out_c2: (f32, f32) = (outer_x, outer_z);
     let origin: Vec3 = Vec3::new(junc_x, RIVER_WATER_SURFACE_ELEV, junc_z);
-    let arc_segs: usize = 16;
-    let rad_segs: usize = 4;
+    let arc_segs: usize = subdivs.0.max(1);
+    let rad_segs: usize = subdivs.1.max(1);
     let cols: usize = rad_segs + 1;
     let mut verts: Vec<Vertex3D> = Vec::with_capacity((arc_segs + 1) * cols);
     let mut tris: Vec<[u32; 3]> = Vec::with_capacity(arc_segs * rad_segs * 2);
@@ -3250,6 +3262,7 @@ fn build_river_elbow_water_mesh(
 /// - `f32` - Starting world X coordinate in meters.
 /// - `f32` - Ending world X coordinate in meters.
 /// - `f32` - Estuary side sign (`-1.0` for north, `+1.0` for south).
+/// - `(usize, usize)` - Longitudinal and cross-channel subdivision counts `(segs, cross_segs)`.
 ///
 /// # Returns
 ///
@@ -3260,14 +3273,17 @@ fn build_estuary_water_strip_mesh(
     east_start: f32,
     east_end: f32,
     side_sign: f32,
+    subdivs: (usize, usize),
 ) -> Mesh3D {
-    let segs: usize = 20;
+    let segs: usize = subdivs.0.max(1);
+    let cross_segs: usize = subdivs.1.max(1);
+    let cols: usize = cross_segs + 1;
     let base_half_width: f32 = RIVER_BANK_TOP_HALF_WIDTH_METERS;
     let east_mid: f32 = (east_start + east_end) * 0.5;
     let base_north: f32 = side_sign * RIVER_ESTUARY_ABS_Z;
-    let mut verts: Vec<Vertex3D> = Vec::with_capacity((segs + 1) * 2);
-    let mut tris: Vec<[u32; 3]> = Vec::with_capacity(segs * 2);
-    let mut tri_mats: Vec<u16> = Vec::with_capacity(segs * 2);
+    let mut verts: Vec<Vertex3D> = Vec::with_capacity((segs + 1) * cols);
+    let mut tris: Vec<[u32; 3]> = Vec::with_capacity(segs * cross_segs * 2);
+    let mut tri_mats: Vec<u16> = Vec::with_capacity(segs * cross_segs * 2);
     let up_dir: Vec3 = Vec3::new(0.0, 1.0, 0.0);
     for step in 0..=segs {
         let frac: f32 = (step as f32) / (segs as f32);
@@ -3277,29 +3293,31 @@ fn build_estuary_water_strip_mesh(
         let flare_smooth: f32 = flare_ratio * flare_ratio * (3.0 - 2.0 * flare_ratio);
         let half_width: f32 = base_half_width + flare_smooth * 7.4;
         let overlap_lift: f32 = ((world_east - 142.0) / 10.0).clamp(0.0, 1.0) * 0.008;
-        verts.push(Vertex3D::new(
-            Vec3::new(
-                world_east - east_mid,
-                overlap_lift,
-                center_north - half_width - base_north,
-            ),
-            up_dir,
-        ));
-        verts.push(Vertex3D::new(
-            Vec3::new(
-                world_east - east_mid,
-                overlap_lift,
-                center_north + half_width - base_north,
-            ),
-            up_dir,
-        ));
+        for c_idx in 0..=cross_segs {
+            let cf: f32 = ((c_idx as f32) / (cross_segs as f32)) * 2.0 - 1.0;
+            verts.push(Vertex3D::new(
+                Vec3::new(
+                    world_east - east_mid,
+                    overlap_lift,
+                    center_north + half_width * cf - base_north,
+                ),
+                up_dir,
+            ));
+        }
     }
     for step in 0..segs {
-        let base_idx: u32 = (step * 2) as u32;
-        tris.push([base_idx, base_idx + 1, base_idx + 2]);
-        tris.push([base_idx + 1, base_idx + 3, base_idx + 2]);
-        tri_mats.push(0);
-        tri_mats.push(0);
+        let row0: u32 = (step * cols) as u32;
+        let row1: u32 = ((step + 1) * cols) as u32;
+        for c_idx in 0..cross_segs {
+            let v00: u32 = row0 + (c_idx as u32);
+            let v01: u32 = v00 + 1;
+            let v10: u32 = row1 + (c_idx as u32);
+            let v11: u32 = v10 + 1;
+            tris.push([v00, v01, v10]);
+            tris.push([v01, v11, v10]);
+            tri_mats.push(0);
+            tri_mats.push(0);
+        }
     }
     let mut river_mat: PbrMaterial = PbrMaterial::pbr(Color::hex(0x40AEBE), 0.08, 0.08, 0.84);
     let _: &mut PbrMaterial = river_mat.set_surface_detail(SurfaceDetailMode::RiverWater);
@@ -6388,12 +6406,20 @@ fn populate_river_and_bridges(
         };
         let north_mid: f32 = (north_start + north_end) * 0.5;
         let east_mid: f32 = river_center_x(north_mid);
+        let strip_lod0: Mesh3D = build_river_water_strip_mesh(
+            &format!("{ECO_MESH_RIVER_STRIP_PREFIX}_{idx}"),
+            north_start,
+            north_end,
+            (16, 6),
+        );
+        let strip_lod1: Mesh3D = build_river_water_strip_mesh(
+            &format!("{ECO_MESH_RIVER_STRIP_PREFIX}_{idx}_{MESH_LOD1_SUFFIX}"),
+            north_start,
+            north_end,
+            (8, 1),
+        );
         let strip_mesh: usize =
-            world.register_mesh(MeshLodChain::single_level(build_river_water_strip_mesh(
-                &format!("{ECO_MESH_RIVER_STRIP_PREFIX}_{idx}"),
-                north_start,
-                north_end,
-            )));
+            world.register_mesh(MeshLodChain::from_two_levels(strip_lod0, strip_lod1));
         let strip_transform: Transform3D = Transform3D::new(
             Vec3::new(east_mid, RIVER_WATER_SURFACE_ELEV, north_mid),
             0.0,
@@ -6417,13 +6443,22 @@ fn populate_river_and_bridges(
             (strip_north_max, RIVER_JUNCTION_SOUTH_X)
         };
         let east_start: f32 = junc_x + 18.0;
-        let (elbow_raw, elbow_origin): (Mesh3D, Vec3) = build_river_elbow_water_mesh(
+        let (elbow_lod0, elbow_origin): (Mesh3D, Vec3) = build_river_elbow_water_mesh(
             &format!("{ECO_MESH_RIVER_STRIP_PREFIX}_elbow_{estuary_idx}"),
             side_sign,
             main_end_z,
             east_start,
+            (16, 4),
         );
-        let elbow_mesh: usize = world.register_mesh(MeshLodChain::single_level(elbow_raw));
+        let (elbow_lod1, _): (Mesh3D, Vec3) = build_river_elbow_water_mesh(
+            &format!("{ECO_MESH_RIVER_STRIP_PREFIX}_elbow_{estuary_idx}_{MESH_LOD1_SUFFIX}"),
+            side_sign,
+            main_end_z,
+            east_start,
+            (12, 1),
+        );
+        let elbow_mesh: usize =
+            world.register_mesh(MeshLodChain::from_two_levels(elbow_lod0, elbow_lod1));
         let elbow_obj: usize = world.spawn_object(
             &format!("{ECO_PREFIX_RIVER_WATER}_{water_serial}"),
             elbow_mesh,
@@ -6440,13 +6475,24 @@ fn populate_river_and_bridges(
                 .iter()
                 .enumerate()
         {
+            let est_lod0: Mesh3D = build_estuary_water_strip_mesh(
+                &format!("{ECO_MESH_RIVER_STRIP_PREFIX}_est_{estuary_idx}_{part_idx}"),
+                seg_start,
+                seg_end,
+                side_sign,
+                (24, 6),
+            );
+            let est_lod1: Mesh3D = build_estuary_water_strip_mesh(
+                &format!(
+                    "{ECO_MESH_RIVER_STRIP_PREFIX}_est_{estuary_idx}_{part_idx}_{MESH_LOD1_SUFFIX}"
+                ),
+                seg_start,
+                seg_end,
+                side_sign,
+                (20, 1),
+            );
             let est_mesh: usize =
-                world.register_mesh(MeshLodChain::single_level(build_estuary_water_strip_mesh(
-                    &format!("{ECO_MESH_RIVER_STRIP_PREFIX}_est_{estuary_idx}_{part_idx}"),
-                    seg_start,
-                    seg_end,
-                    side_sign,
-                )));
+                world.register_mesh(MeshLodChain::from_two_levels(est_lod0, est_lod1));
             let est_transform: Transform3D = Transform3D::new(
                 Vec3::new(
                     (seg_start + seg_end) * 0.5,

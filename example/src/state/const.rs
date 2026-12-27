@@ -99,6 +99,23 @@ pub const SHOWCASE_THEME_PREFS_KEY: &str = "euv.example.ui.prefs.v1";
 /// Persistent KV storage key for showcase shell and runtime preferences.
 pub const SHOWCASE_SETTINGS_PREFS_KEY: &str = "euv.example.settings.v1";
 
+/// Whether the current compile target uses persistent platform storage on emulated platform entrypoints.
+pub(crate) const SHOWCASE_EMULATED_PERSISTENT_STORAGE: bool = cfg!(target_os = "android")
+    || cfg!(target_os = "ios")
+    || cfg!(target_os = "watchos")
+    || cfg!(target_env = "ohos")
+    || cfg!(target_arch = "wasm32");
+/// Whether the current compile target is the dynamic guest WASM runtime.
+pub(crate) const SHOWCASE_IS_GUEST_WASM_TARGET: bool =
+    cfg!(all(target_arch = "wasm32", feature = "guest-wasm"));
+/// Deep-link URI opened when the user taps an OTA update download progress notification.
+pub(crate) const SHOWCASE_UPDATE_NOTIF_TARGET: &str = "euv://settings";
+/// Deep-link URI opened when the user taps a `/window` alert or Dynamic Island notification.
+pub(crate) const SHOWCASE_WINDOW_NOTIF_TARGET: &str = "euv://window";
+/// Deep-link URI opened when the user taps a `/dynamic` host-bridge notification.
+pub(crate) const SHOWCASE_DYNAMIC_NOTIF_TARGET: &str = "euv://dynamic";
+/// Notification identifier emitted by `/dynamic` AI host-bridge notification events.
+pub(crate) const SHOWCASE_DYNAMIC_NOTIF_ID: &str = "euv-dynamic-host";
 pub(crate) const SHOWCASE_BUNDLE_ID: &str = "dev.euv.showcase";
 /// AI Schema hook theme mode label for dark appearance.
 #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
@@ -290,3 +307,31 @@ pub(crate) const SETTINGS_KEY_SWIPE: &str = "swipe_routing";
 pub(crate) const SETTINGS_KEY_REDUCED_MOTION: &str = "reduced_motion";
 /// Encoded field key for `adaptive_auto_switch` in persisted showcase settings.
 pub(crate) const SETTINGS_KEY_ADAPTIVE_AUTO: &str = "adaptive_auto_switch";
+/// Encoded field key for `game_audio_muted` in persisted showcase settings.
+pub(crate) const SETTINGS_KEY_AUDIO_MUTED: &str = "game_audio_muted";
+/// Encoded field key for `engine3d_preset_idx` in persisted showcase settings.
+pub(crate) const SETTINGS_KEY_E3D_PRESET: &str = "engine3d_preset_idx";
+/// Encoded field key for `engine3d_rt_idx` in persisted showcase settings.
+pub(crate) const SETTINGS_KEY_E3D_RT: &str = "engine3d_rt_idx";
+/// Encoded field key for `engine3d_tsr_idx` in persisted showcase settings.
+pub(crate) const SETTINGS_KEY_E3D_TSR: &str = "engine3d_tsr_idx";
+/// Encoded field key for `engine3d_res_scale_pct` in persisted showcase settings.
+pub(crate) const SETTINGS_KEY_E3D_SCALE: &str = "engine3d_res_scale_pct";
+/// Encoded field key for `engine3d_vehicle_idx` in persisted showcase settings.
+pub(crate) const SETTINGS_KEY_E3D_VEHICLE: &str = "engine3d_vehicle_idx";
+/// Encoded field key for `engine3d_time_preset_idx` in persisted showcase settings.
+pub(crate) const SETTINGS_KEY_E3D_TIME: &str = "engine3d_time_preset_idx";
+/// Encoded field key for `engine3d_weather_idx` in persisted showcase settings.
+pub(crate) const SETTINGS_KEY_E3D_WEATHER: &str = "engine3d_weather_idx";
+/// Encoded field key for `engine3d_camera_mode` in persisted showcase settings.
+pub(crate) const SETTINGS_KEY_E3D_CAM: &str = "engine3d_camera_mode";
+/// Encoded field key for `water_fill_pct` in persisted showcase settings.
+pub(crate) const SETTINGS_KEY_WATER_FILL: &str = "water_fill_pct";
+/// Encoded field key for `water_viscosity_idx` in persisted showcase settings.
+pub(crate) const SETTINGS_KEY_WATER_VISC: &str = "water_viscosity_idx";
+/// Encoded field key for `water_buoyant_enabled` in persisted showcase settings.
+pub(crate) const SETTINGS_KEY_WATER_BUOY: &str = "water_buoyant_enabled";
+/// Canonical text boolean token representing `true` in persisted showcase settings.
+pub(crate) const SETTINGS_VAL_TRUE: &str = "true";
+/// Canonical text boolean token representing `false` in persisted showcase settings.
+pub(crate) const SETTINGS_VAL_FALSE: &str = "false";

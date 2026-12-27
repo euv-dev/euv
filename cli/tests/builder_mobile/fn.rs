@@ -1570,3 +1570,118 @@ fn android_touch_history_move_lock_steady_fps_and_ios_app_support_updates_dir() 
     }
     let _: io::Result<()> = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn android_launch_bg_never_mutates_night_mode_or_pokes_fullscreen_bars() {
+    let root: PathBuf = create_temp_workspace("mobile-launch-bg-no-loop", "0.77.15");
+    let mut and_cfg: AndroidBuildConfig = AndroidBuildConfig::default();
+    let _: &mut AndroidBuildConfig = and_cfg
+        .set_workspace_root(root.clone())
+        .set_shell_only(true);
+    let and_rep: AndroidBuildReport = build_android_apk(&and_cfg, None).unwrap();
+    let activity_java: String = fs::read_to_string(
+        and_rep
+            .get_build_dir()
+            .join("java/dev/euv/showcase/EuvActivity.java"),
+    )
+    .unwrap();
+    assert!(
+        !activity_java.contains("setApplicationNightMode"),
+        "EuvActivity.java must not call setApplicationNightMode from launch_bg persistence"
+    );
+    let fn_start: usize = activity_java
+        .find("void applyAndPersistLaunchBackground(String hexRgb, boolean isDark)")
+        .expect("applyAndPersistLaunchBackground must exist");
+    let fn_end: usize = activity_java[fn_start..]
+        .find("private void onFirstFramePresentedFromRenderThread()")
+        .map(|off: usize| fn_start + off)
+        .expect("end of applyAndPersistLaunchBackground");
+    let fn_body: &str = &activity_java[fn_start..fn_end];
+    assert!(
+        fn_body.contains("if (!immersiveFullscreen)"),
+        "applyAndPersistLaunchBackground must not poke system bars while immersiveFullscreen is active"
+    );
+    let _: io::Result<()> = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn mobile_notifications_attach_click_to_jump_deep_link_intents_and_ios_delegate() {
+    let root: PathBuf = create_temp_workspace("mobile-notif-click-jump", "0.77.15");
+    let mut and_cfg: AndroidBuildConfig = AndroidBuildConfig::default();
+    let _: &mut AndroidBuildConfig = and_cfg
+        .set_workspace_root(root.clone())
+        .set_shell_only(true);
+    let and_rep: AndroidBuildReport = build_android_apk(&and_cfg, None).unwrap();
+    let bridge_java: String = fs::read_to_string(
+        and_rep
+            .get_build_dir()
+            .join("java/dev/euv/showcase/EuvNativeBridge.java"),
+    )
+    .unwrap();
+    let activity_java: String = fs::read_to_string(
+        and_rep
+            .get_build_dir()
+            .join("java/dev/euv/showcase/EuvActivity.java"),
+    )
+    .unwrap();
+    for needle in [
+        "buildNotificationPendingIntent",
+        "PendingIntent.getActivity",
+        "Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP",
+        "euv_notification_route",
+        "setContentIntent(",
+    ] {
+        assert!(
+            bridge_java.contains(needle),
+            "EuvNativeBridge.java missing notification click token: {needle}"
+        );
+    }
+    let set_intent_hits: usize = bridge_java.matches(".setContentIntent(").count();
+    assert!(
+        set_intent_hits >= 2,
+        "EuvNativeBridge.java must attach setContentIntent on both standard/island and progress notifications, found {set_intent_hits}"
+    );
+    assert!(
+        activity_java.contains("euv_notification_route"),
+        "EuvActivity.java forwardIntentDeepLink must support euv_notification_route extra"
+    );
+    for needle in [
+        "UNUserNotificationCenterDelegate",
+        "currentNotificationCenter].delegate = self",
+        "willPresentNotification:",
+        "didReceiveNotificationResponse:",
+        "euv_deep_link",
+        "euvDispatchOrQueueDeepLink",
+    ] {
+        assert!(
+            APPLE_IOS_MAIN_M_TEMPLATE.contains(needle),
+            "iOS main.m missing notification click-to-jump token: {needle}"
+        );
+    }
+    let _: io::Result<()> = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn android_gles3_pbr_template_uploads_sky_view_proj_and_rebinds_base_vertex() {
+    for needle in [
+        "sky_vp_loc: glGetUniformLocation(sky_program, c\"u_view_proj\".as_ptr())",
+        "glUniformMatrix4fv(res.sky_vp_loc, 1, GL_FALSE, sky_vp.as_ptr())",
+        "(batch.get_base_vertex() as usize).saturating_mul(24)",
+        "(batch.get_base_vertex() as usize).saturating_mul(16)",
+    ] {
+        assert!(
+            ANDROID_HOST_LIB_RS_TEMPLATE.contains(needle),
+            "Android GLES3 PBR template missing token: {needle}"
+        );
+    }
+    let dir: PathBuf = create_temp_workspace("zero-js-unified-shell", "0.77.15");
+    let out_dir: PathBuf = dir.join("web_out");
+    fs::create_dir_all(&out_dir).unwrap();
+    fs::write(out_dir.join("demo_bg.wasm"), b"\0asm\x01\0\0\0").unwrap();
+    let idx: PathBuf = package_zero_js_web_bundle(&out_dir, "Demo <App>").unwrap();
+    let html: String = fs::read_to_string(&idx).unwrap();
+    assert!(html.contains("euv_launch_bg"));
+    assert!(html.contains("arrayBuffer()"));
+    assert!(html.contains("Demo &lt;App&gt;"));
+    let _: io::Result<()> = fs::remove_dir_all(&dir);
+}

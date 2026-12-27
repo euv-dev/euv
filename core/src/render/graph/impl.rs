@@ -60,10 +60,12 @@ impl IncrementalGpuGlyphAtlas {
     #[inline(always)]
     #[must_use]
     fn ascii_style_sig(key: GlyphKey) -> u32 {
-        (key.get_size_tenths() as u32)
-            | ((key.get_bold() as u32) << 16)
-            | ((key.get_monospace() as u32) << 17)
-            | ((key.get_italic() as u32) << 18)
+        GlyphAtlas::pack_style_sig(
+            key.get_size_tenths(),
+            key.get_bold(),
+            key.get_family(),
+            key.get_italic(),
+        )
     }
 
     /// Packs a single rasterized glyph into the persistent R8 shelf and queues its dirty sub-rect for GPU upload.

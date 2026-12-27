@@ -173,8 +173,8 @@ fn glyph_atlas_ascii_digit_prewarm_eviction_never_returns_out_of_bounds_slot() {
         let _: &RasterizedGlyph = atlas.get_or_rasterize_with(key, &provider);
     }
     let size_tenths: u16 = 640;
-    let key_meta: (u16, bool, bool, bool) = (size_tenths, true, false, false);
-    let table_idx: usize = atlas.ascii_table_index(size_tenths, true, false, false);
+    let key_meta: (u16, bool, FontFamily, bool) = (size_tenths, true, FontFamily::Sans, false);
+    let table_idx: usize = atlas.ascii_table_index(size_tenths, true, FontFamily::Sans, false);
     for digit in b'0'..=b'9' {
         let slot: u32 =
             atlas.get_or_rasterize_ascii_slot_with(table_idx, digit, key_meta, &provider);

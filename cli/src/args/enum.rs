@@ -1132,6 +1132,9 @@ pub enum Commands {
         /// Skip optional binaryen `wasm-opt` size optimization on Web builds.
         #[arg(long, default_value_t = false)]
         skip_wasm_opt: bool,
+        /// Opt into WebAssembly `+simd128` codegen on Web builds (disabled by default for older mobile browsers).
+        #[arg(long, default_value_t = false)]
+        simd128: bool,
         /// Build all compiled theme variants (`default` + `theme-*` features) for Web targets.
         #[arg(long, default_value_t = false)]
         theme_variants: bool,

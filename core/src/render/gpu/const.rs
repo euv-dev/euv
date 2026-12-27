@@ -441,6 +441,14 @@ static inline float euv_ocean_swell_h(float2 wp, float sim_time, float agitation
     float h1 = 0.172 * (exp(-(1.0 - sin(ph1)) * 0.85) - 0.42);
     return (h0 + h1) * agitation;
 }
+static inline float euv_seabed_caustics(float2 p, float sim_time) {
+    float2 u1 = p * 0.62 + float2(sim_time * 0.18, -sim_time * 0.12);
+    float2 u2 = p * 0.86 + float2(-sim_time * 0.14, sim_time * 0.21);
+    float w1 = abs(sin(u1.x * 2.1 + cos(u1.y * 1.9 + sim_time * 0.9)));
+    float w2 = abs(sin(u2.y * 2.3 - cos(u2.x * 2.0 - sim_time * 0.8)));
+    float c = pow(clamp(1.0 - min(w1, w2), 0.0, 1.0), 4.0);
+    return c * 0.72 + (1.0 - abs(w1 - w2)) * 0.28;
+}
 static inline float4 euv_ocean_sky_dome_rgba(float3 ray, float3 sun_dir, float sim_time, bool high_detail) {
     float ry = max(ray.y, 0.0);
     float sdot = clamp(dot(ray, sun_dir), 0.0, 1.0);
@@ -466,6 +474,14 @@ static inline float4 euv_ocean_sky_dome_rgba(float3 ray, float3 sun_dir, float s
     float sky_t2 = smoothstep(0.14, 0.68, ry);
     float3 base_sky = mix(mix(horiz_mist, mid_sky, sky_t1), zenith, sky_t2);
     base_sky += float3(0.32, 0.22, 0.11) * (sp4 * (0.30 + 0.70 * horiz_band));
+    if (high_detail) {
+        float ray_ang = (ray.x - sun_dir.x) / (ry + 0.11);
+        float fan_a = sin(ray_ang * 3.6 + sim_time * 0.04) * 0.5 + 0.5;
+        float fan_b = sin(ray_ang * 7.8 - 1.1) * 0.5 + 0.5;
+        float shafts = clamp(fan_a * 0.62 + fan_b * 0.38, 0.0, 1.0);
+        float crepuscular = shafts * shafts * sun_az_glow * exp(-ry * 4.8) * 0.14;
+        base_sky += float3(1.12, 0.92, 0.66) * crepuscular;
+    }
     float horiz_clear = smoothstep(0.014, 0.115, ry);
     float cloud_alpha = 0.0;
     if (horiz_clear > 0.001) {
@@ -722,17 +738,36 @@ fragment float4 euv_scene_ocean_frag(
         float px_span_x = dist_true * d_rx;
         float px_span = max(px_span_z, px_span_x);
         float2 wp0 = ray.xz * dist;
-        if (dist_true < 44.0) {
-            float p_fade = 1.0 - smoothstep(16.0, 44.0, dist_true);
-            float h_p1 = euv_ocean_swell_h(wp0, sim_time, agitation) * p_fade;
-            dist = clamp((1.42 - h_p1) / neg_ry_true, 0.45, 600.0);
-            wp0 = ray.xz * dist;
-            if (dist_true < 26.0) {
-                float p_fade2 = 1.0 - smoothstep(12.0, 26.0, dist_true);
-                float h_p2 = euv_ocean_swell_h(wp0, sim_time, agitation) * p_fade;
-                dist = clamp((1.42 - mix(h_p1, h_p2, 0.62 * p_fade2)) / neg_ry_true, 0.45, 600.0);
-                wp0 = ray.xz * dist;
+        if (dist_true < 96.0) {
+            float p_fade2 = 1.0 - smoothstep(28.0, 96.0, dist_true);
+            float t_lo = max(dist_true * 0.68, 0.42);
+            float t_hi = min(dist_true * 1.38, 120.0);
+            float t_hit = dist;
+            for (int raymarch_step = 0; raymarch_step < 6; ++raymarch_step) {
+                float frac_rm = (float(raymarch_step) + 0.5) / 6.0;
+                float t_cur = mix(t_lo, t_hi, frac_rm);
+                float2 p_cur = ray.xz * t_cur;
+                float y_ray = 1.42 + ray.y * t_cur;
+                float h_cur = euv_ocean_swell_h(p_cur, sim_time, agitation) * p_fade2;
+                if (y_ray <= h_cur) {
+                    t_hi = t_cur;
+                    t_hit = t_cur;
+                    break;
+                }
+                t_lo = t_cur;
             }
+            for (int refine = 0; refine < 2; ++refine) {
+                float t_mid = 0.5 * (t_lo + t_hi);
+                float h_mid = euv_ocean_swell_h(ray.xz * t_mid, sim_time, agitation) * p_fade2;
+                if ((1.42 + ray.y * t_mid) <= h_mid) {
+                    t_hi = t_mid;
+                } else {
+                    t_lo = t_mid;
+                }
+                t_hit = 0.5 * (t_lo + t_hi);
+            }
+            dist = clamp(mix(dist, t_hit, p_fade2), 0.45, 600.0);
+            wp0 = ray.xz * dist;
         }
         float set_ph = (fract(dot(wp0, float2(0.32, 0.947)) * 0.115 * INV_TAU) + fract(sim_time * 0.28 * INV_TAU)) * TAU;
         float swell_set = 0.80 + 0.30 * sin(set_ph);
@@ -946,21 +981,31 @@ fragment float4 euv_scene_ocean_frag(
             float flank_bias = smoothstep(0.24, 0.88, abs(ax_w));
             shoal_w = smoothstep(0.52, 0.84, shoal_n + flank_bias * 0.20) * exp(-dist * 0.020) * (1.0 - smoothstep(48.0, 68.0, dist)) * (1.0 - fresnel * 0.82);
         }
-        float3 deep_trough = float3(0.002, 0.038, 0.185);
-        float3 mid_sea = float3(0.005, 0.138, 0.395);
-        float3 shoal_col = float3(0.014, 0.335, 0.465);
+        float3 deep_trough = float3(0.002, 0.036, 0.175);
+        float3 mid_sea = float3(0.005, 0.142, 0.405);
+        float3 shoal_col = float3(0.016, 0.365, 0.495);
+        float water_depth = mix(0.65, 5.2, clamp((1.0 - shoal_w * 0.78) * (1.0 - trough_ao * 0.32), 0.0, 1.0));
+        float3 beer_trans = exp(-water_depth * float3(0.45, 0.14, 0.055));
+        float3 refr_ray = refract(ray, norm, 0.75);
+        float2 seabed_p = wp0 + refr_ray.xz * (water_depth / max(-refr_ray.y, 0.25));
+        float caustics_v = (dist < 62.0) ? (euv_seabed_caustics(seabed_p, sim_time) * exp(-dist * 0.035) * cloud_sun_vis) : 0.0;
+        float3 seabed_col = mix(float3(0.08, 0.22, 0.26), float3(0.54, 0.50, 0.36), shoal_w) * (0.65 + 1.35 * caustics_v);
         float3 base_water = mix(deep_trough, mid_sea, trough_ao);
-        base_water = mix(base_water, shoal_col, shoal_w * 0.48);
-        float3 sss_glow = float3(0.018, 0.54, 0.50) * (sss * 1.25) + float3(0.010, 0.28, 0.52) * (crest_thin * exp(-dist * 0.035) * 0.22 * cloud_sun_vis);
+        base_water = mix(base_water, shoal_col, shoal_w * 0.50);
+        base_water = mix(base_water, seabed_col, beer_trans * (0.28 + 0.52 * shoal_w) * (1.0 - fresnel * 0.85));
+        float3 sss_glow = float3(0.018, 0.58, 0.54) * (sss * 1.38) + float3(0.010, 0.30, 0.54) * (crest_thin * exp(-dist * 0.035) * 0.26 * cloud_sun_vis);
         float3 deep_body = base_water * (0.62 + 0.38 * cloud_sun_vis) + sss_glow;
-        float refl_weight = clamp(fresnel * 0.62 + 0.022, 0.022, 0.72);
+        float refl_weight = clamp(fresnel * 0.66 + 0.024, 0.024, 0.76);
         hdr = mix(deep_body, sky_refl, refl_weight) + spec;
-        if (rot_bd.y > -0.01 && rot_bd.y < 0.24 && abs(rot_bd.x) < 0.22) {
-            float ripple = sin(rot_bd.y * 95.0 - sim_time * 4.5 + grad.x * 6.0) * 0.012;
+        if (rot_bd.y > -0.01 && rot_bd.y < 0.28 && abs(rot_bd.x) < 0.24) {
+            float ripple = sin(rot_bd.y * 92.0 - sim_time * 4.5 + grad.x * 7.5) * 0.014;
             float rx_b = abs(rot_bd.x + ripple);
-            float y_fade = smoothstep(-0.01, 0.032, rot_bd.y) * (1.0 - smoothstep(0.10, 0.24, rot_bd.y));
-            float tri_mask = (1.0 - smoothstep(0.02, 0.14, rx_b + max(rot_bd.y, 0.0) * 0.55)) * y_fade;
-            hdr = mix(hdr, float3(0.55, 0.52, 0.48), tri_mask * 0.32);
+            float y_fade = smoothstep(-0.01, 0.028, rot_bd.y) * (1.0 - smoothstep(0.11, 0.28, rot_bd.y));
+            float hull_mask = (1.0 - smoothstep(0.04, 0.16, rx_b + max(rot_bd.y, 0.0) * 0.42)) * y_fade;
+            float cabin_band = smoothstep(0.055, 0.105, rot_bd.y) * (1.0 - smoothstep(0.14, 0.22, rot_bd.y));
+            float3 hull_refl_col = mix(float3(0.12, 0.24, 0.42), float3(0.84, 0.88, 0.92), smoothstep(0.025, 0.065, rot_bd.y));
+            hull_refl_col = mix(hull_refl_col, float3(0.16, 0.30, 0.46) + sky_refl * 0.28, cabin_band * 0.65);
+            hdr = mix(hdr, hull_refl_col * (0.58 + 0.42 * fresnel), hull_mask * 0.44);
         }
         float2 buoy_xz = float2(-0.39 * aspect * 15.8 * (1.0 - 0.50 * abs(roll_sin)), 15.8);
         float2 buoy_rel = wp0 - buoy_xz;
@@ -1043,6 +1088,12 @@ fragment float4 euv_scene_ocean_frag(
         }
         }
     }
+    float hdr_peak = max(hdr.r, max(hdr.g, hdr.b));
+    float bloom_w = smoothstep(1.15, 2.85, hdr_peak);
+    float3 ocean_bloom = max(hdr - float3(1.05), float3(0.0)) * (0.18 * bloom_w);
+    float2 vig_uv = in.uv * 2.0 - float2(1.0);
+    float vignette = 1.0 - clamp(dot(vig_uv, vig_uv) * 0.095, 0.0, 0.22);
+    hdr = (hdr + ocean_bloom) * vignette;
     float ocean_dither = (fract(52.9829189 * fract(dot(in.pos.xy, float2(0.06711056, 0.00583715)))) - 0.5) * (1.0 / 255.0);
     return float4(clamp(euv_scene_aces(hdr) + float3(ocean_dither), float3(0.0), float3(1.0)), 1.0);
 }
@@ -1446,7 +1497,8 @@ fragment float4 euv_scene_3d_mesh_frag(
     float3 base_col = clamp(in.base_metallic.rgb, 0.0, 1.0);
     float metallic = clamp(in.base_metallic.w, 0.0, 1.0);
     float roughness = clamp(in.emissive_rough.w, 0.05, 1.0);
-    float3 emissive = (in.submat_mode > 1.5 && in.submat_mode < 2.5) ? base_col * 1.65 : in.emissive_rough.rgb;
+    float emit_scale = (in.submat_mode > 2.01 && in.submat_mode < 2.5) ? ((in.submat_mode - 2.0) * 20.0) : 1.65;
+    float3 emissive = (in.submat_mode > 1.5 && in.submat_mode < 2.5) ? base_col * emit_scale : in.emissive_rough.rgb;
     float env_boost = 0.92;
     float clearcoat = 0.0;
     float surface_ao = 1.0;
@@ -2136,9 +2188,9 @@ fragment float4 euv_scene_3d_mesh_frag(
         out_alpha = clamp(max(depth_t * 0.88 + 0.14, fres_r * 0.92 + water_foam * 0.90), 0.16, 0.95) * mouth_fade;
     } else if (in.detail_mode < 0.5 && in.submat_mode < 1.5) {
         surface_ao = mix(0.62, 1.0, smoothstep(0.05, 0.72, in.world_pos.y));
-        if (metallic > 0.22 || roughness < 0.36) {
+        if (in.submat_mode < 0.5 && (metallic > 0.22 || roughness < 0.36)) {
             clearcoat = 1.0;
-            env_boost = 1.18;
+            env_boost = 1.24;
         }
     }
     float3 dndx = dfdx(norm);

@@ -280,25 +280,77 @@ pub(crate) fn start_update_server(config: UpdateServerConfig) -> io::Result<Upda
         .worker_threads(2)
         .enable_all()
         .build()?;
-    let max_attempts: usize = if config.get_port() == 0 { 8 } else { 1 };
+    let requested_port: u16 = config.get_port();
+    let scan_limit: u16 = if config.get_max_port_scan() == 0 {
+        DEFAULT_PORT_SCAN_LIMIT
+    } else {
+        config.get_max_port_scan()
+    };
     let mut last_err: Option<Error> = None;
     let mut bound_pair: Option<(SocketAddr, ServerControlHook)> = None;
-    for _ in 0..max_attempts {
-        let candidate_addr: SocketAddr = resolve_bind_addr(config.get_host(), config.get_port())?;
-        register_server_state_for_addr(candidate_addr, Arc::clone(&state));
-        let mut server_cfg: ServerConfig = ServerConfig::default();
-        server_cfg.set_address(candidate_addr.to_string());
-        let mut server: Server = Server::from(server_cfg);
-        register_update_routes(&mut server, Arc::clone(&state));
-        match runtime_ref.block_on(async move { server.run().await }) {
-            Ok(control) => {
-                bound_pair = Some((candidate_addr, control));
+    if requested_port == 0 {
+        for _ in 0..8usize {
+            let candidate_addr: SocketAddr = resolve_bind_addr(config.get_host(), 0)?;
+            register_server_state_for_addr(candidate_addr, Arc::clone(&state));
+            let mut server_cfg: ServerConfig = ServerConfig::default();
+            server_cfg.set_address(candidate_addr.to_string());
+            let mut server: Server = Server::from(server_cfg);
+            register_update_routes(&mut server, Arc::clone(&state));
+            match runtime_ref.block_on(async move { server.run().await }) {
+                Ok(control) => {
+                    bound_pair = Some((candidate_addr, control));
+                    break;
+                }
+                Err(err) => {
+                    unregister_server_state_for_addr(candidate_addr);
+                    last_err = Some(Error::new(ErrorKind::AddrInUse, err.to_string()));
+                }
+            }
+        }
+    } else {
+        let mut last_tried_port: u16 = requested_port;
+        for offset in 0..scan_limit {
+            let Some(cand_port) = requested_port.checked_add(offset) else {
                 break;
+            };
+            last_tried_port = cand_port;
+            let probe: TcpListener = match bind_single_tcp_listener(config.get_host(), cand_port) {
+                Ok(listener) => listener,
+                Err(err) if err.kind() == ErrorKind::AddrInUse => {
+                    last_err = Some(err);
+                    continue;
+                }
+                Err(err) => return Err(err),
+            };
+            let candidate_addr: SocketAddr = probe.local_addr()?;
+            drop(probe);
+            register_server_state_for_addr(candidate_addr, Arc::clone(&state));
+            let mut server_cfg: ServerConfig = ServerConfig::default();
+            server_cfg.set_address(candidate_addr.to_string());
+            let mut server: Server = Server::from(server_cfg);
+            register_update_routes(&mut server, Arc::clone(&state));
+            match runtime_ref.block_on(async move { server.run().await }) {
+                Ok(control) => {
+                    bound_pair = Some((candidate_addr, control));
+                    break;
+                }
+                Err(err) => {
+                    unregister_server_state_for_addr(candidate_addr);
+                    last_err = Some(Error::new(ErrorKind::AddrInUse, err.to_string()));
+                }
             }
-            Err(err) => {
-                unregister_server_state_for_addr(candidate_addr);
-                last_err = Some(Error::other(err.to_string()));
-            }
+        }
+        if bound_pair.is_none() {
+            let detail: String = last_err
+                .map(|err: Error| err.to_string())
+                .unwrap_or_default();
+            return Err(Error::new(
+                ErrorKind::AddrInUse,
+                format!(
+                    "no available TCP port on {} in range {requested_port}..={last_tried_port}: {detail}",
+                    config.get_host()
+                ),
+            ));
         }
     }
     let (resolved_addr, control): (SocketAddr, ServerControlHook) = match bound_pair {
@@ -307,12 +359,26 @@ pub(crate) fn start_update_server(config: UpdateServerConfig) -> io::Result<Upda
             return Err(last_err.unwrap_or_else(|| Error::from(ErrorKind::AddrInUse)));
         }
     };
+    let (local_url, advertised_urls): (String, Vec<String>) = build_advertised_server_urls(
+        config.get_host(),
+        resolved_addr.port(),
+        config.get_proxy_base(),
+    );
+    state.set_server_identity(local_url, advertised_urls);
+    if requested_port != 0 && resolved_addr.port() != requested_port {
+        eprintln!(
+            "[euv-update] port {requested_port} occupied; shifted automatically to {}",
+            resolved_addr.port()
+        );
+    }
+    state.sync_store_events_to_sse();
     let watcher_state: Arc<UpdateServerState> = Arc::clone(&state);
     let poll_ms: u64 = config.get_watch_poll_ms().max(20);
     let _: task::JoinHandle<()> = runtime_ref.spawn(async move {
         run_pointer_watcher_task(watcher_state, poll_ms).await;
     });
     Ok(UpdateServerHandle {
+        requested_port,
         address: resolved_addr,
         state,
         control: Some(control),
@@ -374,12 +440,156 @@ pub(crate) fn run_update_server_blocking(
     ))
 }
 
-/// Resolves a concrete `SocketAddr`, allocating an ephemeral port when `port == 0`.
+/// Binds a single TCP listener on `(host, port)`, translating `"localhost"` into loopback `127.0.0.1`.
 ///
 /// # Arguments
 ///
 /// - `&str` - Host address string.
-/// - `u16` - Requested port (`0` allocates an ephemeral port).
+/// - `u16` - Concrete TCP port (`0` allocates an ephemeral port).
+///
+/// # Returns
+///
+/// - `io::Result<TcpListener>` - Bound TCP listener or underlying I/O error.
+pub(crate) fn bind_single_tcp_listener(host: &str, port: u16) -> io::Result<TcpListener> {
+    let trimmed: &str = host.trim();
+    let bind_host: &str = if trimmed.eq_ignore_ascii_case(OTA_HOST_LOCALHOST_NAME) {
+        DEFAULT_UPDATE_SERVER_HOST
+    } else {
+        trimmed
+    };
+    let bind_addr: String = if bind_host.contains(':') && !bind_host.starts_with('[') {
+        format!("[{bind_host}]:{port}")
+    } else {
+        format!("{bind_host}:{port}")
+    };
+    TcpListener::bind(&bind_addr)
+}
+
+/// Binds a TCP listener starting at `requested_port`, incrementing sequentially on `ErrorKind::AddrInUse` up to `max_port_scan` candidates and returning `ErrorKind::AddrInUse` if every candidate port is occupied.
+///
+/// # Arguments
+///
+/// - `&str` - Host address string.
+/// - `u16` - Requested starting TCP port (`0` allocates an ephemeral port).
+/// - `u16` - Maximum consecutive ports to probe (`0` uses `DEFAULT_PORT_SCAN_LIMIT`).
+///
+/// # Returns
+///
+/// - `io::Result<(TcpListener, u16, u16)>` - Bound listener plus `(requested_port, bound_port)`.
+pub(crate) fn bind_tcp_with_port_fallback(
+    host: &str,
+    requested_port: u16,
+    max_port_scan: u16,
+) -> io::Result<(TcpListener, u16, u16)> {
+    if requested_port == 0 {
+        let listener: TcpListener = bind_single_tcp_listener(host, 0)?;
+        let bound_port: u16 = listener.local_addr()?.port();
+        return Ok((listener, 0, bound_port));
+    }
+    let scan_limit: u16 = if max_port_scan == 0 {
+        DEFAULT_PORT_SCAN_LIMIT
+    } else {
+        max_port_scan
+    };
+    let mut last_tried_port: u16 = requested_port;
+    let mut last_err: Option<Error> = None;
+    for offset in 0..scan_limit {
+        let Some(cand_port) = requested_port.checked_add(offset) else {
+            break;
+        };
+        last_tried_port = cand_port;
+        match bind_single_tcp_listener(host, cand_port) {
+            Ok(listener) => return Ok((listener, requested_port, cand_port)),
+            Err(err) if err.kind() == ErrorKind::AddrInUse => {
+                last_err = Some(err);
+            }
+            Err(err) => return Err(err),
+        }
+    }
+    let detail: String = last_err
+        .map(|err: Error| err.to_string())
+        .unwrap_or_default();
+    Err(Error::new(
+        ErrorKind::AddrInUse,
+        format!(
+            "no available TCP port on {host} in range {requested_port}..={last_tried_port}: {detail}"
+        ),
+    ))
+}
+
+/// Computes the canonical primary local URL and full advertised URL list (`localhost`, `127.0.0.1`, LAN IPv4s, and optional `proxy_base`) for a bound CLI server.
+///
+/// # Arguments
+///
+/// - `&str` - Configured bind host string.
+/// - `u16` - Bound TCP port.
+/// - `&str` - Optional configured external proxy base URL.
+///
+/// # Returns
+///
+/// - `(String, Vec<String>)` - `(primary_local_url, advertised_urls)`.
+#[must_use]
+pub(crate) fn build_advertised_server_urls(
+    host: &str,
+    bound_port: u16,
+    proxy_base: &str,
+) -> (String, Vec<String>) {
+    let trimmed_host: &str = host.trim();
+    let local_url: String = if trimmed_host == OTA_HOST_ALL_INTERFACES || trimmed_host.is_empty() {
+        format!("http://{DEFAULT_UPDATE_SERVER_HOST}:{bound_port}")
+    } else if trimmed_host.contains(':') && !trimmed_host.starts_with('[') {
+        format!("http://[{trimmed_host}]:{bound_port}")
+    } else {
+        format!("http://{trimmed_host}:{bound_port}")
+    };
+    let mut urls: Vec<String> = vec![
+        local_url.clone(),
+        format!("http://{OTA_HOST_LOCALHOST_NAME}:{bound_port}"),
+        format!("http://{DEFAULT_UPDATE_SERVER_HOST}:{bound_port}"),
+    ];
+    for lan_ip in detect_lan_ip_addresses().into_iter() {
+        let lan_base: String = format!("http://{lan_ip}:{bound_port}");
+        if !urls.contains(&lan_base) {
+            urls.push(lan_base);
+        }
+    }
+    let clean_proxy: &str = proxy_base.trim().trim_end_matches('/');
+    if !clean_proxy.is_empty() {
+        let lower_proxy: String = clean_proxy.to_ascii_lowercase();
+        if lower_proxy.starts_with(OTA_SCHEME_HTTP) || lower_proxy.starts_with(OTA_SCHEME_HTTPS) {
+            if !urls.iter().any(|item: &String| item == clean_proxy) {
+                urls.push(clean_proxy.to_string());
+            }
+        } else {
+            let prefix: String = if clean_proxy.starts_with('/') {
+                clean_proxy.to_string()
+            } else {
+                format!("/{clean_proxy}")
+            };
+            let base_origins: Vec<String> = urls.clone();
+            for origin in base_origins.into_iter() {
+                let prefixed: String = format!("{origin}{prefix}");
+                if !urls.contains(&prefixed) {
+                    urls.push(prefixed);
+                }
+            }
+        }
+    }
+    let mut dedup: Vec<String> = Vec::with_capacity(urls.len());
+    for candidate in urls.into_iter() {
+        if !dedup.contains(&candidate) {
+            dedup.push(candidate);
+        }
+    }
+    (local_url, dedup)
+}
+
+/// Resolves a bindable `SocketAddr` for `(host, port)`, probing an ephemeral port when `port == 0`.
+///
+/// # Arguments
+///
+/// - `&str` - Host address string.
+/// - `u16` - Requested TCP port (`0` allocates an ephemeral port).
 ///
 /// # Returns
 ///
@@ -1250,7 +1460,9 @@ pub(crate) fn run_ota_dev_blocking(config: OtaDevConfig) -> io::Result<OtaDevRep
         .set_project(config.get_project().clone())
         .set_channel(config.get_channel().clone())
         .set_initial_release(initial_release)
-        .set_once(config.get_once());
+        .set_once(config.get_once())
+        .set_requested_port(handle.requested_port())
+        .set_bound_port(bound_port);
     if config.get_once() {
         handle.shutdown();
         return Ok(report);

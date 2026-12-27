@@ -1084,6 +1084,25 @@ impl EuvNotificationEntry {
         self.set_read(read);
         self
     }
+
+    /// Sets the target route or deep-link URI navigated when this entry is clicked.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source notification entry.
+    /// - `TextValue` - Target route or deep-link string convertible into `String`.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated notification entry.
+    #[must_use]
+    pub fn target_route<TextValue>(mut self, target_route: TextValue) -> Self
+    where
+        TextValue: Into<String>,
+    {
+        self.set_target_route(target_route.into());
+        self
+    }
 }
 
 /// State helpers and builders for `EuvNotificationCenter`.
@@ -1101,6 +1120,25 @@ impl EuvNotificationCenter {
     #[must_use]
     pub fn unread_only(mut self, signal: Signal<bool>) -> Self {
         self.set_unread_only(Some(signal));
+        self
+    }
+
+    /// Registers a callback invoked when the user clicks a notification entry body.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source notification center.
+    /// - `CallbackFn` - Callback receiving the clicked `EuvNotificationEntry`.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Interactive notification center.
+    #[must_use]
+    pub fn on_select<CallbackFn>(mut self, callback: CallbackFn) -> Self
+    where
+        CallbackFn: Fn(&EuvNotificationEntry) + 'static,
+    {
+        self.set_on_select(Some(Rc::new(callback)));
         self
     }
 
@@ -1206,8 +1244,12 @@ impl EuvNotificationCenter {
         let opt_style: Option<Style> = self.get_style();
         let entries_sig: Signal<Vec<EuvNotificationEntry>> = self.get_entries();
         let Self {
-            unread_only, title, ..
+            unread_only,
+            title,
+            on_select,
+            ..
         } = self;
+        let on_select_cb: Option<EuvNotificationSelectCallback> = on_select.clone();
         let unread_only_sig: Signal<bool> = unread_only.unwrap_or_else(|| Signal::new(false));
         let heading: String = if title.trim().is_empty() {
             NOTIF_CENTER_DEFAULT_TITLE.to_string()
@@ -1288,8 +1330,15 @@ impl EuvNotificationCenter {
                 }];
             }
             let mut nodes: Vec<NodeId> = Vec::with_capacity(visible.len());
+            let mut ctx_item: Context = Context::current();
+            let body_cursor: CursorIcon = if on_select_cb.is_some() {
+                CursorIcon::Pointer
+            } else {
+                CursorIcon::Default
+            };
             for entry in visible.into_iter() {
                 let entry_id: String = entry.get_id().clone();
+                let entry_clone: EuvNotificationEntry = entry.clone();
                 let is_read: bool = entry.get_read();
                 let card_s: SurfaceColors = if is_read {
                     pal.surface(SurfaceRole::Card)
@@ -1302,7 +1351,7 @@ impl EuvNotificationCenter {
                         Self::toggle_entry_read(&entries_sig.get_untracked(), &id_toggle);
                     let _: bool = entries_sig.set(updated);
                 };
-                let id_dismiss: String = entry_id;
+                let id_dismiss: String = entry_id.clone();
                 let on_dismiss = move |_: &Event| {
                     let updated: Vec<EuvNotificationEntry> =
                         Self::dismiss_entry(&entries_sig.get_untracked(), &id_dismiss);
@@ -1316,6 +1365,12 @@ impl EuvNotificationCenter {
                     Paint::Background(card_s.get_bg())
                     Paint::Border(Border::new(geo.get_border_width(), pal.get_border()))
                     Paint::Radius(Length::Number(geo.get_radius_md()))
+                };
+                let body_click_style: Style = style! {
+                    Flex::Direction(FlexDirection::Column)
+                    Width::Size(Length::Percent(100.0))
+                    Space::Gap(Length::Number(SPACE_XS))
+                    Interact::Cursor(body_cursor)
                 };
                 let top_row_style: Style = style! {
                     Flex::Direction(FlexDirection::Row)
@@ -1370,35 +1425,40 @@ impl EuvNotificationCenter {
                 let msg_str: String = entry.get_message().clone();
                 let ts_str: String = entry.get_timestamp().clone();
                 let a11y_item: String = title_str.clone();
+                let mut body_node: NodeId = NodeId::default();
                 let item_node: NodeId = view! {
                     column {
                         style: item_style
                         role: A11yRole::ListItem
                         a11y_label: a11y_item
-                        row {
-                            style: top_row_style
+                        column {
+                            node_ref: body_node
+                            style: body_click_style
                             row {
-                                style: lead_style
-                                if !is_read {
-                                    view {
-                                        style: dot_style
+                                style: top_row_style
+                                row {
+                                    style: lead_style
+                                    if !is_read {
+                                        view {
+                                            style: dot_style
+                                        }
+                                    }
+                                    text {
+                                        style: item_title_style
+                                        { title_str }
                                     }
                                 }
-                                text {
-                                    style: item_title_style
-                                    { title_str }
+                                if has_ts {
+                                    text {
+                                        style: ts_style
+                                        { ts_str }
+                                    }
                                 }
                             }
-                            if has_ts {
-                                text {
-                                    style: ts_style
-                                    { ts_str }
-                                }
+                            text {
+                                style: msg_style
+                                { msg_str }
                             }
-                        }
-                        text {
-                            style: msg_style
-                            { msg_str }
                         }
                         row {
                             style: acts_style
@@ -1419,6 +1479,23 @@ impl EuvNotificationCenter {
                         }
                     }
                 };
+                if let Some(sel_cb) = on_select_cb.clone() {
+                    let id_read: String = entry_id;
+                    ctx_item.on_click(body_node, move |_: &Event| {
+                        let updated: Vec<EuvNotificationEntry> = entries_sig
+                            .get_untracked()
+                            .into_iter()
+                            .map(|mut item: EuvNotificationEntry| {
+                                if item.get_id() == &id_read && !item.get_read() {
+                                    let _: &mut EuvNotificationEntry = item.set_read(true);
+                                }
+                                item
+                            })
+                            .collect();
+                        let _: bool = entries_sig.set(updated);
+                        sel_cb(&entry_clone);
+                    });
+                }
                 nodes.push(item_node);
             }
             nodes

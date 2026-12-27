@@ -89,17 +89,21 @@ fn cli_web_bundler_emits_zero_js_files_and_valid_html_wasm_bundle() {
     assert!(index_path.exists());
     let html: String = fs::read_to_string(&index_path).unwrap();
     assert!(html.contains("<title>Zero &lt;JS&gt; App</title>"));
-    assert!(html.contains("<link rel=\"icon\" type=\"image/png\" href=\"data:image/png;base64,"));
+    assert!(html.contains(
+        "<link rel=\"icon\" type=\"image/png\" sizes=\"192x192\" href=\"data:image/png;base64,"
+    ));
     assert!(html.contains("<img src=\"data:image/png;base64,"));
     assert!(!html.contains("<svg"));
-    assert!(html.contains("__wbg_init({ module_or_path: './app_bg.wasm' })"));
+    assert!(html.contains("const __euvWasmUrl='./app_bg.wasm';"));
+    assert!(html.contains("WebAssembly.compileStreaming"));
+    assert!(html.contains("euv_launch_bg"));
     assert!(html.contains("id=\"euv-wasm-loader\""));
     assert!(html.contains("const __euvWasmBytes=8;"));
     assert!(html.contains("content-encoding"));
     assert!(html.contains("Math.max(expectedTotal,loaded)"));
     assert!(html.contains("prefers-color-scheme:light"));
     assert!(html.contains("resp.body.getReader"));
-    assert!(html.contains("Compiling WebAssembly"));
+    assert!(html.contains("Starting WebAssembly"));
     assert!(html.contains("__euvLoader.remove()"));
     assert!(!html.contains("import.meta.url"));
     assert!(!html.contains("export {"));
@@ -2335,8 +2339,12 @@ fn round2_mobile_host_templates_expose_live_updater_progress_and_guest_sync() {
     assert!(android_rs.contains("push_guest_updater_sync"));
     assert!(android_rs.contains(".total"));
     assert!(android_rs.contains("android_call_http_download(&url_owned, &dest_str)"));
+    assert!(!android_rs.contains("get_monospace"));
+    assert!(android_rs.contains("FontFamily::Serif"));
+    assert!(android_rs.contains("FontFamily::Monospace"));
     let android_java: &str = include_str!("../../src/builder/android/euv_native_bridge.java.tmpl");
     assert!(android_java.contains("Accept-Encoding"));
+    assert!(android_java.contains("Typeface.SERIF"));
     assert!(android_java.contains("destPath + \".total\""));
     assert!(android_java.contains("Content-Range"));
     let ios_rs: &str = include_str!("../../src/builder/apple/ios_host_lib.rs.tmpl");

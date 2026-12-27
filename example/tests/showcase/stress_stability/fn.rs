@@ -617,6 +617,70 @@ fn showcase_theme_and_settings_persist_across_simulated_restart_and_follow_syste
 }
 
 #[test]
+fn showcase_extended_config_persists_audio_3d_water_and_cold_clear_color() {
+    ReactiveRuntime::reset();
+    let storage: PlatformStorageHandle = PlatformStorageHandle::in_memory();
+    {
+        let (mut app, state): (App, ShowcaseState) =
+            ShowcaseState::create_app_with_storage(storage.clone(), false, RenderMode::Software)
+                .unwrap();
+        let _: FrameStats = app.step_frame().unwrap();
+        state.get_theme().select_scheme(DesignScheme::Cupertino);
+        state.set_theme_mode_preference(ThemeModePreference::Dark, false);
+        let _: bool = state.get_game_audio_muted().set(true);
+        let _: bool = state.get_engine3d_preset_idx().set(2);
+        let _: bool = state.get_engine3d_rt_idx().set(1);
+        let _: bool = state.get_engine3d_tsr_idx().set(1);
+        let _: bool = state.get_engine3d_res_scale().set(75.0);
+        let _: bool = state.get_engine3d_vehicle_idx().set(1);
+        let _: bool = state.get_engine3d_time_preset_idx().set(2);
+        let _: bool = state.get_engine3d_weather_idx().set(1);
+        let _: bool = state.get_engine3d_camera_mode().set(3);
+        let _: bool = state.get_water_fill_pct().set(72.0);
+        let _: bool = state.get_water_viscosity_idx().set(2);
+        let _: bool = state.get_water_buoyant_enabled().set(false);
+        let _: FrameStats = app.step_frame().unwrap();
+    }
+    ReactiveRuntime::reset();
+    {
+        let (mut app, state): (App, ShowcaseState) =
+            ShowcaseState::create_app_with_storage(storage.clone(), false, RenderMode::Software)
+                .unwrap();
+        let cold_clear: Color = app.get_config().get_clear_color();
+        let cold_luma: u32 = 2126_u32 * u32::from(cold_clear.get_red())
+            + 7152_u32 * u32::from(cold_clear.get_green())
+            + 722_u32 * u32::from(cold_clear.get_blue());
+        assert!(
+            cold_luma < 1_280_000,
+            "cold-start clear color must match persisted dark theme before frame 0, got {cold_clear:?}"
+        );
+        let _: FrameStats = app.step_frame().unwrap();
+        assert_eq!(
+            state.get_theme().get_scheme().get_untracked(),
+            DesignScheme::Cupertino
+        );
+        assert_eq!(
+            state.get_theme().get_mode_preference().get_untracked(),
+            ThemeModePreference::Dark
+        );
+        assert!(state.get_game_audio_muted().get_untracked());
+        assert!(state.get_game_audio().is_muted());
+        assert_eq!(state.get_engine3d_preset_idx().get_untracked(), 2);
+        assert_eq!(state.get_engine3d_rt_idx().get_untracked(), 1);
+        assert_eq!(state.get_engine3d_tsr_idx().get_untracked(), 1);
+        assert!((state.get_engine3d_res_scale().get_untracked() - 75.0).abs() < 0.5);
+        assert_eq!(state.get_engine3d_vehicle_idx().get_untracked(), 1);
+        assert_eq!(state.get_engine3d_time_preset_idx().get_untracked(), 2);
+        assert_eq!(state.get_engine3d_weather_idx().get_untracked(), 1);
+        assert_eq!(state.get_engine3d_camera_mode().get_untracked(), 3);
+        assert!((state.get_water_fill_pct().get_untracked() - 72.0).abs() < 0.5);
+        assert_eq!(state.get_water_viscosity_idx().get_untracked(), 2);
+        assert!(!state.get_water_buoyant_enabled().get_untracked());
+    }
+    ReactiveRuntime::reset();
+}
+
+#[test]
 fn showcase_cold_start_first_frame_produces_non_blank_pixels_without_blocking() {
     ReactiveRuntime::reset();
     let t0: Instant = Instant::now();
@@ -648,4 +712,46 @@ fn showcase_cold_start_first_frame_produces_non_blank_pixels_without_blocking() 
         "showcase cold-start Frame 1 exceeded debug safety ceiling: {elapsed_ms:.1}ms"
     );
     ReactiveRuntime::reset();
+}
+
+#[test]
+fn showcase_persisted_settings_encode_decode_covers_all_keys_and_invalid_inputs() {
+    let mut cfg: ShowcasePersistedSettings = ShowcasePersistedSettings::default();
+    let _: &mut ShowcasePersistedSettings = cfg
+        .set_auto_hide_chrome(false)
+        .set_show_fps_hud(false)
+        .set_swipe_routing(false)
+        .set_reduced_motion(true)
+        .set_adaptive_auto_switch(true)
+        .set_game_audio_muted(true)
+        .set_engine3d_preset_idx(3)
+        .set_engine3d_rt_idx(2)
+        .set_engine3d_tsr_idx(2)
+        .set_engine3d_res_scale_pct(85)
+        .set_engine3d_vehicle_idx(1)
+        .set_engine3d_time_preset_idx(3)
+        .set_engine3d_weather_idx(2)
+        .set_engine3d_camera_mode(2)
+        .set_water_fill_pct(65)
+        .set_water_viscosity_idx(1)
+        .set_water_buoyant_enabled(false);
+    let wire: String = cfg.encode();
+    let noisy_wire: String = format!("malformed_no_eq;unknown_key=99;{wire}");
+    let decoded: ShowcasePersistedSettings =
+        ShowcasePersistedSettings::decode(&noisy_wire).unwrap();
+    assert_eq!(decoded, cfg);
+    assert!(ShowcasePersistedSettings::decode("").is_none());
+    assert!(ShowcasePersistedSettings::decode("only_bad_token;unknown=1").is_none());
+    let true_false_wire: &str = "auto_hide_chrome=true;show_fps_hud=false;swipe_routing=true;reduced_motion=false;adaptive_auto_switch=true;game_audio_muted=false;water_buoyant_enabled=true";
+    let decoded_tf: ShowcasePersistedSettings =
+        ShowcasePersistedSettings::decode(true_false_wire).unwrap();
+    assert!(decoded_tf.get_auto_hide_chrome());
+    assert!(!decoded_tf.get_show_fps_hud());
+    assert!(decoded_tf.get_swipe_routing());
+    assert!(!decoded_tf.get_reduced_motion());
+    assert!(decoded_tf.get_adaptive_auto_switch());
+    assert!(!decoded_tf.get_game_audio_muted());
+    assert!(decoded_tf.get_water_buoyant_enabled());
+    let bad_values_wire: &str = "auto_hide_chrome=bad;show_fps_hud=bad;swipe_routing=bad;reduced_motion=bad;adaptive_auto_switch=bad;game_audio_muted=bad;engine3d_preset_idx=bad;engine3d_rt_idx=bad;engine3d_tsr_idx=bad;engine3d_res_scale_pct=bad;engine3d_vehicle_idx=bad;engine3d_time_preset_idx=bad;engine3d_weather_idx=bad;engine3d_camera_mode=bad;water_fill_pct=bad;water_viscosity_idx=bad;water_buoyant_enabled=bad";
+    assert!(ShowcasePersistedSettings::decode(bad_values_wire).is_none());
 }

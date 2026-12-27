@@ -220,12 +220,12 @@ pub(crate) const CITY_MESH_NPC_COUPE: &str = "npc_sculpted_coupe";
 pub(crate) const CITY_MESH_NPC_SUV: &str = "npc_sculpted_suv";
 /// Scene object name for the drivable player hero vehicle.
 pub(crate) const CITY_OBJ_PLAYER_CAR: &str = "player_gt_car";
-/// Half-width in meters of the solid coastal Vice Boulevard city island along X (`[-52, +52]`).
-pub(crate) const CITY_ISLAND_HALF_X: f32 = 52.0;
-/// Northernmost Z bound in meters of the solid coastal Vice Boulevard city island.
-pub(crate) const CITY_ISLAND_Z_MIN: f32 = -110.0;
-/// Southernmost Z bound in meters of the solid coastal Vice Boulevard city island.
-pub(crate) const CITY_ISLAND_Z_MAX: f32 = 82.0;
+/// Eastern coastline X bound in meters of the solid coastal city deck where ocean bay surf foam forms.
+pub(crate) const CITY_ISLAND_HALF_X: f32 = CITY_EAST_OCEAN_MIN_X;
+/// Northernmost Z bound in meters of the solid coastal city deck for ocean shoreline surf foam.
+pub(crate) const CITY_ISLAND_Z_MIN: f32 = CITY_GROUND_Z_MIN;
+/// Southernmost Z bound in meters of the solid coastal city deck for ocean shoreline surf foam.
+pub(crate) const CITY_ISLAND_Z_MAX: f32 = CITY_GROUND_Z_MAX;
 /// Vertical world elevation in meters of the surrounding liquid ocean water surface below the island deck.
 pub(crate) const CITY_OCEAN_SURFACE_Y: f32 = -0.34;
 /// Horizontal span in meters of the surrounding liquid ocean surface extending to the horizon on all sides.

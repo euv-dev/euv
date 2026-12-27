@@ -633,11 +633,13 @@ impl VehicleMeshBuilder {
         }
         let under_row: Vec<Vec3> = vec![
             Vec3::new(hw_rocker, rocker_y, z),
-            Vec3::new(hw_bot, y_bot + 0.015, z),
-            Vec3::new(hw_bot * 0.48, y_bot, z),
-            Vec3::new(0.0, y_bot, z),
-            Vec3::new(-hw_bot * 0.48, y_bot, z),
-            Vec3::new(-hw_bot, y_bot + 0.015, z),
+            Vec3::new(hw_bot, y_bot + 0.018, z),
+            Vec3::new(hw_bot * 0.56, y_bot - 0.008, z),
+            Vec3::new(hw_bot * 0.24, y_bot + 0.022, z),
+            Vec3::new(0.0, y_bot + 0.032, z),
+            Vec3::new(-hw_bot * 0.24, y_bot + 0.022, z),
+            Vec3::new(-hw_bot * 0.56, y_bot - 0.008, z),
+            Vec3::new(-hw_bot, y_bot + 0.018, z),
             Vec3::new(-hw_rocker, rocker_y, z),
         ];
         (upper_row, under_row)
@@ -1141,7 +1143,7 @@ impl VehicleMeshBuilder {
             spine.as_slice(),
             radii.as_slice(),
             Vec3::new(side, 0.0, 0.0),
-            4,
+            6,
             body_slot,
             true,
         );
@@ -1150,29 +1152,64 @@ impl VehicleMeshBuilder {
         let outer_liner_x: f32 = side * (arch.get_center_x() + arch.get_tire_width() * 0.36);
         let x_lo: f32 = inner_x.min(outer_liner_x);
         let x_hi: f32 = inner_x.max(outer_liner_x);
-        let mut liner_grid: Vec<Vec<Vec3>> = Vec::with_capacity(2);
+        let mut flange_outer: Vec<Vec3> = Vec::with_capacity(segs + 1);
+        let mut flange_inner: Vec<Vec3> = Vec::with_capacity(segs + 1);
         let mut row_a: Vec<Vec3> = Vec::with_capacity(segs + 1);
         let mut row_b: Vec<Vec3> = Vec::with_capacity(segs + 1);
+        let mut back_row_a: Vec<Vec3> = Vec::with_capacity(segs + 1);
+        let mut back_row_b: Vec<Vec3> = Vec::with_capacity(segs + 1);
         let mut bulkhead_ring: Vec<Vec3> = Vec::with_capacity(segs + 2);
+        let mut bulkhead_back_ring: Vec<Vec3> = Vec::with_capacity(segs + 2);
+        let inner_back_x: f32 = inner_x - side * 0.010;
         for idx in 0..=segs {
             let u: f32 = (idx as f32) / (segs as f32);
             let phi: f32 = -1.46 + u * 2.92;
             let (sp, cp): (f32, f32) = phi.sin_cos();
+            let fy: f32 = (cy + r_arch * cp).max(0.14);
+            let fz: f32 = cz + r_arch * sp;
             let ly: f32 = (cy + r_liner * cp).max(0.14);
             let lz: f32 = cz + r_liner * sp;
+            let by: f32 = (cy + (r_liner + 0.012) * cp).max(0.14);
+            let bz: f32 = cz + (r_liner + 0.012) * sp;
+            flange_outer.push(Vec3::new(outer_x, fy, fz));
+            flange_inner.push(Vec3::new(outer_liner_x, ly, lz));
             row_a.push(Vec3::new(x_lo, ly, lz));
             row_b.push(Vec3::new(x_hi, ly, lz));
+            back_row_a.push(Vec3::new(x_lo, by, bz));
+            back_row_b.push(Vec3::new(x_hi, by, bz));
             bulkhead_ring.push(Vec3::new(inner_x, ly, lz));
+            bulkhead_back_ring.push(Vec3::new(inner_back_x, ly, lz));
         }
         bulkhead_ring.push(Vec3::new(inner_x, 0.14, cz));
-        liner_grid.push(row_a);
-        liner_grid.push(row_b);
-        self.push_smooth_grid(liner_grid.as_slice(), liner_slot);
+        bulkhead_back_ring.push(Vec3::new(inner_back_x, 0.14, cz));
+        let flange_grid: [Vec<Vec3>; 2] = if side > 0.0 {
+            [flange_outer.clone(), flange_inner.clone()]
+        } else {
+            [flange_inner.clone(), flange_outer.clone()]
+        };
+        let flange_back_grid: [Vec<Vec3>; 2] = if side > 0.0 {
+            [flange_inner, flange_outer]
+        } else {
+            [flange_outer, flange_inner]
+        };
+        self.push_smooth_grid(&flange_grid, body_slot);
+        self.push_smooth_grid(&flange_back_grid, liner_slot);
+        let liner_grid: [Vec<Vec3>; 2] = [row_a, row_b];
+        let liner_back_grid: [Vec<Vec3>; 2] = [back_row_b, back_row_a];
+        self.push_smooth_grid(&liner_grid, liner_slot);
+        self.push_smooth_grid(&liner_back_grid, liner_slot);
         let bulkhead_center: Vec3 = Vec3::new(inner_x, cy.max(0.16), cz);
         self.push_domed_cap(
             bulkhead_ring.as_slice(),
             bulkhead_center,
             Vec3::new(side, 0.0, 0.0),
+            liner_slot,
+        );
+        let bulkhead_back_center: Vec3 = Vec3::new(inner_back_x, cy.max(0.16), cz);
+        self.push_domed_cap(
+            bulkhead_back_ring.as_slice(),
+            bulkhead_back_center,
+            Vec3::new(-side, 0.0, 0.0),
             liner_slot,
         );
     }
@@ -1413,68 +1450,7 @@ impl VehicleMeshBuilder {
         }
     }
 
-    /// Appends a stationary curved 6-piston brake caliper mounted inside a wheel well for wheel-less chassis meshes.
-    ///
-    /// # Arguments
-    ///
-    /// - `Vec3` - Local-space wheel hub center `(cx, tire_radius, cz)`.
-    /// - `(f32, f32)` - `(rim_radius, tire_width)` sizing values.
-    /// - `u16` - Painted brake caliper material slot.
-    pub(crate) fn push_static_brake_caliper(
-        &mut self,
-        center: Vec3,
-        dims: (f32, f32),
-        caliper_slot: u16,
-    ) {
-        let (rim_r, tire_w): (f32, f32) = dims;
-        let cx: f32 = center.get_x();
-        let cy: f32 = center.get_y();
-        let cz: f32 = center.get_z();
-        let outer_sign: f32 = if cx >= 0.0 { 1.0 } else { -1.0 };
-        let half_w: f32 = tire_w * 0.5;
-        let dish_depth: f32 = (tire_w * 0.24).clamp(0.045, 0.095);
-        let cal_arc_center: f32 = if cz < 0.0 { 1.25 } else { -1.25 };
-        let cal_x: f32 = cx + outer_sign * (half_w * 0.94 - dish_depth * 0.56);
-        let cal_r: f32 = rim_r * 0.64;
-        let cal_spine: [Vec3; 4] = [
-            Vec3::new(
-                cal_x,
-                cy + cal_r * (cal_arc_center - 0.45).cos(),
-                cz + cal_r * (cal_arc_center - 0.45).sin(),
-            ),
-            Vec3::new(
-                cal_x,
-                cy + cal_r * (cal_arc_center - 0.15).cos(),
-                cz + cal_r * (cal_arc_center - 0.15).sin(),
-            ),
-            Vec3::new(
-                cal_x,
-                cy + cal_r * (cal_arc_center + 0.15).cos(),
-                cz + cal_r * (cal_arc_center + 0.15).sin(),
-            ),
-            Vec3::new(
-                cal_x,
-                cy + cal_r * (cal_arc_center + 0.45).cos(),
-                cz + cal_r * (cal_arc_center + 0.45).sin(),
-            ),
-        ];
-        let cal_radii: [(f32, f32); 4] = [
-            (0.020, rim_r * 0.13),
-            (0.024, rim_r * 0.16),
-            (0.024, rim_r * 0.16),
-            (0.020, rim_r * 0.13),
-        ];
-        self.push_curved_tube(
-            &cal_spine,
-            &cal_radii,
-            Vec3::new(outer_sign, 0.0, 0.0),
-            4,
-            caliper_slot,
-            true,
-        );
-    }
-
-    /// Appends a standalone dynamic rotating wheel centered at local `(0, 0, 0)` with axle along local `X`, symmetric outer-facing concave forged rims and high-contrast 3D spokes on both `±X` sides, subtle tire tread lugs, drilled rotor discs, and an asymmetric accent marker so rotation is unmistakably crisp from every camera angle on all four corners.
+    /// Appends a standalone dynamic rotating wheel centered at local `(0, 0, 0)` with axle along local `X`, a forged concave alloy outer face with sculpted 3D spokes, lug bolts, and center-lock rotation accent on `+X`, and a recessed inner barrel with brake rotor and axle backing shield on `-X`.
     ///
     /// # Arguments
     ///
@@ -1508,117 +1484,117 @@ impl VehicleMeshBuilder {
         ];
         self.push_x_revolved_strip(Vec3::zero(), &tire_profile, segs, tire_slot);
         let dish_depth: f32 = (tire_w * 0.24).clamp(0.045, 0.090);
-        for outer_sign in [-1.0_f32, 1.0_f32] {
-            let outer_x: f32 = outer_sign * half_w * 0.94;
-            let lip_x: f32 = outer_sign * (half_w * 0.94 + 0.008);
-            let dish_x: f32 = outer_sign * (half_w * 0.94 - dish_depth);
-            let lip_profile: [(f32, f32); 3] = if outer_sign > 0.0 {
-                [
-                    (outer_x, rim_r),
-                    (lip_x, rim_r * 0.94),
-                    (outer_x - 0.015, rim_r * 0.88),
-                ]
-            } else {
-                [
-                    (outer_x + 0.015, rim_r * 0.88),
-                    (lip_x, rim_r * 0.94),
-                    (outer_x, rim_r),
-                ]
-            };
-            self.push_x_revolved_strip(Vec3::zero(), &lip_profile, segs, rim_slot);
-            let barrel_profile: [(f32, f32); 3] = if outer_sign > 0.0 {
-                [
-                    (outer_x - 0.015, rim_r * 0.88),
-                    (dish_x, rim_r * 0.84),
-                    (dish_x, rim_r * 0.22),
-                ]
-            } else {
-                [
-                    (dish_x, rim_r * 0.22),
-                    (dish_x, rim_r * 0.84),
-                    (outer_x + 0.015, rim_r * 0.88),
-                ]
-            };
-            self.push_x_revolved_strip(Vec3::zero(), &barrel_profile, segs, barrel_slot);
-            let inner_hub_r: f32 = rim_r * 0.23;
-            let mut inner_hub_ring: Vec<Vec3> = Vec::with_capacity(segs);
-            for idx in 0..segs {
-                let a: f32 = ((idx as f32) / (segs as f32)) * TAU;
-                let (sa, ca): (f32, f32) = a.sin_cos();
-                inner_hub_ring.push(Vec3::new(dish_x, inner_hub_r * ca, inner_hub_r * sa));
-            }
-            self.push_domed_cap(
-                inner_hub_ring.as_slice(),
-                Vec3::new(dish_x, 0.0, 0.0),
-                Vec3::new(outer_sign, 0.0, 0.0),
-                barrel_slot,
-            );
-            let rotor_x: f32 = outer_sign * (half_w * 0.94 - dish_depth * 0.72);
-            let rotor_r: f32 = rim_r * 0.76;
-            let mut rotor_ring: Vec<Vec3> = Vec::with_capacity(segs);
-            for idx in 0..segs {
-                let a: f32 = ((idx as f32) / (segs as f32)) * TAU;
-                let (sa, ca): (f32, f32) = a.sin_cos();
-                rotor_ring.push(Vec3::new(rotor_x, rotor_r * ca, rotor_r * sa));
-            }
-            self.push_domed_cap(
-                rotor_ring.as_slice(),
-                Vec3::new(rotor_x + outer_sign * 0.004, 0.0, 0.0),
-                Vec3::new(outer_sign, 0.0, 0.0),
-                rotor_slot,
-            );
-            let hub_x: f32 = outer_sign * (half_w * 0.94 - dish_depth * 0.45);
-            let spoke_outer_x: f32 = outer_sign * (half_w * 0.94 - 0.008);
+        let outer_x: f32 = half_w * 0.94;
+        let lip_x: f32 = outer_x + 0.008;
+        let dish_x: f32 = outer_x - dish_depth;
+        let outer_lip_profile: [(f32, f32); 3] = [
+            (outer_x, rim_r),
+            (lip_x, rim_r * 0.94),
+            (outer_x - 0.015, rim_r * 0.88),
+        ];
+        self.push_x_revolved_strip(Vec3::zero(), &outer_lip_profile, segs, rim_slot);
+        let outer_barrel_profile: [(f32, f32); 3] = [
+            (outer_x - 0.015, rim_r * 0.88),
+            (dish_x, rim_r * 0.84),
+            (dish_x, rim_r * 0.22),
+        ];
+        self.push_x_revolved_strip(Vec3::zero(), &outer_barrel_profile, segs, barrel_slot);
+        let inner_x: f32 = -half_w * 0.94;
+        let inner_recess_x: f32 = inner_x + dish_depth * 0.85;
+        let inner_barrel_profile: [(f32, f32); 4] = [
+            (inner_recess_x, rim_r * 0.24),
+            (inner_recess_x, rim_r * 0.84),
+            (inner_x + 0.012, rim_r * 0.91),
+            (inner_x, rim_r),
+        ];
+        self.push_x_revolved_strip(Vec3::zero(), &inner_barrel_profile, segs, barrel_slot);
+        let inner_shield_r: f32 = rim_r * 0.68;
+        let mut inner_shield_ring: Vec<Vec3> = Vec::with_capacity(segs);
+        let mut outer_hub_ring: Vec<Vec3> = Vec::with_capacity(segs);
+        let mut outer_rotor_ring: Vec<Vec3> = Vec::with_capacity(segs);
+        let outer_hub_r: f32 = rim_r * 0.23;
+        let rotor_x: f32 = outer_x - dish_depth * 0.72;
+        let rotor_r: f32 = rim_r * 0.76;
+        for idx in 0..segs {
+            let a: f32 = ((idx as f32) / (segs as f32)) * TAU;
+            let (sa, ca): (f32, f32) = a.sin_cos();
+            inner_shield_ring.push(Vec3::new(
+                inner_recess_x,
+                inner_shield_r * ca,
+                inner_shield_r * sa,
+            ));
+            outer_hub_ring.push(Vec3::new(dish_x, outer_hub_r * ca, outer_hub_r * sa));
+            outer_rotor_ring.push(Vec3::new(rotor_x, rotor_r * ca, rotor_r * sa));
+        }
+        self.push_domed_cap(
+            inner_shield_ring.as_slice(),
+            Vec3::new(inner_recess_x - 0.008, 0.0, 0.0),
+            Vec3::new(-1.0, 0.0, 0.0),
+            barrel_slot,
+        );
+        self.push_domed_cap(
+            outer_hub_ring.as_slice(),
+            Vec3::new(dish_x, 0.0, 0.0),
+            Vec3::new(1.0, 0.0, 0.0),
+            barrel_slot,
+        );
+        self.push_domed_cap(
+            outer_rotor_ring.as_slice(),
+            Vec3::new(rotor_x + 0.004, 0.0, 0.0),
+            Vec3::new(1.0, 0.0, 0.0),
+            rotor_slot,
+        );
+        let hub_x: f32 = outer_x - dish_depth * 0.45;
+        let spoke_outer_x: f32 = outer_x - 0.008;
+        self.push_curved_tube(
+            &[
+                Vec3::new(hub_x - 0.014, 0.0, 0.0),
+                Vec3::new(hub_x + 0.024, 0.0, 0.0),
+            ],
+            &[(rim_r * 0.25, rim_r * 0.25), (rim_r * 0.18, rim_r * 0.18)],
+            Vec3::new(0.0, 1.0, 0.0),
+            10,
+            accent_slot,
+            true,
+        );
+        let lug_ring_rad: f32 = rim_r * 0.34;
+        for lug_idx in 0..5usize {
+            let lug_angle: f32 = (lug_idx as f32) * TAU / 5.0;
+            let (sin_lug, cos_lug): (f32, f32) = lug_angle.sin_cos();
+            let lug_elev: f32 = lug_ring_rad * cos_lug;
+            let lug_depth: f32 = lug_ring_rad * sin_lug;
             self.push_curved_tube(
                 &[
-                    Vec3::new(hub_x - outer_sign * 0.014, 0.0, 0.0),
-                    Vec3::new(hub_x + outer_sign * 0.024, 0.0, 0.0),
+                    Vec3::new(hub_x - 0.008, lug_elev, lug_depth),
+                    Vec3::new(hub_x + 0.018, lug_elev, lug_depth),
                 ],
-                &[(rim_r * 0.25, rim_r * 0.25), (rim_r * 0.18, rim_r * 0.18)],
+                &[(0.013, 0.013), (0.011, 0.011)],
                 Vec3::new(0.0, 1.0, 0.0),
-                10,
-                accent_slot,
+                6,
+                rotor_slot,
                 true,
-            );
-            let lug_ring_rad: f32 = rim_r * 0.34;
-            for lug_idx in 0..5usize {
-                let lug_angle: f32 = (lug_idx as f32) * TAU / 5.0;
-                let (sin_lug, cos_lug): (f32, f32) = lug_angle.sin_cos();
-                let lug_elev: f32 = lug_ring_rad * cos_lug;
-                let lug_depth: f32 = lug_ring_rad * sin_lug;
-                self.push_curved_tube(
-                    &[
-                        Vec3::new(hub_x - outer_sign * 0.008, lug_elev, lug_depth),
-                        Vec3::new(hub_x + outer_sign * 0.018, lug_elev, lug_depth),
-                    ],
-                    &[(0.013, 0.013), (0.011, 0.011)],
-                    Vec3::new(0.0, 1.0, 0.0),
-                    6,
-                    rotor_slot,
-                    true,
-                );
-            }
-            let marker_r: f32 = rim_r * 0.83;
-            let marker_spine: [Vec3; 2] = [
-                Vec3::new(spoke_outer_x, marker_r * 0.96, -marker_r * 0.26),
-                Vec3::new(spoke_outer_x, marker_r * 0.96, marker_r * 0.26),
-            ];
-            self.push_curved_tube(
-                &marker_spine,
-                &[(0.012, 0.018), (0.012, 0.018)],
-                Vec3::new(outer_sign, 0.0, 0.0),
-                4,
-                accent_slot,
-                true,
-            );
-            self.push_wheel_spokes(
-                Vec3::zero(),
-                outer_sign,
-                (hub_x, spoke_outer_x, rim_r),
-                rim_slot,
-                pattern,
             );
         }
+        let marker_r: f32 = rim_r * 0.83;
+        let marker_spine: [Vec3; 2] = [
+            Vec3::new(spoke_outer_x, marker_r * 0.96, -marker_r * 0.26),
+            Vec3::new(spoke_outer_x, marker_r * 0.96, marker_r * 0.26),
+        ];
+        self.push_curved_tube(
+            &marker_spine,
+            &[(0.012, 0.018), (0.012, 0.018)],
+            Vec3::new(1.0, 0.0, 0.0),
+            4,
+            accent_slot,
+            true,
+        );
+        self.push_wheel_spokes(
+            Vec3::zero(),
+            1.0,
+            (hub_x, spoke_outer_x, rim_r),
+            rim_slot,
+            pattern,
+        );
     }
 
     /// Appends sculpted 3D alloy spokes on one face of a wheel centered at `center`.
@@ -1934,29 +1910,43 @@ impl VehicleMeshBuilder {
                 true,
             );
         }
-        let plate_bezel: [Vec3; 2] = [
-            Vec3::new(-0.26, plate_elev, plate_depth),
-            Vec3::new(0.26, plate_elev, plate_depth),
+        let bz_back: f32 = plate_depth - 0.006;
+        let bz_front: f32 = plate_depth + 0.010;
+        let bz_ring: [Vec3; 4] = [
+            Vec3::new(-0.265, plate_elev - 0.072, bz_front),
+            Vec3::new(0.265, plate_elev - 0.072, bz_front),
+            Vec3::new(0.265, plate_elev + 0.072, bz_front),
+            Vec3::new(-0.265, plate_elev + 0.072, bz_front),
         ];
-        self.push_curved_tube(
-            &plate_bezel,
-            &[(0.018, 0.072), (0.018, 0.072)],
-            Vec3::new(0.0, 1.0, 0.0),
-            6,
+        let bz_grid: [Vec<Vec3>; 2] = [
+            vec![
+                Vec3::new(-0.265, plate_elev - 0.072, bz_back),
+                Vec3::new(0.265, plate_elev - 0.072, bz_back),
+                Vec3::new(0.265, plate_elev + 0.072, bz_back),
+                Vec3::new(-0.265, plate_elev + 0.072, bz_back),
+                Vec3::new(-0.265, plate_elev - 0.072, bz_back),
+            ],
+            vec![bz_ring[0], bz_ring[1], bz_ring[2], bz_ring[3], bz_ring[0]],
+        ];
+        self.push_smooth_grid(&bz_grid, trim_slot);
+        self.push_domed_cap(
+            &bz_ring,
+            Vec3::new(0.0, plate_elev, bz_front + 0.001),
+            Vec3::new(0.0, 0.0, 1.0),
             trim_slot,
-            true,
         );
-        let plate_face: [Vec3; 2] = [
-            Vec3::new(-0.23, plate_elev, plate_depth + 0.012),
-            Vec3::new(0.23, plate_elev, plate_depth + 0.012),
+        let pl_front: f32 = plate_depth + 0.016;
+        let pl_ring: [Vec3; 4] = [
+            Vec3::new(-0.235, plate_elev - 0.056, pl_front),
+            Vec3::new(0.235, plate_elev - 0.056, pl_front),
+            Vec3::new(0.235, plate_elev + 0.056, pl_front),
+            Vec3::new(-0.235, plate_elev + 0.056, pl_front),
         ];
-        self.push_curved_tube(
-            &plate_face,
-            &[(0.010, 0.056), (0.010, 0.056)],
-            Vec3::new(0.0, 1.0, 0.0),
-            6,
+        self.push_domed_cap(
+            &pl_ring,
+            Vec3::new(0.0, plate_elev, pl_front + 0.001),
+            Vec3::new(0.0, 0.0, 1.0),
             chrome_slot,
-            true,
         );
         if with_shark_fin {
             let fin_spine: [Vec3; 3] = [
@@ -1993,6 +1983,50 @@ impl VehicleMeshBuilder {
         primary_material: PbrMaterial,
         sub_materials: Vec<PbrMaterial>,
     ) -> Mesh3D {
+        self.finish_with_closed(name, primary_material, sub_materials, true)
+    }
+
+    /// Finalizes an open-windshield cockpit `Mesh3D` with `is_closed = false` so interior surfaces are never backface-culled from driver views.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Human-readable asset name.
+    /// - `PbrMaterial` - Primary exterior clearcoat paint PBR material (`slot 0`).
+    /// - `Vec<PbrMaterial>` - Ordered sub-material table (`slot 1..=N`).
+    ///
+    /// # Returns
+    ///
+    /// - `Mesh3D` - Smooth-shaded open-shell multi-material cockpit mesh.
+    #[must_use]
+    pub(crate) fn finish_open(
+        self,
+        name: &str,
+        primary_material: PbrMaterial,
+        sub_materials: Vec<PbrMaterial>,
+    ) -> Mesh3D {
+        self.finish_with_closed(name, primary_material, sub_materials, false)
+    }
+
+    /// Finalizes accumulated geometry into a `Mesh3D` with explicit manifold closure flag.
+    ///
+    /// # Arguments
+    ///
+    /// - `&str` - Human-readable asset name.
+    /// - `PbrMaterial` - Primary exterior paint material (`slot 0`).
+    /// - `Vec<PbrMaterial>` - Ordered sub-material table (`slot 1..=N`).
+    /// - `bool` - Whether the mesh represents a closed manifold solid.
+    ///
+    /// # Returns
+    ///
+    /// - `Mesh3D` - Finalized 3D vehicle mesh.
+    #[must_use]
+    fn finish_with_closed(
+        self,
+        name: &str,
+        primary_material: PbrMaterial,
+        sub_materials: Vec<PbrMaterial>,
+        is_closed: bool,
+    ) -> Mesh3D {
         let Self {
             vertices,
             indices,
@@ -2003,7 +2037,7 @@ impl VehicleMeshBuilder {
         mesh.compute_lengyel_tangents();
         mesh.set_sub_materials(sub_materials);
         mesh.set_tri_materials(tri_materials);
-        mesh.set_is_closed(true);
+        mesh.set_is_closed(is_closed);
         mesh
     }
 }

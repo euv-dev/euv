@@ -149,6 +149,25 @@ impl EuvToast {
     pub fn surface_colors(palette: ThemePalette, tone: EuvTone) -> SurfaceColors {
         palette.surface(tone_to_surface_role(tone))
     }
+
+    /// Attaches an interactive click handler to this toast notification banner.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Source toast.
+    /// - `CallbackFn` - Click callback invoked when the banner is clicked.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Interactive clickable toast.
+    #[must_use]
+    pub fn on_click<CallbackFn>(mut self, handler: CallbackFn) -> Self
+    where
+        CallbackFn: FnMut(&Event) + 'static,
+    {
+        self.set_on_click(Some(Rc::new(RefCell::new(handler))));
+        self
+    }
 }
 
 /// Component rendering implementation for [`EuvToast`].
@@ -163,7 +182,7 @@ impl EuvToast {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     pub fn render(&self) -> NodeId {
-        let ctx: Context = Context::current();
+        let mut ctx: Context = Context::current();
         let base_tokens: ThemeTokens = self.get_tokens();
         let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
         let theme_palette: ThemePalette = init_tok.get_palette();
@@ -171,12 +190,26 @@ impl EuvToast {
         let tone: EuvTone = self.get_tone();
         let init_surface: SurfaceColors = Self::surface_colors(theme_palette, tone);
         let visible: Signal<bool> = self.get_visible();
-        let Self { message, .. } = self;
+        let Self {
+            message, on_click, ..
+        } = self;
         let message_owned: String = message.clone();
+        let click_handler: Option<EventHandler> = on_click.clone();
+        let clickable: bool = click_handler.is_some();
         let init_vis: bool = visible.get_untracked();
         let safe_sig: Signal<SafeAreaInsets> = ctx.get_safe_area();
         let init_safe: SafeAreaInsets = safe_sig.get_untracked();
         let mut msg_node: NodeId = NodeId::default();
+        let portal_pe: PointerEvents = if clickable && init_vis {
+            PointerEvents::Auto
+        } else {
+            PointerEvents::None
+        };
+        let portal_cursor: CursorIcon = if clickable {
+            CursorIcon::Pointer
+        } else {
+            CursorIcon::Default
+        };
         let portal_style: Style = style! {
             Flex::Direction(FlexDirection::Row)
             Flex::AlignItems(AlignItems::Center)
@@ -189,7 +222,8 @@ impl EuvToast {
             Paint::Background(init_surface.get_bg())
             Paint::Radius(Length::Number(geometry.get_radius_md()))
             Layout::Overflow(Overflow::Hidden)
-            Interact::PointerEvents(PointerEvents::None)
+            Interact::PointerEvents(portal_pe)
+            Interact::Cursor(portal_cursor)
             Layout::ZIndex(ZIndex::Layer(Z_INDEX_TOAST))
         };
         let text_style: Style = style! {
@@ -218,6 +252,13 @@ impl EuvToast {
                 }
             }
         };
+        if let Some(handler) = click_handler {
+            ctx.on_click(toast, move |ev: &Event| {
+                if let Ok(mut cb) = handler.try_borrow_mut() {
+                    cb(ev);
+                }
+            });
+        }
         let handle: SceneHandle = ctx.get_scene().clone();
         let handle_safe: SceneHandle = handle.clone();
         let handle_theme: SceneHandle = handle.clone();
@@ -281,10 +322,11 @@ impl EuvToast {
                             };
                             tree.cancel_subtree_transitions(toast);
                             if let Some(total_len) = tree.get_node_mut(toast) {
-                                total_len
-                                    .get_mut_style()
-                                    .get_mut_layout()
-                                    .set_display(Display::Flex);
+                                let st: &mut Style = total_len.get_mut_style();
+                                st.get_mut_layout().set_display(Display::Flex);
+                                if clickable {
+                                    st.get_mut_paint().set_pointer_events(PointerEvents::Auto);
+                                }
                             }
                             let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;
                             tree.mark_dirty(toast, dirty_l | DIRTY_PAINT);

@@ -576,6 +576,23 @@ impl WindowController for WindowsPlatform {
                 win32_apply_cursor(cursor);
                 Ok(())
             }
+            WindowCommand::SetPointerLock(id, locked) => {
+                let (changed, hwnd): (bool, usize) = {
+                    let rec: &mut WindowsWindowRecord = self
+                        .get_mut_windows()
+                        .get_mut(&id)
+                        .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+                    let prev_locked: bool = rec.get_pointer_locked();
+                    rec.set_pointer_locked(locked);
+                    (prev_locked != locked, rec.get_hwnd())
+                };
+                win32_set_pointer_lock(hwnd, locked);
+                if changed {
+                    self.get_mut_pending_events()
+                        .push(WindowEvent::PointerLockChanged(id, locked));
+                }
+                Ok(())
+            }
             WindowCommand::SetIme(id, enabled, rect) => {
                 let rec: &WindowsWindowRecord = self
                     .get_windows()
@@ -684,6 +701,7 @@ impl PlatformBackend for WindowsPlatform {
                     failed_frames: 0,
                 },
                 d3d11: None,
+                pointer_locked: false,
             },
         );
         Ok(state)

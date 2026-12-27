@@ -179,6 +179,7 @@ pub(crate) fn mount_water_page(state: &ShowcaseState, tokens: ThemeTokens) -> No
     cache_water_viewport_resume_paint(&host, &scene_cell, viewport);
     state.record_primary_game_viewport(ROUTE_WATER, viewport);
     bind_node_input_focus_handler(state, viewport, false);
+    mount_water_pointer_interaction(state, viewport);
     let fs_enter_btn: NodeId = mount_game_fullscreen_enter_button(fs_open_sig, tokens);
     let vp_sig: Signal<Size> = EuvHooks::use_viewport_size();
     let vp_frame_style = move || -> Style {
@@ -430,7 +431,9 @@ fn mount_water_viewport_card(
         let live: ThemeTokens = UiThemeState::use_live_tokens(tokens);
         style! {
             Width::Size(Length::Percent(100.0))
+            Width::Min(Length::Number(0.0))
             Height::Size(Length::Number(20.0))
+            Flex::Shrink(FlexFactor::None)
             Layout::Overflow(Overflow::Hidden)
             Text::Size(Length::Number(12.0))
             Text::Family(FontFamily::Monospace)
@@ -516,6 +519,7 @@ fn mount_water_fullscreen_portal(
     });
     cache_water_viewport_resume_paint(&host, &scene_cell, fs_viewport);
     bind_node_input_focus_handler(state, fs_viewport, false);
+    mount_water_pointer_interaction(state, fs_viewport);
     mount_water_motion_permission(
         state,
         fs_viewport,
@@ -609,12 +613,16 @@ fn mount_water_fullscreen_portal(
             Layout::Position(Position::Absolute)
             Space::Inset(Inset::new(None, Some(footer.get_right()), Some(footer.get_bottom()), Some(footer.get_left())))
             Width::Max(Length::Number(max_width))
+            Height::Size(Length::Number(26.0))
+            Flex::Shrink(FlexFactor::None)
+            Layout::Overflow(Overflow::Hidden)
             Space::Padding(Edges::symmetric(SPACE_SM, SPACE_XS))
             Paint::Radius(Length::Number(live_geometry.get_radius_sm()))
             Paint::Background(chip_surface.get_bg())
             Paint::Border(Border::new(live_geometry.get_border_width(), chip_surface.get_border()))
             Text::Size(Length::Number(11.5))
             Text::Weight(FontWeight::SemiBold)
+            Text::Overflow(TextOverflow::Ellipsis)
             Text::Color(chip_surface.get_fg())
             Interact::PointerEvents(PointerEvents::None)
         }
@@ -664,6 +672,9 @@ fn mount_water_fullscreen_portal(
         Interact::StopEvent(Toggle::On)
         Layout::ZIndex(ZIndex::Layer(Z_INDEX_FULLSCREEN))
     };
+    let mut hud_chip: NodeId = NodeId::default();
+    let mut hud_chip_text: NodeId = NodeId::default();
+    let mut hud_permission_node: NodeId = NodeId::default();
     let portal: NodeId = view! {
         portal {
             style: portal_style
@@ -671,8 +682,10 @@ fn mount_water_fullscreen_portal(
             row {
                 bind_style: top_bar_style
                 row {
+                    node_ref: hud_chip
                     bind_style: hud_chip_style
                     text {
+                        node_ref: hud_chip_text
                         bind_style: hud_chip_text_style
                         { hud_telemetry }
                     }
@@ -684,6 +697,7 @@ fn mount_water_fullscreen_portal(
                 }
             }
             text {
+                node_ref: hud_permission_node
                 bind_style: hud_permission_style
                 { hud_permission }
             }
@@ -785,9 +799,146 @@ fn mount_water_fullscreen_portal(
     });
     ctx.get_scene().with_write(
         |tree: &mut SceneTree| {
+            UiThemeState::mark_owned(
+                tree,
+                &[portal, hud_chip, hud_chip_text, hud_permission_node],
+            );
             tree.attach_scope(portal, scope);
         },
         (),
     );
     portal
+}
+
+/// Updates viewport-local pointer interaction state for the `/water` liquid studio.
+///
+/// # Arguments
+///
+/// - `&ShowcaseState` - Shared showcase state owning water pointer interaction state.
+/// - `&SceneHandle` - Scene used to resolve viewport bounds.
+/// - `NodeId` - Interactive water viewport node.
+/// - `Point` - Root-logical pointer position.
+/// - `bool` - Whether the pointer remains pressed inside the water viewport.
+/// - `bool` - `true` when triggered by a fresh `PointerDown` edge inside the water viewport.
+fn update_water_pointer_state(
+    state: &ShowcaseState,
+    scene: &SceneHandle,
+    viewport: NodeId,
+    point: Point,
+    active: bool,
+    is_down_edge: bool,
+) {
+    let bounds: Option<Rect> =
+        scene.with_read(|tree: &SceneTree| tree.node_screen_bounds(viewport), None);
+    let Some(bounds): Option<Rect> = bounds else {
+        return;
+    };
+    let local: Point = Point::new(
+        point.get_x() - bounds.get_x(),
+        point.get_y() - bounds.get_y(),
+    );
+    let inside: bool = local.get_x() >= 0.0
+        && local.get_y() >= 0.0
+        && local.get_x() <= bounds.get_width()
+        && local.get_y() <= bounds.get_height();
+    let current: Game2dPointerState = state.get_water_pointer_state().get();
+    if inside {
+        state.get_water_pointer_state().set(Game2dPointerState {
+            position: local,
+            active,
+            valid: true,
+            pending_click: current.get_pending_click() || is_down_edge,
+        });
+    } else if active && current.get_active() {
+        let clamped: Point = Point::new(
+            local.get_x().clamp(0.0, bounds.get_width().max(1.0)),
+            local.get_y().clamp(0.0, bounds.get_height().max(1.0)),
+        );
+        state.get_water_pointer_state().set(Game2dPointerState {
+            position: clamped,
+            active: true,
+            valid: true,
+            pending_click: current.get_pending_click(),
+        });
+    } else if current.get_active() {
+        let mut next: Game2dPointerState = current;
+        next.set_active(false);
+        state.get_water_pointer_state().set(next);
+    }
+}
+
+/// Clears the active water pointer press while preserving any unconsumed splash click edge.
+///
+/// # Arguments
+///
+/// - `&ShowcaseState` - Shared showcase state owning water pointer interaction state.
+fn deactivate_water_pointer_state(state: &ShowcaseState) {
+    let current: Game2dPointerState = state.get_water_pointer_state().get();
+    if current.get_active() {
+        let mut next: Game2dPointerState = current;
+        next.set_active(false);
+        state.get_water_pointer_state().set(next);
+    }
+}
+
+/// Binds viewport-scoped pointer press and stir tracking onto a `/water` canvas so out-of-viewport clicks never trigger liquid SFX.
+///
+/// # Arguments
+///
+/// - `&ShowcaseState` - Shared showcase state owning water pointer interaction state.
+/// - `NodeId` - Interactive water viewport canvas node.
+fn mount_water_pointer_interaction(state: &ShowcaseState, viewport: NodeId) {
+    let scene: SceneHandle = Context::current().get_scene().clone();
+    let down_scene: SceneHandle = scene.clone();
+    let down_state: ShowcaseState = state.clone();
+    let down_handler: EventHandler = Rc::new(RefCell::new(move |event: &Event| {
+        if event.get_target() != viewport {
+            return;
+        }
+        if let EventKind::PointerDown(point) = event.get_kind() {
+            update_water_pointer_state(&down_state, &down_scene, viewport, *point, true, true);
+        }
+    }));
+    chain_pointer_event_handler(
+        &scene,
+        viewport,
+        EventKind::PointerDown(Point::default()),
+        down_handler,
+    );
+    let move_scene: SceneHandle = scene.clone();
+    let move_state: ShowcaseState = state.clone();
+    let move_handler: EventHandler = Rc::new(RefCell::new(move |event: &Event| {
+        if !move_state.get_water_pointer_state().get().get_active() {
+            return;
+        }
+        if let EventKind::PointerMove(point) = event.get_kind() {
+            update_water_pointer_state(&move_state, &move_scene, viewport, *point, true, false);
+        }
+    }));
+    chain_pointer_event_handler(
+        &scene,
+        viewport,
+        EventKind::PointerMove(Point::default()),
+        move_handler,
+    );
+    let up_state: ShowcaseState = state.clone();
+    let up_handler: EventHandler = Rc::new(RefCell::new(move |_: &Event| {
+        deactivate_water_pointer_state(&up_state);
+    }));
+    chain_pointer_event_handler(
+        &scene,
+        viewport,
+        EventKind::PointerUp(Point::default()),
+        up_handler,
+    );
+    let cancel_state: ShowcaseState = state.clone();
+    let cancel_handler: EventHandler = Rc::new(RefCell::new(move |_: &Event| {
+        deactivate_water_pointer_state(&cancel_state);
+    }));
+    chain_pointer_event_handler(&scene, viewport, EventKind::PointerCancel, cancel_handler);
+    let leave_state: ShowcaseState = state.clone();
+    let leave_handler: EventHandler = Rc::new(RefCell::new(move |_: &Event| {
+        deactivate_water_pointer_state(&leave_state);
+    }));
+    chain_pointer_event_handler(&scene, viewport, EventKind::PointerLeave, leave_handler);
 }
