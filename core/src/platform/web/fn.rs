@@ -167,158 +167,206 @@ pub(crate) fn web_drain_a11y_actions() -> Vec<A11yActionRequest> {
     })
 }
 
-/// Builds a semantic DOM element representing one `A11yNode` and attaches its children recursively.
+/// Sets attribute `name` to `val` only when changed, or removes it when `value` is `None`.
 ///
 /// # Arguments
 ///
-/// - `&Document` - Active browser DOM document.
-/// - `&A11yNode` - Accessibility node to materialize.
-/// - `&HashMap<NodeId, &A11yNode>` - Lookup map for recursive child attachment.
-/// - `&mut HashSet<NodeId>` - Cycle-prevention visited set.
-///
-/// # Returns
-///
-/// - `Option<Element>` - Materialized semantic DOM element.
-#[must_use]
-fn web_build_a11y_element(
-    doc: &Document,
-    node: &A11yNode,
-    by_id: &HashMap<NodeId, &A11yNode>,
-    visited: &mut HashSet<NodeId>,
-) -> Option<Element> {
-    if !visited.insert(node.get_id()) {
-        return None;
+/// - `&Element` - Target DOM mirror element.
+/// - `&str` - HTML or ARIA attribute name.
+/// - `Option<&str>` - Desired attribute value or `None` to remove the attribute.
+fn web_set_or_remove_attr(el: &Element, name: &str, value: Option<&str>) {
+    match value {
+        Some(desired) => {
+            if el.get_attribute(name).as_deref() != Some(desired) {
+                let _: Result<(), JsValue> = el.set_attribute(name, desired);
+            }
+        }
+        None => {
+            if el.has_attribute(name) {
+                let _: Result<(), JsValue> = el.remove_attribute(name);
+            }
+        }
     }
+}
+
+/// Patches all semantic ARIA attributes and leaf text content on an existing DOM mirror element in place without detaching focus.
+///
+/// # Arguments
+///
+/// - `&Element` - Existing mounted DOM element.
+/// - `&A11yNode` - Latest accessibility node state.
+/// - `A11yDomTag` - HTML tag category of `item`.
+fn web_patch_a11y_element(item: &Element, node: &A11yNode, tag: A11yDomTag) {
     let props: &A11yProps = node.get_props();
     let role: A11yRole = props.get_role();
-    let is_button_like: bool = matches!(
-        role,
-        A11yRole::Button
-            | A11yRole::Tab
-            | A11yRole::MenuItem
-            | A11yRole::Switch
-            | A11yRole::Checkbox
-            | A11yRole::Radio
-            | A11yRole::Link
+    let is_button_like: bool = tag == A11yDomTag::Button;
+    let is_input_like: bool = tag == A11yDomTag::Input;
+    web_set_or_remove_attr(
+        item,
+        WEB_ATTR_TYPE,
+        if is_button_like {
+            Some(WEB_A11Y_TYPE_BUTTON)
+        } else {
+            None
+        },
     );
-    let is_input_like: bool = matches!(
-        role,
-        A11yRole::TextInput | A11yRole::SearchBox | A11yRole::Slider | A11yRole::SpinButton
-    );
-    let tag: &str = if is_button_like {
-        WEB_A11Y_BUTTON_TAG
-    } else if is_input_like {
-        WEB_A11Y_INPUT_TAG
-    } else {
-        WEB_A11Y_DIV_TAG
-    };
-    let item: Element = doc.create_element(tag).ok()?;
-    if is_button_like {
-        let _: Result<(), JsValue> = item.set_attribute(WEB_ATTR_TYPE, WEB_A11Y_TYPE_BUTTON);
-    }
     let node_idx_str: String = node.get_id().get_index().to_string();
     let node_gen_str: String = node.get_id().get_generation().to_string();
-    let _: Result<(), JsValue> = item.set_attribute(WEB_ATTR_DATA_NODE, &node_idx_str);
-    let _: Result<(), JsValue> = item.set_attribute(WEB_ATTR_DATA_NODE_GEN, &node_gen_str);
-    let _: Result<(), JsValue> =
-        item.set_attribute(WEB_ATTR_ROLE, role.native_role_name(PlatformKind::Web));
+    web_set_or_remove_attr(item, WEB_ATTR_DATA_NODE, Some(&node_idx_str));
+    web_set_or_remove_attr(item, WEB_ATTR_DATA_NODE_GEN, Some(&node_gen_str));
+    web_set_or_remove_attr(
+        item,
+        WEB_ATTR_ROLE,
+        Some(role.native_role_name(PlatformKind::Web)),
+    );
     let is_extra_focusable: bool = matches!(role, A11yRole::ComboBox | A11yRole::TreeItem);
     let is_focusable: bool = [is_button_like, is_input_like, is_extra_focusable]
         .into_iter()
         .any(|flag: bool| flag);
-    if is_focusable {
-        let tab_val: &str = if props.get_disabled() {
+    let tabindex_val: Option<&str> = if is_focusable {
+        Some(if props.get_disabled() {
             WEB_ATTR_TABINDEX_NEG_ONE
         } else {
             WEB_ATTR_TABINDEX_ZERO
-        };
-        let _: Result<(), JsValue> = item.set_attribute(WEB_ATTR_TABINDEX, tab_val);
+        })
+    } else {
+        None
+    };
+    web_set_or_remove_attr(item, WEB_ATTR_TABINDEX, tabindex_val);
+    web_set_or_remove_attr(
+        item,
+        WEB_ATTR_DATA_FOCUSED,
+        node.get_focused().then_some(WEB_ATTR_TRUE),
+    );
+    let label: &str = props.get_label().as_str();
+    let value: &str = props.get_value().as_str();
+    let hint: &str = props.get_hint().as_str();
+    web_set_or_remove_attr(
+        item,
+        WEB_ATTR_ARIA_LABEL,
+        (!label.is_empty()).then_some(label),
+    );
+    if is_input_like {
+        web_set_or_remove_attr(item, WEB_ATTR_VALUE, (!value.is_empty()).then_some(value));
+        web_set_or_remove_attr(item, WEB_ATTR_ARIA_VALUETEXT, None);
+    } else {
+        web_set_or_remove_attr(item, WEB_ATTR_VALUE, None);
+        web_set_or_remove_attr(
+            item,
+            WEB_ATTR_ARIA_VALUETEXT,
+            (!value.is_empty()).then_some(value),
+        );
     }
-    if node.get_focused() {
-        let _: Result<(), JsValue> = item.set_attribute(WEB_ATTR_DATA_FOCUSED, WEB_ATTR_TRUE);
-    }
-    if !props.get_label().is_empty() {
-        let _: Result<(), JsValue> = item.set_attribute(WEB_ATTR_ARIA_LABEL, props.get_label());
-        if node.get_children().is_empty() && !is_input_like {
-            item.set_text_content(Some(props.get_label()));
-        }
-    } else if !props.get_value().is_empty() && !is_input_like && node.get_children().is_empty() {
-        item.set_text_content(Some(props.get_value()));
-    }
-    if !props.get_value().is_empty() {
-        if is_input_like {
-            let _: Result<(), JsValue> = item.set_attribute(WEB_ATTR_VALUE, props.get_value());
-        } else {
-            let _: Result<(), JsValue> =
-                item.set_attribute(WEB_ATTR_ARIA_VALUETEXT, props.get_value());
-        }
-    }
-    if !props.get_hint().is_empty() {
-        let _: Result<(), JsValue> =
-            item.set_attribute(WEB_ATTR_ARIA_DESCRIPTION, props.get_hint());
-    }
-    if props.get_disabled() {
-        let _: Result<(), JsValue> = item.set_attribute(WEB_ATTR_ARIA_DISABLED, WEB_ATTR_TRUE);
-    }
-    if let Some(checked) = props.checked_state() {
-        let _: Result<(), JsValue> = item.set_attribute(
-            WEB_ATTR_ARIA_CHECKED,
+    web_set_or_remove_attr(
+        item,
+        WEB_ATTR_ARIA_DESCRIPTION,
+        (!hint.is_empty()).then_some(hint),
+    );
+    web_set_or_remove_attr(
+        item,
+        WEB_ATTR_ARIA_DISABLED,
+        props.get_disabled().then_some(WEB_ATTR_TRUE),
+    );
+    web_set_or_remove_attr(
+        item,
+        WEB_ATTR_ARIA_CHECKED,
+        props.checked_state().map(|checked: bool| {
             if checked {
                 WEB_ATTR_TRUE
             } else {
                 WEB_ATTR_FALSE
-            },
-        );
-    }
-    if let Some(expanded) = props.expanded_state() {
-        let _: Result<(), JsValue> = item.set_attribute(
-            WEB_ATTR_ARIA_EXPANDED,
+            }
+        }),
+    );
+    web_set_or_remove_attr(
+        item,
+        WEB_ATTR_ARIA_EXPANDED,
+        props.expanded_state().map(|expanded: bool| {
             if expanded {
                 WEB_ATTR_TRUE
             } else {
                 WEB_ATTR_FALSE
-            },
-        );
-    }
-    if let Some(selected) = props.selected_state() {
-        let _: Result<(), JsValue> = item.set_attribute(
-            WEB_ATTR_ARIA_SELECTED,
+            }
+        }),
+    );
+    web_set_or_remove_attr(
+        item,
+        WEB_ATTR_ARIA_SELECTED,
+        props.selected_state().map(|selected: bool| {
             if selected {
                 WEB_ATTR_TRUE
             } else {
                 WEB_ATTR_FALSE
-            },
-        );
-    }
-    if props.get_modal() {
-        let _: Result<(), JsValue> = item.set_attribute(WEB_ATTR_ARIA_MODAL, WEB_ATTR_TRUE);
-    }
-    if props.get_heading_level() > 0 {
-        let lvl: String = props.get_heading_level().to_string();
-        let _: Result<(), JsValue> = item.set_attribute(WEB_ATTR_ARIA_LEVEL, &lvl);
-    }
-    if props.get_live_region() != A11yLiveRegion::Off {
-        let _: Result<(), JsValue> =
-            item.set_attribute(WEB_ATTR_ARIA_LIVE, props.get_live_region().as_str());
-    }
-    if !is_input_like {
-        for &child_id in node.get_children().iter() {
-            if let Some(child_node) = by_id.get(&child_id)
-                && let Some(child_el) = web_build_a11y_element(doc, child_node, by_id, visited)
-            {
-                drop(item.append_child(&child_el));
             }
+        }),
+    );
+    web_set_or_remove_attr(
+        item,
+        WEB_ATTR_ARIA_MODAL,
+        props.get_modal().then_some(WEB_ATTR_TRUE),
+    );
+    let heading_lvl: String = if props.get_heading_level() > 0 {
+        props.get_heading_level().to_string()
+    } else {
+        String::new()
+    };
+    web_set_or_remove_attr(
+        item,
+        WEB_ATTR_ARIA_LEVEL,
+        (!heading_lvl.is_empty()).then_some(heading_lvl.as_str()),
+    );
+    web_set_or_remove_attr(
+        item,
+        WEB_ATTR_ARIA_LIVE,
+        (props.get_live_region() != A11yLiveRegion::Off)
+            .then_some(props.get_live_region().as_str()),
+    );
+    if !is_input_like && node.get_children().is_empty() {
+        let desired_text: &str = if !label.is_empty() {
+            label
+        } else if !value.is_empty() {
+            value
+        } else {
+            ""
+        };
+        if item.text_content().as_deref().unwrap_or("") != desired_text {
+            item.set_text_content(Some(desired_text));
         }
     }
-    Some(item)
 }
 
-/// Synchronizes the compiled `A11yTree` snapshot into the visually hidden hierarchical `#euv-a11y-root` semantic DOM ARIA mirror.
+/// Reconciles `parent`'s direct DOM child sequence to match `desired_children` using `Node::is_same_node` and `insert_before` so unchanged nodes retain focus.
+///
+/// # Arguments
+///
+/// - `&Element` - Parent DOM container (`#euv-a11y-root` or a mounted container element).
+/// - `&[Element]` - Desired ordered list of direct child DOM elements.
+fn web_reconcile_child_order(parent: &Element, desired_children: &[Element]) {
+    let mut cursor: Option<Node> = parent.first_child();
+    for child_el in desired_children.iter() {
+        let child_node: &Node = child_el.as_ref();
+        if let Some(ref cur) = cursor
+            && cur.is_same_node(Some(child_node))
+        {
+            cursor = cur.next_sibling();
+            continue;
+        }
+        let _: Result<Node, JsValue> = parent.insert_before(child_node, cursor.as_ref());
+    }
+    while let Some(extra) = cursor {
+        let next: Option<Node> = extra.next_sibling();
+        let _: Result<Node, JsValue> = parent.remove_child(&extra);
+        cursor = next;
+    }
+}
+
+/// Synchronizes the compiled `A11yTree` snapshot incrementally into the visually hidden hierarchical `#euv-a11y-root` semantic DOM ARIA mirror.
 ///
 /// # Arguments
 ///
 /// - `&A11yTree` - Latest compiled accessibility tree snapshot.
-pub(crate) fn web_sync_a11y_dom(tree: &A11yTree) {
+/// - `&A11yTreeDiff` - Incremental delta emitted since the previous accessibility sync.
+pub(crate) fn web_sync_a11y_dom(tree: &A11yTree, diff: &A11yTreeDiff) {
     let Some(win) = window() else {
         return;
     };
@@ -328,34 +376,162 @@ pub(crate) fn web_sync_a11y_dom(tree: &A11yTree) {
     let Some(root_el) = web_ensure_a11y_container(&doc, WEB_A11Y_ROOT_ID, ROLE_ARIA_REGION) else {
         return;
     };
-    let _: Result<(), JsValue> = root_el.set_attribute(WEB_ATTR_ARIA_LABEL, WEB_A11Y_ROOT_LABEL);
+    web_set_or_remove_attr(&root_el, WEB_ATTR_ARIA_LABEL, Some(WEB_A11Y_ROOT_LABEL));
     web_ensure_a11y_delegated_listeners(&root_el);
+    let mut initialized: bool = WEB_A11Y_INITIALIZED.with(Cell::get);
+    if initialized && !root_el.has_child_nodes() {
+        let has_cached: bool =
+            WEB_A11Y_NODE_ELEMENTS.with(|cell: &RefCell<HashMap<NodeId, Element>>| {
+                cell.try_borrow()
+                    .map(|map: Ref<'_, HashMap<NodeId, Element>>| !map.is_empty())
+                    .unwrap_or(false)
+            });
+        if has_cached {
+            WEB_A11Y_NODE_ELEMENTS.with(|cell: &RefCell<HashMap<NodeId, Element>>| {
+                if let Ok(mut map) = cell.try_borrow_mut() {
+                    map.clear();
+                }
+            });
+            WEB_A11Y_NODE_TAGS.with(|cell: &RefCell<HashMap<NodeId, A11yDomTag>>| {
+                if let Ok(mut map) = cell.try_borrow_mut() {
+                    map.clear();
+                }
+            });
+            initialized = false;
+        }
+    }
+    let plan: A11yDomReconcilePlan =
+        WEB_A11Y_NODE_TAGS.with(|cell: &RefCell<HashMap<NodeId, A11yDomTag>>| {
+            cell.try_borrow()
+                .map(|tags: Ref<'_, HashMap<NodeId, A11yDomTag>>| {
+                    tree.plan_dom_reconcile(diff, &tags, initialized)
+                })
+                .unwrap_or_default()
+        });
+    if plan.is_noop() {
+        WEB_A11Y_INITIALIZED.with(|flag: &Cell<bool>| flag.set(true));
+        return;
+    }
     let nodes: &[A11yNode] = tree.get_nodes().as_slice();
     let mut by_id: HashMap<NodeId, &A11yNode> = HashMap::with_capacity(nodes.len());
     let mut child_ids: HashSet<NodeId> = HashSet::with_capacity(nodes.len());
     for node in nodes.iter() {
         let _: Option<&A11yNode> = by_id.insert(node.get_id(), node);
-        for &cid in node.get_children().iter() {
-            let _: bool = child_ids.insert(cid);
+        if A11yDomTag::from_role(node.get_props().get_role()) != A11yDomTag::Input {
+            for &cid in node.get_children().iter() {
+                if cid != node.get_id() {
+                    let _: bool = child_ids.insert(cid);
+                }
+            }
         }
     }
-    root_el.set_text_content(Some(""));
-    let mut visited: HashSet<NodeId> = HashSet::with_capacity(nodes.len());
-    for node in nodes.iter() {
-        if child_ids.contains(&node.get_id()) {
+    for &rem_id in plan.get_remove().iter() {
+        let removed_el: Option<Element> =
+            WEB_A11Y_NODE_ELEMENTS.with(|cell: &RefCell<HashMap<NodeId, Element>>| {
+                cell.try_borrow_mut()
+                    .ok()
+                    .and_then(|mut map: RefMut<'_, HashMap<NodeId, Element>>| map.remove(&rem_id))
+            });
+        WEB_A11Y_NODE_TAGS.with(|cell: &RefCell<HashMap<NodeId, A11yDomTag>>| {
+            if let Ok(mut map) = cell.try_borrow_mut() {
+                let _: Option<A11yDomTag> = map.remove(&rem_id);
+            }
+        });
+        if let Some(el) = removed_el {
+            el.remove();
+        }
+    }
+    for &new_id in plan.get_create().iter() {
+        let Some(node) = by_id.get(&new_id).copied() else {
             continue;
-        }
-        if let Some(el) = web_build_a11y_element(&doc, node, &by_id, &mut visited) {
-            drop(root_el.append_child(&el));
+        };
+        let tag: A11yDomTag = A11yDomTag::from_role(node.get_props().get_role());
+        let tag_name: &str = match tag {
+            A11yDomTag::Div => WEB_A11Y_DIV_TAG,
+            A11yDomTag::Button => WEB_A11Y_BUTTON_TAG,
+            A11yDomTag::Input => WEB_A11Y_INPUT_TAG,
+        };
+        let Ok(el) = doc.create_element(tag_name) else {
+            continue;
+        };
+        web_patch_a11y_element(&el, node, tag);
+        WEB_A11Y_NODE_ELEMENTS.with(|cell: &RefCell<HashMap<NodeId, Element>>| {
+            if let Ok(mut map) = cell.try_borrow_mut() {
+                let _: Option<Element> = map.insert(new_id, el);
+            }
+        });
+        WEB_A11Y_NODE_TAGS.with(|cell: &RefCell<HashMap<NodeId, A11yDomTag>>| {
+            if let Ok(mut map) = cell.try_borrow_mut() {
+                let _: Option<A11yDomTag> = map.insert(new_id, tag);
+            }
+        });
+    }
+    for &patch_id in plan.get_patch_in_place().iter() {
+        let Some(node) = by_id.get(&patch_id).copied() else {
+            continue;
+        };
+        let tag: A11yDomTag = A11yDomTag::from_role(node.get_props().get_role());
+        let el_opt: Option<Element> =
+            WEB_A11Y_NODE_ELEMENTS.with(|cell: &RefCell<HashMap<NodeId, Element>>| {
+                cell.try_borrow()
+                    .ok()
+                    .and_then(|map: Ref<'_, HashMap<NodeId, Element>>| map.get(&patch_id).cloned())
+            });
+        if let Some(el) = el_opt {
+            web_patch_a11y_element(&el, node, tag);
         }
     }
-    for node in nodes.iter() {
-        if !visited.contains(&node.get_id())
-            && let Some(el) = web_build_a11y_element(&doc, node, &by_id, &mut visited)
-        {
-            drop(root_el.append_child(&el));
+    for &parent_opt in plan.get_reorder_parents().iter() {
+        match parent_opt {
+            None => {
+                let desired: Vec<Element> =
+                    WEB_A11Y_NODE_ELEMENTS.with(|cell: &RefCell<HashMap<NodeId, Element>>| {
+                        let Ok(map) = cell.try_borrow() else {
+                            return Vec::new();
+                        };
+                        let mut out: Vec<Element> = Vec::new();
+                        for node in nodes.iter() {
+                            if !child_ids.contains(&node.get_id())
+                                && let Some(el) = map.get(&node.get_id())
+                            {
+                                out.push(el.clone());
+                            }
+                        }
+                        out
+                    });
+                web_reconcile_child_order(&root_el, &desired);
+            }
+            Some(parent_id) => {
+                let Some(parent_node) = by_id.get(&parent_id).copied() else {
+                    continue;
+                };
+                if A11yDomTag::from_role(parent_node.get_props().get_role()) == A11yDomTag::Input {
+                    continue;
+                }
+                let parent_and_children: Option<(Element, Vec<Element>)> = WEB_A11Y_NODE_ELEMENTS
+                    .with(|cell: &RefCell<HashMap<NodeId, Element>>| {
+                        let Ok(map) = cell.try_borrow() else {
+                            return None;
+                        };
+                        let parent_el: Element = map.get(&parent_id)?.clone();
+                        let mut out: Vec<Element> =
+                            Vec::with_capacity(parent_node.get_children().len());
+                        for &cid in parent_node.get_children().iter() {
+                            if cid != parent_id
+                                && let Some(child_el) = map.get(&cid)
+                            {
+                                out.push(child_el.clone());
+                            }
+                        }
+                        Some((parent_el, out))
+                    });
+                if let Some((parent_el, desired)) = parent_and_children {
+                    web_reconcile_child_order(&parent_el, &desired);
+                }
+            }
         }
     }
+    WEB_A11Y_INITIALIZED.with(|flag: &Cell<bool>| flag.set(true));
 }
 
 /// Announces `announcement` through the visually hidden polite or assertive `aria-live` DOM region.

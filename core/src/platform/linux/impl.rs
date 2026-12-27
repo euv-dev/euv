@@ -831,6 +831,9 @@ impl Default for LinuxPlatform {
     /// - `Self` - Initialized Linux backend.
     fn default() -> Self {
         let (wake_read_fd, wake_write_fd): (i32, i32) = linux_create_wake_pipe();
+        if wake_write_fd >= 0 {
+            LINUX_ACTIVE_WAKE_WRITE_FD.store(wake_write_fd, Ordering::Release);
+        }
         Self {
             next_id: 1,
             x11_lib: 0,
@@ -1421,7 +1424,16 @@ impl WindowController for LinuxPlatform {
                 if self.get_windows().is_empty()
                     && (self.get_wake_read_fd() >= 0 || self.get_wake_write_fd() >= 0)
                 {
-                    linux_close_wake_pipe(self.get_wake_read_fd(), self.get_wake_write_fd());
+                    let prev_write_fd: i32 = self.get_wake_write_fd();
+                    if prev_write_fd >= 0 {
+                        let _: Result<i32, i32> = LINUX_ACTIVE_WAKE_WRITE_FD.compare_exchange(
+                            prev_write_fd,
+                            -1,
+                            Ordering::AcqRel,
+                            Ordering::Acquire,
+                        );
+                    }
+                    linux_close_wake_pipe(self.get_wake_read_fd(), prev_write_fd);
                     self.set_wake_read_fd(-1);
                     self.set_wake_write_fd(-1);
                 }
@@ -1523,12 +1535,22 @@ impl WindowController for LinuxPlatform {
                 }
                 Ok(())
             }
+            WindowCommand::SetVisible(id, visible) => {
+                let rec: &mut LinuxWindowRecord = self
+                    .get_mut_windows()
+                    .get_mut(&id)
+                    .ok_or(PlatformError::WindowNotFound(id.get_value()))?;
+                rec.get_mut_config().set_visible(visible);
+                if visible && !rec.get_is_wayland() && rec.get_revealed() {
+                    linux_x11_raise_window(rec.get_display(), rec.get_window());
+                }
+                Ok(())
+            }
             WindowCommand::SetPosition(id, _, _)
             | WindowCommand::ToggleMaximize(id)
             | WindowCommand::SetResizable(id, _)
             | WindowCommand::SetDecorations(id, _)
             | WindowCommand::SetAlwaysOnTop(id, _)
-            | WindowCommand::SetVisible(id, _)
             | WindowCommand::SetStatusBarStyle(id, _) => {
                 if !self.get_windows().contains_key(&id) {
                     return Err(PlatformError::WindowNotFound(id.get_value()));
@@ -2064,6 +2086,28 @@ impl PlatformBackend for LinuxPlatform {
         self.get_active_present_mode()
     }
 
+    /// Synchronizes the native X11 window backing color for `id` so resize/reveal edges never flash black or white.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable Linux platform.
+    /// - `WindowId` - Target window handle.
+    /// - `Color` - Effective opaque theme or root background color.
+    fn set_window_background_color(&mut self, id: WindowId, color: Color) {
+        let Some(rec) = self.get_windows().get(&id) else {
+            return;
+        };
+        if !rec.get_is_wayland() {
+            linux_x11_set_window_background(
+                rec.get_display(),
+                rec.get_window(),
+                color,
+                rec.get_depth(),
+                !rec.get_revealed(),
+            );
+        }
+    }
+
     /// Synchronizes focused input text and UTF-16 selection range into Wayland `zwp_text_input_v3.set_surrounding_text`.
     ///
     /// # Arguments
@@ -2159,7 +2203,16 @@ impl Drop for LinuxPlatform {
             let _: Result<(), PlatformError> = self.apply_command(WindowCommand::Close(id));
         }
         if self.get_wake_read_fd() >= 0 || self.get_wake_write_fd() >= 0 {
-            linux_close_wake_pipe(self.get_wake_read_fd(), self.get_wake_write_fd());
+            let prev_write_fd: i32 = self.get_wake_write_fd();
+            if prev_write_fd >= 0 {
+                let _: Result<i32, i32> = LINUX_ACTIVE_WAKE_WRITE_FD.compare_exchange(
+                    prev_write_fd,
+                    -1,
+                    Ordering::AcqRel,
+                    Ordering::Acquire,
+                );
+            }
+            linux_close_wake_pipe(self.get_wake_read_fd(), prev_write_fd);
             self.set_wake_read_fd(-1);
             self.set_wake_write_fd(-1);
         }

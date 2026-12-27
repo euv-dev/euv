@@ -1511,7 +1511,9 @@ pub fn euv_web_boot() {
                     || WEB_PENDING_SCROLL
                         .with(|cell: &Cell<Option<(f32, f32, f32, f32)>>| cell.get().is_some())
                     || Context::is_frame_needed();
-                if still_active && web_should_pump_frames() {
+                let err_capped: bool =
+                    WEB_CONSECUTIVE_FRAME_ERRORS.with(Cell::get) >= WEB_FRAME_ERROR_BACKOFF_CAP;
+                if still_active && !err_capped && web_should_pump_frames() {
                     web_start_raf_pump(&win_raf);
                 } else {
                     WEB_RAF_LAST_TS.with(|ts_cell: &Cell<f64>| ts_cell.set(0.0));
@@ -2293,6 +2295,8 @@ fn web_sync_route_from_browser_history(win: &Window) {
         let _: bool = web_sync_safe_area();
         web_mark_needs_frame();
         web_start_raf_pump(win);
+    } else {
+        web_push_deferred_event(WebDeferredEvent::HistoryRouteSync(raw_hash));
     }
     if let Ok(href) = win.location().href() {
         web_dispatch_system_event(SystemEvent::DeepLink(href));
@@ -2791,9 +2795,75 @@ fn web_has_render_work() -> bool {
     })
 }
 
+/// Resets the consecutive Web frame error counter and retry backoff window after a successful frame or recovery wakeup.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+fn web_reset_frame_errors() {
+    WEB_CONSECUTIVE_FRAME_ERRORS.with(|count: &Cell<u32>| count.set(0));
+    WEB_FRAME_ERROR_NEXT_RETRY_MS.with(|ts: &Cell<f64>| ts.set(0.0));
+}
+
+/// Returns `true` when consecutive Web frame errors require deferring the current render attempt under bounded backoff.
+///
+/// # Arguments
+///
+/// - `f64` - Current monotonic browser timestamp in milliseconds.
+///
+/// # Returns
+///
+/// - `bool` - `true` while retry backoff is active or the error cap has paused automatic retries.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+fn web_frame_error_backoff_active(now_ms: f64) -> bool {
+    let count: u32 = WEB_CONSECUTIVE_FRAME_ERRORS.with(Cell::get);
+    if count == 0 {
+        return false;
+    }
+    if count >= WEB_FRAME_ERROR_BACKOFF_CAP {
+        return true;
+    }
+    let next_retry_ms: f64 = WEB_FRAME_ERROR_NEXT_RETRY_MS.with(Cell::get);
+    next_retry_ms > 0.0 && now_ms < next_retry_ms
+}
+
+/// Records a Web frame step error with bounded console diagnostics and exponential retry backoff.
+///
+/// # Arguments
+///
+/// - `&str` - Static context label identifying the failing frame call site.
+/// - `&PlatformError` - Error returned by `App::step_game_frame` or `App::step_frame`.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+fn web_record_frame_error(context: &str, err: &PlatformError) {
+    let next_count: u32 = WEB_CONSECUTIVE_FRAME_ERRORS.with(|count: &Cell<u32>| {
+        let updated: u32 = count.get().saturating_add(1);
+        count.set(updated);
+        updated
+    });
+    let shift: u32 = next_count.saturating_sub(1).min(8);
+    let factor: f64 = f64::from(1u32 << shift);
+    let delay_ms: f64 =
+        (WEB_FRAME_ERROR_BACKOFF_BASE_MS * factor).min(WEB_FRAME_ERROR_BACKOFF_MAX_MS);
+    let next_retry_ms: f64 = web_now_ms(None) + delay_ms;
+    WEB_FRAME_ERROR_NEXT_RETRY_MS.with(|ts: &Cell<f64>| ts.set(next_retry_ms));
+    if next_count <= WEB_FRAME_ERROR_LOG_LIMIT {
+        web_sys::console::error_1(&JsValue::from_str(&format!(
+            "[euv-example] {context} failed ({next_count}/{WEB_FRAME_ERROR_BACKOFF_CAP}): {err}"
+        )));
+    } else if next_count == WEB_FRAME_ERROR_BACKOFF_CAP {
+        web_sys::console::error_1(&JsValue::from_str(&format!(
+            "[euv-example] {context} reached backoff cap ({WEB_FRAME_ERROR_BACKOFF_CAP}); pausing automatic retries: {err}"
+        )));
+    }
+}
+
 /// Marks the coalesced Web animation-frame render flag and wakes the demand-driven `requestAnimationFrame` pump if parked.
 #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn web_mark_needs_frame() {
+    let err_count: u32 = WEB_CONSECUTIVE_FRAME_ERRORS.with(Cell::get);
+    if err_count >= WEB_FRAME_ERROR_BACKOFF_CAP {
+        let next_retry_ms: f64 = WEB_FRAME_ERROR_NEXT_RETRY_MS.with(Cell::get);
+        if web_now_ms(None) >= next_retry_ms {
+            web_reset_frame_errors();
+        }
+    }
     WEB_NEEDS_FRAME.with(|flag: &Cell<bool>| flag.set(true));
     let idle: bool = WEB_RAF_ID.with(|id_cell: &Cell<Option<i32>>| id_cell.get().is_none());
     if idle && let Some(win) = window() {
@@ -2889,17 +2959,18 @@ fn web_has_active_game_viewport() -> bool {
     })
 }
 
-/// Flushes coalesced pointer-move and wheel scroll slots into `app` once per rAF or before a discrete pointer/key event.
+/// Flushes coalesced pointer-move, wheel scroll, and deferred DOM events into `app` once per rAF or before a discrete pointer/key event.
 ///
 /// # Arguments
 ///
 /// - `&mut App` - Active WebAssembly showcase application.
+/// - `&ShowcaseState` - Active reactive showcase state for deferred history route reconciliation.
 ///
 /// # Returns
 ///
 /// - `bool` - `true` when drained inputs modified scene revision, cursor, drag state, or scroll position.
 #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
-fn web_flush_pending_inputs(app: &mut App) -> bool {
+fn web_flush_pending_inputs(app: &mut App, state: &ShowcaseState) -> bool {
     let mut needs_redraw: bool = false;
     let mut deferred_batch: Vec<WebDeferredEvent> = Vec::new();
     WEB_DEFERRED_EVENTS.with(|queue: &RefCell<WebDeferredEventQueue>| {
@@ -2936,6 +3007,13 @@ fn web_flush_pending_inputs(app: &mut App) -> bool {
                         app.dispatch_window_event(WindowEvent::TextInput(wid, key));
                     }
                 }
+                WebDeferredEvent::KeyUp { key, code, mods } => {
+                    let mapped: KeyCode = web_map_key(&key, &code);
+                    app.dispatch_window_event(WindowEvent::KeyUp(
+                        wid,
+                        KeyEvent::new(mapped, mods, false),
+                    ));
+                }
                 WebDeferredEvent::TextInput(text) => {
                     app.dispatch_window_event(WindowEvent::TextInput(wid, text));
                 }
@@ -2966,6 +3044,12 @@ fn web_flush_pending_inputs(app: &mut App) -> bool {
                         },
                         (),
                     );
+                }
+                WebDeferredEvent::HistoryRouteSync(raw_hash) => {
+                    let prev_guard: bool =
+                        WEB_SYNCING_FROM_HISTORY.with(|flag: &Cell<bool>| flag.replace(true));
+                    let _: String = apply_showcase_history_route(app, state, &raw_hash);
+                    WEB_SYNCING_FROM_HISTORY.with(|flag: &Cell<bool>| flag.set(prev_guard));
                 }
             }
             needs_redraw = true;
@@ -3028,9 +3112,9 @@ fn web_drain_pending_inputs_for_raf() -> bool {
     }
     WEB_SHOWCASE_RUNTIME.with(|slot: &RefCell<Option<(App, ShowcaseState)>>| {
         if let Ok(mut borrow) = slot.try_borrow_mut()
-            && let Some((app, _)) = borrow.as_mut()
+            && let Some((app, state)) = borrow.as_mut()
         {
-            web_flush_pending_inputs(app)
+            web_flush_pending_inputs(app, state)
         } else {
             false
         }
@@ -3075,9 +3159,9 @@ fn web_queue_pointer_down_event(ptr: PointerEvent) {
     let mut queued: bool = false;
     WEB_SHOWCASE_RUNTIME.with(|slot: &RefCell<Option<(App, ShowcaseState)>>| {
         if let Ok(mut borrow) = slot.try_borrow_mut()
-            && let Some((app, _)) = borrow.as_mut()
+            && let Some((app, state)) = borrow.as_mut()
         {
-            let _: bool = web_flush_pending_inputs(app);
+            let _: bool = web_flush_pending_inputs(app, state);
             let wid: WindowId = app.get_window_state().get_id();
             app.dispatch_window_event(WindowEvent::PointerDown(wid, ptr));
             queued = true;
@@ -3101,9 +3185,9 @@ fn web_queue_pointer_up_event(ptr: PointerEvent) {
     let mut fs_exited: bool = false;
     WEB_SHOWCASE_RUNTIME.with(|slot: &RefCell<Option<(App, ShowcaseState)>>| {
         if let Ok(mut borrow) = slot.try_borrow_mut()
-            && let Some((app, _)) = borrow.as_mut()
+            && let Some((app, state)) = borrow.as_mut()
         {
-            let _: bool = web_flush_pending_inputs(app);
+            let _: bool = web_flush_pending_inputs(app, state);
             let was_fs: bool = app.is_immersive_fullscreen() || EuvFullscreenContext::is_active();
             let wid: WindowId = app.get_window_state().get_id();
             app.dispatch_window_event(WindowEvent::PointerUp(wid, ptr));
@@ -3132,9 +3216,9 @@ fn web_queue_pointer_cancel(pointer_id: u64) {
     let mut queued: bool = false;
     WEB_SHOWCASE_RUNTIME.with(|slot: &RefCell<Option<(App, ShowcaseState)>>| {
         if let Ok(mut borrow) = slot.try_borrow_mut()
-            && let Some((app, _)) = borrow.as_mut()
+            && let Some((app, state)) = borrow.as_mut()
         {
-            let _: bool = web_flush_pending_inputs(app);
+            let _: bool = web_flush_pending_inputs(app, state);
             let wid: WindowId = app.get_window_state().get_id();
             app.dispatch_window_event(WindowEvent::PointerCancel(wid, pointer_id));
             queued = true;
@@ -3186,8 +3270,9 @@ fn web_queue_key_down(key: &str, code_str: &str, mods: Modifiers, repeat: bool) 
     let mut queued: bool = false;
     WEB_SHOWCASE_RUNTIME.with(|slot: &RefCell<Option<(App, ShowcaseState)>>| {
         if let Ok(mut borrow) = slot.try_borrow_mut()
-            && let Some((app, _)) = borrow.as_mut()
+            && let Some((app, state)) = borrow.as_mut()
         {
+            let _: bool = web_flush_pending_inputs(app, state);
             let wid: WindowId = app.get_window_state().get_id();
             let code: KeyCode = web_map_key(key, code_str);
             let key_ev: WindowEvent = WindowEvent::KeyDown(wid, KeyEvent::new(code, mods, repeat));
@@ -3615,15 +3700,27 @@ fn web_native_action_bridge(kind: &str, arg1: &str, arg2: &str) -> bool {
 /// - `Modifiers` - Active Shift/Ctrl/Alt/Meta modifier flags from the DOM `KeyboardEvent`.
 #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn web_queue_key_up(key: &str, code_str: &str, mods: Modifiers) {
+    let mut dispatched: bool = false;
     WEB_SHOWCASE_RUNTIME.with(|slot: &RefCell<Option<(App, ShowcaseState)>>| {
         if let Ok(mut borrow) = slot.try_borrow_mut()
-            && let Some((app, _)) = borrow.as_mut()
+            && let Some((app, state)) = borrow.as_mut()
         {
+            let _: bool = web_flush_pending_inputs(app, state);
             let wid: WindowId = app.get_window_state().get_id();
             let code: KeyCode = web_map_key(key, code_str);
             app.dispatch_window_event(WindowEvent::KeyUp(wid, KeyEvent::new(code, mods, false)));
+            dispatched = true;
         }
     });
+    if dispatched {
+        web_mark_needs_frame();
+    } else {
+        web_push_deferred_event(WebDeferredEvent::KeyUp {
+            key: key.to_string(),
+            code: code_str.to_string(),
+            mods,
+        });
+    }
 }
 
 /// Reads the browser's live CSS viewport `(width, height)` preferring `visualViewport` (when not pinch-zoomed) and `documentElement.clientWidth/Height` before `innerWidth/Height`.
@@ -3958,6 +4055,10 @@ pub(crate) fn resolve_web_live_presentation_path(
 /// - `u64` - Rendered frame hash.
 #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 fn web_flush_frame(dt_secs: f32) -> u64 {
+    let now_ms: f64 = web_now_ms(None);
+    if web_frame_error_backoff_active(now_ms) {
+        return 0;
+    }
     WEB_SHOWCASE_RUNTIME.with(|slot: &RefCell<Option<(App, ShowcaseState)>>| {
         let mut borrow: RefMut<'_, Option<(App, ShowcaseState)>> = match slot.try_borrow_mut() {
             Ok(guard) => guard,
@@ -4005,11 +4106,12 @@ fn web_flush_frame(dt_secs: f32) -> u64 {
             app.set_adaptive_switch_mode(desired_mode);
         }
         let step_stats: Option<FrameStats> = match app.step_game_frame(dt_secs) {
-            Ok(stats) => Some(stats),
+            Ok(stats) => {
+                web_reset_frame_errors();
+                Some(stats)
+            }
             Err(err) => {
-                web_sys::console::error_1(&JsValue::from_str(&format!(
-                    "[euv-example] web frame step failed: {err}"
-                )));
+                web_record_frame_error(WEB_ERR_CTX_STEP_FRAME, &err);
                 None
             }
         };
@@ -4056,6 +4158,7 @@ fn web_flush_frame(dt_secs: f32) -> u64 {
 #[wasm_bindgen]
 pub fn euv_example_web_start() -> u64 {
     ReactiveRuntime::reset();
+    web_reset_frame_errors();
     Context::register_frame_wakeup(web_mark_needs_frame);
     let (left, top, css_w, css_h, dpr): (f64, f64, f64, f64, f32) = web_query_initial_viewport();
     WEB_CACHED_VIEWPORT.with(|cell: &Cell<(f64, f64, f64, f64, f32)>| {
@@ -4118,11 +4221,12 @@ pub fn euv_example_web_start() -> u64 {
                 (),
             );
             let init_stats: Option<FrameStats> = match app.step_frame() {
-                Ok(stats) => Some(stats),
+                Ok(stats) => {
+                    web_reset_frame_errors();
+                    Some(stats)
+                }
                 Err(err) => {
-                    web_sys::console::error_1(&JsValue::from_str(&format!(
-                        "[euv-example] web initial frame failed: {err}"
-                    )));
+                    web_record_frame_error(WEB_ERR_CTX_INIT_FRAME, &err);
                     None
                 }
             };
@@ -4480,9 +4584,16 @@ pub fn euv_web_resize(width: u32, height: u32, dpr: f32) -> u64 {
             }
         }
         app.set_exact_physical_viewport(phys_w, phys_h, scale);
-        app.step_frame()
-            .map(|stats: FrameStats| stats.get_frame_hash())
-            .unwrap_or(0)
+        match app.step_frame() {
+            Ok(stats) => {
+                web_reset_frame_errors();
+                stats.get_frame_hash()
+            }
+            Err(err) => {
+                web_record_frame_error(WEB_ERR_CTX_STEP_FRAME, &err);
+                0
+            }
+        }
     })
 }
 

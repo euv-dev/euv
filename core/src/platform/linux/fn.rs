@@ -258,6 +258,9 @@ pub(crate) fn linux_x11_syms() -> &'static LinuxX11Syms {
                 filter_event: linux_dlsym(x11, SYM_X_FILTER_EVENT) as usize,
                 utf8_lookup_string: linux_dlsym(x11, SYM_X_UTF8_LOOKUP_STRING) as usize,
                 utf8_reset_ic: linux_dlsym(x11, SYM_X_UTF8_RESET_IC) as usize,
+                set_window_background: linux_dlsym(x11, SYM_X_SET_WINDOW_BACKGROUND) as usize,
+                clear_window: linux_dlsym(x11, SYM_X_CLEAR_WINDOW) as usize,
+                raise_window: linux_dlsym(x11, SYM_X_RAISE_WINDOW) as usize,
             };
             if syms.set_error_handler != 0 {
                 let set_handler: unsafe extern "C" fn(
@@ -555,6 +558,16 @@ pub(crate) fn linux_signal_wake_pipe(write_fd: i32) -> bool {
     let byte: [u8; 1] = [1];
     // SAFETY: Writes 1 byte to a valid non-blocking pipe write descriptor.
     unsafe { write(write_fd, byte.as_ptr().cast::<c_void>(), 1) == 1 }
+}
+
+/// Signals the currently registered active `LinuxPlatform` wakeup pipe so idle `poll()` resumes immediately from background threads.
+///
+/// # Returns
+///
+/// - `bool` - `true` when a wakeup byte was written to the active wake pipe.
+pub(crate) fn linux_wake_active_event_loop() -> bool {
+    let write_fd: i32 = LINUX_ACTIVE_WAKE_WRITE_FD.load(Ordering::Acquire);
+    linux_signal_wake_pipe(write_fd)
 }
 
 /// Drains all queued bytes from the non-blocking wakeup pipe read descriptor.
@@ -5563,7 +5576,19 @@ pub(crate) fn linux_create_native_window(
                     .round()
                     .max(1.0) as u32;
                 let (pos_x, pos_y): (i32, i32) = config.position_value().unwrap_or((0, 0));
-                let win: u64 = x_create(display, root, pos_x, pos_y, phys_w, phys_h, 0, 0, 0);
+                let depth: u32 = if x11.default_depth != 0 {
+                    let x_dep: unsafe extern "C" fn(*mut c_void, i32) -> i32 =
+                        transmute(x11.default_depth as *const c_void);
+                    x_dep(display, screen).max(24) as u32
+                } else {
+                    24
+                };
+                let init_bg: Color =
+                    linux_initial_window_bg_color(config, detect_linux_system_theme());
+                let bg_pixel: u64 = linux_x11_color_to_pixel(init_bg, depth);
+                let win: u64 = x_create(
+                    display, root, pos_x, pos_y, phys_w, phys_h, 0, bg_pixel, bg_pixel,
+                );
                 let gc: usize = if x11.default_gc != 0 {
                     let x_gc: unsafe extern "C" fn(*mut c_void, i32) -> *mut c_void =
                         transmute(x11.default_gc as *const c_void);
@@ -5577,13 +5602,6 @@ pub(crate) fn linux_create_native_window(
                     x_vis(display, screen) as usize
                 } else {
                     0
-                };
-                let depth: u32 = if x11.default_depth != 0 {
-                    let x_dep: unsafe extern "C" fn(*mut c_void, i32) -> i32 =
-                        transmute(x11.default_depth as *const c_void);
-                    x_dep(display, screen).max(24) as u32
-                } else {
-                    24
                 };
                 if x11.select_input != 0 {
                     let x_select: unsafe extern "C" fn(*mut c_void, u64, isize) -> i32 =
@@ -6927,6 +6945,171 @@ pub(crate) fn linux_x11_set_pointer_lock(
             (false, (cx, cy))
         }
     }
+}
+
+/// Converts an sRGB `Color` into a packed X11 TrueColor pixel value for visual `depth`.
+///
+/// # Arguments
+///
+/// - `Color` - Source sRGB color.
+/// - `u32` - X11 visual depth in bits (`15`, `16`, `24`, or `32`).
+///
+/// # Returns
+///
+/// - `u64` - Packed X11 pixel word suitable for `XCreateSimpleWindow` and `XSetWindowBackground`.
+#[must_use]
+pub(crate) fn linux_x11_color_to_pixel(color: Color, depth: u32) -> u64 {
+    let red: u64 = u64::from(color.get_red());
+    let green: u64 = u64::from(color.get_green());
+    let blue: u64 = u64::from(color.get_blue());
+    let alpha: u64 = u64::from(color.get_alpha());
+    if depth >= 32 {
+        (alpha << 24) | (red << 16) | (green << 8) | blue
+    } else if depth == 16 {
+        ((red >> 3) << 11) | ((green >> 2) << 5) | (blue >> 3)
+    } else if depth == 15 {
+        ((red >> 3) << 10) | ((green >> 3) << 5) | (blue >> 3)
+    } else {
+        (red << 16) | (green << 8) | blue
+    }
+}
+
+/// Resolves the initial X11 cold-start window background color from `config` and detected `system_theme`.
+///
+/// # Arguments
+///
+/// - `&WindowConfig` - Declarative window creation configuration.
+/// - `ThemeMode` - Detected host Linux desktop appearance mode.
+///
+/// # Returns
+///
+/// - `Color` - Opaque initial dark or light backing color eliminating black/white creation flashes.
+#[must_use]
+pub(crate) fn linux_initial_window_bg_color(
+    config: &WindowConfig,
+    system_theme: ThemeMode,
+) -> Color {
+    let is_dark: bool = match config.preferred_theme_value() {
+        Some(ThemeMode::Dark) => true,
+        Some(ThemeMode::Light) => false,
+        None => system_theme == ThemeMode::Dark,
+    };
+    if is_dark {
+        LINUX_INIT_BG_DARK
+    } else {
+        LINUX_INIT_BG_LIGHT
+    }
+}
+
+/// Synchronizes an X11 window's backing pixel color using supplied `syms`, clearing only when `clear_unrevealed` is true.
+///
+/// # Arguments
+///
+/// - `&LinuxX11Syms` - Resolved `libX11.so.6` function-pointer table.
+/// - `usize` - X11 `Display*`.
+/// - `u64` - X11 `Window`.
+/// - `Color` - Effective opaque theme or root background color.
+/// - `u32` - X11 visual depth in bits (`24` or `32`).
+/// - `bool` - When `true`, issues `XClearWindow` because the window has not yet presented a frame.
+pub(crate) fn linux_x11_set_window_background_with_syms(
+    syms: &LinuxX11Syms,
+    display: usize,
+    window: u64,
+    color: Color,
+    depth: u32,
+    clear_unrevealed: bool,
+) {
+    if display == 0 || window == 0 || syms.set_window_background == 0 {
+        return;
+    }
+    let dpy: *mut c_void = display as *mut c_void;
+    let pixel: u64 = linux_x11_color_to_pixel(color, depth);
+    // SAFETY: Valid `XSetWindowBackground(Display*, Window, unsigned long)` call on an open X11 display.
+    unsafe {
+        let set_bg_fn: unsafe extern "C" fn(*mut c_void, u64, u64) -> i32 =
+            transmute(syms.set_window_background as *const c_void);
+        let _: i32 = set_bg_fn(dpy, window, pixel);
+    }
+    if clear_unrevealed && syms.clear_window != 0 {
+        // SAFETY: Valid `XClearWindow(Display*, Window)` call on an unrevealed X11 window.
+        unsafe {
+            let clear_fn: unsafe extern "C" fn(*mut c_void, u64) -> i32 =
+                transmute(syms.clear_window as *const c_void);
+            let _: i32 = clear_fn(dpy, window);
+        }
+    }
+    if syms.flush != 0 {
+        // SAFETY: Valid `XFlush(Display*)` call.
+        unsafe {
+            let flush_fn: unsafe extern "C" fn(*mut c_void) -> i32 =
+                transmute(syms.flush as *const c_void);
+            let _: i32 = flush_fn(dpy);
+        }
+    }
+}
+
+/// Synchronizes an X11 window's backing pixel color via the cached process-wide `libX11.so.6` symbol table.
+///
+/// # Arguments
+///
+/// - `usize` - X11 `Display*`.
+/// - `u64` - X11 `Window`.
+/// - `Color` - Effective opaque theme or root background color.
+/// - `u32` - X11 visual depth in bits (`24` or `32`).
+/// - `bool` - When `true`, issues `XClearWindow` because the window has not yet presented a frame.
+pub(crate) fn linux_x11_set_window_background(
+    display: usize,
+    window: u64,
+    color: Color,
+    depth: u32,
+    clear_unrevealed: bool,
+) {
+    linux_x11_set_window_background_with_syms(
+        linux_x11_syms(),
+        display,
+        window,
+        color,
+        depth,
+        clear_unrevealed,
+    );
+}
+
+/// Raises an X11 window to the top of the window stack using supplied `syms`.
+///
+/// # Arguments
+///
+/// - `&LinuxX11Syms` - Resolved `libX11.so.6` function-pointer table.
+/// - `usize` - X11 `Display*`.
+/// - `u64` - X11 `Window`.
+pub(crate) fn linux_x11_raise_window_with_syms(syms: &LinuxX11Syms, display: usize, window: u64) {
+    if display == 0 || window == 0 || syms.raise_window == 0 {
+        return;
+    }
+    let dpy: *mut c_void = display as *mut c_void;
+    // SAFETY: Valid `XRaiseWindow(Display*, Window)` call on an open X11 display.
+    unsafe {
+        let raise_fn: unsafe extern "C" fn(*mut c_void, u64) -> i32 =
+            transmute(syms.raise_window as *const c_void);
+        let _: i32 = raise_fn(dpy, window);
+    }
+    if syms.flush != 0 {
+        // SAFETY: Valid `XFlush(Display*)` call.
+        unsafe {
+            let flush_fn: unsafe extern "C" fn(*mut c_void) -> i32 =
+                transmute(syms.flush as *const c_void);
+            let _: i32 = flush_fn(dpy);
+        }
+    }
+}
+
+/// Raises an X11 window to the top of the window stack via the process-wide cached `libX11.so.6` symbol table.
+///
+/// # Arguments
+///
+/// - `usize` - X11 `Display*`.
+/// - `u64` - X11 `Window`.
+pub(crate) fn linux_x11_raise_window(display: usize, window: u64) {
+    linux_x11_raise_window_with_syms(linux_x11_syms(), display, window);
 }
 
 /// Applies `cursor` to an X11 window via cached `XCreateFontCursor` / `XDefineCursor` / `XUndefineCursor`.

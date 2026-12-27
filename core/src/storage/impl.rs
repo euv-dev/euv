@@ -31,11 +31,13 @@ impl KeyValueStore {
         }
         #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
         {
+            let initial: HashMap<String, String> =
+                GuestSdkHost::guest_storage_hydrate_namespace(&safe_ns);
             Self {
                 namespace: safe_ns,
                 file_path: None,
                 use_platform_backend: true,
-                entries: Arc::new(RwLock::new(HashMap::new())),
+                entries: Arc::new(RwLock::new(initial)),
             }
         }
     }
@@ -165,9 +167,14 @@ impl KeyValueStore {
         {
             if *use_platform_backend {
                 let full_key: String = format!("{namespace}:{key}");
-                let payload: Vec<u8> =
-                    encode_guest_storage_op(KV_GUEST_STORAGE_OP_GET, &full_key, "");
-                let _: u64 = GuestSdkHost::host_storage_op(&payload);
+                if let Some(found) =
+                    GuestSdkHost::guest_storage_get_with(&full_key, GuestSdkHost::host_storage_op)
+                {
+                    if let Some(mut guard) = safe_rwlock_write(entries) {
+                        let _: Option<String> = guard.insert(key.to_string(), found.clone());
+                    }
+                    return Some(found);
+                }
             }
         }
         #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
@@ -224,9 +231,11 @@ impl KeyValueStore {
             let _: (&Option<PathBuf>, &HashMap<String, String>) = (file_path, &snapshot);
             if *use_platform_backend {
                 let full_key: String = format!("{namespace}:{key}");
-                let payload: Vec<u8> =
-                    encode_guest_storage_op(KV_GUEST_STORAGE_OP_SET, &full_key, value);
-                let _: u64 = GuestSdkHost::host_storage_op(&payload);
+                let _: u64 = GuestSdkHost::guest_storage_set_with(
+                    &full_key,
+                    value,
+                    GuestSdkHost::host_storage_op,
+                );
             }
             true
         }
@@ -255,6 +264,19 @@ impl KeyValueStore {
             let prev: Option<String> = guard.remove(key);
             (prev, guard.clone())
         };
+        #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
+        {
+            let _: (&Option<PathBuf>, &HashMap<String, String>) = (file_path, &snapshot);
+            if *use_platform_backend {
+                let full_key: String = format!("{namespace}:{key}");
+                let cached_prev: Option<String> = GuestSdkHost::guest_storage_remove_with(
+                    &full_key,
+                    GuestSdkHost::host_storage_op,
+                );
+                return removed.or(cached_prev);
+            }
+        }
+        #[cfg(not(all(target_arch = "wasm32", feature = "guest-wasm")))]
         if removed.is_some() {
             #[cfg(not(target_arch = "wasm32"))]
             {
@@ -269,16 +291,6 @@ impl KeyValueStore {
                 if *use_platform_backend && let Some(storage) = browser_local_storage() {
                     let full_key: String = format!("{}{key}", web_kv_prefix(namespace));
                     let _: Result<(), JsValue> = storage.remove_item(&full_key);
-                }
-            }
-            #[cfg(all(target_arch = "wasm32", feature = "guest-wasm"))]
-            {
-                let _: (&Option<PathBuf>, &HashMap<String, String>) = (file_path, &snapshot);
-                if *use_platform_backend {
-                    let full_key: String = format!("{namespace}:{key}");
-                    let payload: Vec<u8> =
-                        encode_guest_storage_op(KV_GUEST_STORAGE_OP_REMOVE, &full_key, "");
-                    let _: u64 = GuestSdkHost::host_storage_op(&payload);
                 }
             }
         }
@@ -399,9 +411,10 @@ impl KeyValueStore {
             let _: (&Option<PathBuf>, &Vec<String>) = (file_path, &old_keys);
             if *use_platform_backend {
                 let prefix_key: String = format!("{namespace}:");
-                let payload: Vec<u8> =
-                    encode_guest_storage_op(KV_GUEST_STORAGE_OP_CLEAR, &prefix_key, "");
-                let _: u64 = GuestSdkHost::host_storage_op(&payload);
+                let _: u64 = GuestSdkHost::guest_storage_clear_with(
+                    &prefix_key,
+                    GuestSdkHost::host_storage_op,
+                );
             }
         }
     }

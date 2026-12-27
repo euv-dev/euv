@@ -635,10 +635,42 @@ unsafe extern "system" {
         dw_milliseconds: u32,
         dw_wake_mask: u32,
     ) -> u32;
+    /// Fills a client rectangle on a Win32 device context using a solid GDI `HBRUSH`.
+    ///
+    /// # Arguments
+    ///
+    /// - `isize` - Destination `HDC`.
+    /// - `*const Win32Rect` - Rectangle to fill in client coordinates.
+    /// - `isize` - Solid GDI brush handle (`HBRUSH`).
+    ///
+    /// # Returns
+    ///
+    /// - `i32` - Non-zero on success.
+    fn FillRect(hdc: isize, lprc: *const Win32Rect, hbr: isize) -> i32;
 }
 
 #[link(name = "gdi32")]
 unsafe extern "system" {
+    /// Allocates a solid-color GDI `HBRUSH` from a Win32 `COLORREF` (`0x00BBGGRR`).
+    ///
+    /// # Arguments
+    ///
+    /// - `u32` - Win32 `COLORREF` (`0x00BBGGRR`).
+    ///
+    /// # Returns
+    ///
+    /// - `isize` - Allocated `HBRUSH` handle or `0` on failure.
+    fn CreateSolidBrush(color: u32) -> isize;
+    /// Releases an owned GDI object handle (`HBRUSH`, `HPEN`, `HFONT`, `HBITMAP`).
+    ///
+    /// # Arguments
+    ///
+    /// - `*mut c_void` - GDI object handle (`HGDIOBJ`).
+    ///
+    /// # Returns
+    ///
+    /// - `i32` - Non-zero on success.
+    fn DeleteObject(ho: *mut c_void) -> i32;
     /// Sets the bitmap stretching mode on a Win32 device context (e.g. `HALFTONE`).
     ///
     /// # Arguments
@@ -1160,12 +1192,35 @@ pub(crate) unsafe extern "system" fn win32_wnd_proc(
             return 0;
         }
         WM_DESTROY => {
+            win32_release_window_background_brush(hwnd);
             win32_push_event(hwnd, Win32EventPayload::Destroyed);
         }
         WM_ACTIVATEAPP => {
             win32_push_event(hwnd, Win32EventPayload::Activated(w_param != 0));
         }
         WM_ERASEBKGND => {
+            let hdc: isize = w_param as isize;
+            if hdc != 0 {
+                let brush: isize = WIN32_WINDOW_BG_BRUSHES.with(
+                    |cell: &RefCell<HashMap<isize, (u32, isize)>>| -> isize {
+                        cell.try_borrow()
+                            .ok()
+                            .and_then(|map: Ref<'_, HashMap<isize, (u32, isize)>>| {
+                                map.get(&hwnd).map(|entry: &(u32, isize)| entry.1)
+                            })
+                            .unwrap_or(0)
+                    },
+                );
+                if brush != 0 {
+                    let mut client: Win32Rect = Win32Rect::default();
+                    // SAFETY: `hdc` is the valid device context in `WM_ERASEBKGND` `wParam` and `brush` is a live owned GDI solid brush.
+                    unsafe {
+                        if GetClientRect(hwnd, &mut client) != 0 {
+                            let _: i32 = FillRect(hdc, &client, brush);
+                        }
+                    }
+                }
+            }
             return 1;
         }
         WM_SETCURSOR => {
@@ -1486,6 +1541,8 @@ pub(crate) fn win32_create_window(
                 ERR_WIN32_CREATE_WINDOW.to_string(),
             ));
         }
+        let init_bg: Color = win32_initial_window_bg_color(config, win32_system_theme());
+        win32_apply_window_background_color(hwnd, init_bg);
         if config.get_always_on_top() {
             let _: i32 = SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE_NOSIZE);
         }
@@ -6296,6 +6353,178 @@ pub(crate) fn win32_toggle_maximize(hwnd: usize) {
     }
 }
 
+/// Converts an sRGB `Color` into a Win32 GDI/DWM `COLORREF` (`0x00BBGGRR`).
+///
+/// # Arguments
+///
+/// - `Color` - Source sRGB color.
+///
+/// # Returns
+///
+/// - `u32` - Win32 `COLORREF` packed as `0x00BBGGRR`.
+#[must_use]
+pub(crate) fn win32_color_to_colorref(color: Color) -> u32 {
+    (u32::from(color.get_blue()) << 16)
+        | (u32::from(color.get_green()) << 8)
+        | u32::from(color.get_red())
+}
+
+/// Evaluates whether `color` has dark perceived luminance for Win32 immersive dark title bar selection.
+///
+/// # Arguments
+///
+/// - `Color` - Source sRGB color.
+///
+/// # Returns
+///
+/// - `bool` - `true` when perceived luminance is below the dark threshold.
+#[must_use]
+pub(crate) fn win32_color_is_dark(color: Color) -> bool {
+    let luminance: u32 = u32::from(color.get_red()) * 299
+        + u32::from(color.get_green()) * 587
+        + u32::from(color.get_blue()) * 114;
+    luminance < 128_000
+}
+
+/// Resolves the initial Win32 cold-start window background color from `config` and detected `system_theme`.
+///
+/// # Arguments
+///
+/// - `&WindowConfig` - Declarative window creation configuration.
+/// - `ThemeMode` - Detected host Windows appearance mode.
+///
+/// # Returns
+///
+/// - `Color` - Opaque initial dark or light backing color eliminating white cold-start flashes.
+#[must_use]
+pub(crate) fn win32_initial_window_bg_color(
+    config: &WindowConfig,
+    system_theme: ThemeMode,
+) -> Color {
+    let is_dark: bool = match config.preferred_theme_value() {
+        Some(ThemeMode::Dark) => true,
+        Some(ThemeMode::Light) => false,
+        None => system_theme == ThemeMode::Dark,
+    };
+    if is_dark {
+        WIN32_INIT_BG_DARK
+    } else {
+        WIN32_INIT_BG_LIGHT
+    }
+}
+
+/// Applies `color` to a Win32 window's DWM dark mode, Windows 11 caption color, and cached `WM_ERASEBKGND` solid brush.
+///
+/// # Arguments
+///
+/// - `isize` - Target Win32 `HWND`.
+/// - `Color` - Effective opaque theme or root background color.
+pub(crate) fn win32_apply_window_background_color(hwnd: isize, color: Color) {
+    if hwnd == 0 {
+        return;
+    }
+    let colorref: u32 = win32_color_to_colorref(color);
+    let dark_flag: i32 = i32::from(win32_color_is_dark(color));
+    let dwm_addr: usize = *WIN32_DWM_SET_ATTR_FN.get_or_init(|| -> usize {
+        // SAFETY: Dynamically loads `dwmapi.dll` and resolves `DwmSetWindowAttribute` once per process.
+        unsafe {
+            let dwm_mod: *mut c_void = LoadLibraryA(WIN32_LIB_DWMAPI.as_ptr());
+            if !dwm_mod.is_null() {
+                GetProcAddress(dwm_mod, WIN32_SYM_DWM_SET_WINDOW_ATTRIBUTE.as_ptr()) as usize
+            } else {
+                0
+            }
+        }
+    });
+    if dwm_addr != 0 {
+        // SAFETY: Resolved `dwmapi.dll!DwmSetWindowAttribute` matches `extern "system" fn(isize, u32, *const c_void, u32) -> i32`.
+        unsafe {
+            let set_attr: unsafe extern "system" fn(isize, u32, *const c_void, u32) -> i32 =
+                transmute(dwm_addr as *const c_void);
+            let hr_modern: i32 = set_attr(
+                hwnd,
+                DWMWA_USE_IMMERSIVE_DARK_MODE,
+                (&dark_flag as *const i32).cast::<c_void>(),
+                size_of::<i32>() as u32,
+            );
+            if hr_modern < 0 {
+                let _: i32 = set_attr(
+                    hwnd,
+                    DWMWA_USE_IMMERSIVE_DARK_MODE_LEGACY,
+                    (&dark_flag as *const i32).cast::<c_void>(),
+                    size_of::<i32>() as u32,
+                );
+            }
+            let _: i32 = set_attr(
+                hwnd,
+                DWMWA_CAPTION_COLOR,
+                (&colorref as *const u32).cast::<c_void>(),
+                size_of::<u32>() as u32,
+            );
+        }
+    }
+    let already_cached: bool =
+        WIN32_WINDOW_BG_BRUSHES.with(|cell: &RefCell<HashMap<isize, (u32, isize)>>| -> bool {
+            cell.try_borrow()
+                .ok()
+                .and_then(|map: Ref<'_, HashMap<isize, (u32, isize)>>| map.get(&hwnd).copied())
+                .is_some_and(|(cached_ref, hbrush): (u32, isize)| {
+                    cached_ref == colorref && hbrush != 0
+                })
+        });
+    if already_cached {
+        return;
+    }
+    // SAFETY: Allocates a solid GDI brush owned by `WIN32_WINDOW_BG_BRUSHES` until replaced or released on destroy.
+    let new_brush: isize = unsafe { CreateSolidBrush(colorref) };
+    if new_brush == 0 {
+        return;
+    }
+    let prev_brush: isize =
+        WIN32_WINDOW_BG_BRUSHES.with(|cell: &RefCell<HashMap<isize, (u32, isize)>>| -> isize {
+            if let Ok(mut map) = cell.try_borrow_mut() {
+                map.insert(hwnd, (colorref, new_brush))
+                    .map(|entry: (u32, isize)| entry.1)
+                    .unwrap_or(0)
+            } else {
+                new_brush
+            }
+        });
+    if prev_brush != 0 {
+        // SAFETY: Releases the superseded or unstored owned GDI solid brush handle.
+        unsafe {
+            let _: i32 = DeleteObject(prev_brush as *mut c_void);
+        }
+    }
+}
+
+/// Releases and deletes the cached `WM_ERASEBKGND` GDI solid brush associated with `hwnd`, if any.
+///
+/// # Arguments
+///
+/// - `isize` - Win32 `HWND` being destroyed.
+pub(crate) fn win32_release_window_background_brush(hwnd: isize) {
+    if hwnd == 0 {
+        return;
+    }
+    let removed_brush: isize =
+        WIN32_WINDOW_BG_BRUSHES.with(|cell: &RefCell<HashMap<isize, (u32, isize)>>| -> isize {
+            if let Ok(mut map) = cell.try_borrow_mut() {
+                map.remove(&hwnd)
+                    .map(|entry: (u32, isize)| entry.1)
+                    .unwrap_or(0)
+            } else {
+                0
+            }
+        });
+    if removed_brush != 0 {
+        // SAFETY: Releases the owned GDI solid brush previously created by `CreateSolidBrush`.
+        unsafe {
+            let _: i32 = DeleteObject(removed_brush as *mut c_void);
+        }
+    }
+}
+
 /// Destroys a Win32 window via `DestroyWindow`.
 ///
 /// # Arguments
@@ -6305,6 +6534,7 @@ pub(crate) fn win32_destroy(hwnd: usize) {
     if hwnd == 0 {
         return;
     }
+    win32_release_window_background_brush(hwnd as isize);
     // SAFETY: Valid Win32 `DestroyWindow` call.
     unsafe {
         let _: i32 = DestroyWindow(hwnd as isize);

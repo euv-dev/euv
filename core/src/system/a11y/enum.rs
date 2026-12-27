@@ -142,3 +142,15 @@ pub enum A11yBridgeTarget {
     #[default]
     WebAriaShadow,
 }
+
+/// Semantic HTML element tag category used by the incremental Web ARIA shadow DOM mirror.
+#[cfg(any(test, all(target_arch = "wasm32", not(feature = "guest-wasm"))))]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub(crate) enum A11yDomTag {
+    /// Generic container or non-interactive semantic element (`<div>`).
+    Div,
+    /// Interactive button-like element (`<button type="button">`).
+    Button,
+    /// Editable or adjustable input element (`<input>`).
+    Input,
+}

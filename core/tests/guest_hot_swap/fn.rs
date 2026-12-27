@@ -3653,11 +3653,12 @@ fn guest_sdk_host_render_reentrant_host_measure_text_and_alloc_never_panics() {
 #[test]
 fn no_auto_rollback_preserves_active_version_and_supports_manual_history_switch() {
     let default_cfg: GuestRuntimeConfig = GuestRuntimeConfig::default();
-    assert!(!default_cfg.get_auto_rollback());
-
+    assert!(default_cfg.get_auto_rollback());
+    let mut manual_cfg: GuestRuntimeConfig = default_cfg;
+    let _: &mut GuestRuntimeConfig = manual_cfg.set_auto_rollback(false);
+    assert!(!manual_cfg.get_auto_rollback());
     let temp_dir: PathBuf = make_temp_persistence_dir("no_auto_rb_history");
     let store: GuestPersistenceStore = GuestPersistenceStore::new(&temp_dir);
-
     let wasm_v1: Vec<u8> = build_guest_wasm_module(&WasmGuestSpec {
         extra_padding: 2,
         ..WasmGuestSpec::default()
@@ -3673,7 +3674,6 @@ fn no_auto_rollback_preserves_active_version_and_supports_manual_history_switch(
         ..WasmGuestSpec::default()
     });
     let sha_v3: String = sha256_hex(&wasm_v3);
-
     let _: GuestPersistenceMetadata = store
         .record_active_with_source(
             "0.75.1",
@@ -3704,7 +3704,6 @@ fn no_auto_rollback_preserves_active_version_and_supports_manual_history_switch(
             &wasm_v3,
         )
         .expect("record v3");
-
     let history: Vec<GuestVersionHistoryEntry> = store.list_versions().expect("list versions");
     assert_eq!(history.len(), 3);
     assert_eq!(history[0].get_version(), "0.75.3");
@@ -3714,10 +3713,9 @@ fn no_auto_rollback_preserves_active_version_and_supports_manual_history_switch(
     assert!(!history[1].get_active());
     assert_eq!(history[2].get_version(), "0.75.1");
     assert!(!history[2].get_active());
-
     for _ in 0..5 {
         let decision: GuestBootDecision = store
-            .prepare_cold_start("0.75.0", None)
+            .prepare_cold_start_with_policy("0.75.0", None, false)
             .expect("cold start never auto rolls back");
         assert!(matches!(
             decision,
@@ -3726,20 +3724,19 @@ fn no_auto_rollback_preserves_active_version_and_supports_manual_history_switch(
         ));
     }
     let pinned_even_when_builtin_newer: GuestBootDecision = store
-        .prepare_cold_start("9.9.9", None)
+        .prepare_cold_start_with_policy("9.9.9", None, false)
         .expect("cold start honors pinned active version");
     assert!(matches!(
         pinned_even_when_builtin_newer,
         GuestBootDecision::LoadActive { ref version, ref sha256, .. }
             if version == "0.75.3" && sha256 == &sha_v3
     ));
-
     let trap_wasm: Vec<u8> = build_guest_wasm_module(&WasmGuestSpec {
         trap_in_render: true,
         ..WasmGuestSpec::default()
     });
     let mut mgr: GuestHotSwapManager =
-        GuestHotSwapManager::new(GuestRuntimeConfig::default()).with_persistence(store.clone());
+        GuestHotSwapManager::new(manual_cfg).with_persistence(store.clone());
     mgr.load_initial(
         wasm_v1.clone(),
         "0.75.1".to_string(),
@@ -3780,7 +3777,6 @@ fn no_auto_rollback_preserves_active_version_and_supports_manual_history_switch(
         Some("0.75.4")
     );
     let _: Vec<u8> = trap_wasm;
-
     let mgr_rc: Rc<RefCell<GuestHotSwapManager>> = Rc::new(RefCell::new(mgr));
     let mut ctrl: ReleaseUpdateController =
         ReleaseUpdateController::new("euv-dev/euv".to_string(), "0.75.3".to_string());
@@ -3806,14 +3802,109 @@ fn no_auto_rollback_preserves_active_version_and_supports_manual_history_switch(
         )
         .expect("commit switched v1");
     let after_cold: GuestBootDecision = store
-        .prepare_cold_start("0.75.3", None)
+        .prepare_cold_start_with_policy("0.75.3", None, false)
         .expect("cold start after manual switch");
     assert!(matches!(
         after_cold,
         GuestBootDecision::LoadActive { ref version, ref sha256, .. }
             if version == "0.75.1" && sha256 == &sha_v1
     ));
+    let _: Result<(), io::Error> = fs::remove_dir_all(&temp_dir);
+}
 
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn default_auto_rollback_recovers_from_runtime_trap_and_cold_start_crash_loop() {
+    let default_cfg: GuestRuntimeConfig = GuestRuntimeConfig::default();
+    assert!(default_cfg.get_auto_rollback());
+    let temp_dir: PathBuf = make_temp_persistence_dir("default_auto_rb");
+    let store: GuestPersistenceStore = GuestPersistenceStore::new(&temp_dir);
+    let wasm_lkg: Vec<u8> = build_guest_wasm_module(&WasmGuestSpec {
+        extra_padding: 4,
+        ..WasmGuestSpec::default()
+    });
+    let sha_lkg: String = sha256_hex(&wasm_lkg);
+    let wasm_trap: Vec<u8> = build_guest_wasm_module(&WasmGuestSpec {
+        extra_padding: 12,
+        trap_in_event: true,
+        ..WasmGuestSpec::default()
+    });
+    let sha_trap: String = sha256_hex(&wasm_trap);
+    let mut mgr: GuestHotSwapManager =
+        GuestHotSwapManager::new(default_cfg).with_persistence(store.clone());
+    mgr.load_initial(
+        wasm_lkg.clone(),
+        "1.1.0".to_string(),
+        Some(&sha_lkg),
+        None,
+        &sample_host_init("1.1.0"),
+        Box::new(NoopGuestHostBridge::new()),
+    )
+    .expect("load lkg");
+    let _: GuestPersistenceMetadata = store
+        .record_active("1.1.0", &sha_lkg, "", &wasm_lkg)
+        .expect("persist lkg");
+    store.confirm_healthy(&sha_lkg).expect("confirm lkg");
+    mgr.stage_wasm_bytes_async(wasm_trap.clone(), "1.2.0".to_string(), Some(sha_trap), None)
+        .expect("stage trap");
+    for _ in 0..200 {
+        if mgr.poll_staged().unwrap_or(false) {
+            break;
+        }
+        thread::sleep(Duration::from_millis(1));
+    }
+    let _: DisplayList = mgr
+        .commit_staged_swap(
+            &sample_host_init("1.2.0"),
+            Box::new(NoopGuestHostBridge::new()),
+            Size::new(128.0, 128.0),
+            1.0,
+        )
+        .expect("commit trap");
+    assert_eq!(
+        mgr.active_runtime().map(GuestAppRuntime::get_version),
+        Some("1.2.0")
+    );
+    assert!(
+        mgr.handle_event(&GuestHostEvent::System(SystemEvent::Appear))
+            .is_err()
+    );
+    assert_eq!(
+        mgr.active_runtime().map(GuestAppRuntime::get_version),
+        Some("1.1.0")
+    );
+    let wasm_loop: Vec<u8> = build_guest_wasm_module(&WasmGuestSpec {
+        extra_padding: 24,
+        ..WasmGuestSpec::default()
+    });
+    let sha_loop: String = sha256_hex(&wasm_loop);
+    let _: GuestPersistenceMetadata = store
+        .record_active("1.3.0", &sha_loop, "", &wasm_loop)
+        .expect("persist crash loop candidate");
+    for _ in 0..GUEST_MAX_BOOT_ATTEMPTS {
+        let attempt: GuestBootDecision = store
+            .prepare_cold_start("1.0.0", None)
+            .expect("boot attempt within budget");
+        assert!(matches!(
+            attempt,
+            GuestBootDecision::LoadActive { ref version, ref sha256, .. }
+                if version == "1.3.0" && sha256 == &sha_loop
+        ));
+    }
+    let recovered: GuestBootDecision = store
+        .prepare_cold_start("1.0.0", None)
+        .expect("crash loop rollback");
+    assert!(matches!(
+        recovered,
+        GuestBootDecision::LoadLkg {
+            ref version,
+            ref sha256,
+            ref quarantined_sha256,
+            ..
+        } if version == "1.1.0"
+            && sha256 == &sha_lkg
+            && quarantined_sha256.as_deref() == Some(sha_loop.as_str())
+    ));
     let _: Result<(), io::Error> = fs::remove_dir_all(&temp_dir);
 }
 

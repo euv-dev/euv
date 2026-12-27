@@ -25,6 +25,39 @@ pub(crate) static EXTERNAL_FILE_DIALOG_BRIDGE: AtomicPtr<()> = AtomicPtr::new(nu
 /// Process-local fallback clipboard buffer synchronized on every `write_system_clipboard` call.
 pub(crate) static NATIVE_CLIPBOARD_CACHE: RwLock<Option<String>> = RwLock::const_new(None);
 
+/// Thread-safe FIFO queue of sanitized deep-link routes emitted by desktop OS notification clicks.
+pub(crate) static PENDING_NOTIFICATION_ROUTES: RwLock<VecDeque<String>> =
+    RwLock::const_new(VecDeque::new());
+
+/// Lock-free fast-path flag indicating whether `PENDING_NOTIFICATION_ROUTES` holds queued notification clicks.
+pub(crate) static PENDING_NOTIFICATION_ROUTES_NONEMPTY: AtomicBool = AtomicBool::new(false);
+
+/// Process-wide singleton `EuvUserNotificationDelegate` Objective-C object address (`0` until installed).
+#[cfg(target_os = "macos")]
+pub(crate) static MACOS_UN_DELEGATE_INSTANCE: OnceLock<usize> = OnceLock::new();
+
+/// Process-wide guard ensuring `UNUserNotificationCenter` authorization is requested once.
+#[cfg(target_os = "macos")]
+pub(crate) static MACOS_UN_AUTH_REQUESTED: AtomicBool = AtomicBool::new(false);
+
+/// Process-wide handle returned by `dlopen` for `UserNotifications.framework` (`0` when unavailable).
+#[cfg(target_os = "macos")]
+pub(crate) static MACOS_UN_FRAMEWORK_HANDLE: OnceLock<usize> = OnceLock::new();
+
+/// Process-wide map from active freedesktop notification numeric IDs to sanitized click-to-jump target routes.
+#[cfg(target_os = "linux")]
+pub(crate) static LINUX_NOTIFICATION_ROUTES: OnceLock<RwLock<HashMap<u32, String>>> =
+    OnceLock::new();
+
+/// Process-wide map from logical notification identifiers to their latest freedesktop `replaces_id` value.
+#[cfg(target_os = "linux")]
+pub(crate) static LINUX_NOTIFICATION_REPLACE_IDS: OnceLock<RwLock<HashMap<String, u32>>> =
+    OnceLock::new();
+
+/// Guard ensuring only one background `gdbus monitor` listener thread runs concurrently per process.
+#[cfg(target_os = "linux")]
+pub(crate) static LINUX_GDBUS_MONITOR_STARTED: AtomicBool = AtomicBool::new(false);
+
 thread_local! {
     /// UI-thread record of the most recently requested embedded WebView sheet `(url, title)` pair.
     pub(crate) static LAST_WEBVIEW_SHEET: RefCell<Option<(String, String)>> =

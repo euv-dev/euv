@@ -535,3 +535,21 @@ pub(crate) const HOST_NET_OFFLINE: &str = "offline";
 /// Default external host vendor label when caller omits a vendor string.
 #[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
 pub(crate) const HOST_DEFAULT_VENDOR: &str = "generic";
+/// Maximum consecutive Web frame step errors logged before suppressing repetitive console error spam.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_FRAME_ERROR_LOG_LIMIT: u32 = 8;
+/// Maximum consecutive Web frame step errors before pausing automatic rAF retries until the next wakeup.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_FRAME_ERROR_BACKOFF_CAP: u32 = 16;
+/// Base exponential backoff delay in milliseconds after a Web frame step error.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_FRAME_ERROR_BACKOFF_BASE_MS: f64 = 100.0;
+/// Maximum exponential backoff delay in milliseconds between Web frame step error retries.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_FRAME_ERROR_BACKOFF_MAX_MS: f64 = 4_000.0;
+/// Context label logged when a periodic Web game/render frame step returns an error.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_ERR_CTX_STEP_FRAME: &str = "web frame step";
+/// Context label logged when the initial Web startup frame step returns an error.
+#[cfg(all(target_arch = "wasm32", not(feature = "guest-wasm")))]
+pub(crate) const WEB_ERR_CTX_INIT_FRAME: &str = "web initial frame";

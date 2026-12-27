@@ -101,7 +101,7 @@ impl Default for GuestRuntimeConfig {
             render_fuel: GUEST_DEFAULT_RENDER_FUEL,
             snapshot_fuel: GUEST_DEFAULT_SNAPSHOT_FUEL,
             event_buffer_cap: GUEST_DEFAULT_EVENT_BUFFER_CAP,
-            auto_rollback: false,
+            auto_rollback: true,
         }
     }
 }
@@ -877,14 +877,14 @@ impl GuestPersistenceStore {
         }
     }
 
-    /// Evaluates cold-start boot policy with an explicit `auto_rollback` flag (default policy keeps the pinned active version without automatic retirement or rollback).
+    /// Evaluates cold-start boot policy with an explicit `auto_rollback` flag (default policy enables automatic crash-loop quarantine rollback and built-in upgrade retirement).
     ///
     /// # Arguments
     ///
     /// - `&Self` - Store reference.
     /// - `&str` - Built-in application version bundled inside the native binary.
     /// - `Option<&[u8]>` - Optional trusted HMAC-SHA256 verification key.
-    /// - `bool` - When `true`, enables legacy semver auto-retirement and crash-loop quarantine rollback; when `false`, always preserves the pinned active version.
+    /// - `bool` - When `true`, enables semver auto-retirement and crash-loop quarantine rollback; when `false`, preserves the pinned active version.
     ///
     /// # Returns
     ///
@@ -989,7 +989,7 @@ impl GuestPersistenceStore {
         }
     }
 
-    /// Evaluates cold-start boot policy preserving the pinned active version without automatic version rollback.
+    /// Evaluates cold-start boot policy with automatic crash-loop rollback and built-in version retirement enabled by default.
     ///
     /// # Arguments
     ///
@@ -1005,7 +1005,7 @@ impl GuestPersistenceStore {
         builtin_version: &str,
         verify_key: Option<&[u8]>,
     ) -> Result<GuestBootDecision, GuestRuntimeError> {
-        self.prepare_cold_start_with_policy(builtin_version, verify_key, false)
+        self.prepare_cold_start_with_policy(builtin_version, verify_key, true)
     }
 }
 

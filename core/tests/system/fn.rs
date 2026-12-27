@@ -2860,3 +2860,333 @@ fn round10_guest_abi_v2_ime_haptic_disabled_cursor_and_ancestor_text_selection()
     assert_eq!(inner_clicks.get(), 1);
     assert!(ancestor_downs.get() >= 1);
 }
+
+fn build_a11y_reconcile_fixture(
+    a1_label: &str,
+    a1_value: &str,
+    a1_focused: bool,
+    a1_role: A11yRole,
+    include_a2: bool,
+) -> A11yTree {
+    let root_id: NodeId = NodeId::new(1, 1);
+    let branch_a_id: NodeId = NodeId::new(2, 1);
+    let branch_b_id: NodeId = NodeId::new(3, 1);
+    let leaf_a1_id: NodeId = NodeId::new(4, 1);
+    let leaf_b1_id: NodeId = NodeId::new(5, 1);
+    let leaf_a2_id: NodeId = NodeId::new(6, 1);
+    let bounds: Rect = Rect::new(0.0, 0.0, 100.0, 32.0);
+    let mut a1_props: A11yProps = A11yProps::new(a1_role, a1_label.to_string());
+    let _: &mut A11yProps = a1_props.set_value(a1_value.to_string());
+    let mut branch_a_children: Vec<NodeId> = vec![leaf_a1_id];
+    if include_a2 {
+        branch_a_children.push(leaf_a2_id);
+    }
+    let mut nodes: Vec<A11yNode> = vec![
+        A11yNode::new(
+            root_id,
+            A11yProps::new(A11yRole::Window, "Root".to_string()),
+            bounds,
+            false,
+            vec![branch_a_id, branch_b_id],
+        ),
+        A11yNode::new(
+            branch_a_id,
+            A11yProps::new(A11yRole::Group, "Branch A".to_string()),
+            bounds,
+            false,
+            branch_a_children,
+        ),
+        A11yNode::new(leaf_a1_id, a1_props, bounds, a1_focused, Vec::new()),
+    ];
+    if include_a2 {
+        nodes.push(A11yNode::new(
+            leaf_a2_id,
+            A11yProps::new(A11yRole::TextInput, "Filter".to_string()),
+            bounds,
+            false,
+            Vec::new(),
+        ));
+    }
+    nodes.push(A11yNode::new(
+        branch_b_id,
+        A11yProps::new(A11yRole::Group, "Branch B".to_string()),
+        bounds,
+        false,
+        vec![leaf_b1_id],
+    ));
+    nodes.push(A11yNode::new(
+        leaf_b1_id,
+        A11yProps::new(A11yRole::Button, "Sibling Action".to_string()),
+        bounds,
+        false,
+        Vec::new(),
+    ));
+    A11yTree::new(
+        root_id,
+        nodes,
+        if a1_focused { Some(leaf_a1_id) } else { None },
+    )
+}
+
+#[test]
+fn a11y_dom_reconcile_plan_handles_initial_noop_leaf_patch_tag_change_and_isolated_siblings() {
+    let root_id: NodeId = NodeId::new(1, 1);
+    let branch_a_id: NodeId = NodeId::new(2, 1);
+    let branch_b_id: NodeId = NodeId::new(3, 1);
+    let leaf_a1_id: NodeId = NodeId::new(4, 1);
+    let leaf_b1_id: NodeId = NodeId::new(5, 1);
+    let leaf_a2_id: NodeId = NodeId::new(6, 1);
+    let tree_v1: A11yTree =
+        build_a11y_reconcile_fixture("Ready", "v1", false, A11yRole::Group, false);
+    let mut mounted: HashMap<NodeId, A11yDomTag> = HashMap::new();
+    let init_diff: A11yTreeDiff = A11yTree::diff(None, &tree_v1);
+    let init_plan: A11yDomReconcilePlan = tree_v1.plan_dom_reconcile(&init_diff, &mounted, false);
+    assert!(init_plan.get_remove().is_empty());
+    assert!(init_plan.get_patch_in_place().is_empty());
+    assert_eq!(init_plan.get_create().len(), 5);
+    assert!(init_plan.get_reorder_parents().contains(&None));
+    assert!(init_plan.get_reorder_parents().contains(&Some(root_id)));
+    assert!(init_plan.get_reorder_parents().contains(&Some(branch_a_id)));
+    assert!(init_plan.get_reorder_parents().contains(&Some(branch_b_id)));
+    for node in tree_v1.get_nodes().iter() {
+        let _: Option<A11yDomTag> = mounted.insert(
+            node.get_id(),
+            A11yDomTag::from_role(node.get_props().get_role()),
+        );
+    }
+    assert_eq!(mounted.get(&leaf_a1_id), Some(&A11yDomTag::Div));
+    assert_eq!(mounted.get(&leaf_b1_id), Some(&A11yDomTag::Button));
+    let noop_diff: A11yTreeDiff = A11yTree::diff(Some(&tree_v1), &tree_v1);
+    let noop_plan: A11yDomReconcilePlan = tree_v1.plan_dom_reconcile(&noop_diff, &mounted, true);
+    assert!(noop_plan.is_noop());
+    let tree_v2: A11yTree =
+        build_a11y_reconcile_fixture("Updated", "v2", true, A11yRole::Group, false);
+    let leaf_diff: A11yTreeDiff = A11yTree::diff(Some(&tree_v1), &tree_v2);
+    let leaf_plan: A11yDomReconcilePlan = tree_v2.plan_dom_reconcile(&leaf_diff, &mounted, true);
+    assert_eq!(leaf_plan.get_patch_in_place(), &vec![leaf_a1_id]);
+    assert!(leaf_plan.get_create().is_empty());
+    assert!(leaf_plan.get_remove().is_empty());
+    assert!(leaf_plan.get_reorder_parents().is_empty());
+    let tree_v3: A11yTree =
+        build_a11y_reconcile_fixture("Updated", "v2", true, A11yRole::Button, false);
+    let tag_diff: A11yTreeDiff = A11yTree::diff(Some(&tree_v2), &tree_v3);
+    let tag_plan: A11yDomReconcilePlan = tree_v3.plan_dom_reconcile(&tag_diff, &mounted, true);
+    assert_eq!(tag_plan.get_remove(), &vec![leaf_a1_id]);
+    assert_eq!(tag_plan.get_create(), &vec![leaf_a1_id]);
+    assert!(tag_plan.get_patch_in_place().is_empty());
+    assert_eq!(tag_plan.get_reorder_parents(), &vec![Some(branch_a_id)]);
+    let _: Option<A11yDomTag> = mounted.insert(leaf_a1_id, A11yDomTag::Button);
+    let tree_v4: A11yTree =
+        build_a11y_reconcile_fixture("Updated", "v2", true, A11yRole::Button, true);
+    let ins_diff: A11yTreeDiff = A11yTree::diff(Some(&tree_v3), &tree_v4);
+    let ins_plan: A11yDomReconcilePlan = tree_v4.plan_dom_reconcile(&ins_diff, &mounted, true);
+    assert!(ins_plan.get_remove().is_empty());
+    assert_eq!(ins_plan.get_create(), &vec![leaf_a2_id]);
+    assert_eq!(ins_plan.get_patch_in_place(), &vec![branch_a_id]);
+    assert_eq!(ins_plan.get_reorder_parents(), &vec![Some(branch_a_id)]);
+    assert!(!ins_plan.get_create().contains(&branch_b_id));
+    assert!(!ins_plan.get_patch_in_place().contains(&branch_b_id));
+    assert!(!ins_plan.get_patch_in_place().contains(&leaf_b1_id));
+    assert!(!ins_plan.get_reorder_parents().contains(&Some(branch_b_id)));
+    let _: Option<A11yDomTag> = mounted.insert(leaf_a2_id, A11yDomTag::Input);
+    let rem_diff: A11yTreeDiff = A11yTree::diff(Some(&tree_v4), &tree_v3);
+    let rem_plan: A11yDomReconcilePlan = tree_v3.plan_dom_reconcile(&rem_diff, &mounted, true);
+    assert_eq!(rem_plan.get_remove(), &vec![leaf_a2_id]);
+    assert!(rem_plan.get_create().is_empty());
+    assert_eq!(rem_plan.get_patch_in_place(), &vec![branch_a_id]);
+    assert_eq!(rem_plan.get_reorder_parents(), &vec![Some(branch_a_id)]);
+    assert!(!rem_plan.get_remove().contains(&branch_b_id));
+    assert!(!rem_plan.get_patch_in_place().contains(&branch_b_id));
+    assert!(!rem_plan.get_patch_in_place().contains(&leaf_b1_id));
+    assert!(!rem_plan.get_reorder_parents().contains(&Some(branch_b_id)));
+}
+
+#[test]
+fn a11y_dom_reconcile_plan_covers_reinit_stale_mounted_added_existing_and_unmounted_updates() {
+    let root_id: NodeId = NodeId::new(1, 1);
+    let branch_a_id: NodeId = NodeId::new(2, 1);
+    let branch_b_id: NodeId = NodeId::new(3, 1);
+    let leaf_a1_id: NodeId = NodeId::new(4, 1);
+    let leaf_b1_id: NodeId = NodeId::new(5, 1);
+    let stale_id: NodeId = NodeId::new(99, 1);
+    let ghost_id: NodeId = NodeId::new(100, 1);
+    let tree_v1: A11yTree =
+        build_a11y_reconcile_fixture("Ready", "v1", false, A11yRole::Group, false);
+    let mut pre_mounted: HashMap<NodeId, A11yDomTag> = HashMap::new();
+    let _: Option<A11yDomTag> = pre_mounted.insert(root_id, A11yDomTag::Div);
+    let _: Option<A11yDomTag> = pre_mounted.insert(leaf_a1_id, A11yDomTag::Button);
+    let _: Option<A11yDomTag> = pre_mounted.insert(stale_id, A11yDomTag::Div);
+    let init_diff: A11yTreeDiff = A11yTree::diff(None, &tree_v1);
+    let reinit_plan: A11yDomReconcilePlan =
+        tree_v1.plan_dom_reconcile(&init_diff, &pre_mounted, false);
+    assert!(reinit_plan.get_remove().contains(&stale_id));
+    assert!(reinit_plan.get_remove().contains(&leaf_a1_id));
+    assert!(reinit_plan.get_patch_in_place().contains(&root_id));
+    assert!(reinit_plan.get_create().contains(&leaf_a1_id));
+    assert!(reinit_plan.get_create().contains(&branch_a_id));
+    let mut mounted: HashMap<NodeId, A11yDomTag> = HashMap::new();
+    let _: Option<A11yDomTag> = mounted.insert(root_id, A11yDomTag::Div);
+    let _: Option<A11yDomTag> = mounted.insert(branch_a_id, A11yDomTag::Button);
+    let _: Option<A11yDomTag> = mounted.insert(branch_b_id, A11yDomTag::Button);
+    let _: Option<A11yDomTag> = mounted.insert(leaf_a1_id, A11yDomTag::Div);
+    let _: Option<A11yDomTag> = mounted.insert(stale_id, A11yDomTag::Div);
+    let bounds: Rect = Rect::new(0.0, 0.0, 100.0, 32.0);
+    let ghost_node: A11yNode = A11yNode::new(
+        ghost_id,
+        A11yProps::new(A11yRole::Group, "Ghost".to_string()),
+        bounds,
+        false,
+        Vec::new(),
+    );
+    let branch_a_node: A11yNode = tree_v1
+        .get_nodes()
+        .iter()
+        .find(|n: &&A11yNode| n.get_id() == branch_a_id)
+        .unwrap()
+        .clone();
+    let branch_b_node: A11yNode = tree_v1
+        .get_nodes()
+        .iter()
+        .find(|n: &&A11yNode| n.get_id() == branch_b_id)
+        .unwrap()
+        .clone();
+    let leaf_a1_node: A11yNode = tree_v1
+        .get_nodes()
+        .iter()
+        .find(|n: &&A11yNode| n.get_id() == leaf_a1_id)
+        .unwrap()
+        .clone();
+    let leaf_b1_node: A11yNode = tree_v1
+        .get_nodes()
+        .iter()
+        .find(|n: &&A11yNode| n.get_id() == leaf_b1_id)
+        .unwrap()
+        .clone();
+    let mut custom_diff: A11yTreeDiff = A11yTreeDiff::default();
+    let _: &mut A11yTreeDiff = custom_diff
+        .set_removed(vec![stale_id, root_id])
+        .set_added(vec![
+            ghost_node.clone(),
+            leaf_a1_node,
+            branch_a_node.clone(),
+        ])
+        .set_updated(vec![branch_a_node, ghost_node, branch_b_node, leaf_b1_node]);
+    let inc_plan: A11yDomReconcilePlan = tree_v1.plan_dom_reconcile(&custom_diff, &mounted, true);
+    assert!(inc_plan.get_remove().contains(&stale_id));
+    assert!(!inc_plan.get_remove().contains(&root_id));
+    assert!(inc_plan.get_remove().contains(&branch_a_id));
+    assert!(inc_plan.get_remove().contains(&branch_b_id));
+    assert!(inc_plan.get_create().contains(&branch_a_id));
+    assert!(inc_plan.get_create().contains(&branch_b_id));
+    assert!(inc_plan.get_create().contains(&leaf_b1_id));
+    assert!(inc_plan.get_patch_in_place().contains(&leaf_a1_id));
+    assert!(inc_plan.get_reorder_parents().contains(&Some(branch_a_id)));
+    assert!(inc_plan.get_reorder_parents().contains(&Some(branch_b_id)));
+    let _: Option<A11yDomTag> = mounted.remove(&branch_b_id);
+    let mut unmounted_parent_diff: A11yTreeDiff = A11yTreeDiff::default();
+    let _: &mut A11yTreeDiff = unmounted_parent_diff.set_updated(vec![
+        tree_v1
+            .get_nodes()
+            .iter()
+            .find(|n: &&A11yNode| n.get_id() == branch_b_id)
+            .unwrap()
+            .clone(),
+    ]);
+    let unmounted_plan: A11yDomReconcilePlan =
+        tree_v1.plan_dom_reconcile(&unmounted_parent_diff, &mounted, true);
+    assert!(unmounted_plan.get_create().contains(&branch_b_id));
+    assert!(
+        unmounted_plan
+            .get_reorder_parents()
+            .contains(&Some(branch_b_id))
+    );
+    assert!(!unmounted_plan.is_noop());
+    assert!(!reinit_plan.is_noop());
+    assert!(!inc_plan.is_noop());
+    let patch_only: A11yDomReconcilePlan = A11yDomReconcilePlan {
+        patch_in_place: vec![root_id],
+        ..A11yDomReconcilePlan::default()
+    };
+    assert!(!patch_only.is_noop());
+    let reorder_only: A11yDomReconcilePlan = A11yDomReconcilePlan {
+        reorder_parents: vec![None],
+        ..A11yDomReconcilePlan::default()
+    };
+    assert!(!reorder_only.is_noop());
+    let empty_tree: A11yTree = A11yTree::default();
+    let empty_mounted: HashMap<NodeId, A11yDomTag> = HashMap::new();
+    let empty_diff: A11yTreeDiff = A11yTreeDiff::default();
+    let empty_reinit: A11yDomReconcilePlan =
+        empty_tree.plan_dom_reconcile(&empty_diff, &empty_mounted, false);
+    assert!(empty_reinit.is_noop());
+    let input_id: NodeId = NodeId::new(11, 1);
+    let child_id: NodeId = NodeId::new(12, 1);
+    let dangling_id: NodeId = NodeId::new(13, 1);
+    let input_node: A11yNode = A11yNode::new(
+        input_id,
+        A11yProps::new(A11yRole::TextInput, "Input".to_string()),
+        bounds,
+        false,
+        vec![child_id],
+    );
+    let dup_group_node: A11yNode = A11yNode::new(
+        child_id,
+        A11yProps::new(A11yRole::Group, "Group".to_string()),
+        bounds,
+        false,
+        vec![child_id, dangling_id],
+    );
+    let edge_tree: A11yTree = A11yTree::new(
+        child_id,
+        vec![
+            dup_group_node.clone(),
+            dup_group_node.clone(),
+            input_node.clone(),
+            input_node.clone(),
+        ],
+        None,
+    );
+    let mut edge_mounted: HashMap<NodeId, A11yDomTag> = HashMap::new();
+    let _: Option<A11yDomTag> = edge_mounted.insert(child_id, A11yDomTag::Div);
+    let edge_reinit: A11yDomReconcilePlan =
+        edge_tree.plan_dom_reconcile(&empty_diff, &edge_mounted, false);
+    assert_eq!(edge_reinit.get_patch_in_place(), &vec![child_id]);
+    assert_eq!(edge_reinit.get_create(), &vec![input_id]);
+    assert!(!edge_reinit.get_reorder_parents().contains(&Some(input_id)));
+    let _: Option<A11yDomTag> = edge_mounted.insert(stale_id, A11yDomTag::Div);
+    let mut rem_only_diff: A11yTreeDiff = A11yTreeDiff::default();
+    let _: &mut A11yTreeDiff = rem_only_diff.set_removed(vec![stale_id, stale_id, ghost_id]);
+    let rem_only_plan: A11yDomReconcilePlan =
+        edge_tree.plan_dom_reconcile(&rem_only_diff, &edge_mounted, true);
+    assert_eq!(rem_only_plan.get_remove(), &vec![stale_id]);
+    let mut dup_inc_diff: A11yTreeDiff = A11yTreeDiff::default();
+    let _: &mut A11yTreeDiff = dup_inc_diff
+        .set_added(vec![
+            dup_group_node.clone(),
+            dup_group_node.clone(),
+            input_node.clone(),
+            input_node.clone(),
+        ])
+        .set_updated(vec![dup_group_node.clone(), dup_group_node]);
+    let dup_inc_plan: A11yDomReconcilePlan =
+        edge_tree.plan_dom_reconcile(&dup_inc_diff, &edge_mounted, true);
+    assert_eq!(dup_inc_plan.get_patch_in_place(), &vec![child_id]);
+    assert_eq!(dup_inc_plan.get_create(), &vec![input_id]);
+    let mut input_upd_mounted: HashMap<NodeId, A11yDomTag> = HashMap::new();
+    let _: Option<A11yDomTag> = input_upd_mounted.insert(input_id, A11yDomTag::Input);
+    let mut input_upd_diff: A11yTreeDiff = A11yTreeDiff::default();
+    let _: &mut A11yTreeDiff = input_upd_diff.set_updated(vec![input_node.clone(), input_node]);
+    let input_same_plan: A11yDomReconcilePlan =
+        edge_tree.plan_dom_reconcile(&input_upd_diff, &input_upd_mounted, true);
+    assert_eq!(input_same_plan.get_patch_in_place(), &vec![input_id]);
+    assert!(input_same_plan.get_reorder_parents().is_empty());
+    let _: Option<A11yDomTag> = input_upd_mounted.insert(input_id, A11yDomTag::Div);
+    let input_swap_plan: A11yDomReconcilePlan =
+        edge_tree.plan_dom_reconcile(&input_upd_diff, &input_upd_mounted, true);
+    assert_eq!(input_swap_plan.get_remove(), &vec![input_id]);
+    assert_eq!(input_swap_plan.get_create(), &vec![input_id]);
+    let empty_m2: HashMap<NodeId, A11yDomTag> = HashMap::new();
+    let input_miss_plan: A11yDomReconcilePlan =
+        edge_tree.plan_dom_reconcile(&input_upd_diff, &empty_m2, true);
+    assert_eq!(input_miss_plan.get_create(), &vec![input_id]);
+}

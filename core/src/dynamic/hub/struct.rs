@@ -204,9 +204,11 @@ pub(crate) struct DynamicHubState {
     pub(crate) telemetry_signal: Signal<DynamicTelemetry>,
     /// Reactive signal carrying the most recent `DynamicActionEvent`.
     pub(crate) last_action: Signal<Option<DynamicActionEvent>>,
-    /// Registered imperative action callbacks.
+    /// Monotonic identifier allocator for registered imperative action callbacks.
+    pub(crate) next_action_handler_id: u64,
+    /// Registered imperative action callbacks paired with their unsubscribe handles.
     #[debug(skip)]
-    pub(crate) action_handlers: Vec<DynamicActionCallback>,
+    pub(crate) action_handlers: Vec<(u64, DynamicActionCallback)>,
     /// Active background hot-update worker handle owned by this hub when connected.
     pub(crate) hot_update_worker: Option<UpdateWorkerHandle>,
     /// Optional persistent on-device cache directory for verified hot-update blobs and manifests.

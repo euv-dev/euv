@@ -27,12 +27,12 @@ use euv::{
     MobileFailoverAction, MobileFailoverController, MobilePresentPath, MobileSurfaceFault,
     MobileUploadStrategy, Modifiers, NativeGpuDriver, NativeSystemFont, NetworkStatus, NodeKind,
     PBR_MAX_LOCAL_LIGHTS,
-    PBR_PSO_VARIANT_ALPHA_BLEND, PixelDirtyRect, Point, PointerEvent, PresentMode, PresentOutcome,
-    PrimKind,
+    PBR_PSO_VARIANT_ALPHA_BLEND, PermissionStatus, PixelDirtyRect, Point, PointerEvent, PresentMode,
+    PresentOutcome, PrimKind,
     QuantizedSkinVertex3D, QuantizedVertex3D, RasterizedGlyph, ReactiveRuntime, Rect,
     ReleaseUpdateController, RenderMode,
-    SafeAreaInsets, SceneTree, SystemCapabilities, SystemEvent, SystemFontInfo, TextStyle,
-    ThemeMode,
+    SafeAreaInsets, SceneTree, SystemCapabilities, SystemEvent, SystemFontInfo, SystemPermission,
+    TextStyle, ThemeMode,
     WindowEvent, WindowId,
 };
 use euv_example::ShowcaseState;
@@ -5506,6 +5506,63 @@ pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativeDeepLink(
         && !uri.is_empty()
     {
         h.app.dispatch_system_event(SystemEvent::DeepLink(uri));
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn Java_dev_euv_showcase_EuvNativeBridge_nativePermissionChanged(
+    env: JniEnv,
+    _cls: JObject,
+    ptr: i64,
+    utf8_bytes: JByteArray,
+    status_tag: i32,
+) {
+    if ptr == 0 {
+        return;
+    }
+    let _jni_guard: JniEnvGuard = JniEnvGuard::enter(env);
+    let h: &mut EuvAndroidHandle = unsafe { &mut *(ptr as *mut EuvAndroidHandle) };
+    if let Some(perm_key) = read_jni_utf8(env, utf8_bytes)
+        && !perm_key.is_empty()
+    {
+        let status: PermissionStatus = match status_tag {
+            1 => PermissionStatus::Granted,
+            2 => PermissionStatus::Denied,
+            3 => PermissionStatus::Restricted,
+            4 => PermissionStatus::Limited,
+            _ => PermissionStatus::NotDetermined,
+        };
+        let perm_opt: Option<SystemPermission> = match perm_key.as_str() {
+            "android.permission.CAMERA" => Some(SystemPermission::Camera),
+            "android.permission.RECORD_AUDIO" => Some(SystemPermission::Microphone),
+            "android.permission.ACCESS_FINE_LOCATION"
+            | "android.permission.ACCESS_COARSE_LOCATION" => {
+                Some(SystemPermission::LocationWhenInUse)
+            }
+            "android.permission.ACCESS_BACKGROUND_LOCATION" => {
+                Some(SystemPermission::LocationAlways)
+            }
+            "android.permission.POST_NOTIFICATIONS" => Some(SystemPermission::Notifications),
+            "android.permission.READ_MEDIA_IMAGES" => Some(SystemPermission::Photos),
+            "android.permission.READ_CONTACTS" => Some(SystemPermission::Contacts),
+            "android.permission.READ_CALENDAR" => Some(SystemPermission::Calendar),
+            "android.permission.BLUETOOTH_CONNECT" => Some(SystemPermission::Bluetooth),
+            "android.permission.USE_BIOMETRIC" => Some(SystemPermission::Biometrics),
+            "android.permission.READ_EXTERNAL_STORAGE" => Some(SystemPermission::FileStorage),
+            "android.permission.BODY_SENSORS" => Some(SystemPermission::MotionSensors),
+            "android.permission.NEARBY_WIFI_DEVICES" => Some(SystemPermission::LocalNetwork),
+            _ => None,
+        };
+        if let Some(perm) = perm_opt {
+            let now_ms: u64 = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|dur: std::time::Duration| dur.as_millis() as u64)
+                .unwrap_or(0);
+            h.app
+                .get_mut_services()
+                .get_mut_permissions()
+                .complete_os_response(perm, status, now_ms);
+        }
     }
 }
 

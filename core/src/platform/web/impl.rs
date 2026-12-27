@@ -1616,8 +1616,8 @@ impl PlatformBackend for WebPlatform {
     /// - `WindowId` - Target window handle.
     /// - `&A11yTree` - Latest accessibility snapshot.
     /// - `&A11yTreeDiff` - Incremental diff payload.
-    fn sync_accessibility(&mut self, _id: WindowId, tree: &A11yTree, _diff: &A11yTreeDiff) {
-        web_sync_a11y_dom(tree);
+    fn sync_accessibility(&mut self, _id: WindowId, tree: &A11yTree, diff: &A11yTreeDiff) {
+        web_sync_a11y_dom(tree, diff);
     }
 
     /// Drains interactive assistive actions invoked on the browser DOM ARIA mirror (`#euv-a11y-root`).

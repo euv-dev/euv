@@ -146,10 +146,10 @@ pub(crate) const QUERY_MODE_WASM: &str = "wasm_component";
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const QUERY_MODE_DATA: &str = "declarative_data";
 
-/// Error message when a worker URL does not start with `http://`.
+/// Error message when a worker URL does not use `http://` or `https://` or contains invalid characters.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const ERR_INVALID_HTTP_BASE_URL: &str =
-    "update server base_url must use http://host:port";
+    "update server base_url must use http:// or https://";
 
 /// Error message when a server returns a malformed HTTP response head.
 #[cfg(not(target_arch = "wasm32"))]
@@ -184,3 +184,85 @@ pub(crate) const ERR_WORKER_SPAWN: &str = "failed to spawn background update wor
 #[cfg(target_arch = "wasm32")]
 pub(crate) const ERR_WASM32_SYNC_HTTP: &str =
     "synchronous TCP HTTP transport unavailable on wasm32";
+
+/// Error message when an OTA request header, cursor, or proxy argument contains forbidden control characters.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ERR_INVALID_HTTP_HEADER: &str =
+    "invalid HTTP header or proxy value for OTA transport";
+
+/// Error message when native HTTPS OTA transport is unavailable on the current platform.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const ERR_HTTPS_TRANSPORT_UNAVAILABLE: &str =
+    "native HTTPS OTA transport unavailable on this platform";
+
+/// `curl` executable name used for native desktop HTTPS OTA requests and SSE streams.
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+pub(crate) const OTA_CMD_CURL: &str = "curl";
+
+/// `curl` silent mode with error diagnostics flag.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const OTA_CURL_FLAG_SILENT_SHOW_ERR: &str = "-sS";
+
+/// `curl` flag following HTTP redirects for HTTPS OTA transfers.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const OTA_CURL_FLAG_LOCATION: &str = "--location";
+
+/// `curl` connect timeout option flag.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const OTA_CURL_FLAG_CONNECT_TIMEOUT: &str = "--connect-timeout";
+
+/// `curl` maximum total request duration option flag.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const OTA_CURL_FLAG_MAX_TIME: &str = "--max-time";
+
+/// `curl` write-out template option flag.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const OTA_CURL_FLAG_WRITE_OUT: &str = "-w";
+
+/// `curl` custom request header option flag.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const OTA_CURL_FLAG_HEADER: &str = "-H";
+
+/// `curl` explicit forward proxy URL option flag.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const OTA_CURL_FLAG_PROXY: &str = "--proxy";
+
+/// `curl` forward proxy request header option flag.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const OTA_CURL_FLAG_PROXY_HEADER: &str = "--proxy-header";
+
+/// `curl` flag failing immediately on HTTP status codes `>= 400` for SSE streams.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const OTA_CURL_FLAG_FAIL: &str = "-f";
+
+/// `curl` short unbuffered streaming flag for HTTPS SSE sessions.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const OTA_CURL_FLAG_NO_BUFFER_SHORT: &str = "-N";
+
+/// `curl` long unbuffered streaming flag for HTTPS SSE sessions.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const OTA_CURL_FLAG_NO_BUFFER_LONG: &str = "--no-buffer";
+
+/// `curl -w` format sentinel appended after response bytes to report the final HTTP status code.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const OTA_CURL_STATUS_WRITE_OUT: &str = "\n__EUV_HTTP_STATUS__:%{http_code}";
+
+/// Byte marker delimiting response payload bytes from the appended `curl` HTTP status code.
+#[cfg(any(test, target_os = "macos", target_os = "linux", target_os = "windows"))]
+pub(crate) const OTA_CURL_STATUS_MARKER_BYTES: &[u8] = b"\n__EUV_HTTP_STATUS__:";
+
+/// `Accept` header sent on HTTPS SSE event streams.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const OTA_SSE_ACCEPT_HEADER: &str = "Accept: text/event-stream";
+
+/// `Cache-Control` header sent on HTTPS SSE event streams.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const OTA_SSE_CACHE_CONTROL_HEADER: &str = "Cache-Control: no-cache";
+
+/// POSIX `POLLIN` event mask for non-blocking HTTPS SSE pipe readiness polling.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub(crate) const OTA_UNIX_POLLIN: i16 = 0x0001;
+
+/// Millisecond timeout per `poll()` cycle on Unix HTTPS SSE streams so worker shutdown reacts promptly.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub(crate) const OTA_SSE_POLL_TIMEOUT_MS: i32 = 200;

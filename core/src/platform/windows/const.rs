@@ -1,3 +1,5 @@
+use super::*;
+
 /// Win32 `SPI_GETSCREENREADER` (`0x0046`) system parameter query constant.
 pub(crate) const WIN32_SPI_GETSCREENREADER: u32 = 0x0046;
 
@@ -641,6 +643,27 @@ pub(crate) const IID_IDXGI_FACTORY5: [u8; 16] = [
 /// Error message when GDI software presentation lacks a valid `HWND` or device context (`HDC`).
 pub(crate) const ERR_WIN32_GDI_SURFACE_MISSING: &str =
     "Windows GDI software presentation requires a live HWND and device context";
+
+/// Null-terminated ASCII `dwmapi.dll` library name for `LoadLibraryA`.
+pub(crate) const WIN32_LIB_DWMAPI: &str = "dwmapi.dll\0";
+
+/// Null-terminated ASCII symbol name for `DwmSetWindowAttribute` (`dwmapi.dll`).
+pub(crate) const WIN32_SYM_DWM_SET_WINDOW_ATTRIBUTE: &str = "DwmSetWindowAttribute\0";
+
+/// Legacy Windows 10 1903–2004 DWM attribute enabling dark title bar chrome (`DWMWA_USE_IMMERSIVE_DARK_MODE`).
+pub(crate) const DWMWA_USE_IMMERSIVE_DARK_MODE_LEGACY: u32 = 19;
+
+/// Windows 10 20H1+ / Windows 11 DWM attribute enabling dark title bar chrome (`DWMWA_USE_IMMERSIVE_DARK_MODE`).
+pub(crate) const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
+
+/// Windows 11 DWM attribute synchronizing the native caption bar background color (`DWMWA_CAPTION_COLOR`).
+pub(crate) const DWMWA_CAPTION_COLOR: u32 = 35;
+
+/// Default dark-mode initial Win32 window background color matching macOS/Linux/Android/iOS cold start.
+pub(crate) const WIN32_INIT_BG_DARK: Color = Color::rgba(9, 9, 11, 255);
+
+/// Default light-mode initial Win32 window background color matching macOS/Linux/Android/iOS cold start.
+pub(crate) const WIN32_INIT_BG_LIGHT: Color = Color::rgba(250, 250, 250, 255);
 
 /// Hardware HLSL SM 5.0 8-wave isotropic Nyquist-AA Gerstner ocean, C2 quintic storm sky, Toksvig dual-lobe GGX sun glitter, PBF wake, and hull foam shader.
 pub(crate) const HLSL_SCENE_OCEAN_SHADER: &str = r#"
