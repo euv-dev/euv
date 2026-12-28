@@ -777,14 +777,14 @@ class EuvGitHooksTests(unittest.TestCase):
             "--inc-branch-threshold 70",
             "--show-missed",
             "cargo build --profile cli-fast -p euv-cli",
-            "euv-cli-fast check --target macos,ios,ios-sim,android,web,windows,linux -p euv-core -p euv -p euv-ui --deny-warnings",
-            "cargo check -p euv-core -p euv -p euv-ui --lib --target armv7-linux-androideabi",
-            "cargo check -p euv-core -p euv -p euv-ui --lib --target x86_64-linux-android",
-            "cargo check -p euv-core -p euv-ui --all-features --lib --tests --target x86_64-pc-windows-msvc",
+            "euv-cli-fast check --target macos,ios,ios-sim,android,web,windows,linux -p euv-core -p euv-reactive -p euv-binding -p euv -p euv-ui --deny-warnings",
+            "cargo check -p euv-core -p euv-reactive -p euv-binding -p euv -p euv-ui --lib --target armv7-linux-androideabi",
+            "cargo check -p euv-core -p euv-reactive -p euv-binding -p euv -p euv-ui --lib --target x86_64-linux-android",
+            "cargo check -p euv-core -p euv-reactive -p euv-binding -p euv-ui --all-features --lib --tests --target x86_64-pc-windows-msvc",
             *(
-                ("cargo clippy --target x86_64-unknown-linux-gnu -p euv-core -p euv-ui --all-features --lib --tests -- -D warnings",)
+                ("cargo clippy --target x86_64-unknown-linux-gnu -p euv-core -p euv-reactive -p euv-binding -p euv-ui --all-features --lib --tests -- -D warnings",)
                 if not sys.platform.startswith("linux")
-                else ("cargo check -p euv-core -p euv-ui --all-features --lib --tests --target x86_64-unknown-linux-gnu",)
+                else ("cargo check -p euv-core -p euv-reactive -p euv-binding -p euv-ui --all-features --lib --tests --target x86_64-unknown-linux-gnu",)
             ),
             "cargo run --profile cli-fast -p euv-example -- --headless --software",
             "cargo run --profile cli-fast -p euv-docs -- --headless",
@@ -821,13 +821,13 @@ class EuvGitHooksTests(unittest.TestCase):
             "--skip tests::video_worker_wake::",
             "crate coverage",
             "euv-cli-fast check --target macos,ios,ios-sim,android,web,windows,linux",
-            "cargo check -p euv-core -p euv -p euv-ui --lib --target armv7-linux-androideabi",
-            "cargo check -p euv-core -p euv -p euv-ui --lib --target x86_64-linux-android",
-            "cargo check -p euv-core -p euv-ui --all-features --lib --tests --target x86_64-pc-windows-msvc",
+            "cargo check -p euv-core -p euv-reactive -p euv-binding -p euv -p euv-ui --lib --target armv7-linux-androideabi",
+            "cargo check -p euv-core -p euv-reactive -p euv-binding -p euv -p euv-ui --lib --target x86_64-linux-android",
+            "cargo check -p euv-core -p euv-reactive -p euv-binding -p euv-ui --all-features --lib --tests --target x86_64-pc-windows-msvc",
             *(
                 ("cargo clippy --target x86_64-unknown-linux-gnu",)
                 if not sys.platform.startswith("linux")
-                else ("cargo check -p euv-core -p euv-ui --all-features --lib --tests --target x86_64-unknown-linux-gnu",)
+                else ("cargo check -p euv-core -p euv-reactive -p euv-binding -p euv-ui --all-features --lib --tests --target x86_64-unknown-linux-gnu",)
             ),
             "cargo run --profile cli-fast -p euv-example -- --headless --software",
             "cargo run --profile cli-fast -p euv-docs -- --headless",
@@ -1039,11 +1039,11 @@ class EuvGitHooksTests(unittest.TestCase):
             workflow_text,
         )
         self.assertIn(
-            'RUSTFLAGS="-D warnings" cargo check -p euv-core -p euv -p euv-ui --lib --target "$target"',
+            'RUSTFLAGS="-D warnings" cargo check -p euv-core -p euv-reactive -p euv-binding -p euv -p euv-ui --lib --target "$target"',
             workflow_text,
         )
         self.assertIn(
-            '"cargo", "check", "-p", "euv-core", "-p", "euv", "-p", "euv-ui", "--lib", "--target", target',
+            '"cargo", "check", "-p", "euv-core", "-p", "euv-reactive", "-p", "euv-binding", "-p", "euv", "-p", "euv-ui", "--lib", "--target", target',
             hook_text,
         )
         self.assertIn("armv7-linux-androideabi", workflow_text)
@@ -1292,7 +1292,7 @@ class EuvGitHooksTests(unittest.TestCase):
         self.git("add", "core/src/lib.rs")
         allowed = self.run_pre_commit()
         self.assertEqual(allowed.returncode, 0, allowed.stdout + allowed.stderr)
-        expected = "cargo check -p euv-core -p euv -p euv-ui --lib --target armv7-linux-androideabi"
+        expected = "cargo check -p euv-core -p euv-reactive -p euv-binding -p euv -p euv-ui --lib --target armv7-linux-androideabi"
         self.assertTrue(any(expected in cmd for cmd in self.logged_commands()), self.logged_commands())
 
         blocked = self.run_pre_commit({"MISSING_TARGET": "armv7-linux-androideabi"})

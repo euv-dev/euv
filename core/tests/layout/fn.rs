@@ -335,7 +335,6 @@ fn percent_width_flex_child_does_not_resolve_percentage_twice() {
 
 #[test]
 fn scroll_offset_preserved_across_freeze_resume_and_inplace_restyle() {
-    reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(480, 320).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
@@ -497,7 +496,6 @@ fn scroll_offset_preserved_across_freeze_resume_and_inplace_restyle() {
 
 #[test]
 fn nested_bidirectional_scroll_container_scrolls_both_axes_and_chains_leftover_to_parent() {
-    reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(1280, 720).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
@@ -1951,7 +1949,6 @@ fn spatial_hit_test_prunes_overflow_visible_subtrees_and_handles_large_z_lists()
 
 #[test]
 fn overlay_scrollbar_reserves_zero_layout_space_and_preserves_child_clicks() {
-    reset_reactive_runtime();
     let mut config_spec: AppConfig = AppConfig::default();
     config_spec.set_window(WindowConfig::default().set_size(1280, 720).clone());
     let mut app: App =
@@ -2102,7 +2099,6 @@ fn overlay_scrollbar_reserves_zero_layout_space_and_preserves_child_clicks() {
 
 #[test]
 fn length_fit_content_hugs_in_column_and_centers_vertically_in_row() {
-    reset_reactive_runtime();
     let mut layout_probe: LayoutStyle = LayoutStyle::default();
     let _: &mut LayoutStyle = layout_probe.set_width(Length::FitContent);
     assert_eq!(layout_probe.get_width(), Length::FitContent);
@@ -2183,7 +2179,6 @@ fn length_fit_content_hugs_in_column_and_centers_vertically_in_row() {
 
 #[test]
 fn context_schedule_timeout_fires_deterministically_and_honors_cancel() {
-    reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     let _: &mut WindowConfig = win.set_size(320, 200).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
@@ -2217,7 +2212,6 @@ fn context_schedule_timeout_fires_deterministically_and_honors_cancel() {
 
 #[test]
 fn single_line_clip_input_preserves_glyph_spacing_and_pans_long_value() {
-    reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     let _: &mut WindowConfig = win.set_size(320, 120).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
@@ -2296,7 +2290,6 @@ fn single_line_clip_input_preserves_glyph_spacing_and_pans_long_value() {
 
 #[test]
 fn flex_grow_align_self_stretch_centers_nested_row_and_syncs_window_events() {
-    reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     let _: &mut WindowConfig = win.set_size(480, 200).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
@@ -2363,19 +2356,10 @@ fn flex_grow_align_self_stretch_centers_nested_row_and_syncs_window_events() {
         "zh-CN".to_string(),
     )));
     let _: FrameStats = app.step_frame().unwrap();
-    assert_eq!(
-        app.get_context().get_safe_area().get_untracked().get_top(),
-        44.0
-    );
-    assert_eq!(
-        app.get_context().get_theme_mode().get_untracked(),
-        ThemeMode::Dark
-    );
-    assert!(app.get_context().get_keyboard_visible().get_untracked());
-    assert_eq!(
-        app.get_context().get_locale().get_untracked().as_str(),
-        "zh-CN"
-    );
+    assert_eq!(app.get_context().safe_area().get_top(), 44.0);
+    assert_eq!(app.get_context().theme_mode(), ThemeMode::Dark);
+    assert!(app.get_context().keyboard_visible());
+    assert_eq!(app.get_context().locale().as_str(), "zh-CN");
 }
 
 #[test]

@@ -2383,7 +2383,7 @@ fn render_highlighted_code_html_with_meta(
                 CodeTokenKind::DiffAdd => Some(TOK_CLASS_ADD),
                 CodeTokenKind::DiffDel => Some(TOK_CLASS_DEL),
                 CodeTokenKind::DiffHeader => Some(TOK_CLASS_DHDR),
-                CodeTokenKind::Plain => None,
+                CodeTokenKind::Plain | CodeTokenKind::Custom(_) => None,
             };
             if let Some(cls) = class_opt {
                 out.push_str(HTML_SPAN_CLASS_OPEN);

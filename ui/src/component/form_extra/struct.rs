@@ -12,6 +12,13 @@ pub struct EuvLabel {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
+    /// Optional style overrides merged onto the resolved root component style (`style! { ... }`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Structured form wrapper stacking labeled fields with uniform vertical spacing.
@@ -24,6 +31,13 @@ pub struct EuvForm {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
+    /// Optional style overrides merged onto the resolved root component style (`style! { ... }`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Multi-line text input surface bound to `Signal<String>`.
@@ -51,6 +65,9 @@ pub struct EuvTextarea {
     #[new(skip)]
     #[prop(custom)]
     pub(crate) trailing_actions: Vec<NodeId>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Numeric stepper input bound to `Signal<i64>` with optional min/max bounds and step size.
@@ -76,6 +93,13 @@ pub struct EuvNumberInput {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
+    /// Optional style overrides merged onto the resolved root component style (`style! { ... }`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Mutually exclusive radio button group bound to `Signal<usize>`.
@@ -90,6 +114,13 @@ pub struct EuvRadioGroup {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
+    /// Optional style overrides merged onto the resolved root component style (`style! { ... }`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Continuous range slider bound to `Signal<f32>` in `[min, max]`.
@@ -108,6 +139,13 @@ pub struct EuvSlider {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
+    /// Optional style overrides merged onto the resolved root component style (`style! { ... }`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Dropdown option selector bound to `Signal<usize>` with reactive menu toggle.
@@ -125,6 +163,13 @@ pub struct EuvSelect {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
+    /// Optional style overrides merged onto the resolved root component style (`style! { ... }`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Interactive 1..=N star rating control bound to `Signal<usize>`.
@@ -140,6 +185,13 @@ pub struct EuvRating {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
+    /// Optional style overrides merged onto the resolved root component style (`style! { ... }`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Interactive swatch palette color selector bound to `Signal<Color>`.
@@ -156,6 +208,13 @@ pub struct EuvColorPicker {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
+    /// Optional style overrides merged onto the resolved root component style (`style! { ... }`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Interactive 24-hour `HH:MM` time picker with steppers and quick presets bound to `Signal<(u8, u8)>`.
@@ -168,6 +227,13 @@ pub struct EuvTimePicker {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
+    /// Optional style overrides merged onto the resolved root component style (`style! { ... }`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Interactive multi-tag chip input supporting live tag addition and removal bound to `Signal<Vec<String>>`.
@@ -184,4 +250,11 @@ pub struct EuvTagInput {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
+    /// Optional style overrides merged onto the resolved root component style (`style! { ... }`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }

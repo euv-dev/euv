@@ -2057,6 +2057,24 @@ fn resolve_coretext_active_font_and_glyph(
             if found_primary && glyphs[0] != 0 {
                 return Some((base_font, glyphs[0], base_ascent, base_descent, false));
             }
+            for fb_font in cache.slots[entry_idx].fallback_fonts.into_iter() {
+                if !fb_font.is_null()
+                    && (CTFontGetSymbolicTraits(fb_font) & CT_FONT_TRAIT_COLOR_GLYPHS) == 0
+                    && CTFontGetGlyphsForCharacters(
+                        fb_font,
+                        encoded.as_ptr(),
+                        glyphs.as_mut_ptr(),
+                        count,
+                    )
+                    && glyphs[0] != 0
+                {
+                    #[cfg(test)]
+                    THREAD_CORETEXT_FALLBACK_CACHE_HITS.with(|counter: &Cell<usize>| {
+                        counter.set(counter.get().saturating_add(1));
+                    });
+                    return Some((fb_font, glyphs[0], base_ascent, base_descent, true));
+                }
+            }
         } else {
             for fb_font in cache.slots[entry_idx].fallback_fonts.into_iter() {
                 if !fb_font.is_null()
@@ -2081,6 +2099,10 @@ fn resolve_coretext_active_font_and_glyph(
             location: 0,
             length: count,
         };
+        #[cfg(test)]
+        THREAD_CORETEXT_CASCADE_CALLS.with(|counter: &Cell<usize>| {
+            counter.set(counter.get().saturating_add(1));
+        });
         let mut cascaded: *mut c_void = CTFontCreateForString(lookup_base, cf_str, range);
         CFRelease(cf_str);
         if cascaded.is_null() {
@@ -8607,7 +8629,7 @@ pub(crate) fn measure_effective_char_advance(ch: char, style: TextStyle) -> f32 
                 return Some(slot.ascii_adv[cp as usize]);
             }
             let bucket: usize =
-                ((cp.wrapping_mul(2_654_435_761)) >> 24) as usize & NATIVE_NON_ASCII_CACHE_MASK;
+                ((cp.wrapping_mul(2_654_435_761)) >> 21) as usize & NATIVE_NON_ASCII_CACHE_MASK;
             let (cached_cp, cached_adv): (u32, f32) = slot.non_ascii[bucket];
             if cached_cp == cp {
                 return Some(cached_adv);

@@ -1190,7 +1190,12 @@ impl EuvAiDynamicUi {
         let streaming_mode: bool = self.get_streaming_mode();
         let policy: AiDynamicSandboxPolicy = self.get_sandbox_policy();
         let show_hud: bool = self.get_show_telemetry_hud();
-        let custom_style: Option<Style> = self.get_style();
+        let parts: &EuvPartStyles = self.get_parts();
+        let custom_style: Option<Style> = parts.root_override(self.get_style());
+        let body_ov: Option<Style> = EuvPartStyles::combine_optional(
+            parts.get(EuvUiPart::Body),
+            parts.get(EuvUiPart::Content),
+        );
         let Self {
             source,
             state,
@@ -1235,6 +1240,14 @@ impl EuvAiDynamicUi {
                     runtime.execute_ops(spec.get_on_mount(), &AiDynamicEvalScope::default());
                 }
                 let body: NodeId = mount_ai_dynamic_spec_body(&spec, runtime, hide_header, false);
+                if body_ov.is_some() {
+                    Context::current().get_scene().with_write(
+                        |tree: &mut SceneTree| {
+                            EuvPartStyles::apply_override_to_tree_node(tree, body, body_ov);
+                        },
+                        (),
+                    );
+                }
                 view! {
                     column {
                         bind_style: root_style
@@ -1257,6 +1270,14 @@ impl EuvAiDynamicUi {
                         spec_sig.get().map(|spec: AiDynamicSpec| Ok((spec, false)))
                     },
                 );
+                if body_ov.is_some() {
+                    Context::current().get_scene().with_write(
+                        |tree: &mut SceneTree| {
+                            EuvPartStyles::apply_override_to_tree_node(tree, body, body_ov);
+                        },
+                        (),
+                    );
+                }
                 view! {
                     column {
                         bind_style: root_style
@@ -1301,6 +1322,14 @@ impl EuvAiDynamicUi {
                         }
                     },
                 );
+                if body_ov.is_some() {
+                    Context::current().get_scene().with_write(
+                        |tree: &mut SceneTree| {
+                            EuvPartStyles::apply_override_to_tree_node(tree, body, body_ov);
+                        },
+                        (),
+                    );
+                }
                 view! {
                     column {
                         bind_style: root_style

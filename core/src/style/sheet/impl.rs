@@ -1230,19 +1230,22 @@ impl Style {
     /// # Arguments
     ///
     /// - `Self` - Base component or element style.
-    /// - `&Self` - Override style whose non-default fields replace base fields.
+    /// - `Self` - Override style whose non-default fields replace base fields.
     ///
     /// # Returns
     ///
     /// - `Self` - Combined style with overrides applied.
     #[must_use]
-    pub(crate) fn merge_overrides(mut self, overrides: &Self) -> Self {
+    pub fn merge(mut self, overrides: Self) -> Self {
         let def: Self = Self::default();
         let ol: LayoutStyle = overrides.get_layout();
         let layout_style: LayoutStyle = def.get_layout();
         let ml: &mut LayoutStyle = self.get_mut_layout();
         if ol.get_display() != layout_style.get_display() {
             let _: &mut LayoutStyle = ml.set_display(ol.get_display());
+        }
+        if ol.get_direction() != layout_style.get_direction() {
+            let _: &mut LayoutStyle = ml.set_direction(ol.get_direction());
         }
         if ol.get_position() != layout_style.get_position() {
             let _: &mut LayoutStyle = ml.set_position(ol.get_position());
@@ -1324,6 +1327,9 @@ impl Style {
         }
         if ol.get_grid_columns() != layout_style.get_grid_columns() {
             let _: &mut LayoutStyle = ml.set_grid_columns(ol.get_grid_columns());
+        }
+        if ol.get_grid_col_span() != layout_style.get_grid_col_span() {
+            let _: &mut LayoutStyle = ml.set_grid_col_span(ol.get_grid_col_span());
         }
         let op: PaintStyle = overrides.get_paint();
         let dp: PaintStyle = def.get_paint();
@@ -1428,7 +1434,7 @@ impl Style {
     #[inline(always)]
     pub fn with_overrides(self, overrides: Option<Self>) -> Self {
         match overrides {
-            Some(extra) => self.merge_overrides(&extra),
+            Some(extra) => self.merge(extra),
             None => self,
         }
     }
@@ -2108,7 +2114,7 @@ impl StyleApply for Option<Style> {
     #[inline(always)]
     fn apply_in_place(self, style: &mut Style) {
         if let Some(extra) = self {
-            *style = (*style).merge_overrides(&extra);
+            *style = (*style).merge(extra);
         }
     }
 }

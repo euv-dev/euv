@@ -24,7 +24,7 @@ for t in wasm32-unknown-unknown aarch64-apple-darwin aarch64-apple-ios aarch64-a
   RUSTFLAGS="-D warnings" cargo check --workspace --exclude euv-cli --target "${t}"
 done
 for cross_target in x86_64-unknown-linux-gnu x86_64-pc-windows-msvc; do
-  RUSTFLAGS="-D warnings" cargo check -p euv-core -p euv-ui --all-features --lib --tests --target "${cross_target}"
+  RUSTFLAGS="-D warnings" cargo check -p euv-core -p euv-reactive -p euv-binding -p euv-ui --all-features --lib --tests --target "${cross_target}"
 done
 RUSTFLAGS="-D warnings" cargo check -p euv-cli --all-features
 

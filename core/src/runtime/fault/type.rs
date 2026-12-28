@@ -11,4 +11,7 @@ pub type ErrorBoundaryFallbackFn =
     Box<dyn FnMut(&FaultRecord, ErrorBoundaryTelemetry, ErrorBoundaryRetryHandle) -> NodeId>;
 
 /// Internal trip callback invoked by reactive effects, events, or canvas paint hooks upon panic.
-pub(crate) type ErrorBoundaryTripFn = Rc<dyn Fn(FaultOrigin, String)>;
+pub type ErrorBoundaryTripFn = Rc<dyn Fn(FaultOrigin, String)>;
+
+/// Recovery callback invoked by `ErrorBoundaryRetryHandle::retry` (`false`) or `reset_all` (`true`).
+pub type ErrorBoundaryRecoverFn = Rc<dyn Fn(bool)>;

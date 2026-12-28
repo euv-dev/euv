@@ -37,8 +37,10 @@ pub(crate) enum LiveTailSlot {
         prefix_inlines: Vec<StreamingMdInline>,
         /// Styling kind of the trailing inline text span.
         last_kind: FormattedTailSpanKind,
-        /// Word-wrapped piece strings currently mounted for the trailing span.
-        prev_pieces: Vec<String>,
+        /// Accumulated raw text currently mounted for the trailing span.
+        prev_span_text: String,
+        /// Final word-wrapped piece string currently mounted inside `last_text_node`.
+        prev_last_piece: String,
     },
     /// Open streaming fenced code block card whose single code `NodeKind::Text` leaf updates in place until closing fence commit.
     OpenCodeFence {
@@ -80,10 +82,14 @@ pub(crate) enum TailUpdatePlan {
         last_text_node: NodeId,
         /// Updated text for `last_text_node` when it changed.
         updated_last_piece: Option<String>,
-        /// Newly appended word pieces beyond `prev_last_idx`.
+        /// Newly appended word pieces beyond `last_text_node`.
         appended_pieces: Vec<String>,
-        /// Full piece list cached back into `LiveTailSlot::FormattedParagraph`.
-        next_pieces: Vec<String>,
+        /// Byte offset inside `prev_span_text` preserved before replacing the trailing slice.
+        prefix_keep_len: usize,
+        /// Trailing slice appended starting at `prefix_keep_len`.
+        tail_source: String,
+        /// Final piece string cached back into `LiveTailSlot::FormattedParagraph`.
+        next_last_piece: String,
     },
     /// Mutate the open streaming code card's text node and copy buffer in place.
     PatchOpenCodeFence {

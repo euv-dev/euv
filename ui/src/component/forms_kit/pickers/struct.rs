@@ -54,6 +54,9 @@ pub struct EuvDateRangePicker {
     #[new(skip)]
     #[get(type(copy))]
     pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Dual-thumb interactive range slider bound to `Signal<(f32, f32)>` with step snapping, minimum separation guard, pointer + keyboard control, and live value badges.
@@ -92,6 +95,9 @@ pub struct EuvRangeSlider {
     #[new(skip)]
     #[get(type(copy))]
     pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// File queue item rendered inside `EuvFileUpload` with formatted size, progress bar, status, and error detail.
@@ -167,4 +173,7 @@ pub struct EuvFileUpload {
     #[new(skip)]
     #[get(type(copy))]
     pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }

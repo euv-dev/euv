@@ -24,6 +24,13 @@ pub struct EuvChart {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
+    /// Optional style overrides merged onto the resolved root component style (`style! { ... }`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Searchable dropdown combobox (`ui.shadcn.com/docs/components/combobox`).
@@ -50,6 +57,13 @@ pub struct EuvCombobox {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
+    /// Optional style overrides merged onto the resolved root component style (`style! { ... }`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Production sortable, filterable, selectable data table (`ui.shadcn.com/docs/components/data-table`).
@@ -78,6 +92,13 @@ pub struct EuvDataTable {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
+    /// Optional style overrides merged onto the resolved root component style (`style! { ... }`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Trigger button + popover calendar date picker (`ui.shadcn.com/docs/components/date-picker`).
@@ -95,6 +116,13 @@ pub struct EuvDatePicker {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
+    /// Optional style overrides merged onto the resolved root component style (`style! { ... }`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Input with leading/trailing visual addons (`ui.shadcn.com/docs/components/input-group`).
@@ -128,6 +156,13 @@ pub struct EuvInputGroup {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
+    /// Optional style overrides merged onto the resolved root component style (`style! { ... }`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Rich list item row (`ui.shadcn.com/docs/components/item`).
@@ -157,6 +192,13 @@ pub struct EuvItem {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
+    /// Optional style overrides merged onto the resolved root component style (`style! { ... }`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Compact native-styled inline selector (`ui.shadcn.com/docs/components/native-select`).
@@ -171,6 +213,13 @@ pub struct EuvNativeSelect {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
+    /// Optional style overrides merged onto the resolved root component style (`style! { ... }`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Top-level horizontal navigation menu (`ui.shadcn.com/docs/components/navigation-menu`).
@@ -185,6 +234,13 @@ pub struct EuvNavigationMenu {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
+    /// Optional style overrides merged onto the resolved root component style (`style! { ... }`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Draggable two-pane resizable split panel group (`ui.shadcn.com/docs/components/resizable`).
@@ -203,6 +259,13 @@ pub struct EuvResizable {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
+    /// Optional style overrides merged onto the resolved root component style (`style! { ... }`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Hairline separator with optional centered caption (`ui.shadcn.com/docs/components/separator`).
@@ -214,6 +277,13 @@ pub struct EuvSeparator {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
+    /// Optional style overrides merged onto the resolved root component style (`style! { ... }`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Stacking rich Sonner toast deck with dismiss action (`ui.shadcn.com/docs/components/sonner`).
@@ -232,6 +302,13 @@ pub struct EuvSonner {
     #[get(skip)]
     #[prop(custom)]
     pub(crate) on_select: Option<EuvSonnerSelectCallback>,
+    /// Optional style overrides merged onto the resolved root component style (`style! { ... }`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Direction-aware container switching horizontal alignment cleanly between LTR and RTL (`ui.shadcn.com/docs/components/direction`).
@@ -247,6 +324,13 @@ pub struct EuvDirection {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
+    /// Optional style overrides merged onto the resolved root component style (`style! { ... }`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Single execution span entry displayed inside `EuvTrace`.
@@ -279,6 +363,13 @@ pub struct EuvTrace {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
+    /// Optional style overrides merged onto the resolved root component style (`style! { ... }`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// File or media attachment chip with size badge and optional remove callback (`ui.shadcn.com/docs/components/attachment`).
@@ -295,6 +386,13 @@ pub struct EuvAttachment {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
+    /// Optional style overrides merged onto the resolved root component style (`style! { ... }`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Chat or assistant message bubble (`ui.shadcn.com/docs/components/bubble` / `message`).
@@ -317,6 +415,13 @@ pub struct EuvBubble {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
+    /// Optional style overrides merged onto the resolved root component style (`style! { ... }`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Interactive status or annotation marker badge (`ui.shadcn.com/docs/components/marker`).
@@ -333,6 +438,13 @@ pub struct EuvMarker {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
+    /// Optional style overrides merged onto the resolved root component style (`style! { ... }`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Interactive single-choice questionnaire card (`ui.shadcn.com/docs/components/questionnaire`).
@@ -349,6 +461,13 @@ pub struct EuvQuestionnaire {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
+    /// Optional style overrides merged onto the resolved root component style (`style! { ... }`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Cross-platform context action menu (`ui.shadcn.com/docs/components/context-menu`) activated via click, secondary pointer button, or touch long-press.
@@ -372,4 +491,11 @@ pub struct EuvContextMenu {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
+    /// Optional style overrides merged onto the resolved root component style (`style! { ... }`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }

@@ -48,3 +48,15 @@ pub const SCHEME_NAME_STRIPE: &str = "stripe";
 
 /// Display name for the Supabase design scheme.
 pub const SCHEME_NAME_SUPABASE: &str = "supabase";
+
+/// Display name for user-registered custom design schemes.
+pub const SCHEME_NAME_CUSTOM: &str = "custom";
+
+/// Serialized prefix for persisted custom design scheme identifiers (`"custom:<id>"`).
+pub(crate) const SCHEME_CUSTOM_PREFIX: &str = "custom:";
+
+/// Human-readable fallback label for custom design schemes.
+pub(crate) const SCHEME_LABEL_CUSTOM: &str = "Custom";
+
+/// Maximum custom scheme identifier guaranteed to fit `(17 + id) << 1 | mode` inside a `u16` LUT key.
+pub(crate) const SCHEME_CUSTOM_MAX_ID: u16 = 32_750;

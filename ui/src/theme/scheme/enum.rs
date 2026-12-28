@@ -36,4 +36,6 @@ pub enum DesignScheme {
     Stripe,
     /// Developer-focused Supabase emerald language.
     Supabase,
+    /// User-registered custom design scheme identified by its runtime registry ID.
+    Custom(u16),
 }

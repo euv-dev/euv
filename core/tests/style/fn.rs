@@ -228,3 +228,35 @@ fn style_typed_value_enums_cover_presets_bounds_and_non_finite_fallbacks() {
     );
     assert_eq!(applied_invalid.get_layout().get_grid_columns(), 1);
 }
+
+#[test]
+fn style_merge_applies_all_overrides_including_direction_and_grid_col_span() {
+    let mut base: Style = Style::default()
+        .apply(Width::Size(Length::Number(240.0)))
+        .apply(Height::Size(Length::Number(48.0)))
+        .apply(Paint::Background(Color::rgb(12, 24, 36)))
+        .apply(Text::Color(Color::rgb(240, 244, 248)))
+        .apply(Layout::GridColumns(GridTracks::Count(4)));
+    let _: &mut LayoutStyle = base.get_mut_layout().set_grid_col_span(1);
+    let mut overrides: Style = Style::default()
+        .apply(Paint::Background(Color::rgb(90, 10, 20)))
+        .apply(Paint::CornerRadius(CornerRadius::all(14.0)))
+        .apply(Text::Size(Length::Number(18.0)));
+    let _: &mut LayoutStyle = overrides
+        .get_mut_layout()
+        .set_direction(LayoutDirection::Rtl)
+        .set_grid_col_span(3);
+    let merged: Style = base.merge(overrides);
+    assert_eq!(merged.get_layout().get_width(), Length::Number(240.0));
+    assert_eq!(merged.get_layout().get_height(), Length::Number(48.0));
+    assert_eq!(merged.get_layout().get_grid_columns(), 4);
+    assert_eq!(merged.get_layout().get_direction(), LayoutDirection::Rtl);
+    assert_eq!(merged.get_layout().get_grid_col_span(), 3);
+    assert_eq!(
+        merged.get_paint().background_color(),
+        Some(Color::rgb(90, 10, 20))
+    );
+    assert_eq!(merged.get_paint().get_radius(), CornerRadius::all(14.0));
+    assert_eq!(merged.get_text().get_font_size(), 18.0);
+    assert_eq!(merged.get_text().get_color(), Color::rgb(240, 244, 248));
+}

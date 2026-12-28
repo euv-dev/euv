@@ -81,6 +81,16 @@ impl EuvSidebarNav {
         };
         let row_h: f32 = init_g.get_control_sm().max(34.0);
         let row_rad: CornerRadius = CornerRadius::all(init_g.get_radius_md().max(0.0));
+        let parts: &EuvPartStyles = self.get_parts();
+        let item_ov: Option<Style> = parts.get(EuvUiPart::Item);
+        let active_item_ov: Option<Style> = parts.get(EuvUiPart::ActiveItem);
+        let hover_item_ov: Option<Style> = parts.get(EuvUiPart::ItemHover);
+        let ind_ov: Option<Style> = parts.get(EuvUiPart::Indicator);
+        let label_ov: Option<Style> = EuvPartStyles::combine_optional(
+            parts.get(EuvUiPart::Text),
+            parts.get(EuvUiPart::Label),
+        );
+        let sec_ov: Option<Style> = parts.get(EuvUiPart::Header);
         let mut root_st: Style = Style::default();
         root_st
             .get_mut_layout()
@@ -88,12 +98,14 @@ impl EuvSidebarNav {
             .set_width(Length::Percent(100.0))
             .set_row_gap(2.0)
             .set_column_gap(2.0);
+        root_st = parts.apply_root(parts.apply(EuvUiPart::Sidebar, root_st), self.get_style());
         let mut base_sec_txt_st: Style = Style::default();
         base_sec_txt_st
             .get_mut_text()
             .set_font_size(11.0)
             .set_weight(FontWeight::SemiBold)
             .set_color(init_p.get_muted_foreground());
+        base_sec_txt_st = base_sec_txt_st.with_overrides(sec_ov);
         let mut base_row_st: Style = Style::default();
         base_row_st
             .get_mut_layout()
@@ -168,6 +180,12 @@ impl EuvSidebarNav {
                         Self::item_colors(init_p, is_active, false);
                     let mut row_st: Style = base_row_st;
                     row_st.get_mut_paint().set_background(Some(row_bg));
+                    let init_row_ov: Option<Style> = if is_active {
+                        EuvPartStyles::combine_optional(item_ov, active_item_ov)
+                    } else {
+                        item_ov
+                    };
+                    row_st = row_st.with_overrides(init_row_ov);
                     let row_node: NodeId = tree.create_view(row_st);
                     let click_path: String = item.get_path().clone();
                     let click_handler: EventHandler = Rc::new(RefCell::new(move |_: &Event| {
@@ -196,9 +214,11 @@ impl EuvSidebarNav {
                     }
                     let mut ind_st: Style = base_ind_st;
                     ind_st.get_mut_paint().set_background(Some(ind_bg));
+                    ind_st = ind_st.with_overrides(ind_ov);
                     let ind_node: NodeId = tree.create_view(ind_st);
                     let mut lbl_st: Style = base_lbl_st;
                     lbl_st.get_mut_text().set_color(lbl_fg);
+                    lbl_st = lbl_st.with_overrides(label_ov);
                     let lbl_node: NodeId = tree.create_text(item.get_label().clone(), lbl_st);
                     tree.append_children(row_node, &[ind_node, lbl_node]);
                     bound.push((row_node, ind_node, lbl_node));
@@ -255,7 +275,9 @@ impl EuvSidebarNav {
                             let muted_fg: Color = live_p.get_muted_foreground();
                             for &sec_id in section_lbl_nodes.iter() {
                                 if let Some(node) = tree.get_node_mut(sec_id) {
-                                    node.get_mut_style().get_mut_text().set_color(muted_fg);
+                                    let text: &mut TextStyle = node.get_mut_style().get_mut_text();
+                                    let _: &mut TextStyle = text.set_color(muted_fg);
+                                    EuvPartStyles::reapply_text_overrides(text, sec_ov);
                                     tree.mark_dirty(sec_id, DIRTY_PAINT);
                                 }
                             }
@@ -271,12 +293,23 @@ impl EuvSidebarNav {
                                 continue;
                             }
                             let is_row_active: bool = next_idx == Some(idx);
+                            let is_row_hover: bool = next_hover == Some(idx);
                             let (row_bg, ind_bg, lbl_fg): (Color, Color, Color) =
-                                Self::item_colors(live_p, is_row_active, next_hover == Some(idx));
+                                Self::item_colors(live_p, is_row_active, is_row_hover);
+                            let state_row_ov: Option<Style> = EuvPartStyles::combine_optional(
+                                item_ov,
+                                if is_row_active {
+                                    active_item_ov
+                                } else if is_row_hover {
+                                    hover_item_ov
+                                } else {
+                                    None
+                                },
+                            );
                             if let Some(node) = tree.get_node_mut(row_node) {
-                                node.get_mut_style()
-                                    .get_mut_paint()
-                                    .set_background(Some(row_bg));
+                                let paint: &mut PaintStyle = node.get_mut_style().get_mut_paint();
+                                let _: &mut PaintStyle = paint.set_background(Some(row_bg));
+                                EuvPartStyles::reapply_paint_overrides(paint, state_row_ov);
                                 if let Some(mut a11y) = node.a11y_props() {
                                     a11y.set_checked(Some(is_row_active));
                                     node.set_a11y(Some(a11y));
@@ -284,13 +317,15 @@ impl EuvSidebarNav {
                                 tree.mark_dirty(row_node, DIRTY_PAINT);
                             }
                             if let Some(node) = tree.get_node_mut(ind_node) {
-                                node.get_mut_style()
-                                    .get_mut_paint()
-                                    .set_background(Some(ind_bg));
+                                let paint: &mut PaintStyle = node.get_mut_style().get_mut_paint();
+                                let _: &mut PaintStyle = paint.set_background(Some(ind_bg));
+                                EuvPartStyles::reapply_paint_overrides(paint, ind_ov);
                                 tree.mark_dirty(ind_node, DIRTY_PAINT);
                             }
                             if let Some(node) = tree.get_node_mut(lbl_node) {
-                                node.get_mut_style().get_mut_text().set_color(lbl_fg);
+                                let text: &mut TextStyle = node.get_mut_style().get_mut_text();
+                                let _: &mut TextStyle = text.set_color(lbl_fg);
+                                EuvPartStyles::reapply_text_overrides(text, label_ov);
                                 tree.mark_dirty(lbl_node, DIRTY_PAINT);
                             }
                         }
@@ -381,6 +416,21 @@ impl EuvTabs {
             FlexWrap::NoWrap
         };
         let tab_min_w: f32 = if labels.len() >= 5 { 68.0 } else { 0.0 };
+        let parts: &EuvPartStyles = self.get_parts();
+        let track_ov: Option<Style> = EuvPartStyles::combine_optional(
+            parts.get(EuvUiPart::Track),
+            parts.root_override(self.get_style()),
+        );
+        let item_ov: Option<Style> = parts.get(EuvUiPart::Item);
+        let active_item_ov: Option<Style> = EuvPartStyles::combine_optional(
+            parts.get(EuvUiPart::Indicator),
+            parts.get(EuvUiPart::ActiveItem),
+        );
+        let hover_item_ov: Option<Style> = parts.get(EuvUiPart::ItemHover);
+        let label_ov: Option<Style> = EuvPartStyles::combine_optional(
+            parts.get(EuvUiPart::Text),
+            parts.get(EuvUiPart::Label),
+        );
         let bar_st: Style = style! {
             Flex::Direction(FlexDirection::Row)
             Flex::Wrap(bar_wrap)
@@ -391,7 +441,8 @@ impl EuvTabs {
             Layout::Overflow(Overflow::Hidden)
             Paint::Background(init_p.get_muted())
             Paint::Radius(Length::Number(track_radius))
-        };
+        }
+        .with_overrides(track_ov);
         let base_tab_st: Style = style! {
             Flex::Direction(FlexDirection::Row)
             Flex::Grow(FlexFactor::One)
@@ -442,6 +493,12 @@ impl EuvTabs {
                         .set_background(Some(tab_bg))
                         .set_border(Border::new(border_width, border_col))
                         .set_shadow(shadow_opt);
+                    let init_tab_ov: Option<Style> = if selected {
+                        EuvPartStyles::combine_optional(item_ov, active_item_ov)
+                    } else {
+                        item_ov
+                    };
+                    tab_st = tab_st.with_overrides(init_tab_ov);
                     let tab_id: NodeId = tree.create_view(tab_st);
                     let click_handler: EventHandler = Rc::new(RefCell::new(move |_: &Event| {
                         let _: bool = active.set_if_changed(idx);
@@ -466,6 +523,7 @@ impl EuvTabs {
                     }
                     let mut lbl_st: Style = base_lbl_st;
                     lbl_st.get_mut_text().set_color(lbl_fg);
+                    lbl_st = lbl_st.with_overrides(label_ov);
                     let lbl_id: NodeId = tree.create_text(label.clone(), lbl_st);
                     tree.append_child(tab_id, lbl_id);
                     bound.push((tab_id, lbl_id));
@@ -500,9 +558,9 @@ impl EuvTabs {
                 scene_eff.with_write(
                     |tree: &mut SceneTree| {
                         if theme_changed && let Some(node) = tree.get_node_mut(bar_node) {
-                            node.get_mut_style()
-                                .get_mut_paint()
-                                .set_background(Some(live_p.get_muted()));
+                            let paint: &mut PaintStyle = node.get_mut_style().get_mut_paint();
+                            let _: &mut PaintStyle = paint.set_background(Some(live_p.get_muted()));
+                            EuvPartStyles::reapply_paint_overrides(paint, track_ov);
                             tree.mark_dirty(bar_node, DIRTY_PAINT);
                         }
                         for (idx, &(tab_id, lbl_id)) in bound_tabs.iter().enumerate() {
@@ -514,30 +572,40 @@ impl EuvTabs {
                             if !affected {
                                 continue;
                             }
+                            let is_sel: bool = idx == next_idx;
+                            let is_hov: bool = next_hover == Some(idx);
                             let (tab_bg, border_col, shadow_opt, lbl_fg): (
                                 Color,
                                 Color,
                                 Option<Shadow>,
                                 Color,
-                            ) = Self::tab_colors(
-                                live_tok,
-                                idx == next_idx,
-                                next_hover == Some(idx),
+                            ) = Self::tab_colors(live_tok, is_sel, is_hov);
+                            let state_tab_ov: Option<Style> = EuvPartStyles::combine_optional(
+                                item_ov,
+                                if is_sel {
+                                    active_item_ov
+                                } else if is_hov {
+                                    hover_item_ov
+                                } else {
+                                    None
+                                },
                             );
                             if let Some(node) = tree.get_node_mut(tab_id) {
-                                node.get_mut_style()
-                                    .get_mut_paint()
+                                let paint: &mut PaintStyle = node.get_mut_style().get_mut_paint();
+                                let _: &mut PaintStyle = paint
                                     .set_background(Some(tab_bg))
                                     .set_border(Border::new(bloom_width, border_col))
                                     .set_shadow(shadow_opt);
+                                EuvPartStyles::reapply_paint_overrides(paint, state_tab_ov);
                                 if let Some(a11y) = node.get_mut_a11y() {
-                                    let _: &mut A11yProps =
-                                        a11y.set_selected(Some(idx == next_idx));
+                                    let _: &mut A11yProps = a11y.set_selected(Some(is_sel));
                                 }
                                 tree.mark_dirty(tab_id, DIRTY_PAINT);
                             }
                             if let Some(node) = tree.get_node_mut(lbl_id) {
-                                node.get_mut_style().get_mut_text().set_color(lbl_fg);
+                                let text: &mut TextStyle = node.get_mut_style().get_mut_text();
+                                let _: &mut TextStyle = text.set_color(lbl_fg);
+                                EuvPartStyles::reapply_text_overrides(text, label_ov);
                                 tree.mark_dirty(lbl_id, DIRTY_PAINT);
                             }
                         }
@@ -678,13 +746,25 @@ impl EuvBottomNav {
             Layout::ZIndex(ZIndex::Base)
             Interact::PointerEvents(PointerEvents::None)
         };
+        let parts: &EuvPartStyles = self.get_parts();
+        let pill_ov: Option<Style> = EuvPartStyles::combine_optional(
+            parts.get(EuvUiPart::Indicator),
+            parts.get(EuvUiPart::ActiveItem),
+        );
+        let item_ov: Option<Style> = parts.get(EuvUiPart::Item);
+        let hover_item_ov: Option<Style> = parts.get(EuvUiPart::ItemHover);
+        let label_ov: Option<Style> = EuvPartStyles::combine_optional(
+            parts.get(EuvUiPart::Text),
+            parts.get(EuvUiPart::Label),
+        );
         let view_tertiary_style: Style = style! {
             Width::Size(Length::Percent(100.0))
             Height::Size(Length::Percent(100.0))
             Paint::Radius(Length::Number(pill_radius))
             Paint::Background(init_primary.get_bg())
             Layout::Overflow(Overflow::Hidden)
-        };
+        }
+        .with_overrides(pill_ov);
         let indicator_node: NodeId = view! {
             row {
                 style: row_quaternary_style
@@ -802,7 +882,8 @@ impl EuvBottomNav {
                 Layout::Overflow(Overflow::Hidden)
                 Paint::Background(init_tab_bg)
                 Interact::Cursor(CursorIcon::Pointer)
-            };
+            }
+            .with_overrides(item_ov);
             let text_style: Style = style! {
                 Layout::Display(if init_icon_only { Display::None } else { Display::Flex })
                 Flex::Shrink(FlexFactor::One)
@@ -814,7 +895,8 @@ impl EuvBottomNav {
                 Text::Color(init_fg)
                 Text::Align(TextAlign::Center)
                 Text::Overflow(TextOverflow::Ellipsis)
-            };
+            }
+            .with_overrides(label_ov);
             let tab_slot: NodeId = view! {
                 row {
                     style: row_secondary_style
@@ -856,15 +938,18 @@ impl EuvBottomNav {
                 .collect::<Vec<NodeId>>()
                 .as_slice(),
         );
-        let row_style: Style = style! {
-            Flex::Direction(if init_vertical { FlexDirection::Column } else { FlexDirection::Row })
-            Width::Size(Length::Percent(100.0))
-            Height::Size(Length::Percent(100.0))
-            Flex::JustifyContent(JustifyContent::SpaceBetween)
-            Flex::AlignItems(AlignItems::Center)
-            Space::Gap(Length::Number(0.0))
-            Layout::Overflow(Overflow::Hidden)
-        };
+        let row_style: Style = parts.apply_root(
+            style! {
+                Flex::Direction(if init_vertical { FlexDirection::Column } else { FlexDirection::Row })
+                Width::Size(Length::Percent(100.0))
+                Height::Size(Length::Percent(100.0))
+                Flex::JustifyContent(JustifyContent::SpaceBetween)
+                Flex::AlignItems(AlignItems::Center)
+                Space::Gap(Length::Number(0.0))
+                Layout::Overflow(Overflow::Hidden)
+            },
+            self.get_style(),
+        );
         let bar_node: NodeId = view! {
             view {
                 style: row_style
@@ -922,9 +1007,9 @@ impl EuvBottomNav {
                 scene_tabs.with_write(
                     |tree: &mut SceneTree| {
                         if theme_changed && let Some(node) = tree.get_node_mut(pill_node) {
-                            node.get_mut_style()
-                                .get_mut_paint()
-                                .set_background(Some(primary_bg));
+                            let paint: &mut PaintStyle = node.get_mut_style().get_mut_paint();
+                            let _: &mut PaintStyle = paint.set_background(Some(primary_bg));
+                            EuvPartStyles::reapply_paint_overrides(paint, pill_ov);
                             tree.mark_dirty(pill_node, DIRTY_PAINT);
                         }
                         for entry in bound_tabs.iter() {
@@ -947,10 +1032,15 @@ impl EuvBottomNav {
                             entry.hover_cell.set(hovered);
                             let (tab_bg, fg): (Color, Color) =
                                 Self::tab_colors(live_p, under, hovered);
+                            let state_col_ov: Option<Style> = if hovered {
+                                EuvPartStyles::combine_optional(item_ov, hover_item_ov)
+                            } else {
+                                item_ov
+                            };
                             if let Some(node) = tree.get_node_mut(tab_col) {
-                                node.get_mut_style()
-                                    .get_mut_paint()
-                                    .set_background(Some(tab_bg));
+                                let paint: &mut PaintStyle = node.get_mut_style().get_mut_paint();
+                                let _: &mut PaintStyle = paint.set_background(Some(tab_bg));
+                                EuvPartStyles::reapply_paint_overrides(paint, state_col_ov);
                                 tree.mark_dirty(tab_col, DIRTY_PAINT);
                             }
                             if let Some(node) = tree.get_node_mut(label_node) {
@@ -962,14 +1052,15 @@ impl EuvBottomNav {
                                     } else {
                                         Display::Flex
                                     });
-                                computed_style
-                                    .get_mut_text()
+                                let text: &mut TextStyle = computed_style.get_mut_text();
+                                let _: &mut TextStyle = text
                                     .set_weight(if under {
                                         FontWeight::Bold
                                     } else {
                                         FontWeight::Medium
                                     })
                                     .set_color(fg);
+                                EuvPartStyles::reapply_text_overrides(text, label_ov);
                                 let mut dirty_lbl: u16 = DIRTY_LAYOUT | DIRTY_TEXT;
                                 dirty_lbl |= DIRTY_PAINT;
                                 tree.mark_dirty(label_node, dirty_lbl);

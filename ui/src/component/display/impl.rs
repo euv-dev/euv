@@ -15,15 +15,32 @@ impl EuvTone {
     #[inline(always)]
     #[must_use]
     pub fn colors(&self, palette: ThemePalette) -> (Color, Color) {
+        let surface: SurfaceColors = self.surface(palette);
+        (surface.get_bg(), surface.get_fg())
+    }
+
+    /// Resolves paired `(bg, fg, border)` surface colors for this tone under `palette`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Semantic tone.
+    /// - `ThemePalette` - Active theme palette.
+    ///
+    /// # Returns
+    ///
+    /// - `SurfaceColors` - Paired background, foreground, and border colors.
+    #[inline(always)]
+    #[must_use]
+    pub fn surface(&self, palette: ThemePalette) -> SurfaceColors {
         let role: SurfaceRole = match *self {
             Self::Neutral => SurfaceRole::Secondary,
             Self::Primary => SurfaceRole::Primary,
             Self::Success => SurfaceRole::Success,
             Self::Warning => SurfaceRole::Warning,
             Self::Destructive => SurfaceRole::Destructive,
+            Self::Custom(colors) => SurfaceRole::Custom(colors),
         };
-        let surface: SurfaceColors = palette.surface(role);
-        (surface.get_bg(), surface.get_fg())
+        palette.surface(role)
     }
 }
 
@@ -62,8 +79,20 @@ impl EuvBadge {
         let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
         let theme_palette: ThemePalette = tokens.get_palette();
         let geometry: ThemeGeometry = tokens.get_geometry();
-        let (bg, fg): (Color, Color) = self.get_tone().colors(theme_palette);
-        let Self { label, .. } = self;
+        let tone: EuvTone = self.get_tone();
+        let tone_surface: SurfaceColors = tone.surface(theme_palette);
+        let bg: Color = tone_surface.get_bg();
+        let fg: Color = tone_surface.get_fg();
+        let border_col: Color = match tone {
+            EuvTone::Custom(colors) => colors.get_border(),
+            _ => theme_palette.get_border().with_alpha(72),
+        };
+        let Self {
+            label,
+            style,
+            parts,
+            ..
+        } = self;
         let mut row_st: Style = Style::default();
         row_st
             .get_mut_layout()
@@ -80,11 +109,9 @@ impl EuvBadge {
         row_st
             .get_mut_paint()
             .set_background(Some(bg))
-            .set_border(Border::new(
-                geometry.get_border_width(),
-                theme_palette.get_border().with_alpha(72),
-            ))
+            .set_border(Border::new(geometry.get_border_width(), border_col))
             .set_radius(CornerRadius::all(RADIUS_PILL));
+        row_st = parts.apply_root(row_st, *style);
         let mut txt_st: Style = Style::default();
         txt_st
             .get_mut_layout()
@@ -99,6 +126,7 @@ impl EuvBadge {
             .set_color(fg)
             .set_align(TextAlign::Center)
             .set_overflow(TextOverflow::Ellipsis);
+        txt_st = parts.apply(EuvUiPart::Label, parts.apply(EuvUiPart::Text, txt_st));
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
                 let root: NodeId = tree.create_view(row_st);
@@ -127,16 +155,22 @@ impl EuvAlert {
         let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
         let theme_palette: ThemePalette = tokens.get_palette();
         let geometry: ThemeGeometry = tokens.get_geometry();
-        let (accent, _): (Color, Color) = self.get_tone().colors(theme_palette);
-        let muted_surface: SurfaceColors = theme_palette.surface(SurfaceRole::Muted);
-        let border_col: Color = match self.get_tone() {
+        let tone: EuvTone = self.get_tone();
+        let (accent, _): (Color, Color) = tone.colors(theme_palette);
+        let muted_surface: SurfaceColors = match tone {
+            EuvTone::Custom(colors) => colors,
+            _ => theme_palette.surface(SurfaceRole::Muted),
+        };
+        let border_col: Color = match tone {
             EuvTone::Primary | EuvTone::Neutral => theme_palette.get_border(),
+            EuvTone::Custom(colors) => colors.get_border(),
             _ => accent.with_alpha(152),
         };
         let Self {
             title,
             description,
             style,
+            parts,
             ..
         } = self;
         let mut col_st: Style = Style::default();
@@ -157,7 +191,7 @@ impl EuvAlert {
                 border_col,
             ))
             .set_radius(CornerRadius::all(geometry.get_radius_md().max(0.0)));
-        col_st = col_st.with_overrides(*style);
+        col_st = parts.apply_root(col_st, *style);
         let mut title_st: Style = Style::default();
         title_st
             .get_mut_layout()
@@ -170,6 +204,8 @@ impl EuvAlert {
             .set_weight(FontWeight::SemiBold)
             .set_overflow(TextOverflow::Wrap)
             .set_color(muted_surface.get_fg());
+        let title_ov: Option<Style> = parts.get(EuvUiPart::Title);
+        title_st = title_st.with_overrides(title_ov);
         let mut desc_st: Style = Style::default();
         desc_st
             .get_mut_layout()
@@ -181,6 +217,11 @@ impl EuvAlert {
             .set_font_size(13.0)
             .set_overflow(TextOverflow::Wrap)
             .set_color(theme_palette.get_muted_foreground());
+        let desc_ov: Option<Style> = EuvPartStyles::combine_optional(
+            parts.get(EuvUiPart::Body),
+            parts.get(EuvUiPart::Description),
+        );
+        desc_st = desc_st.with_overrides(desc_ov);
         let live_region: A11yLiveRegion = match self.get_tone() {
             EuvTone::Destructive => A11yLiveRegion::Assertive,
             _ => A11yLiveRegion::Polite,
@@ -195,6 +236,12 @@ impl EuvAlert {
                 }
                 let title_id: NodeId = tree.create_text(title.clone(), title_st);
                 let desc_id: NodeId = tree.create_text(description.clone(), desc_st);
+                if title_ov.is_some() {
+                    mark_theme_owned(tree, &[title_id]);
+                }
+                if desc_ov.is_some() {
+                    mark_theme_owned(tree, &[desc_id]);
+                }
                 tree.append_children(root, &[title_id, desc_id]);
                 root
             },
@@ -220,13 +267,20 @@ impl EuvProgress {
     /// - `NodeId` - Mounted root scene node handle.
     pub fn render(&self) -> NodeId {
         let base_tokens: ThemeTokens = self.get_tokens();
+        let parts: &EuvPartStyles = self.get_parts();
+        let track_color_ov: Option<Color> = parts
+            .get(EuvUiPart::Track)
+            .and_then(|st: Style| st.get_paint().background_color());
+        let fill_color_ov: Option<Color> = parts
+            .get(EuvUiPart::Fill)
+            .and_then(|st: Style| st.get_paint().background_color());
         let mut track_st: Style = style! {
             Width::Size(Length::Percent(100.0))
             Height::Size(Length::Number(8.0))
             Paint::Radius(Length::Number(RADIUS_PILL))
             Layout::Overflow(Overflow::Hidden)
         };
-        track_st = track_st.with_overrides(self.get_style());
+        track_st = parts.apply_root(parts.apply(EuvUiPart::Track, track_st), self.get_style());
         if let Length::Number(px) = track_st.get_layout().get_height() {
             let clamped: f32 = if px > 0.0 { px.max(4.0) } else { 8.0 };
             let _: &mut LayoutStyle = track_st
@@ -236,11 +290,13 @@ impl EuvProgress {
         let frac: f32 = self.get_value().clamp(0.0, 1.0);
         let paint_progress = move |bounds: Rect, display_list: &mut DisplayList| {
             let theme_palette: ThemePalette = live_tokens_untracked(base_tokens).get_palette();
+            let track_col: Color = track_color_ov.unwrap_or_else(|| theme_palette.get_secondary());
+            let fill_col: Color = fill_color_ov.unwrap_or_else(|| theme_palette.get_primary());
             let pill: CornerRadius = CornerRadius::all(RADIUS_PILL);
             if frac <= 0.001 {
                 display_list.push(DrawCommand::FillRoundedRect {
                     rect: bounds,
-                    color: theme_palette.get_secondary(),
+                    color: track_col,
                     radius: pill,
                     border: Border::default(),
                 });
@@ -249,7 +305,7 @@ impl EuvProgress {
             if frac >= 0.999 {
                 display_list.push(DrawCommand::FillRoundedRect {
                     rect: bounds,
-                    color: theme_palette.get_primary(),
+                    color: fill_col,
                     radius: pill,
                     border: Border::default(),
                 });
@@ -260,7 +316,7 @@ impl EuvProgress {
             if split_w <= 0.0 {
                 display_list.push(DrawCommand::FillRoundedRect {
                     rect: bounds,
-                    color: theme_palette.get_secondary(),
+                    color: track_col,
                     radius: pill,
                     border: Border::default(),
                 });
@@ -269,7 +325,7 @@ impl EuvProgress {
             if split_w >= total_w {
                 display_list.push(DrawCommand::FillRoundedRect {
                     rect: bounds,
-                    color: theme_palette.get_primary(),
+                    color: fill_col,
                     radius: pill,
                     border: Border::default(),
                 });
@@ -283,7 +339,7 @@ impl EuvProgress {
             )));
             display_list.push(DrawCommand::FillRoundedRect {
                 rect: bounds,
-                color: theme_palette.get_primary(),
+                color: fill_col,
                 radius: pill,
                 border: Border::default(),
             });
@@ -296,7 +352,7 @@ impl EuvProgress {
             )));
             display_list.push(DrawCommand::FillRoundedRect {
                 rect: bounds,
-                color: theme_palette.get_secondary(),
+                color: track_col,
                 radius: pill,
                 border: Border::default(),
             });
@@ -1805,9 +1861,15 @@ impl EuvTable {
             headers,
             rows,
             style,
+            parts,
             ..
         } = self;
-        let table_style: Option<Style> = *style;
+        let table_style: Option<Style> = parts.root_override(*style);
+        let toolbar_ov: Option<Style> = EuvPartStyles::combine_optional(
+            parts.get(EuvUiPart::Header),
+            parts.get(EuvUiPart::Toolbar),
+        );
+        let title_ov: Option<Style> = parts.get(EuvUiPart::Title);
         let table_text_select: Option<TextSelectMode> = table_style
             .and_then(|computed_style: Style| computed_style.get_text().text_select_mode());
         let (col_widths, total_w): (Vec<f32>, f32) = compute_table_column_widths(
@@ -1869,6 +1931,7 @@ impl EuvTable {
                 toolbar_st
                     .get_mut_paint()
                     .set_background(Some(inline_header_surface.get_bg()));
+                toolbar_st = toolbar_st.with_overrides(toolbar_ov);
                 let toolbar_row: NodeId = tree.create_view(toolbar_st);
                 let mut title_st: Style = Style::default();
                 title_st
@@ -1882,6 +1945,7 @@ impl EuvTable {
                     .set_weight(FontWeight::SemiBold)
                     .set_color(theme_palette.get_muted_foreground())
                     .set_overflow(TextOverflow::Ellipsis);
+                title_st = title_st.with_overrides(title_ov);
                 let title_node: NodeId = tree.create_text(summary_text, title_st);
                 let mut div_st: Style = Style::default();
                 div_st

@@ -174,7 +174,7 @@ pub(crate) struct ScrollChildIndex {
 }
 
 /// Bounded cross-frame cache retaining whole display lists and clean nested subtree `DrawCommand` fragments.
-#[derive(Clone, Debug, Default, Getter)]
+#[derive(Clone, Debug, Getter)]
 pub struct PaintFragmentCache {
     /// True once `last_scene_sig` has been populated for the current `DisplayList`.
     #[get(skip)]

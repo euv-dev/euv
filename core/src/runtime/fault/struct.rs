@@ -93,9 +93,12 @@ pub struct SceneErrorBoundaryConfig {
     /// Optional style overrides applied to the boundary host container.
     #[get(type(copy))]
     pub(crate) style: Option<Style>,
-    /// Optional external reactive key whose changes automatically recover a faulted boundary.
-    #[get(type(copy))]
-    pub(crate) reset_key: Option<Signal<u64>>,
+    /// Optional external reset key payload stored opaquely for bridge layers (e.g. `Signal<u64>` in `euv-binding`).
+    #[debug(skip)]
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) reset_key_ext: Option<Rc<dyn Any>>,
     /// Optional callback notified (inside panic isolation) whenever a fault is intercepted.
     #[debug(skip)]
     #[get(skip)]
@@ -109,17 +112,16 @@ pub struct SceneErrorBoundaryConfig {
 pub struct ErrorBoundaryRetryHandle {
     /// Shared underlying `ErrorBoundary` state machine.
     pub(crate) boundary: Rc<RefCell<ErrorBoundary>>,
-    /// Reactive fault signal (`None` when healthy, `Some(record)` when faulted).
-    pub(crate) fault_signal: Signal<Option<FaultRecord>>,
-    /// Monotonic remount attempt counter bumped on explicit retry or reset.
-    pub(crate) attempt_signal: Signal<u64>,
+    /// Recovery callback invoked with `false` on `retry()` and `true` on `reset_all()`.
+    #[debug(skip)]
+    pub(crate) on_recover: ErrorBoundaryRecoverFn,
     /// Shared flag set to `true` once the boundary host node is disposed.
     pub(crate) disposed: Rc<Cell<bool>>,
 }
 
 /// Lightweight handle linking effects, events, and canvas painters to their enclosing scene error boundary.
 #[derive(Clone, CustomDebug)]
-pub(crate) struct ErrorBoundaryTripper {
+pub struct ErrorBoundaryTripper {
     /// Shared flag preventing trips after the boundary host has been disposed.
     pub(crate) disposed: Rc<Cell<bool>>,
     /// Shared underlying `ErrorBoundary` state machine for read-only fault diagnostics.

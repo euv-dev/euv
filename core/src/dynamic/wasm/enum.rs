@@ -187,3 +187,21 @@ pub enum WasmFaultKind {
     /// Deliver a payload exceeding `max_binary_bytes` to trigger `BinaryTooLarge`.
     OversizedBinary,
 }
+
+/// Change event emitted to imperative `WasmDynamicManager::on_change` listeners.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum WasmManagerChange {
+    /// A scope's `WasmLoadState` transitioned.
+    ScopeState {
+        /// Canonical scope key (`WasmDynamicScope::key`).
+        scope_key: String,
+        /// Updated lifecycle state.
+        state: WasmLoadState,
+    },
+    /// Active global WASM version changed.
+    GlobalVersion(u64),
+    /// Cumulative telemetry snapshot updated.
+    Telemetry(WasmDynamicTelemetry),
+    /// Diagnostic log lines from the most recent execution updated.
+    LastLogs(Vec<String>),
+}

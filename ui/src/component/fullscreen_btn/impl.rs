@@ -18,6 +18,7 @@ impl Default for EuvFullscreenButton {
             tokens: ThemeTokens::default(),
             style: None,
             on_click: None,
+            parts: EuvPartStyles::default(),
         }
     }
 }
@@ -285,7 +286,9 @@ impl EuvFullscreenButton {
         let base_tokens: ThemeTokens = self.get_tokens();
         let static_mode: EuvFullscreenButtonMode = self.get_mode();
         let reactive_mode: bool = self.get_reactive_mode();
-        let style_override: Option<Style> = self.get_style();
+        let parts: &EuvPartStyles = self.get_parts();
+        let style_override: Option<Style> = parts.root_override(self.get_style());
+        let icon_ov: Option<Style> = parts.get(EuvUiPart::Icon);
         let Self {
             fullscreen,
             hide_when_fullscreen,
@@ -317,7 +320,8 @@ impl EuvFullscreenButton {
             Width::Size(Length::Number(FULLSCREEN_BTN_ICON_SIZE))
             Height::Size(Length::Number(FULLSCREEN_BTN_ICON_SIZE))
             Flex::Shrink(FlexFactor::None)
-        };
+        }
+        .with_overrides(icon_ov);
         let paint_icon: CanvasDrawCallback = Rc::new(RefCell::new(
             move |bounds: Rect, display_list: &mut DisplayList| {
                 let live_p: ThemePalette = live_tokens_untracked(base_tokens).get_palette();
@@ -325,7 +329,13 @@ impl EuvFullscreenButton {
                     Self::resolve_mode_untracked(static_mode, fs_opt, reactive_mode);
                 let surface: SurfaceColors =
                     resolve_fullscreen_button_surface(live_p, active_mode, false, false);
-                draw_fullscreen_icon(active_mode, bounds, display_list, surface.get_fg());
+                let mut fg: Color = surface.get_fg();
+                if let Some(ov) = icon_ov
+                    && ov.get_text().get_color() != TextStyle::default().get_color()
+                {
+                    fg = ov.get_text().get_color();
+                }
+                draw_fullscreen_icon(active_mode, bounds, display_list, fg);
             },
         ));
         let icon_canvas: NodeId = tree.create_canvas_with_caching(
@@ -473,12 +483,28 @@ impl EuvFullscreenButton {
                                     next_surface.get_border(),
                                 ))
                                 .set_radius(CornerRadius::all(live_g.get_radius_sm()));
+                            EuvPartStyles::reapply_paint_overrides(
+                                st.get_mut_paint(),
+                                style_override,
+                            );
                             if theme_changed {
                                 let btn_sz: f32 = live_g.get_control_sm();
                                 let _: &mut LayoutStyle = st
                                     .get_mut_layout()
                                     .set_width(Length::Number(btn_sz))
                                     .set_height(Length::Number(btn_sz));
+                                if let Some(ov) = style_override {
+                                    let ov_l: LayoutStyle = ov.get_layout();
+                                    let dl: LayoutStyle = LayoutStyle::default();
+                                    if ov_l.get_width() != dl.get_width() {
+                                        let _: &mut LayoutStyle =
+                                            st.get_mut_layout().set_width(ov_l.get_width());
+                                    }
+                                    if ov_l.get_height() != dl.get_height() {
+                                        let _: &mut LayoutStyle =
+                                            st.get_mut_layout().set_height(ov_l.get_height());
+                                    }
+                                }
                             }
                             if hidden_changed {
                                 let next_display: Display = if is_hidden {

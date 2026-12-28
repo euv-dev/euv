@@ -879,10 +879,9 @@ pub(crate) fn mount_input_leading_slot(
 ///
 /// - `Signal<bool>` - Reactive checked state signal.
 /// - `String` - Visible and accessible label text.
-/// - `bool` - Whether user interaction is disabled.
-/// - `ThemeTokens` - Fallback base theme tokens resolved live via the ambient theme signal.
-/// - `A11yRole` - Accessibility role applied to the interactive row (`Switch` or `Checkbox`).
+/// - `(bool, ThemeTokens, A11yRole)` - Tuple of `(disabled, base_tokens, a11y_role)` configuring interactivity, live theme fallback, and accessibility role (`Switch` or `Checkbox`).
 /// - `(NodeId, NodeId)` - Pair of `(indicator_container, inner_mark)` mounted nodes placed before the label.
+/// - `(Option<Style>, Option<Style>)` - Optional `(root_override, label_override)` styles preserved across theme updates.
 /// - `UpdateFn` - Callback updating indicator-specific paint/layout whenever `checked` or the live theme changes.
 ///
 /// # Returns
@@ -892,16 +891,17 @@ pub(crate) fn mount_input_leading_slot(
 pub(crate) fn mount_toggle_control_row<UpdateFn>(
     checked: Signal<bool>,
     label_owned: String,
-    disabled: bool,
-    base_tokens: ThemeTokens,
-    role: A11yRole,
+    control_meta: (bool, ThemeTokens, A11yRole),
     indicator_nodes: (NodeId, NodeId),
+    style_overrides: (Option<Style>, Option<Style>),
     on_update: UpdateFn,
 ) -> NodeId
 where
     UpdateFn: Fn(&mut SceneTree, bool, bool, ThemeTokens) + 'static,
 {
+    let (disabled, base_tokens, role): (bool, ThemeTokens, A11yRole) = control_meta;
     let (indicator, inner_mark): (NodeId, NodeId) = indicator_nodes;
+    let (root_ov, label_ov): (Option<Style>, Option<Style>) = style_overrides;
     let ctx: Context = Context::current();
     let init_tok: ThemeTokens = live_tokens_untracked(base_tokens);
     let theme_palette: ThemePalette = init_tok.get_palette();
@@ -932,7 +932,8 @@ where
         if has_label { Space::Gap(Length::Number(SPACE_SM)) } else { Space::Gap(Length::Number(0.0)) }
         if disabled { Paint::Opacity(Opacity::Number(TOGGLE_DISABLED_OPACITY)) } else { Paint::Opacity(Opacity::Opaque) }
         Interact::Cursor(if disabled { CursorIcon::NotAllowed } else { CursorIcon::Pointer })
-    };
+    }
+    .with_overrides(root_ov);
     let label_style: Style = style! {
         Layout::Display(if has_label { Display::Flex } else { Display::None })
         Flex::Shrink(FlexFactor::One)
@@ -940,7 +941,8 @@ where
         Text::Size(Length::Number(13.5))
         Text::Weight(FontWeight::Medium)
         Text::Color(theme_palette.get_foreground())
-    };
+    }
+    .with_overrides(label_ov);
     let row: NodeId = view! {
         row {
             style: row_style
@@ -976,6 +978,10 @@ where
                         .get_mut_style()
                         .get_mut_text()
                         .set_color(live_p.get_foreground());
+                    EuvPartStyles::reapply_text_overrides(
+                        lbl_node.get_mut_style().get_mut_text(),
+                        label_ov,
+                    );
                     tree.mark_dirty(label_node, DIRTY_PAINT);
                 }
                 if let Some(row_node) = tree.get_node_mut(row) {
@@ -985,6 +991,7 @@ where
                             .get_bg();
                         let mut hover_paint: PaintStyle = row_node.style_ref().get_paint();
                         let _: &mut PaintStyle = hover_paint.set_background(Some(hover_bg));
+                        EuvPartStyles::reapply_paint_overrides(&mut hover_paint, root_ov);
                         let _: &mut SceneNode = row_node.set_hover_style(Some(hover_paint));
                     }
                     if let Some(a11y) = row_node.get_mut_a11y().as_mut() {

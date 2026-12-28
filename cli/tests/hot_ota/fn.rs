@@ -1094,12 +1094,7 @@ fn cli_servers_increment_occupied_ports_error_when_exhausted_and_notify_matching
     for _ in 0..80 {
         let _: Option<PreparedReleaseCandidate> =
             hub.poll_hot_updates_at_safe_boundary(&safe_pt).unwrap();
-        if hub
-            .hot_update_status_signal()
-            .get_untracked()
-            .get_active_release_seq()
-            >= 1
-        {
+        if hub.hot_update_status().get_active_release_seq() >= 1 {
             applied_v1 = true;
             break;
         }
@@ -1126,12 +1121,7 @@ fn cli_servers_increment_occupied_ports_error_when_exhausted_and_notify_matching
     for _ in 0..80 {
         let _: Option<PreparedReleaseCandidate> =
             hub.poll_hot_updates_at_safe_boundary(&safe_pt).unwrap();
-        if hub
-            .hot_update_status_signal()
-            .get_untracked()
-            .get_active_release_seq()
-            >= 2
-        {
+        if hub.hot_update_status().get_active_release_seq() >= 2 {
             applied_v2 = true;
             break;
         }

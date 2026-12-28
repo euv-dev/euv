@@ -20,7 +20,7 @@
 
 ## Overview
 
-`euv-ui` adds input controls (unified inline right-side trailing action slots across `EuvInput`, `EuvTextarea`, `EuvSearchBar`, `EuvAutocomplete`, `EuvMentionInput`, and `EuvInputGroup`, real `NodeKind::Input`-backed `EuvInputOtp` and `EuvNumberInput`, and extended grapheme-cluster `EuvValidationRule` checks), navigation, data tables, overlays, declarative panic isolation (`EuvErrorBoundary`), and Markdown to [`euv`](../README.md). Its 17 design schemes each have light and dark modes. The [component catalog](../docs/docs/en/components/README.md) lists documented parts and slots.
+`euv-ui` adds input controls (unified inline right-side trailing action slots across `EuvInput`, `EuvTextarea`, `EuvSearchBar`, `EuvAutocomplete`, `EuvMentionInput`, and `EuvInputGroup`, real `NodeKind::Input`-backed `EuvInputOtp` and `EuvNumberInput`, and extended grapheme-cluster `EuvValidationRule` checks), navigation, data tables, overlays, declarative panic isolation (`EuvErrorBoundary`), and Markdown to [`euv`](../README.md). Its 17 built-in design schemes (plus runtime-registered `DesignScheme::Custom(u16)` palettes) each support light and dark modes, every theme/role/component visual enum exposes a `Custom(...)` variant, and every component accepts external root `style: Option<Style>` and sub-part `parts: EuvPartStyles` overrides preserved across hover, press, and theme transitions. The [component catalog](../docs/docs/en/components/README.md) lists documented parts and slots.
 
 ## Installation
 
@@ -36,7 +36,9 @@ This headless example mounts a primary button, then switches to dark mode withou
 use {euv::*, euv_ui::*};
 
 fn main() -> Result<(), PlatformError> {
-    let mut app: App = { let mut headless_cfg: AppConfig = App::new(AppConfig::default(); let _: &mut AppConfig = headless_cfg.set_mode(AppMode::Headless); headless_cfg })?;
+    let mut config: AppConfig = AppConfig::default();
+    let _: &mut AppConfig = config.set_mode(AppMode::Headless);
+    let mut app: App = App::new(config)?;
     let theme: UiThemeState = UiThemeState::new(DesignScheme::Shadcn, ThemeMode::Light);
     let theme_mount: UiThemeState = theme.clone();
     let build_root = move || -> NodeId {

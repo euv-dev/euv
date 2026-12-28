@@ -63,6 +63,117 @@ impl ErrorBoundary {
         report_active_error_boundary_fault(origin, message)
     }
 
+    /// Runs `operation` inside `catch_unwind` with panic forensics installed, returning `Err(message)` on panic.
+    ///
+    /// # Arguments
+    ///
+    /// - `CallbackFn` - Closure to execute safely.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<ReturnValue, String>` - Closure result or extracted panic payload message.
+    pub fn run_isolated<CallbackFn, ReturnValue>(
+        operation: CallbackFn,
+    ) -> Result<ReturnValue, String>
+    where
+        CallbackFn: FnOnce() -> ReturnValue,
+    {
+        run_isolated(operation)
+    }
+
+    /// Executes `operation` with `tripper` pushed as the active enclosing error boundary on this thread.
+    ///
+    /// # Arguments
+    ///
+    /// - `Rc<ErrorBoundaryTripper>` - Active boundary tripper.
+    /// - `CallbackFn` - Protected closure to execute.
+    ///
+    /// # Returns
+    ///
+    /// - `ReturnValue` - Value returned by `operation`.
+    pub fn with_active_tripper<CallbackFn, ReturnValue>(
+        tripper: Rc<ErrorBoundaryTripper>,
+        operation: CallbackFn,
+    ) -> ReturnValue
+    where
+        CallbackFn: FnOnce() -> ReturnValue,
+    {
+        with_active_error_boundary(tripper, operation)
+    }
+
+    /// Captures the innermost active error boundary as a type-erased token for external bridge hooks.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Rc<dyn Any>>` - Type-erased `Rc<ErrorBoundaryTripper>` token if an error boundary is active.
+    #[must_use]
+    pub fn current_isolation_token() -> Option<Rc<dyn Any>> {
+        current_active_error_boundary()
+            .map(|tripper: Rc<ErrorBoundaryTripper>| -> Rc<dyn Any> { tripper })
+    }
+
+    /// Runs `operation` isolated inside the boundary identified by `token`, returning `Err(message)` on panic.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Rc<dyn Any>` - Token returned by `current_isolation_token`.
+    /// - `&mut dyn FnMut()` - Borrowed closure to execute inside the boundary.
+    ///
+    /// # Returns
+    ///
+    /// - `Result<(), String>` - `Ok(())` on normal completion or `Err(message)` on panic.
+    pub fn run_isolated_with_token(
+        token: &Rc<dyn Any>,
+        operation: &mut dyn FnMut(),
+    ) -> Result<(), String> {
+        let Some(tripper) = Rc::clone(token).downcast::<ErrorBoundaryTripper>().ok() else {
+            return run_isolated(operation);
+        };
+        if tripper.is_disposed() {
+            return Ok(());
+        }
+        with_active_error_boundary(tripper, || run_isolated(operation))
+    }
+
+    /// Trips the boundary identified by `token` with `origin` and `message` unless disposed.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Rc<dyn Any>` - Token returned by `current_isolation_token`.
+    /// - `FaultOrigin` - Runtime phase where the fault occurred.
+    /// - `String` - Diagnostic fault message.
+    pub fn report_fault_with_token(token: &Rc<dyn Any>, origin: FaultOrigin, message: String) {
+        if let Ok(tripper) = Rc::clone(token).downcast::<ErrorBoundaryTripper>()
+            && !tripper.is_disposed()
+        {
+            tripper.trip(origin, message);
+        }
+    }
+
+    /// Reports a cleanup fault to the currently active error boundary, if any.
+    ///
+    /// # Arguments
+    ///
+    /// - `String` - Extracted cleanup panic message.
+    pub fn report_cleanup_fault(message: String) {
+        let _: bool = report_active_error_boundary_fault(FaultOrigin::UserCallback, message);
+    }
+
+    /// Clears thread-local active error boundary stacks and pending paint faults.
+    pub fn reset_thread_tls() {
+        reset_error_boundary_tls();
+    }
+
+    /// Returns the emergency fallback text prefix emitted when a boundary fallback builder itself panics.
+    ///
+    /// # Returns
+    ///
+    /// - `&'static str` - Emergency fallback message prefix.
+    #[must_use]
+    pub const fn emergency_prefix() -> &'static str {
+        ERROR_BOUNDARY_EMERGENCY_PREFIX
+    }
+
     /// Creates a named `ErrorBoundary` with explicit consecutive-fault trip threshold and history capacity.
     ///
     /// # Arguments
@@ -301,7 +412,7 @@ impl Default for SceneErrorBoundaryConfig {
             max_consecutive_faults: DEFAULT_MAX_CONSECUTIVE_FAULTS,
             history_limit: DEFAULT_FAULT_HISTORY_LIMIT,
             style: None,
-            reset_key: None,
+            reset_key_ext: None,
             on_error: None,
         }
     }
@@ -361,6 +472,37 @@ impl SceneErrorBoundaryConfig {
         self
     }
 
+    /// Stores an opaque reset-key extension value used by bridge layers such as `euv-binding`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable configuration reference.
+    /// - `Option<Rc<dyn Any>>` - Optional opaque reset-key payload.
+    ///
+    /// # Returns
+    ///
+    /// - `&mut Self` - Mutable configuration reference for chaining.
+    pub fn set_reset_key_ext(&mut self, value: Option<Rc<dyn Any>>) -> &mut Self {
+        let Self { reset_key_ext, .. } = self;
+        *reset_key_ext = value;
+        self
+    }
+
+    /// Returns a cloned handle to the opaque reset-key extension payload, if set.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Configuration reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Rc<dyn Any>>` - Stored opaque reset-key payload.
+    #[must_use]
+    pub fn reset_key_ext(&self) -> Option<Rc<dyn Any>> {
+        let Self { reset_key_ext, .. } = self;
+        reset_key_ext.clone()
+    }
+
     /// Returns a cloned handle to the configured fault notification callback, if any.
     ///
     /// # Arguments
@@ -384,24 +526,21 @@ impl ErrorBoundaryRetryHandle {
     /// # Arguments
     ///
     /// - `Rc<RefCell<ErrorBoundary>>` - Shared boundary state machine.
-    /// - `Signal<Option<FaultRecord>>` - Reactive fault signal.
-    /// - `Signal<u64>` - Monotonic remount attempt counter signal.
+    /// - `ErrorBoundaryRecoverFn` - Recovery callback receiving `false` for `retry` and `true` for `reset_all`.
     /// - `Rc<Cell<bool>>` - Shared host disposal flag.
     ///
     /// # Returns
     ///
     /// - `Self` - Recovery handle.
     #[must_use]
-    pub(crate) fn new(
+    pub fn new(
         boundary: Rc<RefCell<ErrorBoundary>>,
-        fault_signal: Signal<Option<FaultRecord>>,
-        attempt_signal: Signal<u64>,
+        on_recover: ErrorBoundaryRecoverFn,
         disposed: Rc<Cell<bool>>,
     ) -> Self {
         Self {
             boundary,
-            fault_signal,
-            attempt_signal,
+            on_recover,
             disposed,
         }
     }
@@ -418,8 +557,7 @@ impl ErrorBoundaryRetryHandle {
     pub fn retry(&self) -> bool {
         let Self {
             boundary,
-            fault_signal,
-            attempt_signal,
+            on_recover,
             disposed,
         } = self;
         if disposed.get() {
@@ -432,11 +570,7 @@ impl ErrorBoundaryRetryHandle {
         if !allowed {
             return false;
         }
-        let next_attempt: u64 = attempt_signal.get_untracked().saturating_add(1);
-        batch(|| {
-            fault_signal.set(None);
-            attempt_signal.set(next_attempt);
-        });
+        on_recover(false);
         true
     }
 
@@ -452,8 +586,7 @@ impl ErrorBoundaryRetryHandle {
     pub fn reset_all(&self) -> bool {
         let Self {
             boundary,
-            fault_signal,
-            attempt_signal,
+            on_recover,
             disposed,
         } = self;
         if disposed.get() {
@@ -462,11 +595,7 @@ impl ErrorBoundaryRetryHandle {
         if let Ok(mut guard) = boundary.try_borrow_mut() {
             let _: bool = guard.recover();
         }
-        let next_attempt: u64 = attempt_signal.get_untracked().saturating_add(1);
-        batch(|| {
-            fault_signal.set(None);
-            attempt_signal.set(next_attempt);
-        });
+        on_recover(true);
         true
     }
 
@@ -525,7 +654,7 @@ impl ErrorBoundaryRetryHandle {
     }
 }
 
-/// Internal boundary tripper operations.
+/// Boundary tripper operations linking mounted error boundaries to fault isolation domains.
 impl ErrorBoundaryTripper {
     /// Creates a new `ErrorBoundaryTripper`.
     ///
@@ -539,7 +668,7 @@ impl ErrorBoundaryTripper {
     ///
     /// - `Self` - Constructed tripper.
     #[must_use]
-    pub(crate) fn new(
+    pub fn new(
         disposed: Rc<Cell<bool>>,
         boundary: Rc<RefCell<ErrorBoundary>>,
         trip_fn: ErrorBoundaryTripFn,
@@ -557,7 +686,7 @@ impl ErrorBoundaryTripper {
     ///
     /// - `&Self` - Tripper reference.
     #[inline(always)]
-    pub(crate) fn mark_disposed(&self) {
+    pub fn mark_disposed(&self) {
         let Self { disposed, .. } = self;
         disposed.set(true);
     }
@@ -573,7 +702,7 @@ impl ErrorBoundaryTripper {
     /// - `bool` - `true` when disposed.
     #[must_use]
     #[inline(always)]
-    pub(crate) fn is_disposed(&self) -> bool {
+    pub fn is_disposed(&self) -> bool {
         let Self { disposed, .. } = self;
         disposed.get()
     }
@@ -585,7 +714,7 @@ impl ErrorBoundaryTripper {
     /// - `&Self` - Tripper reference.
     /// - `FaultOrigin` - Runtime execution phase where the panic occurred.
     /// - `String` - Extracted panic payload message.
-    pub(crate) fn trip(&self, origin: FaultOrigin, message: String) {
+    pub fn trip(&self, origin: FaultOrigin, message: String) {
         let Self {
             disposed, trip_fn, ..
         } = self;

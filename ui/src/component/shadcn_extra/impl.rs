@@ -67,9 +67,22 @@ impl EuvAlertDialog {
             description,
             cancel_label,
             confirm_label,
+            style,
+            parts,
             ..
         } = self;
         let title_owned: String = title.clone();
+        let root_ov: Option<Style> = EuvPartStyles::combine_optional(
+            EuvPartStyles::combine_optional(
+                parts.get(EuvUiPart::Backdrop),
+                parts.get(EuvUiPart::Overlay),
+            ),
+            parts.root_override(*style),
+        );
+        let dialog_ov: Option<Style> = EuvPartStyles::combine_optional(
+            parts.get(EuvUiPart::Panel),
+            parts.get(EuvUiPart::Dialog),
+        );
         let resolved_cancel: String = if cancel_label.is_empty() {
             ALERT_DEFAULT_CANCEL_LABEL.to_string()
         } else {
@@ -102,7 +115,8 @@ impl EuvAlertDialog {
             Interact::PointerEvents(if init_open { PointerEvents::Auto } else { PointerEvents::None })
             Interact::StopScroll(Toggle::On)
             Layout::ZIndex(ZIndex::Layer(Z_INDEX_MODAL))
-        };
+        }
+        .with_overrides(root_ov);
         let column_tenth_style: Style = style! {
             Width::Size(Length::Percent(92.0))
             Width::Max(Length::Number(440.0))
@@ -113,24 +127,34 @@ impl EuvAlertDialog {
             Paint::Radius(Length::Number(geometry.get_radius_lg()))
             Layout::Overflow(Overflow::Hidden)
             Interact::StopEvent(Toggle::On)
-        };
-        let text_fifteenth_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Text::Size(Length::Number(geometry.get_font_heading()))
-            Text::Weight(FontWeight::SemiBold)
-            Text::Color(theme_palette.get_card_foreground())
-        };
-        let text_sixteenth_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Text::Size(Length::Number(13.0))
-            Text::Color(theme_palette.get_muted_foreground())
-        };
-        let row_eleventh_style: Style = style! {
-            Flex::Wrap(FlexWrap::Wrap)
-            Width::Size(Length::Percent(100.0))
-            Flex::JustifyContent(JustifyContent::End)
-            Space::Gap(Length::Number(SPACE_SM))
-        };
+        }
+        .with_overrides(dialog_ov);
+        let text_fifteenth_style: Style = parts.apply(
+            EuvUiPart::Title,
+            style! {
+                Width::Size(Length::Percent(100.0))
+                Text::Size(Length::Number(geometry.get_font_heading()))
+                Text::Weight(FontWeight::SemiBold)
+                Text::Color(theme_palette.get_card_foreground())
+            },
+        );
+        let text_sixteenth_style: Style = parts.apply(
+            EuvUiPart::Description,
+            style! {
+                Width::Size(Length::Percent(100.0))
+                Text::Size(Length::Number(13.0))
+                Text::Color(theme_palette.get_muted_foreground())
+            },
+        );
+        let row_eleventh_style: Style = parts.apply(
+            EuvUiPart::Actions,
+            style! {
+                Flex::Wrap(FlexWrap::Wrap)
+                Width::Size(Length::Percent(100.0))
+                Flex::JustifyContent(JustifyContent::End)
+                Space::Gap(Length::Number(SPACE_SM))
+            },
+        );
         let scrim: NodeId = view! {
             portal {
                 style: portal_style
@@ -326,7 +350,22 @@ impl EuvCollapsible {
         let geometry: ThemeGeometry = init_tok.get_geometry();
         let open: Signal<bool> = self.get_open();
         let content: NodeId = self.get_content();
-        let Self { title, .. } = self;
+        let Self {
+            title,
+            style,
+            parts,
+            ..
+        } = self;
+        let header_ov: Option<Style> = EuvPartStyles::combine_optional(
+            parts.get(EuvUiPart::Header),
+            parts.get(EuvUiPart::Trigger),
+        );
+        let header_hover_ov: Option<Style> =
+            EuvPartStyles::combine_optional(header_ov, parts.get(EuvUiPart::ItemHover));
+        let body_ov: Option<Style> = EuvPartStyles::combine_optional(
+            parts.get(EuvUiPart::Body),
+            parts.get(EuvUiPart::Content),
+        );
         let init_open: bool = open.get_untracked();
         let init_disp: Display = if init_open {
             Display::Flex
@@ -347,13 +386,16 @@ impl EuvCollapsible {
         let mut header_row: NodeId = NodeId::default();
         let mut divider: NodeId = NodeId::default();
         let mut body: NodeId = NodeId::default();
-        let column_eighth_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Paint::Background(theme_palette.get_card())
-            Paint::Border(Border::new(geometry.get_border_width(), theme_palette.get_border()))
-            Paint::Radius(Length::Number(geometry.get_radius_md()))
-            Layout::Overflow(Overflow::Hidden)
-        };
+        let column_eighth_style: Style = parts.apply_root(
+            style! {
+                Width::Size(Length::Percent(100.0))
+                Paint::Background(theme_palette.get_card())
+                Paint::Border(Border::new(geometry.get_border_width(), theme_palette.get_border()))
+                Paint::Radius(Length::Number(geometry.get_radius_md()))
+                Layout::Overflow(Overflow::Hidden)
+            },
+            *style,
+        );
         let row_tenth_style: Style = style! {
             Width::Size(Length::Percent(100.0))
             Height::Min(Length::Number(geometry.get_control_md()))
@@ -366,33 +408,44 @@ impl EuvCollapsible {
             Flex::AlignItems(AlignItems::Center)
             Space::Gap(Length::Number(SPACE_SM))
             Interact::Cursor(CursorIcon::Pointer)
-        };
-        let text_thirteenth_style: Style = style! {
-            Flex::Grow(FlexFactor::One)
-            Flex::Shrink(FlexFactor::One)
-            Width::Min(Length::Number(0.0))
-            Text::Size(Length::Number(13.0))
-            Text::Weight(FontWeight::SemiBold)
-            Text::Color(theme_palette.get_card_foreground())
-        };
-        let text_fourteenth_style: Style = style! {
-            Flex::Shrink(FlexFactor::None)
-            Text::Size(Length::Number(12.0))
-            Text::Weight(FontWeight::Medium)
-            Text::Color(theme_palette.get_muted_foreground())
-        };
-        let view_secondary_style: Style = style! {
-            Layout::Display(init_disp)
-            Width::Size(Length::Percent(100.0))
-            Height::Size(Length::Number(div_h))
-            Paint::Background(theme_palette.get_border())
-        };
+        }
+        .with_overrides(header_ov);
+        let text_thirteenth_style: Style = parts.apply(
+            EuvUiPart::Title,
+            style! {
+                Flex::Grow(FlexFactor::One)
+                Flex::Shrink(FlexFactor::One)
+                Width::Min(Length::Number(0.0))
+                Text::Size(Length::Number(13.0))
+                Text::Weight(FontWeight::SemiBold)
+                Text::Color(theme_palette.get_card_foreground())
+            },
+        );
+        let text_fourteenth_style: Style = parts.apply(
+            EuvUiPart::Label,
+            style! {
+                Flex::Shrink(FlexFactor::None)
+                Text::Size(Length::Number(12.0))
+                Text::Weight(FontWeight::Medium)
+                Text::Color(theme_palette.get_muted_foreground())
+            },
+        );
+        let view_secondary_style: Style = parts.apply(
+            EuvUiPart::Divider,
+            style! {
+                Layout::Display(init_disp)
+                Width::Size(Length::Percent(100.0))
+                Height::Size(Length::Number(div_h))
+                Paint::Background(theme_palette.get_border())
+            },
+        );
         let column_ninth_style: Style = style! {
             Layout::Display(init_disp)
             Width::Size(Length::Percent(100.0))
             Space::Padding(Edges::all(SPACE_MD))
             Layout::Overflow(Overflow::Hidden)
-        };
+        }
+        .with_overrides(body_ov);
         let root: NodeId = view! {
             column {
                 style: column_eighth_style
@@ -439,6 +492,7 @@ impl EuvCollapsible {
                     if let Some(hdr_node) = tree.get_node_mut(header_row) {
                         let mut hover_paint: PaintStyle = hdr_node.style_ref().get_paint();
                         let _: &mut PaintStyle = hover_paint.set_background(Some(next_hover_bg));
+                        EuvPartStyles::reapply_paint_overrides(&mut hover_paint, header_hover_ov);
                         let _: &mut SceneNode = hdr_node.set_hover_style(Some(hover_paint));
                         tree.mark_dirty(header_row, DIRTY_PAINT);
                     }
@@ -500,6 +554,7 @@ impl EuvCollapsible {
                 if let Some(hdr_node) = tree.get_node_mut(header_row) {
                     let mut hover_paint: PaintStyle = hdr_node.style_ref().get_paint();
                     let _: &mut PaintStyle = hover_paint.set_background(Some(init_hdr_hover_bg));
+                    EuvPartStyles::reapply_paint_overrides(&mut hover_paint, header_hover_ov);
                     let _: &mut SceneNode = hdr_node.set_hover_style(Some(hover_paint));
                 }
                 tree.attach_scope(root, scope);
@@ -531,7 +586,22 @@ impl EuvToggleGroup {
         let theme_palette: ThemePalette = init_tok.get_palette();
         let geometry: ThemeGeometry = init_tok.get_geometry();
         let selected: Signal<usize> = self.get_selected();
-        let Self { options, .. } = self;
+        let Self {
+            options,
+            style,
+            parts,
+            ..
+        } = self;
+        let track_ov: Option<Style> = EuvPartStyles::combine_optional(
+            parts.get(EuvUiPart::Track),
+            parts.root_override(*style),
+        );
+        let item_ov: Option<Style> = parts.get(EuvUiPart::Item);
+        let active_item_ov: Option<Style> = parts.get(EuvUiPart::ActiveItem);
+        let label_ov: Option<Style> = EuvPartStyles::combine_optional(
+            parts.get(EuvUiPart::Text),
+            parts.get(EuvUiPart::Label),
+        );
         let init_sel: usize = selected.get_untracked();
         let track_radius: f32 = geometry.get_radius_lg();
         let item_radius: f32 = concentric_radius(track_radius, CONTROL_INSET);
@@ -546,6 +616,11 @@ impl EuvToggleGroup {
                 let _: bool = selected.set_if_changed(idx);
             };
             let mut lbl_id: NodeId = NodeId::default();
+            let cur_item_ov: Option<Style> = if on {
+                EuvPartStyles::combine_optional(item_ov, active_item_ov)
+            } else {
+                item_ov
+            };
             let mut item_style: Style = style! {
                 Flex::Direction(FlexDirection::Row)
                 Height::Size(Length::Number(geometry.get_control_sm()))
@@ -559,6 +634,7 @@ impl EuvToggleGroup {
                 Interact::Cursor(CursorIcon::Pointer)
             };
             let _: &mut PaintStyle = item_style.get_mut_paint().set_shadow(shadow);
+            item_style = item_style.with_overrides(cur_item_ov);
             let text_twelfth_style: Style = style! {
                 Text::Size(Length::Number(13.0))
                 Text::Weight(if on {
@@ -569,7 +645,8 @@ impl EuvToggleGroup {
                 Text::Color(fg)
                 Text::Align(TextAlign::Center)
                 Text::Overflow(TextOverflow::Ellipsis)
-            };
+            }
+            .with_overrides(label_ov);
             let item_id: NodeId = view! {
                 row {
                     style: item_style
@@ -597,7 +674,8 @@ impl EuvToggleGroup {
             Paint::Border(Border::new(geometry.get_border_width(), theme_palette.get_border()))
             Paint::Radius(Length::Number(track_radius))
             Layout::Overflow(Overflow::Hidden)
-        };
+        }
+        .with_overrides(track_ov);
         let root: NodeId = view! {
             row {
                 style: row_ninth_style
@@ -624,6 +702,11 @@ impl EuvToggleGroup {
                             let is_on: bool = idx == next_sel;
                             let (bg, fg, border, shadow): (Color, Color, Border, Option<Shadow>) =
                                 Self::item_visuals(tok, is_on);
+                            let cur_item_ov: Option<Style> = if is_on {
+                                EuvPartStyles::combine_optional(item_ov, active_item_ov)
+                            } else {
+                                item_ov
+                            };
                             if let Some(item_count) = tree.get_node_mut(*item_id) {
                                 item_count
                                     .get_mut_style()
@@ -631,6 +714,10 @@ impl EuvToggleGroup {
                                     .set_background(Some(bg))
                                     .set_border(border)
                                     .set_shadow(shadow);
+                                EuvPartStyles::reapply_paint_overrides(
+                                    item_count.get_mut_style().get_mut_paint(),
+                                    cur_item_ov,
+                                );
                                 let mut a11y: A11yProps =
                                     A11yProps::new(A11yRole::Button, label.clone());
                                 a11y.set_checked(Some(is_on));
@@ -647,6 +734,10 @@ impl EuvToggleGroup {
                                         FontWeight::Medium
                                     })
                                     .set_color(fg);
+                                EuvPartStyles::reapply_text_overrides(
+                                    node_entry.get_mut_style().get_mut_text(),
+                                    label_ov,
+                                );
                                 let mut dirty_lbl: u16 = DIRTY_LAYOUT | DIRTY_TEXT;
                                 dirty_lbl |= DIRTY_PAINT;
                                 tree.mark_dirty(*lbl_id, dirty_lbl);
@@ -813,6 +904,13 @@ impl EuvInputOtp {
         let theme_palette: ThemePalette = init_tok.get_palette();
         let geometry: ThemeGeometry = init_tok.get_geometry();
         let value: Signal<String> = self.get_value();
+        let parts: &EuvPartStyles = self.get_parts();
+        let root_style_prop: Option<Style> = self.get_style();
+        let slot_ov: Option<Style> = EuvPartStyles::combine_optional(
+            parts.get(EuvUiPart::Item),
+            parts.get(EuvUiPart::Input),
+        );
+        let text_ov: Option<Style> = parts.get(EuvUiPart::Text);
         let slots: usize = self.get_length().clamp(4, 8);
         let slot_size: f32 = geometry.get_control_md();
         let initial_clean: String = Self::sanitize_digits(value.get_untracked().as_str(), slots);
@@ -838,7 +936,8 @@ impl EuvInputOtp {
                 ))
                 Paint::Radius(Length::Number(geometry.get_radius_md()))
                 Interact::PointerEvents(PointerEvents::None)
-            };
+            }
+            .with_overrides(slot_ov);
             let text_eleventh_style: Style = style! {
                 Text::Family(FontFamily::Monospace)
                 Text::Size(Length::Number(15.0))
@@ -846,7 +945,8 @@ impl EuvInputOtp {
                 Text::Color(theme_palette.get_card_foreground())
                 Text::Align(TextAlign::Center)
                 Interact::PointerEvents(PointerEvents::None)
-            };
+            }
+            .with_overrides(text_ov);
             let mut txt_id: NodeId = NodeId::default();
             let slot_id: NodeId = view! {
                 row {
@@ -920,12 +1020,15 @@ impl EuvInputOtp {
         ctx.on_blur(input_node, move |_: &Event| {
             let _: bool = focused_sig.set_if_changed(false);
         });
-        let row_eighth_style: Style = style! {
-            Layout::Position(Position::Relative)
-            Flex::Wrap(FlexWrap::Wrap)
-            Flex::AlignItems(AlignItems::Center)
-            Space::Gap(Length::Number(SPACE_XS))
-        };
+        let row_eighth_style: Style = parts.apply_root(
+            style! {
+                Layout::Position(Position::Relative)
+                Flex::Wrap(FlexWrap::Wrap)
+                Flex::AlignItems(AlignItems::Center)
+                Space::Gap(Length::Number(SPACE_XS))
+            },
+            root_style_prop,
+        );
         let root: NodeId = view! {
             row {
                 style: row_eighth_style
@@ -967,6 +1070,10 @@ impl EuvInputOtp {
                                     .get_mut_style()
                                     .get_mut_paint()
                                     .set_border(Border::new(border_w, border_col));
+                                EuvPartStyles::reapply_paint_overrides(
+                                    slot_node.get_mut_style().get_mut_paint(),
+                                    slot_ov,
+                                );
                                 tree.mark_dirty(slot_id, DIRTY_PAINT);
                             }
                         }
@@ -1061,8 +1168,21 @@ impl EuvCommand {
             query: query_opt,
             placeholder,
             items,
+            style,
+            parts,
             ..
         } = self;
+        let root_ov: Option<Style> = parts.root_override(*style);
+        let input_ov: Option<Style> = parts.get(EuvUiPart::Input);
+        let list_ov: Option<Style> = parts.get(EuvUiPart::List);
+        let item_ov: Option<Style> = parts.get(EuvUiPart::Item);
+        let active_item_ov: Option<Style> = parts.get(EuvUiPart::ActiveItem);
+        let item_hover_ov: Option<Style> = parts.get(EuvUiPart::ItemHover);
+        let text_ov: Option<Style> = EuvPartStyles::combine_optional(
+            parts.get(EuvUiPart::Text),
+            parts.get(EuvUiPart::Label),
+        );
+        let empty_ov: Option<Style> = parts.get(EuvUiPart::Empty);
         let query: Signal<String> = query_opt.unwrap_or_else(|| Signal::new(String::new()));
         let resolved_ph: String = if placeholder.is_empty() {
             COMMAND_DEFAULT_PLACEHOLDER.to_string()
@@ -1132,6 +1252,18 @@ impl EuvCommand {
                     } else {
                         COLOR_TRANSPARENT
                     };
+                    let cur_item_ov: Option<Style> = {
+                        let base_sel_ov: Option<Style> = if is_sel {
+                            EuvPartStyles::combine_optional(item_ov, active_item_ov)
+                        } else {
+                            item_ov
+                        };
+                        if is_hov {
+                            EuvPartStyles::combine_optional(base_sel_ov, item_hover_ov)
+                        } else {
+                            base_sel_ov
+                        }
+                    };
                     style! {
                         Width::Size(Length::Percent(100.0))
                         Height::Size(Length::Number(cur_g.get_control_sm()))
@@ -1143,6 +1275,7 @@ impl EuvCommand {
                         Paint::Background(bg)
                         Interact::Cursor(CursorIcon::Pointer)
                     }
+                    .with_overrides(cur_item_ov)
                 };
                 let text_style = move || -> Style {
                     let cur_tok: ThemeTokens = use_live_tokens(base_tokens);
@@ -1174,6 +1307,7 @@ impl EuvCommand {
                         Text::Color(fg)
                         Text::Overflow(TextOverflow::Ellipsis)
                     }
+                    .with_overrides(text_ov)
                 };
                 let row: NodeId = view! {
                     row {
@@ -1198,7 +1332,8 @@ impl EuvCommand {
                         Space::Padding(Edges::all(SPACE_SM))
                         Text::Size(Length::Number(12.0))
                         Text::Color(live_p.get_muted_foreground())
-                    };
+                    }
+                    .with_overrides(empty_ov);
                     view! {
                         text {
                             style: text_ninth_style
@@ -1221,6 +1356,7 @@ impl EuvCommand {
                 Paint::Border(Border::new(0.0, COLOR_TRANSPARENT))
                 Paint::Radius(Length::Number(0.0))
             }
+            .with_overrides(root_ov)
         } else {
             style! {
                 Flex::Direction(FlexDirection::Column)
@@ -1234,6 +1370,7 @@ impl EuvCommand {
                 Paint::Border(Border::new(geometry.get_border_width(), theme_palette.get_border()))
                 Paint::Radius(Length::Number(geometry.get_radius_lg()))
             }
+            .with_overrides(root_ov)
         };
         let scroll_style: Style = style! {
             Flex::Direction(FlexDirection::Column)
@@ -1242,15 +1379,15 @@ impl EuvCommand {
             Height::Min(Length::Number(0.0))
             Height::Max(Length::Number(COMMAND_LIST_MAX_HEIGHT))
             Space::Gap(Length::Number(CONTROL_INSET))
-        };
+        }
+        .with_overrides(list_ov);
+        let mut cmd_input_desc: EuvInput = EuvInput::new(query, resolved_ph, init_tok);
+        let _: &mut EuvInput = cmd_input_desc.set_style(input_ov);
+        let cmd_input_node: NodeId = cmd_input_desc.mount();
         let root: NodeId = view! {
             column {
                 style: cmd_root_style
-                EuvInput {
-                    value: query
-                    placeholder: resolved_ph
-                    tokens: init_tok
-                }
+                { cmd_input_node }
                 scroll {
                     style: scroll_style
                     bind_children: build_cmd_items
@@ -1282,6 +1419,10 @@ impl EuvCommand {
                                         live_p.get_border(),
                                     ))
                                     .set_radius(CornerRadius::all(live_g.get_radius_lg()));
+                                EuvPartStyles::reapply_paint_overrides(
+                                    node_mut.get_mut_style().get_mut_paint(),
+                                    root_ov,
+                                );
                                 tree.mark_dirty(root, DIRTY_PAINT);
                             }
                         },
@@ -1360,8 +1501,17 @@ impl EuvHoverCard {
             trigger_label,
             title,
             description,
+            style,
+            parts,
             ..
         } = self;
+        let popup_ov: Option<Style> = EuvPartStyles::combine_optional(
+            parts.get(EuvUiPart::Panel),
+            parts.get(EuvUiPart::Popover),
+        );
+        let title_ov: Option<Style> = parts.get(EuvUiPart::Title);
+        let desc_ov: Option<Style> = parts.get(EuvUiPart::Description);
+        let trigger_ov: Option<Style> = parts.get(EuvUiPart::Trigger);
         let open: Signal<bool> = open_opt.unwrap_or_else(|| Signal::new(false));
         let init_open: bool = open.get_untracked();
         let opened_by_hover: Rc<Cell<bool>> = Rc::new(Cell::new(false));
@@ -1389,10 +1539,13 @@ impl EuvHoverCard {
         let mut title_node: NodeId = NodeId::default();
         let mut desc_node: NodeId = NodeId::default();
         let has_desc: bool = !description.is_empty();
-        let column_fifth_style: Style = style! {
-            Flex::AlignItems(AlignItems::Start)
-            Space::Gap(Length::Number(SPACE_XS))
-        };
+        let column_fifth_style: Style = parts.apply_root(
+            style! {
+                Flex::AlignItems(AlignItems::Start)
+                Space::Gap(Length::Number(SPACE_XS))
+            },
+            *style,
+        );
         let column_sixth_style: Style = style! {
             Layout::Display(if init_open { Display::Flex } else { Display::None })
             Flex::Direction(FlexDirection::Column)
@@ -1410,23 +1563,27 @@ impl EuvHoverCard {
             Interact::StopEvent(Toggle::On)
             Interact::StopScroll(Toggle::On)
             Layout::ZIndex(ZIndex::Layer(Z_INDEX_FLOATING))
-        };
+        }
+        .with_overrides(popup_ov);
         let text_seventh_style: Style = style! {
             Width::Size(Length::Percent(100.0))
             Text::Size(Length::Number(13.0))
             Text::Weight(FontWeight::SemiBold)
             Text::Color(theme_palette.get_card_foreground())
-        };
+        }
+        .with_overrides(title_ov);
         let text_eighth_style: Style = style! {
             Width::Size(Length::Percent(100.0))
             Text::Size(Length::Number(12.0))
             Text::Color(theme_palette.get_muted_foreground())
-        };
-        let trigger_btn: NodeId = EuvButton::new(trigger_label.clone(), tokens)
+        }
+        .with_overrides(desc_ov);
+        let mut trigger_btn_desc: EuvButton = EuvButton::new(trigger_label.clone(), tokens)
             .link()
             .small()
-            .on_click(on_btn_click)
-            .mount();
+            .on_click(on_btn_click);
+        let _: &mut EuvButton = trigger_btn_desc.set_style(trigger_ov);
+        let trigger_btn: NodeId = trigger_btn_desc.mount();
         let root: NodeId = view! {
             column {
                 style: column_fifth_style
@@ -1479,6 +1636,10 @@ impl EuvHoverCard {
                                 live_g.get_border_width(),
                                 live_p.get_border(),
                             ));
+                        EuvPartStyles::reapply_paint_overrides(
+                            p_node.get_mut_style().get_mut_paint(),
+                            popup_ov,
+                        );
                         tree.mark_dirty(popup, DIRTY_PAINT);
                     }
                     if let Some(t_node) = tree.get_node_mut(title_node) {
@@ -1486,6 +1647,10 @@ impl EuvHoverCard {
                             .get_mut_style()
                             .get_mut_text()
                             .set_color(live_p.get_card_foreground());
+                        EuvPartStyles::reapply_text_overrides(
+                            t_node.get_mut_style().get_mut_text(),
+                            title_ov,
+                        );
                         tree.mark_dirty(title_node, DIRTY_PAINT);
                     }
                     if has_desc && let Some(d_node) = tree.get_node_mut(desc_node) {
@@ -1493,6 +1658,10 @@ impl EuvHoverCard {
                             .get_mut_style()
                             .get_mut_text()
                             .set_color(live_p.get_muted_foreground());
+                        EuvPartStyles::reapply_text_overrides(
+                            d_node.get_mut_style().get_mut_text(),
+                            desc_ov,
+                        );
                         tree.mark_dirty(desc_node, DIRTY_PAINT);
                     }
                 };
@@ -1553,7 +1722,20 @@ impl EuvCalendar {
         let geometry: ThemeGeometry = init_tok.get_geometry();
         let selected_day: Signal<u32> = self.get_selected_day();
         let total_days: u32 = self.get_days_in_month().clamp(28, 31);
-        let Self { month_label, .. } = self;
+        let Self {
+            month_label,
+            style,
+            parts,
+            ..
+        } = self;
+        let root_ov: Option<Style> = parts.root_override(*style);
+        let title_ov: Option<Style> = parts.get(EuvUiPart::Title);
+        let item_ov: Option<Style> = parts.get(EuvUiPart::Item);
+        let active_item_ov: Option<Style> = parts.get(EuvUiPart::ActiveItem);
+        let label_ov: Option<Style> = EuvPartStyles::combine_optional(
+            parts.get(EuvUiPart::Text),
+            parts.get(EuvUiPart::Label),
+        );
         let init_day: u32 = selected_day.get_untracked();
         let cell_h: f32 = geometry.get_control_sm();
         let cell_radius: f32 = geometry.get_radius_md();
@@ -1564,6 +1746,11 @@ impl EuvCalendar {
         for day in 1..=total_days {
             let is_sel: bool = init_day == day;
             let (bg, fg, border): (Color, Color, Border) = Self::day_visuals(init_tok, is_sel);
+            let cur_item_ov: Option<Style> = if is_sel {
+                EuvPartStyles::combine_optional(item_ov, active_item_ov)
+            } else {
+                item_ov
+            };
             let on_pick = move |_: &Event| {
                 let _: bool = selected_day.set_if_changed(day);
             };
@@ -1578,7 +1765,8 @@ impl EuvCalendar {
                 Paint::Background(bg)
                 Paint::Border(border)
                 Interact::Cursor(CursorIcon::Pointer)
-            };
+            }
+            .with_overrides(cur_item_ov);
             let text_sixth_style: Style = style! {
                 Width::Size(Length::Percent(100.0))
                 Text::Size(Length::Number(12.0))
@@ -1590,7 +1778,8 @@ impl EuvCalendar {
                 Text::Color(fg)
                 Text::Align(TextAlign::Center)
                 Text::Overflow(TextOverflow::Clip)
-            };
+            }
+            .with_overrides(label_ov);
             let cell_id: NodeId = view! {
                 row {
                     style: cell_style
@@ -1621,6 +1810,7 @@ impl EuvCalendar {
                 Paint::Radius(Length::Number(live_geometry.get_radius_lg()))
                 Layout::Overflow(Overflow::Hidden)
             }
+            .with_overrides(root_ov)
         };
         let month_style = move || -> Style {
             let live_palette: ThemePalette = use_live_tokens(base_tokens).get_palette();
@@ -1631,6 +1821,7 @@ impl EuvCalendar {
                 Text::Color(live_palette.get_card_foreground())
                 Text::Align(TextAlign::Center)
             }
+            .with_overrides(title_ov)
         };
         let grid_style: Style = style! {
             Layout::GridColumns(GridTracks::Count(7))
@@ -1695,12 +1886,21 @@ impl EuvCalendar {
                             let is_sel: bool = (idx as u32) + 1 == next_day;
                             let (bg, fg, border): (Color, Color, Border) =
                                 Self::day_visuals(tok, is_sel);
+                            let cur_item_ov: Option<Style> = if is_sel {
+                                EuvPartStyles::combine_optional(item_ov, active_item_ov)
+                            } else {
+                                item_ov
+                            };
                             if let Some(item_count) = tree.get_node_mut(*cell_id) {
                                 item_count
                                     .get_mut_style()
                                     .get_mut_paint()
                                     .set_background(Some(bg))
                                     .set_border(border);
+                                EuvPartStyles::reapply_paint_overrides(
+                                    item_count.get_mut_style().get_mut_paint(),
+                                    cur_item_ov,
+                                );
                                 tree.mark_dirty(*cell_id, DIRTY_PAINT);
                             }
                             if let Some(node_entry) = tree.get_node_mut(*lbl_id) {
@@ -1713,6 +1913,10 @@ impl EuvCalendar {
                                         FontWeight::Medium
                                     })
                                     .set_color(fg);
+                                EuvPartStyles::reapply_text_overrides(
+                                    node_entry.get_mut_style().get_mut_text(),
+                                    label_ov,
+                                );
                                 let mut dirty_lbl: u16 = DIRTY_LAYOUT | DIRTY_TEXT;
                                 dirty_lbl |= DIRTY_PAINT;
                                 tree.mark_dirty(*lbl_id, dirty_lbl);
@@ -1789,16 +1993,19 @@ impl EuvAspectRatio {
             16.0 / 9.0
         };
         let child: NodeId = self.get_child();
-        let column_tertiary_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Aspect::Ratio(Ratio::Number(ratio))
-            Flex::JustifyContent(JustifyContent::Center)
-            Flex::AlignItems(AlignItems::Center)
-            Paint::Background(theme_palette.get_muted())
-            Paint::Border(Border::new(geometry.get_border_width(), theme_palette.get_border()))
-            Paint::Radius(Length::Number(geometry.get_radius_md()))
-            Layout::Overflow(Overflow::Hidden)
-        };
+        let column_tertiary_style: Style = self.get_parts().apply_root(
+            style! {
+                Width::Size(Length::Percent(100.0))
+                Aspect::Ratio(Ratio::Number(ratio))
+                Flex::JustifyContent(JustifyContent::Center)
+                Flex::AlignItems(AlignItems::Center)
+                Paint::Background(theme_palette.get_muted())
+                Paint::Border(Border::new(geometry.get_border_width(), theme_palette.get_border()))
+                Paint::Radius(Length::Number(geometry.get_radius_md()))
+                Layout::Overflow(Overflow::Hidden)
+            },
+            self.get_style(),
+        );
         view! {
             column {
                 style: column_tertiary_style
@@ -1829,7 +2036,23 @@ impl EuvMenubar {
         let theme_palette: ThemePalette = init_tok.get_palette();
         let geometry: ThemeGeometry = init_tok.get_geometry();
         let active_menu: Signal<Option<usize>> = self.get_active_menu();
-        let Self { menus, .. } = self;
+        let Self {
+            menus,
+            style,
+            parts,
+            ..
+        } = self;
+        let bar_ov: Option<Style> = EuvPartStyles::combine_optional(
+            parts.get(EuvUiPart::Toolbar),
+            parts.root_override(*style),
+        );
+        let item_ov: Option<Style> = parts.get(EuvUiPart::Item);
+        let active_item_ov: Option<Style> = parts.get(EuvUiPart::ActiveItem);
+        let hover_ov: Option<Style> = parts.get(EuvUiPart::ItemHover);
+        let label_ov: Option<Style> = EuvPartStyles::combine_optional(
+            parts.get(EuvUiPart::Text),
+            parts.get(EuvUiPart::Label),
+        );
         let init_active: Option<usize> = active_menu.get_untracked();
         let bar_radius: f32 = geometry.get_radius_lg();
         let item_radius: f32 = concentric_radius(bar_radius, CONTROL_INSET);
@@ -1839,6 +2062,11 @@ impl EuvMenubar {
         for (idx, label) in menus.iter().enumerate() {
             let is_open: bool = init_active == Some(idx);
             let (bg, fg): (Color, Color) = Self::item_colors(init_tok, is_open);
+            let cur_item_ov: Option<Style> = if is_open {
+                EuvPartStyles::combine_optional(item_ov, active_item_ov)
+            } else {
+                item_ov
+            };
             let on_pick = move |_: &Event| {
                 let _: bool = {
                     if let Some(mut updated_value) = active_menu.try_get_untracked() {
@@ -1862,14 +2090,16 @@ impl EuvMenubar {
                 Paint::Radius(Length::Number(item_radius))
                 Paint::Background(bg)
                 Interact::Cursor(CursorIcon::Pointer)
-            };
+            }
+            .with_overrides(cur_item_ov);
             let text_tertiary_style: Style = style! {
                 Text::Size(Length::Number(13.0))
                 Text::Weight(FontWeight::Medium)
                 Text::Color(fg)
                 Text::Align(TextAlign::Center)
                 Text::Overflow(TextOverflow::Ellipsis)
-            };
+            }
+            .with_overrides(label_ov);
             let item_id: NodeId = view! {
                 row {
                     style: row_fifth_style
@@ -1897,7 +2127,8 @@ impl EuvMenubar {
             Paint::Border(Border::new(geometry.get_border_width(), theme_palette.get_border()))
             Paint::Radius(Length::Number(bar_radius))
             Layout::Overflow(Overflow::Hidden)
-        };
+        }
+        .with_overrides(bar_ov);
         let root: NodeId = view! {
             row {
                 style: row_quaternary_style
@@ -1931,22 +2162,38 @@ impl EuvMenubar {
                     for (idx, (item_id, lbl_id)) in bound_slice.iter().enumerate() {
                         let is_open: bool = next_active == Some(idx);
                         let (bg, fg): (Color, Color) = Self::item_colors(tok, is_open);
+                        let cur_item_ov: Option<Style> = if is_open {
+                            EuvPartStyles::combine_optional(item_ov, active_item_ov)
+                        } else {
+                            item_ov
+                        };
+                        let cur_hover_ov: Option<Style> =
+                            EuvPartStyles::combine_optional(cur_item_ov, hover_ov);
                         if let Some(item_count) = tree.get_node_mut(*item_id) {
                             item_count
                                 .get_mut_style()
                                 .get_mut_paint()
                                 .set_background(Some(bg));
+                            EuvPartStyles::reapply_paint_overrides(
+                                item_count.get_mut_style().get_mut_paint(),
+                                cur_item_ov,
+                            );
                             let mut hover_paint: PaintStyle = item_count.style_ref().get_paint();
                             let _: &mut PaintStyle = hover_paint.set_background(Some(if is_open {
                                 bg
                             } else {
                                 hover_bg
                             }));
+                            EuvPartStyles::reapply_paint_overrides(&mut hover_paint, cur_hover_ov);
                             let _: &mut SceneNode = item_count.set_hover_style(Some(hover_paint));
                             tree.mark_dirty(*item_id, DIRTY_PAINT);
                         }
                         if let Some(node_entry) = tree.get_node_mut(*lbl_id) {
                             node_entry.get_mut_style().get_mut_text().set_color(fg);
+                            EuvPartStyles::reapply_text_overrides(
+                                node_entry.get_mut_style().get_mut_text(),
+                                label_ov,
+                            );
                             tree.mark_dirty(*lbl_id, DIRTY_PAINT);
                         }
                     }
@@ -1959,11 +2206,19 @@ impl EuvMenubar {
         let init_mb_write = move |tree: &mut SceneTree| {
             for (idx, (item_id, _)) in bound_init.iter().enumerate() {
                 let is_open: bool = init_active == Some(idx);
+                let cur_item_ov: Option<Style> = if is_open {
+                    EuvPartStyles::combine_optional(item_ov, active_item_ov)
+                } else {
+                    item_ov
+                };
+                let cur_hover_ov: Option<Style> =
+                    EuvPartStyles::combine_optional(cur_item_ov, hover_ov);
                 if let Some(item_node) = tree.get_node_mut(*item_id) {
                     let mut hover_paint: PaintStyle = item_node.style_ref().get_paint();
                     if !is_open {
                         let _: &mut PaintStyle = hover_paint.set_background(Some(init_hover_bg));
                     }
+                    EuvPartStyles::reapply_paint_overrides(&mut hover_paint, cur_hover_ov);
                     let _: &mut SceneNode = item_node.set_hover_style(Some(hover_paint));
                 }
             }
@@ -2017,7 +2272,20 @@ impl EuvCarousel {
         let geometry: ThemeGeometry = init_tok.get_geometry();
         let muted_surface: SurfaceColors = theme_palette.surface(SurfaceRole::Muted);
         let active: Signal<usize> = self.get_active_slide();
-        let Self { slides, .. } = self;
+        let Self {
+            slides,
+            style,
+            parts,
+            ..
+        } = self;
+        let indicator_ov: Option<Style> = parts.get(EuvUiPart::Indicator);
+        let active_dot_ov: Option<Style> = parts.get(EuvUiPart::ActiveItem);
+        let content_ov: Option<Style> = EuvPartStyles::combine_optional(
+            parts.get(EuvUiPart::Body),
+            parts.get(EuvUiPart::Content),
+        );
+        let text_ov: Option<Style> = parts.get(EuvUiPart::Text);
+        let actions_ov: Option<Style> = parts.get(EuvUiPart::Actions);
         let total: usize = slides.len();
         let init_active: usize = if total == 0 {
             0
@@ -2081,13 +2349,19 @@ impl EuvCarousel {
                 let on_pick_dot = move |_: &Event| {
                     let _: bool = active.set_if_changed(idx);
                 };
+                let cur_dot_ov: Option<Style> = if is_cur {
+                    EuvPartStyles::combine_optional(indicator_ov, active_dot_ov)
+                } else {
+                    indicator_ov
+                };
                 let view_style: Style = style! {
                     Width::Size(Length::Number(CAROUSEL_DOT_SIZE))
                     Height::Size(Length::Number(CAROUSEL_DOT_SIZE))
                     Paint::Radius(Length::Number(RADIUS_PILL))
                     Paint::Background(dot_bg)
                     Interact::Cursor(CursorIcon::Pointer)
-                };
+                }
+                .with_overrides(cur_dot_ov);
                 view! {
                     view {
                         style: view_style
@@ -2097,10 +2371,13 @@ impl EuvCarousel {
             })
             .collect();
         let mut dots_row: NodeId = NodeId::default();
-        let column_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Space::Gap(Length::Number(SPACE_SM))
-        };
+        let column_style: Style = parts.apply_root(
+            style! {
+                Width::Size(Length::Percent(100.0))
+                Space::Gap(Length::Number(SPACE_SM))
+            },
+            *style,
+        );
         let column_secondary_style: Style = style! {
             Width::Size(Length::Percent(100.0))
             Space::Padding(Edges::all(SPACE_XL))
@@ -2110,21 +2387,24 @@ impl EuvCarousel {
             Paint::Border(Border::new(geometry.get_border_width(), muted_surface.get_border()))
             Paint::Radius(Length::Number(geometry.get_radius_lg()))
             Layout::Overflow(Overflow::Hidden)
-        };
+        }
+        .with_overrides(content_ov);
         let text_style: Style = style! {
             Width::Size(Length::Percent(100.0))
             Text::Size(Length::Number(14.0))
             Text::Weight(FontWeight::SemiBold)
             Text::Color(muted_surface.get_fg())
             Text::Align(TextAlign::Center)
-        };
+        }
+        .with_overrides(text_ov);
         let row_style: Style = style! {
             Flex::Wrap(FlexWrap::Wrap)
             Width::Size(Length::Percent(100.0))
             Flex::JustifyContent(JustifyContent::SpaceBetween)
             Flex::AlignItems(AlignItems::Center)
             Space::Gap(Length::Number(SPACE_SM))
-        };
+        }
+        .with_overrides(actions_ov);
         let row_secondary_style: Style = style! {
             Flex::AlignItems(AlignItems::Center)
             Space::Gap(Length::Number(SPACE_SM))
@@ -2195,9 +2475,20 @@ impl EuvCarousel {
                     handle.with_write(
                         |tree: &mut SceneTree| {
                             for (idx, &dot_id) in dot_nodes.iter().enumerate() {
+                                let is_cur: bool = idx == next_idx;
+                                let cur_dot_ov: Option<Style> = if is_cur {
+                                    EuvPartStyles::combine_optional(indicator_ov, active_dot_ov)
+                                } else {
+                                    indicator_ov
+                                };
                                 if let Some(item_count) = tree.get_node_mut(dot_id) {
-                                    item_count.get_mut_style().get_mut_paint().set_background(
-                                        Some(Self::dot_color(live_p, idx == next_idx)),
+                                    item_count
+                                        .get_mut_style()
+                                        .get_mut_paint()
+                                        .set_background(Some(Self::dot_color(live_p, is_cur)));
+                                    EuvPartStyles::reapply_paint_overrides(
+                                        item_count.get_mut_style().get_mut_paint(),
+                                        cur_dot_ov,
                                     );
                                     tree.mark_dirty(dot_id, DIRTY_PAINT);
                                 }

@@ -1116,6 +1116,13 @@ fn build_code_line_spans_in_tree(
                             .set_background(Some(ft.get_match_current_bg()))
                             .set_radius(CornerRadius::all(2.0));
                     }
+                    CodeFindMatchHighlight::Custom(bg_col) => {
+                        sp_style.get_mut_text().set_color(plain_fg);
+                        let _: &mut PaintStyle = sp_style
+                            .get_mut_paint()
+                            .set_background(Some(bg_col))
+                            .set_radius(CornerRadius::all(2.0));
+                    }
                 }
                 span_nodes.push(tree.create_node(
                     NodeKind::Text(expanded_line[s_b..e_b].to_string()),
@@ -1163,6 +1170,13 @@ fn build_code_line_spans_in_tree(
                             let _: &mut PaintStyle = sp_style
                                 .get_mut_paint()
                                 .set_background(Some(ft.get_match_current_bg()))
+                                .set_radius(CornerRadius::all(2.0));
+                        }
+                        CodeFindMatchHighlight::Custom(bg_col) => {
+                            sp_style.get_mut_text().set_color(fg);
+                            let _: &mut PaintStyle = sp_style
+                                .get_mut_paint()
+                                .set_background(Some(bg_col))
                                 .set_radius(CornerRadius::all(2.0));
                         }
                     }
@@ -3930,15 +3944,23 @@ fn push_word_split_inline(text_value: &str, tag: u8, out: &mut Vec<EuvMarkdownIn
     }
     while pos < len {
         let start: usize = pos;
+        let first_min_end: usize = text_value[pos..]
+            .chars()
+            .next()
+            .map_or(len, |ch: char| pos + ch.len_utf8());
         let first_end: usize = GlyphKey::next_grapheme_boundary(text_value, pos)
-            .max(pos + 1)
+            .max(first_min_end)
             .min(len);
         let first_cluster: &str = &text_value[pos..first_end];
         pos = first_end;
         if is_breakable_wide_cluster(first_cluster) {
             while pos < len {
+                let next_min_end: usize = text_value[pos..]
+                    .chars()
+                    .next()
+                    .map_or(len, |ch: char| pos + ch.len_utf8());
                 let next_end: usize = GlyphKey::next_grapheme_boundary(text_value, pos)
-                    .max(pos + 1)
+                    .max(next_min_end)
                     .min(len);
                 let next_cluster: &str = &text_value[pos..next_end];
                 if is_closing_inline_punct(next_cluster) {
@@ -3949,8 +3971,12 @@ fn push_word_split_inline(text_value: &str, tag: u8, out: &mut Vec<EuvMarkdownIn
             }
         } else {
             while pos < len {
+                let next_min_end: usize = text_value[pos..]
+                    .chars()
+                    .next()
+                    .map_or(len, |ch: char| pos + ch.len_utf8());
                 let next_end: usize = GlyphKey::next_grapheme_boundary(text_value, pos)
-                    .max(pos + 1)
+                    .max(next_min_end)
                     .min(len);
                 let next_cluster: &str = &text_value[pos..next_end];
                 if next_cluster == " " || is_breakable_wide_cluster(next_cluster) {

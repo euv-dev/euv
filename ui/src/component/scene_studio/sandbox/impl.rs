@@ -80,7 +80,14 @@ impl EuvSceneStudio {
     /// - `NodeId` - Mounted studio page scaffold root node handle.
     pub fn render(&self) -> NodeId {
         let base_tokens: ThemeTokens = self.get_tokens();
-        let opt_style: Option<Style> = self.get_style();
+        let parts: &EuvPartStyles = self.get_parts();
+        let opt_style: Option<Style> = parts.root_override(self.get_style());
+        let toolbar_ov: Option<Style> = parts.get(EuvUiPart::Toolbar);
+        let content_ov: Option<Style> = EuvPartStyles::combine_optional(
+            parts.get(EuvUiPart::Body),
+            parts.get(EuvUiPart::Content),
+        );
+        let sidebar_ov: Option<Style> = parts.get(EuvUiPart::Sidebar);
         let viewport_node: NodeId = self.get_viewport();
         let wrap_frame: bool = self.get_wrap_viewport_frame();
         let min_stage_h: f32 = self.get_min_stage_height();
@@ -113,6 +120,7 @@ impl EuvSceneStudio {
             for &item in toolbar_right.iter() {
                 tb = tb.right_item(item);
             }
+            let _: &mut EuvToolbar = tb.set_style(toolbar_ov);
             Some(tb.mount())
         } else {
             None
@@ -179,11 +187,12 @@ impl EuvSceneStudio {
                 Space::Gap(Length::Number(SPACE_MD))
                 Width::Min(Length::Number(0.0))
             };
-            if expanded && has_rail {
+            let resolved: Style = if expanded && has_rail {
                 base.flex_grow(1.0).flex_shrink(1.0)
             } else {
                 base.width(Length::Percent(100.0))
-            }
+            };
+            resolved.with_overrides(content_ov)
         };
         let rail_col_style = move || -> Style {
             let expanded: bool = matches!(bp_sig.get(), Breakpoint::Expanded);
@@ -193,11 +202,12 @@ impl EuvSceneStudio {
                 Flex::Shrink(FlexFactor::None)
                 Width::Min(Length::Number(0.0))
             };
-            if expanded {
+            let resolved: Style = if expanded {
                 base.width(Length::Number(SCENE_STUDIO_RAIL_WIDTH))
             } else {
                 base.width(Length::Percent(100.0))
-            }
+            };
+            resolved.with_overrides(sidebar_ov)
         };
         let workspace_node: NodeId = view! {
             view {
@@ -220,7 +230,8 @@ impl EuvSceneStudio {
             .subtitle(subtitle.clone())
             .eyebrow(eyebrow.clone())
             .badge(badge.clone())
-            .style(opt_style);
+            .style(opt_style)
+            .parts(parts.clone());
         if let Some(tb_node) = toolbar_opt {
             scaffold = scaffold.child(tb_node);
         }

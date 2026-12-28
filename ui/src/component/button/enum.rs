@@ -1,5 +1,7 @@
+use super::*;
+
 /// Visual emphasis variant for `EuvButton`.
-#[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub enum EuvButtonVariant {
     /// Filled brand primary button (default).
     #[default]
@@ -14,10 +16,12 @@ pub enum EuvButtonVariant {
     Ghost,
     /// Text link button.
     Link,
+    /// Caller-supplied custom 6-state interaction colors.
+    Custom(CustomInteractionColors),
 }
 
 /// Control height and padding preset for `EuvButton`.
-#[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum EuvButtonSize {
     /// Compact control height.
     Small,
@@ -28,4 +32,6 @@ pub enum EuvButtonSize {
     Large,
     /// Square icon button.
     Icon,
+    /// Caller-supplied custom button geometry metrics.
+    Custom(CustomButtonMetrics),
 }

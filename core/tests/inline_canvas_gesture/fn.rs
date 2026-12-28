@@ -1,7 +1,6 @@
 use super::*;
 
 fn build_inline_canvas_app(stop_scroll: bool) -> InlineCanvasHarness {
-    reset_reactive_runtime();
     let downs: Rc<Cell<u32>> = Rc::new(Cell::new(0));
     let moves: Rc<Cell<u32>> = Rc::new(Cell::new(0));
     let cancels: Rc<Cell<u32>> = Rc::new(Cell::new(0));
@@ -98,7 +97,8 @@ fn focused_node(app: &App) -> Option<NodeId> {
 
 #[test]
 fn mouse_drag_on_stop_scroll_canvas_stays_direct_and_never_pans_page() {
-    let _guard: MutexGuard<'static, ()> = super::super::idle_settle::r#fn::lock_idle_settle_tests();
+    let _guard: MutexGuard<'static, ()> =
+        super::super::imperative_core::r#fn::lock_idle_settle_tests();
     let mut harness: InlineCanvasHarness = build_inline_canvas_app(true);
     let wid: WindowId = harness.app.get_window_state().get_id();
     harness.app.dispatch_window_event(WindowEvent::PointerDown(
@@ -118,13 +118,13 @@ fn mouse_drag_on_stop_scroll_canvas_stays_direct_and_never_pans_page() {
         wid,
         PointerEvent::mouse(100.0, 130.0),
     ));
-    reset_reactive_runtime();
     let _: bool = take_frame_needed();
 }
 
 #[test]
 fn touch_drag_on_handler_canvas_focuses_immediately_and_never_cancels_or_scrolls() {
-    let _guard: MutexGuard<'static, ()> = super::super::idle_settle::r#fn::lock_idle_settle_tests();
+    let _guard: MutexGuard<'static, ()> =
+        super::super::imperative_core::r#fn::lock_idle_settle_tests();
     let mut harness: InlineCanvasHarness = build_inline_canvas_app(false);
     let wid: WindowId = harness.app.get_window_state().get_id();
     harness.app.dispatch_window_event(WindowEvent::PointerDown(
@@ -144,6 +144,5 @@ fn touch_drag_on_handler_canvas_focuses_immediately_and_never_cancels_or_scrolls
         wid,
         PointerEvent::touch(7, 100.0, 130.0),
     ));
-    reset_reactive_runtime();
     let _: bool = take_frame_needed();
 }

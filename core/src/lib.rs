@@ -1,8 +1,8 @@
 //! euv-core
 //!
-//! Core cross-platform runtime for euv featuring arena-based fine-grained reactivity,
-//! deterministic Flexbox/Grid layout, flat retained scene graph, multi-mode rendering
-//! (Auto, Software, Hardware, Hybrid), unified window abstractions, and direct OS API
+//! Pure imperative cross-platform GUI runtime for euv featuring deterministic
+//! Flexbox/Grid layout, flat retained scene graph, multi-mode rendering (Auto,
+//! Software, Hardware, Hybrid), unified window abstractions, and direct OS API
 //! backends for Web, Android, iOS, iPadOS, macOS, Windows, and Linux.
 
 mod app;
@@ -15,7 +15,6 @@ mod media;
 mod panic_forensics;
 mod parallel;
 mod platform;
-mod reactive;
 mod render;
 mod resource;
 mod runtime;
@@ -33,8 +32,8 @@ mod tests;
 
 pub use {
     app::*, concurrency::*, dynamic::*, font::*, game::*, layout::*, media::*, panic_forensics::*,
-    parallel::*, platform::*, reactive::*, render::*, resource::*, runtime::*, scene::*,
-    storage::*, style::*, sync_lock::*, system::*, time::*, window::*,
+    parallel::*, platform::*, render::*, resource::*, runtime::*, scene::*, storage::*, style::*,
+    sync_lock::*, system::*, time::*, window::*,
 };
 
 #[cfg(all(test, target_os = "linux"))]
@@ -111,11 +110,11 @@ use std::{
     hash::{Hash, Hasher},
     io::{self, Cursor, ErrorKind, Read, Seek, SeekFrom, Write},
     marker::PhantomData,
-    mem::{MaybeUninit, align_of, replace, size_of, swap, take, transmute},
+    mem::{MaybeUninit, replace, size_of, swap, take, transmute},
     ops::{Add, Mul, Sub},
     panic::{AssertUnwindSafe, PanicHookInfo, catch_unwind, set_hook, take_hook},
     path::{Path, PathBuf},
-    ptr::{NonNull, null_mut},
+    ptr::{NonNull, from_ref, null_mut},
     rc::{Rc, Weak},
     slice::{from_raw_parts, from_raw_parts_mut},
     str::{Chars, Utf8Error, from_utf8},

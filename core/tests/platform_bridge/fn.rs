@@ -998,7 +998,6 @@ fn desktop_notification_click_route_queue_sanitizes_caps_and_drains() {
 fn headless_app_step_frame_dispatches_notification_click_routes() {
     let _guard: MutexGuard<'static, ()> = notif_click_route_test_lock();
     let _: Vec<String> = drain_pending_notification_click_routes();
-    reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     let _: &mut WindowConfig = win.set_size(240, 120).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
@@ -1020,7 +1019,7 @@ fn headless_app_step_frame_dispatches_notification_click_routes() {
     assert!(enqueue_notification_click_route("/settings"));
     let _: FrameStats = app.step_frame().expect("step frame");
     let expected: DeepLinkEvent = DeepLinkEvent::parse("euv://settings?tab=updates").unwrap();
-    assert_eq!(app.get_deep_link().get_untracked(), Some(expected));
+    assert_eq!(app.deep_link(), Some(expected));
     let observed: Vec<String> = received_links.borrow().clone();
     assert!(
         observed
@@ -1132,40 +1131,6 @@ fn macos_un_notification_guards_unbundled_test_process() {
         "Body",
         "euv://home"
     ));
-}
-
-#[test]
-fn system_event_terminate_flushes_storage_and_drop_disposes_root_scope() {
-    reset_reactive_runtime();
-    let mut win: WindowConfig = WindowConfig::default();
-    let _: &mut WindowConfig = win.set_size(240, 120).set_render(RenderConfig::software());
-    let mut config_spec: AppConfig = AppConfig::default();
-    let _: &mut AppConfig = config_spec.set_window(win).set_mode(AppMode::Headless);
-    let mut app: App = App::new(config_spec).expect("headless app");
-    let cleanup_ran: Rc<Cell<bool>> = Rc::new(Cell::new(false));
-    let cleanup_clone: Rc<Cell<bool>> = Rc::clone(&cleanup_ran);
-    let _: NodeId = app.mount(move || {
-        let flag: Rc<Cell<bool>> = Rc::clone(&cleanup_clone);
-        on_cleanup(move || {
-            flag.set(true);
-        });
-        let mut ctx: Context = current_context();
-        ctx.view(Style::default())
-    });
-    app.get_mut_storage()
-        .set_item("session_key".to_string(), "persisted_val".to_string());
-    assert!(app.get_running());
-    assert!(!cleanup_ran.get());
-    app.dispatch_system_event(SystemEvent::Terminate);
-    assert!(!app.get_running());
-    assert_eq!(app.app_state(), AppState::Terminated);
-    assert!(!cleanup_ran.get());
-    assert_eq!(
-        app.get_context().storage_get("session_key"),
-        Some("persisted_val".to_string())
-    );
-    drop(app);
-    assert!(cleanup_ran.get());
 }
 
 #[test]

@@ -302,6 +302,12 @@ impl EuvDiffViewer {
                             .set_background(Some(find_theme.get_match_current_bg()))
                             .set_radius(CornerRadius::all(2.0));
                     }
+                    CodeFindMatchHighlight::Custom(bg_col) => {
+                        let _: &mut PaintStyle = sp_st
+                            .get_mut_paint()
+                            .set_background(Some(bg_col))
+                            .set_radius(CornerRadius::all(2.0));
+                    }
                 }
                 out_nodes.push(view! {
                     text {
@@ -1263,8 +1269,18 @@ impl EuvDiffViewer {
             new_title,
             language,
             style,
+            parts,
             ..
         } = self;
+        let header_ov: Option<Style> = parts.get(EuvUiPart::Header);
+        let toolbar_ov: Option<Style> = parts.get(EuvUiPart::Toolbar);
+        let badge_ov: Option<Style> = parts.get(EuvUiPart::Badge);
+        let divider_ov: Option<Style> = parts.get(EuvUiPart::Divider);
+        let body_ov: Option<Style> = EuvPartStyles::combine_optional(
+            parts.get(EuvUiPart::Body),
+            parts.get(EuvUiPart::Content),
+        );
+        let empty_ov: Option<Style> = parts.get(EuvUiPart::Empty);
         let left_title: String = if old_title.is_empty() {
             DIFF_DEFAULT_OLD_TITLE.to_string()
         } else {
@@ -1309,7 +1325,7 @@ impl EuvDiffViewer {
                 0,
             )]
         });
-        let style_override: Option<Style> = *style;
+        let style_override: Option<Style> = parts.root_override(*style);
         let vp_sig: Signal<Size> = ctx.get_viewport_size();
         let mode_sig: Signal<DiffViewMode> = Signal::new(init_mode);
         let expanded_hunks_sig: Signal<Vec<usize>> = Signal::new(Vec::new());
@@ -1353,6 +1369,7 @@ impl EuvDiffViewer {
         let _: &mut PaintStyle = header_st
             .get_mut_paint()
             .set_radius(CornerRadius::new(inner_rad, inner_rad, 0.0, 0.0));
+        header_st = header_st.with_overrides(header_ov);
         let dots_st: Style = style! {
             Flex::Direction(FlexDirection::Row)
             Flex::Wrap(FlexWrap::NoWrap)
@@ -1386,8 +1403,10 @@ impl EuvDiffViewer {
             Flex::Wrap(FlexWrap::NoWrap)
             Space::Gap(Length::Number(SPACE_XS))
             Layout::Overflow(Overflow::Hidden)
-        };
-        let pill_st: Style = EuvFullscreenButton::toolbar_action_badge_style(init_tok);
+        }
+        .with_overrides(toolbar_ov);
+        let pill_st: Style =
+            EuvFullscreenButton::toolbar_action_badge_style(init_tok).with_overrides(badge_ov);
         let init_pill_bg: Color = init_action_surface.get_bg();
         let init_add_fg: Color =
             if contrast_ratio(init_eva.get_diff_add(), init_pill_bg) >= CONTRAST_MIN_TEXT {
@@ -1420,7 +1439,8 @@ impl EuvDiffViewer {
             Height::Size(Length::Number(1.0))
             Flex::Shrink(FlexFactor::None)
             Paint::Background(init_pal.get_border())
-        };
+        }
+        .with_overrides(divider_ov);
         let mut body_st: Style = style! {
             Width::Size(Length::Percent(100.0))
             Flex::Shrink(FlexFactor::One)
@@ -1441,6 +1461,7 @@ impl EuvDiffViewer {
         if scrollable_body {
             let _: &mut LayoutStyle = body_st.get_mut_layout().set_overflow(Overflow::Scroll);
         }
+        body_st = body_st.with_overrides(body_ov);
         let added_label: String = format!("+{}", summary.get_added());
         let removed_label: String = format!("-{}", summary.get_removed());
         let mut root_node: NodeId = NodeId::default();
@@ -1705,6 +1726,10 @@ impl EuvDiffViewer {
                                 .set_background(Some(eva.get_background()))
                                 .set_border(Border::new(cur_border_width, live_pal.get_border()))
                                 .set_radius(CornerRadius::all(cur_outer_radius));
+                            EuvPartStyles::reapply_paint_overrides(
+                                node.get_mut_style().get_mut_paint(),
+                                style_override,
+                            );
                             tree.mark_dirty(root_node, DIRTY_PAINT);
                         }
                         if let Some(node) = tree.get_node_mut(header_node) {
@@ -1718,6 +1743,10 @@ impl EuvDiffViewer {
                                     0.0,
                                     0.0,
                                 ));
+                            EuvPartStyles::reapply_paint_overrides(
+                                node.get_mut_style().get_mut_paint(),
+                                header_ov,
+                            );
                             tree.mark_dirty(header_node, DIRTY_PAINT);
                         }
                         for (dot_id, dot_c) in [
@@ -1744,6 +1773,10 @@ impl EuvDiffViewer {
                                         live_action_surface.get_border(),
                                     ))
                                     .set_radius(CornerRadius::all(geometry.get_radius_sm()));
+                                EuvPartStyles::reapply_paint_overrides(
+                                    node.get_mut_style().get_mut_paint(),
+                                    badge_ov,
+                                );
                                 tree.mark_dirty(pill_id, DIRTY_PAINT);
                             }
                         }
@@ -1762,6 +1795,10 @@ impl EuvDiffViewer {
                                 .get_mut_style()
                                 .get_mut_paint()
                                 .set_background(Some(live_pal.get_border()));
+                            EuvPartStyles::reapply_paint_overrides(
+                                node.get_mut_style().get_mut_paint(),
+                                divider_ov,
+                            );
                             tree.mark_dirty(header_div_node, DIRTY_PAINT);
                         }
                     },
@@ -1773,7 +1810,8 @@ impl EuvDiffViewer {
                             Text::Size(Length::Number(12.5))
                             Text::Color(eva.get_line_number())
                             Space::Padding(Edges::all(SPACE_MD))
-                        };
+                        }
+                        .with_overrides(empty_ov);
                         return vec![view! {
                             text {
                                 style: empty_st

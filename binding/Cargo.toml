@@ -1,0 +1,23 @@
+[package]
+name = "euv-binding"
+version.workspace = true
+readme.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = """Strict one-directional reactive binding bridge connecting euv-reactive and pure imperative euv-core."""
+keywords = ["cross-platform", "gui", "native", "reactive", "ui"]
+categories = ["gui", "rendering", "wasm"]
+exclude.workspace = true
+autotests = false
+
+[lib]
+crate-type = ["rlib"]
+
+[dependencies]
+euv-core = { workspace = true }
+euv-reactive = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }

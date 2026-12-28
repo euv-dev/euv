@@ -568,7 +568,7 @@ impl UiAnomalyAuditor {
         let ws: WindowState = app.get_window_state();
         let viewport: Size = Size::new(ws.get_logical_width(), ws.get_logical_height());
         let ws_sa: SafeAreaInsets = ws.get_safe_area();
-        let sig_sa: SafeAreaInsets = app.safe_area_signal().get_untracked();
+        let sig_sa: SafeAreaInsets = app.get_context().safe_area();
         let safe_area: SafeAreaInsets = SafeAreaInsets::new(
             ws_sa.get_top().max(sig_sa.get_top()),
             ws_sa.get_right().max(sig_sa.get_right()),

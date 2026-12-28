@@ -1304,36 +1304,6 @@ fn acm_radix_sort_counting_flush_orca_grid_navmesh_hash_fluid_mesh_physics_and_p
     radix_sort_by_u64_key(&mut multi_byte_v, &mut scratch_v, id_u64);
     assert_eq!(multi_byte_v, expected_v);
 
-    reset_reactive_runtime();
-    let root_sig: Signal<i32> = Signal::new(1);
-    let m1: Memo<i32> = Memo::new(move || root_sig.get() + 1);
-    let m2: Memo<i32> = Memo::new(move || m1.get() + 1);
-    let m3: Memo<i32> = Memo::new(move || m2.get() + 1);
-    let depths_fired: Rc<RefCell<Vec<u32>>> = Rc::new(RefCell::new(Vec::new()));
-    let mut effects_keep: Vec<Effect> = Vec::new();
-    for idx in 0..32_u32 {
-        let log_ref: Rc<RefCell<Vec<u32>>> = Rc::clone(&depths_fired);
-        let tier: u32 = 3 - (idx % 4);
-        let eff: Effect = Effect::new(move || {
-            let _: i32 = match tier {
-                0 => root_sig.get(),
-                1 => m1.get(),
-                2 => m2.get(),
-                _ => m3.get(),
-            };
-            log_ref.borrow_mut().push(tier);
-        });
-        effects_keep.push(eff);
-    }
-    depths_fired.borrow_mut().clear();
-    root_sig.set(2);
-    let fired_tiers: Vec<u32> = depths_fired.borrow().clone();
-    assert_eq!(fired_tiers.len(), 32);
-    for w in fired_tiers.windows(2) {
-        assert!(w[0] <= w[1]);
-    }
-    drop(effects_keep);
-
     let mut orca: OrcaCrowdSolver = OrcaCrowdSolver::new(OrcaCrowdConfig::new(8.0, 2.0, 4));
     for i in 0..36_usize {
         let angle: f32 = (i as f32) * (TAU / 36.0);

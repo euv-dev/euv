@@ -438,4 +438,6 @@ pub struct EuvViewport3D {
     /// Optional style overrides controlling viewport height and container appearance.
     #[get(type(copy))]
     pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    pub(crate) parts: EuvPartStyles,
 }

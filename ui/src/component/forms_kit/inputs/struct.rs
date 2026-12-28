@@ -50,6 +50,9 @@ pub struct EuvAutocomplete {
     #[new(skip)]
     #[prop(custom)]
     pub(crate) trailing_actions: Vec<NodeId>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Standardized search bar with leading search icon, reactive clear button, optional loading spinner, optional shortcut keycap (`⌘K`), and Enter/Escape key handlers.
@@ -105,6 +108,9 @@ pub struct EuvSearchBar {
     #[new(skip)]
     #[prop(custom)]
     pub(crate) trailing_actions: Vec<NodeId>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Candidate mention entry suggested by `EuvMentionInput` when typing `@trigger` tokens.
@@ -169,4 +175,7 @@ pub struct EuvMentionInput {
     #[new(skip)]
     #[prop(custom)]
     pub(crate) trailing_actions: Vec<NodeId>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }

@@ -13,6 +13,13 @@ pub struct EuvBadge {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
+    /// Optional style overrides merged onto the resolved root component style (`style! { ... }`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Semantic alert banner displaying title and message.
@@ -33,11 +40,14 @@ pub struct EuvAlert {
     #[new(skip)]
     #[get(type(copy))]
     pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Linear progress bar displaying normalized completion in `[0.0, 1.0]`.
 #[component]
-#[derive(Clone, Copy, Data, Debug, New, Props)]
+#[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvProgress {
     /// Progress fraction clamped to `[0.0, 1.0]`.
     #[get(type(copy))]
@@ -49,6 +59,9 @@ pub struct EuvProgress {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Fenwick Tree (Binary Indexed Tree) storing dynamic variable row heights with `O(log N)` point updates, prefix sums, and `O(log N)` binary-lifting `lower_bound` scroll queries.
@@ -125,4 +138,7 @@ pub struct EuvTable {
     #[new(skip)]
     #[get(type(copy))]
     pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }

@@ -17,6 +17,9 @@ pub(crate) fn parse_ai_dynamic_color(raw: &str, pal: ThemePalette) -> Option<Col
         return None;
     }
     if let Some(hex) = trimmed.strip_prefix('#') {
+        if !hex.is_ascii() {
+            return None;
+        }
         let len: usize = hex.len();
         if len == 3 {
             let r: u8 = u8::from_str_radix(&hex[0..1], 16).ok()? * 17;

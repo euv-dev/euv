@@ -4758,8 +4758,7 @@ impl AiSchemaProtocol {
             physical_height: ws.get_physical_height(),
             scale_factor: ws.get_scale_factor(),
             breakpoint: Self::breakpoint_label(ws.breakpoint()).to_string(),
-            theme_mode: Self::theme_mode_label(app.get_context().get_theme_mode().get_untracked())
-                .to_string(),
+            theme_mode: Self::theme_mode_label(app.get_context().theme_mode()).to_string(),
             active_route,
             active_scheme,
             focused: ws.get_focused(),
@@ -4814,7 +4813,7 @@ impl AiSchemaProtocol {
             },
             (0, 0, FocusManager::default(), None, 0, Vec::new()),
         );
-        let measured_fps: f32 = app.get_context().get_live_fps().get_untracked();
+        let measured_fps: f32 = app.get_context().live_fps();
         let frame_time_ms: f32 =
             (app.get_frame_clock().get_delta_secs() * 1000.0 * 100.0).round() * 0.01;
         let frame_id: u64 = stats.get_frame_index();
@@ -6964,10 +6963,7 @@ impl AiSchemaProtocol {
             out.insert(CONFIG_KEY_VIEWPORT.to_string(), Value::Object(label_str));
         let _: Option<Value> = out.insert(
             CONFIG_KEY_THEME_MODE.to_string(),
-            Value::String(
-                Self::theme_mode_label(app.get_context().get_theme_mode().get_untracked())
-                    .to_string(),
-            ),
+            Value::String(Self::theme_mode_label(app.get_context().theme_mode()).to_string()),
         );
         let _: Option<Value> = out.insert(
             CONFIG_KEY_RENDER_MODE.to_string(),

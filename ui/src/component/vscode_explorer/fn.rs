@@ -298,6 +298,9 @@ pub(crate) fn strip_jsonc(raw: &str) -> String {
 pub(crate) fn parse_vscode_hex_color(raw: &str) -> Option<Color> {
     let trimmed: &str = raw.trim();
     let hex: &str = trimmed.strip_prefix('#').unwrap_or(trimmed);
+    if !hex.is_ascii() {
+        return None;
+    }
     match hex.len() {
         3 => {
             let red: u8 = u8::from_str_radix(&hex[0..1], 16).ok()? * 17;

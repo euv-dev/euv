@@ -79,7 +79,19 @@ impl EuvPageScaffold {
     /// - `NodeId` - Mounted root page scaffold node handle.
     pub fn render(&self) -> NodeId {
         let base_tokens: ThemeTokens = self.get_tokens();
-        let opt_style: Option<Style> = self.get_style();
+        let parts: &EuvPartStyles = self.get_parts();
+        let opt_style: Option<Style> = parts.root_override(self.get_style());
+        let header_ov: Option<Style> = parts.get(EuvUiPart::Header);
+        let eyebrow_ov: Option<Style> = parts.get(EuvUiPart::Label);
+        let indicator_ov: Option<Style> = parts.get(EuvUiPart::Indicator);
+        let title_ov: Option<Style> = parts.get(EuvUiPart::Title);
+        let subtitle_ov: Option<Style> = parts.get(EuvUiPart::Subtitle);
+        let badge_ov: Option<Style> = parts.get(EuvUiPart::Badge);
+        let actions_ov: Option<Style> = parts.get(EuvUiPart::Actions);
+        let body_ov: Option<Style> = EuvPartStyles::combine_optional(
+            parts.get(EuvUiPart::Content),
+            parts.get(EuvUiPart::Body),
+        );
         let bp_sig: Signal<Breakpoint> = use_breakpoint();
         let Self {
             title,
@@ -139,7 +151,7 @@ impl EuvPageScaffold {
                     .set_justify_content(JustifyContent::SpaceBetween)
                     .set_align_items(AlignItems::Start);
             }
-            st
+            st.with_overrides(header_ov)
         };
         let title_col_style = move || -> Style {
             let compact: bool = bp_sig.get().is_compact();
@@ -167,6 +179,7 @@ impl EuvPageScaffold {
                 Text::Weight(FontWeight::SemiBold)
                 Text::Color(live.get_palette().get_primary())
             }
+            .with_overrides(eyebrow_ov)
         };
         let heading_row_style: Style = style! {
             Flex::Direction(FlexDirection::Row)
@@ -185,6 +198,7 @@ impl EuvPageScaffold {
                 Paint::Radius(Length::Number(RADIUS_PILL))
                 Paint::Background(live.get_palette().get_primary())
             }
+            .with_overrides(indicator_ov)
         };
         let title_group_style: Style = style! {
             Flex::Direction(FlexDirection::Row)
@@ -207,6 +221,7 @@ impl EuvPageScaffold {
                 Text::Overflow(TextOverflow::Wrap)
                 Text::Color(bg_s.get_fg())
             }
+            .with_overrides(title_ov)
         };
         let subtitle_text_style = move || -> Style {
             let live: ThemeTokens = use_live_tokens(base_tokens);
@@ -216,6 +231,7 @@ impl EuvPageScaffold {
                 Text::Overflow(TextOverflow::Wrap)
                 Text::Color(live.get_palette().get_muted_foreground())
             }
+            .with_overrides(subtitle_ov)
         };
         let actions_row_style: Style = style! {
             Flex::Direction(FlexDirection::Row)
@@ -223,22 +239,21 @@ impl EuvPageScaffold {
             Flex::AlignItems(AlignItems::Center)
             Space::Gap(Length::Number(SPACE_SM))
             Flex::Shrink(FlexFactor::None)
-        };
+        }
+        .with_overrides(actions_ov);
         let body_col_style: Style = style! {
             Flex::Direction(FlexDirection::Column)
             Width::Size(Length::Percent(100.0))
             Space::Gap(Length::Number(gap_val))
-        };
+        }
+        .with_overrides(body_ov);
         let a11y_title: String = title_owned.clone();
         let a11y_region: String = title_owned.clone();
         let badge_node: Option<NodeId> = if has_badge {
-            Some(view! {
-                EuvBadge {
-                    label: badge_owned
-                    tone: EuvTone::Primary
-                    tokens: base_tokens
-                }
-            })
+            let mut badge_desc: EuvBadge =
+                EuvBadge::new(badge_owned, EuvTone::Primary, base_tokens);
+            let _: &mut EuvBadge = badge_desc.set_style(badge_ov);
+            Some(badge_desc.mount())
         } else {
             None
         };
@@ -396,7 +411,19 @@ impl EuvSection {
     /// - `NodeId` - Mounted section root node handle.
     pub fn render(&self) -> NodeId {
         let base_tokens: ThemeTokens = self.get_tokens();
-        let opt_style: Option<Style> = self.get_style();
+        let parts: &EuvPartStyles = self.get_parts();
+        let opt_style: Option<Style> = parts.root_override(self.get_style());
+        let header_ov: Option<Style> = parts.get(EuvUiPart::Header);
+        let indicator_ov: Option<Style> = parts.get(EuvUiPart::Indicator);
+        let title_ov: Option<Style> = parts.get(EuvUiPart::Title);
+        let subtitle_ov: Option<Style> = parts.get(EuvUiPart::Subtitle);
+        let actions_ov: Option<Style> = parts.get(EuvUiPart::Actions);
+        let trigger_ov: Option<Style> = parts.get(EuvUiPart::Trigger);
+        let label_ov: Option<Style> = parts.get(EuvUiPart::Label);
+        let body_ov: Option<Style> = EuvPartStyles::combine_optional(
+            parts.get(EuvUiPart::Content),
+            parts.get(EuvUiPart::Body),
+        );
         let collapsible: bool = self.get_collapsible();
         let Self {
             title,
@@ -437,7 +464,8 @@ impl EuvSection {
             Flex::JustifyContent(JustifyContent::SpaceBetween)
             Flex::AlignItems(AlignItems::Center)
             Space::Gap(Length::Number(SPACE_SM))
-        };
+        }
+        .with_overrides(header_ov);
         let heading_lead_style: Style = style! {
             Flex::Direction(FlexDirection::Row)
             Flex::Grow(FlexFactor::One)
@@ -458,6 +486,7 @@ impl EuvSection {
                 Paint::Radius(Length::Number(RADIUS_PILL))
                 Paint::Background(live.get_palette().get_primary())
             }
+            .with_overrides(indicator_ov)
         };
         let title_stack_style: Style = style! {
             Flex::Direction(FlexDirection::Column)
@@ -478,6 +507,7 @@ impl EuvSection {
                 Text::Overflow(TextOverflow::Wrap)
                 Text::Color(card_s.get_fg())
             }
+            .with_overrides(title_ov)
         };
         let subtitle_style = move || -> Style {
             let live: ThemeTokens = use_live_tokens(base_tokens);
@@ -489,6 +519,7 @@ impl EuvSection {
                 Text::Overflow(TextOverflow::Wrap)
                 Text::Color(live.get_palette().get_muted_foreground())
             }
+            .with_overrides(subtitle_ov)
         };
         let trailing_style: Style = style! {
             Flex::Direction(FlexDirection::Row)
@@ -497,7 +528,8 @@ impl EuvSection {
             Flex::AlignItems(AlignItems::Center)
             Space::Gap(Length::Number(SPACE_SM))
             Flex::Shrink(FlexFactor::None)
-        };
+        }
+        .with_overrides(actions_ov);
         let toggle_btn_style = move || -> Style {
             let live: ThemeTokens = use_live_tokens(base_tokens);
             let geo: ThemeGeometry = live.get_geometry();
@@ -514,6 +546,7 @@ impl EuvSection {
                 Paint::Border(Border::new(0.0, surface.get_border()))
                 Interact::Cursor(CursorIcon::Pointer)
             }
+            .with_overrides(trigger_ov)
         };
         let toggle_text_style = move || -> Style {
             let live: ThemeTokens = use_live_tokens(base_tokens);
@@ -523,6 +556,7 @@ impl EuvSection {
                 Text::Weight(FontWeight::Medium)
                 Text::Color(surface.get_fg())
             }
+            .with_overrides(label_ov)
         };
         let toggle_label = move || -> String {
             if open_sig.get() {
@@ -556,6 +590,7 @@ impl EuvSection {
                 Space::Gap(Length::Number(SPACE_MD))
                 Layout::Display(if visible { Display::Flex } else { Display::None })
             }
+            .with_overrides(body_ov)
         };
         let toggle_node: Option<NodeId> = if collapsible {
             Some(view! {
@@ -667,7 +702,13 @@ impl EuvSettingRow {
     /// - `NodeId` - Mounted setting row root node handle.
     pub fn render(&self) -> NodeId {
         let base_tokens: ThemeTokens = self.get_tokens();
-        let opt_style: Option<Style> = self.get_style();
+        let parts: &EuvPartStyles = self.get_parts();
+        let opt_style: Option<Style> = parts.root_override(self.get_style());
+        let row_ov: Option<Style> = parts.get(EuvUiPart::Row);
+        let title_ov: Option<Style> = parts.get(EuvUiPart::Title);
+        let desc_ov: Option<Style> = parts.get(EuvUiPart::Description);
+        let trailing_ov: Option<Style> = parts.get(EuvUiPart::Trailing);
+        let divider_ov: Option<Style> = parts.get(EuvUiPart::Divider);
         let control_node: NodeId = self.get_control();
         let bp_sig: Signal<Breakpoint> = use_breakpoint();
         let Self {
@@ -710,7 +751,7 @@ impl EuvSettingRow {
                     .set_justify_content(JustifyContent::SpaceBetween)
                     .set_align_items(AlignItems::Center);
             }
-            st
+            st.with_overrides(row_ov)
         };
         let copy_col_style = move || -> Style {
             let compact: bool = bp_sig.get().is_compact();
@@ -740,6 +781,7 @@ impl EuvSettingRow {
                 Text::Overflow(TextOverflow::Wrap)
                 Text::Color(card_s.get_fg())
             }
+            .with_overrides(title_ov)
         };
         let desc_style = move || -> Style {
             let live: ThemeTokens = use_live_tokens(base_tokens);
@@ -749,6 +791,7 @@ impl EuvSettingRow {
                 Text::Overflow(TextOverflow::Wrap)
                 Text::Color(live.get_palette().get_muted_foreground())
             }
+            .with_overrides(desc_ov)
         };
         let control_wrap_style = move || -> Style {
             let compact: bool = bp_sig.get().is_compact();
@@ -768,7 +811,7 @@ impl EuvSettingRow {
                     .set_max_width(Length::Percent(SETTING_ROW_MAX_CONTROL_PERCENT))
                     .set_justify_content(JustifyContent::End);
             }
-            st
+            st.with_overrides(trailing_ov)
         };
         let divider_style = move || -> Style {
             let live: ThemeTokens = use_live_tokens(base_tokens);
@@ -777,6 +820,7 @@ impl EuvSettingRow {
                 Height::Size(Length::Number(live.get_geometry().get_border_width().max(1.0)))
                 Paint::Background(live.get_palette().get_border())
             }
+            .with_overrides(divider_ov)
         };
         let desc_node: Option<NodeId> = if has_desc {
             Some(view! {
@@ -909,7 +953,13 @@ impl EuvGameViewportFrame {
         let mut ctx: Context = Context::current();
         EuvFullscreenContext::bind(&ctx);
         let base_tokens: ThemeTokens = self.get_tokens();
-        let opt_style: Option<Style> = self.get_style();
+        let parts: &EuvPartStyles = self.get_parts();
+        let opt_style: Option<Style> = parts.root_override(self.get_style());
+        let content_ov: Option<Style> = EuvPartStyles::combine_optional(
+            parts.get(EuvUiPart::Body),
+            parts.get(EuvUiPart::Content),
+        );
+        let overlay_ov: Option<Style> = parts.get(EuvUiPart::Overlay);
         let viewport_node: NodeId = self.get_viewport();
         let aspect_val: f32 = self.get_aspect_ratio();
         let min_h_val: f32 = self.get_min_height();
@@ -968,6 +1018,7 @@ impl EuvGameViewportFrame {
                 Paint::Radius(Length::Number(geo.get_radius_md()))
                 Layout::Overflow(Overflow::Hidden)
             }
+            .with_overrides(content_ov)
         };
         let inline_host_style: Style = style! {
             Flex::Direction(FlexDirection::Column)
@@ -993,7 +1044,8 @@ impl EuvGameViewportFrame {
             Interact::StopScroll(Toggle::On)
             Interact::StopEvent(Toggle::On)
             Layout::ZIndex(ZIndex::Layer(Z_INDEX_FULLSCREEN))
-        };
+        }
+        .with_overrides(overlay_ov);
         let fs_stage_host_style: Style = style! {
             Flex::Direction(FlexDirection::Column)
             Layout::Position(Position::Relative)
@@ -1109,6 +1161,10 @@ impl EuvGameViewportFrame {
                                     .get_mut_paint()
                                     .set_background(Some(init_dark_p.get_media_surface()))
                                     .set_pointer_events(PointerEvents::Auto);
+                                EuvPartStyles::reapply_paint_overrides(
+                                    st.get_mut_paint(),
+                                    overlay_ov,
+                                );
                             }
                             animate_fullscreen_portal_enter(tree, fs_portal);
                             let dirty_l: u16 = DIRTY_LAYOUT | DIRTY_SUBTREE_LAYOUT;

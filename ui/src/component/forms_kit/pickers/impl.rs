@@ -370,8 +370,26 @@ impl EuvDateRangePicker {
         let anchor_today: EuvCalendarDate = self.get_anchor_today();
         let disabled: bool = self.get_disabled();
         let Self {
-            placeholder, style, ..
+            placeholder,
+            style,
+            parts,
+            ..
         } = self;
+        let trigger_ov: Option<Style> = parts.get(EuvUiPart::Trigger);
+        let popover_ov: Option<Style> = EuvPartStyles::combine_optional(
+            parts.get(EuvUiPart::Panel),
+            parts.get(EuvUiPart::Popover),
+        );
+        let title_ov: Option<Style> = parts.get(EuvUiPart::Title);
+        let close_ov: Option<Style> = parts.get(EuvUiPart::CloseButton);
+        let action_ov: Option<Style> = parts.get(EuvUiPart::Action);
+        let item_ov: Option<Style> = parts.get(EuvUiPart::Item);
+        let active_item_ov: Option<Style> = parts.get(EuvUiPart::ActiveItem);
+        let hover_ov: Option<Style> = parts.get(EuvUiPart::ItemHover);
+        let label_ov: Option<Style> = EuvPartStyles::combine_optional(
+            parts.get(EuvUiPart::Text),
+            parts.get(EuvUiPart::Label),
+        );
         let resolved_placeholder: String = if placeholder.trim().is_empty() {
             DATE_RANGE_DEFAULT_PLACEHOLDER.to_string()
         } else {
@@ -393,7 +411,7 @@ impl EuvDateRangePicker {
             if disabled { Paint::Opacity(Opacity::Number(PICKER_DISABLED_OPACITY)) } else { Paint::Opacity(Opacity::Opaque) }
             Interact::Cursor(if disabled { CursorIcon::NotAllowed } else { CursorIcon::Default })
         };
-        let root_style: Style = root_base_style.with_overrides(*style);
+        let root_style: Style = parts.apply_root(root_base_style, *style);
         let trigger_style: Style = style! {
             Width::Size(Length::Percent(100.0))
             Height::Size(Length::Number(init_geometry.get_control_md()))
@@ -406,7 +424,8 @@ impl EuvDateRangePicker {
             Paint::Radius(Length::Number(init_geometry.get_radius_md()))
             Layout::Overflow(Overflow::Hidden)
             Interact::Cursor(if disabled { CursorIcon::NotAllowed } else { CursorIcon::Pointer })
-        };
+        }
+        .with_overrides(trigger_ov);
         let trigger_text_style: Style = style! {
             Flex::Grow(FlexFactor::One)
             Flex::Shrink(FlexFactor::One)
@@ -414,7 +433,8 @@ impl EuvDateRangePicker {
             Text::Size(Length::Number(13.0))
             Text::Color(trigger_idle.get_fg())
             Text::Overflow(TextOverflow::Ellipsis)
-        };
+        }
+        .with_overrides(label_ov);
         let clear_btn_idle: SurfaceColors =
             init_palette.interaction_colors(InteractionRole::GhostSurface, false, false, false);
         let clear_btn_style: Style = style! {
@@ -427,12 +447,14 @@ impl EuvDateRangePicker {
             Paint::Radius(Length::Number(RADIUS_PILL))
             Interact::Cursor(CursorIcon::Pointer)
             Interact::StopEvent(Toggle::On)
-        };
+        }
+        .with_overrides(close_ov);
         let clear_text_style: Style = style! {
             Text::Size(Length::Number(12.0))
             Text::Weight(FontWeight::SemiBold)
             Text::Color(clear_btn_idle.get_fg())
-        };
+        }
+        .with_overrides(close_ov);
         let chevron_style: Style = style! {
             Width::Size(Length::Number(12.0))
             Height::Size(Length::Number(12.0))
@@ -454,7 +476,8 @@ impl EuvDateRangePicker {
             Interact::StopEvent(Toggle::On)
             Interact::StopScroll(Toggle::On)
             Layout::ZIndex(ZIndex::Layer(Z_INDEX_FLOATING))
-        };
+        }
+        .with_overrides(popover_ov);
         let presets_row_style: Style = style! {
             Width::Size(Length::Percent(100.0))
             Flex::Wrap(FlexWrap::Wrap)
@@ -477,17 +500,20 @@ impl EuvDateRangePicker {
             Paint::Border(Border::new(init_geometry.get_border_width(), nav_btn_idle.get_border()))
             Paint::Radius(Length::Number(init_geometry.get_radius_md()))
             Interact::Cursor(CursorIcon::Pointer)
-        };
+        }
+        .with_overrides(action_ov);
         let nav_btn_text_style: Style = style! {
             Text::Size(Length::Number(13.0))
             Text::Weight(FontWeight::SemiBold)
             Text::Color(nav_btn_idle.get_fg())
-        };
+        }
+        .with_overrides(action_ov);
         let month_title_style: Style = style! {
             Text::Size(Length::Number(13.0))
             Text::Weight(FontWeight::SemiBold)
             Text::Color(card_surface.get_fg())
-        };
+        }
+        .with_overrides(title_ov);
         let weekday_row_style: Style = style! {
             Width::Size(Length::Percent(100.0))
             Space::Gap(Length::Number(CONTROL_INSET))
@@ -681,6 +707,18 @@ impl EuvDateRangePicker {
                     let is_hov: bool = hov_date == Some(cell_date);
                     let cell_colors: SurfaceColors =
                         Self::day_cell_colors(live_p, is_ep, in_span, is_hov);
+                    let cur_cell_ov: Option<Style> = {
+                        let base_ov: Option<Style> = if is_ep {
+                            EuvPartStyles::combine_optional(item_ov, active_item_ov)
+                        } else {
+                            item_ov
+                        };
+                        if is_hov {
+                            EuvPartStyles::combine_optional(base_ov, hover_ov)
+                        } else {
+                            base_ov
+                        }
+                    };
                     let cell_style: Style = style! {
                         Flex::Grow(FlexFactor::One)
                         Flex::Basis(Length::Number(0.0))
@@ -690,12 +728,14 @@ impl EuvDateRangePicker {
                         Paint::Background(cell_colors.get_bg())
                         Paint::Radius(Length::Number(live_g.get_radius_sm()))
                         Interact::Cursor(CursorIcon::Pointer)
-                    };
+                    }
+                    .with_overrides(cur_cell_ov);
                     let cell_txt_style: Style = style! {
                         Text::Size(Length::Number(12.0))
                         Text::Weight(if is_ep { FontWeight::SemiBold } else { FontWeight::Normal })
                         Text::Color(cell_colors.get_fg())
-                    };
+                    }
+                    .with_overrides(label_ov);
                     let on_day_click = move |_: &Event| {
                         let prev_r: EuvDateRange = range_sig.get_untracked();
                         let next_r: EuvDateRange = prev_r.apply_click(cell_date);
@@ -911,8 +951,10 @@ impl EuvDateRangePicker {
                                 paint.set_background(Some(t_idle.get_bg())).set_border(
                                     Border::new(live_g.get_border_width(), t_idle.get_border()),
                                 );
+                            EuvPartStyles::reapply_paint_overrides(paint, trigger_ov);
                             let mut h_paint: PaintStyle = trig.style_ref().get_paint();
                             let _: &mut PaintStyle = h_paint.set_background(Some(t_hov.get_bg()));
+                            EuvPartStyles::reapply_paint_overrides(&mut h_paint, trigger_ov);
                             let _: &mut SceneNode = trig.set_hover_style(Some(h_paint));
                             tree.mark_dirty(trigger_node, DIRTY_PAINT);
                         }
@@ -921,6 +963,10 @@ impl EuvDateRangePicker {
                                 .get_mut_style()
                                 .get_mut_text()
                                 .set_color(t_idle.get_fg());
+                            EuvPartStyles::reapply_text_overrides(
+                                txt.get_mut_style().get_mut_text(),
+                                label_ov,
+                            );
                             tree.mark_dirty(trigger_txt_node, DIRTY_PAINT);
                         }
                         if let Some(clr) = tree.get_node_mut(clear_node) {
@@ -936,8 +982,13 @@ impl EuvDateRangePicker {
                                 .get_mut_style()
                                 .get_mut_paint()
                                 .set_background(Some(g_idle.get_bg()));
+                            EuvPartStyles::reapply_paint_overrides(
+                                clr.get_mut_style().get_mut_paint(),
+                                close_ov,
+                            );
                             let mut h_paint: PaintStyle = clr.style_ref().get_paint();
                             let _: &mut PaintStyle = h_paint.set_background(Some(g_hov.get_bg()));
+                            EuvPartStyles::reapply_paint_overrides(&mut h_paint, close_ov);
                             let _: &mut SceneNode = clr.set_hover_style(Some(h_paint));
                             tree.mark_dirty(clear_node, DIRTY_LAYOUT | DIRTY_PAINT);
                         }
@@ -946,6 +997,10 @@ impl EuvDateRangePicker {
                                 .get_mut_style()
                                 .get_mut_text()
                                 .set_color(g_idle.get_fg());
+                            EuvPartStyles::reapply_text_overrides(
+                                clr_t.get_mut_style().get_mut_text(),
+                                close_ov,
+                            );
                             tree.mark_dirty(clear_txt_node, DIRTY_PAINT);
                         }
                         if let Some(pop) = tree.get_node_mut(popover_node) {
@@ -957,6 +1012,10 @@ impl EuvDateRangePicker {
                                     live_g.get_border_width(),
                                     c_surf.get_border(),
                                 ));
+                            EuvPartStyles::reapply_paint_overrides(
+                                pop.get_mut_style().get_mut_paint(),
+                                popover_ov,
+                            );
                             tree.mark_dirty(popover_node, DIRTY_PAINT);
                         }
                         for (btn_id, txt_id) in [
@@ -972,9 +1031,14 @@ impl EuvDateRangePicker {
                                         live_g.get_border_width(),
                                         t_idle.get_border(),
                                     ));
+                                EuvPartStyles::reapply_paint_overrides(
+                                    btn.get_mut_style().get_mut_paint(),
+                                    action_ov,
+                                );
                                 let mut h_paint: PaintStyle = btn.style_ref().get_paint();
                                 let _: &mut PaintStyle =
                                     h_paint.set_background(Some(t_hov.get_bg()));
+                                EuvPartStyles::reapply_paint_overrides(&mut h_paint, action_ov);
                                 let _: &mut SceneNode = btn.set_hover_style(Some(h_paint));
                                 tree.mark_dirty(btn_id, DIRTY_PAINT);
                             }
@@ -983,6 +1047,10 @@ impl EuvDateRangePicker {
                                     .get_mut_style()
                                     .get_mut_text()
                                     .set_color(t_idle.get_fg());
+                                EuvPartStyles::reapply_text_overrides(
+                                    txt.get_mut_style().get_mut_text(),
+                                    action_ov,
+                                );
                                 tree.mark_dirty(txt_id, DIRTY_PAINT);
                             }
                         }
@@ -991,6 +1059,10 @@ impl EuvDateRangePicker {
                                 .get_mut_style()
                                 .get_mut_text()
                                 .set_color(c_surf.get_fg());
+                            EuvPartStyles::reapply_text_overrides(
+                                title_n.get_mut_style().get_mut_text(),
+                                title_ov,
+                            );
                             tree.mark_dirty(month_title_node, DIRTY_PAINT);
                         }
                         for &p_id in preset_nodes_fx.iter() {
@@ -1242,8 +1314,64 @@ impl EuvRangeSlider {
         thumb_state: (bool, bool),
         palette: ThemePalette,
     ) {
-        let (track_color, fill_color, thumb_fill, thumb_ring): (Color, Color, Color, Color) =
-            Self::palette_colors(palette);
+        Self::paint_slider_commands_styled(
+            display_list,
+            bounds,
+            range,
+            domain,
+            thumb_state,
+            palette,
+            (None, None, None),
+        );
+    }
+
+    /// Emits display-list commands for the range slider track, fill, and thumbs with optional part overrides.
+    ///
+    /// # Arguments
+    ///
+    /// - `&mut DisplayList` - Target display list receiving draw commands.
+    /// - `Rect` - Slider canvas bounds in logical pixels.
+    /// - `(f32, f32)` - Active `(low, high)` values.
+    /// - `(f32, f32)` - Domain `(min, max)` bounds.
+    /// - `(bool, bool)` - `(active_is_high, is_dragging)` interaction flags.
+    /// - `ThemePalette` - Live theme palette.
+    /// - `(Option<Style>, Option<Style>, Option<Style>)` - Optional `(track, fill, thumb)` overrides.
+    pub(crate) fn paint_slider_commands_styled(
+        display_list: &mut DisplayList,
+        bounds: Rect,
+        range: (f32, f32),
+        domain: (f32, f32),
+        thumb_state: (bool, bool),
+        palette: ThemePalette,
+        part_overrides: (Option<Style>, Option<Style>, Option<Style>),
+    ) {
+        let (mut track_color, mut fill_color, mut thumb_fill, mut thumb_ring): (
+            Color,
+            Color,
+            Color,
+            Color,
+        ) = Self::palette_colors(palette);
+        if let Some(bg) = part_overrides
+            .0
+            .and_then(|st: Style| st.get_paint().background_color())
+        {
+            track_color = bg;
+        }
+        if let Some(bg) = part_overrides
+            .1
+            .and_then(|st: Style| st.get_paint().background_color())
+        {
+            fill_color = bg;
+        }
+        if let Some(thumb_st) = part_overrides.2 {
+            let tp: PaintStyle = thumb_st.get_paint();
+            if let Some(bg) = tp.background_color() {
+                thumb_fill = bg;
+            }
+            if tp.get_border() != PaintStyle::default().get_border() {
+                thumb_ring = tp.get_border().get_color();
+            }
+        }
         let cutout_bg: Color = palette.get_background();
         let (min_v, max_v): (f32, f32) = domain;
         let span: f32 = (max_v - min_v).max(0.001);
@@ -1418,7 +1546,15 @@ impl EuvRangeSlider {
         let step_v: f32 = self.get_step();
         let min_sep: f32 = self.get_min_separation();
         let disabled: bool = self.get_disabled();
-        let Self { style, .. } = self;
+        let Self { style, parts, .. } = self;
+        let track_ov: Option<Style> = parts.get(EuvUiPart::Track);
+        let fill_ov: Option<Style> = parts.get(EuvUiPart::Fill);
+        let thumb_ov: Option<Style> = parts.get(EuvUiPart::Thumb);
+        let badge_ov: Option<Style> = parts.get(EuvUiPart::Badge);
+        let label_ov: Option<Style> = EuvPartStyles::combine_optional(
+            parts.get(EuvUiPart::Text),
+            parts.get(EuvUiPart::Label),
+        );
         let span: f32 = (max_v - min_v).max(0.001);
         let init_raw: (f32, f32) = range_sig.get_untracked();
         let init_pair: (f32, f32) =
@@ -1431,13 +1567,14 @@ impl EuvRangeSlider {
         let drag_paint: Rc<Cell<bool>> = Rc::clone(&dragging);
         let paint_range_slider = move |bounds: Rect, display_list: &mut DisplayList| {
             let live_p: ThemePalette = live_tokens_untracked(base_tokens).get_palette();
-            Self::paint_slider_commands(
+            Self::paint_slider_commands_styled(
                 display_list,
                 bounds,
                 range_sig.get_untracked(),
                 (min_v, max_v),
                 (active_paint.get(), drag_paint.get()),
                 live_p,
+                (track_ov, fill_ov, thumb_ov),
             );
         };
         let badge_surface: SurfaceColors = init_palette.surface(SurfaceRole::Secondary);
@@ -1450,7 +1587,7 @@ impl EuvRangeSlider {
             if disabled { Paint::Opacity(Opacity::Number(PICKER_DISABLED_OPACITY)) } else { Paint::Opacity(Opacity::Opaque) }
             Interact::Cursor(if disabled { CursorIcon::NotAllowed } else { CursorIcon::Default })
         };
-        let root_style: Style = root_base_style.with_overrides(*style);
+        let root_style: Style = parts.apply_root(root_base_style, *style);
         let badge_style: Style = style! {
             Width::Min(Length::Number(44.0))
             Height::Size(Length::Number(24.0))
@@ -1460,12 +1597,14 @@ impl EuvRangeSlider {
             Paint::Background(badge_surface.get_bg())
             Paint::Border(Border::new(init_geometry.get_border_width(), badge_surface.get_border()))
             Paint::Radius(Length::Number(init_geometry.get_radius_sm()))
-        };
+        }
+        .with_overrides(badge_ov);
         let badge_text_style: Style = style! {
             Text::Size(Length::Number(11.0))
             Text::Weight(FontWeight::Medium)
             Text::Color(badge_surface.get_fg())
-        };
+        }
+        .with_overrides(label_ov);
         let canvas_style: Style = style! {
             Flex::Grow(FlexFactor::One)
             Height::Size(Length::Number(40.0))
@@ -1752,11 +1891,19 @@ impl EuvRangeSlider {
                                         live_g.get_border_width(),
                                         b_surf.get_border(),
                                     ));
+                                EuvPartStyles::reapply_paint_overrides(
+                                    bn.get_mut_style().get_mut_paint(),
+                                    badge_ov,
+                                );
                                 tree.mark_dirty(b_id, DIRTY_PAINT);
                             }
                             if let Some(tn) = tree.get_node_mut(t_id) {
                                 let _: &mut TextStyle =
                                     tn.get_mut_style().get_mut_text().set_color(b_surf.get_fg());
+                                EuvPartStyles::reapply_text_overrides(
+                                    tn.get_mut_style().get_mut_text(),
+                                    label_ov,
+                                );
                                 tree.mark_dirty(t_id, DIRTY_PAINT);
                             }
                         }
@@ -2088,8 +2235,21 @@ impl EuvFileUpload {
             on_retry,
             on_remove,
             style,
+            parts,
             ..
         } = self;
+        let dropzone_ov: Option<Style> = EuvPartStyles::combine_optional(
+            parts.get(EuvUiPart::Panel),
+            parts.get(EuvUiPart::Trigger),
+        );
+        let title_ov: Option<Style> = parts.get(EuvUiPart::Title);
+        let subtitle_ov: Option<Style> = EuvPartStyles::combine_optional(
+            parts.get(EuvUiPart::Subtitle),
+            parts.get(EuvUiPart::Description),
+        );
+        let list_ov: Option<Style> = parts.get(EuvUiPart::List);
+        let item_ov: Option<Style> = parts.get(EuvUiPart::Item);
+        let error_ov: Option<Style> = parts.get(EuvUiPart::Error);
         let resolved_prompt: String = if prompt.trim().is_empty() {
             FILE_UPLOAD_DEFAULT_PROMPT.to_string()
         } else {
@@ -2116,7 +2276,7 @@ impl EuvFileUpload {
             if disabled { Paint::Opacity(Opacity::Number(PICKER_DISABLED_OPACITY)) } else { Paint::Opacity(Opacity::Opaque) }
             Interact::Cursor(if disabled { CursorIcon::NotAllowed } else { CursorIcon::Default })
         };
-        let root_style: Style = root_base_style.with_overrides(*style);
+        let root_style: Style = parts.apply_root(root_base_style, *style);
         let dropzone_style: Style = style! {
             Width::Size(Length::Percent(100.0))
             Space::Padding(Edges::all(SPACE_LG))
@@ -2127,20 +2287,24 @@ impl EuvFileUpload {
             Paint::Border(Border::new(init_geometry.get_border_width(), drop_idle.get_border()))
             Paint::Radius(Length::Number(init_geometry.get_radius_lg()))
             Interact::Cursor(if disabled { CursorIcon::NotAllowed } else { CursorIcon::Pointer })
-        };
+        }
+        .with_overrides(dropzone_ov);
         let prompt_style: Style = style! {
             Text::Size(Length::Number(13.0))
             Text::Weight(FontWeight::Medium)
             Text::Color(drop_idle.get_fg())
-        };
+        }
+        .with_overrides(title_ov);
         let meta_style: Style = style! {
             Text::Size(Length::Number(12.0))
             Text::Color(meta_fg)
-        };
+        }
+        .with_overrides(subtitle_ov);
         let list_col_style: Style = style! {
             Width::Size(Length::Percent(100.0))
             Space::Gap(Length::Number(SPACE_XS))
-        };
+        }
+        .with_overrides(list_ov);
         let on_pick_cb: Option<EventHandler> = on_pick.clone();
         let on_drop_click = move |ui_event: &Event| {
             if disabled {
@@ -2185,7 +2349,8 @@ impl EuvFileUpload {
                     Paint::Background(c_surf.get_bg())
                     Paint::Border(Border::new(live_g.get_border_width(), c_surf.get_border()))
                     Paint::Radius(Length::Number(live_g.get_radius_md()))
-                };
+                }
+                .with_overrides(item_ov);
                 let top_row_style: Style = style! {
                     Width::Size(Length::Percent(100.0))
                     Flex::JustifyContent(JustifyContent::SpaceBetween)
@@ -2216,7 +2381,8 @@ impl EuvFileUpload {
                 let err_style: Style = style! {
                     Text::Size(Length::Number(11.0))
                     Text::Color(err_fg)
-                };
+                }
+                .with_overrides(error_ov);
                 let retry_id: String = item_id.clone();
                 let retry_cb_local: Option<EuvFileItemCallback> = on_retry_cb.clone();
                 let retry_btn: NodeId = EuvButton::new(FILE_ACTION_RETRY.to_string(), live_tok)
@@ -2360,14 +2526,23 @@ impl EuvFileUpload {
                                     live_g.get_border_width(),
                                     d_idle.get_border(),
                                 ));
+                            EuvPartStyles::reapply_paint_overrides(
+                                dz.get_mut_style().get_mut_paint(),
+                                dropzone_ov,
+                            );
                             let mut h_paint: PaintStyle = dz.style_ref().get_paint();
                             let _: &mut PaintStyle = h_paint.set_background(Some(d_hov.get_bg()));
+                            EuvPartStyles::reapply_paint_overrides(&mut h_paint, dropzone_ov);
                             let _: &mut SceneNode = dz.set_hover_style(Some(h_paint));
                             tree.mark_dirty(dropzone_node, DIRTY_PAINT);
                         }
                         if let Some(pn) = tree.get_node_mut(prompt_node) {
                             let _: &mut TextStyle =
                                 pn.get_mut_style().get_mut_text().set_color(d_idle.get_fg());
+                            EuvPartStyles::reapply_text_overrides(
+                                pn.get_mut_style().get_mut_text(),
+                                title_ov,
+                            );
                             tree.mark_dirty(prompt_node, DIRTY_PAINT);
                         }
                         if meta_node != NodeId::default()
@@ -2375,6 +2550,10 @@ impl EuvFileUpload {
                         {
                             let _: &mut TextStyle =
                                 mn.get_mut_style().get_mut_text().set_color(m_fg);
+                            EuvPartStyles::reapply_text_overrides(
+                                mn.get_mut_style().get_mut_text(),
+                                subtitle_ov,
+                            );
                             tree.mark_dirty(meta_node, DIRTY_PAINT);
                         }
                     },
@@ -2387,6 +2566,7 @@ impl EuvFileUpload {
                 if let Some(dz) = tree.get_node_mut(dropzone_node) {
                     let mut h_paint: PaintStyle = dz.style_ref().get_paint();
                     let _: &mut PaintStyle = h_paint.set_background(Some(drop_hover.get_bg()));
+                    EuvPartStyles::reapply_paint_overrides(&mut h_paint, dropzone_ov);
                     let _: &mut SceneNode = dz.set_hover_style(Some(h_paint));
                 }
                 let mut owned: Vec<NodeId> = vec![dropzone_node, prompt_node];

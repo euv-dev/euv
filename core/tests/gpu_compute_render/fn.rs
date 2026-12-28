@@ -677,8 +677,8 @@ fn app_runner_direct_gpu_presentation_and_device_lost_recovery() {
 
 #[test]
 fn runner_idle_has_pending_work_and_passive_hover_zero_dirty_paint() {
-    let _guard: MutexGuard<'static, ()> = super::super::idle_settle::r#fn::lock_idle_settle_tests();
-    reset_reactive_runtime();
+    let _guard: MutexGuard<'static, ()> =
+        super::super::imperative_core::r#fn::lock_idle_settle_tests();
     let mut win_cfg: WindowConfig = WindowConfig::default();
     win_cfg.set_width(400);
     win_cfg.set_height(300);
@@ -772,12 +772,10 @@ fn runner_idle_has_pending_work_and_passive_hover_zero_dirty_paint() {
     );
     assert!(hover_dirty);
     assert!(app.has_pending_work());
-    reset_reactive_runtime();
 }
 
 #[test]
 fn clipped_scroll_fast_path_ignores_non_intersecting_and_hidden_portals() {
-    reset_reactive_runtime();
     let mut win_cfg: WindowConfig = WindowConfig::default();
     win_cfg.set_width(400);
     win_cfg.set_height(400);
@@ -865,12 +863,10 @@ fn clipped_scroll_fast_path_ignores_non_intersecting_and_hidden_portals() {
     let tel: FrameTelemetry = app.get_last_frame_telemetry();
     assert_eq!(tel.get_full_redraw_reason(), FullRedrawReason::None);
     assert!(tel.get_dirty_area_ratio() < 0.99);
-    reset_reactive_runtime();
 }
 
 #[test]
 fn set_direct_gpu_present_post_init_enables_per_glyph_atlas_and_emits_glyphs() {
-    reset_reactive_runtime();
     let mut render_cfg: RenderConfig = RenderConfig::default();
     render_cfg.set_mode(RenderMode::Hardware);
     render_cfg.set_direct_gpu_present(false);
@@ -929,7 +925,6 @@ fn set_direct_gpu_present_post_init_enables_per_glyph_atlas_and_emits_glyphs() {
     let hw_after: &HardwareRenderer = app.get_renderer().hardware().expect("hardware renderer");
     assert!(!hw_after.get_per_glyph_atlas());
     assert!(hw_after.get_enable_readback());
-    reset_reactive_runtime();
 }
 
 #[test]

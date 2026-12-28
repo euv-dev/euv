@@ -111,6 +111,25 @@ impl EuvErrorBoundary {
         self
     }
 
+    /// Overrides the inner padding applied inside the built-in fallback card body.
+    ///
+    /// # Arguments
+    ///
+    /// - `Self` - Component builder value.
+    /// - `PaddingValue` - Custom padding edges or `Option<Edges>`.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Updated error boundary component.
+    #[must_use]
+    pub fn fallback_padding<PaddingValue>(mut self, padding: PaddingValue) -> Self
+    where
+        PaddingValue: Into<Option<Edges>>,
+    {
+        self.set_fallback_padding(padding.into());
+        self
+    }
+
     /// Mounts the error boundary into the active ambient `Context` and returns its host `NodeId`.
     ///
     /// # Arguments
@@ -146,7 +165,9 @@ impl EuvErrorBoundary {
             on_error,
             content,
             fallback,
+            fallback_padding,
             style,
+            parts,
         } = self;
         let resolved_max: u32 = if max_retries == 0 {
             DEFAULT_MAX_CONSECUTIVE_FAULTS
@@ -161,7 +182,8 @@ impl EuvErrorBoundary {
         let mut cfg: SceneErrorBoundaryConfig =
             SceneErrorBoundaryConfig::named(name).with_max_consecutive_faults(resolved_max);
         let _: &mut SceneErrorBoundaryConfig = cfg.set_history_limit(resolved_history);
-        if let Some(style_override) = style {
+        let root_ov: Option<Style> = parts.root_override(style);
+        if let Some(style_override) = root_ov {
             let _: &mut SceneErrorBoundaryConfig = cfg.set_style(Some(style_override));
         }
         if let Some(key_sig) = reset_key {
@@ -194,7 +216,14 @@ impl EuvErrorBoundary {
                 {
                     return custom_builder(record, telemetry, retry);
                 }
-                render_default_error_boundary_fallback(record, telemetry, retry, tokens)
+                render_default_error_boundary_fallback(
+                    record,
+                    telemetry,
+                    retry,
+                    tokens,
+                    fallback_padding,
+                    &parts,
+                )
             },
         )
     }

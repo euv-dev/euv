@@ -1,0 +1,20 @@
+[package]
+name = "euv-reactive"
+version.workspace = true
+readme.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = """Standalone arena-based fine-grained reactive runtime for euv featuring SBO signals, lazy push-pull memos, topological effects, ownership scopes, selectors, async resources, and typed event bus."""
+keywords = ["euv", "fine-grained", "reactive", "signals", "state"]
+categories = ["data-structures", "gui", "wasm"]
+exclude.workspace = true
+autotests = false
+
+[lib]
+crate-type = ["rlib"]
+
+[dependencies]
+raw-ptr-cast = { workspace = true }
+lombok-macros = { workspace = true }

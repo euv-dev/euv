@@ -401,7 +401,7 @@ fn expand_single_node(node: &ViewNode) -> proc_macro2::TokenStream {
         ViewNode::Expr(expr) => match expr.as_ref() {
             Expr::Closure(_) => {
                 quote_spanned! {expr.span()=>
-                    ::euv::Context::mount_reactive_text(::euv::Style::default(), #expr)
+                    ::euv::ReactiveBinding::mount_reactive_text(::euv::Style::default(), #expr)
                 }
             }
             other_expr => {
@@ -1270,10 +1270,10 @@ fn expand_primitive_element(element: &ViewElement) -> proc_macro2::TokenStream {
                     },
                     ViewNode::Expr(expr) => match expr.as_ref() {
                         Expr::Closure(closure_expr) => quote_spanned! {closure_expr.span()=>
-                            ::euv::Context::mount_reactive_text(#style_tokens, #closure_expr)
+                            ::euv::ReactiveBinding::mount_reactive_text(#style_tokens, #closure_expr)
                         },
                         other_expr => quote_spanned! {other_expr.span()=>
-                            ::euv::TextNodeContent::mount_text_current(#other_expr, #style_tokens)
+                            ::euv::ReactiveTextContent::mount_text_current(#other_expr, #style_tokens)
                         },
                     },
                     _ => return Error::new(tag_span, ERR_TEXT_CHILD_INVALID).to_compile_error(),
@@ -1588,12 +1588,12 @@ fn expand_primitive_element(element: &ViewElement) -> proc_macro2::TokenStream {
     }
     if let Some(callback) = bind_style {
         post_stmts.push(quote_spanned! {callback.span()=>
-            ::euv::Context::bind_style_current(#node_ident, #callback);
+            ::euv::ReactiveBinding::bind_style_current(#node_ident, #callback);
         });
     }
     if let Some(callback) = bind_children {
         post_stmts.push(quote_spanned! {callback.span()=>
-            ::euv::Context::bind_children_current(#node_ident, #callback);
+            ::euv::ReactiveBinding::bind_children_current(#node_ident, #callback);
         });
     }
     let children_stmts: proc_macro2::TokenStream = if has_children {

@@ -160,15 +160,38 @@ pub(crate) fn tokenize_ai_openui_statement(input: &str) -> Result<Vec<AiOpenUiTo
                     if ch_b == b'\\' && i + 1 < len {
                         i += 1;
                         match bytes[i] {
-                            b'n' => buf.push('\n'),
-                            b'r' => buf.push('\r'),
-                            b't' => buf.push('\t'),
-                            b'\\' => buf.push('\\'),
-                            b'"' => buf.push('"'),
-                            b'\'' => buf.push('\''),
-                            other => buf.push(other as char),
+                            b'n' => {
+                                buf.push('\n');
+                                i += 1;
+                            }
+                            b'r' => {
+                                buf.push('\r');
+                                i += 1;
+                            }
+                            b't' => {
+                                buf.push('\t');
+                                i += 1;
+                            }
+                            b'\\' => {
+                                buf.push('\\');
+                                i += 1;
+                            }
+                            b'"' => {
+                                buf.push('"');
+                                i += 1;
+                            }
+                            b'\'' => {
+                                buf.push('\'');
+                                i += 1;
+                            }
+                            _ => {
+                                let Some(escaped_ch) = input[i..].chars().next() else {
+                                    break;
+                                };
+                                buf.push(escaped_ch);
+                                i += escaped_ch.len_utf8();
+                            }
                         }
-                        i += 1;
                         continue;
                     }
                     if ch_b == quote {

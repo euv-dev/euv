@@ -187,28 +187,33 @@ pub(crate) struct DynamicSlotRecord {
     pub(crate) payload: DynamicPayload,
 }
 
-/// Internal interior-mutable registry storing component/page revision stacks and surgical signals.
+/// Internal interior-mutable registry storing component/page revision stacks, counters, and listeners.
 #[derive(CustomDebug)]
 pub(crate) struct DynamicHubState {
     /// Revision stacks keyed by component slot ID.
     pub(crate) components: HashMap<String, Vec<DynamicSlotRecord>>,
-    /// Dedicated per-component reactive revision signals for O(1) surgical re-renders.
-    pub(crate) component_signals: HashMap<String, Signal<u64>>,
+    /// Dedicated per-component monotonic revision counters.
+    pub(crate) component_revisions: HashMap<String, u64>,
     /// Revision stacks keyed by normalized page route path.
     pub(crate) pages: HashMap<String, Vec<DynamicSlotRecord>>,
-    /// Dedicated per-page reactive revision signals for O(1) surgical page re-renders.
-    pub(crate) page_signals: HashMap<String, Signal<u64>>,
-    /// Reactive counter bumped whenever the set of registered dynamic routes changes.
-    pub(crate) routes_signal: Signal<u64>,
-    /// Reactive telemetry snapshot signal.
-    pub(crate) telemetry_signal: Signal<DynamicTelemetry>,
-    /// Reactive signal carrying the most recent `DynamicActionEvent`.
-    pub(crate) last_action: Signal<Option<DynamicActionEvent>>,
+    /// Dedicated per-page monotonic revision counters.
+    pub(crate) page_revisions: HashMap<String, u64>,
+    /// Monotonic counter bumped whenever the set of registered dynamic routes changes.
+    pub(crate) routes_revision: u64,
+    /// Cumulative telemetry snapshot.
+    pub(crate) telemetry: DynamicTelemetry,
+    /// Most recently dispatched `DynamicActionEvent`.
+    pub(crate) last_action: Option<DynamicActionEvent>,
     /// Monotonic identifier allocator for registered imperative action callbacks.
     pub(crate) next_action_handler_id: u64,
     /// Registered imperative action callbacks paired with their unsubscribe handles.
     #[debug(skip)]
     pub(crate) action_handlers: Vec<(u64, DynamicActionCallback)>,
+    /// Monotonic identifier allocator for `on_change` hub listeners.
+    pub(crate) next_change_listener_id: u64,
+    /// Registered imperative hub change listeners.
+    #[debug(skip)]
+    pub(crate) change_listeners: Vec<(u64, DynamicHubChangeCallback)>,
     /// Active background hot-update worker handle owned by this hub when connected.
     pub(crate) hot_update_worker: Option<UpdateWorkerHandle>,
     /// Optional persistent on-device cache directory for verified hot-update blobs and manifests.
@@ -217,59 +222,13 @@ pub(crate) struct DynamicHubState {
     pub(crate) hot_update_sandbox: WasmSandboxConfig,
     /// Verified candidate deferred at an unsafe interaction boundary awaiting the next safe frame.
     pub(crate) deferred_hot_candidate: Option<PreparedReleaseCandidate>,
-    /// Reactive live hot-update connection, release sequence, and diagnostic status signal.
-    pub(crate) hot_update_status: Signal<HotUpdateLiveStatus>,
+    /// Live hot-update connection, release sequence, and diagnostic status snapshot.
+    pub(crate) hot_update_status: HotUpdateLiveStatus,
     /// Fast non-allocating connection flag mirrored alongside `hot_update_status`.
     pub(crate) hot_update_connected: bool,
     /// Optional bound Full-App Dynamic WASM hot-swap manager unified across proxy and GitHub sources.
     #[debug(skip)]
     pub(crate) guest_hot_swap: Option<Rc<RefCell<GuestHotSwapManager>>>,
-    /// Reactive runtime epoch active when hub signals were allocated.
-    pub(crate) runtime_epoch: u64,
-}
-
-/// Internal staged commit payload returned after applying a page-level dynamic update.
-pub(crate) struct PageApplyCommit {
-    /// Revision signal for the updated route.
-    pub(crate) page_sig: Signal<u64>,
-    /// Revision signal tracking the dynamic route table.
-    pub(crate) routes_sig: Signal<u64>,
-    /// Telemetry snapshot signal.
-    pub(crate) tel_sig: Signal<DynamicTelemetry>,
-    /// Updated telemetry snapshot to publish.
-    pub(crate) tel: DynamicTelemetry,
-    /// Whether this commit introduced a new dynamic route.
-    pub(crate) is_new_route: bool,
-}
-
-/// Internal staged commit payload returned after rolling back a page-level dynamic update.
-pub(crate) struct PageRollbackCommit {
-    /// Restored version number (`0` when reverted to compiled fallback).
-    pub(crate) next_ver: u64,
-    /// Revision signal for the rolled-back route.
-    pub(crate) page_sig: Signal<u64>,
-    /// Revision signal tracking the dynamic route table.
-    pub(crate) routes_sig: Signal<u64>,
-    /// Telemetry snapshot signal.
-    pub(crate) tel_sig: Signal<DynamicTelemetry>,
-    /// Updated telemetry snapshot to publish.
-    pub(crate) tel: DynamicTelemetry,
-    /// Whether rolling back removed the dynamic route entry.
-    pub(crate) route_removed: bool,
-}
-
-/// Internal staged commit payload returned after validating and applying an atomic bundle.
-pub(crate) struct BundleApplyCommit {
-    /// Component and page revision signals dirtied by the bundle.
-    pub(crate) dirty_signals: Vec<Signal<u64>>,
-    /// Whether at least one new dynamic route was registered.
-    pub(crate) added_route: bool,
-    /// Revision signal tracking the dynamic route table.
-    pub(crate) routes_sig: Signal<u64>,
-    /// Telemetry snapshot signal.
-    pub(crate) tel_sig: Signal<DynamicTelemetry>,
-    /// Updated telemetry snapshot to publish.
-    pub(crate) tel: DynamicTelemetry,
 }
 
 /// Shared cross-platform hub orchestrating surgical component-level and page-level dynamic updates.
@@ -277,6 +236,9 @@ pub(crate) struct BundleApplyCommit {
 pub struct DynamicUpdateHub {
     /// Interior-mutable registry state shared across `App`, `Context`, and live UI slots.
     pub(crate) inner: Rc<RefCell<DynamicHubState>>,
+    /// Typed per-hub extension storage enabling lazy bridge attachment without borrowing `inner`.
+    #[debug(skip)]
+    pub(crate) extensions: Rc<RefCell<HashMap<TypeId, Rc<dyn Any>>>>,
     /// Lock-free single-atomic fast-path gate polled by `App::step_frame()` (zero locks/allocs in steady state).
     pub(crate) hot_update_attention: Arc<AtomicBool>,
 }
@@ -319,22 +281,29 @@ pub struct DynamicPageSlot {
     pub(crate) style: Style,
 }
 
-/// Reactive route-driven page outlet seamlessly rendering compiled routes, hot-updated pages, and runtime-injected routes.
-#[derive(CustomDebug, Data, New)]
+/// Route-driven page outlet seamlessly rendering compiled routes, hot-updated pages, and runtime-injected routes.
+#[derive(CustomDebug, Data)]
 pub struct DynamicPageOutlet {
-    /// Reactive route path signal controlling which page is currently active.
-    #[get(type(copy))]
-    pub(crate) route: Signal<String>,
+    /// Pull callback reading the active route path.
+    #[debug(skip)]
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) route_source: DynamicRouteReadFn,
+    /// Subscription callback invoking a trigger whenever the route changes and returning an unsubscribe handle.
+    #[debug(skip)]
+    #[get(skip)]
+    #[get_mut(skip)]
+    #[set(skip)]
+    pub(crate) route_subscribe: DynamicRouteSubscribeFn,
     /// Fallback router closure invoked when the active route has no dynamic page override.
     #[debug(skip)]
     #[get(skip)]
     pub(crate) fallback: Rc<dyn Fn(&str) -> NodeId>,
     /// Optional explicit `DynamicUpdateHub` override (defaults to the ambient `Context` hub).
-    #[new(skip)]
     #[get(skip)]
     pub(crate) hub: Option<DynamicUpdateHub>,
     /// Optional container `Style` applied to the outlet host wrapper node.
-    #[new(skip)]
     #[get(type(copy))]
     pub(crate) style: Style,
 }

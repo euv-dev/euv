@@ -39,7 +39,7 @@ impl GyroLiquidSceneState {
             frame_pool,
             frame_fence: 0,
             sensor_mode: FluidSensorMode::Auto,
-            device_motion_signal: None,
+            device_motion_provider: None,
             manual_motion_sample: None,
             sensor_active: false,
             last_viewport_bounds: Rect::new(0.0, 0.0, 640.0, 480.0),
@@ -116,12 +116,20 @@ impl GyroLiquidSceneState {
         if let Some(manual) = self.get_manual_motion_sample() {
             return Some(manual);
         }
-        if let Some(sig) = self.get_device_motion_signal() {
-            let sample: DeviceMotionSample = sig.get_untracked();
-            if sample.get_sensor_active() || self.get_sensor_mode() == FluidSensorMode::LiveHardware
-            {
-                return Some(sample);
-            }
+        let provider_sample: Option<DeviceMotionSample> = {
+            let Self {
+                device_motion_provider,
+                ..
+            } = self;
+            device_motion_provider
+                .as_ref()
+                .map(|provider: &DeviceMotionProvider| provider())
+        };
+        if let Some(sample) = provider_sample
+            && (sample.get_sensor_active()
+                || self.get_sensor_mode() == FluidSensorMode::LiveHardware)
+        {
+            return Some(sample);
         }
         let latest: DeviceMotionSample = latest_device_motion();
         if latest.get_sensor_active() {
@@ -152,15 +160,16 @@ impl GyroLiquidGameScene {
         }
     }
 
-    /// Binds a reactive `Signal<DeviceMotionSample>` (e.g. from `use_device_motion()`) so live hardware sensor updates drive the liquid seamlessly.
+    /// Binds an imperative `DeviceMotionProvider` callback returning live hardware sensor samples.
     ///
     /// # Arguments
     ///
     /// - `&Self` - Liquid game scene handle.
-    /// - `Signal<DeviceMotionSample>` - Reactive device motion signal.
-    pub fn bind_device_motion(&self, signal: Signal<DeviceMotionSample>) {
+    /// - `DeviceMotionProvider` - Pull provider callback returning `DeviceMotionSample`.
+    pub fn bind_device_motion_provider(&self, provider: DeviceMotionProvider) {
         if let Ok(mut node_style) = self.get_inner().try_borrow_mut() {
-            node_style.set_device_motion_signal(Some(signal));
+            let _: &mut GyroLiquidSceneState =
+                node_style.set_device_motion_provider(Some(provider));
         }
     }
 

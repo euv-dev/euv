@@ -25,17 +25,17 @@ _Single-codebase Rust across Desktop, Mobile, Web, and Guest WASM · Pixel-ident
 
 Euv builds native interfaces from Rust. `view!` creates a retained scene graph, `style!` supplies typed layout and paint rules, and signals update the nodes that read them. The `euv` crate exports the runtime and macros; add `euv-ui` for components, themes and routing.
 
-The workspace has **9 crates**. The [showcase](./example/README.md) covers **27 routes** (including `/error-boundary` for zero-cost panic isolation and full-app ABI v2 dynamic WASM hot-replacement with automatic LKG rollback) and the [component library](./ui/README.md) offers **17 design schemes** in light and dark modes. The CLI lists **36 build targets**, including simulator and packaging variants. Run `euv targets --target all` to check which ones your host can build.
+The workspace has **11 crates**, cleanly separating the pure imperative GUI foundation (`euv-core`), the standalone reactive runtime (`euv-reactive`), and the one-directional binding bridge (`euv-binding`) behind the unified `euv` facade. The [showcase](./example/README.md) covers **27 routes** (including `/error-boundary` for zero-cost panic isolation and full-app ABI v2 dynamic WASM hot-replacement with automatic LKG rollback) and the [component library](./ui/README.md) offers **17 built-in design schemes** plus custom palettes (`DesignScheme::Custom`), `Custom(...)` variants across visual style enums, and full external `Style` / `EuvPartStyles` overrides across all components. The CLI lists **36 build targets**, including simulator and packaging variants. Run `euv targets --target all` to check which ones your host can build.
 
 ```mermaid
 flowchart LR
-    App["Rust app"] --> Facade["euv: runtime and macros"]
-    App --> UI["euv-ui: controls, routing and themes"]
+    App["Rust app"] --> Facade["euv: umbrella facade & macros"]
+    App --> UI["euv-ui: controls, routing, themes & custom styles"]
     UI --> Facade
-    Facade --> Scene["Retained scene graph"]
-    Scene --> Layout["Flexbox and grid layout"]
-    Layout --> Render["Software, hardware or hybrid renderer"]
-    Scene --> Tests["euv-automation: interaction and layout checks"]
+    Facade --> Binding["euv-binding: one-directional reactive bridge"]
+    Binding --> Reactive["euv-reactive: standalone signals & scopes"]
+    Binding --> Core["euv-core: pure imperative scene, layout & renderers"]
+    Core --> Tests["euv-automation: interaction and layout checks"]
 ```
 
 ---
@@ -112,12 +112,14 @@ python3 -B scripts/test/ui_verify.py example --suite quick
 
 ## Workspace Architecture
 
-All nine crates inherit their version and Rust edition from the [workspace manifest](./Cargo.toml).
+All eleven crates inherit their version and Rust edition from the [workspace manifest](./Cargo.toml).
 
 | Crate                                        | Path           | Responsibility                                                                                                                                                   |
 | -------------------------------------------- | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`euv`](https://docs.rs/euv/latest/)         | `src/`         | Runtime and macro facade for application code                                                                                                                    |
-| [`euv-core`](./core/README.md)               | `core/`        | Signals, retained scene graph, layout, rendering, BiDi/IME, full-app WASM hot-swap (ABI v2), release updates, platform services, media, audio and 3D             |
+| [`euv`](https://docs.rs/euv/latest/)         | `src/`         | Umbrella facade re-exporting `euv-core`, `euv-reactive`, `euv-binding`, and `euv-macros`                                                                         |
+| [`euv-core`](./core/README.md)               | `core/`        | Pure imperative retained scene graph, layout, rendering, BiDi/IME, full-app WASM hot-swap (ABI v2), release updates, platform services, media, audio and 3D      |
+| [`euv-reactive`](./reactive/README.md)       | `reactive/`    | Standalone GUI-free fine-grained reactive runtime (`Signal`, `Memo`, `Effect`, `Scope`, `Selector`, `Resource`, `EventBus`, `ReactiveHostHooks`)                 |
+| [`euv-binding`](./binding/README.md)         | `binding/`     | Strict one-directional reactive bridge connecting `euv-reactive` and `euv-core` via extension traits and host hooks                                              |
 | [`euv-macros`](./macros/README.md)           | `macros/`      | Procedural macros for views, styles, components and reactive state                                                                                               |
 | [`euv-ui`](./ui/README.md)                   | `ui/`          | Controls (inline input trailing slots, input-backed OTP/numeric fields, grapheme validation), error boundaries, themes, responsive layouts, routing and Markdown |
 | [`euv-cli`](./cli/README.md)                 | `cli/`         | Project templates, target checks, native PC installers, builds, formatting and verification                                                                      |

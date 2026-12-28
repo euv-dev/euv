@@ -18,6 +18,7 @@ impl EuvKanbanPriority {
             Self::Medium => KANBAN_PRIO_MEDIUM,
             Self::High => KANBAN_PRIO_HIGH,
             Self::Urgent => KANBAN_PRIO_URGENT,
+            Self::Custom(_) => KANBAN_PRIO_CUSTOM,
         }
     }
 
@@ -37,6 +38,7 @@ impl EuvKanbanPriority {
             Self::Medium => EuvTone::Primary,
             Self::High => EuvTone::Warning,
             Self::Urgent => EuvTone::Destructive,
+            Self::Custom(colors) => EuvTone::Custom(colors),
         }
     }
 }
@@ -333,7 +335,15 @@ impl EuvKanbanBoard {
     /// - `NodeId` - Mounted Kanban board root node handle.
     pub fn render(&self) -> NodeId {
         let base_tokens: ThemeTokens = self.get_tokens();
-        let opt_style: Option<Style> = self.get_style();
+        let parts: &EuvPartStyles = self.get_parts();
+        let opt_style: Option<Style> = parts.root_override(self.get_style());
+        let col_ov: Option<Style> = parts.get(EuvUiPart::Column);
+        let header_ov: Option<Style> = parts.get(EuvUiPart::Header);
+        let item_ov: Option<Style> = parts.get(EuvUiPart::Item);
+        let active_item_ov: Option<Style> = parts.get(EuvUiPart::ActiveItem);
+        let title_ov: Option<Style> = parts.get(EuvUiPart::Title);
+        let desc_ov: Option<Style> = parts.get(EuvUiPart::Description);
+        let empty_ov: Option<Style> = parts.get(EuvUiPart::Empty);
         let columns_sig: Signal<Vec<EuvKanbanColumn>> = self.get_columns();
         let Self {
             selected_card,
@@ -401,7 +411,8 @@ impl EuvKanbanBoard {
                         Space::Padding(Edges::all(SPACE_MD))
                         Text::Size(Length::Number(12.5))
                         Text::Color(pal.get_muted_foreground())
-                    };
+                    }
+                    .with_overrides(empty_ov);
                     let empty_node: NodeId = view! {
                         text {
                             style: empty_style
@@ -472,6 +483,11 @@ impl EuvKanbanBoard {
                                 }
                             }
                         };
+                        let cur_card_ov: Option<Style> = if is_selected {
+                            EuvPartStyles::combine_optional(item_ov, active_item_ov)
+                        } else {
+                            item_ov
+                        };
                         let card_box_style: Style = style! {
                             Flex::Direction(FlexDirection::Column)
                             Width::Size(Length::Percent(100.0))
@@ -481,20 +497,23 @@ impl EuvKanbanBoard {
                             Paint::Border(Border::new(border_w, border_col))
                             Paint::Radius(Length::Number(geo.get_radius_md()))
                             Interact::Cursor(CursorIcon::Pointer)
-                        };
+                        }
+                        .with_overrides(cur_card_ov);
                         let card_title_style: Style = style! {
                             Width::Size(Length::Percent(100.0))
                             Text::Size(Length::Number(13.5))
                             Text::Weight(FontWeight::SemiBold)
                             Text::Overflow(TextOverflow::Wrap)
                             Text::Color(card_surface.get_fg())
-                        };
+                        }
+                        .with_overrides(title_ov);
                         let card_desc_style: Style = style! {
                             Width::Size(Length::Percent(100.0))
                             Text::Size(Length::Number(12.5))
                             Text::Overflow(TextOverflow::Wrap)
                             Text::Color(pal.get_muted_foreground())
-                        };
+                        }
+                        .with_overrides(desc_ov);
                         let meta_row_style: Style = style! {
                             Flex::Direction(FlexDirection::Row)
                             Flex::Wrap(FlexWrap::Wrap)
@@ -619,13 +638,15 @@ impl EuvKanbanBoard {
                         .get_mut_layout()
                         .set_width(Length::Percent(100.0));
                 }
+                col_box_style = col_box_style.with_overrides(col_ov);
                 let col_header_style: Style = style! {
                     Flex::Direction(FlexDirection::Row)
                     Width::Size(Length::Percent(100.0))
                     Flex::JustifyContent(JustifyContent::SpaceBetween)
                     Flex::AlignItems(AlignItems::Center)
                     Space::Gap(Length::Number(SPACE_SM))
-                };
+                }
+                .with_overrides(header_ov);
                 let col_lead_style: Style = style! {
                     Flex::Direction(FlexDirection::Row)
                     Flex::AlignItems(AlignItems::Center)

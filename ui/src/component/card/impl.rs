@@ -57,6 +57,7 @@ impl EuvCard {
             subtitle,
             children,
             style,
+            parts,
             ..
         } = self;
         let mut root_st: Style = tokens.card_style();
@@ -66,7 +67,9 @@ impl EuvCard {
             .set_min_width(Length::Number(0.0))
             .set_overflow(Overflow::Hidden)
             .set_flex_shrink(0.0);
-        root_st = root_st.with_overrides(*style);
+        root_st = parts.apply_root(root_st, *style);
+        let title_ov: Option<Style> = parts.get(EuvUiPart::Title);
+        let sub_ov: Option<Style> = parts.get(EuvUiPart::Subtitle);
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
                 let root: NodeId = tree.create_view(root_st);
@@ -81,8 +84,13 @@ impl EuvCard {
                         Text::Weight(FontWeight::SemiBold)
                         Text::Overflow(TextOverflow::Wrap)
                         Text::Color(card_surface.get_fg())
-                    };
-                    head_nodes[head_len] = tree.create_text(title.clone(), title_st);
+                    }
+                    .with_overrides(title_ov);
+                    let title_id: NodeId = tree.create_text(title.clone(), title_st);
+                    if title_ov.is_some() {
+                        mark_theme_owned(tree, &[title_id]);
+                    }
+                    head_nodes[head_len] = title_id;
                     head_len += 1;
                 }
                 if !subtitle.is_empty() {
@@ -93,8 +101,13 @@ impl EuvCard {
                         Text::Size(Length::Number(13.0))
                         Text::Overflow(TextOverflow::Wrap)
                         Text::Color(theme_palette.get_muted_foreground())
-                    };
-                    head_nodes[head_len] = tree.create_text(subtitle.clone(), sub_st);
+                    }
+                    .with_overrides(sub_ov);
+                    let sub_id: NodeId = tree.create_text(subtitle.clone(), sub_st);
+                    if sub_ov.is_some() {
+                        mark_theme_owned(tree, &[sub_id]);
+                    }
+                    head_nodes[head_len] = sub_id;
                     head_len += 1;
                 }
                 if head_len > 0 {
@@ -131,42 +144,55 @@ impl EuvHeader {
             title,
             subtitle,
             style,
+            parts,
             ..
         } = self;
         let mut a11y: A11yProps = A11yProps::new(A11yRole::Heading, title.clone());
         let _: &mut A11yProps = a11y.set_heading_level(1);
-        let col_st: Style = style! {
-            Flex::Direction(FlexDirection::Column)
-            Width::Size(Length::Percent(100.0))
-            Width::Min(Length::Number(0.0))
-            Space::Gap(Length::Number(SPACE_XS))
-            Space::Padding(Edges::new(0.0, 0.0, SPACE_MD, 0.0))
-        }
-        .with_overrides(*style);
-        let row_st: Style = style! {
-            Flex::Direction(FlexDirection::Row)
-            Width::Size(Length::Percent(100.0))
-            Width::Min(Length::Number(0.0))
-            Flex::AlignItems(AlignItems::Stretch)
-            Space::Gap(Length::Number(SPACE_SM))
-        };
-        let accent_st: Style = style! {
-            Width::Size(Length::Number(4.0))
-            Height::Min(Length::Number(24.0))
-            Flex::AlignSelf(AlignSelf::Stretch)
-            Flex::Shrink(FlexFactor::None)
-            Paint::Radius(Length::Number(RADIUS_PILL))
-            Paint::Background(theme_palette.get_primary())
-        };
-        let title_st: Style = style! {
-            Flex::Grow(FlexFactor::One)
-            Flex::Shrink(FlexFactor::One)
-            Width::Min(Length::Number(0.0))
-            Text::Size(Length::Number(geometry.get_font_title()))
-            Text::Weight(FontWeight::Bold)
-            Text::Overflow(TextOverflow::Wrap)
-            Text::Color(bg_surface.get_fg())
-        };
+        let col_st: Style = parts.apply_root(
+            style! {
+                Flex::Direction(FlexDirection::Column)
+                Width::Size(Length::Percent(100.0))
+                Width::Min(Length::Number(0.0))
+                Space::Gap(Length::Number(SPACE_XS))
+                Space::Padding(Edges::new(0.0, 0.0, SPACE_MD, 0.0))
+            },
+            *style,
+        );
+        let row_st: Style = parts.apply(
+            EuvUiPart::Header,
+            style! {
+                Flex::Direction(FlexDirection::Row)
+                Width::Size(Length::Percent(100.0))
+                Width::Min(Length::Number(0.0))
+                Flex::AlignItems(AlignItems::Stretch)
+                Space::Gap(Length::Number(SPACE_SM))
+            },
+        );
+        let accent_st: Style = parts.apply(
+            EuvUiPart::Indicator,
+            style! {
+                Width::Size(Length::Number(4.0))
+                Height::Min(Length::Number(24.0))
+                Flex::AlignSelf(AlignSelf::Stretch)
+                Flex::Shrink(FlexFactor::None)
+                Paint::Radius(Length::Number(RADIUS_PILL))
+                Paint::Background(theme_palette.get_primary())
+            },
+        );
+        let title_st: Style = parts.apply(
+            EuvUiPart::Title,
+            style! {
+                Flex::Grow(FlexFactor::One)
+                Flex::Shrink(FlexFactor::One)
+                Width::Min(Length::Number(0.0))
+                Text::Size(Length::Number(geometry.get_font_title()))
+                Text::Weight(FontWeight::Bold)
+                Text::Overflow(TextOverflow::Wrap)
+                Text::Color(bg_surface.get_fg())
+            },
+        );
+        let sub_ov: Option<Style> = parts.get(EuvUiPart::Subtitle);
         ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
                 let root: NodeId = tree.create_view(col_st);
@@ -182,7 +208,8 @@ impl EuvHeader {
                         Width::Size(Length::Percent(100.0))
                         Text::Size(Length::Number(geometry.get_font_body()))
                         Text::Color(theme_palette.get_muted_foreground())
-                    };
+                    }
+                    .with_overrides(sub_ov);
                     let sub_id: NodeId = tree.create_text(subtitle.clone(), sub_st);
                     tree.append_children(root, &[header_row, sub_id]);
                 } else {
@@ -238,6 +265,7 @@ impl EuvStatCard {
             value,
             caption,
             style,
+            parts,
             ..
         } = self;
         let mut root_st: Style = init_tok.card_style();
@@ -248,40 +276,54 @@ impl EuvStatCard {
             .set_overflow(Overflow::Hidden)
             .set_row_gap(SPACE_SM)
             .set_column_gap(SPACE_SM);
-        root_st = root_st.with_overrides(*style);
-        let head_row_st: Style = style! {
-            Flex::Direction(FlexDirection::Row)
-            Width::Size(Length::Percent(100.0))
-            Width::Min(Length::Number(0.0))
-            Flex::JustifyContent(JustifyContent::SpaceBetween)
-            Flex::AlignItems(AlignItems::Center)
-            Space::ColumnGap(Length::Number(SPACE_SM))
-        };
-        let lbl_st: Style = style! {
-            Flex::Shrink(FlexFactor::One)
-            Width::Min(Length::Number(0.0))
-            Text::Size(Length::Number(12.0))
-            Text::Weight(FontWeight::SemiBold)
-            Text::Overflow(TextOverflow::Wrap)
-            Text::Color(theme_palette.get_muted_foreground())
-        };
-        let bar_st: Style = style! {
-            Width::Size(Length::Number(24.0))
-            Height::Size(Length::Number(4.0))
-            Flex::Shrink(FlexFactor::None)
-            Paint::Radius(Length::Number(RADIUS_PILL))
-            Paint::Background(theme_palette.get_primary())
-        };
-        let val_st: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Width::Min(Length::Number(0.0))
-            Flex::Shrink(FlexFactor::One)
-            Layout::Overflow(Overflow::Hidden)
-            Text::Size(Length::Number(26.0))
-            Text::Weight(FontWeight::Bold)
-            Text::Overflow(TextOverflow::Ellipsis)
-            Text::Color(card_surface.get_fg())
-        };
+        root_st = parts.apply_root(root_st, *style);
+        let head_row_st: Style = parts.apply(
+            EuvUiPart::Header,
+            style! {
+                Flex::Direction(FlexDirection::Row)
+                Width::Size(Length::Percent(100.0))
+                Width::Min(Length::Number(0.0))
+                Flex::JustifyContent(JustifyContent::SpaceBetween)
+                Flex::AlignItems(AlignItems::Center)
+                Space::ColumnGap(Length::Number(SPACE_SM))
+            },
+        );
+        let lbl_st: Style = parts.apply(
+            EuvUiPart::Label,
+            style! {
+                Flex::Shrink(FlexFactor::One)
+                Width::Min(Length::Number(0.0))
+                Text::Size(Length::Number(12.0))
+                Text::Weight(FontWeight::SemiBold)
+                Text::Overflow(TextOverflow::Wrap)
+                Text::Color(theme_palette.get_muted_foreground())
+            },
+        );
+        let bar_st: Style = parts.apply(
+            EuvUiPart::Indicator,
+            style! {
+                Width::Size(Length::Number(24.0))
+                Height::Size(Length::Number(4.0))
+                Flex::Shrink(FlexFactor::None)
+                Paint::Radius(Length::Number(RADIUS_PILL))
+                Paint::Background(theme_palette.get_primary())
+            },
+        );
+        let val_st: Style = parts.apply(
+            EuvUiPart::Title,
+            style! {
+                Width::Size(Length::Percent(100.0))
+                Width::Min(Length::Number(0.0))
+                Flex::Shrink(FlexFactor::One)
+                Layout::Overflow(Overflow::Hidden)
+                Text::Size(Length::Number(26.0))
+                Text::Weight(FontWeight::Bold)
+                Text::Overflow(TextOverflow::Ellipsis)
+                Text::Color(card_surface.get_fg())
+            },
+        );
+        let badge_ov: Option<Style> = parts.get(EuvUiPart::Badge);
+        let caption_ov: Option<Style> = parts.get(EuvUiPart::Subtitle);
         let (root, cap_nodes): (NodeId, Option<(NodeId, NodeId)>) = ctx.get_scene().with_write(
             |tree: &mut SceneTree| {
                 let root: NodeId = tree.create_view(root_st);
@@ -300,7 +342,8 @@ impl EuvStatCard {
                         Layout::Overflow(Overflow::Hidden)
                         Paint::Radius(Length::Number(geometry.get_radius_sm().max(0.0)))
                         Paint::Background(cap_bg)
-                    };
+                    }
+                    .with_overrides(badge_ov);
                     let cap_txt_st: Style = style! {
                         Width::Max(Length::Percent(100.0))
                         Flex::Shrink(FlexFactor::One)
@@ -308,7 +351,8 @@ impl EuvStatCard {
                         Text::Size(Length::Number(11.0))
                         Text::Weight(FontWeight::SemiBold)
                         Text::Color(cap_fg)
-                    };
+                    }
+                    .with_overrides(caption_ov);
                     let cap_row: NodeId = tree.create_view(cap_row_st);
                     let cap_txt: NodeId = tree.create_text(caption.clone(), cap_txt_st);
                     tree.append_child(cap_row, cap_txt);
@@ -339,11 +383,19 @@ impl EuvStatCard {
                                     .get_mut_style()
                                     .get_mut_paint()
                                     .set_background(Some(cap_bg));
+                                EuvPartStyles::reapply_paint_overrides(
+                                    item_count.get_mut_style().get_mut_paint(),
+                                    badge_ov,
+                                );
                                 tree.mark_dirty(cap_row, DIRTY_PAINT);
                             }
                             if let Some(node_entry) = tree.get_node_mut(cap_txt) {
                                 let _: &mut TextStyle =
                                     node_entry.get_mut_style().get_mut_text().set_color(cap_fg);
+                                EuvPartStyles::reapply_text_overrides(
+                                    node_entry.get_mut_style().get_mut_text(),
+                                    caption_ov,
+                                );
                                 tree.mark_dirty(cap_txt, DIRTY_PAINT);
                             }
                         },

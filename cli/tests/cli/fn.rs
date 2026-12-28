@@ -692,7 +692,6 @@ fn wait_for_activation(
 #[cfg(feature = "update-server")]
 #[test]
 fn hyperlane_sse_live_hot_swap_isolates_routes_preserves_state_on_rollback_and_catches_up() {
-    ReactiveRuntime::reset();
     let base: PathBuf = env::temp_dir().join(format!("euv_hyperlane_ota_e2e_{}", process::id()));
     drop(fs::remove_dir_all(&base));
     let store_root: PathBuf = base.join("store");
@@ -1373,7 +1372,6 @@ fn cli_resolves_harmony_pc_13_miniapps_and_quickapp_targets() {
 #[cfg(feature = "update-server")]
 #[test]
 fn multi_platform_proxy_hot_update_across_all_13_hosts_and_headless_chrome_passes() {
-    ReactiveRuntime::reset();
     let scheme_http: &str = "http";
     let base_dir: PathBuf =
         env::temp_dir().join(format!("euv_multi_platform_proxy_ota_{}", process::id()));
@@ -2119,7 +2117,6 @@ fn build_decl_track_release(
 #[cfg(feature = "update-server")]
 #[test]
 fn cli_update_push_watch_live_app_step_frame_auto_sync_persistence_and_rollback_e2e() {
-    ReactiveRuntime::reset();
     let base: PathBuf = env::temp_dir().join("euv_cli_live_push_watch_auto_sync_e2e");
     let store_dir: PathBuf = base.join("store");
     let cache_dir: PathBuf = base.join("client-cache");
@@ -2250,7 +2247,7 @@ fn cli_update_push_watch_live_app_step_frame_auto_sync_persistence_and_rollback_
         "App::step_frame did not auto-apply watched slot-only v3"
     );
     assert_eq!(hub.page_version("/dynamic-panel"), 2);
-    let live_status: HotUpdateLiveStatus = hub.hot_update_status_signal().get_untracked();
+    let live_status: HotUpdateLiveStatus = hub.hot_update_status();
     assert!(live_status.get_connected());
     assert_eq!(live_status.get_active_release_seq(), 3);
     assert!(

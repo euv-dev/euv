@@ -156,6 +156,9 @@ pub struct EuvChatMessage {
     #[get(skip)]
     #[prop(custom)]
     pub(crate) on_citation_click: Option<StreamingCitationCallback>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Scrollable reactive AI chat conversation thread with sticky auto-scroll, Jump-to-latest pill, and empty state.
@@ -225,6 +228,9 @@ pub struct EuvChatThread {
     #[get(skip)]
     #[prop(custom)]
     pub(crate) on_citation_click: Option<StreamingCitationCallback>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Multi-line auto-growing AI chat composer supporting Enter-to-send, Shift+Enter newlines, Send/Stop streaming toggle, model/mode selector slot, and attachment trigger.
@@ -294,4 +300,7 @@ pub struct EuvChatComposer {
     #[get(skip)]
     #[prop(custom)]
     pub(crate) on_attach: Option<ChatActionCallback>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }

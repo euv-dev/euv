@@ -18,9 +18,10 @@ pub(crate) struct GyroLiquidSceneState {
     /// Active sensor mode (`Auto`, `LiveHardware`, or `VirtualTilt`).
     #[get(type(copy))]
     pub(crate) sensor_mode: FluidSensorMode,
-    /// Optional explicit reactive `Signal<DeviceMotionSample>` bound from `Context` / `use_device_motion()`.
-    #[get(type(copy))]
-    pub(crate) device_motion_signal: Option<Signal<DeviceMotionSample>>,
+    /// Optional explicit pull provider returning live `DeviceMotionSample` data.
+    #[debug(skip)]
+    #[get(skip)]
+    pub(crate) device_motion_provider: Option<DeviceMotionProvider>,
     /// Most recently injected explicit `DeviceMotionSample` (for direct programmatic / test sensor injection).
     #[get(type(copy))]
     pub(crate) manual_motion_sample: Option<DeviceMotionSample>,

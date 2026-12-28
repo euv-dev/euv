@@ -816,7 +816,7 @@ impl SceneTree {
             && (meta.get_flags() & NODE_FLAG_HAS_LIFECYCLE) != 0
     }
 
-    /// Returns whether live node `id` owns a reactive `Scope` in O(1).
+    /// Returns whether live node `id` owns attached disposal cleanups or an owner tag in O(1).
     ///
     /// # Arguments
     ///
@@ -825,17 +825,17 @@ impl SceneTree {
     ///
     /// # Returns
     ///
-    /// - `bool` - `true` when `NODE_FLAG_HAS_SCOPE` is set on `id`.
+    /// - `bool` - `true` when `NODE_FLAG_HAS_CLEANUP` is set on `id`.
     #[must_use]
     #[inline(always)]
-    pub fn has_scope(&self, id: NodeId) -> bool {
+    pub fn has_cleanup(&self, id: NodeId) -> bool {
         let idx: usize = id.as_usize();
         let Some(meta) = self.get_meta().get(idx) else {
             return false;
         };
         (meta.get_flags() & NODE_FLAG_ALIVE) != 0
             && meta.get_generation() == id.get_generation()
-            && (meta.get_flags() & NODE_FLAG_HAS_SCOPE) != 0
+            && (meta.get_flags() & NODE_FLAG_HAS_CLEANUP) != 0
     }
 
     /// Returns a zero-allocation double-ended iterator over the direct children of `parent`.
@@ -1890,6 +1890,436 @@ impl SceneTree {
         }
         if attached_any {
             self.mark_dirty(parent, DIRTY_CHILDREN_CHANGE_MASK);
+        }
+    }
+
+    /// Inserts `child` into `parent` at zero-based child position `index` (clamped to `child_count`), rejecting cyclic attachments.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable scene tree.
+    /// - `NodeId` - Parent container node.
+    /// - `usize` - Target insertion index.
+    /// - `NodeId` - Child node to insert.
+    pub fn insert_child(&mut self, parent: NodeId, index: usize, child: NodeId) {
+        if parent == child
+            || self.get_node(parent).is_none()
+            || self.get_node(child).is_none()
+            || self.is_ancestor_of(child, parent)
+        {
+            return;
+        }
+        let parent_idx: usize = parent.as_usize();
+        let child_idx: usize = child.as_usize();
+        let prev_parent: Option<NodeId> = self.get_nodes()[child_idx].parent_id();
+        if let Some(old_parent) = prev_parent {
+            if old_parent != parent {
+                self.record_subtree_logical_damage(child);
+            }
+            self.unlink_child_at(old_parent.as_usize(), child_idx);
+            if old_parent != parent {
+                self.mark_dirty(old_parent, DIRTY_CHILDREN_CHANGE_MASK);
+            }
+        }
+        let count: usize = self.get_topology()[parent_idx].get_child_count() as usize;
+        if index >= count {
+            self.link_child_tail_at(parent_idx, parent, child_idx);
+            self.mark_dirty(parent, DIRTY_CHILDREN_CHANGE_MASK);
+            return;
+        }
+        let mut target_u32: u32 = self.get_topology()[parent_idx].get_first_child();
+        let mut step: usize = 0;
+        while step < index && target_u32 != NODE_INDEX_NONE {
+            target_u32 = self.get_topology()[target_u32 as usize].get_next_sibling();
+            step += 1;
+        }
+        if target_u32 == NODE_INDEX_NONE {
+            self.link_child_tail_at(parent_idx, parent, child_idx);
+            self.mark_dirty(parent, DIRTY_CHILDREN_CHANGE_MASK);
+            return;
+        }
+        let child_u32: u32 = child_idx as u32;
+        let target_idx: usize = target_u32 as usize;
+        let prev_u32: u32 = self.get_topology()[target_idx].get_prev_sibling();
+        {
+            let topo: &mut Vec<NodeTopology> = self.get_mut_topology();
+            let _: &mut NodeTopology = topo[child_idx]
+                .set_parent(parent_idx as u32)
+                .set_prev_sibling(prev_u32)
+                .set_next_sibling(target_u32);
+            let _: &mut NodeTopology = topo[target_idx].set_prev_sibling(child_u32);
+            if prev_u32 != NODE_INDEX_NONE {
+                let _: &mut NodeTopology = topo[prev_u32 as usize].set_next_sibling(child_u32);
+            } else {
+                let _: &mut NodeTopology = topo[parent_idx].set_first_child(child_u32);
+            }
+            let next_count: u32 = topo[parent_idx].get_child_count().saturating_add(1);
+            let _: &mut NodeTopology = topo[parent_idx].set_child_count(next_count);
+        }
+        let _: &mut SceneNode = self.get_mut_nodes()[child_idx].set_parent(Some(parent));
+        if self.get_nodes()[child_idx].layout_ref().effective_z_index() != 0 {
+            let next_flags: u16 =
+                self.get_meta()[parent_idx].get_flags() | NODE_FLAG_HAS_NONZERO_Z_CHILD;
+            let _: &mut NodeMeta = self.get_mut_meta()[parent_idx].set_flags(next_flags);
+        }
+        let next_topo_rev: u64 = self.get_topology_revision().wrapping_add(1);
+        let _: &mut Self = self.set_topology_revision(next_topo_rev);
+        self.mark_dirty(parent, DIRTY_CHILDREN_CHANGE_MASK);
+    }
+
+    /// Detaches direct `child` from `parent` without disposing `child`, returning `true` if detached.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable scene tree.
+    /// - `NodeId` - Parent container node.
+    /// - `NodeId` - Direct child node to detach.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when `child` was a live direct child of `parent` and was unlinked.
+    pub fn remove_child(&mut self, parent: NodeId, child: NodeId) -> bool {
+        if self.get_node(parent).is_none() || self.get_node(child).is_none() {
+            return false;
+        }
+        let child_idx: usize = child.as_usize();
+        if self.get_nodes()[child_idx].parent_id() != Some(parent) {
+            return false;
+        }
+        self.record_subtree_logical_damage(child);
+        self.clear_subtree_hover(child);
+        self.unlink_child_at(parent.as_usize(), child_idx);
+        self.mark_dirty(parent, DIRTY_CHILDREN_CHANGE_MASK);
+        true
+    }
+
+    /// Detaches and disposes all direct children of `parent`, running cleanups and lifecycle hooks.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable scene tree.
+    /// - `NodeId` - Parent container node whose children should be cleared.
+    pub fn clear_children(&mut self, parent: NodeId) {
+        let (cleanups, observers): DisposedSubtreePayload = self.clear_children_collect(parent);
+        finalize_disposed_subtree(cleanups, observers);
+    }
+
+    /// Detaches and disposes all direct children of `parent`, returning collected cleanups and lifecycle observers for post-borrow finalization.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable scene tree.
+    /// - `NodeId` - Parent container node whose children should be cleared.
+    ///
+    /// # Returns
+    ///
+    /// - `DisposedSubtreePayload` - Collected cleanups and lifecycle observers.
+    pub(crate) fn clear_children_collect(&mut self, parent: NodeId) -> DisposedSubtreePayload {
+        if self.get_node(parent).is_none() {
+            return (Vec::new(), Vec::new());
+        }
+        let mut children: Vec<NodeId> = Vec::new();
+        self.collect_children_into(parent, &mut children);
+        if children.is_empty() {
+            return (Vec::new(), Vec::new());
+        }
+        let mut cleanups: Vec<Box<dyn FnOnce()>> = Vec::new();
+        let mut observers: Vec<(NodeId, Rc<dyn Lifecycle>)> = Vec::new();
+        for child in children.into_iter() {
+            self.dispose_subtree_collect_into(child, &mut cleanups, &mut observers);
+        }
+        self.mark_dirty(parent, DIRTY_CHILDREN_CHANGE_MASK);
+        (cleanups, observers)
+    }
+
+    /// Registers a click handler on `node_id`, marks it focusable, and sets pointer cursor when default.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable scene tree.
+    /// - `NodeId` - Target node handle.
+    /// - `CallbackFn` - Click callback closure.
+    pub fn on_click<CallbackFn>(&mut self, node_id: NodeId, callback: CallbackFn)
+    where
+        CallbackFn: FnMut(&Event) + 'static,
+    {
+        let handler: EventHandler = Rc::new(RefCell::new(callback));
+        if let Some(node) = self.get_node_mut(node_id) {
+            node.get_mut_handlers().set_on_click(Some(handler));
+            node.get_mut_interaction().set_focusable(true);
+            let paint: &mut PaintStyle = node.get_mut_style().get_mut_paint();
+            if paint.get_cursor() == CursorIcon::Default {
+                paint.set_cursor(CursorIcon::Pointer);
+            }
+        }
+    }
+
+    /// Registers a value-change handler on an `Input` node.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable scene tree.
+    /// - `NodeId` - Target input node handle.
+    /// - `CallbackFn` - Change callback closure.
+    pub fn on_change<CallbackFn>(&mut self, node_id: NodeId, callback: CallbackFn)
+    where
+        CallbackFn: FnMut(&Event) + 'static,
+    {
+        let handler: EventHandler = Rc::new(RefCell::new(callback));
+        if let Some(node) = self.get_node_mut(node_id) {
+            node.get_mut_handlers().set_on_change(Some(handler));
+        }
+    }
+
+    /// Registers a hover handler on `node_id` invoked on both `PointerEnter` and `PointerLeave`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable scene tree.
+    /// - `NodeId` - Target node handle.
+    /// - `CallbackFn` - Hover callback closure.
+    pub fn on_hover<CallbackFn>(&mut self, node_id: NodeId, callback: CallbackFn)
+    where
+        CallbackFn: FnMut(&Event) + 'static,
+    {
+        let handler: EventHandler = Rc::new(RefCell::new(callback));
+        let leave_handler: EventHandler = handler.clone();
+        if let Some(node) = self.get_node_mut(node_id) {
+            node.get_mut_handlers().set_on_pointer_enter(Some(handler));
+            node.get_mut_handlers()
+                .set_on_pointer_leave(Some(leave_handler));
+        }
+    }
+
+    /// Registers a keyboard key-down handler on `node_id` and marks it focusable.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable scene tree.
+    /// - `NodeId` - Target node handle.
+    /// - `CallbackFn` - Key-down callback closure.
+    pub fn on_key<CallbackFn>(&mut self, node_id: NodeId, callback: CallbackFn)
+    where
+        CallbackFn: FnMut(&Event) + 'static,
+    {
+        let handler: EventHandler = Rc::new(RefCell::new(callback));
+        if let Some(node) = self.get_node_mut(node_id) {
+            node.get_mut_handlers().set_on_key_down(Some(handler));
+            node.get_mut_interaction().set_focusable(true);
+        }
+    }
+
+    /// Registers a scroll handler on a scrollable container node.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable scene tree.
+    /// - `NodeId` - Target scroll container handle.
+    /// - `CallbackFn` - Scroll callback closure.
+    pub fn on_scroll<CallbackFn>(&mut self, node_id: NodeId, callback: CallbackFn)
+    where
+        CallbackFn: FnMut(&Event) + 'static,
+    {
+        let handler: EventHandler = Rc::new(RefCell::new(callback));
+        if let Some(node) = self.get_node_mut(node_id) {
+            node.get_mut_handlers().set_on_scroll(Some(handler));
+        }
+    }
+
+    /// Registers a focus-gained handler on `node_id` and marks it focusable.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable scene tree.
+    /// - `NodeId` - Target node handle.
+    /// - `CallbackFn` - Focus callback closure.
+    pub fn on_focus<CallbackFn>(&mut self, node_id: NodeId, callback: CallbackFn)
+    where
+        CallbackFn: FnMut(&Event) + 'static,
+    {
+        let handler: EventHandler = Rc::new(RefCell::new(callback));
+        if let Some(node) = self.get_node_mut(node_id) {
+            node.get_mut_handlers().set_on_focus(Some(handler));
+            node.get_mut_interaction().set_focusable(true);
+        }
+    }
+
+    /// Registers a focus-lost handler on `node_id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable scene tree.
+    /// - `NodeId` - Target node handle.
+    /// - `CallbackFn` - Blur callback closure.
+    pub fn on_blur<CallbackFn>(&mut self, node_id: NodeId, callback: CallbackFn)
+    where
+        CallbackFn: FnMut(&Event) + 'static,
+    {
+        let handler: EventHandler = Rc::new(RefCell::new(callback));
+        if let Some(node) = self.get_node_mut(node_id) {
+            node.get_mut_handlers().set_on_blur(Some(handler));
+        }
+    }
+
+    /// Registers a pointer-down handler on `node_id` and sets pointer cursor when default.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable scene tree.
+    /// - `NodeId` - Target node handle.
+    /// - `CallbackFn` - Pointer-down callback closure.
+    pub fn on_pointer_down<CallbackFn>(&mut self, node_id: NodeId, callback: CallbackFn)
+    where
+        CallbackFn: FnMut(&Event) + 'static,
+    {
+        let handler: EventHandler = Rc::new(RefCell::new(callback));
+        if let Some(node) = self.get_node_mut(node_id) {
+            node.get_mut_handlers().set_on_pointer_down(Some(handler));
+            let paint: &mut PaintStyle = node.get_mut_style().get_mut_paint();
+            if paint.get_cursor() == CursorIcon::Default {
+                paint.set_cursor(CursorIcon::Pointer);
+            }
+        }
+    }
+
+    /// Registers a pointer-move handler on `node_id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable scene tree.
+    /// - `NodeId` - Target node handle.
+    /// - `CallbackFn` - Pointer-move callback closure.
+    pub fn on_pointer_move<CallbackFn>(&mut self, node_id: NodeId, callback: CallbackFn)
+    where
+        CallbackFn: FnMut(&Event) + 'static,
+    {
+        let handler: EventHandler = Rc::new(RefCell::new(callback));
+        if let Some(node) = self.get_node_mut(node_id) {
+            node.get_mut_handlers().set_on_pointer_move(Some(handler));
+        }
+    }
+
+    /// Registers a pointer-up handler on `node_id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable scene tree.
+    /// - `NodeId` - Target node handle.
+    /// - `CallbackFn` - Pointer-up callback closure.
+    pub fn on_pointer_up<CallbackFn>(&mut self, node_id: NodeId, callback: CallbackFn)
+    where
+        CallbackFn: FnMut(&Event) + 'static,
+    {
+        let handler: EventHandler = Rc::new(RefCell::new(callback));
+        if let Some(node) = self.get_node_mut(node_id) {
+            node.get_mut_handlers().set_on_pointer_up(Some(handler));
+        }
+    }
+
+    /// Registers a pointer-cancel handler on `node_id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable scene tree.
+    /// - `NodeId` - Target node handle.
+    /// - `CallbackFn` - Pointer-cancel callback closure.
+    pub fn on_pointer_cancel<CallbackFn>(&mut self, node_id: NodeId, callback: CallbackFn)
+    where
+        CallbackFn: FnMut(&Event) + 'static,
+    {
+        let handler: EventHandler = Rc::new(RefCell::new(callback));
+        if let Some(node) = self.get_node_mut(node_id) {
+            node.get_mut_handlers().set_on_pointer_cancel(Some(handler));
+        }
+    }
+
+    /// Registers a pointer-enter handler on `node_id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable scene tree.
+    /// - `NodeId` - Target node handle.
+    /// - `CallbackFn` - Pointer-enter callback closure.
+    pub fn on_pointer_enter<CallbackFn>(&mut self, node_id: NodeId, callback: CallbackFn)
+    where
+        CallbackFn: FnMut(&Event) + 'static,
+    {
+        let handler: EventHandler = Rc::new(RefCell::new(callback));
+        if let Some(node) = self.get_node_mut(node_id) {
+            node.get_mut_handlers().set_on_pointer_enter(Some(handler));
+        }
+    }
+
+    /// Registers a pointer-leave handler on `node_id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable scene tree.
+    /// - `NodeId` - Target node handle.
+    /// - `CallbackFn` - Pointer-leave callback closure.
+    pub fn on_pointer_leave<CallbackFn>(&mut self, node_id: NodeId, callback: CallbackFn)
+    where
+        CallbackFn: FnMut(&Event) + 'static,
+    {
+        let handler: EventHandler = Rc::new(RefCell::new(callback));
+        if let Some(node) = self.get_node_mut(node_id) {
+            node.get_mut_handlers().set_on_pointer_leave(Some(handler));
+        }
+    }
+
+    /// Registers a context-menu handler on `node_id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable scene tree.
+    /// - `NodeId` - Target node handle.
+    /// - `CallbackFn` - Context-menu callback closure.
+    pub fn on_context_menu<CallbackFn>(&mut self, node_id: NodeId, callback: CallbackFn)
+    where
+        CallbackFn: FnMut(&Event) + 'static,
+    {
+        let handler: EventHandler = Rc::new(RefCell::new(callback));
+        if let Some(node) = self.get_node_mut(node_id) {
+            node.get_mut_handlers().set_on_context_menu(Some(handler));
+        }
+    }
+
+    /// Configures whether `node_id` participates in keyboard focus navigation.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable scene tree.
+    /// - `NodeId` - Target node handle.
+    /// - `bool` - Whether keyboard focus is enabled.
+    pub fn set_focusable(&mut self, node_id: NodeId, focusable: bool) {
+        if let Some(node) = self.get_node_mut(node_id) {
+            node.get_mut_interaction().set_focusable(focusable);
+        }
+    }
+
+    /// Attaches semantic accessibility properties to `node_id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable scene tree.
+    /// - `NodeId` - Target node handle.
+    /// - `A11yProps` - Accessibility properties to attach.
+    pub fn set_a11y(&mut self, node_id: NodeId, props: A11yProps) {
+        if let Some(node) = self.get_node_mut(node_id) {
+            node.set_a11y(Some(props));
+        }
+    }
+
+    /// Sets or clears the hover paint override on `node_id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable scene tree.
+    /// - `NodeId` - Target node handle.
+    /// - `Option<PaintStyle>` - Optional hover paint style override.
+    pub fn set_hover_style(&mut self, node_id: NodeId, hover_style: Option<PaintStyle>) {
+        if let Some(node) = self.get_node_mut(node_id) {
+            node.set_hover_style(hover_style);
         }
     }
 
@@ -4379,11 +4809,7 @@ impl SceneTree {
     /// - `&Self` - Mutable scene tree reference.
     /// - `NodeId` - Host node identifier.
     /// - `Rc<ErrorBoundaryTripper>` - Enclosing boundary tripper.
-    pub(crate) fn register_error_boundary(
-        &mut self,
-        host: NodeId,
-        tripper: Rc<ErrorBoundaryTripper>,
-    ) {
+    pub fn register_error_boundary(&mut self, host: NodeId, tripper: Rc<ErrorBoundaryTripper>) {
         if self.live_generation(host).is_none() {
             tripper.mark_disposed();
             return;
@@ -4400,7 +4826,7 @@ impl SceneTree {
     ///
     /// - `&Self` - Mutable scene tree reference.
     /// - `NodeId` - Host node identifier.
-    pub(crate) fn unregister_error_boundary(&mut self, host: NodeId) {
+    pub fn unregister_error_boundary(&mut self, host: NodeId) {
         let Self {
             error_boundaries, ..
         } = self;
@@ -4420,7 +4846,7 @@ impl SceneTree {
     ///
     /// - `Option<Rc<ErrorBoundaryTripper>>` - Innermost enclosing boundary tripper, if any.
     #[must_use]
-    pub(crate) fn find_enclosing_error_boundary(
+    pub fn find_enclosing_error_boundary(
         &self,
         target: NodeId,
     ) -> Option<Rc<ErrorBoundaryTripper>> {
@@ -4574,7 +5000,7 @@ impl SceneTree {
         out
     }
 
-    /// Collects all reactive `ScopeId`s attached to nodes within the subtree rooted at `root`.
+    /// Collects all opaque owner tags attached to nodes within the subtree rooted at `root`.
     ///
     /// # Arguments
     ///
@@ -4583,10 +5009,10 @@ impl SceneTree {
     ///
     /// # Returns
     ///
-    /// - `Vec<ScopeId>` - Owned scope identifiers discovered within `root`.
+    /// - `Vec<u64>` - Owner tags discovered within `root`.
     #[must_use]
-    pub fn collect_subtree_scope_ids(&self, root: NodeId) -> Vec<ScopeId> {
-        let mut out: Vec<ScopeId> = Vec::new();
+    pub fn collect_subtree_owner_tags(&self, root: NodeId) -> Vec<u64> {
+        let mut out: Vec<u64> = Vec::new();
         let mut stack: Vec<NodeId> = vec![root];
         while let Some(current) = stack.pop() {
             let idx: usize = current.as_usize();
@@ -4598,10 +5024,10 @@ impl SceneTree {
             {
                 continue;
             }
-            if (meta.get_flags() & NODE_FLAG_HAS_SCOPE) != 0
-                && let Some(scope) = self.get_nodes()[idx].owned_scope()
+            if (meta.get_flags() & NODE_FLAG_HAS_CLEANUP) != 0
+                && let Some(tag) = self.get_nodes()[idx].owner_tag()
             {
-                out.push(scope.id());
+                out.push(tag);
             }
             for child in self.children_iter(current).rev() {
                 stack.push(child);
@@ -4645,33 +5071,77 @@ impl SceneTree {
             .retain(|transform_val: &NodeTransition| transform_val.get_node() != node_id);
     }
 
-    /// Attaches a reactive `Scope` to `id` so it automatically disposes when the node unmounts.
+    /// Attaches an imperative cleanup closure to `id` so it automatically executes when `id` is disposed.
     ///
     /// # Arguments
     ///
     /// - `&Self` - Mutable scene tree.
     /// - `NodeId` - Target node handle.
-    /// - `Scope` - Reactive ownership scope.
-    pub fn attach_scope(&mut self, id: NodeId, scope: Scope) {
+    /// - `CallbackFn` - One-shot cleanup callback.
+    pub fn attach_cleanup<CallbackFn>(&mut self, id: NodeId, cleanup: CallbackFn)
+    where
+        CallbackFn: FnOnce() + 'static,
+    {
+        self.attach_boxed_cleanup(id, Box::new(cleanup));
+    }
+
+    /// Attaches a boxed imperative cleanup callback to `id` so it executes when `id` is disposed.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable scene tree.
+    /// - `NodeId` - Target node handle.
+    /// - `Box<dyn FnOnce()>` - Boxed cleanup callback.
+    pub fn attach_boxed_cleanup(&mut self, id: NodeId, cleanup: Box<dyn FnOnce()>) {
         let attached: bool = if let Some(node) = self.get_node_mut(id) {
-            if let Some(existing) = node.owned_scope() {
-                existing.enter(|| {
-                    on_cleanup(move || {
-                        scope.dispose();
-                    });
-                });
-            } else {
-                node.set_scope(Some(scope));
-            }
+            node.add_boxed_cleanup(cleanup);
             true
         } else {
             false
         };
         if attached && let Some(meta) = self.get_mut_meta().get_mut(id.as_usize()) {
-            let add_flags: u16 = NODE_FLAG_HAS_EXTRAS + NODE_FLAG_HAS_SCOPE;
+            let add_flags: u16 = NODE_FLAG_HAS_EXTRAS + NODE_FLAG_HAS_CLEANUP;
             let next_flags: u16 = meta.get_flags() | add_flags;
             let _: &mut NodeMeta = meta.set_flags(next_flags);
         }
+    }
+
+    /// Associates or clears an opaque owner tag on live node `id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable scene tree.
+    /// - `NodeId` - Target node handle.
+    /// - `Option<u64>` - Opaque owner tag or `None` to clear.
+    pub fn set_owner_tag(&mut self, id: NodeId, tag: Option<u64>) {
+        let updated_flags: Option<u16> = if let Some(node) = self.get_node_mut(id) {
+            let _: &mut SceneNode = node.set_owner_tag(tag);
+            Some(node.get_node_flags())
+        } else {
+            None
+        };
+        if let Some(node_flags) = updated_flags
+            && let Some(meta) = self.get_mut_meta().get_mut(id.as_usize())
+        {
+            let clear_bits: u16 = NODE_FLAG_HAS_EXTRAS + NODE_FLAG_HAS_CLEANUP;
+            let next_flags: u16 = (meta.get_flags() & !clear_bits) | (node_flags & clear_bits);
+            let _: &mut NodeMeta = meta.set_flags(next_flags);
+        }
+    }
+
+    /// Returns the optional opaque owner tag attached to live node `id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene tree reference.
+    /// - `NodeId` - Target node handle.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<u64>` - Attached owner tag if present.
+    #[must_use]
+    pub fn owner_tag(&self, id: NodeId) -> Option<u64> {
+        self.get_node(id).and_then(SceneNode::owner_tag)
     }
 
     /// Returns the monotonic per-node paint invalidation epoch for `id` in O(1).
@@ -5241,7 +5711,7 @@ impl SceneTree {
         was_overflow
     }
 
-    /// Recursively detaches and recycles `id`, returning all owned `Scope`s and `Lifecycle` observers for borrow-safe finalization.
+    /// Recursively detaches and recycles `id`, returning all attached cleanups and `Lifecycle` observers for borrow-safe finalization.
     ///
     /// # Arguments
     ///
@@ -5249,25 +5719,25 @@ impl SceneTree {
     ///
     /// # Returns
     ///
-    /// - `DisposedSubtreePayload` - Collected scopes and lifecycle observers to finalize outside any borrow.
+    /// - `DisposedSubtreePayload` - Collected cleanups and lifecycle observers to finalize outside any borrow.
     pub fn dispose_subtree_collect(&mut self, id: NodeId) -> DisposedSubtreePayload {
-        let mut scopes: Vec<Scope> = Vec::new();
+        let mut cleanups: Vec<Box<dyn FnOnce()>> = Vec::new();
         let mut observers: Vec<(NodeId, Rc<dyn Lifecycle>)> = Vec::new();
-        self.dispose_subtree_collect_into(id, &mut scopes, &mut observers);
-        (scopes, observers)
+        self.dispose_subtree_collect_into(id, &mut cleanups, &mut observers);
+        (cleanups, observers)
     }
 
-    /// Recursively detaches and recycles `id`, appending owned `Scope`s and `Lifecycle` observers into caller buffers while reusing `dispose_stack_scratch`.
+    /// Recursively detaches and recycles `id`, appending attached cleanups and `Lifecycle` observers into caller buffers while reusing `dispose_stack_scratch`.
     ///
     /// # Arguments
     ///
     /// - `NodeId` - Subtree root handle to dispose.
-    /// - `&mut Vec<Scope>` - Destination buffer receiving owned reactive scopes.
+    /// - `&mut Vec<Box<dyn FnOnce()>>` - Destination buffer receiving attached disposal cleanups.
     /// - `&mut Vec<(NodeId, Rc<dyn Lifecycle>)>` - Destination buffer receiving lifecycle observers.
     pub(crate) fn dispose_subtree_collect_into(
         &mut self,
         id: NodeId,
-        scopes: &mut Vec<Scope>,
+        cleanups: &mut Vec<Box<dyn FnOnce()>>,
         observers: &mut Vec<(NodeId, Rc<dyn Lifecycle>)>,
     ) {
         if id == self.get_root() || self.get_node(id).is_none() {
@@ -5298,9 +5768,7 @@ impl SceneTree {
                     node.set_alive(false);
                     node.set_kind(NodeKind::View);
                     if node.has_extras() {
-                        if let Some(scope) = node.owned_scope() {
-                            scopes.push(scope);
-                        }
+                        cleanups.extend(node.take_cleanups());
                         let drained: Vec<Rc<dyn Lifecycle>> = node.take_lifecycles();
                         removed_lifecycles = drained.len();
                         for hook in drained.into_iter() {
@@ -5500,8 +5968,8 @@ impl SceneTree {
         let root_gen: u32 = root.get_generation();
         for (idx, node) in nodes.iter_mut().enumerate() {
             if let Some(mut ext) = node.take_extras() {
-                if let Some(scope) = ext.scope.take() {
-                    payload.scopes.push(scope);
+                if !ext.cleanups.is_empty() {
+                    payload.cleanups.extend(take(&mut ext.cleanups));
                 }
                 if !ext.lifecycles.is_empty() {
                     let node_id: NodeId = NodeId::new(idx as u32, node.get_generation());
@@ -6178,15 +6646,15 @@ impl SceneTree {
         self.set_dirty_layout_overflow(false);
     }
 
-    /// Recursively removes and disposes `id`, recycling all arena slots, running lifecycle hooks, and disposing scopes.
+    /// Recursively removes and disposes `id`, recycling all arena slots, running lifecycle hooks, and executing cleanups.
     ///
     /// # Arguments
     ///
     /// - `&Self` - Mutable scene tree.
     /// - `NodeId` - Subtree root handle to dispose.
     pub fn dispose_subtree(&mut self, id: NodeId) {
-        let (scopes, observers): DisposedSubtreePayload = self.dispose_subtree_collect(id);
-        finalize_disposed_subtree(scopes, observers);
+        let (cleanups, observers): DisposedSubtreePayload = self.dispose_subtree_collect(id);
+        finalize_disposed_subtree(cleanups, observers);
     }
 
     /// Updates keyboard focus to `target`, emitting `Blur` and `Focus` events.
@@ -7545,7 +8013,7 @@ impl SceneHandle {
     /// - `&Self` - Scene handle reference.
     /// - `NodeId` - Boundary host container node.
     /// - `Rc<ErrorBoundaryTripper>` - Tripper invoked when a descendant panics.
-    pub(crate) fn register_error_boundary(&self, host: NodeId, tripper: Rc<ErrorBoundaryTripper>) {
+    pub fn register_error_boundary(&self, host: NodeId, tripper: Rc<ErrorBoundaryTripper>) {
         let Self { inner } = self;
         inner.has_error_boundaries.set(true);
         self.mutate(move |tree: &mut SceneTree| {
@@ -7559,7 +8027,7 @@ impl SceneHandle {
     ///
     /// - `&Self` - Scene handle reference.
     /// - `NodeId` - Boundary host container node.
-    pub(crate) fn unregister_error_boundary(&self, host: NodeId) {
+    pub fn unregister_error_boundary(&self, host: NodeId) {
         let remaining: bool = self.with_write(
             |tree: &mut SceneTree| {
                 tree.unregister_error_boundary(host);
@@ -7582,7 +8050,7 @@ impl SceneHandle {
     ///
     /// - `Option<Rc<ErrorBoundaryTripper>>` - Enclosing boundary tripper if `target` sits inside a boundary.
     #[must_use]
-    pub(crate) fn find_enclosing_error_boundary(
+    pub fn find_enclosing_error_boundary(
         &self,
         target: NodeId,
     ) -> Option<Rc<ErrorBoundaryTripper>> {
@@ -7712,13 +8180,13 @@ impl SceneHandle {
             } else {
                 0
             };
-            let flushed_effects: bool = if take_deferred_effect_flush() {
-                flush_effects();
+            let flushed_updates: bool = if take_deferred_effect_flush() {
+                core_after_scene_borrow_release();
                 true
             } else {
                 false
             };
-            if drained_writes == 0 && !flushed_effects && !inner.has_deferred.get() {
+            if drained_writes == 0 && !flushed_updates && !inner.has_deferred.get() {
                 break;
             }
         }
@@ -7843,14 +8311,14 @@ impl SceneHandle {
         });
     }
 
-    /// Replaces all children of `parent` and finalizes disposed scopes and `Lifecycle` hooks outside the tree borrow.
+    /// Replaces all children of `parent` and finalizes disposed cleanups and `Lifecycle` hooks outside the tree borrow.
     ///
     /// # Arguments
     ///
     /// - `NodeId` - Parent container node.
     /// - `Vec<NodeId>` - Replacement ordered children.
     pub fn replace_children_safe(&self, parent: NodeId, new_children: Vec<NodeId>) {
-        let (scopes, observers): DisposedSubtreePayload = self.with_write(
+        let (cleanups, observers): DisposedSubtreePayload = self.with_write(
             |tree: &mut SceneTree| {
                 if tree.get_node(parent).is_none() {
                     return (Vec::new(), Vec::new());
@@ -7864,11 +8332,15 @@ impl SceneHandle {
                     take(replace_old_scratch)
                 };
                 tree.collect_children_into(parent, &mut old_children);
-                let mut all_scopes: Vec<Scope> = Vec::new();
+                let mut all_cleanups: Vec<Box<dyn FnOnce()>> = Vec::new();
                 let mut all_obs: Vec<(NodeId, Rc<dyn Lifecycle>)> = Vec::new();
                 if new_children.is_empty() {
                     for &old_child in old_children.iter() {
-                        tree.dispose_subtree_collect_into(old_child, &mut all_scopes, &mut all_obs);
+                        tree.dispose_subtree_collect_into(
+                            old_child,
+                            &mut all_cleanups,
+                            &mut all_obs,
+                        );
                     }
                 } else if old_children.len() > REPLACE_CHILDREN_LINEAR_MAX
                     && new_children.len() > REPLACE_CHILDREN_LINEAR_MAX
@@ -7878,7 +8350,7 @@ impl SceneHandle {
                         if !tree.is_node_keep_stamped(old_child, keep_epoch) {
                             tree.dispose_subtree_collect_into(
                                 old_child,
-                                &mut all_scopes,
+                                &mut all_cleanups,
                                 &mut all_obs,
                             );
                         }
@@ -7888,7 +8360,7 @@ impl SceneHandle {
                         if !new_children.contains(&old_child) {
                             tree.dispose_subtree_collect_into(
                                 old_child,
-                                &mut all_scopes,
+                                &mut all_cleanups,
                                 &mut all_obs,
                             );
                         }
@@ -7927,11 +8399,11 @@ impl SceneHandle {
                     tree.link_child_tail_at(parent_idx, parent, child_idx);
                 }
                 tree.mark_dirty(parent, DIRTY_CHILDREN_CHANGE_MASK);
-                (all_scopes, all_obs)
+                (all_cleanups, all_obs)
             },
             (Vec::new(), Vec::new()),
         );
-        finalize_disposed_subtree(scopes, observers);
+        finalize_disposed_subtree(cleanups, observers);
     }
 
     /// Immediately tears down a fullscreen or modal `Portal`'s mounted subtree, hides the portal, marks full damage, and wakes the frame pump.
@@ -7972,7 +8444,7 @@ impl SceneHandle {
     /// - `NodeId` - Parent container handle.
     /// - `NodeId` - Child subtree root handle to remove and destroy.
     pub fn remove_and_dispose_child(&self, parent: NodeId, child: NodeId) {
-        let (scopes, observers): DisposedSubtreePayload = self.with_write(
+        let (cleanups, observers): DisposedSubtreePayload = self.with_write(
             |tree: &mut SceneTree| {
                 let out: DisposedSubtreePayload = tree.dispose_subtree_collect(child);
                 tree.mark_dirty(parent, DIRTY_CHILDREN_CHANGE_MASK);
@@ -7980,7 +8452,7 @@ impl SceneHandle {
             },
             (Vec::new(), Vec::new()),
         );
-        finalize_disposed_subtree(scopes, observers);
+        finalize_disposed_subtree(cleanups, observers);
     }
 
     /// Mutates a node's `Style` in place under one write lock, marking only minimal dirty flags when changed.
@@ -8147,46 +8619,46 @@ impl SceneHandle {
         dispatch_lifecycle_update(&observers);
     }
 
-    /// Dispatches `SystemEvent::Appear` to all `Lifecycle` observers and scoped hooks owned by `root`'s subtree.
+    /// Dispatches `SystemEvent::Appear` to all `Lifecycle` observers and owner-tagged hooks within `root`'s subtree.
     ///
     /// # Arguments
     ///
     /// - `&Self` - Scene handle reference.
     /// - `NodeId` - Page or component subtree root handle becoming visible.
     pub fn emit_subtree_appear(&self, root: NodeId) {
-        let (observers, scopes): SubtreeLifecycleTargets = self.with_read(
+        let (observers, owner_tags): SubtreeLifecycleTargets = self.with_read(
             |tree: &SceneTree| {
                 (
                     tree.collect_subtree_lifecycles(root),
-                    tree.collect_subtree_scope_ids(root),
+                    tree.collect_subtree_owner_tags(root),
                 )
             },
             (Vec::new(), Vec::new()),
         );
         let system_event: SystemEvent = SystemEvent::Appear;
         dispatch_lifecycle_system_event(&observers, &system_event);
-        dispatch_system_event_to_scopes(&scopes, &system_event);
+        dispatch_system_event_to_owner_tags(&owner_tags, &system_event);
     }
 
-    /// Dispatches `SystemEvent::Disappear` to all `Lifecycle` observers and scoped hooks owned by `root`'s subtree.
+    /// Dispatches `SystemEvent::Disappear` to all `Lifecycle` observers and owner-tagged hooks within `root`'s subtree.
     ///
     /// # Arguments
     ///
     /// - `&Self` - Scene handle reference.
     /// - `NodeId` - Page or component subtree root handle ceasing to be visible.
     pub fn emit_subtree_disappear(&self, root: NodeId) {
-        let (observers, scopes): SubtreeLifecycleTargets = self.with_read(
+        let (observers, owner_tags): SubtreeLifecycleTargets = self.with_read(
             |tree: &SceneTree| {
                 (
                     tree.collect_subtree_lifecycles(root),
-                    tree.collect_subtree_scope_ids(root),
+                    tree.collect_subtree_owner_tags(root),
                 )
             },
             (Vec::new(), Vec::new()),
         );
         let system_event: SystemEvent = SystemEvent::Disappear;
         dispatch_lifecycle_system_event(&observers, &system_event);
-        dispatch_system_event_to_scopes(&scopes, &system_event);
+        dispatch_system_event_to_owner_tags(&owner_tags, &system_event);
     }
 
     /// Returns `true` if any node transition is currently active.
@@ -8350,52 +8822,451 @@ impl SceneHandle {
         result
     }
 
-    /// Binds a reactive text expression to `node_id` via a surgical `Effect`.
+    /// Replaces the compiled `Style` of `node_id` imperatively.
     ///
     /// # Arguments
     ///
-    /// - `&Self` - Scene handle.
-    /// - `NodeId` - Target text node.
-    /// - `CallbackFn` - Reactive text producer closure.
-    ///
-    /// # Returns
-    ///
-    /// - `Effect` - Registered reactive effect.
-    pub fn bind_text<CallbackFn>(&self, node_id: NodeId, mut producer: CallbackFn) -> Effect
-    where
-        CallbackFn: FnMut() -> String + 'static,
-    {
-        let handle: Self = self.clone();
-        Effect::new(move || {
-            let value: String = producer();
-            handle.mutate(move |tree: &mut SceneTree| {
-                tree.set_text(node_id, value);
-            });
-        })
+    /// - `&Self` - Scene handle reference.
+    /// - `NodeId` - Target node handle.
+    /// - `Style` - Replacement compiled style.
+    pub fn set_style(&self, node_id: NodeId, style: Style) {
+        self.mutate(move |tree: &mut SceneTree| {
+            tree.set_style(node_id, style);
+        });
     }
 
-    /// Binds a reactive `Style` expression to `node_id` via a surgical `Effect`.
+    /// Replaces the text payload of a `Text` node imperatively.
     ///
     /// # Arguments
     ///
-    /// - `&Self` - Scene handle.
-    /// - `NodeId` - Target node.
-    /// - `CallbackFn` - Reactive style producer closure.
+    /// - `&Self` - Scene handle reference.
+    /// - `NodeId` - Target text node handle.
+    /// - `String` - Replacement text string.
+    pub fn set_text(&self, node_id: NodeId, text: String) {
+        self.mutate(move |tree: &mut SceneTree| {
+            tree.set_text(node_id, text);
+        });
+    }
+
+    /// Replaces the decoded RGBA8 image buffer of an `Image` node imperatively.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene handle reference.
+    /// - `NodeId` - Target image node handle.
+    /// - `ImageBuffer` - Replacement decoded RGBA8 buffer.
+    pub fn set_image(&self, node_id: NodeId, buffer: ImageBuffer) {
+        self.mutate(move |tree: &mut SceneTree| {
+            tree.set_image(node_id, buffer);
+        });
+    }
+
+    /// Updates the inner pixel scroll offset of `node_id` imperatively.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene handle reference.
+    /// - `NodeId` - Target scroll container handle.
+    /// - `Point` - New logical scroll offset `(x, y)`.
+    pub fn set_scroll_offset(&self, node_id: NodeId, offset: Point) {
+        self.mutate(move |tree: &mut SceneTree| {
+            tree.set_scroll_offset(node_id, offset);
+        });
+    }
+
+    /// Appends `child` to `parent` imperatively.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene handle reference.
+    /// - `NodeId` - Parent container node handle.
+    /// - `NodeId` - Child node handle to append.
+    pub fn append_child(&self, parent: NodeId, child: NodeId) {
+        self.mutate(move |tree: &mut SceneTree| {
+            tree.append_child(parent, child);
+        });
+    }
+
+    /// Inserts `child` into `parent` at `index` imperatively.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene handle reference.
+    /// - `NodeId` - Parent container node handle.
+    /// - `usize` - Target zero-based child index.
+    /// - `NodeId` - Child node handle to insert.
+    pub fn insert_child(&self, parent: NodeId, index: usize, child: NodeId) {
+        self.mutate(move |tree: &mut SceneTree| {
+            tree.insert_child(parent, index, child);
+        });
+    }
+
+    /// Detaches direct `child` from `parent` without disposing `child`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene handle reference.
+    /// - `NodeId` - Parent container node handle.
+    /// - `NodeId` - Direct child node handle to detach.
     ///
     /// # Returns
     ///
-    /// - `Effect` - Registered reactive effect.
-    pub fn bind_style<CallbackFn>(&self, node_id: NodeId, mut producer: CallbackFn) -> Effect
+    /// - `bool` - `true` when `child` was detached from `parent`.
+    pub fn remove_child(&self, parent: NodeId, child: NodeId) -> bool {
+        self.with_write(
+            |tree: &mut SceneTree| tree.remove_child(parent, child),
+            false,
+        )
+    }
+
+    /// Detaches and disposes all direct children of `parent`, executing cleanups and lifecycle hooks outside the tree borrow.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene handle reference.
+    /// - `NodeId` - Parent container node handle.
+    pub fn clear_children(&self, parent: NodeId) {
+        let (cleanups, observers): DisposedSubtreePayload = self.with_write(
+            |tree: &mut SceneTree| tree.clear_children_collect(parent),
+            (Vec::new(), Vec::new()),
+        );
+        finalize_disposed_subtree(cleanups, observers);
+    }
+
+    /// Attaches an imperative disposal cleanup callback to `id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene handle reference.
+    /// - `NodeId` - Target node handle.
+    /// - `CallbackFn` - One-shot cleanup callback executed when `id` is disposed.
+    pub fn attach_cleanup<CallbackFn>(&self, id: NodeId, cleanup: CallbackFn)
     where
-        CallbackFn: FnMut() -> Style + 'static,
+        CallbackFn: FnOnce() + 'static,
     {
-        let handle: Self = self.clone();
-        Effect::new(move || {
-            let style: Style = producer();
-            handle.mutate(move |tree: &mut SceneTree| {
-                tree.set_style(node_id, style);
-            });
-        })
+        self.mutate(move |tree: &mut SceneTree| {
+            tree.attach_cleanup(id, cleanup);
+        });
+    }
+
+    /// Sets or clears an opaque owner tag on `id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene handle reference.
+    /// - `NodeId` - Target node handle.
+    /// - `Option<u64>` - Opaque owner tag or `None` to clear.
+    pub fn set_owner_tag(&self, id: NodeId, tag: Option<u64>) {
+        self.mutate(move |tree: &mut SceneTree| {
+            tree.set_owner_tag(id, tag);
+        });
+    }
+
+    /// Registers a click handler on `node_id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene handle reference.
+    /// - `NodeId` - Target node handle.
+    /// - `CallbackFn` - Click callback closure.
+    pub fn on_click<CallbackFn>(&self, node_id: NodeId, callback: CallbackFn)
+    where
+        CallbackFn: FnMut(&Event) + 'static,
+    {
+        self.mutate(move |tree: &mut SceneTree| {
+            tree.on_click(node_id, callback);
+        });
+    }
+
+    /// Registers a change handler on an `Input` node.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene handle reference.
+    /// - `NodeId` - Target input node handle.
+    /// - `CallbackFn` - Change callback closure.
+    pub fn on_change<CallbackFn>(&self, node_id: NodeId, callback: CallbackFn)
+    where
+        CallbackFn: FnMut(&Event) + 'static,
+    {
+        self.mutate(move |tree: &mut SceneTree| {
+            tree.on_change(node_id, callback);
+        });
+    }
+
+    /// Registers a hover handler on `node_id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene handle reference.
+    /// - `NodeId` - Target node handle.
+    /// - `CallbackFn` - Hover callback closure.
+    pub fn on_hover<CallbackFn>(&self, node_id: NodeId, callback: CallbackFn)
+    where
+        CallbackFn: FnMut(&Event) + 'static,
+    {
+        self.mutate(move |tree: &mut SceneTree| {
+            tree.on_hover(node_id, callback);
+        });
+    }
+
+    /// Registers a key-down handler on `node_id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene handle reference.
+    /// - `NodeId` - Target node handle.
+    /// - `CallbackFn` - Key-down callback closure.
+    pub fn on_key<CallbackFn>(&self, node_id: NodeId, callback: CallbackFn)
+    where
+        CallbackFn: FnMut(&Event) + 'static,
+    {
+        self.mutate(move |tree: &mut SceneTree| {
+            tree.on_key(node_id, callback);
+        });
+    }
+
+    /// Registers a scroll handler on `node_id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene handle reference.
+    /// - `NodeId` - Target scroll container handle.
+    /// - `CallbackFn` - Scroll callback closure.
+    pub fn on_scroll<CallbackFn>(&self, node_id: NodeId, callback: CallbackFn)
+    where
+        CallbackFn: FnMut(&Event) + 'static,
+    {
+        self.mutate(move |tree: &mut SceneTree| {
+            tree.on_scroll(node_id, callback);
+        });
+    }
+
+    /// Registers a focus-gained handler on `node_id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene handle reference.
+    /// - `NodeId` - Target node handle.
+    /// - `CallbackFn` - Focus callback closure.
+    pub fn on_focus<CallbackFn>(&self, node_id: NodeId, callback: CallbackFn)
+    where
+        CallbackFn: FnMut(&Event) + 'static,
+    {
+        self.mutate(move |tree: &mut SceneTree| {
+            tree.on_focus(node_id, callback);
+        });
+    }
+
+    /// Registers a focus-lost handler on `node_id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene handle reference.
+    /// - `NodeId` - Target node handle.
+    /// - `CallbackFn` - Blur callback closure.
+    pub fn on_blur<CallbackFn>(&self, node_id: NodeId, callback: CallbackFn)
+    where
+        CallbackFn: FnMut(&Event) + 'static,
+    {
+        self.mutate(move |tree: &mut SceneTree| {
+            tree.on_blur(node_id, callback);
+        });
+    }
+
+    /// Registers a pointer-down handler on `node_id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene handle reference.
+    /// - `NodeId` - Target node handle.
+    /// - `CallbackFn` - Pointer-down callback closure.
+    pub fn on_pointer_down<CallbackFn>(&self, node_id: NodeId, callback: CallbackFn)
+    where
+        CallbackFn: FnMut(&Event) + 'static,
+    {
+        self.mutate(move |tree: &mut SceneTree| {
+            tree.on_pointer_down(node_id, callback);
+        });
+    }
+
+    /// Registers a pointer-move handler on `node_id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene handle reference.
+    /// - `NodeId` - Target node handle.
+    /// - `CallbackFn` - Pointer-move callback closure.
+    pub fn on_pointer_move<CallbackFn>(&self, node_id: NodeId, callback: CallbackFn)
+    where
+        CallbackFn: FnMut(&Event) + 'static,
+    {
+        self.mutate(move |tree: &mut SceneTree| {
+            tree.on_pointer_move(node_id, callback);
+        });
+    }
+
+    /// Registers a pointer-up handler on `node_id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene handle reference.
+    /// - `NodeId` - Target node handle.
+    /// - `CallbackFn` - Pointer-up callback closure.
+    pub fn on_pointer_up<CallbackFn>(&self, node_id: NodeId, callback: CallbackFn)
+    where
+        CallbackFn: FnMut(&Event) + 'static,
+    {
+        self.mutate(move |tree: &mut SceneTree| {
+            tree.on_pointer_up(node_id, callback);
+        });
+    }
+
+    /// Registers a pointer-cancel handler on `node_id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene handle reference.
+    /// - `NodeId` - Target node handle.
+    /// - `CallbackFn` - Pointer-cancel callback closure.
+    pub fn on_pointer_cancel<CallbackFn>(&self, node_id: NodeId, callback: CallbackFn)
+    where
+        CallbackFn: FnMut(&Event) + 'static,
+    {
+        self.mutate(move |tree: &mut SceneTree| {
+            tree.on_pointer_cancel(node_id, callback);
+        });
+    }
+
+    /// Registers a pointer-enter handler on `node_id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene handle reference.
+    /// - `NodeId` - Target node handle.
+    /// - `CallbackFn` - Pointer-enter callback closure.
+    pub fn on_pointer_enter<CallbackFn>(&self, node_id: NodeId, callback: CallbackFn)
+    where
+        CallbackFn: FnMut(&Event) + 'static,
+    {
+        self.mutate(move |tree: &mut SceneTree| {
+            tree.on_pointer_enter(node_id, callback);
+        });
+    }
+
+    /// Registers a pointer-leave handler on `node_id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene handle reference.
+    /// - `NodeId` - Target node handle.
+    /// - `CallbackFn` - Pointer-leave callback closure.
+    pub fn on_pointer_leave<CallbackFn>(&self, node_id: NodeId, callback: CallbackFn)
+    where
+        CallbackFn: FnMut(&Event) + 'static,
+    {
+        self.mutate(move |tree: &mut SceneTree| {
+            tree.on_pointer_leave(node_id, callback);
+        });
+    }
+
+    /// Registers a context-menu handler on `node_id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene handle reference.
+    /// - `NodeId` - Target node handle.
+    /// - `CallbackFn` - Context-menu callback closure.
+    pub fn on_context_menu<CallbackFn>(&self, node_id: NodeId, callback: CallbackFn)
+    where
+        CallbackFn: FnMut(&Event) + 'static,
+    {
+        self.mutate(move |tree: &mut SceneTree| {
+            tree.on_context_menu(node_id, callback);
+        });
+    }
+
+    /// Configures keyboard focusability on `node_id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene handle reference.
+    /// - `NodeId` - Target node handle.
+    /// - `bool` - Whether keyboard focus is enabled.
+    pub fn set_focusable(&self, node_id: NodeId, focusable: bool) {
+        self.mutate(move |tree: &mut SceneTree| {
+            tree.set_focusable(node_id, focusable);
+        });
+    }
+
+    /// Attaches semantic accessibility properties to `node_id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene handle reference.
+    /// - `NodeId` - Target node handle.
+    /// - `A11yProps` - Semantic accessibility properties.
+    pub fn set_a11y(&self, node_id: NodeId, props: A11yProps) {
+        self.mutate(move |tree: &mut SceneTree| {
+            tree.set_a11y(node_id, props);
+        });
+    }
+
+    /// Sets or clears the hover paint override on `node_id`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Scene handle reference.
+    /// - `NodeId` - Target node handle.
+    /// - `Option<PaintStyle>` - Optional hover paint style.
+    pub fn set_hover_style(&self, node_id: NodeId, hover_style: Option<PaintStyle>) {
+        self.mutate(move |tree: &mut SceneTree| {
+            tree.set_hover_style(node_id, hover_style);
+        });
+    }
+
+    /// Returns `true` when any `SceneTree` borrow is currently active on the current thread.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether a `SceneTree` read or write guard is active.
+    #[must_use]
+    #[inline(always)]
+    pub fn is_thread_borrowed() -> bool {
+        is_scene_borrowed()
+    }
+
+    /// Records that an attached update engine deferred flushing until the active `SceneTree` borrow exits.
+    #[inline(always)]
+    pub fn defer_flush_while_borrowed() {
+        defer_effect_flush_while_borrowed();
+    }
+
+    /// Returns `true` when a deferred update flush is queued for the current thread.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether a deferred flush is pending.
+    #[must_use]
+    #[inline(always)]
+    pub fn has_deferred_flush() -> bool {
+        has_deferred_effect_flush()
+    }
+
+    /// Consumes and clears the thread-local deferred update flush flag.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when a deferred flush flag was set and consumed.
+    #[must_use]
+    #[inline(always)]
+    pub fn take_deferred_flush() -> bool {
+        take_deferred_effect_flush()
+    }
+
+    /// Resets thread-local scene borrow tracking and deferred flush state.
+    pub fn reset_thread_borrow_state() {
+        reset_scene_borrow_state();
     }
 
     /// Creates a non-owning `WeakSceneHandle` without incrementing the strong reference count.
@@ -8432,7 +9303,7 @@ impl SceneHandle {
             Err(_) => return,
         };
         let SceneDropPayload {
-            scopes,
+            cleanups,
             observers,
             extras,
             interaction_events,
@@ -8448,7 +9319,7 @@ impl SceneHandle {
         if had_webview {
             let _: bool = close_webview_sheet_bridge();
         }
-        finalize_disposed_subtree(scopes, observers);
+        finalize_disposed_subtree(cleanups, observers);
         Self::discard_deferred_writes(inner);
     }
 
@@ -8586,35 +9457,1565 @@ impl WeakSceneHandle {
     }
 }
 
-/// Disposes all context-owned detached signals when the final `Context` clone drops.
-impl Drop for ContextShared {
-    /// Releases every reactive signal allocated by `Context::new` so repeated mount/exit cycles retain zero heap entries.
+/// Default inline-first active touch buffer holding zero contacts without heap allocation.
+impl Default for ActiveTouchBuffer {
+    /// Creates an empty active touch buffer with zero heap allocation.
     ///
-    /// # Arguments
+    /// # Returns
     ///
-    /// - `&Self` - Shared context state being dropped.
-    fn drop(&mut self) {
-        let Self {
-            owned_signals,
-            runtime_epoch,
-            ..
-        } = self;
-        if *runtime_epoch != current_runtime_epoch() {
-            return;
-        }
-        for sig_id in owned_signals.iter().copied() {
-            let dropped: SignalSlot = with_runtime(
-                |runtime_ref: &mut ReactiveRuntime| runtime_ref.dispose_signal(sig_id),
-                SignalSlot::empty(),
-            );
-            drop(dropped);
+    /// - `Self` - Empty active touch buffer.
+    fn default() -> Self {
+        Self {
+            inline: [(0, Point::new(0.0, 0.0)); 8],
+            inline_len: 0,
+            overflow: Vec::new(),
         }
     }
 }
 
-/// High-level declarative building helpers on `Context`.
+/// Inline-first sorted touch buffer operations avoiding heap allocation for up to 8 active pointers.
+impl ActiveTouchBuffer {
+    /// Returns whether no active touch contacts are currently stored.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Active touch buffer reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when zero contacts are stored.
+    #[must_use]
+    pub(crate) fn is_empty(&self) -> bool {
+        let Self {
+            inline_len,
+            overflow,
+            ..
+        } = self;
+        *inline_len == 0 && overflow.is_empty()
+    }
+
+    /// Borrows the live contact slice from either inline storage or heap overflow.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Active touch buffer reference.
+    ///
+    /// # Returns
+    ///
+    /// - `&[(u64, Point)]` - Slice of active contacts.
+    #[must_use]
+    pub(crate) fn as_slice(&self) -> &[(u64, Point)] {
+        let Self {
+            inline,
+            inline_len,
+            overflow,
+        } = self;
+        if overflow.is_empty() {
+            &inline[..usize::from(*inline_len)]
+        } else {
+            overflow.as_slice()
+        }
+    }
+
+    /// Clones the stored contacts into an owned vector for public snapshot readers.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Active touch buffer reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<(u64, Point)>` - Cloned active contact list.
+    #[must_use]
+    pub(crate) fn to_vec(&self) -> Vec<(u64, Point)> {
+        self.as_slice().to_vec()
+    }
+
+    /// Replaces stored contacts from an owned vector, returning `true` only when the sequence changed.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable active touch buffer.
+    /// - `Vec<(u64, Point)>` - New contact sequence.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the stored contacts changed.
+    pub(crate) fn replace_from_vec(&mut self, value: Vec<(u64, Point)>) -> bool {
+        if self.as_slice() == value.as_slice() {
+            return false;
+        }
+        let Self {
+            inline,
+            inline_len,
+            overflow,
+        } = self;
+        let count: usize = value.len();
+        if count <= inline.len() {
+            let mut next_inline: [(u64, Point); 8] = [(0, Point::new(0.0, 0.0)); 8];
+            next_inline[..count].copy_from_slice(value.as_slice());
+            *inline = next_inline;
+            *inline_len = count as u8;
+            overflow.clear();
+        } else {
+            *inline = [(0, Point::new(0.0, 0.0)); 8];
+            *inline_len = 0;
+            *overflow = value;
+        }
+        true
+    }
+
+    /// Replaces stored contacts from an arbitrary iterator sorted by pointer identifier without allocating for `<= 8` touches.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Mutable active touch buffer.
+    /// - `Iter` - Iterator yielding `(pointer_id, position)` contact pairs.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the sorted contact sequence changed.
+    pub(crate) fn update_from_iter_sorted<Iter>(&mut self, iter: Iter) -> bool
+    where
+        Iter: IntoIterator<Item = (u64, Point)>,
+    {
+        let mut next_inline: [(u64, Point); 8] = [(0, Point::new(0.0, 0.0)); 8];
+        let mut count: usize = 0;
+        let mut next_overflow: Vec<(u64, Point)> = Vec::new();
+        for entry in iter {
+            if !next_overflow.is_empty() {
+                next_overflow.push(entry);
+            } else if count < next_inline.len() {
+                next_inline[count] = entry;
+                count += 1;
+            } else {
+                next_overflow.reserve(next_inline.len() + 1);
+                next_overflow.extend_from_slice(&next_inline);
+                next_overflow.push(entry);
+            }
+        }
+        if next_overflow.is_empty() {
+            next_inline[..count].sort_unstable_by_key(|item: &(u64, Point)| item.0);
+            if self.as_slice() == &next_inline[..count] {
+                return false;
+            }
+            let Self {
+                inline,
+                inline_len,
+                overflow,
+            } = self;
+            *inline = next_inline;
+            *inline_len = count as u8;
+            overflow.clear();
+            return true;
+        }
+        next_overflow.sort_unstable_by_key(|item: &(u64, Point)| item.0);
+        if self.as_slice() == next_overflow.as_slice() {
+            return false;
+        }
+        let Self {
+            inline,
+            inline_len,
+            overflow,
+        } = self;
+        *inline = [(0, Point::new(0.0, 0.0)); 8];
+        *inline_len = 0;
+        *overflow = next_overflow;
+        true
+    }
+}
+
+/// Default imperative state values for a freshly created `Context`.
+impl Default for ContextState {
+    /// Creates default imperative context state matching desktop baseline defaults.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Default imperative context state.
+    fn default() -> Self {
+        Self {
+            breakpoint: Breakpoint::Expanded,
+            viewport_size: Size::new(1200.0, 800.0),
+            theme_mode: ThemeMode::Light,
+            system_prefers_dark: false,
+            safe_area: SafeAreaInsets::default(),
+            gesture: None,
+            swipe_drag_offset: 0.0,
+            system_back: 0,
+            fps_limit: None,
+            live_fps: 60.0,
+            present_fps: 0.0,
+            is_idle: true,
+            display_refresh_rate: 60.0,
+            active_touches: ActiveTouchBuffer::default(),
+            exit_requested: false,
+            app_state: AppState::Active,
+            network_status: NetworkStatus::Online,
+            keyboard_visible: false,
+            keyboard_height: 0.0,
+            orientation: ScreenOrientation::Landscape,
+            low_power_mode: false,
+            locale: DEFAULT_SYSTEM_LOCALE.to_string(),
+            window_focused: true,
+            immersive_fullscreen: false,
+            device_motion: DeviceMotionSample::default(),
+            deep_link: None,
+        }
+    }
+}
+
+/// Internal listener notification helpers on `ContextShared`.
+impl ContextShared {
+    /// Notifies all registered imperative change listeners that `field` changed outside any `RefCell` borrow.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Shared context state.
+    /// - `ContextStateField` - Field discriminant that changed.
+    pub(crate) fn notify_state_change(&self, field: ContextStateField) {
+        let mut single_listener: Option<ContextStateChangeCallback> = None;
+        let mut many_listeners: Vec<ContextStateChangeCallback> = Vec::new();
+        {
+            let Self {
+                state_listeners, ..
+            } = self;
+            if let Ok(entries) = state_listeners.try_borrow() {
+                match entries.as_slice() {
+                    [] => {}
+                    [only] => {
+                        single_listener = Some(Rc::clone(&only.1));
+                    }
+                    slice => {
+                        many_listeners.reserve(slice.len());
+                        for entry in slice.iter() {
+                            many_listeners.push(Rc::clone(&entry.1));
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(listener) = single_listener {
+            listener(field);
+            return;
+        }
+        for listener in many_listeners.into_iter() {
+            listener(field);
+        }
+    }
+
+    /// Updates a single state field inside `ContextState`, notifying listeners when `mutate` reports a change.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Shared context state.
+    /// - `ContextStateField` - Field discriminant being mutated.
+    /// - `CallbackFn` - Mutator returning `true` when the stored value changed.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the field changed.
+    pub(crate) fn update_field<CallbackFn>(
+        &self,
+        field: ContextStateField,
+        mutate: CallbackFn,
+    ) -> bool
+    where
+        CallbackFn: FnOnce(&mut ContextState) -> bool,
+    {
+        let changed: bool = {
+            let Self { state, .. } = self;
+            match state.try_borrow_mut() {
+                Ok(mut guard) => mutate(&mut guard),
+                Err(_) => false,
+            }
+        };
+        if changed {
+            self.notify_state_change(field);
+        }
+        changed
+    }
+
+    /// Reads a projection from `ContextState` safely without panicking on borrow conflict.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Shared context state.
+    /// - `CallbackFn` - Projection closure reading `&ContextState`.
+    /// - `ReturnValue` - Fallback value if the state cell is mutably borrowed.
+    ///
+    /// # Returns
+    ///
+    /// - `ReturnValue` - Projected value or `fallback`.
+    pub(crate) fn read_state<CallbackFn, ReturnValue>(
+        &self,
+        read_fn: CallbackFn,
+        fallback: ReturnValue,
+    ) -> ReturnValue
+    where
+        CallbackFn: FnOnce(&ContextState) -> ReturnValue,
+    {
+        let Self { state, .. } = self;
+        state
+            .try_borrow()
+            .map(|guard: Ref<'_, ContextState>| read_fn(&guard))
+            .unwrap_or(fallback)
+    }
+
+    /// Explicitly updates immersive fullscreen state and balanced entry depth on `ContextShared`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Shared context state.
+    /// - `bool` - `true` to enable immersive fullscreen; `false` to exit.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when immersive fullscreen state changed.
+    pub(crate) fn set_immersive_fullscreen_state(&self, enabled: bool) -> bool {
+        let Self {
+            fullscreen_depth, ..
+        } = self;
+        if enabled {
+            if fullscreen_depth.get() == 0 {
+                fullscreen_depth.set(1);
+            }
+        } else {
+            fullscreen_depth.set(0);
+        }
+        let changed: bool = self.update_field(
+            ContextStateField::ImmersiveFullscreen,
+            |state: &mut ContextState| {
+                if state.immersive_fullscreen == enabled {
+                    false
+                } else {
+                    state.immersive_fullscreen = enabled;
+                    true
+                }
+            },
+        );
+        if changed {
+            notify_frame_needed();
+        }
+        changed
+    }
+}
+
+/// Non-owning state synchronization helpers on `WeakContextState`.
+impl WeakContextState {
+    /// Returns `true` when the underlying `Context` is still alive.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Weak context state handle.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - Whether the owning `ContextShared` still exists.
+    #[must_use]
+    pub fn is_alive(&self) -> bool {
+        let Self { shared } = self;
+        shared.strong_count() > 0
+    }
+
+    /// Reads `breakpoint` from the owning `Context` without reactive tracking.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Weak context state handle.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Breakpoint>` - Current breakpoint when the context is alive.
+    #[must_use]
+    pub fn breakpoint(&self) -> Option<Breakpoint> {
+        let Self { shared } = self;
+        let strong: Rc<ContextShared> = shared.upgrade()?;
+        strong
+            .state
+            .try_borrow()
+            .ok()
+            .map(|state: Ref<'_, ContextState>| state.breakpoint)
+    }
+
+    /// Reads `viewport_size` from the owning `Context` without reactive tracking.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Weak context state handle.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Size>` - Current logical viewport size when alive.
+    #[must_use]
+    pub fn viewport_size(&self) -> Option<Size> {
+        let Self { shared } = self;
+        let strong: Rc<ContextShared> = shared.upgrade()?;
+        strong
+            .state
+            .try_borrow()
+            .ok()
+            .map(|state: Ref<'_, ContextState>| state.viewport_size)
+    }
+
+    /// Reads `theme_mode` from the owning `Context` without reactive tracking.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Weak context state handle.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<ThemeMode>` - Current theme mode when alive.
+    #[must_use]
+    pub fn theme_mode(&self) -> Option<ThemeMode> {
+        let Self { shared } = self;
+        let strong: Rc<ContextShared> = shared.upgrade()?;
+        strong
+            .state
+            .try_borrow()
+            .ok()
+            .map(|state: Ref<'_, ContextState>| state.theme_mode)
+    }
+
+    /// Reads `system_prefers_dark` from the owning `Context` without reactive tracking.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Weak context state handle.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<bool>` - Current OS dark preference when alive.
+    #[must_use]
+    pub fn system_prefers_dark(&self) -> Option<bool> {
+        let Self { shared } = self;
+        let strong: Rc<ContextShared> = shared.upgrade()?;
+        strong
+            .state
+            .try_borrow()
+            .ok()
+            .map(|state: Ref<'_, ContextState>| state.system_prefers_dark)
+    }
+
+    /// Reads `safe_area` from the owning `Context` without reactive tracking.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Weak context state handle.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<SafeAreaInsets>` - Current safe-area insets when alive.
+    #[must_use]
+    pub fn safe_area(&self) -> Option<SafeAreaInsets> {
+        let Self { shared } = self;
+        let strong: Rc<ContextShared> = shared.upgrade()?;
+        strong
+            .state
+            .try_borrow()
+            .ok()
+            .map(|state: Ref<'_, ContextState>| state.safe_area)
+    }
+
+    /// Reads `gesture` from the owning `Context` without reactive tracking.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Weak context state handle.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Option<GestureEvent>>` - Latest gesture event when alive.
+    #[must_use]
+    pub fn gesture(&self) -> Option<Option<GestureEvent>> {
+        let Self { shared } = self;
+        let strong: Rc<ContextShared> = shared.upgrade()?;
+        strong
+            .state
+            .try_borrow()
+            .ok()
+            .map(|state: Ref<'_, ContextState>| state.gesture)
+    }
+
+    /// Reads `swipe_drag_offset` from the owning `Context` without reactive tracking.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Weak context state handle.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<f32>` - Current horizontal swipe drag offset when alive.
+    #[must_use]
+    pub fn swipe_drag_offset(&self) -> Option<f32> {
+        let Self { shared } = self;
+        let strong: Rc<ContextShared> = shared.upgrade()?;
+        strong
+            .state
+            .try_borrow()
+            .ok()
+            .map(|state: Ref<'_, ContextState>| state.swipe_drag_offset)
+    }
+
+    /// Reads `system_back` from the owning `Context` without reactive tracking.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Weak context state handle.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<u64>` - Current system-back counter when alive.
+    #[must_use]
+    pub fn system_back(&self) -> Option<u64> {
+        let Self { shared } = self;
+        let strong: Rc<ContextShared> = shared.upgrade()?;
+        strong
+            .state
+            .try_borrow()
+            .ok()
+            .map(|state: Ref<'_, ContextState>| state.system_back)
+    }
+
+    /// Reads `fps_limit` from the owning `Context` without reactive tracking.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Weak context state handle.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Option<u32>>` - Current optional FPS cap when alive.
+    #[must_use]
+    pub fn fps_limit(&self) -> Option<Option<u32>> {
+        let Self { shared } = self;
+        let strong: Rc<ContextShared> = shared.upgrade()?;
+        strong
+            .state
+            .try_borrow()
+            .ok()
+            .map(|state: Ref<'_, ContextState>| state.fps_limit)
+    }
+
+    /// Reads `live_fps` from the owning `Context` without reactive tracking.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Weak context state handle.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<f32>` - Current live FPS when alive.
+    #[must_use]
+    pub fn live_fps(&self) -> Option<f32> {
+        let Self { shared } = self;
+        let strong: Rc<ContextShared> = shared.upgrade()?;
+        strong
+            .state
+            .try_borrow()
+            .ok()
+            .map(|state: Ref<'_, ContextState>| state.live_fps)
+    }
+
+    /// Reads `present_fps` from the owning `Context` without reactive tracking.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Weak context state handle.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<f32>` - Current presented FPS when alive.
+    #[must_use]
+    pub fn present_fps(&self) -> Option<f32> {
+        let Self { shared } = self;
+        let strong: Rc<ContextShared> = shared.upgrade()?;
+        strong
+            .state
+            .try_borrow()
+            .ok()
+            .map(|state: Ref<'_, ContextState>| state.present_fps)
+    }
+
+    /// Reads `is_idle` from the owning `Context` without reactive tracking.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Weak context state handle.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<bool>` - Current idle state when alive.
+    #[must_use]
+    pub fn is_idle(&self) -> Option<bool> {
+        let Self { shared } = self;
+        let strong: Rc<ContextShared> = shared.upgrade()?;
+        strong
+            .state
+            .try_borrow()
+            .ok()
+            .map(|state: Ref<'_, ContextState>| state.is_idle)
+    }
+
+    /// Reads `display_refresh_rate` from the owning `Context` without reactive tracking.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Weak context state handle.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<f32>` - Current display refresh rate when alive.
+    #[must_use]
+    pub fn display_refresh_rate(&self) -> Option<f32> {
+        let Self { shared } = self;
+        let strong: Rc<ContextShared> = shared.upgrade()?;
+        strong
+            .state
+            .try_borrow()
+            .ok()
+            .map(|state: Ref<'_, ContextState>| state.display_refresh_rate)
+    }
+
+    /// Reads `active_touches` from the owning `Context` without reactive tracking.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Weak context state handle.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Vec<(u64, Point)>>` - Current active touch list when alive.
+    #[must_use]
+    pub fn active_touches(&self) -> Option<Vec<(u64, Point)>> {
+        let Self { shared } = self;
+        let strong: Rc<ContextShared> = shared.upgrade()?;
+        strong
+            .state
+            .try_borrow()
+            .ok()
+            .map(|state: Ref<'_, ContextState>| state.active_touches.to_vec())
+    }
+
+    /// Reads `exit_requested` from the owning `Context` without reactive tracking.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Weak context state handle.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<bool>` - Current exit-requested flag when alive.
+    #[must_use]
+    pub fn exit_requested(&self) -> Option<bool> {
+        let Self { shared } = self;
+        let strong: Rc<ContextShared> = shared.upgrade()?;
+        strong
+            .state
+            .try_borrow()
+            .ok()
+            .map(|state: Ref<'_, ContextState>| state.exit_requested)
+    }
+
+    /// Reads `app_state` from the owning `Context` without reactive tracking.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Weak context state handle.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<AppState>` - Current application lifecycle state when alive.
+    #[must_use]
+    pub fn app_state(&self) -> Option<AppState> {
+        let Self { shared } = self;
+        let strong: Rc<ContextShared> = shared.upgrade()?;
+        strong
+            .state
+            .try_borrow()
+            .ok()
+            .map(|state: Ref<'_, ContextState>| state.app_state)
+    }
+
+    /// Reads `network_status` from the owning `Context` without reactive tracking.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Weak context state handle.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<NetworkStatus>` - Current network reachability status when alive.
+    #[must_use]
+    pub fn network_status(&self) -> Option<NetworkStatus> {
+        let Self { shared } = self;
+        let strong: Rc<ContextShared> = shared.upgrade()?;
+        strong
+            .state
+            .try_borrow()
+            .ok()
+            .map(|state: Ref<'_, ContextState>| state.network_status)
+    }
+
+    /// Reads `keyboard_visible` from the owning `Context` without reactive tracking.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Weak context state handle.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<bool>` - Current keyboard visibility flag when alive.
+    #[must_use]
+    pub fn keyboard_visible(&self) -> Option<bool> {
+        let Self { shared } = self;
+        let strong: Rc<ContextShared> = shared.upgrade()?;
+        strong
+            .state
+            .try_borrow()
+            .ok()
+            .map(|state: Ref<'_, ContextState>| state.keyboard_visible)
+    }
+
+    /// Reads `keyboard_height` from the owning `Context` without reactive tracking.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Weak context state handle.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<f32>` - Current keyboard height when alive.
+    #[must_use]
+    pub fn keyboard_height(&self) -> Option<f32> {
+        let Self { shared } = self;
+        let strong: Rc<ContextShared> = shared.upgrade()?;
+        strong
+            .state
+            .try_borrow()
+            .ok()
+            .map(|state: Ref<'_, ContextState>| state.keyboard_height)
+    }
+
+    /// Reads `orientation` from the owning `Context` without reactive tracking.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Weak context state handle.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<ScreenOrientation>` - Current screen orientation when alive.
+    #[must_use]
+    pub fn orientation(&self) -> Option<ScreenOrientation> {
+        let Self { shared } = self;
+        let strong: Rc<ContextShared> = shared.upgrade()?;
+        strong
+            .state
+            .try_borrow()
+            .ok()
+            .map(|state: Ref<'_, ContextState>| state.orientation)
+    }
+
+    /// Reads `low_power_mode` from the owning `Context` without reactive tracking.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Weak context state handle.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<bool>` - Current low-power mode flag when alive.
+    #[must_use]
+    pub fn low_power_mode(&self) -> Option<bool> {
+        let Self { shared } = self;
+        let strong: Rc<ContextShared> = shared.upgrade()?;
+        strong
+            .state
+            .try_borrow()
+            .ok()
+            .map(|state: Ref<'_, ContextState>| state.low_power_mode)
+    }
+
+    /// Reads `locale` from the owning `Context` without reactive tracking.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Weak context state handle.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<String>` - Current BCP-47 locale tag when alive.
+    #[must_use]
+    pub fn locale(&self) -> Option<String> {
+        let Self { shared } = self;
+        let strong: Rc<ContextShared> = shared.upgrade()?;
+        strong
+            .state
+            .try_borrow()
+            .ok()
+            .map(|state: Ref<'_, ContextState>| state.locale.clone())
+    }
+
+    /// Reads `window_focused` from the owning `Context` without reactive tracking.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Weak context state handle.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<bool>` - Current window focus state when alive.
+    #[must_use]
+    pub fn window_focused(&self) -> Option<bool> {
+        let Self { shared } = self;
+        let strong: Rc<ContextShared> = shared.upgrade()?;
+        strong
+            .state
+            .try_borrow()
+            .ok()
+            .map(|state: Ref<'_, ContextState>| state.window_focused)
+    }
+
+    /// Reads `is_immersive_fullscreen` from the owning `Context` without reactive tracking.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Weak context state handle.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<bool>` - Current immersive fullscreen flag when alive.
+    #[must_use]
+    pub fn is_immersive_fullscreen(&self) -> Option<bool> {
+        let Self { shared } = self;
+        let strong: Rc<ContextShared> = shared.upgrade()?;
+        strong
+            .state
+            .try_borrow()
+            .ok()
+            .map(|state: Ref<'_, ContextState>| state.immersive_fullscreen)
+    }
+
+    /// Reads `device_motion` from the owning `Context` without reactive tracking.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Weak context state handle.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<DeviceMotionSample>` - Current 6-DOF motion sample when alive.
+    #[must_use]
+    pub fn device_motion(&self) -> Option<DeviceMotionSample> {
+        let Self { shared } = self;
+        let strong: Rc<ContextShared> = shared.upgrade()?;
+        strong
+            .state
+            .try_borrow()
+            .ok()
+            .map(|state: Ref<'_, ContextState>| state.device_motion)
+    }
+
+    /// Reads `deep_link` from the owning `Context` without reactive tracking.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Weak context state handle.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<Option<DeepLinkEvent>>` - Latest deep-link event when alive.
+    #[must_use]
+    pub fn deep_link(&self) -> Option<Option<DeepLinkEvent>> {
+        let Self { shared } = self;
+        let strong: Rc<ContextShared> = shared.upgrade()?;
+        strong
+            .state
+            .try_borrow()
+            .ok()
+            .map(|state: Ref<'_, ContextState>| state.deep_link.clone())
+    }
+
+    /// Updates `breakpoint` on the owning `Context` if still alive.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Weak context state handle.
+    /// - `Breakpoint` - New responsive breakpoint.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the value changed.
+    pub fn set_breakpoint(&self, value: Breakpoint) -> bool {
+        let Self { shared } = self;
+        let Some(strong) = shared.upgrade() else {
+            return false;
+        };
+        strong.update_field(ContextStateField::Breakpoint, |state: &mut ContextState| {
+            if state.breakpoint == value {
+                false
+            } else {
+                state.breakpoint = value;
+                true
+            }
+        })
+    }
+
+    /// Updates `viewport_size` on the owning `Context` if still alive.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Weak context state handle.
+    /// - `Size` - New logical viewport size.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the value changed.
+    pub fn set_viewport_size(&self, value: Size) -> bool {
+        let Self { shared } = self;
+        let Some(strong) = shared.upgrade() else {
+            return false;
+        };
+        strong.update_field(
+            ContextStateField::ViewportSize,
+            |state: &mut ContextState| {
+                if state.viewport_size == value {
+                    false
+                } else {
+                    state.viewport_size = value;
+                    true
+                }
+            },
+        )
+    }
+
+    /// Updates `theme_mode` on the owning `Context` if still alive.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Weak context state handle.
+    /// - `ThemeMode` - New theme mode.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the value changed.
+    pub fn set_theme_mode(&self, value: ThemeMode) -> bool {
+        let Self { shared } = self;
+        let Some(strong) = shared.upgrade() else {
+            return false;
+        };
+        strong.update_field(ContextStateField::ThemeMode, |state: &mut ContextState| {
+            if state.theme_mode == value {
+                false
+            } else {
+                state.theme_mode = value;
+                true
+            }
+        })
+    }
+
+    /// Updates `system_prefers_dark` on the owning `Context` if still alive.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Weak context state handle.
+    /// - `bool` - Whether the host OS prefers Dark mode.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the value changed.
+    pub fn set_system_prefers_dark(&self, value: bool) -> bool {
+        let Self { shared } = self;
+        let Some(strong) = shared.upgrade() else {
+            return false;
+        };
+        strong.update_field(
+            ContextStateField::SystemPrefersDark,
+            |state: &mut ContextState| {
+                if state.system_prefers_dark == value {
+                    false
+                } else {
+                    state.system_prefers_dark = value;
+                    true
+                }
+            },
+        )
+    }
+
+    /// Updates `safe_area` on the owning `Context` if still alive.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Weak context state handle.
+    /// - `SafeAreaInsets` - New safe-area insets.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the value changed.
+    pub fn set_safe_area(&self, value: SafeAreaInsets) -> bool {
+        let Self { shared } = self;
+        let Some(strong) = shared.upgrade() else {
+            return false;
+        };
+        strong.update_field(ContextStateField::SafeArea, |state: &mut ContextState| {
+            if state.safe_area == value {
+                false
+            } else {
+                state.safe_area = value;
+                true
+            }
+        })
+    }
+
+    /// Updates `gesture` on the owning `Context` if still alive.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Weak context state handle.
+    /// - `Option<GestureEvent>` - New gesture event payload.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the value changed.
+    pub fn set_gesture(&self, value: Option<GestureEvent>) -> bool {
+        let Self { shared } = self;
+        let Some(strong) = shared.upgrade() else {
+            return false;
+        };
+        strong.update_field(ContextStateField::Gesture, |state: &mut ContextState| {
+            if state.gesture == value {
+                false
+            } else {
+                state.gesture = value;
+                true
+            }
+        })
+    }
+
+    /// Updates `swipe_drag_offset` on the owning `Context` if still alive.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Weak context state handle.
+    /// - `f32` - New horizontal swipe offset in logical pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the value changed.
+    pub fn set_swipe_drag_offset(&self, value: f32) -> bool {
+        let Self { shared } = self;
+        let Some(strong) = shared.upgrade() else {
+            return false;
+        };
+        strong.update_field(
+            ContextStateField::SwipeDragOffset,
+            |state: &mut ContextState| {
+                if state.swipe_drag_offset.to_bits() == value.to_bits() {
+                    false
+                } else {
+                    state.swipe_drag_offset = value;
+                    true
+                }
+            },
+        )
+    }
+
+    /// Updates `system_back` counter on the owning `Context` if still alive.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Weak context state handle.
+    /// - `u64` - New monotonic system-back counter.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the value changed.
+    pub fn set_system_back(&self, value: u64) -> bool {
+        let Self { shared } = self;
+        let Some(strong) = shared.upgrade() else {
+            return false;
+        };
+        strong.update_field(ContextStateField::SystemBack, |state: &mut ContextState| {
+            if state.system_back == value {
+                false
+            } else {
+                state.system_back = value;
+                true
+            }
+        })
+    }
+
+    /// Updates `fps_limit` on the owning `Context` if still alive.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Weak context state handle.
+    /// - `Option<u32>` - Optional FPS cap.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the value changed.
+    pub fn set_fps_limit(&self, value: Option<u32>) -> bool {
+        let Self { shared } = self;
+        let Some(strong) = shared.upgrade() else {
+            return false;
+        };
+        strong.update_field(ContextStateField::FpsLimit, |state: &mut ContextState| {
+            if state.fps_limit == value {
+                false
+            } else {
+                state.fps_limit = value;
+                true
+            }
+        })
+    }
+
+    /// Updates `live_fps` on the owning `Context` if still alive.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Weak context state handle.
+    /// - `f32` - Smoothed rendered FPS.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the value changed.
+    pub fn set_live_fps(&self, value: f32) -> bool {
+        let Self { shared } = self;
+        let Some(strong) = shared.upgrade() else {
+            return false;
+        };
+        strong.update_field(ContextStateField::LiveFps, |state: &mut ContextState| {
+            if state.live_fps.to_bits() == value.to_bits() {
+                false
+            } else {
+                state.live_fps = value;
+                true
+            }
+        })
+    }
+
+    /// Updates `present_fps` on the owning `Context` if still alive.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Weak context state handle.
+    /// - `f32` - Active presented FPS.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the value changed.
+    pub fn set_present_fps(&self, value: f32) -> bool {
+        let Self { shared } = self;
+        let Some(strong) = shared.upgrade() else {
+            return false;
+        };
+        strong.update_field(ContextStateField::PresentFps, |state: &mut ContextState| {
+            if state.present_fps.to_bits() == value.to_bits() {
+                false
+            } else {
+                state.present_fps = value;
+                true
+            }
+        })
+    }
+
+    /// Updates `is_idle` on the owning `Context` if still alive.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Weak context state handle.
+    /// - `bool` - Whether the frame loop is idle.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the value changed.
+    pub fn set_is_idle(&self, value: bool) -> bool {
+        let Self { shared } = self;
+        let Some(strong) = shared.upgrade() else {
+            return false;
+        };
+        strong.update_field(ContextStateField::IsIdle, |state: &mut ContextState| {
+            if state.is_idle == value {
+                false
+            } else {
+                state.is_idle = value;
+                true
+            }
+        })
+    }
+
+    /// Updates `display_refresh_rate` on the owning `Context` if still alive.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Weak context state handle.
+    /// - `f32` - Display refresh rate in Hertz.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the value changed.
+    pub fn set_display_refresh_rate(&self, value: f32) -> bool {
+        let Self { shared } = self;
+        let Some(strong) = shared.upgrade() else {
+            return false;
+        };
+        strong.update_field(
+            ContextStateField::DisplayRefreshRate,
+            |state: &mut ContextState| {
+                if state.display_refresh_rate.to_bits() == value.to_bits() {
+                    false
+                } else {
+                    state.display_refresh_rate = value;
+                    true
+                }
+            },
+        )
+    }
+
+    /// Updates `active_touches` on the owning `Context` if still alive.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Weak context state handle.
+    /// - `Vec<(u64, Point)>` - Active touch contacts snapshot.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the value changed.
+    pub fn set_active_touches(&self, value: Vec<(u64, Point)>) -> bool {
+        let Self { shared } = self;
+        let Some(strong) = shared.upgrade() else {
+            return false;
+        };
+        strong.update_field(
+            ContextStateField::ActiveTouches,
+            |state: &mut ContextState| state.active_touches.replace_from_vec(value),
+        )
+    }
+
+    /// Updates `exit_requested` on the owning `Context` if still alive.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Weak context state handle.
+    /// - `bool` - Whether exit is requested.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the value changed.
+    pub fn set_exit_requested(&self, value: bool) -> bool {
+        let Self { shared } = self;
+        let Some(strong) = shared.upgrade() else {
+            return false;
+        };
+        strong.update_field(
+            ContextStateField::ExitRequested,
+            |state: &mut ContextState| {
+                if state.exit_requested == value {
+                    false
+                } else {
+                    state.exit_requested = value;
+                    true
+                }
+            },
+        )
+    }
+
+    /// Updates `app_state` on the owning `Context` if still alive.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Weak context state handle.
+    /// - `AppState` - New canonical application lifecycle state.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the value changed.
+    pub fn set_app_state(&self, value: AppState) -> bool {
+        let Self { shared } = self;
+        let Some(strong) = shared.upgrade() else {
+            return false;
+        };
+        strong.update_field(ContextStateField::AppState, |state: &mut ContextState| {
+            if state.app_state == value {
+                false
+            } else {
+                state.app_state = value;
+                true
+            }
+        })
+    }
+
+    /// Updates `network_status` on the owning `Context` if still alive.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Weak context state handle.
+    /// - `NetworkStatus` - New network reachability status.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the value changed.
+    pub fn set_network_status(&self, value: NetworkStatus) -> bool {
+        let Self { shared } = self;
+        let Some(strong) = shared.upgrade() else {
+            return false;
+        };
+        strong.update_field(
+            ContextStateField::NetworkStatus,
+            |state: &mut ContextState| {
+                if state.network_status == value {
+                    false
+                } else {
+                    state.network_status = value;
+                    true
+                }
+            },
+        )
+    }
+
+    /// Updates `keyboard_visible` on the owning `Context` if still alive.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Weak context state handle.
+    /// - `bool` - Whether the soft keyboard is visible.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the value changed.
+    pub fn set_keyboard_visible(&self, value: bool) -> bool {
+        let Self { shared } = self;
+        let Some(strong) = shared.upgrade() else {
+            return false;
+        };
+        strong.update_field(
+            ContextStateField::KeyboardVisible,
+            |state: &mut ContextState| {
+                if state.keyboard_visible == value {
+                    false
+                } else {
+                    state.keyboard_visible = value;
+                    true
+                }
+            },
+        )
+    }
+
+    /// Updates `keyboard_height` on the owning `Context` if still alive.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Weak context state handle.
+    /// - `f32` - Soft keyboard height in logical pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the value changed.
+    pub fn set_keyboard_height(&self, value: f32) -> bool {
+        let Self { shared } = self;
+        let Some(strong) = shared.upgrade() else {
+            return false;
+        };
+        strong.update_field(
+            ContextStateField::KeyboardHeight,
+            |state: &mut ContextState| {
+                if state.keyboard_height.to_bits() == value.to_bits() {
+                    false
+                } else {
+                    state.keyboard_height = value;
+                    true
+                }
+            },
+        )
+    }
+
+    /// Updates `orientation` on the owning `Context` if still alive.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Weak context state handle.
+    /// - `ScreenOrientation` - New screen orientation.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the value changed.
+    pub fn set_orientation(&self, value: ScreenOrientation) -> bool {
+        let Self { shared } = self;
+        let Some(strong) = shared.upgrade() else {
+            return false;
+        };
+        strong.update_field(
+            ContextStateField::Orientation,
+            |state: &mut ContextState| {
+                if state.orientation == value {
+                    false
+                } else {
+                    state.orientation = value;
+                    true
+                }
+            },
+        )
+    }
+
+    /// Updates `low_power_mode` on the owning `Context` if still alive.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Weak context state handle.
+    /// - `bool` - Whether OS low-power mode is enabled.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the value changed.
+    pub fn set_low_power_mode(&self, value: bool) -> bool {
+        let Self { shared } = self;
+        let Some(strong) = shared.upgrade() else {
+            return false;
+        };
+        strong.update_field(
+            ContextStateField::LowPowerMode,
+            |state: &mut ContextState| {
+                if state.low_power_mode == value {
+                    false
+                } else {
+                    state.low_power_mode = value;
+                    true
+                }
+            },
+        )
+    }
+
+    /// Updates `locale` on the owning `Context` if still alive.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Weak context state handle.
+    /// - `String` - New BCP-47 locale tag.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the value changed.
+    pub fn set_locale(&self, value: String) -> bool {
+        let Self { shared } = self;
+        let Some(strong) = shared.upgrade() else {
+            return false;
+        };
+        strong.update_field(ContextStateField::Locale, |state: &mut ContextState| {
+            if state.locale == value {
+                false
+            } else {
+                state.locale = value;
+                true
+            }
+        })
+    }
+
+    /// Updates `window_focused` on the owning `Context` if still alive.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Weak context state handle.
+    /// - `bool` - Whether the primary window is focused.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the value changed.
+    pub fn set_window_focused(&self, value: bool) -> bool {
+        let Self { shared } = self;
+        let Some(strong) = shared.upgrade() else {
+            return false;
+        };
+        strong.update_field(
+            ContextStateField::WindowFocused,
+            |state: &mut ContextState| {
+                if state.window_focused == value {
+                    false
+                } else {
+                    state.window_focused = value;
+                    true
+                }
+            },
+        )
+    }
+
+    /// Updates `immersive_fullscreen` on the owning `Context` if still alive.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Weak context state handle.
+    /// - `bool` - Whether immersive fullscreen is active.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the value changed.
+    pub fn set_immersive_fullscreen(&self, value: bool) -> bool {
+        let Self { shared } = self;
+        let Some(strong) = shared.upgrade() else {
+            return false;
+        };
+        strong.set_immersive_fullscreen_state(value)
+    }
+
+    /// Updates `device_motion` on the owning `Context` if still alive.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Weak context state handle.
+    /// - `DeviceMotionSample` - New 6-DOF motion sample.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the value changed.
+    pub fn set_device_motion(&self, value: DeviceMotionSample) -> bool {
+        let Self { shared } = self;
+        let Some(strong) = shared.upgrade() else {
+            return false;
+        };
+        strong.update_field(
+            ContextStateField::DeviceMotion,
+            |state: &mut ContextState| {
+                if state.device_motion == value {
+                    false
+                } else {
+                    state.device_motion = value;
+                    true
+                }
+            },
+        )
+    }
+
+    /// Updates `deep_link` on the owning `Context` if still alive.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Weak context state handle.
+    /// - `Option<DeepLinkEvent>` - Latest deep link event.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the value changed.
+    pub fn set_deep_link(&self, value: Option<DeepLinkEvent>) -> bool {
+        let Self { shared } = self;
+        let Some(strong) = shared.upgrade() else {
+            return false;
+        };
+        strong.update_field(ContextStateField::DeepLink, |state: &mut ContextState| {
+            if state.deep_link == value {
+                false
+            } else {
+                state.deep_link = value;
+                true
+            }
+        })
+    }
+}
+
+/// High-level imperative building and platform state helpers on `Context`.
 impl Context {
-    /// Creates a new `Context` with reactive viewport, theme, and safe-area signals.
+    /// Creates a new pure imperative `Context` with zero reactive signal allocations.
     ///
     /// # Arguments
     ///
@@ -8623,105 +11024,28 @@ impl Context {
     ///
     /// # Returns
     ///
-    /// - `Self` - Constructed build context.
+    /// - `Self` - Constructed imperative build context.
     #[must_use]
     pub fn new(scene: SceneHandle, platform: PlatformKind) -> Self {
-        let breakpoint: Signal<Breakpoint> = Signal::new_detached(Breakpoint::Expanded);
-        let viewport_size: Signal<Size> = Signal::new_detached(Size::new(1200.0, 800.0));
-        let theme_mode: Signal<ThemeMode> = Signal::new_detached(ThemeMode::Light);
-        let system_prefers_dark: Signal<bool> = Signal::new_detached(false);
-        let safe_area: Signal<SafeAreaInsets> = Signal::new_detached(SafeAreaInsets::default());
-        let gesture: Signal<Option<GestureEvent>> = Signal::new_detached(None);
-        let swipe_drag_offset: Signal<f32> = Signal::new_detached(0.0);
-        let system_back: Signal<u64> = Signal::new_detached(0);
-        let fps_limit: Signal<Option<u32>> = Signal::new_detached(None);
-        let live_fps: Signal<f32> = Signal::new_detached(60.0);
-        let present_fps: Signal<f32> = Signal::new_detached(0.0);
-        let is_idle: Signal<bool> = Signal::new_detached(true);
-        let display_refresh_rate: Signal<f32> = Signal::new_detached(60.0);
-        let active_touches: Signal<Vec<(u64, Point)>> = Signal::new_detached(Vec::new());
-        let exit_requested: Signal<bool> = Signal::new_detached(false);
-        let app_state: Signal<AppState> = Signal::new_detached(AppState::Active);
-        let network_status: Signal<NetworkStatus> = Signal::new_detached(NetworkStatus::Online);
-        let keyboard_visible: Signal<bool> = Signal::new_detached(false);
-        let keyboard_height: Signal<f32> = Signal::new_detached(0.0);
-        let orientation: Signal<ScreenOrientation> =
-            Signal::new_detached(ScreenOrientation::Landscape);
-        let low_power_mode: Signal<bool> = Signal::new_detached(false);
-        let locale: Signal<String> = Signal::new_detached(DEFAULT_SYSTEM_LOCALE.to_string());
-        let window_focused: Signal<bool> = Signal::new_detached(true);
-        let immersive_fullscreen: Signal<bool> = Signal::new_detached(false);
-        let device_motion: Signal<DeviceMotionSample> =
-            Signal::new_detached(DeviceMotionSample::default());
-        let owned_signals: [SignalId; 25] = [
-            breakpoint.id(),
-            viewport_size.id(),
-            theme_mode.id(),
-            system_prefers_dark.id(),
-            safe_area.id(),
-            gesture.id(),
-            swipe_drag_offset.id(),
-            system_back.id(),
-            fps_limit.id(),
-            live_fps.id(),
-            present_fps.id(),
-            is_idle.id(),
-            display_refresh_rate.id(),
-            active_touches.id(),
-            exit_requested.id(),
-            app_state.id(),
-            network_status.id(),
-            keyboard_visible.id(),
-            keyboard_height.id(),
-            orientation.id(),
-            low_power_mode.id(),
-            locale.id(),
-            window_focused.id(),
-            immersive_fullscreen.id(),
-            device_motion.id(),
-        ];
         Self {
             scene,
-            breakpoint,
-            viewport_size,
-            theme_mode,
-            system_prefers_dark,
             platform,
-            safe_area,
-            gesture,
-            swipe_drag_offset,
-            system_back,
             dynamic_hub: DynamicUpdateHub::default(),
-            fps_limit,
-            live_fps,
-            present_fps,
-            is_idle,
-            display_refresh_rate,
-            active_touches,
-            exit_requested,
-            app_state,
-            network_status,
-            keyboard_visible,
-            keyboard_height,
-            orientation,
-            low_power_mode,
-            locale,
-            window_focused,
-            immersive_fullscreen,
-            device_motion,
             shared: Rc::new(ContextShared {
+                state: RefCell::new(ContextState::default()),
+                next_listener_id: Cell::new(0),
+                state_listeners: RefCell::new(Vec::new()),
+                extensions: RefCell::new(HashMap::new()),
                 fullscreen_depth: Cell::new(0),
                 clock_ms: Cell::new(0),
                 next_timer_id: Cell::new(0),
                 pending_timers: RefCell::new(Vec::new()),
                 storage: RefCell::new(PlatformStorageHandle::in_memory()),
-                owned_signals,
-                runtime_epoch: current_runtime_epoch(),
             }),
         }
     }
 
-    /// Returns the reactive `Signal<SafeAreaInsets>` updated on cold start, orientation changes, and Dynamic/Atomic Island updates.
+    /// Creates a non-owning `WeakContextState` handle referencing this context's shared state.
     ///
     /// # Arguments
     ///
@@ -8729,13 +11053,102 @@ impl Context {
     ///
     /// # Returns
     ///
-    /// - `Signal<SafeAreaInsets>` - Reactive safe-area insets signal.
+    /// - `WeakContextState` - Weak state handle for cycle-free external bridges.
     #[must_use]
-    pub fn safe_area_signal(&self) -> Signal<SafeAreaInsets> {
-        self.get_safe_area()
+    pub fn downgrade_state(&self) -> WeakContextState {
+        let Self { shared, .. } = self;
+        WeakContextState {
+            shared: Rc::downgrade(shared),
+        }
     }
 
-    /// Reads the current `SafeAreaInsets` reactively, subscribing the enclosing `Effect` or `Memo`.
+    /// Registers an imperative listener invoked whenever any `ContextStateField` mutates.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Context reference.
+    /// - `CallbackFn` - Listener receiving the mutated `ContextStateField`.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - Unique listener identifier accepted by `off_state_change`.
+    pub fn on_state_change<CallbackFn>(&self, listener: CallbackFn) -> u64
+    where
+        CallbackFn: Fn(ContextStateField) + 'static,
+    {
+        let Self { shared, .. } = self;
+        let id: u64 = shared.next_listener_id.get().wrapping_add(1).max(1);
+        shared.next_listener_id.set(id);
+        let callback: ContextStateChangeCallback = Rc::new(listener);
+        if let Ok(mut listeners) = shared.state_listeners.try_borrow_mut() {
+            listeners.push((id, callback));
+        }
+        id
+    }
+
+    /// Unregisters a previously registered `on_state_change` listener by identifier.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Context reference.
+    /// - `u64` - Listener identifier returned by `on_state_change`.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when a matching listener was removed.
+    pub fn off_state_change(&self, id: u64) -> bool {
+        let Self { shared, .. } = self;
+        if let Ok(mut listeners) = shared.state_listeners.try_borrow_mut() {
+            let before: usize = listeners.len();
+            listeners.retain(|entry: &(u64, ContextStateChangeCallback)| entry.0 != id);
+            return listeners.len() != before;
+        }
+        false
+    }
+
+    /// Retrieves or lazily initializes a typed per-context extension value without holding the extension-map borrow during `init`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Context reference.
+    /// - `CallbackFn` - Initializer invoked once if no extension of type `ExtType` is attached yet.
+    ///
+    /// # Returns
+    ///
+    /// - `Rc<ExtType>` - Shared handle to the attached typed extension.
+    #[must_use]
+    pub fn get_or_init_extension<ExtType, CallbackFn>(&self, init: CallbackFn) -> Rc<ExtType>
+    where
+        ExtType: 'static,
+        CallbackFn: FnOnce() -> ExtType,
+    {
+        let Self { shared, .. } = self;
+        let type_id: TypeId = TypeId::of::<ExtType>();
+        let existing: Option<Rc<ExtType>> = shared.extensions.try_borrow().ok().and_then(
+            |map: Ref<'_, HashMap<TypeId, Rc<dyn Any>>>| {
+                map.get(&type_id)
+                    .and_then(|entry: &Rc<dyn Any>| Rc::clone(entry).downcast::<ExtType>().ok())
+            },
+        );
+        if let Some(found) = existing {
+            return found;
+        }
+        let created: Rc<ExtType> = Rc::new(init());
+        if let Ok(mut map) = shared.extensions.try_borrow_mut() {
+            if let Some(raced) = map
+                .get(&type_id)
+                .and_then(|entry: &Rc<dyn Any>| Rc::clone(entry).downcast::<ExtType>().ok())
+            {
+                return raced;
+            }
+            let cloned: Rc<ExtType> = Rc::clone(&created);
+            let erased: Rc<dyn Any> = cloned;
+            let _: Option<Rc<dyn Any>> = map.insert(type_id, erased);
+        }
+        created
+    }
+
+    /// Returns the current responsive viewport `Breakpoint`.
     ///
     /// # Arguments
     ///
@@ -8743,13 +11156,40 @@ impl Context {
     ///
     /// # Returns
     ///
-    /// - `SafeAreaInsets` - Active safe-area insets in logical pixels.
+    /// - `Breakpoint` - Active viewport breakpoint.
     #[must_use]
-    pub fn safe_area(&self) -> SafeAreaInsets {
-        self.get_safe_area().get()
+    pub fn breakpoint(&self) -> Breakpoint {
+        core_on_context_state_read(self, ContextStateField::Breakpoint);
+        let Self { shared, .. } = self;
+        shared.read_state(
+            |state: &ContextState| state.breakpoint,
+            Breakpoint::Expanded,
+        )
     }
 
-    /// Returns the reactive `Signal<bool>` reflecting whether the host OS currently prefers Dark appearance.
+    /// Updates the responsive viewport `Breakpoint`, notifying listeners when changed.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Context reference.
+    /// - `Breakpoint` - New viewport breakpoint.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the breakpoint changed.
+    pub fn set_breakpoint(&self, value: Breakpoint) -> bool {
+        let Self { shared, .. } = self;
+        shared.update_field(ContextStateField::Breakpoint, |state: &mut ContextState| {
+            if state.breakpoint == value {
+                false
+            } else {
+                state.breakpoint = value;
+                true
+            }
+        })
+    }
+
+    /// Returns the current logical viewport dimensions.
     ///
     /// # Arguments
     ///
@@ -8757,13 +11197,81 @@ impl Context {
     ///
     /// # Returns
     ///
-    /// - `Signal<bool>` - Reactive system dark-mode preference signal.
+    /// - `Size` - Active logical viewport size.
     #[must_use]
-    pub fn system_prefers_dark_signal(&self) -> Signal<bool> {
-        self.get_system_prefers_dark()
+    pub fn viewport_size(&self) -> Size {
+        core_on_context_state_read(self, ContextStateField::ViewportSize);
+        let Self { shared, .. } = self;
+        shared.read_state(
+            |state: &ContextState| state.viewport_size,
+            Size::new(1200.0, 800.0),
+        )
     }
 
-    /// Reads whether the host OS currently prefers Dark appearance reactively, subscribing the enclosing `Effect` or `Memo`.
+    /// Updates the current logical viewport dimensions, notifying listeners when changed.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Context reference.
+    /// - `Size` - New logical viewport size.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when viewport dimensions changed.
+    pub fn set_viewport_size(&self, value: Size) -> bool {
+        let Self { shared, .. } = self;
+        shared.update_field(
+            ContextStateField::ViewportSize,
+            |state: &mut ContextState| {
+                if state.viewport_size == value {
+                    false
+                } else {
+                    state.viewport_size = value;
+                    true
+                }
+            },
+        )
+    }
+
+    /// Returns the active application `ThemeMode`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Context reference.
+    ///
+    /// # Returns
+    ///
+    /// - `ThemeMode` - Active light or dark theme mode.
+    #[must_use]
+    pub fn theme_mode(&self) -> ThemeMode {
+        core_on_context_state_read(self, ContextStateField::ThemeMode);
+        let Self { shared, .. } = self;
+        shared.read_state(|state: &ContextState| state.theme_mode, ThemeMode::Light)
+    }
+
+    /// Updates the active application `ThemeMode`, notifying listeners when changed.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Context reference.
+    /// - `ThemeMode` - Replacement theme mode.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the theme mode changed.
+    pub fn set_theme_mode(&self, value: ThemeMode) -> bool {
+        let Self { shared, .. } = self;
+        shared.update_field(ContextStateField::ThemeMode, |state: &mut ContextState| {
+            if state.theme_mode == value {
+                false
+            } else {
+                state.theme_mode = value;
+                true
+            }
+        })
+    }
+
+    /// Returns whether the host OS currently prefers Dark appearance.
     ///
     /// # Arguments
     ///
@@ -8774,7 +11282,915 @@ impl Context {
     /// - `bool` - `true` when the host OS is in Dark appearance; `false` for Light.
     #[must_use]
     pub fn system_prefers_dark(&self) -> bool {
-        self.get_system_prefers_dark().get()
+        core_on_context_state_read(self, ContextStateField::SystemPrefersDark);
+        let Self { shared, .. } = self;
+        shared.read_state(|state: &ContextState| state.system_prefers_dark, false)
+    }
+
+    /// Updates the host OS dark-mode preference flag, notifying listeners when changed.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Context reference.
+    /// - `bool` - `true` for Dark appearance; `false` for Light.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the flag changed.
+    pub fn set_system_prefers_dark(&self, value: bool) -> bool {
+        let Self { shared, .. } = self;
+        shared.update_field(
+            ContextStateField::SystemPrefersDark,
+            |state: &mut ContextState| {
+                if state.system_prefers_dark == value {
+                    false
+                } else {
+                    state.system_prefers_dark = value;
+                    true
+                }
+            },
+        )
+    }
+
+    /// Returns the active display `SafeAreaInsets` in logical pixels.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Context reference.
+    ///
+    /// # Returns
+    ///
+    /// - `SafeAreaInsets` - Active safe-area insets.
+    #[must_use]
+    pub fn safe_area(&self) -> SafeAreaInsets {
+        core_on_context_state_read(self, ContextStateField::SafeArea);
+        let Self { shared, .. } = self;
+        shared.read_state(
+            |state: &ContextState| state.safe_area,
+            SafeAreaInsets::default(),
+        )
+    }
+
+    /// Updates the active display `SafeAreaInsets`, notifying listeners when changed.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Context reference.
+    /// - `SafeAreaInsets` - Updated safe-area insets.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the insets changed.
+    pub fn set_safe_area(&self, value: SafeAreaInsets) -> bool {
+        let Self { shared, .. } = self;
+        shared.update_field(ContextStateField::SafeArea, |state: &mut ContextState| {
+            if state.safe_area == value {
+                false
+            } else {
+                state.safe_area = value;
+                true
+            }
+        })
+    }
+
+    /// Returns the most recently recognized cross-platform `GestureEvent`, if any.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Context reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<GestureEvent>` - Latest gesture payload.
+    #[must_use]
+    pub fn gesture(&self) -> Option<GestureEvent> {
+        core_on_context_state_read(self, ContextStateField::Gesture);
+        let Self { shared, .. } = self;
+        shared.read_state(|state: &ContextState| state.gesture, None)
+    }
+
+    /// Updates the latest recognized cross-platform `GestureEvent`, notifying listeners when changed.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Context reference.
+    /// - `Option<GestureEvent>` - Gesture payload to publish.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the gesture payload changed.
+    pub fn set_gesture(&self, value: Option<GestureEvent>) -> bool {
+        let Self { shared, .. } = self;
+        shared.update_field(ContextStateField::Gesture, |state: &mut ContextState| {
+            if state.gesture == value {
+                false
+            } else {
+                state.gesture = value;
+                true
+            }
+        })
+    }
+
+    /// Returns the live horizontal touch-swipe drag displacement in logical pixels.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Context reference.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Active swipe drag offset (`0.0` when idle).
+    #[must_use]
+    pub fn swipe_drag_offset(&self) -> f32 {
+        core_on_context_state_read(self, ContextStateField::SwipeDragOffset);
+        let Self { shared, .. } = self;
+        shared.read_state(|state: &ContextState| state.swipe_drag_offset, 0.0)
+    }
+
+    /// Updates the live horizontal touch-swipe drag displacement, notifying listeners when changed.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Context reference.
+    /// - `f32` - Horizontal swipe offset in logical pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the offset changed.
+    pub fn set_swipe_drag_offset(&self, value: f32) -> bool {
+        let Self { shared, .. } = self;
+        shared.update_field(
+            ContextStateField::SwipeDragOffset,
+            |state: &mut ContextState| {
+                if state.swipe_drag_offset.to_bits() == value.to_bits() {
+                    false
+                } else {
+                    state.swipe_drag_offset = value;
+                    true
+                }
+            },
+        )
+    }
+
+    /// Returns the monotonic system-back trigger counter.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Context reference.
+    ///
+    /// # Returns
+    ///
+    /// - `u64` - System-back trigger count.
+    #[must_use]
+    pub fn system_back(&self) -> u64 {
+        core_on_context_state_read(self, ContextStateField::SystemBack);
+        let Self { shared, .. } = self;
+        shared.read_state(|state: &ContextState| state.system_back, 0)
+    }
+
+    /// Updates the monotonic system-back counter, notifying listeners when changed.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Context reference.
+    /// - `u64` - New counter value.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the counter changed.
+    pub fn set_system_back(&self, value: u64) -> bool {
+        let Self { shared, .. } = self;
+        shared.update_field(ContextStateField::SystemBack, |state: &mut ContextState| {
+            if state.system_back == value {
+                false
+            } else {
+                state.system_back = value;
+                true
+            }
+        })
+    }
+
+    /// Returns the optional target FPS cap (`None` = unlimited).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Context reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<u32>` - Active FPS limit cap.
+    #[must_use]
+    pub fn fps_limit(&self) -> Option<u32> {
+        core_on_context_state_read(self, ContextStateField::FpsLimit);
+        let Self { shared, .. } = self;
+        shared.read_state(|state: &ContextState| state.fps_limit, None)
+    }
+
+    /// Updates the optional target FPS cap, notifying listeners when changed.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Context reference.
+    /// - `Option<u32>` - Optional FPS limit (`None` = unlimited).
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the FPS cap changed.
+    pub fn set_fps_limit(&self, value: Option<u32>) -> bool {
+        let Self { shared, .. } = self;
+        shared.update_field(ContextStateField::FpsLimit, |state: &mut ContextState| {
+            if state.fps_limit == value {
+                false
+            } else {
+                state.fps_limit = value;
+                true
+            }
+        })
+    }
+
+    /// Returns the smoothed live rendered FPS telemetry value.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Context reference.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Smoothed rendered frames per second.
+    #[must_use]
+    pub fn live_fps(&self) -> f32 {
+        core_on_context_state_read(self, ContextStateField::LiveFps);
+        let Self { shared, .. } = self;
+        shared.read_state(|state: &ContextState| state.live_fps, 60.0)
+    }
+
+    /// Updates the smoothed live rendered FPS telemetry value, notifying listeners when changed.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Context reference.
+    /// - `f32` - Smoothed rendered FPS.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the value changed.
+    pub fn set_live_fps(&self, value: f32) -> bool {
+        let Self { shared, .. } = self;
+        shared.update_field(ContextStateField::LiveFps, |state: &mut ContextState| {
+            if state.live_fps.to_bits() == value.to_bits() {
+                false
+            } else {
+                state.live_fps = value;
+                true
+            }
+        })
+    }
+
+    /// Returns the idle-aware active presented FPS telemetry value (`0.0` while idle).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Context reference.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Active presented frames per second.
+    #[must_use]
+    pub fn present_fps(&self) -> f32 {
+        core_on_context_state_read(self, ContextStateField::PresentFps);
+        let Self { shared, .. } = self;
+        shared.read_state(|state: &ContextState| state.present_fps, 0.0)
+    }
+
+    /// Updates the idle-aware active presented FPS telemetry value, notifying listeners when changed.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Context reference.
+    /// - `f32` - Active presented FPS.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the value changed.
+    pub fn set_present_fps(&self, value: f32) -> bool {
+        let Self { shared, .. } = self;
+        shared.update_field(ContextStateField::PresentFps, |state: &mut ContextState| {
+            if state.present_fps.to_bits() == value.to_bits() {
+                false
+            } else {
+                state.present_fps = value;
+                true
+            }
+        })
+    }
+
+    /// Returns whether the frame loop is currently idle.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Context reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when skipping clean frames.
+    #[must_use]
+    pub fn is_idle(&self) -> bool {
+        core_on_context_state_read(self, ContextStateField::IsIdle);
+        let Self { shared, .. } = self;
+        shared.read_state(|state: &ContextState| state.is_idle, true)
+    }
+
+    /// Updates the idle state flag, notifying listeners when changed.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Context reference.
+    /// - `bool` - Whether the frame loop is idle.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the flag changed.
+    pub fn set_is_idle(&self, value: bool) -> bool {
+        let Self { shared, .. } = self;
+        shared.update_field(ContextStateField::IsIdle, |state: &mut ContextState| {
+            if state.is_idle == value {
+                false
+            } else {
+                state.is_idle = value;
+                true
+            }
+        })
+    }
+
+    /// Returns the native hardware display refresh rate in Hertz.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Context reference.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Display refresh rate in Hertz.
+    #[must_use]
+    pub fn display_refresh_rate(&self) -> f32 {
+        core_on_context_state_read(self, ContextStateField::DisplayRefreshRate);
+        let Self { shared, .. } = self;
+        shared.read_state(|state: &ContextState| state.display_refresh_rate, 60.0)
+    }
+
+    /// Updates the native hardware display refresh rate in Hertz, notifying listeners when changed.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Context reference.
+    /// - `f32` - Display refresh rate in Hertz.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the rate changed.
+    pub fn set_display_refresh_rate(&self, value: f32) -> bool {
+        let Self { shared, .. } = self;
+        shared.update_field(
+            ContextStateField::DisplayRefreshRate,
+            |state: &mut ContextState| {
+                if state.display_refresh_rate.to_bits() == value.to_bits() {
+                    false
+                } else {
+                    state.display_refresh_rate = value;
+                    true
+                }
+            },
+        )
+    }
+
+    /// Returns the live snapshot of currently active touch/pointer contacts `(pointer_id, position)`.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Context reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Vec<(u64, Point)>` - Cloned active touch contact snapshot.
+    #[must_use]
+    pub fn active_touches(&self) -> Vec<(u64, Point)> {
+        core_on_context_state_read(self, ContextStateField::ActiveTouches);
+        let Self { shared, .. } = self;
+        shared.read_state(
+            |state: &ContextState| state.active_touches.to_vec(),
+            Vec::new(),
+        )
+    }
+
+    /// Returns whether any active touch contacts are currently recorded without cloning or reactive tracking.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Context reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when at least one touch contact is active.
+    #[must_use]
+    pub(crate) fn has_active_touches(&self) -> bool {
+        let Self { shared, .. } = self;
+        shared.read_state(
+            |state: &ContextState| !state.active_touches.is_empty(),
+            false,
+        )
+    }
+
+    /// Updates the live active touch contacts from an iterator sorted by pointer identifier without allocating for `<= 8` contacts.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Context reference.
+    /// - `Iter` - Iterator yielding `(pointer_id, position)` contact pairs.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the active contacts changed.
+    pub(crate) fn update_active_touches_from_iter<Iter>(&self, iter: Iter) -> bool
+    where
+        Iter: IntoIterator<Item = (u64, Point)>,
+    {
+        let Self { shared, .. } = self;
+        shared.update_field(
+            ContextStateField::ActiveTouches,
+            |state: &mut ContextState| state.active_touches.update_from_iter_sorted(iter),
+        )
+    }
+
+    /// Updates the live active touch/pointer contacts snapshot, notifying listeners when changed.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Context reference.
+    /// - `Vec<(u64, Point)>` - New active touch contact list.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the active contacts changed.
+    pub fn set_active_touches(&self, value: Vec<(u64, Point)>) -> bool {
+        let Self { shared, .. } = self;
+        shared.update_field(
+            ContextStateField::ActiveTouches,
+            |state: &mut ContextState| state.active_touches.replace_from_vec(value),
+        )
+    }
+
+    /// Returns whether graceful application termination has been requested.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Context reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when exit has been requested.
+    #[must_use]
+    pub fn exit_requested(&self) -> bool {
+        core_on_context_state_read(self, ContextStateField::ExitRequested);
+        let Self { shared, .. } = self;
+        shared.read_state(|state: &ContextState| state.exit_requested, false)
+    }
+
+    /// Updates the graceful exit requested flag, notifying listeners when changed.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Context reference.
+    /// - `bool` - Whether exit is requested.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the flag changed.
+    pub fn set_exit_requested(&self, value: bool) -> bool {
+        let Self { shared, .. } = self;
+        shared.update_field(
+            ContextStateField::ExitRequested,
+            |state: &mut ContextState| {
+                if state.exit_requested == value {
+                    false
+                } else {
+                    state.exit_requested = value;
+                    true
+                }
+            },
+        )
+    }
+
+    /// Returns the canonical cross-platform application lifecycle state.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Context reference.
+    ///
+    /// # Returns
+    ///
+    /// - `AppState` - Current lifecycle state (`Active`, `Inactive`, `Background`, `Terminated`).
+    #[must_use]
+    pub fn app_state(&self) -> AppState {
+        core_on_context_state_read(self, ContextStateField::AppState);
+        let Self { shared, .. } = self;
+        shared.read_state(|state: &ContextState| state.app_state, AppState::Active)
+    }
+
+    /// Updates the canonical application lifecycle state, notifying listeners when changed.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Context reference.
+    /// - `AppState` - Updated application lifecycle state.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the state changed.
+    pub fn set_app_state(&self, value: AppState) -> bool {
+        let Self { shared, .. } = self;
+        shared.update_field(ContextStateField::AppState, |state: &mut ContextState| {
+            if state.app_state == value {
+                false
+            } else {
+                state.app_state = value;
+                true
+            }
+        })
+    }
+
+    /// Returns the live host network reachability status.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Context reference.
+    ///
+    /// # Returns
+    ///
+    /// - `NetworkStatus` - Current network reachability status.
+    #[must_use]
+    pub fn network_status(&self) -> NetworkStatus {
+        core_on_context_state_read(self, ContextStateField::NetworkStatus);
+        let Self { shared, .. } = self;
+        shared.read_state(
+            |state: &ContextState| state.network_status,
+            NetworkStatus::Online,
+        )
+    }
+
+    /// Updates the live host network reachability status, notifying listeners when changed.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Context reference.
+    /// - `NetworkStatus` - Updated network status.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the status changed.
+    pub fn set_network_status(&self, value: NetworkStatus) -> bool {
+        let Self { shared, .. } = self;
+        shared.update_field(
+            ContextStateField::NetworkStatus,
+            |state: &mut ContextState| {
+                if state.network_status == value {
+                    false
+                } else {
+                    state.network_status = value;
+                    true
+                }
+            },
+        )
+    }
+
+    /// Returns whether the soft virtual keyboard / IME is currently visible.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Context reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the soft keyboard is visible.
+    #[must_use]
+    pub fn keyboard_visible(&self) -> bool {
+        core_on_context_state_read(self, ContextStateField::KeyboardVisible);
+        let Self { shared, .. } = self;
+        shared.read_state(|state: &ContextState| state.keyboard_visible, false)
+    }
+
+    /// Updates soft virtual keyboard visibility, notifying listeners when changed.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Context reference.
+    /// - `bool` - Whether the soft keyboard is visible.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when visibility changed.
+    pub fn set_keyboard_visible(&self, value: bool) -> bool {
+        let Self { shared, .. } = self;
+        shared.update_field(
+            ContextStateField::KeyboardVisible,
+            |state: &mut ContextState| {
+                if state.keyboard_visible == value {
+                    false
+                } else {
+                    state.keyboard_visible = value;
+                    true
+                }
+            },
+        )
+    }
+
+    /// Returns the current soft virtual keyboard height in logical pixels (`0.0` when hidden).
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Context reference.
+    ///
+    /// # Returns
+    ///
+    /// - `f32` - Keyboard height in logical pixels.
+    #[must_use]
+    pub fn keyboard_height(&self) -> f32 {
+        core_on_context_state_read(self, ContextStateField::KeyboardHeight);
+        let Self { shared, .. } = self;
+        shared.read_state(|state: &ContextState| state.keyboard_height, 0.0)
+    }
+
+    /// Updates the soft virtual keyboard height, notifying listeners when changed.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Context reference.
+    /// - `f32` - Keyboard height in logical pixels.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the height changed.
+    pub fn set_keyboard_height(&self, value: f32) -> bool {
+        let Self { shared, .. } = self;
+        shared.update_field(
+            ContextStateField::KeyboardHeight,
+            |state: &mut ContextState| {
+                if state.keyboard_height.to_bits() == value.to_bits() {
+                    false
+                } else {
+                    state.keyboard_height = value;
+                    true
+                }
+            },
+        )
+    }
+
+    /// Returns the current screen or window orientation.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Context reference.
+    ///
+    /// # Returns
+    ///
+    /// - `ScreenOrientation` - Active orientation.
+    #[must_use]
+    pub fn orientation(&self) -> ScreenOrientation {
+        core_on_context_state_read(self, ContextStateField::Orientation);
+        let Self { shared, .. } = self;
+        shared.read_state(
+            |state: &ContextState| state.orientation,
+            ScreenOrientation::Landscape,
+        )
+    }
+
+    /// Updates the screen or window orientation, notifying listeners when changed.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Context reference.
+    /// - `ScreenOrientation` - Updated orientation.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when orientation changed.
+    pub fn set_orientation(&self, value: ScreenOrientation) -> bool {
+        let Self { shared, .. } = self;
+        shared.update_field(
+            ContextStateField::Orientation,
+            |state: &mut ContextState| {
+                if state.orientation == value {
+                    false
+                } else {
+                    state.orientation = value;
+                    true
+                }
+            },
+        )
+    }
+
+    /// Returns whether host OS battery saver / low-power mode is enabled.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Context reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when low-power mode is active.
+    #[must_use]
+    pub fn low_power_mode(&self) -> bool {
+        core_on_context_state_read(self, ContextStateField::LowPowerMode);
+        let Self { shared, .. } = self;
+        shared.read_state(|state: &ContextState| state.low_power_mode, false)
+    }
+
+    /// Updates the host OS low-power mode flag, notifying listeners when changed.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Context reference.
+    /// - `bool` - Whether low-power mode is active.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the flag changed.
+    pub fn set_low_power_mode(&self, value: bool) -> bool {
+        let Self { shared, .. } = self;
+        shared.update_field(
+            ContextStateField::LowPowerMode,
+            |state: &mut ContextState| {
+                if state.low_power_mode == value {
+                    false
+                } else {
+                    state.low_power_mode = value;
+                    true
+                }
+            },
+        )
+    }
+
+    /// Returns the active OS/browser preferred BCP-47 locale tag.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Context reference.
+    ///
+    /// # Returns
+    ///
+    /// - `String` - Cloned BCP-47 locale string.
+    #[must_use]
+    pub fn locale(&self) -> String {
+        core_on_context_state_read(self, ContextStateField::Locale);
+        let Self { shared, .. } = self;
+        shared.read_state(
+            |state: &ContextState| state.locale.clone(),
+            DEFAULT_SYSTEM_LOCALE.to_string(),
+        )
+    }
+
+    /// Updates the active BCP-47 locale tag, notifying listeners when changed.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Context reference.
+    /// - `String` - Updated locale tag.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the locale changed.
+    pub fn set_locale(&self, value: String) -> bool {
+        let Self { shared, .. } = self;
+        shared.update_field(ContextStateField::Locale, |state: &mut ContextState| {
+            if state.locale == value {
+                false
+            } else {
+                state.locale = value;
+                true
+            }
+        })
+    }
+
+    /// Returns whether the primary application window currently holds input focus.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Context reference.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when focused.
+    #[must_use]
+    pub fn window_focused(&self) -> bool {
+        core_on_context_state_read(self, ContextStateField::WindowFocused);
+        let Self { shared, .. } = self;
+        shared.read_state(|state: &ContextState| state.window_focused, true)
+    }
+
+    /// Updates primary window focus state, notifying listeners when changed.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Context reference.
+    /// - `bool` - Whether the window is focused.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when focus state changed.
+    pub fn set_window_focused(&self, value: bool) -> bool {
+        let Self { shared, .. } = self;
+        shared.update_field(
+            ContextStateField::WindowFocused,
+            |state: &mut ContextState| {
+                if state.window_focused == value {
+                    false
+                } else {
+                    state.window_focused = value;
+                    true
+                }
+            },
+        )
+    }
+
+    /// Returns the live screen-aligned 6-DOF device motion sensor sample.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Context reference.
+    ///
+    /// # Returns
+    ///
+    /// - `DeviceMotionSample` - Current motion sample.
+    #[must_use]
+    pub fn device_motion(&self) -> DeviceMotionSample {
+        core_on_context_state_read(self, ContextStateField::DeviceMotion);
+        let Self { shared, .. } = self;
+        shared.read_state(
+            |state: &ContextState| state.device_motion,
+            DeviceMotionSample::default(),
+        )
+    }
+
+    /// Updates the live 6-DOF device motion sensor sample, notifying listeners when changed.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Context reference.
+    /// - `DeviceMotionSample` - Updated motion sample.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the sample changed.
+    pub fn set_device_motion(&self, value: DeviceMotionSample) -> bool {
+        let Self { shared, .. } = self;
+        shared.update_field(
+            ContextStateField::DeviceMotion,
+            |state: &mut ContextState| {
+                if state.device_motion == value {
+                    false
+                } else {
+                    state.device_motion = value;
+                    true
+                }
+            },
+        )
+    }
+
+    /// Returns the most recently received deep link event, if any.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Context reference.
+    ///
+    /// # Returns
+    ///
+    /// - `Option<DeepLinkEvent>` - Cloned deep link event payload.
+    #[must_use]
+    pub fn deep_link(&self) -> Option<DeepLinkEvent> {
+        core_on_context_state_read(self, ContextStateField::DeepLink);
+        let Self { shared, .. } = self;
+        shared.read_state(|state: &ContextState| state.deep_link.clone(), None)
+    }
+
+    /// Updates the latest received deep link event, notifying listeners when changed.
+    ///
+    /// # Arguments
+    ///
+    /// - `&Self` - Context reference.
+    /// - `Option<DeepLinkEvent>` - New deep link event or `None` to clear.
+    ///
+    /// # Returns
+    ///
+    /// - `bool` - `true` when the deep link changed.
+    pub fn set_deep_link(&self, value: Option<DeepLinkEvent>) -> bool {
+        let Self { shared, .. } = self;
+        shared.update_field(ContextStateField::DeepLink, |state: &mut ContextState| {
+            if state.deep_link == value {
+                false
+            } else {
+                state.deep_link = value;
+                true
+            }
+        })
     }
 
     /// Returns a cloned handle to the active cross-platform persistent key-value storage backend.
@@ -8879,21 +12295,7 @@ impl Context {
         handle.clear().is_ok()
     }
 
-    /// Returns the reactive `Signal<bool>` indicating whether immersive fullscreen mode is active.
-    ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Context reference.
-    ///
-    /// # Returns
-    ///
-    /// - `Signal<bool>` - Reactive immersive fullscreen state signal.
-    #[must_use]
-    pub fn immersive_fullscreen_signal(&self) -> Signal<bool> {
-        self.get_immersive_fullscreen()
-    }
-
-    /// Reads whether immersive fullscreen mode is currently active, subscribing the enclosing reactive scope.
+    /// Reads whether immersive fullscreen mode is currently active.
     ///
     /// # Arguments
     ///
@@ -8904,10 +12306,12 @@ impl Context {
     /// - `bool` - `true` while immersive fullscreen is active.
     #[must_use]
     pub fn is_immersive_fullscreen(&self) -> bool {
-        self.get_immersive_fullscreen().get()
+        core_on_context_state_read(self, ContextStateField::ImmersiveFullscreen);
+        let Self { shared, .. } = self;
+        shared.read_state(|state: &ContextState| state.immersive_fullscreen, false)
     }
 
-    /// Explicitly sets immersive fullscreen state across both reactive UI chrome and OS system bars.
+    /// Explicitly sets immersive fullscreen state across UI chrome and OS system bars.
     ///
     /// # Arguments
     ///
@@ -8915,18 +12319,7 @@ impl Context {
     /// - `bool` - `true` to enter immersive fullscreen; `false` to exit and restore bars.
     pub fn set_immersive_fullscreen(&self, enabled: bool) {
         let Self { shared, .. } = self;
-        let changed: bool = if enabled {
-            if shared.fullscreen_depth.get() == 0 {
-                shared.fullscreen_depth.set(1);
-            }
-            self.get_immersive_fullscreen().set_if_changed(true)
-        } else {
-            shared.fullscreen_depth.set(0);
-            self.get_immersive_fullscreen().set_if_changed(false)
-        };
-        if changed {
-            notify_frame_needed();
-        }
+        let _: bool = shared.set_immersive_fullscreen_state(enabled);
     }
 
     /// Increments the nested immersive fullscreen entry count and activates fullscreen mode.
@@ -8938,7 +12331,18 @@ impl Context {
         let Self { shared, .. } = self;
         let next: u32 = shared.fullscreen_depth.get().saturating_add(1);
         shared.fullscreen_depth.set(next);
-        if self.get_immersive_fullscreen().set_if_changed(true) {
+        let changed: bool = shared.update_field(
+            ContextStateField::ImmersiveFullscreen,
+            |state: &mut ContextState| {
+                if state.immersive_fullscreen {
+                    false
+                } else {
+                    state.immersive_fullscreen = true;
+                    true
+                }
+            },
+        );
+        if changed {
             notify_frame_needed();
         }
     }
@@ -8952,23 +12356,22 @@ impl Context {
         let Self { shared, .. } = self;
         let next: u32 = shared.fullscreen_depth.get().saturating_sub(1);
         shared.fullscreen_depth.set(next);
-        if next == 0 && self.get_immersive_fullscreen().set_if_changed(false) {
-            notify_frame_needed();
+        if next == 0 {
+            let changed: bool = shared.update_field(
+                ContextStateField::ImmersiveFullscreen,
+                |state: &mut ContextState| {
+                    if !state.immersive_fullscreen {
+                        false
+                    } else {
+                        state.immersive_fullscreen = false;
+                        true
+                    }
+                },
+            );
+            if changed {
+                notify_frame_needed();
+            }
         }
-    }
-
-    /// Returns the reactive `Signal<AppState>` tracking canonical cross-platform application lifecycle state.
-    ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Context reference.
-    ///
-    /// # Returns
-    ///
-    /// - `Signal<AppState>` - Reactive lifecycle state signal.
-    #[must_use]
-    pub fn app_state_signal(&self) -> Signal<AppState> {
-        self.get_app_state()
     }
 
     /// Dispatches a page-level `SystemEvent::Appear` to all currently active non-frozen hooks and visible observers.
@@ -9169,7 +12572,7 @@ impl Context {
     ///
     /// - `&Self` - Context reference.
     pub fn request_exit(&self) {
-        let _: bool = self.get_exit_requested().set_if_changed(true);
+        let _: bool = self.set_exit_requested(true);
         let _: bool = dispatch_native_action(NATIVE_ACTION_EXIT, "", "");
     }
 
@@ -9220,34 +12623,6 @@ impl Context {
             |tree: &mut SceneTree| tree.create_text(content, style),
             NodeId::default(),
         )
-    }
-
-    /// Creates a reactive `Text` node whose content updates surgically whenever tracked signals change.
-    ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Build context.
-    /// - `Style` - Text style.
-    /// - `CallbackFn` - Reactive text producer.
-    ///
-    /// # Returns
-    ///
-    /// - `NodeId` - Created reactive text node handle.
-    pub fn reactive_text<CallbackFn>(&mut self, style: Style, producer: CallbackFn) -> NodeId
-    where
-        CallbackFn: FnMut() -> String + 'static,
-    {
-        let node_id: NodeId = self.text(String::new(), style);
-        let handle: SceneHandle = self.get_scene().clone();
-        let (scope, _): (Scope, Effect) =
-            Scope::run(|_: Scope| handle.bind_text(node_id, producer));
-        self.get_scene().with_write(
-            |tree: &mut SceneTree| {
-                tree.attach_scope(node_id, scope);
-            },
-            (),
-        );
-        node_id
     }
 
     /// Creates a `ScrollView` node with the given style.
@@ -9412,28 +12787,6 @@ impl Context {
         self.get_scene().with_write(
             |tree: &mut SceneTree| {
                 tree.append_children(parent, children);
-            },
-            (),
-        );
-    }
-
-    /// Binds a reactive `Style` closure to `node_id` and attaches its disposal `Scope` automatically.
-    ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Build context.
-    /// - `NodeId` - Target scene node.
-    /// - `CallbackFn` - Reactive `Style` producer closure.
-    pub fn bind_style<CallbackFn>(&mut self, node_id: NodeId, producer: CallbackFn)
-    where
-        CallbackFn: FnMut() -> Style + 'static,
-    {
-        let handle: SceneHandle = self.get_scene().clone();
-        let (scope, _): (Scope, Effect) =
-            Scope::run(|_: Scope| handle.bind_style(node_id, producer));
-        self.get_scene().with_write(
-            |tree: &mut SceneTree| {
-                tree.attach_scope(node_id, scope);
             },
             (),
         );
@@ -9836,341 +13189,6 @@ impl Context {
         self.get_scene().start_transition(transition);
     }
 
-    /// Mounts a reactive dynamic subtree whose children rebuild cleanly inside an isolated `Scope`.
-    ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Build context.
-    /// - `NodeId` - Host container node.
-    /// - `CallbackFn` - Reactive zero-`ctx` builder returning child `NodeId` values.
-    pub fn bind_children<CallbackFn>(&mut self, host: NodeId, mut builder: CallbackFn)
-    where
-        CallbackFn: FnMut() -> Vec<NodeId> + 'static,
-    {
-        let ctx_clone: Self = self.clone();
-        let handle: SceneHandle = self.get_scene().clone();
-        let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-            Effect::new(move || {
-                let (child_scope, children): (Scope, Vec<NodeId>) =
-                    Scope::run(|_: Scope| with_context(ctx_clone.clone(), &mut builder));
-                let first_opt: Option<NodeId> = children.first().copied();
-                handle.replace_children_safe(host, children);
-                if let Some(first) = first_opt {
-                    handle.mutate(move |tree: &mut SceneTree| {
-                        tree.attach_scope(first, child_scope);
-                    });
-                } else {
-                    child_scope.dispose();
-                }
-            })
-        });
-        self.get_scene().mutate(move |tree: &mut SceneTree| {
-            tree.attach_scope(host, scope);
-        });
-    }
-
-    /// Mounts a zero-cost-happy-path panic-isolating error boundary protecting mount, reactive effects, events, and canvas paint.
-    ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Mutable build context.
-    /// - `SceneErrorBoundaryConfig` - Boundary name, circuit-breaker limits, optional style, reset key, and error hook.
-    /// - `ContentFn` - Lazy protected subtree builder executed inside the boundary isolation domain.
-    /// - `FallbackFn` - Fallback builder invoked with `(&FaultRecord, ErrorBoundaryTelemetry, ErrorBoundaryRetryHandle)` on panic.
-    ///
-    /// # Returns
-    ///
-    /// - `NodeId` - Host container node isolating all descendant panics.
-    #[must_use]
-    pub fn mount_error_boundary<ContentFn, FallbackFn>(
-        &mut self,
-        config: SceneErrorBoundaryConfig,
-        mut content_builder: ContentFn,
-        mut fallback_builder: FallbackFn,
-    ) -> NodeId
-    where
-        ContentFn: FnMut() -> NodeId + 'static,
-        FallbackFn: FnMut(&FaultRecord, ErrorBoundaryTelemetry, ErrorBoundaryRetryHandle) -> NodeId
-            + 'static,
-    {
-        let mut host_style: Style = Style::default();
-        let _: &mut LayoutStyle = host_style
-            .get_mut_layout()
-            .set_flex_direction(FlexDirection::Column)
-            .set_width(Length::Percent(100.0));
-        if let Some(override_style) = config.get_style() {
-            host_style = host_style.apply(override_style);
-        }
-        let host: NodeId = self.view(host_style);
-        let boundary_name: String = config.get_name().clone();
-        let max_faults: u32 = config.get_max_consecutive_faults();
-        let history_limit: usize = config.get_history_limit();
-        let reset_key: Option<Signal<u64>> = config.get_reset_key();
-        let on_error: Option<ErrorBoundaryNoticeFn> = config.on_error_callback();
-        let ctx_clone: Self = self.clone();
-        let handle: SceneHandle = self.get_scene().clone();
-        let disposed: Rc<Cell<bool>> = Rc::new(Cell::new(false));
-        let boundary_state: Rc<RefCell<ErrorBoundary>> = Rc::new(RefCell::new(
-            ErrorBoundary::with_limits(boundary_name.clone(), max_faults, history_limit),
-        ));
-        let (outer_scope, _): (Scope, ()) = Scope::run(|_: Scope| {
-            let fault_signal: Signal<Option<FaultRecord>> = Signal::new(None);
-            let attempt_signal: Signal<u64> = Signal::new(0);
-            let retry_handle: ErrorBoundaryRetryHandle = ErrorBoundaryRetryHandle::new(
-                Rc::clone(&boundary_state),
-                fault_signal,
-                attempt_signal,
-                Rc::clone(&disposed),
-            );
-            let trip_boundary: Rc<RefCell<ErrorBoundary>> = Rc::clone(&boundary_state);
-            let trip_name: String = boundary_name.clone();
-            let trip_on_error: Option<ErrorBoundaryNoticeFn> = on_error.clone();
-            let trip_disposed: Rc<Cell<bool>> = Rc::clone(&disposed);
-            let trip_fn: ErrorBoundaryTripFn =
-                Rc::new(move |origin: FaultOrigin, message: String| {
-                    if trip_disposed.get() {
-                        return;
-                    }
-                    let ts_ms: u64 = context_monotonic_wall_ms();
-                    let recorded: Option<(FaultRecord, ErrorBoundaryTelemetry)> = trip_boundary
-                        .try_borrow_mut()
-                        .ok()
-                        .map(|mut guard: RefMut<'_, ErrorBoundary>| {
-                            let rec: FaultRecord =
-                                guard.record_fault(origin, &trip_name, message, ts_ms);
-                            let tel: ErrorBoundaryTelemetry = guard.telemetry();
-                            (rec, tel)
-                        });
-                    let Some((record, telemetry)) = recorded else {
-                        return;
-                    };
-                    if let Some(cb) = trip_on_error.as_ref() {
-                        let _: Result<(), String> = run_isolated(|| {
-                            cb(&record, telemetry);
-                        });
-                    }
-                    untracked(|| {
-                        fault_signal.set(Some(record));
-                    });
-                });
-            let tripper: Rc<ErrorBoundaryTripper> = Rc::new(ErrorBoundaryTripper::new(
-                Rc::clone(&disposed),
-                Rc::clone(&boundary_state),
-                trip_fn,
-            ));
-            handle.register_error_boundary(host, Rc::clone(&tripper));
-            let cleanup_handle: SceneHandle = handle.clone();
-            let cleanup_disposed: Rc<Cell<bool>> = Rc::clone(&disposed);
-            on_cleanup(move || {
-                cleanup_disposed.set(true);
-                cleanup_handle.unregister_error_boundary(host);
-            });
-            if let Some(key_sig) = reset_key {
-                let mut initialized: bool = false;
-                let mut last_key: u64 = 0;
-                let watcher_retry: ErrorBoundaryRetryHandle = retry_handle.clone();
-                let _: Effect = Effect::new(move || {
-                    let next_key: u64 = key_sig.get();
-                    if !initialized {
-                        initialized = true;
-                        last_key = next_key;
-                        return;
-                    }
-                    if next_key != last_key {
-                        last_key = next_key;
-                        let _: bool = watcher_retry.reset_all();
-                    }
-                });
-            }
-            let eff_boundary: Rc<RefCell<ErrorBoundary>> = Rc::clone(&boundary_state);
-            let eff_name: String = boundary_name.clone();
-            let eff_on_error: Option<ErrorBoundaryNoticeFn> = on_error.clone();
-            let eff_handle: SceneHandle = handle.clone();
-            let eff_ctx: Self = ctx_clone.clone();
-            let eff_tripper: Rc<ErrorBoundaryTripper> = Rc::clone(&tripper);
-            let eff_retry: ErrorBoundaryRetryHandle = retry_handle.clone();
-            let _: Effect = Effect::new(move || {
-                let current_fault: Option<FaultRecord> = fault_signal.get();
-                let _attempt: u64 = attempt_signal.get();
-                let render_fault: Option<FaultRecord> = if let Some(record) = current_fault {
-                    Some(record)
-                } else {
-                    let mount_ctx: Self = eff_ctx.clone();
-                    let mount_tripper: Rc<ErrorBoundaryTripper> = Rc::clone(&eff_tripper);
-                    let (child_scope, mount_res): (Scope, Result<NodeId, String>) =
-                        Scope::run(|_: Scope| {
-                            with_context(mount_ctx, || {
-                                with_active_error_boundary(mount_tripper, || {
-                                    run_isolated(&mut content_builder)
-                                })
-                            })
-                        });
-                    match mount_res {
-                        Ok(child_id) => {
-                            if let Some(sync_fault) = fault_signal.get_untracked() {
-                                child_scope.dispose();
-                                eff_handle.mutate(move |tree: &mut SceneTree| {
-                                    tree.dispose_subtree(child_id);
-                                });
-                                Some(sync_fault)
-                            } else {
-                                eff_handle.replace_children_safe(host, vec![child_id]);
-                                eff_handle.mutate(move |tree: &mut SceneTree| {
-                                    tree.attach_scope(child_id, child_scope);
-                                });
-                                if let Ok(mut guard) = eff_boundary.try_borrow_mut() {
-                                    guard.record_success();
-                                }
-                                None
-                            }
-                        }
-                        Err(mount_err) => {
-                            child_scope.dispose();
-                            let ts_ms: u64 = context_monotonic_wall_ms();
-                            let recorded: Option<(FaultRecord, ErrorBoundaryTelemetry)> =
-                                eff_boundary.try_borrow_mut().ok().map(
-                                    |mut guard: RefMut<'_, ErrorBoundary>| {
-                                        let rec: FaultRecord = guard.record_fault(
-                                            FaultOrigin::ComponentMount,
-                                            &eff_name,
-                                            mount_err,
-                                            ts_ms,
-                                        );
-                                        let tel: ErrorBoundaryTelemetry = guard.telemetry();
-                                        (rec, tel)
-                                    },
-                                );
-                            if let Some((record, telemetry)) = recorded {
-                                if let Some(cb) = eff_on_error.as_ref() {
-                                    let _: Result<(), String> = run_isolated(|| {
-                                        cb(&record, telemetry);
-                                    });
-                                }
-                                Some(record)
-                            } else {
-                                None
-                            }
-                        }
-                    }
-                };
-                if let Some(fault_record) = render_fault {
-                    let telemetry: ErrorBoundaryTelemetry = eff_boundary
-                        .try_borrow()
-                        .map(|guard: Ref<'_, ErrorBoundary>| guard.telemetry())
-                        .unwrap_or_default();
-                    let fb_ctx: Self = eff_ctx.clone();
-                    let fb_retry: ErrorBoundaryRetryHandle = eff_retry.clone();
-                    let (fb_scope, fb_res): (Scope, Result<NodeId, String>) =
-                        Scope::run(|_: Scope| {
-                            with_context(fb_ctx, || {
-                                run_isolated(|| {
-                                    fallback_builder(&fault_record, telemetry, fb_retry)
-                                })
-                            })
-                        });
-                    match fb_res {
-                        Ok(fb_id) => {
-                            eff_handle.replace_children_safe(host, vec![fb_id]);
-                            eff_handle.mutate(move |tree: &mut SceneTree| {
-                                tree.attach_scope(fb_id, fb_scope);
-                            });
-                        }
-                        Err(fb_err) => {
-                            fb_scope.dispose();
-                            let emergency_text: String =
-                                format!("{ERROR_BOUNDARY_EMERGENCY_PREFIX}{fb_err}");
-                            let emergency_id: NodeId = eff_handle.with_write(
-                                |tree: &mut SceneTree| {
-                                    tree.create_node(
-                                        NodeKind::Text(emergency_text),
-                                        Style::default(),
-                                    )
-                                },
-                                NodeId::default(),
-                            );
-                            if emergency_id != NodeId::default() {
-                                eff_handle.replace_children_safe(host, vec![emergency_id]);
-                            }
-                        }
-                    }
-                }
-            });
-        });
-        self.get_scene().mutate(move |tree: &mut SceneTree| {
-            tree.attach_scope(host, outer_scope);
-        });
-        host
-    }
-
-    /// Mounts a keyed reactive child list reconciling items in O(N) by key `K` so unchanged items retain their mounted `NodeId` and `Scope`.
-    ///
-    /// # Arguments
-    ///
-    /// - `&Self` - Build context.
-    /// - `NodeId` - Host container node.
-    /// - `Items` - Reactive producer returning the ordered list of item data `Vec<T>`.
-    /// - `KeyFn` - Pure key extractor mapping `&T` to a stable key `K`.
-    /// - `RenderFn` - Item builder mounting one child `NodeId` for a newly inserted item `T`.
-    pub fn bind_children_keyed<ValueType, KeyType, Items, KeyFn, RenderFn>(
-        &mut self,
-        host: NodeId,
-        mut items_fn: Items,
-        mut key_fn: KeyFn,
-        mut render_fn: RenderFn,
-    ) where
-        ValueType: 'static,
-        KeyType: Eq + Hash + 'static,
-        Items: FnMut() -> Vec<ValueType> + 'static,
-        KeyFn: FnMut(&ValueType) -> KeyType + 'static,
-        RenderFn: FnMut(ValueType) -> NodeId + 'static,
-    {
-        let ctx_clone: Self = self.clone();
-        let handle: SceneHandle = self.get_scene().clone();
-        let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-            let mut live_nodes: HashMap<KeyType, NodeId> = HashMap::new();
-            let mut next_map: HashMap<KeyType, NodeId> = HashMap::new();
-            let mut prev_children: Vec<NodeId> = Vec::new();
-            Effect::new(move || {
-                let next_items: Vec<ValueType> = items_fn();
-                next_map.clear();
-                next_map.reserve(next_items.len());
-                let mut next_children: Vec<NodeId> = Vec::with_capacity(next_items.len());
-                let mut new_scopes: Vec<(NodeId, Scope)> = Vec::new();
-                for item in next_items.into_iter() {
-                    let key: KeyType = key_fn(&item);
-                    if let Some(existing_id) = live_nodes.remove(&key) {
-                        next_children.push(existing_id);
-                        let _: Option<NodeId> = next_map.insert(key, existing_id);
-                    } else {
-                        let (item_scope, mounted_id): (Scope, NodeId) = Scope::run(|_: Scope| {
-                            with_context(ctx_clone.clone(), || render_fn(item))
-                        });
-                        new_scopes.push((mounted_id, item_scope));
-                        next_children.push(mounted_id);
-                        let _: &mut NodeId = next_map.entry(key).or_insert(mounted_id);
-                    }
-                }
-                swap(&mut live_nodes, &mut next_map);
-                next_map.clear();
-                let order_changed: bool = next_children != prev_children;
-                if order_changed {
-                    prev_children = next_children.clone();
-                    handle.replace_children_safe(host, next_children);
-                }
-                if !new_scopes.is_empty() {
-                    handle.mutate(move |tree: &mut SceneTree| {
-                        for (nid, item_scope) in new_scopes.into_iter() {
-                            tree.attach_scope(nid, item_scope);
-                        }
-                    });
-                }
-            })
-        });
-        self.get_scene().mutate(move |tree: &mut SceneTree| {
-            tree.attach_scope(host, scope);
-        });
-    }
-
     /// Discards all pending one-shot timeout callbacks outside the timer queue `RefCell` borrow.
     pub(crate) fn clear_pending_timers(&self) {
         let Self { shared, .. } = self;
@@ -10429,42 +13447,6 @@ impl TextNodeContent for Cow<'_, str> {
     }
 }
 
-/// `TextNodeContent` implementation mounting any `FnMut() -> S` closure or function item as a reactive text node.
-impl<CallbackFn, TextValue> TextNodeContent for CallbackFn
-where
-    CallbackFn: FnMut() -> TextValue + 'static,
-    TextValue: Into<String>,
-{
-    /// Mounts a reactive text scene node bound to this closure or function item.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Reactive text producer closure.
-    /// - `&mut Context` - Active scene build context.
-    /// - `Style` - Resolved text style.
-    ///
-    /// # Returns
-    ///
-    /// - `NodeId` - Mounted reactive text node handle.
-    fn mount_text_content(mut self, ctx: &mut Context, style: Style) -> NodeId {
-        ctx.reactive_text(style, move || self().into())
-    }
-
-    /// Mounts a reactive text scene node bound to this closure or function item using the ambient `Context` without cloning it.
-    ///
-    /// # Arguments
-    ///
-    /// - `Self` - Reactive text producer closure.
-    /// - `Style` - Resolved text style.
-    ///
-    /// # Returns
-    ///
-    /// - `NodeId` - Mounted reactive text node handle.
-    fn mount_text_current(mut self, style: Style) -> NodeId {
-        mount_reactive_text(style, move || self().into())
-    }
-}
-
 /// Static associated API wrappers on `Context`.
 impl Context {
     /// Runs `operation` with `ctx` bound as the active ambient `Context`, restoring any previous context on exit.
@@ -10514,47 +13496,30 @@ impl Context {
         current_platform()
     }
 
-    /// Mounts a reactive `Text` node in the ambient `Context` without cloning the full `Context` struct.
-    ///
-    /// # Arguments
-    ///
-    /// - `Style` - Initial text style.
-    /// - `CallbackFn` - Reactive text producer closure.
+    /// Returns a monotonic wall-clock timestamp in milliseconds portable across Native and WebAssembly targets.
     ///
     /// # Returns
     ///
-    /// - `NodeId` - Created reactive text node handle.
-    pub fn mount_reactive_text<CallbackFn>(style: Style, producer: CallbackFn) -> NodeId
-    where
-        CallbackFn: FnMut() -> String + 'static,
-    {
-        mount_reactive_text(style, producer)
+    /// - `u64` - Monotonic elapsed wall-clock milliseconds.
+    #[must_use]
+    pub fn monotonic_wall_ms() -> u64 {
+        context_monotonic_wall_ms()
     }
 
-    /// Binds a reactive `Style` closure onto `node_id` in the ambient `Context` without cloning `Context`.
+    /// Invokes `operation` with a shared reference to the ambient `Context` without cloning `Context` when bound.
     ///
     /// # Arguments
     ///
-    /// - `NodeId` - Target scene node handle.
-    /// - `CallbackFn` - Reactive `Style` producer closure.
-    pub fn bind_style_current<CallbackFn>(node_id: NodeId, producer: CallbackFn)
-    where
-        CallbackFn: FnMut() -> Style + 'static,
-    {
-        bind_style_current(node_id, producer)
-    }
-
-    /// Mounts a reactive child builder onto `host` using the ambient `Context`.
+    /// - `CallbackFn` - Closure receiving `&Context`.
     ///
-    /// # Arguments
+    /// # Returns
     ///
-    /// - `NodeId` - Host container node handle.
-    /// - `CallbackFn` - Reactive child builder returning ordered `NodeId` values.
-    pub fn bind_children_current<CallbackFn>(host: NodeId, builder: CallbackFn)
+    /// - `ReturnValue` - Value returned by `operation`.
+    pub fn with_current<CallbackFn, ReturnValue>(operation: CallbackFn) -> ReturnValue
     where
-        CallbackFn: FnMut() -> Vec<NodeId> + 'static,
+        CallbackFn: FnOnce(&Context) -> ReturnValue,
     {
-        bind_children_current(host, builder)
+        with_current_context(operation)
     }
 
     /// Converts any string-like value into an owned `String` for declarative `view!` macro expansion.

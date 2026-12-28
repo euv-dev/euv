@@ -156,8 +156,22 @@ impl EuvAutocomplete {
             empty_text,
             on_select,
             style,
+            parts,
             ..
         } = self;
+        let input_ov: Option<Style> = parts.get(EuvUiPart::Input);
+        let popover_ov: Option<Style> = EuvPartStyles::combine_optional(
+            parts.get(EuvUiPart::Menu),
+            parts.get(EuvUiPart::Popover),
+        );
+        let item_ov: Option<Style> = parts.get(EuvUiPart::Item);
+        let active_item_ov: Option<Style> = parts.get(EuvUiPart::ActiveItem);
+        let hover_ov: Option<Style> = parts.get(EuvUiPart::ItemHover);
+        let text_ov: Option<Style> = EuvPartStyles::combine_optional(
+            parts.get(EuvUiPart::Text),
+            parts.get(EuvUiPart::Label),
+        );
+        let empty_ov: Option<Style> = parts.get(EuvUiPart::Empty);
         let suggestions_rc: Rc<[String]> = Rc::from(suggestions.as_slice());
         let resolved_placeholder: String = if placeholder.trim().is_empty() {
             AUTOCOMPLETE_DEFAULT_PLACEHOLDER.to_string()
@@ -181,7 +195,7 @@ impl EuvAutocomplete {
             if disabled { Paint::Opacity(Opacity::Number(INPUT_DISABLED_OPACITY)) } else { Paint::Opacity(Opacity::Opaque) }
             Interact::Cursor(if disabled { CursorIcon::NotAllowed } else { CursorIcon::Default })
         };
-        let root_style: Style = root_base_style.with_overrides(*style);
+        let root_style: Style = parts.apply_root(root_base_style, *style);
         let input_style: Style = style! {
             Width::Size(Length::Percent(100.0))
             Height::Size(Length::Number(init_geometry.get_control_md()))
@@ -192,7 +206,8 @@ impl EuvAutocomplete {
             Paint::Background(card_surface.get_bg())
             Paint::Border(Border::new(init_geometry.get_border_width(), card_surface.get_border()))
             Paint::Radius(Length::Number(init_geometry.get_radius_md()))
-        };
+        }
+        .with_overrides(input_ov);
         let popover_style: Style = style! {
             Layout::Display(Display::None)
             Interact::PointerEvents(PointerEvents::None)
@@ -209,7 +224,8 @@ impl EuvAutocomplete {
             Interact::StopEvent(Toggle::On)
             Interact::StopScroll(Toggle::On)
             Layout::ZIndex(ZIndex::Layer(Z_INDEX_FLOATING))
-        };
+        }
+        .with_overrides(popover_ov);
         let on_input_change = move |ui_event: &Event| {
             if disabled {
                 return;
@@ -244,7 +260,8 @@ impl EuvAutocomplete {
                     Space::Padding(Edges::all(SPACE_SM))
                     Text::Size(Length::Number(12.0))
                     Text::Color(empty_fg)
-                };
+                }
+                .with_overrides(empty_ov);
                 return vec![view! {
                     text {
                         style: empty_style
@@ -259,6 +276,13 @@ impl EuvAutocomplete {
                 let is_active: bool = pos == clamped_active;
                 let row_colors: SurfaceColors = Self::option_colors(live_p, is_active, false);
                 let row_hover: SurfaceColors = Self::option_colors(live_p, is_active, true);
+                let cur_item_ov: Option<Style> = if is_active {
+                    EuvPartStyles::combine_optional(item_ov, active_item_ov)
+                } else {
+                    item_ov
+                };
+                let cur_hover_ov: Option<Style> =
+                    EuvPartStyles::combine_optional(cur_item_ov, hover_ov);
                 let row_style: Style = style! {
                     Width::Size(Length::Percent(100.0))
                     Height::Size(Length::Number(live_g.get_control_sm()))
@@ -268,17 +292,20 @@ impl EuvAutocomplete {
                     Paint::Radius(Length::Number(item_radius))
                     Layout::Overflow(Overflow::Hidden)
                     Interact::Cursor(CursorIcon::Pointer)
-                };
+                }
+                .with_overrides(cur_item_ov);
                 let normal_txt_style: Style = style! {
                     Text::Size(Length::Number(13.0))
                     Text::Weight(FontWeight::Normal)
                     Text::Color(row_colors.get_fg())
-                };
+                }
+                .with_overrides(text_ov);
                 let match_txt_style: Style = style! {
                     Text::Size(Length::Number(13.0))
                     Text::Weight(FontWeight::Bold)
                     Text::Color(row_colors.get_fg())
-                };
+                }
+                .with_overrides(text_ov);
                 let chosen_text: String = item_text.clone();
                 let cb_click: Option<EuvInputStrCallback> = cb_for_list.clone();
                 let on_pick = move |_: &Event| {
@@ -340,6 +367,7 @@ impl EuvAutocomplete {
                             let mut h_paint: PaintStyle = rn.style_ref().get_paint();
                             let _: &mut PaintStyle =
                                 h_paint.set_background(Some(row_hover.get_bg()));
+                            EuvPartStyles::reapply_paint_overrides(&mut h_paint, cur_hover_ov);
                             let _: &mut SceneNode = rn.set_hover_style(Some(h_paint));
                         }
                     },
@@ -524,6 +552,7 @@ impl EuvAutocomplete {
                             }
                             let st: &mut Style = inp.get_mut_style();
                             let _: &mut TextStyle = st.get_mut_text().set_color(c_surf.get_fg());
+                            EuvPartStyles::reapply_text_overrides(st.get_mut_text(), input_ov);
                             if !has_trailing {
                                 let _: &mut PaintStyle = st
                                     .get_mut_paint()
@@ -532,6 +561,10 @@ impl EuvAutocomplete {
                                         live_g.get_border_width(),
                                         c_surf.get_border(),
                                     ));
+                                EuvPartStyles::reapply_paint_overrides(
+                                    st.get_mut_paint(),
+                                    input_ov,
+                                );
                             }
                             if let Some(a11y) = inp.get_mut_a11y().as_mut() {
                                 let _: &mut A11yProps = a11y.set_value(next_val);
@@ -552,6 +585,10 @@ impl EuvAutocomplete {
                                     live_g.get_border_width(),
                                     c_surf.get_border(),
                                 ));
+                            EuvPartStyles::reapply_paint_overrides(
+                                frame.get_mut_style().get_mut_paint(),
+                                input_ov,
+                            );
                             tree.mark_dirty(trigger_node, DIRTY_PAINT);
                             update_trailing_action_radii(
                                 tree,
@@ -568,6 +605,10 @@ impl EuvAutocomplete {
                                     live_g.get_border_width(),
                                     c_surf.get_border(),
                                 ));
+                            EuvPartStyles::reapply_paint_overrides(
+                                pop.get_mut_style().get_mut_paint(),
+                                popover_ov,
+                            );
                             tree.mark_dirty(popover_node, DIRTY_PAINT);
                         }
                     },
@@ -713,8 +754,13 @@ impl EuvSearchBar {
             on_submit,
             on_clear,
             style,
+            parts,
             ..
         } = self;
+        let root_ov: Option<Style> = parts.root_override(*style);
+        let icon_ov: Option<Style> = parts.get(EuvUiPart::Icon);
+        let input_ov: Option<Style> = parts.get(EuvUiPart::Input);
+        let clear_ov: Option<Style> = parts.get(EuvUiPart::CloseButton);
         let loading_sig_opt: Option<Signal<bool>> = *loading_signal;
         let resolved_placeholder: String = if placeholder.trim().is_empty() {
             SEARCH_BAR_DEFAULT_PLACEHOLDER.to_string()
@@ -753,12 +799,13 @@ impl EuvSearchBar {
             if disabled { Paint::Opacity(Opacity::Number(INPUT_DISABLED_OPACITY)) } else { Paint::Opacity(Opacity::Opaque) }
             Interact::Cursor(if disabled { CursorIcon::NotAllowed } else { CursorIcon::Default })
         };
-        let mut root_style: Style = root_base_style.with_overrides(*style);
+        let mut root_style: Style = root_base_style.with_overrides(root_ov);
         let _: &mut LayoutStyle = root_style.get_mut_layout().set_flex_wrap(FlexWrap::NoWrap);
         let search_icon_style: Style = style! {
             Text::Color(muted_fg)
             Flex::Shrink(FlexFactor::None)
-        };
+        }
+        .with_overrides(icon_ov);
         let input_style: Style = style! {
             Flex::Grow(FlexFactor::One)
             Flex::Shrink(FlexFactor::One)
@@ -769,7 +816,8 @@ impl EuvSearchBar {
             Text::Size(Length::Number(13.0))
             Text::Color(card_surface.get_fg())
             Layout::Overflow(Overflow::Hidden)
-        };
+        }
+        .with_overrides(input_ov);
         let spinner_wrap_style: Style = style! {
             Layout::Display(if init_loading { Display::Flex } else { Display::None })
             Flex::AlignItems(AlignItems::Center)
@@ -786,12 +834,14 @@ impl EuvSearchBar {
             Paint::Background(clear_idle.get_bg())
             Paint::Radius(Length::Number(RADIUS_PILL))
             Interact::Cursor(CursorIcon::Pointer)
-        };
+        }
+        .with_overrides(clear_ov);
         let clear_txt_style: Style = style! {
             Text::Size(Length::Number(12.0))
             Text::Weight(FontWeight::SemiBold)
             Text::Color(clear_idle.get_fg())
-        };
+        }
+        .with_overrides(clear_ov);
         let on_input_change = move |ui_event: &Event| {
             if disabled {
                 return;
@@ -965,6 +1015,10 @@ impl EuvSearchBar {
                                     live_g.get_border_width(),
                                     c_surf.get_border(),
                                 ));
+                            EuvPartStyles::reapply_paint_overrides(
+                                rn.get_mut_style().get_mut_paint(),
+                                root_ov,
+                            );
                             tree.mark_dirty(root, DIRTY_PAINT);
                         }
                         if let Some(inp) = tree.get_node_mut(input_node) {
@@ -979,6 +1033,10 @@ impl EuvSearchBar {
                                 .get_mut_style()
                                 .get_mut_text()
                                 .set_color(c_surf.get_fg());
+                            EuvPartStyles::reapply_text_overrides(
+                                inp.get_mut_style().get_mut_text(),
+                                input_ov,
+                            );
                             if let Some(a11y) = inp.get_mut_a11y().as_mut() {
                                 let _: &mut A11yProps = a11y.set_value(next_val);
                             }
@@ -1013,8 +1071,13 @@ impl EuvSearchBar {
                                 .get_mut_style()
                                 .get_mut_paint()
                                 .set_background(Some(cl_idle.get_bg()));
+                            EuvPartStyles::reapply_paint_overrides(
+                                cl.get_mut_style().get_mut_paint(),
+                                clear_ov,
+                            );
                             let mut h_paint: PaintStyle = cl.style_ref().get_paint();
                             let _: &mut PaintStyle = h_paint.set_background(Some(cl_hov.get_bg()));
+                            EuvPartStyles::reapply_paint_overrides(&mut h_paint, clear_ov);
                             let _: &mut SceneNode = cl.set_hover_style(Some(h_paint));
                             tree.mark_dirty(clear_node, DIRTY_LAYOUT | DIRTY_PAINT);
                         }
@@ -1023,6 +1086,10 @@ impl EuvSearchBar {
                                 .get_mut_style()
                                 .get_mut_text()
                                 .set_color(cl_idle.get_fg());
+                            EuvPartStyles::reapply_text_overrides(
+                                cl_t.get_mut_style().get_mut_text(),
+                                clear_ov,
+                            );
                             tree.mark_dirty(clear_txt_node, DIRTY_PAINT);
                         }
                         if !trailing_for_theme.is_empty() {
@@ -1301,8 +1368,23 @@ impl EuvMentionInput {
             placeholder,
             on_mention,
             style,
+            parts,
             ..
         } = self;
+        let input_ov: Option<Style> = parts.get(EuvUiPart::Input);
+        let popover_ov: Option<Style> = EuvPartStyles::combine_optional(
+            parts.get(EuvUiPart::Menu),
+            parts.get(EuvUiPart::Popover),
+        );
+        let item_ov: Option<Style> = parts.get(EuvUiPart::Item);
+        let active_item_ov: Option<Style> = parts.get(EuvUiPart::ActiveItem);
+        let hover_ov: Option<Style> = parts.get(EuvUiPart::ItemHover);
+        let label_ov: Option<Style> = EuvPartStyles::combine_optional(
+            parts.get(EuvUiPart::Text),
+            parts.get(EuvUiPart::Label),
+        );
+        let subtitle_ov: Option<Style> = parts.get(EuvUiPart::Subtitle);
+        let empty_ov: Option<Style> = parts.get(EuvUiPart::Empty);
         let candidates_rc: Rc<[EuvMentionCandidate]> = Rc::from(candidates.as_slice());
         let resolved_placeholder: String = if placeholder.trim().is_empty() {
             MENTION_DEFAULT_PLACEHOLDER.to_string()
@@ -1323,7 +1405,7 @@ impl EuvMentionInput {
             if disabled { Paint::Opacity(Opacity::Number(INPUT_DISABLED_OPACITY)) } else { Paint::Opacity(Opacity::Opaque) }
             Interact::Cursor(if disabled { CursorIcon::NotAllowed } else { CursorIcon::Default })
         };
-        let root_style: Style = root_base_style.with_overrides(*style);
+        let root_style: Style = parts.apply_root(root_base_style, *style);
         let input_height: f32 = if multiline {
             MENTION_MULTILINE_HEIGHT
         } else {
@@ -1344,7 +1426,8 @@ impl EuvMentionInput {
             Paint::Background(card_surface.get_bg())
             Paint::Border(Border::new(init_geometry.get_border_width(), card_surface.get_border()))
             Paint::Radius(Length::Number(init_geometry.get_radius_md()))
-        };
+        }
+        .with_overrides(input_ov);
         let popover_style: Style = style! {
             Layout::Display(if init_active { Display::Flex } else { Display::None })
             Interact::PointerEvents(if init_active { PointerEvents::Auto } else { PointerEvents::None })
@@ -1361,7 +1444,8 @@ impl EuvMentionInput {
             Interact::StopEvent(Toggle::On)
             Interact::StopScroll(Toggle::On)
             Layout::ZIndex(ZIndex::Layer(Z_INDEX_FLOATING))
-        };
+        }
+        .with_overrides(popover_ov);
         let on_input_change = move |ui_event: &Event| {
             if disabled {
                 return;
@@ -1398,7 +1482,8 @@ impl EuvMentionInput {
                     Space::Padding(Edges::all(SPACE_SM))
                     Text::Size(Length::Number(12.0))
                     Text::Color(empty_fg)
-                };
+                }
+                .with_overrides(empty_ov);
                 return vec![view! {
                     text {
                         style: empty_style
@@ -1412,6 +1497,13 @@ impl EuvMentionInput {
                 let is_active: bool = pos == clamped_active;
                 let rc: SurfaceColors = Self::candidate_colors(live_p, is_active, false);
                 let rh: SurfaceColors = Self::candidate_colors(live_p, is_active, true);
+                let cur_item_ov: Option<Style> = if is_active {
+                    EuvPartStyles::combine_optional(item_ov, active_item_ov)
+                } else {
+                    item_ov
+                };
+                let cur_hover_ov: Option<Style> =
+                    EuvPartStyles::combine_optional(cur_item_ov, hover_ov);
                 let eff_bg: Color = blend_over(rc.get_bg(), live_p.get_card());
                 let meta_fg: Color = if is_active {
                     rc.get_fg()
@@ -1427,7 +1519,8 @@ impl EuvMentionInput {
                     Paint::Background(rc.get_bg())
                     Paint::Radius(Length::Number(item_radius))
                     Interact::Cursor(CursorIcon::Pointer)
-                };
+                }
+                .with_overrides(cur_item_ov);
                 let txt_col_style: Style = style! {
                     Flex::Grow(FlexFactor::One)
                     Flex::Shrink(FlexFactor::One)
@@ -1439,12 +1532,14 @@ impl EuvMentionInput {
                     Text::Weight(if is_active { FontWeight::SemiBold } else { FontWeight::Medium })
                     Text::Color(rc.get_fg())
                     Text::Overflow(TextOverflow::Ellipsis)
-                };
+                }
+                .with_overrides(label_ov);
                 let meta_style: Style = style! {
                     Text::Size(Length::Number(11.0))
                     Text::Color(meta_fg)
                     Text::Overflow(TextOverflow::Ellipsis)
-                };
+                }
+                .with_overrides(subtitle_ov);
                 let handle_owned: String = cand.get_handle().clone();
                 let label_owned: String = cand.get_label().clone();
                 let initials: String = cand.display_initials();
@@ -1497,6 +1592,7 @@ impl EuvMentionInput {
                         if let Some(rn) = tree.get_node_mut(row_node) {
                             let mut h_paint: PaintStyle = rn.style_ref().get_paint();
                             let _: &mut PaintStyle = h_paint.set_background(Some(rh.get_bg()));
+                            EuvPartStyles::reapply_paint_overrides(&mut h_paint, cur_hover_ov);
                             let _: &mut SceneNode = rn.set_hover_style(Some(h_paint));
                         }
                     },
@@ -1695,6 +1791,7 @@ impl EuvMentionInput {
                             }
                             let st: &mut Style = inp.get_mut_style();
                             let _: &mut TextStyle = st.get_mut_text().set_color(c_surf.get_fg());
+                            EuvPartStyles::reapply_text_overrides(st.get_mut_text(), input_ov);
                             if !has_trailing {
                                 let _: &mut PaintStyle = st
                                     .get_mut_paint()
@@ -1703,6 +1800,10 @@ impl EuvMentionInput {
                                         live_g.get_border_width(),
                                         c_surf.get_border(),
                                     ));
+                                EuvPartStyles::reapply_paint_overrides(
+                                    st.get_mut_paint(),
+                                    input_ov,
+                                );
                             }
                             if let Some(a11y) = inp.get_mut_a11y().as_mut() {
                                 let _: &mut A11yProps = a11y.set_value(next_val);
@@ -1723,6 +1824,10 @@ impl EuvMentionInput {
                                     live_g.get_border_width(),
                                     c_surf.get_border(),
                                 ));
+                            EuvPartStyles::reapply_paint_overrides(
+                                frame.get_mut_style().get_mut_paint(),
+                                input_ov,
+                            );
                             tree.mark_dirty(trigger_node, DIRTY_PAINT);
                             update_trailing_action_radii(
                                 tree,
@@ -1739,6 +1844,10 @@ impl EuvMentionInput {
                                     live_g.get_border_width(),
                                     c_surf.get_border(),
                                 ));
+                            EuvPartStyles::reapply_paint_overrides(
+                                pop.get_mut_style().get_mut_paint(),
+                                popover_ov,
+                            );
                             tree.mark_dirty(popover_node, DIRTY_PAINT);
                         }
                     },

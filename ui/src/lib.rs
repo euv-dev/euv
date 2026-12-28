@@ -35,8 +35,8 @@ use std::{
     mem::{replace, take},
     path::{Path, PathBuf},
     rc::{Rc, Weak},
-    str::Chars,
-    sync::{Arc, OnceLock},
+    str::{Chars, from_utf8},
+    sync::{Arc, OnceLock, RwLock, RwLockReadGuard},
 };
 #[cfg(not(target_arch = "wasm32"))]
 use std::{

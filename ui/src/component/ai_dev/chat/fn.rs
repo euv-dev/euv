@@ -19,8 +19,12 @@ fn count_wrapped_visual_lines(text: &str, max_cols: f32) -> usize {
         let mut pos: usize = 0;
         let len: usize = line.len();
         while pos < len {
+            let min_next: usize = line[pos..]
+                .chars()
+                .next()
+                .map_or(len, |ch: char| pos + ch.len_utf8());
             let next: usize = GlyphKey::next_grapheme_boundary(line, pos)
-                .max(pos + 1)
+                .max(min_next)
                 .min(len);
             let cluster: &str = &line[pos..next];
             let starts_wide: bool = cluster
@@ -79,8 +83,12 @@ pub(crate) fn compute_composer_height_with_layout(
         let clamped: usize = caret_byte.min(draft.len());
         let mut split: usize = 0;
         while split < clamped {
+            let min_next: usize = draft[split..]
+                .chars()
+                .next()
+                .map_or(draft.len(), |ch: char| split + ch.len_utf8());
             let next: usize = GlyphKey::next_grapheme_boundary(draft, split)
-                .max(split + 1)
+                .max(min_next)
                 .min(draft.len());
             if next > clamped {
                 break;

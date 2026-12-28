@@ -1,5 +1,26 @@
 use super::*;
 
+/// Internal owner-tagged system event listener entry stored in `SystemEventHub`.
+#[derive(CustomDebug)]
+pub(crate) struct SystemEventListener {
+    /// Unique listener identifier.
+    pub(crate) id: u64,
+    /// Optional opaque owner tag associating this listener with an external ownership scope.
+    pub(crate) owner_tag: Option<u64>,
+    /// Type-erased callback invoked when matching system events arrive.
+    #[debug(skip)]
+    pub(crate) callback: SystemEventCallback,
+}
+
+/// Thread-local registry of active scoped system event listeners.
+#[derive(CustomDebug, Default)]
+pub(crate) struct SystemEventHub {
+    /// Monotonic listener identifier counter.
+    pub(crate) next_id: u64,
+    /// Active registered listeners in registration order.
+    pub(crate) listeners: Vec<SystemEventListener>,
+}
+
 /// Handle returned by scoped system event hooks allowing optional manual early unregistration.
 #[derive(Clone, Copy, Data, Debug, Eq, Hash, New, PartialEq)]
 pub struct SystemEventSubscription {
@@ -98,25 +119,4 @@ pub struct DeviceMotionSample {
     /// Whether this sample originates from a live hardware sensor stream.
     #[get(type(copy))]
     pub(crate) sensor_active: bool,
-}
-
-/// Internal scope-bound system event listener entry stored in `SystemEventHub`.
-#[derive(CustomDebug)]
-pub(crate) struct SystemEventListener {
-    /// Unique listener identifier.
-    pub(crate) id: u64,
-    /// Reactive scope owning this listener, if registered inside a scope.
-    pub(crate) owner_scope: Option<ScopeId>,
-    /// Type-erased callback invoked when matching system events arrive.
-    #[debug(skip)]
-    pub(crate) callback: SystemEventCallback,
-}
-
-/// Thread-local registry of active scoped system event listeners.
-#[derive(CustomDebug, Default)]
-pub(crate) struct SystemEventHub {
-    /// Monotonic listener identifier counter.
-    pub(crate) next_id: u64,
-    /// Active registered listeners in registration order.
-    pub(crate) listeners: Vec<SystemEventListener>,
 }

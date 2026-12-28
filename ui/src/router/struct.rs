@@ -213,6 +213,11 @@ pub struct EuvRouterOutlet {
     /// Optional reactive per-page scroll container padding synchronized with the hosting shell.
     #[get(skip)]
     pub(crate) page_padding: Option<Signal<Edges>>,
+    /// Optional style overrides merged onto the resolved root component style (`style! { ... }`).
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Declarative navigation link pushing a target path onto an `EuvRouter` when clicked.
@@ -228,4 +233,9 @@ pub struct EuvLink {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
+    /// Optional style overrides merged onto the resolved root component style (`style! { ... }`).
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    pub(crate) parts: EuvPartStyles,
 }

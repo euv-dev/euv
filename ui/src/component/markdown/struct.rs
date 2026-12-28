@@ -1,5 +1,16 @@
 use super::*;
 
+/// Custom maximum width and height constraints for `EuvCodeBlockSizeMode::Custom`.
+#[derive(Clone, Copy, Data, Debug, Default, New, PartialEq)]
+pub struct CustomCodeBlockSize {
+    /// Optional maximum block width in logical pixels (`None` uses container width).
+    #[get(type(copy))]
+    pub(crate) max_width: Option<f32>,
+    /// Optional maximum block height in logical pixels (`None` auto-expands vertically).
+    #[get(type(copy))]
+    pub(crate) max_height: Option<f32>,
+}
+
 /// Resolved VS Code `Eva Light Bold` / `Eva Dark Bold` color palette for `EuvCodeBlock`, `EuvDiffViewer`, and Markdown syntax chrome.
 #[derive(Clone, Copy, Data, Debug, Eq, PartialEq)]
 pub struct CodeThemePalette {
@@ -306,6 +317,13 @@ pub struct EuvCodeBlock {
     #[get(skip)]
     #[prop(custom)]
     pub(crate) on_copy: Option<MarkdownStrCallback>,
+    /// Optional style overrides merged onto the resolved root component style (`style! { ... }`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Native Markdown heading component (`H1`–`H6`) with typographic scale and optional accent rule.
@@ -325,6 +343,13 @@ pub struct EuvMarkdownHeading {
     #[get(skip)]
     #[prop(custom)]
     pub(crate) text_select: Option<TextSelectMode>,
+    /// Optional style overrides merged onto the resolved root component style (`style! { ... }`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Native Markdown inline code pill styled with exact VS Code Eva inline-code colors.
@@ -336,6 +361,13 @@ pub struct EuvMarkdownInlineCode {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
+    /// Optional style overrides merged onto the resolved root component style (`style! { ... }`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Native Markdown display math block (`$$...$$`) with rich Unicode mathematical formatting.
@@ -352,6 +384,13 @@ pub struct EuvMarkdownMath {
     #[get(skip)]
     #[prop(custom)]
     pub(crate) text_select: Option<TextSelectMode>,
+    /// Optional style overrides merged onto the resolved root component style (`style! { ... }`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Native Markdown rich inline paragraph supporting bold, italic, bold-italic, strikethrough, highlight, sup/sub, inline code, math, footnotes, images, links, hard breaks, and `<kbd>` caps.
@@ -378,6 +417,13 @@ pub struct EuvMarkdownParagraph {
     #[get(skip)]
     #[prop(custom)]
     pub(crate) on_link: Option<MarkdownStrCallback>,
+    /// Optional style overrides merged onto the resolved root component style (`style! { ... }`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Native Markdown blockquote and GitHub-flavored Alert callout (`NOTE`, `TIP`, `IMPORTANT`, `WARNING`, `CAUTION`).
@@ -443,6 +489,13 @@ pub struct EuvMarkdownQuote {
     #[get(skip)]
     #[prop(custom)]
     pub(crate) on_toggle_task: Option<Rc<dyn Fn(usize, bool)>>,
+    /// Optional style overrides merged onto the resolved root component style (`style! { ... }`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Native Markdown unordered, ordered, nested, and interactive GFM task-checklist component.
@@ -504,6 +557,13 @@ pub struct EuvMarkdownList {
     #[get(skip)]
     #[prop(custom)]
     pub(crate) on_toggle_task: Option<Rc<dyn Fn(usize, bool)>>,
+    /// Optional style overrides merged onto the resolved root component style (`style! { ... }`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Native GFM Markdown table with column alignment (`Left`, `Center`, `Right`), horizontal scroll on narrow viewports, tinted header, and zebra striping.
@@ -534,6 +594,13 @@ pub struct EuvMarkdownTable {
     #[get(skip)]
     #[prop(custom)]
     pub(crate) on_link: Option<MarkdownStrCallback>,
+    /// Optional style overrides merged onto the resolved root component style (`style! { ... }`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Native Markdown definition list rendering bold terms and indented descriptions.
@@ -560,6 +627,13 @@ pub struct EuvMarkdownDefList {
     #[get(skip)]
     #[prop(custom)]
     pub(crate) on_link: Option<MarkdownStrCallback>,
+    /// Optional style overrides merged onto the resolved root component style (`style! { ... }`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Native Markdown footnotes footer section rendering numbered `[^id]` entries.
@@ -586,15 +660,29 @@ pub struct EuvMarkdownFootnotes {
     #[get(skip)]
     #[prop(custom)]
     pub(crate) on_link: Option<MarkdownStrCallback>,
+    /// Optional style overrides merged onto the resolved root component style (`style! { ... }`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Native Markdown thematic horizontal divider (`---`).
 #[component]
-#[derive(Clone, Copy, Data, Debug, New, Props)]
+#[derive(Clone, Data, Debug, New, Props)]
 pub struct EuvMarkdownDivider {
     /// Active theme tokens.
     #[get(type(copy))]
     pub(crate) tokens: ThemeTokens,
+    /// Optional style overrides merged onto the resolved root component style (`style! { ... }`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Native Markdown image figure loading and rendering real decoded RGBA8 pixels with optional alt caption.
@@ -612,6 +700,13 @@ pub struct EuvMarkdownImage {
     #[new(skip)]
     #[prop(custom)]
     pub(crate) asset_base: String,
+    /// Optional style overrides merged onto the resolved root component style (`style! { ... }`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Native Markdown collapsible `<details><summary>` disclosure block supporting rich nested Markdown content.
@@ -670,6 +765,13 @@ pub struct EuvMarkdownDetails {
     #[get(skip)]
     #[prop(custom)]
     pub(crate) on_toggle_task: Option<Rc<dyn Fn(usize, bool)>>,
+    /// Optional style overrides merged onto the resolved root component style (`style! { ... }`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Complete GitHub-Flavored & Extended Markdown native document renderer composing every Markdown component, native vector `EuvMermaid`, and Eva-themed `EuvCodeBlock`.
@@ -733,4 +835,7 @@ pub struct EuvMarkdown {
     #[get(skip)]
     #[prop(custom)]
     pub(crate) on_toggle_task: Option<Rc<dyn Fn(usize, bool)>>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }

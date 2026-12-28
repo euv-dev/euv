@@ -1115,6 +1115,32 @@ impl DisplayList {
     }
 }
 
+/// Default constructor for `PaintFragmentCache` initializing fixed-capacity canvas stability slots.
+impl Default for PaintFragmentCache {
+    /// Creates an empty `PaintFragmentCache` with zeroed stability slots and telemetry counters.
+    ///
+    /// # Returns
+    ///
+    /// - `Self` - Empty fragment cache.
+    fn default() -> Self {
+        Self {
+            has_last_scene: false,
+            last_scene_sig: PaintSceneSignature::default(),
+            last_has_canvas: false,
+            slots: Vec::new(),
+            cmd_slab: Vec::new(),
+            text_slab: Vec::new(),
+            canvas_stability: [CanvasStabilityEntry::default(); CANVAS_STABILITY_SLOTS],
+            scroll_indices: Vec::new(),
+            whole_list_hits: 0,
+            fragment_hits: 0,
+            fragment_misses: 0,
+            fragment_evictions: 0,
+            scroll_index_hits: 0,
+        }
+    }
+}
+
 /// Telemetry and invalidation helpers for `PaintFragmentCache`.
 impl PaintFragmentCache {
     /// Clears cached whole-list signature, canvas stability records, and all retained subtree fragments.

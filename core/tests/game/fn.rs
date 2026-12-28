@@ -28,7 +28,6 @@ impl GameScene for TestBounceScene {
 
 #[test]
 fn game_engine_host_fixed_timestep_input_and_viewport_rendering_work() {
-    reset_reactive_runtime();
     let host: GameEngineHost = GameEngineHost::new(
         TestBounceScene {
             x: 16.0,
@@ -72,7 +71,6 @@ fn game_engine_host_fixed_timestep_input_and_viewport_rendering_work() {
 
 #[test]
 fn scroll_container_clamps_offset_and_dispatches_on_scroll_callback() {
-    reset_reactive_runtime();
     let scrolled_dy: Rc<Cell<f32>> = Rc::new(Cell::new(0.0));
     let scrolled_c: Rc<Cell<f32>> = scrolled_dy.clone();
     let mut win: WindowConfig = WindowConfig::default();
@@ -248,7 +246,6 @@ fn game_world_ecs_physics_raycast_camera_particles_tilemap_and_audio_work_end_to
 
 #[test]
 fn idle_frames_skip_rasterization_and_hover_uses_partial_dirty_rect() {
-    reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(400, 300).set_render(RenderConfig::software());
     let mut config_spec: AppConfig = AppConfig::default();
@@ -1049,7 +1046,6 @@ fn game_zero_alloc_input_snapshot_pooled_frame_and_2d_engine_hot_paths() {
     bus.drain_into(&mut drained);
     assert_eq!(drained.len(), 2);
     assert!(bus.get_queue().capacity() >= q_cap);
-    reset_reactive_runtime();
     let tex: GpuTextureHandle =
         GpuTextureHandle::new(77, 3, 1, (320, 200), GpuTextureFormat::Rgba8Unorm, 1, true);
     let gpu_host: GameEngineHost = GameEngineHost::new(GpuCompositeProbeScene { tex }, 1.0 / 60.0);
@@ -2865,7 +2861,6 @@ fn external_surface_shaders_include_fxaa_edge_aa_guard_across_all_gpu_backends()
 
 #[test]
 fn runner_measures_game_work_without_telemetry_and_fluid_renders_both_gpu_and_software() {
-    reset_reactive_runtime();
     let mut win: WindowConfig = WindowConfig::default();
     win.set_size(1280, 720)
         .set_render(RenderConfig::hardware_direct());
@@ -3708,7 +3703,6 @@ fn sim_racing_kb_steer(
 
 #[test]
 fn racing_car_touch_reverse_steering_all_quadrants_and_pointer_cancel() {
-    reset_reactive_runtime();
     let actions: ActionMap = ActionMap::default();
     let (fl_dx, fl_dz, fl_yaw): (f32, f32, f32) = sim_racing_touch_drag(-48.0, -48.0, &actions);
     assert!(fl_dx < -0.05 && fl_dz < -0.5 && fl_yaw > 0.05);
@@ -3881,7 +3875,6 @@ fn racing_car_touch_reverse_steering_all_quadrants_and_pointer_cancel() {
     host.resume_clean();
     let axis_after_resume: Point = host.get_input().borrow().get_virtual_axis();
     assert!(axis_after_resume.get_x().abs() < 1e-4 && axis_after_resume.get_y().abs() < 1e-4);
-    reset_reactive_runtime();
 }
 
 #[test]
@@ -8641,8 +8634,8 @@ fn game_engine3d_photorealistic_simulation_color_saturation_and_hue_fidelity() {
 
 #[test]
 fn round1_inline_game_focus_isolation_virtual_tilt_and_parallel_soa_parity() {
-    let _guard: MutexGuard<'static, ()> = super::super::idle_settle::r#fn::lock_idle_settle_tests();
-    reset_reactive_runtime();
+    let _guard: MutexGuard<'static, ()> =
+        super::super::imperative_core::r#fn::lock_idle_settle_tests();
     let host: GameEngineHost = GameEngineHost::new(
         TestBounceScene {
             x: 20.0,
@@ -8811,7 +8804,6 @@ fn round1_inline_game_focus_isolation_virtual_tilt_and_parallel_soa_parity() {
         assert!((sb.get_width() - pb.get_width()).abs() < 1.0e-3);
         assert!((sb.get_height() - pb.get_height()).abs() < 1.0e-3);
     }
-    reset_reactive_runtime();
     let _: bool = take_frame_needed();
 }
 

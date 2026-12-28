@@ -34,6 +34,13 @@ pub struct EuvDocToc {
     #[get(skip)]
     #[prop(custom)]
     pub(crate) on_select: Option<MarkdownStrCallback>,
+    /// Optional style overrides merged onto the resolved root component style (`style! { ... }`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Destination descriptor for a previous or next article card inside `EuvDocPager`.
@@ -77,6 +84,13 @@ pub struct EuvDocPager {
     #[get(skip)]
     #[prop(custom)]
     pub(crate) on_navigate: Option<MarkdownStrCallback>,
+    /// Optional style overrides merged onto the resolved root component style (`style! { ... }`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Collapsible section group containing categorized navigation items for `EuvDocSectionNav`.
@@ -110,6 +124,13 @@ pub struct EuvDocSectionNav {
     #[get(skip)]
     #[prop(custom)]
     pub(crate) on_select: Option<MarkdownStrCallback>,
+    /// Optional style overrides merged onto the resolved root component style (`style! { ... }`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Compact article metadata strip showing section badge, reading time, word count, and optional source or update tags.
@@ -135,6 +156,13 @@ pub struct EuvDocMetaBar {
     #[new(skip)]
     #[prop(custom)]
     pub(crate) source_path: String,
+    /// Optional style overrides merged onto the resolved root component style (`style! { ... }`).
+    #[new(skip)]
+    #[get(type(copy))]
+    pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Reactive header node handle bundle for a collapsible `EuvDocSectionNav` section group.

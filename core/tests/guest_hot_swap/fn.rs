@@ -2678,7 +2678,6 @@ fn unified_cross_platform_time_storage_concurrency_and_updater_http_handler() {
 
 #[test]
 fn three_tier_component_page_full_app_wasm_scope_mount_event_rollback_and_updater_routing() {
-    reset_reactive_runtime();
     let comp_scope: WasmDynamicScope = WasmDynamicScope::component("promo_banner");
     assert_eq!(comp_scope.tier_name(), "component");
     assert_eq!(comp_scope.key(), "partial:promo_banner");
@@ -2755,7 +2754,7 @@ fn three_tier_component_page_full_app_wasm_scope_mount_event_rollback_and_update
     );
     assert!(mgr.load_and_mount(req_trap, "").is_err());
     assert!(matches!(
-        mgr.state_signal(&page_scope).get_untracked(),
+        mgr.load_state(&page_scope),
         WasmLoadState::RolledBack {
             active_version: 2,
             ..
@@ -2780,10 +2779,7 @@ fn three_tier_component_page_full_app_wasm_scope_mount_event_rollback_and_update
     assert_eq!(mgr.active_page_version("/missing-page"), 0);
     mgr.unmount_page("/checkout");
     assert_eq!(mgr.active_page_version("/checkout"), 0);
-    assert_eq!(
-        mgr.state_signal(&page_scope).get_untracked(),
-        WasmLoadState::Idle
-    );
+    assert_eq!(mgr.load_state(&page_scope), WasmLoadState::Idle);
 
     assert!(
         apply_wasm_bytes(
@@ -3215,7 +3211,6 @@ fn real_mounted_app_guest_round_trip_and_full_app_capacity_limits() {
     assert!(restored_has_count_one);
     GuestSdkHost::shutdown::<RealMountedAppGuest>();
     GuestSdkHost::native_reset();
-    ReactiveRuntime::reset();
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -3294,7 +3289,6 @@ fn full_app_guest_multi_viewport_resize_and_text_cache_e2e() {
 
     GuestSdkHost::shutdown::<RealMountedAppGuest>();
     GuestSdkHost::native_reset();
-    ReactiveRuntime::reset();
 }
 
 #[test]

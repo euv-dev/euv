@@ -482,6 +482,7 @@ impl CodeThemePalette {
             CodeTokenKind::DiffAdd => (self.get_diff_add(), FontWeight::Normal),
             CodeTokenKind::DiffDel => (self.get_diff_del(), FontWeight::Normal),
             CodeTokenKind::DiffHeader => (self.get_diff_header(), FontWeight::Normal),
+            CodeTokenKind::Custom(color) => (color, FontWeight::Normal),
         }
     }
 }
@@ -1798,13 +1799,23 @@ impl EuvCodeBlock {
         let preview_sig: Signal<bool> = Signal::new(init_preview);
         let select_mode: TextSelectMode = text_select.unwrap_or(TextSelectMode::None);
         let active_size_mode: EuvCodeBlockSizeMode = *size_mode;
+        let custom_size_opt: Option<CustomCodeBlockSize> = match active_size_mode {
+            EuvCodeBlockSizeMode::Custom(custom) => Some(custom),
+            _ => None,
+        };
         let constrain_height: bool = matches!(
             active_size_mode,
             EuvCodeBlockSizeMode::AutoExpandWidth | EuvCodeBlockSizeMode::Fixed
-        );
+        ) || custom_size_opt
+            .and_then(|spec: CustomCodeBlockSize| spec.get_max_height())
+            .is_some();
         let expand_width_unbounded: bool =
             matches!(active_size_mode, EuvCodeBlockSizeMode::AutoExpandWidth);
-        let inline_max_h: f32 = if *max_height > 0.0 {
+        let inline_max_h: f32 = if let Some(custom_h) =
+            custom_size_opt.and_then(|spec: CustomCodeBlockSize| spec.get_max_height())
+        {
+            custom_h.max(48.0)
+        } else if *max_height > 0.0 {
             *max_height
         } else {
             CODE_DEFAULT_MAX_HEIGHT
@@ -1916,11 +1927,21 @@ impl EuvCodeBlock {
                     .set_min_height(Length::Number(0.0));
             }
         }
+        if let Some(custom_w) =
+            custom_size_opt.and_then(|spec: CustomCodeBlockSize| spec.get_max_width())
+        {
+            let _: &mut LayoutStyle = root_st
+                .get_mut_layout()
+                .set_max_width(Length::Number(custom_w.max(48.0)));
+        }
+        let parts: &EuvPartStyles = self.get_parts();
+        let header_ov: Option<Style> = parts.get(EuvUiPart::Header);
         root_st
             .get_mut_paint()
             .set_background(Some(eva_bg))
             .set_border(card_border)
             .set_radius(radius_md);
+        root_st = parts.apply_root(root_st, self.get_style());
         let root: NodeId = tree.create_view(root_st);
         let mut header_st: Style = style! {
             Text::SelectMode(TextSelectMode::None)
@@ -1941,6 +1962,7 @@ impl EuvCodeBlock {
             .get_mut_paint()
             .set_radius(header_radius_init)
             .set_background(Some(header_surface.get_bg()));
+        header_st = header_st.with_overrides(header_ov);
         let header_row: NodeId = tree.create_view(header_st);
         let mut left_st: Style = Style::default();
         left_st
@@ -1979,6 +2001,10 @@ impl EuvCodeBlock {
             .set_align_items(AlignItems::Center)
             .set_column_gap(SPACE_XS)
             .set_overflow(Overflow::Hidden);
+        let right_st: Style = parts.apply(
+            EuvUiPart::Toolbar,
+            parts.apply(EuvUiPart::Actions, right_st),
+        );
         let right_row: NodeId = tree.create_view(right_st);
         let i18n_code: UiI18nStrings = UiI18nStrings::current();
         let toggle_btn_pair: Option<(NodeId, NodeId)> = if show_collapse_toggle {
@@ -2154,6 +2180,7 @@ impl EuvCodeBlock {
         div_st
             .get_mut_paint()
             .set_background(Some(palette.get_border()));
+        div_st = parts.apply(EuvUiPart::Divider, div_st);
         let div_node: NodeId = tree.create_view(div_st);
         let mut scroll_st: Style = Style::default();
         scroll_st
@@ -2169,6 +2196,7 @@ impl EuvCodeBlock {
             inner_radius_px,
             inner_radius_px,
         ));
+        scroll_st = parts.apply(EuvUiPart::Body, parts.apply(EuvUiPart::Content, scroll_st));
         let scroll_node: NodeId = if fill_parent_height {
             scroll_st
                 .get_mut_layout()
@@ -2278,6 +2306,13 @@ impl EuvCodeBlock {
                 .get_mut_style()
                 .get_mut_layout()
                 .set_display(code_body_disp_init);
+        }
+        EuvPartStyles::apply_override_to_tree_node(tree, code_col, parts.get(EuvUiPart::Code));
+        if show_nums
+            && let Some(line_num_ov) = parts.get(EuvUiPart::LineNumber)
+            && let Some(gutter_id) = tree.children_iter(body_row).next()
+        {
+            EuvPartStyles::apply_override_to_tree_node(tree, gutter_id, Some(line_num_ov));
         }
         tree.append_child(scroll_node, body_row);
         let preview_mounted: Rc<Cell<bool>> = Rc::new(Cell::new(false));
@@ -2703,10 +2738,9 @@ impl EuvCodeBlock {
                             }
                         }
                         if let Some(hdr_n) = scene_tree.get_node_mut(header_row) {
-                            let _: &mut PaintStyle = hdr_n
-                                .get_mut_style()
-                                .get_mut_paint()
-                                .set_radius(next_hdr_radius);
+                            let paint: &mut PaintStyle = hdr_n.get_mut_style().get_mut_paint();
+                            let _: &mut PaintStyle = paint.set_radius(next_hdr_radius);
+                            EuvPartStyles::reapply_paint_overrides(paint, header_ov);
                             scene_tree.mark_dirty(header_row, DIRTY_PAINT);
                         }
                         if let Some((toggle_btn, toggle_icon)) = toggle_btn_pair {
@@ -2956,6 +2990,8 @@ impl EuvMarkdownHeading {
                 0.0,
                 0.0,
             ));
+        let parts: &EuvPartStyles = self.get_parts();
+        col_st = parts.apply_root(col_st, self.get_style());
         let root: NodeId = tree.create_view(col_st);
         let mut row_st: Style = Style::default();
         row_st
@@ -2969,6 +3005,7 @@ impl EuvMarkdownHeading {
             })
             .set_row_gap(SPACE_SM)
             .set_column_gap(SPACE_SM);
+        row_st = parts.apply(EuvUiPart::Header, parts.apply(EuvUiPart::Title, row_st));
         let row_id: NodeId = tree.create_view(row_st);
         let heading_fg: Color = if lvl == 6 {
             palette.get_muted_foreground()
@@ -3377,8 +3414,21 @@ impl EuvMarkdownInlineCode {
         let tokens: ThemeTokens = live_tokens_untracked(self.get_tokens());
         let eva: CodeThemePalette = CodeThemePalette::resolve(tokens.get_mode());
         let snippet: &str = self.get_code().as_str();
+        let parts: &EuvPartStyles = self.get_parts();
+        let root_ov: Option<Style> = EuvPartStyles::combine_optional(
+            parts.get(EuvUiPart::Code),
+            parts.root_override(self.get_style()),
+        );
+        let text_ov: Option<Style> = parts.get(EuvUiPart::Text);
         ctx.get_scene().with_write(
-            |tree: &mut SceneTree| Self::mount_in_tree(tree, snippet, tokens, eva),
+            |tree: &mut SceneTree| {
+                let node_id: NodeId = Self::mount_in_tree(tree, snippet, tokens, eva);
+                EuvPartStyles::apply_override_to_tree_node(tree, node_id, root_ov);
+                if let Some(txt_id) = tree.children_iter(node_id).next() {
+                    EuvPartStyles::apply_override_to_tree_node(tree, txt_id, text_ov);
+                }
+                node_id
+            },
             NodeId::default(),
         )
     }
@@ -3455,15 +3505,22 @@ impl EuvMarkdownMath {
         } else {
             formatted_lines
         };
-        let mut line_base_st: Style = style! {
-            Text::Size(Length::Number(16.0))
-            Text::Family(FontFamily::Monospace)
-            Text::Weight(FontWeight::Medium)
-            Text::Color(palette.get_foreground())
-            Text::Align(TextAlign::Center)
-            Text::Overflow(TextOverflow::Clip)
-            Flex::Shrink(FlexFactor::None)
-        };
+        let parts: &EuvPartStyles = self.get_parts();
+        let mut line_base_st: Style = parts.apply(
+            EuvUiPart::Code,
+            parts.apply(
+                EuvUiPart::Text,
+                style! {
+                    Text::Size(Length::Number(16.0))
+                    Text::Family(FontFamily::Monospace)
+                    Text::Weight(FontWeight::Medium)
+                    Text::Color(palette.get_foreground())
+                    Text::Align(TextAlign::Center)
+                    Text::Overflow(TextOverflow::Clip)
+                    Flex::Shrink(FlexFactor::None)
+                },
+            ),
+        );
         if let Some(mode) = math_select {
             line_base_st = line_base_st.text_select(mode);
         }
@@ -3478,39 +3535,54 @@ impl EuvMarkdownMath {
                 }
             })
             .collect();
-        let column_fifth_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Space::Padding(Edges::symmetric(SPACE_MD, SPACE_MD))
-            Space::Gap(Length::Number(SPACE_XS))
-            Paint::Background(eva.get_header_bg())
-            Paint::Border(Border::new(1.0, eva.get_border()))
-            Paint::Radius(Length::Number(geometry.get_radius_md()))
-            Layout::Overflow(Overflow::Hidden)
-        };
-        let math_scroll_style: Style = style! {
-            Flex::Direction(FlexDirection::Column)
-            Width::Size(Length::Percent(100.0))
-            Flex::AlignItems(AlignItems::Start)
-            Space::Padding(Edges::new(0.0, 0.0, SPACE_XS, 0.0))
-        };
+        let column_fifth_style: Style = parts.apply_root(
+            style! {
+                Width::Size(Length::Percent(100.0))
+                Space::Padding(Edges::symmetric(SPACE_MD, SPACE_MD))
+                Space::Gap(Length::Number(SPACE_XS))
+                Paint::Background(eva.get_header_bg())
+                Paint::Border(Border::new(1.0, eva.get_border()))
+                Paint::Radius(Length::Number(geometry.get_radius_md()))
+                Layout::Overflow(Overflow::Hidden)
+            },
+            self.get_style(),
+        );
+        let math_scroll_style: Style = parts.apply(
+            EuvUiPart::Body,
+            parts.apply(
+                EuvUiPart::Content,
+                style! {
+                    Flex::Direction(FlexDirection::Column)
+                    Width::Size(Length::Percent(100.0))
+                    Flex::AlignItems(AlignItems::Start)
+                    Space::Padding(Edges::new(0.0, 0.0, SPACE_XS, 0.0))
+                },
+            ),
+        );
         let math_inner_style: Style = style! {
             Width::Min(Length::Percent(100.0))
             Flex::AlignItems(AlignItems::Center)
             Space::Gap(Length::Number(SPACE_XS))
             Flex::Shrink(FlexFactor::None)
         };
-        let row_sixth_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Flex::JustifyContent(JustifyContent::End)
-            Text::SelectMode(TextSelectMode::None)
-        };
-        let row_seventh_style: Style = style! {
-            Flex::Shrink(FlexFactor::None)
-            Space::Padding(Edges::symmetric(2.0, 6.0))
-            Paint::Radius(Length::Number(geometry.get_radius_sm()))
-            Paint::Background(eva.get_background())
-            Paint::Border(Border::new(1.0, eva.get_border()))
-        };
+        let row_sixth_style: Style = parts.apply(
+            EuvUiPart::Header,
+            style! {
+                Width::Size(Length::Percent(100.0))
+                Flex::JustifyContent(JustifyContent::End)
+                Text::SelectMode(TextSelectMode::None)
+            },
+        );
+        let row_seventh_style: Style = parts.apply(
+            EuvUiPart::Badge,
+            style! {
+                Flex::Shrink(FlexFactor::None)
+                Space::Padding(Edges::symmetric(2.0, 6.0))
+                Paint::Radius(Length::Number(geometry.get_radius_sm()))
+                Paint::Background(eva.get_background())
+                Paint::Border(Border::new(1.0, eva.get_border()))
+            },
+        );
         let text_quaternary_style: Style = style! {
             Text::Size(Length::Number(9.5))
             Text::Weight(FontWeight::Bold)
@@ -4735,10 +4807,18 @@ impl EuvMarkdownParagraph {
         } = self;
         let para_select: Option<TextSelectMode> = *text_select;
         let para_asset_base: &str = asset_base.as_str();
+        let parts: &EuvPartStyles = self.get_parts();
+        let para_ov: Option<Style> = EuvPartStyles::combine_optional(
+            parts.get(EuvUiPart::Text),
+            parts.root_override(self.get_style()),
+        );
         if inlines.len() == 1
             && let EuvMarkdownInline::Text(plain) = &inlines[0]
         {
-            return Self::mount_plain_in_tree(tree, plain.as_str(), palette, para_select);
+            let node_id: NodeId =
+                Self::mount_plain_in_tree(tree, plain.as_str(), palette, para_select);
+            EuvPartStyles::apply_override_to_tree_node(tree, node_id, para_ov);
+            return node_id;
         }
         let has_rich: bool = inlines
             .iter()
@@ -4757,7 +4837,9 @@ impl EuvMarkdownParagraph {
                     plain.push_str(scale_val);
                 }
             }
-            return Self::mount_plain_in_tree(tree, &plain, palette, para_select);
+            let node_id: NodeId = Self::mount_plain_in_tree(tree, &plain, palette, para_select);
+            EuvPartStyles::apply_override_to_tree_node(tree, node_id, para_ov);
+            return node_id;
         }
         let highlight_surface: SurfaceColors = palette.surface(SurfaceRole::Warning);
         let hl_colors: (Color, Color) = (highlight_surface.get_bg(), highlight_surface.get_fg());
@@ -4813,7 +4895,7 @@ impl EuvMarkdownParagraph {
                     &mut nodes,
                 );
             }
-            let row_id: NodeId = tree.create_view(wrap_row_st);
+            let row_id: NodeId = tree.create_view(wrap_row_st.with_overrides(para_ov));
             if !nodes.is_empty() {
                 tree.append_children(row_id, &nodes);
             }
@@ -4851,7 +4933,9 @@ impl EuvMarkdownParagraph {
             line_rows.push(row_id);
         }
         if line_rows.len() == 1 {
-            return line_rows.remove(0);
+            let single_row: NodeId = line_rows.remove(0);
+            EuvPartStyles::apply_override_to_tree_node(tree, single_row, para_ov);
+            return single_row;
         }
         let mut col_st: Style = match para_select {
             Some(mode) => style! {
@@ -4865,6 +4949,7 @@ impl EuvMarkdownParagraph {
             .set_width(Length::Percent(100.0))
             .set_row_gap(4.0)
             .set_column_gap(4.0);
+        col_st = col_st.with_overrides(para_ov);
         let col_id: NodeId = tree.create_view(col_st);
         if !line_rows.is_empty() {
             tree.append_children(col_id, &line_rows);
@@ -4979,14 +5064,17 @@ impl EuvMarkdownQuote {
             EuvMarkdownAlertKind::Important => (eva.get_keyword(), Some(MD_ALERT_LABEL_IMPORTANT)),
             EuvMarkdownAlertKind::Warning => (palette.get_warning(), Some(MD_ALERT_LABEL_WARNING)),
             EuvMarkdownAlertKind::Caution => (eva.get_diff_del(), Some(MD_ALERT_LABEL_CAUTION)),
+            EuvMarkdownAlertKind::Custom(colors) => (colors.get_border(), None),
         };
-        let bg: Color = if kind == EuvMarkdownAlertKind::Quote {
-            eva.get_quote_bg()
-        } else {
-            accent.with_alpha(26)
+        let bg: Color = match kind {
+            EuvMarkdownAlertKind::Quote => eva.get_quote_bg(),
+            EuvMarkdownAlertKind::Custom(colors) => colors.get_bg(),
+            _ => accent.with_alpha(26),
         };
-        let badge_fg: Color =
-            palette.readable_foreground_with(accent, blend_over(bg, palette.get_background()));
+        let badge_fg: Color = match kind {
+            EuvMarkdownAlertKind::Custom(colors) => colors.get_fg(),
+            _ => palette.readable_foreground_with(accent, blend_over(bg, palette.get_background())),
+        };
         let mut body_nodes: Vec<NodeId> = Vec::with_capacity(lines.len() + 1);
         if let Some(tag) = badge_opt {
             let mut tag_row_st: Style = Style::default();
@@ -5092,6 +5180,8 @@ impl EuvMarkdownQuote {
             .set_background(Some(bg))
             .set_border(Border::new(1.0, accent.with_alpha(96)))
             .set_radius(CornerRadius::all(card_radius));
+        let parts: &EuvPartStyles = self.get_parts();
+        root_st = parts.apply_root(parts.apply(EuvUiPart::Quote, root_st), self.get_style());
         let mut bar_st: Style = Style::default();
         bar_st
             .get_mut_layout()
@@ -5102,6 +5192,7 @@ impl EuvMarkdownQuote {
             .get_mut_paint()
             .set_background(Some(accent))
             .set_radius(CornerRadius::all(RADIUS_PILL));
+        bar_st = parts.apply(EuvUiPart::Indicator, bar_st);
         let mut col_st: Style = Style::default();
         col_st
             .get_mut_layout()
@@ -5113,6 +5204,7 @@ impl EuvMarkdownQuote {
             .set_row_gap(SPACE_SM)
             .set_column_gap(SPACE_SM)
             .set_overflow(Overflow::Hidden);
+        col_st = parts.apply(EuvUiPart::Body, parts.apply(EuvUiPart::Content, col_st));
         let root: NodeId = tree.create_view(root_st);
         let bar_id: NodeId = tree.create_view(bar_st);
         let col_id: NodeId = tree.create_view(col_st);
@@ -5197,14 +5289,17 @@ impl EuvMarkdownQuote {
             EuvMarkdownAlertKind::Important => (eva.get_keyword(), Some(MD_ALERT_LABEL_IMPORTANT)),
             EuvMarkdownAlertKind::Warning => (palette.get_warning(), Some(MD_ALERT_LABEL_WARNING)),
             EuvMarkdownAlertKind::Caution => (eva.get_diff_del(), Some(MD_ALERT_LABEL_CAUTION)),
+            EuvMarkdownAlertKind::Custom(colors) => (colors.get_border(), None),
         };
-        let bg: Color = if kind == EuvMarkdownAlertKind::Quote {
-            eva.get_quote_bg()
-        } else {
-            accent.with_alpha(26)
+        let bg: Color = match kind {
+            EuvMarkdownAlertKind::Quote => eva.get_quote_bg(),
+            EuvMarkdownAlertKind::Custom(colors) => colors.get_bg(),
+            _ => accent.with_alpha(26),
         };
-        let badge_fg: Color =
-            palette.readable_foreground_with(accent, blend_over(bg, palette.get_background()));
+        let badge_fg: Color = match kind {
+            EuvMarkdownAlertKind::Custom(colors) => colors.get_fg(),
+            _ => palette.readable_foreground_with(accent, blend_over(bg, palette.get_background())),
+        };
         let custom_title_opt: Option<&str> = title.as_deref();
         let asset_base_str: &str = asset_base.as_str();
         ctx.get_scene().with_write(
@@ -5570,6 +5665,7 @@ impl EuvMarkdownList {
                 row_nodes.push(item_row);
             }
         }
+        let parts: &EuvPartStyles = self.get_parts();
         let mut col_st: Style = Style::default();
         col_st
             .get_mut_layout()
@@ -5577,8 +5673,14 @@ impl EuvMarkdownList {
             .set_width(Length::Percent(100.0))
             .set_row_gap(SPACE_XS)
             .set_column_gap(SPACE_XS);
+        col_st = parts.apply_root(parts.apply(EuvUiPart::List, col_st), self.get_style());
         let root: NodeId = tree.create_view(col_st);
         if !row_nodes.is_empty() {
+            if let Some(item_ov) = parts.get(EuvUiPart::Item) {
+                for &row_id in row_nodes.iter() {
+                    EuvPartStyles::apply_override_to_tree_node(tree, row_id, Some(item_ov));
+                }
+            }
             tree.append_children(root, &row_nodes);
         }
         root
@@ -6165,6 +6267,7 @@ impl EuvMarkdownTable {
             col_widths.len(),
             rows.len()
         );
+        let parts: &EuvPartStyles = self.get_parts();
         let radius_md: CornerRadius = CornerRadius::all(geometry.get_radius_md().max(0.0));
         let mut root_st: Style = Style::default();
         root_st
@@ -6177,6 +6280,7 @@ impl EuvMarkdownTable {
             .set_background(Some(palette.get_card()))
             .set_border(Border::new(1.0, palette.get_border()))
             .set_radius(radius_md);
+        root_st = parts.apply_root(root_st, self.get_style());
         let root: NodeId = tree.create_view(root_st);
         let mut toolbar_st: Style = style! {
             Text::SelectMode(TextSelectMode::None)
@@ -6194,6 +6298,10 @@ impl EuvMarkdownTable {
         toolbar_st
             .get_mut_paint()
             .set_background(Some(header_surface.get_bg()));
+        toolbar_st = parts.apply(
+            EuvUiPart::Header,
+            parts.apply(EuvUiPart::Toolbar, toolbar_st),
+        );
         let toolbar_row: NodeId = tree.create_view(toolbar_st);
         let mut title_st: Style = Style::default();
         title_st
@@ -6207,6 +6315,7 @@ impl EuvMarkdownTable {
             .set_weight(FontWeight::SemiBold)
             .set_color(palette.get_muted_foreground())
             .set_overflow(TextOverflow::Ellipsis);
+        title_st = parts.apply(EuvUiPart::Title, title_st);
         let title_node: NodeId = tree.create_text(summary_text, title_st);
         let mut div_st: Style = Style::default();
         div_st
@@ -6216,6 +6325,7 @@ impl EuvMarkdownTable {
         div_st
             .get_mut_paint()
             .set_background(Some(palette.get_border()));
+        div_st = parts.apply(EuvUiPart::Divider, div_st);
         let div_node: NodeId = tree.create_view(div_st);
         let mut table_scroll_st: Style = Style::default();
         table_scroll_st
@@ -6224,6 +6334,10 @@ impl EuvMarkdownTable {
             .set_align_items(AlignItems::Start)
             .set_width(Length::Percent(100.0))
             .set_padding(Edges::new(0.0, 0.0, SPACE_XS, 0.0));
+        table_scroll_st = parts.apply(
+            EuvUiPart::Body,
+            parts.apply(EuvUiPart::Content, table_scroll_st),
+        );
         let scroll_id: NodeId = tree.create_scroll_view(table_scroll_st);
         let inner_col: NodeId = Self::mount_table_grid_in_tree(
             tree,
@@ -6372,13 +6486,17 @@ impl EuvMarkdownDefList {
             on_link,
             ..
         } = self;
+        let parts: &EuvPartStyles = self.get_parts();
         let def_select: Option<TextSelectMode> = *text_select;
-        let mut term_base_st: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Text::Size(Length::Number(14.0))
-            Text::Weight(FontWeight::Bold)
-            Text::Color(palette.get_foreground())
-        };
+        let mut term_base_st: Style = parts.apply(
+            EuvUiPart::Title,
+            style! {
+                Width::Size(Length::Percent(100.0))
+                Text::Size(Length::Number(14.0))
+                Text::Weight(FontWeight::Bold)
+                Text::Color(palette.get_foreground())
+            },
+        );
         if let Some(mode) = def_select {
             term_base_st = term_base_st.text_select(mode);
         }
@@ -6463,11 +6581,17 @@ impl EuvMarkdownDefList {
                 }
             })
             .collect();
-        let mut root_st: Style = style! {
-            Flex::Direction(FlexDirection::Column)
-            Width::Size(Length::Percent(100.0))
-            Space::Gap(Length::Number(SPACE_MD))
-        };
+        let mut root_st: Style = parts.apply_root(
+            parts.apply(
+                EuvUiPart::List,
+                style! {
+                    Flex::Direction(FlexDirection::Column)
+                    Width::Size(Length::Percent(100.0))
+                    Space::Gap(Length::Number(SPACE_MD))
+                },
+            ),
+            self.get_style(),
+        );
         if let Some(mode) = def_select {
             root_st = root_st.text_select(mode);
         }
@@ -6629,25 +6753,35 @@ impl EuvMarkdownFootnotes {
                 }
             })
             .collect();
-        let mut root_st: Style = style! {
-            Flex::Direction(FlexDirection::Column)
-            Width::Size(Length::Percent(100.0))
-            Space::Gap(Length::Number(SPACE_SM))
-            Space::Padding(Edges::new(SPACE_XS, 0.0, 0.0, 0.0))
-        };
+        let parts: &EuvPartStyles = self.get_parts();
+        let mut root_st: Style = parts.apply_root(
+            style! {
+                Flex::Direction(FlexDirection::Column)
+                Width::Size(Length::Percent(100.0))
+                Space::Gap(Length::Number(SPACE_SM))
+                Space::Padding(Edges::new(SPACE_XS, 0.0, 0.0, 0.0))
+            },
+            self.get_style(),
+        );
         if let Some(mode) = fn_select {
             root_st = root_st.text_select(mode);
         }
-        let view_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Height::Size(Length::Number(1.0))
-            Paint::Background(palette.get_border())
-        };
-        let text_style: Style = style! {
-            Text::Size(Length::Number(12.0))
-            Text::Weight(FontWeight::Bold)
-            Text::Color(palette.get_muted_foreground())
-        };
+        let view_style: Style = parts.apply(
+            EuvUiPart::Divider,
+            style! {
+                Width::Size(Length::Percent(100.0))
+                Height::Size(Length::Number(1.0))
+                Paint::Background(palette.get_border())
+            },
+        );
+        let text_style: Style = parts.apply(
+            EuvUiPart::Title,
+            style! {
+                Text::Size(Length::Number(12.0))
+                Text::Weight(FontWeight::Bold)
+                Text::Color(palette.get_muted_foreground())
+            },
+        );
         view! {
             column {
                 style: root_st
@@ -6687,6 +6821,14 @@ impl EuvMarkdownDivider {
         computed_style
             .get_mut_paint()
             .set_background(Some(palette.get_border()));
+        let parts: &EuvPartStyles = self.get_parts();
+        computed_style = parts.apply_root(
+            parts.apply(
+                EuvUiPart::Divider,
+                parts.apply(EuvUiPart::Separator, computed_style),
+            ),
+            self.get_style(),
+        );
         tree.create_view(computed_style)
     }
 }
@@ -6844,6 +6986,7 @@ impl EuvMarkdownImage {
             .set_row_gap(SPACE_XS)
             .set_column_gap(SPACE_XS)
             .set_overflow(Overflow::Hidden);
+        fig_st = self.get_parts().apply_root(fig_st, self.get_style());
         let scene: SceneHandle = ctx.get_scene().clone();
         if let Some(buf) = Context::cached_network_image(&resolved) {
             let ctx_cached: Context = ctx;
@@ -7112,14 +7255,10 @@ impl EuvMarkdownDetails {
         }
         let body_node: NodeId = inner_md.mount();
         let summary_title: String = summary.clone();
-        view! {
-            EuvCollapsible {
-                open: open
-                title: summary_title
-                content: body_node
-                tokens: tokens
-            }
-        }
+        EuvCollapsible::new(open, summary_title, body_node, tokens)
+            .style(self.get_style())
+            .parts(self.get_parts().clone())
+            .mount()
     }
 }
 
@@ -7417,6 +7556,7 @@ impl EuvMarkdown {
             .set_width(Length::Percent(100.0))
             .set_row_gap(SPACE_MD)
             .set_column_gap(SPACE_MD);
+        col_st = self.get_parts().apply_root(col_st, *custom_style);
         if all_pure {
             let scene: SceneHandle = ctx.get_scene().clone();
             return scene.with_write(

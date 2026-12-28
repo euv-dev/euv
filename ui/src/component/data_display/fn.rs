@@ -719,6 +719,308 @@ pub(crate) fn draw_euv_icon(
                 stroke_width,
             );
         }
+        EuvIconName::Custom(svg_path) => {
+            draw_custom_svg_icon(svg_path, bounds, display_list, color, stroke_width);
+        }
+    }
+}
+
+/// Parses floating-point numbers from a custom SVG path data string token stream.
+///
+/// # Arguments
+///
+/// - `&[u8]` - Raw ASCII SVG path bytes.
+/// - `&mut usize` - Cursor byte offset updated past the parsed number.
+///
+/// # Returns
+///
+/// - `Option<f32>` - Parsed coordinate when present.
+fn parse_svg_path_number(bytes: &[u8], cursor: &mut usize) -> Option<f32> {
+    let len: usize = bytes.len();
+    while *cursor < len && (bytes[*cursor].is_ascii_whitespace() || bytes[*cursor] == b',') {
+        *cursor += 1;
+    }
+    if *cursor >= len {
+        return None;
+    }
+    let start: usize = *cursor;
+    if bytes[*cursor] == b'+' || bytes[*cursor] == b'-' {
+        *cursor += 1;
+    }
+    let mut saw_digit: bool = false;
+    while *cursor < len && bytes[*cursor].is_ascii_digit() {
+        saw_digit = true;
+        *cursor += 1;
+    }
+    if *cursor < len && bytes[*cursor] == b'.' {
+        *cursor += 1;
+        while *cursor < len && bytes[*cursor].is_ascii_digit() {
+            saw_digit = true;
+            *cursor += 1;
+        }
+    }
+    if !saw_digit {
+        *cursor = start;
+        return None;
+    }
+    if *cursor < len && (bytes[*cursor] == b'e' || bytes[*cursor] == b'E') {
+        let exp_start: usize = *cursor;
+        *cursor += 1;
+        if *cursor < len && (bytes[*cursor] == b'+' || bytes[*cursor] == b'-') {
+            *cursor += 1;
+        }
+        let mut exp_digits: bool = false;
+        while *cursor < len && bytes[*cursor].is_ascii_digit() {
+            exp_digits = true;
+            *cursor += 1;
+        }
+        if !exp_digits {
+            *cursor = exp_start;
+        }
+    }
+    let slice: &str = from_utf8(&bytes[start..*cursor]).ok()?;
+    slice
+        .parse::<f32>()
+        .ok()
+        .filter(|val: &f32| val.is_finite())
+}
+
+/// Renders a custom SVG path `d` attribute (or `<svg ...>` markup) inside `bounds` into `display_list`.
+///
+/// # Arguments
+///
+/// - `&str` - SVG path `d` string or `<svg ...>` document.
+/// - `Rect` - Target logical bounding box.
+/// - `&mut DisplayList` - Destination vector draw command list.
+/// - `Color` - Stroke / fill color.
+/// - `f32` - Stroke width in logical pixels.
+fn draw_custom_svg_icon(
+    svg_path: &str,
+    bounds: Rect,
+    display_list: &mut DisplayList,
+    color: Color,
+    stroke_width: f32,
+) {
+    let trimmed: &str = svg_path.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    let width_val: f32 = bounds.get_width().max(6.0);
+    let height_val: f32 = bounds.get_height().max(6.0);
+    let side: f32 = width_val.min(height_val);
+    let ox: f32 = bounds.get_x() + (width_val - side) * 0.5;
+    let oy: f32 = bounds.get_y() + (height_val - side) * 0.5;
+    if trimmed.starts_with('<') {
+        let opts: Options = Options::default();
+        let resolvers: Resolvers<'_> = Resolvers::default();
+        if let Ok(tree) = Tree::from_str(trimmed, &opts, &resolvers) {
+            let px_side: u32 = (side.ceil() as u32).clamp(8, 256);
+            if let Some(mut pixmap) = Pixmap::new(px_side, px_side) {
+                let tree_sz: f32 = tree.size().width().max(tree.size().height()).max(1.0);
+                let scale: f32 = (px_side as f32) / tree_sz;
+                let transform: Transform = Transform::from_scale(scale, scale);
+                render(&tree, transform, &mut pixmap.as_mut());
+                let buf: ImageBuffer = ImageBuffer::new(px_side, px_side, pixmap.data().to_vec());
+                display_list.push(DrawCommand::Image {
+                    rect: Rect::new(ox, oy, side, side),
+                    buffer: buf,
+                    radius: CornerRadius::default(),
+                    opacity: 1.0,
+                });
+                return;
+            }
+        }
+    }
+    let bytes: &[u8] = trimmed.as_bytes();
+    let len: usize = bytes.len();
+    let mut cursor: usize = 0;
+    let mut cmd: u8 = 0;
+    let mut cur_x: f32 = 0.0;
+    let mut cur_y: f32 = 0.0;
+    let mut start_x: f32 = 0.0;
+    let mut start_y: f32 = 0.0;
+    let mut segments: Vec<(f32, f32, f32, f32)> = Vec::new();
+    let mut max_coord: f32 = 16.0;
+    while cursor < len {
+        while cursor < len && (bytes[cursor].is_ascii_whitespace() || bytes[cursor] == b',') {
+            cursor += 1;
+        }
+        if cursor >= len {
+            break;
+        }
+        if bytes[cursor].is_ascii_alphabetic() {
+            cmd = bytes[cursor];
+            cursor += 1;
+        }
+        match cmd {
+            b'M' | b'm' => {
+                let Some(nx) = parse_svg_path_number(bytes, &mut cursor) else {
+                    break;
+                };
+                let Some(ny) = parse_svg_path_number(bytes, &mut cursor) else {
+                    break;
+                };
+                if cmd == b'm' {
+                    cur_x += nx;
+                    cur_y += ny;
+                } else {
+                    cur_x = nx;
+                    cur_y = ny;
+                }
+                start_x = cur_x;
+                start_y = cur_y;
+                max_coord = max_coord.max(cur_x).max(cur_y);
+                cmd = if cmd == b'm' { b'l' } else { b'L' };
+            }
+            b'L' | b'l' => {
+                let Some(nx) = parse_svg_path_number(bytes, &mut cursor) else {
+                    break;
+                };
+                let Some(ny) = parse_svg_path_number(bytes, &mut cursor) else {
+                    break;
+                };
+                let (tx, ty): (f32, f32) = if cmd == b'l' {
+                    (cur_x + nx, cur_y + ny)
+                } else {
+                    (nx, ny)
+                };
+                segments.push((cur_x, cur_y, tx, ty));
+                cur_x = tx;
+                cur_y = ty;
+                max_coord = max_coord.max(cur_x).max(cur_y);
+            }
+            b'H' | b'h' => {
+                let Some(nx) = parse_svg_path_number(bytes, &mut cursor) else {
+                    break;
+                };
+                let tx: f32 = if cmd == b'h' { cur_x + nx } else { nx };
+                segments.push((cur_x, cur_y, tx, cur_y));
+                cur_x = tx;
+                max_coord = max_coord.max(cur_x);
+            }
+            b'V' | b'v' => {
+                let Some(ny) = parse_svg_path_number(bytes, &mut cursor) else {
+                    break;
+                };
+                let ty: f32 = if cmd == b'v' { cur_y + ny } else { ny };
+                segments.push((cur_x, cur_y, cur_x, ty));
+                cur_y = ty;
+                max_coord = max_coord.max(cur_y);
+            }
+            b'Q' | b'q' => {
+                let Some(cx) = parse_svg_path_number(bytes, &mut cursor) else {
+                    break;
+                };
+                let Some(cy) = parse_svg_path_number(bytes, &mut cursor) else {
+                    break;
+                };
+                let Some(ex) = parse_svg_path_number(bytes, &mut cursor) else {
+                    break;
+                };
+                let Some(ey) = parse_svg_path_number(bytes, &mut cursor) else {
+                    break;
+                };
+                let (cpx, cpy, tx, ty): (f32, f32, f32, f32) = if cmd == b'q' {
+                    (cur_x + cx, cur_y + cy, cur_x + ex, cur_y + ey)
+                } else {
+                    (cx, cy, ex, ey)
+                };
+                let mut prev_x: f32 = cur_x;
+                let mut prev_y: f32 = cur_y;
+                for step in 1..=6 {
+                    let t: f32 = (step as f32) / 6.0;
+                    let inv: f32 = 1.0 - t;
+                    let px: f32 = inv * inv * cur_x + 2.0 * inv * t * cpx + t * t * tx;
+                    let py: f32 = inv * inv * cur_y + 2.0 * inv * t * cpy + t * t * ty;
+                    segments.push((prev_x, prev_y, px, py));
+                    prev_x = px;
+                    prev_y = py;
+                    max_coord = max_coord.max(px).max(py);
+                }
+                cur_x = tx;
+                cur_y = ty;
+            }
+            b'C' | b'c' => {
+                let Some(x1) = parse_svg_path_number(bytes, &mut cursor) else {
+                    break;
+                };
+                let Some(y1) = parse_svg_path_number(bytes, &mut cursor) else {
+                    break;
+                };
+                let Some(x2) = parse_svg_path_number(bytes, &mut cursor) else {
+                    break;
+                };
+                let Some(y2) = parse_svg_path_number(bytes, &mut cursor) else {
+                    break;
+                };
+                let Some(ex) = parse_svg_path_number(bytes, &mut cursor) else {
+                    break;
+                };
+                let Some(ey) = parse_svg_path_number(bytes, &mut cursor) else {
+                    break;
+                };
+                let (c1x, c1y, c2x, c2y, tx, ty): (f32, f32, f32, f32, f32, f32) = if cmd == b'c' {
+                    (
+                        cur_x + x1,
+                        cur_y + y1,
+                        cur_x + x2,
+                        cur_y + y2,
+                        cur_x + ex,
+                        cur_y + ey,
+                    )
+                } else {
+                    (x1, y1, x2, y2, ex, ey)
+                };
+                let mut prev_x: f32 = cur_x;
+                let mut prev_y: f32 = cur_y;
+                for step in 1..=8 {
+                    let t: f32 = (step as f32) / 8.0;
+                    let inv: f32 = 1.0 - t;
+                    let px: f32 = inv * inv * inv * cur_x
+                        + 3.0 * inv * inv * t * c1x
+                        + 3.0 * inv * t * t * c2x
+                        + t * t * t * tx;
+                    let py: f32 = inv * inv * inv * cur_y
+                        + 3.0 * inv * inv * t * c1y
+                        + 3.0 * inv * t * t * c2y
+                        + t * t * t * ty;
+                    segments.push((prev_x, prev_y, px, py));
+                    prev_x = px;
+                    prev_y = py;
+                    max_coord = max_coord.max(px).max(py);
+                }
+                cur_x = tx;
+                cur_y = ty;
+            }
+            b'Z' | b'z' => {
+                if (cur_x - start_x).abs() > 0.001 || (cur_y - start_y).abs() > 0.001 {
+                    segments.push((cur_x, cur_y, start_x, start_y));
+                }
+                cur_x = start_x;
+                cur_y = start_y;
+                cmd = 0;
+            }
+            _ => {
+                if parse_svg_path_number(bytes, &mut cursor).is_none() {
+                    cursor += 1;
+                }
+            }
+        }
+    }
+    let view_extent: f32 = if max_coord > 16.5 {
+        max_coord.max(24.0)
+    } else {
+        16.0
+    };
+    let scale_u: f32 = side / view_extent;
+    for (x0, y0, x1, y1) in segments.into_iter() {
+        icon_line(
+            display_list,
+            icon_pt(ox, oy, scale_u, x0, y0),
+            icon_pt(ox, oy, scale_u, x1, y1),
+            color,
+            stroke_width,
+        );
     }
 }
 

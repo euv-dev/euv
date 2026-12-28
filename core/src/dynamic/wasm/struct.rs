@@ -299,14 +299,19 @@ pub(crate) struct WasmDynamicManagerState {
     pub(crate) page_stacks: HashMap<String, Vec<WasmMountedSnapshot>>,
     /// Mounted revision stack for global full-app WASM takeovers.
     pub(crate) global_stack: Vec<WasmMountedSnapshot>,
-    /// Per-scope reactive `WasmLoadState` signals.
-    pub(crate) state_signals: HashMap<String, Signal<WasmLoadState>>,
-    /// Reactive global active version signal (`0` = built-in native shell).
-    pub(crate) global_version_signal: Signal<u64>,
-    /// Reactive telemetry snapshot signal.
-    pub(crate) telemetry_signal: Signal<WasmDynamicTelemetry>,
+    /// Per-scope imperative `WasmLoadState` values.
+    pub(crate) load_states: HashMap<String, WasmLoadState>,
+    /// Active global WASM version (`0` = built-in native shell).
+    pub(crate) global_version: u64,
+    /// Cumulative WASM dynamic telemetry snapshot.
+    pub(crate) telemetry: WasmDynamicTelemetry,
     /// Last diagnostic log entries emitted by executed WASM modules.
-    pub(crate) last_logs: Signal<Vec<String>>,
+    pub(crate) last_logs: Vec<String>,
+    /// Monotonic identifier allocator for `on_change` listeners.
+    pub(crate) next_change_listener_id: u64,
+    /// Registered imperative change listeners.
+    #[debug(skip)]
+    pub(crate) change_listeners: Vec<(u64, WasmManagerChangeCallback)>,
 }
 
 /// Shared cross-platform manager orchestrating partial and global dynamic `.wasm` download, verification, execution, and native rendering.
@@ -314,6 +319,9 @@ pub(crate) struct WasmDynamicManagerState {
 pub struct WasmDynamicManager {
     /// Interior-mutable manager state shared across slots, pages, and host shell.
     pub(crate) inner: Rc<RefCell<WasmDynamicManagerState>>,
+    /// Typed per-manager extension storage enabling lazy bridge attachment without borrowing `inner`.
+    #[debug(skip)]
+    pub(crate) extensions: Rc<RefCell<HashMap<TypeId, Rc<dyn Any>>>>,
 }
 
 /// Spec-compliant `.wasm` binary encoder producing genuine executable WebAssembly modules for euv native rendering.

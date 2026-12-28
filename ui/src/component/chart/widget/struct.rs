@@ -43,6 +43,8 @@ pub struct EuvEChart {
     #[get(skip)]
     #[prop(custom)]
     pub(crate) on_zoom_change: Option<Rc<dyn Fn(f32, f32)>>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Bundled shared handles used to attach pointer, click, drag, and wheel listeners to `EuvEChart`.

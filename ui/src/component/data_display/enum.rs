@@ -1,5 +1,7 @@
+use super::*;
+
 /// Typographic scale variants for `EuvTypography`.
-#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum EuvTypographyVariant {
     /// Large display title.
     H1,
@@ -12,6 +14,8 @@ pub enum EuvTypographyVariant {
     Body,
     /// Secondary muted caption.
     Caption,
+    /// Caller-supplied custom `TextStyle` applied directly.
+    Custom(TextStyle),
 }
 
 /// Built-in crisp native vector glyph identifiers rendered directly via `DisplayList` primitives by `EuvIcon` and `draw_euv_icon`.
@@ -60,4 +64,6 @@ pub enum EuvIconName {
     ArrowUp,
     /// Downward navigation arrow glyph.
     ArrowDown,
+    /// Caller-supplied custom SVG path data string (`d` attribute or `<svg ...>` markup).
+    Custom(&'static str),
 }

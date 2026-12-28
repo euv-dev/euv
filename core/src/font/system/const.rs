@@ -49,7 +49,7 @@ pub(crate) const FULLWIDTH_END: u32 = 0xFFEF;
 pub(crate) const HANGUL_START: u32 = 0xAC00;
 pub(crate) const HANGUL_END: u32 = 0xD7AF;
 pub(crate) const NATIVE_ADVANCE_CACHE_SLOTS: usize = 16;
-pub(crate) const NATIVE_NON_ASCII_CACHE_CAP: usize = 256;
+pub(crate) const NATIVE_NON_ASCII_CACHE_CAP: usize = 2048;
 pub(crate) const NATIVE_NON_ASCII_CACHE_MASK: usize = NATIVE_NON_ASCII_CACHE_CAP - 1;
 /// Power-of-two capacity of the direct-mapped O(1) native grapheme cluster advance table.
 pub(crate) const NATIVE_CLUSTER_CACHE_CAP: usize = 256;

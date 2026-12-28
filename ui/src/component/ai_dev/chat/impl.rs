@@ -339,6 +339,7 @@ impl EuvChatMessage {
             tool_calls,
             token_usage,
             style,
+            parts,
             on_copy,
             on_regenerate,
             on_feedback,
@@ -346,6 +347,20 @@ impl EuvChatMessage {
             on_citation_click,
             ..
         } = self;
+        let header_ov: Option<Style> = parts.get(EuvUiPart::Header);
+        let avatar_ov: Option<Style> = parts.get(EuvUiPart::Avatar);
+        let author_ov: Option<Style> = EuvPartStyles::combine_optional(
+            parts.get(EuvUiPart::Label),
+            parts.get(EuvUiPart::Title),
+        );
+        let ts_ov: Option<Style> = parts.get(EuvUiPart::Subtitle);
+        let bubble_ov: Option<Style> = EuvPartStyles::combine_optional(
+            parts.get(EuvUiPart::Body),
+            parts.get(EuvUiPart::Content),
+        );
+        let text_ov: Option<Style> = parts.get(EuvUiPart::Text);
+        let actions_ov: Option<Style> = parts.get(EuvUiPart::Actions);
+        let helper_ov: Option<Style> = parts.get(EuvUiPart::Helper);
         let (default_author, avatar_initials): (&'static str, &'static str) =
             chat_role_identity(role);
         let display_author: String = if author.trim().is_empty() {
@@ -359,15 +374,17 @@ impl EuvChatMessage {
         let card_surf: SurfaceColors = resolve_chat_bubble_surface(palette, role);
         let avatar_surf: SurfaceColors = palette.surface(avatar_role);
         let a11y_label: String = format!("{display_author} message");
-        let root_st: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Flex::Direction(FlexDirection::Column)
-            Flex::AlignItems(if is_user { AlignItems::End } else { AlignItems::Start })
-            Space::Gap(Length::Number(6.0))
-            Flex::Shrink(FlexFactor::None)
-            Paint::Background(COLOR_TRANSPARENT)
-        }
-        .with_overrides(*style);
+        let root_st: Style = parts.apply_root(
+            style! {
+                Width::Size(Length::Percent(100.0))
+                Flex::Direction(FlexDirection::Column)
+                Flex::AlignItems(if is_user { AlignItems::End } else { AlignItems::Start })
+                Space::Gap(Length::Number(6.0))
+                Flex::Shrink(FlexFactor::None)
+                Paint::Background(COLOR_TRANSPARENT)
+            },
+            *style,
+        );
         let header_st: Style = style! {
             Width::Size(Length::Percent(100.0))
             Flex::Direction(FlexDirection::Row)
@@ -375,7 +392,8 @@ impl EuvChatMessage {
             Flex::JustifyContent(if is_user { JustifyContent::End } else { JustifyContent::Start })
             Space::Gap(Length::Number(8.0))
             Space::Padding(Edges::new(0.0, 2.0, 0.0, 2.0))
-        };
+        }
+        .with_overrides(header_ov);
         let avatar_st: Style = style! {
             Width::Size(Length::Number(CHAT_AVATAR_SIZE))
             Height::Size(Length::Number(CHAT_AVATAR_SIZE))
@@ -386,21 +404,25 @@ impl EuvChatMessage {
             Paint::Background(avatar_surf.get_bg())
             Paint::Border(Border::new(geom.get_border_width(), avatar_surf.get_border()))
             Paint::Radius(Length::Number(RADIUS_PILL))
-        };
+        }
+        .with_overrides(avatar_ov);
         let avatar_txt_st: Style = style! {
             Text::Size(Length::Number(10.5))
             Text::Weight(FontWeight::SemiBold)
             Text::Color(avatar_surf.get_fg())
-        };
+        }
+        .with_overrides(avatar_ov);
         let author_txt_st: Style = style! {
             Text::Size(Length::Number(12.5))
             Text::Weight(FontWeight::SemiBold)
             Text::Color(palette.get_foreground())
-        };
+        }
+        .with_overrides(author_ov);
         let ts_txt_st: Style = style! {
             Text::Size(Length::Number(11.0))
             Text::Color(palette.get_muted_foreground())
-        };
+        }
+        .with_overrides(ts_ov);
         let bubble_st: Style = if full_width_bubble {
             style! {
                 Width::Size(Length::Percent(100.0))
@@ -415,6 +437,7 @@ impl EuvChatMessage {
                 Paint::Border(Border::new(geom.get_border_width(), card_surf.get_border()))
                 Paint::Radius(Length::Number(geom.get_radius_lg()))
             }
+            .with_overrides(bubble_ov)
         } else {
             style! {
                 Width::Max(Length::Percent(100.0))
@@ -428,6 +451,7 @@ impl EuvChatMessage {
                 Paint::Border(Border::new(geom.get_border_width(), card_surf.get_border()))
                 Paint::Radius(Length::Number(geom.get_radius_lg()))
             }
+            .with_overrides(bubble_ov)
         };
         let chips_row_st: Style = style! {
             Width::Max(Length::Percent(100.0))
@@ -451,7 +475,8 @@ impl EuvChatMessage {
             Space::Padding(Edges::new(0.0, actions_pad_x, 0.0, actions_pad_x))
             Paint::Opacity(Opacity::Transparent)
             Interact::PointerEvents(PointerEvents::None)
-        };
+        }
+        .with_overrides(actions_ov);
         let mut user_txt_node_opt: Option<NodeId> = None;
         let body_node: NodeId = if is_user && citations_sig.is_none() {
             let mut user_txt_st: Style = style! {
@@ -461,7 +486,8 @@ impl EuvChatMessage {
                 Text::LineHeight(LineHeight::Number(1.45))
                 Text::Color(card_surf.get_fg())
                 Text::Overflow(TextOverflow::Wrap)
-            };
+            }
+            .with_overrides(text_ov);
             if let Some(sel_mode) = text_select {
                 let _: &mut TextStyle = user_txt_st.get_mut_text().set_text_select(Some(sel_mode));
             }
@@ -710,7 +736,8 @@ impl EuvChatMessage {
             Text::Color(palette.get_muted_foreground())
             Space::Padding(Edges::new(0.0, 4.0, 0.0, 4.0))
             Flex::Shrink(FlexFactor::None)
-        };
+        }
+        .with_overrides(helper_ov);
         let bubble_host_st: Style = style! {
             Width::Size(Length::Percent(100.0))
             Flex::Direction(FlexDirection::Column)
@@ -886,6 +913,10 @@ impl EuvChatMessage {
                                     gm.get_border_width(),
                                     next_card.get_border(),
                                 ));
+                            EuvPartStyles::reapply_paint_overrides(
+                                node.get_mut_style().get_mut_paint(),
+                                bubble_ov,
+                            );
                             tree.mark_dirty(bubble_node, DIRTY_PAINT);
                         }
                         if let Some(txt_id) = user_txt_node_opt
@@ -895,6 +926,10 @@ impl EuvChatMessage {
                                 .get_mut_style()
                                 .get_mut_text()
                                 .set_color(next_card.get_fg());
+                            EuvPartStyles::reapply_text_overrides(
+                                node.get_mut_style().get_mut_text(),
+                                text_ov,
+                            );
                             tree.mark_dirty(txt_id, DIRTY_PAINT);
                         }
                         if let Some(node) = tree.get_node_mut(avatar_node) {
@@ -906,6 +941,10 @@ impl EuvChatMessage {
                                     gm.get_border_width(),
                                     next_avatar.get_border(),
                                 ));
+                            EuvPartStyles::reapply_paint_overrides(
+                                node.get_mut_style().get_mut_paint(),
+                                avatar_ov,
+                            );
                             tree.mark_dirty(avatar_node, DIRTY_PAINT);
                         }
                         if let Some(node) = tree.get_node_mut(avatar_lbl_node) {
@@ -913,6 +952,10 @@ impl EuvChatMessage {
                                 .get_mut_style()
                                 .get_mut_text()
                                 .set_color(next_avatar.get_fg());
+                            EuvPartStyles::reapply_text_overrides(
+                                node.get_mut_style().get_mut_text(),
+                                avatar_ov,
+                            );
                             tree.mark_dirty(avatar_lbl_node, DIRTY_PAINT);
                         }
                         if let Some(node) = tree.get_node_mut(author_lbl_node) {
@@ -920,6 +963,10 @@ impl EuvChatMessage {
                                 .get_mut_style()
                                 .get_mut_text()
                                 .set_color(pal.get_foreground());
+                            EuvPartStyles::reapply_text_overrides(
+                                node.get_mut_style().get_mut_text(),
+                                author_ov,
+                            );
                             tree.mark_dirty(author_lbl_node, DIRTY_PAINT);
                         }
                     },
@@ -1153,6 +1200,7 @@ impl EuvChatThread {
             empty_title,
             empty_subtitle,
             style,
+            parts,
             on_copy,
             on_regenerate,
             on_feedback,
@@ -1160,6 +1208,10 @@ impl EuvChatThread {
             on_citation_click,
             ..
         } = self;
+        let list_ov: Option<Style> = parts.get(EuvUiPart::List);
+        let empty_ov: Option<Style> = parts.get(EuvUiPart::Empty);
+        let title_ov: Option<Style> = parts.get(EuvUiPart::Title);
+        let subtitle_ov: Option<Style> = parts.get(EuvUiPart::Subtitle);
         let resolved_empty_title: String = if empty_title.is_empty() {
             CHAT_DEFAULT_EMPTY_TITLE.to_string()
         } else {
@@ -1172,18 +1224,21 @@ impl EuvChatThread {
         };
         let sticky_bottom: Signal<bool> = Signal::new(true);
         let show_jump_pill: Signal<bool> = Signal::new(false);
-        let root_st: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Flex::Direction(FlexDirection::Column)
-            Space::Gap(Length::Number(SPACE_SM))
-        }
-        .with_overrides(*style);
+        let root_st: Style = parts.apply_root(
+            style! {
+                Width::Size(Length::Percent(100.0))
+                Flex::Direction(FlexDirection::Column)
+                Space::Gap(Length::Number(SPACE_SM))
+            },
+            *style,
+        );
         let scroll_st: Style = if auto_h {
             style! {
                 Width::Size(Length::Percent(100.0))
                 Flex::Direction(FlexDirection::Column)
                 Space::Gap(Length::Number(SPACE_SM))
             }
+            .with_overrides(list_ov)
         } else {
             style! {
                 Width::Size(Length::Percent(100.0))
@@ -1192,6 +1247,7 @@ impl EuvChatThread {
                 Space::Gap(Length::Number(SPACE_SM))
                 Layout::Overflow(Overflow::Scroll)
             }
+            .with_overrides(list_ov)
         };
         let host_st: Style = style! {
             Width::Size(Length::Percent(100.0))
@@ -1333,7 +1389,8 @@ impl EuvChatThread {
                             Paint::Background(surf.get_bg())
                             Paint::Border(Border::new(gm.get_border_width(), surf.get_border()))
                             Paint::Radius(Length::Number(gm.get_radius_lg()))
-                        };
+                        }
+                        .with_overrides(empty_ov);
                         let head_row_st: Style = style! {
                             Width::Size(Length::Percent(100.0))
                             Flex::Direction(FlexDirection::Row)
@@ -1351,12 +1408,14 @@ impl EuvChatThread {
                             Text::Size(Length::Number(15.0))
                             Text::Weight(FontWeight::SemiBold)
                             Text::Color(surf.get_fg())
-                        };
+                        }
+                        .with_overrides(title_ov);
                         let sub_st: Style = style! {
                             Text::Size(Length::Number(13.0))
                             Text::Color(pal.get_muted_foreground())
                             Text::Overflow(TextOverflow::Wrap)
-                        };
+                        }
+                        .with_overrides(subtitle_ov);
                         let empty_node: NodeId = view! {
                             column {
                                 style: empty_st
@@ -1650,11 +1709,20 @@ impl EuvChatComposer {
             status_text,
             attachments,
             style,
+            parts,
             on_send,
             on_stop,
             on_attach,
             ..
         } = self;
+        let root_ov: Option<Style> = parts.root_override(*style);
+        let input_ov: Option<Style> = parts.get(EuvUiPart::Input);
+        let footer_ov: Option<Style> = parts.get(EuvUiPart::Footer);
+        let toolbar_ov: Option<Style> = parts.get(EuvUiPart::Toolbar);
+        let actions_ov: Option<Style> = parts.get(EuvUiPart::Actions);
+        let action_ov: Option<Style> = parts.get(EuvUiPart::Action);
+        let helper_ov: Option<Style> = parts.get(EuvUiPart::Helper);
+        let badge_ov: Option<Style> = parts.get(EuvUiPart::Badge);
         let hint: String = if placeholder.is_empty() {
             CHAT_DEFAULT_PLACEHOLDER.to_string()
         } else {
@@ -1671,7 +1739,7 @@ impl EuvChatComposer {
             Paint::Border(Border::new(geom.get_border_width(), card_surf.get_border()))
             Paint::Radius(Length::Number(geom.get_radius_xl().max(16.0)))
         }
-        .with_overrides(*style);
+        .with_overrides(root_ov);
         let input_st: Style = style! {
             Width::Size(Length::Percent(100.0))
             Height::Size(Length::Auto)
@@ -1683,7 +1751,8 @@ impl EuvChatComposer {
             Layout::Overflow(Overflow::Scroll)
             Text::Color(card_surf.get_fg())
             Text::Size(Length::Number(geom.get_font_body()))
-        };
+        }
+        .with_overrides(input_ov);
         let footer_st: Style = style! {
             Width::Size(Length::Percent(100.0))
             Flex::Direction(FlexDirection::Row)
@@ -1691,25 +1760,29 @@ impl EuvChatComposer {
             Flex::JustifyContent(JustifyContent::SpaceBetween)
             Space::Gap(Length::Number(SPACE_SM))
             Space::Padding(Edges::new(2.0, 0.0, 0.0, 0.0))
-        };
+        }
+        .with_overrides(footer_ov);
         let left_tools_st: Style = style! {
             Flex::Direction(FlexDirection::Row)
             Flex::AlignItems(AlignItems::Center)
             Flex::Wrap(FlexWrap::Wrap)
             Space::Gap(Length::Number(SPACE_XS))
-        };
+        }
+        .with_overrides(toolbar_ov);
         let right_tools_st: Style = style! {
             Flex::Direction(FlexDirection::Row)
             Flex::AlignItems(AlignItems::Center)
             Space::Gap(Length::Number(SPACE_SM))
             Flex::Shrink(FlexFactor::None)
-        };
+        }
+        .with_overrides(actions_ov);
         let status_txt_st: Style = style! {
             Text::Family(FontFamily::Monospace)
             Text::Size(Length::Number(11.0))
             Text::Color(palette.get_muted_foreground())
             Flex::Shrink(FlexFactor::None)
-        };
+        }
+        .with_overrides(helper_ov);
         let status_sig_opt: Option<Signal<String>> = *status_text;
         let init_status_text: String = status_sig_opt
             .map(|sig: Signal<String>| sig.get_untracked())
@@ -1759,13 +1832,15 @@ impl EuvChatComposer {
             Paint::Background(muted_surf.get_bg())
             if disabled { Paint::Opacity(Opacity::Number(0.45)) } else { Paint::Opacity(Opacity::Opaque) }
             Interact::Cursor(if disabled { CursorIcon::NotAllowed } else { CursorIcon::Pointer })
-        };
+        }
+        .with_overrides(badge_ov);
         let model_pill_txt_st: Style = style! {
             Text::Size(Length::Number(12.0))
             Text::Weight(FontWeight::Medium)
             Text::Color(palette.get_muted_foreground())
             Interact::PointerEvents(PointerEvents::None)
-        };
+        }
+        .with_overrides(badge_ov);
         let model_btn: NodeId = view! {
             row {
                 style: model_pill_st
@@ -2071,7 +2146,8 @@ impl EuvChatComposer {
                             Paint::Background(stop_surf.get_bg())
                             Interact::Cursor(CursorIcon::Pointer)
                             Flex::Shrink(FlexFactor::None)
-                        };
+                        }
+                        .with_overrides(action_ov);
                         let stop_btn: NodeId = view! {
                             row {
                                 style: stop_st
@@ -2106,7 +2182,8 @@ impl EuvChatComposer {
                             if !can_send_now { Paint::Opacity(Opacity::Number(0.45)) } else { Paint::Opacity(Opacity::Opaque) }
                             Interact::Cursor(if can_send_now { CursorIcon::Pointer } else { CursorIcon::NotAllowed })
                             Flex::Shrink(FlexFactor::None)
-                        };
+                        }
+                        .with_overrides(action_ov);
                         let send_btn: NodeId = view! {
                             row {
                                 style: send_st
@@ -2236,6 +2313,10 @@ impl EuvChatComposer {
                                 .get_mut_paint()
                                 .set_background(Some(surf.get_bg()))
                                 .set_border(Border::new(gm.get_border_width(), surf.get_border()));
+                            EuvPartStyles::reapply_paint_overrides(
+                                node.get_mut_style().get_mut_paint(),
+                                root_ov,
+                            );
                             tree.mark_dirty(root_node, DIRTY_PAINT);
                         }
                         if let Some(node) = tree.get_node_mut(input_node) {
@@ -2246,6 +2327,7 @@ impl EuvChatComposer {
                                 .set_border(Border::new(0.0, COLOR_TRANSPARENT));
                             let _: &mut TextStyle =
                                 node.get_mut_style().get_mut_text().set_color(surf.get_fg());
+                            EuvPartStyles::reapply_visual_overrides(node.get_mut_style(), input_ov);
                             tree.mark_dirty(input_node, DIRTY_PAINT);
                         }
                     },

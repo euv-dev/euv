@@ -312,7 +312,7 @@ impl UiDispatcher {
         if executed == 0 {
             return UiDrainSummary::new(0, remaining, 0);
         }
-        batch(|| {
+        core_batch_updates(|| {
             for task in tasks {
                 let UiDispatchTask {
                     sequence: _sequence,
@@ -353,7 +353,7 @@ impl UiDispatcher {
             return UiDrainSummary::new(0, remaining, 0);
         }
         let mut panics_caught: usize = 0;
-        batch(|| {
+        core_batch_updates(|| {
             for task in tasks {
                 let UiDispatchTask {
                     sequence: _sequence,

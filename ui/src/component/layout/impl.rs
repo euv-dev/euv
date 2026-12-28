@@ -2047,12 +2047,23 @@ impl EuvAppShell {
         } else {
             CursorIcon::Default
         };
-        let column_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Height::Size(Length::Percent(100.0))
-            Paint::Background(palette.get_background())
-            Layout::Overflow(Overflow::Hidden)
-        };
+        let parts: &EuvPartStyles = self.get_parts();
+        let header_ov: Option<Style> = parts.get(EuvUiPart::Header);
+        let sidebar_ov: Option<Style> = parts.get(EuvUiPart::Sidebar);
+        let body_ov: Option<Style> = EuvPartStyles::combine_optional(
+            parts.get(EuvUiPart::Body),
+            parts.get(EuvUiPart::Content),
+        );
+        let footer_ov: Option<Style> = parts.get(EuvUiPart::Footer);
+        let column_style: Style = parts.apply_root(
+            style! {
+                Width::Size(Length::Percent(100.0))
+                Height::Size(Length::Percent(100.0))
+                Paint::Background(palette.get_background())
+                Layout::Overflow(Overflow::Hidden)
+            },
+            self.get_style(),
+        );
         let column_secondary_style: Style = style! {
             Layout::Display(if init_desktop { Display::None } else { Display::Flex })
             Layout::Position(if init_desktop { Position::Relative } else { Position::Absolute })
@@ -2072,7 +2083,8 @@ impl EuvAppShell {
             Paint::Background(palette.get_card())
             Layout::Overflow(Overflow::Hidden)
         }
-        .disable_auto_interactive_tint(!is_mobile_host);
+        .disable_auto_interactive_tint(!is_mobile_host)
+        .with_overrides(header_ov);
         let row_tertiary_style: Style = style! {
             Flex::Grow(FlexFactor::None)
             Flex::Shrink(FlexFactor::One)
@@ -2142,7 +2154,8 @@ impl EuvAppShell {
             Paint::Background(palette.get_card())
             Layout::Overflow(Overflow::Hidden)
         }
-        .disable_auto_interactive_tint(true);
+        .disable_auto_interactive_tint(true)
+        .with_overrides(header_ov);
         let row_seventh_style: Style = style! {
             Flex::Grow(FlexFactor::One)
             Flex::Shrink(FlexFactor::One)
@@ -2219,7 +2232,8 @@ impl EuvAppShell {
             Space::Gap(Length::Number(SPACE_MD))
             Paint::Background(palette.get_card())
             Layout::ZIndex(ZIndex::Layer(Z_INDEX_CHROME))
-        };
+        }
+        .with_overrides(sidebar_ov);
         let view_tertiary_style: Style = style! {
             Layout::Display(if init_desktop && init_sidebar_visible { Display::Flex } else { Display::None })
             Width::Size(Length::Number(div_h))
@@ -2244,7 +2258,8 @@ impl EuvAppShell {
             Flex::AlignItems(AlignItems::Center)
             Layout::Overflow(if has_managed_outlet { Overflow::Hidden } else { Overflow::Scroll })
             Space::Gap(Length::Number(if has_managed_outlet { 0.0 } else { SPACE_LG }))
-        };
+        }
+        .with_overrides(body_ov);
         let top_chrome_inflow_slot_style: Style = style! {
             Width::Size(Length::Percent(100.0))
             Flex::Shrink(FlexFactor::None)
@@ -2278,7 +2293,8 @@ impl EuvAppShell {
             Interact::PointerEvents(if has_bottom_nav && !init_desktop { PointerEvents::Auto } else { PointerEvents::None })
             Interact::StopScroll(Toggle::On)
             Layout::ZIndex(ZIndex::Layer(Z_INDEX_CHROME))
-        };
+        }
+        .with_overrides(footer_ov);
         let portal_style: Style = style! {
             Flex::Direction(FlexDirection::Row)
             Layout::Display(Display::None)
@@ -5026,6 +5042,8 @@ impl EuvDivider {
         Self {
             vertical: false,
             tokens,
+            style: None,
+            parts: EuvPartStyles::default(),
         }
     }
 
@@ -5043,6 +5061,8 @@ impl EuvDivider {
         Self {
             vertical: true,
             tokens,
+            style: None,
+            parts: EuvPartStyles::default(),
         }
     }
 }
@@ -5063,11 +5083,21 @@ impl EuvDivider {
         let border_color: Color = tok.get_palette().get_border();
         let line_w: f32 = tok.get_geometry().get_border_width().max(1.0);
         let is_vert: bool = self.get_vertical();
-        let view_style: Style = style! {
-            Width::Size(if is_vert { Length::Number(line_w) } else { Length::Percent(100.0) })
-            Height::Size(if is_vert { Length::Percent(100.0) } else { Length::Number(line_w) })
-            Paint::Background(border_color)
-        };
+        let parts: &EuvPartStyles = self.get_parts();
+        let view_style: Style = parts.apply_root(
+            parts.apply(
+                EuvUiPart::Divider,
+                parts.apply(
+                    EuvUiPart::Separator,
+                    style! {
+                        Width::Size(if is_vert { Length::Number(line_w) } else { Length::Percent(100.0) })
+                        Height::Size(if is_vert { Length::Percent(100.0) } else { Length::Number(line_w) })
+                        Paint::Background(border_color)
+                    },
+                ),
+            ),
+            self.get_style(),
+        );
         view! {
             view {
                 style: view_style
@@ -5134,6 +5164,7 @@ impl EuvPage {
             sections,
             ..
         } = self;
+        let parts: &EuvPartStyles = self.get_parts();
         let mut page_style: Style = Style::default();
         page_style
             .get_mut_layout()
@@ -5142,59 +5173,23 @@ impl EuvPage {
             .set_max_width(Length::Number(SHELL_CONTENT_MAX_WIDTH))
             .set_row_gap(SPACE_LG)
             .set_column_gap(SPACE_LG);
-        if let Some(overflow_mode) = opt_style {
-            let ov_lay: LayoutStyle = overflow_mode.get_layout();
-            let def_lay: LayoutStyle = LayoutStyle::default();
-            let dst_lay: &mut LayoutStyle = page_style.get_mut_layout();
-            if ov_lay.get_width() != def_lay.get_width() {
-                dst_lay.set_width(ov_lay.get_width());
-            }
-            if ov_lay.get_height() != def_lay.get_height() {
-                dst_lay.set_height(ov_lay.get_height());
-            }
-            if ov_lay.get_min_width() != def_lay.get_min_width() {
-                dst_lay.set_min_width(ov_lay.get_min_width());
-            }
-            if ov_lay.get_max_width() != def_lay.get_max_width() {
-                dst_lay.set_max_width(ov_lay.get_max_width());
-            }
-            if ov_lay.get_min_height() != def_lay.get_min_height() {
-                dst_lay.set_min_height(ov_lay.get_min_height());
-            }
-            if ov_lay.get_max_height() != def_lay.get_max_height() {
-                dst_lay.set_max_height(ov_lay.get_max_height());
-            }
-            if ov_lay.get_padding() != def_lay.get_padding() {
-                dst_lay.set_padding(ov_lay.get_padding());
-            }
-            if ov_lay.get_margin() != def_lay.get_margin() {
-                dst_lay.set_margin(ov_lay.get_margin());
-            }
-            if ov_lay.get_row_gap() != def_lay.get_row_gap() {
-                dst_lay.set_row_gap(ov_lay.get_row_gap());
-            }
-            if ov_lay.get_column_gap() != def_lay.get_column_gap() {
-                dst_lay.set_column_gap(ov_lay.get_column_gap());
-            }
-            let ov_paint: PaintStyle = overflow_mode.get_paint();
-            if let Some(bg) = ov_paint.background_color() {
-                page_style.get_mut_paint().set_background(Some(bg));
-            }
-            let ov_text: TextStyle = overflow_mode.get_text();
-            if ov_text.get_text_select() != TextStyle::default().get_text_select() {
-                page_style
-                    .get_mut_text()
-                    .set_text_select(Some(ov_text.get_text_select()));
-            }
+        page_style = parts.apply_root(page_style, opt_style);
+        let header_style_opt: Option<Style> = parts.get(EuvUiPart::Header);
+        let mut header_parts: EuvPartStyles = EuvPartStyles::new();
+        if let Some(title_st) = parts.get(EuvUiPart::Title) {
+            let _: &mut EuvPartStyles = header_parts.set(EuvUiPart::Title, title_st);
         }
+        if let Some(sub_st) = parts.get(EuvUiPart::Subtitle) {
+            let _: &mut EuvPartStyles = header_parts.set(EuvUiPart::Subtitle, sub_st);
+        }
+        let header_node: NodeId = EuvHeader::new(title.clone(), subtitle.clone(), tokens)
+            .style(header_style_opt)
+            .parts(header_parts)
+            .mount();
         let root: NodeId = view! {
             column {
                 style: page_style
-                EuvHeader {
-                    title: title.clone()
-                    subtitle: subtitle.clone()
-                    tokens: tokens
-                }
+                { header_node }
             }
         };
         if !sections.is_empty() {
@@ -5237,14 +5232,21 @@ impl EuvActionRow {
     pub fn render(&self) -> NodeId {
         let mut ctx: Context = Context::current();
         let bp_sig: Signal<Breakpoint> = ctx.get_breakpoint();
-        let Self { children } = self;
-        let row_style: Style = style! {
-            Width::Size(Length::Percent(100.0))
-            Width::Min(Length::Number(0.0))
-            Flex::Wrap(FlexWrap::Wrap)
-            Flex::AlignItems(AlignItems::Center)
-            Space::Gap(Length::Number(SPACE_SM))
-        };
+        let Self { children, .. } = self;
+        let parts: &EuvPartStyles = self.get_parts();
+        let row_style: Style = parts.apply_root(
+            parts.apply(
+                EuvUiPart::Actions,
+                style! {
+                    Width::Size(Length::Percent(100.0))
+                    Width::Min(Length::Number(0.0))
+                    Flex::Wrap(FlexWrap::Wrap)
+                    Flex::AlignItems(AlignItems::Center)
+                    Space::Gap(Length::Number(SPACE_SM))
+                },
+            ),
+            self.get_style(),
+        );
         let root: NodeId = view! {
             row {
                 style: row_style
@@ -5334,13 +5336,15 @@ impl EuvStatGrid {
     ///
     /// - `NodeId` - Mounted root scene node handle.
     pub fn render(&self) -> NodeId {
-        let Self { cards } = self;
+        let Self { cards, .. } = self;
         EuvResponsiveGrid::new(ThemeTokens::default())
             .cols_compact(1)
             .cols_medium(2)
             .cols_expanded(4)
             .gap(SPACE_MD)
             .children(cards.clone())
+            .style(self.get_style())
+            .parts(self.get_parts().clone())
             .render()
     }
 }

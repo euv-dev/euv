@@ -36,6 +36,9 @@ pub struct EuvStack {
     #[new(skip)]
     #[get(type(copy))]
     pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Breakpoint-aware multi-column grid adapting automatically across `Compact`, `Medium`, and `Expanded` viewports.
@@ -72,6 +75,9 @@ pub struct EuvResponsiveGrid {
     #[new(skip)]
     #[get(type(copy))]
     pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Multi-column responsive masonry container distributing variable-height cards across independent column lanes.
@@ -108,6 +114,9 @@ pub struct EuvMasonry {
     #[new(skip)]
     #[get(type(copy))]
     pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }
 
 /// Interactive draggable horizontal or vertical split pane with ratio clamping, hover/active gutter highlights, keyboard nudging, and double-click reset.
@@ -149,4 +158,7 @@ pub struct EuvSplitPane {
     #[new(skip)]
     #[get(type(copy))]
     pub(crate) style: Option<Style>,
+    /// Optional per-sub-part style overrides merged onto internal child nodes (`EuvPartStyles`).
+    #[new(skip)]
+    pub(crate) parts: EuvPartStyles,
 }

@@ -154,8 +154,21 @@ impl EuvRichTextToolbar {
         let undo_sig: Option<Signal<bool>> = self.get_can_undo();
         let redo_sig: Option<Signal<bool>> = self.get_can_redo();
         let Self {
-            style, on_action, ..
+            style,
+            parts,
+            on_action,
+            ..
         } = self;
+        let root_ov: Option<Style> = EuvPartStyles::combine_optional(
+            parts.get(EuvUiPart::Toolbar),
+            parts.root_override(*style),
+        );
+        let item_ov: Option<Style> = EuvPartStyles::combine_optional(
+            parts.get(EuvUiPart::Action),
+            parts.get(EuvUiPart::Item),
+        );
+        let active_item_ov: Option<Style> = parts.get(EuvUiPart::ActiveItem);
+        let divider_ov: Option<Style> = parts.get(EuvUiPart::Divider);
         let root_st: Style = style! {
             Width::Size(Length::Percent(100.0))
             Flex::Direction(FlexDirection::Row)
@@ -167,7 +180,7 @@ impl EuvRichTextToolbar {
             Paint::Border(Border::new(init_geom.get_border_width(), card_surf.get_border()))
             Paint::Radius(Length::Number(init_geom.get_radius_md()))
         }
-        .with_overrides(*style);
+        .with_overrides(root_ov);
         let mut root_node: NodeId = NodeId::default();
         let mounted: NodeId = view! {
             row {
@@ -197,6 +210,10 @@ impl EuvRichTextToolbar {
                                 .get_mut_paint()
                                 .set_background(Some(surf.get_bg()))
                                 .set_border(Border::new(gm.get_border_width(), surf.get_border()));
+                            EuvPartStyles::reapply_paint_overrides(
+                                node.get_mut_style().get_mut_paint(),
+                                root_ov,
+                            );
                             tree.mark_dirty(root_node, DIRTY_PAINT);
                         }
                     },
@@ -215,55 +232,107 @@ impl EuvRichTextToolbar {
                 ];
                 let insert_group: [RichFormatAction; 2] =
                     [RichFormatAction::Link, RichFormatAction::Table];
-                let children: Vec<NodeId> = Context::with(ctx_render.clone(), || {
-                    let mut out: Vec<NodeId> = Vec::with_capacity(14);
-                    for act in inline_group.into_iter() {
-                        out.push(Self::mount_action_button(
-                            act,
-                            active_list.contains(&act),
+                let (children, child_ovs): (Vec<NodeId>, Vec<(NodeId, Option<Style>)>) =
+                    Context::with(ctx_render.clone(), || {
+                        let mut out: Vec<NodeId> = Vec::with_capacity(14);
+                        let mut ovs: Vec<(NodeId, Option<Style>)> = Vec::with_capacity(14);
+                        for act in inline_group.into_iter() {
+                            let is_act: bool = active_list.contains(&act);
+                            let btn_id: NodeId = Self::mount_action_button(
+                                act,
+                                is_act,
+                                false,
+                                tok,
+                                cb_opt.as_ref().map(Rc::clone),
+                            );
+                            out.push(btn_id);
+                            ovs.push((
+                                btn_id,
+                                if is_act {
+                                    EuvPartStyles::combine_optional(item_ov, active_item_ov)
+                                } else {
+                                    item_ov
+                                },
+                            ));
+                        }
+                        let div_a: NodeId = Self::mount_divider(tok);
+                        out.push(div_a);
+                        ovs.push((div_a, divider_ov));
+                        for act in block_group.into_iter() {
+                            let is_act: bool = active_list.contains(&act);
+                            let btn_id: NodeId = Self::mount_action_button(
+                                act,
+                                is_act,
+                                false,
+                                tok,
+                                cb_opt.as_ref().map(Rc::clone),
+                            );
+                            out.push(btn_id);
+                            ovs.push((
+                                btn_id,
+                                if is_act {
+                                    EuvPartStyles::combine_optional(item_ov, active_item_ov)
+                                } else {
+                                    item_ov
+                                },
+                            ));
+                        }
+                        let div_b: NodeId = Self::mount_divider(tok);
+                        out.push(div_b);
+                        ovs.push((div_b, divider_ov));
+                        for act in insert_group.into_iter() {
+                            let is_act: bool = active_list.contains(&act);
+                            let btn_id: NodeId = Self::mount_action_button(
+                                act,
+                                is_act,
+                                false,
+                                tok,
+                                cb_opt.as_ref().map(Rc::clone),
+                            );
+                            out.push(btn_id);
+                            ovs.push((
+                                btn_id,
+                                if is_act {
+                                    EuvPartStyles::combine_optional(item_ov, active_item_ov)
+                                } else {
+                                    item_ov
+                                },
+                            ));
+                        }
+                        let div_c: NodeId = Self::mount_divider(tok);
+                        out.push(div_c);
+                        ovs.push((div_c, divider_ov));
+                        let undo_id: NodeId = Self::mount_action_button(
+                            RichFormatAction::Undo,
                             false,
+                            !allow_undo,
                             tok,
                             cb_opt.as_ref().map(Rc::clone),
-                        ));
-                    }
-                    out.push(Self::mount_divider(tok));
-                    for act in block_group.into_iter() {
-                        out.push(Self::mount_action_button(
-                            act,
-                            active_list.contains(&act),
+                        );
+                        out.push(undo_id);
+                        ovs.push((undo_id, item_ov));
+                        let redo_id: NodeId = Self::mount_action_button(
+                            RichFormatAction::Redo,
                             false,
+                            !allow_redo,
                             tok,
                             cb_opt.as_ref().map(Rc::clone),
-                        ));
-                    }
-                    out.push(Self::mount_divider(tok));
-                    for act in insert_group.into_iter() {
-                        out.push(Self::mount_action_button(
-                            act,
-                            active_list.contains(&act),
-                            false,
-                            tok,
-                            cb_opt.as_ref().map(Rc::clone),
-                        ));
-                    }
-                    out.push(Self::mount_divider(tok));
-                    out.push(Self::mount_action_button(
-                        RichFormatAction::Undo,
-                        false,
-                        !allow_undo,
-                        tok,
-                        cb_opt.as_ref().map(Rc::clone),
-                    ));
-                    out.push(Self::mount_action_button(
-                        RichFormatAction::Redo,
-                        false,
-                        !allow_redo,
-                        tok,
-                        cb_opt.as_ref().map(Rc::clone),
-                    ));
-                    out
-                });
+                        );
+                        out.push(redo_id);
+                        ovs.push((redo_id, item_ov));
+                        (out, ovs)
+                    });
                 handle.replace_children_safe(root_node, children);
+                if item_ov.is_some() || active_item_ov.is_some() || divider_ov.is_some() {
+                    handle.with_write(
+                        |tree: &mut SceneTree| {
+                            for (cid, ov) in child_ovs {
+                                EuvPartStyles::apply_override_to_tree_node(tree, cid, ov);
+                            }
+                        },
+                        (),
+                    );
+                }
             })
         });
         ctx.get_scene().with_write(

@@ -229,7 +229,6 @@ impl GuestHostBridge for MinimalDefaultBridge {}
 
 impl GuestApp for RealMountedAppGuest {
     fn init(init: GuestHostInit) -> Self {
-        ReactiveRuntime::reset();
         let vp_w: u32 = init.get_viewport_width().max(64.0).round() as u32;
         let vp_h: u32 = init.get_viewport_height().max(64.0).round() as u32;
         let mut win: WindowConfig = WindowConfig::default();
@@ -241,8 +240,14 @@ impl GuestApp for RealMountedAppGuest {
         let _: &mut AppConfig = cfg.set_mode(AppMode::Headless);
         let mut app: App = App::new(cfg).unwrap();
         let wid: WindowId = app.get_window_state().get_id();
-        let route: Signal<String> = Signal::new("/overview".to_string());
-        let clicks: Signal<u32> = Signal::new(0);
+        let route: Rc<RefCell<String>> = Rc::new(RefCell::new("/overview".to_string()));
+        let clicks: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+        let route_text_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+        let count_text_cell: Rc<Cell<NodeId>> = Rc::new(Cell::new(NodeId::default()));
+        let route_mount: Rc<RefCell<String>> = Rc::clone(&route);
+        let clicks_mount: Rc<Cell<u32>> = Rc::clone(&clicks);
+        let rt_cell_mount: Rc<Cell<NodeId>> = Rc::clone(&route_text_cell);
+        let ct_cell_mount: Rc<Cell<NodeId>> = Rc::clone(&count_text_cell);
         let _: NodeId = app.mount(move || {
             let root_style: Style = Style::default()
                 .width(Length::Percent(100.0))
@@ -272,31 +277,23 @@ impl GuestApp for RealMountedAppGuest {
             ctx.append(root_id, route_text_id);
             ctx.append(root_id, count_text_id);
             ctx.append(root_id, btn_id);
-            ctx.on_click(btn_id, move |_: &Event| {
-                let next_clicks: u32 = clicks.get_untracked().saturating_add(1);
-                let _: bool = clicks.set_if_changed(next_clicks);
-                let _: bool = route.set_if_changed("/dashboard".to_string());
-            });
+            rt_cell_mount.set(route_text_id);
+            ct_cell_mount.set(count_text_id);
             let scene_handle: SceneHandle = ctx.get_scene().clone();
-            let (scope, _): (Scope, Effect) = Scope::run(|_: Scope| {
-                Effect::new(move || {
-                    let cur_route: String = route.get();
-                    let cur_clicks: u32 = clicks.get();
-                    scene_handle.with_write(
-                        |tree: &mut SceneTree| {
-                            tree.set_text(route_text_id, format!("Route: {cur_route}"));
-                            tree.set_text(count_text_id, format!("Count: {cur_clicks}"));
-                        },
-                        (),
-                    );
-                })
+            ctx.on_click(btn_id, move |_: &Event| {
+                let next_clicks: u32 = clicks_mount.get().saturating_add(1);
+                clicks_mount.set(next_clicks);
+                if let Ok(mut guard) = route_mount.try_borrow_mut() {
+                    *guard = "/dashboard".to_string();
+                }
+                scene_handle.with_write(
+                    |tree: &mut SceneTree| {
+                        tree.set_text(route_text_id, "Route: /dashboard".to_string());
+                        tree.set_text(count_text_id, format!("Count: {next_clicks}"));
+                    },
+                    (),
+                );
             });
-            ctx.get_scene().with_write(
-                |tree: &mut SceneTree| {
-                    tree.attach_scope(root_id, scope);
-                },
-                (),
-            );
             root_id
         });
         let _: FrameStats = app.step_frame().unwrap();
@@ -305,6 +302,8 @@ impl GuestApp for RealMountedAppGuest {
             wid,
             route,
             clicks,
+            route_text_id: route_text_cell.get(),
+            count_text_id: count_text_cell.get(),
             dirty: true,
         }
     }
@@ -358,12 +357,8 @@ impl GuestApp for RealMountedAppGuest {
     }
 
     fn snapshot_state(&self) -> GuestSwapEnvelope {
-        let payload: Vec<u8> = format!(
-            "{}|{}",
-            self.route.get_untracked(),
-            self.clicks.get_untracked()
-        )
-        .into_bytes();
+        let route_val: String = self.route.borrow().clone();
+        let payload: Vec<u8> = format!("{}|{}", route_val, self.clicks.get()).into_bytes();
         GuestSwapEnvelope::new(1, "0.75.0".to_string(), payload, Vec::new())
     }
 
@@ -376,8 +371,17 @@ impl GuestApp for RealMountedAppGuest {
         let parsed_clicks: u32 = clicks_str
             .parse::<u32>()
             .map_err(|_| GuestAbiError::InvalidJson("invalid clicks".to_string()))?;
-        let _: bool = self.route.set_if_changed(route_str.to_string());
-        let _: bool = self.clicks.set_if_changed(parsed_clicks);
+        *self.route.borrow_mut() = route_str.to_string();
+        self.clicks.set(parsed_clicks);
+        let rt_id: NodeId = self.route_text_id;
+        let ct_id: NodeId = self.count_text_id;
+        self.app.get_scene().with_write(
+            |tree: &mut SceneTree| {
+                tree.set_text(rt_id, format!("Route: {route_str}"));
+                tree.set_text(ct_id, format!("Count: {parsed_clicks}"));
+            },
+            (),
+        );
         self.dirty = true;
         Ok(())
     }

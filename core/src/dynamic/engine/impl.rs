@@ -751,11 +751,7 @@ impl DynamicUpdateHub {
                 .map(|art: &BlobArtifact| art.get_sha256().clone())
                 .filter(|h: &String| !h.is_empty())
                 .unwrap_or_else(|| sha256_hex(guest_bytes.as_slice()));
-            let server_url: String = self
-                .hot_update_status_signal()
-                .get_untracked()
-                .get_server_url()
-                .clone();
+            let server_url: String = self.hot_update_status().get_server_url().clone();
             let mut mgr: RefMut<'_, GuestHotSwapManager> =
                 mgr_rc.try_borrow_mut().map_err(|_| {
                     DynamicReleaseError::StorageError("guest hot-swap manager busy".to_string())
@@ -969,7 +965,7 @@ impl DynamicUpdateHub {
         hot_update_attention.load(Ordering::Acquire)
     }
 
-    /// Returns the reactive `Signal<HotUpdateLiveStatus>` tracking live OTA connection state, active release sequence, and diagnostics.
+    /// Returns the latest `HotUpdateLiveStatus` snapshot tracking live OTA connection state, release sequence, and diagnostics.
     ///
     /// # Arguments
     ///
@@ -977,14 +973,14 @@ impl DynamicUpdateHub {
     ///
     /// # Returns
     ///
-    /// - `Signal<HotUpdateLiveStatus>` - Live hot-update status signal.
+    /// - `HotUpdateLiveStatus` - Cloned live hot-update status snapshot.
     #[must_use]
-    pub fn hot_update_status_signal(&self) -> Signal<HotUpdateLiveStatus> {
+    pub fn hot_update_status(&self) -> HotUpdateLiveStatus {
         let Self { inner, .. } = self;
-        match inner.try_borrow() {
-            Ok(guard) => guard.hot_update_status,
-            Err(_) => Signal::new_detached(HotUpdateLiveStatus::default()),
-        }
+        inner
+            .try_borrow()
+            .map(|guard: Ref<'_, DynamicHubState>| guard.hot_update_status.clone())
+            .unwrap_or_default()
     }
 
     /// Replaces the published `HotUpdateLiveStatus` snapshot (used by both native worker polling and `wasm32` browser `EventSource` transport).
@@ -995,16 +991,24 @@ impl DynamicUpdateHub {
     /// - `HotUpdateLiveStatus` - Updated live status snapshot.
     pub fn update_hot_update_status(&self, status: HotUpdateLiveStatus) {
         let is_connected: bool = status.get_connected();
-        let sig: Signal<HotUpdateLiveStatus> = {
+        let changed: Option<HotUpdateLiveStatus> = {
             let Self { inner, .. } = self;
             if let Ok(mut guard) = inner.try_borrow_mut() {
                 guard.hot_update_connected = is_connected;
-                guard.hot_update_status
+                if guard.hot_update_status == status {
+                    None
+                } else {
+                    guard.hot_update_status = status.clone();
+                    Some(status)
+                }
             } else {
-                self.hot_update_status_signal()
+                None
             }
         };
-        let _: bool = sig.set_if_changed(status);
+        if let Some(updated) = changed {
+            let changes: [DynamicHubChange; 1] = [DynamicHubChange::HotUpdateStatus(updated)];
+            self.notify_changes(&changes);
+        }
     }
 
     /// Returns `true` when a live background worker or browser `EventSource` hot-update session is currently connected.
@@ -1073,8 +1077,7 @@ impl DynamicUpdateHub {
             let candidate: PreparedReleaseCandidate = restored.candidate;
             let _: usize =
                 self.apply_prepared_release_with_sandbox(&candidate, &config.get_sandbox_config())?;
-            let status_sig: Signal<HotUpdateLiveStatus> = self.hot_update_status_signal();
-            let mut next_status: HotUpdateLiveStatus = status_sig.get_untracked();
+            let mut next_status: HotUpdateLiveStatus = self.hot_update_status();
             let next_applied: u64 = next_status.get_applied_count().saturating_add(1);
             let _: &mut HotUpdateLiveStatus = next_status
                 .set_active_release_seq(candidate.get_manifest().get_release_seq())
@@ -1083,7 +1086,7 @@ impl DynamicUpdateHub {
                 .set_restored_from_cache(true)
                 .set_pending_safe_boundary(false)
                 .set_last_error(String::new());
-            let _: bool = status_sig.set_if_changed(next_status);
+            self.update_hot_update_status(next_status);
             Ok(Some(candidate))
         }
         #[cfg(target_arch = "wasm32")]
@@ -1133,6 +1136,7 @@ impl DynamicUpdateHub {
         let Self {
             inner,
             hot_update_attention,
+            ..
         } = self;
         let handle: UpdateWorkerHandle = start_updates_with_attention(
             config,
@@ -1140,8 +1144,10 @@ impl DynamicUpdateHub {
             None,
             Arc::clone(hot_update_attention),
         )?;
-        let status_sig: Signal<HotUpdateLiveStatus> = {
-            let mut guard: RefMut<'_, DynamicHubState> = inner.borrow_mut();
+        let mut next_status: HotUpdateLiveStatus = {
+            let Ok(mut guard) = inner.try_borrow_mut() else {
+                return Ok(());
+            };
             if let Some(mut prev) = guard.hot_update_worker.take() {
                 prev.stop();
             }
@@ -1150,9 +1156,8 @@ impl DynamicUpdateHub {
             guard.hot_update_sandbox = sandbox;
             guard.deferred_hot_candidate = None;
             guard.hot_update_connected = true;
-            guard.hot_update_status
+            guard.hot_update_status.clone()
         };
-        let mut next_status: HotUpdateLiveStatus = status_sig.get_untracked();
         let _: &mut HotUpdateLiveStatus = next_status
             .set_connected(true)
             .set_sse_live(false)
@@ -1161,7 +1166,7 @@ impl DynamicUpdateHub {
             .set_channel(channel)
             .set_pending_safe_boundary(false)
             .set_last_error(String::new());
-        let _: bool = status_sig.set_if_changed(next_status);
+        self.update_hot_update_status(next_status);
         notify_frame_needed();
         Ok(())
     }
@@ -1175,26 +1180,26 @@ impl DynamicUpdateHub {
         let Self {
             inner,
             hot_update_attention,
+            ..
         } = self;
         hot_update_attention.store(false, Ordering::Release);
-        let status_sig: Signal<HotUpdateLiveStatus> = {
+        let mut next_status: HotUpdateLiveStatus = {
             if let Ok(mut guard) = inner.try_borrow_mut() {
                 if let Some(mut prev) = guard.hot_update_worker.take() {
                     prev.stop();
                 }
                 guard.deferred_hot_candidate = None;
                 guard.hot_update_connected = false;
-                guard.hot_update_status
+                guard.hot_update_status.clone()
             } else {
                 return;
             }
         };
-        let mut next_status: HotUpdateLiveStatus = status_sig.get_untracked();
         let _: &mut HotUpdateLiveStatus = next_status
             .set_connected(false)
             .set_sse_live(false)
             .set_pending_safe_boundary(false);
-        let _: bool = status_sig.set_if_changed(next_status);
+        self.update_hot_update_status(next_status);
     }
 
     /// Requests an immediate manifest reconciliation on the hub-managed background hot-update worker.
@@ -1234,15 +1239,15 @@ impl DynamicUpdateHub {
         let Self {
             inner,
             hot_update_attention,
+            ..
         } = self;
         let _: bool = hot_update_attention.swap(false, Ordering::AcqRel);
-        let (candidate_opt, sandbox, cache_dir, worker_err, worker_live, status_sig): (
+        let (candidate_opt, sandbox, cache_dir, worker_err, worker_live): (
             Option<PreparedReleaseCandidate>,
             WasmSandboxConfig,
             Option<PathBuf>,
             Option<String>,
             bool,
-            Signal<HotUpdateLiveStatus>,
         ) = {
             let Ok(mut guard) = inner.try_borrow_mut() else {
                 hot_update_attention.store(true, Ordering::Release);
@@ -1268,13 +1273,12 @@ impl DynamicUpdateHub {
             if let Some(cand) = next_cand {
                 if !boundary.is_safe_to_swap() {
                     guard.deferred_hot_candidate = Some(cand);
-                    let sig: Signal<HotUpdateLiveStatus> = guard.hot_update_status;
+                    let mut st: HotUpdateLiveStatus = guard.hot_update_status.clone();
                     drop(guard);
                     hot_update_attention.store(true, Ordering::Release);
-                    let mut st: HotUpdateLiveStatus = sig.get_untracked();
                     let _: &mut HotUpdateLiveStatus =
                         st.set_sse_live(sse_is_live).set_pending_safe_boundary(true);
-                    let _: bool = sig.set_if_changed(st);
+                    self.update_hot_update_status(st);
                     notify_frame_needed();
                     return Ok(None);
                 }
@@ -1284,7 +1288,6 @@ impl DynamicUpdateHub {
                     guard.hot_update_cache_dir.clone(),
                     err_msg,
                     sse_is_live,
-                    guard.hot_update_status,
                 )
             } else {
                 (
@@ -1293,12 +1296,11 @@ impl DynamicUpdateHub {
                     guard.hot_update_cache_dir.clone(),
                     err_msg,
                     sse_is_live,
-                    guard.hot_update_status,
                 )
             }
         };
         let Some(candidate) = candidate_opt else {
-            let cur_status: HotUpdateLiveStatus = status_sig.get_untracked();
+            let cur_status: HotUpdateLiveStatus = self.hot_update_status();
             let desired_err: String = worker_err.unwrap_or_default();
             if cur_status.get_last_error() != &desired_err
                 || cur_status.get_sse_live() != worker_live
@@ -1307,7 +1309,7 @@ impl DynamicUpdateHub {
                 let _: &mut HotUpdateLiveStatus = next_status
                     .set_sse_live(worker_live)
                     .set_last_error(desired_err);
-                let _: bool = status_sig.set_if_changed(next_status);
+                self.update_hot_update_status(next_status);
             }
             return Ok(None);
         };
@@ -1327,7 +1329,7 @@ impl DynamicUpdateHub {
                     let _: &Option<PathBuf> = &cache_dir;
                     String::new()
                 };
-                let mut next_status: HotUpdateLiveStatus = status_sig.get_untracked();
+                let mut next_status: HotUpdateLiveStatus = self.hot_update_status();
                 let next_applied: u64 = next_status.get_applied_count().saturating_add(1);
                 let _: &mut HotUpdateLiveStatus = next_status
                     .set_sse_live(worker_live)
@@ -1337,16 +1339,16 @@ impl DynamicUpdateHub {
                     .set_restored_from_cache(candidate.is_restored_from_cache())
                     .set_pending_safe_boundary(false)
                     .set_last_error(persist_err);
-                let _: bool = status_sig.set_if_changed(next_status);
+                self.update_hot_update_status(next_status);
                 Ok(Some(candidate))
             }
             Err(err) => {
-                let mut next_status: HotUpdateLiveStatus = status_sig.get_untracked();
+                let mut next_status: HotUpdateLiveStatus = self.hot_update_status();
                 let _: &mut HotUpdateLiveStatus = next_status
                     .set_sse_live(worker_live)
                     .set_pending_safe_boundary(false)
                     .set_last_error(err.to_string());
-                let _: bool = status_sig.set_if_changed(next_status);
+                self.update_hot_update_status(next_status);
                 Err(err)
             }
         }

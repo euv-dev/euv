@@ -7,7 +7,7 @@ tagline: Direct OS API bindings, multi-mode rendering, and unified window abstra
 
 ## Unified Architecture
 
-Every platform compiles the same `euv-core` runtime (SoA `SceneTree` + `Component::NEEDS_LIFECYCLE`, 24B SBO O(1) reactive runtime, Taffy-style `SplitLayoutCache`, `AppFrameArena` / `DisplayListFrameArena` + composite-only scroll, `CanvasCaching::RetainedStatic`, `StartupTelemetry` / `PresentOutcome`), lazy OS glyph rasterizer, and unified 64B `GpuPrimitiveInstance` direct-draw pipeline with native 240/360/480Hz+ VSync:
+Every platform compiles the same pure imperative `euv-core` runtime (SoA `SceneTree` + `Component::NEEDS_LIFECYCLE`, Taffy-style `SplitLayoutCache`, `AppFrameArena` / `DisplayListFrameArena` + composite-only scroll, `CanvasCaching::RetainedStatic`, `StartupTelemetry` / `PresentOutcome`, extensible `CoreRuntimeHooks`) paired via `euv-binding` with the standalone GUI-free `euv-reactive` runtime (24B SBO O(1) signals, memos, topological effects, ownership scopes), lazy OS glyph rasterizer, and unified 64B `GpuPrimitiveInstance` direct-draw pipeline with native 240/360/480Hz+ VSync:
 
 - Web (`wasm32-unknown-unknown`): WebGPU primary / WebGL2 fallback + demand-driven `rAF` + batched glyph strip via `web-sys`.
 - macOS (`aarch64-apple-darwin`): Direct `libobjc` + AppKit `NSWindow` + CoreText + `CAMetalLayer` + `CVDisplayLink` / `CADisplayLink`.

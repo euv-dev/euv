@@ -12,7 +12,7 @@ categories = ["gui", "rendering", "wasm"]
 exclude.workspace = true
 
 [workspace.package]
-version = "0.77.16"
+version = "0.78.0"
 readme = "README.md"
 edition = "2024"
 authors = ["root@devhub.vip"]
@@ -47,6 +47,8 @@ exclude = [
 [workspace]
 members = [
     "core",
+    "reactive",
+    "binding",
     "macros",
     "ui",
     "automation",
@@ -61,12 +63,14 @@ resolver = "3"
 crate-type = ["rlib"]
 
 [workspace.dependencies]
-euv = { path = ".", version = "0.77.16" }
-euv-ui = { path = "ui", version = "0.77.16" }
-euv-core = { path = "core", version = "0.77.16" }
-euv-docs = { path = "docs", version = "0.77.16" }
-euv-macros = { path = "macros", version = "0.77.16" }
-euv-automation = { path = "automation", version = "0.77.16" }
+euv = { path = ".", version = "0.78.0" }
+euv-ui = { path = "ui", version = "0.78.0" }
+euv-core = { path = "core", version = "0.78.0" }
+euv-docs = { path = "docs", version = "0.78.0" }
+euv-macros = { path = "macros", version = "0.78.0" }
+euv-binding = { path = "binding", version = "0.78.0" }
+euv-reactive = { path = "reactive", version = "0.78.0" }
+euv-automation = { path = "automation", version = "0.78.0" }
 
 quote = "1.0.47"
 chrono = "0.4.46"
@@ -152,6 +156,8 @@ guest-wasm = ["euv-core/guest-wasm"]
 [dependencies]
 euv-core = { workspace = true }
 euv-macros = { workspace = true }
+euv-binding = { workspace = true }
+euv-reactive = { workspace = true }
 
 [target.'cfg(target_arch="wasm32")'.dependencies]
 js-sys = { workspace = true }
@@ -167,7 +173,9 @@ euv-cli = { path = "cli" }
 euv-core = { path = "core" }
 euv-docs = { path = "docs" }
 euv-macros = { path = "macros" }
+euv-binding = { path = "binding" }
 euv-example = { path = "example" }
+euv-reactive = { path = "reactive" }
 euv-automation = { path = "automation" }
 
 [profile.dev]
