@@ -12,7 +12,7 @@ categories = ["gui", "rendering", "wasm"]
 exclude.workspace = true
 
 [workspace.package]
-version = "0.78.0"
+version = "0.78.1"
 readme = "README.md"
 edition = "2024"
 authors = ["root@devhub.vip"]
@@ -63,37 +63,37 @@ resolver = "3"
 crate-type = ["rlib"]
 
 [workspace.dependencies]
-euv = { path = ".", version = "0.78.0" }
-euv-ui = { path = "ui", version = "0.78.0" }
-euv-core = { path = "core", version = "0.78.0" }
-euv-docs = { path = "docs", version = "0.78.0" }
-euv-macros = { path = "macros", version = "0.78.0" }
-euv-binding = { path = "binding", version = "0.78.0" }
-euv-reactive = { path = "reactive", version = "0.78.0" }
-euv-automation = { path = "automation", version = "0.78.0" }
+euv = { path = ".", version = "0.78.1" }
+euv-ui = { path = "ui", version = "0.78.1" }
+euv-core = { path = "core", version = "0.78.1" }
+euv-docs = { path = "docs", version = "0.78.1" }
+euv-macros = { path = "macros", version = "0.78.1" }
+euv-binding = { path = "binding", version = "0.78.1" }
+euv-reactive = { path = "reactive", version = "0.78.1" }
+euv-automation = { path = "automation", version = "0.78.1" }
 
 quote = "1.0.47"
 chrono = "0.4.46"
-js-sys = "0.3.107"
-crate-cli = "14.0.0"
-hyperlane = "24.0.2"
+js-sys = "0.3.108"
 serde_yaml = "0.9.34"
+crate-cli = "17.118.0"
+hyperlane = "24.134.0"
 serde_json = "1.0.157"
-raw-ptr-cast = "14.0.0"
-lombok-macros = "14.0.0"
-wasm-bindgen = "0.2.130"
+wasm-bindgen = "0.2.131"
 pulldown-cmark = "0.13.6"
-compare_version = "14.0.0"
-hyperlane-plugin-sse = "24.0.2"
-wasm-bindgen-futures = "0.4.80"
+raw-ptr-cast = "17.118.0"
+lombok-macros = "17.118.0"
+compare_version = "17.118.0"
+wasm-bindgen-futures = "0.4.81"
+hyperlane-plugin-sse = "24.134.0"
 console_error_panic_hook = "0.1.7"
 clap = { version = "4.6.10", features = ["derive"] }
 serde = { version = "1.0.230", features = ["derive"] }
 resvg = { version = "0.51.0", default-features = false }
-proc-macro2 = { version = "1.0.107", features = ["span-locations"] }
-syn = { version = "3.0.10", features = ["full", "visit", "extra-traits"] }
-tokio = { version = "1.54.2", default-features = false, features = ["sync"] }
-flate2 = { version = "1.1.11", default-features = false, features = [
+proc-macro2 = { version = "1.0.113", features = ["span-locations"] }
+syn = { version = "3.0.12", features = ["full", "visit", "extra-traits"] }
+tokio = { version = "1.55.1", default-features = false, features = ["sync"] }
+flate2 = { version = "1.2.0", default-features = false, features = [
     "rust_backend",
 ] }
 wasmi = { version = "2.0.6", default-features = false, features = [
@@ -102,7 +102,7 @@ wasmi = { version = "2.0.6", default-features = false, features = [
     "validate",
     "auto-dispatch",
 ] }
-web-sys = { version = "0.3.107", features = [
+web-sys = { version = "0.3.108", features = [
     "Gpu",
     "Node",
     "Event",
