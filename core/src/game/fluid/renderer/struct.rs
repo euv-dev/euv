@@ -238,6 +238,22 @@ pub(crate) struct OceanShadeParams {
     #[get(pub(crate), type(copy))]
     #[set(pub(crate))]
     pub(crate) boat_waterline_y: f32,
+    /// World X coordinate of the origami paper boat center in meters for true world-space Kelvin wake shading.
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) boat_world_x: f32,
+    /// World Z coordinate of the origami paper boat center in meters for true world-space Kelvin wake shading.
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) boat_world_z: f32,
+    /// Cosine of the origami paper boat world yaw angle.
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) boat_yaw_cos: f32,
+    /// Sine of the origami paper boat world yaw angle.
+    #[get(pub(crate), type(copy))]
+    #[set(pub(crate))]
+    pub(crate) boat_yaw_sin: f32,
     /// Overall projected screen bounding box `[min_x, max_x, min_y, max_y]` of the origami paper boat in pixels.
     #[get(pub(crate), type(copy))]
     #[set(pub(crate))]

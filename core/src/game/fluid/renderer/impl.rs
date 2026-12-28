@@ -548,6 +548,7 @@ impl LiquidOpticalRenderer {
         let fw_i: i32 = fw as i32;
         let fh_i: i32 = fh as i32;
         let mut speed_acc: f32 = 0.0;
+        let mut max_part_spd: f32 = 0.0;
         let mut y_acc: f32 = 0.0;
         let mut max_wake: f32 = 0.0;
         {
@@ -569,31 +570,46 @@ impl LiquidOpticalRenderer {
                 let cell: usize = gy * fw + gx;
                 let vx_i: f32 = vx_arr[idx];
                 let vy_i: f32 = vy_arr[idx];
-                let vel_l1: f32 = vx_i.abs() + vy_i.abs();
-                if vel_l1 > max_wake {
-                    max_wake = vel_l1;
-                }
-                flow_u[cell] = (flow_u[cell] + vx_i * 0.35).clamp(-2.0, 2.0);
-                flow_v[cell] = (flow_v[cell] + vy_i * 0.35).clamp(-2.0, 2.0);
                 let spd: f32 = vx_i.hypot(vy_i);
                 speed_acc += spd;
+                if spd > max_part_spd {
+                    max_part_spd = spd;
+                }
                 y_acc += py_arr[idx] / vh;
-                if spd > 0.35 {
-                    foam[cell] = (foam[cell] + (spd - 0.35) * 0.45).clamp(0.0, 1.0);
+                if spd > 0.52 {
+                    let excess_ratio: f32 = (spd - 0.52) / spd;
+                    let ex_vx: f32 = vx_i * excess_ratio;
+                    let ex_vy: f32 = vy_i * excess_ratio;
+                    let vel_l1: f32 = ex_vx.abs() + ex_vy.abs();
+                    if vel_l1 > max_wake {
+                        max_wake = vel_l1;
+                    }
+                    flow_u[cell] = (flow_u[cell] + ex_vx * 0.38).clamp(-2.0, 2.0);
+                    flow_v[cell] = (flow_v[cell] + ex_vy * 0.38).clamp(-2.0, 2.0);
+                }
+                if spd > 0.92 {
+                    foam[cell] = (foam[cell] + (spd - 0.92) * 0.52).clamp(0.0, 1.0);
                 }
             }
-            if bub_cnt > 0 {
-                max_wake = max_wake.max(1.0);
-            }
-            for bub in snapshot.get_bubbles().iter().take(bub_cnt) {
-                let gx: usize =
-                    ((bub.get_x() * scale_x).round() as i32).clamp(0, fw_i - 1) as usize;
-                let gy: usize =
-                    ((bub.get_y() * scale_y).round() as i32).clamp(0, fh_i - 1) as usize;
-                let fade: f32 =
-                    (1.0 - bub.get_age() / bub.get_lifetime().max(0.05)).clamp(0.0, 1.0);
-                foam[gy * fw + gx] =
-                    (foam[gy * fw + gx] + bub.get_foam_factor() * fade * 0.35).clamp(0.0, 1.0);
+            let avg_speed_pre: f32 = if count > 0 {
+                speed_acc / (count as f32)
+            } else {
+                0.0
+            };
+            let bub_gate: f32 = fluid_smoothstep(0.24, 0.55, avg_speed_pre);
+            if bub_cnt > 0 && bub_gate > 0.01 {
+                max_wake = max_wake.max(bub_gate);
+                for bub in snapshot.get_bubbles().iter().take(bub_cnt) {
+                    let gx: usize =
+                        ((bub.get_x() * scale_x).round() as i32).clamp(0, fw_i - 1) as usize;
+                    let gy: usize =
+                        ((bub.get_y() * scale_y).round() as i32).clamp(0, fh_i - 1) as usize;
+                    let fade: f32 =
+                        (1.0 - bub.get_age() / bub.get_lifetime().max(0.05)).clamp(0.0, 1.0);
+                    foam[gy * fw + gx] = (foam[gy * fw + gx]
+                        + bub.get_foam_factor() * fade * 0.28 * bub_gate)
+                        .clamp(0.0, 1.0);
+                }
             }
             if max_wake > 0.04 {
                 Self::blur_wake_field(flow_u, wake_tmp, fw, fh);
@@ -628,7 +644,10 @@ impl LiquidOpticalRenderer {
         } else {
             0.75
         };
-        let agitation: f32 = (1.0 + avg_speed * 1.85).clamp(1.0, 2.35);
+        let storm_gate: f32 = fluid_smoothstep(0.26, 0.36, avg_speed);
+        let peak_boost: f32 = (max_part_spd - 1.35).max(0.0) * 0.24 * storm_gate;
+        let agitation: f32 =
+            (1.0 + (avg_speed - 0.24).max(0.0) * 3.10 + peak_boost).clamp(1.0, 2.45);
         let fill_shift: f32 =
             ((avg_y - 0.74) * 0.08).clamp(-FLUID_CAM_MAX_FILL_SHIFT, FLUID_CAM_MAX_FILL_SHIFT);
         let has_active: bool = max_wake > 0.04;
@@ -670,7 +689,7 @@ impl LiquidOpticalRenderer {
             0.0
         };
         let target_horizon: f32 = raw_horizon_v.clamp(0.46, 0.62);
-        let target_agitation: f32 = raw_agitation.clamp(1.0, 2.35);
+        let target_agitation: f32 = raw_agitation.clamp(1.0, 2.45);
         let (target_sway_x, target_sway_angle): (f32, f32) = raw_sway;
         if !self.get_cam_initialized() || sim_time < self.get_cam_last_sim_time() - 0.05 {
             self.set_cam_initialized(true);
@@ -703,10 +722,15 @@ impl LiquidOpticalRenderer {
                 let next_horizon: f32 = self.get_cam_horizon_v()
                     + (target_horizon - self.get_cam_horizon_v()) * alpha_horizon;
                 self.set_cam_horizon_v(next_horizon.clamp(0.46, 0.62));
-                let alpha_agit: f32 = 1.0 - (-FLUID_CAM_AGITATION_DAMP_HZ * dt).exp();
-                let next_agit: f32 = self.get_cam_agitation()
-                    + (target_agitation - self.get_cam_agitation()) * alpha_agit;
-                self.set_cam_agitation(next_agit.clamp(1.0, 2.35));
+                let curr_agit: f32 = self.get_cam_agitation();
+                let agit_hz: f32 = if target_agitation >= curr_agit {
+                    FLUID_CAM_AGITATION_DAMP_HZ * 1.85
+                } else {
+                    0.55
+                };
+                let alpha_agit: f32 = 1.0 - (-agit_hz * dt).exp();
+                let next_agit: f32 = curr_agit + (target_agitation - curr_agit) * alpha_agit;
+                self.set_cam_agitation(next_agit.clamp(1.0, 2.45));
                 let alpha_boat: f32 = 1.0 - (-FLUID_CAM_BOAT_SWAY_DAMP_HZ * dt).exp();
                 let next_sway_x: f32 =
                     self.get_cam_sway_x() + (target_sway_x - self.get_cam_sway_x()) * alpha_boat;
@@ -757,7 +781,7 @@ impl LiquidOpticalRenderer {
         (sx, sy_px, cz)
     }
 
-    /// Projects the 3D origami paper boat onto viewport coordinates `(out_w, out_h)` with live wave-coupled heave, pitch, roll, backlit translucency, and camera roll alignment.
+    /// Projects the 3D origami paper boat onto viewport coordinates `(out_w, out_h)` with live 4-point wave-coupled buoyancy heave, pitch, roll, backlit paper translucency, and camera roll alignment.
     ///
     /// # Arguments
     ///
@@ -770,7 +794,7 @@ impl LiquidOpticalRenderer {
     ///
     /// # Returns
     ///
-    /// - `(f32, f32, f32, [f32; 4], [ProjectedBoatTri; BOAT_TRI_COUNT])` - `(boat_sx, boat_wl_y, boat_depth_m, boat_bbox, projected_tris)`.
+    /// - `([f32; 5], [f32; 4], [ProjectedBoatTri; BOAT_TRI_COUNT])` - `([boat_sx, boat_wl_y, boat_wx, boat_wz, yaw_rad], boat_bbox, projected_tris)`.
     fn project_origami_boat(
         dims: (usize, usize),
         ocean_state: (f32, f32, f32),
@@ -778,7 +802,7 @@ impl LiquidOpticalRenderer {
         sun_dir: [f32; 3],
         sway: (f32, f32),
         wave_phases: &[f32; 8],
-    ) -> (f32, f32, f32, [f32; 4], [ProjectedBoatTri; BOAT_TRI_COUNT]) {
+    ) -> ([f32; 5], [f32; 4], [ProjectedBoatTri; BOAT_TRI_COUNT]) {
         let (out_w, out_h): (usize, usize) = dims;
         let (sim_time, agitation, horizon_v): (f32, f32, f32) = ocean_state;
         let (_roll_cos, roll_sin): (f32, f32) = roll_cs;
@@ -786,20 +810,58 @@ impl LiquidOpticalRenderer {
         let out_w_f: f32 = out_w.max(1) as f32;
         let out_h_f: f32 = out_h.max(1) as f32;
         let aspect: f32 = (out_w_f / out_h_f).max(0.25);
-        let boat_z: f32 = 6.15;
+        let boat_z: f32 = OCEAN_BOAT_WORLD_Z;
         let roll_abs: f32 = roll_sin.abs();
         let roll_pos_fit: f32 = 1.0 - 0.56 * roll_abs;
         let roll_scale_fit: f32 = 1.0 - 0.22 * roll_abs;
-        let boat_x: f32 = (1.38 * (aspect / 1.33).clamp(0.42, 1.25)) * roll_pos_fit + sway_x * 0.40;
-        let boat_scale: f32 = 1.34 * (aspect / 1.33).clamp(0.70, 1.06) * roll_scale_fit;
-        let wave_at_boat: [f32; 4] =
-            eval_ocean_waves(boat_x, boat_z, wave_phases, agitation, 0.01, 4);
-        let boat_y: f32 = wave_at_boat[0] * 0.78 + 0.04;
+        let boat_x: f32 = (1.44 * (aspect / 1.33).clamp(0.42, 1.25)) * roll_pos_fit + sway_x * 0.45;
+        let boat_scale: f32 = 1.06 * (aspect / 1.33).clamp(0.70, 1.06) * roll_scale_fit;
         let yaw_rad: f32 =
-            -(FRAC_PI_3 * 0.325) + (sim_time * 0.42).sin() * 0.035 + sway_angle * 0.14;
-        let roll_boat: f32 = (wave_at_boat[1] * 0.48 + sway_angle * 0.24).clamp(-0.34, 0.34);
-        let pitch_boat: f32 = (-wave_at_boat[2] * 0.44).clamp(-0.28, 0.28);
+            -(FRAC_PI_3 * 0.325) + (sim_time * 0.24).sin() * 0.020 + sway_angle * 0.12;
         let (sy, cy): (f32, f32) = yaw_rad.sin_cos();
+        let half_len: f32 = 1.15 * boat_scale;
+        let half_beam: f32 = 0.45 * boat_scale;
+        let bow_h: f32 = eval_ocean_waves(
+            boat_x - half_len * cy,
+            boat_z - half_len * sy,
+            wave_phases,
+            agitation,
+            0.01,
+            4,
+        )[0];
+        let stern_h: f32 = eval_ocean_waves(
+            boat_x + half_len * cy,
+            boat_z + half_len * sy,
+            wave_phases,
+            agitation,
+            0.01,
+            4,
+        )[0];
+        let port_h: f32 = eval_ocean_waves(
+            boat_x + half_beam * sy,
+            boat_z - half_beam * cy,
+            wave_phases,
+            agitation,
+            0.01,
+            4,
+        )[0];
+        let stbd_h: f32 = eval_ocean_waves(
+            boat_x - half_beam * sy,
+            boat_z + half_beam * cy,
+            wave_phases,
+            agitation,
+            0.01,
+            4,
+        )[0];
+        let center_h: f32 = eval_ocean_waves(boat_x, boat_z, wave_phases, agitation, 0.01, 4)[0];
+        let storm_t: f32 = ((agitation - 1.0) / 0.85).clamp(0.0, 1.0);
+        let mean_h: f32 = center_h * 0.36 + (bow_h + stern_h) * 0.18 + (port_h + stbd_h) * 0.14;
+        let boat_y: f32 = mean_h * (0.24 + 0.34 * storm_t) + 0.09 + 0.05 * storm_t;
+        let length_slope: f32 = (stern_h - bow_h) / (2.0 * half_len).max(0.25);
+        let beam_slope: f32 = (stbd_h - port_h) / (2.0 * half_beam).max(0.25);
+        let roll_boat: f32 =
+            (length_slope.atan() * (0.28 + 0.44 * storm_t) + sway_angle * 0.16).clamp(-0.42, 0.42);
+        let pitch_boat: f32 = (-beam_slope.atan() * (0.24 + 0.40 * storm_t)).clamp(-0.36, 0.36);
         let (sr, cr): (f32, f32) = roll_boat.sin_cos();
         let (sp, cp): (f32, f32) = pitch_boat.sin_cos();
         let proj_vp: (f32, f32, f32, f32) = (aspect, horizon_v, out_w_f, out_h_f);
@@ -823,7 +885,7 @@ impl LiquidOpticalRenderer {
             screen_verts[idx] = Self::project_boat_point([wx, wy, wz], roll_cs, proj_vp);
         }
         let (boat_sx, boat_wl_y, _): (f32, f32, f32) =
-            Self::project_boat_point([boat_x, boat_y + 0.03, boat_z], roll_cs, proj_vp);
+            Self::project_boat_point([boat_x, boat_y + 0.04, boat_z], roll_cs, proj_vp);
         let mut projected: [ProjectedBoatTri; BOAT_TRI_COUNT] =
             [ProjectedBoatTri::default(); BOAT_TRI_COUNT];
         let mut min_bx: f32 = out_w_f;
@@ -863,57 +925,33 @@ impl LiquidOpticalRenderer {
                 ny = -ny;
                 nz = -nz;
             }
-            let vlen: f32 = (cen_x * cen_x + cen_y * cen_y + cen_z * cen_z)
-                .sqrt()
-                .max(1.0e-5);
-            let vx: f32 = -cen_x / vlen;
-            let vy: f32 = -cen_y / vlen;
-            let vz: f32 = -cen_z / vlen;
-            let hx: f32 = vx + sun_dir[0];
-            let hy: f32 = vy + sun_dir[1];
-            let hz: f32 = vz + sun_dir[2];
-            let hlen: f32 = (hx * hx + hy * hy + hz * hz).sqrt().max(1.0e-5);
-            let ndh: f32 = ((nx * hx + ny * hy + nz * hz) / hlen).clamp(0.0, 1.0);
-            let ndv: f32 = (nx * vx + ny * vy + nz * vz).clamp(0.02, 1.0);
-            let om_v: f32 = 1.0 - ndv;
-            let fres: f32 = 0.04 + 0.96 * om_v * om_v * om_v * om_v * om_v;
-            let ndl: f32 = (nx * sun_dir[0] + ny * sun_dir[1] + nz * sun_dir[2]).clamp(-1.0, 1.0);
-            let diff_sun: f32 = (ndl * 0.68 + 0.32).clamp(0.14, 1.0);
+            let ndl: f32 = nx * sun_dir[0] + ny * sun_dir[1] + nz * sun_dir[2];
+            let diff_sun: f32 = (ndl * 0.68 + 0.32).clamp(0.10, 1.0);
+            let back_trans: f32 = (-ndl).max(0.0);
+            let is_thin_sail: bool = facet_kind == 2 || facet_kind == 5;
+            let sss_gain: f32 = if is_thin_sail { 1.12 } else { 0.48 };
+            let paper_sss: f32 = (0.20 + 0.80 * back_trans) * back_trans * sss_gain;
             let sky_hemi: f32 = (ny * 0.5 + 0.5).clamp(0.0, 1.0);
-            let (alb_r, alb_g, alb_b, spec_pow, spec_gain, emit_r, emit_g, emit_b): (
-                f32,
-                f32,
-                f32,
-                f32,
-                f32,
-                f32,
-                f32,
-                f32,
-            ) = match facet_kind {
-                0 | 4 => (0.14, 0.32, 0.62, 48.0, 0.68, 0.0, 0.0, 0.0),
-                1 | 5 | 8 => (0.88, 0.93, 0.98, 36.0, 0.44, 0.0, 0.0, 0.0),
-                2 => (0.10, 0.24, 0.46, 96.0, 1.35, 0.0, 0.0, 0.0),
-                3 => (0.28, 0.36, 0.48, 12.0, 0.14, 0.0, 0.0, 0.0),
-                6 => (0.64, 0.46, 0.30, 22.0, 0.24, 0.0, 0.0, 0.0),
-                _ => (0.94, 0.28, 0.22, 40.0, 0.55, 0.62, 0.40, 0.14),
+            let facet_shade: f32 = match facet_kind {
+                0 => 1.02,
+                1 => 0.92,
+                2 => 1.00,
+                3 => 0.44,
+                4 => 0.74,
+                5 => 0.84,
+                6 => 0.82,
+                _ => 0.90,
             };
-            let spec_lobe: f32 = ndh.powf(spec_pow) * spec_gain * (0.35 + 0.65 * diff_sun);
-            let sky_r: f32 = (0.32 + 0.38 * sky_hemi) * fres * spec_gain;
-            let sky_g: f32 = (0.46 + 0.38 * sky_hemi) * fres * spec_gain;
-            let sky_b: f32 = (0.64 + 0.32 * sky_hemi) * fres * spec_gain;
+            let sun_r: f32 = 1.00 * diff_sun + paper_sss * 1.42;
+            let sun_g: f32 = 0.88 * diff_sun + paper_sss * 0.92;
+            let sun_b: f32 = 0.72 * diff_sun + paper_sss * 0.38;
+            let amb_r: f32 = 0.16 + 0.10 * sky_hemi;
+            let amb_g: f32 = 0.22 + 0.13 * sky_hemi;
+            let amb_b: f32 = 0.32 + 0.18 * sky_hemi;
             let base_rgb: [f32; 3] = [
-                alb_r * (1.04 * diff_sun + 0.22 + 0.12 * sky_hemi)
-                    + spec_lobe * 1.15
-                    + sky_r
-                    + emit_r,
-                alb_g * (0.96 * diff_sun + 0.26 + 0.14 * sky_hemi)
-                    + spec_lobe * 1.02
-                    + sky_g
-                    + emit_g,
-                alb_b * (0.86 * diff_sun + 0.32 + 0.18 * sky_hemi)
-                    + spec_lobe * 0.84
-                    + sky_b
-                    + emit_b,
+                (0.96 * (sun_r * 0.84 + amb_r * 0.34)) * facet_shade,
+                (0.93 * (sun_g * 0.84 + amb_g * 0.34)) * facet_shade,
+                (0.89 * (sun_b * 0.84 + amb_b * 0.34)) * facet_shade,
             ];
             let t_min_x: f32 = s0.0.min(s1.0).min(s2.0);
             let t_max_x: f32 = s0.0.max(s1.0).max(s2.0);
@@ -930,7 +968,7 @@ impl LiquidOpticalRenderer {
                 sx: [s0.0, s1.0, s2.0],
                 sy: [s0.1, s1.1, s2.1],
                 depth: [s0.2, s1.2, s2.2],
-                local_y: [p0[1], p1[1], p2[1]],
+                local_y: [p0[1] - boat_y, p1[1] - boat_y, p2[1] - boat_y],
                 inv_area: 1.0 / area,
                 edge_inv_len: [inv_e0, inv_e1, inv_e2],
                 area_sign: if area >= 0.0 { 1.0 } else { -1.0 },
@@ -941,9 +979,7 @@ impl LiquidOpticalRenderer {
             };
         }
         (
-            boat_sx,
-            boat_wl_y,
-            boat_z,
+            [boat_sx, boat_wl_y, boat_x, boat_z, yaw_rad],
             [min_bx, max_bx, min_by, max_by],
             projected,
         )
@@ -975,18 +1011,22 @@ impl LiquidOpticalRenderer {
         let out_w_f: f32 = out_w.max(1) as f32;
         let out_h_f: f32 = out_h.max(1) as f32;
         let aspect: f32 = (out_w_f / out_h_f).max(0.25);
-        let buoy_z: f32 = 15.8;
+        let buoy_z: f32 = OCEAN_BUOY_WORLD_Z;
         let roll_pos_fit: f32 = 1.0 - 0.50 * roll_sin.abs();
         let buoy_x: f32 = -0.39 * aspect * buoy_z * roll_pos_fit;
         let buoy_scale: f32 = 0.88 * (aspect / 1.33).clamp(0.72, 1.08);
         let wave_at_buoy: [f32; 4] =
             eval_ocean_waves(buoy_x, buoy_z, wave_phases, agitation, 0.02, 4);
-        let buoy_y: f32 = wave_at_buoy[0] * 0.82 + 0.02;
+        let storm_b: f32 = ((agitation - 1.0) / 0.85).clamp(0.0, 1.0);
+        let pf_buoy: f32 = (1.0 - fluid_smoothstep(5.0, 24.0, buoy_z)) * (0.12 + 0.56 * storm_b);
+        let buoy_y: f32 = wave_at_buoy[0] * pf_buoy * 0.88 - 0.04;
         let yaw_rad: f32 = 0.42 + (sim_time * 0.31).sin() * 0.14;
-        let roll_buoy: f32 =
-            (wave_at_buoy[1] * 0.56 + (sim_time * 1.15).sin() * 0.06).clamp(-0.38, 0.38);
-        let pitch_buoy: f32 =
-            (-wave_at_buoy[2] * 0.52 + (sim_time * 0.92).cos() * 0.05).clamp(-0.34, 0.34);
+        let roll_buoy: f32 = (wave_at_buoy[1] * (0.52 + 0.34 * storm_b)
+            + (sim_time * 1.15).sin() * (0.05 + 0.07 * storm_b))
+            .clamp(-0.46, 0.46);
+        let pitch_buoy: f32 = (-wave_at_buoy[2] * (0.48 + 0.32 * storm_b)
+            + (sim_time * 0.92).cos() * (0.04 + 0.06 * storm_b))
+            .clamp(-0.42, 0.42);
         let (sy, cy): (f32, f32) = yaw_rad.sin_cos();
         let (sr, cr): (f32, f32) = roll_buoy.sin_cos();
         let (sp, cp): (f32, f32) = pitch_buoy.sin_cos();
@@ -1051,8 +1091,11 @@ impl LiquidOpticalRenderer {
                 nz = -nz;
             }
             let ndl: f32 = (nx * sun_dir[0] + ny * sun_dir[1] + nz * sun_dir[2]).clamp(-1.0, 1.0);
-            let sun_w: f32 = (ndl * 0.65 + 0.35).clamp(0.18, 1.0);
+            let sun_w: f32 = (ndl * 0.72 + 0.28).clamp(0.14, 1.0);
             let sky_hemi: f32 = (ny * 0.5 + 0.5).clamp(0.0, 1.0);
+            let avg_local_y: f32 = (p0[1] + p1[1] + p2[1]) * (1.0 / 3.0) - buoy_y;
+            let wet_buoy: f32 = 1.0 - fluid_smoothstep(-0.05, 0.26, avg_local_y);
+            let wet_mul: f32 = 1.0 - 0.48 * wet_buoy;
             let (albedo_r, albedo_g, albedo_b, emit_r, emit_g, emit_b): (
                 f32,
                 f32,
@@ -1061,22 +1104,22 @@ impl LiquidOpticalRenderer {
                 f32,
                 f32,
             ) = match part_kind {
-                10 => (0.86, 0.16, 0.12, 0.0, 0.0, 0.0),
-                11 => (0.94, 0.94, 0.91, 0.0, 0.0, 0.0),
-                12 => (0.26, 0.30, 0.35, 0.0, 0.0, 0.0),
+                10 => (0.64, 0.14, 0.11, 0.0, 0.0, 0.0),
+                11 => (0.82, 0.81, 0.78, 0.0, 0.0, 0.0),
+                12 => (0.20, 0.24, 0.29, 0.0, 0.0, 0.0),
                 _ => (
-                    1.0,
-                    0.82,
-                    0.34,
-                    0.95 * beacon_pulse,
-                    0.68 * beacon_pulse,
-                    0.18 * beacon_pulse,
+                    0.96,
+                    0.74,
+                    0.28,
+                    0.52 * beacon_pulse,
+                    0.34 * beacon_pulse,
+                    0.09 * beacon_pulse,
                 ),
             };
             let base_rgb: [f32; 3] = [
-                albedo_r * (0.96 * sun_w + 0.24 + 0.10 * sky_hemi) + emit_r,
-                albedo_g * (0.90 * sun_w + 0.28 + 0.12 * sky_hemi) + emit_g,
-                albedo_b * (0.82 * sun_w + 0.34 + 0.16 * sky_hemi) + emit_b,
+                albedo_r * (0.94 * sun_w + 0.18 + 0.09 * sky_hemi) * wet_mul + emit_r,
+                albedo_g * (0.88 * sun_w + 0.22 + 0.11 * sky_hemi) * wet_mul + emit_g,
+                albedo_b * (0.80 * sun_w + 0.28 + 0.15 * sky_hemi) * wet_mul + emit_b,
             ];
             let t_min_x: f32 = s0.0.min(s1.0).min(s2.0);
             let t_max_x: f32 = s0.0.max(s1.0).max(s2.0);
@@ -1132,17 +1175,20 @@ impl LiquidOpticalRenderer {
             let local_y_arr: [f32; 3] = tri.get_local_y();
             let base_rgb: [f32; 3] = tri.get_base_rgb();
             for corner in 0..3 {
-                let wet_darken: f32 = if local_y_arr[corner] < 0.08 {
-                    0.82 + 0.18 * (local_y_arr[corner] / 0.08).clamp(0.0, 1.0)
-                } else {
-                    1.0
-                };
-                let col_r: f32 =
-                    f32::from(lut_aces_to_u8(aces_slice, base_rgb[0] * wet_darken)) / 255.0;
-                let col_g: f32 =
-                    f32::from(lut_aces_to_u8(aces_slice, base_rgb[1] * wet_darken)) / 255.0;
-                let col_b: f32 =
-                    f32::from(lut_aces_to_u8(aces_slice, base_rgb[2] * wet_darken)) / 255.0;
+                let wet_band: f32 =
+                    1.0 - fluid_smoothstep(0.10, 0.23, (local_y_arr[corner] + 0.03).max(0.0));
+                let col_r: f32 = f32::from(lut_aces_to_u8(
+                    aces_slice,
+                    base_rgb[0] * (1.0 - 0.62 * wet_band) + 0.012 * wet_band,
+                )) / 255.0;
+                let col_g: f32 = f32::from(lut_aces_to_u8(
+                    aces_slice,
+                    base_rgb[1] * (1.0 - 0.64 * wet_band) + 0.014 * wet_band,
+                )) / 255.0;
+                let col_b: f32 = f32::from(lut_aces_to_u8(
+                    aces_slice,
+                    base_rgb[2] * (1.0 - 0.66 * wet_band) + 0.016 * wet_band,
+                )) / 255.0;
                 let ndc_x: f32 = (sx_arr[corner] / out_w_f) * 2.0 - 1.0;
                 let ndc_y: f32 = 1.0 - (sy_arr[corner] / out_h_f) * 2.0;
                 let depth_m: f32 = depth_arr[corner].max(BOAT_DEPTH_NEAR_M);
@@ -1246,10 +1292,8 @@ impl LiquidOpticalRenderer {
             raw_agitation,
             raw_sway,
         );
-        let (boat_sx, boat_wl_y, _, boat_bbox, boat_tris): (
-            f32,
-            f32,
-            f32,
+        let (boat_pose, boat_bbox, boat_tris): (
+            [f32; 5],
             [f32; 4],
             [ProjectedBoatTri; BOAT_TRI_COUNT],
         ) = Self::project_origami_boat(
@@ -1260,6 +1304,7 @@ impl LiquidOpticalRenderer {
             (sway_x, sway_angle),
             &wave_time_phases,
         );
+        let (boat_yaw_sin, boat_yaw_cos): (f32, f32) = boat_pose[4].sin_cos();
         let (buoy_bbox, buoy_tris): ([f32; 4], [ProjectedBoatTri; BUOY_TRI_COUNT]) =
             Self::project_coastal_buoy(
                 (out_w, out_h),
@@ -1279,8 +1324,12 @@ impl LiquidOpticalRenderer {
             roll_cos,
             roll_sin,
             sun_dir,
-            boat_screen_x: boat_sx,
-            boat_waterline_y: boat_wl_y,
+            boat_screen_x: boat_pose[0],
+            boat_waterline_y: boat_pose[1],
+            boat_world_x: boat_pose[2],
+            boat_world_z: boat_pose[3],
+            boat_yaw_cos,
+            boat_yaw_sin,
             boat_bbox,
             boat_tris,
             buoy_bbox,
@@ -1486,20 +1535,17 @@ impl LiquidOpticalRenderer {
             raw_agitation,
             raw_sway,
         );
-        let (boat_sx, boat_wl_y, _, _, boat_tris): (
-            f32,
-            f32,
-            f32,
-            [f32; 4],
-            [ProjectedBoatTri; BOAT_TRI_COUNT],
-        ) = Self::project_origami_boat(
-            (out_w as usize, out_h as usize),
-            (sim_time, agitation, horizon_v),
-            (roll_cos, roll_sin),
-            sun_dir,
-            (sway_x, sway_angle),
-            &wave_time_phases,
-        );
+        let (boat_pose, _, boat_tris): ([f32; 5], [f32; 4], [ProjectedBoatTri; BOAT_TRI_COUNT]) =
+            Self::project_origami_boat(
+                (out_w as usize, out_h as usize),
+                (sim_time, agitation, horizon_v),
+                (roll_cos, roll_sin),
+                sun_dir,
+                (sway_x, sway_angle),
+                &wave_time_phases,
+            );
+        let boat_sx: f32 = boat_pose[0];
+        let boat_wl_y: f32 = boat_pose[1];
         let (_, buoy_tris): ([f32; 4], [ProjectedBoatTri; BUOY_TRI_COUNT]) =
             Self::project_coastal_buoy(
                 (out_w as usize, out_h as usize),

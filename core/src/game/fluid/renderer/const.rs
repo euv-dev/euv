@@ -69,84 +69,93 @@ pub(crate) const FLUID_RENDER_BAND_ROWS: usize = 8;
 /// Perspective camera focal length matching a natural ~50mm cinematic ocean lens.
 pub(crate) const OCEAN_CAMERA_FOCAL: f32 = 1.62;
 
-/// Perspective camera height above mean ocean surface in meters.
-pub(crate) const OCEAN_CAMERA_HEIGHT_M: f32 = 1.42;
+/// Perspective camera height above mean ocean surface in meters allowing tall dramatic swells beneath the lens.
+pub(crate) const OCEAN_CAMERA_HEIGHT_M: f32 = 1.95;
 
 /// Default normalized screen Y coordinate of the open-sea horizon (`54.5%` from top).
 pub(crate) const OCEAN_HORIZON_V: f32 = 0.545;
 
+/// World Z distance of the floating origami paper boat in meters.
+pub(crate) const OCEAN_BOAT_WORLD_Z: f32 = 7.40;
+
+/// World Z distance of the floating coastal navigation marker buoy in meters.
+pub(crate) const OCEAN_BUOY_WORLD_Z: f32 = 17.5;
+
 /// Sun azimuth X offset in camera ray space placing the sun slightly left of center.
 pub(crate) const OCEAN_SUN_RAW_X: f32 = -0.30;
 
-/// Sun elevation Y component in camera ray space placing the sunlit golden-day sun cleanly above the horizon mist.
-pub(crate) const OCEAN_SUN_RAW_Y: f32 = 0.205;
+/// Sun elevation Y component in camera ray space placing the low golden-hour sun cleanly above the horizon to sculpt deep wave contrast.
+pub(crate) const OCEAN_SUN_RAW_Y: f32 = 0.168;
 
 /// Sun depth Z component in camera ray space.
 pub(crate) const OCEAN_SUN_RAW_Z: f32 = 1.62;
 
-/// Eight multi-scale irrational-angle isotropic Gerstner-trochoidal ocean wave trains `(dir_x, dir_z, freq, amp, speed)` tuned for crisscrossing glassy emerald swells and organic broken sun-glitter ripples.
+/// Eight multi-scale directional Gerstner-Stokes open-ocean swell trains `(dir_x, dir_z, k_rad_m, amp_m, omega_rad_s)` obeying deep-water gravity-capillary dispersion `omega = sqrt(g * k + (sigma / rho) * k^3)` with JONSWAP high-frequency steepness roll-off.
 pub(crate) const OCEAN_WAVE_SPECTRUM: [[f32; 5]; 8] = [
-    [0.2419, 0.9703, 0.56, 0.245, 0.84],
-    [-0.5592, 0.8290, 0.94, 0.172, 1.12],
-    [0.7986, 0.6018, 1.58, 0.114, 1.48],
-    [-0.9455, 0.3256, 2.63, 0.072, 1.92],
-    [0.5299, 0.8480, 4.38, 0.045, 2.46],
-    [-0.7880, -0.6157, 7.21, 0.028, 3.08],
-    [0.7314, -0.6820, 11.85, 0.018, 3.82],
-    [-0.3746, 0.9272, 19.30, 0.0105, 4.68],
+    [0.2756, 0.9613, 0.18, 0.3800, 1.329],
+    [-0.4067, 0.9135, 0.32, 0.2500, 1.772],
+    [0.6947, 0.7193, 0.56, 0.1550, 2.344],
+    [-0.7431, 0.6691, 0.96, 0.0880, 3.069],
+    [0.9272, 0.3746, 1.64, 0.0420, 4.011],
+    [-0.9272, 0.3746, 2.80, 0.0190, 5.241],
+    [0.9703, -0.2419, 4.78, 0.0085, 6.848],
+    [-0.9613, -0.2756, 8.15, 0.0038, 8.944],
 ];
+
+/// Per-octave Gerstner horizontal orbital steepness factors `Q_i` bounded so `sum(Q_i * k_i * A_i) = 0.259 < 0.85` (strictly positive Jacobian with zero self-folding loops).
+pub(crate) const OCEAN_WAVE_GERSTNER_Q: [f32; 8] = [0.74, 0.68, 0.60, 0.50, 0.40, 0.32, 0.24, 0.18];
 
 /// Precomputed suffix sums of unresolved high-frequency Gerstner wave slope variance (`0.10 * (amp * freq)^2`) for O(1) Nyquist early-break.
 pub(crate) const OCEAN_WAVE_TAIL_RMS: [f32; 8] = [
-    0.0279432, 0.0260608, 0.0234468, 0.0202025, 0.0166168, 0.0127320, 0.0086564, 0.0041067,
+    0.0035934, 0.0031256, 0.0024856, 0.0017322, 0.0010185, 0.0005440, 0.0002610, 0.0000959,
 ];
 
 /// Precomputed per-octave Gerstner slope variance terms (`0.10 * (amp * freq)^2`) hoisted out of the hot water pixel loop.
 pub(crate) const OCEAN_WAVE_RMS_SQ: [f32; 8] = [
-    0.0018824, 0.0026140, 0.0032443, 0.0035857, 0.0038848, 0.0040756, 0.0045497, 0.0041067,
+    0.0004679, 0.0006400, 0.0007534, 0.0007137, 0.0004744, 0.0002830, 0.0001651, 0.0000959,
 ];
 
 /// Precomputed per-octave frequency-scaled wave direction vectors `(dir_x * freq, dir_z * freq)` eliminating two multiplications per octave.
 pub(crate) const OCEAN_WAVE_DIR_FREQ: [[f32; 2]; 8] = [
-    [0.2419 * 0.56, 0.9703 * 0.56],
-    [-0.5592 * 0.94, 0.8290 * 0.94],
-    [0.7986 * 1.58, 0.6018 * 1.58],
-    [-0.9455 * 2.63, 0.3256 * 2.63],
-    [0.5299 * 4.38, 0.8480 * 4.38],
-    [-0.7880 * 7.21, -0.6157 * 7.21],
-    [0.7314 * 11.85, -0.6820 * 11.85],
-    [-0.3746 * 19.30, 0.9272 * 19.30],
+    [0.2756 * 0.18, 0.9613 * 0.18],
+    [-0.4067 * 0.32, 0.9135 * 0.32],
+    [0.6947 * 0.56, 0.7193 * 0.56],
+    [-0.7431 * 0.96, 0.6691 * 0.96],
+    [0.9272 * 1.64, 0.3746 * 1.64],
+    [-0.9272 * 2.80, 0.3746 * 2.80],
+    [0.9703 * 4.78, -0.2419 * 4.78],
+    [-0.9613 * 8.15, -0.2756 * 8.15],
 ];
 
 /// Precomputed per-octave wave slope scale (`amp * freq`) hoisted out of the hot water pixel loop.
 pub(crate) const OCEAN_WAVE_AMP_FREQ: [f32; 8] = [
-    0.245 * 0.56,
-    0.172 * 0.94,
-    0.114 * 1.58,
-    0.072 * 2.63,
-    0.045 * 4.38,
-    0.028 * 7.21,
-    0.018 * 11.85,
-    0.0105 * 19.30,
+    0.3800 * 0.18,
+    0.2500 * 0.32,
+    0.1550 * 0.56,
+    0.0880 * 0.96,
+    0.0420 * 1.64,
+    0.0190 * 2.80,
+    0.0085 * 4.78,
+    0.0038 * 8.15,
 ];
 
 /// Precomputed per-octave wave curvature scale (`amp * freq * freq`) hoisted out of the hot water pixel loop.
 pub(crate) const OCEAN_WAVE_AMP_FREQ2: [f32; 8] = [
-    0.245 * 0.56 * 0.56,
-    0.172 * 0.94 * 0.94,
-    0.114 * 1.58 * 1.58,
-    0.072 * 2.63 * 2.63,
-    0.045 * 4.38 * 4.38,
-    0.028 * 7.21 * 7.21,
-    0.018 * 11.85 * 11.85,
-    0.0105 * 19.30 * 19.30,
+    0.3800 * 0.18 * 0.18,
+    0.2500 * 0.32 * 0.32,
+    0.1550 * 0.56 * 0.56,
+    0.0880 * 0.96 * 0.96,
+    0.0420 * 1.64 * 1.64,
+    0.0190 * 2.80 * 2.80,
+    0.0085 * 4.78 * 4.78,
+    0.0038 * 8.15 * 8.15,
 ];
 
-/// Total number of watertight 3D sculpted coastal sport yacht triangles projected per frame.
-pub(crate) const BOAT_TRI_COUNT: usize = 96;
+/// Total number of watertight 3D origami paper boat triangles projected per frame.
+pub(crate) const BOAT_TRI_COUNT: usize = 20;
 
-/// Number of 3D vertices defining the symmetric watertight coastal sport yacht mesh.
-pub(crate) const BOAT_VERT_COUNT: usize = 54;
+/// Number of 3D vertices defining the symmetric watertight folded origami paper boat mesh.
+pub(crate) const BOAT_VERT_COUNT: usize = 15;
 
 /// Perspective near-plane depth in meters used for hardware depth-buffer encoding of maritime 3D geometry.
 pub(crate) const BOAT_DEPTH_NEAR_M: f32 = 1.0;
@@ -154,162 +163,47 @@ pub(crate) const BOAT_DEPTH_NEAR_M: f32 = 1.0;
 /// Perspective far-plane depth in meters used for hardware depth-buffer encoding of maritime 3D geometry.
 pub(crate) const BOAT_DEPTH_FAR_M: f32 = 64.0;
 
-/// Local 3D coastal sport yacht vertices `[x_length, y_up, z_camera]` in meters (`-z` faces the camera).
+/// Local 3D origami paper boat vertices `[x_length, y_up, z_camera]` in meters (`-z` faces the camera).
 pub(crate) const BOAT_LOCAL_VERTS: [[f32; 3]; BOAT_VERT_COUNT] = [
-    [-1.32, -0.05, 0.00],
-    [-1.44, 0.18, 0.00],
-    [-1.50, 0.42, 0.00],
-    [-0.84, -0.11, 0.00],
-    [-0.84, 0.06, -0.30],
-    [-0.84, 0.36, -0.38],
-    [-0.84, 0.06, 0.30],
-    [-0.84, 0.36, 0.38],
-    [-0.06, -0.13, 0.00],
-    [-0.06, 0.05, -0.46],
-    [-0.06, 0.34, -0.52],
-    [-0.06, 0.05, 0.46],
-    [-0.06, 0.34, 0.52],
-    [0.70, -0.11, 0.00],
-    [0.70, 0.05, -0.44],
-    [0.70, 0.31, -0.48],
-    [0.70, 0.05, 0.44],
-    [0.70, 0.31, 0.48],
-    [1.34, -0.06, 0.00],
-    [1.34, 0.06, -0.38],
-    [1.34, 0.29, -0.42],
-    [1.34, 0.06, 0.38],
-    [1.34, 0.29, 0.42],
-    [-0.84, 0.20, -0.34],
-    [-0.06, 0.19, -0.49],
-    [0.70, 0.17, -0.46],
-    [1.34, 0.17, -0.40],
-    [-0.84, 0.20, 0.34],
-    [-0.06, 0.19, 0.49],
-    [0.70, 0.17, 0.46],
-    [1.34, 0.17, 0.40],
-    [-0.84, 0.38, 0.00],
-    [-0.24, 0.36, 0.00],
-    [0.86, 0.29, -0.30],
-    [0.86, 0.29, 0.30],
-    [1.34, 0.29, 0.00],
-    [-0.30, 0.36, -0.30],
-    [-0.30, 0.36, 0.30],
-    [0.14, 0.35, -0.38],
-    [0.14, 0.35, 0.38],
-    [0.68, 0.32, -0.34],
-    [0.68, 0.32, 0.34],
-    [-0.02, 0.66, -0.22],
-    [-0.02, 0.66, 0.22],
-    [0.32, 0.70, -0.27],
-    [0.32, 0.70, 0.27],
-    [0.76, 0.65, -0.24],
-    [0.76, 0.65, 0.24],
-    [0.38, 0.68, -0.26],
-    [0.38, 0.68, 0.26],
-    [0.52, 0.88, -0.17],
-    [0.52, 0.88, 0.17],
-    [0.56, 0.91, 0.00],
-    [0.60, 1.06, 0.00],
+    [-1.50, 0.56, 0.00],
+    [1.50, 0.60, 0.00],
+    [-0.86, -0.02, -0.28],
+    [0.00, -0.02, -0.30],
+    [0.86, -0.02, -0.28],
+    [0.00, 0.38, -0.58],
+    [-0.86, -0.02, 0.28],
+    [0.00, -0.02, 0.30],
+    [0.86, -0.02, 0.28],
+    [0.00, 0.38, 0.58],
+    [0.02, 1.38, 0.00],
+    [-0.60, 0.28, 0.00],
+    [0.60, 0.28, 0.00],
+    [0.00, 0.24, -0.26],
+    [0.00, 0.24, 0.26],
 ];
 
-/// Watertight coastal sport yacht triangle index list `(i0, i1, i2, facet_kind)` where `facet_kind`: `0=port_navy_hull`, `1=white_topside`, `2=tinted_bridge_glass`, `3=shaded_cockpit_well`, `4=stbd_navy_hull_transom`, `5=white_cabin_roof_arch`, `6=teak_deck`, `7=mast_beacon`.
+/// Watertight origami paper boat triangle index list `(i0, i1, i2, facet_kind)` where `facet_kind`: `0=outer_left`, `1=center_flap_left`, `2=sail_left`, `3=inner_cavity`, `4=outer_right`, `5=sail_right`, `6=center_flap_right`.
 pub(crate) const BOAT_TRIANGLES: [(usize, usize, usize, u8); BOAT_TRI_COUNT] = [
-    (0, 3, 4, 0),
-    (0, 4, 1, 0),
-    (1, 4, 23, 0),
-    (3, 8, 9, 0),
-    (3, 9, 4, 0),
-    (4, 9, 24, 0),
-    (4, 24, 23, 0),
-    (8, 13, 14, 0),
-    (8, 14, 9, 0),
-    (9, 14, 25, 0),
-    (9, 25, 24, 0),
-    (13, 18, 19, 0),
-    (13, 19, 14, 0),
-    (14, 19, 26, 0),
-    (14, 26, 25, 0),
-    (1, 23, 2, 1),
-    (2, 23, 5, 1),
-    (23, 24, 10, 1),
-    (23, 10, 5, 1),
-    (24, 25, 15, 1),
-    (24, 15, 10, 1),
-    (25, 26, 20, 1),
-    (25, 20, 15, 1),
-    (0, 6, 3, 4),
-    (0, 1, 6, 4),
-    (1, 27, 6, 4),
-    (3, 11, 8, 4),
-    (3, 6, 11, 4),
-    (6, 28, 11, 4),
-    (6, 27, 28, 4),
-    (8, 16, 13, 4),
-    (8, 11, 16, 4),
-    (11, 29, 16, 4),
-    (11, 28, 29, 4),
-    (13, 21, 18, 4),
-    (13, 16, 21, 4),
-    (16, 30, 21, 4),
-    (16, 29, 30, 4),
-    (1, 2, 27, 8),
-    (2, 7, 27, 8),
-    (27, 12, 28, 8),
-    (27, 7, 12, 8),
-    (28, 17, 29, 8),
-    (28, 12, 17, 8),
-    (29, 22, 30, 8),
-    (29, 17, 22, 8),
-    (18, 19, 26, 4),
-    (18, 26, 21, 4),
-    (26, 20, 35, 4),
-    (26, 35, 30, 4),
-    (21, 26, 30, 4),
-    (30, 35, 22, 4),
-    (2, 5, 31, 6),
-    (2, 31, 7, 6),
-    (5, 10, 36, 6),
-    (5, 36, 31, 6),
-    (31, 36, 32, 6),
-    (31, 32, 37, 6),
-    (31, 37, 7, 6),
-    (7, 37, 12, 6),
-    (10, 15, 38, 6),
-    (15, 40, 38, 6),
-    (12, 39, 17, 6),
-    (17, 39, 41, 6),
-    (15, 20, 33, 6),
-    (20, 35, 33, 6),
-    (33, 35, 34, 6),
-    (34, 35, 22, 6),
-    (17, 34, 22, 6),
-    (15, 33, 40, 3),
-    (40, 33, 34, 3),
-    (40, 34, 41, 3),
-    (41, 34, 17, 3),
-    (36, 37, 43, 2),
-    (36, 43, 42, 2),
-    (36, 42, 44, 2),
-    (36, 44, 38, 2),
-    (38, 44, 46, 2),
-    (38, 46, 40, 2),
-    (37, 45, 43, 2),
-    (37, 39, 45, 2),
-    (39, 47, 45, 2),
-    (39, 41, 47, 2),
-    (40, 46, 47, 2),
-    (40, 47, 41, 2),
-    (42, 43, 45, 5),
-    (42, 45, 44, 5),
-    (44, 45, 47, 5),
-    (44, 47, 46, 5),
-    (48, 46, 50, 5),
-    (48, 50, 44, 5),
-    (49, 51, 47, 5),
-    (49, 45, 51, 5),
-    (50, 51, 52, 5),
-    (50, 52, 53, 7),
-    (52, 51, 53, 7),
+    (11, 13, 10, 2),
+    (13, 12, 10, 5),
+    (14, 11, 10, 2),
+    (12, 14, 10, 5),
+    (0, 5, 11, 3),
+    (5, 13, 11, 3),
+    (5, 12, 13, 3),
+    (5, 1, 12, 3),
+    (0, 11, 9, 3),
+    (9, 11, 14, 3),
+    (9, 14, 12, 3),
+    (12, 1, 9, 3),
+    (0, 2, 5, 0),
+    (2, 3, 5, 1),
+    (3, 4, 5, 6),
+    (5, 4, 1, 4),
+    (6, 0, 9, 0),
+    (7, 6, 9, 1),
+    (8, 7, 9, 6),
+    (1, 8, 9, 4),
 ];
 
 /// Total number of 3D octagonal coastal channel marker buoy triangles projected per frame.
