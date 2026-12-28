@@ -18,6 +18,9 @@ import tempfile
 import time
 
 
+from workspace_tests import SHARED_GLOBAL_STATE_FILTERS
+
+
 TARGETS = re.compile(r"(euv_example|euv_agent_app)-[0-9a-f]+")
 PARALLEL_TARGETS = re.compile(
     r"(euv_core|euv_reactive|euv_binding|euv_ui|euv_automation|euv_cli|euv_docs"
@@ -30,18 +33,7 @@ SERIAL = (
     "::perf::",
     "instant_responsive",
     "latency",
-    "clipboard",
-    "_copy",
-    "_paste",
-    "_cut",
-    "webview_sheet",
-    "external_url",
-    "mobile_touch_selection_cross_node_paragraphs",
-    "scoped_system_event_hooks",
-    "eva_code_block_full_markdown_suite",
-    "chat_message_thread_and_composer",
-    "json_tree_parses_filters",
-    "streaming_markdown_in_place_code_block",
+    *SHARED_GLOBAL_STATE_FILTERS,
 )
 CORE_SERIAL = (*SERIAL, "video_worker_wake", "test_blend_50k_triangle_performance_budget")
 AGENT_RUNTIME_SERIAL = (*SERIAL, "sandbox", "voice", "voice_backends_cov")
